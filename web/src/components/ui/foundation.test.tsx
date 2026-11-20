@@ -93,9 +93,9 @@ describe('PageHeader', () => {
     expect(screen.getByRole('heading', { level: 1, name: '4КІ1' })).toBeInTheDocument();
   });
 
-  it('у кабінеті — на «Мій розклад», на головній — без «назад»', () => {
+  it('у кабінеті — на «Сьогодні» (головна кабінету), на головній — без «назад»', () => {
     const { unmount } = renderWithProviders(<PageHeader title="Мої відсутності" />, { route: '/me/absences' });
-    expect(screen.getByRole('link', { name: 'Назад: Мій розклад' })).toHaveAttribute('href', '/me');
+    expect(screen.getByRole('link', { name: 'Назад: Сьогодні' })).toHaveAttribute('href', '/me');
     unmount();
     renderWithProviders(<PageHeader title="Розклад занять" />, { route: '/' });
     expect(screen.queryByRole('link', { name: /Назад/ })).not.toBeInTheDocument();

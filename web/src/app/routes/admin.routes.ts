@@ -1,7 +1,7 @@
 /**
  * Панель диспетчера: щоденні інструменти й «Планування» (довідники, календар, студенти, налаштування).
  */
-import { ArrowLeftRight, Bell, BookOpen, Building, Calculator, CalendarCog, ClipboardPaste, DoorOpen, FileText, GraduationCap, KeyRound, Layers, LayoutDashboard, Send, Settings, Table2, Tags, Upload, UserRound, Users, Wand } from 'lucide-react';
+import { ArrowLeftRight, Bell, BookOpen, Building, Calculator, CalendarCog, ClipboardPaste, DoorOpen, FileText, GraduationCap, KeyRound, Layers, LayoutDashboard, NotebookTabs, Send, Settings, Table2, Tags, Upload, UserRound, Users, Wand } from 'lucide-react';
 import { ADMIN_ROLES, type AppRoute } from './model';
 
 /** Порядок файлу в реєстрі (менший — раніше). */
@@ -17,7 +17,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/DashboardPage'),
-    nav: { label: 'Сьогодні', icon: LayoutDashboard, section: 'Щодня', order: 1, keywords: ['панель', 'диспетчер'] },
+    nav: { label: 'Сьогодні', icon: LayoutDashboard, section: 'Щодня', tab: 'primary', order: 1, keywords: ['панель', 'диспетчер'] },
   },
   {
     id: 'admin-changes',
@@ -29,7 +29,25 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/ChangesPage'),
-    nav: { label: 'Заміни', icon: ArrowLeftRight, section: 'Щодня', order: 2, keywords: ['відсутність', 'кандидати'] },
+    nav: { label: 'Заміни', icon: ArrowLeftRight, section: 'Щодня', tab: 'primary', order: 2, keywords: ['відсутність', 'кандидати'] },
+  },
+  {
+    id: 'admin-journals',
+    parent: 'admin',
+    path: '/admin/journals',
+    title: 'Журнали',
+    description: 'Усі журнали оцінок семестру за групами: дисципліна, викладачі, студенти, стовпці без пари.',
+    layout: 'admin',
+    roles: ADMIN_ROLES,
+    page: () => import('@/pages/admin/JournalsPage'),
+    nav: {
+      label: 'Журнали',
+      icon: NotebookTabs,
+      section: 'Щодня',
+      tab: 'primary',
+      order: 2.5,
+      keywords: ['журнал оцінок', 'оцінки', 'пропуски', 'групи'],
+    },
   },
   {
     id: 'admin-orders',
@@ -41,7 +59,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/OrdersPage'),
-    nav: { label: 'Розпорядження', icon: FileText, section: 'Щодня', order: 3, keywords: ['наказ', 'публікація'] },
+    nav: { label: 'Розпорядження', icon: FileText, section: 'Щодня', tab: 'more', order: 3, keywords: ['наказ', 'публікація'] },
   },
   {
     id: 'admin-timetable',
@@ -52,7 +70,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/TimetablePage'),
-    nav: { label: 'Розклад', icon: Table2, section: 'Щодня', order: 4, keywords: ['базовий розклад', 'версія', 'сітка'] },
+    nav: { label: 'Розклад', icon: Table2, section: 'Щодня', tab: 'more', order: 4, keywords: ['базовий розклад', 'версія', 'сітка'] },
   },
   {
     id: 'admin-generation',
@@ -63,7 +81,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/GenerationPage'),
-    nav: { label: 'Генерація', icon: Wand, section: 'Планування', order: 7, keywords: ['генератор', 'timefold', 'оптимізація'] },
+    nav: { label: 'Генерація', icon: Wand, section: 'Планування', tab: 'more', order: 7, keywords: ['генератор', 'timefold', 'оптимізація'] },
   },
   {
     id: 'admin-load',
@@ -74,7 +92,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/LoadPage'),
-    nav: { label: 'Навантаження', icon: Layers, section: 'Планування', order: 5 },
+    nav: { label: 'Навантаження', icon: Layers, section: 'Планування', tab: 'more', order: 5 },
   },
   {
     id: 'admin-accounting',
@@ -85,7 +103,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/AccountingPage'),
-    nav: { label: 'Облік годин', icon: Calculator, section: 'Планування', order: 6, keywords: ['вичитано', 'план', 'факт'] },
+    nav: { label: 'Облік годин', icon: Calculator, section: 'Планування', tab: 'more', order: 6, keywords: ['вичитано', 'план', 'факт'] },
   },
   {
     id: 'admin-import',
@@ -96,7 +114,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/ImportPage'),
-    nav: { label: 'Імпорт', icon: Upload, section: 'Планування', order: 8, keywords: ['excel', 'файл'] },
+    nav: { label: 'Імпорт', icon: Upload, section: 'Планування', tab: 'more', order: 8, keywords: ['excel', 'файл'] },
   },
   {
     id: 'admin-catalog-groups',
@@ -111,6 +129,7 @@ export const routes: readonly AppRoute[] = [
       label: 'Групи',
       icon: Users,
       section: 'Планування',
+      tab: 'more',
       order: 10,
       sidebarLabel: 'Довідники',
       activePrefix: '/admin/catalog',
@@ -181,6 +200,7 @@ export const routes: readonly AppRoute[] = [
       label: 'Студенти',
       icon: GraduationCap,
       section: 'Планування',
+      tab: 'more',
       order: 9.8,
       keywords: ['контингент', 'список групи', 'підгрупи', 'академвідпустка', 'переведення', 'відрахування'],
     },
@@ -212,7 +232,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/CalendarPage'),
-    nav: { label: 'Календар', icon: CalendarCog, section: 'Планування', order: 9, keywords: ['семестр', 'дзвінки', 'канікули'] },
+    nav: { label: 'Календар', icon: CalendarCog, section: 'Планування', tab: 'more', order: 9, keywords: ['семестр', 'дзвінки', 'канікули'] },
   },
   {
     id: 'admin-period-kinds',
@@ -227,6 +247,7 @@ export const routes: readonly AppRoute[] = [
       label: 'Види періодів',
       icon: Tags,
       section: 'Планування',
+      tab: 'more',
       order: 9.5,
       keywords: ['графік', 'практика', 'нс', 'канікули', 'сесія', 'ефект'],
     },
@@ -240,7 +261,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/TelegramPage'),
-    nav: { label: 'Telegram', icon: Send, section: 'Планування', order: 16, keywords: ['бот', 'розсилка'] },
+    nav: { label: 'Telegram', icon: Send, section: 'Планування', tab: 'more', order: 16, keywords: ['бот', 'розсилка'] },
   },
   {
     id: 'admin-notifications',
@@ -251,7 +272,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/NotificationsPage'),
-    nav: { label: 'Сповіщення', icon: Bell, section: 'Планування', order: 16.5, keywords: ['пошта', 'e-mail', 'листи', 'mailpit'] },
+    nav: { label: 'Сповіщення', icon: Bell, section: 'Планування', tab: 'more', order: 16.5, keywords: ['пошта', 'e-mail', 'листи', 'mailpit'] },
   },
   {
     id: 'admin-settings',
@@ -262,7 +283,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/SettingsPage'),
-    nav: { label: 'Налаштування', icon: Settings, section: 'Планування', order: 15 },
+    nav: { label: 'Налаштування', icon: Settings, section: 'Планування', tab: 'more', order: 15 },
   },
   {
     id: 'admin-access',
@@ -273,6 +294,6 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/AccessPage'),
-    nav: { label: 'Доступи', icon: KeyRound, section: 'Планування', order: 17, keywords: ['доступ', 'облікові записи', 'google', 'пароль'] },
+    nav: { label: 'Доступи', icon: KeyRound, section: 'Планування', tab: 'more', order: 17, keywords: ['доступ', 'облікові записи', 'google', 'пароль'] },
   },
 ];

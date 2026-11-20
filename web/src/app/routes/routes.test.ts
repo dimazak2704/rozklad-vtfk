@@ -21,12 +21,12 @@ describe('макети маршрутів', () => {
     expect(routesFor('public').map((route) => route.path)).not.toContain('/login');
   });
 
-  it('«Сповіщення»: вкладка кабінету після «Побажань» і пункт панелі диспетчера поруч із Telegram', () => {
+  it('«Сповіщення»: у «Ще» кабінету після «Побажань» і пункт панелі диспетчера поруч із Telegram', () => {
     const cabinet = routeById('me-notifications');
     expect(cabinet).toMatchObject({ path: '/me/notifications', layout: 'teacher', parent: 'me', roles: ['TEACHER', 'ADMIN'] });
-    expect(navFor('teacher').filter((route) => route.nav.tab === 'primary').map((route) => route.id)).toEqual([
-      'me',
-      'me-journal',
+    // DEC-17: окремі вкладки — «Сьогодні» і «Журнал» («Розклад» додає оболонка), решта — у «Ще»
+    expect(navFor('teacher').filter((route) => route.nav.tab === 'primary').map((route) => route.id)).toEqual(['me', 'me-journal']);
+    expect(navFor('teacher').filter((route) => route.nav.tab === 'more').map((route) => route.id)).toEqual([
       'me-absences',
       'me-preferences',
       'me-notifications',

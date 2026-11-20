@@ -1,10 +1,14 @@
 import { Ellipsis } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/lib/cn';
+import { ActionSheet } from './ActionSheet';
 import { IconButton } from './IconButton';
+
+/** Палець на телефоні: замість маленького меню біля «⋯» — шторка знизу з рядками 48 px. */
+export const ACTION_SHEET_QUERY = '(pointer: coarse) and (max-width: 767.98px)';
 
 export interface MoreMenuItem {
   label: string;
@@ -23,6 +27,8 @@ export interface MoreMenuProps {
   items: readonly MoreMenuItem[];
   /** Підпис кнопки для читача екрана й підказки. */
   label?: string;
+  /** Про що ці дії (заголовок шторки на телефоні для читача екрана); за замовчуванням — `label`. */
+  sheetTitle?: string;
   align?: 'start' | 'end';
   className?: string;
 }
@@ -34,13 +40,32 @@ const ITEM = cn(
 
 /**
  * Меню «⋯» — усе другорядне, що не потрібне в першу секунду: поділитися, календар, QR, друк, фільтри.
- * Одне на заголовок сторінки чи панелі (правило «одна головна дія + ⋯»).
+ * Одне на заголовок сторінки чи панелі (правило «одна головна дія + ⋯»). На телефоні з дотиком (< 768 px,
+ * `pointer: coarse`) ті самі пункти відкриваються шторкою знизу (`ActionSheet`); мишею на вузькому вікні —
+ * звичайне меню.
  */
-export function MoreMenu({ items, label = 'Ще дії', align = 'end', className }: MoreMenuProps) {
+export function MoreMenu({ items, label = 'Ще дії', sheetTitle, align = 'end', className }: MoreMenuProps) {
   const visible = items.filter(Boolean);
   // вужче 1024 внизу нижня панель вкладок: меню не заходить під неї, а прокручується всередині
   const tabBar = useMediaQuery('(max-width: 1023.98px)');
+  const sheet = useMediaQuery(ACTION_SHEET_QUERY);
+  const [sheetOpen, setSheetOpen] = useState(false);
   if (visible.length === 0) return null;
+  if (sheet) {
+    return (
+      <>
+        <IconButton
+          label={label}
+          aria-haspopup="dialog"
+          aria-expanded={sheetOpen}
+          icon={<Ellipsis aria-hidden="true" className="size-5" />}
+          className={className}
+          onClick={() => setSheetOpen(true)}
+        />
+        <ActionSheet open={sheetOpen} onOpenChange={setSheetOpen} title={sheetTitle ?? label} items={visible} />
+      </>
+    );
+  }
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
