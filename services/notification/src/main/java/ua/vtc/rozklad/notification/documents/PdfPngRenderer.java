@@ -17,7 +17,8 @@ import org.apache.pdfbox.rendering.PDFRenderer;
 import org.springframework.stereotype.Component;
 
 /**
- * PDF → one PNG picture of the order for phones and Telegram, at 2× (144 DPI) by default. The PDF
+ * PDF → PNG. {@link #renderPage} draws one whole page as it is printed (document previews in the web app);
+ * {@link #render} makes one picture of the order for phones and Telegram, at 2× (144 DPI) by default. The PDF
  * and DOCX stay A4; the picture is cropped to the printed content of the pages (one horizontal
  * bounding box for all pages, so the table columns stay aligned) with a small white margin, pages
  * one under another. A short order is a compact picture instead of an A4 sheet that is mostly
@@ -36,6 +37,34 @@ public class PdfPngRenderer {
     private static final int PAGE_GAP = 12;
     /** A pixel darker than this (0–255, per channel) is ink. */
     private static final int INK_THRESHOLD = 235;
+
+    /**
+     * Page {@code page} (1-based) of {@code pdf}, uncropped, at {@code scale} × 72 DPI, with the page count.
+     *
+     * @throws PageOutOfRangeException    the PDF has fewer pages
+     * @throws DocumentRenderingException the PDF cannot be read
+     */
+    public PagePicture renderPage(byte[] pdf, int page, int scale) {
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            int pages = document.getNumberOfPages();
+            if (page < 1 || page > pages) {
+                throw new PageOutOfRangeException(page, pages);
+            }
+            BufferedImage image = new PDFRenderer(document).renderImage(page - 1, scale, ImageType.RGB);
+            return new PagePicture(png(image), pages);
+        } catch (IOException e) {
+            throw new DocumentRenderingException("Cannot render PDF page to PNG: " + e.getMessage(), e);
+        }
+    }
+
+    /** Number of pages of {@code pdf}. */
+    public int pageCount(byte[] pdf) {
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            return document.getNumberOfPages();
+        } catch (IOException e) {
+            throw new DocumentRenderingException("Cannot read the PDF: " + e.getMessage(), e);
+        }
+    }
 
     public byte[] render(byte[] pdf, int scale) {
         try (PDDocument document = Loader.loadPDF(pdf)) {
@@ -184,6 +213,10 @@ public class PdfPngRenderer {
             graphics.dispose();
         }
         return padded;
+    }
+
+    /** A PNG of one page and the page count of its PDF. */
+    public record PagePicture(byte[] png, int pageCount) {
     }
 
     private static byte[] png(BufferedImage image) throws IOException {

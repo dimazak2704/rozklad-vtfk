@@ -90,6 +90,40 @@ class PdfPngRendererTest {
                 .isInstanceOf(DocumentRenderingException.class);
     }
 
+    @Test
+    void renderPageDrawsTheWholeAskedPageAndCountsThePages() throws IOException {
+        byte[] pdf = pdf(box(60, 50, 400, 100), new int[0], box(100, 50, 200, 300));
+
+        PdfPngRenderer.PagePicture picture = renderer.renderPage(pdf, 3, 2);
+
+        assertThat(picture.pageCount()).isEqualTo(3);
+        BufferedImage page = image(picture.png());
+        // uncropped A4 at 144 DPI, unlike the order picture
+        assertThat(page.getWidth()).isEqualTo((int) (PDRectangle.A4.getWidth() * 2));
+        assertThat(page.getHeight()).isEqualTo((int) (A4_HEIGHT * 2));
+        // page 3's box (x 100..300 pt) is black, page 1's box alone (x 60..100 pt) is not on it
+        int y = 2 * (50 + 150);
+        assertThat(page.getRGB(2 * 200, y) & 0xFFFFFF).isZero();
+        assertThat(page.getRGB(2 * 80, y) & 0xFFFFFF).isEqualTo(0xFFFFFF);
+        assertThat(renderer.pageCount(pdf)).isEqualTo(3);
+    }
+
+    @Test
+    void renderPageRefusesAPageTheDocumentDoesNotHave() throws IOException {
+        byte[] pdf = pdf(2);
+
+        assertThatThrownBy(() -> renderer.renderPage(pdf, 3, 1))
+                .isInstanceOfSatisfying(PageOutOfRangeException.class, e -> {
+                    assertThat(e.page()).isEqualTo(3);
+                    assertThat(e.pageCount()).isEqualTo(2);
+                });
+        assertThatThrownBy(() -> renderer.renderPage(pdf, 0, 1)).isInstanceOf(PageOutOfRangeException.class);
+        assertThatThrownBy(() -> renderer.renderPage(new byte[] {1, 2, 3}, 1, 1))
+                .isInstanceOf(DocumentRenderingException.class);
+        assertThatThrownBy(() -> renderer.pageCount(new byte[] {1, 2, 3}))
+                .isInstanceOf(DocumentRenderingException.class);
+    }
+
     /** Blank A4 pages. */
     static byte[] pdf(int pages) throws IOException {
         int[][] content = new int[pages][];
