@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { expectNoHorizontalOverflow, isPhoneProject } from './support/layout';
 import { loginWithMockRoles } from './support/mock-auth';
 
 // Dev-сервер компілює модулі на льоту: перший запуск сторінки буває повільним
@@ -20,7 +21,8 @@ test.describe('оболонка публічного сайту', () => {
 
   test('на сторінці групи активний розділ «Розклад» — рівно один у шапці й у вкладках', async ({ page }, testInfo) => {
     await openApp(page, '/g/4КІ1');
-    const nav = testInfo.project.name === 'mobile'
+    // на телефонах розділи — у нижніх вкладках, ширше — у шапці
+    const nav = isPhoneProject(testInfo)
       ? page.getByRole('navigation', { name: 'Основні розділи' })
       : page.getByRole('navigation', { name: 'Розділи сайту' });
     const current = nav.locator('[aria-current="page"]');
@@ -72,8 +74,7 @@ test.describe('позначка часу стенда в шапці', () => {
 
   async function expectNoHorizontalScroll(page: Page): Promise<void> {
     await expect(page.locator('[data-stand-time]').first()).toBeVisible({ timeout: 30_000 });
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow).toBeLessThanOrEqual(0);
+    await expectNoHorizontalOverflow(page);
   }
 
   test('гість: позначка й «Увійти» вміщаються в шапку без горизонтальної прокрутки', async ({ page }) => {
@@ -96,7 +97,6 @@ test.describe('сторінка компонентів (dev)', () => {
   test('рендериться без горизонтальної прокрутки', async ({ page }) => {
     await openApp(page, '/dev/kitchen-sink');
     await expect(page.getByRole('heading', { name: 'Компоненти', level: 1 })).toBeVisible({ timeout: 30_000 });
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow).toBeLessThanOrEqual(0);
+    await expectNoHorizontalOverflow(page);
   });
 });

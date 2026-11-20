@@ -18,8 +18,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "e2e": "playwright test",
-    "e2e:real": "playwright test -c playwright.real.config.ts"
+    "e2e": "playwright test --project=phone-360 --project=desktop --grep-invert @responsive",
+    "e2e:real": "playwright test -c playwright.real.config.ts",
+    "e2e:responsive": "playwright test --grep @responsive"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -52,6 +53,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.0",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.65.0",
     "@tailwindcss/vite": "^4.3.5",
