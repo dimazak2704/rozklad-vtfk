@@ -33,6 +33,6 @@ export function RoleGate({ roles, children }: RoleGateProps) {
   if (status === 'anonymous') {
     return <Navigate to={paths.login(location.pathname + location.search)} replace />;
   }
-  if (!hasRole(...roles)) return <ForbiddenPage />;
+  if (!hasRole(...roles)) return <ForbiddenPage roles={roles} />;
   return children;
 }
