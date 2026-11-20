@@ -136,7 +136,10 @@ export function useGradebookWriter(gradebookId: Uuid | undefined, data: Gradeboo
   const [rejected, setRejected] = useState<RejectedWrite | null>(null);
   /** Причина змін адміністратора (аудит її зберігає); питаємо один раз на відкриту сторінку. */
   const [reason, setReason] = useState<string | null>(null);
-  const [reasonRequest, setReasonRequest] = useState<{ changes: CellChange[]; options: WriteOptions } | null>(null);
+  /** Що чекає на причину: запис клітинок або інша зміна журналу (стовпець, мітка студента). */
+  const [reasonRequest, setReasonRequest] = useState<
+    { changes: CellChange[]; options: WriteOptions } | { run: (reason: string) => void } | null
+  >(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const tokens = useRef(0);
   const reasonRef = useRef<string | null>(null);
@@ -304,9 +307,25 @@ export function useGradebookWriter(gradebookId: Uuid | undefined, data: Gradeboo
       if (!trimmed || !request) return Promise.resolve<WriteResult>('skipped');
       reasonRef.current = trimmed;
       setReason(trimmed);
+      if ('run' in request) {
+        request.run(trimmed);
+        return Promise.resolve<WriteResult>('ok');
+      }
       return enqueue(request.changes, request.options);
     },
     [reasonRequest, enqueue],
+  );
+
+  /**
+   * Інша зміна журналу (стовпець, мітка студента): ADMIN робить її лише з причиною, як і запис клітинок. Без
+   * причини спершу питає її, потім виконує `run`; іншим ролям `run` отримує null.
+   */
+  const withReason = useCallback(
+    (run: (reason: string | null) => void) => {
+      if (data?.writeNeedsReason && !reasonRef.current) setReasonRequest({ run });
+      else run(data?.writeNeedsReason ? reasonRef.current : null);
+    },
+    [data?.writeNeedsReason],
   );
 
   const pendingKeys = useMemo(() => new Set(pending.keys()), [pending]);
@@ -330,6 +349,7 @@ export function useGradebookWriter(gradebookId: Uuid | undefined, data: Gradeboo
     reason,
     reasonRequested: reasonRequest !== null,
     provideReason,
+    withReason,
   };
 }
 

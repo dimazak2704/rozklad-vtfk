@@ -1940,8 +1940,8 @@ export type DocumentFormat = 'docx' | 'pdf' | 'png';
 // ───────────────────────── Диплом: контингент і журнал оцінок ─────────────────────────
 //
 // docs/diploma/PHASE-1-JOURNAL.md §5 і §11 (§11 обовʼязковий). Контингент — як у core (docs/modules/contingent.md,
-// contingent/internal/StudentDtos). Журнал — @inferred з дизайну, бо бекенд журналу ще пишеться: розбіжність з
-// реальним API записуйте в docs/CHANGELOG-CONTRACTS.md і виправляйте тут.
+// contingent/internal/StudentDtos). Журнал — як у core (docs/modules/journal.md, journal/internal/GradebookDtos і
+// DictionaryDtos): зміну API записуйте в docs/CHANGELOG-CONTRACTS.md і виправляйте тут разом з моками.
 // У коді вебу — слово «gradebook», не «journal» (§11.12): «Журнал дій» — це скасування дій (lib/undo).
 
 /** Фінансування навчання (датоване: переведення змінює базу рейтингу, §11.10). REGIONAL_ORDER — «бюджет». */
@@ -2157,6 +2157,8 @@ export interface BulkStudentsResultDto {
 export interface GradebookSubgroupsRequest {
   from?: Nullable<IsoDate>;
   items: Array<{ studentId: Uuid; subgroupNumber?: Nullable<number> }>;
+  /** Обовʼязкова для ADMIN (`writeNeedsReason`), інакше 400 на `reason`. */
+  reason?: Nullable<string>;
 }
 
 /** Хто я в журналі (§11.2): власник, заміна на своїй парі, куратор (лише читання), адміністратор. */
@@ -2168,8 +2170,11 @@ export type GradebookColumnKind = 'LESSON' | 'CONTROL_PERIOD' | 'MODULE' | 'CONT
 /** ORPHANED — пари вже немає, а дані є: лише читання, «Перенести на іншу пару» чи «Видалити». */
 export type GradebookColumnState = 'ACTIVE' | 'ORPHANED' | 'HIDDEN';
 
-/** Звідки пара стовпця: з шаблону розкладу чи з розпорядження (заміна, додаткова, перенесення). */
-export type GradebookLessonOrigin = 'TEMPLATE' | 'CHANGE';
+/**
+ * Звідки пара стовпця (`LessonOrigin` розкладу): з шаблону, зі зміни розпорядження (заміна, перенесення, обмін),
+ * додаткова пара чи блок. Усе, крім TEMPLATE, — з розпорядження (`changeId` заповнено).
+ */
+export type GradebookLessonOrigin = 'TEMPLATE' | 'CHANGE' | 'ADDITIONAL' | 'BLOCK';
 
 /** Звідки запис клітинки (аудит): сітка, вставка діапазону, телефон, офлайн-черга. */
 export type GradebookEntrySource = 'GRID' | 'PASTE' | 'PHONE' | 'OFFLINE_SYNC';
@@ -2208,16 +2213,26 @@ export interface GradebookSubgroupSpan {
   validTo: Nullable<IsoDate>;
 }
 
+/** Період навчання в групі всередині семестру; `to` null — досі в групі. */
+export interface GradebookMembershipPeriod {
+  from: IsoDate;
+  to: Nullable<IsoDate>;
+}
+
 /**
- * Рядок студента в журналі. Клітинка поза `memberFrom..memberTo` чи поза підгрупою стовпця — «не для цієї
- * підгрупи / не в групі»: сіра, без запису (§11.1).
+ * Рядок студента в журналі. Клітинка поза періодами `memberships` (між ними — академвідпустка чи переведення) чи
+ * поза підгрупою стовпця — «не в групі / не для цієї підгрупи»: сіра, без запису (§11.1).
  */
 export interface GradebookStudentDto {
   student: StudentRef;
   /** Номер у списку (за абеткою, з 1). */
   position: number;
+  /** Початок першого періоду в групі. */
   memberFrom: IsoDate;
+  /** Кінець останнього періоду; null — досі в групі. */
   memberTo: Nullable<IsoDate>;
+  /** Усі періоди в групі за семестр, за датою. */
+  memberships: GradebookMembershipPeriod[];
   status: StudentStatus;
   /** Порожньо, коли дисципліну не ділять. */
   subgroups: GradebookSubgroupSpan[];
@@ -2259,7 +2274,10 @@ export interface GradebookColumnDto {
   countsInAverage: boolean;
   /** Чи можу я зараз писати в цей стовпець (роль, стан, пара почалася, строк заміни). */
   writable: boolean;
-  /** Чому не можна писати: `PAIR_NOT_STARTED`, `COLUMN_ORPHANED`, `READ_ONLY_ROLE`, `SUBSTITUTE_EXPIRED`. */
+  /**
+   * Чому не можна писати: `PAIR_NOT_STARTED`, `COLUMN_ORPHANED`, `COLUMN_HIDDEN`, `READ_ONLY_ROLE`,
+   * `SUBSTITUTE_EXPIRED`.
+   */
   readOnlyReason: Nullable<string>;
   entryCount: number;
   version: number;
@@ -2334,8 +2352,9 @@ export interface GradebookLessonLogDto {
 }
 
 /**
- * GET /api/me/journal/gradebooks/{id}: увесь журнал одним запитом. `ETag: "r<revision>"`;
- * з `If-None-Match` — 304. SUBSTITUTE бачить лише список студентів і свої стовпці.
+ * GET /api/me/journal/gradebooks/{id}: увесь журнал одним запитом. `ETag: "r<revision>-<hash>"` (хеш — контингент,
+ * довідники, роль і час: пара відкривається з початку), `Cache-Control: no-cache, private`; з `If-None-Match` — 304.
+ * SUBSTITUTE бачить лише список студентів і свої стовпці.
  */
 export interface GradebookDto {
   gradebook: GradebookSummaryDto;
@@ -2407,7 +2426,11 @@ export interface GradebookEntryBatchResponse {
   results: GradebookEntryOpResult[];
 }
 
-/** POST /api/me/journal/gradebooks/{id}/columns і PUT …/columns/{columnId} — власний стовпець (не LESSON). */
+/**
+ * POST /api/me/journal/gradebooks/{id}/columns і PUT …/columns/{columnId} — власний стовпець (не LESSON;
+ * CONTROL_PERIOD — 422 `COLUMN_KIND_NOT_SUPPORTED` до фази 1b). Вид після створення не змінюється (400 на `kind`).
+ * Назва ≤ 100, коротка ≤ 20 символів, дата в межах семестру.
+ */
 export interface GradebookColumnRequest {
   kind: Exclude<GradebookColumnKind, 'LESSON'>;
   title: string;
@@ -2418,6 +2441,8 @@ export interface GradebookColumnRequest {
   countsInAverage?: boolean;
   /** Лише PUT. */
   version?: number;
+  /** Обовʼязкова для ADMIN (`writeNeedsReason`), інакше 400 на `reason`. */
+  reason?: Nullable<string>;
 }
 
 /**
@@ -2473,7 +2498,7 @@ export interface GradebookRestoreRequest {
 /** Що змінила дія аудиту (§11.9). */
 export type GradebookAuditOp = 'CREATE' | 'UPDATE' | 'DELETE' | 'MOVE' | 'DELETE_COLUMN' | 'CONFIG';
 
-/** Значення клітинки в аудиті («до» і «після»). */
+/** Значення клітинки в аудиті («до» і «після») для CREATE, UPDATE, DELETE. */
 export interface GradebookEntrySnapshot {
   grade: Nullable<number>;
   markCode: Nullable<string>;
@@ -2481,6 +2506,12 @@ export interface GradebookEntrySnapshot {
   labelId: Nullable<Uuid>;
   overrideReason: Nullable<string>;
 }
+
+/**
+ * «До» і «після» інших дій аудиту: MOVE — слот `{date, pair, subgroup}`, CONFIG — стовпець чи мітка студента,
+ * DELETE_COLUMN — стовпець з `entries`. Форма залежить від `op`, тому без точного типу.
+ */
+export type GradebookAuditDetails = Record<string, unknown>;
 
 /** GET /api/me/journal/gradebooks/{id}/history?columnId&studentId&page&size — Page, нові спершу. */
 export interface GradebookAuditDto {
@@ -2490,8 +2521,9 @@ export interface GradebookAuditDto {
   op: GradebookAuditOp;
   columnId: Nullable<Uuid>;
   studentId: Nullable<Uuid>;
-  before: Nullable<GradebookEntrySnapshot>;
-  after: Nullable<GradebookEntrySnapshot>;
+  /** Значення клітинки для CREATE, UPDATE, DELETE (`isCellAudit`); для інших `op` — `GradebookAuditDetails`. */
+  before: Nullable<GradebookEntrySnapshot | GradebookAuditDetails>;
+  after: Nullable<GradebookEntrySnapshot | GradebookAuditDetails>;
   reason: Nullable<string>;
   source: Nullable<GradebookEntrySource>;
 }

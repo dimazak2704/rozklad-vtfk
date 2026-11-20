@@ -78,6 +78,20 @@ describe('клітинка', () => {
     expect(cellScope(late, testColumn(9))).toBe('ok');
     expect(cellScope(late, testColumn(10))).toBe('not-member');
 
+    // академвідпустка між двома періодами: у проміжку клітинки сірі, хоч memberFrom..memberTo її покриває
+    const returned = testStudent(2, {
+      memberFrom: '2026-09-01',
+      memberTo: null,
+      memberships: [
+        { from: '2026-09-01', to: '2026-09-04' },
+        { from: '2026-09-08', to: null },
+      ],
+    });
+    expect(cellScope(returned, testColumn(3))).toBe('ok');
+    expect(cellScope(returned, testColumn(4))).toBe('not-member');
+    expect(cellScope(returned, testColumn(6))).toBe('not-member');
+    expect(cellScope(returned, testColumn(7))).toBe('ok');
+
     const first = testStudent(1, { subgroups: [{ number: 1, validFrom: '2026-09-01', validTo: null }] });
     expect(cellScope(first, testColumn(0, { subgroupNumber: 1 }))).toBe('ok');
     expect(cellScope(first, testColumn(0, { subgroupNumber: 2 }))).toBe('other-subgroup');

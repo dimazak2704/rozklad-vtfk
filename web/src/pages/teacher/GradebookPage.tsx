@@ -172,24 +172,31 @@ export default function GradebookPage() {
     onWrite({ ...plan, label: planLabel(verb, plan.changes.length), source: 'GRID' });
   };
 
-  const onStudentLabel = async (labelId: Uuid, assignmentId: Uuid | null) => {
+  const onStudentLabel = (labelId: Uuid, assignmentId: Uuid | null) => {
     if (!activeRow || !data) return;
+    const row = activeRow;
     const label = data.labels.find((l) => l.id === labelId);
-    try {
-      if (assignmentId) {
-        const current = data.studentLabels.find((l) => l.id === assignmentId);
-        await deleteStudentLabel.mutateAsync({ id: assignmentId, version: current?.version ?? 0, reason: writer.reason });
-        notify.success(`Мітку «${label?.name ?? ''}» знято: ${activeRow.student.shortName}`);
-      } else {
-        await createStudentLabel.mutateAsync({ studentId: activeRow.student.id, labelId, reason: writer.reason });
-        notify.success(`${activeRow.student.shortName}: мітка «${label?.name ?? ''}»`);
-      }
-    } catch (error) {
-      notify.error(error, 'Мітку не змінено');
-    }
+    writer.withReason((reason) => {
+      void (async () => {
+        try {
+          if (assignmentId) {
+            const current = data.studentLabels.find((l) => l.id === assignmentId);
+            await deleteStudentLabel.mutateAsync({ id: assignmentId, version: current?.version ?? 0, reason });
+            notify.success(`Мітку «${label?.name ?? ''}» знято: ${row.student.shortName}`);
+          } else {
+            await createStudentLabel.mutateAsync({ studentId: row.student.id, labelId, reason });
+            notify.success(`${row.student.shortName}: мітка «${label?.name ?? ''}»`);
+          }
+        } catch (error) {
+          notify.error(error, 'Мітку не змінено');
+        }
+      })();
+    });
   };
 
-  const onDeleteColumn = async (column: GradebookColumnDto) => {
+  const onDeleteColumn = (column: GradebookColumnDto) => writer.withReason((reason) => void confirmDeleteColumn(column, reason));
+
+  const confirmDeleteColumn = async (column: GradebookColumnDto, reason: string | null) => {
     const withEntries = column.entryCount > 0;
     await confirm({
       title: 'Видалити стовпець?',
@@ -200,7 +207,7 @@ export default function GradebookPage() {
       tone: 'danger',
       confirmLabel: withEntries ? 'Видалити разом з оцінками' : 'Видалити',
       onConfirm: async () => {
-        await deleteColumn.mutateAsync({ columnId: column.id, version: column.version, withEntries });
+        await deleteColumn.mutateAsync({ columnId: column.id, version: column.version, withEntries, reason });
         notify.success(`Стовпець «${columnTitle(column)}» видалено`);
       },
     });
@@ -223,9 +230,11 @@ export default function GradebookPage() {
   const more: MoreMenuItem[] = [
     ...(canEditColumns && canEdit
       ? [
-          { label: 'Додати стовпець', onSelect: () => setColumnDialog({ column: null }) },
-          ...(customColumn ? [{ label: `Змінити «${customColumn.shortTitle ?? customColumn.title ?? ''}»`, onSelect: () => setColumnDialog({ column: customColumn }) }] : []),
-          ...(deletable ? [{ label: 'Видалити стовпець…', tone: 'danger' as const, onSelect: () => void onDeleteColumn(deletable) }] : []),
+          { label: 'Додати стовпець', onSelect: () => writer.withReason(() => setColumnDialog({ column: null })) },
+          ...(customColumn
+            ? [{ label: `Змінити «${customColumn.shortTitle ?? customColumn.title ?? ''}»`, onSelect: () => writer.withReason(() => setColumnDialog({ column: customColumn })) }]
+            : []),
+          ...(deletable ? [{ label: 'Видалити стовпець…', tone: 'danger' as const, onSelect: () => onDeleteColumn(deletable) }] : []),
         ]
       : []),
     { label: exporting ? 'Завантажуємо CSV…' : 'Завантажити CSV', onSelect: () => void onExport(), disabled: exporting, separatorBefore: canEditColumns && canEdit },
@@ -308,7 +317,7 @@ export default function GradebookPage() {
                     cellsLabelled={cellsLabelled}
                     student={activeRow ? { name: activeRow.student.shortName, assigned } : null}
                     onCellLabel={(labelId) => writeField({ labelId }, labelId ? 'Позначено' : 'Знято мітку з')}
-                    onStudentLabel={(labelId, assignment) => void onStudentLabel(labelId, assignment)}
+                    onStudentLabel={(labelId, assignment) => onStudentLabel(labelId, assignment)}
                   />
                 }
                 more={more}
@@ -381,6 +390,7 @@ export default function GradebookPage() {
               gradebook={data}
               column={columnDialog.column}
               defaultDate={activeColumn?.date ?? clock.date}
+              reason={writer.reason}
               open
               onOpenChange={(open) => (open ? undefined : setColumnDialog(null))}
               onSaved={(column) => notify.success(columnDialog.column ? `Стовпець «${column.title ?? ''}» змінено` : `Додано стовпець «${column.title ?? ''}»`)}

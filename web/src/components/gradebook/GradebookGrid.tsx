@@ -58,6 +58,7 @@ import {
   initialColumn,
   isFutureColumn,
   nextPosition,
+  fromOrder,
   originText,
   SCOPE_TEXT,
   shortDate,
@@ -700,7 +701,7 @@ interface PairHeaderProps {
 const PairHeader = memo(function PairHeader({ item, log, labels, active, highlighted, onFocus }: PairHeaderProps) {
   const { column, future } = item;
   const orphaned = column.state === 'ORPHANED';
-  const changed = column.lesson?.origin === 'CHANGE' && !orphaned;
+  const changed = fromOrder(column) && !orphaned;
   const label = column.labelId ? labels.get(column.labelId) : undefined;
   const position = { row: 0, col: item.index };
   const states = [orphaned ? 'пари вже немає' : null, future ? 'пара ще попереду' : null, changed ? originText(column)?.toLowerCase() : null]

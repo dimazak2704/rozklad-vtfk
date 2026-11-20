@@ -40,6 +40,9 @@ async function cellIds(pos: string) {
   return { gradebook, column: gridColumns(gradebook.columns, 0)[col], student: gridStudents(gradebook.students, 0)[row - 1] };
 }
 
+// повна сторінка з сіткою 25 × 30+ і мок-сервером: у паралельному прогоні всього набору тест іде довше за типові 5 с
+vi.setConfig({ testTimeout: 20_000 });
+
 beforeEach(() => {
   // шторка історії (vaul) захоплює вказівник, jsdom цього не вміє
   Element.prototype.setPointerCapture ??= () => undefined;
@@ -239,6 +242,8 @@ describe('Журнал: редагування з сервером', () => {
     await user.click(screen.getByRole('button', { name: 'Ще дії з журналом' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Змінити «К2»' }));
     const edit = await screen.findByRole('dialog', { name: 'Стовпець «Контрольна 2»' });
+    // вид після створення не змінюється (core відповідає 400 на kind)
+    expect(within(edit).getByRole('combobox', { name: /Вид/ })).toBeDisabled();
     const title = within(edit).getByRole('textbox', { name: /Назва/ });
     await user.clear(title);
     await user.type(title, 'Контрольна робота 2');
@@ -267,6 +272,53 @@ describe('Журнал: редагування з сервером', () => {
     await saved();
     const history = await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${demoGradebookId('СТП')}/history`);
     expect(history.items[0]?.reason).toBe('Виправлення за заявою');
+  });
+
+  it('адміністратор додає стовпець лише з причиною: спершу причина, потім діалог стовпця', async () => {
+    setMockGradebookViewer({ teacherId: null, admin: true });
+    const user = userEvent.setup();
+    renderGradebook();
+    const { grid } = await startCell();
+    await user.click(screen.getByRole('button', { name: 'Ще дії з журналом' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Додати стовпець' }));
+    const reasonDialog = await screen.findByRole('dialog', { name: 'Причина змін' });
+    await user.type(within(reasonDialog).getByRole('textbox', { name: /Причина/ }), 'Заявка викладача');
+    await user.click(within(reasonDialog).getByRole('button', { name: 'Записати' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Новий стовпець' });
+    await user.type(within(dialog).getByRole('textbox', { name: /Назва/ }), 'Модуль 2');
+    await user.click(within(dialog).getByRole('button', { name: 'Додати стовпець' }));
+    await within(grid).findByRole('button', { name: /^Модуль 2 \(/ });
+    const history = await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${demoGradebookId('СТП')}/history`);
+    expect(history.items[0]).toMatchObject({ op: 'CONFIG', reason: 'Заявка викладача', after: { title: 'Модуль 2' } });
+  });
+
+  it('адміністратор повертає значення з історії з причиною, яку питає сама панель', async () => {
+    setMockGradebookViewer({ teacherId: null, admin: true });
+    const user = userEvent.setup();
+    renderGradebook();
+    const { cell, pos } = await startCell();
+    const { gradebook, column, student } = await cellIds(pos);
+    const target = { columnId: column?.id as string, studentId: student?.student.id as string };
+    for (const grade of [6, 9]) {
+      await api.post<GradebookEntryBatchResponse>(`/me/journal/gradebooks/${gradebook.gradebook.id}/entries/batch`, {
+        atomic: true,
+        source: 'GRID',
+        reason: 'Перенесення з паперу',
+        ops: [{ opId: crypto.randomUUID(), ...target, grade }],
+      });
+    }
+    await user.click(cell);
+    await user.click(screen.getByRole('button', { name: 'Історія клітинки' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Історія клітинки' });
+    const rows = await within(drawer).findAllByRole('listitem');
+    const restore = within(rows[0] as HTMLElement).getByRole('button', { name: 'Повернути це значення: 6' });
+    expect(restore).toBeDisabled();
+    await user.type(within(drawer).getByRole('textbox', { name: /Причина змін/ }), 'Помилка під час перенесення');
+    await user.click(restore);
+    await waitFor(async () => {
+      const history = await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${gradebook.gradebook.id}/history`, target);
+      expect(history.items[0]).toMatchObject({ reason: 'Помилка під час перенесення', after: { grade: 6 } });
+    });
   });
 
   it('куратор: без панелі дій, сітка лише для читання, набір нічого не відкриває', async () => {

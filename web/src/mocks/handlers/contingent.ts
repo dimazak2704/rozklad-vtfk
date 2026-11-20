@@ -273,6 +273,13 @@ export function groupMembers(groupId: Uuid, from: IsoDate, to: IsoDate): GroupMe
   return [...byStudent.values()].sort((a, b) => compareStudents(a.student, b.student));
 }
 
+/** Періоди студента в групі, що перетинають [from, to], за датою (`memberships` рядка журналу). */
+export function groupSpans(studentId: Uuid, groupId: Uuid, from: IsoDate, to: IsoDate): Array<{ from: IsoDate; to: IsoDate | null }> {
+  return membershipsOf(studentId)
+    .filter((m) => m.group.id === groupId && overlaps(m.validFrom, m.validTo, from, to))
+    .map((m) => ({ from: m.validFrom, to: m.validTo }));
+}
+
 /** Чи навчався студент у групі в цей день. */
 export function isMemberOn(studentId: Uuid, groupId: Uuid, date: IsoDate): boolean {
   return membershipsOf(studentId).some((m) => m.group.id === groupId && covers(m.validFrom, m.validTo, date));

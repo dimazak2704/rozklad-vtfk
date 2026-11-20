@@ -2,7 +2,7 @@ import type { GradebookColumnDto, GradebookLabelDto, GradebookLessonLogDto, Uuid
 import { lessonKindShown } from '@/lib/labels';
 import { formatTeacherName } from '@/lib/teacher-name';
 import { cn } from '@/lib/cn';
-import { columnTitle, COLUMN_KIND_LABEL, originText, READ_ONLY_REASON_TEXT, shortDate, tokenText } from './grid-model';
+import { columnTitle, COLUMN_KIND_LABEL, fromOrder, originText, READ_ONLY_REASON_TEXT, shortDate, tokenText } from './grid-model';
 
 interface ColumnDetailsProps {
   column: GradebookColumnDto;
@@ -38,7 +38,7 @@ export function ColumnDetails({ column, future, log, labels, className }: Column
       {facts.length > 0 ? <p className="text-secondary">{facts.join(' · ')}</p> : null}
       {origin || lesson?.teacher ? (
         <p className="text-secondary">
-          {origin ? <span className={cn(lesson?.origin === 'CHANGE' && 'font-[650] text-change')}>{origin}</span> : null}
+          {origin ? <span className={cn(fromOrder(column) && 'font-[650] text-change')}>{origin}</span> : null}
           {origin && lesson?.teacher ? ' · ' : null}
           {lesson?.teacher ? formatTeacherName(lesson.teacher, 'grid') : null}
         </p>

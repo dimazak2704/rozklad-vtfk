@@ -61,7 +61,17 @@ describe('списки журналів', () => {
     const all = await api.get<GradebookSummaryDto[]>('/admin/journal/gradebooks', { semesterId: ACTIVE_SEMESTER.id, groupId: groupNamed('4КІ1').id });
     expect(all.length).toBeGreaterThan(10);
     expect(all.find((g) => g.discipline.shortName === 'Ін.мова')).toMatchObject({ split: true, subgroups: [1, 2], role: 'ADMIN', studentCount: 25 });
-    expect((await failure(api.get('/me/journal/gradebooks'))).fieldErrors()).toEqual({ semesterId: 'Обовʼязковий параметр' });
+    // як у core: без semesterId — активний семестр; без повʼязаного викладача «моїх» журналів немає
+    expect(await api.get<GradebookSummaryDto[]>('/me/journal/gradebooks')).toEqual(mine);
+    setMockGradebookViewer({ teacherId: null, admin: true });
+    expect(await api.get<GradebookSummaryDto[]>('/me/journal/gradebooks')).toEqual([]);
+  });
+
+  it('адміністратор, який ще й заміна, у самому журналі — ADMIN (порядок ролей core: OWNER, ADMIN, SUBSTITUTE, CURATOR)', async () => {
+    const km = await load(demoGradebookId('КМ'));
+    expect(km.gradebook.role).toBe('ADMIN');
+    expect(km.writeNeedsReason).toBe(true);
+    expect(km.columns.length).toBeGreaterThan(1);
   });
 
   it('куратор бачить усі журнали групи лише для читання; сторонній викладач — 403', async () => {
@@ -88,12 +98,15 @@ describe('GET /api/me/journal/gradebooks/{id}', () => {
 
     const orphan = gradebook.columns.filter((c) => c.state === 'ORPHANED');
     expect(orphan).toHaveLength(1);
-    expect(orphan[0]).toMatchObject({ date: '2026-10-13', writable: false, readOnlyReason: 'COLUMN_ORPHANED', lesson: { lessonId: null, changeKind: 'CANCEL' } });
+    // як у core: стовпець без пари зберігає знімок пари, зникає лише урок
+    expect(orphan[0]).toMatchObject({ date: '2026-10-13', writable: false, readOnlyReason: 'COLUMN_ORPHANED', lesson: { lessonId: null, origin: 'TEMPLATE', changeKind: null } });
     expect(orphan[0]?.entryCount).toBeGreaterThan(0);
     expect(gradebook.gradebook.orphanedCount).toBe(1);
 
     expect(lessonAt(gradebook, '2026-10-27')).toMatchObject({ pair: 4, startsAt: '12:10', movedFrom: { date: '2026-10-27', pair: 3 }, lesson: { changeKind: 'SWAP' } });
-    expect(lessonAt(gradebook, '2026-11-11')).toMatchObject({ pair: 4, lesson: { origin: 'CHANGE', changeKind: 'ADDITIONAL' } });
+    expect(lessonAt(gradebook, '2026-11-11')).toMatchObject({ pair: 4, lesson: { origin: 'ADDITIONAL', changeKind: 'ADDITIONAL' } });
+    // студент без перерв: один період навчання
+    expect(gradebook.students.find((s) => s.student.id === steady(gradebook))?.memberships).toEqual([{ from: ACTIVE_SEMESTER.startsOn, to: null }]);
     expect(gradebook.columns.find((c) => c.kind === 'MODULE')).toMatchObject({ title: 'Модуль 1', shortTitle: 'М1', pair: null, writable: true });
 
     // минула пара — можна писати, майбутня — ще ні
@@ -224,7 +237,7 @@ describe('POST …/entries/batch', () => {
     expect((await failure(batch(id, many))).fieldErrors()).toEqual({ ops: 'Не більше 500 дій за раз' });
     setMockGradebookViewer({ teacherId: null, admin: true });
     expect((await failure(batch(id, [op({ columnId: 'c', studentId: 's', grade: 5 })]))).fieldErrors()).toEqual({
-      reason: 'Адміністратор вносить зміни лише з причиною',
+      reason: 'Адміністратор вносить зміни лише з причиною.',
     });
   });
 
@@ -245,6 +258,7 @@ describe('POST …/entries/batch', () => {
 
 describe('заміна (SUBSTITUTE)', () => {
   it('бачить лише свій стовпець і пише в нього 14 днів після пари', async () => {
+    setMockGradebookViewer({ teacherId: teacherNamed('Кренцін').id, admin: false });
     const id = demoGradebookId('КМ');
     const gradebook = await load(id);
     expect(gradebook.gradebook.role).toBe('SUBSTITUTE');
@@ -318,17 +332,42 @@ describe('власні стовпці', () => {
     await batch(STP(), [op({ columnId: created.id, studentId: steady(gradebook), grade: 9 })]);
     const blocked = await failure(api.delete(`${columns()}/${created.id}`));
     expect(blocked).toMatchObject({ status: 409, code: 'COLUMN_HAS_ENTRIES' });
+    // як у core: розширення `entries` — скільки клітинок у стовпці
+    const raw = await fetch(new URL(apiPath(`${columns()}/${created.id}`), window.location.origin), { method: 'DELETE' });
+    expect(((await raw.json()) as { entries: number }).entries).toBe(1);
+    // вид стовпця після створення не змінюється (400 на kind)
+    expect((await failure(api.put(`${columns()}/${created.id}`, { kind: 'MODULE', title: 'КР 1', date: '2026-11-03', version: 1 }))).fieldErrors()).toEqual({
+      kind: 'Вид стовпця не змінюється: створіть новий стовпець.',
+    });
     await api.delete(`${columns()}/${created.id}`, { query: { withEntries: true } });
     const after = await load(STP());
     expect(after.columns.some((c) => c.id === created.id)).toBe(false);
     expect(after.entries.some((e) => e.columnId === created.id)).toBe(false);
-    const [audit] = (await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${STP()}/history`, { columnId: created.id })).items;
-    expect(audit?.op).toBe('DELETE_COLUMN');
+    const audits = (await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${STP()}/history`, { columnId: created.id })).items;
+    expect(audits.map((a) => a.op)).toEqual(['DELETE_COLUMN', 'CREATE', 'CONFIG', 'CONFIG']);
+    expect(audits[0]?.before).toMatchObject({ kind: 'CONTROL', title: 'КР 1', entries: [{ grade: 9 }] });
   });
 
-  it('стовпець пари вручну не створити й не видалити; стовпець без пари — можна', async () => {
-    const lesson = await failure(api.post(columns(), { kind: 'LESSON', title: 'Пара', date: '2026-11-03' }));
-    expect(lesson.fieldErrors()).toEqual({ kind: 'Стовпці пар створює розклад: оберіть інший вид' });
+  it('адміністратор змінює стовпці лише з причиною; вона в аудиті', async () => {
+    setMockGradebookViewer({ teacherId: null, admin: true });
+    const body = { kind: 'MODULE', title: 'Модуль 2', date: '2026-11-05' };
+    expect((await failure(api.post(columns(), body))).fieldErrors()).toEqual({ reason: 'Адміністратор вносить зміни лише з причиною.' });
+    const created = await api.post<GradebookColumnDto>(columns(), { ...body, reason: 'Заявка викладача' });
+    expect((await failure(api.delete(`${columns()}/${created.id}`))).fieldErrors()).toEqual({ reason: 'Адміністратор вносить зміни лише з причиною.' });
+    await api.delete(`${columns()}/${created.id}`, { query: { reason: 'Помилково додано' } });
+    const audits = (await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${STP()}/history`, { columnId: created.id })).items;
+    expect(audits.map((a) => [a.op, a.actor, a.reason])).toEqual([
+      ['CONFIG', 'Адміністратор', 'Помилково додано'],
+      ['CONFIG', 'Адміністратор', 'Заявка викладача'],
+    ]);
+  });
+
+  it('стовпець пари вручну не створити й не видалити; КП — фаза 1b; стовпець без пари — можна', async () => {
+    expect(await failure(api.post(columns(), { kind: 'LESSON', title: 'Пара', date: '2026-11-03' }))).toMatchObject({ status: 422, code: 'COLUMN_NOT_CUSTOM' });
+    expect(await failure(api.post(columns(), { kind: 'CONTROL_PERIOD', title: 'КП 1', date: '2026-11-03' }))).toMatchObject({
+      status: 422,
+      code: 'COLUMN_KIND_NOT_SUPPORTED',
+    });
     const gradebook = await load(STP());
     expect(await failure(api.delete(`${columns()}/${lessonAt(gradebook, '2026-11-10').id}`))).toMatchObject({ status: 422, code: 'COLUMN_NOT_CUSTOM' });
     const orphan = gradebook.columns.find((c) => c.state === 'ORPHANED') as GradebookColumnDto;
@@ -417,6 +456,29 @@ describe('мітки студентів, повернення значення, 
     const after = await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${STP()}/history`, { columnId: column.id, studentId });
     expect(after.items).toHaveLength(history.items.length + 1);
     expect((await failure(api.post(`/me/journal/gradebooks/${STP()}/history/unknown/restore`, {}))).status).toBe(404);
+    // зміну налаштувань (не клітинки) не відновити — 422, як у core
+    const label = await api.post<GradebookStudentLabelDto>(`/me/journal/gradebooks/${STP()}/student-labels`, { studentId, labelId: LABEL_REMOTE_ID });
+    const config = (await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${STP()}/history`, { studentId })).items.find(
+      (a) => a.op === 'CONFIG' && (a.after as Record<string, unknown> | null)?.studentLabelId === label.id,
+    ) as GradebookAuditDto;
+    expect(await failure(api.post(`/me/journal/gradebooks/${STP()}/history/${config.id}/restore`, {}))).toMatchObject({
+      status: 422,
+      code: 'AUDIT_NOT_RESTORABLE',
+    });
+  });
+
+  it('повернення, яке порушує правила, — 422 GRADEBOOK_BATCH_REJECTED з results (атомарний пакет core)', async () => {
+    const gradebook = await load(STP());
+    const column = lessonAt(gradebook, '2026-11-10');
+    const studentId = steady(gradebook);
+    await batch(STP(), [op({ columnId: column.id, studentId, markCode: 'доп' })]);
+    await batch(STP(), [op({ columnId: column.id, studentId, markCode: 'н' })]);
+    const change = (await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${STP()}/history`, { columnId: column.id, studentId })).items[0] as GradebookAuditDto;
+    // позначки «доп» більше немає серед моїх: повернути її не можна
+    setMockGradebookViewer({ teacherId: null, admin: true });
+    const error = await failure(api.post(`/me/journal/gradebooks/${STP()}/history/${change.id}/restore`, { reason: 'Перевірка' }));
+    expect(error).toMatchObject({ status: 422, code: 'GRADEBOOK_BATCH_REJECTED' });
+    expect(error.batchResults[0]?.problem?.code).toBe('MARK_UNKNOWN');
   });
 
   it('CSV: BOM, «;», шапка з датами й парами, клітинка «8 в»', async () => {

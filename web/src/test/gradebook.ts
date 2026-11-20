@@ -68,6 +68,8 @@ export function testColumn(index: number, overrides: Partial<GradebookColumnDto>
 
 export function testStudent(index: number, overrides: Partial<GradebookStudentDto> = {}): GradebookStudentDto {
   const number = String(index + 1).padStart(2, '0');
+  const memberFrom = overrides.memberFrom ?? '2026-09-01';
+  const memberTo = overrides.memberTo ?? null;
   return {
     student: {
       id: `student-${index}`,
@@ -78,8 +80,9 @@ export function testStudent(index: number, overrides: Partial<GradebookStudentDt
       shortName: `Студент${number} І. П.`,
     },
     position: index + 1,
-    memberFrom: '2026-09-01',
-    memberTo: null,
+    memberFrom,
+    memberTo,
+    memberships: [{ from: memberFrom, to: memberTo }],
     status: 'STUDYING',
     subgroups: [],
     ...overrides,

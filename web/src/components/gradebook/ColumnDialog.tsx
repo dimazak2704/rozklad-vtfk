@@ -32,13 +32,15 @@ interface ColumnDialogProps {
   column: GradebookColumnDto | null;
   /** Дата нового стовпця: біля стовпця у фокусі. */
   defaultDate: IsoDate;
+  /** Причина адміністратора (`writeNeedsReason`): сторінка питає її до відкриття діалогу. */
+  reason?: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved?: (column: GradebookColumnDto) => void;
 }
 
 /** Власний стовпець журналу: модуль, контрольна, лабораторна, курсовий проєкт чи інший; стоїть після пар свого дня. */
-export function ColumnDialog({ gradebook, column, defaultDate, open, onOpenChange, onSaved }: ColumnDialogProps) {
+export function ColumnDialog({ gradebook, column, defaultDate, reason = null, open, onOpenChange, onSaved }: ColumnDialogProps) {
   const formId = useId();
   const save = useSaveGradebookColumn(gradebook.gradebook.id);
   const [formError, setFormError] = useState<string | null>(null);
@@ -69,6 +71,7 @@ export function ColumnDialog({ gradebook, column, defaultDate, open, onOpenChang
       labelId: values.labelId || null,
       countsInAverage: values.countsInAverage,
       ...(column ? { version: column.version } : {}),
+      ...(gradebook.writeNeedsReason ? { reason } : {}),
     };
     try {
       const saved = await save.mutateAsync({ columnId: column?.id ?? null, body });
@@ -93,7 +96,13 @@ export function ColumnDialog({ gradebook, column, defaultDate, open, onOpenChang
     >
       <form id={formId} noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
         <FormAlert message={formError} />
-        <Field label="Вид" required error={errors.kind?.message}>
+        <Field
+          label="Вид"
+          required
+          error={errors.kind?.message}
+          hint={column ? 'Вид не змінюється: для іншого виду створіть новий стовпець.' : undefined}
+          disabled={column !== null}
+        >
           <Controller
             control={form.control}
             name="kind"
@@ -101,6 +110,7 @@ export function ColumnDialog({ gradebook, column, defaultDate, open, onOpenChang
               <Select<CustomKind>
                 value={field.value}
                 onValueChange={field.onChange}
+                disabled={column !== null}
                 options={CUSTOM_COLUMN_KINDS.map((kind) => ({ value: kind, label: COLUMN_KIND_LABEL[kind] }))}
               />
             )}

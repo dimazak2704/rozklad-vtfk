@@ -132,10 +132,14 @@ export function gridStudents(students: readonly GradebookStudentDto[], filter: S
 export type CellScope = 'ok' | 'other-subgroup' | 'not-member';
 
 export function cellScope(row: GradebookStudentDto, column: GradebookColumnDto): CellScope {
-  if (compareIsoDates(column.date, row.memberFrom) < 0) return 'not-member';
-  if (row.memberTo !== null && compareIsoDates(column.date, row.memberTo) > 0) return 'not-member';
+  if (!memberOn(row, column.date)) return 'not-member';
   if (column.subgroupNumber > 0 && subgroupOn(row.subgroups, column.date) !== column.subgroupNumber) return 'other-subgroup';
   return 'ok';
+}
+
+/** Чи був студент у групі в цей день: між періодами (академвідпустка, переведення туди й назад) — ні. */
+export function memberOn(row: GradebookStudentDto, date: string): boolean {
+  return row.memberships.some((span) => compareIsoDates(date, span.from) >= 0 && (span.to === null || compareIsoDates(date, span.to) <= 0));
 }
 
 export const SCOPE_TEXT: Record<Exclude<CellScope, 'ok'>, string> = {
@@ -206,6 +210,11 @@ export function cellAriaLabel({ student, column, entry, scope, future, marks, la
 }
 
 // ───────────────────────── Стовпець словами ─────────────────────────
+
+/** Пара з розпорядження (заміна, перенесення, додаткова, блок), а не з шаблону розкладу. */
+export function fromOrder(column: GradebookColumnDto): boolean {
+  return column.lesson !== null && column.lesson.origin !== 'TEMPLATE';
+}
 
 /** Звідки пара: за розкладом чи за розпорядженням (яким саме). */
 export function originText(column: GradebookColumnDto): string | null {

@@ -3,7 +3,8 @@
  * цілком, пакетний запис клітинок з результатом кожної дії, власні стовпці, аудит, поділ на підгрупи.
  *
  * Ендпоінти — `/api/me/journal/**` (так їх називає бекенд), але в коді вебу це «gradebook» (§11.12).
- * Типи — блок «Диплом» у types.ts; бекенд пишеться паралельно, тож вони @inferred з дизайну.
+ * Типи — блок «Диплом» у types.ts, як у core (docs/modules/journal.md). Запис від ADMIN (`writeNeedsReason`) скрізь
+ * потребує `reason` — у тілі чи в `?reason` для DELETE, інакше 400 на `reason`.
  */
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from './client';
@@ -18,6 +19,7 @@ import type {
   GradebookEntryBatchResponse,
   GradebookEntryDto,
   GradebookEntryOpResult,
+  GradebookEntrySnapshot,
   GradebookLabelDto,
   GradebookLabelRequest,
   GradebookMarkDto,
@@ -80,6 +82,12 @@ export function useGradebookHistory(id: Uuid | null | undefined, query: Gradeboo
     queryFn: ({ signal }) => api.get<Page<GradebookAuditDto>>(`${base(id as Uuid)}/history`, { ...query }, { signal }),
     enabled: Boolean(id),
   });
+}
+
+/** Значення клітинки «до» і «після» в аудиті (CREATE, UPDATE, DELETE); для інших дій — null (інша форма). */
+export function cellAuditValues(row: GradebookAuditDto): { before: GradebookEntrySnapshot | null; after: GradebookEntrySnapshot | null } | null {
+  if (row.op !== 'CREATE' && row.op !== 'UPDATE' && row.op !== 'DELETE') return null;
+  return { before: (row.before as GradebookEntrySnapshot | null) ?? null, after: (row.after as GradebookEntrySnapshot | null) ?? null };
 }
 
 /** Ключ клітинки в мапі: стовпець + студент. */
@@ -147,12 +155,14 @@ export function useSaveGradebookColumn(gradebookId: Uuid) {
   });
 }
 
-/** Видалити стовпець; з оцінками — лише з `withEntries` (інакше 409 `COLUMN_HAS_ENTRIES`). */
+/** Видалити стовпець; з оцінками — лише з `withEntries` (інакше 409 `COLUMN_HAS_ENTRIES` з `entries`). */
 export function useDeleteGradebookColumn(gradebookId: Uuid) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ columnId, version, withEntries }: { columnId: Uuid; version: number; withEntries?: boolean }) =>
-      api.delete(`${base(gradebookId)}/columns/${columnId}`, { query: { version, withEntries: withEntries || undefined } }),
+    mutationFn: ({ columnId, version, withEntries, reason }: { columnId: Uuid; version: number; withEntries?: boolean; reason?: string | null }) =>
+      api.delete(`${base(gradebookId)}/columns/${columnId}`, {
+        query: { version, withEntries: withEntries || undefined, reason: reason || undefined },
+      }),
     onSuccess: () => invalidateGradebook(queryClient, gradebookId),
   });
 }

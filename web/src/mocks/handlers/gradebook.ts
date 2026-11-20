@@ -48,7 +48,7 @@ import type {
 import { addDays, compareIsoDates, isIsoDate, kyivClock, timeToMinutes } from '@/lib/date';
 import { ACTIVE_SEMESTER, bellSlots, findGroup, groupNamed, lessonsOn, teacherNamed, teacherRef, TEMPLATE_LESSONS } from '../fixtures';
 import { mockId } from '../ids';
-import { apiPath, badRequest, notFound, paginate, problem, readJson, requiredParam } from '../kit';
+import { apiPath, badRequest, notFound, paginate, problem, readJson } from '../kit';
 import { createMockStore } from '../store';
 import {
   assignSubgroups,
@@ -58,6 +58,7 @@ import {
   effectiveSubgroups,
   findStudent,
   groupMembers,
+  groupSpans,
   isMemberOn,
   studentStatus,
   subgroupOn,
@@ -75,7 +76,11 @@ export const GRADE_MAX = 12;
 export const SUBSTITUTE_ACCESS_DAYS = 14;
 export const BATCH_MAX_OPS = 500;
 const COMMENT_MAX = 500;
-const TITLE_MAX = 60;
+/** Межі власного стовпця, як `ColumnRequest` у core. */
+const TITLE_MAX = 100;
+const SHORT_TITLE_MAX = 20;
+/** Повідомлення core (`GradebookDtos.REASON_REQUIRED`), коли ADMIN пише без причини. */
+const REASON_REQUIRED = 'Адміністратор вносить зміни лише з причиною.';
 /** Власні стовпці стоять після пар свого дня. */
 const CUSTOM_POSITION_BASE = 100;
 
@@ -265,9 +270,9 @@ function applyChange(column: StoredColumn, change: DemoChange): void {
   const lesson = column.lesson;
   if (!lesson) return;
   if (change.kind === 'CANCEL') {
-    // пари немає, а оцінки є: стовпець лишається без пари (§4)
+    // пари немає, а оцінки є: стовпець лишається без пари (§4). Як у core: знімок пари той самий, зник лише урок
     column.state = 'ORPHANED';
-    column.lesson = { ...lesson, lessonId: null, origin: 'CHANGE', changeId, changeKind: 'CANCEL' };
+    column.lesson = { ...lesson, lessonId: null };
   } else if (change.kind === 'SWAP' && change.toPair !== undefined) {
     column.movedFrom = { date: column.date, pair: column.pair as number };
     column.pair = change.toPair;
@@ -323,7 +328,7 @@ function buildTemplates(): GradebookTemplate[] {
           title: null,
           shortTitle: null,
           position: DEMO.additional.pair,
-          lesson: { lessonId: mockId('lesson', changeId), origin: 'CHANGE', lessonKind: 'MIXED', teacher: KRENTSIN, online: false, changeId, changeKind: 'ADDITIONAL' },
+          lesson: { lessonId: mockId('lesson', changeId), origin: 'ADDITIONAL', lessonKind: 'MIXED', teacher: KRENTSIN, online: false, changeId, changeKind: 'ADDITIONAL' },
           movedFrom: null,
           labelId: null,
           countsInAverage: true,
@@ -518,17 +523,22 @@ export function demoGradebookId(disciplineShortName: string): Uuid {
 
 // ───────────────────────── Доступ ─────────────────────────
 
-function roleOf(gradebook: StoredGradebook, viewer: MockGradebookViewer): GradebookRole | null {
+/**
+ * Роль як `GradebookAccess.roleOf` у core: OWNER, потім ADMIN, SUBSTITUTE, CURATOR. Адміністратор, який ще й
+ * заміна чи куратор, у журналі — ADMIN; список «мої журнали» (`admin: false`) показує його справжню роль.
+ */
+function roleOf(gradebook: StoredGradebook, viewer: MockGradebookViewer, admin = viewer.admin): GradebookRole | null {
   const teacherId = viewer.teacherId;
-  if (teacherId) {
-    if (gradebook.owners.some((t) => t.id === teacherId)) return 'OWNER';
-    const columns = [...gradebook.columns.values()];
-    const scheduled = columns.some((c) => c.state === 'ACTIVE' && c.lesson?.origin === 'TEMPLATE' && c.lesson.teacher?.id === teacherId);
-    if (scheduled) return 'OWNER';
-    if (columns.some((c) => c.lesson?.origin === 'CHANGE' && c.lesson.teacher?.id === teacherId)) return 'SUBSTITUTE';
-    if (findGroup(gradebook.group.id)?.curator?.id === teacherId) return 'CURATOR';
-  }
-  return viewer.admin ? 'ADMIN' : null;
+  const columns = [...gradebook.columns.values()];
+  const owner =
+    teacherId !== null &&
+    (gradebook.owners.some((t) => t.id === teacherId) ||
+      columns.some((c) => c.kind === 'LESSON' && c.state === 'ACTIVE' && c.lesson?.changeId === null && c.lesson.teacher?.id === teacherId));
+  if (owner) return 'OWNER';
+  if (admin) return 'ADMIN';
+  if (teacherId === null) return null;
+  if (columns.some((c) => c.kind === 'LESSON' && c.lesson?.changeId != null && c.lesson.teacher?.id === teacherId)) return 'SUBSTITUTE';
+  return findGroup(gradebook.group.id)?.curator?.id === teacherId ? 'CURATOR' : null;
 }
 
 function notOwner(detail: string): Response {
@@ -544,13 +554,14 @@ function access(id: Uuid): { gradebook: StoredGradebook; role: GradebookRole; vi
   return { gradebook, role, viewer };
 }
 
+/** Стовпець заміни — пара з розпорядження (`changeId`), яку веде цей викладач (`ownsAsSubstitute` у core). */
 const isOwnSubstituteColumn = (column: StoredColumn, viewer: MockGradebookViewer) =>
-  column.lesson?.origin === 'CHANGE' && column.lesson.teacher?.id === viewer.teacherId && viewer.teacherId !== null;
+  column.kind === 'LESSON' && column.lesson?.changeId != null && column.lesson.teacher?.id === viewer.teacherId && viewer.teacherId !== null;
 
-/** Стовпці, які бачить роль: заміна — лише свої (§11.2). */
+/** Стовпці, які бачить роль: заміна — лише свої (§11.2); приховані — лише власник і адміністратор. */
 function visibleColumns(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGradebookViewer): StoredColumn[] {
   return [...gradebook.columns.values()]
-    .filter((c) => c.state !== 'HIDDEN')
+    .filter((c) => c.state !== 'HIDDEN' || role === 'OWNER' || role === 'ADMIN')
     .filter((c) => role !== 'SUBSTITUTE' || isOwnSubstituteColumn(c, viewer))
     .sort((a, b) => compareIsoDates(a.date, b.date) || a.position - b.position || a.subgroupNumber - b.subgroupNumber);
 }
@@ -601,6 +612,7 @@ function gradebookStudents(gradebook: StoredGradebook): GradebookStudentDto[] {
     position: index + 1,
     memberFrom: member.memberFrom,
     memberTo: member.memberTo,
+    memberships: groupSpans(member.student.id, gradebook.group.id, ACTIVE_SEMESTER.startsOn, ACTIVE_SEMESTER.endsOn),
     status: studentStatus(member.student.id, kyivClock(mockNow()).date),
     subgroups: (spans?.get(member.student.id) ?? []).map(({ subgroupNumber, validFrom, validTo }) => ({ number: subgroupNumber, validFrom, validTo })),
   }));
@@ -677,7 +689,7 @@ function validateBatch(body: GradebookEntryBatchRequest, role: GradebookRole): v
       }
     });
   }
-  if (role === 'ADMIN' && !body.reason?.trim()) errors.push({ field: 'reason', message: 'Адміністратор вносить зміни лише з причиною' });
+  if (role === 'ADMIN' && !body.reason?.trim()) errors.push({ field: 'reason', message: REASON_REQUIRED });
   if (errors.length > 0) throw badRequest('Перевірте пакет змін.', errors);
 }
 
@@ -787,7 +799,7 @@ function runBatch(id: Uuid, body: GradebookEntryBatchRequest): Response {
     now,
     entries: new Map(gradebook.entries),
     spans: gradebook.split ? effectiveSubgroups(gradebook.semesterId, gradebook.group.id, gradebook.discipline.id) : null,
-    actor: role === 'ADMIN' ? 'Адміністратор' : (viewer.teacherId ? (teacherRefById(viewer.teacherId)?.shortName ?? 'Викладач') : 'Викладач'),
+    actor: actorOf(viewer),
   };
   const results: GradebookEntryOpResult[] = [];
   const audits: Array<{ op: GradebookEntryOp; before: StoredEntry | null; after: StoredEntry | null }> = [];
@@ -856,13 +868,86 @@ function requireEditor(role: GradebookRole): void {
   if (role !== 'OWNER' && role !== 'ADMIN') throw notOwner('Стовпці журналу змінює лише його власник.');
 }
 
+/** Мітку студента ставить власник чи адміністратор; мітку на всю групу — ще й куратор (припущення core). */
+function requireStudentLabelWriter(role: GradebookRole, wholeGroup: boolean): void {
+  if (role === 'OWNER' || role === 'ADMIN') return;
+  if (role === 'CURATOR' && wholeGroup) return;
+  throw notOwner(role === 'CURATOR' ? 'Куратор ставить лише мітки на всю групу.' : 'Це може лише власник журналу.');
+}
+
+/** Хто в аудиті: викладач облікового запису, без нього — «Адміністратор» (як `GradebookAccess.actor` у core). */
+function actorOf(viewer: MockGradebookViewer): string {
+  return (viewer.teacherId ? teacherRefById(viewer.teacherId)?.shortName : null) ?? 'Адміністратор';
+}
+
+/** ADMIN пише лише з причиною: 400 на `reason` (`EntryBatchService.requireReason` у core). */
+function requireReason(role: GradebookRole, reason: string | null | undefined): string | null {
+  const stripped = reason?.trim() || null;
+  if (role === 'ADMIN' && !stripped) throw badRequest('Перевірте запит.', [{ field: 'reason', message: REASON_REQUIRED }]);
+  return stripped;
+}
+
+/** Вид власного стовпця: LESSON створює розклад (422), КП — фаза 1b (422), як `requireCustomKind` у core. */
+function customKindProblem(kind: string): Response | null {
+  if (kind === 'LESSON') return notCustom();
+  if (kind === 'CONTROL_PERIOD') {
+    return problem({ status: 422, slug: 'business-rule', code: 'COLUMN_KIND_NOT_SUPPORTED', detail: 'Стовпці контрольного періоду зʼявляться у фазі 1b.' });
+  }
+  return null;
+}
+
+/** Опис стовпця в аудиті CONFIG / DELETE_COLUMN (`CustomColumnService.describe` у core). */
+function describeColumn(column: StoredColumn): Record<string, unknown> {
+  return {
+    kind: column.kind,
+    title: column.title,
+    shortTitle: column.shortTitle,
+    date: column.date,
+    pair: column.pair,
+    subgroup: column.subgroupNumber,
+    labelId: column.labelId,
+    countsInAverage: column.countsInAverage,
+  };
+}
+
+/** Опис мітки студента в аудиті CONFIG (`StudentLabelService.describe` у core). */
+function describeStudentLabel(label: GradebookStudentLabelDto): Record<string, unknown> {
+  return { studentLabelId: label.id, labelId: label.labelId, gradebookId: label.gradebookId, validFrom: label.validFrom, validTo: label.validTo };
+}
+
+/** Запис аудиту налаштувань: стовпець чи мітка студента. */
+function configAudit(
+  gradebook: StoredGradebook,
+  viewer: MockGradebookViewer,
+  columnId: Uuid | null,
+  before: Record<string, unknown> | null,
+  after: Record<string, unknown> | null,
+  reason: string | null,
+  op: 'CONFIG' | 'DELETE_COLUMN' = 'CONFIG',
+  studentId: Uuid | null = null,
+): void {
+  state().audit.push({
+    id: mockId('gradebook-audit', crypto.randomUUID()),
+    gradebookId: gradebook.id,
+    at: mockNow().toISOString(),
+    actor: actorOf(viewer),
+    op,
+    columnId,
+    studentId,
+    before,
+    after,
+    reason,
+    source: null,
+  });
+}
+
 function validateColumn(gradebook: StoredGradebook, body: GradebookColumnRequest): void {
   const errors: FieldErrorDto[] = [];
-  if (!CUSTOM_KINDS.includes(body.kind)) errors.push({ field: 'kind', message: 'Стовпці пар створює розклад: оберіть інший вид' });
+  if (!CUSTOM_KINDS.includes(body.kind)) errors.push({ field: 'kind', message: 'Оберіть вид стовпця' });
   const title = body.title?.trim() ?? '';
   if (title === '') errors.push({ field: 'title', message: 'Обовʼязкове поле' });
   else if (title.length > TITLE_MAX) errors.push({ field: 'title', message: `Не більше ${TITLE_MAX} символів` });
-  if ((body.shortTitle?.trim().length ?? 0) > 8) errors.push({ field: 'shortTitle', message: 'Не більше 8 символів' });
+  if ((body.shortTitle?.trim().length ?? 0) > SHORT_TITLE_MAX) errors.push({ field: 'shortTitle', message: `Не більше ${SHORT_TITLE_MAX} символів` });
   if (!isIsoDate(body.date) || compareIsoDates(body.date, ACTIVE_SEMESTER.startsOn) < 0 || compareIsoDates(body.date, ACTIVE_SEMESTER.endsOn) > 0) {
     errors.push({ field: 'date', message: 'Дата в межах семестру' });
   }
@@ -1060,21 +1145,23 @@ function deleteDictionaryItem(kind: 'mark' | 'label', id: Uuid, request: Request
 
 export const handlers = [
   http.get(apiPath('/me/journal/gradebooks'), ({ request }) => {
-    const semesterId = requiredParam(new URL(request.url), 'semesterId');
+    // без semesterId — активний семестр; без повʼязаного викладача — порожньо (як `GradebookReadService.mine`)
+    const semesterId = new URL(request.url).searchParams.get('semesterId') ?? ACTIVE_SEMESTER.id;
     const viewer = viewerStore.get();
+    if (!viewer.teacherId) return HttpResponse.json([]);
     const list = [...state().gradebooks.values()]
       .filter((g) => g.semesterId === semesterId)
       .flatMap((g) => {
-        const role = roleOf(g, viewer);
-        // «мої» журнали: власні, заміна, куратор; усі решта — у списку адміністратора
-        return role && role !== 'ADMIN' ? [summary(g, role, viewer)] : [];
+        // «мої» журнали: власні, заміна, куратор; права адміністратора тут не рахуються
+        const role = roleOf(g, viewer, false);
+        return role ? [summary(g, role, viewer)] : [];
       });
     return HttpResponse.json(list);
   }),
 
   http.get(apiPath('/admin/journal/gradebooks'), ({ request }) => {
     const url = new URL(request.url);
-    const semesterId = requiredParam(url, 'semesterId');
+    const semesterId = url.searchParams.get('semesterId') ?? ACTIVE_SEMESTER.id;
     const groupId = url.searchParams.get('groupId');
     const viewer = viewerStore.get();
     if (!viewer.admin) return problem({ status: 403, detail: 'Список усіх журналів бачить лише адміністратор.' });
@@ -1087,7 +1174,7 @@ export const handlers = [
   http.get(apiPath('/me/journal/gradebooks/:id'), ({ params, request }) => {
     const { gradebook, role, viewer } = access(String(params.id));
     const etag = etagOf(gradebook, role);
-    const headers = { ETag: etag, 'Cache-Control': 'private', Vary: 'Authorization' };
+    const headers = { ETag: etag, 'Cache-Control': 'no-cache, private', Vary: 'Authorization' };
     if (request.headers.get('If-None-Match') === etag) return new HttpResponse(null, { status: 304, headers });
     return HttpResponse.json(detail(gradebook, role, viewer), { headers });
   }),
@@ -1101,6 +1188,9 @@ export const handlers = [
     const { gradebook, role, viewer } = access(String(params.id));
     requireEditor(role);
     const body = await readJson<GradebookColumnRequest>(request);
+    const reason = requireReason(role, body.reason);
+    const kindProblem = customKindProblem(body.kind);
+    if (kindProblem) return kindProblem;
     validateColumn(gradebook, body);
     const sameDay = [...gradebook.columns.values()].filter((c) => c.kind !== 'LESSON' && c.date === body.date).length;
     const column: StoredColumn = {
@@ -1123,20 +1213,22 @@ export const handlers = [
     };
     gradebook.columns.set(column.id, column);
     bump(gradebook);
+    configAudit(gradebook, viewer, column.id, null, describeColumn(column), reason);
     return HttpResponse.json(toColumnDto(gradebook, column, role, viewer), { status: 201 });
   }),
 
   http.put(apiPath('/me/journal/gradebooks/:id/columns/:columnId'), async ({ params, request }) => {
     const { gradebook, role, viewer } = access(String(params.id));
     requireEditor(role);
+    const body = await readJson<GradebookColumnRequest>(request);
+    const reason = requireReason(role, body.reason);
     const current = getColumn(gradebook, String(params.columnId));
     if (current.kind === 'LESSON') return notCustom();
-    const body = await readJson<GradebookColumnRequest>(request);
-    if (body.version !== current.version) return staleData();
+    if (body.version != null && body.version !== current.version) return staleData();
+    if (body.kind !== current.kind) throw badRequest('Перевірте стовпець.', [{ field: 'kind', message: 'Вид стовпця не змінюється: створіть новий стовпець.' }]);
     validateColumn(gradebook, body);
     const next: StoredColumn = {
       ...current,
-      kind: body.kind,
       title: body.title.trim(),
       shortTitle: body.shortTitle?.trim() || null,
       date: body.date,
@@ -1147,16 +1239,18 @@ export const handlers = [
     };
     gradebook.columns.set(next.id, next);
     bump(gradebook);
+    configAudit(gradebook, viewer, next.id, describeColumn(current), describeColumn(next), reason);
     return HttpResponse.json(toColumnDto(gradebook, next, role, viewer));
   }),
 
   http.delete(apiPath('/me/journal/gradebooks/:id/columns/:columnId'), ({ params, request }) => {
     const { gradebook, role, viewer } = access(String(params.id));
     requireEditor(role);
+    const url = new URL(request.url);
+    const reason = requireReason(role, url.searchParams.get('reason'));
     const column = getColumn(gradebook, String(params.columnId));
     // стовпець пари видаляє лише синхронізація; без пари (ORPHANED) — власник
     if (column.kind === 'LESSON' && column.state === 'ACTIVE') return notCustom();
-    const url = new URL(request.url);
     const version = url.searchParams.get('version');
     if (version !== null && Number(version) !== column.version) return staleData();
     const entries = [...gradebook.entries.values()].filter((e) => e.columnId === column.id);
@@ -1165,27 +1259,18 @@ export const handlers = [
         status: 409,
         slug: 'conflict',
         code: 'COLUMN_HAS_ENTRIES',
-        detail: `У стовпці ${entries.length} заповнених клітинок.`,
-        extensions: { entryCount: entries.length },
+        detail: `У стовпці є записи (${entries.length}): видаліть його разом із ними.`,
+        extensions: { entries: entries.length },
       });
     }
+    // як у core: порожній стовпець — CONFIG, з клітинками — DELETE_COLUMN, клітинки лишаються в `before.entries`
+    const before: Record<string, unknown> = describeColumn(column);
+    if (entries.length > 0) before.entries = entries.map((entry) => ({ ...snapshot(entry), studentId: entry.studentId }));
     for (const entry of entries) gradebook.entries.delete(key(entry.columnId, entry.studentId));
     gradebook.columns.delete(column.id);
     gradebook.log.delete(column.id);
     bump(gradebook);
-    state().audit.push({
-      id: mockId('gradebook-audit', crypto.randomUUID()),
-      gradebookId: gradebook.id,
-      at: mockNow().toISOString(),
-      actor: role === 'ADMIN' ? 'Адміністратор' : (teacherRefById(viewer.teacherId ?? '')?.shortName ?? 'Викладач'),
-      op: 'DELETE_COLUMN',
-      columnId: column.id,
-      studentId: null,
-      before: null,
-      after: null,
-      reason: entries.length > 0 ? `Видалено разом з ${entries.length} клітинками` : null,
-      source: null,
-    });
+    configAudit(gradebook, viewer, column.id, before, null, reason, entries.length > 0 ? 'DELETE_COLUMN' : 'CONFIG');
     return new HttpResponse(null, { status: 204 });
   }),
 
@@ -1214,12 +1299,13 @@ export const handlers = [
   http.put(apiPath('/me/journal/gradebooks/:id/subgroups'), async ({ params, request }) => {
     const { gradebook, role } = access(String(params.id));
     requireEditor(role);
+    const body = await readJson<GradebookSubgroupsRequest>(request);
+    requireReason(role, body.reason);
     if (!gradebook.split) {
       return problem({ status: 422, slug: 'business-rule', code: 'GRADEBOOK_NOT_SPLIT', detail: 'Цю дисципліну не ділять на підгрупи.' });
     }
     const group = findGroup(gradebook.group.id);
     if (!group) throw notFound('Групу журналу не знайдено.');
-    const body = await readJson<GradebookSubgroupsRequest>(request);
     assignSubgroups(group, gradebook.semesterId, { from: body.from, items: body.items ?? [] }, gradebook.discipline.id);
     bump(gradebook);
     return HttpResponse.json(effectiveAssignments(gradebook.semesterId, group.id, gradebook.discipline.id));
@@ -1237,26 +1323,35 @@ export const handlers = [
     });
   }),
 
+  // як `JournalHistoryService.restore` у core: атомарний пакет з однієї дії, відмова — 422 GRADEBOOK_BATCH_REJECTED
   http.post(apiPath('/me/journal/gradebooks/:id/history/:auditId/restore'), async ({ params, request }) => {
-    const { gradebook } = access(String(params.id));
-    const row = state().audit.find((a) => a.id === String(params.auditId) && a.gradebookId === gradebook.id);
-    if (!row || row.columnId === null || row.studentId === null || !['CREATE', 'UPDATE', 'DELETE'].includes(row.op)) {
-      throw notFound(`Запис аудиту з id ${String(params.auditId)} не знайдено.`);
-    }
+    const { gradebook, role } = access(String(params.id));
+    if (role === 'CURATOR') return notOwner('Цей журнал ви можете лише переглядати.');
     const text = await request.text();
     const body = (text ? JSON.parse(text) : {}) as { reason?: string | null };
-    const before = row.before;
+    requireReason(role, body.reason);
+    const row = state().audit.find((a) => a.id === String(params.auditId) && a.gradebookId === gradebook.id);
+    if (!row) throw notFound(`Запис історії з id ${String(params.auditId)} не знайдено.`);
+    if (row.columnId === null || row.studentId === null || !['CREATE', 'UPDATE', 'DELETE'].includes(row.op)) {
+      return problem({ status: 422, slug: 'business-rule', code: 'AUDIT_NOT_RESTORABLE', detail: 'Відновити можна лише зміну клітинки.' });
+    }
+    const before = row.before as GradebookEntrySnapshot | null;
     const restore: GradebookEntryOp = before
-      ? { opId: crypto.randomUUID(), columnId: row.columnId, studentId: row.studentId, grade: before.grade, markCode: before.markCode, comment: before.comment, labelId: before.labelId }
+      ? {
+          opId: crypto.randomUUID(),
+          columnId: row.columnId,
+          studentId: row.studentId,
+          grade: before.grade,
+          markCode: before.markCode,
+          comment: before.comment,
+          labelId: before.labelId,
+          overrideReason: before.overrideReason,
+        }
       : { opId: crypto.randomUUID(), columnId: row.columnId, studentId: row.studentId, clear: true };
-    const response = runBatch(gradebook.id, { atomic: false, source: 'GRID', reason: body.reason ?? null, ops: [restore] });
+    const response = runBatch(gradebook.id, { atomic: true, source: 'GRID', reason: body.reason ?? null, ops: [restore] });
     if (response.status !== 200) return response;
     const { results } = (await response.json()) as { results: GradebookEntryOpResult[] };
-    const result = results[0];
-    if (result?.status === 'REJECTED') {
-      return problem({ status: 422, slug: 'business-rule', code: result.problem?.code ?? 'RESTORE_REJECTED', detail: result.problem?.detail ?? 'Значення не повернуто.' });
-    }
-    return HttpResponse.json(result);
+    return HttpResponse.json(results[0]);
   }),
 
   http.get(apiPath('/me/journal/gradebooks/:id/student-labels'), ({ params }) => {
@@ -1266,8 +1361,9 @@ export const handlers = [
 
   http.post(apiPath('/me/journal/gradebooks/:id/student-labels'), async ({ params, request }) => {
     const { gradebook, role, viewer } = access(String(params.id));
-    requireEditor(role);
     const body = await readJson<GradebookStudentLabelRequest>(request);
+    requireStudentLabelWriter(role, Boolean(body.wholeGroup));
+    const reason = requireReason(role, body.reason);
     const errors: FieldErrorDto[] = [];
     const studentIds = new Set(groupMembers(gradebook.group.id, ACTIVE_SEMESTER.startsOn, ACTIVE_SEMESTER.endsOn).map((m) => m.student.id));
     if (!body.studentId || !studentIds.has(body.studentId)) errors.push({ field: 'studentId', message: 'Такого студента в журналі немає' });
@@ -1286,19 +1382,24 @@ export const handlers = [
     };
     state().studentLabels.push(created);
     bump(gradebook);
+    configAudit(gradebook, viewer, null, null, describeStudentLabel(created), reason, 'CONFIG', created.studentId);
     return HttpResponse.json(created, { status: 201 });
   }),
 
   http.delete(apiPath('/me/journal/gradebooks/:id/student-labels/:labelId'), ({ params, request }) => {
-    const { gradebook, role } = access(String(params.id));
-    requireEditor(role);
+    const { gradebook, role, viewer } = access(String(params.id));
     const list = state().studentLabels;
     const index = list.findIndex((l) => l.id === String(params.labelId) && (l.gradebookId === null || l.gradebookId === gradebook.id));
     if (index < 0) throw notFound(`Мітку студента з id ${String(params.labelId)} не знайдено.`);
-    const version = new URL(request.url).searchParams.get('version');
-    if (version !== null && Number(version) !== list[index]?.version) return staleData();
+    const label = list[index] as GradebookStudentLabelDto;
+    requireStudentLabelWriter(role, label.gradebookId === null);
+    const url = new URL(request.url);
+    const reason = requireReason(role, url.searchParams.get('reason'));
+    const version = url.searchParams.get('version');
+    if (version !== null && Number(version) !== label.version) return staleData();
     list.splice(index, 1);
     bump(gradebook);
+    configAudit(gradebook, viewer, null, describeStudentLabel(label), null, reason, 'CONFIG', label.studentId);
     return new HttpResponse(null, { status: 204 });
   }),
 
