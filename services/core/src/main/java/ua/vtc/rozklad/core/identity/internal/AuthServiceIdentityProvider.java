@@ -130,18 +130,26 @@ class AuthServiceIdentityProvider implements IdentityProvider {
     }
 
     @Override
-    public List<Account> listUsers() {
+    public List<Account> listUsers(String excludeRole) {
         List<Account> found = new ArrayList<>();
         for (int page = 0; ; page++) {
             int current = page;
             List<AccountJson> batch = call("list accounts", "page " + page, () -> accounts.get()
-                    .uri(uri -> uri.path("/accounts").queryParam("page", current).queryParam("size", LIST_PAGE_SIZE)
-                            .build())
+                    .uri(uri -> {
+                        uri.path("/accounts");
+                        if (excludeRole != null) {
+                            uri.queryParam("excludeRole", excludeRole);
+                        }
+                        return uri.queryParam("page", current).queryParam("size", LIST_PAGE_SIZE).build();
+                    })
                     .retrieve().body(ACCOUNT_LIST));
             if (batch == null || batch.isEmpty()) {
                 return found;
             }
-            batch.stream().map(AccountJson::toAccount).forEach(found::add);
+            // фільтр повторюємо тут: старіший auth не знає excludeRole і віддав би всіх
+            batch.stream().map(AccountJson::toAccount)
+                    .filter(account -> excludeRole == null || !account.roles().contains(excludeRole))
+                    .forEach(found::add);
             if (batch.size() < LIST_PAGE_SIZE) {
                 return found;
             }

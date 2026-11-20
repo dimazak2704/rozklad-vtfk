@@ -234,6 +234,19 @@ class AuthServiceIdentityProviderTest {
     }
 
     @Test
+    void listUsersAsksAuthToLeaveOutARoleAndDropsItEvenIfAuthDidNot() {
+        String student = account(true).replace("[\"TEACHER\"]", "[\"STUDENT\"]")
+                .replace(ID.toString(), UUID.randomUUID().toString());
+        server.expect(once(), requestTo(BASE + "/accounts?excludeRole=STUDENT&page=0&size=200"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("[" + account(true) + "," + student + "]", MediaType.APPLICATION_JSON));
+
+        assertThat(provider.listUsers("STUDENT")).singleElement()
+                .satisfies(account -> assertThat(account.roles()).containsExactly("TEACHER"));
+        server.verify();
+    }
+
+    @Test
     void displayNameIsAPatch() {
         server.expect(once(), requestTo(BASE + "/accounts/" + ID)).andExpect(method(HttpMethod.PATCH))
                 .andExpect(content().json("{\"displayName\":\"Кренцін М. Д.\"}"))

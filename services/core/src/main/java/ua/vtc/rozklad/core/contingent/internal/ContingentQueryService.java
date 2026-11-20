@@ -56,6 +56,11 @@ class ContingentQueryService implements ContingentQueries {
     }
 
     @Override
+    public Optional<StudentRef> studentByAccount(UUID accountId) {
+        return students.findByAccountId(accountId).map(Student::ref);
+    }
+
+    @Override
     public List<StudentRef> studentsOn(UUID groupId, LocalDate date) {
         return students.findAllInGroupOn(groupId, date).stream().map(Student::ref)
                 .sorted(StudentRef.ROSTER_ORDER).toList();

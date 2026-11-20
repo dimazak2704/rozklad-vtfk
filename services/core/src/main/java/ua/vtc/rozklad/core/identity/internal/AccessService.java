@@ -54,6 +54,7 @@ public class AccessService {
     private static final Logger log = LoggerFactory.getLogger(AccessService.class);
     static final String LAST_ADMIN = "Має залишитися хоча б один адміністратор, який може увійти.";
     static final String EMAIL_TAKEN = "Ця адреса вже має доступ.";
+    static final String STUDENT_ACCOUNT = "Це обліковий запис студента: ним керують у картці студента, а не в «Доступах».";
 
     private final IdentityProvider identityProvider;
     private final TeacherRepository teachers;
@@ -70,10 +71,14 @@ public class AccessService {
         this.clock = StandClock.real(clock); // expiry follows real time, not the stand time
     }
 
-    /** Everyone with an account, filtered by text (name, e-mail, username, teacher), role and status. */
+    /**
+     * Staff with an account (admins and teachers), filtered by text (name, e-mail, username, teacher), role and
+     * status. Student accounts are left out: auth is asked with {@code excludeRole=STUDENT}, so «Доступи» never
+     * pages through the whole college; students are managed on the student card.
+     */
     @Transactional(readOnly = true)
     public List<AccessDto> list(String query, String role, AccessStatus status) {
-        List<Account> accounts = call(identityProvider::listUsers);
+        List<Account> accounts = call(() -> identityProvider.listUsers(Roles.STUDENT));
         Map<UUID, Teacher> byAccount = teachers.findAllByAccountIdIn(accounts.stream().map(Account::id).toList())
                 .stream().collect(Collectors.toMap(Teacher::getAccountId, Function.identity(), (a, b) -> a));
         String needle = StringUtils.hasText(query) ? query.strip().toLowerCase(Locale.ROOT) : null;
@@ -135,6 +140,10 @@ public class AccessService {
     @Transactional
     public AccessDto update(UUID accountId, UpdateRequest request, String actor) {
         Account account = account(accountId);
+        if (account.roles().contains(Roles.STUDENT)) {
+            // ролі тут лише ADMIN/TEACHER: заміна ролей зробила б зі студента працівника (DEC-15)
+            throw new BusinessRuleException("STUDENT_ACCOUNT", STUDENT_ACCOUNT);
+        }
         Optional<Teacher> linked = teachers.findByAccountId(accountId);
         Set<String> roles = request.roles() == null ? account.roles() : Set.copyOf(request.roles());
         if (roles.isEmpty()) {

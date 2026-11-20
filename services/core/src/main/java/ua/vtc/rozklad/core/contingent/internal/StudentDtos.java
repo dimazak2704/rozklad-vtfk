@@ -32,6 +32,7 @@ public final class StudentDtos {
     /**
      * A student with the state on the requested date ({@code on}, today by default): {@code status}, the
      * {@code group} they study in (or {@code null}) and the {@code funding} in effect (or {@code null}).
+     * {@code accountId} is the linked sign-in account (or {@code null}).
      */
     public record StudentDto(
             UUID id,
@@ -47,6 +48,7 @@ public final class StudentDtos {
             StudentStatus status,
             GroupRef group,
             Funding funding,
+            UUID accountId,
             long version) {
     }
 
@@ -98,6 +100,15 @@ public final class StudentDtos {
             Boolean needsReview,
             @Size(max = 500) String note,
             Long version) {
+    }
+
+    /**
+     * {@code PUT /api/admin/students/{id}/account}: links an existing student account of {@code auth} to the student;
+     * {@code version} is the student's version the admin saw.
+     */
+    public record AccountLinkRequest(
+            @NotNull(message = "Вкажіть обліковий запис.") UUID accountId,
+            @NotNull(message = "Вкажіть версію запису студента.") Long version) {
     }
 
     /** A new student enrolled in the group from {@code enrolledOn}, with the funding from that date. */

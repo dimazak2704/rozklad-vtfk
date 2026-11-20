@@ -210,6 +210,6 @@ class AdminStudentControllerTest {
 
     private static StudentDetailDto detail(UUID id) {
         return new StudentDetailDto(new StudentDto(id, "Тестенко", "Марія", null, "Тестенко Марія", "Тестенко М.",
-                null, null, false, null, StudentStatus.NOT_ENROLLED, null, null, 0), List.of(), List.of(), List.of());
+                null, null, false, null, StudentStatus.NOT_ENROLLED, null, null, null, 0), List.of(), List.of(), List.of());
     }
 }

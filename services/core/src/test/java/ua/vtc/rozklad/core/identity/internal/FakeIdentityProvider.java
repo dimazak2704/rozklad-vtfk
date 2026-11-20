@@ -117,9 +117,10 @@ public class FakeIdentityProvider implements IdentityProvider {
     }
 
     @Override
-    public List<Account> listUsers() {
+    public List<Account> listUsers(String excludeRole) {
         ensureUp();
         return users.values().stream().map(User::toAccount)
+                .filter(account -> excludeRole == null || !account.roles().contains(excludeRole))
                 .sorted(java.util.Comparator.comparing(Account::displayName)).toList();
     }
 
