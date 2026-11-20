@@ -6,7 +6,7 @@
  * Типи — блок «Диплом» у types.ts, як у core (docs/modules/journal.md). Запис від ADMIN (`writeNeedsReason`) скрізь
  * потребує `reason` — у тілі чи в `?reason` для DELETE, інакше 400 на `reason`.
  */
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { replaceEqualDeep, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import { qk } from './queryKeys';
 import { saveBlob } from './public';
@@ -59,12 +59,24 @@ export function useAdminGradebooks(semesterId: Uuid | null | undefined, groupId?
   });
 }
 
+/**
+ * Знімок зі старішою ревізією, ніж у кеші, не замінює кеш: читання, що почалося до запису клітинки, не має
+ * повернути на екран старі оцінки й версії (§11.4: ревізія лише росте).
+ */
+export function keepNewerGradebook(previous: unknown, next: unknown): unknown {
+  const older = (previous as GradebookDto | undefined)?.revision;
+  const incoming = (next as GradebookDto | undefined)?.revision;
+  if (typeof older === 'number' && typeof incoming === 'number' && incoming < older) return previous;
+  return replaceEqualDeep(previous, next);
+}
+
 /** Журнал цілком: студенти, стовпці, розріджені клітинки, довідники, ревізія. */
 export function useGradebook(id: Uuid | null | undefined) {
   return useQuery({
     queryKey: qk.gradebook.detail(id ?? ''),
     queryFn: ({ signal }) => api.get<GradebookDto>(base(id as Uuid), undefined, { signal }),
     enabled: Boolean(id),
+    structuralSharing: keepNewerGradebook,
   });
 }
 

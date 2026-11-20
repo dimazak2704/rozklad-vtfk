@@ -63,3 +63,15 @@ export function GradebookToolbar({ undoLabel, redoLabel, onUndo, onRedo, onComme
     </div>
   );
 }
+
+/**
+ * Дії журналу для перегляду (куратор, вузький екран): лише «⋯» з експортом CSV, друком і налаштуваннями — читати
+ * й вивантажувати журнал може кожен, хто його бачить (§11.11).
+ */
+export function GradebookReadActions({ more }: { more: readonly MoreMenuItem[] }) {
+  return (
+    <div role="toolbar" aria-label="Дії з журналом для перегляду" className="flex items-center justify-end">
+      <MoreMenu items={more} label="Ще дії з журналом" />
+    </div>
+  );
+}

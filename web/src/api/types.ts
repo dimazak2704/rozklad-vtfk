@@ -2315,6 +2315,11 @@ export interface GradebookMarkDto {
   active: boolean;
   position: number;
   version: number;
+  /**
+   * Позначка іншого викладача, яку тримає клітинка журналу (лише в читанні журналу): її показують, але не
+   * пропонують для введення. Відсутнє — false.
+   */
+  foreign?: boolean;
 }
 
 export interface GradebookLabelDto {
@@ -2328,6 +2333,8 @@ export interface GradebookLabelDto {
   active: boolean;
   position: number;
   version: number;
+  /** Мітка іншого викладача, яку вживає журнал (лише в читанні журналу): видно, але не пропонується. */
+  foreign?: boolean;
 }
 
 /** Мітка студента: `gradebookId` null — у всіх журналах групи. */

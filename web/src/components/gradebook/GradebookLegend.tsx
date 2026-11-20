@@ -1,5 +1,6 @@
+import type { GradebookLabelDto } from '@/api/types';
 import { cn } from '@/lib/cn';
-import { tokenText, type GradebookLegend as Legend } from './grid-model';
+import { labelGlyph, tokenText, type GradebookLegend as Legend } from './grid-model';
 
 interface GradebookLegendProps {
   legend: Legend;
@@ -38,7 +39,7 @@ export function GradebookLegend({ legend, shows, className }: GradebookLegendPro
           {legend.labels.map((label) => (
             <div key={label.id} className="flex items-baseline gap-1.5">
               <dt className="flex items-baseline gap-1.5 font-[650] text-primary">
-                <span aria-hidden="true" className={cn('size-2 shrink-0 translate-y-[-1px] rounded-full bg-current', tokenText(label.colorToken))} />
+                <LabelBadge label={label} decorative />
                 {label.name}
               </dt>
               <dd>— {label.meaning}</dd>
@@ -70,6 +71,26 @@ export function GradebookLegend({ legend, shows, className }: GradebookLegendPro
         </ul>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * Мітка знаком: літера назви в рамці кольору мітки, щоб мітки розрізнялися не лише кольором (WCAG 1.4.1).
+ * `decorative` — поруч уже написано назву (легенда), тож читачу екрана знак не потрібен.
+ */
+export function LabelBadge({ label, title, decorative = false }: { label: GradebookLabelDto; title?: string; decorative?: boolean }) {
+  return (
+    <span
+      aria-hidden={decorative || undefined}
+      title={title}
+      className={cn(
+        'inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-[3px] border border-current px-0.5 text-meta font-[700] leading-none',
+        tokenText(label.colorToken),
+      )}
+    >
+      <span aria-hidden="true">{labelGlyph(label)}</span>
+      {decorative ? null : <span className="sr-only">{label.name}</span>}
+    </span>
   );
 }
 

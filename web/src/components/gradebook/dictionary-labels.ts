@@ -33,5 +33,6 @@ export function markTraits(mark: GradebookMarkDto): string {
   else if (mark.averageMode === 'VALUE') parts.push(`у середньому як ${String(mark.numericValue ?? '').replace('.', ',')}`);
   else parts.push('у середньому не рахується');
   if (!mark.active) parts.push('вимкнена');
+  if (mark.foreign) parts.push('іншого викладача');
   return parts.join(' · ');
 }

@@ -45,7 +45,7 @@ export function ColumnDialog({ gradebook, column, defaultDate, reason = null, op
   const save = useSaveGradebookColumn(gradebook.gradebook.id);
   const [formError, setFormError] = useState<string | null>(null);
   const summary = gradebook.gradebook;
-  const columnLabels = gradebook.labels.filter((label) => label.target === 'COLUMN' && (label.active || label.id === column?.labelId));
+  const columnLabels = gradebook.labels.filter((label) => label.target === 'COLUMN' && ((label.active && !label.foreign) || label.id === column?.labelId));
   const form = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: {

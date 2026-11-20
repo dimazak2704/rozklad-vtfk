@@ -3,7 +3,7 @@ import { useId, useState } from 'react';
 import type { GradebookDto, GradebookEntryDto } from '@/api/types';
 import { Button, Dialog, DialogContent, Field, Input, Textarea } from '@/components/ui';
 import { cellText, cellCaption, auditMoment } from './grid-model';
-import { valueText, type CellProblem, type CellValue } from './editing';
+import { cellsCount, valueText, type CellProblem, type CellValue } from './editing';
 import type { FailedWrite, RejectedWrite } from './useGradebookWriter';
 
 const COMMENT_MAX = 500;
@@ -44,7 +44,7 @@ export function ConflictDialog({ gradebook, failed, today, onResolve }: Conflict
       {failed ? (
         <DialogContent
           size="md"
-          title={failed.conflicts.length === 1 ? 'Клітинку вже змінив хтось інший' : `${failed.conflicts.length} клітинки вже змінив хтось інший`}
+          title={failed.conflicts.length === 1 ? 'Клітинку вже змінив хтось інший' : `Хтось інший уже змінив ${cellsCount(failed.conflicts.length)}`}
           description={`Поки ви редагували, значення на сервері змінилося. Дію «${failed.options.label}» не збережено.`}
           footer={
             <>
@@ -92,7 +92,7 @@ export function RejectedPanel({ gradebook, rejected, onDismiss }: RejectedPanelP
       <div className="flex items-start gap-2">
         <CircleExclamationPoint aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-danger" />
         <p className="min-w-0 flex-1 font-[650] text-danger">
-          «{rejected.label}» не збережено: {rejected.rejections.length === 1 ? 'одну клітинку' : `${rejected.rejections.length} клітинок`} записати не можна, тож не записано нічого.
+          «{rejected.label}» не збережено: {rejected.rejections.length === 1 ? 'одну клітинку' : cellsCount(rejected.rejections.length)} записати не можна, тож не записано нічого.
         </p>
         <Button size="sm" variant="ghost" onClick={onDismiss}>
           Зрозуміло
@@ -132,7 +132,7 @@ export function PastePreviewDialog({ open, label, problems, writable, onWriteRes
       {open ? (
         <DialogContent
           size="md"
-          title={`${label}: ${problems.length === 1 ? 'одну клітинку' : `${problems.length} клітинок`} записати не можна`}
+          title={`${label}: ${problems.length === 1 ? 'одну клітинку' : cellsCount(problems.length)} записати не можна`}
           description="Нічого ще не збережено. Запишіть лише правильні клітинки або скасуйте й виправте дані."
           footer={
             <>

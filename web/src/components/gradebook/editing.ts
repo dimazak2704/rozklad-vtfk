@@ -69,11 +69,24 @@ export function valueText(value: Pick<CellValue, 'grade' | 'markCode'> | null): 
 
 // ───────────────────────── Набраний текст ─────────────────────────
 
-/** Активні позначки, які бачить викладач (коледжу й свої), за кодом без огляду на регістр: «Н» = «н» (§11.6). */
-export function markByCode(marks: Iterable<GradebookMarkDto>, code: string): GradebookMarkDto | undefined {
+/** Позначку можна ввести: активна й з довідника викладача (коледжу чи своя), а не чужа з клітинки. */
+export const selectableMark = (mark: GradebookMarkDto) => mark.active && !mark.foreign;
+
+/**
+ * Позначка за кодом без огляду на регістр: «Н» = «н» (§11.6). Вводити можна лише активні позначки викладача;
+ * `kept` — код, що вже стоїть у клітинці: його приймаємо й тоді, коли позначку вимкнено чи вона іншого викладача
+ * (незмінне значення, F2 → Enter, скасування). Без `kept` — будь-яка позначка з довідника журналу (для показу).
+ */
+export function markByCode(marks: Iterable<GradebookMarkDto>, code: string, kept?: string | null): GradebookMarkDto | undefined {
   const wanted = lower(code.trim());
-  for (const mark of marks) if (mark.active && lower(mark.code) === wanted) return mark;
-  return undefined;
+  const keep = kept === undefined ? undefined : lower(kept ?? '');
+  let fallback: GradebookMarkDto | undefined;
+  for (const mark of marks) {
+    if (lower(mark.code) !== wanted) continue;
+    if (selectableMark(mark)) return mark;
+    if (keep === undefined || keep === wanted) fallback ??= mark;
+  }
+  return fallback;
 }
 
 export type ParsedInput = { ok: true; patch: Pick<CellValue, 'grade' | 'markCode'> } | { ok: false; error: string };
@@ -84,8 +97,9 @@ const INPUT = /^(\d+)?\s*(\D\S*)?$/u;
 /**
  * Текст з редактора чи з вставки → оцінка й позначка. Оцінка — ціле число (межі шкали перевіряє сервер: це його
  * налаштування), позначка — код з довідника без огляду на регістр; записується код довідника, а не набраний.
+ * `kept` — код позначки, що вже стоїть у клітинці: він приймається, навіть якщо позначку вимкнено.
  */
-export function parseCellInput(text: string, marks: Iterable<GradebookMarkDto>): ParsedInput {
+export function parseCellInput(text: string, marks: Iterable<GradebookMarkDto>, kept: string | null = null): ParsedInput {
   const trimmed = text.trim().replace(/\s+/gu, ' ');
   if (trimmed === '') return { ok: true, patch: { grade: null, markCode: null } };
   const match = INPUT.exec(trimmed);
@@ -94,7 +108,7 @@ export function parseCellInput(text: string, marks: Iterable<GradebookMarkDto>):
   const grade = digits === undefined ? null : Number(digits);
   if (grade !== null && !Number.isSafeInteger(grade)) return { ok: false, error: `«${digits}» — не оцінка.` };
   if (code === undefined) return { ok: true, patch: { grade, markCode: null } };
-  const mark = markByCode(marks, code);
+  const mark = markByCode(marks, code, kept);
   if (!mark) return { ok: false, error: `Позначки «${code}» немає в довіднику.` };
   return { ok: true, patch: { grade, markCode: mark.code } };
 }
@@ -113,7 +127,7 @@ export function markSuggestions(text: string, marks: readonly GradebookMarkDto[]
   const part = markPart(text);
   if (part === null) return [];
   const wanted = lower(part);
-  const active = marks.filter((mark) => mark.active && lower(mark.code).startsWith(wanted));
+  const active = marks.filter((mark) => selectableMark(mark) && lower(mark.code).startsWith(wanted));
   return [...active].sort((a, b) => Number(lower(b.code) === wanted) - Number(lower(a.code) === wanted));
 }
 
@@ -265,7 +279,7 @@ export function planValues(snapshot: GridSnapshot, targets: ReadonlyArray<{ row:
     const column = snapshot.columns[col];
     if (!row || !column) continue;
     const current = cellValueOf(snapshot.entries.get(entryKey(column.id, row.student.id)), snapshot.marks);
-    const parsed = parseCellInput(text, marks);
+    const parsed = parseCellInput(text, marks, current?.markCode ?? null);
     if (!parsed.ok) {
       problems.push({ row: rowIndex, col, cell: cellName(row, column), text, reason: parsed.error });
       continue;

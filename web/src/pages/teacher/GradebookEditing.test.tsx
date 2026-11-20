@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '@/api/client';
@@ -8,6 +9,8 @@ import { gridColumns, gridStudents } from '@/components/gradebook/grid-model';
 import { ConfirmDialogHost } from '@/components/ui';
 import { groupNamed } from '@/mocks/fixtures';
 import { demoGradebookId, setMockGradebookViewer } from '@/mocks/handlers/gradebook';
+import { apiPath } from '@/mocks/kit';
+import { server } from '@/mocks/server';
 import { renderWithProviders } from '@/test/render';
 import GradebookPage from './GradebookPage';
 
@@ -30,6 +33,25 @@ async function startCell() {
   if (!cell) throw new Error('Немає клітинки у фокусі');
   return { grid, cell, pos: cell.dataset.pos as string };
 }
+/** Відповідь мок-сервера, яку тест відпускає сам: щоб перевірити, що буває, поки запит ще йде. */
+function gate() {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { opened, open };
+}
+
+/** Інший користувач змінює клітинку напряму через API. */
+async function foreignWrite(pos: string, grade: number) {
+  const { column, student } = await cellIds(pos);
+  await api.post(`/me/journal/gradebooks/${demoGradebookId('СТП')}/entries/batch`, {
+    atomic: true,
+    source: 'GRID',
+    ops: [{ opId: crypto.randomUUID(), columnId: column?.id, studentId: student?.student.id, grade, markCode: null }],
+  });
+}
+
 const cellAt = (grid: HTMLElement, pos: string) => grid.querySelector<HTMLElement>(`[data-pos="${pos}"]`) as HTMLElement;
 const saved = () => waitFor(() => expect(screen.queryByText('Зберігаємо…')).not.toBeInTheDocument());
 
@@ -136,7 +158,107 @@ describe('Журнал: редагування з сервером', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Клітинку вже змінив хтось інший' });
     await user.click(within(dialog).getByRole('button', { name: 'Залишити як у журналі' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(cellAt(grid, pos)).not.toHaveTextContent('10');
+    // сітка показує те, що справді в журналі, з його версією: наступна правка вже без конфлікту
+    await waitFor(() => expect(cellAt(grid, pos)).toHaveTextContent(/^2$/));
+    await user.click(cellAt(grid, pos));
+    await user.keyboard('10{Enter}');
+    await saved();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(cellAt(grid, pos)).toHaveTextContent('10');
+  });
+
+  it('Ctrl+Z одразу після Enter, поки запис іде, скасовує саме набране', async () => {
+    const user = userEvent.setup();
+    renderGradebook();
+    const { grid, cell, pos } = await startCell();
+    const before = cell.textContent ?? '';
+    const response = gate();
+    server.use(
+      http.post(apiPath('/me/journal/gradebooks/:id/entries/batch'), async () => {
+        await response.opened;
+      }, { once: true }),
+    );
+    const batches = vi.spyOn(api, 'post');
+    await user.click(cell);
+    await user.keyboard('11{Enter}');
+    expect(cellAt(grid, pos)).toHaveTextContent('11');
+    await user.keyboard('{Control>}z{/Control}');
+    response.open();
+    await waitFor(() => expect(cellAt(grid, pos).textContent).toBe(before));
+    await saved();
+    expect(batches.mock.calls.filter(([path]) => String(path).endsWith('/entries/batch'))).toHaveLength(2);
+    expect(screen.getByRole('button', { name: /^Повернути: .*: 11$/ })).toBeEnabled();
+  });
+
+  it('Ctrl+Z після чужої зміни й перечитування журналу — конфлікт, а не тихий перезапис', async () => {
+    const user = userEvent.setup();
+    const { queryClient } = renderGradebook();
+    const { grid, cell, pos } = await startCell();
+    await user.click(cell);
+    await user.keyboard('11{Enter}');
+    await saved();
+    await foreignWrite(pos, 7);
+    await queryClient.refetchQueries({ queryKey: ['gradebook', 'detail'] });
+    await waitFor(() => expect(cellAt(grid, pos)).toHaveTextContent(/^7$/));
+
+    await user.keyboard('{Control>}z{/Control}');
+    const dialog = await screen.findByRole('dialog', { name: 'Клітинку вже змінив хтось інший' });
+    expect(within(dialog).getByText('Зараз у журналі').nextElementSibling).toHaveTextContent(/^7 · /);
+    await user.click(within(dialog).getByRole('button', { name: 'Залишити як у журналі' }));
+    expect(cellAt(grid, pos)).toHaveTextContent(/^7$/);
+  });
+
+  it('читання, що почалося до запису, не повертає на екран старе значення', async () => {
+    const user = userEvent.setup();
+    const { queryClient } = renderGradebook();
+    const { grid, cell, pos } = await startCell();
+    const stale = await api.get<GradebookDto>(`/me/journal/gradebooks/${demoGradebookId('СТП')}`);
+    const response = gate();
+    server.use(
+      http.get(apiPath('/me/journal/gradebooks/:id'), async () => {
+        await response.opened;
+        return HttpResponse.json(stale);
+      }, { once: true }),
+    );
+    const refetch = queryClient.refetchQueries({ queryKey: ['gradebook', 'detail'] });
+    await user.click(cell);
+    await user.keyboard('11{Enter}');
+    await saved();
+    response.open();
+    await refetch;
+    expect(cellAt(grid, pos)).toHaveTextContent('11');
+    // і версія в кеші — нова: наступна правка без конфлікту
+    await user.click(cellAt(grid, pos));
+    await user.keyboard('12{Enter}');
+    await saved();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(cellAt(grid, pos)).toHaveTextContent('12');
+  });
+
+  it('клік повз редактор з неправильним текстом: нічого не записано, причина під сіткою', async () => {
+    const user = userEvent.setup();
+    renderGradebook();
+    const { grid, cell, pos } = await startCell();
+    const before = cell.textContent;
+    const [row, col] = pos.split(':').map(Number) as [number, number];
+    await user.click(cell);
+    await user.keyboard('абв');
+    await user.click(cellAt(grid, `${row + 1}:${col}`));
+    expect(await screen.findByText('Не записано «абв»: Позначки «абв» немає в довіднику.')).toBeInTheDocument();
+    expect(cellAt(grid, pos).textContent).toBe(before);
+  });
+
+  it('«н» і стрілка вниз записують позначку й ведуть на наступний рядок, як у таблицях', async () => {
+    const user = userEvent.setup();
+    renderGradebook();
+    const { grid, cell, pos } = await startCell();
+    const [row, col] = pos.split(':').map(Number) as [number, number];
+    await user.click(cell);
+    await user.keyboard('н{ArrowDown}');
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(cellAt(grid, pos)).toHaveTextContent(/^н$/);
+    await waitFor(() => expect(cellAt(grid, `${row + 1}:${col}`)).toHaveFocus());
+    await saved();
   });
 
   it('відмова сервера: значення відкочено, причина над сіткою, клітинка позначена', async () => {
@@ -331,5 +453,10 @@ describe('Журнал: редагування з сервером', () => {
     await user.click(cell);
     await user.keyboard('5');
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    // читати й вивантажувати журнал куратор може: CSV і друк — у «⋯»
+    await user.click(screen.getByRole('button', { name: 'Ще дії з журналом' }));
+    expect(await screen.findByRole('menuitem', { name: 'Завантажити CSV' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Друк (A4, альбомна)' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Додати стовпець' })).not.toBeInTheDocument();
   });
 });

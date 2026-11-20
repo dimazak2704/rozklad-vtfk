@@ -17,7 +17,7 @@ import { CommentDialog, ConflictDialog, PastePreviewDialog, ReasonDialog, Reject
 import { GradebookColumnList } from '@/components/gradebook/GradebookColumnList';
 import { GradebookGrid, type GridSelection, type GridWriteRequest } from '@/components/gradebook/GradebookGrid';
 import { GradebookLegend } from '@/components/gradebook/GradebookLegend';
-import { GradebookToolbar } from '@/components/gradebook/GradebookToolbar';
+import { GradebookReadActions, GradebookToolbar } from '@/components/gradebook/GradebookToolbar';
 import {
   cellCaption,
   cellScope,
@@ -119,14 +119,8 @@ export default function GradebookPage() {
     [write],
   );
 
-  const undo = async () => {
-    const label = writer.undoLabel;
-    if ((await writer.undo()) === 'ok' && label) notify.info(`Скасовано: ${label}`, { id: 'gradebook-undo', duration: 3000 });
-  };
-  const redo = async () => {
-    const label = writer.redoLabel;
-    if ((await writer.redo()) === 'ok' && label) notify.info(`Повернуто: ${label}`, { id: 'gradebook-undo', duration: 3000 });
-  };
+  const undo = () => writer.undo((label) => notify.info(`Скасовано: ${label}`, { id: 'gradebook-undo', duration: 3000 }));
+  const redo = () => writer.redo((label) => notify.info(`Повернуто: ${label}`, { id: 'gradebook-undo', duration: 3000 }));
   useHotkeys([
     { keys: 'mod+z', handler: () => (writer.canUndo ? void undo() : false), description: 'Скасувати останню зміну журналу', group: 'Журнал', enabled: canEdit },
     {
@@ -323,7 +317,9 @@ export default function GradebookPage() {
                 more={more}
                 status={writer.pendingKeys.size > 0 ? 'Зберігаємо…' : null}
               />
-            ) : null}
+            ) : (
+              <GradebookReadActions more={more} />
+            )}
             {writer.rejected ? <RejectedPanel gradebook={data} rejected={writer.rejected} onDismiss={writer.dismissRejected} /> : null}
             {narrow ? (
               <GradebookColumnList

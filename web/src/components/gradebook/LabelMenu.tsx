@@ -41,7 +41,8 @@ function LabelLine({ label }: { label: GradebookLabelDto }) {
  * зняти. Мітки стовпця ставлять у діалозі стовпця. Власні мітки заводять у налаштуваннях журналу.
  */
 export function LabelMenu({ labels, cellTarget, cellsLabelled, student, onCellLabel, onStudentLabel, disabled }: LabelMenuProps) {
-  const active = labels.filter((label) => label.active);
+  // чужі мітки журналу (іншого викладача) лише показуються, не ставляться
+  const active = labels.filter((label) => label.active && !label.foreign);
   const cell = active.filter((label) => label.target === 'CELL');
   const studentLabels = active.filter((label) => label.target === 'STUDENT');
   return (

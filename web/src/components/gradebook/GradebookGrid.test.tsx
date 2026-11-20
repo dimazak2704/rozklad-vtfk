@@ -72,7 +72,26 @@ describe('GradebookGrid: розмітка', () => {
 
     // стартова клітинка — остання пара, що вже почалася: її значення словами під сіткою
     expect(screen.getByRole('gridcell', { name: 'Студент01 І., 03.09 пара 1: н; мітка «Відпрацьовано»; коментар: Хворів' })).toHaveAttribute('tabindex', '0');
-    expect(screen.getByText(/н \(відсутній на парі\) · Відпрацьовано: пропуск відпрацьовано · коментар: Хворів · змінив Викладач В\. В\./)).toBeInTheDocument();
+    expect(screen.getByText(/н \(відсутній на парі\) · Відпрацьовано: пропуск відпрацьовано · коментар: Хворів · змінено: Викладач В\. В\./)).toBeInTheDocument();
+  });
+
+  it('мітку видно літерою, а не лише кольором; активна клітинка обведена й без наведення', () => {
+    const gradebook = testGradebook({ entries: [testEntry(2, 0, { grade: 8, labelId: 'made-up' })] });
+    gradebook.labels = [
+      { id: 'made-up', scope: 'TEACHER', target: 'CELL', name: 'Відпрацьовано', meaning: 'Пропуск відпрацьовано', colorToken: 'add', active: true, position: 1, version: 0 },
+      { id: 'remote', scope: 'COLLEGE', target: 'STUDENT', name: 'Дистанційне навчання', meaning: 'Навчається дистанційно', colorToken: 'room', active: true, position: 2, version: 0 },
+    ];
+    gradebook.studentLabels = [{ id: 'sl-1', studentId: 'student-0', labelId: 'remote', gradebookId: null, validFrom: '2026-09-01', validTo: null, version: 0 }];
+    renderGrid(gradebook);
+
+    const cell = screen.getByRole('gridcell', { name: 'Студент01 І., 03.09 пара 1: 8; мітка «Відпрацьовано»' });
+    expect(cell).toHaveTextContent('8В');
+    expect(cell).toHaveAttribute('title', 'Відпрацьовано — Пропуск відпрацьовано');
+    expect(cell).toHaveAttribute('tabindex', '0');
+    expect(cell).toHaveClass('outline-focus');
+    expect(screen.getByRole('gridcell', { name: 'Студент02 І., 03.09 пара 1: порожньо' })).not.toHaveClass('outline-focus');
+    const header = screen.getByRole('rowheader', { name: /Студент01/ });
+    expect(within(header).getByTitle('Дистанційне навчання — Навчається дистанційно')).toHaveTextContent('Д');
   });
 
   it('легенда пояснює кожну позначку й мітку на екрані, значення мітки видно завжди', () => {
@@ -262,20 +281,33 @@ describe('GradebookGrid: редагування як у таблицях', () =>
   it('підказки позначок: «Н» = «н», стрілкою — інша позначка; невідома — помилка, редактор лишається', async () => {
     const user = userEvent.setup();
     const gradebook = testGradebook();
-    gradebook.marks = [...gradebook.marks, { ...TEST_MARK_ABSENT, id: 'mark-na', code: 'на', meaning: 'Не атестований', position: 3 }];
+    gradebook.marks = [
+      ...gradebook.marks,
+      { ...TEST_MARK_ABSENT, id: 'mark-na', code: 'на', meaning: 'Не атестований', position: 3 },
+      { ...TEST_MARK_LATE, id: 'mark-zk', code: 'зк', meaning: 'Зараховано', position: 4 },
+      { ...TEST_MARK_LATE, id: 'mark-zr', code: 'зр', meaning: 'Звільнений', position: 5 },
+    ];
     const { onWrite } = renderEditable(gradebook);
     await user.tab();
     await user.keyboard('5Н');
     const list = screen.getByRole('listbox', { name: 'Позначки' });
     expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual(['нВідсутній на парі', 'наНе атестований']);
     expect(within(list).getByRole('option', { selected: true })).toHaveTextContent('нВідсутній на парі');
-    await user.keyboard('{ArrowDown}{Enter}');
-    expect(lastRequest(onWrite).changes).toEqual([{ columnId: 'col-2', studentId: 'student-0', patch: { grade: 5, markCode: 'на' } }]);
+    // набране — уже позначка: стрілка записує й веде вниз, як у таблицях
+    await user.keyboard('{ArrowDown}');
+    expect(lastRequest(onWrite).changes).toEqual([{ columnId: 'col-2', studentId: 'student-0', patch: { grade: 5, markCode: 'н' } }]);
+    expect(focused()).toHaveAccessibleName(/^Студент02 І\., 03\.09/);
 
-    await user.keyboard('ж{Enter}');
+    // вибір неоднозначний: стрілка гортає підказки
+    await user.keyboard('з');
+    expect(within(screen.getByRole('listbox', { name: 'Позначки' })).getAllByRole('option')).toHaveLength(2);
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(lastRequest(onWrite).changes).toEqual([{ columnId: 'col-2', studentId: 'student-1', patch: { grade: null, markCode: 'зр' } }]);
+
+    await user.keyboard('{ArrowUp}ж{Enter}');
     expect(screen.getByRole('alert')).toHaveTextContent('Позначки «ж» немає в довіднику.');
     expect(editor()).toHaveAttribute('aria-invalid', 'true');
-    expect(onWrite).toHaveBeenCalledTimes(1);
+    expect(onWrite).toHaveBeenCalledTimes(2);
   });
 
   it('у стовпець, куди писати не можна, редагування не починається, а причина видна під сіткою', async () => {

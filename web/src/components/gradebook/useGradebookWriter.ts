@@ -3,10 +3,15 @@
  *
  * - Набране видно одразу: значення лягає «накладкою» поверх кешу журналу (кеш тримає лише підтверджене сервером).
  * - Пакети йдуть по одному: версію клітинки (`baseVersion`) беремо з кешу в момент відправлення, тож дві швидкі
- *   правки тієї самої клітинки не конфліктують самі з собою.
+ *   правки тієї самої клітинки не конфліктують самі з собою. Перед відправленням читання журналу, що ще йдуть,
+ *   скасовуються, а відповідь зі старішою ревізією кеш не перезаписує (useGradebook): інакше старий знімок
+ *   повернув би стару оцінку й стару версію.
  * - Кожна дія — один атомарний пакет: або всі клітинки записано, або жодної. Відмова (422 з `results`) прибирає
  *   накладку — це і є відкат; конфлікти версій показує `conflict` (обидва значення), відмови — `rejected`.
- * - Вдала дія стає кроком стеку скасування (edit-history): Ctrl+Z пише значення «до» тим самим пакетом.
+ *   Поточне значення спірної клітинки одразу лягає в кеш: сітка показує те, що справді в журналі.
+ * - Вдала дія стає кроком стеку скасування (edit-history): Ctrl+Z пише значення «до» тим самим пакетом з
+ *   версією, яку дав мій останній запис клітинки, тож чужа зміна після мого кроку — це конфлікт, а не тихий
+ *   перезапис. Ctrl+Z / Ctrl+Y стають у ту саму чергу: натиснуте під час запису скасовує саме щойно записане.
  */
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -128,10 +133,28 @@ export function withPending(gradebook: GradebookDto, pending: ReadonlyMap<string
   return { ...gradebook, entries: [...entries.values()] };
 }
 
+/** Спірні клітинки: у кеш — те, що зараз на сервері (значення й версія). */
+function withCurrent(gradebook: GradebookDto, conflicts: readonly CellConflict[]): GradebookDto {
+  if (conflicts.length === 0) return gradebook;
+  const entries = entriesByKey(gradebook.entries);
+  for (const item of conflicts) {
+    if (item.current) entries.set(item.key, item.current);
+    else entries.delete(item.key);
+  }
+  return { ...gradebook, entries: [...entries.values()] };
+}
+
 export function useGradebookWriter(gradebookId: Uuid | undefined, data: GradebookDto | undefined) {
   const queryClient = useQueryClient();
   const [pending, setPending] = useState<Map<string, Pending>>(() => new Map());
+  const pendingRef = useRef<Map<string, Pending>>(pending);
   const [history, setHistory] = useState<EditHistory>(EMPTY_HISTORY);
+  /** Стек скасування й синхронно: відкладений Ctrl+Z бере крок, коли настає його черга, а не коли натиснули. */
+  const historyRef = useRef<EditHistory>(history);
+  /** Версія кожної клітинки після мого останнього запису: з нею йдуть скасування й повтор. */
+  const myVersions = useRef<Map<string, number | null>>(new Map());
+  /** Скільки правок ще записується: Ctrl+Z під час запису має що скасувати. */
+  const [editsInFlight, setEditsInFlight] = useState(0);
   const [conflict, setConflict] = useState<FailedWrite | null>(null);
   const [rejected, setRejected] = useState<RejectedWrite | null>(null);
   /** Причина змін адміністратора (аудит її зберігає); питаємо один раз на відкриту сторінку. */
@@ -146,10 +169,27 @@ export function useGradebookWriter(gradebookId: Uuid | undefined, data: Gradeboo
 
   const view = useMemo(() => (data ? withPending(data, pending) : undefined), [data, pending]);
 
+  const updateHistory = useCallback((change: (previous: EditHistory) => EditHistory) => {
+    historyRef.current = change(historyRef.current);
+    setHistory(historyRef.current);
+  }, []);
+  const updatePending = useCallback((change: (previous: Map<string, Pending>) => Map<string, Pending>) => {
+    pendingRef.current = change(pendingRef.current);
+    setPending(pendingRef.current);
+  }, []);
+
   const send = useCallback(
     async (changes: CellChange[], options: WriteOptions, token: number): Promise<WriteResult> => {
       const id = gradebookId as Uuid;
       const detailKey = qk.gradebook.detail(id);
+      const kind = options.kind ?? 'edit';
+      // читання, що почалося до запису, могло б покласти в кеш старий знімок поверх записаного; скасоване
+      // (наприклад, після зміни стовпця) перечитуємо, коли запис закінчиться
+      const interrupted = queryClient.isFetching({ queryKey: detailKey }) > 0;
+      await queryClient.cancelQueries({ queryKey: detailKey });
+      const reread = () => {
+        if (interrupted) void queryClient.invalidateQueries({ queryKey: detailKey });
+      };
       const confirmed = queryClient.getQueryData<GradebookDto>(detailKey);
       if (!confirmed) return 'failed';
       const marks = new Map(confirmed.marks.map((m) => [m.id, m]));
@@ -157,12 +197,15 @@ export function useGradebookWriter(gradebookId: Uuid | undefined, data: Gradeboo
       const ops = changes.map((change) => {
         const key = entryKey(change.columnId, change.studentId);
         const forced = options.baseVersions?.has(key) ? (options.baseVersions.get(key) ?? null) : undefined;
-        return toOp(change, forced !== undefined ? forced : (entries.get(key)?.version ?? null));
+        // скасування й повтор — з версією мого запису: чужа зміна після нього дасть конфлікт, кеш її не сховає
+        const mine = kind !== 'edit' && myVersions.current.has(key) ? (myVersions.current.get(key) ?? null) : undefined;
+        if (forced !== undefined) return toOp(change, forced);
+        return toOp(change, mine !== undefined ? mine : (entries.get(key)?.version ?? null));
       });
       const before = new Map(changes.map((c) => [entryKey(c.columnId, c.studentId), cellValueOf(entries.get(entryKey(c.columnId, c.studentId)), marks)]));
       const intended = (change: CellChange) => applyPatch(before.get(entryKey(change.columnId, change.studentId)) ?? null, change.patch);
       const dropOverlay = () =>
-        setPending((previous) => {
+        updatePending((previous) => {
           const next = new Map(previous);
           for (const change of changes) {
             const key = entryKey(change.columnId, change.studentId);
@@ -180,25 +223,30 @@ export function useGradebookWriter(gradebookId: Uuid | undefined, data: Gradeboo
         });
         const updated = queryClient.setQueryData<GradebookDto>(detailKey, (current) => (current ? applyBatchResults(current, response, ops) : current));
         dropOverlay();
+        reread();
         void queryClient.invalidateQueries({ queryKey: ['gradebook', 'history', id] });
         void queryClient.invalidateQueries({ queryKey: ['gradebook', 'list'] });
-        const kind = options.kind ?? 'edit';
+        const after = entriesByKey(updated?.entries ?? []);
+        for (const change of changes) {
+          const key = entryKey(change.columnId, change.studentId);
+          myVersions.current.set(key, after.get(key)?.version ?? null);
+        }
         if (kind === 'edit') {
-          const after = entriesByKey(updated?.entries ?? []);
           const cells: CellEdit[] = changes.flatMap((change) => {
             const key = entryKey(change.columnId, change.studentId);
             const was = before.get(key) ?? null;
             const now = cellValueOf(after.get(key), marks);
             return sameValue(was, now) ? [] : [{ columnId: change.columnId, studentId: change.studentId, before: was, after: now }];
           });
-          setHistory((previous) => pushStep(previous, options.label, cells));
+          updateHistory((previous) => pushStep(previous, options.label, cells));
         } else if (options.stepId !== undefined) {
           const stepId = options.stepId;
-          setHistory((previous) => (kind === 'undo' ? commitUndo(previous, stepId) : commitRedo(previous, stepId)));
+          updateHistory((previous) => (kind === 'undo' ? commitUndo(previous, stepId) : commitRedo(previous, stepId)));
         }
         return 'ok';
       } catch (error) {
         dropOverlay();
+        reread();
         if (isApiError(error) && error.batchResults.length > 0) {
           const byOp = new Map(ops.map((op, index) => [op.opId, changes[index] as CellChange]));
           const conflicts: CellConflict[] = [];
@@ -219,6 +267,8 @@ export function useGradebookWriter(gradebookId: Uuid | undefined, data: Gradeboo
               });
             }
           }
+          // спірні клітинки показують те, що зараз у журналі, з його версією
+          if (conflicts.length > 0) queryClient.setQueryData<GradebookDto>(detailKey, (current) => (current ? withCurrent(current, conflicts) : current));
           if (rejections.length > 0) setRejected({ label: options.label, rejections, conflicts });
           else if (conflicts.length > 0) setConflict({ changes, options, conflicts });
           if (rejections.length === 0 && conflicts.length === 0) notify.error(error, 'Зміни не збережено');
@@ -228,27 +278,38 @@ export function useGradebookWriter(gradebookId: Uuid | undefined, data: Gradeboo
         return 'failed';
       }
     },
-    [gradebookId, queryClient],
+    [gradebookId, queryClient, updateHistory, updatePending],
   );
 
-  const enqueue = useCallback(
-    (changes: CellChange[], options: WriteOptions): Promise<WriteResult> => {
-      if (!gradebookId || !data || changes.length === 0) return Promise.resolve('skipped');
+  /** Після всього, що вже стоїть у черзі. */
+  const chain = useCallback((run: () => Promise<WriteResult>): Promise<WriteResult> => {
+    const next = queue.current.then(run);
+    queue.current = next.catch(() => undefined);
+    return next;
+  }, []);
+
+  /**
+   * Перевірки й накладка: значення видно одразу. Токен накладки або null — писати нічого (порожньо, забагато,
+   * адміністратор ще не дав причини).
+   */
+  const begin = useCallback(
+    (changes: CellChange[], options: WriteOptions): number | null => {
+      const current = gradebookId ? queryClient.getQueryData<GradebookDto>(qk.gradebook.detail(gradebookId)) : undefined;
+      if (!current || changes.length === 0) return null;
       if (changes.length > GRADEBOOK_BATCH_MAX_OPS) {
         notify.warning(`За раз можна змінити не більше ${GRADEBOOK_BATCH_MAX_OPS} клітинок: виділіть менший діапазон.`);
-        return Promise.resolve('skipped');
+        return null;
       }
-      if (data.writeNeedsReason && !reasonRef.current) {
+      if (current.writeNeedsReason && !reasonRef.current) {
         setReasonRequest({ changes, options });
-        return Promise.resolve('skipped');
+        return null;
       }
       tokens.current += 1;
       const token = tokens.current;
-      const view = withPending(data, pending);
-      const marks = new Map(view.marks.map((m) => [m.id, m]));
-      const entries = entriesByKey(view.entries);
-      // оптимістично: значення видно до відповіді сервера
-      setPending((previous) => {
+      const shown = withPending(current, pendingRef.current);
+      const marks = new Map(shown.marks.map((m) => [m.id, m]));
+      const entries = entriesByKey(shown.entries);
+      updatePending((previous) => {
         const next = new Map(previous);
         for (const change of changes) {
           const key = entryKey(change.columnId, change.studentId);
@@ -256,24 +317,46 @@ export function useGradebookWriter(gradebookId: Uuid | undefined, data: Gradeboo
         }
         return next;
       });
-      const run = queue.current.then(() => send(changes, options, token));
-      queue.current = run.catch(() => undefined);
-      return run;
+      return token;
     },
-    [gradebookId, data, pending, send],
+    [gradebookId, queryClient, updatePending],
   );
 
-  const undo = useCallback(() => {
-    const step = history.undo.at(-1);
-    if (!step) return Promise.resolve<WriteResult>('skipped');
-    return enqueue(undoChanges(step), { label: step.label, kind: 'undo', stepId: step.id });
-  }, [history, enqueue]);
+  const enqueue = useCallback(
+    (changes: CellChange[], options: WriteOptions): Promise<WriteResult> => {
+      if (!gradebookId || !data) return Promise.resolve('skipped');
+      const token = begin(changes, options);
+      if (token === null) return Promise.resolve('skipped');
+      const edit = (options.kind ?? 'edit') === 'edit';
+      if (edit) setEditsInFlight((count) => count + 1);
+      return chain(() => send(changes, options, token)).finally(() => {
+        if (edit) setEditsInFlight((count) => count - 1);
+      });
+    },
+    [gradebookId, data, begin, chain, send],
+  );
 
-  const redo = useCallback(() => {
-    const step = history.redo.at(-1);
-    if (!step) return Promise.resolve<WriteResult>('skipped');
-    return enqueue(redoChanges(step), { label: step.label, kind: 'redo', stepId: step.id });
-  }, [history, enqueue]);
+  /**
+   * Ctrl+Z / Ctrl+Y стають у чергу: крок береться, коли настає черга, тож скасовується щойно записане, а два
+   * швидкі Ctrl+Z скасовують два кроки. `onDone` отримує підпис кроку, якщо його записано.
+   */
+  const replay = useCallback(
+    (kind: 'undo' | 'redo', onDone?: (label: string) => void) =>
+      chain(async () => {
+        const step = (kind === 'undo' ? historyRef.current.undo : historyRef.current.redo).at(-1);
+        if (!step) return 'skipped';
+        const changes = kind === 'undo' ? undoChanges(step) : redoChanges(step);
+        const options: WriteOptions = { label: step.label, kind, stepId: step.id };
+        const token = begin(changes, options);
+        if (token === null) return 'skipped';
+        const result = await send(changes, options, token);
+        if (result === 'ok') onDone?.(step.label);
+        return result;
+      }),
+    [chain, begin, send],
+  );
+  const undo = useCallback((onDone?: (label: string) => void) => replay('undo', onDone), [replay]);
+  const redo = useCallback((onDone?: (label: string) => void) => replay('redo', onDone), [replay]);
 
   /** Конфлікт: записати мої значення поверх (з версією, яку сервер щойно показав) чи залишити як у журналі. */
   const resolveConflict = useCallback(
@@ -290,12 +373,12 @@ export function useGradebookWriter(gradebookId: Uuid | undefined, data: Gradeboo
       // свої значення в спірних клітинках відкинуто: скасувати чи повторити цей крок уже не вийде
       if (failed.options.stepId !== undefined) {
         const stepId = failed.options.stepId;
-        setHistory((previous) => dropStep(previous, stepId));
+        updateHistory((previous) => dropStep(previous, stepId));
       }
       const rest = failed.changes.filter((c) => !conflictKeys.has(entryKey(c.columnId, c.studentId)));
       return enqueue(rest, { ...failed.options, kind: 'edit', stepId: undefined });
     },
-    [conflict, enqueue],
+    [conflict, enqueue, updateHistory],
   );
 
   /** Причину введено: запамʼятати на сторінку й записати те, що чекало. */
@@ -338,9 +421,9 @@ export function useGradebookWriter(gradebookId: Uuid | undefined, data: Gradeboo
     write: enqueue,
     undo,
     redo,
-    canUndo: history.undo.length > 0,
+    canUndo: history.undo.length > 0 || editsInFlight > 0,
     canRedo: history.redo.length > 0,
-    undoLabel: history.undo.at(-1)?.label ?? null,
+    undoLabel: history.undo.at(-1)?.label ?? (editsInFlight > 0 ? 'останню зміну' : null),
     redoLabel: history.redo.at(-1)?.label ?? null,
     conflict,
     resolveConflict,

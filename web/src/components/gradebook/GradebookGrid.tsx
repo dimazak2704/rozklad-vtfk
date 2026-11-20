@@ -33,6 +33,7 @@ import {
   completeInput,
   copyRect,
   inRect,
+  markPart,
   markSuggestions,
   parseTsv,
   planClear,
@@ -48,7 +49,7 @@ import {
   type ChangePlan,
   type GridSnapshot,
 } from './editing';
-import { CommentCorner } from './GradebookLegend';
+import { CommentCorner, LabelBadge } from './GradebookLegend';
 import {
   cellAriaLabel,
   cellScope,
@@ -57,6 +58,7 @@ import {
   columnTitle,
   initialColumn,
   isFutureColumn,
+  labelGlyph,
   nextPosition,
   fromOrder,
   originText,
@@ -387,17 +389,20 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
     });
   };
 
-  /** Записати текст редактора; помилка лишає редактор відкритим. `fill` — у все виділення (Ctrl+Enter). */
-  const commitEditor = (move: GridPosition | null, fill: CellRect | null = null): boolean => {
-    if (!editor) return false;
-    const suggestions = markSuggestions(editor.text, marksList);
+  /**
+   * Записати текст редактора; помилка лишає редактор відкритим і повертається (null — записано). `fill` — у все
+   * виділення (Ctrl+Enter). `complete` — дописати виділену підказку позначки (Enter, Tab, стрілки; не клік повз).
+   */
+  const commitEditor = (move: GridPosition | null, fill: CellRect | null = null, complete = true): string | null => {
+    if (!editor) return null;
+    const suggestions = complete ? markSuggestions(editor.text, marksList) : [];
     const picked = suggestions[Math.min(editor.highlighted, suggestions.length - 1)];
     const text = picked ? completeInput(editor.text, picked) : editor.text;
     const plan = fill ? planFillRect(snapshot, fill, text) : planValues(snapshot, [{ row: editor.row, col: editor.col, text }]);
     const own = plan.problems.find((problem) => problem.row === editor.row && problem.col === editor.col);
     if (own) {
       setEditor({ ...editor, text, error: own.reason });
-      return false;
+      return own.reason;
     }
     const row = students[editor.row - 1];
     const column = columns[editor.col];
@@ -408,7 +413,7 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
         : 'Змінено клітинку';
     write(plan, label, 'GRID');
     closeEditor(move);
-    return true;
+    return null;
   };
 
   const onEditorKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -441,8 +446,12 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
         setEditor({ ...editor, mode: editor.mode === 'enter' ? 'edit' : 'enter' });
         return;
       case 'ArrowDown':
-      case 'ArrowUp':
-        if (suggestions.length > 0) {
+      case 'ArrowUp': {
+        // як у таблицях: «н ↓» записує й іде вниз, коли набране — уже позначка (точний збіг чи одна підказка);
+        // список підказок гортається, лише коли вибір ще неоднозначний
+        const typed = markPart(editor.text)?.toLocaleLowerCase('uk');
+        const settled = suggestions.length === 1 || suggestions[0]?.code.toLocaleLowerCase('uk') === typed;
+        if (suggestions.length > 0 && !(editor.mode === 'enter' && settled && editor.highlighted === 0)) {
           event.preventDefault();
           const step = event.key === 'ArrowDown' ? 1 : -1;
           setEditor({ ...editor, highlighted: (editor.highlighted + step + suggestions.length) % suggestions.length });
@@ -454,6 +463,7 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
           commitEditor({ row: clampRow(next.row), col: next.col });
         }
         return;
+      }
       case 'ArrowLeft':
       case 'ArrowRight':
         if (editor.mode === 'enter') {
@@ -636,9 +646,15 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
               onChange={(text) => setEditor({ ...editor, text, highlighted: 0, error: null })}
               onKeyDown={onEditorKeyDown}
               onBlur={() => {
-                // клік повз редактор записує набране
                 if (closingEditor.current) return;
-                if (!commitEditor(null)) closeEditor(null);
+                // вікно втратило фокус (Alt+Tab): недописане не записуємо, редактор чекає повернення
+                if (!document.hasFocus()) return;
+                // клік повз редактор записує набране як є (без дописування підказки); помилку видно під сіткою
+                const problem = commitEditor(null, null, false);
+                if (problem !== null) {
+                  setNotice(`Не записано «${editor.text.trim()}»: ${problem}`);
+                  closeEditor(null);
+                }
               }}
               suggestions={markSuggestions(editor.text, marksList)}
               highlighted={editor.highlighted}
@@ -799,11 +815,7 @@ const StudentRow = memo(function StudentRow({
         </span>
         {studentLabels.map((labelId) => {
           const label = dictionaries.labels.get(labelId);
-          return label ? (
-            <span key={labelId} title={`${label.name} — ${label.meaning}`} className={cn('size-2 shrink-0 rounded-full bg-current', tokenText(label.colorToken))}>
-              <span className="sr-only">{label.name}</span>
-            </span>
-          ) : null;
+          return label ? <LabelBadge key={labelId} label={label} title={`${label.name} — ${label.meaning}`} /> : null;
         })}
         {row.status !== 'STUDYING' ? <span className="ms-auto shrink-0 text-meta text-muted">{STATUS_LABEL[row.status].toLowerCase()}</span> : null}
       </div>
@@ -868,16 +880,27 @@ function GridCell({ item, row, rowNumber, entry, dictionaries, active, selected,
         'absolute top-0 bottom-0 flex items-center justify-center gap-1 border-b border-separator text-ui outline-none',
         'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
         item.dayStart && 'border-s',
-        outside ? 'bg-sunken' : column.state === 'ORPHANED' ? 'hatch' : selected ? 'bg-selected' : active ? 'bg-hover' : 'hover-fine:bg-hover',
+        outside ? 'bg-sunken' : column.state === 'ORPHANED' ? 'hatch' : selected ? 'bg-selected' : 'hover-fine:bg-hover',
+        // активна клітинка обведена завжди, як у таблицях, а не лише при фокусі з клавіатури
+        active && 'outline-2 -outline-offset-2 outline-focus',
         failed && 'outline-2 -outline-offset-2 outline-danger',
       )}
+      title={label ? `${label.name} — ${label.meaning}` : undefined}
       style={{ left: item.left, width: COLUMN_WIDTH }}
     >
       {!outside && entry ? (
         <>
           {entry.grade !== null ? <span className={cn('font-[600] figures', pending ? 'text-secondary' : 'text-primary')}>{entry.grade}</span> : null}
           {mark ? <span className={cn('font-[700]', tokenText(mark.colorToken))}>{mark.code}</span> : null}
-          {label ? <span aria-hidden="true" className={cn('absolute inset-x-3 bottom-1 h-0.5 rounded-full bg-current', tokenText(label.colorToken))} /> : null}
+          {label ? (
+            <>
+              <span aria-hidden="true" className={cn('absolute inset-x-3 bottom-1 h-0.5 rounded-full bg-current', tokenText(label.colorToken))} />
+              {/* літера мітки — друга ознака, крім кольору (WCAG 1.4.1); та сама в легенді */}
+              <span aria-hidden="true" className={cn('absolute top-0.5 left-1 text-meta font-[700] leading-none', tokenText(label.colorToken))}>
+                {labelGlyph(label)}
+              </span>
+            </>
+          ) : null}
           {entry.comment ? <CommentCorner /> : null}
         </>
       ) : null}
@@ -927,7 +950,7 @@ function ActiveCellLine({ row, column, entries, dictionaries, selected, notice }
     const label = entry.labelId ? dictionaries.labels.get(entry.labelId) : undefined;
     if (label) parts.push(`${label.name}: ${label.meaning.toLowerCase()}`);
     if (entry.comment) parts.push(`коментар: ${entry.comment}`);
-    if (entry.updatedBy) parts.push(`змінив ${entry.updatedBy}`);
+    if (entry.updatedBy) parts.push(`змінено: ${entry.updatedBy}`);
   }
   return (
     <p className="min-h-5 text-caption text-secondary">

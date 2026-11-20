@@ -71,6 +71,9 @@ export const TOKEN_TEXT: Record<GradebookColorToken, string> = {
 
 export const tokenText = (token: GradebookColorToken | null | undefined): string => TOKEN_TEXT[token ?? 'neutral'];
 
+/** Літера мітки (перша літера назви): друга ознака мітки, крім кольору, у сітці й легенді (WCAG 1.4.1). */
+export const labelGlyph = (label: Pick<GradebookLabelDto, 'name'>): string => (label.name.trim()[0] ?? '•').toLocaleUpperCase('uk');
+
 // ───────────────────────── Список журналів ─────────────────────────
 
 const UK = new Intl.Collator('uk');

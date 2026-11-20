@@ -15,6 +15,7 @@ import {
   planFillDown,
   planFillRect,
   planPaste,
+  planValues,
   rectOf,
   toTsv,
   valueText,
@@ -179,5 +180,28 @@ describe('заповнення й очищення', () => {
     const plan = planField(grid, { top: 1, left: 0, bottom: 1, right: 2 }, { comment: 'новий' });
     expect(plan.changes).toEqual([{ columnId: 'col-0', studentId: 'student-0', patch: { comment: 'новий' } }]);
     expect(plan.problems.map((p) => p.reason)).toEqual(['Пара ще не почалася: оцінки можна ставити з її початку.']);
+  });
+});
+
+describe('вимкнені й чужі позначки', () => {
+  const FOREIGN: GradebookMarkDto = { ...TEST_MARK_LATE, id: 'mark-foreign', code: 'зк', meaning: 'Зараховано', foreign: true, position: 5 };
+
+  it('нову вимкнену чи чужу позначку не ввести й не підказати; ту, що вже стоїть у клітинці, — можна', () => {
+    expect(parseCellInput('5 нз', MARKS)).toEqual({ ok: false, error: 'Позначки «нз» немає в довіднику.' });
+    expect(parseCellInput('5 НЗ', MARKS, 'нз')).toEqual({ ok: true, patch: { grade: 5, markCode: 'нз' } });
+    expect(parseCellInput('зк', [...MARKS, FOREIGN])).toEqual({ ok: false, error: 'Позначки «зк» немає в довіднику.' });
+    expect(parseCellInput('зк', [...MARKS, FOREIGN], 'зк')).toEqual({ ok: true, patch: { grade: null, markCode: 'зк' } });
+    expect(markSuggestions('з', [...MARKS, FOREIGN])).toEqual([]);
+    expect(markSuggestions('н', [...MARKS, FOREIGN]).map((m) => m.code)).toEqual(['н', 'на']);
+  });
+
+  it('F2 → Enter у клітинці з вимкненою позначкою: без змін і без помилки; нова оцінка лишає позначку', () => {
+    const grid = snapshot({ entries: [testEntry(0, 0, { grade: 5, markId: MARK_OFF.id })] });
+    expect(planValues(grid, [{ row: 1, col: 0, text: '5 нз' }])).toEqual({ changes: [], problems: [] });
+    expect(planValues(grid, [{ row: 1, col: 0, text: '6 нз' }]).changes).toEqual([
+      { columnId: 'col-0', studentId: 'student-0', patch: { grade: 6, markCode: 'нз' } },
+    ]);
+    // в іншу клітинку вимкнену позначку не вставити
+    expect(planValues(grid, [{ row: 2, col: 0, text: '6 нз' }]).problems.map((p) => p.reason)).toEqual(['Позначки «нз» немає в довіднику.']);
   });
 });
