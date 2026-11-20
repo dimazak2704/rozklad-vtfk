@@ -100,6 +100,16 @@ words), `AdminStudentControllerTest` (`@WebMvcTest`: validation messages, 422 co
 `ContingentApiIT` (paste dry run / apply / repeat / update, all-or-nothing on errors, a student of another group,
 membership history and rosters, subgroup history with the catalog guard, CRUD, funding, uniqueness).
 
+## Web (admin)
+
+`/admin/students` (`pages/admin/StudentsPage.tsx`, `components/contingent/`): with a group chosen, its roster today
+(search on the page, funding, default subgroup); without one, a server search over all students with the derived
+status, so those on leave or expelled are found too. The student card (`?student=`) shows the membership history with
+the actions the status allows (`labels.actionsFor`), dated funding (add, remove, undo) and subgroup history. The
+«Підгрупи» view assigns the default split or a split discipline's split from a date, one radio group per student.
+`/admin/students/paste` checks a paste with `dryRun` first and offers saving only while the checked input is unchanged.
+Membership changes, subgroup changes and a paste go to the undo journal as final (history is only appended).
+
 ## Known gaps
 
 - No endpoint to correct or delete a recorded membership span; a wrong history is fixed by deleting the student

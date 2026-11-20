@@ -40,6 +40,9 @@ The main audience is students, parents and teachers who just want *the schedule 
 /admin/accounting         Plan/fact/forecast, «вичитано» alerts with one-click actions, teacher stats
 /admin/import             Upload Excel/DOCX/PDF/photos, review drafts, resolve mappings, apply
 /admin/catalog/*          Groups, teachers, rooms, disciplines (+aliases): list with search/filter/sort, forms
+/admin/students           Students (diploma): a group's roster with search, the student card (membership history,
+                          dated funding, subgroups) in a side drawer, «Підгрупи» per semester; /admin/students/paste
+                          pastes a group list from Sheets with a dry-run preview of every row
 /admin/calendar           Semesters, parity overrides, bell profiles, periods (holidays, practice, study modes)
 /admin/telegram           Bot status, chat bindings, binding codes/deep links, delivery log
 /admin/notifications      «Сповіщення»: mail server status line (SMTP / Mailpit / off), my dispatcher e-mails
