@@ -769,3 +769,18 @@ Additive: new admin endpoints in core, no event or `libs/contracts` change. Migr
 | Membership changes | One endpoint `POST /api/admin/students/{id}/memberships {action, groupId?, date, orderRef?}` instead of CRUD on spans; a change dated D ends the old span on D − 1. | The admin records orders, not intervals; the rules stay in one place (`MembershipRules`). |
 | Subgroup assignment path | `/api/admin/groups/{id}/student-subgroups?semesterId` (design: `…/subgroups`). | `/api/admin/groups/{id}/subgroups` is already the catalog's list of subgroups. |
 | Bulk paste | `POST /api/admin/students/bulk?dryRun` with the group in the body; the real run with errors is 422 `STUDENT_PASTE_INVALID` + `rows`, all or nothing. | The TSV has no group column; the shape follows the calendar import's dry run. |
+
+## Journal: gradebooks, column sync, marks and labels (diploma, phase 1 step BE2)
+
+Additive: new endpoints in core and an in-process listener on `ScheduleChanged`; no event or `libs/contracts` change.
+Migrations `V2_200`, `V2_201`.
+
+| Area | Decision | Why |
+|---|---|---|
+| `gradebook` | Unique `(semester_id, group_id, discipline_id)`, no `subgroup_number`, no `teacher_id`, no `load_item_id`. | Design §11.1 and §11.2: subgroups live on the columns, the owner is resolved per request; several load items (kinds) share one gradebook. |
+| `journal_column` | `subgroup_number` on every column; slot unique per gradebook and subgroup; `moved_from_date` / `moved_from_pair` added; no `assessment_period_id`. | §11.1; the web's `movedFrom`; §11.7 replaces the assessment period table with calendar periods (phase 1b). |
+| Column sync | Follows `change.original_lesson_id` / `swap_lesson_id` and moves a column one to one; a MERGE_SUBGROUPS is two to one, so it gets a new whole-group column and the subgroup columns are deleted or orphaned. | §11.3 moves only one-to-one mappings. |
+| Sync statements | 4 reads before the writes (the design said ≤ 3): a transaction advisory lock per group's journal before the `FOR UPDATE` of its gradebooks. | Gradebook creation inserts rows the row locks cannot see yet; the advisory lock keeps two creators or syncs of one group from deadlocking. |
+| Listener scope | `ScheduleChanged` syncs only semesters that already have gradebooks; the admin starts a semester with `POST /api/admin/journal/semesters/{id}/gradebooks`. | Changes of a semester whose journal is not kept should not create one. |
+| Marks and labels | `/api/admin/journal/marks`, `/labels` (college) and `/api/me/journal/marks`, `/labels` (teacher). A code or label name taken in a teacher's visible set is 400 on the field, both ways (teacher vs college, college vs any teacher). Changing a college entry from the teacher path is 403 `JOURNAL_NOT_OWNER`, another teacher's entry is 404. | §11.6; a field error points the form at the input. |
+| Mark request | `absence` and `averageMode` optional (false, IGNORE); `numericValue` only with VALUE, `absenceHours` only with `absence` (400). | The table's CHECKs, reported per field. |

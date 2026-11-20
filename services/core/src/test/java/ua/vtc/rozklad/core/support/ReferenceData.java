@@ -3,10 +3,11 @@ package ua.vtc.rozklad.core.support;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * Integration tests share one database that holds the reference data of migrations V1_201, V1_203 and
- * V1_802 (bell profiles, shift windows, builtin period kinds, setting defaults). Test clean-ups truncate their own tables
- * and call {@link #restore} instead of truncating reference tables, so every test class sees the
- * same reference data whatever the run order.
+ * Integration tests share one database that holds the reference data of migrations V1_201, V1_203, V1_802 and
+ * V2_200 (bell profiles, shift windows, builtin period kinds, setting defaults, builtin journal marks). Test
+ * clean-ups truncate their own tables and call {@link #restore} instead of truncating reference tables, so every test
+ * class sees the same reference data whatever the run order. A {@code TRUNCATE teacher CASCADE} empties
+ * {@code journal_mark}; the restore seeds the builtin marks again and drops marks and labels tests added.
  */
 public final class ReferenceData {
 
@@ -31,6 +32,21 @@ public final class ReferenceData {
                          ('Д', 'SUSPEND'), ('А', 'SUSPEND'), ('ФН', 'ONLINE'), ('Р', 'INFO'),
                          ('ВКР', 'INFO')) AS seeded (code, effect)
             WHERE k.builtin AND k.code = seeded.code AND k.effect <> seeded.effect;
+            DELETE FROM journal_mark WHERE NOT builtin;
+            INSERT INTO journal_mark (id, scope, code, meaning, absence, average_mode, color_token, builtin, position,
+                                      created_at, updated_at)
+            VALUES ('b1000000-0000-4000-8000-000000000001', 'COLLEGE', 'н', 'Відсутній на парі', true, 'IGNORE',
+                    'cancel', true, 10, now(), now()),
+                   ('b1000000-0000-4000-8000-000000000002', 'COLLEGE', 'в', 'Запізнився на пару', false, 'IGNORE',
+                    'change', true, 20, now(), now()),
+                   ('b1000000-0000-4000-8000-000000000003', 'COLLEGE', 'на', 'Не атестований', false, 'ZERO',
+                    'danger', true, 30, now(), now())
+            ON CONFLICT (id) DO UPDATE
+            SET code = excluded.code, meaning = excluded.meaning, absence = excluded.absence,
+                absence_hours = NULL, average_mode = excluded.average_mode, numeric_value = NULL,
+                color_token = excluded.color_token, active = true, position = excluded.position;
+            DELETE FROM journal_label
+            WHERE id NOT IN (SELECT label_id FROM journal_column WHERE label_id IS NOT NULL);
             """;
 
     private ReferenceData() {

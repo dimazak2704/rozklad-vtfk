@@ -113,10 +113,15 @@ class OutboxRedeliveryIT {
                 .untilAsserted(() -> assertThat(status(cancel.eventId())).isEqualTo("COMPLETED"));
     }
 
+    /**
+     * Status of the event's outbox publication. {@code schedule.changed} also has an in-process listener (the
+     * journal's column sync) with a publication of its own; it never touches the broker, so it is left out.
+     */
     private String status(UUID eventId) {
-        List<String> statuses = jdbc.queryForList(
-                "SELECT status FROM event_publication WHERE serialized_event LIKE ?", String.class,
-                "%" + eventId + "%");
+        List<String> statuses = jdbc.queryForList("""
+                SELECT status FROM event_publication
+                WHERE serialized_event LIKE ? AND listener_id NOT LIKE 'ua.vtc.rozklad.core.journal.%'
+                """, String.class, "%" + eventId + "%");
         return statuses.size() == 1 ? statuses.getFirst() : String.valueOf(statuses);
     }
 

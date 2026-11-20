@@ -146,6 +146,13 @@ date, orderRef?}` (422 codes `STUDENT_ALREADY_STUDYING`, `STUDENT_NOT_STUDYING`,
 semesterId?, orderRef?, text}` → `BulkResult` (422 `STUDENT_PASTE_INVALID` + `rows` when the real run has row errors);
 `GET/POST /api/admin/groups/{id}/students?on`, `GET/PUT /api/admin/groups/{id}/student-subgroups?semesterId`.
 
+Journal (diploma, `docs/modules/journal.md`): `POST /api/admin/journal/semesters/{id}/gradebooks` → `{semesterId,
+gradebooks, sync: SyncSummary}`; `POST /api/admin/journal/gradebooks/{id}/sync` → `SyncSummary {groups,
+gradebooksCreated, inserted, relinked, moved, orphaned, deleted}`; marks and labels: `/api/admin/journal/marks|labels`
+(college) and `/api/me/journal/marks|labels` (the college's plus the teacher's own; changing a college entry is 403
+`JOURNAL_NOT_OWNER`), CRUD with `version` (409 `stale-data`), `DELETE …?version=`; a code or name taken in the
+teacher's visible set is 400 on `code` / `name`.
+
 Timetable:
 | Method & path | Notes |
 |---|---|

@@ -107,6 +107,7 @@ Spring Modulith application modules = direct sub-packages of `ua.vtc.rozklad.cor
 | `identity` | current user resolution, invites and password links, access grants («Доступи»), teacher↔account link; accounts live in `auth` |
 | `settings` | key/value system settings with typed accessors |
 | `contingent` | diploma: students, group membership history, dated funding, subgroup assignments per semester and discipline, bulk paste from Sheets (`docs/modules/contingent.md`) |
+| `journal` | diploma: gradebooks per semester × group × discipline, LESSON columns synced with the dated lessons on `ScheduleChanged`, marks and labels dictionaries (`docs/modules/journal.md`) |
 
 Rules: modules talk via public API types in their base package (e.g. `catalog.CatalogQueries`)
 or via Spring application events (`@ApplicationModuleListener`). Internals live in sub-packages
