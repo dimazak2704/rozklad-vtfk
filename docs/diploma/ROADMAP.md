@@ -226,7 +226,9 @@ wave's contract owner named in the wave), `services/core/src/test/java/.../suppo
    module (`SettingKey`/`SystemSettings` stay untouched; DEC-31).
 8. No new production dependencies. Approved devDependencies: `fake-indexeddb`, `@axe-core/playwright`. POI is already
    managed by the root pom.
-9. Uploads (core): limits from `spring.servlet.multipart` (0a-4); POI readers set `ZipSecureFile.setMinInflateRatio`,
+9. Uploads (core): limits from `spring.servlet.multipart` (0a-4); the gateway passes signed-in multipart to
+   `/api/admin/**`, `/api/me/**` and `/api/student/**` up to its 25 MB upload limit (other bodies 2 MB), so an upload
+   endpoint lives under one of these prefixes; POI readers set `ZipSecureFile.setMinInflateRatio`,
    `setMaxEntrySize` and `IOUtils.setByteArrayMaxOverride`; only `.xlsx`, `.xls`, `.csv` (ODS is dropped, DEC-38);
    EXIF stripped from images.
 
@@ -807,7 +809,8 @@ notification `Dockerfile` → 0b-4a. Core `reports/**`, `services/core/pom.xml` 
   per-channel defaults INAPP/TELEGRAM/EMAIL, switchable, digest modes.
 - `ChannelRouter.decide(account, kind, now)` with quiet hours and the personal-data invariant; `V101__notification_preference`
   backfilled from e-mail preferences; `GET/PUT /api/notify/preferences/me` (`version`, 409 `PREFERENCES_CHANGED`);
-  `/api/notify/email/me` stays as a facade; telegram sender: allowlist (§5.6) and re-check before send;
+  `/api/notify/email/me` stays as a facade; telegram sender: allowlist (§5.6) and re-check before send, then
+  `telegram_allowlist_enforced=1` in `scripts/dev-stack.sh` (until then the diploma stand never starts Telegram);
   `bot/InlineQueries` without per-student data; group-chat answer for personal menus; `BotMenuItem` SPI
   (`bot/menu/**`) so later lanes add menu entries as new files.
 - Web: `api/notify-preferences.ts` (`notifyPreferenceKeys`, hooks) + `mocks/handlers/notify-preferences.ts`.

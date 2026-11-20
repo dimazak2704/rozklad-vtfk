@@ -34,6 +34,8 @@
 #
 # Telegram: by default notification polls the bot of TELEGRAM_BOT_TOKEN from .env. One token can be
 # polled by one process only, so use --no-telegram (or TELEGRAM=off) when another copy runs the bot.
+# A stand other than the coursework one starts without Telegram until notification enforces
+# TELEGRAM_CHAT_ALLOWLIST (diploma ROADMAP §5.6) and .env sets it: see telegram_block_reason.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -338,6 +340,12 @@ cmd_up() {
         "port 443 in; only devices with the key get past the gate, but prefer a home network or the deployed site." >&2
     fi
   fi
+  local blocked
+  blocked=$(telegram_block_reason)
+  if [[ $telegram != off && -n $blocked ]]; then
+    echo "== telegram: off for project $project: $blocked" >&2
+    telegram=off
+  fi
   [[ $telegram == off ]] && compose_files+=(-f infra/docker-compose.no-telegram.yml)
   ((google_mock)) && compose_files+=(-f infra/docker-compose.google-mock.yml)
   ((lan)) && compose_files+=(-f infra/docker-compose.lan.yml)
@@ -502,6 +510,27 @@ cmd_seed_diploma() {
   PYTHONIOENCODING=utf-8 "$(python_cmd)" "$runner" "$@"
 }
 
+# Notification drops chats outside TELEGRAM_CHAT_ALLOWLIST only from the lane that implements it (diploma
+# ROADMAP §5.6, lane 0b-3a): that lane sets this to 1. Until then the diploma stand's bot could message any chat
+# bound to the copied coursework token, so a non-coursework stand never starts it.
+telegram_allowlist_enforced=0
+
+# Why this stand must run without Telegram; empty when it may start the bot.
+telegram_block_reason() {
+  [[ $project == "$coursework_project" ]] && return 0
+  if ((!telegram_allowlist_enforced)); then
+    echo "notification does not enforce TELEGRAM_CHAT_ALLOWLIST yet (diploma ROADMAP §5.6)"
+  elif [[ -z $(env_value TELEGRAM_CHAT_ALLOWLIST) ]]; then
+    echo "TELEGRAM_CHAT_ALLOWLIST is not set in .env"
+  fi
+}
+
+telegram_status() {
+  local blocked
+  blocked=$(telegram_block_reason)
+  if [[ -n $blocked ]]; then echo "always off ($blocked)"; else echo "on unless --no-telegram or TELEGRAM=off"; fi
+}
+
 cmd_config() {
   local now
   now=$(docker network inspect "${project}_default" --format '{{range .IPAM.Config}}{{.Subnet}} {{.IPRange}}{{end}}' \
@@ -512,6 +541,7 @@ Branch          $(current_branch)
 Images          rozklad/<service>:$image_tag
 Network         ${project}_default   subnet $subnet, ip_range $ip_range, gateway $gateway_ip
 Network now     $now
+Telegram        $(telegram_status)
 EOF
 }
 

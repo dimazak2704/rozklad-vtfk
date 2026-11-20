@@ -32,8 +32,14 @@ describe('RoleGate: пояснення без потрібної ролі', () =
   it('викладач у кабінеті студента бачить, що розділ для студентів, а не для диспетчерів', () => {
     renderGate(['STUDENT'], ['TEACHER']);
     expect(screen.getByRole('heading', { level: 1, name: 'Цей розділ для студентів' })).toBeInTheDocument();
-    expect(screen.getByText(/лише з облікового запису студента/)).toBeInTheDocument();
+    expect(screen.getByText(/це не студентський обліковий запис\. Якщо ви студент, увійдіть своїм\./)).toBeInTheDocument();
     expect(screen.queryByText('Вміст розділу')).not.toBeInTheDocument();
+  });
+
+  it('вкладка називає відмову, а не сторінку за воротами', () => {
+    document.title = 'Сторінку не знайдено — Розклад ВТФК';
+    renderGate(['STUDENT'], ['TEACHER']);
+    expect(document.title).toBe('Немає доступу — Розклад ВТФК');
   });
 
   it('викладач у панелі диспетчера бачить, що розділ для диспетчерів', () => {

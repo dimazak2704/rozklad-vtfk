@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { canAccessPath, isSafeReturnPath, postLoginPath, returnToFromState } from './postLogin';
-import { decodeJwtPayload, devRoles, MOCK_ROLES_STORAGE_KEY, parseRoleList, rolesFromAccessToken } from './roles';
+import {
+  decodeJwtPayload,
+  devRoles,
+  MOCK_ROLES_STORAGE_KEY,
+  parseRoleList,
+  rolesFromAccessToken,
+  rolesFromClaims,
+} from './roles';
 
 function fakeJwt(payload: object): string {
   const encode = (value: object) =>
@@ -15,6 +22,11 @@ describe('ролі з access-токена', () => {
   it('бере лише відомі ролі з плаского поля roles', () => {
     const token = fakeJwt({ sub: 'u1', roles: ['ADMIN', 'TEACHER', 'offline_access'] });
     expect(rolesFromAccessToken(token)).toEqual(['ADMIN', 'TEACHER']);
+  });
+
+  it('роль студента з токена не губиться (кабінет /s відкривається лише з нею)', () => {
+    expect(rolesFromClaims({ roles: ['STUDENT'] })).toEqual(['STUDENT']);
+    expect(rolesFromAccessToken(fakeJwt({ sub: 'u2', roles: ['STUDENT', 'TEACHER'] }))).toEqual(['STUDENT', 'TEACHER']);
   });
 
   it('поле realm_access не дає ролей', () => {
@@ -35,6 +47,8 @@ describe('ролі з access-токена', () => {
   it('розбирає список ролей для dev-режиму', () => {
     expect(parseRoleList('admin, TEACHER,unknown')).toEqual(['ADMIN', 'TEACHER']);
     expect(parseRoleList(undefined)).toEqual([]);
+    expect(parseRoleList('STUDENT')).toEqual(['STUDENT']);
+    expect(parseRoleList('teacher,student')).toEqual(['TEACHER', 'STUDENT']);
   });
 });
 
@@ -48,6 +62,7 @@ describe('ролі фіктивного користувача в мок-реж�
     // порожнє значення — гість, навіть якщо змінна середовища дає ролі
     expect(devRoles('ADMIN,TEACHER', true, storage(''))).toEqual([]);
     expect(devRoles('ADMIN', true, storage(null))).toEqual(['ADMIN']);
+    expect(devRoles(undefined, true, storage('STUDENT'))).toEqual(['STUDENT']);
   });
 
   it('з реальним бекендом сховище ігнорується', () => {

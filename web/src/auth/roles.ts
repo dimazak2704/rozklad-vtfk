@@ -1,6 +1,8 @@
 import type { Role } from '@/api/types';
 
-const KNOWN_ROLES: ReadonlySet<string> = new Set<Role>(['ADMIN', 'TEACHER', 'SERVICE']);
+// Record<Role, …>: нова роль у типі Role без рядка тут не збереться, тож токен не втратить її мовчки
+const ROLE_NAMES = { ADMIN: true, TEACHER: true, STUDENT: true, SERVICE: true } satisfies Record<Role, true>;
+const KNOWN_ROLES: ReadonlySet<string> = new Set(Object.keys(ROLE_NAMES));
 
 /** Розбирає payload JWT без перевірки підпису — лише для інтерфейсу; перевіряє сервер. */
 export function decodeJwtPayload(token: string): Record<string, unknown> | null {

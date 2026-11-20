@@ -225,8 +225,10 @@ SSE: `GET /api/events/stream` (ADMIN, TEACHER, STUDENT) → events `change.updat
 Diploma event names are reserved (core `SseEventTypes`, web `ServerEventMap`) and are sent once their lanes deliver
 them: `journal.changed {gradebookId, revision}`, `inbox.changed {unread}`, `documents.ready {jobId}`.
 The server ends a stream when the access token it was opened with expires (at most 30 min); the client
-reconnects with a fresh token. 429 (`too-many-requests`) above 10 streams of one account, 503
-(`service-unavailable`) above 1000 in all, both with `Retry-After: 30`.
+reconnects with a fresh token. Staff (an account with ADMIN or TEACHER) and students have separate pools:
+429 (`too-many-requests`) above 10 streams of one staff account or 3 of one student, 503 (`service-unavailable`)
+when the pool is full (1000 staff streams, 1000 student streams), both with `Retry-After: 30`. Students never
+take the streams of the dispatcher and the teachers.
 
 ## 3. Core — teacher (role TEACHER)
 

@@ -45,7 +45,7 @@ class SseBroadcasterTest {
     @Test
     void oneAccountGetsAtMostTenStreams() {
         CurrentUser teacher = teacher(1);
-        for (int tab = 0; tab < SseBroadcaster.MAX_STREAMS_PER_USER; tab++) {
+        for (int tab = 0; tab < SseBroadcaster.MAX_STREAMS_PER_STAFF; tab++) {
             broadcaster.subscribe(teacher, IN_FIVE_MINUTES);
         }
 
@@ -62,10 +62,10 @@ class SseBroadcasterTest {
     }
 
     @Test
-    void allStreamsTogetherAreCappedSoTheServerKeepsConnectionsForEveryoneElse() {
-        int users = SseBroadcaster.MAX_STREAMS / SseBroadcaster.MAX_STREAMS_PER_USER;
+    void allStaffStreamsTogetherAreCappedSoTheServerKeepsConnectionsForEveryoneElse() {
+        int users = SseBroadcaster.MAX_STAFF_STREAMS / SseBroadcaster.MAX_STREAMS_PER_STAFF;
         for (int user = 0; user < users; user++) {
-            for (int tab = 0; tab < SseBroadcaster.MAX_STREAMS_PER_USER; tab++) {
+            for (int tab = 0; tab < SseBroadcaster.MAX_STREAMS_PER_STAFF; tab++) {
                 broadcaster.subscribe(teacher(user), IN_FIVE_MINUTES);
             }
         }
@@ -75,10 +75,61 @@ class SseBroadcasterTest {
                     assertThat(error.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
                     assertThat(error.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("30");
                 });
-        assertThat(broadcaster.subscriberCount()).isEqualTo(SseBroadcaster.MAX_STREAMS);
+        assertThat(broadcaster.subscriberCount()).isEqualTo(SseBroadcaster.MAX_STAFF_STREAMS);
+        // студенти мають свій пул: повний пул персоналу їх не зачіпає
+        broadcaster.subscribe(student(1), IN_FIVE_MINUTES);
+    }
+
+    @Test
+    void studentsFillingTheirPoolNeverTakeTheStreamsOfTheDispatcherAndTeachers() {
+        int students = SseBroadcaster.MAX_STUDENT_STREAMS / SseBroadcaster.MAX_STREAMS_PER_STUDENT;
+        for (int student = 0; student < students; student++) {
+            for (int tab = 0; tab < SseBroadcaster.MAX_STREAMS_PER_STUDENT; tab++) {
+                broadcaster.subscribe(student(student), IN_FIVE_MINUTES);
+            }
+        }
+        int rest = SseBroadcaster.MAX_STUDENT_STREAMS % SseBroadcaster.MAX_STREAMS_PER_STUDENT;
+        for (int extra = 0; extra < rest; extra++) {
+            broadcaster.subscribe(student(students), IN_FIVE_MINUTES);
+        }
+        assertThat(broadcaster.subscriberCount()).isEqualTo(SseBroadcaster.MAX_STUDENT_STREAMS);
+
+        assertThatThrownBy(() -> broadcaster.subscribe(student(students + 1), IN_FIVE_MINUTES))
+                .isInstanceOfSatisfying(ErrorResponseException.class, error ->
+                        assertThat(error.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+
+        broadcaster.subscribe(admin(), IN_FIVE_MINUTES);
+        broadcaster.subscribe(teacher(1), IN_FIVE_MINUTES);
+        // викладач, що водночас студент (заочник), — персонал: його потік у пулі персоналу
+        broadcaster.subscribe(new CurrentUser(new UUID(2, 1), "teacher-student", Set.of("TEACHER", "STUDENT")),
+                IN_FIVE_MINUTES);
+        assertThat(broadcaster.subscriberCount()).isEqualTo(SseBroadcaster.MAX_STUDENT_STREAMS + 3);
+    }
+
+    @Test
+    void oneStudentGetsAtMostThreeStreams() {
+        CurrentUser student = student(1);
+        for (int tab = 0; tab < SseBroadcaster.MAX_STREAMS_PER_STUDENT; tab++) {
+            broadcaster.subscribe(student, IN_FIVE_MINUTES);
+        }
+
+        assertThatThrownBy(() -> broadcaster.subscribe(student, IN_FIVE_MINUTES))
+                .isInstanceOfSatisfying(ErrorResponseException.class, error -> {
+                    assertThat(error.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                    assertThat(error.getBody().getDetail()).contains("3 вкладках");
+                });
+        assertThat(broadcaster.subscriberCount()).isEqualTo(3);
     }
 
     private static CurrentUser teacher(int number) {
         return new CurrentUser(new UUID(0, number), "teacher" + number, Set.of("TEACHER"));
+    }
+
+    private static CurrentUser student(int number) {
+        return new CurrentUser(new UUID(1, number), "student" + number, Set.of("STUDENT"));
+    }
+
+    private static CurrentUser admin() {
+        return new CurrentUser(new UUID(3, 1), "admin", Set.of("ADMIN"));
     }
 }

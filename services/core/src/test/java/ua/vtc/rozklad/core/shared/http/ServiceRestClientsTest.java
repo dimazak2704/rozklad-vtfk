@@ -103,6 +103,19 @@ class ServiceRestClientsTest {
     }
 
     @Test
+    void theDefaultClientsAreBuiltOnceSoACallPerRequestOpensNoNewHttpClient() {
+        RestClient notification = clients.notification();
+        RestClient importer = clients.importer();
+
+        assertThat(clients.notification()).isSameAs(notification);
+        assertThat(clients.importer()).isSameAs(importer);
+        assertThat(importer).isNotSameAs(notification);
+        assertThat(clients.forService(base.resolve("/svc"), Duration.ofSeconds(2)))
+                .as("forService builds a new client: once per bean")
+                .isNotSameAs(clients.forService(base.resolve("/svc"), Duration.ofSeconds(2)));
+    }
+
+    @Test
     void aRefusedTokenIsForgottenSoTheNextCallGetsANewOne() {
         RestClient notification = clients.notification();
         serviceStatus = 401;

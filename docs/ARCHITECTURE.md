@@ -281,6 +281,9 @@ Sign-in service `auth` (`services/auth`, details in `docs/modules/auth.md`):
   cached token) and `forRegistration(…)` for the accounts API (`identity.internal.AccountsApiConfig`). Token
   endpoint failures surface as `OAuth2AuthorizationException`, timeouts as `ResourceAccessException`; callers map
   them to their own 503 problem. A misconfigured base URL or registration fails at startup.
+  `notification()` and `importer()` return one shared client each; `forService` and `forRegistration` build a new
+  client (its own JDK `HttpClient`, selector thread and connection pool) on every call, so a bean calls them once,
+  in its constructor or a `@Bean` method, and keeps the result.
 - Registration = invite: admin creates a teacher → `POST /api/admin/invites` → link `/invite/{token}`
   → teacher sets username/password → core creates or updates the account in `auth` through the internal
   API and links `teacher.account_id`. Passwords are BCrypt hashes in `auth`. Access by e-mail (Google or a

@@ -35,6 +35,11 @@ import org.springframework.web.client.RestClient;
  * {@link org.springframework.security.oauth2.core.OAuth2AuthorizationException}, a timeout or a refused connection
  * as {@link org.springframework.web.client.ResourceAccessException}: callers map both to their own 503 problem.
  * The token never depends on the user of the current request.
+ * <p>
+ * Every client owns a JDK {@link HttpClient} (a selector thread and a connection pool). {@link #notification()} and
+ * {@link #importer()} build theirs once and return the same instance on every call; {@link #forService} and
+ * {@link #forRegistration} build a new one each time, so call them once per bean (in its constructor or a
+ * {@code @Bean} method) and keep the result, never per request.
  */
 @Component
 @EnableConfigurationProperties(ServicesProperties.class)
@@ -54,6 +59,9 @@ public class ServiceRestClients {
     private final OAuth2AuthorizedClientService authorizedClients;
     private final OAuth2AuthorizedClientManager tokens;
     private final ServicesProperties properties;
+    /** The default clients, built on first use (core starts without asking for any of them). */
+    private volatile RestClient notification;
+    private volatile RestClient importer;
 
     public ServiceRestClients(RestClient.Builder builder, ClientRegistrationRepository registrations,
                               OAuth2AuthorizedClientService authorizedClients, ServicesProperties properties) {
@@ -68,7 +76,7 @@ public class ServiceRestClients {
     }
 
     /**
-     * A client of another service with a {@code SERVICE_CORE} token.
+     * A new client of another service with a {@code SERVICE_CORE} token; build it once per bean and keep it.
      *
      * @param baseUrl absolute http(s) URL, for example {@link ServicesProperties#notificationUrl()}
      * @param timeout read timeout of one call; connecting gets at most {@link #MAX_CONNECT_TIMEOUT}
@@ -82,18 +90,38 @@ public class ServiceRestClients {
         return forService(parse(baseUrl), timeout);
     }
 
-    /** A client of notification with the default timeout of {@code app.services.timeout}. */
+    /** The shared client of notification with the default timeout of {@code app.services.timeout}. */
     public RestClient notification() {
-        return forService(properties.notificationUrl(), properties.timeout());
+        RestClient client = notification;
+        if (client == null) {
+            synchronized (this) {
+                client = notification;
+                if (client == null) {
+                    client = forService(properties.notificationUrl(), properties.timeout());
+                    notification = client;
+                }
+            }
+        }
+        return client;
     }
 
-    /** A client of the importer with the default timeout of {@code app.services.timeout}. */
+    /** The shared client of the importer with the default timeout of {@code app.services.timeout}. */
     public RestClient importer() {
-        return forService(properties.importerUrl(), properties.timeout());
+        RestClient client = importer;
+        if (client == null) {
+            synchronized (this) {
+                client = importer;
+                if (client == null) {
+                    client = forService(properties.importerUrl(), properties.timeout());
+                    importer = client;
+                }
+            }
+        }
+        return client;
     }
 
     /**
-     * A client with the token of another registration. {@code interceptors} run before the token is added, in the
+     * A new client with the token of another registration; build it once per bean and keep it. {@code interceptors} run before the token is added, in the
      * given order (for example an audit header).
      *
      * @throws IllegalStateException    when the registration is not configured (fails at startup, not on a call)

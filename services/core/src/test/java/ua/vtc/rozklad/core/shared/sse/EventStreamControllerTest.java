@@ -92,7 +92,7 @@ class EventStreamControllerTest {
     void theEleventhStreamOfOneAccountIsRefusedUntilOneCloses() throws Exception {
         JwtRequestPostProcessor token = teacherToken(UUID.randomUUID(), Instant.now().plusSeconds(300));
         List<MvcResult> open = new ArrayList<>();
-        for (int tab = 0; tab < SseBroadcaster.MAX_STREAMS_PER_USER; tab++) {
+        for (int tab = 0; tab < SseBroadcaster.MAX_STREAMS_PER_STAFF; tab++) {
             open.add(mockMvc.perform(get("/api/events/stream").with(token).accept(MediaType.TEXT_EVENT_STREAM))
                     .andExpect(request().asyncStarted())
                     .andReturn());

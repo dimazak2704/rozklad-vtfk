@@ -151,7 +151,7 @@ ROZKLAD_IP_RANGE=172.30.1.0/24
 ROZKLAD_GATEWAY=172.30.0.1
 APP_JOURNAL_GRADE_MAX=5             # the college grades on 5 points
 APP_AI_DEMO_FALLBACK=true           # no API key: labelled demo AI answers
-TELEGRAM_CHAT_ALLOWLIST=<owner chat id>[,<test group id>]   # the stand messages only these chats
+TELEGRAM_CHAT_ALLOWLIST=<owner chat id>[,<test group id>]   # enforced from lane 0b-3a, see below
 ```
 
 `scripts/dev-stack.sh config` prints the project, image tag and network a checkout uses (and the network as
@@ -164,6 +164,10 @@ Docker has it now). Guards in the script:
 * `up` refuses while another `rozklad*` project has running containers and prints the command that stops it,
   for example `docker compose -p rozklad stop` (containers stop, volumes and data stay).
 * `reset-data` and `reset-auth` print the project first.
+* `up` starts a project other than `rozklad` without Telegram (as with `--no-telegram`, and it says why) until
+  notification enforces `TELEGRAM_CHAT_ALLOWLIST` (diploma ROADMAP §5.6, lane 0b-3a sets
+  `telegram_allowlist_enforced=1` in the script), and after that whenever `.env` leaves the allowlist empty.
+  `config` prints whether Telegram can start.
 
 Switching stands:
 
@@ -176,8 +180,9 @@ scripts/dev-stack.sh down --all                     # stop the diploma stand, da
 ```
 
 `prune` (also run at the end of every building `up`) removes dangling images and build cache older than 24 h;
-it never removes volumes. Telegram on the diploma stand only while the coursework stand is stopped (one token =
-one poller), and with `TELEGRAM_CHAT_ALLOWLIST` set. The compose file pre-declares the diploma variables
+it never removes volumes. Telegram on the diploma stand only once notification enforces the allowlist (until then
+the script keeps it off), while the coursework stand is stopped (one token = one poller), and with
+`TELEGRAM_CHAT_ALLOWLIST` set: from then on the stand messages only the listed chats. The compose file pre-declares the diploma variables
 (`APP_JOURNAL_GRADE_MAX`, `APP_SERVICES_NOTIFICATION_URL`, `APP_SERVICES_IMPORTER_URL`, `AVATAR_URL_KEY` for core,
 `AVATAR_URL_KEY` for auth, `APP_AI_DEMO_FALLBACK` for importer, `TELEGRAM_CHAT_ALLOWLIST` for notification).
 All but the two service URLs are declared without a value: a container gets them only when the shell or `.env`
