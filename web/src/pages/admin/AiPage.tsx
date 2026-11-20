@@ -7,7 +7,6 @@ import {
   type AiUsageBreakdownDto,
   type AssistPurposesDto,
 } from '@/api/assist';
-import { AiBadge } from '@/components/ai';
 import { AI_MODE_SENTENCE, PROVIDER_LABEL, USAGE_PURPOSE_LABEL } from '@/components/ai/labels';
 import { CALL_FORMS, dayTotals, purposeLine, usd } from '@/components/ai/usage';
 import { DataTable, ErrorState, LoadingRegion, PageHeader, Panel, Section, Skeleton, Switch, type DataTableColumn } from '@/components/ui';
@@ -50,9 +49,9 @@ export default function AiPage() {
 
 function ModeLine({ mode }: { mode: AiMode }) {
   return (
-    <span className="flex flex-col gap-1">
-      {mode === 'OFF' ? null : <AiBadge mode={mode} variant="short" />}
-      <span className="text-ui text-secondary text-pretty">{AI_MODE_SENTENCE[mode]}</span>
+    // одне речення без окремої позначки: воно вже називає режим («Демо-ШІ: …», «ШІ працює…»)
+    <span data-ai-mode={mode} className="text-ui text-secondary text-pretty">
+      {AI_MODE_SENTENCE[mode]}
     </span>
   );
 }
