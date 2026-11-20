@@ -61,6 +61,10 @@ The main audience is students, parents and teachers who just want *the schedule 
                           (+ substitution e-mails if the account has a teacher), «Журнал листів» (masked addresses,
                           filters by status and kind)
 /admin/settings           Approval mode, signatory, numbering, AI model/budget, public visibility, hours per pair
+
+/s, /s/*                  Student cabinet (diploma, DEC-06): `StudentLayout` (shared header with the cabinet's
+                          sections, no site footer, content padded above the bottom tabs and the safe area);
+                          pages arrive with `student.routes.ts` (0b-2c and later lanes). STUDENT only (RoleGate).
 ```
 
 Public header: logo/wordmark «Розклад ВТФК», global search, parity badge, theme toggle, «Увійти».
@@ -171,3 +175,51 @@ Language Ukrainian, concise, buttons first, commands as shortcuts. Never show te
 - Admin chat: new absences, declined/expired confirmations, import failures, order published summary.
 - Inline mode: `@scheduler_vtfk_bot 4КІ1` returns today's schedule card.
 - Rate limits respected (queue); long replies split; HTML parse mode with escaping.
+
+## 6. Diploma web conventions (ROADMAP §4.1, §4.4)
+
+### 6.1 Route registry
+
+- Routes live in `web/src/app/routes/<area>.routes.ts`. Each file exports `rank` (file order in the registry,
+  lower first) and `routes: readonly AppRoute[]`. `routes/index.ts` collects every `./*.routes.ts` with
+  `import.meta.glob` (eager), sorts by `rank` and then file name, and fails on a duplicate `id`, a duplicate `path`
+  or an unknown `parent`. Callers keep importing `ROUTES`, `ACTIVE_ROUTES`, `navFor`, `routesFor`, `routeById`,
+  `paths` from `@/app/routes`.
+- Current files: `public.routes.ts` (rank 10, incl. `bare` sign-in pages and the dev-only kitchen sink),
+  `teacher.routes.ts` (20), `journal.routes.ts` (30), `admin.routes.ts` (40). A new area = a new file
+  (`student.routes.ts`, `curator.routes.ts`); a new page of an existing area that another lane owns gets its own file
+  (`claims.routes.ts`, `timesheet.routes.ts`). Never edit another area's file; `routes/index.ts` belongs to
+  Integration.
+- Types and role constants live in `routes/model.ts` so route files never import `index.ts` (no import cycle).
+- `LayoutKind`: `public`, `teacher`, `student`, `admin`, `bare`. The router mounts `student` under `/s/*` behind
+  `RoleGate roles={STUDENT_ROLES}` with `StudentLayout`; unknown `/s/*` addresses show «Такої сторінки немає»
+  inside the cabinet.
+- Nav meta (`AppRoute.nav`): `tab: 'primary' | 'more'` (bottom tab or the «Ще» menu; unset = not in the bottom
+  bar), `header` (desktop header link), `roles` (who sees the item; the page itself is still guarded by
+  `AppRoute.roles` and the server), `when(me: MeProfile)` (a derived role such as the curator via
+  `extensions.curatedGroups`, DEC-05; hidden until the profile is loaded).
+- `navFor(layout, ctx?)`: with a `NavContext` (`{ roles, me? }`) it returns only the items the person may see
+  (`isNavVisible`); without a context it returns all items (registry checks, tests). Shell components (header,
+  bottom tabs, admin sidebar, command palette) always pass `useNavContext()`.
+- Every non-top-level page has `parent` (the «‹ Назад» target); top-level pages of a layout (`/`, `/me`, `/s`) match
+  their nav item exactly, so «Сьогодні» is not highlighted on `/s/grades`.
+
+### 6.2 API areas and live events
+
+- A new area co-locates its DTO types and query keys in `web/src/api/<area>.ts` (`export const <area>Keys`).
+  `api/types.ts` and `api/queryKeys.ts` change only by the wave's grid owner or Integration.
+- SSE events are declared once in `ServerEventMap` (`api/types.ts`); `useEventStream` refuses to compile without
+  a matching entry, so a declared event always reaches `useServerEvent`. Pre-declared for the diploma:
+  `journal.changed {gradebookId, revision}`, `inbox.changed {unread}`, `documents.ready {jobId}`.
+
+### 6.3 Design quality for every UI lane
+
+- Before UI code read this file and `web/DESIGN.md` and load the `frontend-design` and `better-interface` skills.
+  Decisions come from this product and its people (teachers between pairs, students on phones), not a house style.
+- Name one «wow moment» in the handoff and make it work at 360 px.
+- Before the handoff: Playwright screenshots on Vite + MSW at 360 and 1440 (light; dark too for new pages) of every
+  new or changed page and opened sheet, reviewed for spacing, type scale, tap targets ≥ 44 px, no horizontal
+  overflow, empty/loading/error states and `prefers-reduced-motion`. Screenshots stay in the OS temp directory.
+- Every new page gets rows in `web/e2e/responsive/<area>.pages.ts` (from lane 0b-6b) incl. dark mode, and phone
+  landscape (915×412) for grid pages; print pages are checked at 360.
+- Sheets habits: `docs/diploma/SHEETS-PARITY.md` lists them; the delivering lane adds `web/e2e/parity/<spec>`.
