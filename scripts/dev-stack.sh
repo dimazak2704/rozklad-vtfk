@@ -23,6 +23,14 @@
 #   scripts/dev-stack.sh reset-auth --yes  drop and recreate the auth database (accounts, sessions);
 #                                  the next `up` creates the demo accounts again
 #   scripts/dev-stack.sh logs <service>    follow the logs of one service
+#   scripts/dev-stack.sh prune     drop dangling images and build cache older than 24 h (never volumes);
+#                                  a building `up` runs it at the end
+#   scripts/dev-stack.sh seed-diploma [step ...]   synthetic diploma demo data (scripts/seed_diploma/run.py)
+#   scripts/dev-stack.sh config    the compose project, image tag and network this checkout uses
+#
+# Project: ROZKLAD_PROJECT from the shell, else from .env, else `rozklad` (the coursework stand). The diploma
+# checkout sets rozklad-diploma with its own image tag and subnet in .env (docs/RUNNING.md «Diploma stand»).
+# Only one stand runs at a time: `up` refuses while another rozklad* project has running containers.
 #
 # Telegram: by default notification polls the bot of TELEGRAM_BOT_TOKEN from .env. One token can be
 # polled by one process only, so use --no-telegram (or TELEGRAM=off) when another copy runs the bot.
@@ -36,8 +44,88 @@ compose_files=(-f infra/docker-compose.yml)
 env_args=()
 [[ -f .env ]] && env_args=(--env-file .env)
 
+# A setting of the stand: the shell wins, then the last KEY= line of .env (quotes and CR stripped), then the
+# default. Reads only the named key, so nothing else of .env (secrets) is ever echoed.
+env_value() {
+  local key=$1 default=${2-} value=""
+  if [[ -n ${!key+x} ]]; then
+    value=${!key}
+  elif [[ -f .env ]]; then
+    value=$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?$key=//p" .env | tail -1 | tr -d '\r')
+    value=${value%\"}; value=${value#\"}; value=${value%\'}; value=${value#\'}
+  fi
+  echo "${value:-$default}"
+}
+
+coursework_project=rozklad
+project=$(env_value ROZKLAD_PROJECT "$coursework_project")
+image_tag=$(env_value ROZKLAD_IMAGE_TAG dev)
+subnet=$(env_value ROZKLAD_SUBNET 172.29.0.0/16)
+ip_range=$(env_value ROZKLAD_IP_RANGE 172.29.1.0/24)
+gateway_ip=$(env_value ROZKLAD_GATEWAY 172.29.0.1)
+# compose reads the same values (name:, image tags, ipam): exporting what came from .env keeps `-p` and the
+# interpolation in step
+export ROZKLAD_PROJECT=$project ROZKLAD_IMAGE_TAG=$image_tag ROZKLAD_SUBNET=$subnet ROZKLAD_IP_RANGE=$ip_range \
+  ROZKLAD_GATEWAY=$gateway_ip
+
+# the container of a service in this project, e.g. rozklad-diploma-core-1
+container() { echo "$project-$1-1"; }
+
+compose_project() {
+  docker compose -p "$project" "${env_args[@]}" "${compose_files[@]}" "$@"
+}
+
 compose() {
-  docker compose "${env_args[@]}" "${compose_files[@]}" --profile app "$@"
+  compose_project --profile app "$@"
+}
+
+current_branch() {
+  git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null || true
+}
+
+# Guards that keep the coursework data with the coursework stand (docs/RUNNING.md «Diploma stand»).
+check_project() {
+  local branch
+  if [[ ! $project =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+    echo "ROZKLAD_PROJECT '$project' is not a valid compose project name (a-z, 0-9, _ and -)" >&2
+    exit 2
+  fi
+  branch=$(current_branch)
+  if [[ $project == "$coursework_project" && ( $branch == diploma || $branch == lane/* ) ]]; then
+    echo "Відмова: гілка $branch, а проєкт стенду '$coursework_project': курсові томи належать курсовому стенду." >&2
+    echo "Задайте ROZKLAD_PROJECT=rozklad-diploma (з тегом образів і підмережею) у .env цього checkout-а:" \
+      "docs/RUNNING.md «Diploma stand»." >&2
+    exit 2
+  fi
+  if [[ $project != "$coursework_project" ]]; then
+    # a second project with the coursework tag would replace the images the coursework stand starts with
+    # --no-build, and with the coursework subnet Docker refuses its network
+    if [[ $image_tag == dev ]]; then
+      echo "Відмова: проєкт '$project' з тегом образів 'dev' перезаписав би образи курсового стенду;" \
+        "задайте ROZKLAD_IMAGE_TAG (наприклад diploma)." >&2
+      exit 2
+    fi
+    if [[ $subnet == 172.29.0.0/16 || $ip_range == 172.29.1.0/24 ]]; then
+      echo "Відмова: проєкт '$project' з підмережею курсового стенду (172.29.0.0/16); задайте ROZKLAD_SUBNET," \
+        "ROZKLAD_IP_RANGE і ROZKLAD_GATEWAY (наприклад 172.30.0.0/16, 172.30.1.0/24, 172.30.0.1)." >&2
+      exit 2
+    fi
+  fi
+}
+
+# Only one stand at a time (same host ports, one Telegram poller): another rozklad* project with running
+# containers stops `up`, with the command that stops it (its data stays).
+check_no_other_stand() {
+  local others other
+  others=$(docker ps --format '{{.Label "com.docker.compose.project"}}' |
+    grep -E '^rozklad([_-].*)?$' | grep -vxF -- "$project" | sort -u || true)
+  if [[ -n $others ]]; then
+    echo "Відмова: уже працює інший стенд. Спершу зупиніть його (дані лишаються):" >&2
+    for other in $others; do
+      echo "  docker compose -p $other stop" >&2
+    done
+    exit 2
+  fi
 }
 
 # The compose network has a fixed ip_range (auth trusts X-Forwarded-For only from it). A network created
@@ -45,10 +133,12 @@ compose() {
 # stack once (data stays in volumes) so the next `up` creates the network anew.
 recreate_old_network() {
   local ranges
-  ranges="$(docker network inspect rozklad_default --format '{{range .IPAM.Config}}{{.IPRange}} {{end}}' 2>/dev/null)"     || return 0
-  if [[ "$ranges" != *172.29.1.0/24* ]]; then
-    echo "== the compose network has no fixed ip_range: stopping the stack once to recreate it"
-    docker compose "${env_args[@]}" "${compose_files[@]}" --profile app --profile infra down
+  ranges="$(docker network inspect "${project}_default" --format '{{range .IPAM.Config}}{{.IPRange}} {{end}}' 2>/dev/null)" ||
+    return 0
+  if [[ " $ranges " != *" $ip_range "* ]]; then
+    echo "== the network ${project}_default lacks the ip_range $ip_range: stopping the stack once to recreate it"
+    # `down` without -v: containers and the network go, the volumes (data) stay
+    compose_project --profile app --profile infra down
   fi
 }
 
@@ -61,7 +151,7 @@ wait_healthy() {
   for name in "$@"; do
     while :; do
       state=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' \
-        "rozklad-$name-1" 2>/dev/null || echo missing)
+        "$(container "$name")" 2>/dev/null || echo missing)
       [[ $state == healthy ]] && { echo "  $name: healthy"; break; }
       if ((SECONDS > deadline)); then
         echo "  $name: $state after 5 min — see: scripts/dev-stack.sh logs $name" >&2
@@ -74,7 +164,7 @@ wait_healthy() {
 
 # Databases added after the postgres volume was created: init.sql runs only on an empty volume. Idempotent.
 ensure_databases() {
-  docker exec -i rozklad-postgres-1 psql -q -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null <<'SQL'
+  docker exec -i "$(container postgres)" psql -q -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null <<'SQL'
 SELECT 'CREATE USER auth WITH PASSWORD ''auth''' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'auth')\gexec
 SELECT 'CREATE DATABASE auth OWNER auth ENCODING ''UTF8''' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'auth')\gexec
 REVOKE CONNECT ON DATABASE auth FROM PUBLIC;
@@ -144,9 +234,9 @@ lan_network_category() {
 export_lan_ca() {
   local deadline=$((SECONDS + 60))
   mkdir -p "$(dirname "$lan_ca")"
-  until docker cp rozklad-lan-edge-1:/data/caddy/pki/authorities/local/root.crt "$lan_ca" >/dev/null 2>&1; do
+  until docker cp "$(container lan-edge)":/data/caddy/pki/authorities/local/root.crt "$lan_ca" >/dev/null 2>&1; do
     if ((SECONDS > deadline)); then
-      echo "  lan-edge: no local CA after 60 s — see: docker logs rozklad-lan-edge-1" >&2
+      echo "  lan-edge: no local CA after 60 s — see: docker logs $(container lan-edge)" >&2
       return 1
     fi
     sleep 2
@@ -187,18 +277,22 @@ lan_smoke() {
   echo "  lan: the key gate holds; certificate, discovery and sign-in redirect through Caddy are correct"
 }
 
+is_running() {
+  [[ $(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null) == true ]]
+}
+
 # The Caddy of an earlier `up --lan`: stopped when the stack comes up or goes down without it.
 stop_lan_edge() {
-  if docker ps -q --filter name=rozklad-lan-edge-1 | grep -q .; then
-    docker stop rozklad-lan-edge-1 >/dev/null
+  if is_running "$(container lan-edge)"; then
+    docker stop "$(container lan-edge)" >/dev/null
     echo "  lan-edge: stopped (https://<IP> is closed)"
   fi
 }
 
 # The mock of an earlier `up --google-mock`: stopped when the stack comes up without it.
 stop_google_mock() {
-  if docker ps -q --filter name=rozklad-mock-oidc-1 | grep -q .; then
-    docker stop rozklad-mock-oidc-1 >/dev/null
+  if is_running "$(container mock-oidc)"; then
+    docker stop "$(container mock-oidc)" >/dev/null
     echo "  mock-oidc: stopped (started without --google-mock)"
   fi
 }
@@ -250,13 +344,14 @@ cmd_up() {
   local targets=("${services[@]}")
   ((web)) && targets+=(web)
   ((lan)) && targets+=(lan-edge)
+  check_no_other_stand
   ((google_mock)) || stop_google_mock
   ((lan)) || stop_lan_edge
 
   recreate_old_network
-  echo "== infrastructure"
+  echo "== infrastructure (project $project, images :$image_tag, network $subnet)"
   # --remove-orphans: containers of services that are no longer in the compose files
-  docker compose "${env_args[@]}" "${compose_files[@]}" --profile infra up -d --remove-orphans
+  compose_project --profile infra up -d --remove-orphans
   wait_healthy postgres rabbitmq redis
   ensure_databases
 
@@ -288,6 +383,8 @@ cmd_up() {
     wait_healthy web
     auth_smoke
   fi
+  # the images this build replaced stay behind dangling, and the build cache grows with every build
+  if ((build)); then cmd_prune; fi
   cmd_status
   if ((google_mock)); then
     echo "Mock Google     http://localhost:8090/google   (any name, claims e.g. {\"email\":\"krentsin@rozklad.local\"})"
@@ -297,8 +394,8 @@ cmd_up() {
 # The phone stand: the address, the unlock link every device opens once, and the CA a phone has to trust.
 lan_status() {
   local env ip key
-  docker ps -q --filter name=rozklad-lan-edge-1 | grep -q . || return 0
-  env=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' rozklad-lan-edge-1)
+  is_running "$(container lan-edge)" || return 0
+  env=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(container lan-edge)")
   ip=$(sed -n 's/^LAN_IP=//p' <<<"$env")
   key=$(sed -n 's/^LAN_KEY=//p' <<<"$env")
   cat <<EOF
@@ -311,7 +408,7 @@ EOF
 
 cmd_down() {
   if [[ ${1:-} == --all ]]; then
-    docker compose "${env_args[@]}" "${compose_files[@]}" --profile app --profile infra stop
+    compose_project --profile app --profile infra stop
   else
     compose stop "${services[@]}" web
   fi
@@ -322,7 +419,7 @@ cmd_down() {
 # The stand time core runs with (empty = real time) and, when core already reports it, the current stand time.
 stand_time_status() {
   local env standing anchor now
-  env=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' rozklad-core-1 2>/dev/null) || return 0
+  env=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(container core)" 2>/dev/null) || return 0
   standing=$(sed -n 's/^ROZKLAD_STAND_TIME=//p' <<<"$env")
   if [[ -z $standing ]]; then
     echo "Time            real (scripts/dev-stack.sh up --no-build --time 2026-11-20T10:00 shifts it)"
@@ -336,9 +433,16 @@ stand_time_status() {
 }
 
 cmd_status() {
-  docker ps --filter name=rozklad- --format 'table {{.Names}}\t{{.Status}}'
+  local ids
+  echo "Project         $project (images :$image_tag, network ${project}_default $subnet)"
   echo
-  docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps -q --filter name=rozklad-) 2>/dev/null || true
+  docker ps --filter "label=com.docker.compose.project=$project" --format 'table {{.Names}}\t{{.Status}}'
+  echo
+  ids=$(docker ps -q --filter "label=com.docker.compose.project=$project")
+  if [[ -n $ids ]]; then
+    # shellcheck disable=SC2086 # one argument per container id
+    docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $ids 2>/dev/null || true
+  fi
   echo
   stand_time_status
   lan_status
@@ -356,36 +460,77 @@ EOF
 }
 
 cmd_reset_data() {
-  [[ ${1:-} == --yes ]] || { echo "reset-data deletes all data of core, importer, scheduler and notification; add --yes" >&2; exit 2; }
+  echo "Project: $project"
+  [[ ${1:-} == --yes ]] || { echo "reset-data deletes all data of core, importer, scheduler and notification of project $project; add --yes" >&2; exit 2; }
   compose stop "${services[@]}"
   local db
   for db in core importer scheduler notification; do
-    docker exec rozklad-postgres-1 psql -q -U postgres -d "$db" -c \
+    docker exec "$(container postgres)" psql -q -U postgres -d "$db" -c \
       "DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION $db;"
     echo "  $db: emptied"
   done
   # події старого стану в чергах більше нікому не потрібні
-  docker exec rozklad-rabbitmq-1 sh -c 'for q in $(rabbitmqctl -q list_queues --no-table-headers name); do rabbitmqctl -q purge_queue "$q"; done'
+  docker exec "$(container rabbitmq)" sh -c 'for q in $(rabbitmqctl -q list_queues --no-table-headers name); do rabbitmqctl -q purge_queue "$q"; done'
 
-  docker exec rozklad-redis-1 redis-cli FLUSHALL >/dev/null
+  docker exec "$(container redis)" redis-cli FLUSHALL >/dev/null
   echo "Done. Next: scripts/dev-stack.sh up --no-build && scripts/dev-stack.sh seed"
 }
 
 cmd_reset_auth() {
-  [[ ${1:-} == --yes ]] || { echo "reset-auth deletes every account, session and sign-in of auth; add --yes" >&2; exit 2; }
+  echo "Project: $project"
+  [[ ${1:-} == --yes ]] || { echo "reset-auth deletes every account, session and sign-in of auth of project $project; add --yes" >&2; exit 2; }
   compose stop auth
-  docker exec rozklad-postgres-1 psql -q -U postgres -d postgres -c "DROP DATABASE IF EXISTS auth WITH (FORCE);"
+  docker exec "$(container postgres)" psql -q -U postgres -d postgres -c "DROP DATABASE IF EXISTS auth WITH (FORCE);"
   ensure_databases
   echo "Done. Next: scripts/dev-stack.sh up --no-build (the demo accounts are created again)"
 }
 
-case ${1:-} in
+# Dangling images and old build cache only; volumes are never pruned (they hold the stands' data).
+cmd_prune() {
+  echo "== prune: dangling images and build cache older than 24 h (volumes untouched)"
+  docker image prune -f >/dev/null
+  docker builder prune -f --filter until=24h >/dev/null
+  echo "  done"
+}
+
+cmd_seed_diploma() {
+  local runner="$root/scripts/seed_diploma/run.py"
+  if [[ ! -f $runner ]]; then
+    echo "Дипломного сіду ще немає (scripts/seed_diploma/run.py): його додає хвиля 0b (лейн 0b-7)."
+    return 0
+  fi
+  PYTHONIOENCODING=utf-8 "$(python_cmd)" "$runner" "$@"
+}
+
+cmd_config() {
+  local now
+  now=$(docker network inspect "${project}_default" --format '{{range .IPAM.Config}}{{.Subnet}} {{.IPRange}}{{end}}' \
+    2>/dev/null) || now="not created yet"
+  cat <<EOF
+Project         $project   (containers $project-<service>-1, volumes ${project}_*)
+Branch          $(current_branch)
+Images          rozklad/<service>:$image_tag
+Network         ${project}_default   subnet $subnet, ip_range $ip_range, gateway $gateway_ip
+Network now     $now
+EOF
+}
+
+command=${1:-}
+case $command in
+  config | prune | '' | help | -h | --help) ;;
+  *) check_project ;;
+esac
+
+case $command in
   up) shift; cmd_up "$@" ;;
   down) shift; cmd_down "$@" ;;
   status) cmd_status ;;
   seed) shift; PYTHONIOENCODING=utf-8 "$(python_cmd)" "$root/scripts/seed_demo.py" "$@" ;;
+  seed-diploma) shift; cmd_seed_diploma "$@" ;;
+  prune) cmd_prune ;;
+  config) cmd_config ;;
   reset-data) shift; cmd_reset_data "$@" ;;
   reset-auth) shift; cmd_reset_auth "$@" ;;
   logs) shift; compose logs -f --tail=200 "${1:?service}" ;;
-  *) sed -n '2,20p' "$0"; exit 2 ;;
+  *) sed -n '2,36p' "$0"; exit 2 ;;
 esac
