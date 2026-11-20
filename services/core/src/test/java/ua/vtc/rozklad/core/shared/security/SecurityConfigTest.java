@@ -104,7 +104,10 @@ class SecurityConfigTest {
         return status == 401 || status == 403 ? String.valueOf(status) : "pass";
     }
 
-    /** {@code @WebMvcTest} needs one controller; this one maps nothing. */
+    /**
+     * Narrows the slice so that no real controller is loaded (a nested class of a test is not scanned itself, so
+     * the slice ends with no handler at all and every request that passes security answers 404).
+     */
     @RestController
     static class NoEndpoints {
     }

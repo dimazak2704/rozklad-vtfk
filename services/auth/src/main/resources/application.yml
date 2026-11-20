@@ -17,6 +17,8 @@ spring:
         logServerErrorDetail: false
   flyway:
     locations: classpath:db/migration
+    # диплом додає міграції у власному діапазоні (V1_2xx), develop — нижчі версії (V1_0xx, V1_1xx)
+    out-of-order: ${FLYWAY_OUT_OF_ORDER:true}
   session:
     # простій сесії входу; абсолютний ліміт — app.auth.session.max-lifetime
     timeout: ${AUTH_SESSION_IDLE:8h}
@@ -90,8 +92,11 @@ app:
       rozklad-importer:
         secret: ${IMPORTER_CLIENT_SECRET:}
         roles: [SERVICE, SERVICE_IMPORTER]
+      # core: API облікових записів (scope accounts.manage, лише з цим scope) і виклики notification та
+      # importer роллю SERVICE_CORE (диплом, ROADMAP §5.4); у prod секрет обов'язковий (ProdGuard)
       rozklad-core:
         secret: ${CORE_AUTH_CLIENT_SECRET:}
+        roles: [SERVICE, SERVICE_CORE]
         scopes: [accounts.manage]
     signing-key:
       # PKCS#8 PEM (RSA 2048). Порожньо і http-видавець — ключ у пам'яті (лише розробка)

@@ -32,8 +32,11 @@ public final class PropertiesFixture {
                 .corsOrigins(List.of())
                 .signingKey(new AuthServerProperties.SigningKey("/run/secrets/auth-signing-key.pem", "2026-11-a", null,
                         null))
-                .serviceClients(Map.of("rozklad-notification",
-                        new ServiceClient("test-only-notification-secret-32", Set.of("SERVICE"), Set.of())));
+                .serviceClients(Map.of(
+                        "rozklad-notification",
+                        new ServiceClient("test-only-notification-secret-32", Set.of("SERVICE"), Set.of()),
+                        "rozklad-core", new ServiceClient("test-only-core-client-secret-32ch",
+                                Set.of("SERVICE", "SERVICE_CORE"), Set.of("accounts.manage"))));
     }
 
     public static final class Builder {

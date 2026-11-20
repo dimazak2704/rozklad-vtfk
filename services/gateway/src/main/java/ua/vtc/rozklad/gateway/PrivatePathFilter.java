@@ -15,13 +15,13 @@ import org.springframework.web.util.pattern.PathPatternParser;
 import reactor.core.publisher.Mono;
 
 /**
- * Service-to-service API is not served from the edge. Notification and the importer call core and the
- * importer directly over the container network ({@code CORE_URL}, {@code IMPORTER_URL}); nothing in the
- * browser uses these paths. Without this filter a leaked service client secret would be enough to mint a
- * service token at {@code /auth/oauth2/token} and, through Caddy and the gateway, answer substitutions as
- * a teacher, report absences or write catalog and timetable data. The paths are matched decoded and
- * case-insensitively ({@code /api/%69nternal} is {@code /api/internal} for core) and answered 404, the way
- * Caddy and nginx answer {@code /auth/internal}.
+ * Service-to-service API is not served from the edge. Notification, the importer and core call each other
+ * directly over the container network ({@code CORE_URL}, {@code IMPORTER_URL}, {@code NOTIFICATION_URL});
+ * nothing in the browser uses these paths. Without this filter a leaked service client secret would be enough to
+ * mint a service token at {@code /auth/oauth2/token} and, through Caddy and the gateway, answer substitutions as
+ * a teacher, report absences, write catalog and timetable data or spend the AI budget. The paths are matched
+ * decoded and case-insensitively ({@code /api/%69nternal} is {@code /api/internal} for core) and answered 404, the
+ * way Caddy and nginx answer {@code /auth/internal}.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 4)
@@ -30,7 +30,8 @@ public class PrivatePathFilter implements WebFilter {
     private static final List<PathPattern> PRIVATE = parse(
             "/api/internal/**",                // core: bot replies, absences, teachers, catalog snapshot
             "/api/admin/import/**",            // core: the importer applies its jobs
-            "/api/import/ai/parse-absence/**"  // importer: free-text absences from the bot
+            "/api/import/ai/parse-absence/**", // importer: free-text absences from the bot
+            "/api/import/ai/assist/**"         // importer: AI assist for core (masked payloads, SERVICE_CORE)
     );
 
     private final GatewayErrorHandler errors;

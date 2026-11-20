@@ -81,6 +81,24 @@ class ProdGuardTest {
                 .contains("rozklad-core").contains("32");
     }
 
+    /** Core cannot manage accounts or call notification and the importer without its client. */
+    @Test
+    void productionRequiresTheClientOfCore() {
+        var withoutCore = PropertiesFixture.prod().serviceClients(Map.of(
+                "rozklad-notification", new ServiceClient("test-only-notification-secret-32", Set.of("SERVICE"),
+                        Set.of()))).build();
+        var emptyCoreSecret = PropertiesFixture.prod().serviceClients(Map.of(
+                "rozklad-core", new ServiceClient(" ", Set.of("SERVICE", "SERVICE_CORE"), Set.of("accounts.manage"))))
+                .build();
+
+        assertThat(ProdGuard.violations(withoutCore, true)).singleElement().asString()
+                .contains("CORE_AUTH_CLIENT_SECRET").contains("rozklad-core");
+        assertThat(ProdGuard.violations(emptyCoreSecret, true)).singleElement().asString()
+                .contains("CORE_AUTH_CLIENT_SECRET");
+        // розробка (http-видавець) — без секрету, як і раніше
+        assertThat(ProdGuard.violations(PropertiesFixture.builder().serviceClients(Map.of()).build(), false)).isEmpty();
+    }
+
     /** {@code rozklad-cli} (loopback redirect, any port) only with an explicit override, and then with a warning. */
     @Test
     void theDevelopmentClientIsRefusedUnlessExplicitlyAllowed() {

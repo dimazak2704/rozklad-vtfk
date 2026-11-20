@@ -24,6 +24,8 @@ spring:
           time_zone: UTC
   flyway:
     locations: classpath:db/migration
+    # диплом додає міграції у власному діапазоні (V100+), develop — нижчі версії
+    out-of-order: ${FLYWAY_OUT_OF_ORDER:true}
   data:
     redis:
       host: ${REDIS_HOST:localhost}
