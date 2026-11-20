@@ -5,7 +5,9 @@
 # Секрети (TELEGRAM_*, ANTHROPIC_API_KEY, *_CLIENT_SECRET) беруться з ../.env, якщо він є.
 # Порти опубліковано лише на 127.0.0.1: стенд має справжній токен бота й публічні dev-паролі (rozklad/rozklad,
 # postgres/postgres, Redis без пароля), тож у спільній Wi-Fi мережі він не має бути видним.
-name: rozklad
+# Project, image tag and network are parameters so the diploma stand runs beside the coursework one without
+# touching its volumes or images (docs/RUNNING.md «Diploma stand»). Unset, everything is the coursework stand.
+name: ${ROZKLAD_PROJECT:-rozklad}
 
 x-java-env: &java-env
   DB_HOST: postgres
@@ -112,7 +114,7 @@ services:
   auth:
     <<: *java-service
     build: ../services/auth
-    image: rozklad/auth:dev
+    image: rozklad/auth:${ROZKLAD_IMAGE_TAG:-dev}
     env_file:
       - path: ../.env
         required: false
@@ -141,8 +143,10 @@ services:
       # X-Forwarded-* приймаються лише від контейнерів (nginx web; у prod за ним Caddy): діапазон ip_range мережі
       # default нижче. Шлюз мережі (172.29.0.1), через який приходять з'єднання на опубліковані порти, у нього
       # не входить, тож клієнт з хоста не підставить собі IP для блокування входу
-      AUTH_TRUSTED_PROXIES: 172.29.1.0/24
+      AUTH_TRUSTED_PROXIES: ${ROZKLAD_IP_RANGE:-172.29.1.0/24}
       JAVA_TOOL_OPTIONS: -Xmx${AUTH_HEAP:-256m}
+      # diploma (pre-declared, no value = not set in the container): signs avatar URLs, same key as core
+      AVATAR_URL_KEY:
     mem_limit: ${AUTH_MEM_LIMIT:-512m}
     ports:
       - "127.0.0.1:8085:8085"
@@ -159,7 +163,7 @@ services:
   core:
     <<: *java-service
     build: ../services/core
-    image: rozklad/core:dev
+    image: rozklad/core:${ROZKLAD_IMAGE_TAG:-dev}
     environment:
       <<: *java-env
       DB_NAME: core
@@ -176,6 +180,12 @@ services:
       ROZKLAD_STAND_TIME: ${ROZKLAD_STAND_TIME:-}
       ROZKLAD_STAND_TIME_ANCHOR: ${ROZKLAD_STAND_TIME_ANCHOR:-}
       JAVA_TOOL_OPTIONS: -Xmx${CORE_HEAP:-512m}
+      # diploma (pre-declared; a name without a value is passed only when set, so the code defaults stay):
+      # grade scale (the stand sets 5), service base URLs for ServiceRestClients, avatar URL signing key
+      APP_JOURNAL_GRADE_MAX:
+      APP_SERVICES_NOTIFICATION_URL: ${APP_SERVICES_NOTIFICATION_URL:-http://notification:8084}
+      APP_SERVICES_IMPORTER_URL: ${APP_SERVICES_IMPORTER_URL:-http://importer:8083}
+      AVATAR_URL_KEY:
     mem_limit: ${CORE_MEM_LIMIT:-900m}
     ports:
       - "127.0.0.1:8081:8081"
@@ -198,7 +208,7 @@ services:
   scheduler:
     <<: *java-service
     build: ../services/scheduler
-    image: rozklad/scheduler:dev
+    image: rozklad/scheduler:${ROZKLAD_IMAGE_TAG:-dev}
     environment:
       <<: *java-env
       DB_NAME: scheduler
@@ -220,7 +230,7 @@ services:
   importer:
     <<: *java-service
     build: ../services/importer
-    image: rozklad/importer:dev
+    image: rozklad/importer:${ROZKLAD_IMAGE_TAG:-dev}
     environment:
       <<: *java-env
       DB_NAME: importer
@@ -233,6 +243,8 @@ services:
       ROZKLAD_STAND_TIME_ANCHOR: ${ROZKLAD_STAND_TIME_ANCHOR:-}
       # купа менша за ліміт: рендеринг сторінок PDF для ШІ теж бере пам'ять поза купою
       JAVA_TOOL_OPTIONS: -Xmx${IMPORTER_HEAP:-384m}
+      # diploma (pre-declared, no value = not set): labelled demo AI answers when there is no API key
+      APP_AI_DEMO_FALLBACK:
     mem_limit: ${IMPORTER_MEM_LIMIT:-900m}
     ports:
       - "127.0.0.1:8083:8083"
@@ -250,7 +262,7 @@ services:
   notification:
     <<: *java-service
     build: ../services/notification
-    image: rozklad/notification:dev
+    image: rozklad/notification:${ROZKLAD_IMAGE_TAG:-dev}
     # an init process reaps the children LibreOffice leaves behind (gpg and others); without it they stay
     # zombies under the JVM and the container hits pids_limit after a few hundred conversions
     init: true
@@ -279,6 +291,8 @@ services:
       ROZKLAD_STAND_TIME: ${ROZKLAD_STAND_TIME:-}
       ROZKLAD_STAND_TIME_ANCHOR: ${ROZKLAD_STAND_TIME_ANCHOR:-}
       JAVA_TOOL_OPTIONS: -Xmx${NOTIFICATION_HEAP:-384m}
+      # diploma (pre-declared, no value = not set = no restriction): Telegram chat ids the stand may message
+      TELEGRAM_CHAT_ALLOWLIST:
     mem_limit: ${NOTIFICATION_MEM_LIMIT:-900m}
     ports:
       - "127.0.0.1:8084:8084"
@@ -298,7 +312,7 @@ services:
   gateway:
     <<: *java-service
     build: ../services/gateway
-    image: rozklad/gateway:dev
+    image: rozklad/gateway:${ROZKLAD_IMAGE_TAG:-dev}
     environment:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
@@ -326,7 +340,7 @@ services:
     profiles: [app]
     restart: unless-stopped
     build: ../web
-    image: rozklad/web:dev
+    image: rozklad/web:${ROZKLAD_IMAGE_TAG:-dev}
     # вхід — на тому ж походженні: SPA бере видавця ${origin}/auth (VITE_OIDC_AUTHORITY порожній).
     # Лише 127.0.0.1; WEB_BIND_ADDRESS=0.0.0.0 свідомо відкриває сайт у локальну мережу (вхід там не працює:
     # видавець — http://localhost:8088/auth). Телефон із входом: scripts/dev-stack.sh up --lan (docker-compose.lan.yml)
@@ -339,14 +353,15 @@ services:
         condition: service_started
 
 # Фіксована мережа: контейнери отримують адреси лише з ip_range, а шлюз лишається поза ним
-# (AUTH_TRUSTED_PROXIES сервісу auth довіряє саме ip_range)
+# (AUTH_TRUSTED_PROXIES сервісу auth довіряє саме ip_range). Another project needs its own /16: Docker refuses
+# a second network with an overlapping pool, and a stopped stack keeps its network (diploma: 172.30.0.0/16).
 networks:
   default:
     ipam:
       config:
-        - subnet: 172.29.0.0/16
-          ip_range: 172.29.1.0/24
-          gateway: 172.29.0.1
+        - subnet: ${ROZKLAD_SUBNET:-172.29.0.0/16}
+          ip_range: ${ROZKLAD_IP_RANGE:-172.29.1.0/24}
+          gateway: ${ROZKLAD_GATEWAY:-172.29.0.1}
 
 volumes:
   pgdata:
