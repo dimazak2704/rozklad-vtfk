@@ -1,0 +1,42 @@
+# Diploma demo seed
+
+Synthetic demo data for the diploma stand (ROADMAP F-08). It runs after the coursework seed and writes only through
+core's REST API, signed in as the demo admin.
+
+```bash
+scripts/dev-stack.sh seed            # coursework data first: groups, teachers, semester, timetable
+scripts/dev-stack.sh seed-diploma    # every step; safe to repeat
+python scripts/seed_diploma/run.py --list
+python scripts/seed_diploma/run.py w0b_7_journal     # one step
+python -m unittest discover -s scripts/seed_diploma  # offline tests (no stand needed)
+```
+
+## Files
+
+| File | What it does |
+|---|---|
+| `run.py` | CLI: loads the steps, signs in, runs them, exit code 1 with the reason on failure |
+| `framework.py` | `Context` (admin client, demo account clients, stand date, active semester), `SeedError`, step loading and ordering |
+| `client.py` | the HTTP client of `scripts/seed_demo.py` and the credentials of `infra/dev/demo-users.env` |
+| `names.py` | generated Ukrainian-looking names (gender-agreed), demo e-mails `…@demo.rozklad.local` |
+| `roster.py` | the deterministic plan: groups, students, funding, subgroups, at-risk habits, demo accounts |
+| `steps/w0b_7_students.py` | subgroups, students, default subgroups, curators, one expelled and one on leave, `student1..3` linked |
+| `steps/w0b_7_journal.py` | a semester of «н», «в» and grades 1..5 up to the stand date, reason «демо-дані» |
+| `fake_core.py` | in-memory core for the offline tests |
+
+## Adding a step (later lanes)
+
+Add `steps/w<wave>_<lane>_<area>.py` with `run(ctx)` and, if it needs earlier data, `AFTER = ("w0b_7_students",)`.
+Import `Context` and `SeedError` from `framework`, never from `run`. Rules:
+
+- Idempotent: rebuild a deterministic plan (seeded from `roster.SEED`), read what the server has, write only what
+  is missing. A second run writes nothing; test that on `fake_core.FakeCore` (extend it with the endpoints you call).
+- Never overwrite data someone else entered: match by natural keys, send `baseVersion: null` or the row `version`.
+- Synthetic data only: names from `names.py`, e-mails in `demo.rozklad.local`. Never real people, never Telegram
+  bindings, never secrets in the log.
+- Fail with a `SeedError` in Ukrainian that says what to do (for example «спершу scripts/dev-stack.sh seed»).
+
+`roster.plan_all()` is the shared view of the demo students: `4КІ1/01` = `student1` (subgroup 1, steady),
+`4КІ1/02` = `student2` (subgroup 2, at risk), `4КІ1/02..04` at risk, `4КІ1/29` expelled from semester start + 41
+days, `4КІ1/30` on academic leave from start + 62 days, `3КІ1/01` = `student3`. Curators: `Кренцін` for 4КІ1,
+`Непийвода` for 4КІ2.
