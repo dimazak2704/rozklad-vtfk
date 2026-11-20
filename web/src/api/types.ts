@@ -180,6 +180,8 @@ export interface ProblemDetail {
   problems?: LoadProblemDto[];
   /** Лише в 422 `GRADEBOOK_BATCH_REJECTED` (атомарний пакет журналу): результат кожної дії. */
   results?: GradebookEntryOpResult[];
+  /** Лише в 422 `STUDENT_PASTE_INVALID` (вставка списку студентів): рядки з помилками. */
+  rows?: BulkRowDto[];
 }
 
 export interface PageQuery {
@@ -1937,175 +1939,224 @@ export type DocumentFormat = 'docx' | 'pdf' | 'png';
 
 // ───────────────────────── Диплом: контингент і журнал оцінок ─────────────────────────
 //
-// docs/diploma/PHASE-1-JOURNAL.md §5 і §11 (§11 обовʼязковий). Бекенд пишеться паралельно, тож увесь блок —
-// @inferred з дизайну: розбіжність з реальним API записуйте в docs/CHANGELOG-CONTRACTS.md і виправляйте тут.
+// docs/diploma/PHASE-1-JOURNAL.md §5 і §11 (§11 обовʼязковий). Контингент — як у core (docs/modules/contingent.md,
+// contingent/internal/StudentDtos). Журнал — @inferred з дизайну, бо бекенд журналу ще пишеться: розбіжність з
+// реальним API записуйте в docs/CHANGELOG-CONTRACTS.md і виправляйте тут.
 // У коді вебу — слово «gradebook», не «journal» (§11.12): «Журнал дій» — це скасування дій (lib/undo).
 
-/** Фінансування навчання (датоване: переведення змінює базу рейтингу, §11.10). */
+/** Фінансування навчання (датоване: переведення змінює базу рейтингу, §11.10). REGIONAL_ORDER — «бюджет». */
 export type StudentFunding = 'REGIONAL_ORDER' | 'CONTRACT' | 'OTHER';
 
 /**
- * Стан студента виводиться з історії членства (§11.10), окремого стовпця немає: відкрите членство — STUDYING,
- * закрите з LEAVE — ACADEMIC_LEAVE, з EXPEL — EXPELLED, з GRADUATE — GRADUATED, інакше NOT_ENROLLED.
+ * Стан студента виводиться з історії навчання (§11.10), окремого поля немає: період, що покриває дату, — STUDYING;
+ * інакше причина завершення останнього періоду: LEAVE — ACADEMIC_LEAVE, EXPEL — EXPELLED, GRADUATE — GRADUATED;
+ * решта (і нічого раніше) — NOT_ENROLLED.
  */
 export type StudentStatus = 'STUDYING' | 'ACADEMIC_LEAVE' | 'EXPELLED' | 'GRADUATED' | 'NOT_ENROLLED';
 
-/** Чому почалося членство в групі. */
+/** Чому почався період навчання в групі. PROMOTION є в схемі для переходу на новий рік, API його не пропонує. */
 export type MembershipReason = 'ENROLL' | 'TRANSFER' | 'PROMOTION' | 'RETURN';
-/** Чому членство закрито: переведення, наступний курс, академвідпустка, відрахування, випуск. */
+/** Чому період завершено. PROMOTION і GRADUATE — для переходу на новий рік, ще не реалізовано. */
 export type MembershipEndReason = 'TRANSFER' | 'PROMOTION' | 'LEAVE' | 'EXPEL' | 'GRADUATE';
+/** Дія з історією навчання (POST /api/admin/students/{id}/memberships). */
+export type MembershipAction = 'ENROLL' | 'TRANSFER' | 'LEAVE' | 'EXPEL' | 'RETURN';
 
-/** Студент у списках журналу: ПІБ і коротке «Прізвище І. Б.». */
+/** Студент у журналі: частини ПІБ, повне й коротке «Прізвище І. П.». */
 export interface StudentRef {
   id: Uuid;
   lastName: string;
   firstName: string;
   middleName: Nullable<string>;
+  fullName: string;
   /** «Коваленко О. П.» */
   shortName: string;
 }
 
-/** GET /api/admin/students (Page) і /api/admin/groups/{id}/students. */
+/**
+ * Студент зі станом на дату запиту (`on`, типово сьогодні): `status`, група, де навчається (або null), і чинне
+ * фінансування (або null). GET /api/admin/students?q&on&page&size&sort — Page.
+ */
 export interface StudentDto extends StudentRef {
   recordBookNo: Nullable<string>;
   email: Nullable<string>;
-  /** Поточне фінансування (останній запис `student_funding`). */
-  funding: Nullable<StudentFunding>;
-  /** Група з відкритого членства; null — зараз ні в якій групі. */
-  group: Nullable<GroupRef>;
-  status: StudentStatus;
-  enrolledOn: Nullable<IsoDate>;
   needsReview: boolean;
   note: Nullable<string>;
+  status: StudentStatus;
+  group: Nullable<GroupRef>;
+  funding: Nullable<StudentFunding>;
   version: number;
 }
 
-/** POST /api/admin/students, PUT /api/admin/students/{id} (з `version`). */
+/** Період навчання в групі; `validTo` null — досі в групі. */
+export interface MembershipDto {
+  id: Uuid;
+  group: GroupRef;
+  validFrom: IsoDate;
+  validTo: Nullable<IsoDate>;
+  reason: MembershipReason;
+  endReason: Nullable<MembershipEndReason>;
+  orderRef: Nullable<string>;
+  endOrderRef: Nullable<string>;
+}
+
+/** Фінансування з дати; діє до наступного запису. */
+export interface FundingDto {
+  id: Uuid;
+  funding: StudentFunding;
+  validFrom: IsoDate;
+}
+
+/** Підгрупа студента в семестрі; `discipline` null — типова для всіх поділених дисциплін; `validTo` null — до кінця семестру. */
+export interface SubgroupAssignmentDto {
+  id: Uuid;
+  studentId: Uuid;
+  semesterId: Uuid;
+  group: GroupRef;
+  discipline: Nullable<DisciplineRef>;
+  subgroupNumber: number;
+  validFrom: IsoDate;
+  validTo: Nullable<IsoDate>;
+}
+
+/** GET /api/admin/students/{id}?on і відповідь на зміни студента: студент і вся історія. */
+export interface StudentDetailDto {
+  student: StudentDto;
+  memberships: MembershipDto[];
+  funding: FundingDto[];
+  subgroups: SubgroupAssignmentDto[];
+}
+
+/** GET /api/admin/groups/{id}/students?on — список групи на дату за абеткою: студент і період, що покриває дату. */
+export interface GroupStudentDto {
+  student: StudentDto;
+  membership: MembershipDto;
+}
+
+/**
+ * POST /api/admin/students (201), PUT /api/admin/students/{id} (з `version`; застаріла — 409 `stale-data`).
+ * Зайнятий номер залікової книжки чи e-mail — 400 на цьому полі.
+ */
 export interface StudentRequest {
   lastName: string;
   firstName: string;
   middleName?: Nullable<string>;
   recordBookNo?: Nullable<string>;
   email?: Nullable<string>;
-  funding?: Nullable<StudentFunding>;
-  /** З якої дати діє `funding` (типово — сьогодні). */
-  fundingFrom?: Nullable<IsoDate>;
-  enrolledOn?: Nullable<IsoDate>;
-  needsReview?: boolean;
+  needsReview?: Nullable<boolean>;
   note?: Nullable<string>;
-  version?: number;
+  version?: Nullable<number>;
 }
 
-/** Членство в групі: інтервал дат, `validTo` null — досі в групі. */
-export interface MembershipDto {
-  id: Uuid;
-  studentId: Uuid;
-  group: GroupRef;
-  validFrom: IsoDate;
-  validTo: Nullable<IsoDate>;
-  reason: MembershipReason;
-  endReason: Nullable<MembershipEndReason>;
-  /** Номер наказу, як надруковано. */
-  orderRef: Nullable<string>;
-  version: number;
+/** POST /api/admin/groups/{id}/students (201): новий студент, зарахований у групу з `enrolledOn`. */
+export interface GroupStudentRequest {
+  lastName: string;
+  firstName: string;
+  middleName?: Nullable<string>;
+  recordBookNo?: Nullable<string>;
+  email?: Nullable<string>;
+  note?: Nullable<string>;
+  enrolledOn: IsoDate;
+  funding?: Nullable<StudentFunding>;
+  orderRef?: Nullable<string>;
 }
 
 /**
- * POST /api/admin/students/{id}/memberships. Перетин з іншим членством — 422 `MEMBERSHIP_OVERLAP`
- * (сервер перевіряє під блокуванням студента, §3).
+ * POST /api/admin/students/{id}/memberships → StudentDetailDto. `date` — перший день нового стану (переведення з
+ * 01.02 закриває старий період 31.01). `groupId` обовʼязковий для ENROLL, TRANSFER, RETURN. 422: `STUDENT_ALREADY_STUDYING`,
+ * `STUDENT_NOT_STUDYING`, `TRANSFER_SAME_GROUP`, `MEMBERSHIP_TOO_EARLY`, `MEMBERSHIP_LATER_EXISTS`,
+ * `RETURN_WITHOUT_BREAK`, `MEMBERSHIP_OVERLAP`.
  */
-export interface MembershipRequest {
-  groupId: Uuid;
-  validFrom: IsoDate;
-  validTo?: Nullable<IsoDate>;
-  reason: MembershipReason;
+export interface MembershipChangeRequest {
+  action: MembershipAction;
+  groupId?: Nullable<Uuid>;
+  date: IsoDate;
   orderRef?: Nullable<string>;
 }
 
-/** PUT /api/admin/students/{id}/memberships/{membershipId}: закрити чи виправити членство. */
-export interface MembershipUpdateRequest {
+/** POST /api/admin/students/{id}/funding → StudentDetailDto; запис на ту саму дату замінюється. */
+export interface FundingRequest {
+  funding: StudentFunding;
   validFrom: IsoDate;
-  validTo: Nullable<IsoDate>;
-  endReason: Nullable<MembershipEndReason>;
-  orderRef?: Nullable<string>;
-  version: number;
 }
 
 /**
- * POST /api/admin/students/bulk?dryRun=true|false — вставка з таблиці (TSV). Рядок: «ПІБ» однією клітинкою
- * або «Прізвище ⇥ Імʼя ⇥ По батькові», далі необовʼязкові «№ заліковки ⇥ e-mail». Рядок заголовка пропускається.
+ * PUT /api/admin/groups/{id}/student-subgroups?semesterId (≤ 500 рядків) → SubgroupAssignmentDto[] групи.
+ * `from` — типово початок семестру; рядки від `from` замінюються, попередній закривається днем раніше.
+ * `subgroupNumber` null — студент поза поділом з цієї дати. (`/subgroups` групи — це довідник підгруп каталогу.)
+ */
+export interface SubgroupAssignmentRequest {
+  from?: Nullable<IsoDate>;
+  items: SubgroupAssignmentItem[];
+}
+
+export interface SubgroupAssignmentItem {
+  studentId: Uuid;
+  /** null — типова підгрупа для всіх поділених дисциплін. */
+  disciplineId?: Nullable<Uuid>;
+  subgroupNumber?: Nullable<number>;
+}
+
+/**
+ * POST /api/admin/students/bulk?dryRun — вставка списку групи з Google Таблиць. Стовпці: ПІБ, № залікової книжки,
+ * e-mail, фінансування, підгрупа (заголовок задає порядок; без нього — за позицією). Стовпець підгрупи потребує
+ * семестру: `semesterId` або семестр, що містить `enrolledOn`.
  */
 export interface BulkStudentsRequest {
   groupId: Uuid;
-  /** З якої дати студенти в групі. */
-  validFrom: IsoDate;
-  /** Чому почалося членство (типово ENROLL). */
-  reason?: MembershipReason;
-  tsv: string;
+  enrolledOn: IsoDate;
+  semesterId?: Nullable<Uuid>;
+  orderRef?: Nullable<string>;
+  text: string;
 }
 
-/** CREATE — новий студент; UPDATE — знайдено за № заліковки, змінено дані; SKIP — уже в групі без змін. */
-export type BulkRowAction = 'CREATE' | 'UPDATE' | 'SKIP' | 'ERROR';
+export type BulkRowAction = 'CREATE' | 'UPDATE' | 'UNCHANGED' | 'ERROR';
 
-export interface BulkStudentRowDto {
-  /** Номер рядка у вставленому тексті, з 1. */
+/** Помилка рядка вставки; `column` — `name`, `recordBookNo`, `email`, `funding`, `subgroup`. */
+export interface BulkErrorDto {
+  column: string;
+  message: string;
+}
+
+/** Рядок вставки: що зроблено або буде зроблено. `changes` — оновлення українською. */
+export interface BulkRowDto {
   line: number;
   action: BulkRowAction;
+  /** null — новий студент у dryRun або рядок з помилками. */
+  studentId: Nullable<Uuid>;
   lastName: Nullable<string>;
   firstName: Nullable<string>;
   middleName: Nullable<string>;
   recordBookNo: Nullable<string>;
   email: Nullable<string>;
-  /** Наявний студент (UPDATE, SKIP) або створений (CREATE, лише коли не dryRun). */
-  studentId: Nullable<Uuid>;
-  errors: string[];
+  funding: Nullable<StudentFunding>;
+  subgroup: Nullable<number>;
+  changes: string[];
+  errors: BulkErrorDto[];
 }
 
-/** Результат вставки. Якщо хоч один рядок з ERROR, сервер нічого не зберігає (`applied: false`). */
+/**
+ * Результат вставки. `canApply` false — є рядки з помилками: справжній запуск нічого не збереже й відповість 422
+ * `STUDENT_PASTE_INVALID` з тими самими `rows` (у `ApiError.pasteRows`).
+ */
 export interface BulkStudentsResultDto {
   dryRun: boolean;
-  /** Чи щось збережено: false для dryRun і коли є рядки з ERROR. */
-  applied: boolean;
+  canApply: boolean;
+  group: GroupRef;
+  enrolledOn: IsoDate;
   created: number;
   updated: number;
-  skipped: number;
-  errorCount: number;
-  rows: BulkStudentRowDto[];
-}
-
-/** Запис поділу на підгрупи з датами (§11.1: студент може перейти посеред семестру, історія лишається). */
-export interface SubgroupAssignmentDto {
-  studentId: Uuid;
-  /** null — типовий поділ для всіх поділених дисциплін групи. */
-  disciplineId: Nullable<Uuid>;
-  subgroupNumber: number;
-  validFrom: IsoDate;
-  validTo: Nullable<IsoDate>;
+  unchanged: number;
+  errors: number;
+  rows: BulkRowDto[];
 }
 
 /**
- * GET /api/admin/groups/{id}/subgroup-assignments?semesterId[&disciplineId] і GET /api/me/journal/gradebooks/{id}/subgroups:
- * поділ групи в семестрі. `subgroups` — номери з каталогу групи; `assignments` — уся історія для `disciplineId`.
+ * GET/PUT /api/me/journal/gradebooks/{id}/subgroups (журнал, §11.12): поділ для дисципліни журналу. Відповідь —
+ * чинні рядки (дисципліни, а для студента без них — типові); PUT пише рядки саме цієї дисципліни.
  */
-export interface GroupSubgroupsDto {
-  semesterId: Uuid;
-  group: GroupRef;
-  /** Дисципліна (поділ саме для неї) або null — типовий поділ. */
-  disciplineId: Nullable<Uuid>;
-  subgroups: number[];
-  assignments: SubgroupAssignmentDto[];
-  version: number;
-}
-
-/**
- * PUT поділу: з `effectiveFrom` діє новий номер для кожного переліченого студента; попередній запис
- * закривається днем раніше. Студента без рядка поділ не зачіпає. 409 `stale-data` — застаріла `version`.
- */
-export interface SubgroupsUpdateRequest {
-  disciplineId?: Nullable<Uuid>;
-  effectiveFrom: IsoDate;
-  assignments: Array<{ studentId: Uuid; subgroupNumber: number }>;
-  version: number;
+export interface GradebookSubgroupsRequest {
+  from?: Nullable<IsoDate>;
+  items: Array<{ studentId: Uuid; subgroupNumber?: Nullable<number> }>;
 }
 
 /** Хто я в журналі (§11.2): власник, заміна на своїй парі, куратор (лише читання), адміністратор. */

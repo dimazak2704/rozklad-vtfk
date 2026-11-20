@@ -9,8 +9,8 @@ import type {
   GradebookEntryBatchResponse,
   GradebookEntryOp,
   GradebookSummaryDto,
-  GroupSubgroupsDto,
   Page,
+  SubgroupAssignmentDto,
 } from '@/api/types';
 import { ACTIVE_SEMESTER, groupNamed, teacherNamed } from '../fixtures';
 import { apiPath } from '../kit';
@@ -283,18 +283,19 @@ describe('поділена дисципліна (Ін.мова)', () => {
   it('власник змінює поділ для своєї дисципліни; не поділена — 422', async () => {
     const english = demoGradebookId('Ін.мова');
     setMockGradebookViewer({ teacherId: teacherNamed('Прокопчук').id, admin: false });
-    const before = await api.get<GroupSubgroupsDto>(`/me/journal/gradebooks/${english}/subgroups`);
-    expect(before.disciplineId).toBeNull(); // поки що типовий поділ групи
-    const studentId = before.assignments.find((a) => a.subgroupNumber === 1 && a.validTo === null)?.studentId as string;
-    const after = await api.put<GroupSubgroupsDto>(`/me/journal/gradebooks/${english}/subgroups`, { effectiveFrom: '2026-11-19', assignments: [{ studentId, subgroupNumber: 2 }], version: 0 });
-    expect(after.disciplineId).not.toBeNull();
-    expect(after.assignments.find((a) => a.studentId === studentId && a.validTo === null)?.subgroupNumber).toBe(2);
+    const before = await api.get<SubgroupAssignmentDto[]>(`/me/journal/gradebooks/${english}/subgroups`);
+    expect(before.every((a) => a.discipline === null)).toBe(true); // поки що типовий поділ групи
+    const studentId = before.find((a) => a.subgroupNumber === 1 && a.validTo === null)?.studentId as string;
+    const after = await api.put<SubgroupAssignmentDto[]>(`/me/journal/gradebooks/${english}/subgroups`, { from: '2026-11-19', items: [{ studentId, subgroupNumber: 2 }] });
+    const own = after.filter((a) => a.studentId === studentId);
+    expect(own.every((a) => a.discipline?.shortName === 'Ін.мова')).toBe(true);
+    expect(own.find((a) => a.validTo === null)?.subgroupNumber).toBe(2);
     const gradebook = await load(english);
     expect(gradebook.gradebook.role).toBe('OWNER');
     expect(gradebook.students.find((s) => s.student.id === studentId)?.subgroups.at(-1)).toMatchObject({ number: 2, validFrom: '2026-11-19' });
 
     setMockGradebookViewer({ teacherId: teacherNamed('Кренцін').id, admin: false });
-    const error = await failure(api.put(`/me/journal/gradebooks/${STP()}/subgroups`, { effectiveFrom: '2026-11-19', assignments: [], version: 0 }));
+    const error = await failure(api.put(`/me/journal/gradebooks/${STP()}/subgroups`, { items: [] }));
     expect(error).toMatchObject({ status: 422, code: 'GRADEBOOK_NOT_SPLIT' });
   });
 });

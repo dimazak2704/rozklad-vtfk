@@ -38,7 +38,7 @@ import type {
   GroupRef,
   IsoDate,
   IsoTime,
-  SubgroupsUpdateRequest,
+  GradebookSubgroupsRequest,
   TeacherRef,
   Uuid,
 } from '@/api/types';
@@ -48,17 +48,18 @@ import { mockId } from '../ids';
 import { apiPath, badRequest, notFound, paginate, problem, readJson, requiredParam } from '../kit';
 import { createMockStore } from '../store';
 import {
+  assignSubgroups,
   contingentStamp,
   DEMO_GROUP_CODE,
+  effectiveAssignments,
   effectiveSubgroups,
   findStudent,
   groupMembers,
   isMemberOn,
   studentStatus,
   subgroupOn,
-  subgroupsDto,
+  registerStudentReference,
   toStudentRef,
-  updateSubgroups,
 } from './contingent';
 import { mockNow } from './meta';
 
@@ -494,6 +495,9 @@ function state(): GradebookState {
   store.set(created);
   return created;
 }
+
+// студента з оцінками не видалити (як посилання з журналу в core)
+registerStudentReference((studentId) => [...state().gradebooks.values()].some((g) => [...g.entries.values()].some((e) => e.studentId === studentId)));
 
 /** Id демо-журналу 4КІ1 за скороченою назвою дисципліни (для тестів і e2e). */
 export function demoGradebookId(disciplineShortName: string): Uuid {
@@ -1038,7 +1042,7 @@ export const handlers = [
     const { gradebook } = access(String(params.id));
     const group = findGroup(gradebook.group.id);
     if (!group) throw notFound('Групу журналу не знайдено.');
-    return HttpResponse.json(subgroupsDto(group, gradebook.semesterId, gradebook.discipline.id));
+    return HttpResponse.json(effectiveAssignments(gradebook.semesterId, group.id, gradebook.discipline.id));
   }),
 
   http.put(apiPath('/me/journal/gradebooks/:id/subgroups'), async ({ params, request }) => {
@@ -1049,9 +1053,9 @@ export const handlers = [
     }
     const group = findGroup(gradebook.group.id);
     if (!group) throw notFound('Групу журналу не знайдено.');
-    const body = await readJson<SubgroupsUpdateRequest>(request);
-    const result = updateSubgroups(group, gradebook.semesterId, gradebook.discipline.id, body);
+    const body = await readJson<GradebookSubgroupsRequest>(request);
+    assignSubgroups(group, gradebook.semesterId, { from: body.from, items: body.items ?? [] }, gradebook.discipline.id);
     bump(gradebook);
-    return HttpResponse.json(result);
+    return HttpResponse.json(effectiveAssignments(gradebook.semesterId, group.id, gradebook.discipline.id));
   }),
 ];

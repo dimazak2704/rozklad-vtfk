@@ -17,10 +17,10 @@ import type {
   GradebookEntryBatchResponse,
   GradebookEntryDto,
   GradebookEntryOpResult,
+  GradebookSubgroupsRequest,
   GradebookSummaryDto,
-  GroupSubgroupsDto,
   Page,
-  SubgroupsUpdateRequest,
+  SubgroupAssignmentDto,
   Uuid,
 } from './types';
 
@@ -149,11 +149,14 @@ export function useDeleteGradebookColumn(gradebookId: Uuid) {
   });
 }
 
-/** Поділ групи на підгрупи для дисципліни журналу (власник може змінювати свій, §11.12). */
+/**
+ * Підгрупи студентів для дисципліни журналу: чинні рядки (дисципліни, а для студента без них — типові).
+ * Власник може змінювати поділ своєї дисципліни (§11.12); не поділена дисципліна — 422 `GRADEBOOK_NOT_SPLIT`.
+ */
 export function useGradebookSubgroups(gradebookId: Uuid | null | undefined) {
   return useQuery({
     queryKey: qk.gradebook.subgroups(gradebookId ?? ''),
-    queryFn: ({ signal }) => api.get<GroupSubgroupsDto>(`${base(gradebookId as Uuid)}/subgroups`, undefined, { signal }),
+    queryFn: ({ signal }) => api.get<SubgroupAssignmentDto[]>(`${base(gradebookId as Uuid)}/subgroups`, undefined, { signal }),
     enabled: Boolean(gradebookId),
   });
 }
@@ -161,7 +164,7 @@ export function useGradebookSubgroups(gradebookId: Uuid | null | undefined) {
 export function useUpdateGradebookSubgroups(gradebookId: Uuid) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: SubgroupsUpdateRequest) => api.put<GroupSubgroupsDto>(`${base(gradebookId)}/subgroups`, body),
+    mutationFn: (body: GradebookSubgroupsRequest) => api.put<SubgroupAssignmentDto[]>(`${base(gradebookId)}/subgroups`, body),
     onSuccess: (data) => {
       queryClient.setQueryData(qk.gradebook.subgroups(gradebookId), data);
       invalidateGradebook(queryClient, gradebookId);

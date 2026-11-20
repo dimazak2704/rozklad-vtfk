@@ -117,10 +117,8 @@ export const qk = {
     all: ['contingent'] as const,
     students: (params?: Params) => ['contingent', 'students', clean(params)] as const,
     student: (id: Uuid) => ['contingent', 'student', id] as const,
-    groupStudents: (groupId: Uuid, date?: IsoDate) => ['contingent', 'group-students', groupId, clean({ date })] as const,
-    memberships: (studentId: Uuid) => ['contingent', 'memberships', studentId] as const,
-    subgroups: (groupId: Uuid, semesterId: Uuid, disciplineId?: Uuid | null) =>
-      ['contingent', 'subgroups', groupId, semesterId, clean({ disciplineId: disciplineId ?? undefined })] as const,
+    groupStudents: (groupId: Uuid, on?: IsoDate) => ['contingent', 'group-students', groupId, clean({ on })] as const,
+    subgroups: (groupId: Uuid, semesterId: Uuid) => ['contingent', 'subgroups', groupId, semesterId] as const,
   },
   importer: {
     all: ['importer'] as const,

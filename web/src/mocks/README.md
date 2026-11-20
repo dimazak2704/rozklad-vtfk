@@ -174,7 +174,8 @@ export const handlers = [
 ### Диплом: журнал оцінок і контингент
 
 `handlers/gradebook.ts` (`/me/journal/**`, `/admin/journal/gradebooks`) і `handlers/contingent.ts` (`/admin/students/**`,
-`/admin/groups/{id}/students|subgroup-assignments`) — за docs/diploma/PHASE-1-JOURNAL.md §5 і §11.
+`/admin/groups/{id}/students|student-subgroups`). Контингент повторює core (`docs/modules/contingent.md`: ті самі
+DTO, коди 422 і повідомлення, спрощений розбір вставки); журнал — за docs/diploma/PHASE-1-JOURNAL.md §5 і §11.
 
 - Студенти 4КІ1 **згенеровані** (`fixtures/students.ts`): справжніх списків у репозиторії немає й не буде.
 - Журнал — один на групу × дисципліну × семестр, стовпці LESSON — з опублікованого розкладу за весь семестр.

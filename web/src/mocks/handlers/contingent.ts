@@ -1,47 +1,48 @@
 /**
- * Мок-API контингенту (диплом, PHASE-1-JOURNAL §3, §5, §11.1, §11.10): студенти, членство в групах з датами,
- * вставка списку з таблиці (TSV) з dryRun, поділ на підгрупи з історією.
+ * Мок-API контингенту — як core `contingent` (docs/modules/contingent.md, `StudentDtos`): студенти, історія навчання
+ * діями ENROLL/TRANSFER/LEAVE/EXPEL/RETURN з тими самими кодами 422, фінансування з датами, підгрупи студентів з
+ * історією (`/student-subgroups`), вставка списку з Таблиць (`StudentTsv`, спрощено) з dryRun.
  *
- * ДЕМО-дані: 25 ЗГЕНЕРОВАНИХ студентів 4КІ1 (fixtures/students.ts). Один переведений з іншої групи з 05.10.2026,
- * одна в академвідпустці з 02.11.2026, поділ на підгрупи — за абеткою навпіл, один студент перейшов з 2-ї
- * підгрупи в 1-шу з 12.10.2026. Стан студента виводиться з членства (§11.10), окремого поля немає.
+ * ДЕМО-дані: 25 ЗГЕНЕРОВАНИХ студентів 4КІ1 (fixtures/students.ts). Один переведений з 4КІ2 з 05.10.2026, одна
+ * в академвідпустці з 02.11.2026; типовий поділ — за абеткою навпіл, один студент перейшов з 2-ї підгрупи в 1-шу
+ * з 12.10.2026. Номери наказів і заліковок вигадані.
  */
 import { http, HttpResponse } from 'msw';
 import type {
-  BulkStudentRowDto,
+  BulkErrorDto,
+  BulkRowDto,
   BulkStudentsRequest,
   BulkStudentsResultDto,
   FieldErrorDto,
+  FundingDto,
+  FundingRequest,
   GroupDto,
-  GroupSubgroupsDto,
+  GroupStudentDto,
+  GroupStudentRequest,
   IsoDate,
+  MembershipAction,
+  MembershipChangeRequest,
   MembershipDto,
   MembershipEndReason,
-  MembershipReason,
-  MembershipRequest,
-  MembershipUpdateRequest,
+  SemesterDto,
+  StudentDetailDto,
   StudentDto,
   StudentFunding,
   StudentRef,
   StudentRequest,
   StudentStatus,
   SubgroupAssignmentDto,
-  SubgroupsUpdateRequest,
+  SubgroupAssignmentRequest,
   Uuid,
 } from '@/api/types';
-import { addDays, compareIsoDates, isIsoDate, todayInKyiv } from '@/lib/date';
-import { ACTIVE_SEMESTER, findGroup, generatedStudents, groupNamed, groupRef, SEMESTERS } from '../fixtures';
+import { addDays, compareIsoDates, formatNumericDate, isIsoDate, todayInKyiv } from '@/lib/date';
+import { ACTIVE_SEMESTER, disciplineRef, findDiscipline, findGroup, generatedStudents, groupNamed, groupRef, SEMESTERS } from '../fixtures';
 import { mockId } from '../ids';
 import { apiPath, badRequest, notFound, paginate, problem, readJson, requiredParam } from '../kit';
 import { createMockStore } from '../store';
 import { mockNow } from './meta';
 
 // ───────────────────────── Стан ─────────────────────────
-
-interface FundingRecord {
-  funding: StudentFunding;
-  validFrom: IsoDate;
-}
 
 interface StudentRecord {
   id: Uuid;
@@ -50,40 +51,43 @@ interface StudentRecord {
   middleName: string | null;
   recordBookNo: string | null;
   email: string | null;
-  enrolledOn: IsoDate | null;
   needsReview: boolean;
   note: string | null;
-  fundings: FundingRecord[];
+  createdAt: string;
   version: number;
 }
 
-interface SubgroupRecord extends SubgroupAssignmentDto {
-  id: Uuid;
-  semesterId: Uuid;
-  groupId: Uuid;
+interface FundingRecord extends FundingDto {
+  studentId: Uuid;
 }
 
 interface ContingentState {
   students: Map<Uuid, StudentRecord>;
-  memberships: Map<Uuid, MembershipDto>;
-  subgroups: SubgroupRecord[];
-  /** Версія поділу за ключем `semesterId|groupId|disciplineId`. */
-  subgroupVersions: Map<string, number>;
+  memberships: Map<Uuid, MembershipDto & { studentId: Uuid }>;
+  funding: FundingRecord[];
+  subgroups: SubgroupAssignmentDto[];
   /** Росте з кожною зміною контингенту: частина ETag журналу (§11.4). */
   stamp: number;
 }
 
 export const DEMO_GROUP_CODE = '4КІ1';
-const SEMESTER_START = ACTIVE_SEMESTER.startsOn;
 /** Переведений студент: у групі з цієї дати (клітинки раніше — «не в групі»). */
 export const DEMO_TRANSFER_FROM = '2026-10-05';
-/** Академвідпустка: членство закрито напередодні. */
+/** Академвідпустка з цієї дати (період навчання закрито напередодні). */
 export const DEMO_LEAVE_FROM = '2026-11-02';
 /** Перехід студента з 2-ї підгрупи в 1-шу. */
 export const DEMO_SUBGROUP_MOVE_FROM = '2026-10-12';
 
 const UK = new Intl.Collator('uk');
 const NAME_MAX = 100;
+const RECORD_BOOK_MAX = 32;
+const EMAIL_MAX = 254;
+const NOTE_MAX = 500;
+const ORDER_REF_MAX = 100;
+const PASTE_MAX_ROWS = 200;
+const ASSIGNMENTS_MAX = 500;
+
+const fullNameOf = (s: Pick<StudentRecord, 'lastName' | 'firstName' | 'middleName'>) => [s.lastName, s.firstName, s.middleName].filter(Boolean).join(' ');
 
 export function studentShortName(student: Pick<StudentRecord, 'lastName' | 'firstName' | 'middleName'>): string {
   const initials = [student.firstName, student.middleName].filter(Boolean).map((part) => `${(part as string).charAt(0)}.`);
@@ -96,6 +100,7 @@ export function toStudentRef(student: StudentRecord): StudentRef {
     lastName: student.lastName,
     firstName: student.firstName,
     middleName: student.middleName,
+    fullName: fullNameOf(student),
     shortName: studentShortName(student),
   };
 }
@@ -105,58 +110,76 @@ const compareStudents = (a: StudentRecord, b: StudentRecord) =>
 
 function seed(): ContingentState {
   const group = groupNamed(DEMO_GROUP_CODE);
-  const students = new Map<Uuid, StudentRecord>();
-  const memberships = new Map<Uuid, MembershipDto>();
-  const people = generatedStudents(25).map((person, index): StudentRecord => ({
-    id: mockId('student', `${DEMO_GROUP_CODE}-${index}`),
-    lastName: person.lastName,
-    firstName: person.firstName,
-    middleName: person.middleName,
-    // ДЕМО: формат номера заліковки вигаданий
-    recordBookNo: `КІ-23-${String(index + 1).padStart(3, '0')}`,
-    email: null,
-    enrolledOn: index === 24 ? '2024-09-01' : '2023-09-01',
-    needsReview: false,
-    note: null,
-    fundings: [{ funding: person.funding, validFrom: index === 24 ? '2024-09-01' : '2023-09-01' }],
-    version: 0,
-  }));
+  const previous = groupNamed('4КІ2');
+  const seeds = generatedStudents(25);
+  const people = seeds.map(
+    (person, index): StudentRecord => ({
+      id: mockId('student', `${DEMO_GROUP_CODE}-${index}`),
+      lastName: person.lastName,
+      firstName: person.firstName,
+      middleName: person.middleName,
+      recordBookNo: `КІ-23-${String(index + 1).padStart(3, '0')}`,
+      email: null,
+      needsReview: false,
+      note: null,
+      createdAt: '2026-08-28T09:00:00Z',
+      version: 0,
+    }),
+  );
+  const state: ContingentState = { students: new Map(), memberships: new Map(), funding: [], subgroups: [], stamp: 0 };
   const sorted = [...people].sort(compareStudents);
   const transferred = people[24] as StudentRecord;
-  const onLeave = sorted[7] as StudentRecord;
-  for (const student of people) {
-    students.set(student.id, student);
-    const isTransfer = student === transferred;
-    const isLeave = student === onLeave;
-    const id = mockId('membership', `${student.id}-${DEMO_GROUP_CODE}`);
-    memberships.set(id, {
-      id,
+  const onLeave = sorted.filter((s) => s !== transferred)[7] as StudentRecord;
+  const span = (studentId: Uuid, m: Omit<MembershipDto, 'id' | 'endOrderRef' | 'orderRef'> & Partial<MembershipDto>) => {
+    const id = mockId('membership', `${studentId}-${m.group.code}-${m.validFrom}`);
+    state.memberships.set(id, { id, studentId, orderRef: null, endOrderRef: null, ...m });
+  };
+  people.forEach((student, index) => {
+    state.students.set(student.id, student);
+    state.funding.push({
+      id: mockId('student-funding', student.id),
       studentId: student.id,
-      group: groupRef(group),
-      validFrom: isTransfer ? DEMO_TRANSFER_FROM : SEMESTER_START,
-      validTo: isLeave ? addDays(DEMO_LEAVE_FROM, -1) : null,
-      reason: isTransfer ? 'TRANSFER' : 'PROMOTION',
-      endReason: isLeave ? 'LEAVE' : null,
-      // ДЕМО: номери наказів вигадані
-      orderRef: isTransfer ? '№ 214-к від 02.10.2026' : '№ 101-к від 28.08.2026',
-      version: 0,
+      funding: seeds[index]?.funding ?? 'REGIONAL_ORDER',
+      validFrom: '2023-09-01',
     });
-  }
-  // типовий поділ: перша половина списку — 1 підгрупа, друга — 2; переведений — у 2-й
-  const subgroups: SubgroupRecord[] = [];
-  const half = Math.ceil(sorted.length / 2);
-  sorted.forEach((student, index) => {
-    const base = { semesterId: ACTIVE_SEMESTER.id, groupId: group.id, studentId: student.id, disciplineId: null };
-    const from = student === transferred ? DEMO_TRANSFER_FROM : SEMESTER_START;
-    if (index === half) {
-      // перейшов з 2-ї підгрупи в 1-шу посеред семестру: історія лишається
-      subgroups.push({ ...base, id: mockId('subgroup', `${student.id}-a`), subgroupNumber: 2, validFrom: from, validTo: addDays(DEMO_SUBGROUP_MOVE_FROM, -1) });
-      subgroups.push({ ...base, id: mockId('subgroup', `${student.id}-b`), subgroupNumber: 1, validFrom: DEMO_SUBGROUP_MOVE_FROM, validTo: null });
+    if (student === transferred) {
+      span(student.id, { group: groupRef(previous), validFrom: ACTIVE_SEMESTER.startsOn, validTo: addDays(DEMO_TRANSFER_FROM, -1), reason: 'ENROLL', endReason: 'TRANSFER', endOrderRef: '№ 214-к від 02.10.2026' });
+      span(student.id, { group: groupRef(group), validFrom: DEMO_TRANSFER_FROM, validTo: null, reason: 'TRANSFER', endReason: null, orderRef: '№ 214-к від 02.10.2026' });
     } else {
-      subgroups.push({ ...base, id: mockId('subgroup', student.id), subgroupNumber: index < half ? 1 : 2, validFrom: from, validTo: null });
+      const leave = student === onLeave;
+      span(student.id, {
+        group: groupRef(group),
+        validFrom: ACTIVE_SEMESTER.startsOn,
+        validTo: leave ? addDays(DEMO_LEAVE_FROM, -1) : null,
+        reason: 'ENROLL',
+        endReason: leave ? 'LEAVE' : null,
+        orderRef: '№ 101-к від 28.08.2026',
+        endOrderRef: leave ? '№ 240-к від 30.10.2026' : null,
+      });
     }
   });
-  return { students, memberships, subgroups, subgroupVersions: new Map(), stamp: 0 };
+  // типовий поділ: перша половина списку — 1 підгрупа, друга — 2
+  const half = Math.ceil(sorted.length / 2);
+  sorted.forEach((student, index) => {
+    const from = student === transferred ? DEMO_TRANSFER_FROM : ACTIVE_SEMESTER.startsOn;
+    const row = (subgroupNumber: number, validFrom: IsoDate, validTo: IsoDate | null): SubgroupAssignmentDto => ({
+      id: mockId('student-subgroup', `${student.id}-${validFrom}`),
+      studentId: student.id,
+      semesterId: ACTIVE_SEMESTER.id,
+      group: groupRef(group),
+      discipline: null,
+      subgroupNumber,
+      validFrom,
+      validTo,
+    });
+    if (index === half) {
+      // перейшов з 2-ї підгрупи в 1-шу посеред семестру: історія лишається
+      state.subgroups.push(row(2, from, addDays(DEMO_SUBGROUP_MOVE_FROM, -1)), row(1, DEMO_SUBGROUP_MOVE_FROM, null));
+    } else {
+      state.subgroups.push(row(index < half ? 1 : 2, from, null));
+    }
+  });
+  return state;
 }
 
 /** Сіється при першому зверненні: модуль імпортують усі тести, а дані потрібні небагатьом. */
@@ -181,6 +204,15 @@ export function contingentStamp(): number {
 
 const today = (): IsoDate => todayInKyiv(mockNow());
 
+/**
+ * Чи посилаються на студента інші області (журнал реєструє перевірку оцінок): тоді видалення — 409,
+ * як `deleteOrConflict` у core.
+ */
+const referenceChecks = new Set<(studentId: Uuid) => boolean>();
+export function registerStudentReference(check: (studentId: Uuid) => boolean): void {
+  referenceChecks.add(check);
+}
+
 // ───────────────────────── Запити для журналу ─────────────────────────
 
 const overlaps = (from: IsoDate, to: IsoDate | null, rangeFrom: IsoDate, rangeTo: IsoDate | null) =>
@@ -193,18 +225,28 @@ export function findStudent(id: Uuid): StudentRecord | undefined {
   return state().students.get(id);
 }
 
-function membershipsOf(studentId: Uuid): MembershipDto[] {
-  return [...state().memberships.values()]
-    .filter((m) => m.studentId === studentId)
-    .sort((a, b) => compareIsoDates(a.validFrom, b.validFrom));
+function membershipsOf(studentId: Uuid): Array<MembershipDto & { studentId: Uuid }> {
+  return [...state().memberships.values()].filter((m) => m.studentId === studentId).sort((a, b) => compareIsoDates(a.validFrom, b.validFrom));
 }
 
+const toMembershipDto = ({ studentId: _studentId, ...membership }: MembershipDto & { studentId: Uuid }): MembershipDto => membership;
+
+/** Стан на дату, як `MembershipRules.status` у core. */
 export function studentStatus(studentId: Uuid, date: IsoDate = today()): StudentStatus {
   const list = membershipsOf(studentId);
   if (list.some((m) => covers(m.validFrom, m.validTo, date))) return 'STUDYING';
-  const ended = list.filter((m) => m.validTo !== null && compareIsoDates(m.validTo, date) < 0).at(-1);
-  const byReason: Partial<Record<MembershipEndReason, StudentStatus>> = { LEAVE: 'ACADEMIC_LEAVE', EXPEL: 'EXPELLED', GRADUATE: 'GRADUATED' };
-  return (ended?.endReason && byReason[ended.endReason]) || 'NOT_ENROLLED';
+  const previous = list
+    .filter((m) => m.validTo !== null && compareIsoDates(m.validTo, date) < 0)
+    .sort((a, b) => compareIsoDates(a.validTo as string, b.validTo as string))
+    .at(-1);
+  const byReason: Record<MembershipEndReason, StudentStatus> = {
+    LEAVE: 'ACADEMIC_LEAVE',
+    EXPEL: 'EXPELLED',
+    GRADUATE: 'GRADUATED',
+    TRANSFER: 'NOT_ENROLLED',
+    PROMOTION: 'NOT_ENROLLED',
+  };
+  return previous?.endReason ? byReason[previous.endReason] : 'NOT_ENROLLED';
 }
 
 export interface GroupMember {
@@ -213,7 +255,7 @@ export interface GroupMember {
   memberTo: IsoDate | null;
 }
 
-/** Студенти, які були в групі хоч день у межах [from, to], за абеткою; межі — перше й останнє членство. */
+/** Студенти, які були в групі хоч день у межах [from, to], за абеткою; межі — від першого до останнього періоду. */
 export function groupMembers(groupId: Uuid, from: IsoDate, to: IsoDate): GroupMember[] {
   const byStudent = new Map<Uuid, GroupMember>();
   for (const m of state().memberships.values()) {
@@ -231,48 +273,169 @@ export function groupMembers(groupId: Uuid, from: IsoDate, to: IsoDate): GroupMe
   return [...byStudent.values()].sort((a, b) => compareStudents(a.student, b.student));
 }
 
-/** Чи був студент у групі в цей день (з урахуванням усіх його членств). */
+/** Чи навчався студент у групі в цей день. */
 export function isMemberOn(studentId: Uuid, groupId: Uuid, date: IsoDate): boolean {
   return membershipsOf(studentId).some((m) => m.group.id === groupId && covers(m.validFrom, m.validTo, date));
 }
 
 /**
- * Поділ, що діє для дисципліни: власні рядки дисципліни, а для студента без них — типовий поділ групи.
- * Повертає записи за студентом.
+ * Чинні рядки поділу для дисципліни (як `Subgroups.resolve`): рядки дисципліни, а для студента без них — типові.
+ * Без `disciplineId` — лише типові.
  */
-export function effectiveSubgroups(semesterId: Uuid, groupId: Uuid, disciplineId: Uuid | null): Map<Uuid, SubgroupAssignmentDto[]> {
-  const rows = state().subgroups.filter((r) => r.semesterId === semesterId && r.groupId === groupId);
-  const specific = disciplineId ? rows.filter((r) => r.disciplineId === disciplineId) : [];
+export function effectiveAssignments(semesterId: Uuid, groupId: Uuid, disciplineId: Uuid | null): SubgroupAssignmentDto[] {
+  const rows = state().subgroups.filter((r) => r.semesterId === semesterId && r.group.id === groupId);
+  const specific = disciplineId ? rows.filter((r) => r.discipline?.id === disciplineId) : [];
   const withSpecific = new Set(specific.map((r) => r.studentId));
-  const chosen = [...specific, ...rows.filter((r) => r.disciplineId === null && !withSpecific.has(r.studentId))];
+  return [...specific, ...rows.filter((r) => r.discipline === null && !withSpecific.has(r.studentId))].sort(
+    (a, b) => compareIsoDates(a.validFrom, b.validFrom) || a.studentId.localeCompare(b.studentId),
+  );
+}
+
+/** Чинні рядки поділу за студентом. */
+export function effectiveSubgroups(semesterId: Uuid, groupId: Uuid, disciplineId: Uuid | null): Map<Uuid, SubgroupAssignmentDto[]> {
   const result = new Map<Uuid, SubgroupAssignmentDto[]>();
-  for (const row of chosen.sort((a, b) => compareIsoDates(a.validFrom, b.validFrom))) {
-    const { studentId, disciplineId: d, subgroupNumber, validFrom, validTo } = row;
-    result.set(studentId, [...(result.get(studentId) ?? []), { studentId, disciplineId: d, subgroupNumber, validFrom, validTo }]);
+  for (const row of effectiveAssignments(semesterId, groupId, disciplineId)) {
+    result.set(row.studentId, [...(result.get(row.studentId) ?? []), row]);
   }
   return result;
 }
 
-/** Номер підгрупи студента в день (0 — не поділено чи немає запису). */
+/** Номер підгрупи студента в день (0 — немає запису). */
 export function subgroupOn(spans: readonly SubgroupAssignmentDto[] | undefined, date: IsoDate): number {
   return spans?.find((s) => covers(s.validFrom, s.validTo, date))?.subgroupNumber ?? 0;
 }
 
-const versionKey = (semesterId: Uuid, groupId: Uuid, disciplineId: Uuid | null) => `${semesterId}|${groupId}|${disciplineId ?? ''}`;
+function semesterOf(id: Uuid): SemesterDto {
+  const semester = SEMESTERS.find((s) => s.id === id);
+  if (!semester) throw notFound(`Семестр з id ${id} не знайдено.`);
+  return semester;
+}
 
-export function subgroupsDto(group: GroupDto, semesterId: Uuid, disciplineId: Uuid | null): GroupSubgroupsDto {
-  const effective = effectiveSubgroups(semesterId, group.id, disciplineId);
-  const hasSpecific = disciplineId !== null && [...effective.values()].some((rows) => rows.some((r) => r.disciplineId === disciplineId));
-  const effectiveDiscipline = hasSpecific ? disciplineId : null;
+/** Уся історія поділу групи в семестрі (типові й за дисциплінами). */
+export function assignmentsOf(groupId: Uuid, semesterId: Uuid): SubgroupAssignmentDto[] {
+  return state()
+    .subgroups.filter((r) => r.semesterId === semesterId && r.group.id === groupId)
+    .sort((a, b) => compareIsoDates(a.validFrom, b.validFrom) || a.studentId.localeCompare(b.studentId));
+}
+
+/**
+ * Новий поділ з `from` (як `SubgroupAssignmentService` + `SubgroupTimeline`): рядки від `from` видаляються, рядок,
+ * що покриває `from`, закривається днем раніше, новий відкривається з `from`; той самий номер до кінця семестру —
+ * без змін. Кидає 400 з помилками рядків. `fixedDisciplineId` — для журналу: дисципліна з самого журналу.
+ */
+export function assignSubgroups(group: GroupDto, semesterId: Uuid, body: SubgroupAssignmentRequest, fixedDisciplineId?: Uuid): SubgroupAssignmentDto[] {
+  const semester = semesterOf(semesterId);
+  const from = body.from ?? semester.startsOn;
+  const errors: FieldErrorDto[] = [];
+  if (!isIsoDate(from) || compareIsoDates(from, semester.startsOn) < 0 || compareIsoDates(from, semester.endsOn) > 0) {
+    errors.push({ field: 'from', message: `Дата має бути в межах семестру (${formatNumericDate(semester.startsOn)} – ${formatNumericDate(semester.endsOn)}).` });
+  }
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (items.length === 0) errors.push({ field: 'items', message: 'Додайте хоча б одного студента.' });
+  if (items.length > ASSIGNMENTS_MAX) errors.push({ field: 'items', message: `Не більше ${ASSIGNMENTS_MAX} рядків за раз.` });
+  const numbers = new Set((group.subgroups ?? []).map((s) => s.number));
+  const seen = new Set<string>();
+  items.forEach((item, index) => {
+    const prefix = `items[${index}].`;
+    const disciplineId = fixedDisciplineId ?? item.disciplineId ?? null;
+    if (!state().students.has(item.studentId)) errors.push({ field: `${prefix}studentId`, message: 'Студента не знайдено.' });
+    else if (seen.has(`${item.studentId}|${disciplineId ?? ''}`)) errors.push({ field: `${prefix}studentId`, message: 'Студент із цією дисципліною вже є в запиті.' });
+    else if (isIsoDate(from) && !membershipsOf(item.studentId).some((m) => m.group.id === group.id && overlaps(m.validFrom, m.validTo, from, semester.endsOn))) {
+      errors.push({ field: `${prefix}studentId`, message: `Студент не навчається в групі ${group.code} у цьому семестрі з ${formatNumericDate(from)}.` });
+    }
+    seen.add(`${item.studentId}|${disciplineId ?? ''}`);
+    if (disciplineId && !findDiscipline(disciplineId)) errors.push({ field: `${prefix}disciplineId`, message: 'Дисципліну не знайдено.' });
+    const number = item.subgroupNumber ?? null;
+    if (number !== null && !numbers.has(number)) errors.push({ field: `${prefix}subgroupNumber`, message: `У групі ${group.code} немає підгрупи ${number}.` });
+  });
+  if (errors.length > 0) throw badRequest('Перевірте підгрупи студентів.', errors);
+
+  let rows = state().subgroups;
+  let changed = false;
+  for (const item of items) {
+    const disciplineId = fixedDisciplineId ?? item.disciplineId ?? null;
+    const own = (r: SubgroupAssignmentDto) =>
+      r.studentId === item.studentId && r.semesterId === semesterId && r.group.id === group.id && (r.discipline?.id ?? null) === disciplineId;
+    const number = item.subgroupNumber ?? null;
+    const covering = rows.find((r) => own(r) && covers(r.validFrom, r.validTo, from));
+    const later = rows.some((r) => own(r) && compareIsoDates(r.validFrom, from) > 0);
+    if (!later && ((covering && covering.subgroupNumber === number && covering.validTo === null) || (!covering && number === null))) continue;
+    changed = true;
+    rows = rows
+      .filter((r) => !(own(r) && compareIsoDates(r.validFrom, from) >= 0))
+      .map((r) => (own(r) && covers(r.validFrom, r.validTo, from) ? { ...r, validTo: addDays(from, -1) } : r));
+    if (number !== null) {
+      const discipline = disciplineId ? findDiscipline(disciplineId) : undefined;
+      rows.push({
+        id: mockId('student-subgroup', crypto.randomUUID()),
+        studentId: item.studentId,
+        semesterId,
+        group: groupRef(group),
+        discipline: discipline ? disciplineRef(discipline) : null,
+        subgroupNumber: number,
+        validFrom: from,
+        validTo: null,
+      });
+    }
+  }
+  if (changed) {
+    state().subgroups = rows;
+    touch();
+  }
+  return assignmentsOf(group.id, semesterId);
+}
+
+// ───────────────────────── DTO ─────────────────────────
+
+function fundingOn(studentId: Uuid, date: IsoDate): StudentFunding | null {
+  return (
+    state()
+      .funding.filter((f) => f.studentId === studentId && compareIsoDates(f.validFrom, date) <= 0)
+      .sort((a, b) => compareIsoDates(a.validFrom, b.validFrom))
+      .at(-1)?.funding ?? null
+  );
+}
+
+function toStudentDto(student: StudentRecord, on: IsoDate = today()): StudentDto {
+  const open = membershipsOf(student.id).find((m) => covers(m.validFrom, m.validTo, on));
   return {
-    semesterId,
-    group: groupRef(group),
-    disciplineId: effectiveDiscipline,
-    subgroups: (group.subgroups ?? []).map((s) => s.number).sort((a, b) => a - b),
-    assignments: [...effective.values()].flat(),
-    version: state().subgroupVersions.get(versionKey(semesterId, group.id, disciplineId)) ?? 0,
+    ...toStudentRef(student),
+    recordBookNo: student.recordBookNo,
+    email: student.email,
+    needsReview: student.needsReview,
+    note: student.note,
+    status: studentStatus(student.id, on),
+    group: open?.group ?? null,
+    funding: fundingOn(student.id, on),
+    version: student.version,
   };
 }
+
+function toDetail(student: StudentRecord, on: IsoDate = today()): StudentDetailDto {
+  return {
+    student: toStudentDto(student, on),
+    memberships: membershipsOf(student.id).map(toMembershipDto),
+    funding: state()
+      .funding.filter((f) => f.studentId === student.id)
+      .sort((a, b) => compareIsoDates(a.validFrom, b.validFrom))
+      .map(({ id, funding, validFrom }) => ({ id, funding, validFrom })),
+    subgroups: state()
+      .subgroups.filter((r) => r.studentId === student.id)
+      .sort((a, b) => compareIsoDates(a.validFrom, b.validFrom)),
+  };
+}
+
+// ───────────────────────── Перевірки ─────────────────────────
+
+const FUNDINGS: readonly StudentFunding[] = ['REGIONAL_ORDER', 'CONTRACT', 'OTHER'];
+const ACTIONS: readonly MembershipAction[] = ['ENROLL', 'TRANSFER', 'LEAVE', 'EXPEL', 'RETURN'];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_MESSAGE = 'Некоректна адреса e-mail.';
+
+const blankToNull = (value: string | null | undefined): string | null => {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+};
 
 function staleData(): Response {
   return problem({
@@ -283,118 +446,27 @@ function staleData(): Response {
   });
 }
 
-/**
- * Новий поділ з `effectiveFrom` (спільний для адмінки й власника журналу): попередній запис студента
- * закривається днем раніше, пізніші — замінюються. Кидає 400 / 409 як сервер.
- */
-export function updateSubgroups(group: GroupDto, semesterId: Uuid, disciplineId: Uuid | null, body: SubgroupsUpdateRequest): GroupSubgroupsDto {
-  const semester = SEMESTERS.find((s) => s.id === semesterId);
-  if (!semester) throw badRequest('Невідомий семестр.', [{ field: 'semesterId', message: 'Оберіть семестр' }]);
-  const key = versionKey(semesterId, group.id, disciplineId);
-  const version = state().subgroupVersions.get(key) ?? 0;
-  if (body.version !== version) throw staleData();
-  const errors: FieldErrorDto[] = [];
-  if (!isIsoDate(body.effectiveFrom) || compareIsoDates(body.effectiveFrom, semester.startsOn) < 0 || compareIsoDates(body.effectiveFrom, semester.endsOn) > 0) {
-    errors.push({ field: 'effectiveFrom', message: 'Дата в межах семестру' });
+function validateStudent(body: Partial<StudentRequest>, selfId: Uuid | null, errors: FieldErrorDto[] = []): FieldErrorDto[] {
+  const add = (field: string, message: string) => errors.push({ field, message });
+  for (const field of ['lastName', 'firstName'] as const) {
+    const value = blankToNull(body[field]);
+    if (value === null) add(field, 'Обовʼязкове поле');
+    else if (value.length > NAME_MAX) add(field, `Не більше ${NAME_MAX} символів`);
   }
-  const numbers = new Set((group.subgroups ?? []).map((s) => s.number));
-  if (numbers.size === 0) errors.push({ field: 'assignments', message: `Група ${group.code} не поділена на підгрупи в каталозі` });
-  const seen = new Set<Uuid>();
-  (body.assignments ?? []).forEach((row, index) => {
-    if (!numbers.has(row.subgroupNumber)) errors.push({ field: `assignments[${index}].subgroupNumber`, message: 'Немає такої підгрупи' });
-    if (seen.has(row.studentId)) errors.push({ field: `assignments[${index}].studentId`, message: 'Студент уже є в списку' });
-    seen.add(row.studentId);
-    if (errors.length === 0 && !isMemberOn(row.studentId, group.id, body.effectiveFrom)) {
-      errors.push({ field: `assignments[${index}].studentId`, message: `Студент не в групі ${group.code} на цю дату` });
-    }
-  });
-  if (errors.length > 0) throw badRequest('Перевірте поділ на підгрупи.', errors);
-
-  const from = body.effectiveFrom;
-  let rows = state().subgroups;
-  for (const { studentId, subgroupNumber } of body.assignments) {
-    const own = (r: SubgroupRecord) =>
-      r.studentId === studentId && r.semesterId === semesterId && r.groupId === group.id && r.disciplineId === disciplineId;
-    const current = rows.find((r) => own(r) && covers(r.validFrom, r.validTo, from));
-    if (current && current.subgroupNumber === subgroupNumber && current.validTo === null) continue;
-    rows = rows
-      // пізніші записи замінює новий
-      .filter((r) => !(own(r) && compareIsoDates(r.validFrom, from) >= 0))
-      .map((r) => (own(r) && covers(r.validFrom, r.validTo, from) ? { ...r, validTo: addDays(from, -1) } : r));
-    rows.push({ id: mockId('subgroup', `${studentId}-${disciplineId ?? ''}-${from}-${crypto.randomUUID()}`), semesterId, groupId: group.id, studentId, disciplineId, subgroupNumber, validFrom: from, validTo: null });
-  }
-  state().subgroups = rows;
-  state().subgroupVersions.set(key, version + 1);
-  touch();
-  return subgroupsDto(group, semesterId, disciplineId);
-}
-
-// ───────────────────────── DTO і перевірки ─────────────────────────
-
-function currentFunding(student: StudentRecord): StudentFunding | null {
-  const date = today();
-  const active = student.fundings.filter((f) => compareIsoDates(f.validFrom, date) <= 0).at(-1) ?? student.fundings[0];
-  return active?.funding ?? null;
-}
-
-function toStudentDto(student: StudentRecord): StudentDto {
-  const date = today();
-  const open = membershipsOf(student.id).find((m) => covers(m.validFrom, m.validTo, date));
-  return {
-    ...toStudentRef(student),
-    recordBookNo: student.recordBookNo,
-    email: student.email,
-    funding: currentFunding(student),
-    group: open?.group ?? null,
-    status: studentStatus(student.id, date),
-    enrolledOn: student.enrolledOn,
-    needsReview: student.needsReview,
-    note: student.note,
-    version: student.version,
-  };
-}
-
-const FUNDINGS: readonly StudentFunding[] = ['REGIONAL_ORDER', 'CONTRACT', 'OTHER'];
-const REASONS: readonly MembershipReason[] = ['ENROLL', 'TRANSFER', 'PROMOTION', 'RETURN'];
-const END_REASONS: readonly MembershipEndReason[] = ['TRANSFER', 'PROMOTION', 'LEAVE', 'EXPEL', 'GRADUATE'];
-const NAME_RE = /^[\p{L}][\p{L}ʼ'’-]*$/u;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const blankToNull = (value: string | null | undefined): string | null => {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : null;
-};
-
-function nameError(value: string | null, required: boolean): string | null {
-  if (value === null) return required ? 'Обовʼязкове поле' : null;
-  if (value.length > NAME_MAX) return `Не більше ${NAME_MAX} символів`;
-  return NAME_RE.test(value) ? null : 'Лише літери, апостроф і дефіс';
-}
-
-function validateStudent(body: StudentRequest, selfId: Uuid | null): FieldErrorDto[] {
-  const errors: FieldErrorDto[] = [];
-  const add = (field: string, message: string | null) => {
-    if (message) errors.push({ field, message });
-  };
-  add('lastName', nameError(blankToNull(body.lastName), true));
-  add('firstName', nameError(blankToNull(body.firstName), true));
-  add('middleName', nameError(blankToNull(body.middleName), false));
+  if ((blankToNull(body.middleName)?.length ?? 0) > NAME_MAX) add('middleName', `Не більше ${NAME_MAX} символів`);
+  if ((blankToNull(body.note)?.length ?? 0) > NOTE_MAX) add('note', `Не більше ${NOTE_MAX} символів`);
   const record = blankToNull(body.recordBookNo);
-  if (record && [...state().students.values()].some((s) => s.id !== selfId && s.recordBookNo?.toLowerCase() === record.toLowerCase())) {
-    add('recordBookNo', 'Цей номер заліковки вже має інший студент');
-  }
+  if (record && record.length > RECORD_BOOK_MAX) add('recordBookNo', `Не більше ${RECORD_BOOK_MAX} символів`);
+  const recordOwner = record ? [...state().students.values()].find((s) => s.id !== selfId && s.recordBookNo?.toLowerCase() === record.toLowerCase()) : undefined;
+  if (recordOwner) add('recordBookNo', `Цей номер залікової книжки вже має студент ${studentShortName(recordOwner)}`);
   const email = blankToNull(body.email);
-  if (email && !EMAIL_RE.test(email)) add('email', 'Некоректний e-mail');
-  else if (email && [...state().students.values()].some((s) => s.id !== selfId && s.email?.toLowerCase() === email.toLowerCase())) {
-    add('email', 'Цей e-mail уже має інший студент');
-  }
-  if (body.funding != null && !FUNDINGS.includes(body.funding)) add('funding', 'Невідомий вид фінансування');
-  if (body.fundingFrom != null && !isIsoDate(body.fundingFrom)) add('fundingFrom', 'Дата у форматі РРРР-ММ-ДД');
-  if (body.enrolledOn != null && !isIsoDate(body.enrolledOn)) add('enrolledOn', 'Дата у форматі РРРР-ММ-ДД');
+  if (email && (!EMAIL_RE.test(email) || email.length > EMAIL_MAX)) add('email', EMAIL_MESSAGE);
+  const emailOwner = email ? [...state().students.values()].find((s) => s.id !== selfId && s.email?.toLowerCase() === email.toLowerCase()) : undefined;
+  if (emailOwner) add('email', `Цей e-mail уже має студент ${studentShortName(emailOwner)}`);
   return errors;
 }
 
-function getStudent(id: Uuid): StudentRecord {
+function getStudent(id: string): StudentRecord {
   const student = state().students.get(id);
   if (!student) throw notFound(`Студента з id ${id} не знайдено.`);
   return student;
@@ -406,335 +478,515 @@ function requireGroup(id: string): GroupDto {
   return group;
 }
 
-/** Перетин з іншим членством студента — 422, як `MembershipService` під блокуванням студента. */
-function assertNoOverlap(studentId: Uuid, from: IsoDate, to: IsoDate | null, selfId: Uuid | null): void {
-  const clash = membershipsOf(studentId).find((m) => m.id !== selfId && overlaps(m.validFrom, m.validTo, from, to));
-  if (clash) {
-    throw problem({
-      status: 422,
-      slug: 'business-rule',
-      code: 'MEMBERSHIP_OVERLAP',
-      detail: `Студент уже в групі ${clash.group.code} з ${clash.validFrom}${clash.validTo ? ` до ${clash.validTo}` : ''}.`,
-    });
-  }
+function onParam(url: URL): IsoDate {
+  const on = url.searchParams.get('on');
+  if (on === null) return today();
+  if (!isIsoDate(on)) throw badRequest('Некоректний параметр.', [{ field: 'on', message: 'Дата у форматі РРРР-ММ-ДД' }]);
+  return on;
 }
 
-function addMembership(studentId: Uuid, group: GroupDto, from: IsoDate, to: IsoDate | null, reason: MembershipReason, orderRef: string | null): MembershipDto {
-  assertNoOverlap(studentId, from, to, null);
-  const membership: MembershipDto = {
-    id: mockId('membership', crypto.randomUUID()),
-    studentId,
-    group: groupRef(group),
-    validFrom: from,
-    validTo: to,
-    reason,
-    endReason: null,
-    orderRef,
+const rule = (code: string, detail: string): Response => problem({ status: 422, slug: 'business-rule', code, detail });
+
+/**
+ * Зміна історії навчання з дати D (як `MembershipRules.plan`): ENROLL/RETURN відкривають період, TRANSFER закриває
+ * поточний на D − 1 і відкриває новий, LEAVE/EXPEL закривають. Кидає 422 з кодами core.
+ */
+function changeMembership(student: StudentRecord, action: MembershipAction, group: GroupDto | null, date: IsoDate, orderRef: string | null): void {
+  const spans = membershipsOf(student.id);
+  const covering = spans.find((m) => covers(m.validFrom, m.validTo, date));
+  const later = spans.some((m) => compareIsoDates(m.validFrom, date) > 0);
+  const day = formatNumericDate(date);
+  const memberships = state().memberships;
+  if (action === 'ENROLL' || action === 'RETURN') {
+    if (covering) throw rule('STUDENT_ALREADY_STUDYING', `На ${day} студент уже навчається в групі ${covering.group.code}. Оформіть переведення.`);
+    if (later) throw rule('MEMBERSHIP_LATER_EXISTS', `Після ${day} у студента вже є записи про навчання. Спершу виправте їх.`);
+    const last = spans.at(-1);
+    if (action === 'RETURN' && last?.endReason !== 'LEAVE' && last?.endReason !== 'EXPEL') {
+      throw rule('RETURN_WITHOUT_BREAK', 'Поновити можна лише студента, який був в академвідпустці або відрахований.');
+    }
+    const id = mockId('membership', crypto.randomUUID());
+    memberships.set(id, { id, studentId: student.id, group: groupRef(group as GroupDto), validFrom: date, validTo: null, reason: action, endReason: null, orderRef, endOrderRef: null });
+    touch();
+    return;
+  }
+  if (!covering) throw rule('STUDENT_NOT_STUDYING', `На ${day} студент не навчається в жодній групі.`);
+  if (compareIsoDates(covering.validFrom, date) >= 0) {
+    throw rule('MEMBERSHIP_TOO_EARLY', `Студент навчається в групі з ${formatNumericDate(covering.validFrom)}: дата зміни має бути пізнішою.`);
+  }
+  if (later) throw rule('MEMBERSHIP_LATER_EXISTS', `Після ${day} у студента вже є записи про навчання. Спершу виправте їх.`);
+  if (action === 'TRANSFER' && group?.id === covering.group.id) throw rule('TRANSFER_SAME_GROUP', `Студент уже навчається в групі ${group.code}.`);
+  const endReason: MembershipEndReason = action === 'TRANSFER' ? 'TRANSFER' : action;
+  memberships.set(covering.id, { ...covering, validTo: addDays(date, -1), endReason, endOrderRef: orderRef });
+  if (action === 'TRANSFER' && group) {
+    const id = mockId('membership', crypto.randomUUID());
+    // запис про завершення старого періоду переходить на новий
+    memberships.set(id, {
+      id,
+      studentId: student.id,
+      group: groupRef(group),
+      validFrom: date,
+      validTo: covering.validTo,
+      reason: 'TRANSFER',
+      endReason: covering.endReason,
+      orderRef,
+      endOrderRef: covering.endOrderRef,
+    });
+  }
+  touch();
+}
+
+function setFunding(studentId: Uuid, funding: StudentFunding, validFrom: IsoDate): void {
+  const list = state().funding.filter((f) => !(f.studentId === studentId && f.validFrom === validFrom));
+  list.push({ id: mockId('student-funding', crypto.randomUUID()), studentId, funding, validFrom });
+  state().funding = list;
+  touch();
+}
+
+function createStudent(body: StudentRequest | GroupStudentRequest): StudentRecord {
+  const student: StudentRecord = {
+    id: mockId('student', crypto.randomUUID()),
+    lastName: body.lastName.trim(),
+    firstName: body.firstName.trim(),
+    middleName: blankToNull(body.middleName),
+    recordBookNo: blankToNull(body.recordBookNo),
+    email: blankToNull(body.email),
+    needsReview: 'needsReview' in body ? (body.needsReview ?? false) : false,
+    note: blankToNull(body.note),
+    createdAt: mockNow().toISOString(),
     version: 0,
   };
-  state().memberships.set(membership.id, membership);
+  state().students.set(student.id, student);
   touch();
-  return membership;
+  return student;
 }
 
 // ───────────────────────── Вставка з таблиці ─────────────────────────
 
-interface ParsedRow {
+type Column = 'name' | 'recordBookNo' | 'email' | 'funding' | 'subgroup';
+const WITH_RECORD_BOOK: readonly Column[] = ['name', 'recordBookNo', 'email', 'funding', 'subgroup'];
+const WITHOUT_RECORD_BOOK: readonly Column[] = ['name', 'email', 'funding', 'subgroup'];
+
+/** Слова фінансування (зручність розбору, не правило коледжу). */
+const FUNDING_WORDS: Readonly<Record<string, StudentFunding>> = {
+  бюджет: 'REGIONAL_ORDER',
+  б: 'REGIONAL_ORDER',
+  'регіональне замовлення': 'REGIONAL_ORDER',
+  рз: 'REGIONAL_ORDER',
+  'державне замовлення': 'REGIONAL_ORDER',
+  держзамовлення: 'REGIONAL_ORDER',
+  дз: 'REGIONAL_ORDER',
+  контракт: 'CONTRACT',
+  к: 'CONTRACT',
+  інше: 'OTHER',
+};
+
+function headerColumn(cell: string): Column | null {
+  const key = cell.toLocaleLowerCase('uk');
+  if (key.includes('піб') || key.startsWith('прізвище') || key.startsWith('студент')) return 'name';
+  if (key.includes('залік') || key.includes('книжк')) return 'recordBookNo';
+  if (key.includes('mail') || key.includes('пошт')) return 'email';
+  if (key.includes('фінанс')) return 'funding';
+  if (key.includes('підгруп')) return 'subgroup';
+  return null;
+}
+
+interface PastedRow {
   line: number;
   lastName: string | null;
   firstName: string | null;
   middleName: string | null;
   recordBookNo: string | null;
   email: string | null;
-  errors: string[];
+  funding: StudentFunding | null;
+  subgroup: number | null;
+  errors: BulkErrorDto[];
 }
 
-const HEADER_RE = /прізвище|піб|п\.і\.б/i;
+const unquote = (cell: string) => cell.trim().replace(/^"(.*)"$/s, '$1').trim();
 
-function parseTsv(tsv: string): ParsedRow[] {
-  const rows: ParsedRow[] = [];
-  tsv.split(/\r?\n/).forEach((raw, index) => {
-    const cells = raw.split('\t').map((cell) => cell.trim());
-    if (cells.every((cell) => cell === '')) return;
-    if (rows.length === 0 && HEADER_RE.test(cells[0] ?? '')) return;
-    const errors: string[] = [];
-    let names: Array<string | null>;
-    let rest: string[];
-    const first = cells[0] ?? '';
-    if (/\s/.test(first)) {
-      // «ПІБ» однією клітинкою
-      const words = first.split(/\s+/);
-      if (words.length < 2 || words.length > 3) errors.push('ПІБ має складатися з 2–3 слів');
-      names = [words[0] ?? null, words[1] ?? null, words[2] ?? null];
-      rest = cells.slice(1);
-    } else {
-      names = [blankToNull(cells[0]), blankToNull(cells[1]), blankToNull(cells[2])];
-      rest = cells.slice(3);
+function parsePaste(text: string): PastedRow[] {
+  const lines = text.split(/\r?\n/).map((raw, index) => ({ line: index + 1, cells: raw.split('\t').map(unquote) }));
+  const filled = lines.filter((l) => l.cells.some((c) => c !== ''));
+  // провідний стовпець з номером рядка відкидається
+  for (const l of filled) if (/^\d+\.?$/.test(l.cells[0] ?? '') && l.cells.length > 1) l.cells.shift();
+  let layout: readonly (Column | null)[] | null = null;
+  const first = filled[0];
+  if (first && first.cells.some((c) => headerColumn(c) !== null)) {
+    layout = first.cells.map(headerColumn);
+    filled.shift();
+  }
+  return filled.map(({ line, cells }) => {
+    const columns = layout ?? ((cells[1] ?? '').includes('@') ? WITHOUT_RECORD_BOOK : WITH_RECORD_BOOK);
+    const value = (column: Column) => blankToNull(cells[columns.indexOf(column)] ?? '');
+    const errors: BulkErrorDto[] = [];
+    const raw = value('name') ?? '';
+    const words = raw.split(/\s+/).filter(Boolean);
+    if (raw === '') errors.push({ column: 'name', message: 'Вкажіть ПІБ студента.' });
+    else if (/[@\d]/.test(raw)) errors.push({ column: 'name', message: `ПІБ «${raw}» схоже на інше поле: перевірте порядок стовпців.` });
+    else if (words.length < 2) errors.push({ column: 'name', message: `Вкажіть прізвище та ім'я: «${raw}».` });
+    else if (words.some((w) => w.length > NAME_MAX)) errors.push({ column: 'name', message: `Частина ПІБ задовга: до ${NAME_MAX} символів.` });
+    const recordBookNo = value('recordBookNo');
+    if (recordBookNo && recordBookNo.length > RECORD_BOOK_MAX) {
+      errors.push({ column: 'recordBookNo', message: `Номер залікової книжки задовгий: до ${RECORD_BOOK_MAX} символів.` });
     }
-    const [lastName = null, firstName = null, middleName = null] = names;
-    const row: ParsedRow = {
-      line: index + 1,
-      lastName,
-      firstName,
-      middleName,
-      recordBookNo: blankToNull(rest[0]),
-      email: blankToNull(rest[1]),
+    const email = value('email');
+    if (email && !EMAIL_RE.test(email)) errors.push({ column: 'email', message: `Некоректна адреса e-mail «${email}».` });
+    const fundingText = value('funding');
+    const funding = fundingText ? (FUNDING_WORDS[fundingText.toLocaleLowerCase('uk')] ?? null) : null;
+    if (fundingText && !funding) errors.push({ column: 'funding', message: `Невідоме фінансування «${fundingText}»: вкажіть «бюджет», «контракт» або «інше».` });
+    const subgroupText = value('subgroup');
+    const subgroup = subgroupText && /^[1-9]$/.test(subgroupText) ? Number(subgroupText) : null;
+    if (subgroupText && subgroup === null) errors.push({ column: 'subgroup', message: `Підгрупа «${subgroupText}» має бути числом від 1 до 9.` });
+    return {
+      line,
+      lastName: words[0] ?? null,
+      firstName: words[1] ?? null,
+      middleName: words.length > 2 ? words.slice(2).join(' ') : null,
+      recordBookNo,
+      email,
+      funding,
+      subgroup,
       errors,
     };
-    for (const [label, value, required] of [
-      ['Прізвище', lastName, true],
-      ['Імʼя', firstName, true],
-      ['По батькові', middleName, false],
-    ] as const) {
-      const message = nameError(value, required);
-      if (message) errors.push(`${label}: ${message.toLowerCase()}`);
-    }
-    if (row.email && !EMAIL_RE.test(row.email)) errors.push('Некоректний e-mail');
-    rows.push(row);
   });
-  return rows;
 }
 
-const fullName = (r: { lastName: string | null; firstName: string | null; middleName: string | null }) =>
-  [r.lastName, r.firstName, r.middleName].filter(Boolean).join(' ').toLocaleLowerCase('uk');
+const normalized = (r: { lastName: string | null; firstName: string | null; middleName: string | null }) =>
+  fullNameOf({ lastName: r.lastName ?? '', firstName: r.firstName ?? '', middleName: r.middleName }).toLocaleLowerCase('uk').replace(/[’'ʼ]/g, 'ʼ');
+
+interface Planned {
+  row: PastedRow;
+  student: StudentRecord | null;
+  changes: string[];
+  enroll: 'ENROLL' | 'RETURN' | null;
+}
+
+const FUNDING_LABELS: Readonly<Record<StudentFunding, string>> = { REGIONAL_ORDER: 'бюджет', CONTRACT: 'контракт', OTHER: 'інше' };
 
 function bulkImport(body: BulkStudentsRequest, dryRun: boolean): BulkStudentsResultDto {
   const errors: FieldErrorDto[] = [];
-  const group = findGroup(body.groupId ?? '');
-  if (!group) errors.push({ field: 'groupId', message: 'Оберіть групу' });
-  if (!isIsoDate(body.validFrom)) errors.push({ field: 'validFrom', message: 'Дата у форматі РРРР-ММ-ДД' });
-  if (body.reason != null && !REASONS.includes(body.reason)) errors.push({ field: 'reason', message: 'Невідома причина' });
-  if (typeof body.tsv !== 'string' || body.tsv.trim() === '') errors.push({ field: 'tsv', message: 'Вставте список студентів' });
+  const group = body.groupId ? findGroup(body.groupId) : undefined;
+  if (!body.groupId) errors.push({ field: 'groupId', message: 'Оберіть групу.' });
+  else if (!group) errors.push({ field: 'groupId', message: 'Групу не знайдено.' });
+  if (!isIsoDate(body.enrolledOn)) errors.push({ field: 'enrolledOn', message: 'Дата у форматі РРРР-ММ-ДД' });
+  if ((body.orderRef?.length ?? 0) > ORDER_REF_MAX) errors.push({ field: 'orderRef', message: `Не більше ${ORDER_REF_MAX} символів` });
+  const rows = typeof body.text === 'string' ? parsePaste(body.text) : [];
+  if (rows.length === 0) errors.push({ field: 'text', message: 'Вставте хоча б один рядок зі студентом.' });
+  else if (rows.length > PASTE_MAX_ROWS) errors.push({ field: 'text', message: `За один раз можна вставити до ${PASTE_MAX_ROWS} студентів.` });
+  let semester: SemesterDto | undefined;
+  if (errors.length === 0 && rows.some((r) => r.subgroup !== null)) {
+    semester = body.semesterId ? SEMESTERS.find((s) => s.id === body.semesterId) : SEMESTERS.find((s) => covers(s.startsOn, s.endsOn, body.enrolledOn));
+    if (body.semesterId && !semester) errors.push({ field: 'semesterId', message: 'Семестр не знайдено.' });
+    else if (!semester) errors.push({ field: 'semesterId', message: 'Дата зарахування не входить у жоден семестр: оберіть семестр для підгруп.' });
+    else if (compareIsoDates(body.enrolledOn, semester.endsOn) > 0) {
+      errors.push({ field: 'enrolledOn', message: `Дата зарахування пізніша за кінець семестру ${formatNumericDate(semester.endsOn)}.` });
+    }
+  }
   if (errors.length > 0 || !group) throw badRequest('Перевірте дані вставки.', errors);
 
-  const parsed = parseTsv(body.tsv);
-  if (parsed.length > 200) throw badRequest('За раз можна вставити не більше 200 рядків.', [{ field: 'tsv', message: 'Не більше 200 рядків' }]);
-  const all = [...state().students.values()];
-  const members = groupMembers(group.id, body.validFrom, body.validFrom);
-  const seenRecords = new Map<string, number>();
-  const seenNames = new Map<string, number>();
-  const rows: BulkStudentRowDto[] = parsed.map((row) => {
-    const out: BulkStudentRowDto = { ...row, action: 'CREATE', studentId: null, errors: [...row.errors] };
-    const recordKey = row.recordBookNo?.toLowerCase();
-    if (recordKey) {
-      const earlier = seenRecords.get(recordKey);
-      if (earlier !== undefined) out.errors.push(`Номер заліковки повторює рядок ${earlier}`);
-      seenRecords.set(recordKey, row.line);
+  // повтори всередині вставки — помилка пізнішого рядка
+  const firstBy = new Map<string, number>();
+  for (const row of rows) {
+    const repeat = (k: string, column: string, message: string) => {
+      const earlier = firstBy.get(k);
+      if (earlier !== undefined) row.errors.push({ column, message: message.replace('%d', String(earlier)) });
+      else firstBy.set(k, row.line);
+    };
+    if (row.recordBookNo) repeat(`r:${row.recordBookNo.toLowerCase()}`, 'recordBookNo', 'Номер залікової книжки вже є в рядку %d.');
+    if (row.email) repeat(`e:${row.email.toLowerCase()}`, 'email', 'Цей e-mail уже є в рядку %d.');
+    if (!row.recordBookNo && !row.email && row.lastName) {
+      repeat(`n:${normalized(row)}`, 'name', 'Цей студент уже є в рядку %d. Якщо це тезки, додайте номери залікових книжок.');
     }
-    const nameKey = fullName(row);
-    const earlierName = seenNames.get(nameKey);
-    if (earlierName !== undefined) out.errors.push(`ПІБ повторює рядок ${earlierName}`);
-    seenNames.set(nameKey, row.line);
+  }
 
-    const byRecord = recordKey ? all.find((s) => s.recordBookNo?.toLowerCase() === recordKey) : undefined;
-    const byName = members.find((m) => fullName(m.student) === nameKey)?.student;
-    const existing = byRecord ?? byName;
-    if (existing) {
-      out.studentId = existing.id;
-      const inGroup = isMemberOn(existing.id, group.id, body.validFrom);
-      const elsewhere = membershipsOf(existing.id).find((m) => m.group.id !== group.id && covers(m.validFrom, m.validTo, body.validFrom));
-      if (elsewhere) out.errors.push(`Студент на цю дату в групі ${elsewhere.group.code}: спершу закрийте те членство`);
-      const sameNames = fullName(existing) === nameKey;
-      out.action = inGroup && sameNames && (!row.email || row.email === existing.email) ? 'SKIP' : 'UPDATE';
+  const all = [...state().students.values()];
+  const roster = groupMembers(group.id, body.enrolledOn, body.enrolledOn).map((m) => m.student);
+  const subgroupFrom = semester && compareIsoDates(body.enrolledOn, semester.startsOn) < 0 ? semester.startsOn : body.enrolledOn;
+  const numbers = new Set((group.subgroups ?? []).map((s) => s.number));
+  const matchedBy = new Map<Uuid, number>();
+  const planned: Planned[] = rows.map((row) => {
+    const plan: Planned = { row, student: null, changes: [], enroll: null };
+    if (row.errors.length > 0) return plan;
+    const byRecord = row.recordBookNo ? all.find((s) => s.recordBookNo?.toLowerCase() === row.recordBookNo?.toLowerCase()) : undefined;
+    const byEmail = row.email ? all.find((s) => s.email?.toLowerCase() === row.email?.toLowerCase()) : undefined;
+    if (byRecord && byEmail && byRecord !== byEmail) {
+      row.errors.push({ column: 'email', message: `Цей e-mail уже має інший студент: ${studentShortName(byEmail)}.` });
+      return plan;
     }
-    if (out.errors.length > 0) out.action = 'ERROR';
-    return out;
+    let match = byRecord ?? byEmail;
+    if (!match) {
+      const namesakes = roster.filter((s) => normalized(s) === normalized(row));
+      // тезка з іншим номером чи e-mail — інша людина
+      const same = namesakes.filter((s) => (!row.recordBookNo || !s.recordBookNo) && (!row.email || !s.email));
+      if (same.length > 1) {
+        row.errors.push({ column: 'name', message: 'У групі кілька студентів з таким ПІБ: додайте номер залікової книжки.' });
+        return plan;
+      }
+      match = same[0];
+    }
+    if (match) {
+      const first = matchedBy.get(match.id);
+      if (first !== undefined) {
+        row.errors.push({ column: 'name', message: `Цього студента вже знайдено в рядку ${first}.` });
+        return plan;
+      }
+      matchedBy.set(match.id, row.line);
+      if (byRecord && match.email && row.email && match.email.toLowerCase() !== row.email.toLowerCase()) {
+        const owner = all.find((s) => s.id !== match?.id && s.email?.toLowerCase() === row.email?.toLowerCase());
+        if (owner) row.errors.push({ column: 'email', message: `Цей e-mail уже має інший студент: ${studentShortName(owner)}.` });
+      }
+    }
+    if (row.subgroup !== null && !numbers.has(row.subgroup)) {
+      row.errors.push({ column: 'subgroup', message: `У групі ${group.code} немає підгрупи ${row.subgroup}.` });
+    }
+    plan.student = match ?? null;
+    if (match) {
+      const elsewhere = membershipsOf(match.id).find((m) => m.group.id !== group.id && covers(m.validFrom, m.validTo, body.enrolledOn));
+      if (elsewhere) row.errors.push({ column: 'name', message: `Студент навчається в групі ${elsewhere.group.code}: переведіть його в картці студента.` });
+    }
+    if (row.errors.length > 0) return plan;
+    if (!match || !isMemberOn(match.id, group.id, body.enrolledOn)) {
+      const last = match ? membershipsOf(match.id).at(-1) : undefined;
+      plan.enroll = last?.endReason === 'LEAVE' || last?.endReason === 'EXPEL' ? 'RETURN' : 'ENROLL';
+      if (match) plan.changes.push(plan.enroll === 'RETURN' ? 'поновлено в групі' : 'зараховано в групу');
+    }
+    if (match) {
+      if (fullNameOf(match) !== fullNameOf({ lastName: row.lastName ?? '', firstName: row.firstName ?? '', middleName: row.middleName })) {
+        plan.changes.push(`ПІБ: ${fullNameOf(match)} → ${[row.lastName, row.firstName, row.middleName].filter(Boolean).join(' ')}`);
+      }
+      if (row.recordBookNo && !match.recordBookNo) plan.changes.push('номер залікової книжки');
+      if (row.email && row.email.toLowerCase() !== match.email?.toLowerCase()) plan.changes.push('e-mail');
+      if (row.funding && row.funding !== fundingOn(match.id, body.enrolledOn)) plan.changes.push(`фінансування: ${FUNDING_LABELS[row.funding]}`);
+      if (row.subgroup !== null && semester) {
+        const current = subgroupOn(effectiveSubgroups(semester.id, group.id, null).get(match.id), subgroupFrom);
+        if (current !== row.subgroup) plan.changes.push(`підгрупа ${row.subgroup}`);
+      }
+    }
+    return plan;
   });
 
-  const errorCount = rows.filter((r) => r.action === 'ERROR').length;
-  const count = (action: BulkStudentRowDto['action']) => rows.filter((r) => r.action === action).length;
-  const applied = !dryRun && errorCount === 0;
-  if (applied) {
-    const reason = body.reason ?? 'ENROLL';
-    for (const row of rows) {
-      if (row.action === 'CREATE') {
-        const student: StudentRecord = {
-          id: mockId('student', crypto.randomUUID()),
-          lastName: row.lastName as string,
-          firstName: row.firstName as string,
-          middleName: row.middleName,
-          recordBookNo: row.recordBookNo,
-          email: row.email,
-          enrolledOn: reason === 'ENROLL' ? body.validFrom : null,
-          needsReview: false,
-          note: null,
-          fundings: [],
-          version: 0,
-        };
-        state().students.set(student.id, student);
-        addMembership(student.id, group, body.validFrom, null, reason, null);
-        row.studentId = student.id;
-      } else if (row.action === 'UPDATE' && row.studentId) {
-        const student = getStudent(row.studentId);
-        state().students.set(student.id, {
+  const action = (p: Planned): BulkRowDto['action'] =>
+    p.row.errors.length > 0 ? 'ERROR' : !p.student ? 'CREATE' : p.changes.length > 0 ? 'UPDATE' : 'UNCHANGED';
+  const toRow = (p: Planned): BulkRowDto => ({
+    line: p.row.line,
+    action: action(p),
+    studentId: p.row.errors.length > 0 ? null : (p.student?.id ?? null),
+    lastName: p.row.lastName,
+    firstName: p.row.firstName,
+    middleName: p.row.middleName,
+    recordBookNo: p.row.recordBookNo,
+    email: p.row.email,
+    funding: p.row.funding,
+    subgroup: p.row.subgroup,
+    changes: p.changes,
+    errors: p.row.errors,
+  });
+  const invalid = planned.filter((p) => p.row.errors.length > 0).length;
+  if (!dryRun && invalid > 0) {
+    throw problem({
+      status: 422,
+      slug: 'business-rule',
+      code: 'STUDENT_PASTE_INVALID',
+      detail: `У вставці є помилки (рядків: ${invalid}). Нічого не збережено.`,
+      extensions: { rows: planned.map(toRow) },
+    });
+  }
+  // дії рахуються до запису: після нього новий студент уже «знайдений»
+  const result = planned.map(toRow);
+  if (!dryRun) {
+    const orderRef = blankToNull(body.orderRef);
+    planned.forEach((p, index) => {
+      if (action(p) === 'UNCHANGED') return;
+      const { row } = p;
+      let student = p.student;
+      if (!student) {
+        student = createStudent({ lastName: row.lastName as string, firstName: row.firstName as string, middleName: row.middleName, recordBookNo: row.recordBookNo, email: row.email });
+        (result[index] as BulkRowDto).studentId = student.id;
+      } else {
+        // порожні клітинки збережених значень не стирають
+        student = {
           ...student,
           lastName: row.lastName as string,
           firstName: row.firstName as string,
-          middleName: row.middleName,
-          recordBookNo: row.recordBookNo ?? student.recordBookNo,
+          middleName: row.middleName ?? student.middleName,
+          recordBookNo: student.recordBookNo ?? row.recordBookNo,
           email: row.email ?? student.email,
           version: student.version + 1,
-        });
-        if (!isMemberOn(student.id, group.id, body.validFrom)) addMembership(student.id, group, body.validFrom, null, reason, null);
+        };
+        state().students.set(student.id, student);
       }
-    }
+      if (p.enroll) changeMembership(student, p.enroll, group, body.enrolledOn, orderRef);
+      if (row.funding && row.funding !== fundingOn(student.id, body.enrolledOn)) setFunding(student.id, row.funding, body.enrolledOn);
+      if (row.subgroup !== null && semester) {
+        assignSubgroups(group, semester.id, { from: subgroupFrom, items: [{ studentId: student.id, subgroupNumber: row.subgroup }] });
+      }
+    });
     touch();
   }
-  return { dryRun, applied, created: count('CREATE'), updated: count('UPDATE'), skipped: count('SKIP'), errorCount, rows };
+  const count = (a: BulkRowDto['action']) => result.filter((r) => r.action === a).length;
+  return {
+    dryRun,
+    canApply: invalid === 0,
+    group: groupRef(group),
+    enrolledOn: body.enrolledOn,
+    created: count('CREATE'),
+    updated: count('UPDATE'),
+    unchanged: count('UNCHANGED'),
+    errors: count('ERROR'),
+    rows: result,
+  };
 }
 
 // ───────────────────────── Обробники ─────────────────────────
 
-const STATUSES: readonly StudentStatus[] = ['STUDYING', 'ACADEMIC_LEAVE', 'EXPELLED', 'GRADUATED', 'NOT_ENROLLED'];
-
-function studentFromBody(body: StudentRequest, current: StudentRecord | null): StudentRecord {
-  const fundings = [...(current?.fundings ?? [])];
-  if (body.funding !== undefined && body.funding !== null && body.funding !== (current ? currentFunding(current) : null)) {
-    const from = body.fundingFrom ?? today();
-    fundings.push({ funding: body.funding, validFrom: from });
-    fundings.sort((a, b) => compareIsoDates(a.validFrom, b.validFrom));
-  }
-  return {
-    id: current?.id ?? mockId('student', crypto.randomUUID()),
-    lastName: body.lastName.trim(),
-    firstName: body.firstName.trim(),
-    middleName: blankToNull(body.middleName),
-    recordBookNo: blankToNull(body.recordBookNo),
-    email: blankToNull(body.email),
-    enrolledOn: body.enrolledOn ?? current?.enrolledOn ?? null,
-    needsReview: body.needsReview ?? current?.needsReview ?? false,
-    note: blankToNull(body.note),
-    fundings,
-    version: current ? current.version + 1 : 0,
-  };
-}
+const SORTS: Readonly<Record<string, (a: StudentRecord, b: StudentRecord) => number>> = {
+  lastName: compareStudents,
+  firstName: (a, b) => UK.compare(a.firstName, b.firstName) || compareStudents(a, b),
+  recordBookNo: (a, b) => UK.compare(a.recordBookNo ?? '', b.recordBookNo ?? '') || compareStudents(a, b),
+  createdAt: (a, b) => a.createdAt.localeCompare(b.createdAt) || compareStudents(a, b),
+};
 
 export const handlers = [
   http.get(apiPath('/admin/students'), ({ request }) => {
     const url = new URL(request.url);
-    const groupId = url.searchParams.get('groupId');
-    const status = url.searchParams.get('status') as StudentStatus | null;
+    const on = onParam(url);
     const q = url.searchParams.get('q')?.trim().toLocaleLowerCase('uk') ?? '';
-    if (status && !STATUSES.includes(status)) throw badRequest('Невідомий стан.', [{ field: 'status', message: 'Невідомий стан' }]);
-    const date = today();
+    const [sortField = 'lastName', direction] = (url.searchParams.get('sort') ?? 'lastName').split(',');
+    const compare = SORTS[sortField];
+    if (!compare) throw badRequest('Некоректне сортування.', [{ field: 'sort', message: 'Сортування: lastName, firstName, recordBookNo, createdAt' }]);
     const list = [...state().students.values()]
-      .filter((s) => !groupId || isMemberOn(s.id, groupId, date))
-      .filter((s) => !status || studentStatus(s.id, date) === status)
-      .filter((s) => !q || [fullName(s), s.recordBookNo ?? '', s.email ?? ''].some((v) => v.toLocaleLowerCase('uk').includes(q)))
-      .sort(compareStudents)
-      .map(toStudentDto);
-    return HttpResponse.json(paginate(list, url, 50, 200));
+      .filter((s) => !q || [fullNameOf(s), s.recordBookNo ?? '', s.email ?? ''].some((v) => v.toLocaleLowerCase('uk').includes(q)))
+      .sort((a, b) => (direction === 'desc' ? -compare(a, b) : compare(a, b)))
+      .map((s) => toStudentDto(s, on));
+    return HttpResponse.json(paginate(list, url, 20, 200));
   }),
 
   http.post(apiPath('/admin/students/bulk'), async ({ request }) => {
-    const dryRun = new URL(request.url).searchParams.get('dryRun') !== 'false';
+    const dryRun = new URL(request.url).searchParams.get('dryRun') === 'true';
     const body = await readJson<BulkStudentsRequest>(request);
     return HttpResponse.json(bulkImport(body, dryRun));
   }),
+
+  http.get(apiPath('/admin/students/:id'), ({ params, request }) =>
+    HttpResponse.json(toDetail(getStudent(String(params.id)), onParam(new URL(request.url)))),
+  ),
 
   http.post(apiPath('/admin/students'), async ({ request }) => {
     const body = await readJson<StudentRequest>(request);
     const errors = validateStudent(body, null);
     if (errors.length > 0) throw badRequest('Перевірте дані студента.', errors);
-    const student = studentFromBody(body, null);
-    state().students.set(student.id, student);
-    touch();
-    return HttpResponse.json(toStudentDto(student), { status: 201 });
+    const student = createStudent(body);
+    return HttpResponse.json(toDetail(student), { status: 201, headers: { Location: `/api/admin/students/${student.id}` } });
   }),
 
   http.put(apiPath('/admin/students/:id'), async ({ params, request }) => {
     const current = getStudent(String(params.id));
     const body = await readJson<StudentRequest>(request);
-    if (body.version !== undefined && body.version !== current.version) throw staleData();
+    if (body.version != null && body.version !== current.version) throw staleData();
     const errors = validateStudent(body, current.id);
     if (errors.length > 0) throw badRequest('Перевірте дані студента.', errors);
-    const student = studentFromBody(body, current);
-    state().students.set(student.id, student);
+    const next: StudentRecord = {
+      ...current,
+      lastName: body.lastName.trim(),
+      firstName: body.firstName.trim(),
+      middleName: blankToNull(body.middleName),
+      recordBookNo: blankToNull(body.recordBookNo),
+      email: blankToNull(body.email),
+      needsReview: body.needsReview ?? current.needsReview,
+      note: blankToNull(body.note),
+      version: current.version + 1,
+    };
+    state().students.set(next.id, next);
     touch();
-    return HttpResponse.json(toStudentDto(student));
+    return HttpResponse.json(toDetail(next));
   }),
 
   http.delete(apiPath('/admin/students/:id'), ({ params }) => {
     const student = getStudent(String(params.id));
-    // оцінки бувають лише в студента з членством, тож членства досить
-    if (membershipsOf(student.id).length > 0) {
-      return problem({ status: 409, slug: 'conflict', code: 'STUDENT_HAS_DATA', detail: 'У студента є членство в групах.' });
+    if ([...referenceChecks].some((check) => check(student.id))) {
+      return problem({ status: 409, detail: `Студента ${studentShortName(student)} не можна видалити: на нього посилаються інші дані.` });
     }
-    state().students.delete(student.id);
+    // історія, фінансування й підгрупи йдуть разом зі студентом
+    const s = state();
+    s.students.delete(student.id);
+    for (const [id, m] of s.memberships) if (m.studentId === student.id) s.memberships.delete(id);
+    s.funding = s.funding.filter((f) => f.studentId !== student.id);
+    s.subgroups = s.subgroups.filter((r) => r.studentId !== student.id);
     touch();
     return new HttpResponse(null, { status: 204 });
   }),
 
-  http.get(apiPath('/admin/groups/:id/students'), ({ params, request }) => {
-    const group = requireGroup(String(params.id));
-    const date = new URL(request.url).searchParams.get('date') ?? today();
-    if (!isIsoDate(date)) throw badRequest('Некоректна дата.', [{ field: 'date', message: 'Дата у форматі РРРР-ММ-ДД' }]);
-    return HttpResponse.json(groupMembers(group.id, date, date).map((m) => toStudentDto(m.student)));
-  }),
-
-  http.get(apiPath('/admin/students/:id/memberships'), ({ params }) => {
-    const student = getStudent(String(params.id));
-    return HttpResponse.json(membershipsOf(student.id));
-  }),
-
   http.post(apiPath('/admin/students/:id/memberships'), async ({ params, request }) => {
     const student = getStudent(String(params.id));
-    const body = await readJson<MembershipRequest>(request);
+    const body = await readJson<MembershipChangeRequest>(request);
     const errors: FieldErrorDto[] = [];
-    const group = findGroup(body.groupId ?? '');
-    if (!group) errors.push({ field: 'groupId', message: 'Оберіть групу' });
-    if (!isIsoDate(body.validFrom)) errors.push({ field: 'validFrom', message: 'Дата у форматі РРРР-ММ-ДД' });
-    const to = body.validTo ?? null;
-    if (to !== null && (!isIsoDate(to) || (isIsoDate(body.validFrom) && compareIsoDates(to, body.validFrom) < 0))) {
-      errors.push({ field: 'validTo', message: 'Не раніше за дату початку' });
-    }
-    if (!REASONS.includes(body.reason)) errors.push({ field: 'reason', message: 'Оберіть причину' });
-    if (errors.length > 0 || !group) throw badRequest('Перевірте членство.', errors);
-    const membership = addMembership(student.id, group, body.validFrom, to, body.reason, blankToNull(body.orderRef));
-    return HttpResponse.json(membership, { status: 201 });
+    if (!ACTIONS.includes(body.action)) errors.push({ field: 'action', message: 'Оберіть дію' });
+    if (!isIsoDate(body.date)) errors.push({ field: 'date', message: 'Дата у форматі РРРР-ММ-ДД' });
+    if ((body.orderRef?.length ?? 0) > ORDER_REF_MAX) errors.push({ field: 'orderRef', message: `Не більше ${ORDER_REF_MAX} символів` });
+    const needsGroup = body.action === 'ENROLL' || body.action === 'TRANSFER' || body.action === 'RETURN';
+    const group = body.groupId ? findGroup(body.groupId) : undefined;
+    if (needsGroup && !body.groupId) errors.push({ field: 'groupId', message: 'Оберіть групу.' });
+    else if (needsGroup && !group) errors.push({ field: 'groupId', message: 'Групу не знайдено.' });
+    if (errors.length > 0) throw badRequest('Перевірте зміну.', errors);
+    changeMembership(student, body.action, group ?? null, body.date, blankToNull(body.orderRef));
+    return HttpResponse.json(toDetail(student));
   }),
 
-  http.put(apiPath('/admin/students/:id/memberships/:membershipId'), async ({ params, request }) => {
+  http.post(apiPath('/admin/students/:id/funding'), async ({ params, request }) => {
     const student = getStudent(String(params.id));
-    const current = state().memberships.get(String(params.membershipId));
-    if (!current || current.studentId !== student.id) throw notFound(`Членство з id ${String(params.membershipId)} не знайдено.`);
-    const body = await readJson<MembershipUpdateRequest>(request);
-    if (body.version !== current.version) throw staleData();
+    const body = await readJson<FundingRequest>(request);
     const errors: FieldErrorDto[] = [];
+    if (!FUNDINGS.includes(body.funding)) errors.push({ field: 'funding', message: 'Оберіть фінансування' });
     if (!isIsoDate(body.validFrom)) errors.push({ field: 'validFrom', message: 'Дата у форматі РРРР-ММ-ДД' });
-    if (body.validTo !== null && (!isIsoDate(body.validTo) || compareIsoDates(body.validTo, body.validFrom) < 0)) {
-      errors.push({ field: 'validTo', message: 'Не раніше за дату початку' });
+    if (errors.length > 0) throw badRequest('Перевірте фінансування.', errors);
+    setFunding(student.id, body.funding, body.validFrom);
+    return HttpResponse.json(toDetail(student));
+  }),
+
+  http.delete(apiPath('/admin/students/:id/funding/:fundingId'), ({ params }) => {
+    const student = getStudent(String(params.id));
+    const fundingId = String(params.fundingId);
+    if (!state().funding.some((f) => f.id === fundingId && f.studentId === student.id)) {
+      throw notFound(`Запис про фінансування з id ${fundingId} не знайдено.`);
     }
-    if (body.endReason !== null && !END_REASONS.includes(body.endReason)) errors.push({ field: 'endReason', message: 'Невідома причина' });
-    if (body.validTo === null && body.endReason !== null) errors.push({ field: 'endReason', message: 'Причина лише для закритого членства' });
-    if (body.validTo !== null && body.endReason === null) errors.push({ field: 'endReason', message: 'Вкажіть, чому членство закрито' });
-    if (errors.length > 0) throw badRequest('Перевірте членство.', errors);
-    assertNoOverlap(student.id, body.validFrom, body.validTo, current.id);
-    const next: MembershipDto = {
-      ...current,
-      validFrom: body.validFrom,
-      validTo: body.validTo,
-      endReason: body.endReason,
-      orderRef: body.orderRef === undefined ? current.orderRef : blankToNull(body.orderRef),
-      version: current.version + 1,
-    };
-    state().memberships.set(next.id, next);
+    state().funding = state().funding.filter((f) => f.id !== fundingId);
     touch();
-    return HttpResponse.json(next);
+    return HttpResponse.json(toDetail(student));
   }),
 
-  http.get(apiPath('/admin/groups/:id/subgroup-assignments'), ({ params, request }) => {
+  http.get(apiPath('/admin/groups/:id/students'), ({ params, request }) => {
     const group = requireGroup(String(params.id));
-    const url = new URL(request.url);
-    const semesterId = requiredParam(url, 'semesterId');
-    if (!SEMESTERS.some((s) => s.id === semesterId)) throw notFound(`Семестр з id ${semesterId} не знайдено.`);
-    return HttpResponse.json(subgroupsDto(group, semesterId, url.searchParams.get('disciplineId')));
+    const on = onParam(new URL(request.url));
+    const roster: GroupStudentDto[] = groupMembers(group.id, on, on).map(({ student }) => ({
+      student: toStudentDto(student, on),
+      membership: toMembershipDto(membershipsOf(student.id).find((m) => m.group.id === group.id && covers(m.validFrom, m.validTo, on)) as MembershipDto & { studentId: Uuid }),
+    }));
+    return HttpResponse.json(roster);
   }),
 
-  http.put(apiPath('/admin/groups/:id/subgroup-assignments'), async ({ params, request }) => {
+  http.post(apiPath('/admin/groups/:id/students'), async ({ params, request }) => {
+    const group = requireGroup(String(params.id));
+    const body = await readJson<GroupStudentRequest>(request);
+    const errors = validateStudent(body, null);
+    if (!isIsoDate(body.enrolledOn)) errors.push({ field: 'enrolledOn', message: 'Обовʼязкове поле' });
+    if (body.funding != null && !FUNDINGS.includes(body.funding)) errors.push({ field: 'funding', message: 'Оберіть фінансування' });
+    if (errors.length > 0) throw badRequest('Перевірте дані студента.', errors);
+    const student = createStudent(body);
+    changeMembership(student, 'ENROLL', group, body.enrolledOn, blankToNull(body.orderRef));
+    if (body.funding) setFunding(student.id, body.funding, body.enrolledOn);
+    return HttpResponse.json(toDetail(student), { status: 201, headers: { Location: `/api/admin/students/${student.id}` } });
+  }),
+
+  http.get(apiPath('/admin/groups/:id/student-subgroups'), ({ params, request }) => {
+    const group = requireGroup(String(params.id));
+    const semester = semesterOf(requiredParam(new URL(request.url), 'semesterId'));
+    return HttpResponse.json(assignmentsOf(group.id, semester.id));
+  }),
+
+  http.put(apiPath('/admin/groups/:id/student-subgroups'), async ({ params, request }) => {
     const group = requireGroup(String(params.id));
     const semesterId = requiredParam(new URL(request.url), 'semesterId');
-    const body = await readJson<SubgroupsUpdateRequest>(request);
-    return HttpResponse.json(updateSubgroups(group, semesterId, body.disciplineId ?? null, body));
+    const body = await readJson<SubgroupAssignmentRequest>(request);
+    return HttpResponse.json(assignSubgroups(group, semesterId, body));
   }),
 ];

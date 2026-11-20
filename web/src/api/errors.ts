@@ -1,4 +1,4 @@
-import type { Conflict, FieldErrorDto, GradebookEntryOpResult, LoadProblemDto, ProblemDetail } from './types';
+import type { BulkRowDto, Conflict, FieldErrorDto, GradebookEntryOpResult, LoadProblemDto, ProblemDetail } from './types';
 
 export type ApiErrorKind = 'http' | 'network' | 'timeout' | 'aborted' | 'parse';
 
@@ -38,8 +38,6 @@ export const PROBLEM_CODE_MESSAGES: Readonly<Record<string, string>> = {
   GRADEBOOK_BATCH_REJECTED: 'Нічого не збережено: частину клітинок записати не можна. Вони позначені в журналі.',
   COLUMN_HAS_ENTRIES: 'У стовпці є оцінки. Підтвердьте, що видаляєте його разом з ними.',
   COLUMN_NOT_CUSTOM: 'Стовпці пар створює розклад: їх не можна додати чи змінити вручну.',
-  MEMBERSHIP_OVERLAP: 'Студент у цей час уже в іншій групі. Спершу закрийте попереднє членство.',
-  STUDENT_HAS_DATA: 'Студента не можна видалити: у нього є членство в групах або оцінки.',
 };
 
 /** Повідомлення 409 для оптимістичного блокування (`stale-data`): хтось інший змінив запис раніше. */
@@ -71,6 +69,8 @@ export interface ApiErrorInit {
   problems?: LoadProblemDto[];
   /** З 422 `GRADEBOOK_BATCH_REJECTED`: результат кожної дії атомарного пакета журналу. */
   batchResults?: GradebookEntryOpResult[];
+  /** З 422 `STUDENT_PASTE_INVALID`: рядки вставки списку студентів з помилками. */
+  pasteRows?: BulkRowDto[];
   cause?: unknown;
 }
 
@@ -88,6 +88,7 @@ export class ApiError extends Error {
   readonly publicHistoryFrom: string | undefined;
   readonly problems: LoadProblemDto[];
   readonly batchResults: GradebookEntryOpResult[];
+  readonly pasteRows: BulkRowDto[];
 
   constructor(init: ApiErrorInit) {
     const kind = init.kind ?? 'http';
@@ -107,6 +108,7 @@ export class ApiError extends Error {
     this.publicHistoryFrom = init.publicHistoryFrom;
     this.problems = init.problems ?? [];
     this.batchResults = init.batchResults ?? [];
+    this.pasteRows = init.pasteRows ?? [];
   }
 
   get isValidation(): boolean {
@@ -177,6 +179,12 @@ function isOpResult(value: unknown): value is GradebookEntryOpResult {
   return typeof row.opId === 'string' && typeof row.status === 'string';
 }
 
+function isPasteRow(value: unknown): value is BulkRowDto {
+  if (typeof value !== 'object' || value === null) return false;
+  const row = value as Partial<BulkRowDto>;
+  return typeof row.line === 'number' && typeof row.action === 'string';
+}
+
 /** Будує ApiError з HTTP-відповіді (problem+json, json або порожнє тіло). */
 export async function errorFromResponse(response: Response): Promise<ApiError> {
   const headerRequestId = response.headers.get('X-Request-Id') ?? undefined;
@@ -202,6 +210,7 @@ export async function errorFromResponse(response: Response): Promise<ApiError> {
     publicHistoryFrom: typeof problem.publicHistoryFrom === 'string' ? problem.publicHistoryFrom : undefined,
     problems: Array.isArray(problem.problems) ? problem.problems.filter(isLoadProblem) : [],
     batchResults: Array.isArray(problem.results) ? problem.results.filter(isOpResult) : [],
+    pasteRows: Array.isArray(problem.rows) ? problem.rows.filter(isPasteRow) : [],
   });
 }
 
