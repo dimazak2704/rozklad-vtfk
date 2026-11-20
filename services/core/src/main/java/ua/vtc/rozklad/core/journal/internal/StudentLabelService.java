@@ -23,16 +23,13 @@ import ua.vtc.rozklad.core.shared.error.FieldErrors;
 import ua.vtc.rozklad.core.shared.error.NotFoundException;
 
 /**
- * Labels on students, from the gradebook (design §3, §11.9): a label in this gradebook is set by its owner or
- * ADMIN; a label in every gradebook of the group ({@code wholeGroup}) also by the group's curator
- * (**assumption**: the curator knows the group's students; the college has not said who sets these). ADMIN writes
+ * Labels on students, from the gradebook (design §3, §11.9): set by the gradebook's owner or ADMIN, in this
+ * gradebook or in every gradebook of the group ({@code wholeGroup}). The curator reads only (§11.2). ADMIN writes
  * with a reason. Every change is audited (CONFIG) and bumps the gradebook's revision; the other gradebooks of the
  * group see a group-wide label through their ETag stamp.
  */
 @Service
 public class StudentLabelService {
-
-    static final String CURATOR_GROUP_ONLY = "Куратор ставить мітки лише для всіх журналів групи.";
 
     private final JournalAccess journalAccess;
     private final JournalStudentLabelRepository studentLabels;
@@ -59,7 +56,7 @@ public class StudentLabelService {
     public StudentLabelDto create(UUID gradebookId, StudentLabelRequest request) {
         GradebookAccess access = journalAccess.resolve(gradebookId);
         boolean wholeGroup = Boolean.TRUE.equals(request.wholeGroup());
-        requireWriter(access, wholeGroup);
+        requireWriter(access);
         String reason = EntryBatchService.requireReason(access, request.reason());
         if (request.studentId() == null) {
             new FieldErrors().add("studentId", "Оберіть студента.").throwIfAny();
@@ -79,7 +76,7 @@ public class StudentLabelService {
     public StudentLabelDto update(UUID gradebookId, UUID id, StudentLabelRequest request) {
         GradebookAccess access = journalAccess.resolve(gradebookId);
         JournalStudentLabel label = find(access, id);
-        requireWriter(access, label.getGradebookId() == null);
+        requireWriter(access);
         String reason = EntryBatchService.requireReason(access, request.reason());
         checkVersion(label, request.version());
         LocalDate from = request.validFrom() == null ? label.getValidFrom() : request.validFrom();
@@ -96,7 +93,7 @@ public class StudentLabelService {
     public void delete(UUID gradebookId, UUID id, Long version, String requestReason) {
         GradebookAccess access = journalAccess.resolve(gradebookId);
         JournalStudentLabel label = find(access, id);
-        requireWriter(access, label.getGradebookId() == null);
+        requireWriter(access);
         String reason = EntryBatchService.requireReason(access, requestReason);
         checkVersion(label, version);
         journalAccess.lockForWrite(gradebookId);
@@ -106,15 +103,11 @@ public class StudentLabelService {
         audited(access, label, before, null, reason);
     }
 
-    private static void requireWriter(GradebookAccess access, boolean wholeGroup) {
-        if (access.manages()) {
-            return;
-        }
-        if (access.role() == GradebookRole.CURATOR && !wholeGroup) {
-            throw JournalProblems.notOwner(CURATOR_GROUP_ONLY);
-        }
-        if (access.role() != GradebookRole.CURATOR) {
-            throw JournalProblems.notOwner(JournalAccess.MANAGE_ONLY);
+    /** The owner or ADMIN; the curator reads only (§11.2). */
+    private static void requireWriter(GradebookAccess access) {
+        if (!access.manages()) {
+            throw JournalProblems.notOwner(access.role() == GradebookRole.CURATOR ? JournalAccess.READ_ONLY
+                    : JournalAccess.MANAGE_ONLY);
         }
     }
 

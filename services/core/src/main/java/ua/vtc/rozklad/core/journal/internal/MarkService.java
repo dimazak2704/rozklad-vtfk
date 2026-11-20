@@ -2,6 +2,8 @@ package ua.vtc.rozklad.core.journal.internal;
 
 import static ua.vtc.rozklad.core.shared.persistence.EntityGuards.checkVersion;
 
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -52,6 +54,12 @@ public class MarkService {
     /** The college's marks, then the teacher's own. */
     public List<MarkDto> visibleTo(UUID teacherId) {
         return marks.findVisibleTo(teacherId).stream().map(MarkDto::of).toList();
+    }
+
+    /** Marks by id (another teacher's that a gradebook's cells hold), flagged {@code foreign}. */
+    public List<MarkDto> foreign(Collection<UUID> ids) {
+        return ids.isEmpty() ? List.of() : marks.findAllById(ids).stream()
+                .sorted(Comparator.comparing(JournalMark::getCode)).map(mark -> MarkDto.of(mark, true)).toList();
     }
 
     @Transactional

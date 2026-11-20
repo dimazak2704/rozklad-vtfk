@@ -84,7 +84,8 @@ public class GradebookReadService {
             SELECT g.id AS id, g.group_id AS group_id, g.discipline_id AS discipline_id, g.revision AS revision,
                    (SELECT string_agg(o.teacher_id::text, ',') FROM (%s) o) AS owners,
                    EXISTS (SELECT 1 FROM journal_column c WHERE c.gradebook_id = g.id AND c.kind = 'LESSON'
-                           AND c.change_id IS NOT NULL AND c.teacher_id = :teacherId) AS substitute,
+                           AND c.change_id IS NOT NULL AND c.teacher_id = :teacherId
+                           AND c.slot_date >= :substituteSince) AS substitute,
                    sg.curator_teacher_id AS curator_id,
                    EXISTS (SELECT 1 FROM load_item li WHERE li.semester_id = g.semester_id
                            AND li.group_id = g.group_id AND li.discipline_id = g.discipline_id
@@ -96,13 +97,29 @@ public class GradebookReadService {
                    (SELECT count(*) FROM journal_column c WHERE c.gradebook_id = g.id AND c.state <> 'HIDDEN')
                        AS columns,
                    (SELECT count(*) FROM journal_column c WHERE c.gradebook_id = g.id AND c.state <> 'HIDDEN'
-                           AND c.kind = 'LESSON' AND c.change_id IS NOT NULL AND c.teacher_id = :teacherId)
+                           AND c.kind = 'LESSON' AND c.change_id IS NOT NULL AND c.teacher_id = :teacherId
+                           AND c.slot_date >= :substituteSince)
                        AS own_columns,
                    (SELECT count(*) FROM journal_column c WHERE c.gradebook_id = g.id AND c.state = 'ORPHANED')
                        AS orphaned,
                    (SELECT max(e.updated_at) FROM journal_entry e WHERE e.gradebook_id = g.id) AS last_entry
             FROM gradebook g JOIN student_group sg ON sg.id = g.group_id
             WHERE g.semester_id = :semesterId %s
+            """;
+
+    /**
+     * A teacher's candidates, filtered before the per-gradebook subqueries run: the curator's group, a load item of
+     * the teacher, a pair the teacher teaches as scheduled or as a substitute whose access has not ended.
+     */
+    private static final String TEACHER_CANDIDATES = """
+            AND (sg.curator_teacher_id = :teacherId
+                 OR EXISTS (SELECT 1 FROM load_item li JOIN load_item_teacher lt ON lt.load_item_id = li.id
+                            WHERE lt.teacher_id = :teacherId AND li.semester_id = g.semester_id
+                              AND li.group_id = g.group_id AND li.discipline_id = g.discipline_id)
+                 OR EXISTS (SELECT 1 FROM journal_column c WHERE c.gradebook_id = g.id AND c.kind = 'LESSON'
+                            AND c.teacher_id = :teacherId
+                            AND (c.change_id IS NULL AND c.state = 'ACTIVE'
+                                 OR c.change_id IS NOT NULL AND c.slot_date >= :substituteSince)))
             """;
 
     private static final UUID NOBODY = new UUID(0, 0);
@@ -186,10 +203,12 @@ public class GradebookReadService {
         if (semester.isEmpty()) {
             return List.of();
         }
-        Query query = entityManager.createNativeQuery(LIST.formatted(JournalAccess.OWNERS_OF_G,
-                        groupId == null ? "" : "AND g.group_id = :groupId"), Tuple.class)
+        String filter = (groupId == null ? "" : "AND g.group_id = :groupId")
+                + (teacherId == null ? "" : TEACHER_CANDIDATES);
+        Query query = entityManager.createNativeQuery(LIST.formatted(JournalAccess.OWNERS_OF_G, filter), Tuple.class)
                 .setParameter("semesterId", semester.get().id())
-                .setParameter("teacherId", teacherId == null ? NOBODY : teacherId);
+                .setParameter("teacherId", teacherId == null ? NOBODY : teacherId)
+                .setParameter("substituteSince", journalAccess.substituteSince());
         if (groupId != null) {
             query.setParameter("groupId", groupId);
         }
@@ -270,11 +289,18 @@ public class GradebookReadService {
                 .map(row -> columnDto(row, access, bells, now, teachers, entryCounts))
                 .toList();
         List<GradebookStudentDto> students = students(members, statuses, assignments, split, access);
-        List<MarkDto> markDtos = access.teacherId() == null ? marks.college() : marks.visibleTo(access.teacherId());
-        List<LabelDto> labelDtos = access.teacherId() == null ? labels.college()
-                : labels.visibleTo(access.teacherId());
         List<StudentLabelDto> labelsOfStudents = studentLabels.findShownIn(gradebookId, access.groupId()).stream()
                 .map(StudentLabelDto::of).toList();
+        List<MarkDto> markDtos = new ArrayList<>(access.teacherId() == null ? marks.college()
+                : marks.visibleTo(access.teacherId()));
+        markDtos.addAll(marks.foreign(missing(markDtos.stream().map(MarkDto::id),
+                cells.stream().map(JournalEntry::getMarkId))));
+        List<LabelDto> labelDtos = new ArrayList<>(access.teacherId() == null ? labels.college()
+                : labels.visibleTo(access.teacherId()));
+        labelDtos.addAll(labels.foreign(missing(labelDtos.stream().map(LabelDto::id), Stream.of(
+                cells.stream().map(JournalEntry::getLabelId),
+                columnRows.stream().map(row -> row.column().getLabelId()),
+                labelsOfStudents.stream().map(StudentLabelDto::labelId)).flatMap(ids -> ids))));
         Instant lastEntry = cells.stream().map(JournalEntry::getUpdatedAt).filter(Objects::nonNull)
                 .max(Comparator.naturalOrder()).orElse(null);
         GradebookSummaryDto summary = new GradebookSummaryDto(gradebookId, access.semesterId(), access.group(),
@@ -329,6 +355,15 @@ public class GradebookReadService {
         return students;
     }
 
+    /**
+     * Ids the gradebook uses that the caller's dictionary lacks: another owner's marks and labels in its cells,
+     * columns and student labels. ADMIN, the curator and a co-owner still read them (flagged {@code foreign}).
+     */
+    private static Set<UUID> missing(Stream<UUID> known, Stream<UUID> used) {
+        Set<UUID> have = known.collect(Collectors.toSet());
+        return used.filter(id -> id != null && !have.contains(id)).collect(Collectors.toCollection(TreeSet::new));
+    }
+
     /** Subgroups in the columns, and the group's subgroups when the load splits the discipline. */
     static List<Integer> subgroupNumbers(Collection<Integer> inColumns, boolean splitByLoad,
                                          Collection<Integer> groupSubgroups) {
@@ -346,12 +381,15 @@ public class GradebookReadService {
 
     /**
      * {@code "r<revision>-<hash>"}: the revision, the stamp of the gradebook's surroundings, the role and teacher of
-     * the caller (another role sees another body), the date (a substitute's access ends by date) and the pairs of
-     * today that have started (columns open at the start of the pair).
+     * the caller (another role sees another body), the owners (a teacher added to the load changes the header), the
+     * bell times, the date (a substitute's access ends by date) and the pairs of today that have started (columns
+     * open at the start of the pair).
      */
     String etag(GradebookAccess access, BellTimes bells, Now now) {
+        String owners = access.owners().stream().map(UUID::toString).sorted().collect(Collectors.joining(","));
         String facts = String.join("|", access.stamp(), access.role().name(), String.valueOf(access.teacherId()),
-                now.date().toString(), String.valueOf(JournalTime.startedPairsToday(bells, now)),
+                owners, JournalTime.fingerprint(bells), now.date().toString(),
+                String.valueOf(JournalTime.startedPairsToday(bells, now)),
                 String.valueOf(properties.substituteAccessDays()));
         return "\"r" + access.revision() + "-" + sha256(facts).substring(0, 16) + "\"";
     }

@@ -68,6 +68,10 @@ class CellRulesTest {
                 .as("the scheduled pair is not a substitution").isEqualTo(JournalProblems.READ_ONLY_ROLE);
         assertThat(substitute.sees(pair(TODAY, OTHER, change))).isFalse();
         assertThat(substitute.sees(pair(TODAY, ME, change))).isTrue();
+        // доступ заміни закінчується через 14 днів після пари (§11.2): стовпця вона більше не бачить
+        assertThat(substitute.sees(pair(TODAY.minusDays(14), ME, change))).isTrue();
+        assertThat(substitute.sees(pair(TODAY.minusDays(15), ME, change))).isFalse();
+        assertThat(access(GradebookRole.OWNER).sees(pair(TODAY.minusDays(15), ME, change))).isTrue();
     }
 
     @Test
@@ -145,6 +149,7 @@ class CellRulesTest {
         return new GradebookAccess(GRADEBOOK, UUID.randomUUID(), SEMESTER_START, SEMESTER_END, null,
                 new GroupRef(UUID.randomUUID(), "4КІ1", 4), null,
                 new DisciplineRef(DISCIPLINE, "СТП", "Сучасні технології проєктування", null), 0, role,
-                UUID.randomUUID(), ME, "Тест", List.of(), false, List.of(1, 2), "stamp");
+                UUID.randomUUID(), ME, "Тест", List.of(), false, List.of(1, 2), "stamp",
+                JournalAccess.substituteSince(TODAY, 14));
     }
 }

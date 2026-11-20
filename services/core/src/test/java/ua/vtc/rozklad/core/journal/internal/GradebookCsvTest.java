@@ -68,7 +68,7 @@ class GradebookCsvTest {
                 new DisciplineRef(UUID.randomUUID(), "СТП/1", "Сучасні технології проєктування", null), List.of(),
                 GradebookRole.OWNER, false, List.of(), students.size(), columns.size(), 0, null, 3);
         MarkDto late = new MarkDto(MARK, DictionaryScope.COLLEGE, "в", "Запізнився", false, null,
-                MarkAverageMode.IGNORE, null, "change", true, true, 20, 0);
+                MarkAverageMode.IGNORE, null, "change", true, true, 20, 0, false);
         return new GradebookDto(summary, students, columns, entries, List.of(), List.of(late), List.of(), List.of(),
                 false, 3);
     }

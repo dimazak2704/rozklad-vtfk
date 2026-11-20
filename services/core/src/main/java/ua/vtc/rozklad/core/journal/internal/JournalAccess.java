@@ -10,6 +10,7 @@ import static ua.vtc.rozklad.core.journal.internal.NativeValues.uuids;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Tuple;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -27,7 +28,8 @@ import ua.vtc.rozklad.core.shared.security.CurrentUser;
  *   <li>OWNER: in {@code load_item_teacher} of any load item of (semester, group, discipline), any kind or subgroup,
  *       or the scheduled (not substitute) teacher of an ACTIVE LESSON column of the gradebook;</li>
  *   <li>ADMIN: the ADMIN role (reads all, writes with a reason);</li>
- *   <li>SUBSTITUTE: teaches a LESSON column made by a change;</li>
+ *   <li>SUBSTITUTE: teaches a LESSON column made by a change whose access has not ended (the pair was at most
+ *       {@code app.journal.substitute-access-days} ago); after that the substitute no longer sees the gradebook;</li>
  *   <li>CURATOR: the group's curator, read-only.</li>
  * </ul>
  * Nobody else sees the gradebook: 403 {@code JOURNAL_NOT_OWNER}.
@@ -52,7 +54,9 @@ public class JournalAccess {
     /**
      * Everything a gradebook read depends on besides the gradebook's own rows (whose changes bump {@code revision}):
      * the group's memberships and their students, the subgroups of the semester, the marks and labels the caller
-     * sees, the group's student labels. Ids with versions, so an update, a delete and an insert all change it.
+     * sees and the ones the gradebook's cells, columns and student labels use (another teacher's included), the
+     * group's student labels, the group, the discipline and the teachers the read names. Ids with versions, so an
+     * update, a delete and an insert all change it.
      */
     private static final String STAMP_OF_G = """
             SELECT md5(coalesce(string_agg(t.k, ',' ORDER BY t.k), '')) FROM (
@@ -66,15 +70,25 @@ public class JournalAccess {
                 UNION ALL
                 SELECT 'k' || k.id || ':' || k.version FROM journal_mark k
                 WHERE k.owner_teacher_id IS NULL OR k.owner_teacher_id = me.id
+                   OR k.id IN (SELECT e.mark_id FROM journal_entry e WHERE e.gradebook_id = g.id)
                 UNION ALL
                 SELECT 'l' || l.id || ':' || l.version FROM journal_label l
                 WHERE l.owner_teacher_id IS NULL OR l.owner_teacher_id = me.id
+                   OR l.id IN (SELECT e.label_id FROM journal_entry e WHERE e.gradebook_id = g.id)
+                   OR l.id IN (SELECT c.label_id FROM journal_column c WHERE c.gradebook_id = g.id)
+                   OR l.id IN (SELECT b.label_id FROM journal_student_label b WHERE b.group_id = g.group_id)
+                UNION ALL
+                SELECT 't' || t.id || ':' || t.version FROM teacher t
+                WHERE t.id IN (%s)
+                   OR t.id IN (SELECT c.teacher_id FROM journal_column c WHERE c.gradebook_id = g.id)
+                UNION ALL
+                SELECT 'g' || sg.version || ':' || d.version
                 UNION ALL
                 SELECT 'b' || b.id || ':' || b.version FROM journal_student_label b WHERE b.group_id = g.group_id
                 UNION ALL
                 SELECT 'e' || s.version
             ) t
-            """;
+            """.formatted(OWNERS_OF_G);
 
     private static final String HEADER = """
             SELECT g.id AS id, g.semester_id AS semester_id, g.revision AS revision,
@@ -86,7 +100,8 @@ public class JournalAccess {
                    me.id AS me_id, me.short_name AS me_name,
                    (SELECT string_agg(o.teacher_id::text, ',') FROM (%s) o) AS owners,
                    EXISTS (SELECT 1 FROM journal_column c WHERE c.gradebook_id = g.id AND c.kind = 'LESSON'
-                           AND c.change_id IS NOT NULL AND c.teacher_id = me.id) AS substitute,
+                           AND c.change_id IS NOT NULL AND c.teacher_id = me.id
+                           AND c.slot_date >= :substituteSince) AS substitute,
                    EXISTS (SELECT 1 FROM load_item li WHERE li.semester_id = g.semester_id
                            AND li.group_id = g.group_id AND li.discipline_id = g.discipline_id
                            AND li.split_subgroups) AS split_load,
@@ -106,10 +121,24 @@ public class JournalAccess {
 
     private final EntityManager entityManager;
     private final CurrentUserService currentUser;
+    private final JournalTime time;
+    private final JournalProperties properties;
 
-    JournalAccess(EntityManager entityManager, CurrentUserService currentUser) {
+    JournalAccess(EntityManager entityManager, CurrentUserService currentUser, JournalTime time,
+                  JournalProperties properties) {
         this.entityManager = entityManager;
         this.currentUser = currentUser;
+        this.time = time;
+        this.properties = properties;
+    }
+
+    /** The oldest pair date a substitute still has access to today (§11.2: 14 days after the pair). */
+    LocalDate substituteSince() {
+        return substituteSince(time.now().date(), properties.substituteAccessDays());
+    }
+
+    static LocalDate substituteSince(LocalDate today, int substituteDays) {
+        return today.minusDays(substituteDays);
     }
 
     /**
@@ -120,9 +149,11 @@ public class JournalAccess {
      */
     public GradebookAccess resolve(UUID gradebookId) {
         CurrentUser user = currentUser.require();
+        LocalDate substituteSince = substituteSince();
         List<Tuple> rows = entityManager.createNativeQuery(HEADER, Tuple.class)
                 .setParameter("id", gradebookId)
                 .setParameter("accountId", user.id() == null ? NOBODY : user.id())
+                .setParameter("substituteSince", substituteSince)
                 .getResultList();
         if (rows.isEmpty()) {
             throw NotFoundException.of("Журнал", gradebookId);
@@ -144,7 +175,8 @@ public class JournalAccess {
                         text(row.get("discipline_name")), text(row.get("discipline_color"))),
                 number(row.get("revision")), role, user.id(), teacherId,
                 teacherName != null ? teacherName : GradebookAccess.ADMIN_ACTOR, owners,
-                bool(row.get("split_load")), integers(row.get("group_subgroups")), text(row.get("stamp")));
+                bool(row.get("split_load")), integers(row.get("group_subgroups")), text(row.get("stamp")),
+                substituteSince);
     }
 
     /** The caller writes cells (everyone but the curator; a substitute only its own columns, checked per op). */

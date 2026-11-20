@@ -2,6 +2,8 @@ package ua.vtc.rozklad.core.journal.internal;
 
 import static ua.vtc.rozklad.core.shared.persistence.EntityGuards.checkVersion;
 
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -43,6 +45,12 @@ public class LabelService {
     /** The college's labels, then the teacher's own. */
     public List<LabelDto> visibleTo(UUID teacherId) {
         return labels.findVisibleTo(teacherId).stream().map(LabelDto::of).toList();
+    }
+
+    /** Labels by id (another teacher's that a gradebook uses), flagged {@code foreign}. */
+    public List<LabelDto> foreign(Collection<UUID> ids) {
+        return ids.isEmpty() ? List.of() : labels.findAllById(ids).stream()
+                .sorted(Comparator.comparing(JournalLabel::getName)).map(label -> LabelDto.of(label, true)).toList();
     }
 
     @Transactional

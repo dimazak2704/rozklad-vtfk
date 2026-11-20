@@ -217,6 +217,13 @@ public class EntryBatchService {
                 .forEach(mark -> markByCode.put(MarkService.key(mark.getCode()), mark));
         Map<UUID, JournalMark> markById = visibleMarks.stream()
                 .collect(Collectors.toMap(JournalMark::getId, Function.identity()));
+        // клітинка може тримати позначку, якої автор пакета не бачить (іншого власника журналу): її код потрібен
+        // для аудиту й для незмінного значення; додатковий запит лише тоді, коли така клітинка є
+        Set<UUID> foreignMarks = cells.values().stream().map(JournalEntry::getMarkId)
+                .filter(id -> id != null && !markById.containsKey(id)).collect(Collectors.toSet());
+        if (!foreignMarks.isEmpty()) {
+            marks.findAllById(foreignMarks).forEach(mark -> markById.put(mark.getId(), mark));
+        }
         Map<UUID, JournalLabel> cellLabels = (access.teacherId() == null ? labels.findCollege()
                 : labels.findVisibleTo(access.teacherId())).stream()
                 .filter(label -> label.isActive() && label.getTarget() == LabelTarget.CELL)
@@ -236,7 +243,8 @@ public class EntryBatchService {
 
     private Outcome applyOne(GradebookAccess access, Batch batch, EntryOp op) {
         JournalColumn column = batch.columns().get(op.getColumnId());
-        if (column == null || !access.sees(column)) {
+        // заміна, чий строк минув, отримує SUBSTITUTE_EXPIRED для своєї пари, а не «стовпця немає»
+        if (column == null || !access.sees(column) && !access.ownsAsSubstitute(column)) {
             return Outcome.rejected(op, JournalProblems.COLUMN_NOT_FOUND, "Такого стовпця в журналі немає.");
         }
         String readOnly = CellRules.readOnlyReason(access, column, batch.now().date(), batch.now().time(),
@@ -298,6 +306,11 @@ public class EntryBatchService {
             } else {
                 // «Н» і «н» — та сама позначка (§11.6)
                 JournalMark mark = batch.markByCode().get(code.toLowerCase(Locale.ROOT));
+                JournalMark kept = markId == null ? null : batch.markById().get(markId);
+                if (mark == null && kept != null && MarkService.key(kept.getCode()).equals(MarkService.key(code))) {
+                    // незмінна позначка клітинки: вимкнена або іншого власника журналу, але вже стоїть тут
+                    mark = kept;
+                }
                 if (mark == null) {
                     return reject(op, JournalProblems.MARK_UNKNOWN,
                             "Позначки «%s» немає в довіднику.".formatted(code));

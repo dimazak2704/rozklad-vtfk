@@ -57,6 +57,20 @@ class JournalTime {
         return started;
     }
 
+    /** Every slot of the bell times as text: a change of the profile changes the gradebook's ETag. */
+    static String fingerprint(BellTimes bells) {
+        StringBuilder text = new StringBuilder();
+        for (int weekday = 1; weekday <= 7; weekday++) {
+            for (int pair = 1; pair <= 8; pair++) {
+                int day = weekday;
+                int number = pair;
+                bells.slot(weekday, pair).ifPresent(slot -> text.append(day).append(number).append('=')
+                        .append(slot.startsAt()).append('-').append(slot.endsAt()).append(';'));
+            }
+        }
+        return text.toString();
+    }
+
     /** Kyiv date and time of the request. */
     record Now(LocalDate date, LocalTime time) {
     }

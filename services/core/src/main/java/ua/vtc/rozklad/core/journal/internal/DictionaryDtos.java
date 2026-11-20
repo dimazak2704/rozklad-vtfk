@@ -27,14 +27,23 @@ public final class DictionaryDtos {
     private DictionaryDtos() {
     }
 
+    /**
+     * @param foreign another teacher's mark that a cell of the gradebook holds: shown to read the cell (code and
+     *                legend), never offered for input (only in the gradebook read)
+     */
     public record MarkDto(UUID id, DictionaryScope scope, String code, String meaning, boolean absence,
                           Integer absenceHours, MarkAverageMode averageMode, BigDecimal numericValue,
-                          String colorToken, boolean builtin, boolean active, int position, long version) {
+                          String colorToken, boolean builtin, boolean active, int position, long version,
+                          boolean foreign) {
 
         static MarkDto of(JournalMark mark) {
+            return of(mark, false);
+        }
+
+        static MarkDto of(JournalMark mark, boolean foreign) {
             return new MarkDto(mark.getId(), mark.getScope(), mark.getCode(), mark.getMeaning(), mark.isAbsence(),
                     mark.getAbsenceHours(), mark.getAverageMode(), mark.getNumericValue(), mark.getColorToken(),
-                    mark.isBuiltin(), mark.isActive(), mark.getPosition(), mark.getVersion());
+                    mark.isBuiltin(), mark.isActive(), mark.getPosition(), mark.getVersion(), foreign);
         }
     }
 
@@ -62,13 +71,21 @@ public final class DictionaryDtos {
             Long version) {
     }
 
+    /**
+     * @param foreign another teacher's label that a cell, a column or a student label of the gradebook uses: shown
+     *                to read it, never offered for input (only in the gradebook read)
+     */
     public record LabelDto(UUID id, DictionaryScope scope, LabelTarget target, String name, String meaning,
-                           String colorToken, boolean active, int position, long version) {
+                           String colorToken, boolean active, int position, long version, boolean foreign) {
 
         static LabelDto of(JournalLabel label) {
+            return of(label, false);
+        }
+
+        static LabelDto of(JournalLabel label, boolean foreign) {
             return new LabelDto(label.getId(), label.getScope(), label.getTarget(), label.getName(),
                     label.getMeaning(), label.getColorToken(), label.isActive(), label.getPosition(),
-                    label.getVersion());
+                    label.getVersion(), foreign);
         }
     }
 

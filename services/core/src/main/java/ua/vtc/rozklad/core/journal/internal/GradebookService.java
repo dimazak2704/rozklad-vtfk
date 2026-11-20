@@ -12,7 +12,9 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import ua.vtc.rozklad.core.calendar.Semester;
 import ua.vtc.rozklad.core.calendar.SemesterRepository;
 import ua.vtc.rozklad.core.journal.Gradebook;
@@ -33,13 +35,16 @@ public class GradebookService {
     private final SemesterRepository semesters;
     private final JournalLessons lessons;
     private final ColumnSync columnSync;
+    private final TransactionTemplate perGroup;
 
     GradebookService(GradebookRepository gradebooks, SemesterRepository semesters, JournalLessons lessons,
-                     ColumnSync columnSync) {
+                     ColumnSync columnSync, PlatformTransactionManager transactions) {
         this.gradebooks = gradebooks;
         this.semesters = semesters;
         this.lessons = lessons;
         this.columnSync = columnSync;
+        this.perGroup = new TransactionTemplate(transactions);
+        this.perGroup.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     /**
@@ -78,9 +83,11 @@ public class GradebookService {
     /**
      * Lessons of the groups changed on the dates (a publication, an order, a calendar edit; back-dated orders too):
      * every such group of every semester with gradebooks is synced over {@code [min(dates), max(dates)]} inside the
-     * semester. Groups go in id order, so concurrent syncs lock them in one order.
+     * semester. Groups go in id order, so concurrent syncs lock them in one order. Each group commits on its own
+     * ({@code REQUIRES_NEW}, even inside the listener's transaction): a publication names every group, and one
+     * transaction would hold all their locks, and block the teachers' writes, until the last group is diffed. A
+     * failure leaves the groups before it done; the redelivered event finishes the rest (the sync is idempotent).
      */
-    @Transactional
     public SyncSummary scheduleChanged(Collection<LocalDate> dates, Collection<UUID> groupIds) {
         if (dates.isEmpty() || groupIds.isEmpty()) {
             return SyncSummary.NONE;
@@ -100,7 +107,8 @@ public class GradebookService {
             LocalDate start = from.isBefore(semester.getStartsOn()) ? semester.getStartsOn() : from;
             LocalDate end = to.isAfter(semester.getEndsOn()) ? semester.getEndsOn() : to;
             for (UUID groupId : new TreeSet<>(groupIds)) {
-                summary = summary.plus(columnSync.sync(semester.getId(), groupId, start, end, Set.of()));
+                summary = summary.plus(perGroup.execute(status -> columnSync.sync(semester.getId(), groupId, start,
+                        end, Set.of())));
             }
         }
         return summary;

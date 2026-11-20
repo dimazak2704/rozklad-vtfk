@@ -74,8 +74,10 @@ gradebook whose columns changed gets `revision + 1` and `synced_at`. Repeating a
 Triggers:
 - `ScheduleChangedListener` (`@ApplicationModuleListener` on the in-process `ScheduleChanged`, so after the
   publisher's commit, in its own transaction): every named group of every semester that has gradebooks, over
-  `[min(dates), max(dates)]` clipped to the semester, past dates included (back-dated orders). Groups in id order. A
-  semester without gradebooks is ignored: the admin starts the journal.
+  `[min(dates), max(dates)]` clipped to the semester, past dates included (back-dated orders). Groups in id order,
+  each in its own transaction (`REQUIRES_NEW`), so a publication naming every group never holds all their locks at
+  once and a failure leaves the groups before it done (the redelivered event finishes the rest). A semester without
+  gradebooks is ignored: the admin starts the journal.
 - `POST /api/admin/journal/semesters/{id}/gradebooks`: gradebooks for every group × discipline with load items or
   SCHEDULED lessons in the semester, then a full sync of every group with gradebooks. Idempotent; each group commits
   on its own. → `{semesterId, gradebooks, sync: SyncSummary}`.
@@ -112,8 +114,8 @@ discipline, the caller's teacher (`teacher.account_id`), the owners and the ETag
 |---|---|---|
 | OWNER | in `load_item_teacher` of any load item of (semester, group, discipline), any kind or subgroup; or the teacher of an ACTIVE LESSON column not made by a change | everything |
 | ADMIN | the ADMIN role (when not an owner) | reads all; every write needs `reason` (400 on `reason` without it), audited; actor «Адміністратор» unless the account has a teacher |
-| SUBSTITUTE | teaches a LESSON column made by a change (`change_id` set) | sees the students and only its own columns, writes them until `app.journal.substitute-access-days` (14) after the pair (**assumption**), reads their history |
-| CURATOR | `student_group.curator_teacher_id` | reads; sets group-wide student labels (**assumption**) |
+| SUBSTITUTE | teaches a LESSON column made by a change (`change_id` set) whose pair was at most `app.journal.substitute-access-days` (14, **assumption**) ago | sees the students and only those columns, writes them, reads their history; when the last such pair is older, the role ends (403, not in the list) |
+| CURATOR | `student_group.curator_teacher_id` | reads only |
 
 Order when several apply: OWNER, ADMIN, SUBSTITUTE, CURATOR. Anyone else: 403 `JOURNAL_NOT_OWNER`. Writers of one
 gradebook take its row lock (`SELECT … FOR UPDATE`) first, so version checks never race; the revision grows with
@@ -123,7 +125,7 @@ gradebook take its row lock (`SELECT … FOR UPDATE`) first, so version checks n
 
 | Method & path | Notes |
 |---|---|
-| `GET ?semesterId` | `GradebookSummaryDto[]`: the caller's gradebooks (owner, substitute, curator) of the semester (empty = the active one); none without a linked teacher. Sorted by group code, then discipline |
+| `GET ?semesterId` | `GradebookSummaryDto[]`: the caller's gradebooks (owner, substitute, curator) of the semester (empty = the active one); none without a linked teacher. Sorted by group code, then discipline. The teacher's candidates are filtered in SQL before the per-gradebook counts run; `lastEntryAt` reads `idx_journal_entry_gradebook_updated` |
 | `GET /api/admin/journal/gradebooks?semesterId&groupId` | ADMIN: every gradebook, role ADMIN |
 | `GET /{id}` | `GradebookDto {gradebook, students[], columns[], entries[] (sparse), log[] (empty until 1b), marks[], labels[], studentLabels[], writeNeedsReason, revision}`. `ETag`, `Cache-Control: no-cache, private`, `Vary: Authorization`; `If-None-Match` → 304 |
 | `GET /{id}/export.csv` | UTF-8 with a BOM, `;`, CRLF; «№», «Студент», «19.11 п.3 пг.1» or the own column's (short) title; cells «5 в»; a value starting with `= + - @` is quoted with a leading `'` |
@@ -140,18 +142,21 @@ gradebook take its row lock (`SELECT … FOR UPDATE`) first, so version checks n
 split). Columns sorted by date, position, subgroup; HIDDEN ones only for owner and ADMIN; each with
 `startsAt`/`endsAt` from the bell profile, the lesson snapshot with the teacher and the change kind, `movedFrom`,
 `entryCount`, `writable` and `readOnlyReason` (`READ_ONLY_ROLE`, `SUBSTITUTE_EXPIRED`, `COLUMN_ORPHANED`,
-`COLUMN_HIDDEN`, `PAIR_NOT_STARTED`). Marks and labels: the college's and the caller's own. `split`: the load splits
+`COLUMN_HIDDEN`, `PAIR_NOT_STARTED`). Marks and labels: the college's and the caller's own, plus every other
+teacher's mark or label the gradebook's cells, columns and student labels use, with `foreign: true` (shown, never
+offered for input), so ADMIN, the curator and a co-owner read every cell and the CSV keeps every code. `split`: the load splits
 the discipline or a column has a subgroup; `subgroups` = numbers in the columns ∪ the group's subgroups when the load
 splits it. `lesson.origin` is the timetable's `LessonOrigin` (TEMPLATE, CHANGE, ADDITIONAL, BLOCK).
 
 **ETag** = `"r<revision>-<hash>"`, the hash over: an md5 of ids and versions of the group's memberships and their
-students, the semester's subgroup rows of the group, the marks and labels the caller sees, the group's student labels
-and the semester row; the caller's role and teacher; today's date (a substitute's window); the number of today's
-pairs that have started (a column opens at its pair's start). Not in it: catalog names (group code, discipline name,
-teacher names) and bell profile edits.
+students, the semester's subgroup rows of the group, the marks and labels the caller sees or the gradebook uses, the
+group's student labels, the group, the discipline, the owners' and the columns' teachers, and the semester row; the
+caller's role and teacher; the owners; the bell times; today's date (a substitute's window); the number of today's
+pairs that have started (a column opens at its pair's start).
 
 **Batch rules**, per op, in this order; a failed op is `REJECTED` with `problem {code, detail}`:
-- the column belongs to the gradebook and the caller sees it, else `COLUMN_NOT_FOUND`;
+- the column belongs to the gradebook and the caller sees it (a substitute's own expired pair goes on to
+  `SUBSTITUTE_EXPIRED`), else `COLUMN_NOT_FOUND`;
 - the caller may write it now (`readOnlyReason`); `READ_ONLY_ROLE` is reported as `JOURNAL_NOT_OWNER`;
 - the student is in the group on the column's date and, for a subgroup column, in that subgroup of the discipline
   (discipline row over the default): `STUDENT_NOT_IN_GRADEBOOK`;
@@ -160,7 +165,8 @@ teacher names) and bell profile edits.
 - `grade` within `app.journal.grade-min..grade-max` (1..12, **assumption**): `GRADE_OUT_OF_SCALE`; `markCode` an
   active mark the caller sees, case ignored («Н» = «н»): `MARK_UNKNOWN`; `comment` ≤ 500: `COMMENT_TOO_LONG`;
   `labelId` an active CELL label the caller sees: `LABEL_UNKNOWN`; `overrideReason` only on a CONTROL_PERIOD column:
-  `OVERRIDE_NOT_ALLOWED`.
+  `OVERRIDE_NOT_ALLOWED`. A `markCode` equal to the cell's current mark keeps it even when that mark is inactive or
+  another owner's (an unchanged re-entry, an undo).
 
 An absent field stays, `null` clears it, `clear: true` deletes the cell; a cell left empty is deleted. A repeated
 `opId` of the same account (in the batch or applied before) is `DUPLICATE` with the first result's cell and writes
@@ -178,8 +184,8 @@ PUT (400). Writable any time. DELETE: a column with cells is 409 `COLUMN_HAS_ENT
 create and update (`before`/`after` = the column), DELETE_COLUMN with every cell in `before.entries`.
 
 **Student labels.** A STUDENT label, active and visible to the caller, on a student who is in the group in
-`[validFrom (default the semester start), validTo or the semester end]`. A label in this gradebook: owner or ADMIN; a
-group-wide one (`wholeGroup`): also the curator (**assumption**). Audit CONFIG with `student_id`.
+`[validFrom (default the semester start), validTo or the semester end]`, in this gradebook or group-wide
+(`wholeGroup`): owner or ADMIN; the curator reads only (§11.2). Audit CONFIG with `student_id`.
 
 **Subgroups.** 422 `GRADEBOOK_NOT_SPLIT` unless the load splits the discipline or a column has a subgroup. The rules,
 history and errors are the admin's `/student-subgroups` for this discipline (`DisciplineSubgroups`). Audit CONFIG.

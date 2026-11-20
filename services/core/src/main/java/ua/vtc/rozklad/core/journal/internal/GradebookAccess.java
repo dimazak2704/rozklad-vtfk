@@ -20,11 +20,14 @@ import ua.vtc.rozklad.core.journal.JournalColumn;
  * @param split     the load splits the discipline into subgroups
  * @param stamp     changes whenever memberships, subgroups, students, dictionaries or student labels touching the
  *                  gradebook change (part of the ETag, §11.4)
+ * @param substituteSince the oldest pair date a substitute still has access to (§11.2: its access ends
+ *                  {@code app.journal.substitute-access-days} after the pair)
  */
 public record GradebookAccess(UUID gradebookId, UUID semesterId, LocalDate semesterStart, LocalDate semesterEnd,
                               UUID bellProfileId, GroupRef group, UUID curatorTeacherId, DisciplineRef discipline,
                               long revision, GradebookRole role, UUID accountId, UUID teacherId, String actor,
-                              List<UUID> owners, boolean split, List<Integer> groupSubgroups, String stamp) {
+                              List<UUID> owners, boolean split, List<Integer> groupSubgroups, String stamp,
+                              LocalDate substituteSince) {
 
     public static final String ADMIN_ACTOR = "Адміністратор";
 
@@ -63,9 +66,12 @@ public record GradebookAccess(UUID gradebookId, UUID semesterId, LocalDate semes
         return teacherId != null && column.fromChange() && teacherId.equals(column.getTeacherId());
     }
 
-    /** A substitute sees only its own columns; every other role sees all of them. */
+    /**
+     * A substitute sees only its own columns whose access has not ended (§11.2); every other role sees all of them.
+     */
     public boolean sees(JournalColumn column) {
-        return role != GradebookRole.SUBSTITUTE || ownsAsSubstitute(column);
+        return role != GradebookRole.SUBSTITUTE
+                || ownsAsSubstitute(column) && !column.date().isBefore(substituteSince);
     }
 
     /** Owner and ADMIN manage the gradebook (own columns, subgroups, labels); ADMIN with a reason. */

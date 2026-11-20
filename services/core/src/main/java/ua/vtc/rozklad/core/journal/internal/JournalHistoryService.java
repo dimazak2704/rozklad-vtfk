@@ -34,7 +34,7 @@ import ua.vtc.rozklad.core.shared.web.PageResponse;
 /**
  * The audit of a gradebook, newest first, for a cell, a column, a student or the whole gradebook (design §5), and
  * the restore of a cell's earlier value: a new audited write through the batch (§11.9), with the same checks as any
- * other write. A substitute sees the history of its own columns only.
+ * other write. A substitute sees the history of its own columns only, while its access to them lasts.
  */
 @Service
 public class JournalHistoryService {
@@ -61,7 +61,7 @@ public class JournalHistoryService {
         GradebookAccess access = journalAccess.resolve(gradebookId);
         Set<UUID> ownColumns = access.role() == GradebookRole.SUBSTITUTE
                 ? columns.findAllByGradebookIdOrderBySlotDateAscPositionAscSubgroupNumberAsc(gradebookId).stream()
-                .filter(access::ownsAsSubstitute).map(JournalColumn::getId).collect(Collectors.toSet())
+                .filter(access::sees).map(JournalColumn::getId).collect(Collectors.toSet())
                 : null;
         if (ownColumns != null && (ownColumns.isEmpty() || columnId != null && !ownColumns.contains(columnId))) {
             return new PageResponse<>(List.of(), page.page(), page.size(), 0);

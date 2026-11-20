@@ -49,4 +49,16 @@ class GradebookEtagTest {
         assertThat(JournalTime.startOf(bells, friday, 3)).isEqualTo(LocalTime.of(11, 0));
         assertThat(JournalTime.startOf(bells, friday, 4)).isNull();
     }
+
+    @Test
+    void theBellFingerprintMovesWithAnyBellTime() {
+        BellProfile profile = new BellProfile("Тест");
+        profile.addSlot(5, 1, LocalTime.of(8, 30), LocalTime.of(9, 30));
+        BellProfile moved = new BellProfile("Тест");
+        moved.addSlot(5, 1, LocalTime.of(8, 30), LocalTime.of(9, 50));
+
+        assertThat(JournalTime.fingerprint(BellTimes.of(profile))).isEqualTo("51=08:30-09:30;")
+                .isNotEqualTo(JournalTime.fingerprint(BellTimes.of(moved)));
+        assertThat(JournalTime.fingerprint(BellTimes.none())).isEmpty();
+    }
 }

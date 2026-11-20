@@ -254,7 +254,7 @@ class GradebookReadIT {
     }
 
     @Test
-    void studentLabelsAreSetByTheOwnerAndGroupWideByTheCurator() throws Exception {
+    void studentLabelsAreSetByTheOwnerAndNeverByTheCurator() throws Exception {
         UUID student = fixture.students(1, fixture.semester.getStartsOn()).getFirst();
         UUID label = id(mvc.perform(post("/api/admin/journal/labels").with(TestJwts.admin())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -273,7 +273,13 @@ class GradebookReadIT {
         mvc.perform(post(path, fixture.gradebookId).with(fixture.curatorJwt())
                         .contentType(MediaType.APPLICATION_JSON).content(body.formatted(student, label, "")))
                 .andExpect(status().isForbidden());
+        // куратор лише переглядає журнал (§11.2), навіть мітку для всієї групи не ставить
         mvc.perform(post(path, fixture.gradebookId).with(fixture.curatorJwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body.formatted(student, label, ",\"wholeGroup\":true")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail").value("Куратор переглядає журнал, але не вносить змін."));
+        mvc.perform(post(path, fixture.gradebookId).with(fixture.ownerJwt())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body.formatted(student, label, ",\"wholeGroup\":true,\"validTo\":\"2026-12-30\"")))
                 .andExpect(status().isCreated())
@@ -293,6 +299,67 @@ class GradebookReadIT {
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM journal_entry_audit WHERE gradebook_id = ? AND op = 'CONFIG' AND student_id = ?""",
                 Long.class, fixture.gradebookId, student)).isEqualTo(3);
+    }
+
+    /**
+     * Another teacher's mark in a cell and their personal student label set for the whole group: ADMIN and the
+     * curator read both (flagged {@code foreign}, never offered for input), and the CSV keeps the mark's code.
+     */
+    @Test
+    void adminAndCuratorReadMarksAndLabelsOfAnotherTeacher() throws Exception {
+        UUID student = fixture.students(1, fixture.semester.getStartsOn()).getFirst();
+        JournalColumn thursday = fixture.lesson(THURSDAY, 1, 0, fixture.owner, null);
+        UUID mark = id(mvc.perform(post("/api/me/journal/marks").with(fixture.ownerJwt())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"зк\",\"meaning\":\"Зараховано\"}"))
+                .andExpect(status().isCreated()).andReturn());
+        UUID label = id(mvc.perform(post("/api/me/journal/labels").with(fixture.ownerJwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"target\":\"STUDENT\",\"name\":\"Консультація\",\"meaning\":\"Ходить на консультації\"}"))
+                .andExpect(status().isCreated()).andReturn());
+        mvc.perform(post("/api/me/journal/gradebooks/{id}/entries/batch", fixture.gradebookId)
+                        .with(fixture.ownerJwt()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"atomic\":true,\"source\":\"GRID\",\"ops\":[{\"opId\":\"%s\",\"columnId\":\"%s\","
+                                .formatted(UUID.randomUUID(), thursday.getId())
+                                + "\"studentId\":\"%s\",\"grade\":5,\"markCode\":\"зк\"}]}".formatted(student)))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/me/journal/gradebooks/{id}/student-labels", fixture.gradebookId)
+                        .with(fixture.ownerJwt()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"studentId\":\"%s\",\"labelId\":\"%s\",\"wholeGroup\":true}".formatted(student, label)))
+                .andExpect(status().isCreated());
+
+        read().andExpect(jsonPath("$.marks[?(@.id=='%s')].foreign".formatted(mark)).value(contains(false)));
+        for (JwtRequestPostProcessor reader : List.of(TestJwts.admin(), fixture.curatorJwt())) {
+            read(reader).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.marks[?(@.id=='%s')].code".formatted(mark)).value(contains("зк")))
+                    .andExpect(jsonPath("$.marks[?(@.id=='%s')].foreign".formatted(mark)).value(contains(true)))
+                    .andExpect(jsonPath("$.marks[?(@.code=='н')].foreign").value(contains(false)))
+                    .andExpect(jsonPath("$.labels[?(@.id=='%s')].foreign".formatted(label)).value(contains(true)));
+        }
+        byte[] csv = mvc.perform(get("/api/me/journal/gradebooks/{id}/export.csv", fixture.gradebookId)
+                        .with(TestJwts.admin()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(new String(csv, 3, csv.length - 3, StandardCharsets.UTF_8)).endsWith(";5 зк\r\n");
+
+        // перейменування чужої позначки змінює те, що бачить адміністратор, отже і його ETag
+        String etag = etag(read(TestJwts.admin()).andReturn());
+        jdbc.update("UPDATE journal_mark SET code = 'зр', version = version + 1 WHERE id = ?", mark);
+        assertThat(etag(read(TestJwts.admin()).andReturn())).isNotEqualTo(etag);
+    }
+
+    @Test
+    void theEtagChangesWhenATeacherJoinsTheLoad() throws Exception {
+        String etag = etag(read().andExpect(status().isOk()).andReturn());
+
+        jdbc.update("""
+                INSERT INTO load_item_teacher (id, load_item_id, subgroup_number, teacher_id)
+                SELECT ?, li.id, 1, ? FROM load_item li WHERE li.discipline_id = ?""", Ids.newId(),
+                fixture.stranger.getId(), fixture.stp.getId());
+
+        mvc.perform(get("/api/me/journal/gradebooks/{id}", fixture.gradebookId).with(fixture.ownerJwt())
+                        .header(HttpHeaders.IF_NONE_MATCH, etag))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gradebook.teachers", hasSize(2)));
     }
 
     @Test

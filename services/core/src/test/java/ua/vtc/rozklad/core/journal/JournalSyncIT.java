@@ -319,6 +319,32 @@ class JournalSyncIT {
         }
     }
 
+    /**
+     * The event path commits each group on its own: the listener's transaction (here an outer one that rolls back)
+     * neither holds the groups' locks to its end nor takes their columns with it.
+     */
+    @Test
+    void aScheduleChangeCommitsEachGroupOnItsOwn() {
+        publication.publish(draftVersion(), ScheduleFixture.SEMESTER_START, "admin");
+        // слухач публікації працює асинхронно: чекаємо, поки він завершиться, щоб не перетнутися з ним
+        await().atMost(WAIT).untilAsserted(() -> assertThat(jdbc.queryForObject("SELECT count(*) FROM "
+                + "event_publication WHERE listener_id LIKE 'ua.vtc.rozklad.core.journal.%' "
+                + "AND completion_date IS NULL", Long.class)).isZero());
+        gradebookService.createForSemester(semester.getId());
+        jdbc.update("DELETE FROM journal_column WHERE slot_date = ?", MONDAY);
+
+        transaction.executeWithoutResult(status -> {
+            SyncSummary summary = gradebookService.scheduleChanged(List.of(MONDAY), List.of(ki41.getId()));
+            assertThat(summary.inserted()).isPositive();
+            status.setRollbackOnly();
+        });
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM journal_column WHERE slot_date = ?", Long.class,
+                MONDAY)).isEqualTo(jdbc.queryForObject(
+                "SELECT count(*) FROM lesson WHERE group_id = ? AND status = 'SCHEDULED' AND date = ?", Long.class,
+                ki41.getId(), MONDAY));
+    }
+
     @Test
     void adminEndpointsAnswer404ForUnknownIdsAnd403ForTeachers() throws Exception {
         mvc.perform(post("/api/admin/journal/semesters/{id}/gradebooks", UUID.randomUUID()).with(TestJwts.admin()))

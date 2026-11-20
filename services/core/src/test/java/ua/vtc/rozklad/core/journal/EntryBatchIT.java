@@ -28,6 +28,7 @@ import ua.vtc.rozklad.core.catalog.ApiTestSupport;
 import ua.vtc.rozklad.core.journal.internal.ColumnSync;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
 import ua.vtc.rozklad.core.support.TestClock;
+import ua.vtc.rozklad.core.support.TestJwts;
 import ua.vtc.rozklad.core.timetable.Lesson;
 
 /**
@@ -247,6 +248,48 @@ class EntryBatchIT {
                 .andExpect(jsonPath("$.entry.grade").value(5));
         assertThat(fixture.entries()).isEqualTo(1);
         assertThat(fixture.auditRows()).isEqualTo(3);
+    }
+
+    /**
+     * A cell may hold a mark the writer does not see: another owner's personal mark (two owners of one gradebook,
+     * §11.2) or any teacher's mark for ADMIN. Changing the grade or the comment keeps the mark, the audit keeps its
+     * code, and sending the same code back (an unchanged re-entry) keeps it too.
+     */
+    @Test
+    void aCoOwnerAndAdminEditACellHoldingAnotherTeachersMark() throws Exception {
+        fixture.lesson(WEDNESDAY, 1, 0, fixture.scheduled, null);
+        mvc.perform(post("/api/me/journal/marks").with(fixture.ownerJwt()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"зк\",\"meaning\":\"Зараховано\"}"))
+                .andExpect(status().isCreated());
+        batch(fixture.ownerJwt(), false, "GRID", op(thursday, 0, "\"grade\":5,\"markCode\":\"зк\""))
+                .andExpect(jsonPath("$.results[0].status").value("APPLIED"));
+
+        batch(fixture.scheduledJwt(), false, "GRID", op(thursday, 0, "\"grade\":7"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].status").value("APPLIED"))
+                .andExpect(jsonPath("$.results[0].entry.grade").value(7))
+                .andExpect(jsonPath("$.results[0].entry.updatedBy").value("Прокопчук О.В."));
+        batch(fixture.scheduledJwt(), false, "GRID", op(thursday, 0, "\"grade\":8,\"markCode\":\"ЗК\""))
+                .andExpect(jsonPath("$.results[0].status").value("APPLIED"))
+                .andExpect(jsonPath("$.results[0].entry.grade").value(8));
+        batch(fixture.scheduledJwt(), false, "GRID", op(thursday, 1, "\"markCode\":\"зк\""))
+                .andExpect(jsonPath("$.results[0].problem.code").value("MARK_UNKNOWN"));
+        mvc.perform(post("/api/me/journal/gradebooks/{id}/entries/batch", fixture.gradebookId)
+                        .with(TestJwts.admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"atomic\":false,\"source\":\"GRID\",\"reason\":\"Службова записка\",\"ops\":[%s]}"
+                                .formatted(op(thursday, 0, "\"comment\":\"Перевірено\""))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].status").value("APPLIED"))
+                .andExpect(jsonPath("$.results[0].entry.comment").value("Перевірено"));
+
+        assertThat(jdbc.queryForObject("""
+                SELECT m.code FROM journal_entry e JOIN journal_mark m ON m.id = e.mark_id
+                WHERE e.student_id = ?""", String.class, students.get(0))).isEqualTo("зк");
+        assertThat(jdbc.queryForList("""
+                SELECT actor || ':' || (before ->> 'markCode') || ':' || (after ->> 'markCode')
+                FROM journal_entry_audit WHERE gradebook_id = ? AND student_id = ? AND op = 'UPDATE'
+                ORDER BY at, id""", String.class, fixture.gradebookId, students.get(0)))
+                .containsExactlyInAnyOrder("Прокопчук О.В.:зк:зк", "Прокопчук О.В.:зк:зк", "Адміністратор:зк:зк");
     }
 
     /** Only cells make a column «has data» (§11.3): a gone pair keeps a column with cells, drops an empty one. */

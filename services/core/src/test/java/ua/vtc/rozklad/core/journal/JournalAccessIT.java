@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import jakarta.persistence.EntityManager;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -32,8 +33,9 @@ import ua.vtc.rozklad.core.support.TestJwts;
 
 /**
  * The access matrix of §11.2 over HTTP with real tokens through the production security chain: the owner from the
- * load and the scheduled teacher own the gradebook; a substitute sees and writes only its pairs, for 14 days; the
- * curator reads; ADMIN reads everything and writes with an audited reason; any other teacher gets 403.
+ * load and the scheduled teacher own the gradebook; a substitute sees and writes only its pairs, for 14 days after
+ * each (then the role ends); the curator reads; ADMIN reads everything and writes with an audited reason; any other
+ * teacher gets 403.
  */
 @CoreIntegrationTest
 class JournalAccessIT {
@@ -93,10 +95,10 @@ class JournalAccessIT {
                 .andExpect(jsonPath("$.gradebook.role").value("OWNER"));
         read(fixture.substituteJwt()).andExpect(status().isOk())
                 .andExpect(jsonPath("$.gradebook.role").value("SUBSTITUTE"))
-                .andExpect(jsonPath("$.columns", hasSize(2)))
-                .andExpect(jsonPath("$.columns[0].readOnlyReason").value("SUBSTITUTE_EXPIRED"))
-                .andExpect(jsonPath("$.columns[1].id").value(substitutePair.getId().toString()))
-                .andExpect(jsonPath("$.columns[1].writable").value(true))
+                // пара 02.11 старша за 14 днів: доступ заміни до неї закінчився (§11.2)
+                .andExpect(jsonPath("$.columns", hasSize(1)))
+                .andExpect(jsonPath("$.columns[0].id").value(substitutePair.getId().toString()))
+                .andExpect(jsonPath("$.columns[0].writable").value(true))
                 .andExpect(jsonPath("$.students", hasSize(1)));
         read(fixture.curatorJwt()).andExpect(status().isOk())
                 .andExpect(jsonPath("$.gradebook.role").value("CURATOR"))
@@ -143,6 +145,30 @@ class JournalAccessIT {
                         "Адміністратор / Помилка викладача, службова записка №3");
     }
 
+    /**
+     * A substitute's access ends 14 days after its pair (§11.2): on 04.12 the last pair (19.11) is older, so the
+     * gradebook, its history and its export answer 403 and the list no longer shows it; the owner reads on.
+     */
+    @Test
+    void aSubstitutesAccessEndsFourteenDaysAfterItsLastPair() throws Exception {
+        clock.stopAt(Instant.parse("2026-12-03T08:00:00Z"));
+        read(fixture.substituteJwt()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.columns", hasSize(1)));
+
+        clock.stopAt(Instant.parse("2026-12-04T08:00:00Z"));
+        read(fixture.substituteJwt()).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("JOURNAL_NOT_OWNER"));
+        mvc.perform(get("/api/me/journal/gradebooks/{id}/history", fixture.gradebookId)
+                        .with(fixture.substituteJwt()))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/me/journal/gradebooks/{id}/export.csv", fixture.gradebookId)
+                        .with(fixture.substituteJwt()))
+                .andExpect(status().isForbidden());
+        batch(fixture.substituteJwt(), null, op(substitutePair)).andExpect(status().isForbidden());
+        mine(fixture.substituteJwt()).andExpect(jsonPath("$", hasSize(0)));
+        read(fixture.ownerJwt()).andExpect(status().isOk());
+    }
+
     @Test
     void onlyTheOwnerAndAdminManageTheGradebook() throws Exception {
         String column = "{\"kind\":\"MODULE\",\"title\":\"Модуль 1\",\"date\":\"2026-11-20\"%s}";
@@ -167,7 +193,7 @@ class JournalAccessIT {
                 .andExpect(jsonPath("$[0].studentCount").value(1))
                 .andExpect(jsonPath("$[0].columnCount").value(4));
         mine(fixture.substituteJwt()).andExpect(jsonPath("$[0].role").value("SUBSTITUTE"))
-                .andExpect(jsonPath("$[0].columnCount").value(2));
+                .andExpect(jsonPath("$[0].columnCount").value(1));
         mine(fixture.curatorJwt()).andExpect(jsonPath("$[0].role").value("CURATOR"));
         mine(fixture.strangerJwt()).andExpect(jsonPath("$", hasSize(0)));
         mvc.perform(get("/api/admin/journal/gradebooks").param("semesterId", fixture.semester.getId().toString())
