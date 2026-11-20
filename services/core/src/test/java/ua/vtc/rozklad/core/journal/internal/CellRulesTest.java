@@ -152,4 +152,18 @@ class CellRulesTest {
                 UUID.randomUUID(), ME, "Тест", List.of(), false, List.of(1, 2), "stamp",
                 JournalAccess.substituteSince(TODAY, 14));
     }
+
+    @Test
+    void theGradeScaleComesFromTheSettingsAndIsExplainedInUkrainian() {
+        JournalProperties fivePoint = new JournalProperties(1, 5, 14, java.time.Duration.ofDays(30));
+
+        assertThat(CellRules.gradeOutOfScale(7, fivePoint)).isEqualTo("Оцінка — ціле число від 1 до 5.");
+        assertThat(CellRules.gradeOutOfScale(0, fivePoint)).isEqualTo("Оцінка — ціле число від 1 до 5.");
+        assertThat(CellRules.gradeOutOfScale(5, fivePoint)).isNull();
+        assertThat(CellRules.gradeOutOfScale(1, fivePoint)).isNull();
+        assertThat(CellRules.gradeOutOfScale(null, fivePoint)).isNull();
+        assertThat(CellRules.gradeOutOfScale(7, JournalProperties.defaults())).isNull();
+        assertThat(CellRules.gradeOutOfScale(13, JournalProperties.defaults()))
+                .isEqualTo("Оцінка — ціле число від 1 до 12.");
+    }
 }

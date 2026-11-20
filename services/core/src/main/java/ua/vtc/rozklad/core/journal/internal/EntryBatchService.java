@@ -307,9 +307,9 @@ public class EntryBatchService {
         String overrideReason = values.overrideReason();
         if (op.has(OpField.GRADE)) {
             grade = op.getGrade();
-            if (grade != null && (grade < properties.gradeMin() || grade > properties.gradeMax())) {
-                return reject(op, JournalProblems.GRADE_OUT_OF_SCALE, "Оцінка — ціле число від %d до %d."
-                        .formatted(properties.gradeMin(), properties.gradeMax()));
+            String outOfScale = CellRules.gradeOutOfScale(grade, properties);
+            if (outOfScale != null) {
+                return reject(op, JournalProblems.GRADE_OUT_OF_SCALE, outOfScale);
             }
         }
         if (op.has(OpField.MARK_CODE)) {
