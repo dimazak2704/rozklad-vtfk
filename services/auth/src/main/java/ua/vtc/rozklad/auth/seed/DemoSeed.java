@@ -16,10 +16,12 @@ import ua.vtc.rozklad.auth.account.Roles;
 import ua.vtc.rozklad.auth.config.AuthServerProperties;
 
 /**
- * Demo accounts of the local stand ({@code admin}, {@code krentsin}, {@code nepyivoda}) with the fixed ids
- * core's demo links use. Creates missing accounts only and never touches existing rows. Development only:
- * an https issuer refuses it ({@code ProdGuard}), and the passwords come from {@code infra/dev/demo-users.env}
- * (short demo passwords, so the length rule is not applied here).
+ * Demo accounts of the local stand ({@code admin}, {@code krentsin}, {@code nepyivoda}, and the students
+ * {@code student1..3} of the diploma) with the fixed ids core's demo links and the diploma seed use. Creates missing
+ * accounts only and never touches existing rows. Development only: an https issuer refuses it ({@code ProdGuard}),
+ * and the passwords come from {@code infra/dev/demo-users.env} (short demo passwords, so the length rule is not
+ * applied here). Students normally sign in with Google only (DEC-07); these get a password straight in the
+ * repository, past the internal API that refuses one, so the stand can be checked without Google.
  */
 @Component
 public class DemoSeed implements ApplicationRunner, Ordered {
@@ -57,7 +59,7 @@ public class DemoSeed implements ApplicationRunner, Ordered {
     }
 
     private void seed(AuthServerProperties.DemoAccount demo) {
-        if (!Roles.HUMAN.contains(demo.role())) {
+        if (!Roles.ALL.contains(demo.role())) {
             log.warn("demo account {}: unknown role {}, skipped", demo.username(), demo.role());
             return;
         }

@@ -98,6 +98,15 @@ public class AccountRepository {
         }
     }
 
+    /**
+     * Locks the account row until the end of the current transaction; {@code false} when there is no such
+     * account. Serialises role changes of one account (the STUDENT/staff rule spans several rows).
+     */
+    public boolean lockRow(UUID id) {
+        return jdbc.sql("SELECT id FROM account WHERE id = ? FOR UPDATE").param(id).query(UUID.class).optional()
+                .isPresent();
+    }
+
     public void addRole(UUID id, String role) {
         jdbc.sql("INSERT INTO account_role (account_id, role) VALUES (?, ?) ON CONFLICT DO NOTHING")
                 .params(id, role).update();

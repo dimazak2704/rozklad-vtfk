@@ -38,7 +38,11 @@ public class AccountRuleException extends RuntimeException {
         USERNAME_TAKEN(409, "username-taken"),
         EMAIL_TAKEN(409, "email-taken"),
         LAST_ADMIN(409, "last-admin"),
-        ACCOUNT_REVOKED(409, "account-revoked");
+        ACCOUNT_REVOKED(409, "account-revoked"),
+        /** STUDENT together with ADMIN or TEACHER on one account (DEC-15). */
+        ROLE_COMBINATION_FORBIDDEN(409, "role-combination-forbidden"),
+        /** A password for a STUDENT account: students sign in with Google only (DEC-07). */
+        STUDENT_GOOGLE_ONLY(422, "student-google-only");
 
         private final int status;
         private final String type;

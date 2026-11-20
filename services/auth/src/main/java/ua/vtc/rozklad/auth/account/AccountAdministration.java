@@ -21,7 +21,10 @@ import ua.vtc.rozklad.auth.account.AccountRuleException.Rule;
  * <ul>
  *   <li>at least one usable admin (D12): every change that can remove one takes the advisory lock first;</li>
  *   <li>revocation is sticky (D11): only {@code enable(clearRevocation=true)} clears {@code REVOKED};</li>
- *   <li>passwords pass {@link PasswordPolicy}; identifiers are unique and lower case.</li>
+ *   <li>passwords pass {@link PasswordPolicy}; identifiers are unique and lower case;</li>
+ *   <li>STUDENT never shares an account with ADMIN or TEACHER (DEC-15) and never gets a password here: students
+ *       sign in with Google only (DEC-07). Role changes lock the account row, so two parallel changes cannot
+ *       combine them either.</li>
  * </ul>
  * Revoke, delete and a new password also end the account's sign-in sessions and drop its OAuth2
  * authorizations, so the next silent renew fails (ASVS V3.3.3: a password reset logs out whoever knew the old
@@ -70,6 +73,9 @@ public class AccountAdministration {
             throw validation("displayName is required");
         }
         Set<String> roles = roles(request.roles());
+        if (request.password() != null && roles.contains(Roles.STUDENT)) {
+            throw studentGoogleOnly();
+        }
         checkUnique(id, username, email);
         String hash = null;
         if (request.password() != null) {
@@ -81,7 +87,7 @@ public class AccountAdministration {
             accounts.insert(new AccountRepository.NewAccount(id, username, email, displayName, roles, hash, false), now,
                     actor(actor));
         } catch (DataIntegrityViolationException race) {
-            throw uniqueViolation(race);
+            throw integrityViolation(race);
         }
         if (!request.enabled()) {
             accounts.disable(id, null, now, actor(actor));
@@ -90,10 +96,13 @@ public class AccountAdministration {
         return true;
     }
 
-    /** Profile and roles; {@code null} keeps a field. Removing ADMIN from the last usable admin is refused. */
+    /**
+     * Profile and roles; {@code null} keeps a field. Removing ADMIN from the last usable admin is refused, so is
+     * STUDENT with a staff role, and STUDENT for an account that has a password.
+     */
     @Transactional
     public void update(UUID id, AccountPatch patch, String actor) {
-        Account account = require(id);
+        Account account = lock(id);
         String username = patch.username() == null ? null : username(patch.username());
         String email = patch.email() == null ? null : email(patch.email());
         if (patch.username() != null && username == null || patch.email() != null && email == null) {
@@ -106,25 +115,38 @@ public class AccountAdministration {
         checkUnique(id, username, email);
         if (patch.roles() != null) {
             Set<String> roles = roles(patch.roles());
+            if (roles.contains(Roles.STUDENT) && account.hasPassword()) {
+                throw studentGoogleOnly();
+            }
             if (account.roles().contains(Roles.ADMIN) && !roles.contains(Roles.ADMIN)) {
                 requireAnotherUsableAdmin(id);
             }
-            accounts.replaceRoles(id, roles);
+            try {
+                accounts.replaceRoles(id, roles);
+            } catch (DataIntegrityViolationException refused) {
+                throw integrityViolation(refused);
+            }
+            if (!roles.equals(account.roles())) {
+                log.info("roles of account {} changed by {}: {} -> {}", id, actor(actor), account.roles(), roles);
+            }
         }
         try {
             accounts.updateProfile(id, username, email, displayName, clock.instant(), actor(actor));
         } catch (DataIntegrityViolationException race) {
-            throw uniqueViolation(race);
+            throw integrityViolation(race);
         }
     }
 
     /**
      * Sets a new password and ends every sign-in of the account, so a session opened with the old password
-     * cannot renew; never changes {@code enabled}.
+     * cannot renew; never changes {@code enabled}. A STUDENT account is refused (Google only).
      */
     @Transactional
     public void setPassword(UUID id, String password, String actor) {
         Account account = require(id);
+        if (account.roles().contains(Roles.STUDENT)) {
+            throw studentGoogleOnly();
+        }
         checkPassword(password, account.username(), account.email());
         accounts.setPassword(id, passwordEncoder.encode(password), clock.instant(), actor(actor));
         int[] ended = endSignIns(id);
@@ -199,6 +221,14 @@ public class AccountAdministration {
         return accounts.deleteSignIns(id);
     }
 
+    /** The account with its row locked until the end of the transaction (serialises role changes). */
+    private Account lock(UUID id) {
+        if (!accounts.lockRow(id)) {
+            throw new AccountRuleException(Rule.NOT_FOUND, "Account not found");
+        }
+        return require(id);
+    }
+
     private Account require(UUID id) {
         return accounts.findById(id).orElseThrow(() -> new AccountRuleException(Rule.NOT_FOUND, "Account not found"));
     }
@@ -218,8 +248,15 @@ public class AccountAdministration {
         });
     }
 
-    private static AccountRuleException uniqueViolation(DataIntegrityViolationException race) {
+    /**
+     * A unique index or the role-combination trigger of {@code V1_200} refused the write (a parallel request was
+     * faster); any other violation is a bug and propagates.
+     */
+    private static AccountRuleException integrityViolation(DataIntegrityViolationException race) {
         String message = String.valueOf(race.getMostSpecificCause().getMessage());
+        if (message.contains("ck_account_role_combination")) {
+            return roleCombinationForbidden();
+        }
         if (message.contains("uq_account_username")) {
             return new AccountRuleException(Rule.USERNAME_TAKEN, "Username is taken");
         }
@@ -264,10 +301,23 @@ public class AccountAdministration {
     }
 
     private static Set<String> roles(Set<String> roles) {
-        if (roles == null || roles.isEmpty() || !Roles.HUMAN.containsAll(roles)) {
-            throw validation("roles must be a non-empty subset of " + Roles.HUMAN);
+        if (roles == null || roles.isEmpty() || !Roles.ALL.containsAll(roles)) {
+            throw validation("roles must be a non-empty subset of " + Roles.ALL.stream().sorted().toList());
+        }
+        if (!Roles.combinable(roles)) {
+            throw roleCombinationForbidden();
         }
         return Set.copyOf(roles);
+    }
+
+    private static AccountRuleException roleCombinationForbidden() {
+        return new AccountRuleException(Rule.ROLE_COMBINATION_FORBIDDEN,
+                "A student account cannot also be an admin or a teacher");
+    }
+
+    private static AccountRuleException studentGoogleOnly() {
+        return new AccountRuleException(Rule.STUDENT_GOOGLE_ONLY,
+                "Students sign in with Google only; a student account has no password");
     }
 
     /** {@code X-Actor} of core (the admin's {@code preferred_username}); trusted because only core calls. */

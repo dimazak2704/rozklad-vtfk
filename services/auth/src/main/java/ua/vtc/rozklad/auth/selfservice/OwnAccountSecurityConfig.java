@@ -1,5 +1,6 @@
 package ua.vtc.rozklad.auth.selfservice;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
@@ -7,14 +8,18 @@ import java.util.UUID;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.MediaType;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.web.access.BearerTokenAccessDeniedHandler;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -24,8 +29,9 @@ import ua.vtc.rozklad.auth.config.AuthServerProperties;
 
 /**
  * The person's own account API under {@code /api/**} (filter chain 2 of DESIGN §4.1, beside the internal API;
- * their paths do not overlap): stateless, bearer JWT of this service, only people (ADMIN or TEACHER) with an
- * account id as {@code sub}. Service tokens get 403. No CSRF: the request is authorised by the
+ * their paths do not overlap): stateless, bearer JWT of this service, only staff ({@link Roles#STAFF}: ADMIN or
+ * TEACHER) with an account id as {@code sub}. Service tokens get 403; a student gets 403 {@code student-google-only}
+ * (students sign in with Google only and have no password to manage, DEC-07). No CSRF: the request is authorised by the
  * {@code Authorization} header, which a cross-site form cannot send; the sign-in cookie that may come along only
  * says which session to keep. CORS is for the Vite origins of development ({@code AUTH_CORS_ORIGINS}); with
  * credentials, so that cookie comes along there too. On the server the SPA is on the same origin.
@@ -49,8 +55,37 @@ public class OwnAccountSecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .requestCache(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfiguration(properties)))
+                // для всіх запитів ланцюжка, а не лише тих, де resource server бачить заголовок Bearer
+                .exceptionHandling(exceptions -> exceptions.accessDeniedHandler(studentAwareDenial()))
                 .oauth2ResourceServer(resourceServer -> resourceServer.jwt(Customizer.withDefaults()));
         return http.build();
+    }
+
+    /**
+     * A student's token gets a problem the SPA can show; anything else keeps the plain bearer 403. The detail is a
+     * constant without characters that need escaping in JSON.
+     */
+    static AccessDeniedHandler studentAwareDenial() {
+        AccessDeniedHandler plain = new BearerTokenAccessDeniedHandler();
+        return (request, response, denied) -> {
+            var auth = SecurityContextHolder.getContext().getAuthentication();
+            if (!(auth != null && auth.getPrincipal() instanceof Jwt jwt && isStudentOnly(jwt.getClaim("roles")))) {
+                plain.handle(request, response, denied);
+                return;
+            }
+            OwnPasswordRefusal.Problem problem = OwnPasswordRefusal.Problem.STUDENT_GOOGLE_ONLY;
+            response.setStatus(problem.status());
+            response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            response.getWriter().write("""
+                    {"type":"%s%s","title":"Forbidden","status":%d,"detail":"%s","code":"%s"}"""
+                    .formatted(OwnAccountController.PROBLEM_BASE, problem.code(), problem.status(), problem.detail(),
+                            problem.code()));
+        };
+    }
+
+    static boolean isStudentOnly(Object roles) {
+        return roles instanceof Collection<?> list && list.contains(Roles.STUDENT) && !Roles.anyStaff(list);
     }
 
     static AuthorizationManager<RequestAuthorizationContext> staffOnly() {
@@ -75,7 +110,7 @@ public class OwnAccountSecurityConfig {
     }
 
     static boolean hasStaffRole(Object roles) {
-        return roles instanceof Collection<?> list && list.stream().anyMatch(Roles.HUMAN::contains);
+        return roles instanceof Collection<?> list && Roles.anyStaff(list);
     }
 
     static CorsConfigurationSource corsConfiguration(AuthServerProperties properties) {

@@ -163,6 +163,26 @@ app:
           display-name: М. В. Непийвода
           role: TEACHER
           password: ${TEACHER2_PASSWORD:}
+        # демо-студенти диплома (DEC-07): лише локальний стенд; на сервері ServerDemoAccounts їх не створює.
+        # id — ті самі, що STUDENT*_ID в infra/dev/demo-users.env (дипломний сід прив'язує їх до студентів)
+        - id: a0000000-0000-4000-8000-000000000101
+          username: student1
+          email: student1@demo.rozklad.local
+          display-name: Демо-студент 1
+          role: STUDENT
+          password: ${STUDENT1_PASSWORD:}
+        - id: a0000000-0000-4000-8000-000000000102
+          username: student2
+          email: student2@demo.rozklad.local
+          display-name: Демо-студент 2
+          role: STUDENT
+          password: ${STUDENT2_PASSWORD:}
+        - id: a0000000-0000-4000-8000-000000000103
+          username: student3
+          email: student3@demo.rozklad.local
+          display-name: Демо-студент 3
+          role: STUDENT
+          password: ${STUDENT3_PASSWORD:}
 
 management:
   # actuator на окремому порту: його не проксіюють і не публікують; healthcheck compose ходить сюди

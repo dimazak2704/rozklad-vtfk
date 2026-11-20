@@ -59,6 +59,20 @@ class ProdGuardTest {
                 .asString().contains("AUTH_DEMO_SEED");
     }
 
+    /** The diploma's demo students (passwords, DEC-07) are part of the demo seed and refused with it. */
+    @Test
+    void theDemoSeedIsRefusedWithStudentAccountsToo() {
+        var student = new AuthServerProperties.DemoAccount(java.util.UUID.fromString(
+                "a0000000-0000-4000-8000-000000000101"), "student1", "student1@demo.rozklad.local", "Демо-студент 1",
+                "STUDENT", "demo-only-password");
+        var properties = PropertiesFixture.prod().demoSeed(true).demoAccounts(List.of(student)).build();
+
+        assertThat(ProdGuard.violations(properties, true)).singleElement().asString().contains("AUTH_DEMO_SEED");
+        assertThatThrownBy(() -> new ProdGuard(properties, GoogleProperties.disabled(), new MockEnvironment()
+                .withProperty("server.servlet.session.cookie.secure", "true")).afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("AUTH_DEMO_SEED");
+    }
+
     @Test
     void knownDevelopmentSecretsAreRefused() {
         var properties = PropertiesFixture.prod().serviceClients(Map.of(
