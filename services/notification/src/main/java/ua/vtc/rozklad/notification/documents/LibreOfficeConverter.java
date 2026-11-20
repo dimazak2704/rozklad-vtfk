@@ -17,14 +17,15 @@ import ua.vtc.rozklad.notification.config.DocumentProperties;
 import ua.vtc.rozklad.notification.config.OfficeProperties;
 
 /**
- * {@code soffice --headless --convert-to pdf} ({@code SOFFICE_PATH}). One conversion at a time:
+ * {@code soffice --headless --convert-to pdf:<filter>} ({@code SOFFICE_PATH}): the Writer filter for DOCX, the Calc
+ * filter for XLSX ({@link OfficeFormat#pdfFilter()}). One conversion at a time:
  * LibreOffice cannot share its user profile between processes, and it is memory hungry. {@code soffice} is a
  * launcher (a shell script that runs {@code oosplash}, which starts {@code soffice.bin}): a conversion that times
  * out or is interrupted kills the whole process tree, otherwise a hung {@code soffice.bin} would keep the shared
  * profile and spoil the next conversions until a restart.
  */
 @Component
-public class LibreOfficeConverter implements DocxToPdfConverter {
+public class LibreOfficeConverter implements DocxToPdfConverter, PdfConverter {
 
     private static final Logger log = LoggerFactory.getLogger(LibreOfficeConverter.class);
     private static final int LOG_TAIL = 400;
@@ -45,6 +46,11 @@ public class LibreOfficeConverter implements DocxToPdfConverter {
 
     @Override
     public byte[] toPdf(byte[] docx) {
+        return toPdf(docx, OfficeFormat.DOCX);
+    }
+
+    @Override
+    public byte[] toPdf(byte[] content, OfficeFormat format) {
         if (!isAvailable()) {
             throw new ConverterUnavailableException("SOFFICE_PATH не задано");
         }
@@ -61,7 +67,7 @@ public class LibreOfficeConverter implements DocxToPdfConverter {
         try {
             Files.createDirectories(documents.cachePath());
             work = Files.createTempDirectory(documents.cachePath(), "convert-");
-            return convert(docx, work, timeoutMs);
+            return convert(content, format, work, timeoutMs);
         } catch (IOException e) {
             throw new DocumentRenderingException("Cannot prepare the conversion: " + e.getMessage(), e);
         } finally {
@@ -70,16 +76,14 @@ public class LibreOfficeConverter implements DocxToPdfConverter {
         }
     }
 
-    private byte[] convert(byte[] docx, Path work, long timeoutMs) throws IOException {
-        Path input = work.resolve("order.docx");
-        Path output = work.resolve("order.pdf");
+    private byte[] convert(byte[] content, OfficeFormat format, Path work, long timeoutMs) throws IOException {
+        // LibreOffice picks the import filter by the extension and names the output after the input
+        Path input = work.resolve("document." + format.extension());
+        Path output = work.resolve("document.pdf");
         Path logFile = work.resolve("soffice.log");
-        Files.write(input, docx);
+        Files.write(input, content);
         Path profile = documents.cachePath().resolve("libreoffice-profile");
-        List<String> command = List.of(office.sofficePath(),
-                "-env:UserInstallation=" + profile.toUri(),
-                "--headless", "--invisible", "--norestore", "--nolockcheck", "--nodefault", "--nofirststartwizard",
-                "--convert-to", "pdf", "--outdir", work.toString(), input.toString());
+        List<String> command = command(office.sofficePath(), profile, format, work, input);
         Process process;
         try {
             process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(logFile.toFile()).start();
@@ -101,8 +105,16 @@ public class LibreOfficeConverter implements DocxToPdfConverter {
                     + tail(logFile));
         }
         byte[] pdf = Files.readAllBytes(output);
-        log.debug("Converted DOCX ({} bytes) to PDF ({} bytes)", docx.length, pdf.length);
+        log.debug("Converted {} ({} bytes) to PDF ({} bytes)", format, content.length, pdf.length);
         return pdf;
+    }
+
+    /** The {@code soffice} command line: a private profile, no UI, the export filter of {@code format}. */
+    static List<String> command(String soffice, Path profile, OfficeFormat format, Path outDir, Path input) {
+        return List.of(soffice,
+                "-env:UserInstallation=" + profile.toUri(),
+                "--headless", "--invisible", "--norestore", "--nolockcheck", "--nodefault", "--nofirststartwizard",
+                "--convert-to", "pdf:" + format.pdfFilter(), "--outdir", outDir.toString(), input.toString());
     }
 
     /**
