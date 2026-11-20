@@ -305,7 +305,8 @@ test('налаштування: помилки перевірки від сер�
 test('importer зупинено: імпорт показує помилку сервера з повтором, панель працює', async ({ page }) => {
   test.skip(process.env.REAL_STOP_SERVICES !== '1', 'зупиняє контейнер importer: лише з REAL_STOP_SERVICES=1');
   test.setTimeout(240_000);
-  const container = process.env.REAL_IMPORTER_CONTAINER || 'rozklad-importer-1';
+  const container =
+    process.env.REAL_IMPORTER_CONTAINER || `${process.env.ROZKLAD_PROJECT || 'rozklad'}-importer-1`;
   await login(page, 'ADMIN', '/admin');
   await expect(page.getByRole('heading', { level: 1, name: 'Панель диспетчера' })).toBeVisible({ timeout: 30_000 });
 

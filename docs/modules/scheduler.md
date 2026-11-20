@@ -429,7 +429,8 @@ mvn -q -pl services/scheduler -am test -Dtest=SnapshotReplayTest -Dsurefire.fail
   UNAVAILABLE slots, half with unwanted ones, two part-time teachers), `small-stream` (6 groups, two pinned
   streams, PE without a required type).
 
-Manual run next to other branches (own database and vhost on the shared infra, port 18082):
+Manual run next to other branches (own database and vhost on the shared infra, port 18082; on the diploma stand
+the containers are `rozklad-diploma-<svc>-1`):
 
 ```bash
 docker exec rozklad-postgres-1 psql -U postgres -c "CREATE USER scheduler_feat WITH PASSWORD 'scheduler_feat'"

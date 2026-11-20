@@ -1203,7 +1203,7 @@ their column, not the viewport.
 
 | Need | Use |
 |---|---|
-| Page title, a way back, ≤ 2 controls, one primary action, `⋯` | `PageHeader` (`title`, `meta`, `controls`, `primaryAction`, `more`, `back`, `size`). The back link comes from `parent` in `src/app/routes.ts`; admin pages hide it at ≥ 1024 px, where the sidebar is always visible. |
+| Page title, a way back, ≤ 2 controls, one primary action, `⋯` | `PageHeader` (`title`, `meta`, `controls`, `primaryAction`, `more`, `back`, `size`). The back link comes from `parent` in the route registry (`src/app/routes/*.routes.ts`); admin pages hide it at ≥ 1024 px, where the sidebar is always visible. |
 | A back link outside `PageHeader` | `BackLink` (`to`, `label`) or `useBackLink()` from `@/hooks/useBackLink` |
 | Secondary actions | `MoreMenu` (`items: { label, icon?, onSelect? / to? / href?, tone?, separatorBefore? }[]`) |
 | One error for the whole page | `PageErrorScope queries={[a, b, c]}` around the page body: one `PageErrorBanner` with one «Спробувати ще раз» that refetches every failed query; `ErrorState` inside becomes a quiet line. `PageErrorBanner` alone for a single query. |

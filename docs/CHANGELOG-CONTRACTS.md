@@ -40,7 +40,7 @@ Details and DTO shapes: `docs/modules/catalog.md`, `calendar.md`, `load.md`, `id
 | Import load | Items `{groupCode, disciplineShortName, hoursPerWeek, plannedHours?, lessonKind?, splitSubgroups?, teachers:[{subgroup, teacherShortName}], controlForm?, requiredRoomType?, preferredRoomName?, source, note?}`; `source` required; result `{created, updated, unchanged, ids}`. | Same style as the timetable import (natural keys). |
 | Load list | `semesterId` is required; `LoadItemDto` adds `streamId`, `note`, `version`. | No implicit "current semester". |
 | Derive load | `POST …/derive-from-version/{id}` returns `{versionId, semesterId, created, updated, removed, skipped[], items[]}` instead of a bare list. | The admin must see what was skipped (manual load wins) and removed. |
-| Public search | Room labels «ауд. 6» for numbered rooms; `url` percent-encodes the group code like `encodeURIComponent` (`/g/4%D0%9A%D0%861`); `limit` 1..50; blank `q` → `[]`. | Same routes and encoding as `web/src/app/routes.ts`. |
+| Public search | Room labels «ауд. 6» for numbered rooms; `url` percent-encodes the group code like `encodeURIComponent` (`/g/4%D0%9A%D0%861`); `limit` 1..50; blank `q` → `[]`. | Same routes and encoding as the web route registry (`web/src/app/routes/*.routes.ts`). |
 | Public lists | Active records only; teachers add `fullName` (only when `showTeacherFullNames`); `department` of a group may be `null`. | Short names are the public default (UI.md). |
 | Public meta | `semester`, `weekNumber`, `parity`, `bellProfile` may be `null` (no semester, or today between semesters); `nextPair` has no `minutesLeft`. | Never invent a parity outside a semester. |
 | Public bells | `weekday` is ISO 1..7 (weekends → empty `slots`); adds `date`, `studyDay`; `profiles` = active profiles with slots, only without `date`; 404 when no profile is configured. | Weekends and holidays need an honest answer. |
@@ -802,3 +802,17 @@ Additive: new endpoints under `/api/me/journal/gradebooks/**` and `GET /api/admi
 | Requests | Own columns, student labels and subgroups accept `reason` (required for ADMIN); `DELETE` takes `?reason`. Student label request: `{studentId, labelId, wholeGroup?, validFrom?, validTo?, version?}`. | ADMIN writes only with an audited reason (§5). |
 | Codes | 422 per op: `COLUMN_NOT_FOUND`, `COLUMN_HIDDEN`, `SUBSTITUTE_EXPIRED`, `LABEL_UNKNOWN`, `COMMENT_TOO_LONG`, `OVERRIDE_NOT_ALLOWED`, `ENTRY_CHANGED` besides §5's; whole request: 422 `COLUMN_KIND_NOT_SUPPORTED` (КП column, phase 1b), `AUDIT_NOT_RESTORABLE`, `GRADEBOOK_NOT_SPLIT`; 409 `COLUMN_HAS_ENTRIES` with `entries`. | The web mock uses the same codes. |
 | Grade scale | 1..12 by `app.journal.grade-min/max` (DB CHECK 0..12). | Assumption until the college answers (§9). |
+
+## Diploma wave 0a: seams (20.11.2026)
+
+Additive; no `libs/contracts` change. Details: `docs/ARCHITECTURE.md` §4, §6, §7.2, §8.
+
+| Area | Decision | Why |
+|---|---|---|
+| `GET /api/me` | Adds `extensions` (object, omitted when empty) from `identity.UserProfileContributor` beans; STUDENT may call it. A duplicate key or a `null` contribution is a 500 (programming error). | Diploma modules add the student's group and the curator's groups without `identity` knowing them; the coursework JSON stays byte-for-byte the same. |
+| Core security | One 16-row table (§6 of ARCHITECTURE): `/api/me` exact for STUDENT too, `/api/me/**` staff only, `/api/student/**` STUDENT, `/api/capabilities` all three human roles, `/api/assist/**` staff, `/api/internal/notify/**` SERVICE_NOTIFICATION, `/actuator/**` ADMIN. `SERVICE_CORE` and a bare `SERVICE` open nothing in core. | Written once so lanes add endpoints without touching `SecurityConfig`; `SecurityMatrixIT` checks every endpoint per role (DEC-41). |
+| SSE | `/api/events/stream` open to STUDENT; reserved names `journal.changed`, `inbox.changed`, `documents.ready`. | The web drops unknown names, so they are declared before their producers. |
+| Uploads | Core `spring.servlet.multipart` 20 MB per file, 21 MB per request; over the limit → 413 ProblemDetail. | Roster and Sheets imports arrive in core (DEC-02). |
+| Service tokens | Auth client `rozklad-core` gets roles `SERVICE`, `SERVICE_CORE`; core's scopeless registration `rozklad-core-service` is used for notification and the importer. | The service token cannot be replayed against the auth accounts API. |
+| Notification | STUDENT allowed on `/api/notify/bindings/me/**`, `/api/notify/preferences/me`, `/api/notify/inbox/**`; `/api/internal/**` SERVICE_CORE only. Until student binding arrives, `GET /api/notify/bindings/me` answers a student 422 `teacher-not-linked`. | Prepared for the student cabinet. |
+| Importer and gateway | `/api/import/ai/assist/**` SERVICE_CORE only; 404 from outside (gateway `PrivatePathFilter`, Caddy `@api_private`). | Only core may call AI help, after masking personal data. |

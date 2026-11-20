@@ -4,7 +4,8 @@
  * розбіжність: нове, перейменоване чи зникле поле DTO валить цей тест, доки мок і типи не оновлено.
  *
  * Читаються сирці, а не OpenAPI: springdoc віддає схему лише з запущеного сервісу, а тест має працювати
- * без бекенду. Записи з `@JsonInclude(NON_NULL)` (importer) допускають відсутність null-полів.
+ * без бекенду. Записи й компоненти з `@JsonInclude(NON_NULL | NON_ABSENT | NON_EMPTY | NON_DEFAULT)` (importer,
+ * `UserProfile.extensions`) допускають відсутність поля.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '@/api/client';
@@ -35,7 +36,7 @@ const DAY = '2026-11-09';
 interface RecordShape {
   /** Усі поля JSON (з урахуванням `@JsonProperty`). */
   fields: string[];
-  /** Поля, яких може не бути (`@JsonInclude(NON_NULL)` на компоненті чи на всьому записі). */
+  /** Поля, яких може не бути (`@JsonInclude(NON_NULL|NON_ABSENT|NON_EMPTY|NON_DEFAULT)` на компоненті чи записі). */
   optional: Set<string>;
 }
 
@@ -83,6 +84,9 @@ function splitTopLevel(text: string): string[] {
   return parts;
 }
 
+/** `@JsonInclude`, з яким Jackson пропускає поле: null, порожній Optional, порожня колекція чи значення за замовчуванням. */
+const OMITTABLE = /@JsonInclude\(JsonInclude\.Include\.NON_(?:NULL|ABSENT|EMPTY|DEFAULT)\)/;
+
 /** Компоненти `record Name(...)` у файлі: імʼя поля JSON і чи може воно бути відсутнім. */
 async function javaRecord(path: string, name: string): Promise<RecordShape> {
   const text = (await source(path)).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
@@ -97,7 +101,7 @@ async function javaRecord(path: string, name: string): Promise<RecordShape> {
     index += 1;
   }
   const header = text.slice(Math.max(0, start.index - 200), start.index);
-  const recordNonNull = /@JsonInclude\(JsonInclude\.Include\.NON_NULL\)\s*(public\s+)?$/.test(header.trimEnd() + ' ');
+  const recordNonNull = new RegExp(String.raw`${OMITTABLE.source}\s*(public\s+)?$`).test(header.trimEnd() + ' ');
   const fields: string[] = [];
   const optional = new Set<string>();
   for (const component of splitTopLevel(text.slice(from, index - 1))) {
@@ -106,7 +110,7 @@ async function javaRecord(path: string, name: string): Promise<RecordShape> {
     const field = rename ?? cleaned.split(/\s+/).at(-1);
     if (!field) continue;
     fields.push(field);
-    if (recordNonNull || /@JsonInclude\(JsonInclude\.Include\.NON_NULL\)/.test(component)) optional.add(field);
+    if (recordNonNull || OMITTABLE.test(component)) optional.add(field);
   }
   return { fields, optional };
 }

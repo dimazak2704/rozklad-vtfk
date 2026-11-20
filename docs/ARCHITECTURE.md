@@ -69,6 +69,7 @@ rozklad/
 ├── pom.xml                      parent (Boot 4.1.2), BOMs, plugin management, modules
 ├── .mvn/maven.config            named file locks → safe parallel Maven runs
 ├── libs/contracts/              shared event payload records (ua.vtc.rozklad.contracts.*)
+├── libs/office-docs/            diploma: one report model → DOCX and XLSX writers (plain Java on POI)
 ├── services/
 │   ├── core/                    ua.vtc.rozklad.core      (Spring Modulith modular monolith)
 │   ├── scheduler/               ua.vtc.rozklad.scheduler (Timefold)
@@ -108,10 +109,53 @@ Spring Modulith application modules = direct sub-packages of `ua.vtc.rozklad.cor
 | `settings` | key/value system settings with typed accessors |
 | `contingent` | diploma: students, group membership history, dated funding, subgroup assignments per semester and discipline, bulk paste from Sheets (`docs/modules/contingent.md`) |
 | `journal` | diploma: gradebooks per semester × group × discipline, LESSON columns synced with the dated lessons on `ScheduleChanged`, marks and labels dictionaries, cells with an append-only audit and idempotent batches, per-request access (owner, substitute, curator, ADMIN), the gradebook read with ETag, own columns, student labels, CSV export (`docs/modules/journal.md`) |
+| `curator` | diploma: the curator's group (overview, excuses, rule set, notes, alerts); API `CuratorQueries` |
+| `cabinet` | diploma: the student cabinet (today, schedule, seen marks, ICS feed); API `CabinetQueries` |
+| `rating` | diploma: rating schemes, coefficients, extra points, snapshots; API `RatingQueries` |
+| `reports` | diploma: cross-module documents (DOCX/XLSX via `libs/office-docs`, PDF via notification), report jobs; API `ReportCatalog` |
+| `assist` | diploma: AI help with masking of personal data before anything leaves core; API `AssistFacade` |
+| `search` | diploma: search across students, groups and gradebooks; API `SearchQueries` |
 
 Rules: modules talk via public API types in their base package (e.g. `catalog.CatalogQueries`)
 or via Spring application events (`@ApplicationModuleListener`). Internals live in sub-packages
 (`catalog.internal…`). `ApplicationModules.of(CoreApplication.class).verify()` must pass.
+
+**Diploma modules (DEC-26).** The six seams above exist since wave 0a; each starts with an empty API interface
+that the lane delivering the feature fills. Each `package-info.java` declares
+`@ApplicationModule(allowedDependencies = …)`; `ModularityTests` expects 18 modules and pins these lists:
+
+| Module | May depend on | Must not be used by |
+|---|---|---|
+| `contingent` | catalog, calendar, identity, settings, shared | coursework |
+| `journal` | contingent, catalog, calendar, load, timetable, substitution, accounting, identity, settings, shared | coursework |
+| `curator` | journal, contingent, assist, catalog, calendar, identity, settings, shared | coursework, journal, contingent, assist |
+| `rating` | journal, contingent, curator, catalog, calendar, identity, shared | coursework, curator, journal |
+| `reports` | journal, contingent, curator, rating, assist, catalog, calendar, load, accounting, timetable, identity, settings, shared | everyone (leaf) |
+| `cabinet` | journal, contingent, curator, rating, catalog, calendar, timetable, substitution, identity, settings, shared | everyone (leaf) |
+| `assist` | journal, contingent, catalog, calendar, identity, settings, shared | coursework, journal, contingent |
+| `search` | journal, contingent, catalog, identity, shared | everyone (leaf) |
+
+`contingent` and `journal` declare no `allowedDependencies` yet; the ArchUnit rules below keep them away from
+`curator`, `rating` and `assist`. Where they need AI they declare an SPI in their own package (for example
+`contingent.RosterLayoutAdvisor`), implemented in `assist.internal` and injected as `Optional`.
+
+`ArchitectureRulesTest` (each new rule is proven against a deliberate violation in `ArchitectureRulesViolationTest`):
+- entities and repositories stay in the module base package; controllers in the module's `web` package;
+- coursework packages (including `identity`, `settings`, `shared`) never depend on any of the 8 diploma modules;
+- `diplomaModulesUseJournalAndContingentThroughApi`: the six new modules never touch `@Entity` or `Repository`
+  types of `journal`/`contingent`, only their query interfaces, records and events;
+- the «must not be used by» column above (`curator`, `rating`, `assist`) and leaf rules for `reports`, `cabinet`,
+  `search`;
+- `outboundHttpOnlyThroughSharedHttp`: only `shared.http` builds HTTP clients (`RestClient.Builder`,
+  `RestClient.create/builder`, `RestTemplate`, `WebClient`, request factories, `java.net.http`, `URLConnection`);
+  injecting a ready `RestClient` is fine. The only exemption is `shared.web.RequestIdPropagationConfig`, a
+  customizer that builds no client (move or rename it together with the rule).
+
+**Profile contributions (identity SPI).** `identity` knows nothing about students or curators. Diploma modules
+implement `identity.UserProfileContributor` (`ProfileContribution contribute(CurrentUser)`, camelCase key,
+`ProfileContribution.absent(key)` = nothing for this caller); `MeController` merges them in `@Order` order into
+`UserProfile.extensions` (omitted when empty). A duplicate key or a `null` contribution fails the request; a
+contributor's exception is not swallowed.
 
 ### scheduler
 Stateless-ish Timefold service. Consumes `generation.requested` (full problem snapshot), solves until the
@@ -149,8 +193,18 @@ reaches it on the site's own origin under `/auth`.
 ### gateway
 Routes (see topology), CORS for the SPA origins, Redis rate limiting per client IP (`/api/public/**`,
 the anonymous order documents, and a generous limit on every other route except SSE), 404 for the
-service-to-service paths (`/api/internal/**`, `/api/admin/import/**`, `/api/import/ai/parse-absence`),
+service-to-service paths (`/api/internal/**`, `/api/admin/import/**`, `/api/import/ai/parse-absence`,
+`/api/import/ai/assist/**`; the production Caddy `@api_private` matcher lists the same paths),
 `X-Request-Id` generation/propagation, passes `Authorization` through. Services validate JWTs themselves.
+
+### libs/office-docs (diploma)
+`ua.vtc.rozklad:rozklad-office-docs`, plain Java on the parent-managed `poi-ooxml`, no Spring. One format-neutral
+`ReportDocument` (A4 portrait or landscape, sections, blocks Title, KeyValueHeader, Table with grouped headers,
+row styles, separator rules and typed cells, Paragraph, Signatures, PageBreak, optional «ЧЕРНЕТКА» watermark and a
+legend) and two stateless writers behind `ReportWriter`: `DocxReportWriter` and `XlsxReportWriter` (one sheet per
+section, real numbers and dates, frozen and print-repeated header, A4 fit-to-width, SXSSF above 1,000 rows).
+Times New Roman everywhere (DEC-12). PDF is not produced here: it stays in notification's LibreOffice (DEC-11).
+Consumers: core `reports` (wave 0b) and the gradebook export (wave 2).
 
 ## 5. Messaging
 
@@ -174,21 +228,59 @@ Sign-in service `auth` (`services/auth`, details in `docs/modules/auth.md`):
   `http://auth:8085/auth/oauth2/jwks` (`AUTH_JWKS_URI`), so resource servers configure the JWKS URI and
   validate `iss` against `AUTH_ISSUER` explicitly (custom `JwtDecoder` with
   `JwtValidators.createDefaultWithIssuer`) plus `aud` ∋ `AUTH_AUDIENCE` (`rozklad-api`).
-- Roles: `ADMIN` (dispatcher / deputy director), `TEACHER`, `SERVICE` (+ the service's own `SERVICE_NOTIFICATION` or
-  `SERVICE_IMPORTER`), in the flat `roles` claim;
+- Roles: `ADMIN` (dispatcher / deputy director), `TEACHER`, `STUDENT` (diploma), `SERVICE` (+ the service's own
+  `SERVICE_NOTIFICATION`, `SERVICE_IMPORTER` or `SERVICE_CORE`), in the flat `roles` claim;
   `TokenRoles` maps them to `ROLE_<NAME>` authorities. `sub` is the account UUID, `preferred_username` the
   actor name (`service-account-<client>` for services).
 - Clients: `rozklad-web` (public, PKCE S256, redirect `<origin>/login/callback` and
   `<origin>/login/silent.html` for 5180, 5181 and 8088 in development), `rozklad-cli` (public, loopback,
   development only), `rozklad-notification` and `rozklad-importer` (`client_credentials`, roles `SERVICE` + `SERVICE_NOTIFICATION` / `SERVICE_IMPORTER`),
-  `rozklad-core` (`client_credentials`, scope `accounts.manage` for the internal accounts API).
+  `rozklad-core` (`client_credentials`, roles `SERVICE` + `SERVICE_CORE`, scope `accounts.manage` for the internal
+  accounts API). Core asks for two registrations of this client: `rozklad-auth-admin` (scope `accounts.manage`,
+  only the accounts API) and `rozklad-core-service` (no scope), so the token core sends to notification and the
+  importer cannot be replayed against `/auth/internal/accounts`. `ProdGuard` refuses an https issuer without the
+  `rozklad-core` secret.
 - The SPA has no refresh token: it renews in a hidden iframe with `prompt=none` while the sign-in session lives.
 - Demo users (development, fixed ids so core can link teachers): `admin` (ADMIN), `krentsin` and
   `nepyivoda` (TEACHER); passwords in `infra/dev/demo-users.env`.
-- Authorization: `/api/public/**` permitAll; `/api/admin/**` → ADMIN; `/api/me/**` → TEACHER or ADMIN;
-  `/api/internal/**` → the calling service's own role (bot endpoints SERVICE_NOTIFICATION, catalog snapshot
-  SERVICE_IMPORTER, the rest denied); `/api/admin/import/**` → ADMIN or SERVICE_IMPORTER; actuator health permitAll. Ownership: a teacher may read/modify only
+- Core authorization is one table in `SecurityConfig` (order matters):
+
+  | # | Matcher | Access |
+  |---|---|---|
+  | 1 | ASYNC/ERROR dispatch, `/actuator/health/**`, `/actuator/info`, api-docs | permitAll |
+  | 2 | `/api/public/**` | permitAll |
+  | 3 | `/api/admin/import/**` | ADMIN, SERVICE_IMPORTER |
+  | 4 | `/api/admin/**` | ADMIN |
+  | 5 | `/api/me` (exact) | TEACHER, ADMIN, STUDENT |
+  | 6 | `/api/me/**` | TEACHER, ADMIN |
+  | 7 | `/api/student/**` | STUDENT |
+  | 8 | `/api/capabilities` | TEACHER, ADMIN, STUDENT |
+  | 9 | `/api/assist/**` | TEACHER, ADMIN |
+  | 10 | `/api/events/stream` | TEACHER, ADMIN, STUDENT |
+  | 11 | the bot's `/api/internal/changes/**`, `/api/internal/absences`, … | SERVICE_NOTIFICATION |
+  | 12 | `/api/internal/notify/**` | SERVICE_NOTIFICATION |
+  | 13 | `/api/internal/catalog/**` | SERVICE_IMPORTER |
+  | 14 | `/api/internal/**` | denyAll |
+  | 15 | `/actuator/**` | ADMIN |
+  | 16 | `anyRequest()` | denyAll |
+
+  `SERVICE_CORE` and a bare `SERVICE` token open nothing in core. Ownership: a teacher may read/modify only
   their own absences, preferences and assigned changes (checked in services, not only by role).
+- **Security matrix (DEC-41).** `SecurityMatrixIT` lists every handler method + path of core and requires exactly
+  one row in `services/core/src/test/resources/security-matrix/*.csv`
+  (`method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER`, cells `401|403|pass`). Each
+  row is called with a token per role through the production filter chain (no handler runs). A new endpoint
+  without a row, a stale row or a duplicate fails the build; a lane adds its own `<lane-id>.csv`.
+  `SecurityConfigTest` covers table rows that have no endpoint yet.
+- Notification: STUDENT may use `/api/notify/bindings/me/**`, `/api/notify/preferences/me` and
+  `/api/notify/inbox/**`; `/api/internal/**` (documents, binding counts for core) is SERVICE_CORE only.
+  Importer: `/api/import/ai/assist/**` is SERVICE_CORE only (and hidden by the gateway).
+- **Calls from core to other services** (DEC-32) go only through `shared.http.ServiceRestClients`:
+  `forService(baseUrl, timeout)`, `notification()`, `importer()` (OAuth2 client credentials with the scopeless
+  `rozklad-core-service` registration, connect timeout at most 5 s, `X-Request-Id` propagated, a 401/403 drops the
+  cached token) and `forRegistration(…)` for the accounts API (`identity.internal.AccountsApiConfig`). Token
+  endpoint failures surface as `OAuth2AuthorizationException`, timeouts as `ResourceAccessException`; callers map
+  them to their own 503 problem. A misconfigured base URL or registration fails at startup.
 - Registration = invite: admin creates a teacher → `POST /api/admin/invites` → link `/invite/{token}`
   → teacher sets username/password → core creates or updates the account in `auth` through the internal
   API and links `teacher.account_id`. Passwords are BCrypt hashes in `auth`. Access by e-mail (Google or a
@@ -216,6 +308,17 @@ Sign-in service `auth` (`services/auth`, details in `docs/modules/auth.md`):
 | `ANTHROPIC_API_KEY`, `AI_MODEL_TEXT`, `AI_MODEL_VISION`, `AI_DAILY_BUDGET_USD` | importer | key from `.env`, `claude-haiku-5-5`, `claude-sonnet-5-5`, `2.00` |
 | `SOFFICE_PATH` | importer, notification | `soffice` (container), empty on host ⇒ conversion disabled gracefully |
 | `ROZKLAD_STAND_TIME`, `ROZKLAD_STAND_TIME_ANCHOR` | core, importer, notification | empty = real time; development stand only, see §7.1 |
+| `APP_SERVICES_NOTIFICATION_URL`, `APP_SERVICES_IMPORTER_URL`, `SERVICES_TIMEOUT` | core (`ServiceRestClients`) | `http://localhost:8084`, `http://localhost:8083` (host), `http://notification:8084`, `http://importer:8083` (compose and prod), `10s` |
+| `UPLOAD_MAX_FILE_SIZE`, `UPLOAD_MAX_REQUEST_SIZE` | core (`spring.servlet.multipart`) | `20MB`, `21MB` (over the limit → 413 ProblemDetail) |
+| `APP_JOURNAL_GRADE_MAX` | core | code default `12`; the diploma stand sets `5` (DEC-01) |
+| `AVATAR_URL_KEY` | core, auth | unset (avatars arrive later) |
+| `APP_AI_DEMO_FALLBACK` | importer | unset; the diploma stand sets `true` (demo AI without a key, DEC-35) |
+| `TELEGRAM_CHAT_ALLOWLIST` | notification | empty = no restriction; the diploma stand lists the owner's chats (DEC-37) |
+| `ROZKLAD_PROJECT`, `ROZKLAD_IMAGE_TAG`, `ROZKLAD_SUBNET`, `ROZKLAD_IP_RANGE`, `ROZKLAD_GATEWAY` | compose, `scripts/dev-stack.sh` | `rozklad`, `dev`, `172.29.0.0/16`, `172.29.1.0/24`, `172.29.0.1`; see §7.2 |
+
+Never put an empty diploma key (for example `APP_JOURNAL_GRADE_MAX=`) into `.env`: Spring receives `""` and the
+binding fails. Compose passes the pre-declared diploma variables only with `--env-file .env`, which
+`scripts/dev-stack.sh` always adds.
 
 ### 7.1 Stand time (development only)
 
@@ -244,6 +347,25 @@ seconds. It exists to click through live states (current pair, today's substitut
   their future dates after a return to real time; use `reset-data` for a clean demo. Generation jobs started
   under one clock and finished under another can look stuck until the next run.
 
+### 7.2 Diploma stand (DEC-36)
+
+The diploma branch runs as its own compose project, so the coursework data is never touched. Only one stand runs
+at a time (both use port 8088). Details and commands: `docs/RUNNING.md`, section «Diploma stand».
+
+| | Coursework stand | Diploma stand |
+|---|---|---|
+| Compose project / containers | `rozklad` / `rozklad-<svc>-1` | `rozklad-diploma` / `rozklad-diploma-<svc>-1` |
+| Network | 172.29.0.0/16, ip_range 172.29.1.0/24 | 172.30.0.0/16, ip_range 172.30.1.0/24 |
+| Volumes | `rozklad_*` | `rozklad-diploma_*` |
+| Images | `rozklad/<svc>:dev` | `rozklad/<svc>:diploma` |
+| `.env` | coursework checkout | diploma worktree (gitignored) |
+
+`scripts/dev-stack.sh` takes the project from the shell, then `.env`, then `rozklad`. It refuses project `rozklad`
+on the `diploma` and `lane/*` branches, refuses a non-`rozklad` project that keeps the `dev` tag or the 172.29
+subnet, and refuses `up` while another `rozklad*` project runs. `prune` removes dangling images and build cache
+older than 24 h (never volumes) and runs at the end of every building `up`; `config` prints the project, network
+and tag; `seed-diploma` runs the diploma demo-data runner (from wave 0b).
+
 ## 8. Persistence conventions
 
 - One DB per service; Flyway migrations in `src/main/resources/db/migration`.
@@ -252,7 +374,23 @@ seconds. It exists to click through live states (current pair, today's substitut
   accounting `V1_7xx`, identity/settings `V1_8xx`, demo seed `V9_xxx` (only with profile `demo`,
   or idempotent seed via Java `ApplicationRunner` when `app.seed.enabled=true`).
   The diploma's modules use major version 2, so they never collide with coursework migrations still being
-  added: contingent `V2_1xx`, journal `V2_2xx`, rating `V2_3xx` (`out-of-order` is on).
+  added. Diploma migration ranges (DEC-28; `out-of-order` is on in core, auth, notification and importer):
+
+  | Service / module | Range |
+  |---|---|
+  | core `calendar` (diploma additions) | `V1_290–V1_299` |
+  | core `contingent` | `V2_100–V2_199` |
+  | core `journal` | `V2_200–V2_299` |
+  | core `rating` | `V2_300–V2_399` |
+  | core `curator` | `V2_400–V2_499` |
+  | core `cabinet` | `V2_500–V2_599` |
+  | core `reports` | `V2_600–V2_699` |
+  | core `assist` | `V2_700–V2_799` |
+  | core `search` | `V2_800–V2_899` (reserved, no tables) |
+  | auth | `V1_200–V1_299` (coursework keeps `V1_0xx`, `V1_1xx`) |
+  | notification | `V100–V199` (coursework keeps `V10–V99`) |
+  | importer | `V100–V199` (coursework keeps `V3–V99`) |
+
 - PK `uuid` generated in Java; `created_at`, `updated_at` (`timestamptz`), `version` (optimistic lock) on
   mutable aggregates. snake_case tables/columns. FKs + indexes on FK columns. JSONB for drafts/reports.
 - `ddl-auto=validate`. No business logic in triggers.
@@ -294,6 +432,7 @@ mvn -q verify                                    # everything
 docker compose -f infra/docker-compose.yml --profile infra up -d     # postgres, rabbit, redis
 docker compose -f infra/docker-compose.yml --profile app up -d --build # all services, auth + web
 scripts/dev-stack.sh up                          # the same, with jars, health waits and checks
+                                                 # (project from .env: the diploma worktree starts rozklad-diploma)
 cd web && npm run dev                            # SPA on http://localhost:5180
 ```
 

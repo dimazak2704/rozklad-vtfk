@@ -158,6 +158,10 @@ jobs:
       - name: Deployment script and configuration tests
         run: bash infra/deploy/tests/run.sh
 
+      # project selection and guards of scripts/dev-stack.sh with docker and git stubbed (no Docker needed)
+      - name: Dev stack script
+        run: bash scripts/dev-stack-test.sh
+
   # One SonarCloud project for Java and TypeScript (sonar-project.properties). Pull requests get a PR
   # analysis, pushes a branch analysis (develop; main through the Deploy workflow). The job waits for
   # the quality gate and fails when it is red; only main requires it. Without SONAR_TOKEN (pull requests

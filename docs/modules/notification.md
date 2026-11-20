@@ -570,7 +570,8 @@ mvn -q -pl services/notification -am verify          # 83 unit tests + 108 Testc
   stale/unbound, split, log API, test message), Redis token buckets, REST (codes, bindings, status, webhook),
   morning digest.
 
-Manual run on the host (own database, no polling, not consuming the shared queue):
+Manual run on the host (own database, no polling, not consuming the shared queue; on the diploma stand the
+containers are `rozklad-diploma-<svc>-1`):
 
 ```bash
 docker exec rozklad-postgres-1 psql -U postgres -c "CREATE DATABASE notification_dev OWNER notification"

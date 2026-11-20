@@ -53,12 +53,6 @@ class ArchitectureRulesTest {
 
     static final String SHARED_HTTP = "ua.vtc.rozklad.core.shared.http..";
 
-    /**
-     * Builds its own client for the accounts API of auth until lane 0a-4 moves {@code AccountsApiConfig} onto
-     * {@code shared.http.ServiceRestClients}; Integration 0a removes this exemption after merging 0a-4.
-     */
-    static final String OUTBOUND_HTTP_EXEMPTION = "ua.vtc.rozklad.core.identity.internal..";
-
     /** Adds the request id to every client the application builds (a {@code RestClientCustomizer}); builds none. */
     static final String REQUEST_ID_CUSTOMIZER = "ua.vtc.rozklad.core.shared.web.RequestIdPropagationConfig";
 
@@ -162,7 +156,7 @@ class ArchitectureRulesTest {
      */
     @ArchTest
     static final ArchRule outboundHttpOnlyThroughSharedHttp = noClasses()
-            .that().resideOutsideOfPackages(SHARED_HTTP, OUTBOUND_HTTP_EXEMPTION)
+            .that().resideOutsideOfPackage(SHARED_HTTP)
             .and().doNotHaveFullyQualifiedName(REQUEST_ID_CUSTOMIZER)
             .should().dependOnClassesThat(OUTBOUND_HTTP_CLIENTS)
             .orShould().callMethodWhere(BUILDS_REST_CLIENT)

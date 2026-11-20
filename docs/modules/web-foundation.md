@@ -43,7 +43,8 @@ web/
 ├── scripts/slop-check.mjs         детектор шаблонного дизайну (у npm run lint)
 ├── e2e/                           Playwright
 └── src/
-    ├── app/routes.ts              РЕЄСТР МАРШРУТІВ (UI.md §1) + навігація + paths
+    ├── app/routes/                РЕЄСТР МАРШРУТІВ (UI.md §1, §6): файл на розділ (*.routes.ts),
+    │                              index.ts збирає їх, навігація + paths
     ├── app/router.tsx, App.tsx    дерево маршрутів, провайдери
     ├── layouts/                   RootLayout, PublicLayout, TeacherLayout, AdminLayout
     ├── auth/                      UserManager (PKCE), useCurrentUser, RoleGate, postLogin
@@ -60,11 +61,12 @@ web/
 
 ## Як додати або наповнити сторінку
 
-1. Маршрут уже є в `src/app/routes.ts` (усі шляхи з UI.md §1 + `/admin/catalog/structure`). Відкрийте файл
+1. Маршрут уже є в `src/app/routes/*.routes.ts` (усі шляхи з UI.md §1 + `/admin/catalog/structure`). Відкрийте файл
    сторінки, наприклад `src/pages/public/GroupSchedulePage.tsx`, і **замініть його вміст** — залиште
    `export default function GroupSchedulePage()`. Роутер не чіпайте.
-2. Новий маршрут (якщо справді потрібен) — один запис у `ROUTES`: `id`, `path`, `title`, `description`,
-   `layout` (`public | teacher | admin | bare`), `roles`, `page: () => import(...)`, за потреби `nav`.
+2. Новий маршрут (якщо справді потрібен) — один запис у файлі свого розділу `src/app/routes/<area>.routes.ts`
+   (новий розділ — новий файл, UI.md §6): `id`, `path`, `title`, `description`,
+   `layout` (`public | teacher | admin | student | bare`), `roles`, `page: () => import(...)`, за потреби `nav`.
    Бічна панель, нижні вкладки, палітра й заголовок вкладки підхоплять його самі.
 3. Каркас сторінки: `PageHeader` (єдиний h1) → `Section`/`Panel` → вміст. Параметри — `useParams()`,
    робоча дата адмінки — `useWorkingDate()` (синхронізована з `?date=`), стан подання — у query-параметрах.

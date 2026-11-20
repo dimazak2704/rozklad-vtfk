@@ -18,10 +18,12 @@ State A, as the gatherer would read it before the first decision:
   * the usual room of a teacher for a discipline in a group = the most frequent room of its TEMPLATE lessons.
 
 Usage: python scripts/eval/export_replay_cases.py [output.json]
+The container is `<ROZKLAD_PROJECT>-postgres-1` (default project `rozklad`, the coursework stand).
 """
 import csv
 import io
 import json
+import os
 import subprocess
 import sys
 from collections import Counter, defaultdict
@@ -31,12 +33,13 @@ DATE = "2026-10-19"
 TODAY = "2026-10-16"
 HOURS_PER_PAIR = 2
 DEFAULT_OUT = "services/core/src/test/resources/replay/order35.json"
+POSTGRES_CONTAINER = os.environ.get("ROZKLAD_PROJECT", "rozklad") + "-postgres-1"
 
 
 def q(sql):
     out = subprocess.run(
         ["docker", "exec", "-i", "-e", "PGOPTIONS=-c default_transaction_read_only=on",
-         "rozklad-postgres-1", "psql", "-U", "postgres", "-d", "core", "--csv", "-v", "ON_ERROR_STOP=1"],
+         POSTGRES_CONTAINER, "psql", "-U", "postgres", "-d", "core", "--csv", "-v", "ON_ERROR_STOP=1"],
         input=sql.encode("utf-8"), capture_output=True, check=True).stdout.decode("utf-8")
     return list(csv.DictReader(io.StringIO(out)))
 

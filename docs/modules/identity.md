@@ -13,7 +13,7 @@ username, roles, teacher?}`), `currentTeacher()`, `requireTeacherId()` (403 «В
 
 | Endpoint | Notes |
 |---|---|
-| `GET /api/me` (TEACHER, ADMIN) | `{userId, username, roles, teacher:{id, shortName, displayName}?}` |
+| `GET /api/me` (TEACHER, ADMIN, STUDENT) | `{userId, username, roles, teacher:{id, shortName, displayName}?, extensions?}`; `extensions` merges the `UserProfileContributor` beans of diploma modules in `@Order` order and is omitted when empty |
 | `POST /api/admin/invites {teacherId}` | 201 `{id, token, url, expiresAt, teacher}` — the token is shown once |
 | `GET /api/admin/invites?teacherId=` | `[{id, teacher, status: ACTIVE\|USED\|EXPIRED\|REVOKED, expiresAt, usedAt, revokedAt, createdAt, createdBy}]` |
 | `GET /api/public/invites/{token}` | `{valid, status, teacherName, expiresAt}`; 404 for an unknown token |
@@ -53,7 +53,8 @@ username, roles, teacher?}`), `currentTeacher()`, `requireTeacherId()` (403 «В
    - Success marks the invite used and revokes the teacher's other open invites.
 4. Calls to `auth` go through `IdentityProvider` (`AuthServiceIdentityProvider`: `RestClient` on
    `app.identity.accounts-api.url` = `AUTH_INTERNAL_URL`, 5 s connect / 15 s read timeouts, header
-   `X-Actor` with the admin's `preferred_username` or `rozklad-core`). The token comes from the
+   `X-Actor` with the admin's `preferred_username` or `rozklad-core`). The client is built by
+   `shared.http.ServiceRestClients.forRegistration` in `identity.internal.AccountsApiConfig`; the token comes from the
    registration `rozklad-auth-admin` (client `rozklad-core`, `client_credentials`, scope `accounts.manage`,
    `AUTH_TOKEN_URI`, secret `CORE_AUTH_CLIENT_SECRET`) on the first call, so core starts while `auth` is
    down. Problems of `auth` map to the port: 409 `username-taken`/`email-taken`/`last-admin`/

@@ -19,7 +19,9 @@ source "$here/testlib.sh"
 
 repo="$(cd "$here/../../.." && pwd)"
 read -r subnet range gateway <<<"${EDGE_TEST_NET:-10.231.0.0/16 10.231.1.0/24 10.231.0.1}"
-compose_range=$(sed -n 's/^ *ip_range: *\([0-9./]*\).*$/\1/p' "$repo/infra/docker-compose.yml" | head -n 1)
+# the coursework default of the compose file: "ip_range: 172.29.1.0/24" or "ip_range: ${ROZKLAD_IP_RANGE:-172.29.1.0/24}"
+compose_range=$(sed -n 's/^ *ip_range: *\(\${[A-Z_]*:-\)\{0,1\}\([0-9./]*\).*$/\2/p' "$repo/infra/docker-compose.yml" | head -n 1)
+[[ -n $compose_range ]] || { echo "cannot read the ip_range of infra/docker-compose.yml"; exit 1; }
 caddy_image=$(sed -n 's/^ *image: \(caddy:.*\)$/\1/p' "$here/../compose.prod.yml" | head -n 1)
 nginx_image=${NGINX_IMAGE:-$(sed -n 's/^FROM \(nginx:[^ ]*\) AS runtime$/\1/p' "$repo/web/Dockerfile" | head -n 1)}
 name="rozklad-edge-test-$$"

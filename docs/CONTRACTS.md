@@ -220,15 +220,22 @@ Import apply (role ADMIN or SERVICE_IMPORTER): `POST /api/admin/import/catalog` 
 → `{dryRun, academicYear, canApply, created, updated, unchanged, deleted, skippedManual, periods:[{sourceKey, storedKey, action: CREATE|UPDATE|UNCHANGED|DELETE|SKIP_MANUAL, periodId?, semesterId, kindCode, startsOn, endsOn, groupCodes}], manual:[{storedKey, periodId, title, differs}], manualOverlaps:[{periodId, kindCode, title, startsOn, endsOn, groupCodes, sourceKey}], outOfSemester:[{sourceKey, kindCode, startsOn, endsOn, groupCodes, kept:[{storedKey, semesterId, startsOn, endsOn}]}], groupSemesters:{created, updated, unchanged, skipped:[{groupCode, semesterNumber, reason}]}, conflicts, lessons:{added, removed, updated}}`.
 `POST /api/admin/import/timetable` honours `Idempotency-Key`. Dates in requests: years 2000–2100.
 
-SSE: `GET /api/events/stream` (ADMIN, TEACHER) → events `change.updated`, `absence.created`, `generation.progress`,
+SSE: `GET /api/events/stream` (ADMIN, TEACHER, STUDENT) → events `change.updated`, `absence.created`, `generation.progress`,
 `generation.completed`, `order.published`, `schedule.changed`, `ping` (every 25 s). Data = JSON of the related DTO.
+Diploma event names are reserved (core `SseEventTypes`, web `ServerEventMap`) and are sent once their lanes deliver
+them: `journal.changed {gradebookId, revision}`, `inbox.changed {unread}`, `documents.ready {jobId}`.
 The server ends a stream when the access token it was opened with expires (at most 30 min); the client
 reconnects with a fresh token. 429 (`too-many-requests`) above 10 streams of one account, 503
 (`service-unavailable`) above 1000 in all, both with `Retry-After: 30`.
 
 ## 3. Core — teacher (role TEACHER)
 
-`GET /api/me` → `{userId, username, roles, teacher:{id,shortName,displayName}?}`;
+`GET /api/me` (TEACHER, ADMIN, STUDENT) → `{userId, username, roles, teacher:{id,shortName,displayName}?, extensions?}`;
+`extensions` is an object filled by diploma modules (`identity.UserProfileContributor`) and is omitted when empty, so
+the coursework JSON is unchanged. Planned keys: `student` `{id, groupId, groupCode, subgroups}` and `curatedGroups`
+`[{id, code}]`. Everything else under `/api/me/**` stays TEACHER and ADMIN only; the student's own data lives under
+`/api/student/**` (STUDENT only).
+
 `GET /api/me/schedule?from&to` → `ScheduleDto`; `GET/POST /api/me/absences`, `DELETE /api/me/absences/{id}` (own only, future only;
 a report starts today to 90 days ahead and at most 10 reports per teacher in 24 hours: 422 `ABSENCE_TOO_FAR`, `ABSENCE_LIMIT`;
 an inactive teacher reports nothing himself: 422 `TEACHER_INACTIVE`);
@@ -238,7 +245,9 @@ an inactive teacher reports nothing himself: 422 `TEACHER_INACTIVE`);
 ## 4. Core — internal (service roles, client credentials)
 
 Per service account: `changes/{id}/reply`, `absences`, `teachers/{id}` and `mail-recipients` → SERVICE_NOTIFICATION (the bot);
-`catalog/snapshot` → SERVICE_IMPORTER; any other `/api/internal/**` → 403. The plain SERVICE role opens none of them.
+`catalog/snapshot` → SERVICE_IMPORTER; `/api/internal/notify/**` (diploma internals for notification) →
+SERVICE_NOTIFICATION; any other `/api/internal/**` → 403. The plain SERVICE role and core's own SERVICE_CORE open
+none of them.
 
 
 `POST /api/internal/changes/{id}/reply` `{teacherId, decision: CONFIRM|DECLINE, comment?}` → `ChangeDto` (403 if teacher mismatch; CONFIRM requests: 409 if not pending; NOTIFY changes (DOMAIN §7): CONFIRM keeps the status, DECLINE declines a CONFIRMED change or records an objection to an APPLIED one, the same answer again → 200 unchanged, another answer once declined/objected or a cancelled change → 409); the same rules for `POST /api/me/changes/{id}/confirm|decline`;
@@ -248,6 +257,9 @@ Per service account: `changes/{id}/reply`, `absences`, `teachers/{id}` and `mail
 `GET /api/internal/mail-recipients?teacherId={uuid}` | `?accountId={uuid}` | `?role=ADMIN` (exactly one; other roles → 400) → `[{accountId, teacherId?, displayName, username?, email?, googleLinked, roles[], enabled, revoked, demo}]`: the people accounts of `auth` an e-mail would reach (`email` = the sign-in address, lower case, `null` for accounts created by invite; `googleLinked` = Google confirmed it). Facts only: disabled, revoked and demo accounts are listed, the mail channel decides. An unknown teacher or account, a teacher without an account and an account `auth` lost → `[]`; `auth` down → 503 `identity-unavailable`.
 
 ## 5. Importer (role ADMIN; `ai/parse-absence` also SERVICE)
+
+`/api/import/ai/assist/**` is reserved for core's AI help (diploma): SERVICE_CORE only, hidden from outside by the
+gateway and Caddy (404).
 
 | `POST /api/import/jobs` multipart `file`, `kind` (TIMETABLE_XLSX\|DISCIPLINE_PROGRAM\|CURRICULUM\|ORDER_DOCUMENT\|ACADEMIC_CALENDAR_XLSX), `semesterId?`, `options?` (json) | 202 `ImportJobDto` |
 | `GET /api/import/jobs?kind&status` · `GET /api/import/jobs/{id}` | `ImportJobDto {id, kind, fileName, status: UPLOADED|PARSING|NEEDS_REVIEW|READY|APPLYING|APPLIED|FAILED, createdAt, summary:{recognized, unknown, conflicts, warnings}, report:[ReportRow], draft:json, ai:{model, inputTokens, outputTokens, costUsd}?, error?}` |
@@ -266,6 +278,11 @@ run); one apply step `calendar` → `POST /api/admin/import/calendar-periods` wi
 (re-sendable; 409 `conflicts[]` → back to NEEDS_REVIEW). Details: `docs/modules/importer.md`.
 
 ## 6. Notification (role ADMIN unless stated)
+
+Diploma access: STUDENT may call `/api/notify/bindings/me/**`, `/api/notify/preferences/me` and
+`/api/notify/inbox/**` (the endpoints arrive with their lanes; until then `GET /api/notify/bindings/me` answers a
+student 422 `teacher-not-linked`). `/api/internal/**` of notification (documents, binding counts) is SERVICE_CORE
+only.
 
 | `GET /api/notify/bot` | `{username, link, mode: POLLING|WEBHOOK, connected}` |
 | `GET /api/notify/bindings` · `DELETE /api/notify/bindings/{id}` | `[{id, type: GROUP_CHAT|TEACHER|ADMIN_CHAT|SUBSCRIBER, chatId(masked), title, groupId?, teacherId?, createdAt}]` (+ `groupCode`, `digestEnabled`, `telegramAccount`) |
