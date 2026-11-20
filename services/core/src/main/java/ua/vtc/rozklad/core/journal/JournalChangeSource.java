@@ -1,0 +1,29 @@
+package ua.vtc.rozklad.core.journal;
+
+/** What changed journal cells ({@link JournalEntriesChanged#source()}). */
+public enum JournalChangeSource {
+    /** A cell batch from the grid. */
+    GRID,
+    /** A range paste. */
+    PASTE,
+    /** The phone mode. */
+    PHONE,
+    /** The offline queue of the phone mode. */
+    OFFLINE_SYNC,
+    /** A cell set back from its history. */
+    RESTORE,
+    /** An own column created, changed or deleted (with its cells). */
+    COLUMN,
+    /** A student label set, changed or removed. */
+    STUDENT_LABEL;
+
+    /** The source of a cell batch. */
+    public static JournalChangeSource of(EntrySource source) {
+        return switch (source) {
+            case GRID -> GRID;
+            case PASTE -> PASTE;
+            case PHONE -> PHONE;
+            case OFFLINE_SYNC -> OFFLINE_SYNC;
+        };
+    }
+}

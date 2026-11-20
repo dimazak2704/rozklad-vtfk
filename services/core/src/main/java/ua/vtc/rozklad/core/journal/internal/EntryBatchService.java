@@ -25,6 +25,7 @@ import ua.vtc.rozklad.core.contingent.GroupMember;
 import ua.vtc.rozklad.core.contingent.SubgroupSpan;
 import ua.vtc.rozklad.core.journal.ColumnKind;
 import ua.vtc.rozklad.core.journal.EntrySource;
+import ua.vtc.rozklad.core.journal.JournalChangeSource;
 import ua.vtc.rozklad.core.journal.JournalClientOp;
 import ua.vtc.rozklad.core.journal.JournalClientOpRepository;
 import ua.vtc.rozklad.core.journal.JournalColumn;
@@ -87,12 +88,14 @@ public class EntryBatchService {
     private final EntityManager entityManager;
     private final JsonMapper json;
     private final Clock clock;
+    private final JournalEvents events;
 
     @SuppressWarnings("java:S107") // пакет перевіряє кожну дію за всіма правилами журналу
     EntryBatchService(JournalAccess journalAccess, JournalTime time, JournalColumnRepository columns,
                       JournalEntryRepository entries, JournalMarkRepository marks, JournalLabelRepository labels,
                       JournalClientOpRepository clientOps, ContingentQueries contingent, JournalAudit audit,
-                      JournalProperties properties, EntityManager entityManager, JsonMapper json, Clock clock) {
+                      JournalProperties properties, EntityManager entityManager, JsonMapper json, Clock clock,
+                      JournalEvents events) {
         this.journalAccess = journalAccess;
         this.time = time;
         this.columns = columns;
@@ -106,6 +109,7 @@ public class EntryBatchService {
         this.entityManager = entityManager;
         this.json = json;
         this.clock = clock;
+        this.events = events;
     }
 
     /**
@@ -118,12 +122,16 @@ public class EntryBatchService {
         GradebookAccess access = journalAccess.resolveForCells(gradebookId);
         String reason = requireReason(access, request.reason());
         journalAccess.lockForWrite(gradebookId);
-        return run(access, request.ops(), Boolean.TRUE.equals(request.atomic()), request.source(), reason);
+        return run(access, request.ops(), Boolean.TRUE.equals(request.atomic()), request.source(),
+                JournalChangeSource.of(request.source()), reason);
     }
 
-    /** A batch of an already resolved caller (a restore from the history goes through here too). */
+    /**
+     * A batch of an already resolved caller (a restore from the history goes through here too). A batch that
+     * changed a cell publishes one {@code JournalEntriesChanged} with {@code changeSource}.
+     */
     EntryBatchResponse run(GradebookAccess access, List<EntryOp> ops, boolean atomic, EntrySource source,
-                           String reason) {
+                           JournalChangeSource changeSource, String reason) {
         Batch batch = load(access, ops);
         List<EntryOpResult> results = new ArrayList<>(ops.size());
         Map<UUID, EntryOpResult> appliedNow = new HashMap<>();
@@ -183,8 +191,13 @@ public class EntryBatchService {
                         ? new EntryOpResult(result.opId(), result.status(), entryByOp.get(result.opId()), null, null)
                         : result)
                 .toList();
-        long revision = applied.stream().anyMatch(a -> a.outcome().changed())
-                ? journalAccess.bumpRevision(access.gradebookId()) : access.revision();
+        List<EntryOp> changed = applied.stream().filter(a -> a.outcome().changed()).map(Applied::op).toList();
+        if (changed.isEmpty()) {
+            return new EntryBatchResponse(access.revision(), finished);
+        }
+        long revision = journalAccess.bumpRevision(access.gradebookId());
+        events.entriesChanged(access, revision, changed.stream().map(EntryOp::getColumnId).toList(),
+                changed.stream().map(EntryOp::getStudentId).toList(), changeSource);
         return new EntryBatchResponse(revision, finished);
     }
 
@@ -294,9 +307,9 @@ public class EntryBatchService {
         String overrideReason = values.overrideReason();
         if (op.has(OpField.GRADE)) {
             grade = op.getGrade();
-            if (grade != null && (grade < properties.gradeMin() || grade > properties.gradeMax())) {
-                return reject(op, JournalProblems.GRADE_OUT_OF_SCALE, "Оцінка — ціле число від %d до %d."
-                        .formatted(properties.gradeMin(), properties.gradeMax()));
+            String outOfScale = CellRules.gradeOutOfScale(grade, properties);
+            if (outOfScale != null) {
+                return reject(op, JournalProblems.GRADE_OUT_OF_SCALE, outOfScale);
             }
         }
         if (op.has(OpField.MARK_CODE)) {

@@ -1,0 +1,119 @@
+{
+  "description": "Row summaries of one student in one gradebook (core journal GradeAverages; the web grid follows the same rules). A column counts when countsInAverage, not HIDDEN and not CONTROL_PERIOD. A grade counts as itself; a mark without a grade counts by its averageMode (IGNORE: no, ZERO: 0, VALUE: numericValue). average = mean of counted values, 2 decimals HALF_UP, null when nothing counts. twos = grades <= unsatisfactoryMax in counting columns; notCertified = cells with the builtin «на» in counting columns; lastControlPeriod = grade of the КП cell with the latest date, then position.",
+  "notCertifiedMarkId": "b1000000-0000-4000-8000-000000000003",
+  "unsatisfactoryMax": 2,
+  "marks": {
+    "absent": {"id": "b1000000-0000-4000-8000-000000000001", "code": "н", "averageMode": "IGNORE", "numericValue": null},
+    "late": {"id": "b1000000-0000-4000-8000-000000000002", "code": "в", "averageMode": "IGNORE", "numericValue": null},
+    "notCertified": {"id": "b1000000-0000-4000-8000-000000000003", "code": "на", "averageMode": "ZERO", "numericValue": null},
+    "halfPoint": {"id": "c2000000-0000-4000-8000-000000000001", "code": "зп", "averageMode": "VALUE", "numericValue": "3.5"}
+  },
+  "cases": [
+    {
+      "name": "no cells",
+      "cells": [],
+      "expected": {"average": null, "gradedCount": 0, "lastControlPeriod": null, "twos": 0, "notCertified": 0}
+    },
+    {
+      "name": "plain grades",
+      "cells": [
+        {"grade": 5}, {"grade": 4}
+      ],
+      "expected": {"average": "4.50", "gradedCount": 2, "lastControlPeriod": null, "twos": 0, "notCertified": 0}
+    },
+    {
+      "name": "rounding half up to two decimals",
+      "cells": [
+        {"grade": 5}, {"grade": 5}, {"grade": 5}, {"grade": 4}, {"grade": 4}, {"grade": 4}, {"grade": 4}, {"grade": 4}
+      ],
+      "expected": {"average": "4.38", "gradedCount": 8, "lastControlPeriod": null, "twos": 0, "notCertified": 0}
+    },
+    {
+      "name": "repeating decimal rounds down",
+      "cells": [
+        {"grade": 5}, {"grade": 4}, {"grade": 4}
+      ],
+      "expected": {"average": "4.33", "gradedCount": 3, "lastControlPeriod": null, "twos": 0, "notCertified": 0}
+    },
+    {
+      "name": "absence is ignored, a grade next to it counts",
+      "cells": [
+        {"mark": "absent"}, {"grade": 4}
+      ],
+      "expected": {"average": "4.00", "gradedCount": 1, "lastControlPeriod": null, "twos": 0, "notCertified": 0}
+    },
+    {
+      "name": "only absences: no average",
+      "cells": [
+        {"mark": "absent"}, {"mark": "absent"}
+      ],
+      "expected": {"average": null, "gradedCount": 0, "lastControlPeriod": null, "twos": 0, "notCertified": 0}
+    },
+    {
+      "name": "not certified counts as zero",
+      "cells": [
+        {"mark": "notCertified"}, {"grade": 4}
+      ],
+      "expected": {"average": "2.00", "gradedCount": 2, "lastControlPeriod": null, "twos": 0, "notCertified": 1}
+    },
+    {
+      "name": "a grade with a late mark is the grade",
+      "cells": [
+        {"grade": 5, "mark": "late"}, {"grade": 3}
+      ],
+      "expected": {"average": "4.00", "gradedCount": 2, "lastControlPeriod": null, "twos": 0, "notCertified": 0}
+    },
+    {
+      "name": "a VALUE mark counts as its value",
+      "cells": [
+        {"mark": "halfPoint"}, {"grade": 5}
+      ],
+      "expected": {"average": "4.25", "gradedCount": 2, "lastControlPeriod": null, "twos": 0, "notCertified": 0}
+    },
+    {
+      "name": "a column that does not count is skipped entirely",
+      "cells": [
+        {"grade": 2, "countsInAverage": false, "kind": "CONTROL"}, {"mark": "notCertified", "countsInAverage": false, "kind": "OTHER"}, {"grade": 5}
+      ],
+      "expected": {"average": "5.00", "gradedCount": 1, "lastControlPeriod": null, "twos": 0, "notCertified": 0}
+    },
+    {
+      "name": "hidden columns are skipped, orphaned pairs count",
+      "cells": [
+        {"grade": 1, "state": "HIDDEN"}, {"grade": 3, "state": "ORPHANED"}, {"grade": 5}
+      ],
+      "expected": {"average": "4.00", "gradedCount": 2, "lastControlPeriod": null, "twos": 0, "notCertified": 0}
+    },
+    {
+      "name": "own columns count like pairs",
+      "cells": [
+        {"grade": 4, "kind": "MODULE", "date": "2026-10-15", "position": 101}, {"grade": 5, "kind": "LAB", "date": "2026-10-16", "position": 101}
+      ],
+      "expected": {"average": "4.50", "gradedCount": 2, "lastControlPeriod": null, "twos": 0, "notCertified": 0}
+    },
+    {
+      "name": "unsatisfactory grades",
+      "cells": [
+        {"grade": 2}, {"grade": 1}, {"grade": 3}
+      ],
+      "expected": {"average": "2.00", "gradedCount": 3, "lastControlPeriod": null, "twos": 2, "notCertified": 0}
+    },
+    {
+      "name": "control periods stay out of the average, the latest one is reported",
+      "cells": [
+        {"grade": 3, "kind": "CONTROL_PERIOD", "date": "2026-10-31", "position": 200},
+        {"grade": 2, "kind": "CONTROL_PERIOD", "date": "2026-12-20", "position": 200},
+        {"grade": 5, "kind": "CONTROL_PERIOD", "date": "2026-12-20", "position": 100},
+        {"grade": 4}
+      ],
+      "expected": {"average": "4.00", "gradedCount": 1, "lastControlPeriod": "2", "twos": 0, "notCertified": 0}
+    },
+    {
+      "name": "a comment or a label alone counts for nothing",
+      "cells": [
+        {"comment": "Здав пізніше"}, {"grade": 4}
+      ],
+      "expected": {"average": "4.00", "gradedCount": 1, "lastControlPeriod": null, "twos": 0, "notCertified": 0}
+    }
+  ]
+}

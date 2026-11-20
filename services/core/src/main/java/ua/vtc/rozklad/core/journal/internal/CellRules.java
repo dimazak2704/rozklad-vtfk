@@ -24,6 +24,17 @@ final class CellRules {
     }
 
     /**
+     * Why the grade is off the configured scale ({@code app.journal.grade-min..grade-max}; the college's stand sets
+     * 5, DEC-01), as the Ukrainian detail of {@code GRADE_OUT_OF_SCALE}; {@code null}: no grade or on the scale.
+     */
+    static String gradeOutOfScale(Integer grade, JournalProperties properties) {
+        if (grade == null || grade >= properties.gradeMin() && grade <= properties.gradeMax()) {
+            return null;
+        }
+        return "Оцінка — ціле число від %d до %d.".formatted(properties.gradeMin(), properties.gradeMax());
+    }
+
+    /**
      * Why the caller may not write the column now, or {@code null}: a curator reads only; a substitute writes its
      * own columns until {@code substituteDays} after the pair; orphaned and hidden columns are read-only; a LESSON
      * column opens at the start of its pair ({@code startsAt} {@code null}: no bell time, the whole day is open).

@@ -204,6 +204,6 @@ class MyGradebookControllerTest {
                 new DisciplineRef(UUID.randomUUID(), "СТП", "Сучасні технології проєктування", null), List.of(),
                 GradebookRole.OWNER, false, List.of(), 0, 0, 0, null, 3);
         return new GradebookDto(summary, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
-                List.of(), false, 3);
+                List.of(), false, 3, 2);
     }
 }

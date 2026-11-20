@@ -30,4 +30,9 @@ public interface JournalMarkRepository extends JpaRepository<JournalMark, UUID> 
 
     @Query(value = "select 1 from pg_advisory_xact_lock(hashtextextended('journal:marks', 0))", nativeQuery = true)
     Integer lockDictionary();
+
+    /** Gradebooks whose cells hold the mark. */
+    @Query(value = "select distinct e.gradebook_id from journal_entry e where e.mark_id = :markId",
+            nativeQuery = true)
+    List<UUID> findGradebooksUsing(UUID markId);
 }
