@@ -32,12 +32,6 @@ public class SignatoryService {
         this.clock = clock;
     }
 
-    /** The configured signatories of a kind in print order; empty when none were set. */
-    @Transactional(readOnly = true)
-    public List<Line> of(ReportKind kind) {
-        return sets.findById(kind.code()).map(ReportSignatorySet::getLines).orElse(List.of());
-    }
-
     @Transactional(readOnly = true)
     public SignatoriesDto get(String kind) {
         ReportKind known = known(kind);

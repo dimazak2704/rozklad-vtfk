@@ -67,10 +67,10 @@ public class GroupRosterBuilder implements ReportBuilder {
     private final CatalogQueries catalog;
     private final CalendarQueries calendar;
     private final ContingentQueries contingent;
-    private final SignatoryService signatories;
+    private final SignatoryReader signatories;
 
     public GroupRosterBuilder(CatalogQueries catalog, CalendarQueries calendar, ContingentQueries contingent,
-                              SignatoryService signatories) {
+                              SignatoryReader signatories) {
         this.catalog = catalog;
         this.calendar = calendar;
         this.contingent = contingent;

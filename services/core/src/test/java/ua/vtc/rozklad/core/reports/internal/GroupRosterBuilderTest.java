@@ -61,7 +61,7 @@ class GroupRosterBuilderTest {
     private final CatalogQueries catalog = mock(CatalogQueries.class);
     private final CalendarQueries calendar = mock(CalendarQueries.class);
     private final ContingentQueries contingent = mock(ContingentQueries.class);
-    private final SignatoryService signatories = mock(SignatoryService.class);
+    private final SignatoryReader signatories = mock(SignatoryReader.class);
     private final GroupRosterBuilder builder = new GroupRosterBuilder(catalog, calendar, contingent, signatories);
 
     @BeforeEach
