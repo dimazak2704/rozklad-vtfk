@@ -71,6 +71,10 @@ class StudentPlan:
         return names.demo_email(self.name, self.group, self.index)
 
 
+# student1 is the demo's good student: steady 4s and 5s, hardly ever absent.
+STEADY = Habits(grade_mean=4.4, grade_spread=0.5, skip_day=0.01, skip_pair=0.01, late=0.01)
+
+
 def _funding(rng: random.Random) -> str:
     roll = rng.random()
     if roll < 0.70:
@@ -105,10 +109,11 @@ def plan_group(group: GroupPlan) -> list[StudentPlan]:
         elif group.code == "3КІ1" and position == 1:
             account = "STUDENT3"
         risky = position in at_risk
+        habits = STEADY if account == "STUDENT1" else _habits(rng, risky)
         expel = first_group and position == group.size - 1
         leave = first_group and position == group.size
         result.append(StudentPlan(group.code, position, person, _funding(rng), subgroup, risky, expel, leave,
-                                  account, _habits(rng, risky)))
+                                  account, habits))
     return result
 
 

@@ -100,6 +100,8 @@ def group_names(rng: random.Random, count: int, female_share: float = 0.45) -> l
     «Кравчук О.» stay readable); raises when the lists cannot give that many."""
     if count < 0:
         raise ValueError("count must not be negative")
+    if count > len(SURNAMES) * (len(MALE_FIRST_NAMES) + len(FEMALE_FIRST_NAMES)):
+        raise ValueError(f"cannot generate {count} distinct names")
     names: list[PersonName] = []
     seen_full: set[str] = set()
     seen_short: set[tuple[str, str]] = set()

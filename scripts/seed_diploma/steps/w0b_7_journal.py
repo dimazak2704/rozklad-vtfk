@@ -8,13 +8,15 @@ the student's own level (the at-risk ones get many «н» and 2s). Only demo stu
 """
 from __future__ import annotations
 
-import random
+import hashlib
+import math
 import uuid
 from datetime import date
 
 import client
+import names
 import roster
-from run import Context, SeedError
+from framework import Context, SeedError
 
 AFTER = ("w0b_7_students",)
 
@@ -53,22 +55,30 @@ def writable_lessons(gradebook: dict, today: date) -> list[dict]:
             and date.fromisoformat(column["date"]) <= today]
 
 
+def _uniforms(key: str) -> list[float]:
+    """Eight deterministic numbers in [0, 1) from a key (a hash, not ``random.Random(str)``: a semester has tens of
+    thousands of cells and seeding a generator per cell is slow)."""
+    digest = hashlib.blake2b(f"{roster.SEED}:{key}".encode("utf-8"), digest_size=64).digest()
+    return [int.from_bytes(digest[i:i + 8], "big") / 2 ** 64 for i in range(0, 64, 8)]
+
+
 def cell(plan: roster.StudentPlan, column: dict) -> dict | None:
     """The planned value of one cell (``grade``/``markCode``), or ``None`` for an empty cell. Pure: the same
     student and pair always give the same answer; a skipped day is the same day in every discipline."""
     habits = plan.habits
-    day_rng = random.Random(f"{roster.SEED}:{plan.record_book_no}:{column['date']}")
-    if day_rng.random() < habits.skip_day:
+    if _uniforms(f"{plan.record_book_no}:{column['date']}")[0] < habits.skip_day:
         return {"markCode": ABSENT}
-    rng = random.Random(f"{roster.SEED}:{plan.record_book_no}:{column['date']}:{column.get('pair')}:{column['id']}")
-    if rng.random() < habits.skip_pair:
+    skip, late, graded, u1, u2, *_ = _uniforms(
+        f"{plan.record_book_no}:{column['date']}:{column.get('pair')}:{column['id']}")
+    if skip < habits.skip_pair:
         return {"markCode": ABSENT}
     value: dict = {}
-    if rng.random() < habits.late:
+    if late < habits.late:
         value["markCode"] = LATE
     kind = (column.get("lesson") or {}).get("lessonKind")
-    if rng.random() < GRADE_CHANCE.get(kind, DEFAULT_GRADE_CHANCE):
-        grade = round(rng.gauss(habits.grade_mean, habits.grade_spread))
+    if graded < GRADE_CHANCE.get(kind, DEFAULT_GRADE_CHANCE):
+        normal = math.sqrt(-2.0 * math.log(1.0 - u1)) * math.cos(2.0 * math.pi * u2)   # Box-Muller
+        grade = round(habits.grade_mean + habits.grade_spread * normal)
         value["grade"] = max(GRADE_MIN, min(GRADE_MAX, grade))
     return value or None
 
@@ -115,30 +125,52 @@ def send(ctx: Context, gradebook_id: str, ops: list[dict]) -> dict[str, int]:
     return counts
 
 
-def ensure_gradebooks(ctx: Context) -> None:
+def gradebooks_of(ctx: Context, group_id: str) -> list[dict]:
+    return ctx.admin.get(f"/api/admin/journal/gradebooks?semesterId={ctx.semester()['id']}&groupId={group_id}")
+
+
+def ensure_gradebooks(ctx: Context, group_ids: dict[str, str]) -> dict[str, list[dict]]:
+    """The gradebooks of every demo group; when a group has none yet, the admin creates the semester's gradebooks
+    (idempotent on the server: it adds the missing ones and syncs their columns with the timetable)."""
+    found = {code: gradebooks_of(ctx, group_id) for code, group_id in group_ids.items()}
+    if all(found.values()):
+        return found
     created = ctx.admin.post(f"/api/admin/journal/semesters/{ctx.semester()['id']}/gradebooks")
     ctx.log(f"  gradebooks of the semester: {created.get('gradebooks')}")
+    found = {code: gradebooks_of(ctx, group_id) for code, group_id in group_ids.items()}
+    empty = [code for code, summaries in found.items() if not summaries]
+    if empty:
+        raise SeedError(f"{', '.join(empty)}: немає журналів у семестрі (немає опублікованих пар?).")
+    return found
+
+
+def demo_plans(admin) -> dict[str, roster.StudentPlan]:
+    """The plans of the demo students on the server by student id, matched as the students step matches them:
+    by record book number, then by e-mail."""
+    plans_by_book = roster.by_record_book()
+    plans_by_email = {plan.email.lower(): plan for plan in plans_by_book.values()}
+    plans: dict[str, roster.StudentPlan] = {}
+    for student in client.all_pages(admin, f"/api/admin/students?q={names.DEMO_EMAIL_DOMAIN}"):
+        plan = plans_by_book.get(student.get("recordBookNo") or "")             or plans_by_email.get((student.get("email") or "").lower())
+        if plan is not None:
+            plans[student["id"]] = plan
+    return plans
 
 
 def run(ctx: Context) -> None:
-    semester = ctx.semester()
+    ctx.semester()  # fails early outside an active semester
     today = ctx.today()
-    plans_by_book = roster.by_record_book()
-    plans: dict[str, roster.StudentPlan] = {}
-    for student in client.all_pages(ctx.admin, "/api/admin/students?q=demo.rozklad.local"):
-        plan = plans_by_book.get(student.get("recordBookNo") or "")
-        if plan is not None:
-            plans[student["id"]] = plan
+    plans = demo_plans(ctx.admin)
     if not plans:
         raise SeedError("Немає демо-студентів: спершу крок w0b_7_students.")
-    ensure_gradebooks(ctx)
     groups = {group["code"]: group["id"] for group in ctx.admin.get("/api/public/groups")}
+    missing = [group.code for group in roster.GROUPS if group.code not in groups]
+    if missing:
+        raise SeedError(f"Немає груп {missing}: спершу scripts/dev-stack.sh seed.")
+    gradebooks = ensure_gradebooks(ctx, {group.code: groups[group.code] for group in roster.GROUPS})
     total: dict[str, int] = {}
     for group in roster.GROUPS:
-        summaries = ctx.admin.get(
-            f"/api/admin/journal/gradebooks?semesterId={semester['id']}&groupId={groups[group.code]}")
-        if not summaries:
-            raise SeedError(f"{group.code}: немає журналів у семестрі (немає опублікованих пар?).")
+        summaries = gradebooks[group.code]
         written = 0
         for summary in summaries:
             gradebook = ctx.admin.get(f"/api/me/journal/gradebooks/{summary['id']}")

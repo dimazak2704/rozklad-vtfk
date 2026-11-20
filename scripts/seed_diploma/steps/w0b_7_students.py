@@ -3,22 +3,21 @@
 For each group of ``roster.GROUPS``: catalog subgroups 1 and 2 when missing, the students enrolled from the
 semester start with their funding, the default subgroup of every student, the curator; then one student expelled
 and one on academic leave (4КІ1) and the demo accounts ``student1..3`` linked and checked through ``/api/me``.
-Existing data wins: a student is matched by record book number, then by e-mail, and nothing already set is
-overwritten.
+Existing data wins: a student is matched by record book number, then by e-mail, and nothing already set on a
+student is overwritten. The curators are the exception: the demo needs ``krentsin`` as the curator of 4КІ1 (ROADMAP
+§3), so a different curator of a demo group is replaced and the change is logged.
 """
 from __future__ import annotations
 
 import client
+import names
 import roster
-from run import Context, SeedError
-
-DEMO_QUERY = "demo.rozklad.local"
-
+from framework import Context, SeedError
 
 def demo_students(admin) -> dict[str, dict]:
     """Demo students on the server by record book number (and by e-mail for rows without one)."""
     found: dict[str, dict] = {}
-    for student in client.all_pages(admin, f"/api/admin/students?q={DEMO_QUERY}"):
+    for student in client.all_pages(admin, f"/api/admin/students?q={names.DEMO_EMAIL_DOMAIN}"):
         if student.get("recordBookNo"):
             found[student["recordBookNo"]] = student
         if student.get("email"):
@@ -48,14 +47,15 @@ def ensure_subgroups(ctx: Context, group_id: str, code: str, numbers: set[int]) 
 def ensure_curator(ctx: Context, group_id: str, code: str, short_name: str) -> None:
     curator = teacher_id(ctx.admin, short_name)
     group = ctx.admin.get(f"/api/admin/groups/{group_id}")
-    if (group.get("curator") or {}).get("id") == curator:
+    previous = (group.get("curator") or {}).get("id")
+    if previous == curator:
         return
     ctx.admin.put(f"/api/admin/groups/{group_id}", {
         "code": group["code"], "course": group["course"], "specialtyId": group["specialtyId"],
         "number": group["number"], "size": group["size"], "shift": group["shift"], "curatorTeacherId": curator,
         "homeRoomId": (group.get("homeRoom") or {}).get("id"), "active": group["active"],
         "version": group["version"]})
-    ctx.log(f"  {code}: curator {short_name}")
+    ctx.log(f"  {code}: curator {short_name}" + (" (replaced the previous one)" if previous else ""))
 
 
 def ensure_students(ctx: Context, group_id: str, plans: list[roster.StudentPlan],
