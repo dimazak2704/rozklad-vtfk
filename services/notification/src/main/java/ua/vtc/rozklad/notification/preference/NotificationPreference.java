@@ -227,9 +227,18 @@ public class NotificationPreference implements Persistable<UUID> {
         return copy;
     }
 
-    /** The version the client must send back; null while the account never saved. */
+    /** The row version (e-mail facade); empty while the account never saved. */
     public Optional<Long> savedVersion() {
         return isNew() ? Optional.empty() : Optional.of(version);
+    }
+
+    /**
+     * The version {@code /api/notify/preferences/me} hands out: 0 for the defaults, then one more with every save. It
+     * is the row version plus one, so a client that read the defaults cannot overwrite the first save made elsewhere
+     * (the first insert also gets row version 0).
+     */
+    public long revision() {
+        return isNew() ? 0 : version + 1;
     }
 
     public long getVersion() {

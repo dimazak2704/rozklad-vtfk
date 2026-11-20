@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -56,10 +57,24 @@ public class NotificationPreferences {
      */
     @Transactional
     public NotificationPreference update(UUID accountId, Change change, Long expectedVersion) {
+        return save(accountId, change, preference -> expectedVersion == null
+                || expectedVersion == (preference.isNew() ? 0 : preference.getVersion()));
+    }
+
+    /**
+     * Saves a change made on a page that read {@code expectedRevision} ({@link NotificationPreference#revision()}).
+     *
+     * @throws OptimisticLockingFailureException when somebody saved in between
+     */
+    @Transactional
+    public NotificationPreference updateRevision(UUID accountId, Change change, long expectedRevision) {
+        return save(accountId, change, preference -> preference.revision() == expectedRevision);
+    }
+
+    private NotificationPreference save(UUID accountId, Change change, Predicate<NotificationPreference> current) {
         NotificationPreference preference = repository.findById(accountId)
                 .orElseGet(() -> new NotificationPreference(accountId, clock.instant()));
-        long current = preference.isNew() ? 0 : preference.getVersion();
-        if (expectedVersion != null && expectedVersion != current) {
+        if (!current.test(preference)) {
             throw new OptimisticLockingFailureException("Notification settings of " + accountId + " changed");
         }
         preference.apply(change, clock.instant());

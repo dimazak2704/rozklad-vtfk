@@ -114,7 +114,8 @@ public abstract class IntegrationTest {
     void resetState() throws IOException {
         prerenderer.awaitIdle(Duration.ofSeconds(10));
         jdbc.execute("TRUNCATE chat_binding, binding_code, outbound_message, published_order, substitution_message, "
-                + "substitution_request, processed_event, email_message, email_notice, email_preference");
+                + "substitution_request, processed_event, email_message, email_notice, email_preference, "
+                + "notification_preference");
         redis.execute((RedisCallback<Void>) connection -> {
             connection.serverCommands().flushAll();
             return null;

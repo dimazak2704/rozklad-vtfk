@@ -274,7 +274,8 @@ public class EmailExpander {
         meters.counter("notification.emails", "outcome", outcome).increment();
     }
 
-    private record Selection(List<Recipient> targets, List<String> skipped, Map<UUID, NotificationPreference> settings) {
+    private record Selection(List<Recipient> targets, List<String> skipped,
+                             Map<UUID, NotificationPreference> settings) {
     }
 
     private record Settled(Optional<EmailKind> kind, List<EmailMessage> waiting) {

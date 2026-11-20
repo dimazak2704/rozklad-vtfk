@@ -121,7 +121,8 @@ public class EmailSettings {
                 "test:" + accountId + ":" + UUID.randomUUID());
     }
 
-    private View view(UUID accountId, Optional<MailRecipient> me, Set<String> tokenRoles, NotificationPreference preference) {
+    private View view(UUID accountId, Optional<MailRecipient> me, Set<String> tokenRoles,
+                      NotificationPreference preference) {
         Set<EmailAudience> audiences = audiences(me, tokenRoles);
         List<KindSetting> kinds = Arrays.stream(EmailKind.values())
                 .filter(kind -> kind.listed() && audiences.contains(kind.audience()))

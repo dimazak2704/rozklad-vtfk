@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.notification.binding.ChatBindings;
 import ua.vtc.rozklad.notification.bot.BotTexts;
@@ -39,6 +40,7 @@ public class BotMenu {
     private final Map<String, BotMenuItem> byCommand;
     private final ChatBindings bindings;
 
+    @Autowired
     public BotMenu(ObjectProvider<BotMenuItem> items, ChatBindings bindings) {
         this(items.orderedStream().toList(), bindings);
     }

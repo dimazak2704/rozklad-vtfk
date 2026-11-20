@@ -67,7 +67,7 @@ public class NotificationSettings {
                 kinds(update.kinds(), audiences));
         NotificationPreference saved;
         try {
-            saved = preferences.update(accountId, change, update.version());
+            saved = preferences.updateRevision(accountId, change, update.version());
         } catch (OptimisticLockingFailureException | DataIntegrityViolationException e) {
             // DataIntegrityViolation: two first saves of the same account raced for the primary key
             throw new ConflictException(CHANGED,
@@ -175,7 +175,7 @@ public class NotificationSettings {
                 .map(channel -> new ChannelSetting(channel, available(channel), preference.channelEnabled(channel),
                         channel != Channel.INAPP))
                 .toList();
-        return new View(preference.savedVersion().orElse(0L), channels, preference.quietHours(), kinds.stream()
+        return new View(preference.revision(), channels, preference.quietHours(), kinds.stream()
                 .map(kind -> new KindSetting(kind, Arrays.stream(Channel.values())
                         .filter(channel -> kind.rule(channel).used())
                         .map(channel -> new KindChannel(channel, preference.chosen(kind, channel),
@@ -192,7 +192,7 @@ public class NotificationSettings {
         };
     }
 
-    /** The settings page of one account; {@code version} is 0 until the account saves. */
+    /** The settings page of one account; {@code version}: 0 for the defaults, one more with every save. */
     public record View(long version, List<ChannelSetting> channels, QuietHours quietHours, List<KindSetting> kinds) {
     }
 
