@@ -1,0 +1,38 @@
+# Security matrix of core (diploma ROADMAP §5.3, checked by SecurityMatrixIT): one row per method + path
+# of the journal endpoints. Cells: 401 | 403 | pass (the security chain lets the request through).
+# '*' = a mapping without a method condition (called with GET).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/admin/journal/gradebooks,401,403,403,pass,403,403
+POST,/api/admin/journal/gradebooks/{id}/sync,401,403,403,pass,403,403
+GET,/api/admin/journal/labels,401,403,403,pass,403,403
+POST,/api/admin/journal/labels,401,403,403,pass,403,403
+DELETE,/api/admin/journal/labels/{id},401,403,403,pass,403,403
+PUT,/api/admin/journal/labels/{id},401,403,403,pass,403,403
+GET,/api/admin/journal/marks,401,403,403,pass,403,403
+POST,/api/admin/journal/marks,401,403,403,pass,403,403
+DELETE,/api/admin/journal/marks/{id},401,403,403,pass,403,403
+PUT,/api/admin/journal/marks/{id},401,403,403,pass,403,403
+POST,/api/admin/journal/semesters/{semesterId}/gradebooks,401,403,403,pass,403,403
+GET,/api/me/journal/gradebooks,401,403,pass,pass,403,403
+GET,/api/me/journal/gradebooks/{id},401,403,pass,pass,403,403
+POST,/api/me/journal/gradebooks/{id}/columns,401,403,pass,pass,403,403
+DELETE,/api/me/journal/gradebooks/{id}/columns/{columnId},401,403,pass,pass,403,403
+PUT,/api/me/journal/gradebooks/{id}/columns/{columnId},401,403,pass,pass,403,403
+POST,/api/me/journal/gradebooks/{id}/entries/batch,401,403,pass,pass,403,403
+GET,/api/me/journal/gradebooks/{id}/export.csv,401,403,pass,pass,403,403
+GET,/api/me/journal/gradebooks/{id}/history,401,403,pass,pass,403,403
+POST,/api/me/journal/gradebooks/{id}/history/{auditId}/restore,401,403,pass,pass,403,403
+GET,/api/me/journal/gradebooks/{id}/student-labels,401,403,pass,pass,403,403
+POST,/api/me/journal/gradebooks/{id}/student-labels,401,403,pass,pass,403,403
+DELETE,/api/me/journal/gradebooks/{id}/student-labels/{labelId},401,403,pass,pass,403,403
+PUT,/api/me/journal/gradebooks/{id}/student-labels/{labelId},401,403,pass,pass,403,403
+GET,/api/me/journal/gradebooks/{id}/subgroups,401,403,pass,pass,403,403
+PUT,/api/me/journal/gradebooks/{id}/subgroups,401,403,pass,pass,403,403
+GET,/api/me/journal/labels,401,403,pass,pass,403,403
+POST,/api/me/journal/labels,401,403,pass,pass,403,403
+DELETE,/api/me/journal/labels/{id},401,403,pass,pass,403,403
+PUT,/api/me/journal/labels/{id},401,403,pass,pass,403,403
+GET,/api/me/journal/marks,401,403,pass,pass,403,403
+POST,/api/me/journal/marks,401,403,pass,pass,403,403
+DELETE,/api/me/journal/marks/{id},401,403,pass,pass,403,403
+PUT,/api/me/journal/marks/{id},401,403,pass,pass,403,403

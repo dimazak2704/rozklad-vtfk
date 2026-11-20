@@ -77,6 +77,12 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  servlet:
+    # завантаження (списки груп, журнали Sheets, фото): файл до 20 МБ, увесь запит із полями до 21 МБ;
+    # більше — 413 ProblemDetail ще до контролера
+    multipart:
+      max-file-size: ${UPLOAD_MAX_FILE_SIZE:20MB}
+      max-request-size: ${UPLOAD_MAX_REQUEST_SIZE:21MB}
   security:
     oauth2:
       client:
@@ -88,6 +94,13 @@ spring:
             client-secret: ${CORE_AUTH_CLIENT_SECRET:}
             authorization-grant-type: client_credentials
             scope: accounts.manage
+          # shared.http.ServiceRestClients: виклики notification та importer токеном SERVICE_CORE. Той самий
+          # клієнт, але без scope: отримувач не зможе повторити цей токен проти API облікових записів auth
+          rozklad-core-service:
+            provider: rozklad-auth
+            client-id: ${CORE_AUTH_CLIENT_ID:rozklad-core}
+            client-secret: ${CORE_AUTH_CLIENT_SECRET:}
+            authorization-grant-type: client_credentials
         provider:
           rozklad-auth:
             # з контейнера це http://auth:8085/auth/oauth2/token; iss токена все одно публічний видавець
@@ -117,6 +130,12 @@ app:
   # dev-стенд для телефонів у локальній мережі (scripts/dev-stack.sh up --lan): https-видавець на приватній
   # IPv4-адресі не вважається production, тож час стенду дозволений
   lan-dev: ${ROZKLAD_LAN_DEV:false}
+  # інші сервіси, яких core викликає власним токеном SERVICE_CORE (shared.http.ServiceRestClients); compose
+  # задає APP_SERVICES_NOTIFICATION_URL і APP_SERVICES_IMPORTER_URL
+  services:
+    notification-url: ${NOTIFICATION_URL:http://localhost:8084}
+    importer-url: ${IMPORTER_URL:http://localhost:8083}
+    timeout: ${SERVICES_TIMEOUT:10s}
 
 management:
   endpoints:

@@ -1,0 +1,17 @@
+# Security matrix of core (diploma ROADMAP §5.3, checked by SecurityMatrixIT): one row per method + path
+# of the contingent endpoints. Cells: 401 | 403 | pass (the security chain lets the request through).
+# '*' = a mapping without a method condition (called with GET).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/admin/groups/{groupId}/student-subgroups,401,403,403,pass,403,403
+PUT,/api/admin/groups/{groupId}/student-subgroups,401,403,403,pass,403,403
+GET,/api/admin/groups/{groupId}/students,401,403,403,pass,403,403
+POST,/api/admin/groups/{groupId}/students,401,403,403,pass,403,403
+GET,/api/admin/students,401,403,403,pass,403,403
+POST,/api/admin/students,401,403,403,pass,403,403
+POST,/api/admin/students/bulk,401,403,403,pass,403,403
+DELETE,/api/admin/students/{id},401,403,403,pass,403,403
+GET,/api/admin/students/{id},401,403,403,pass,403,403
+PUT,/api/admin/students/{id},401,403,403,pass,403,403
+POST,/api/admin/students/{id}/funding,401,403,403,pass,403,403
+DELETE,/api/admin/students/{id}/funding/{fundingId},401,403,403,pass,403,403
+POST,/api/admin/students/{id}/memberships,401,403,403,pass,403,403
