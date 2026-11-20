@@ -72,6 +72,11 @@ export function invalidateFor(queryClient: QueryClient, event: ServerEvent): voi
     case 'generation.progress':
     case 'ping':
       break;
+    // події дипломних модулів: кеш оновлюють їхні власні підписники (useServerEvent), спільних ключів немає
+    case 'journal.changed':
+    case 'inbox.changed':
+    case 'documents.ready':
+      break;
   }
 }
 

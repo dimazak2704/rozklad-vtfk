@@ -1,6 +1,7 @@
 import { Search } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { navFor, type LayoutKind } from '@/app/routes';
+import { useNavContext } from '@/app/useNavContext';
 import { useScrolled } from '@/hooks/useScrolled';
 import { cn } from '@/lib/cn';
 import { useCommandStore } from '@/stores/commands';
@@ -10,6 +11,13 @@ import { SearchTrigger } from './SearchTrigger';
 import { StandTimeBadge } from './StandClock';
 import { UserMenu } from './UserMenu';
 import { Wordmark } from './Wordmark';
+
+/** Кабінет: куди веде знак і як підписано навігацію; у публічної частини кабінету немає. */
+const CABINETS = {
+  public: null,
+  teacher: { home: '/me', label: 'Кабінет викладача' },
+  student: { home: '/s', label: 'Кабінет студента' },
+} as const;
 
 const LINK = cn(
   'nav-link relative inline-flex h-10 items-center rounded-control px-3 text-ui whitespace-nowrap transition-colors duration-150',
@@ -44,8 +52,9 @@ function HeaderLink({ to, label, active }: { to: string; label: string; active: 
  * після прокрутки. Вужче за 1024 px — знак, назва, пошук іконкою; розділи — у нижній панелі.
  * Теми й парності в шапці немає: тема — у підвалі й меню користувача, парність — один раз на сторінці.
  */
-export function PublicHeader({ layout = 'public' }: { layout?: Extract<LayoutKind, 'public' | 'teacher'> }) {
-  const nav = navFor(layout).filter((route) => route.nav.header);
+export function PublicHeader({ layout = 'public' }: { layout?: Extract<LayoutKind, 'public' | 'teacher' | 'student'> }) {
+  const nav = navFor(layout, useNavContext()).filter((route) => route.nav.header);
+  const cabinet = CABINETS[layout];
   const { pathname } = useLocation();
   const activeId = activeNavId(nav, pathname);
   const scrolled = useScrolled();
@@ -60,15 +69,15 @@ export function PublicHeader({ layout = 'public' }: { layout?: Extract<LayoutKin
       )}
     >
       <div className="mx-auto flex h-(--header-height) w-full max-w-[calc(76rem+2*var(--page-gutter))] items-center gap-2 px-(--page-gutter)">
-        <Wordmark to={layout === 'teacher' ? '/me' : '/'} className="-ms-1 px-1" />
-        <nav aria-label={layout === 'teacher' ? 'Кабінет викладача' : 'Розділи сайту'} className="ms-6 hidden lg:block">
+        <Wordmark to={cabinet?.home ?? '/'} className="-ms-1 px-1" />
+        <nav aria-label={cabinet?.label ?? 'Розділи сайту'} className="ms-6 hidden lg:block">
           <ul className="flex items-center gap-1">
             {nav.map((route) => (
               <li key={route.id}>
                 <HeaderLink to={route.path} label={route.nav.label} active={route.id === activeId} />
               </li>
             ))}
-            {layout === 'teacher' ? (
+            {cabinet ? (
               <li>
                 <HeaderLink to="/" label="Розклад коледжу" active={false} />
               </li>

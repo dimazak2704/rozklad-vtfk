@@ -29,16 +29,24 @@ export interface EventStreamState {
   failures: number;
 }
 
-const KNOWN_EVENTS: ReadonlySet<string> = new Set<ServerEventType>([
-  'change.updated',
-  'absence.created',
-  'absence.updated',
-  'generation.progress',
-  'generation.completed',
-  'order.published',
-  'schedule.changed',
-  'ping',
-]);
+/**
+ * Події, які знає клієнт. Record за всіма ключами `ServerEventMap`: нова подія в типах без рядка тут не
+ * скомпілюється, тож `useServerEvent` для неї не мовчатиме.
+ */
+const KNOWN_EVENT_FLAGS: Record<ServerEventType, true> = {
+  'change.updated': true,
+  'absence.created': true,
+  'absence.updated': true,
+  'generation.progress': true,
+  'generation.completed': true,
+  'order.published': true,
+  'schedule.changed': true,
+  'journal.changed': true,
+  'inbox.changed': true,
+  'documents.ready': true,
+  ping: true,
+};
+const KNOWN_EVENTS: ReadonlySet<string> = new Set(Object.keys(KNOWN_EVENT_FLAGS));
 
 function toServerEvent(message: SseMessage): ServerEvent | null {
   if (!KNOWN_EVENTS.has(message.event)) return null;

@@ -95,8 +95,9 @@ function forgetRejectedToken(): Promise<void> {
   return Promise.all([userManager.removeUser().catch(() => undefined), dropAuthorizedCopies()]).then(() => undefined);
 }
 
+/** Розділи, що потребують входу: панель диспетчера, кабінет викладача (`/me`) і кабінет студента (`/s`). */
 function isProtected(path: string): boolean {
-  return path.startsWith('/admin') || path.startsWith('/me');
+  return path.startsWith('/admin') || path.startsWith('/me') || path === '/s' || path.startsWith('/s/');
 }
 
 /** Корінь застосунку: усе, що потрібне на кожній сторінці й залежить від роутера. */

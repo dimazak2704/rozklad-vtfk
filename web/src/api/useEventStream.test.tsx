@@ -70,6 +70,28 @@ describe('useEventStream', () => {
     vi.useRealTimers();
   });
 
+  it('події дипломних модулів (журнал, сповіщення, документи) доходять із даними, невідома подія — ні', async () => {
+    const server = installFakeServer();
+    const events: ServerEvent[] = [];
+    const { unmount } = renderHook(() => useEventStream({ onEvent: (e) => events.push(e), stallTimeoutMs: NO_STALL }));
+    await flush();
+
+    server.live()[0]?.push(
+      'event: journal.changed\ndata: {"gradebookId":"g1","revision":7}\n\n' +
+        'event: inbox.changed\ndata: {"unread":3}\n\n' +
+        'event: documents.ready\ndata: {"jobId":"j1"}\n\n' +
+        'event: something.else\ndata: {}\n\n',
+    );
+    await flush();
+
+    expect(events).toEqual([
+      { type: 'journal.changed', data: { gradebookId: 'g1', revision: 7 }, id: undefined },
+      { type: 'inbox.changed', data: { unread: 3 }, id: undefined },
+      { type: 'documents.ready', data: { jobId: 'j1' }, id: undefined },
+    ]);
+    unmount();
+  });
+
   it('подія «online» під час відкритого потоку лишає рівно один потік і кожну подію доставляє один раз', async () => {
     const server = installFakeServer();
     const events: ServerEvent[] = [];

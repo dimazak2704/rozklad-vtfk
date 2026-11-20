@@ -39,6 +39,14 @@ describe('routeForPath', () => {
     expect(routeForPath('/admin/orders', ROUTES)?.id).toBe('orders');
     expect(routeForPath('/admin/orders/extra', ROUTES)).toBeUndefined();
   });
+
+  it('сталий шлях виграє в шаблону, хоч би який файл маршрутів ішов першим', () => {
+    const gradebook = route('gradebook', '/me/journal/:gradebookId');
+    const settings = route('settings', '/me/journal/settings');
+    expect(routeForPath('/me/journal/settings', [gradebook, settings])?.id).toBe('settings');
+    expect(routeForPath('/me/journal/settings', [settings, gradebook])?.id).toBe('settings');
+    expect(routeForPath('/me/journal/42', [settings, gradebook])?.id).toBe('gradebook');
+  });
 });
 
 describe('installRoutePrefetch', () => {

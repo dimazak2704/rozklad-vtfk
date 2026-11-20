@@ -1,15 +1,17 @@
 import { Link, useLocation } from 'react-router';
 import { navFor, type LayoutKind } from '@/app/routes';
+import { useNavContext } from '@/app/useNavContext';
 import { cn } from '@/lib/cn';
 import { activeNavId } from './activeSection';
 
 /**
- * Нижні вкладки на телефоні й планшеті (< 1024 px): три розділи сайту або кабінету. Суцільне полотно
+ * Нижні вкладки на телефоні й планшеті (< 1024 px): розділи сайту, кабінету викладача чи студента
+ * (`nav.tab: 'primary'` у реєстрі, з урахуванням ролей і `nav.when`). Суцільне полотно
  * з лінією згори, без розмиття. Іконка 22 px і підпис; активна — акцентом. Рівно одна має aria-current.
  * Пошук — у шапці (іконка), а не окремою вкладкою.
  */
-export function BottomTabBar({ layout }: { layout: Extract<LayoutKind, 'public' | 'teacher'> }) {
-  const tabs = navFor(layout).filter((route) => route.nav.tab);
+export function BottomTabBar({ layout }: { layout: Extract<LayoutKind, 'public' | 'teacher' | 'student'> }) {
+  const tabs = navFor(layout, useNavContext()).filter((route) => route.nav.tab === 'primary');
   const { pathname } = useLocation();
   const activeId = activeNavId(tabs, pathname);
 

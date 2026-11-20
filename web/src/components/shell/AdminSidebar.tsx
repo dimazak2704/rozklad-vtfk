@@ -2,6 +2,7 @@ import { ChevronDown, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation, useMatch } from 'react-router';
 import { navFor, type AppRoute, type NavMeta } from '@/app/routes';
+import { useNavContext } from '@/app/useNavContext';
 import { cn } from '@/lib/cn';
 import { IconButton } from '../ui/IconButton';
 import { Tooltip } from '../ui/Tooltip';
@@ -104,7 +105,7 @@ function NavItem({
  * тонування й вага, без лічильників; лише крапка біля «Замін», коли щось чекає рішення. Унизу — користувач.
  */
 export function AdminSidebar({ collapsed, onToggleCollapsed, onNavigate, counts, showUser = false, className }: AdminSidebarProps) {
-  const items = navFor('admin').filter((item) => item.nav.sidebar !== false);
+  const items = navFor('admin', useNavContext()).filter((item) => item.nav.sidebar !== false);
   const daily = items.filter((item) => item.nav.section !== 'Планування');
   const planning = items.filter((item) => item.nav.section === 'Планування');
   const { pathname } = useLocation();

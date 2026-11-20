@@ -42,6 +42,19 @@ describe('UnauthorizedRedirect', () => {
     window.sessionStorage.clear();
   });
 
+  it('кабінет студента (/s) теж захищений: 401 веде на вхід із returnTo цієї сторінки', async () => {
+    renderAt('/s/grades');
+    act(() => mocks.handler?.(new ApiError({ status: 401, title: 'Потрібна автентифікація' })));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/login?returnTo=%2Fs%2Fgrades'));
+  });
+
+  it('публічна адреса, що лише починається на «/s» не вважається кабінетом', async () => {
+    renderAt('/sitemap');
+    act(() => mocks.handler?.(new ApiError({ status: 401, title: 'Потрібна автентифікація' })));
+    await waitFor(() => expect(mocks.removeUser).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('location')).toHaveTextContent('/sitemap');
+  });
+
   it('забуває відхилений токен один раз і веде на вхід зі сторінкою повернення', async () => {
     renderAt('/admin/changes?date=2026-10-19');
     const error = new ApiError({ status: 401, title: 'Потрібна автентифікація' });

@@ -5,7 +5,7 @@ import { renderWithProviders } from '@/test/render';
 import { CommandPalette } from './CommandPalette';
 
 // гість: сторінки панелі в палітрі не потрібні, а провайдер входу в тесті не піднімаємо
-vi.mock('@/auth/useCurrentUser', () => ({ useCurrentUser: () => ({ hasRole: () => false }) }));
+vi.mock('@/auth/useCurrentUser', () => ({ useCurrentUser: () => ({ roles: [], hasRole: () => false }) }));
 
 afterEach(() => useCommandStore.getState().setOpen(false));
 
