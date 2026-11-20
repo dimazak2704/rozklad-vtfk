@@ -57,6 +57,9 @@ scripts/dev-stack.sh down               # stop the app services (infra and data 
 scripts/dev-stack.sh down --all         # stop everything; data stays in the Docker volumes
 scripts/dev-stack.sh reset-data --yes   # empty the four app databases, queues and Redis (accounts stay)
 scripts/dev-stack.sh reset-auth --yes   # drop the auth database; the next `up` creates the demo accounts again
+scripts/dev-stack.sh config             # compose project, image tag and network of this checkout («Diploma stand»)
+scripts/dev-stack.sh prune              # dangling images + build cache older than 24 h; never volumes
+scripts/dev-stack.sh seed-diploma       # synthetic diploma demo data (scripts/seed_diploma/run.py, from wave 0b)
 ```
 
 A fresh demo database: `reset-data --yes`, `up --no-build`, `seed` (a living one: §5, «A living stand»).
@@ -116,6 +119,70 @@ names the issuer `http://localhost:8088/auth` and that an authorize request with
 `/auth/login`. It removes containers of services that are no longer in the compose files. A volume created
 before the sign-in service may still hold the unused database of the former identity provider; the command
 that drops it is in `docs/CHANGELOG-CONTRACTS.md` (entry «Sign-in service only»).
+
+### Diploma stand
+
+The diploma branch (`diploma`, worktree `rozklad-diploma`) runs as its own compose project next to the
+coursework stand, so the diploma never writes into the coursework databases or replaces its images.
+
+| | Coursework stand | Diploma stand |
+|---|---|---|
+| Compose project | `rozklad` (the default) | `rozklad-diploma` |
+| Containers | `rozklad-<service>-1` | `rozklad-diploma-<service>-1` |
+| Network | `rozklad_default`, 172.29.0.0/16, ip_range 172.29.1.0/24 | `rozklad-diploma_default`, 172.30.0.0/16, ip_range 172.30.1.0/24 |
+| Volumes | `rozklad_pgdata`, `rozklad_rabbitdata`, `rozklad_redisdata`, `rozklad_caddy_lan_*` | `rozklad-diploma_*` |
+| Images | `rozklad/<service>:dev` | `rozklad/<service>:diploma` |
+| Ports | 8088, 8080, 8081–8086, 5433, … | the same: only one stand runs at a time |
+
+Why a second subnet and image tag: `docker compose stop` keeps the network of a stopped stand, and Docker refuses
+a second network whose pool overlaps it; with one image tag a diploma build would replace the images the
+coursework stand starts with `--no-build`. 172.30.0.0/16 was free on this PC (checked with
+`docker network inspect` over all networks on 2026-11-20: the others use 172.17–172.29); if it is ever taken,
+use the next free /16 in all three variables.
+
+The project comes from `ROZKLAD_PROJECT` in the shell, else from `.env`, else `rozklad`. The diploma worktree's
+`.env` (gitignored) is a copy of the coursework `.env` plus:
+
+```bash
+ROZKLAD_PROJECT=rozklad-diploma
+ROZKLAD_IMAGE_TAG=diploma
+ROZKLAD_SUBNET=172.30.0.0/16
+ROZKLAD_IP_RANGE=172.30.1.0/24
+ROZKLAD_GATEWAY=172.30.0.1
+APP_JOURNAL_GRADE_MAX=5             # the college grades on 5 points
+APP_AI_DEMO_FALLBACK=true           # no API key: labelled demo AI answers
+TELEGRAM_CHAT_ALLOWLIST=<owner chat id>[,<test group id>]   # the stand messages only these chats
+```
+
+`scripts/dev-stack.sh config` prints the project, image tag and network a checkout uses (and the network as
+Docker has it now). Guards in the script:
+
+* On branch `diploma` or `lane/*` with the project `rozklad` every command except `config` and `prune` refuses
+  («курсові томи належать курсовому стенду»): a diploma checkout without its `.env` never touches the
+  coursework data.
+* A project other than `rozklad` must also set its own image tag (not `dev`) and subnet (not 172.29.0.0/16).
+* `up` refuses while another `rozklad*` project has running containers and prints the command that stops it,
+  for example `docker compose -p rozklad stop` (containers stop, volumes and data stay).
+* `reset-data` and `reset-auth` print the project first.
+
+Switching stands:
+
+```bash
+docker compose -p rozklad stop                      # the coursework stand; never `down -v`, never `volume prune`
+scripts/dev-stack.sh up --no-telegram               # in rozklad-diploma: build, start, wait, then `prune`
+scripts/dev-stack.sh seed                           # coursework reference data (groups, teachers, timetable)
+scripts/dev-stack.sh seed-diploma                   # synthetic diploma data (from wave 0b; until then it says so)
+scripts/dev-stack.sh down --all                     # stop the diploma stand, data stays
+```
+
+`prune` (also run at the end of every building `up`) removes dangling images and build cache older than 24 h;
+it never removes volumes. Telegram on the diploma stand only while the coursework stand is stopped (one token =
+one poller), and with `TELEGRAM_CHAT_ALLOWLIST` set. The compose file pre-declares the diploma variables
+(`APP_JOURNAL_GRADE_MAX`, `APP_SERVICES_NOTIFICATION_URL`, `APP_SERVICES_IMPORTER_URL`, `AVATAR_URL_KEY` for core,
+`AVATAR_URL_KEY` for auth, `APP_AI_DEMO_FALLBACK` for importer, `TELEGRAM_CHAT_ALLOWLIST` for notification).
+All but the two service URLs are declared without a value: a container gets them only when the shell or `.env`
+sets them, so the code defaults stay otherwise. Unset, `docker compose -p rozklad config` renders the coursework
+stand as before plus these names (`null`) and the two in-network service URLs of core.
 
 ## 4. Demo users (test credentials)
 
