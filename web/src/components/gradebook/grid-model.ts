@@ -19,7 +19,7 @@ import type {
   StudentRef,
   Uuid,
 } from '@/api/types';
-import { compareIsoDates, formatNumericDate, formatWeekdayDate, timeToMinutes, type KyivClock } from '@/lib/date';
+import { compareIsoDates, formatInstantTime, formatNumericDate, formatWeekdayDate, timeToMinutes, todayInKyiv, type KyivClock } from '@/lib/date';
 import { CHANGE_KIND_LABEL } from '@/lib/labels';
 
 // ───────────────────────── Підписи ─────────────────────────
@@ -321,4 +321,33 @@ export function initialColumn(columns: readonly GradebookColumnDto[], clock: Pic
     if (column.kind === 'LESSON' && !isFutureColumn(column, clock)) return index;
   }
   return 0;
+}
+
+// ───────────────────────── Підписи для діалогів ─────────────────────────
+
+/** «Студент01 І., 01.09 пара 1» за id стовпця й студента (для конфліктів, відмов, аудиту). */
+export function cellCaption(gradebook: Pick<GradebookDto, 'columns' | 'students'>, columnId: Uuid, studentId: Uuid): string {
+  const column = gradebook.columns.find((c) => c.id === columnId);
+  const row = gradebook.students.find((s) => s.student.id === studentId);
+  const who = row ? studentShort(row.student) : 'Студент';
+  return column ? `${who}, ${columnLabel(column)}` : who;
+}
+
+/** Коли сталася подія: сьогодні — «о 10:12», інакше — «14.11 о 10:12» (UI.md «Dated audit lines»). */
+export function auditMoment(instant: string, today: IsoDate): string {
+  const day = todayInKyiv(new Date(instant));
+  const time = formatInstantTime(instant);
+  return day === today ? `о ${time}` : `${shortDate(day)} о ${time}`;
+}
+
+// ───────────────────────── Друк ─────────────────────────
+
+/** Скільки стовпців на аркуші A4 альбомно поруч зі стовпцем імен (≈ 9 мм на стовпець). */
+export const PRINT_COLUMNS_PER_PAGE = 25;
+
+/** Стовпці частинами по аркушу: кожна частина — окрема таблиця з іменами. */
+export function printChunks<T>(columns: readonly T[], size = PRINT_COLUMNS_PER_PAGE): T[][] {
+  const chunks: T[][] = [];
+  for (let start = 0; start < columns.length; start += size) chunks.push(columns.slice(start, start + size));
+  return chunks;
 }

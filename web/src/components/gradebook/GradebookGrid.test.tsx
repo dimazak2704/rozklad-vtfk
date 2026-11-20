@@ -1,10 +1,10 @@
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { GradebookDto, GradebookLabelDto } from '@/api/types';
 import { renderWithProviders } from '@/test/render';
 import { TEST_MARK_ABSENT, TEST_MARK_LATE, testColumn, testEntry, testGradebook, testStudent } from '@/test/gradebook';
-import { GradebookGrid } from './GradebookGrid';
+import { GradebookGrid, type GridWriteRequest } from './GradebookGrid';
 import { GradebookLegend } from './GradebookLegend';
 import { gridColumns, gridStudents, legendOf } from './grid-model';
 
@@ -199,5 +199,153 @@ describe('GradebookGrid: 25 × 80', () => {
   it('до 60 стовпців віртуалізації немає: усі стовпці в DOM', () => {
     renderGrid(testGradebook({ students: 2, columns: 60 }));
     expect(within(screen.getByRole('grid')).getAllByRole('button')).toHaveLength(60);
+  });
+});
+
+describe('GradebookGrid: редагування як у таблицях', () => {
+  function renderEditable(gradebook: GradebookDto = testGradebook({ entries: [testEntry(2, 0, { grade: 7 })] })) {
+    const onWrite = vi.fn<(request: GridWriteRequest) => void>();
+    const onComment = vi.fn();
+    renderWithProviders(
+      <GradebookGrid
+        gradebook={gradebook}
+        columns={gridColumns(gradebook.columns, 0)}
+        students={gridStudents(gradebook.students, 0)}
+        clock={CLOCK}
+        label="Журнал: СТП, 4КІ1"
+        editing={{ pendingKeys: new Set(), failedKeys: new Set(['col-2:student-1']), onWrite, onComment }}
+      />,
+    );
+    return { onWrite, onComment, grid: screen.getByRole('grid') };
+  }
+  const editor = () => screen.getByRole('combobox');
+  const lastRequest = (spy: ReturnType<typeof vi.fn>) => spy.mock.calls.at(-1)?.[0] as GridWriteRequest;
+
+  it('цифра починає редагування з неї, Enter записує й веде вниз; Esc скасовує; Tab — праворуч', async () => {
+    const user = userEvent.setup();
+    const { onWrite, grid } = renderEditable();
+    expect(grid).not.toHaveAttribute('aria-readonly');
+    expect(grid).toHaveAttribute('aria-multiselectable', 'true');
+    await user.tab();
+    await user.keyboard('9');
+    expect(editor()).toHaveValue('9');
+    expect(editor()).toHaveAccessibleName('Студент01 І., 03.09 пара 1: оцінка й позначка');
+    await user.keyboard('{Enter}');
+    expect(lastRequest(onWrite).changes).toEqual([{ columnId: 'col-2', studentId: 'student-0', patch: { grade: 9, markCode: null } }]);
+    expect(lastRequest(onWrite).label).toBe('Студент01 І. П., 03.09 пара 1: 9');
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(focused()).toHaveAccessibleName(/^Студент02 І., 03.09/);
+
+    await user.keyboard('5{Escape}');
+    expect(onWrite).toHaveBeenCalledTimes(1);
+    expect(focused()).toHaveAccessibleName(/^Студент02 І., 03.09/);
+
+    await user.keyboard('н{Tab}');
+    expect(lastRequest(onWrite).changes).toEqual([{ columnId: 'col-2', studentId: 'student-1', patch: { grade: null, markCode: 'н' } }]);
+    expect(focused()).toHaveAccessibleName(/^Студент02 І., 04.09/);
+  });
+
+  it('F2 і Enter відкривають наявне значення; стрілки тоді рухають курсор, а не клітинку', async () => {
+    const user = userEvent.setup();
+    const { onWrite } = renderEditable();
+    await user.tab();
+    await user.keyboard('{F2}');
+    expect(editor()).toHaveValue('7');
+    await user.keyboard('{ArrowLeft}{ArrowRight} в{Enter}');
+    expect(lastRequest(onWrite).changes).toEqual([{ columnId: 'col-2', studentId: 'student-0', patch: { grade: 7, markCode: 'в' } }]);
+    // почали друкувати — стрілка записує й рухає
+    await user.keyboard('{ArrowUp}8{ArrowRight}');
+    expect(lastRequest(onWrite).changes).toEqual([{ columnId: 'col-2', studentId: 'student-0', patch: { grade: 8, markCode: null } }]);
+    expect(focused()).toHaveAccessibleName(/^Студент01 І., 04.09/);
+  });
+
+  it('підказки позначок: «Н» = «н», стрілкою — інша позначка; невідома — помилка, редактор лишається', async () => {
+    const user = userEvent.setup();
+    const gradebook = testGradebook();
+    gradebook.marks = [...gradebook.marks, { ...TEST_MARK_ABSENT, id: 'mark-na', code: 'на', meaning: 'Не атестований', position: 3 }];
+    const { onWrite } = renderEditable(gradebook);
+    await user.tab();
+    await user.keyboard('5Н');
+    const list = screen.getByRole('listbox', { name: 'Позначки' });
+    expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual(['нВідсутній на парі', 'наНе атестований']);
+    expect(within(list).getByRole('option', { selected: true })).toHaveTextContent('нВідсутній на парі');
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(lastRequest(onWrite).changes).toEqual([{ columnId: 'col-2', studentId: 'student-0', patch: { grade: 5, markCode: 'на' } }]);
+
+    await user.keyboard('ж{Enter}');
+    expect(screen.getByRole('alert')).toHaveTextContent('Позначки «ж» немає в довіднику.');
+    expect(editor()).toHaveAttribute('aria-invalid', 'true');
+    expect(onWrite).toHaveBeenCalledTimes(1);
+  });
+
+  it('у стовпець, куди писати не можна, редагування не починається, а причина видна під сіткою', async () => {
+    const user = userEvent.setup();
+    const gradebook = testGradebook();
+    gradebook.columns[2] = testColumn(2, { state: 'ORPHANED', writable: false, readOnlyReason: 'COLUMN_ORPHANED' });
+    const { onWrite } = renderEditable(gradebook);
+    await user.tab();
+    expect(focused()).toHaveAttribute('aria-readonly', 'true');
+    await user.keyboard('5');
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Пари вже немає в розкладі');
+    expect(onWrite).not.toHaveBeenCalled();
+  });
+
+  it('Shift+стрілки виділяють; Ctrl+D заповнює вниз; Delete очищує виділення одним пакетом', async () => {
+    const user = userEvent.setup();
+    const gradebook = testGradebook({ entries: [testEntry(0, 0, { grade: 10 }), testEntry(0, 1, { grade: 4, comment: 'х' })] });
+    const { onWrite, grid } = renderEditable(gradebook);
+    await user.click(within(grid).getByRole('gridcell', { name: /^Студент01 І., 01.09/ }));
+    await user.keyboard('{Shift>}{ArrowDown}{ArrowDown}{/Shift}');
+    expect(within(grid).getAllByRole('gridcell', { selected: true }).map((c) => c.getAttribute('data-pos'))).toEqual(['1:0', '2:0', '3:0']);
+    expect(screen.getByText(/^Виділено 3 клітинки/)).toBeInTheDocument();
+
+    await user.keyboard('{Control>}d{/Control}');
+    expect(lastRequest(onWrite).label).toBe('Заповнено вниз 2 клітинки');
+    expect(lastRequest(onWrite).changes).toEqual([
+      { columnId: 'col-0', studentId: 'student-1', patch: { grade: 10, markCode: null } },
+      { columnId: 'col-0', studentId: 'student-2', patch: { grade: 10, markCode: null } },
+    ]);
+
+    await user.keyboard('{Delete}');
+    expect(lastRequest(onWrite).changes).toEqual([
+      { columnId: 'col-0', studentId: 'student-0', patch: { grade: null, markCode: null } },
+      { columnId: 'col-0', studentId: 'student-1', patch: { grade: null, markCode: null } },
+    ]);
+    // Esc знімає виділення
+    await user.keyboard('{Escape}');
+    expect(within(grid).getAllByRole('gridcell', { selected: true })).toHaveLength(1);
+  });
+
+  it('Ctrl+C — TSV виділення; Ctrl+V вставляє прямокутник одним пакетом і виділяє вставлене', async () => {
+    const user = userEvent.setup();
+    const gradebook = testGradebook({ entries: [testEntry(0, 0, { grade: 8, markId: TEST_MARK_LATE.id }), testEntry(1, 0, { markId: TEST_MARK_ABSENT.id })] });
+    const { onWrite, grid } = renderEditable(gradebook);
+    await user.click(within(grid).getByRole('gridcell', { name: /^Студент01 І., 01.09/ }));
+    await user.keyboard('{Shift>}{ArrowRight}{ArrowDown}{/Shift}');
+    // буфер обміну jsdom: подія copy з даними, як її шле браузер на Ctrl+C
+    const clipboard = new Map<string, string>();
+    fireEvent.copy(focused(), { clipboardData: { setData: (type: string, value: string) => clipboard.set(type, value), getData: (type: string) => clipboard.get(type) ?? '' } });
+    expect(clipboard.get('text/plain')).toBe('8 в\tн\n\t');
+
+    await user.click(within(grid).getByRole('gridcell', { name: /^Студент02 І., 02.09/ }));
+    await user.paste('5\tн\r\n7\tx\r\n');
+    const request = lastRequest(onWrite);
+    expect(request.source).toBe('PASTE');
+    expect(request.changes).toHaveLength(3);
+    expect(request.problems.map((p) => [p.cell, p.text])).toEqual([['Студент03 І., 03.09 пара 1', 'x']]);
+    expect(within(grid).getAllByRole('gridcell', { selected: true }).map((c) => c.getAttribute('data-pos'))).toEqual(['2:1', '2:2', '3:1', '3:2']);
+  });
+
+  it('протягування мишею виділяє прямокутник; Shift+F2 — коментар; відхилена клітинка позначена', async () => {
+    const user = userEvent.setup();
+    const { grid, onComment } = renderEditable();
+    const from = within(grid).getByRole('gridcell', { name: /^Студент01 І., 01.09/ });
+    const to = within(grid).getByRole('gridcell', { name: /^Студент02 І., 02.09/ });
+    await user.pointer([{ keys: '[MouseLeft>]', target: from }, { target: to }, { keys: '[/MouseLeft]' }]);
+    expect(within(grid).getAllByRole('gridcell', { selected: true })).toHaveLength(4);
+    await user.keyboard('{Shift>}{F2}{/Shift}');
+    expect(onComment).toHaveBeenCalledTimes(1);
+    expect(within(grid).getByRole('gridcell', { name: /^Студент02 І., 03.09/ })).toHaveAttribute('aria-invalid', 'true');
   });
 });

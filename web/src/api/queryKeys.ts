@@ -111,6 +111,10 @@ export const qk = {
     detail: (id: Uuid) => ['gradebook', 'detail', id] as const,
     history: (id: Uuid, params?: Params) => ['gradebook', 'history', id, clean(params)] as const,
     subgroups: (id: Uuid) => ['gradebook', 'subgroups', id] as const,
+    /** Позначки й мітки, які бачить викладач: коледжу й свої (`/me/journal/marks`, `/labels`). */
+    marks: () => ['gradebook', 'marks'] as const,
+    labels: () => ['gradebook', 'labels'] as const,
+    studentLabels: (id: Uuid) => ['gradebook', 'student-labels', id] as const,
   },
   /** Контингент: студенти, членство в групах, поділ на підгрупи. */
   contingent: {

@@ -1,0 +1,65 @@
+import { History, MessageSquare, Redo2, Undo2 } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Button, IconButton, MoreMenu, type MoreMenuItem } from '@/components/ui';
+
+export interface GradebookToolbarProps {
+  /** Підпис останньої дії, яку скасує Ctrl+Z; null — нема що скасовувати. */
+  undoLabel: string | null;
+  redoLabel: string | null;
+  onUndo: () => void;
+  onRedo: () => void;
+  /** Коментар до виділення; вимкнено, якщо клітинки не вибрано чи в них писати не можна. */
+  onComment: (() => void) | null;
+  /** Історія клітинки у фокусі. */
+  onHistory: (() => void) | null;
+  /** Меню міток (LabelMenu). */
+  labels: ReactNode;
+  /** Пункти «⋯»: стовпці, експорт, друк, налаштування. */
+  more: readonly MoreMenuItem[];
+  /** Що зараз записується: «Зберігаємо…» поруч із кнопками. */
+  status: string | null;
+}
+
+/**
+ * Дії над сіткою журналу: скасувати й повернути, коментар, мітка, історія клітинки; решта — у «⋯». Кожна
+ * кнопка має клавішу (Ctrl+Z, Ctrl+Y, Shift+F2), підказка її називає.
+ */
+export function GradebookToolbar({ undoLabel, redoLabel, onUndo, onRedo, onComment, onHistory, labels, more, status }: GradebookToolbarProps) {
+  return (
+    <div role="toolbar" aria-label="Дії з журналом" className="flex flex-wrap items-center gap-2">
+      <IconButton
+        label={undoLabel ? `Скасувати: ${undoLabel}` : 'Нема що скасовувати'}
+        icon={<Undo2 aria-hidden="true" className="size-4" />}
+        shortcut="mod+z"
+        size="sm"
+        disabled={!undoLabel}
+        onClick={onUndo}
+      />
+      <IconButton
+        label={redoLabel ? `Повернути: ${redoLabel}` : 'Нема що повертати'}
+        icon={<Redo2 aria-hidden="true" className="size-4" />}
+        shortcut="mod+y"
+        size="sm"
+        disabled={!redoLabel}
+        onClick={onRedo}
+      />
+      <span aria-hidden="true" className="mx-1 h-5 w-px bg-[var(--border-color-separator)]" />
+      <Button size="sm" variant="secondary" disabled={!onComment} onClick={onComment ?? undefined}>
+        <MessageSquare aria-hidden="true" className="size-4" />
+        Коментар
+      </Button>
+      {labels}
+      <IconButton
+        label="Історія клітинки"
+        icon={<History aria-hidden="true" className="size-4" />}
+        size="sm"
+        disabled={!onHistory}
+        onClick={onHistory ?? undefined}
+      />
+      <span role="status" aria-live="polite" className="ms-1 text-caption text-secondary">
+        {status}
+      </span>
+      <MoreMenu items={more} label="Ще дії з журналом" className="ms-auto" />
+    </div>
+  );
+}

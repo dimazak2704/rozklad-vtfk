@@ -219,6 +219,27 @@ export const ROUTES: readonly AppRoute[] = [
     nav: { label: 'Журнал', icon: NotebookTabs, order: 1.5, tab: true, header: true, keywords: ['оцінки', 'журнал оцінок', 'пропуски'] },
   },
   {
+    id: 'me-journal-settings',
+    parent: 'me-journal',
+    path: '/me/journal/settings',
+    title: 'Мої позначки й мітки',
+    description: 'Власні позначки й мітки журналу; позначки й мітки коледжу — для довідки.',
+    layout: 'teacher',
+    roles: TEACHER_ROLES,
+    page: () => import('@/pages/teacher/GradebookSettingsPage'),
+  },
+  {
+    id: 'me-journal-print',
+    parent: 'me-journal-gradebook',
+    path: '/me/journal/:gradebookId/print',
+    title: 'Друк журналу',
+    description: 'Журнал групи на аркушах A4 альбомно.',
+    // без оболонки: друкується лише журнал; вхід перевіряє сама сторінка (RoleGate)
+    layout: 'bare',
+    roles: TEACHER_ROLES,
+    page: () => import('@/pages/teacher/GradebookPrintPage'),
+  },
+  {
     id: 'me-journal-gradebook',
     parent: 'me-journal',
     path: '/me/journal/:gradebookId',

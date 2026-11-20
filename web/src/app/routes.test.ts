@@ -30,4 +30,10 @@ describe('макети маршрутів', () => {
     expect(routeById('me-journal-gradebook')).toMatchObject({ path: '/me/journal/:gradebookId', layout: 'teacher', parent: 'me-journal' });
     expect(routeById('me-journal-gradebook')?.nav).toBeUndefined();
   });
+
+  it('налаштування журналу й друк: налаштування в кабінеті, друк без оболонки, обидва ведуть назад', () => {
+    expect(routeById('me-journal-settings')).toMatchObject({ path: '/me/journal/settings', layout: 'teacher', parent: 'me-journal', roles: ['TEACHER', 'ADMIN'] });
+    expect(routeById('me-journal-print')).toMatchObject({ path: '/me/journal/:gradebookId/print', layout: 'bare', parent: 'me-journal-gradebook' });
+    expect(routesFor('bare').map((route) => route.path)).toContain('/me/journal/:gradebookId/print');
+  });
 });

@@ -8,6 +8,10 @@ import type {
   GradebookEntryBatchRequest,
   GradebookEntryBatchResponse,
   GradebookEntryOp,
+  GradebookEntryOpResult,
+  GradebookLabelDto,
+  GradebookMarkDto,
+  GradebookStudentLabelDto,
   GradebookSummaryDto,
   Page,
   SubgroupAssignmentDto,
@@ -15,7 +19,7 @@ import type {
 import { ACTIVE_SEMESTER, groupNamed, teacherNamed } from '../fixtures';
 import { apiPath } from '../kit';
 import { DEMO_TRANSFER_FROM } from './contingent';
-import { demoGradebookId, LABEL_REMOTE_ID, MARK_ABSENT_ID, MARK_LATE_ID, setMockGradebookViewer } from './gradebook';
+import { demoGradebookId, LABEL_MADE_UP_ID, LABEL_REMOTE_ID, MARK_ABSENT_ID, MARK_LATE_ID, setMockGradebookViewer } from './gradebook';
 import { setMockStandTime } from './meta';
 
 async function failure(request: Promise<unknown>): Promise<ApiError> {
@@ -337,5 +341,94 @@ describe('власні стовпці', () => {
     expect(error.fieldErrors()).toEqual({ date: 'Дата в межах семестру', subgroupNumber: 'Немає такої підгрупи', title: 'Обовʼязкове поле' });
     setMockGradebookViewer({ teacherId: groupNamed('4КІ1').curator?.id as string, admin: false });
     expect(await failure(api.post(columns(), { kind: 'MODULE', title: 'М2', date: '2026-11-03' }))).toMatchObject({ status: 403, code: 'JOURNAL_NOT_OWNER' });
+  });
+});
+
+describe('довідники викладача', () => {
+  it('позначки: коледжу, потім мої; код не повторює видимі без огляду на регістр; позначку коледжу не змінити', async () => {
+    const marks = await api.get<GradebookMarkDto[]>('/me/journal/marks');
+    expect(marks.map((m) => [m.code, m.scope])).toEqual([
+      ['н', 'COLLEGE'],
+      ['в', 'COLLEGE'],
+      ['на', 'COLLEGE'],
+      ['доп', 'TEACHER'],
+    ]);
+    const clash = await failure(api.post('/me/journal/marks', { code: 'Н', meaning: 'Нема' }));
+    expect(clash.fieldErrors()).toEqual({ code: 'Код «н» уже має позначка коледжу «Відсутній на парі».' });
+    expect((await failure(api.post('/me/journal/marks', { code: 'зк', meaning: 'Залік', averageMode: 'VALUE' }))).fieldErrors()).toEqual({
+      numericValue: 'Для режиму «своє значення» вкажіть число від 0 до 12.',
+    });
+    expect(await failure(api.put(`/me/journal/marks/${MARK_ABSENT_ID}`, { code: 'н', meaning: 'x', version: 0 }))).toMatchObject({ status: 403, code: 'JOURNAL_NOT_OWNER' });
+
+    const created = await api.post<GradebookMarkDto>('/me/journal/marks', { code: 'зк', meaning: 'Залік з курсової', averageMode: 'VALUE', numericValue: 12, colorToken: 'add' });
+    expect(created).toMatchObject({ scope: 'TEACHER', code: 'зк', numericValue: 12, version: 0 });
+    const updated = await api.put<GradebookMarkDto>(`/me/journal/marks/${created.id}`, { code: 'зк', meaning: 'Залік', averageMode: 'IGNORE', version: 0 });
+    expect(updated).toMatchObject({ meaning: 'Залік', numericValue: null, version: 1 });
+    expect((await failure(api.put(`/me/journal/marks/${created.id}`, { code: 'зк', meaning: 'Залік', version: 0 }))).status).toBe(409);
+    // нова позначка одразу пишеться в журнал: «ЗК» = «зк»
+    const gradebook = await load(STP());
+    const column = lessonAt(gradebook, '2026-11-10');
+    await batch(STP(), [op({ columnId: column.id, studentId: steady(gradebook), markCode: 'ЗК' })]);
+    expect(await failure(api.delete(`/me/journal/marks/${created.id}`, { query: { version: 1 } }))).toMatchObject({ status: 409 });
+
+    setMockGradebookViewer({ teacherId: teacherNamed('Стець').id, admin: false });
+    expect((await api.get<GradebookMarkDto[]>('/me/journal/marks')).map((m) => m.code)).toEqual(['н', 'в', 'на']);
+    expect((await failure(api.delete(`/me/journal/marks/${created.id}`))).status).toBe(404);
+    setMockGradebookViewer({ teacherId: null, admin: true });
+    expect(await failure(api.get('/me/journal/marks'))).toMatchObject({ status: 403 });
+  });
+
+  it('мітки: значення обовʼязкове, назва не повторюється, невикористану можна видалити', async () => {
+    expect((await failure(api.post('/me/journal/labels', { target: 'CELL', name: 'Відпрацьовано', meaning: '' }))).fieldErrors()).toEqual({
+      meaning: 'Обовʼязкове поле: це легенда журналу',
+      name: 'Мітка «Відпрацьовано» у вас уже є.',
+    });
+    const label = await api.post<GradebookLabelDto>('/me/journal/labels', { target: 'STUDENT', name: 'Староста', meaning: 'Староста групи', colorToken: 'accent' });
+    expect((await api.get<GradebookLabelDto[]>('/me/journal/labels')).at(-1)).toMatchObject({ name: 'Староста', scope: 'TEACHER' });
+    await api.delete(`/me/journal/labels/${label.id}`, { query: { version: 0 } });
+    expect((await api.get<GradebookLabelDto[]>('/me/journal/labels')).some((l) => l.id === label.id)).toBe(false);
+  });
+});
+
+describe('мітки студентів, повернення значення, CSV', () => {
+  it('мітка студенту в цьому журналі — у журналі, знята — зникає; чужа мітка — 400', async () => {
+    const gradebook = await load(STP());
+    const studentId = steady(gradebook);
+    const madeUp = await failure(api.post(`/me/journal/gradebooks/${STP()}/student-labels`, { studentId, labelId: LABEL_MADE_UP_ID }));
+    expect(madeUp.fieldErrors()).toEqual({ labelId: 'Такої мітки студента немає' });
+    const created = await api.post<GradebookStudentLabelDto>(`/me/journal/gradebooks/${STP()}/student-labels`, { studentId, labelId: LABEL_REMOTE_ID });
+    expect(created).toMatchObject({ studentId, gradebookId: STP(), validFrom: ACTIVE_SEMESTER.startsOn });
+    expect((await load(STP())).studentLabels.some((l) => l.id === created.id)).toBe(true);
+    await api.delete(`/me/journal/gradebooks/${STP()}/student-labels/${created.id}`, { query: { version: 0 } });
+    expect((await load(STP())).studentLabels.some((l) => l.id === created.id)).toBe(false);
+  });
+
+  it('«Повернути це значення» пише значення до зміни новим записом аудиту', async () => {
+    const gradebook = await load(STP());
+    const column = lessonAt(gradebook, '2026-11-10');
+    const studentId = steady(gradebook);
+    await batch(STP(), [op({ columnId: column.id, studentId, grade: 5, markCode: null, clear: undefined })]);
+    await batch(STP(), [op({ columnId: column.id, studentId, grade: 9 })]);
+    const history = await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${STP()}/history`, { columnId: column.id, studentId });
+    const change = history.items[0] as GradebookAuditDto;
+    expect([change.before?.grade, change.after?.grade]).toEqual([5, 9]);
+    const result = await api.post<GradebookEntryOpResult>(`/me/journal/gradebooks/${STP()}/history/${change.id}/restore`, {});
+    expect(result).toMatchObject({ status: 'APPLIED', entry: { grade: 5 } });
+    const after = await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${STP()}/history`, { columnId: column.id, studentId });
+    expect(after.items).toHaveLength(history.items.length + 1);
+    expect((await failure(api.post(`/me/journal/gradebooks/${STP()}/history/unknown/restore`, {}))).status).toBe(404);
+  });
+
+  it('CSV: BOM, «;», шапка з датами й парами, клітинка «8 в»', async () => {
+    const file = await api.file(`/me/journal/gradebooks/${STP()}/export.csv`);
+    expect(file.name).toBe('4КІ1 СТП.csv');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    const text = new TextDecoder().decode(bytes.slice(3));
+    const [header, first] = text.split('\r\n');
+    expect(header).toMatch(/^№;Студент;\d\d\.\d\d п\.\d;/);
+    expect(header).toContain(';М1;');
+    expect(first).toMatch(/^1;\S+ \S+/);
+    expect(text).toMatch(/;\d{1,2} в;/);
   });
 });

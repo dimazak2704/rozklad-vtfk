@@ -8,6 +8,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import { qk } from './queryKeys';
+import { saveBlob } from './public';
 import type {
   GradebookAuditDto,
   GradebookColumnDto,
@@ -17,6 +18,13 @@ import type {
   GradebookEntryBatchResponse,
   GradebookEntryDto,
   GradebookEntryOpResult,
+  GradebookLabelDto,
+  GradebookLabelRequest,
+  GradebookMarkDto,
+  GradebookMarkRequest,
+  GradebookRestoreRequest,
+  GradebookStudentLabelDto,
+  GradebookStudentLabelRequest,
   GradebookSubgroupsRequest,
   GradebookSummaryDto,
   Page,
@@ -176,4 +184,120 @@ export function useUpdateGradebookSubgroups(gradebookId: Uuid) {
 /** Клітинка журналу за стовпцем і студентом (для сітки: мапа будується один раз на ревізію). */
 export function entriesByKey(entries: readonly GradebookEntryDto[]): Map<string, GradebookEntryDto> {
   return new Map(entries.map((entry) => [entryKey(entry.columnId, entry.studentId), entry]));
+}
+
+/**
+ * Пакет без хука: сітка сама керує чергою записів, накладкою й відкатом (components/gradebook/useGradebookWriter).
+ * Кеш не змінює — це робить викликач через `applyBatchResults`.
+ */
+export function postGradebookBatch(gradebookId: Uuid, body: GradebookEntryBatchRequest): Promise<GradebookEntryBatchResponse> {
+  return api.post<GradebookEntryBatchResponse>(`${base(gradebookId)}/entries/batch`, body);
+}
+
+/** Клітинка знову така, як до зміни аудиту `auditId` (новий запис в аудиті). */
+export function useRestoreGradebookEntry(gradebookId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ auditId, body }: { auditId: Uuid; body?: GradebookRestoreRequest }) =>
+      api.post<GradebookEntryOpResult>(`${base(gradebookId)}/history/${auditId}/restore`, body ?? {}),
+    onSuccess: () => invalidateGradebook(queryClient, gradebookId),
+  });
+}
+
+// ───────────────────────── Мітки студентів ─────────────────────────
+
+/** Мітку студентові: лише в цьому журналі або (`wholeGroup`) в усіх журналах групи. */
+export function useCreateStudentLabel(gradebookId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: GradebookStudentLabelRequest) => api.post<GradebookStudentLabelDto>(`${base(gradebookId)}/student-labels`, body),
+    onSuccess: () => {
+      invalidateGradebook(queryClient, gradebookId);
+      void queryClient.invalidateQueries({ queryKey: qk.gradebook.studentLabels(gradebookId) });
+    },
+  });
+}
+
+export function useDeleteStudentLabel(gradebookId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, version, reason }: { id: Uuid; version: number; reason?: string | null }) =>
+      api.delete(`${base(gradebookId)}/student-labels/${id}`, { query: { version, reason: reason || undefined } }),
+    onSuccess: () => {
+      invalidateGradebook(queryClient, gradebookId);
+      void queryClient.invalidateQueries({ queryKey: qk.gradebook.studentLabels(gradebookId) });
+    },
+  });
+}
+
+// ───────────────────────── Довідники викладача ─────────────────────────
+
+/** Позначки, які я бачу: коледжу (лише читання), потім мої. */
+export function useMyMarks() {
+  return useQuery({
+    queryKey: qk.gradebook.marks(),
+    queryFn: ({ signal }) => api.get<GradebookMarkDto[]>('/me/journal/marks', undefined, { signal }),
+  });
+}
+
+/** Мітки, які я бачу: коледжу (лише читання), потім мої. */
+export function useMyLabels() {
+  return useQuery({
+    queryKey: qk.gradebook.labels(),
+    queryFn: ({ signal }) => api.get<GradebookLabelDto[]>('/me/journal/labels', undefined, { signal }),
+  });
+}
+
+/** Довідник змінився: його бачать і сторінка налаштувань, і кожен відкритий журнал (легенда, автодоповнення). */
+function invalidateDictionaries(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: qk.gradebook.marks() });
+  void queryClient.invalidateQueries({ queryKey: qk.gradebook.labels() });
+  void queryClient.invalidateQueries({ queryKey: ['gradebook', 'detail'] });
+}
+
+/** Моя позначка: створити (без `id`) чи змінити (з `id` і `version`). */
+export function useSaveMyMark() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id?: Uuid | null; body: GradebookMarkRequest }) =>
+      id ? api.put<GradebookMarkDto>(`/me/journal/marks/${id}`, body) : api.post<GradebookMarkDto>('/me/journal/marks', body),
+    onSuccess: () => invalidateDictionaries(queryClient),
+  });
+}
+
+export function useDeleteMyMark() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, version }: { id: Uuid; version: number }) => api.delete(`/me/journal/marks/${id}`, { query: { version } }),
+    onSuccess: () => invalidateDictionaries(queryClient),
+  });
+}
+
+/** Моя мітка: створити (без `id`) чи змінити (з `id` і `version`). */
+export function useSaveMyLabel() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id?: Uuid | null; body: GradebookLabelRequest }) =>
+      id ? api.put<GradebookLabelDto>(`/me/journal/labels/${id}`, body) : api.post<GradebookLabelDto>('/me/journal/labels', body),
+    onSuccess: () => invalidateDictionaries(queryClient),
+  });
+}
+
+export function useDeleteMyLabel() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, version }: { id: Uuid; version: number }) => api.delete(`/me/journal/labels/${id}`, { query: { version } }),
+    onSuccess: () => invalidateDictionaries(queryClient),
+  });
+}
+
+// ───────────────────────── Експорт ─────────────────────────
+
+/**
+ * CSV журналу з сервера (UTF-8 з BOM, «;», як читає українська Excel і Google Таблиці) — зберігається файлом
+ * під назвою від сервера («4КІ1 СТП.csv»), `fallbackName` — якщо сервер її не дав.
+ */
+export async function downloadGradebookCsv(gradebookId: Uuid, fallbackName: string): Promise<void> {
+  const file = await api.file(`${base(gradebookId)}/export.csv`, undefined, { timeoutMs: 60_000 });
+  saveBlob(file, file.name || fallbackName);
 }

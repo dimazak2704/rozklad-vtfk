@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { demoGradebookId } from '@/mocks/handlers/gradebook';
 import { setMockStandTime } from '@/mocks/handlers/meta';
 import { ApiError } from './errors';
-import { applyBatchResults, entryKey, unresolvedResults, useGradebook, useGradebookBatch } from './gradebook';
+import { applyBatchResults, downloadGradebookCsv, entryKey, unresolvedResults, useGradebook, useGradebookBatch } from './gradebook';
 import { qk } from './queryKeys';
 import type { GradebookDto, GradebookEntryDto, GradebookEntryOp } from './types';
 
@@ -101,5 +101,30 @@ describe('useGradebookBatch (з мок-API)', () => {
     ]);
     expect((error as ApiError).message).toBe('Нічого не збережено: частину клітинок записати не можна. Вони позначені в журналі.');
     expect(client.getQueryData<GradebookDto>(qk.gradebook.detail(id))?.entries).toEqual(before?.entries);
+  });
+});
+
+describe('downloadGradebookCsv', () => {
+  it('CSV з сервера зберігається файлом під назвою від сервера', async () => {
+    const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    const saved: Blob[] = [];
+    URL.createObjectURL = (blob: Blob) => {
+      saved.push(blob);
+      return 'blob:csv';
+    };
+    URL.revokeObjectURL = () => undefined;
+    const names: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download);
+    });
+    try {
+      await downloadGradebookCsv(demoGradebookId('СТП'), 'запасна.csv');
+      expect(names).toEqual(['4КІ1 СТП.csv']);
+      expect(saved[0]?.type).toContain('text/csv');
+    } finally {
+      URL.createObjectURL = original.create;
+      URL.revokeObjectURL = original.revoke;
+      click.mockRestore();
+    }
   });
 });

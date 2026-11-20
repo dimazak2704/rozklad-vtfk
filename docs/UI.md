@@ -34,7 +34,14 @@ The main audience is students, parents and teachers who just want *the schedule 
 /me/journal/:gradebookId  (Мій журнал / Заміна / Куратор). The gradebook: an ARIA grid (sticky names and date + pair
                           header rows, roving cell, column virtualization over 60 columns), «Уся група / Підгрупа N»
                           as ?sub=N, a legend of the marks and labels on screen; below 768 px one column at a time
-                          as a list (?col=)
+                          as a list (?col=). Editing like Sheets for the owner, a substitute and ADMIN (with a
+                          reason): type to edit, Enter/Tab/Esc/F2, Delete, mark autocomplete, Shift+arrows and
+                          mouse drag, Ctrl+C/V as TSV (one atomic batch), Ctrl+D and Ctrl+Enter fill, Ctrl+Z/Y
+                          undo a whole action, a conflict dialog with both values, comments (Shift+F2), cell and
+                          student labels, own columns, the cell history with «Повернути це значення», CSV, print
+/me/journal/settings      «Мої позначки й мітки»: own marks (code, meaning, absence and hours, effect on the
+                          average, colour) and labels (target, name, meaning, colour); the college ones read-only
+/me/journal/:id/print     The gradebook on A4 landscape sheets (25 columns per sheet, names on each), no site chrome
 
 /admin                    Dispatcher dashboard for today/tomorrow
 /admin/changes            Absences → affected lessons → ranked options → confirmations (main daily screen)

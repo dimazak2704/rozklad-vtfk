@@ -2420,6 +2420,56 @@ export interface GradebookColumnRequest {
   version?: number;
 }
 
+/**
+ * POST /api/me/journal/marks і PUT …/marks/{id} — власна позначка викладача (коледжу — /api/admin/journal/marks).
+ * Код унікальний без огляду на регістр серед видимих: коледжу й моїх (§11.6). `absenceHours` — лише з `absence`,
+ * `numericValue` — лише й завжди з VALUE.
+ */
+export interface GradebookMarkRequest {
+  code: string;
+  meaning: string;
+  absence?: boolean;
+  absenceHours?: Nullable<number>;
+  averageMode?: MarkAverageMode;
+  numericValue?: Nullable<number>;
+  colorToken?: Nullable<GradebookColorToken>;
+  active?: boolean;
+  position?: number;
+  /** Лише PUT. */
+  version?: number;
+}
+
+/** POST /api/me/journal/labels і PUT …/labels/{id} — власна мітка: значення обовʼязкове (це легенда). */
+export interface GradebookLabelRequest {
+  target: GradebookLabelTarget;
+  name: string;
+  meaning: string;
+  colorToken?: Nullable<GradebookColorToken>;
+  active?: boolean;
+  position?: number;
+  version?: number;
+}
+
+/**
+ * POST /api/me/journal/gradebooks/{id}/student-labels і PUT …/{labelId}: мітка студента. `wholeGroup` — в усіх
+ * журналах групи (інакше лише в цьому); `validFrom` — типово початок семестру. Студент і `wholeGroup` після
+ * створення не змінюються. `reason` — для ADMIN.
+ */
+export interface GradebookStudentLabelRequest {
+  studentId?: Uuid;
+  labelId: Uuid;
+  wholeGroup?: boolean;
+  validFrom?: Nullable<IsoDate>;
+  validTo?: Nullable<IsoDate>;
+  version?: number;
+  reason?: Nullable<string>;
+}
+
+/** POST /api/me/journal/gradebooks/{id}/history/{auditId}/restore — клітинка знову як до цієї зміни аудиту. */
+export interface GradebookRestoreRequest {
+  reason?: Nullable<string>;
+}
+
 /** Що змінила дія аудиту (§11.9). */
 export type GradebookAuditOp = 'CREATE' | 'UPDATE' | 'DELETE' | 'MOVE' | 'DELETE_COLUMN' | 'CONFIG';
 

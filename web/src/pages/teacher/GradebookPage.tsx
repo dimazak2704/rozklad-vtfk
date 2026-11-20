@@ -1,12 +1,27 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
-import { useGradebook } from '@/api/gradebook';
-import type { GradebookDto } from '@/api/types';
-import { GradebookColumnList } from '@/components/gradebook/GradebookColumnList';
-import { GradebookGrid } from '@/components/gradebook/GradebookGrid';
-import { GradebookLegend } from '@/components/gradebook/GradebookLegend';
 import {
+  downloadGradebookCsv,
+  entriesByKey,
+  entryKey,
+  useCreateStudentLabel,
+  useDeleteGradebookColumn,
+  useDeleteStudentLabel,
+  useGradebook,
+} from '@/api/gradebook';
+import type { GradebookColumnDto, GradebookDto, Uuid } from '@/api/types';
+import { CellHistoryDrawer } from '@/components/gradebook/CellHistoryDrawer';
+import { ColumnDialog } from '@/components/gradebook/ColumnDialog';
+import { cellsCount, cellValueOf, planField, planLabel, rectSize, type GridSnapshot } from '@/components/gradebook/editing';
+import { CommentDialog, ConflictDialog, PastePreviewDialog, ReasonDialog, RejectedPanel } from '@/components/gradebook/GradebookDialogs';
+import { GradebookColumnList } from '@/components/gradebook/GradebookColumnList';
+import { GradebookGrid, type GridSelection, type GridWriteRequest } from '@/components/gradebook/GradebookGrid';
+import { GradebookLegend } from '@/components/gradebook/GradebookLegend';
+import { GradebookToolbar } from '@/components/gradebook/GradebookToolbar';
+import {
+  cellCaption,
   cellScope,
+  columnTitle,
   gridColumns,
   gridStudents,
   initialColumn,
@@ -15,11 +30,16 @@ import {
   parseSubgroupFilter,
   ROLE_LABEL,
   ROLE_TONE,
+  studentShort,
 } from '@/components/gradebook/grid-model';
-import { Badge, EmptyState, LoadingRegion, PageErrorScope, PageHeader, SegmentedControl, Skeleton } from '@/components/ui';
+import { LabelMenu } from '@/components/gradebook/LabelMenu';
+import { useGradebookWriter } from '@/components/gradebook/useGradebookWriter';
+import { Badge, EmptyState, LoadingRegion, notify, PageErrorScope, PageHeader, SegmentedControl, Skeleton, type MoreMenuItem } from '@/components/ui';
+import { useHotkeys } from '@/hooks/useHotkeys';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useNow } from '@/hooks/useNow';
 import { formatTeacherName } from '@/lib/teacher-name';
+import { confirm } from '@/stores/confirm';
 
 /** Телефон: список одного стовпця замість стиснутої таблиці (DESIGN §13). */
 const NARROW_QUERY = '(max-width: 767.98px)';
@@ -29,6 +49,8 @@ const ROLE_NOTE: Partial<Record<GradebookDto['gradebook']['role'], string>> = {
   SUBSTITUTE: 'Тут лише пари, на яких ви замінювали.',
 };
 
+const NO_SELECTION: GridSelection = { row: undefined, column: undefined, rect: null };
+
 /** Журнал групи з дисципліни: сітка «студенти × пари» на широкому екрані, список стовпця — на телефоні. */
 export default function GradebookPage() {
   const { gradebookId } = useParams();
@@ -36,8 +58,12 @@ export default function GradebookPage() {
   const [params, setParams] = useSearchParams();
   const narrow = useMediaQuery(NARROW_QUERY);
   const { clock } = useNow();
-  const data = query.data;
+  const writer = useGradebookWriter(gradebookId, query.data);
+  const data = writer.view;
   const summary = data?.gradebook;
+  const role = summary?.role;
+  const canEdit = Boolean(role && role !== 'CURATOR') && !narrow;
+  const canEditColumns = role === 'OWNER' || role === 'ADMIN';
 
   const filter = parseSubgroupFilter(params.get('sub'), summary?.split ? summary.subgroups : []);
   const columns = useMemo(() => (data ? gridColumns(data.columns, filter) : []), [data, filter]);
@@ -53,6 +79,20 @@ export default function GradebookPage() {
     }),
     [columns, students, data, clock],
   );
+  const snapshot = useMemo<GridSnapshot | null>(
+    () => (data ? { columns, students, entries: entriesByKey(data.entries), marks: new Map(data.marks.map((m) => [m.id, m])) } : null),
+    [data, columns, students],
+  );
+
+  const [selection, setSelection] = useState<GridSelection>(NO_SELECTION);
+  const [preview, setPreview] = useState<GridWriteRequest | null>(null);
+  const [commentOpen, setCommentOpen] = useState(false);
+  const [historyCell, setHistoryCell] = useState<{ columnId: Uuid; studentId: Uuid } | null>(null);
+  const [columnDialog, setColumnDialog] = useState<{ column: GradebookColumnDto | null } | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const deleteColumn = useDeleteGradebookColumn(gradebookId ?? '');
+  const createStudentLabel = useCreateStudentLabel(gradebookId ?? '');
+  const deleteStudentLabel = useDeleteStudentLabel(gradebookId ?? '');
 
   const setParam = (name: string, value: string | null) =>
     setParams(
@@ -70,8 +110,141 @@ export default function GradebookPage() {
     return fromUrl >= 0 ? fromUrl : initialColumn(columns, clock);
   })();
 
+  const { write } = writer;
+  const onWrite = useCallback(
+    (request: GridWriteRequest) => {
+      if (request.problems.length > 0) setPreview(request);
+      else void write(request.changes, { label: request.label, source: request.source });
+    },
+    [write],
+  );
+
+  const undo = async () => {
+    const label = writer.undoLabel;
+    if ((await writer.undo()) === 'ok' && label) notify.info(`Скасовано: ${label}`, { id: 'gradebook-undo', duration: 3000 });
+  };
+  const redo = async () => {
+    const label = writer.redoLabel;
+    if ((await writer.redo()) === 'ok' && label) notify.info(`Повернуто: ${label}`, { id: 'gradebook-undo', duration: 3000 });
+  };
+  useHotkeys([
+    { keys: 'mod+z', handler: () => (writer.canUndo ? void undo() : false), description: 'Скасувати останню зміну журналу', group: 'Журнал', enabled: canEdit },
+    {
+      keys: 'mod+y',
+      handler: () => (writer.canRedo ? void redo() : false),
+      description: 'Повернути скасовану зміну',
+      helpKeys: 'mod+y,mod+shift+z',
+      group: 'Журнал',
+      enabled: canEdit,
+    },
+    { keys: 'mod+shift+z', handler: () => (writer.canRedo ? void redo() : false), enabled: canEdit },
+  ]);
+
+  // ── те, що вибрано в сітці ──
+  const rect = selection.rect;
+  const activeRow = selection.row;
+  const activeColumn = selection.column;
+  const cellTarget =
+    rect && snapshot && activeRow && activeColumn
+      ? rectSize(rect) > 1
+        ? cellsCount(rectSize(rect))
+        : `${studentShort(activeRow.student)}, ${activeColumn.date.slice(8, 10)}.${activeColumn.date.slice(5, 7)}`
+      : null;
+  const activeEntry = activeRow && activeColumn && snapshot ? snapshot.entries.get(entryKey(activeColumn.id, activeRow.student.id)) : undefined;
+  const cellsLabelled = Boolean(
+    rect &&
+      snapshot &&
+      students.slice(rect.top - 1, rect.bottom).some((row) => columns.slice(rect.left, rect.right + 1).some((c) => snapshot.entries.get(entryKey(c.id, row.student.id))?.labelId)),
+  );
+  const assigned = useMemo(() => {
+    const map = new Map<Uuid, Uuid>();
+    if (!data || !activeRow) return map;
+    for (const label of data.studentLabels) {
+      if (label.studentId === activeRow.student.id && label.validTo === null) map.set(label.labelId, label.id);
+    }
+    return map;
+  }, [data, activeRow]);
+
+  const writeField = (patch: { comment?: string | null; labelId?: Uuid | null }, verb: string) => {
+    if (!snapshot || !rect) return;
+    const plan = planField(snapshot, rect, patch);
+    if (plan.changes.length === 0 && plan.problems.length === 0) return;
+    onWrite({ ...plan, label: planLabel(verb, plan.changes.length), source: 'GRID' });
+  };
+
+  const onStudentLabel = async (labelId: Uuid, assignmentId: Uuid | null) => {
+    if (!activeRow || !data) return;
+    const label = data.labels.find((l) => l.id === labelId);
+    try {
+      if (assignmentId) {
+        const current = data.studentLabels.find((l) => l.id === assignmentId);
+        await deleteStudentLabel.mutateAsync({ id: assignmentId, version: current?.version ?? 0, reason: writer.reason });
+        notify.success(`Мітку «${label?.name ?? ''}» знято: ${activeRow.student.shortName}`);
+      } else {
+        await createStudentLabel.mutateAsync({ studentId: activeRow.student.id, labelId, reason: writer.reason });
+        notify.success(`${activeRow.student.shortName}: мітка «${label?.name ?? ''}»`);
+      }
+    } catch (error) {
+      notify.error(error, 'Мітку не змінено');
+    }
+  };
+
+  const onDeleteColumn = async (column: GradebookColumnDto) => {
+    const withEntries = column.entryCount > 0;
+    await confirm({
+      title: 'Видалити стовпець?',
+      description: withEntries
+        ? `У стовпці заповнено ${cellsCount(column.entryCount)}: їх буде видалено разом зі стовпцем. Історія видалення лишиться в аудиті.`
+        : 'Стовпець порожній.',
+      objectName: columnTitle(column),
+      tone: 'danger',
+      confirmLabel: withEntries ? 'Видалити разом з оцінками' : 'Видалити',
+      onConfirm: async () => {
+        await deleteColumn.mutateAsync({ columnId: column.id, version: column.version, withEntries });
+        notify.success(`Стовпець «${columnTitle(column)}» видалено`);
+      },
+    });
+  };
+
+  const onExport = async () => {
+    if (!data) return;
+    setExporting(true);
+    try {
+      await downloadGradebookCsv(data.gradebook.id, `${data.gradebook.group.code} ${data.gradebook.discipline.shortName}.csv`);
+    } catch (error) {
+      notify.error(error, 'CSV не завантажено');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const customColumn = activeColumn && activeColumn.kind !== 'LESSON' ? activeColumn : null;
+  const deletable = activeColumn && (activeColumn.kind !== 'LESSON' || activeColumn.state === 'ORPHANED') ? activeColumn : null;
+  const more: MoreMenuItem[] = [
+    ...(canEditColumns && canEdit
+      ? [
+          { label: 'Додати стовпець', onSelect: () => setColumnDialog({ column: null }) },
+          ...(customColumn ? [{ label: `Змінити «${customColumn.shortTitle ?? customColumn.title ?? ''}»`, onSelect: () => setColumnDialog({ column: customColumn }) }] : []),
+          ...(deletable ? [{ label: 'Видалити стовпець…', tone: 'danger' as const, onSelect: () => void onDeleteColumn(deletable) }] : []),
+        ]
+      : []),
+    { label: exporting ? 'Завантажуємо CSV…' : 'Завантажити CSV', onSelect: () => void onExport(), disabled: exporting, separatorBefore: canEditColumns && canEdit },
+    { label: 'Друк (A4, альбомна)', href: gradebookId ? `/me/journal/${gradebookId}/print${filter > 0 ? `?sub=${filter}` : ''}` : undefined },
+    { label: 'Мої позначки й мітки', to: '/me/journal/settings' },
+  ];
+
   const teachers = summary?.teachers.map((t) => formatTeacherName(t, 'grid')).join(', ');
   const note = summary ? ROLE_NOTE[summary.role] : undefined;
+  const writableSelection = Boolean(rect && activeColumn && activeRow);
+  const editing = useMemo(
+    () => ({
+      pendingKeys: writer.pendingKeys,
+      failedKeys: writer.failedKeys,
+      onWrite,
+      onComment: () => setCommentOpen(true),
+    }),
+    [writer.pendingKeys, writer.failedKeys, onWrite],
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -106,7 +279,7 @@ export default function GradebookPage() {
       />
 
       <PageErrorScope queries={[query]}>
-        {query.isError ? null : !data ? (
+        {query.isError ? null : !data || !snapshot ? (
           <LoadingRegion label="Завантажуємо журнал…">
             <Skeleton className="h-[28rem] w-full rounded-panel" />
           </LoadingRegion>
@@ -118,8 +291,31 @@ export default function GradebookPage() {
         ) : columns.length === 0 ? (
           <EmptyState title="У журналі ще немає стовпців." description="Стовпці зʼявляються з пар групи, щойно розклад опубліковано." />
         ) : (
-          <div className="flex flex-col gap-5">
+          <div className="flex flex-col gap-4">
             {note ? <p className="text-caption text-secondary">{note}</p> : null}
+            {canEdit ? (
+              <GradebookToolbar
+                undoLabel={writer.undoLabel}
+                redoLabel={writer.redoLabel}
+                onUndo={() => void undo()}
+                onRedo={() => void redo()}
+                onComment={writableSelection ? () => setCommentOpen(true) : null}
+                onHistory={activeRow && activeColumn ? () => setHistoryCell({ columnId: activeColumn.id, studentId: activeRow.student.id }) : null}
+                labels={
+                  <LabelMenu
+                    labels={data.labels}
+                    cellTarget={cellTarget}
+                    cellsLabelled={cellsLabelled}
+                    student={activeRow ? { name: activeRow.student.shortName, assigned } : null}
+                    onCellLabel={(labelId) => writeField({ labelId }, labelId ? 'Позначено' : 'Знято мітку з')}
+                    onStudentLabel={(labelId, assignment) => void onStudentLabel(labelId, assignment)}
+                  />
+                }
+                more={more}
+                status={writer.pendingKeys.size > 0 ? 'Зберігаємо…' : null}
+              />
+            ) : null}
+            {writer.rejected ? <RejectedPanel gradebook={data} rejected={writer.rejected} onDismiss={writer.dismissRejected} /> : null}
             {narrow ? (
               <GradebookColumnList
                 gradebook={data}
@@ -137,12 +333,62 @@ export default function GradebookPage() {
                 students={students}
                 clock={clock}
                 label={`Журнал: ${data.gradebook.discipline.shortName}, ${data.gradebook.group.code}`}
+                editing={canEdit ? editing : undefined}
+                onSelectionChange={setSelection}
               />
             )}
             <GradebookLegend legend={legend} shows={shows} />
           </div>
         )}
       </PageErrorScope>
+
+      {data ? (
+        <>
+          <ConflictDialog gradebook={data} failed={writer.conflict} today={clock.date} onResolve={(keepMine) => void writer.resolveConflict(keepMine)} />
+          <PastePreviewDialog
+            open={preview !== null}
+            label={preview?.label ?? ''}
+            problems={preview?.problems ?? []}
+            writable={preview?.changes.length ?? 0}
+            onCancel={() => setPreview(null)}
+            onWriteRest={() => {
+              const request = preview;
+              setPreview(null);
+              if (request) void writer.write(request.changes, { label: request.label, source: request.source });
+            }}
+          />
+          <CommentDialog
+            key={commentOpen ? `comment:${activeEntry?.id ?? ''}` : 'comment'}
+            open={commentOpen}
+            target={rect && rectSize(rect) > 1 ? planLabel('Виділено', rectSize(rect)) : activeRow && activeColumn ? cellCaption(data, activeColumn.id, activeRow.student.id) : ''}
+            initial={rect && rectSize(rect) === 1 ? (cellValueOf(activeEntry, snapshot?.marks ?? new Map())?.comment ?? '') : ''}
+            onClose={() => setCommentOpen(false)}
+            onSave={(comment) => {
+              setCommentOpen(false);
+              writeField({ comment }, comment ? 'Коментар до' : 'Прибрано коментар з');
+            }}
+          />
+          <CellHistoryDrawer
+            gradebook={data}
+            cell={historyCell}
+            today={clock.date}
+            writable={Boolean(canEdit && historyCell && data.columns.find((c) => c.id === historyCell.columnId)?.writable)}
+            reason={writer.reason}
+            onClose={() => setHistoryCell(null)}
+          />
+          {columnDialog ? (
+            <ColumnDialog
+              gradebook={data}
+              column={columnDialog.column}
+              defaultDate={activeColumn?.date ?? clock.date}
+              open
+              onOpenChange={(open) => (open ? undefined : setColumnDialog(null))}
+              onSaved={(column) => notify.success(columnDialog.column ? `Стовпець «${column.title ?? ''}» змінено` : `Додано стовпець «${column.title ?? ''}»`)}
+            />
+          ) : null}
+          <ReasonDialog key={writer.reasonRequested ? 'reason-open' : 'reason'} open={writer.reasonRequested} onSubmit={(text) => void writer.provideReason(text)} />
+        </>
+      ) : null}
     </div>
   );
 }

@@ -1,5 +1,15 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import type {
   GradebookColumnDto,
   GradebookDto,
@@ -16,7 +26,28 @@ import { STATUS_LABEL } from '@/components/contingent/labels';
 import { cn } from '@/lib/cn';
 import { isoWeekday, type KyivClock } from '@/lib/date';
 import { weekdayShort } from '@/lib/labels';
+import { CellEditor } from './CellEditor';
 import { ColumnDetails } from './ColumnDetails';
+import {
+  cellBlocker,
+  completeInput,
+  copyRect,
+  inRect,
+  markSuggestions,
+  parseTsv,
+  planClear,
+  planFillDown,
+  planFillRect,
+  planPaste,
+  planLabel,
+  planValues,
+  rectOf,
+  rectSize,
+  textAt,
+  type CellRect,
+  type ChangePlan,
+  type GridSnapshot,
+} from './editing';
 import { CommentCorner } from './GradebookLegend';
 import {
   cellAriaLabel,
@@ -31,6 +62,7 @@ import {
   SCOPE_TEXT,
   shortDate,
   studentLabelIds,
+  studentShort,
   tokenText,
   type GridPosition,
 } from './grid-model';
@@ -49,6 +81,7 @@ const DEFAULT_PAGE_ROWS = 10;
 
 const posAttr = (position: GridPosition) => `${position.row}:${position.col}`;
 const NO_LABELS: readonly Uuid[] = [];
+const NO_KEYS: ReadonlySet<string> = new Set();
 
 /** Прокрутка, за якої стовпець `col` видно біля правого краю (з одним стовпцем запасу). */
 const startOffset = (clientWidth: number, col: number) => (clientWidth > 0 ? Math.max(0, NAME_WIDTH + (col + 2) * COLUMN_WIDTH - clientWidth) : 0);
@@ -67,6 +100,32 @@ interface PlacedColumn {
   future: boolean;
 }
 
+/** Що сітка просить записати: зміни одним пакетом з підписом кроку скасування. */
+export interface GridWriteRequest extends ChangePlan {
+  label: string;
+  source: 'GRID' | 'PASTE';
+}
+
+/** Вибрана клітинка й виділення (для панелі дій над сіткою). */
+export interface GridSelection {
+  row: GradebookStudentDto | undefined;
+  column: GradebookColumnDto | undefined;
+  /** Виділений прямокутник у позиціях сітки (рядки студентів з 1); null — фокус у шапці. */
+  rect: CellRect | null;
+}
+
+/** Редагування: без нього сітка лише для читання (куратор, крок W3). */
+export interface GridEditing {
+  /** Клітинки, що ще записуються (значення вже видно). */
+  pendingKeys: ReadonlySet<string>;
+  /** Клітинки, які сервер не прийняв у останній дії. */
+  failedKeys: ReadonlySet<string>;
+  /** Записати план; план з `problems` сторінка спершу показує людині. */
+  onWrite: (request: GridWriteRequest) => void;
+  /** Shift+F2 — коментар до клітинки у фокусі. */
+  onComment?: () => void;
+}
+
 export interface GradebookGridProps {
   gradebook: GradebookDto;
   /** Стовпці й студенти вже відфільтровані за підгрупою (grid-model). */
@@ -75,7 +134,24 @@ export interface GradebookGridProps {
   clock: Pick<KyivClock, 'date' | 'minutes'>;
   /** Підпис сітки для читача екрана: «Журнал СТП, 4КІ1». */
   label: string;
+  editing?: GridEditing;
+  onSelectionChange?: (selection: GridSelection) => void;
 }
+
+interface EditorState {
+  row: number;
+  col: number;
+  text: string;
+  /** `enter` — почали друкувати: стрілки записують і рухають; `edit` (F2, Enter) — стрілки рухають курсор. */
+  mode: 'enter' | 'edit';
+  highlighted: number;
+  error: string | null;
+  /** Виділення, з якого почали редагувати: Ctrl+Enter заповнює його. */
+  fill: CellRect | null;
+}
+
+const EDITOR_WIDTH = 120;
+const isPrintable = (event: KeyboardEvent) => event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
 
 /**
  * Сітка журналу лише для читання (PHASE-1-JOURNAL §7, крок W3): ARIA grid з липкими стовпцем студентів і
@@ -83,7 +159,7 @@ export interface GradebookGridProps {
  * Рядок 0 — шапка пар: Enter відкриває картку пари. Понад 60 стовпців у DOM лише видимі (`@tanstack/react-virtual`),
  * клітинка у фокусі — завжди. Під сіткою — рядок про вибрану клітинку: хто, що, коментар, хто змінив.
  */
-export function GradebookGrid({ gradebook, columns, students, clock, label }: GradebookGridProps) {
+export function GradebookGrid({ gradebook, columns, students, clock, label, editing, onSelectionChange }: GradebookGridProps) {
   // useVirtualizer повертає функції, які компілятор React не може безпечно мемоізувати: компонент без нього
   'use no memo';
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -126,6 +202,37 @@ export function GradebookGrid({ gradebook, columns, students, clock, label }: Gr
     row: Math.min(active.row, students.length),
     col: Math.min(active.col, Math.max(0, columns.length - 1)),
   };
+  /** Другий кут виділення (Shift+стрілки, протягування мишею); null — виділено лише клітинку у фокусі. */
+  const [anchor, setAnchor] = useState<GridPosition | null>(null);
+  const [editor, setEditor] = useState<EditorState | null>(null);
+  /** Пояснення під сіткою: чому не почали редагувати клітинку. */
+  const [notice, setNotice] = useState<string | null>(null);
+  const dragging = useRef(false);
+  const closingEditor = useRef(false);
+
+  const rect: CellRect | null =
+    current.row === 0
+      ? null
+      : rectOf({
+          anchor: anchor ? { row: Math.max(1, Math.min(anchor.row, students.length)), col: Math.min(anchor.col, Math.max(0, columns.length - 1)) } : current,
+          focus: current,
+        });
+  const snapshot = useMemo<GridSnapshot>(() => ({ columns, students, entries, marks: dictionaries.marks }), [columns, students, entries, dictionaries.marks]);
+  const marksList = useMemo(() => [...dictionaries.marks.values()], [dictionaries.marks]);
+
+  // панель дій над сіткою знає, що вибрано
+  const rectKey = rect ? `${rect.top}:${rect.left}:${rect.bottom}:${rect.right}` : '';
+  const selectedRow = current.row > 0 ? students[current.row - 1] : undefined;
+  const selectedColumn = columns[current.col];
+  useEffect(() => {
+    if (!onSelectionChange) return;
+    const [top, left, bottom, right] = rectKey.split(':').map(Number);
+    onSelectionChange({
+      row: selectedRow,
+      column: selectedColumn,
+      rect: rectKey ? { top: top as number, left: left as number, bottom: bottom as number, right: right as number } : null,
+    });
+  }, [rectKey, selectedRow, selectedColumn, onSelectionChange]);
 
   // спершу видно останню пару, що вже почалася: туди викладач і дивиться
   const [startCol] = useState(() => initialColumn(columns, clock));
@@ -192,16 +299,255 @@ export function GradebookGrid({ gradebook, columns, students, clock, label }: Gr
     return height > HEADER_HEIGHT ? Math.max(1, Math.floor((height - HEADER_HEIGHT) / ROW_HEIGHT) - 1) : DEFAULT_PAGE_ROWS;
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement;
-    // клавіші з картки пари (вона в порталі, але подія спливає крізь React) сітку не рухають
-    if (!target.dataset.pos || event.altKey || event.metaKey) return;
-    const next = nextPosition(current, event.key, { rows: students.length, cols: columns.length, page: pageRows() }, event.ctrlKey);
-    if (!next) return;
-    event.preventDefault();
+  const moveTo = (next: GridPosition, extend = false) => {
+    if (extend) setAnchor((previous) => previous ?? current);
+    else setAnchor(null);
     focusPending.current = true;
     setActive(next);
   };
+
+  const write = (plan: ChangePlan, label: string, source: 'GRID' | 'PASTE') => {
+    if (!editing || (plan.changes.length === 0 && plan.problems.length === 0)) return;
+    editing.onWrite({ ...plan, label, source });
+  };
+
+  const startEditing = (text: string, mode: EditorState['mode']) => {
+    if (!editing || current.row === 0) return;
+    const row = students[current.row - 1];
+    const column = columns[current.col];
+    if (!row || !column) return;
+    const blocker = cellBlocker(row, column);
+    if (blocker) {
+      setNotice(blocker);
+      return;
+    }
+    setNotice(null);
+    // виділення лишається: Ctrl+Enter запише набране в усі його клітинки
+    setEditor({ row: current.row, col: current.col, text, mode, highlighted: 0, error: null, fill: rect && rectSize(rect) > 1 ? rect : null });
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    // клавіші з картки пари (вона в порталі, але подія спливає крізь React) і з редактора сітку не рухають
+    if (!target.dataset.pos || event.metaKey) return;
+    const onCell = current.row > 0;
+    if (editing && onCell && !event.altKey) {
+      const mod = event.ctrlKey;
+      if (isPrintable(event)) {
+        event.preventDefault();
+        startEditing(event.key, 'enter');
+        return;
+      }
+      if (!mod && (event.key === 'Enter' || (event.key === 'F2' && !event.shiftKey))) {
+        event.preventDefault();
+        startEditing(textAt(snapshot, current.row, current.col), 'edit');
+        return;
+      }
+      if (event.key === 'F2' && event.shiftKey) {
+        event.preventDefault();
+        editing.onComment?.();
+        return;
+      }
+      if ((event.key === 'Delete' || event.key === 'Backspace') && !mod && rect) {
+        event.preventDefault();
+        const plan = planClear(snapshot, rect);
+        write(plan, planLabel('Очищено', plan.changes.length), 'GRID');
+        return;
+      }
+      if (mod && (event.code === 'KeyD' || event.key.toLowerCase() === 'd') && rect) {
+        event.preventDefault();
+        const plan = planFillDown(snapshot, rect);
+        write(plan, planLabel('Заповнено вниз', plan.changes.length), 'GRID');
+        return;
+      }
+    }
+    if (event.key === 'Escape' && anchor) {
+      event.preventDefault();
+      setAnchor(null);
+      return;
+    }
+    if (event.altKey) return;
+    const next = nextPosition(current, event.key, { rows: students.length, cols: columns.length, page: pageRows() }, event.ctrlKey);
+    if (!next) return;
+    event.preventDefault();
+    setNotice(null);
+    // Shift+стрілки виділяють лише клітинки студентів: шапку не захоплюють
+    moveTo(next, event.shiftKey && onCell && next.row > 0);
+  };
+
+  const closeEditor = (move: GridPosition | null) => {
+    closingEditor.current = true;
+    setEditor(null);
+    setAnchor(null);
+    focusPending.current = true;
+    setActive((previous) => move ?? { ...previous });
+    queueMicrotask(() => {
+      closingEditor.current = false;
+    });
+  };
+
+  /** Записати текст редактора; помилка лишає редактор відкритим. `fill` — у все виділення (Ctrl+Enter). */
+  const commitEditor = (move: GridPosition | null, fill: CellRect | null = null): boolean => {
+    if (!editor) return false;
+    const suggestions = markSuggestions(editor.text, marksList);
+    const picked = suggestions[Math.min(editor.highlighted, suggestions.length - 1)];
+    const text = picked ? completeInput(editor.text, picked) : editor.text;
+    const plan = fill ? planFillRect(snapshot, fill, text) : planValues(snapshot, [{ row: editor.row, col: editor.col, text }]);
+    const own = plan.problems.find((problem) => problem.row === editor.row && problem.col === editor.col);
+    if (own) {
+      setEditor({ ...editor, text, error: own.reason });
+      return false;
+    }
+    const row = students[editor.row - 1];
+    const column = columns[editor.col];
+    const label = fill
+      ? planLabel('Заповнено', plan.changes.length)
+      : row && column
+        ? `${row.student.shortName}, ${columnLabel(column)}: ${text.trim() || 'очищено'}`
+        : 'Змінено клітинку';
+    write(plan, label, 'GRID');
+    closeEditor(move);
+    return true;
+  };
+
+  const onEditorKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (!editor) return;
+    event.stopPropagation();
+    const suggestions = markSuggestions(editor.text, marksList);
+    const bounds = { rows: students.length, cols: columns.length, page: pageRows() };
+    const at = { row: editor.row, col: editor.col };
+    const clampRow = (row: number) => Math.max(1, Math.min(students.length, row));
+    const clampCol = (col: number) => Math.max(0, Math.min(columns.length - 1, col));
+    switch (event.key) {
+      case 'Escape':
+        event.preventDefault();
+        closeEditor(null);
+        return;
+      case 'Enter':
+        event.preventDefault();
+        if (event.ctrlKey || event.metaKey) {
+          commitEditor(null, editor.fill);
+          return;
+        }
+        commitEditor({ row: clampRow(at.row + (event.shiftKey ? -1 : 1)), col: at.col });
+        return;
+      case 'Tab':
+        event.preventDefault();
+        commitEditor({ row: at.row, col: clampCol(at.col + (event.shiftKey ? -1 : 1)) });
+        return;
+      case 'F2':
+        event.preventDefault();
+        setEditor({ ...editor, mode: editor.mode === 'enter' ? 'edit' : 'enter' });
+        return;
+      case 'ArrowDown':
+      case 'ArrowUp':
+        if (suggestions.length > 0) {
+          event.preventDefault();
+          const step = event.key === 'ArrowDown' ? 1 : -1;
+          setEditor({ ...editor, highlighted: (editor.highlighted + step + suggestions.length) % suggestions.length });
+          return;
+        }
+        if (editor.mode === 'enter') {
+          event.preventDefault();
+          const next = nextPosition(at, event.key, bounds) ?? at;
+          commitEditor({ row: clampRow(next.row), col: next.col });
+        }
+        return;
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        if (editor.mode === 'enter') {
+          event.preventDefault();
+          commitEditor(nextPosition(at, event.key, bounds) ?? at);
+        }
+        return;
+      default:
+    }
+  };
+
+  // протягування мишею: натиснули на клітинці — кут виділення, повели — другий кут
+  const positionOf = (element: EventTarget | null): GridPosition | null => {
+    const cell = element instanceof Element ? element.closest<HTMLElement>('[role="gridcell"][data-pos]') : null;
+    if (!cell) return null;
+    const [row, col] = (cell.dataset.pos ?? '').split(':').map(Number);
+    return row === undefined || col === undefined || Number.isNaN(row) || Number.isNaN(col) ? null : { row, col };
+  };
+  const onMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || editor) return;
+    const position = positionOf(event.target);
+    if (!position) return;
+    setNotice(null);
+    if (event.shiftKey && current.row > 0) {
+      event.preventDefault();
+      setAnchor((previous) => previous ?? current);
+      focusPending.current = true;
+      setActive(position);
+      return;
+    }
+    setAnchor(position);
+    dragging.current = true;
+  };
+  const onMouseOver = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!dragging.current) return;
+    if ((event.buttons & 1) === 0) {
+      dragging.current = false;
+      return;
+    }
+    const position = positionOf(event.target);
+    if (!position || (position.row === current.row && position.col === current.col)) return;
+    focusPending.current = true;
+    setActive(position);
+  };
+  useEffect(() => {
+    const stop = () => {
+      dragging.current = false;
+    };
+    window.addEventListener('mouseup', stop);
+    return () => window.removeEventListener('mouseup', stop);
+  }, []);
+
+  // буфер обміну: подія йде на документ (фокус на клітинці, а не в полі), тож слухаємо там, поки фокус у сітці
+  const latest = useRef({ snapshot, rect, editor, write });
+  useLayoutEffect(() => {
+    latest.current = { snapshot, rect, editor, write };
+  });
+  const editable = Boolean(editing);
+  useEffect(() => {
+    const inGrid = () => {
+      const cell = document.activeElement;
+      return cell instanceof HTMLElement && cell.getAttribute('role') === 'gridcell' && scrollRef.current?.contains(cell) === true;
+    };
+    const copy = (event: ClipboardEvent, cut: boolean) => {
+      const { rect: range, snapshot: grid, editor: open, write: save } = latest.current;
+      if (open || !range || !inGrid() || !event.clipboardData) return;
+      event.preventDefault();
+      event.clipboardData.setData('text/plain', copyRect(grid, range));
+      if (cut && editable) {
+        const plan = planClear(grid, range);
+        save(plan, planLabel('Вирізано', plan.changes.length), 'GRID');
+      }
+    };
+    const onCopy = (event: ClipboardEvent) => copy(event, false);
+    const onCut = (event: ClipboardEvent) => copy(event, true);
+    const onPaste = (event: ClipboardEvent) => {
+      const { rect: range, snapshot: grid, editor: open, write: save } = latest.current;
+      if (open || !range || !editable || !inGrid() || !event.clipboardData) return;
+      event.preventDefault();
+      const plan = planPaste(grid, range, parseTsv(event.clipboardData.getData('text/plain')));
+      save(plan, planLabel('Вставлено', plan.changes.length), 'PASTE');
+      // вставлене стає виділенням, як у таблицях
+      setAnchor({ row: plan.rect.top, col: plan.rect.left });
+      focusPending.current = true;
+      setActive({ row: plan.rect.bottom, col: plan.rect.right });
+    };
+    document.addEventListener('copy', onCopy);
+    document.addEventListener('cut', onCut);
+    document.addEventListener('paste', onPaste);
+    return () => {
+      document.removeEventListener('copy', onCopy);
+      document.removeEventListener('cut', onCut);
+      document.removeEventListener('paste', onPaste);
+    };
+  }, [editable]);
 
   const onCellFocus = useCallback((position: GridPosition) => {
     setActive((previous) => (previous.row === position.row && previous.col === position.col ? previous : position));
@@ -209,6 +555,9 @@ export function GradebookGrid({ gradebook, columns, students, clock, label }: Gr
 
   const activeColumn = columns[current.col];
   const activeRow = current.row > 0 ? students[current.row - 1] : undefined;
+  const multi = rect !== null && rectSize(rect) > 1;
+  const editorRow = editor ? students[editor.row - 1] : undefined;
+  const editorColumn = editor ? columns[editor.col] : undefined;
   const totalWidth = NAME_WIDTH + columns.length * COLUMN_WIDTH;
 
   return (
@@ -217,10 +566,13 @@ export function GradebookGrid({ gradebook, columns, students, clock, label }: Gr
         ref={scrollRef}
         role="grid"
         aria-label={label}
-        aria-readonly="true"
+        aria-readonly={editing && columns.some((column) => column.writable) ? undefined : 'true'}
+        aria-multiselectable={editing ? 'true' : undefined}
         aria-rowcount={students.length + 2}
         aria-colcount={columns.length + 1}
         onKeyDown={onKeyDown}
+        onMouseDown={onMouseDown}
+        onMouseOver={onMouseOver}
         className="relative max-h-[calc(100dvh-17rem)] min-h-64 overflow-auto overscroll-x-contain rounded-panel border border-default bg-surface"
         style={{ scrollPaddingTop: HEADER_HEIGHT, scrollPaddingLeft: NAME_WIDTH }}
       >
@@ -267,13 +619,48 @@ export function GradebookGrid({ gradebook, columns, students, clock, label }: Gr
                 dictionaries={dictionaries}
                 studentLabels={labelsByStudent.get(row.student.id) ?? NO_LABELS}
                 activeCol={current.row === index + 1 ? current.col : -1}
+                selectedFrom={multi && rect && inRect(rect, index + 1, rect.left) ? rect.left : -1}
+                selectedTo={multi && rect && inRect(rect, index + 1, rect.left) ? rect.right : -1}
+                pendingKeys={editing?.pendingKeys ?? NO_KEYS}
+                failedKeys={editing?.failedKeys ?? NO_KEYS}
+                editable={Boolean(editing)}
                 onFocus={onCellFocus}
               />
             ))}
           </div>
+          {editor && editorRow && editorColumn ? (
+            <CellEditor
+              label={`${studentShort(editorRow.student)}, ${columnLabel(editorColumn)}`}
+              value={editor.text}
+              onChange={(text) => setEditor({ ...editor, text, highlighted: 0, error: null })}
+              onKeyDown={onEditorKeyDown}
+              onBlur={() => {
+                // клік повз редактор записує набране
+                if (closingEditor.current) return;
+                if (!commitEditor(null)) closeEditor(null);
+              }}
+              suggestions={markSuggestions(editor.text, marksList)}
+              highlighted={editor.highlighted}
+              onPick={(mark) => setEditor({ ...editor, text: completeInput(editor.text, mark), highlighted: 0, error: null })}
+              error={editor.error}
+              style={{
+                left: NAME_WIDTH + editor.col * COLUMN_WIDTH,
+                top: HEADER_HEIGHT + (editor.row - 1) * ROW_HEIGHT,
+                width: Math.max(COLUMN_WIDTH, EDITOR_WIDTH),
+                height: ROW_HEIGHT,
+              }}
+            />
+          ) : null}
         </div>
       </div>
-      <ActiveCellLine row={activeRow} column={activeColumn} entries={entries} dictionaries={dictionaries} />
+      <ActiveCellLine
+        row={activeRow}
+        column={activeColumn}
+        entries={entries}
+        dictionaries={dictionaries}
+        selected={multi && rect ? rectSize(rect) : 0}
+        notice={notice}
+      />
     </div>
   );
 }
@@ -369,10 +756,30 @@ interface StudentRowProps {
   studentLabels: readonly Uuid[];
   /** Стовпець клітинки у фокусі, якщо вона в цьому рядку; інакше -1 (рядок не перемальовується). */
   activeCol: number;
+  /** Виділені стовпці рядка (від, до), якщо рядок у виділенні з кількох клітинок; інакше -1. */
+  selectedFrom: number;
+  selectedTo: number;
+  pendingKeys: ReadonlySet<string>;
+  failedKeys: ReadonlySet<string>;
+  editable: boolean;
   onFocus: (position: GridPosition) => void;
 }
 
-const StudentRow = memo(function StudentRow({ row, rowNumber, visible, entries, dictionaries, studentLabels, activeCol, onFocus }: StudentRowProps) {
+const StudentRow = memo(function StudentRow({
+  row,
+  rowNumber,
+  visible,
+  entries,
+  dictionaries,
+  studentLabels,
+  activeCol,
+  selectedFrom,
+  selectedTo,
+  pendingKeys,
+  failedKeys,
+  editable,
+  onFocus,
+}: StudentRowProps) {
   const { student } = row;
   return (
     <div role="row" aria-rowindex={rowNumber + 2} className="relative flex" style={{ height: ROW_HEIGHT }}>
@@ -399,18 +806,25 @@ const StudentRow = memo(function StudentRow({ row, rowNumber, visible, entries, 
         })}
         {row.status !== 'STUDYING' ? <span className="ms-auto shrink-0 text-meta text-muted">{STATUS_LABEL[row.status].toLowerCase()}</span> : null}
       </div>
-      {visible.map((item) => (
-        <GridCell
-          key={item.column.id}
-          item={item}
-          row={row}
-          rowNumber={rowNumber}
-          entry={entries.get(entryKey(item.column.id, student.id))}
-          dictionaries={dictionaries}
-          active={activeCol === item.index}
-          onFocus={onFocus}
-        />
-      ))}
+      {visible.map((item) => {
+        const key = entryKey(item.column.id, student.id);
+        return (
+          <GridCell
+            key={item.column.id}
+            item={item}
+            row={row}
+            rowNumber={rowNumber}
+            entry={entries.get(key)}
+            dictionaries={dictionaries}
+            active={activeCol === item.index}
+            selected={selectedFrom >= 0 && item.index >= selectedFrom && item.index <= selectedTo}
+            pending={pendingKeys.has(key)}
+            failed={failedKeys.has(key)}
+            editable={editable}
+            onFocus={onFocus}
+          />
+        );
+      })}
     </div>
   );
 });
@@ -422,10 +836,14 @@ interface GridCellProps {
   entry: GradebookEntryDto | undefined;
   dictionaries: Dictionaries;
   active: boolean;
+  selected: boolean;
+  pending: boolean;
+  failed: boolean;
+  editable: boolean;
   onFocus: (position: GridPosition) => void;
 }
 
-function GridCell({ item, row, rowNumber, entry, dictionaries, active, onFocus }: GridCellProps) {
+function GridCell({ item, row, rowNumber, entry, dictionaries, active, selected, pending, failed, editable, onFocus }: GridCellProps) {
   const { column, future } = item;
   const scope = cellScope(row, column);
   const position = { row: rowNumber, col: item.index };
@@ -438,20 +856,25 @@ function GridCell({ item, row, rowNumber, entry, dictionaries, active, onFocus }
       aria-colindex={item.index + 2}
       data-pos={posAttr(position)}
       data-scope={scope}
+      data-pending={pending || undefined}
       tabIndex={active ? 0 : -1}
+      aria-selected={editable ? selected || active : undefined}
+      aria-readonly={editable && (outside || !column.writable) ? true : undefined}
+      aria-invalid={failed || undefined}
       aria-label={cellAriaLabel({ student: row.student, column, entry, scope, future, marks: dictionaries.marks, labels: dictionaries.labels })}
       onFocus={() => onFocus(position)}
       className={cn(
         'absolute top-0 bottom-0 flex items-center justify-center gap-1 border-b border-separator text-ui outline-none',
         'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
         item.dayStart && 'border-s',
-        outside ? 'bg-sunken' : column.state === 'ORPHANED' ? 'hatch' : active ? 'bg-hover' : 'hover-fine:bg-hover',
+        outside ? 'bg-sunken' : column.state === 'ORPHANED' ? 'hatch' : selected ? 'bg-selected' : active ? 'bg-hover' : 'hover-fine:bg-hover',
+        failed && 'outline-2 -outline-offset-2 outline-danger',
       )}
       style={{ left: item.left, width: COLUMN_WIDTH }}
     >
       {!outside && entry ? (
         <>
-          {entry.grade !== null ? <span className="font-[600] text-primary figures">{entry.grade}</span> : null}
+          {entry.grade !== null ? <span className={cn('font-[600] figures', pending ? 'text-secondary' : 'text-primary')}>{entry.grade}</span> : null}
           {mark ? <span className={cn('font-[700]', tokenText(mark.colorToken))}>{mark.code}</span> : null}
           {label ? <span aria-hidden="true" className={cn('absolute inset-x-3 bottom-1 h-0.5 rounded-full bg-current', tokenText(label.colorToken))} /> : null}
           {entry.comment ? <CommentCorner /> : null}
@@ -466,11 +889,28 @@ interface ActiveCellLineProps {
   column: GradebookColumnDto | undefined;
   entries: ReadonlyMap<string, GradebookEntryDto>;
   dictionaries: Dictionaries;
+  /** Скільки клітинок виділено (0 — лише клітинка у фокусі). */
+  selected: number;
+  notice: string | null;
 }
 
-/** Рядок під сіткою: вибрана клітинка словами — що стоїть, мітка, коментар, хто змінив. */
-function ActiveCellLine({ row, column, entries, dictionaries }: ActiveCellLineProps) {
+/** Рядок під сіткою: вибрана клітинка словами — що стоїть, мітка, коментар, хто змінив; чому не редагується. */
+function ActiveCellLine({ row, column, entries, dictionaries, selected, notice }: ActiveCellLineProps) {
   if (!column) return null;
+  if (notice) {
+    return (
+      <p role="status" className="min-h-5 text-caption text-danger">
+        {notice}
+      </p>
+    );
+  }
+  if (selected > 1) {
+    return (
+      <p className="min-h-5 text-caption text-secondary">
+        {planLabel('Виділено', selected)} · Ctrl+C копіює, Ctrl+V вставляє, Ctrl+D заповнює вниз, Delete очищує
+      </p>
+    );
+  }
   if (!row) {
     return <p className="min-h-5 text-caption text-secondary">{columnTitle(column)}</p>;
   }

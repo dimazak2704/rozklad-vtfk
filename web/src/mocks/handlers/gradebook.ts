@@ -29,11 +29,14 @@ import type {
   GradebookEntrySnapshot,
   GradebookEntrySource,
   GradebookLabelDto,
+  GradebookLabelRequest,
   GradebookLessonLogDto,
   GradebookMarkDto,
+  GradebookMarkRequest,
   GradebookRole,
   GradebookStudentDto,
   GradebookStudentLabelDto,
+  GradebookStudentLabelRequest,
   GradebookSummaryDto,
   GroupRef,
   IsoDate,
@@ -117,6 +120,8 @@ interface GradebookState {
   gradebooks: Map<Uuid, StoredGradebook>;
   marks: GradebookMarkDto[];
   labels: GradebookLabelDto[];
+  /** Чия власна позначка чи мітка (TEACHER): id запису → id викладача. */
+  dictionaryOwners: Map<Uuid, Uuid>;
   studentLabels: GradebookStudentLabelDto[];
   /** Застосовані дії за `opId` (`journal_client_op`): повтор повертає той самий результат. */
   clientOps: Map<Uuid, GradebookEntryOpResult>;
@@ -482,7 +487,12 @@ function seed(): GradebookState {
     if (!member) return [];
     return [{ id: mockId('gradebook-student-label', member.student.id), studentId: member.student.id, labelId: LABEL_REMOTE_ID, gradebookId: null, validFrom: ACTIVE_SEMESTER.startsOn, validTo: null, version: 0 }];
   });
-  return { gradebooks, marks: seedMarks(), labels: seedLabels(), studentLabels, clientOps: new Map(), audit: [] };
+  const marks = seedMarks();
+  const labels = seedLabels();
+  const dictionaryOwners = new Map<Uuid, Uuid>(
+    [...marks, ...labels].filter((item) => item.scope === 'TEACHER').map((item) => [item.id, DICTIONARY_OWNER]),
+  );
+  return { gradebooks, marks, labels, dictionaryOwners, studentLabels, clientOps: new Map(), audit: [] };
 }
 
 /** Сіється при першому зверненні (дорогий розрахунок стовпців не потрібен тестам інших областей). */
@@ -575,10 +585,13 @@ const OP_PROBLEMS: Readonly<Record<string, string>> = {
 
 // ───────────────────────── DTO ─────────────────────────
 
+const ownedBy = (id: Uuid, viewer: MockGradebookViewer) => viewer.teacherId !== null && state().dictionaryOwners.get(id) === viewer.teacherId;
+const byScopeAndPosition = <T extends { scope: string; position: number }>(a: T, b: T) =>
+  (a.scope === b.scope ? 0 : a.scope === 'COLLEGE' ? -1 : 1) || a.position - b.position;
 const visibleMarks = (viewer: MockGradebookViewer) =>
-  state().marks.filter((m) => m.scope === 'COLLEGE' || (viewer.teacherId !== null && viewer.teacherId === DICTIONARY_OWNER));
+  state().marks.filter((m) => m.scope === 'COLLEGE' || ownedBy(m.id, viewer)).sort(byScopeAndPosition);
 const visibleLabels = (viewer: MockGradebookViewer) =>
-  state().labels.filter((l) => l.scope === 'COLLEGE' || (viewer.teacherId !== null && viewer.teacherId === DICTIONARY_OWNER));
+  state().labels.filter((l) => l.scope === 'COLLEGE' || ownedBy(l.id, viewer)).sort(byScopeAndPosition);
 
 function gradebookStudents(gradebook: StoredGradebook): GradebookStudentDto[] {
   const members = groupMembers(gradebook.group.id, ACTIVE_SEMESTER.startsOn, ACTIVE_SEMESTER.endsOn);
@@ -890,6 +903,159 @@ function toColumnDto(gradebook: StoredGradebook, column: StoredColumn, role: Gra
   return { ...column, writable: reason === null, readOnlyReason: reason, entryCount };
 }
 
+// ───────────────────────── Мітки студентів, CSV ─────────────────────────
+
+function gradebookStudentLabels(gradebook: StoredGradebook): GradebookStudentLabelDto[] {
+  const studentIds = new Set(groupMembers(gradebook.group.id, ACTIVE_SEMESTER.startsOn, ACTIVE_SEMESTER.endsOn).map((m) => m.student.id));
+  return state().studentLabels.filter((l) => studentIds.has(l.studentId) && (l.gradebookId === null || l.gradebookId === gradebook.id));
+}
+
+/** CSV як у core (`GradebookCsv`): BOM, «;», CRLF, «19.10 п.1», клітинка — «5 в». */
+export function gradebookCsv(gradebook: GradebookDto): string {
+  const codes = new Map(gradebook.marks.map((m) => [m.id, m.code]));
+  const cells = new Map(gradebook.entries.map((e) => [key(e.columnId, e.studentId), e]));
+  const day = (date: IsoDate) => `${date.slice(8, 10)}.${date.slice(5, 7)}`;
+  const title = (column: GradebookColumnDto) => {
+    const base = column.kind === 'LESSON' ? `${day(column.date)} п.${column.pair ?? ''}` : (column.shortTitle ?? column.title ?? '');
+    return column.subgroupNumber > 0 ? `${base} пг.${column.subgroupNumber}` : base;
+  };
+  const quote = (value: string) => (/[;"\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
+  const lines = [['№', 'Студент', ...gradebook.columns.map(title)]];
+  for (const row of gradebook.students) {
+    lines.push([
+      String(row.position),
+      row.student.fullName,
+      ...gradebook.columns.map((column) => {
+        const entry = cells.get(key(column.id, row.student.id));
+        if (!entry) return '';
+        const code = entry.markId ? codes.get(entry.markId) : undefined;
+        return [entry.grade === null ? null : String(entry.grade), code ?? null].filter((part) => part !== null).join(' ');
+      }),
+    ]);
+  }
+  return `\uFEFF${lines.map((line) => line.map(quote).join(';')).join('\r\n')}\r\n`;
+}
+
+// ───────────────────────── Довідники викладача ─────────────────────────
+
+const COLOR_TOKENS: readonly string[] = ['neutral', 'accent', 'change', 'cancel', 'add', 'room', 'danger'];
+
+function requireLinkedTeacher(): MockGradebookViewer {
+  const viewer = viewerStore.get();
+  if (!viewer.teacherId) throw problem({ status: 403, slug: 'forbidden', code: 'teacher-not-linked', detail: 'Обліковий запис не повʼязаний з викладачем.' });
+  return viewer;
+}
+
+/** Своя позначка чи мітка: коледжу — 403, чужа чи невідома — 404. */
+function ownItem<T extends { id: Uuid; scope: string }>(items: T[], id: Uuid, viewer: MockGradebookViewer, noun: string): T {
+  const item = items.find((i) => i.id === id);
+  if (!item || (item.scope === 'TEACHER' && !ownedBy(id, viewer))) throw notFound(`${noun} з id ${id} не знайдено.`);
+  if (item.scope === 'COLLEGE') throw notOwner(`${noun} коледжу змінює адміністратор.`);
+  return item;
+}
+
+function saveMark(id: Uuid | null, body: GradebookMarkRequest): Response {
+  const viewer = requireLinkedTeacher();
+  const current = id ? ownItem(state().marks, id, viewer, 'Позначку') : null;
+  const errors: FieldErrorDto[] = [];
+  const code = body.code?.trim() ?? '';
+  if (!/^\S{1,8}$/.test(code)) errors.push({ field: 'code', message: 'Код — від 1 до 8 символів без пробілів.' });
+  if (!body.meaning?.trim()) errors.push({ field: 'meaning', message: 'Обовʼязкове поле' });
+  const mode = body.averageMode ?? 'IGNORE';
+  if (mode === 'VALUE' && (body.numericValue == null || body.numericValue < 0 || body.numericValue > 12)) {
+    errors.push({ field: 'numericValue', message: 'Для режиму «своє значення» вкажіть число від 0 до 12.' });
+  }
+  if (mode !== 'VALUE' && body.numericValue != null) errors.push({ field: 'numericValue', message: 'Число вказують лише для режиму «своє значення».' });
+  if (!body.absence && body.absenceHours != null) errors.push({ field: 'absenceHours', message: 'Години вказують лише для позначки пропуску.' });
+  if (body.colorToken && !COLOR_TOKENS.includes(body.colorToken)) errors.push({ field: 'colorToken', message: 'Невідомий колір' });
+  // код унікальний без огляду на регістр серед того, що бачить викладач (§11.6)
+  const clash = visibleMarks(viewer).find((m) => m.id !== id && m.code.toLocaleLowerCase('uk') === code.toLocaleLowerCase('uk'));
+  if (code && clash) {
+    errors.push({
+      field: 'code',
+      message:
+        clash.scope === 'COLLEGE' ? `Код «${clash.code}» уже має позначка коледжу «${clash.meaning}».` : `Код «${clash.code}» уже має ваша позначка «${clash.meaning}».`,
+    });
+  }
+  if (errors.length > 0) throw badRequest('Перевірте позначку.', errors);
+  if (current && body.version !== current.version) return staleData();
+  const saved: GradebookMarkDto = {
+    id: current?.id ?? mockId('gradebook-mark', crypto.randomUUID()),
+    scope: 'TEACHER',
+    code,
+    meaning: body.meaning.trim(),
+    absence: body.absence ?? false,
+    absenceHours: body.absence ? (body.absenceHours ?? null) : null,
+    averageMode: mode,
+    numericValue: mode === 'VALUE' ? (body.numericValue ?? null) : null,
+    colorToken: body.colorToken ?? null,
+    builtin: false,
+    active: body.active ?? true,
+    position: body.position ?? current?.position ?? 100 + state().marks.length,
+    version: current ? current.version + 1 : 0,
+  };
+  if (current) state().marks.splice(state().marks.indexOf(current), 1, saved);
+  else {
+    state().marks.push(saved);
+    state().dictionaryOwners.set(saved.id, viewer.teacherId as Uuid);
+  }
+  return HttpResponse.json(saved, { status: current ? 200 : 201 });
+}
+
+function saveLabel(id: Uuid | null, body: GradebookLabelRequest): Response {
+  const viewer = requireLinkedTeacher();
+  const current = id ? ownItem(state().labels, id, viewer, 'Мітку') : null;
+  const errors: FieldErrorDto[] = [];
+  const name = body.name?.trim() ?? '';
+  if (!['STUDENT', 'CELL', 'COLUMN'].includes(body.target)) errors.push({ field: 'target', message: 'Оберіть, що позначає мітка' });
+  if (!name) errors.push({ field: 'name', message: 'Обовʼязкове поле' });
+  else if (name.length > 60) errors.push({ field: 'name', message: 'Не більше 60 символів' });
+  if (!body.meaning?.trim()) errors.push({ field: 'meaning', message: 'Обовʼязкове поле: це легенда журналу' });
+  if (body.colorToken && !COLOR_TOKENS.includes(body.colorToken)) errors.push({ field: 'colorToken', message: 'Невідомий колір' });
+  const clash = visibleLabels(viewer).find((l) => l.id !== id && l.name.toLocaleLowerCase('uk') === name.toLocaleLowerCase('uk'));
+  if (name && clash) {
+    errors.push({ field: 'name', message: clash.scope === 'COLLEGE' ? `Мітка «${clash.name}» уже є в коледжі.` : `Мітка «${clash.name}» у вас уже є.` });
+  }
+  if (errors.length > 0) throw badRequest('Перевірте мітку.', errors);
+  if (current && body.version !== current.version) return staleData();
+  const saved: GradebookLabelDto = {
+    id: current?.id ?? mockId('gradebook-label', crypto.randomUUID()),
+    scope: 'TEACHER',
+    target: body.target,
+    name,
+    meaning: body.meaning.trim(),
+    colorToken: body.colorToken ?? null,
+    active: body.active ?? true,
+    position: body.position ?? current?.position ?? 100 + state().labels.length,
+    version: current ? current.version + 1 : 0,
+  };
+  if (current) state().labels.splice(state().labels.indexOf(current), 1, saved);
+  else {
+    state().labels.push(saved);
+    state().dictionaryOwners.set(saved.id, viewer.teacherId as Uuid);
+  }
+  return HttpResponse.json(saved, { status: current ? 200 : 201 });
+}
+
+/** Видалити свою позначку чи мітку; уже використану — 409 («можна вимкнути»). */
+function deleteDictionaryItem(kind: 'mark' | 'label', id: Uuid, request: Request): Response {
+  const viewer = requireLinkedTeacher();
+  const items: Array<GradebookMarkDto | GradebookLabelDto> = kind === 'mark' ? state().marks : state().labels;
+  const item = ownItem(items, id, viewer, kind === 'mark' ? 'Позначку' : 'Мітку');
+  const version = new URL(request.url).searchParams.get('version');
+  if (version !== null && Number(version) !== item.version) return staleData();
+  const inGradebooks = [...state().gradebooks.values()].some(
+    (g) => [...g.entries.values()].some((e) => e.markId === id || e.labelId === id) || [...g.columns.values()].some((c) => c.labelId === id),
+  );
+  if (inGradebooks || state().studentLabels.some((l) => l.labelId === id)) {
+    const what = 'code' in item ? `Позначку «${item.code}»` : `Мітку «${item.name}»`;
+    return problem({ status: 409, slug: 'conflict', detail: `${what} уже використано в журналах: її можна вимкнути.` });
+  }
+  items.splice(items.indexOf(item), 1);
+  state().dictionaryOwners.delete(id);
+  return new HttpResponse(null, { status: 204 });
+}
+
 // ───────────────────────── Обробники ─────────────────────────
 
 export const handlers = [
@@ -1058,4 +1224,91 @@ export const handlers = [
     bump(gradebook);
     return HttpResponse.json(effectiveAssignments(gradebook.semesterId, group.id, gradebook.discipline.id));
   }),
+  http.get(apiPath('/me/journal/gradebooks/:id/export.csv'), ({ params }) => {
+    const { gradebook, role, viewer } = access(String(params.id));
+    const body = gradebookCsv(detail(gradebook, role, viewer));
+    const name = `${gradebook.group.code} ${gradebook.discipline.shortName}.csv`.replace(/[\\/:*?"<>|]/g, '_');
+    return new HttpResponse(body, {
+      headers: {
+        'Content-Type': 'text/csv; charset=UTF-8',
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }),
+
+  http.post(apiPath('/me/journal/gradebooks/:id/history/:auditId/restore'), async ({ params, request }) => {
+    const { gradebook } = access(String(params.id));
+    const row = state().audit.find((a) => a.id === String(params.auditId) && a.gradebookId === gradebook.id);
+    if (!row || row.columnId === null || row.studentId === null || !['CREATE', 'UPDATE', 'DELETE'].includes(row.op)) {
+      throw notFound(`Запис аудиту з id ${String(params.auditId)} не знайдено.`);
+    }
+    const text = await request.text();
+    const body = (text ? JSON.parse(text) : {}) as { reason?: string | null };
+    const before = row.before;
+    const restore: GradebookEntryOp = before
+      ? { opId: crypto.randomUUID(), columnId: row.columnId, studentId: row.studentId, grade: before.grade, markCode: before.markCode, comment: before.comment, labelId: before.labelId }
+      : { opId: crypto.randomUUID(), columnId: row.columnId, studentId: row.studentId, clear: true };
+    const response = runBatch(gradebook.id, { atomic: false, source: 'GRID', reason: body.reason ?? null, ops: [restore] });
+    if (response.status !== 200) return response;
+    const { results } = (await response.json()) as { results: GradebookEntryOpResult[] };
+    const result = results[0];
+    if (result?.status === 'REJECTED') {
+      return problem({ status: 422, slug: 'business-rule', code: result.problem?.code ?? 'RESTORE_REJECTED', detail: result.problem?.detail ?? 'Значення не повернуто.' });
+    }
+    return HttpResponse.json(result);
+  }),
+
+  http.get(apiPath('/me/journal/gradebooks/:id/student-labels'), ({ params }) => {
+    const { gradebook } = access(String(params.id));
+    return HttpResponse.json(gradebookStudentLabels(gradebook));
+  }),
+
+  http.post(apiPath('/me/journal/gradebooks/:id/student-labels'), async ({ params, request }) => {
+    const { gradebook, role, viewer } = access(String(params.id));
+    requireEditor(role);
+    const body = await readJson<GradebookStudentLabelRequest>(request);
+    const errors: FieldErrorDto[] = [];
+    const studentIds = new Set(groupMembers(gradebook.group.id, ACTIVE_SEMESTER.startsOn, ACTIVE_SEMESTER.endsOn).map((m) => m.student.id));
+    if (!body.studentId || !studentIds.has(body.studentId)) errors.push({ field: 'studentId', message: 'Такого студента в журналі немає' });
+    if (!visibleLabels(viewer).some((l) => l.id === body.labelId && l.target === 'STUDENT' && l.active)) {
+      errors.push({ field: 'labelId', message: 'Такої мітки студента немає' });
+    }
+    if (errors.length > 0) throw badRequest('Перевірте мітку студента.', errors);
+    const created: GradebookStudentLabelDto = {
+      id: mockId('gradebook-student-label', crypto.randomUUID()),
+      studentId: body.studentId as Uuid,
+      labelId: body.labelId,
+      gradebookId: body.wholeGroup ? null : gradebook.id,
+      validFrom: body.validFrom ?? ACTIVE_SEMESTER.startsOn,
+      validTo: body.validTo ?? null,
+      version: 0,
+    };
+    state().studentLabels.push(created);
+    bump(gradebook);
+    return HttpResponse.json(created, { status: 201 });
+  }),
+
+  http.delete(apiPath('/me/journal/gradebooks/:id/student-labels/:labelId'), ({ params, request }) => {
+    const { gradebook, role } = access(String(params.id));
+    requireEditor(role);
+    const list = state().studentLabels;
+    const index = list.findIndex((l) => l.id === String(params.labelId) && (l.gradebookId === null || l.gradebookId === gradebook.id));
+    if (index < 0) throw notFound(`Мітку студента з id ${String(params.labelId)} не знайдено.`);
+    const version = new URL(request.url).searchParams.get('version');
+    if (version !== null && Number(version) !== list[index]?.version) return staleData();
+    list.splice(index, 1);
+    bump(gradebook);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.get(apiPath('/me/journal/marks'), () => HttpResponse.json(visibleMarks(requireLinkedTeacher()))),
+  http.post(apiPath('/me/journal/marks'), async ({ request }) => saveMark(null, await readJson<GradebookMarkRequest>(request))),
+  http.put(apiPath('/me/journal/marks/:markId'), async ({ params, request }) => saveMark(String(params.markId), await readJson<GradebookMarkRequest>(request))),
+  http.delete(apiPath('/me/journal/marks/:markId'), ({ params, request }) => deleteDictionaryItem('mark', String(params.markId), request)),
+
+  http.get(apiPath('/me/journal/labels'), () => HttpResponse.json(visibleLabels(requireLinkedTeacher()))),
+  http.post(apiPath('/me/journal/labels'), async ({ request }) => saveLabel(null, await readJson<GradebookLabelRequest>(request))),
+  http.put(apiPath('/me/journal/labels/:labelId'), async ({ params, request }) => saveLabel(String(params.labelId), await readJson<GradebookLabelRequest>(request))),
+  http.delete(apiPath('/me/journal/labels/:labelId'), ({ params, request }) => deleteDictionaryItem('label', String(params.labelId), request)),
 ];
