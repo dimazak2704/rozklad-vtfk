@@ -1,0 +1,6 @@
+# Security matrix of core (diploma ROADMAP §5.3, checked by SecurityMatrixIT): one row per method + path
+# of the assist endpoints (lane 0b-5b). Cells: 401 | 403 | pass (the security chain lets the request through).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/capabilities,401,pass,pass,pass,403,403
+GET,/api/admin/assist/purposes,401,403,403,pass,403,403
+PUT,/api/admin/assist/purposes,401,403,403,pass,403,403
