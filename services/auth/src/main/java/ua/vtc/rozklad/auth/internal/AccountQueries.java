@@ -28,6 +28,14 @@ public class AccountQueries {
               LEFT JOIN federated_identity f ON f.account_id = a.id AND f.provider = 'google'
             """;
 
+    /** {@code :role} held and {@code :excludeRole} not held; a {@code null} parameter does not filter. */
+    private static final String ROLE_FILTER = """
+            (CAST(:role AS text) IS NULL
+                 OR EXISTS (SELECT 1 FROM account_role r WHERE r.account_id = a.id AND r.role = :role))
+             AND (CAST(:excludeRole AS text) IS NULL
+                 OR NOT EXISTS (SELECT 1 FROM account_role r WHERE r.account_id = a.id AND r.role = :excludeRole))
+            """;
+
     private final JdbcClient jdbc;
 
     public AccountQueries(JdbcClient jdbc) {
@@ -49,29 +57,44 @@ public class AccountQueries {
     }
 
     public List<AccountDto> byIds(Collection<UUID> ids) {
+        return byIds(ids, null, null);
+    }
+
+    /**
+     * The accounts of {@code ids} that hold {@code role} and do not hold {@code excludeRole} ({@code null} = no
+     * filter); unknown ids are left out.
+     */
+    public List<AccountDto> byIds(Collection<UUID> ids, String role, String excludeRole) {
         if (ids.isEmpty()) {
             return List.of();
         }
-        return jdbc.sql(SELECT + " WHERE a.id = ANY(?) ORDER BY a.display_name, a.id")
-                .param(ids.toArray(UUID[]::new)).query(AccountQueries::map).list();
+        return jdbc.sql(SELECT + " WHERE a.id = ANY(:ids) AND " + ROLE_FILTER + " ORDER BY a.display_name, a.id")
+                .param("ids", ids.toArray(UUID[]::new))
+                .param("role", role)
+                .param("excludeRole", excludeRole)
+                .query(AccountQueries::map).list();
     }
 
-    /** A page of accounts filtered by text (name, username, e-mail), role and enabled flag. */
-    public List<AccountDto> search(String text, String role, Boolean enabled, int page, int size) {
+    /**
+     * A page of accounts filtered by text (name, username, e-mail), a role they hold, a role they must not hold
+     * («Доступи» lists staff with {@code excludeRole=STUDENT}) and the enabled flag.
+     */
+    public List<AccountDto> search(String text, String role, String excludeRole, Boolean enabled, int page,
+            int size) {
         String pattern = text == null || text.isBlank() ? null
                 : "%" + text.strip().toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%")
                         .replace("_", "\\_") + "%";
         return jdbc.sql(SELECT + """
                  WHERE (CAST(:pattern AS text) IS NULL OR lower(a.display_name) LIKE :pattern
                         OR a.username LIKE :pattern OR a.email LIKE :pattern)
-                   AND (CAST(:role AS text) IS NULL
-                        OR EXISTS (SELECT 1 FROM account_role r WHERE r.account_id = a.id AND r.role = :role))
+                   AND """ + ROLE_FILTER + """
                    AND (CAST(:enabled AS boolean) IS NULL OR a.enabled = :enabled)
                  ORDER BY a.display_name, a.id
                  LIMIT :size OFFSET :offset
                 """)
                 .param("pattern", pattern)
                 .param("role", role)
+                .param("excludeRole", excludeRole)
                 .param("enabled", enabled)
                 .param("size", size)
                 .param("offset", (long) page * size)

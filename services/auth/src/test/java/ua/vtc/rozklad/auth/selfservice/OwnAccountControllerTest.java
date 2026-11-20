@@ -261,6 +261,31 @@ class OwnAccountControllerTest {
         verifyNoInteractions(passwords);
     }
 
+    /** DEC-07: students sign in with Google only, so the whole own-password API refuses them with a reason. */
+    @Test
+    void aStudentIsRefusedWithAProblemTheSpaCanShow() throws Exception {
+        for (var request : List.of(get("/api/account/password"),
+                post("/api/account/password").contentType(MediaType.APPLICATION_JSON).content(BODY),
+                post("/api/account/initial-password").contentType(MediaType.APPLICATION_JSON).content(INITIAL))) {
+            mockMvc.perform(request.with(person("STUDENT")))
+                    .andExpect(status().isForbidden())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.type").value("urn:rozklad:auth:student-google-only"))
+                    .andExpect(jsonPath("$.code").value("student-google-only"))
+                    .andExpect(jsonPath("$.status").value(403))
+                    .andExpect(jsonPath("$.detail").value(Problem.STUDENT_GOOGLE_ONLY.detail()));
+        }
+        verifyNoInteractions(passwords);
+    }
+
+    @Test
+    void aServiceTokenKeepsThePlain403WithoutAProblemBody() throws Exception {
+        mockMvc.perform(get("/api/account/password")
+                        .with(jwt().jwt(token -> token.subject(ID.toString()).claim("roles", List.of("SERVICE")))))
+                .andExpect(status().isForbidden())
+                .andExpect(content().string(""));
+    }
+
     @Test
     void theViteOriginOfDevelopmentMayCallWithTheSessionCookie() throws Exception {
         mockMvc.perform(options("/api/account/password")
@@ -285,6 +310,12 @@ class OwnAccountControllerTest {
         assertThat(OwnAccountSecurityConfig.hasStaffRole(List.of("SERVICE"))).isFalse();
         assertThat(OwnAccountSecurityConfig.hasStaffRole("ADMIN")).isFalse();
         assertThat(OwnAccountSecurityConfig.hasStaffRole(null)).isFalse();
+        assertThat(OwnAccountSecurityConfig.hasStaffRole(List.of("STUDENT"))).isFalse();
+        assertThat(OwnAccountSecurityConfig.isStudentOnly(List.of("STUDENT"))).isTrue();
+        assertThat(OwnAccountSecurityConfig.isStudentOnly(List.of("STUDENT", "TEACHER"))).isFalse();
+        assertThat(OwnAccountSecurityConfig.isStudentOnly(List.of("TEACHER"))).isFalse();
+        assertThat(OwnAccountSecurityConfig.isStudentOnly("STUDENT")).isFalse();
+        assertThat(OwnAccountSecurityConfig.isStudentOnly(null)).isFalse();
         assertThat(new OwnAccountController.ChangeRequest("secret-1", "secret-2").toString())
                 .doesNotContain("secret");
     }

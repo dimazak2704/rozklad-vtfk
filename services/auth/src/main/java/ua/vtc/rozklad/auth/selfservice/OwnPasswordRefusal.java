@@ -40,6 +40,8 @@ public class OwnPasswordRefusal extends RuntimeException {
                         + "в меню «Встановити пароль»."),
         PASSWORD_ALREADY_SET(409, "password-already-set",
                 "У цього облікового запису вже є пароль. Змініть його, вказавши поточний."),
+        STUDENT_GOOGLE_ONLY(403, "student-google-only",
+                "Студенти входять лише через Google, тому пароля в студентського облікового запису немає."),
         CURRENT_PASSWORD_WRONG(422, "current-password-wrong", "Поточний пароль неправильний."),
         TOO_MANY_ATTEMPTS(429, "too-many-attempts", "Забагато невдалих спроб. Спробуйте пізніше.");
 

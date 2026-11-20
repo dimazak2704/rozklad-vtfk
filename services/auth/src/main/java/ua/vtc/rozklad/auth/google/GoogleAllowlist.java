@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.auth.account.Account;
 import ua.vtc.rozklad.auth.account.AccountRepository;
 import ua.vtc.rozklad.auth.account.FederatedIdentities;
+import ua.vtc.rozklad.auth.account.Roles;
 import ua.vtc.rozklad.auth.config.GoogleProperties;
 import ua.vtc.rozklad.auth.login.LoginAttempts.Outcome;
 
@@ -21,7 +22,10 @@ import ua.vtc.rozklad.auth.login.LoginAttempts.Outcome;
  *   <li>the domain rule ({@link #domainAllows});</li>
  *   <li>an existing binding by {@code sub} decides (an e-mail change at Google keeps working);</li>
  *   <li>otherwise the account with this e-mail is bound on its first Google sign-in, unless it is already
- *       bound to another Google account (a recreated Workspace account: an admin unbinds first).</li>
+ *       bound to another Google account (a recreated Workspace account: an admin unbinds first);</li>
+ *   <li>a STUDENT account ({@link #studentDomainAllows}) signs in only with a Workspace account of the configured
+ *       domain, whatever {@code allowConsumerAccounts} says: a consumer Google account cannot prove it belongs to
+ *       the student, and a wrong link would show one student's grades to another (ROADMAP §12).</li>
  * </ol>
  */
 @Component
@@ -48,13 +52,20 @@ public class GoogleAllowlist {
         }
         Optional<UUID> bound = bindings.accountOf(identity.subject());
         if (bound.isPresent()) {
-            return signIn(accounts.findById(bound.get()).orElse(null), identity, now, Outcome.DISABLED);
+            Account account = accounts.findById(bound.get()).orElse(null);
+            if (account != null && !studentAllowed(account, identity)) {
+                return Decision.refused(Outcome.DOMAIN_MISMATCH, account.id());
+            }
+            return signIn(account, identity, now, Outcome.DISABLED);
         }
         Optional<Account> byEmail = accounts.findByEmail(identity.email());
         if (byEmail.isEmpty() || !byEmail.get().enabled()) {
             return Decision.refused(Outcome.NOT_ALLOWED, byEmail.map(Account::id).orElse(null));
         }
         Account account = byEmail.get();
+        if (!studentAllowed(account, identity)) {
+            return Decision.refused(Outcome.DOMAIN_MISMATCH, account.id());
+        }
         if (bindings.subjectOf(account.id()).isPresent()) {
             return Decision.refused(Outcome.IDENTITY_CONFLICT, account.id());
         }
@@ -94,6 +105,19 @@ public class GoogleAllowlist {
             return domain.equals(identity.hostedDomain());
         }
         return allowConsumerAccounts;
+    }
+
+    private boolean studentAllowed(Account account, GoogleIdentity identity) {
+        return !account.roles().contains(Roles.STUDENT) || studentDomainAllows(identity, properties.domain());
+    }
+
+    /**
+     * The domain rule for students: with a configured domain, only an address on it with the same {@code hd}
+     * (consumer accounts never, even when staff may use them). Without a configured domain there is no rule, as
+     * for staff (local testing with the mock).
+     */
+    static boolean studentDomainAllows(GoogleIdentity identity, String domain) {
+        return domain == null || domain.equals(identity.emailDomain()) && domain.equals(identity.hostedDomain());
     }
 
     /**

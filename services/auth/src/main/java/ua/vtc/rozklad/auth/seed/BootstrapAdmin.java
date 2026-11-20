@@ -88,6 +88,11 @@ public class BootstrapAdmin implements ApplicationRunner, Ordered {
         String hash = passwordEncoder.encode(config.password());
         Optional<Account> existing = Optional.ofNullable(username).flatMap(accounts::findByUsername)
                 .or(() -> Optional.ofNullable(email).flatMap(accounts::findByEmail));
+        if (existing.isPresent() && existing.get().roles().contains(Roles.STUDENT)) {
+            // DEC-15: студентський акаунт не може стати адміністратором
+            throw new IllegalStateException("the bootstrap admin login belongs to a student account (" + existing.get()
+                    .id() + "); choose another AUTH_BOOTSTRAP_ADMIN_USERNAME or AUTH_BOOTSTRAP_ADMIN_EMAIL");
+        }
         if (existing.isPresent()) {
             UUID id = existing.get().id();
             accounts.setPassword(id, hash, now, ACTOR);

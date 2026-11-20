@@ -1,9 +1,15 @@
 package ua.vtc.rozklad.auth.internal;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -35,6 +41,8 @@ public class InternalAccountsController {
 
     static final String PROBLEM_BASE = "urn:rozklad:auth:";
     private static final int MAX_PAGE_SIZE = 200;
+    static final int MAX_BATCH = 200;
+    private static final Logger log = LoggerFactory.getLogger(InternalAccountsController.class);
 
     static final String ACTOR = "X-Actor";
 
@@ -52,11 +60,16 @@ public class InternalAccountsController {
                 .orElseGet(() -> problem(HttpStatus.NOT_FOUND, "not-found", "Account not found"));
     }
 
-    /** Exactly one of {@code username}, {@code email}, {@code ids}; otherwise a filtered page. */
+    /**
+     * One of {@code username}, {@code email} (no filters), {@code ids} (filtered by {@code role} and
+     * {@code excludeRole}); otherwise a filtered page ({@code q}, {@code role}, {@code excludeRole},
+     * {@code enabled}). An unknown role in a filter is 400.
+     */
     @GetMapping
     ResponseEntity<?> find(@RequestParam Optional<String> username, @RequestParam Optional<String> email,
             @RequestParam Optional<List<UUID>> ids, @RequestParam Optional<String> q,
-            @RequestParam Optional<String> role, @RequestParam Optional<Boolean> enabled,
+            @RequestParam Optional<String> role, @RequestParam Optional<String> excludeRole,
+            @RequestParam Optional<Boolean> enabled,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size) {
         if (username.isPresent()) {
             return ResponseEntity.ok(queries.byUsername(username.get()).stream().toList());
@@ -64,25 +77,66 @@ public class InternalAccountsController {
         if (email.isPresent()) {
             return ResponseEntity.ok(queries.byEmail(email.get()).stream().toList());
         }
-        if (ids.isPresent()) {
-            return ResponseEntity.ok(queries.byIds(ids.get()));
-        }
-        if (role.isPresent() && !Roles.HUMAN.contains(role.get())) {
+        if (role.isPresent() && !Roles.ALL.contains(role.get())
+                || excludeRole.isPresent() && !Roles.ALL.contains(excludeRole.get())) {
             return problem(HttpStatus.BAD_REQUEST, "validation", "Unknown role");
+        }
+        if (ids.isPresent()) {
+            return ResponseEntity.ok(queries.byIds(ids.get(), role.orElse(null), excludeRole.orElse(null)));
         }
         if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
             return problem(HttpStatus.BAD_REQUEST, "validation", "page >= 0, 1 <= size <= " + MAX_PAGE_SIZE);
         }
-        return ResponseEntity.ok(queries.search(q.orElse(null), role.orElse(null), enabled.orElse(null), page, size));
+        return ResponseEntity.ok(queries.search(q.orElse(null), role.orElse(null), excludeRole.orElse(null),
+                enabled.orElse(null), page, size));
+    }
+
+    /**
+     * Idempotent create of up to {@value #MAX_BATCH} accounts with ids chosen by core (student provisioning): each
+     * item is its own transaction and gets its own outcome, so one refusal never undoes the others and a retry of
+     * the whole batch is safe. {@code EXISTING} leaves the stored account unchanged and returns it, so core can
+     * compare. A malformed batch (empty, too long, an item without an id, a repeated id) is 400 as a whole.
+     */
+    @PostMapping("/batch")
+    ResponseEntity<?> createBatch(@RequestBody(required = false) BatchRequest request,
+            @RequestHeader(name = ACTOR, required = false) String actor) {
+        List<CreateRequest> items = request == null || request.accounts() == null ? List.of() : request.accounts();
+        if (items.isEmpty() || items.size() > MAX_BATCH) {
+            return problem(HttpStatus.BAD_REQUEST, "validation", "accounts: 1.." + MAX_BATCH + " items");
+        }
+        Set<UUID> seen = new HashSet<>();
+        for (CreateRequest item : items) {
+            if (item == null || item.id() == null) {
+                return problem(HttpStatus.BAD_REQUEST, "validation", "every account needs an id");
+            }
+            if (!seen.add(item.id())) {
+                return problem(HttpStatus.BAD_REQUEST, "validation", "account " + item.id() + " is repeated");
+            }
+        }
+        List<BatchResult> outcomes = new ArrayList<>(items.size());
+        for (CreateRequest item : items) {
+            try {
+                boolean created = administration.create(item.id(), item.toNewAccount(), actor);
+                outcomes.add(new BatchResult(item.id(), created ? Outcome.CREATED : Outcome.EXISTING, null, null));
+            } catch (AccountRuleException refused) {
+                outcomes.add(new BatchResult(item.id(), Outcome.REFUSED, null, problemOf(refused)));
+            }
+        }
+        Map<UUID, AccountDto> stored = new HashMap<>();
+        queries.byIds(outcomes.stream().filter(o -> o.outcome() != Outcome.REFUSED).map(BatchResult::id).toList())
+                .forEach(account -> stored.put(account.id(), account));
+        log.info("account batch: {} items, {} created, {} refused", items.size(),
+                outcomes.stream().filter(o -> o.outcome() == Outcome.CREATED).count(),
+                outcomes.stream().filter(o -> o.outcome() == Outcome.REFUSED).count());
+        return ResponseEntity.ok(new BatchResponse(outcomes.stream()
+                .map(o -> new BatchResult(o.id(), o.outcome(), stored.get(o.id()), o.problem())).toList()));
     }
 
     /** Idempotent create with the id chosen by core: 201 created, 200 when the id already exists (unchanged). */
     @PutMapping("/{id}")
     ResponseEntity<AccountDto> create(@PathVariable UUID id, @RequestBody CreateRequest request,
             @RequestHeader(name = ACTOR, required = false) String actor) {
-        boolean created = administration.create(id, new AccountAdministration.NewAccount(request.username(),
-                request.email(), request.displayName(), request.roles(), request.password(),
-                request.enabled() == null || request.enabled()), actor);
+        boolean created = administration.create(id, request.toNewAccount(), actor);
         return ResponseEntity.status(created ? HttpStatus.CREATED : HttpStatus.OK).body(current(id));
     }
 
@@ -128,12 +182,17 @@ public class InternalAccountsController {
 
     @ExceptionHandler(AccountRuleException.class)
     ResponseEntity<ProblemDetail> refused(AccountRuleException refused) {
-        ResponseEntity<ProblemDetail> response = problem(HttpStatus.valueOf(refused.rule().status()),
-                refused.rule().type(), refused.getMessage());
+        ProblemDetail problem = problemOf(refused);
+        return ResponseEntity.status(problem.getStatus()).body(problem);
+    }
+
+    private static ProblemDetail problemOf(AccountRuleException refused) {
+        ProblemDetail problem = problemDetail(HttpStatus.valueOf(refused.rule().status()), refused.rule().type(),
+                refused.getMessage());
         if (refused.reason() != null) {
-            response.getBody().setProperty("reason", refused.reason());
+            problem.setProperty("reason", refused.reason());
         }
-        return response;
+        return problem;
     }
 
     private AccountDto current(UUID id) {
@@ -142,19 +201,49 @@ public class InternalAccountsController {
     }
 
     static ResponseEntity<ProblemDetail> problem(HttpStatus status, String type, String detail) {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
-        problem.setType(java.net.URI.create(PROBLEM_BASE + type));
-        return ResponseEntity.status(status).body(problem);
+        return ResponseEntity.status(status).body(problemDetail(status, type, detail));
     }
 
-    /** {@code enabled} defaults to {@code true}. */
-    record CreateRequest(String username, String email, String displayName, Set<String> roles, String password,
-            Boolean enabled) {
+    /** {@code type} {@code urn:rozklad:auth:<code>} and the same {@code code} as a property. */
+    private static ProblemDetail problemDetail(HttpStatus status, String type, String detail) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
+        problem.setType(java.net.URI.create(PROBLEM_BASE + type));
+        problem.setProperty("code", type);
+        return problem;
+    }
+
+    /**
+     * {@code PUT /{id}} ignores {@code id} in the body (the path has it); a batch item needs one. {@code enabled}
+     * defaults to {@code true}.
+     */
+    record CreateRequest(UUID id, String username, String email, String displayName, Set<String> roles,
+            String password, Boolean enabled) {
+
+        AccountAdministration.NewAccount toNewAccount() {
+            return new AccountAdministration.NewAccount(username, email, displayName, roles, password,
+                    enabled == null || enabled);
+        }
 
         @Override
         public String toString() {
-            return "CreateRequest[username=" + username + ", email=" + email + ", password=***]";
+            return "CreateRequest[id=" + id + ", username=" + username + ", email=" + email + ", password=***]";
         }
+    }
+
+    record BatchRequest(List<CreateRequest> accounts) {
+    }
+
+    /** {@code CREATED}, {@code EXISTING} (the id was there; nothing changed) or {@code REFUSED}. */
+    enum Outcome { CREATED, EXISTING, REFUSED }
+
+    /**
+     * @param account the stored account ({@code null} when refused)
+     * @param problem the refusal as a single create would answer it ({@code null} unless refused)
+     */
+    record BatchResult(UUID id, Outcome outcome, AccountDto account, ProblemDetail problem) {
+    }
+
+    record BatchResponse(List<BatchResult> results) {
     }
 
     record PasswordRequest(String password) {

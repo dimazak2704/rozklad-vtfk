@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.auth.seed;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.http.HttpResponse;
 import java.time.Clock;
@@ -64,6 +65,22 @@ class BootstrapAdminIT {
         assertThat(Browser.location(silent)).contains("error=login_required");
         assertThat(OidcClient.signIn(browsers.open(), teacher.username(), NEW_PASSWORD).accessClaims().path("roles")
                 .toString()).contains("ADMIN");
+    }
+
+    /** DEC-15: a forced repair never turns a student account into an admin; it stops with a clear message. */
+    @Test
+    void aStudentAccountIsNeverRepairedAsAnAdmin() {
+        TestAccounts.Created student = testAccounts.create("STUDENT");
+        BootstrapAdmin repair = new BootstrapAdmin(PropertiesFixture.builder()
+                .bootstrap(new Bootstrap(student.username(), null, NEW_PASSWORD, true)).build(), accounts, policy,
+                passwordEncoder, transactions, Clock.systemUTC());
+
+        assertThatThrownBy(() -> transactions.executeWithoutResult(status -> repair.apply()))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("student account");
+
+        assertThat(accounts.findById(student.id()).orElseThrow().roles()).containsExactly("STUDENT");
+        assertThat(OidcClient.signIn(browsers.open(), student.username(), TestAccounts.PASSWORD).accessToken())
+                .isNotBlank();
     }
 
     private long signIns(TestAccounts.Created account) {
