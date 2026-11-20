@@ -144,15 +144,28 @@ export async function expectNotUnderTabBar(page: Page, target: Locator = page.lo
   });
   if (covered) return;
   const lowest = await target.evaluate((root) => {
-    const visible = (el: Element) => {
-      const style = getComputedStyle(el);
-      return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0;
+    // checkVisibility also hides what sits in a skipped subtree (`content-visibility: hidden`), such as the body of
+    // a closed <details>: Chrome still reports boxes for it far below the page
+    const visible = (el: Element) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true });
+    // content inside a box that clips or scrolls (the gradebook grid, a collapsed list) is seen only through
+    // that box: its visible bottom is the box's bottom, and rows scrolled out of it are not on screen at all
+    const clipBottom = (el: Element, rectBottom: number, rectTop: number): number => {
+      let visibleBottom = rectBottom;
+      for (let node = el.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+          visibleBottom = Math.min(visibleBottom, node.getBoundingClientRect().bottom);
+        }
+      }
+      return visibleBottom > rectTop ? visibleBottom : -Infinity;
     };
     let bottom = -Infinity;
     let what = '';
-    const consider = (rect: DOMRect, label: string) => {
-      if (rect.width > 0 && rect.height > 0 && rect.bottom > bottom) {
-        bottom = rect.bottom;
+    const consider = (el: Element, rect: DOMRect, label: string) => {
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const seen = clipBottom(el, rect.bottom, rect.top);
+      if (seen > bottom) {
+        bottom = seen;
         what = label;
       }
     };
@@ -161,12 +174,12 @@ export async function expectNotUnderTabBar(page: Page, target: Locator = page.lo
       if (node instanceof Element) {
         if (!visible(node)) continue;
         if (node.matches('img, svg, video, canvas, input, select, textarea, button, [role="button"]')) {
-          consider(node.getBoundingClientRect(), `<${node.tagName.toLowerCase()}> ${node.getAttribute('aria-label') ?? ''}`);
+          consider(node, node.getBoundingClientRect(), `<${node.tagName.toLowerCase()}> ${node.getAttribute('aria-label') ?? ''}`);
         }
       } else if (node.textContent?.trim() && node.parentElement && visible(node.parentElement)) {
         const range = document.createRange();
         range.selectNodeContents(node);
-        consider(range.getBoundingClientRect(), `«${node.textContent.trim().slice(0, 40)}»`);
+        consider(node.parentElement, range.getBoundingClientRect(), `«${node.textContent.trim().slice(0, 40)}»`);
       }
     }
     return { bottom: Math.round(bottom), what };

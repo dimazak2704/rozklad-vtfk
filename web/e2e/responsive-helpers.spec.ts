@@ -55,6 +55,39 @@ test.describe('layout helpers', () => {
     await expectNotUnderTabBar(page);
   });
 
+  test('tab bar: rows scrolled inside a box that ends above the bar are not «under» it', async ({ page }) => {
+    await page.setContent(
+      fixture(`
+      <body style="margin:0;padding-bottom:72px">
+        <main><div style="height:300px;overflow:auto"><div style="height:2000px"></div><p>row 60</p></div></main>
+        <nav aria-label="Основні розділи" style="position:fixed;left:0;right:0;bottom:0;height:60px;background:#fff">tabs</nav>
+      </body>`),
+    );
+    await expectNotUnderTabBar(page);
+  });
+
+  test('tab bar: a scroller that itself runs under the bar fails', async ({ page }) => {
+    await page.setContent(
+      fixture(`
+      <body style="margin:0">
+        <main><div style="height:640px;overflow:auto"><div style="height:600px"></div><p style="margin:0">last row</p><div style="height:900px"></div></div></main>
+        <nav aria-label="Основні розділи" style="position:fixed;left:0;right:0;bottom:0;height:60px;background:#fff">tabs</nav>
+      </body>`),
+    );
+    await expect(expectNotUnderTabBar(page)).rejects.toThrow(/«last row» ends at \d+px, under the tab bar that starts at 580px/);
+  });
+
+  test('tab bar: the body of a closed <details> is not content', async ({ page }) => {
+    await page.setContent(
+      fixture(`
+      <body style="margin:0;padding-bottom:72px">
+        <main><p>top</p><details><summary>Минулі</summary><div style="height:3000px"></div><p>hidden row</p></details></main>
+        <nav aria-label="Основні розділи" style="position:fixed;left:0;right:0;bottom:0;height:60px;background:#fff">tabs</nav>
+      </body>`),
+    );
+    await expectNotUnderTabBar(page);
+  });
+
   test('tab bar: covered by an open modal sheet, the page behind is not checked', async ({ page }) => {
     await page.setContent(
       withTabBar(0).replace(
