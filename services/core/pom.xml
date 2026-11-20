@@ -89,6 +89,15 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-restclient</artifactId>
         </dependency>
+        <!-- reports: документи DOCX/XLSX (бібліотека office-docs поверх Apache POI; версії з батьківського pom) -->
+        <dependency>
+            <groupId>ua.vtc.rozklad</groupId>
+            <artifactId>rozklad-office-docs</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+        </dependency>
         <!-- нечіткий пошук і нормалізація (Jaro-Winkler) -->
         <dependency>
             <groupId>org.apache.commons</groupId>
