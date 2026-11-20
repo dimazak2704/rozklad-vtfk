@@ -6,7 +6,7 @@
  * - віддаємо людині через `downloadFile` / `saveFile`: на телефоні — системне меню «Поділитися» (Web Share з
  *   файлами), в iOS Safari без нього — файл у новій вкладці, деінде — звичайне `<a download>`.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { API_BASE, buildUrl, fileNameFromDisposition, MOCK_API, type QueryParams } from '@/api/client';
 import { ApiError, errorFromResponse } from '@/api/errors';
 import { DEV_ROLES } from '@/auth/devUser';
@@ -111,35 +111,35 @@ export interface ObjectUrlState {
  */
 export function useObjectUrl(url: string | null): ObjectUrlState {
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<Omit<ObjectUrlState, 'retry'>>({ url: null, file: null, loading: url !== null, error: null });
-  const retry = useRef(() => setAttempt((n) => n + 1)).current;
+  // результат привʼязаний до ключа «адреса + спроба»: інший ключ — ще вантажимо (без setState в ефекті)
+  const [settled, setSettled] = useState<{ key: string; url: string | null; file: FetchedFile | null; error: unknown } | null>(null);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const key = url === null ? null : `${attempt}|${url}`;
 
   useEffect(() => {
-    if (url === null) {
-      setState({ url: null, file: null, loading: false, error: null });
-      return;
-    }
+    if (url === null || key === null) return;
     const controller = new AbortController();
     let objectUrl: string | null = null;
-    setState({ url: null, file: null, loading: true, error: null });
     fetchFile(url, { signal: controller.signal }).then(
       (file) => {
         if (controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(file.blob);
-        setState({ url: objectUrl, file, loading: false, error: null });
+        setSettled({ key, url: objectUrl, file, error: null });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
-        setState({ url: null, file: null, loading: false, error });
+        setSettled({ key, url: null, file: null, error });
       },
     );
     return () => {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [url, attempt]);
+  }, [url, key]);
 
-  return { ...state, retry };
+  if (key === null) return { url: null, file: null, loading: false, error: null, retry };
+  if (settled?.key !== key) return { url: null, file: null, loading: true, error: null, retry };
+  return { url: settled.url, file: settled.file, loading: false, error: settled.error, retry };
 }
 
 // ───────────────────────── Збереження: поділитися, вкладка, завантаження ─────────────────────────

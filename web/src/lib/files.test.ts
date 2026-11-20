@@ -3,9 +3,9 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import { server } from '@/mocks/server';
-import { downloadFile, fetchFile, isIos, saveFile, useObjectUrl } from './files';
+import { downloadFile, fetchFile, isIos, saveFile, useObjectUrl, type ObjectUrlState } from './files';
 
-vi.mock('@/auth/userManager', () => ({ getAccessToken: vi.fn(async () => 'token-1') }));
+vi.mock('@/auth/userManager', () => ({ getAccessToken: vi.fn(() => Promise.resolve('token-1')) }));
 
 const created: string[] = [];
 const revoked: string[] = [];
@@ -16,7 +16,7 @@ function setMatchMedia(coarse: boolean) {
     media: query,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
-  })) as unknown as typeof window.matchMedia;
+  }));
 }
 
 function setNavigator(props: Partial<Record<'userAgent' | 'platform' | 'maxTouchPoints' | 'share' | 'canShare', unknown>>) {
@@ -120,7 +120,7 @@ describe('useObjectUrl', () => {
 
   it('revokes the previous URL when the address changes', async () => {
     server.use(http.get('/api/:name', () => new HttpResponse('png', { headers: { 'Content-Type': 'image/png' } })));
-    const { result, rerender } = renderHook(({ url }) => useObjectUrl(url), { initialProps: { url: '/a.png' as string | null } });
+    const { result, rerender } = renderHook<ObjectUrlState, { url: string | null }>(({ url }) => useObjectUrl(url), { initialProps: { url: '/a.png' } });
     await waitFor(() => expect(result.current.url).toBe('blob:test/1'));
     rerender({ url: '/b.png' });
     await waitFor(() => expect(result.current.url).toBe('blob:test/2'));
