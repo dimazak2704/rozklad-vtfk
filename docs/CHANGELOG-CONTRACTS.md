@@ -756,3 +756,16 @@ first password itself.
 | Re-authentication start | `/auth/oauth2/authorization/google?reauth_return=<SPA address>`: the stored authorization request carries the address; only that request's callback redirects there (success or failure). Google gets `prompt=select_account` and `max_age=0`. | Google documents `prompt=select_account` (the person must act at Google) but not `prompt=login`; `max_age=0` is asked for, Google may ignore it. A stale return address can never redirect a later sign-in. |
 | Lockout | Attempts are recorded as `PASSWORD_SET` (`BAD_CREDENTIALS` = no fresh proof) under the account's identifier and network and count in the per-identifier lockout and the global gate, like `PASSWORD_CHANGE`. | Same door, same limits. |
 | Tokens after the re-authentication | The Google callback rotates the sign-in session id (session-fixation protection), so the SPA's ID token from before carries a stale `sid` and RP-initiated logout refuses it (`invalid_token`, the session lives on). Back on `?password=set` the SPA first renews its tokens silently (`prompt=none`), then reopens the dialog. No server change. | Otherwise «Вийти» within the access-token lifetime would leave `RZ_AUTH` valid, and on a shared PC the next «Увійти» would enter the previous account; after picking another Google account the tab also switches to it. |
+
+## Contingent (diploma, phase 1 step BE1)
+
+Additive: new admin endpoints in core, no event or `libs/contracts` change. Migrations `V2_100`, `V2_101`.
+
+| Area | Decision | Why |
+|---|---|---|
+| `student` | No `status` column; status is derived from `student_membership` (`StudentStatus`, includes `NOT_ENROLLED`). Funding is dated in `student_funding`. | Design §11.10. |
+| `student_membership.end_reason` | New column besides the design's `reason`: why a span ended (TRANSFER, PROMOTION, LEAVE, EXPEL, GRADUATE), set iff `valid_to` is. | Status has to tell an academic leave from an expulsion; `reason` alone says only how a span started. |
+| `student_subgroup` | `valid_from` NOT NULL, `valid_to` NULL = to the end of the semester; no unique key, overlaps checked under the student's row lock. | §11.1 keeps history; an open end follows later changes of the semester's dates. |
+| Membership changes | One endpoint `POST /api/admin/students/{id}/memberships {action, groupId?, date, orderRef?}` instead of CRUD on spans; a change dated D ends the old span on D − 1. | The admin records orders, not intervals; the rules stay in one place (`MembershipRules`). |
+| Subgroup assignment path | `/api/admin/groups/{id}/student-subgroups?semesterId` (design: `…/subgroups`). | `/api/admin/groups/{id}/subgroups` is already the catalog's list of subgroups. |
+| Bulk paste | `POST /api/admin/students/bulk?dryRun` with the group in the body; the real run with errors is 422 `STUDENT_PASTE_INVALID` + `rows`, all or nothing. | The TSV has no group column; the shape follows the calendar import's dry run. |

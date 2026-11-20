@@ -106,6 +106,7 @@ Spring Modulith application modules = direct sub-packages of `ua.vtc.rozklad.cor
 | `accounting` | plan/fact/forecast per group×discipline, teacher substitution stats |
 | `identity` | current user resolution, invites and password links, access grants («Доступи»), teacher↔account link; accounts live in `auth` |
 | `settings` | key/value system settings with typed accessors |
+| `contingent` | diploma: students, group membership history, dated funding, subgroup assignments per semester and discipline, bulk paste from Sheets (`docs/modules/contingent.md`) |
 
 Rules: modules talk via public API types in their base package (e.g. `catalog.CatalogQueries`)
 or via Spring application events (`@ApplicationModuleListener`). Internals live in sub-packages
@@ -249,6 +250,8 @@ seconds. It exists to click through live states (current pair, today's substitut
   calendar `V1_2xx`, load `V1_3xx`, timetable `V1_4xx`, substitution `V1_5xx`, order `V1_6xx`,
   accounting `V1_7xx`, identity/settings `V1_8xx`, demo seed `V9_xxx` (only with profile `demo`,
   or idempotent seed via Java `ApplicationRunner` when `app.seed.enabled=true`).
+  The diploma's modules use major version 2, so they never collide with coursework migrations still being
+  added: contingent `V2_1xx`, journal `V2_2xx`, rating `V2_3xx` (`out-of-order` is on).
 - PK `uuid` generated in Java; `created_at`, `updated_at` (`timestamptz`), `version` (optimistic lock) on
   mutable aggregates. snake_case tables/columns. FKs + indexes on FK columns. JSONB for drafts/reports.
 - `ddl-auto=validate`. No business logic in triggers.

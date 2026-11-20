@@ -25,6 +25,13 @@ class ArchitectureRulesTest {
             "ua.vtc.rozklad.core.catalog", "ua.vtc.rozklad.core.calendar", "ua.vtc.rozklad.core.load",
             "ua.vtc.rozklad.core.timetable", "ua.vtc.rozklad.core.substitution", "ua.vtc.rozklad.core.order",
             "ua.vtc.rozklad.core.accounting", "ua.vtc.rozklad.core.identity", "ua.vtc.rozklad.core.settings",
+            "ua.vtc.rozklad.core.contingent", "ua.vtc.rozklad.core.journal", "ua.vtc.rozklad.core.shared.."};
+
+    /** Modules of the coursework (branch before the diploma); the diploma's modules build on them, never back. */
+    private static final String[] COURSEWORK_PACKAGES = {
+            "ua.vtc.rozklad.core.catalog..", "ua.vtc.rozklad.core.calendar..", "ua.vtc.rozklad.core.load..",
+            "ua.vtc.rozklad.core.timetable..", "ua.vtc.rozklad.core.substitution..", "ua.vtc.rozklad.core.order..",
+            "ua.vtc.rozklad.core.accounting..", "ua.vtc.rozklad.core.identity..", "ua.vtc.rozklad.core.settings..",
             "ua.vtc.rozklad.core.shared.."};
 
     @ArchTest
@@ -42,8 +49,19 @@ class ArchitectureRulesTest {
             .should().resideOutsideOfPackages("ua.vtc.rozklad.core.catalog", "ua.vtc.rozklad.core.calendar",
                     "ua.vtc.rozklad.core.load", "ua.vtc.rozklad.core.timetable", "ua.vtc.rozklad.core.substitution",
                     "ua.vtc.rozklad.core.order", "ua.vtc.rozklad.core.accounting", "ua.vtc.rozklad.core.identity",
-                    "ua.vtc.rozklad.core.settings")
+                    "ua.vtc.rozklad.core.settings", "ua.vtc.rozklad.core.contingent", "ua.vtc.rozklad.core.journal")
             .because("controllers are internals of a module (sub-packages), not its API");
+
+    /**
+     * The diploma's student registry and e-journal sit on top of the coursework (phase 1 design §2, §11.12):
+     * the coursework must keep working without them. Holds for {@code journal} as soon as it appears.
+     */
+    @ArchTest
+    static final ArchRule courseworkDoesNotDependOnDiplomaModules = noClasses()
+            .that().resideInAnyPackage(COURSEWORK_PACKAGES)
+            .should().dependOnClassesThat().resideInAnyPackage("ua.vtc.rozklad.core.contingent..",
+                    "ua.vtc.rozklad.core.journal..")
+            .because("the coursework modules must not know about the diploma's contingent and journal");
 
     @ArchTest
     static final ArchRule noJackson2 = noClasses().should().dependOnClassesThat()

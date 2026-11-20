@@ -1,0 +1,108 @@
+# Module `contingent` (core, diploma)
+
+Контингент: students, the history of their studies in groups (зарахування, переведення, академвідпустка,
+відрахування, поновлення), dated funding, subgroup assignments per semester and discipline, and a bulk paste of a
+group's list from Google Sheets with a dry run. The e-journal reads it through `ContingentQueries`. Design:
+`docs/diploma/PHASE-1-JOURNAL.md` §3, §11.1, §11.10, §11.12 (section 11 is binding).
+
+Depends on `catalog` (groups, subgroups, disciplines), `calendar` (semester dates) and `shared`. No coursework module
+may depend on it (`ArchitectureRulesTest.courseworkDoesNotDependOnDiplomaModules`, which covers `journal` too).
+
+## API for other modules (base package `ua.vtc.rozklad.core.contingent`)
+
+| Type | What |
+|---|---|
+| `ContingentQueries` | `studentRefs(ids)`; `studentsOn(group, date)`; `members(group, from, to)` (one `GroupMember` per membership span sharing a day with the range, not clipped); `statusOn(student, date)`; `subgroupOf(student, group, discipline, date)`; `subgroupAssignments(semester, group)` (history included, for in-memory resolution); `cohort(group, discipline, k, date)` (k = 0 the whole group) |
+| `Subgroups.resolve` | pure resolution of a student's subgroup on a date: the assignment for the discipline wins over the default one |
+| `StudentRef` | id and name parts, `fullName()`, `shortName()` («Прізвище І. П.»), `ROSTER_ORDER` (Ukrainian alphabet, `UkrainianOrder.NATURAL`) |
+| `MembershipSpan`, `SubgroupSpan`, `GroupMember` | read models; dates inclusive, `validTo`/`to` `null` = open |
+| `StudentStatus` | `STUDYING`, `ACADEMIC_LEAVE`, `EXPELLED`, `GRADUATED`, `NOT_ENROLLED` (derived, never stored) |
+| `Funding` | `REGIONAL_ORDER` (бюджет), `CONTRACT`, `OTHER` |
+| Entities, repositories | `Student`, `StudentMembership`, `StudentFunding`, `StudentSubgroup` (foundation rule: base package) |
+
+`ContingentSubgroupUsage` implements the catalog SPI: a subgroup with student assignments (history too) cannot be
+deleted or renumbered (409 «… студенти в підгрупі, записів: N»).
+
+## Schema (`V2_100`, `V2_101`)
+
+- `student`: names, `record_book_no` (unique), `email` (unique on `lower(email)`), `account_id` (unique, phase 2),
+  `needs_review`, `note`. **No status column** (§11.10).
+- `student_membership`: `student_id` (cascade), `group_id`, `valid_from`, `valid_to` (NULL = open), `reason`
+  (ENROLL, TRANSFER, PROMOTION, RETURN), `end_reason` (TRANSFER, PROMOTION, LEAVE, EXPEL, GRADUATE; set iff
+  `valid_to` is), `order_ref`, `end_order_ref`. Index `(group_id, valid_from)`.
+- `student_funding`: `funding`, `valid_from`, unique per student and date. In effect until the next record.
+- `student_subgroup`: `student_id`, `semester_id`, `group_id`, `discipline_id` (NULL = default for every split
+  discipline), `subgroup_number ≥ 1`, `valid_from`, `valid_to` (NULL = to the end of the semester). A number, not a
+  FK, like load and timetable.
+
+Overlaps of memberships and of subgroup rows are checked in code under the student's row lock
+(`StudentRepository.lockById` / `lockAllById` in id order), following `LessonRepository.lockGroupDay`: there is no
+btree_gist in the repo for an exclusion constraint.
+
+## Endpoints (ADMIN)
+
+| Method & path | Notes |
+|---|---|
+| `GET /api/admin/students?q=&on=&page&size&sort` | `PageResponse<StudentDto>`; `q` matches surname, first name, record book, e-mail; sort `lastName`, `firstName`, `recordBookNo`, `createdAt` |
+| `GET /api/admin/students/{id}?on=` | `StudentDetailDto {student, memberships[], funding[], subgroups[]}` |
+| `POST /api/admin/students`, `PUT /{id}` (+ `version`), `DELETE /{id}` | `StudentRequest {lastName, firstName, middleName?, recordBookNo?, email?, needsReview?, note?, version?}`; 201 + `Location`; a taken record book or e-mail is 400 on that field; `DELETE` takes history, funding and subgroups along, a reference from another module is 409 |
+| `POST /api/admin/students/{id}/memberships` | `{action: ENROLL\|TRANSFER\|LEAVE\|EXPEL\|RETURN, groupId?, date, orderRef?}` → `StudentDetailDto`; `groupId` required (400) for ENROLL, TRANSFER, RETURN |
+| `POST /api/admin/students/{id}/funding`, `DELETE /{id}/funding/{fundingId}` | `{funding, validFrom}`; a record on the same date is replaced |
+| `POST /api/admin/students/bulk?dryRun=` | `{groupId, enrolledOn, semesterId?, orderRef?, text}` → `BulkResult {dryRun, canApply, group, enrolledOn, created, updated, unchanged, errors, rows:[{line, action: CREATE\|UPDATE\|UNCHANGED\|ERROR, studentId?, lastName, firstName, middleName, recordBookNo, email, funding, subgroup, changes[], errors:[{column, message}]}]}`; the real run with any row error is 422 `STUDENT_PASTE_INVALID` with the same `rows`, nothing saved |
+| `GET /api/admin/groups/{id}/students?on=` | roster on the date (today by default): `[{student, membership}]` in roster order |
+| `POST /api/admin/groups/{id}/students` | `{…StudentRequest fields, enrolledOn, funding?, orderRef?}` → 201, `Location: /api/admin/students/{id}` |
+| `GET/PUT /api/admin/groups/{id}/student-subgroups?semesterId=` | `PUT {from?, items:[{studentId, disciplineId?, subgroupNumber?}]}` (≤ 500); `from` defaults to the semester start; `subgroupNumber` null removes the student from the split from then. Errors per item: `items[i].studentId` (unknown, not in the group in the semester, repeated), `items[i].disciplineId`, `items[i].subgroupNumber` (no such subgroup); `from` outside the semester |
+
+`/student-subgroups` is not `/subgroups`: that path is the catalog's list of the group's subgroups.
+
+## Decisions
+
+- **Status is derived** from the membership history: a span covering the date → STUDYING; otherwise the end
+  reason of the latest earlier span (LEAVE → ACADEMIC_LEAVE, EXPEL → EXPELLED, GRADUATE → GRADUATED); nothing
+  earlier → NOT_ENROLLED (§11.10).
+- **A change dated D means «from D»** (`MembershipRules`): the closed span ends on D − 1, the new one starts on D.
+  - ENROLL / RETURN: no span may cover D or start after it (422 `STUDENT_ALREADY_STUDYING` naming the group,
+    `MEMBERSHIP_LATER_EXISTS`); RETURN needs the latest span to have ended with LEAVE or EXPEL
+    (`RETURN_WITHOUT_BREAK`).
+  - TRANSFER / LEAVE / EXPEL: a span must cover D (`STUDENT_NOT_STUDYING`), start before D (`MEMBERSHIP_TOO_EARLY`),
+    with nothing recorded after D; TRANSFER to the same group is `TRANSFER_SAME_GROUP`. A transfer carries an end
+    already recorded on the old span over to the new one.
+  - The resulting history is checked for overlaps once more (`MEMBERSHIP_OVERLAP`).
+- **Subgroups keep their history** (§11.1): a change from F deletes rows starting on or after F, ends the row covering
+  F on F − 1 and opens a new row from F (`SubgroupTimeline`). Setting the subgroup already in effect to the end of the
+  semester is a no-op, so a repeated request or paste changes nothing. A discipline row beats the default row.
+- **Paste** (`StudentTsv`): columns ПІБ, № залікової книжки, e-mail, фінансування, підгрупа. A header row maps the
+  columns by title in any order; without one the columns are positional, and a paste whose second column holds
+  e-mails has no record book column. A leading row-number column is dropped, Sheets quotes are removed. ПІБ =
+  surname, first name, the rest is the middle name. Funding words: «бюджет», «б», «регіональне замовлення», «рз»,
+  «державне замовлення», «дз» → REGIONAL_ORDER; «контракт», «к» → CONTRACT; «інше» → OTHER (parsing convenience, not
+  a college rule). At most 200 rows. Duplicates inside the paste (record book, e-mail, the same name without either)
+  are errors on the later row.
+- **Matching** a row to a stored student: record book, then e-mail, then the same normalized name among the group's
+  students on `enrolledOn` (a namesake with a different record book or e-mail is another person; two namesakes are an
+  error). A matched student studying in another group on that date is an error (the transfer is a separate, explicit
+  action). One who does not study then is enrolled (RETURN after a leave or expulsion, otherwise ENROLL). Pasted record
+  book (only when none is stored), e-mail, funding (from `enrolledOn`) and the default subgroup (from
+  `max(enrolledOn, semester start)`) are applied; the name is updated to the pasted spelling. Empty cells never clear
+  stored values.
+- The real paste takes a transaction advisory lock per group and the matched students' row locks; it writes all rows or
+  none. The dry run only reads.
+- A subgroup column needs a semester: `semesterId`, or the one containing `enrolledOn` (400 `semesterId` otherwise).
+- `PROMOTION` and `GRADUATE` exist in the schema for the year rollover but are not offered by the API: the college's
+  rollover (does a group keep its id and change its code?) is not designed yet.
+- Real student lists never go into the repository; tests use generated names (§11.10).
+
+## How to test
+
+`MembershipRulesTest` (each action, refusals, overlap, derived status), `SubgroupTimelineTest`, `SubgroupsTest`
+(resolution, roster order), `StudentTsvTest` (layouts, header, row numbers, quotes, errors, duplicates, funding
+words), `AdminStudentControllerTest` (`@WebMvcTest`: validation messages, 422 codes, 404, 401/403, dry run routing),
+`ContingentApiIT` (paste dry run / apply / repeat / update, all-or-nothing on errors, a student of another group,
+membership history and rosters, subgroup history with the catalog guard, CRUD, funding, uniqueness).
+
+## Known gaps
+
+- No endpoint to correct or delete a recorded membership span; a wrong history is fixed by deleting the student
+  (cascade) until a correction flow is designed.
+- Year rollover (PROMOTION) and graduation are not implemented.
+- The teacher endpoint for subgroups (`/api/me/journal/gradebooks/{id}/subgroups`, §11.12) belongs to the journal.

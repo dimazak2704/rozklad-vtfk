@@ -138,6 +138,14 @@ plannedHours, planSource, splitSubgroups, teachers:[{subgroup, teacher}], requir
 request without `plannedHours` makes the plan AUTO);
 `POST /api/admin/load/derive-from-version/{versionId}` → derived items (TIMETABLE_DERIVED).
 
+Contingent (diploma, `docs/modules/contingent.md`): `/api/admin/students?q&on` (CRUD, `StudentDetailDto {student,
+memberships[], funding[], subgroups[]}`), `POST /{id}/memberships {action: ENROLL|TRANSFER|LEAVE|EXPEL|RETURN, groupId?,
+date, orderRef?}` (422 codes `STUDENT_ALREADY_STUDYING`, `STUDENT_NOT_STUDYING`, `TRANSFER_SAME_GROUP`,
+`MEMBERSHIP_TOO_EARLY`, `MEMBERSHIP_LATER_EXISTS`, `RETURN_WITHOUT_BREAK`, `MEMBERSHIP_OVERLAP`), `POST /{id}/funding
+{funding, validFrom}`, `DELETE /{id}/funding/{fundingId}`, `POST /api/admin/students/bulk?dryRun {groupId, enrolledOn,
+semesterId?, orderRef?, text}` → `BulkResult` (422 `STUDENT_PASTE_INVALID` + `rows` when the real run has row errors);
+`GET/POST /api/admin/groups/{id}/students?on`, `GET/PUT /api/admin/groups/{id}/student-subgroups?semesterId`.
+
 Timetable:
 | Method & path | Notes |
 |---|---|
