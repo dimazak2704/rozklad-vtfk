@@ -1,19 +1,42 @@
+import { Ellipsis } from 'lucide-react';
+import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
-import { navFor, type LayoutKind } from '@/app/routes';
+import { ACTIVE_ROUTES, navFor } from '@/app/routes';
 import { useNavContext } from '@/app/useNavContext';
 import { cn } from '@/lib/cn';
 import { activeNavId } from './activeSection';
+import { MoreSheet } from './MoreSheet';
+import { buildTabs, profilePath, type TabItem, type TabLayout } from './tab-model';
+
+const TAB = cn(
+  'group/tab flex min-w-0 flex-1 flex-col items-center justify-center gap-1 pt-1 pb-1.5 outline-none',
+  'transition-colors duration-150 active:bg-active',
+  'focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-focus',
+);
+
+function TabFace({ item, active }: { item: Pick<TabItem, 'icon' | 'label'>; active: boolean }) {
+  return (
+    <>
+      <item.icon aria-hidden="true" className="size-[1.375rem]" />
+      <span className={cn('max-w-full truncate text-meta', active ? 'font-[700]' : 'font-[600]')}>{item.label}</span>
+    </>
+  );
+}
 
 /**
- * Нижні вкладки на телефоні й планшеті (< 1024 px): розділи сайту, кабінету викладача чи студента
- * (`nav.tab: 'primary'` у реєстрі, з урахуванням ролей і `nav.when`). Суцільне полотно
- * з лінією згори, без розмиття. Іконка 22 px і підпис; активна — акцентом. Рівно одна має aria-current.
- * Пошук — у шапці (іконка), а не окремою вкладкою.
+ * Нижні вкладки на телефоні й планшеті (< 1024 px): до чотирьох розділів (`nav.tab: 'primary'` у реєстрі,
+ * з урахуванням ролей і `nav.when`) і «Ще» — шторка з рештою розділів (`nav.tab: 'more'`), профілем, темою
+ * й виходом (DEC-17). Суцільне полотно з лінією згори, без розмиття; іконка 22 px і підпис; активна — акцентом.
+ * Рівно один пункт має aria-current. Коли поточна сторінка живе в «Ще», вкладка «Ще» бере її іконку й назву:
+ * людина бачить, де вона, і одним дотиком повертає список.
  */
-export function BottomTabBar({ layout }: { layout: Extract<LayoutKind, 'public' | 'teacher' | 'student'> }) {
-  const tabs = navFor(layout, useNavContext()).filter((route) => route.nav.tab === 'primary');
+export function BottomTabBar({ layout }: { layout: TabLayout }) {
+  const ctx = useNavContext();
+  const { primary, more, hasMore } = buildTabs(layout, navFor(layout, ctx));
   const { pathname } = useLocation();
-  const activeId = activeNavId(tabs, pathname);
+  const activeId = activeNavId([...primary, ...more], pathname);
+  const activeMore = more.find((item) => item.id === activeId) ?? null;
+  const [open, setOpen] = useState(false);
 
   return (
     <nav
@@ -21,28 +44,52 @@ export function BottomTabBar({ layout }: { layout: Extract<LayoutKind, 'public' 
       className="fixed inset-x-0 bottom-0 z-40 border-t border-separator bg-canvas pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
       <ul className="mx-auto flex h-(--tabbar-height) max-w-xl items-stretch">
-        {tabs.map((route) => {
-          const active = route.id === activeId;
-          const Icon = route.nav.icon;
+        {primary.map((item) => {
+          const active = item.id === activeId;
           return (
-            <li key={route.id} className="flex min-w-0 flex-1">
+            <li key={item.id} className="flex min-w-0 flex-1">
               <Link
-                to={route.path}
+                to={item.path}
                 aria-current={active ? 'page' : undefined}
-                className={cn(
-                  'group/tab flex min-w-0 flex-1 flex-col items-center justify-center gap-1 pt-1 pb-1.5 outline-none',
-                  'transition-colors duration-150 active:bg-active',
-                  'focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-focus',
-                  active ? 'text-accent' : 'text-secondary hover-fine:text-primary',
-                )}
+                className={cn(TAB, active ? 'text-accent' : 'text-secondary hover-fine:text-primary')}
               >
-                <Icon aria-hidden="true" className="size-[1.375rem]" />
-                <span className={cn('max-w-full truncate text-meta', active ? 'font-[700]' : 'font-[600]')}>{route.nav.label}</span>
+                <TabFace item={item} active={active} />
               </Link>
             </li>
           );
         })}
+        {hasMore ? (
+          <li className="flex min-w-0 flex-1">
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={open}
+              data-active={activeMore ? '' : undefined}
+              onClick={() => setOpen(true)}
+              className={cn(TAB, activeMore ? 'text-accent' : 'text-secondary hover-fine:text-primary')}
+            >
+              {activeMore ? (
+                <>
+                  <TabFace item={activeMore} active />
+                  {/* видимий підпис — назва сторінки; читач екрана чує й те, що кнопка відкриває «Ще» */}
+                  <span className="sr-only">, ще розділи</span>
+                </>
+              ) : (
+                <TabFace item={{ icon: Ellipsis, label: 'Ще' }} active={false} />
+              )}
+            </button>
+          </li>
+        ) : null}
       </ul>
+      {hasMore ? (
+        <MoreSheet
+          open={open}
+          onOpenChange={setOpen}
+          items={more}
+          activeId={activeId}
+          profilePath={profilePath(ACTIVE_ROUTES, ctx.roles)}
+        />
+      ) : null}
     </nav>
   );
 }

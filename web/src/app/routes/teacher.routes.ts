@@ -16,7 +16,8 @@ export const routes: readonly AppRoute[] = [
     layout: 'teacher',
     roles: TEACHER_ROLES,
     page: () => import('@/pages/teacher/MyDayPage'),
-    nav: { label: 'Мій розклад', icon: CalendarDays, order: 1, tab: 'primary', header: true },
+    // DEC-17: на телефоні «Сьогодні · Журнал · Розклад · Ще»; «Розклад» веде на розклад коледжу (вкладка оболонки)
+    nav: { label: 'Сьогодні', icon: CalendarDays, order: 1, tab: 'primary', header: true, keywords: ['мій розклад', 'мій день'] },
   },
   {
     id: 'me-absences',
@@ -27,7 +28,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'teacher',
     roles: TEACHER_ROLES,
     page: () => import('@/pages/teacher/MyAbsencesPage'),
-    nav: { label: 'Відсутності', icon: CalendarX, order: 2, tab: 'primary', header: true, keywords: ['лікарняний', 'відпустка'] },
+    nav: { label: 'Відсутності', icon: CalendarX, order: 2, tab: 'more', header: true, keywords: ['лікарняний', 'відпустка'] },
   },
   {
     id: 'me-preferences',
@@ -38,7 +39,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'teacher',
     roles: TEACHER_ROLES,
     page: () => import('@/pages/teacher/MyPreferencesPage'),
-    nav: { label: 'Побажання', icon: CalendarHeart, order: 3, tab: 'primary', header: true },
+    nav: { label: 'Побажання', icon: CalendarHeart, order: 3, tab: 'more', header: true },
   },
   {
     id: 'me-notifications',
@@ -49,6 +50,6 @@ export const routes: readonly AppRoute[] = [
     layout: 'teacher',
     roles: TEACHER_ROLES,
     page: () => import('@/pages/teacher/MyNotificationsPage'),
-    nav: { label: 'Сповіщення', icon: Bell, order: 4, tab: 'primary', header: true, keywords: ['пошта', 'e-mail', 'листи'] },
+    nav: { label: 'Сповіщення', icon: Bell, order: 4, tab: 'more', header: true, keywords: ['пошта', 'e-mail', 'листи'] },
   },
 ];

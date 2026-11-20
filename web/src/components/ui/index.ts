@@ -1,6 +1,8 @@
 /** Базові компоненти дизайн-системи. Імпортуйте звідси: `import { Button, Panel } from '@/components/ui'`. */
+export { ActionSheet, type ActionSheetItem, type ActionSheetProps } from './ActionSheet';
 export { Avatar } from './Avatar';
 export { Badge, Chip, type BadgeTone } from './Badge';
+export { BottomActionBar, type BottomActionBarProps } from './BottomActionBar';
 export { Breadcrumbs, type Crumb } from './Breadcrumbs';
 export { Button, type ButtonProps } from './Button';
 export { Checkbox } from './Checkbox';
@@ -13,6 +15,7 @@ export { Drawer, DrawerClose, DrawerContent, DrawerTrigger } from './Drawer';
 export { EmptyState } from './EmptyState';
 export { ErrorState } from './ErrorState';
 export { Field } from './Field';
+export { FilterSheet, type FilterSheetProps } from './FilterSheet';
 export { useFieldControl } from './field-context';
 export { HoverCard, HoverCardContent, HoverCardTrigger, HoverDetails } from './HoverCard';
 export { IconButton } from './IconButton';
@@ -29,12 +32,19 @@ export { ParityBadge, ParityMark } from './ParityBadge';
 export { Plate } from './Plate';
 export { Popover, PopoverAnchor, PopoverClose, PopoverContent, PopoverTrigger } from './Popover';
 export { RadioGroup, type RadioOption } from './RadioGroup';
+export {
+  ResponsiveTable,
+  type ResponsiveTableColumn,
+  type ResponsiveTableMobileRow,
+  type ResponsiveTableProps,
+} from './ResponsiveTable';
 export { RowActions, type RowAction } from './RowActions';
 export { SegmentedControl, type SegmentOption } from './SegmentedControl';
 export { Select, type SelectOption } from './Select';
 export { LoadingRegion, Skeleton, SkeletonText } from './Skeleton';
 export { Spinner } from './Spinner';
 export { StatusDot, type StatusTone } from './StatusDot';
+export { StickySubHeader, type StickySubHeaderProps } from './StickySubHeader';
 export { StatusText, type StatusKind } from './StatusText';
 export { buttonClass, CONTROL_BASE, CONTROL_SIZE, type ButtonSize, type ButtonVariant, type ControlSize } from './styles';
 export { Switch } from './Switch';

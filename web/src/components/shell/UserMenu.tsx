@@ -1,15 +1,16 @@
-import { CalendarDays, ChevronRight, ChevronsUpDown, KeyRound, LayoutDashboard, LogOut, SunMoon } from 'lucide-react';
+import { CalendarDays, ChevronRight, ChevronsUpDown, KeyRound, LayoutDashboard, LogOut, SunMoon, UserRound } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { useCallback, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useOwnPasswordInfo } from '@/api/account';
 import { MOCK_API } from '@/api/client';
-import { paths } from '@/app/routes';
+import { ACTIVE_ROUTES, paths } from '@/app/routes';
 import { useCurrentUser } from '@/auth/useCurrentUser';
 import { cn } from '@/lib/cn';
 import { Avatar } from '../ui/Avatar';
 import { Tooltip, TruncatedText } from '../ui/Tooltip';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
+import { profilePath } from './tab-model';
 import { useThemeLabel } from './theme-options';
 import { useReopenAfterGoogle } from './useReopenAfterGoogle';
 import { ThemeRadioItems } from './ThemeToggle';
@@ -27,14 +28,15 @@ interface UserMenuProps {
 }
 
 /**
- * Гостям — тихе текстове посилання «Увійти»; користувачу — меню з кабінетом, панеллю, темою, паролем і виходом.
+ * Гостям — тихе текстове посилання «Увійти»; користувачу — меню з кабінетом, панеллю, профілем (коли сторінка
+ * профілю є в реєстрі), темою, паролем і виходом.
  * Тема — один пункт «Тема» з підменю (три варіанти, поточний позначено); однакова в кабінеті й панелі диспетчера.
  * Пароль — лише персоналу (викладач, диспетчер): «Змінити пароль», а без пароля (вхід лише через Google) —
  * «Встановити пароль». Після підтвердження через Google сервіс входу повертає сюди з `?password=set`, і вікно
  * відкривається знову.
  */
 export function UserMenu({ variant = 'avatar' }: UserMenuProps) {
-  const { status, user, isAdmin, isTeacher, signOut, isDevBypass } = useCurrentUser();
+  const { status, user, roles, isAdmin, isTeacher, signOut, isDevBypass } = useCurrentUser();
   const location = useLocation();
   const { pathname } = location;
   const themeLabel = useThemeLabel();
@@ -72,7 +74,9 @@ export function UserMenu({ variant = 'avatar' }: UserMenuProps) {
     );
   }
 
-  const roleLabel = isAdmin ? 'Диспетчер' : isTeacher ? 'Викладач' : 'Користувач';
+  const roleLabel = isAdmin ? 'Диспетчер' : isTeacher ? 'Викладач' : roles?.includes('STUDENT') ? 'Студент' : 'Користувач';
+  // «Профіль» (DEC-06) — лише коли сторінку профілю вже додано в реєстр
+  const profile = profilePath(ACTIVE_ROUTES, roles ?? []);
   const inCabinet = pathname.startsWith('/me');
   const inAdmin = pathname.startsWith('/admin');
 
@@ -146,6 +150,14 @@ export function UserMenu({ variant = 'avatar' }: UserMenuProps) {
               </>
             ) : null}
             <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" />
+            {profile ? (
+              <DropdownMenu.Item asChild className={ITEM}>
+                <Link to={profile}>
+                  <UserRound aria-hidden="true" className="size-4 text-muted" />
+                  Профіль
+                </Link>
+              </DropdownMenu.Item>
+            ) : null}
             <DropdownMenu.Sub>
               <DropdownMenu.SubTrigger className={cn(ITEM, 'data-[state=open]:bg-hover')}>
                 <SunMoon aria-hidden="true" className="size-4 text-muted" />

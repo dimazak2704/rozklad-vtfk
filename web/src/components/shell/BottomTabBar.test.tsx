@@ -1,16 +1,28 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { CalendarDays, GraduationCap, NotebookTabs, UserRound } from 'lucide-react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as Routes from '@/app/routes';
 import type { AppRoute, NavContext } from '@/app/routes';
 import { renderWithProviders } from '@/test/render';
 import { BottomTabBar } from './BottomTabBar';
 
 const state = vi.hoisted(() => {
-  const initial: { ctx: NavContext } = { ctx: { roles: [] } };
+  const initial: { ctx: NavContext; signOut: () => Promise<void> } = { ctx: { roles: [] }, signOut: () => Promise.resolve() };
   return initial;
 });
 vi.mock('@/app/useNavContext', () => ({ useNavContext: () => state.ctx }));
+vi.mock('@/auth/useCurrentUser', () => ({
+  useCurrentUser: () => ({
+    status: 'authenticated',
+    user: { name: 'Олена Тестова', username: 'teacher1' },
+    roles: state.ctx.roles,
+    isAdmin: state.ctx.roles.includes('ADMIN'),
+    isTeacher: state.ctx.roles.includes('TEACHER'),
+    isDevBypass: false,
+    signOut: state.signOut,
+  }),
+}));
 
 const page = () => Promise.resolve({ default: () => null });
 
@@ -50,26 +62,96 @@ function tabLabels(): string[] {
 }
 
 describe('нижні вкладки', () => {
-  beforeEach(() => {
-    state.ctx = { roles: [] };
+  beforeAll(() => {
+    // jsdom не вміє захоплювати вказівник, а vaul (шторка «Ще») викликає це на pointerdown
+    Element.prototype.setPointerCapture ??= () => {};
+    Element.prototype.releasePointerCapture ??= () => {};
   });
 
-  it('кабінет викладача: пʼять вкладок як і до розділення реєстру, рівно одна поточна', () => {
+  beforeEach(() => {
+    state.ctx = { roles: [] };
+    state.signOut = () => Promise.resolve();
+  });
+
+  it('кабінет викладача (DEC-17): «Сьогодні · Журнал · Розклад · Ще», рівно одна поточна', () => {
     state.ctx = { roles: ['TEACHER'] };
     renderWithProviders(<BottomTabBar layout="teacher" />, { route: '/me/journal/abc' });
-    expect(tabLabels()).toEqual(['Мій розклад', 'Журнал', 'Відсутності', 'Побажання', 'Сповіщення']);
+    expect(tabLabels()).toEqual(['Сьогодні', 'Журнал', 'Розклад']);
+    expect(screen.getByRole('link', { name: 'Розклад' })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('button', { name: 'Ще' })).toHaveAttribute('aria-haspopup', 'dialog');
     const current = screen.getAllByRole('link').filter((link) => link.getAttribute('aria-current') === 'page');
     expect(current.map((link) => link.textContent)).toEqual(['Журнал']);
   });
 
-  it('без ролі викладача вкладок кабінету немає', () => {
+  it('«Ще» викладача: Відсутності, Побажання, Сповіщення, тема й вихід; фокус повертається на «Ще»', async () => {
+    const user = userEvent.setup();
+    const signOut = vi.fn(() => Promise.resolve());
+    state.signOut = signOut;
+    state.ctx = { roles: ['TEACHER'] };
     renderWithProviders(<BottomTabBar layout="teacher" />, { route: '/me' });
-    expect(tabLabels()).toEqual([]);
+    const more = screen.getByRole('button', { name: 'Ще' });
+    await user.click(more);
+    const sheet = await screen.findByRole('dialog', { name: 'Ще' });
+    expect(more).toHaveAttribute('aria-expanded', 'true');
+    expect(within(sheet).getAllByRole('link').map((link) => link.textContent)).toEqual(['Відсутності', 'Побажання', 'Сповіщення']);
+    expect(within(sheet).getByRole('radiogroup', { name: 'Тема' })).toBeInTheDocument();
+    // профілю ще немає в реєстрі (1-4b) — пункту теж немає
+    expect(within(sheet).queryByRole('link', { name: 'Профіль' })).not.toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(more).toHaveAttribute('aria-expanded', 'false'));
+    await waitFor(() => expect(more).toHaveFocus(), { timeout: 2000 });
+
+    await user.click(more);
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Вийти' }));
+    expect(signOut).toHaveBeenCalledTimes(1);
   });
 
-  it('публічна частина: «Розклад · Заміни · Дзвінки» для гостя', () => {
+  it('сторінка з «Ще» — вкладка «Ще» показує, де людина, а в шторці вона позначена поточною', async () => {
+    const user = userEvent.setup();
+    state.ctx = { roles: ['TEACHER'] };
+    renderWithProviders(<BottomTabBar layout="teacher" />, { route: '/me/absences' });
+    const more = screen.getByRole('button', { name: 'Відсутності, ще розділи' });
+    expect(more).toHaveAttribute('data-active');
+    // у самій панелі поточної вкладки-посилання немає: «Сьогодні» не світиться на підсторінці
+    expect(screen.queryAllByRole('link').filter((link) => link.getAttribute('aria-current') === 'page')).toEqual([]);
+    await user.click(more);
+    const sheet = await screen.findByRole('dialog');
+    expect(within(sheet).getByRole('link', { name: 'Відсутності' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('панель диспетчера (DEC-17): «Сьогодні · Заміни · Журнали · Ще»; «Довідники» світиться на будь-якому довіднику', async () => {
+    const user = userEvent.setup();
+    state.ctx = { roles: ['ADMIN'] };
+    renderWithProviders(<BottomTabBar layout="admin" />, { route: '/admin/catalog/teachers' });
+    expect(tabLabels()).toEqual(['Сьогодні', 'Заміни', 'Журнали']);
+    await user.click(screen.getByRole('button', { name: 'Довідники, ще розділи' }));
+    const sheet = await screen.findByRole('dialog');
+    // розділи — як у бічній панелі
+    expect(within(sheet).getByRole('navigation', { name: 'Щодня' })).toBeInTheDocument();
+    const planning = within(sheet).getByRole('navigation', { name: 'Планування' });
+    expect(within(planning).getByRole('link', { name: 'Довідники' })).toHaveAttribute('aria-current', 'page');
+    // сторінки поза бічною панеллю (окремі довідники, вставка списку) у «Ще» не дублюються
+    expect(within(sheet).queryByRole('link', { name: 'Викладачі' })).not.toBeInTheDocument();
+  });
+
+  it('«Сьогодні» диспетчера — лише точний збіг', () => {
+    state.ctx = { roles: ['ADMIN'] };
+    renderWithProviders(<BottomTabBar layout="admin" />, { route: '/admin/journals' });
+    expect(screen.getByRole('link', { name: 'Журнали' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Сьогодні' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('без ролі викладача вкладок кабінету немає — ні «Розкладу» оболонки, ні «Ще»', () => {
+    renderWithProviders(<BottomTabBar layout="teacher" />, { route: '/me' });
+    expect(tabLabels()).toEqual([]);
+    expect(screen.queryByRole('button', { name: 'Ще' })).not.toBeInTheDocument();
+  });
+
+  it('публічна частина: «Розклад · Заміни · Дзвінки» для гостя, без «Ще»', () => {
     renderWithProviders(<BottomTabBar layout="public" />, { route: '/changes' });
     expect(tabLabels()).toEqual(['Розклад', 'Заміни', 'Дзвінки']);
+    expect(screen.queryByRole('button', { name: 'Ще' })).not.toBeInTheDocument();
   });
 
   it('кабінет студента: лише primary, пункти «Ще» не стають вкладками; «Сьогодні» не світиться на /s/grades', () => {

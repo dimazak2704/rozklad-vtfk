@@ -66,11 +66,11 @@ export function ConfirmDialog({
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-scrim" />
         {/* на телефоні — шторка знизу (кнопки над безпечною зоною), ширше — вікно 480 px по центру */}
-        <div className="pointer-events-none fixed inset-0 z-50 grid place-items-end sm:place-items-center sm:p-6">
+        <div className="pointer-events-none fixed inset-0 z-50 grid place-items-end md:place-items-center md:p-6">
           <AlertDialog.Content
             className={cn(
               'anim-dialog pointer-events-auto w-full rounded-t-dialog border-t border-default bg-raised p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-primary shadow-dialog',
-              'sm:max-w-[30rem] sm:rounded-dialog sm:border sm:pb-6',
+              'md:max-w-[30rem] md:rounded-dialog md:border md:pb-6',
               'focus-visible:outline-none',
             )}
             {...returnFocus}
@@ -100,7 +100,7 @@ export function ConfirmDialog({
                 ) : null}
               </div>
             </div>
-            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
+            <div className="mt-6 flex flex-col-reverse gap-2 md:flex-row md:flex-wrap md:justify-end">
               <AlertDialog.Cancel asChild>
                 <Button variant="secondary" disabled={pending}>
                   {cancelLabel}
