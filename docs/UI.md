@@ -30,6 +30,11 @@ The main audience is students, parents and teachers who just want *the schedule 
                           what to do when it is missing or unverified, a test letter; beside it (right column on
                           desktop, first on a phone) my Telegram: which account is linked, «Відвʼязати» with a
                           confirmation, then the usual link to bind again
+/me/journal               «Журнал» (diploma): my gradebooks of the semester grouped by group, with a role badge
+/me/journal/:gradebookId  (Мій журнал / Заміна / Куратор). The gradebook: an ARIA grid (sticky names and date + pair
+                          header rows, roving cell, column virtualization over 60 columns), «Уся група / Підгрупа N»
+                          as ?sub=N, a legend of the marks and labels on screen; below 768 px one column at a time
+                          as a list (?col=)
 
 /admin                    Dispatcher dashboard for today/tomorrow
 /admin/changes            Absences → affected lessons → ranked options → confirmations (main daily screen)

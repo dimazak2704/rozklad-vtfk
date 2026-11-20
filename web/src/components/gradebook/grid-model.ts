@@ -1,0 +1,324 @@
+/**
+ * Модель сітки журналу (PHASE-1-JOURNAL §7, §11.1): які стовпці й студенти видно у фільтрі підгрупи, чи
+ * стосується клітинка студента, що в ній написано, як її прочитати вголос, і куди веде клавіша. Без React,
+ * тож усе це перевіряють звичайні модульні тести.
+ */
+import type {
+  GradebookColorToken,
+  GradebookColumnDto,
+  GradebookColumnKind,
+  GradebookDto,
+  GradebookEntryDto,
+  GradebookLabelDto,
+  GradebookMarkDto,
+  GradebookRole,
+  GradebookStudentDto,
+  GradebookSubgroupSpan,
+  GradebookSummaryDto,
+  IsoDate,
+  StudentRef,
+  Uuid,
+} from '@/api/types';
+import { compareIsoDates, formatNumericDate, formatWeekdayDate, timeToMinutes, type KyivClock } from '@/lib/date';
+import { CHANGE_KIND_LABEL } from '@/lib/labels';
+
+// ───────────────────────── Підписи ─────────────────────────
+
+export const ROLE_LABEL: Record<GradebookRole, string> = {
+  OWNER: 'Мій журнал',
+  SUBSTITUTE: 'Заміна',
+  CURATOR: 'Куратор',
+  ADMIN: 'Адміністратор',
+};
+
+/** Тон бейджа ролі: заміна — бурштин, як заміни в розкладі; решта тихі. */
+export const ROLE_TONE: Record<GradebookRole, 'neutral' | 'change' | 'room'> = {
+  OWNER: 'neutral',
+  SUBSTITUTE: 'change',
+  CURATOR: 'room',
+  ADMIN: 'neutral',
+};
+
+export const COLUMN_KIND_LABEL: Record<GradebookColumnKind, string> = {
+  LESSON: 'Пара',
+  CONTROL_PERIOD: 'Контрольний період',
+  MODULE: 'Модуль',
+  CONTROL: 'Контрольна робота',
+  LAB: 'Лабораторна робота',
+  COURSE_PROJECT: 'Курсовий проєкт',
+  OTHER: 'Інший стовпець',
+};
+
+/** Чому стовпець лише для перегляду (коди `readOnlyReason` сервера). */
+export const READ_ONLY_REASON_TEXT: Readonly<Record<string, string>> = {
+  PAIR_NOT_STARTED: 'Пара ще не почалася: оцінки можна ставити з її початку.',
+  COLUMN_ORPHANED: 'Пари вже немає в розкладі, а оцінки лишилися, тому стовпець не видалено.',
+  READ_ONLY_ROLE: 'Цей стовпець ви можете лише переглядати.',
+  SUBSTITUTE_EXPIRED: 'Строк, коли заміна може вносити оцінки, минув.',
+  COLUMN_HIDDEN: 'Стовпець приховано.',
+};
+
+/** Колір довідника → клас тексту (`bg-current` на позначці бере той самий колір). */
+export const TOKEN_TEXT: Record<GradebookColorToken, string> = {
+  neutral: 'text-secondary',
+  accent: 'text-accent',
+  change: 'text-change',
+  cancel: 'text-cancel',
+  add: 'text-add',
+  room: 'text-room',
+  danger: 'text-danger',
+};
+
+export const tokenText = (token: GradebookColorToken | null | undefined): string => TOKEN_TEXT[token ?? 'neutral'];
+
+// ───────────────────────── Список журналів ─────────────────────────
+
+const UK = new Intl.Collator('uk');
+
+export interface GradebookGroupSection {
+  code: string;
+  course: number;
+  gradebooks: GradebookSummaryDto[];
+}
+
+/** Журнали за групами: групи за курсом і кодом, у групі — дисципліни за абеткою. */
+export function groupGradebooks(list: readonly GradebookSummaryDto[]): GradebookGroupSection[] {
+  const byGroup = new Map<string, GradebookGroupSection>();
+  for (const gradebook of list) {
+    const section = byGroup.get(gradebook.group.id) ?? { code: gradebook.group.code, course: gradebook.group.course, gradebooks: [] };
+    section.gradebooks.push(gradebook);
+    byGroup.set(gradebook.group.id, section);
+  }
+  const sections = [...byGroup.values()].sort((a, b) => a.course - b.course || UK.compare(a.code, b.code));
+  for (const section of sections) section.gradebooks.sort((a, b) => UK.compare(a.discipline.name, b.discipline.name));
+  return sections;
+}
+
+// ───────────────────────── Фільтр підгрупи ─────────────────────────
+
+/** 0 — уся група; N — підгрупа N. */
+export type SubgroupFilter = number;
+
+/** Номер підгрупи студента на дату; null — поза поділом. */
+export function subgroupOn(spans: readonly GradebookSubgroupSpan[], date: IsoDate): number | null {
+  const span = spans.find((s) => compareIsoDates(s.validFrom, date) <= 0 && (s.validTo === null || compareIsoDates(date, s.validTo) <= 0));
+  return span?.number ?? null;
+}
+
+/** Фільтр з адреси: лише підгрупа, що є в журналі, інакше вся група. */
+export function parseSubgroupFilter(raw: string | null, subgroups: readonly number[]): SubgroupFilter {
+  const value = Number(raw);
+  return Number.isInteger(value) && subgroups.includes(value) ? value : 0;
+}
+
+/** Стовпці сітки: без прихованих, за датою, місцем у дні й підгрупою; у фільтрі — свої й усієї групи. */
+export function gridColumns(columns: readonly GradebookColumnDto[], filter: SubgroupFilter): GradebookColumnDto[] {
+  return columns
+    .filter((column) => column.state !== 'HIDDEN')
+    .filter((column) => filter === 0 || column.subgroupNumber === 0 || column.subgroupNumber === filter)
+    .sort((a, b) => compareIsoDates(a.date, b.date) || a.position - b.position || a.subgroupNumber - b.subgroupNumber);
+}
+
+/** Студенти сітки за номером у списку; у фільтрі — ті, хто хоч день був у цій підгрупі. */
+export function gridStudents(students: readonly GradebookStudentDto[], filter: SubgroupFilter): GradebookStudentDto[] {
+  return students
+    .filter((row) => filter === 0 || row.subgroups.some((span) => span.number === filter))
+    .sort((a, b) => a.position - b.position);
+}
+
+// ───────────────────────── Клітинка ─────────────────────────
+
+/** `other-subgroup` — пара іншої підгрупи; `not-member` — студента в групі на цю дату не було. */
+export type CellScope = 'ok' | 'other-subgroup' | 'not-member';
+
+export function cellScope(row: GradebookStudentDto, column: GradebookColumnDto): CellScope {
+  if (compareIsoDates(column.date, row.memberFrom) < 0) return 'not-member';
+  if (row.memberTo !== null && compareIsoDates(column.date, row.memberTo) > 0) return 'not-member';
+  if (column.subgroupNumber > 0 && subgroupOn(row.subgroups, column.date) !== column.subgroupNumber) return 'other-subgroup';
+  return 'ok';
+}
+
+export const SCOPE_TEXT: Record<Exclude<CellScope, 'ok'>, string> = {
+  'other-subgroup': 'не для цієї підгрупи',
+  'not-member': 'не в групі на цю дату',
+};
+
+/** Пара ще попереду: день пізніше сьогодні або сьогодні до її початку. Власні стовпці не «майбутні». */
+export function isFutureColumn(column: GradebookColumnDto, clock: Pick<KyivClock, 'date' | 'minutes'>): boolean {
+  if (column.kind !== 'LESSON') return false;
+  const order = compareIsoDates(column.date, clock.date);
+  if (order !== 0) return order > 0;
+  return column.startsAt !== null && clock.minutes < timeToMinutes(column.startsAt);
+}
+
+/** Що стоїть у клітинці: оцінка й код позначки через пробіл («8 в»), або порожньо. */
+export function cellText(entry: GradebookEntryDto | undefined, marks: ReadonlyMap<Uuid, GradebookMarkDto>): string {
+  if (!entry) return '';
+  const mark = entry.markId ? marks.get(entry.markId)?.code : undefined;
+  return [entry.grade ?? null, mark ?? null].filter((part) => part !== null).join(' ');
+}
+
+/** «Коваленко О.» — як у підписі клітинки для читача екрана. */
+export function studentShort(student: StudentRef): string {
+  const initial = student.firstName.trim().charAt(0);
+  return initial ? `${student.lastName} ${initial}.` : student.lastName;
+}
+
+/** «12.11» — дата в шапці стовпця. */
+export function shortDate(iso: IsoDate): string {
+  return formatNumericDate(iso).slice(0, 5);
+}
+
+/** Підпис стовпця: «12.11 пара 3», «12.11 пара 3, підгрупа 1» або «Модуль 1 (20.10)». */
+export function columnLabel(column: GradebookColumnDto): string {
+  const day = shortDate(column.date);
+  if (column.kind !== 'LESSON') return `${column.title ?? COLUMN_KIND_LABEL[column.kind]} (${day})`;
+  const subgroup = column.subgroupNumber > 0 ? `, підгрупа ${column.subgroupNumber}` : '';
+  return `${day} пара ${column.pair ?? ''}${subgroup}`;
+}
+
+export interface CellDescription {
+  student: StudentRef;
+  column: GradebookColumnDto;
+  entry: GradebookEntryDto | undefined;
+  scope: CellScope;
+  future: boolean;
+  marks: ReadonlyMap<Uuid, GradebookMarkDto>;
+  labels: ReadonlyMap<Uuid, GradebookLabelDto>;
+}
+
+/** «Коваленко О., 12.11 пара 3: 5, в; коментар: …» (§7 «Accessibility»). */
+export function cellAriaLabel({ student, column, entry, scope, future, marks, labels }: CellDescription): string {
+  const head = `${studentShort(student)}, ${columnLabel(column)}`;
+  if (scope !== 'ok') return `${head}: ${SCOPE_TEXT[scope]}`;
+  const values: string[] = [];
+  if (entry?.grade != null) values.push(String(entry.grade));
+  const mark = entry?.markId ? marks.get(entry.markId) : undefined;
+  if (mark) values.push(mark.code);
+  const extra: string[] = [];
+  const label = entry?.labelId ? labels.get(entry.labelId) : undefined;
+  if (label) extra.push(`мітка «${label.name}»`);
+  if (entry?.comment) extra.push(`коментар: ${entry.comment}`);
+  if (column.state === 'ORPHANED') extra.push('пари вже немає');
+  else if (future) extra.push('пара ще попереду');
+  const value = values.length > 0 ? values.join(', ') : 'порожньо';
+  return `${head}: ${[value, ...extra].join('; ')}`;
+}
+
+// ───────────────────────── Стовпець словами ─────────────────────────
+
+/** Звідки пара: за розкладом чи за розпорядженням (яким саме). */
+export function originText(column: GradebookColumnDto): string | null {
+  const lesson = column.lesson;
+  if (!lesson) return null;
+  if (lesson.origin === 'TEMPLATE') return 'За розкладом';
+  return lesson.changeKind ? CHANGE_KIND_LABEL[lesson.changeKind] : 'За розпорядженням';
+}
+
+/** Заголовок картки стовпця: «Вівторок, 13 жовтня · 3 пара» або назва власного стовпця. */
+export function columnTitle(column: GradebookColumnDto): string {
+  if (column.kind !== 'LESSON') return column.title ?? COLUMN_KIND_LABEL[column.kind];
+  return `${formatWeekdayDate(column.date)} · ${column.pair ?? ''} пара`;
+}
+
+// ───────────────────────── Легенда ─────────────────────────
+
+export interface GradebookLegend {
+  marks: GradebookMarkDto[];
+  labels: GradebookLabelDto[];
+}
+
+/** Позначки й мітки, які справді є на екрані (у клітинках, стовпцях і студентів), у порядку довідника. */
+export function legendOf(gradebook: GradebookDto, columns: readonly GradebookColumnDto[], students: readonly GradebookStudentDto[]): GradebookLegend {
+  const columnIds = new Set(columns.map((column) => column.id));
+  const studentIds = new Set(students.map((row) => row.student.id));
+  const markIds = new Set<Uuid>();
+  const labelIds = new Set<Uuid>();
+  for (const entry of gradebook.entries) {
+    if (!columnIds.has(entry.columnId) || !studentIds.has(entry.studentId)) continue;
+    if (entry.markId) markIds.add(entry.markId);
+    if (entry.labelId) labelIds.add(entry.labelId);
+  }
+  for (const column of columns) if (column.labelId) labelIds.add(column.labelId);
+  for (const label of gradebook.studentLabels) if (studentIds.has(label.studentId)) labelIds.add(label.labelId);
+  const byPosition = <T extends { position: number }>(a: T, b: T) => a.position - b.position;
+  return {
+    marks: gradebook.marks.filter((mark) => markIds.has(mark.id)).sort(byPosition),
+    labels: gradebook.labels.filter((label) => labelIds.has(label.id)).sort(byPosition),
+  };
+}
+
+/** Мітки студента в цьому журналі на дату (типово — сьогодні). */
+export function studentLabelIds(gradebook: GradebookDto, studentId: Uuid, date: IsoDate): Uuid[] {
+  return gradebook.studentLabels
+    .filter(
+      (label) =>
+        label.studentId === studentId &&
+        compareIsoDates(label.validFrom, date) <= 0 &&
+        (label.validTo === null || compareIsoDates(date, label.validTo) <= 0),
+    )
+    .map((label) => label.labelId);
+}
+
+// ───────────────────────── Клавіатура ─────────────────────────
+
+/**
+ * Позиція фокуса: рядок 0 — шапка з парами (картка пари по Enter), 1..rows — студенти; стовпець 0..cols-1.
+ * Стовпець з іменами не фокусується: це заголовок рядка.
+ */
+export interface GridPosition {
+  row: number;
+  col: number;
+}
+
+export interface GridBounds {
+  /** Скільки рядків студентів. */
+  rows: number;
+  cols: number;
+  /** Скільки рядків на PageUp/PageDown. */
+  page: number;
+}
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+/**
+ * Куди веде клавіша (шаблон ARIA grid): стрілки — сусідня клітинка, Home/End — початок і кінець рядка,
+ * Ctrl+Home/End — перша й остання клітинка, PageUp/PageDown — на сторінку рядків. null — клавіша не наша;
+ * на краю сітки позиція не змінюється, але клавішу все одно оброблено (сторінка не прокручується).
+ */
+export function nextPosition(position: GridPosition, key: string, bounds: GridBounds, ctrl = false): GridPosition | null {
+  if (bounds.cols === 0) return null;
+  const lastRow = bounds.rows;
+  const lastCol = bounds.cols - 1;
+  const { row, col } = position;
+  switch (key) {
+    case 'ArrowRight':
+      return { row, col: clamp(col + 1, 0, lastCol) };
+    case 'ArrowLeft':
+      return { row, col: clamp(col - 1, 0, lastCol) };
+    case 'ArrowDown':
+      return { row: clamp(row + 1, 0, lastRow), col };
+    case 'ArrowUp':
+      return { row: clamp(row - 1, 0, lastRow), col };
+    case 'Home':
+      return ctrl ? { row: Math.min(1, lastRow), col: 0 } : { row, col: 0 };
+    case 'End':
+      return ctrl ? { row: lastRow, col: lastCol } : { row, col: lastCol };
+    case 'PageDown':
+      return { row: clamp(row + Math.max(1, bounds.page), 0, lastRow), col };
+    case 'PageUp':
+      // з рядків студентів PageUp не виходить у шапку: туди — стрілкою вгору
+      return { row: row === 0 ? 0 : clamp(row - Math.max(1, bounds.page), Math.min(1, lastRow), lastRow), col };
+    default:
+      return null;
+  }
+}
+
+/** Стовпець, з якого почати: остання пара, що вже почалася (туди викладач і дивиться), інакше перший. */
+export function initialColumn(columns: readonly GradebookColumnDto[], clock: Pick<KyivClock, 'date' | 'minutes'>): number {
+  for (let index = columns.length - 1; index >= 0; index -= 1) {
+    const column = columns[index] as GradebookColumnDto;
+    if (column.kind === 'LESSON' && !isFutureColumn(column, clock)) return index;
+  }
+  return 0;
+}

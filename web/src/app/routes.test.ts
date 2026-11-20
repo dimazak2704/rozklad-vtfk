@@ -13,6 +13,7 @@ describe('макети маршрутів', () => {
     expect(cabinet).toMatchObject({ path: '/me/notifications', layout: 'teacher', parent: 'me', roles: ['TEACHER', 'ADMIN'] });
     expect(navFor('teacher').filter((route) => route.nav.tab).map((route) => route.id)).toEqual([
       'me',
+      'me-journal',
       'me-absences',
       'me-preferences',
       'me-notifications',
@@ -22,5 +23,11 @@ describe('макети маршрутів', () => {
     expect(admin).toMatchObject({ path: '/admin/notifications', layout: 'admin', roles: ['ADMIN'], nav: { section: 'Планування' } });
     const planning = navFor('admin').map((route) => route.id);
     expect(planning.indexOf('admin-notifications')).toBe(planning.indexOf('admin-telegram') + 1);
+  });
+
+  it('«Журнал»: вкладка кабінету одразу після «Мого розкладу», журнал групи веде назад до списку', () => {
+    expect(routeById('me-journal')).toMatchObject({ path: '/me/journal', layout: 'teacher', parent: 'me', roles: ['TEACHER', 'ADMIN'], nav: { label: 'Журнал', tab: true, header: true } });
+    expect(routeById('me-journal-gradebook')).toMatchObject({ path: '/me/journal/:gradebookId', layout: 'teacher', parent: 'me-journal' });
+    expect(routeById('me-journal-gradebook')?.nav).toBeUndefined();
   });
 });
