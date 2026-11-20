@@ -95,6 +95,8 @@ app:
     max-retries: ${AI_MAX_RETRIES:2}
     # parse-absence: бот чекає 20 с, тож виклик здається раніше й без повторів (тоді — відповідь за правилами)
     interactive-timeout: ${AI_INTERACTIVE_TIMEOUT:10s}
+    # без ключа: диплом-стенд відповідає на запити допомоги ШІ демо-зразками («Демо-ШІ», вартість 0); у prod заборонено
+    demo-fallback: ${APP_AI_DEMO_FALLBACK:false}
     effort-text: ${AI_EFFORT_TEXT:low}
     effort-vision: ${AI_EFFORT_VISION:medium}
     max-tokens: ${AI_MAX_TOKENS:16000}

@@ -1,0 +1,12 @@
+{
+  "topics": [
+    {
+      "number": "1",
+      "title": "Тестова тема",
+      "hours": 2,
+      "kind": "LECTURE",
+      "section": null
+    }
+  ],
+  "warnings": []
+}

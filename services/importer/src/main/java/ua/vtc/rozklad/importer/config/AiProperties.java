@@ -22,7 +22,10 @@ import org.springframework.validation.annotation.Validated;
  * @param maxTokens    output token cap per call (thinking included)
  * @param prices       USD per million tokens by model id; {@code defaultPrice} for unknown models
  * @param interactiveTimeout timeout of a call someone waits for (parse-absence from the bot, which
- *                     gives up after 20 s); such calls are not retried. Default {@link #DEFAULT_INTERACTIVE_TIMEOUT}
+ *                     gives up after 20 s) and of the assist API (core waits 10 s); such calls are not retried.
+ *                     Default {@link #DEFAULT_INTERACTIVE_TIMEOUT}
+ * @param demoFallback with provider {@code anthropic} and no key: answer the assist purposes with the labelled
+ *                     deterministic demo samples instead of refusing (diploma stand, DEC-35; refused in production)
  */
 @Validated
 @ConfigurationProperties("app.ai")
@@ -40,7 +43,8 @@ public record AiProperties(
         @Min(1024) long maxTokens,
         Map<String, @Valid ModelPrice> prices,
         @NotNull @Valid ModelPrice defaultPrice,
-        Duration interactiveTimeout) {
+        Duration interactiveTimeout,
+        boolean demoFallback) {
 
     public static final String PROVIDER_ANTHROPIC = "anthropic";
     public static final String PROVIDER_FAKE = "fake";
@@ -60,8 +64,13 @@ public record AiProperties(
                              Long longContextThreshold, BigDecimal longInputPerMtok, BigDecimal longOutputPerMtok) {
     }
 
+    /** Real extraction is possible: the fake provider or a configured key (the demo answers only assist calls). */
     public boolean enabled() {
-        return PROVIDER_FAKE.equals(provider) || apiKey != null && !apiKey.isBlank();
+        return PROVIDER_FAKE.equals(provider) || hasApiKey();
+    }
+
+    public boolean hasApiKey() {
+        return apiKey != null && !apiKey.isBlank();
     }
 
     public ModelPrice priceOf(String model) {
@@ -71,6 +80,7 @@ public record AiProperties(
     @Override
     public String toString() {
         return "AiProperties[apiKey=" + (apiKey != null && !apiKey.isBlank() ? "***" : "<empty>") + ", provider=" + provider
-                + ", modelText=" + modelText + ", modelVision=" + modelVision + ", dailyBudgetUsd=" + dailyBudgetUsd + "]";
+                + ", modelText=" + modelText + ", modelVision=" + modelVision + ", dailyBudgetUsd=" + dailyBudgetUsd
+                + ", demoFallback=" + demoFallback + "]";
     }
 }

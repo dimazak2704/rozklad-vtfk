@@ -1,0 +1,13 @@
+{
+  "headline": "Тестовий огляд",
+  "highlights": [
+    "факт"
+  ],
+  "risks": [
+    {
+      "student": "[S1]",
+      "text": "пропуски"
+    }
+  ],
+  "suggestions": []
+}

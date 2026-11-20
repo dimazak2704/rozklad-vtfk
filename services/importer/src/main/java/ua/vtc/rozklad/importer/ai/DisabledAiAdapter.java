@@ -14,4 +14,9 @@ public class DisabledAiAdapter implements AiExtractionPort {
     public boolean available() {
         return false;
     }
+
+    @Override
+    public AiProvider provider() {
+        return AiProvider.DISABLED;
+    }
 }

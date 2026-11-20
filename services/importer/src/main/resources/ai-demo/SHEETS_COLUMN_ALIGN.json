@@ -1,0 +1,42 @@
+{
+  "columns": [
+    {
+      "index": 0,
+      "kind": "NAME",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+    },
+    {
+      "index": 1,
+      "kind": "LESSON",
+      "date": "2026-09-01",
+      "pair": 1,
+      "confidence": 0.6
+    },
+    {
+      "index": 2,
+      "kind": "LESSON",
+      "date": "2026-09-08",
+      "pair": 1,
+      "confidence": 0.6
+    },
+    {
+      "index": 3,
+      "kind": "CONTROL_PERIOD",
+      "date": null,
+      "pair": null,
+      "confidence": 0.5
+    },
+    {
+      "index": 4,
+      "kind": "IGNORE",
+      "date": null,
+      "pair": null,
+      "confidence": 0.5
+    }
+  ],
+  "warnings": [
+    "Демо-ШІ: зіставлення-зразок, а не розбір вашого журналу. Перевірте стовпці вручну."
+  ]
+}

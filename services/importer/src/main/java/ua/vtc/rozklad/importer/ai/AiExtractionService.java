@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import ua.vtc.rozklad.importer.ai.AiExtractions.AbsenceExtraction;
 import ua.vtc.rozklad.importer.ai.AiExtractions.CurriculumExtraction;
@@ -16,11 +17,12 @@ import ua.vtc.rozklad.importer.ai.AiExtractions.ProgramHoursExtraction;
 import ua.vtc.rozklad.importer.config.AiProperties;
 
 /**
- * Typed AI extractions used by the import handlers and the absence parser. Every call: checks that
- * AI is available and the daily budget is not exhausted, checks and fits the documents
- * ({@link AiDocumentPreparer}: a damaged file fails before the paid call), picks the model (vision for scans, text
- * otherwise), sends the JSON schema, records usage (also for refusals, cut-offs and invalid JSON —
- * those tokens are billed) and parses the answer.
+ * Typed AI extractions used by the import handlers and the absence parser, and the generic
+ * {@link #complete(AiCall, Class)} of the assist purposes. Every call: checks that AI is available for the purpose
+ * and the daily budget is not exhausted, checks and fits the documents ({@link AiDocumentPreparer}: a damaged file
+ * fails before the paid call), picks the model (vision for scans, text otherwise), sends the JSON schema, records
+ * usage with the provider (also for refusals, cut-offs and invalid JSON — those tokens are billed) and parses the
+ * answer.
  */
 @Service
 public class AiExtractionService {
@@ -39,8 +41,18 @@ public class AiExtractionService {
         this.jsonMapper = jsonMapper;
     }
 
+    /** Whether document and text extraction can run (an API key or the fake; the demo answers assist calls only). */
     public boolean available() {
         return port.available();
+    }
+
+    /** Whether a call of this purpose can run now (the demo provider answers the assist purposes). */
+    public boolean available(AiPurpose purpose) {
+        return port.available(purpose);
+    }
+
+    public AiProvider provider() {
+        return port.provider();
     }
 
     /**
@@ -54,6 +66,21 @@ public class AiExtractionService {
             throw new AiUnavailableException(DisabledAiAdapter.MESSAGE);
         }
         usage.ensureWithinBudget();
+    }
+
+    /**
+     * Fails fast before a call of this purpose; demo answers are free, so the money budget does not stop them.
+     *
+     * @throws AiUnavailableException     when no provider answers this purpose
+     * @throws AiBudgetExceededException  when today's budget is spent
+     */
+    public void ensureCanCall(AiPurpose purpose) {
+        if (!port.available(purpose)) {
+            throw new AiUnavailableException(DisabledAiAdapter.MESSAGE);
+        }
+        if (port.provider() != AiProvider.DEMO) {
+            usage.ensureWithinBudget();
+        }
     }
 
     public AiResult<OrderExtraction> extractOrder(List<AiDocument> pages, UUID jobId) {
@@ -78,26 +105,50 @@ public class AiExtractionService {
                 AbsenceExtraction.class, null);
     }
 
+    /**
+     * A text call with the text model, effort and token cap of the configuration; the answer is checked against the
+     * schema before it is read as {@code type} ({@link JsonNode} keeps it as a tree).
+     */
+    public <T> AiResult<T> complete(AiPurpose purpose, String instruction, Map<String, Object> schema, Class<T> type) {
+        return complete(AiCall.of(purpose, instruction, schema), type);
+    }
+
+    /** A text call with its own system prompt, model, effort and token cap ({@code null} = configuration). */
+    public <T> AiResult<T> complete(AiCall call, Class<T> type) {
+        ensureCanCall(call.purpose());
+        String model = call.model() == null || call.model().isBlank() ? properties.modelText() : call.model();
+        String effort = call.effort() == null || call.effort().isBlank() ? properties.effortText() : call.effort();
+        long maxTokens = call.maxTokens() == null ? properties.maxTokens() : call.maxTokens();
+        String system = call.system() == null || call.system().isBlank() ? AiPrompts.SYSTEM : call.system();
+        AiRequest request = new AiRequest(call.purpose(), model, system, List.of(), call.instruction(), call.schema(),
+                maxTokens, effort);
+        return send(request, model, type, null, true);
+    }
+
     private <T> AiResult<T> call(AiPurpose purpose, List<AiDocument> documents, String instruction,
                                  Map<String, Object> schema, Class<T> type, UUID jobId) {
-        ensureCanCall();
+        ensureCanCall(purpose);
         boolean vision = purpose.vision() && !documents.isEmpty();
         String model = vision ? properties.modelVision() : properties.modelText();
         String effort = vision ? properties.effortVision() : properties.effortText();
         List<AiDocument> prepared = documents.stream().map(AiDocumentPreparer::prepare).toList();
         AiRequest request = new AiRequest(purpose, model, AiPrompts.SYSTEM, prepared, instruction, schema,
                 properties.maxTokens(), effort);
+        return send(request, model, type, jobId, false);
+    }
+
+    private <T> AiResult<T> send(AiRequest request, String model, Class<T> type, UUID jobId, boolean checkSchema) {
+        AiPurpose purpose = request.purpose();
+        AiProvider provider = port.provider();
         AiResponse response = port.complete(request);
         String answeredBy = response.model() == null || response.model().isBlank() ? model : response.model();
         switch (response.stop()) {
             case REFUSED -> {
-                usage.record(purpose, answeredBy, response.inputTokens(), response.outputTokens(),
-                        AiUsageRecord.Outcome.REFUSED, jobId);
+                record(purpose, provider, answeredBy, response, AiUsageRecord.Outcome.REFUSED, jobId);
                 throw new AiExtractionException("Модель відмовилася обробити цей документ. Внесіть дані вручну.");
             }
             case TRUNCATED -> {
-                usage.record(purpose, answeredBy, response.inputTokens(), response.outputTokens(),
-                        AiUsageRecord.Outcome.TRUNCATED, jobId);
+                record(purpose, provider, answeredBy, response, AiUsageRecord.Outcome.TRUNCATED, jobId);
                 throw new AiExtractionException("Відповідь моделі обрізано через ліміт токенів — документ завеликий "
                         + "для одного запиту. Розділіть його на частини.");
             }
@@ -107,17 +158,29 @@ public class AiExtractionService {
         }
         T value;
         try {
-            value = jsonMapper.readValue(response.text(), type);
+            JsonNode tree = jsonMapper.readTree(response.text());
+            if (checkSchema) {
+                List<String> violations = JsonSchemaCheck.violations(tree, request.schema());
+                if (!violations.isEmpty()) {
+                    record(purpose, provider, answeredBy, response, AiUsageRecord.Outcome.INVALID, jobId);
+                    log.warn("AI {} answer does not fit its schema: {}", purpose, violations);
+                    throw new AiExtractionException("Модель повернула відповідь у неочікуваному форматі.");
+                }
+            }
+            value = type == JsonNode.class ? type.cast(tree) : jsonMapper.treeToValue(tree, type);
         } catch (JacksonException e) {
-            usage.record(purpose, answeredBy, response.inputTokens(), response.outputTokens(),
-                    AiUsageRecord.Outcome.INVALID, jobId);
+            record(purpose, provider, answeredBy, response, AiUsageRecord.Outcome.INVALID, jobId);
             log.warn("AI {} answer is not valid {}: {}", purpose, type.getSimpleName(), e.getOriginalMessage());
             throw new AiExtractionException("Модель повернула відповідь у неочікуваному форматі.", e);
         }
-        AiCallInfo call = usage.record(purpose, answeredBy, response.inputTokens(), response.outputTokens(),
-                AiUsageRecord.Outcome.SUCCESS, jobId);
-        log.info("AI {} via {}: {} in / {} out tokens, ${}", purpose, answeredBy, call.inputTokens(), call.outputTokens(),
-                call.costUsd());
+        AiCallInfo call = record(purpose, provider, answeredBy, response, AiUsageRecord.Outcome.SUCCESS, jobId);
+        log.info("AI {} via {} ({}): {} in / {} out tokens, ${}", purpose, answeredBy, provider.id(),
+                call.inputTokens(), call.outputTokens(), call.costUsd());
         return new AiResult<>(value, call);
+    }
+
+    private AiCallInfo record(AiPurpose purpose, AiProvider provider, String model, AiResponse response,
+                              AiUsageRecord.Outcome outcome, UUID jobId) {
+        return usage.record(purpose, provider, model, response.inputTokens(), response.outputTokens(), outcome, jobId);
     }
 }

@@ -1,0 +1,23 @@
+{
+  "sheet": "Список",
+  "headerRow": 2,
+  "firstDataRow": 3,
+  "lastDataRow": 18,
+  "columns": [
+    {
+      "index": 0,
+      "role": "ROW_NUMBER"
+    },
+    {
+      "index": 1,
+      "role": "FULL_NAME"
+    },
+    {
+      "index": 2,
+      "role": "RECORD_BOOK"
+    }
+  ],
+  "nameOrder": "LAST_FIRST_MIDDLE",
+  "confidence": 0.95,
+  "warnings": []
+}

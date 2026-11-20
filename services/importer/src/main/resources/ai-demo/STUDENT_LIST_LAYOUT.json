@@ -1,0 +1,33 @@
+{
+  "sheet": null,
+  "headerRow": 1,
+  "firstDataRow": 2,
+  "lastDataRow": null,
+  "columns": [
+    {
+      "index": 0,
+      "role": "ROW_NUMBER"
+    },
+    {
+      "index": 1,
+      "role": "FULL_NAME"
+    },
+    {
+      "index": 2,
+      "role": "RECORD_BOOK"
+    },
+    {
+      "index": 3,
+      "role": "SUBGROUP"
+    },
+    {
+      "index": 4,
+      "role": "IGNORE"
+    }
+  ],
+  "nameOrder": "LAST_FIRST_MIDDLE",
+  "confidence": 0.8,
+  "warnings": [
+    "Демо-ШІ: це відповідь-зразок, а не розбір вашого файлу. Перевірте ролі стовпців вручну."
+  ]
+}

@@ -16,7 +16,8 @@ import ua.vtc.rozklad.importer.config.Ids;
 /**
  * Per-call usage accounting and the daily budget ({@code AI_DAILY_BUDGET_USD}, Kyiv calendar day).
  * The budget is checked before each call; a call already running may finish over it, so the
- * overshoot is bounded by the calls in flight. A budget of 0 disables AI calls.
+ * overshoot is bounded by the calls in flight. A budget of 0 disables paid AI calls. Demo answers cost nothing and
+ * are recorded with cost 0. Assist purposes also have a daily call cap ({@link #callsToday(AiPurpose)}).
  */
 @Service
 public class AiUsageService {
@@ -38,6 +39,18 @@ public class AiUsageService {
         return usages.totalsOf(LocalDate.now(clock));
     }
 
+    /** Today's totals per purpose and provider. */
+    @Transactional(readOnly = true)
+    public List<AiUsageRepository.PurposeTotals> todayByPurpose() {
+        return usages.purposeTotalsOf(LocalDate.now(clock));
+    }
+
+    /** Today's calls of one purpose, every outcome. */
+    @Transactional(readOnly = true)
+    public long callsToday(AiPurpose purpose) {
+        return usages.countByUsageDateAndPurpose(LocalDate.now(clock), purpose);
+    }
+
     public BigDecimal dailyBudgetUsd() {
         return properties.dailyBudgetUsd();
     }
@@ -51,14 +64,19 @@ public class AiUsageService {
         }
     }
 
-    /** Stores one call (even a failed one: its tokens were billed) and returns its cost estimate. */
+    /**
+     * Stores one call (even a failed one: its tokens were billed) and returns its cost estimate; a demo answer
+     * costs 0.
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public AiCallInfo record(AiPurpose purpose, String model, long inputTokens, long outputTokens,
+    public AiCallInfo record(AiPurpose purpose, AiProvider provider, String model, long inputTokens, long outputTokens,
                              AiUsageRecord.Outcome outcome, UUID jobId) {
-        BigDecimal cost = prices.cost(model, inputTokens, outputTokens);
+        BigDecimal cost = provider == AiProvider.DEMO
+                ? BigDecimal.ZERO.setScale(6)
+                : prices.cost(model, inputTokens, outputTokens);
         Instant now = clock.instant();
-        usages.save(new AiUsageRecord(Ids.newId(), now, LocalDate.now(clock), purpose, model, inputTokens, outputTokens,
-                cost, outcome, jobId));
+        usages.save(new AiUsageRecord(Ids.newId(), now, LocalDate.now(clock), purpose, provider, model, inputTokens,
+                outputTokens, cost, outcome, jobId));
         return new AiCallInfo(model, inputTokens, outputTokens, cost);
     }
 

@@ -21,5 +21,23 @@ public interface AiUsageRepository extends JpaRepository<AiUsageRecord, UUID> {
             """)
     DayTotals totalsOf(@Param("day") LocalDate day);
 
+    /** Totals of one day per purpose and provider (the admin AI page). */
+    record PurposeTotals(AiPurpose purpose, String provider, long calls, long inputTokens, long outputTokens,
+                         BigDecimal costUsd) {
+    }
+
+    @Query("""
+            select new ua.vtc.rozklad.importer.ai.AiUsageRepository$PurposeTotals(
+                u.purpose, u.provider, count(u), coalesce(sum(u.inputTokens), 0), coalesce(sum(u.outputTokens), 0),
+                coalesce(sum(u.costUsd), 0))
+            from AiUsageRecord u where u.usageDate = :day
+            group by u.purpose, u.provider
+            order by u.purpose, u.provider
+            """)
+    List<PurposeTotals> purposeTotalsOf(@Param("day") LocalDate day);
+
+    /** Calls of one purpose on one day, every outcome (the per-purpose daily cap). */
+    long countByUsageDateAndPurpose(LocalDate usageDate, AiPurpose purpose);
+
     List<AiUsageRecord> findByJobIdOrderByOccurredAt(UUID jobId);
 }

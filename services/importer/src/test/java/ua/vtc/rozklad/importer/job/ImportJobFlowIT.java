@@ -473,7 +473,8 @@ class ImportJobFlowIT {
     @Test
     void exhaustedDailyBudgetRejectsAiUploadsWith429() throws Exception {
         LocalDate today = LocalDate.now(ZoneId.of("Europe/Kyiv"));
-        aiUsage.save(new AiUsageRecord(Ids.newId(), Instant.now(), today, AiPurpose.ORDER_DOCUMENT, "claude-sonnet-5-5",
+        aiUsage.save(new AiUsageRecord(Ids.newId(), Instant.now(), today, AiPurpose.ORDER_DOCUMENT,
+                ua.vtc.rozklad.importer.ai.AiProvider.ANTHROPIC, "claude-sonnet-5-5",
                 100_000, 50_000, new BigDecimal("1.200000"), AiUsageRecord.Outcome.SUCCESS, null));
 
         mockMvc.perform(multipart("/api/import/jobs")
