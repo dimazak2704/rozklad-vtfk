@@ -15,16 +15,21 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.SecurityFilterChain;
 
 /**
- * Stateless resource server (CONTRACTS §6):
+ * Stateless resource server (CONTRACTS §6, diploma ROADMAP §5.3):
  * <ul>
  *   <li>{@code GET /api/documents/orders/{id}.{docx|pdf|png}} — public; the service must serve
  *       only PUBLISHED orders;</li>
  *   <li>{@code POST /api/documents/orders/render} — ADMIN;</li>
  *   <li>{@code POST /api/notify/bindings/codes} — ADMIN or TEACHER (a teacher only for own code);</li>
+ *   <li>{@code /api/notify/bindings/me/**}, {@code /api/notify/preferences/me}, {@code /api/notify/inbox/**} —
+ *       ADMIN, TEACHER or STUDENT (own data only);</li>
  *   <li>{@code /api/notify/email/me}, {@code …/me/test} — ADMIN or TEACHER (own settings only);</li>
  *   <li>{@code POST /api/notify/telegram/webhook} — open, the Telegram secret header is checked in
  *       the controller;</li>
- *   <li>other {@code /api/notify/**} — ADMIN; everything else is denied.</li>
+ *   <li>other {@code /api/notify/**} — ADMIN;</li>
+ *   <li>{@code /api/internal/**} — SERVICE_CORE only (core's own token: PDF conversion, binding counts); the
+ *       gateway never routes it;</li>
+ *   <li>everything else is denied.</li>
  * </ul>
  */
 @Configuration(proxyBeanMethods = false)
@@ -32,8 +37,8 @@ import org.springframework.security.web.SecurityFilterChain;
 @EnableMethodSecurity
 public class SecurityConfig {
 
-    public static final String ADMIN = "ADMIN";
-    public static final String TEACHER = "TEACHER";
+    public static final String ADMIN = Roles.ADMIN;
+    public static final String TEACHER = Roles.TEACHER;
 
     @Bean
     SecurityFilterChain apiSecurityFilterChain(HttpSecurity http, ProblemDetailSecurityHandlers problemHandlers,
@@ -55,10 +60,12 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/documents/orders/*").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/notify/telegram/webhook").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/notify/bindings/codes").hasAnyRole(ADMIN, TEACHER)
-                        .requestMatchers(HttpMethod.GET, "/api/notify/bindings/me").hasAnyRole(ADMIN, TEACHER)
-                        .requestMatchers(HttpMethod.DELETE, "/api/notify/bindings/me").hasAnyRole(ADMIN, TEACHER)
+                        .requestMatchers("/api/notify/bindings/me", "/api/notify/bindings/me/**",
+                                "/api/notify/preferences/me", "/api/notify/inbox", "/api/notify/inbox/**")
+                        .hasAnyRole(ADMIN, TEACHER, Roles.STUDENT)
                         .requestMatchers("/api/notify/email/me", "/api/notify/email/me/test").hasAnyRole(ADMIN, TEACHER)
                         .requestMatchers("/api/notify/**").hasRole(ADMIN)
+                        .requestMatchers("/api/internal/**").hasRole(Roles.SERVICE_CORE)
                         .requestMatchers("/actuator/**").hasRole(ADMIN)
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(resourceServer -> resourceServer

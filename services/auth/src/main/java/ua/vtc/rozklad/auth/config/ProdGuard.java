@@ -28,6 +28,12 @@ public class ProdGuard implements InitializingBean {
      */
     static final int MIN_SERVICE_SECRET_LENGTH = 32;
 
+    /**
+     * The client of core: the accounts API (scope {@code accounts.manage}) and, with the role {@code SERVICE_CORE},
+     * its calls to notification and the importer. Production cannot run without it.
+     */
+    static final String CORE_CLIENT = "rozklad-core";
+
     /** {@code AUTH_CLI_ALLOW_PROD}: the explicit consent to {@code rozklad-cli} with an https issuer. */
     static final String CLI_ALLOW_PROD = "app.auth.cli-allow-prod";
 
@@ -125,6 +131,11 @@ public class ProdGuard implements InitializingBean {
         }
         if (google.clientSecret() != null && DEV_SECRETS.contains(google.clientSecret().strip())) {
             violations.add("the Google client secret is a known development value");
+        }
+        AuthServerProperties.ServiceClient core = properties.serviceClients().get(CORE_CLIENT);
+        if (core == null || !core.configured()) {
+            violations.add("CORE_AUTH_CLIENT_SECRET is not set: core needs the client " + CORE_CLIENT
+                    + " for the accounts API and its calls to notification and the importer");
         }
         for (Map.Entry<String, AuthServerProperties.ServiceClient> client : properties.serviceClients().entrySet()) {
             if (!client.getValue().configured()) {

@@ -24,6 +24,8 @@ spring:
           time_zone: UTC
   flyway:
     locations: classpath:db/migration
+    # диплом додає міграції у власному діапазоні (V100+), develop — нижчі версії
+    out-of-order: ${FLYWAY_OUT_OF_ORDER:true}
   rabbitmq:
     host: ${RABBIT_HOST:localhost}
     port: ${RABBIT_PORT:5672}
@@ -71,6 +73,12 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  servlet:
+    multipart:
+      # конвертація DOCX/XLSX у PDF (POST /api/internal/documents/convert): трохи більше за межу 20 МБ, яку
+      # перевіряє сам ендпоінт (413 з українським повідомленням)
+      max-file-size: ${UPLOAD_MAX_FILE_SIZE:21MB}
+      max-request-size: ${UPLOAD_MAX_REQUEST_SIZE:22MB}
 
 server:
   port: ${SERVER_PORT:8084}

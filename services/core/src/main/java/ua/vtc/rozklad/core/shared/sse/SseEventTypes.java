@@ -11,6 +11,14 @@ public final class SseEventTypes {
     public static final String SCHEDULE_CHANGED = "schedule.changed";
     public static final String PING = "ping";
 
+    // диплом (ROADMAP §5.9): назви оголошено наперед, щоб смуги не редагували цей клас
+    /** {@code {gradebookId, revision}} to the teachers of the gradebook, the author's own session skipped. */
+    public static final String JOURNAL_CHANGED = "journal.changed";
+    /** {@code {unread}} to one account: the in-app inbox of notification changed. */
+    public static final String INBOX_CHANGED = "inbox.changed";
+    /** {@code {jobId}} to one account: a generated document is ready to download. */
+    public static final String DOCUMENTS_READY = "documents.ready";
+
     private SseEventTypes() {
     }
 }

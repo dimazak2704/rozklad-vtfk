@@ -25,6 +25,8 @@ class PrivatePathFilterTest {
             "/api/internal/absences", "/api/internal/teachers/0190f0a0",
             "/api/admin/import", "/api/admin/import/catalog", "/api/admin/import/timetable",
             "/api/import/ai/parse-absence", "/api/import/ai/parse-absence/",
+            "/api/import/ai/assist", "/api/import/ai/assist/x", "/api/import/ai/assist/STUDENT_LIST_LAYOUT",
+            "/API/Import/AI/Assist/x", "/api/import/ai/%61ssist/x",
             // core decodes and matches the same way, so these reach the same handlers
             "/api/%69nternal/catalog/snapshot", "/api/admin/%69mport/load", "/API/Internal/absences"})
     void servicePathsAreNotFound(String path) {
@@ -45,7 +47,7 @@ class PrivatePathFilterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/import/jobs", "/api/import/ai/usage", "/api/admin/imports", "/api/admin/teachers",
+    @ValueSource(strings = {"/api/import/jobs", "/api/import/ai/usage", "/api/import/ai/assistant", "/api/admin/imports", "/api/admin/teachers",
             "/api/internals", "/api/public/meta", "/api/notify/bindings/me", "/api/documents/orders/x.pdf"})
     void browserPathsPass(String path) {
         assertThat(PrivatePathFilter.isPrivate(PathContainer.parsePath(path))).isFalse();

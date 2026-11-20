@@ -52,7 +52,8 @@
 	# Service-to-service endpoints: notification and importer call core:8081 and importer:8083 inside
 	# the compose network. From the internet only a leaked client secret could use them, so they are
 	# closed here as well (the path matcher compares the decoded path case-insensitively).
-	@api_private path /api/internal /api/internal/* /api/import/ai/parse-absence /api/import/ai/parse-absence/*
+	# The AI assist API of the importer is for core only (payloads masked by core).
+	@api_private path /api/internal /api/internal/* /api/import/ai/parse-absence /api/import/ai/parse-absence/* /api/import/ai/assist /api/import/ai/assist/*
 	handle @api_private {
 		respond "Not found" 404
 	}

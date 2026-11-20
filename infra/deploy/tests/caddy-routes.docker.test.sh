@@ -2,7 +2,7 @@
 # Routing of the production Caddyfile, in a throwaway Caddy container (the image of compose.prod.yml).
 # The site runs on plain http here; gateway, auth and web do not exist, so a proxied request answers
 # 502 and a path Caddy closes itself answers 404. Service-to-service endpoints (/api/internal/**, the
-# bot's parse-absence) and auth's internal API must never be proxied from the internet.
+# bot's parse-absence, core's AI assist) and auth's internal API must never be proxied from the internet.
 # shellcheck source-path=SCRIPTDIR
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,12 +32,12 @@ proxied() { detail="answered $(code "$1")"; [[ $(code "$1") == 502 ]]; }
 
 for path in /api/internal /api/internal/ /api/internal/teachers/x /api/internal/changes/x/reply \
   /API/Internal/catalog/snapshot /api/%69nternal/absences /api//internal/absences \
-  /api/import/ai/parse-absence /api/import/ai/parse-absence/ /Api/Import/AI/Parse-Absence \
+  /api/import/ai/parse-absence /api/import/ai/parse-absence/ /Api/Import/AI/Parse-Absence   /api/import/ai/assist /api/import/ai/assist/STUDENT_LIST_LAYOUT /API/Import/AI/Assist/x \
   /auth/internal /auth/internal/accounts /AUTH/Internal/accounts /auth/%69nternal/accounts \
   /auth//internal/accounts; do
   check "closed at the edge: $path" closed "$path"
 done
-for path in /api/public/meta /api/events/stream /api/import/ai/budget /api/internals /auth/login /; do
+for path in /api/public/meta /api/events/stream /api/import/ai/budget /api/import/ai/assistant /api/internals   /auth/login /; do
   check "still proxied: $path" proxied "$path"
 done
 

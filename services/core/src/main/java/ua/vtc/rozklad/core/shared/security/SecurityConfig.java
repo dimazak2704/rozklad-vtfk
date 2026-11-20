@@ -14,13 +14,30 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.SecurityFilterChain;
 
 /**
- * Stateless resource server (ARCHITECTURE.md §6). Path rules: public API and health are open,
- * {@code /api/admin/**} → ADMIN (import apply also SERVICE_IMPORTER), {@code /api/me/**} → TEACHER or
- * ADMIN, SSE → ADMIN or TEACHER. The internal API is split per service account: the bot's endpoints
- * (teacher replies, absences, teachers, mail recipients) → SERVICE_NOTIFICATION, the catalog snapshot →
- * SERVICE_IMPORTER, any other {@code /api/internal/**} is denied, as is everything else. The plain
- * SERVICE role opens nothing here, so a leaked importer token cannot answer for a teacher.
- * Ownership checks (a teacher touches only own data) live in the services.
+ * Stateless resource server (ARCHITECTURE.md §6). One complete matcher table, first match wins (diploma ROADMAP
+ * §5.3; the rows are numbered as there):
+ * <ol>
+ *   <li>async and error dispatches, health, info and the API docs are open;</li>
+ *   <li>{@code /api/public/**} is open;</li>
+ *   <li>{@code /api/admin/import/**} → ADMIN or SERVICE_IMPORTER (import apply);</li>
+ *   <li>other {@code /api/admin/**} → ADMIN;</li>
+ *   <li>{@code /api/me} itself → TEACHER, ADMIN or STUDENT (the profile);</li>
+ *   <li>{@code /api/me/**} → TEACHER or ADMIN (journal, curator, reports, search, home);</li>
+ *   <li>{@code /api/student/**} → STUDENT (cabinet, own documents, rating claims);</li>
+ *   <li>{@code /api/capabilities} → TEACHER, ADMIN or STUDENT;</li>
+ *   <li>{@code /api/assist/**} → TEACHER or ADMIN;</li>
+ *   <li>{@code /api/events/stream} → TEACHER, ADMIN or STUDENT;</li>
+ *   <li>the bot's internal endpoints (teacher replies, absences, teachers, mail recipients) → SERVICE_NOTIFICATION;</li>
+ *   <li>{@code /api/internal/notify/**} (diploma internals the bot pulls) → SERVICE_NOTIFICATION;</li>
+ *   <li>the catalog snapshot → SERVICE_IMPORTER;</li>
+ *   <li>any other {@code /api/internal/**} is denied;</li>
+ *   <li>the rest of the actuator → ADMIN;</li>
+ *   <li>everything else is denied.</li>
+ * </ol>
+ * The plain SERVICE role and SERVICE_CORE open nothing here, so a leaked importer token cannot answer for a
+ * teacher and core's own token is useless against core. Lanes never edit this table: every endpoint has a row in
+ * {@code src/test/resources/security-matrix/*.csv}, checked by {@code SecurityMatrixIT}. Ownership checks (a
+ * teacher touches only own data, a student only own records) live in the services.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
@@ -46,14 +63,19 @@ public class SecurityConfig {
                         .requestMatchers("/api/public/**").permitAll()
                         .requestMatchers("/api/admin/import/**").hasAnyRole(Roles.ADMIN, Roles.SERVICE_IMPORTER)
                         .requestMatchers("/api/admin/**").hasRole(Roles.ADMIN)
-                        .requestMatchers("/api/me", "/api/me/**").hasAnyRole(Roles.TEACHER, Roles.ADMIN)
+                        .requestMatchers("/api/me").hasAnyRole(Roles.TEACHER, Roles.ADMIN, Roles.STUDENT)
+                        .requestMatchers("/api/me/**").hasAnyRole(Roles.TEACHER, Roles.ADMIN)
+                        .requestMatchers("/api/student/**").hasRole(Roles.STUDENT)
+                        .requestMatchers("/api/capabilities").hasAnyRole(Roles.TEACHER, Roles.ADMIN, Roles.STUDENT)
+                        .requestMatchers("/api/assist/**").hasAnyRole(Roles.TEACHER, Roles.ADMIN)
+                        .requestMatchers("/api/events/stream").hasAnyRole(Roles.TEACHER, Roles.ADMIN, Roles.STUDENT)
                         .requestMatchers("/api/internal/changes/**", "/api/internal/absences",
                                 "/api/internal/absences/**", "/api/internal/teachers/**",
                                 "/api/internal/mail-recipients")
                         .hasRole(Roles.SERVICE_NOTIFICATION)
+                        .requestMatchers("/api/internal/notify/**").hasRole(Roles.SERVICE_NOTIFICATION)
                         .requestMatchers("/api/internal/catalog/**").hasRole(Roles.SERVICE_IMPORTER)
                         .requestMatchers("/api/internal/**").denyAll()
-                        .requestMatchers("/api/events/stream").hasAnyRole(Roles.ADMIN, Roles.TEACHER)
                         .requestMatchers("/actuator/**").hasRole(Roles.ADMIN)
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(resourceServer -> resourceServer
