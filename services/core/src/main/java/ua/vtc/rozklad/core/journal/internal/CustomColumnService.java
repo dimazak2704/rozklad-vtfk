@@ -14,6 +14,7 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 import ua.vtc.rozklad.core.journal.AuditOp;
 import ua.vtc.rozklad.core.journal.ColumnKind;
+import ua.vtc.rozklad.core.journal.JournalChangeSource;
 import ua.vtc.rozklad.core.journal.ColumnState;
 import ua.vtc.rozklad.core.journal.JournalColumn;
 import ua.vtc.rozklad.core.journal.JournalColumnRepository;
@@ -52,15 +53,18 @@ public class CustomColumnService {
     private final JournalLabelRepository labels;
     private final JournalMarkRepository marks;
     private final JournalAudit audit;
+    private final JournalEvents events;
 
     CustomColumnService(JournalAccess journalAccess, JournalColumnRepository columns, JournalEntryRepository entries,
-                        JournalLabelRepository labels, JournalMarkRepository marks, JournalAudit audit) {
+                        JournalLabelRepository labels, JournalMarkRepository marks, JournalAudit audit,
+                        JournalEvents events) {
         this.journalAccess = journalAccess;
         this.columns = columns;
         this.entries = entries;
         this.labels = labels;
         this.marks = marks;
         this.audit = audit;
+        this.events = events;
     }
 
     @Transactional
@@ -77,7 +81,7 @@ public class CustomColumnService {
         columns.saveAndFlush(column);
         audit.write(gradebookId, AuditOp.CONFIG, access.actor(), access.accountId(), row -> row
                 .cell(column.getId(), null, null).change(null, describe(column)).reason(reason));
-        journalAccess.bumpRevision(gradebookId);
+        changed(access, column.getId(), List.of());
         return dto(column, 0);
     }
 
@@ -102,8 +106,10 @@ public class CustomColumnService {
         columns.flush();
         audit.write(gradebookId, AuditOp.CONFIG, access.actor(), access.accountId(), row -> row
                 .cell(column.getId(), null, null).change(before, describe(column)).reason(reason));
-        journalAccess.bumpRevision(gradebookId);
-        return dto(column, entries.findAllByColumnId(columnId).size());
+        List<JournalEntry> held = entries.findAllByColumnId(columnId);
+        // the column's date or «counts in average» may move its cells' place in averages
+        changed(access, column.getId(), held.stream().map(JournalEntry::getStudentId).toList());
+        return dto(column, held.size());
     }
 
     /**
@@ -143,7 +149,12 @@ public class CustomColumnService {
         columns.flush();
         audit.write(gradebookId, held.isEmpty() ? AuditOp.CONFIG : AuditOp.DELETE_COLUMN, access.actor(),
                 access.accountId(), row -> row.cell(columnId, null, null).change(before, null).reason(reason));
-        journalAccess.bumpRevision(gradebookId);
+        changed(access, columnId, held.stream().map(JournalEntry::getStudentId).toList());
+    }
+
+    private void changed(GradebookAccess access, UUID columnId, List<UUID> studentIds) {
+        long revision = journalAccess.bumpRevision(access.gradebookId());
+        events.entriesChanged(access, revision, List.of(columnId), studentIds, JournalChangeSource.COLUMN);
     }
 
     private void validate(GradebookAccess access, ColumnRequest request) {

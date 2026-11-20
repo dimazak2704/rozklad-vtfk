@@ -30,4 +30,15 @@ public interface JournalLabelRepository extends JpaRepository<JournalLabel, UUID
 
     @Query(value = "select 1 from pg_advisory_xact_lock(hashtextextended('journal:labels', 0))", nativeQuery = true)
     Integer lockDictionary();
+
+    /** Gradebooks whose cells, columns or student labels (a group-wide one: every gradebook of its group) use it. */
+    @Query(value = """
+            select e.gradebook_id from journal_entry e where e.label_id = :labelId
+            union
+            select c.gradebook_id from journal_column c where c.label_id = :labelId
+            union
+            select g.id from journal_student_label b join gradebook g on g.group_id = b.group_id
+            where b.label_id = :labelId and (b.gradebook_id is null or b.gradebook_id = g.id)
+            """, nativeQuery = true)
+    List<UUID> findGradebooksUsing(UUID labelId);
 }

@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.core.journal.AuditOp;
 import ua.vtc.rozklad.core.journal.EntrySource;
+import ua.vtc.rozklad.core.journal.JournalChangeSource;
 import ua.vtc.rozklad.core.journal.GradebookRole;
 import ua.vtc.rozklad.core.journal.JournalColumn;
 import ua.vtc.rozklad.core.journal.JournalColumnRepository;
@@ -112,7 +113,8 @@ public class JournalHistoryService {
             op = EntryOp.replacing(Ids.newId(), row.getColumnId(), row.getStudentId(), before.grade(),
                     before.markCode(), before.comment(), before.labelId(), before.overrideReason());
         }
-        EntryBatchResponse response = batches.run(access, List.of(op), true, EntrySource.GRID, reason);
+        EntryBatchResponse response = batches.run(access, List.of(op), true, EntrySource.GRID,
+                JournalChangeSource.RESTORE, reason);
         EntryOpResult result = response.results().getFirst();
         if (result.status() != OpStatus.APPLIED) {
             // атомарний пакет уже кинув би 422; сюди не доходимо, але не мовчимо

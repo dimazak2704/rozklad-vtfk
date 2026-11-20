@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.core.journal.JournalMark;
 import ua.vtc.rozklad.core.journal.JournalMarkRepository;
+import ua.vtc.rozklad.core.journal.JournalStructureChanged;
 import ua.vtc.rozklad.core.journal.MarkAverageMode;
 import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.MarkDto;
 import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.MarkRequest;
@@ -41,9 +42,11 @@ public class MarkService {
     private static final int MAX_POSITION = 9999;
 
     private final JournalMarkRepository marks;
+    private final JournalEvents events;
 
-    MarkService(JournalMarkRepository marks) {
+    MarkService(JournalMarkRepository marks, JournalEvents events) {
         this.marks = marks;
+        this.events = events;
     }
 
     /** The college's marks (inactive included), by position and code. */
@@ -99,6 +102,8 @@ public class MarkService {
             mark.setPosition(request.position());
         }
         marks.flush();
+        // the mark's hours or average mode may change the gradebooks that use it
+        events.structureChanged(marks.findGradebooksUsing(mark.getId()), JournalStructureChanged.Reason.MARK_EDITED);
         return MarkDto.of(mark);
     }
 

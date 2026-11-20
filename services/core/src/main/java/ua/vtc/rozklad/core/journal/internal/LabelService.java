@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.core.journal.JournalLabel;
 import ua.vtc.rozklad.core.journal.JournalLabelRepository;
+import ua.vtc.rozklad.core.journal.JournalStructureChanged;
 import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.LabelDto;
 import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.LabelRequest;
 import ua.vtc.rozklad.core.shared.error.FieldErrors;
@@ -32,9 +33,11 @@ public class LabelService {
     private static final int MAX_POSITION = 9999;
 
     private final JournalLabelRepository labels;
+    private final JournalEvents events;
 
-    LabelService(JournalLabelRepository labels) {
+    LabelService(JournalLabelRepository labels, JournalEvents events) {
         this.labels = labels;
+        this.events = events;
     }
 
     /** The college's labels (inactive included), by position and name. */
@@ -86,6 +89,8 @@ public class LabelService {
             label.setPosition(request.position());
         }
         labels.flush();
+        events.structureChanged(labels.findGradebooksUsing(label.getId()),
+                JournalStructureChanged.Reason.LABEL_EDITED);
         return LabelDto.of(label);
     }
 

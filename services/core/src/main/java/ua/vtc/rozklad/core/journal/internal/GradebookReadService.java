@@ -35,6 +35,7 @@ import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.contracts.ChangeKind;
+import ua.vtc.rozklad.core.accounting.AccountingQueries;
 import ua.vtc.rozklad.core.calendar.BellTimes;
 import ua.vtc.rozklad.core.calendar.CalendarQueries;
 import ua.vtc.rozklad.core.calendar.SemesterInfo;
@@ -111,7 +112,7 @@ public class GradebookReadService {
      * A teacher's candidates, filtered before the per-gradebook subqueries run: the curator's group, a load item of
      * the teacher, a pair the teacher teaches as scheduled or as a substitute whose access has not ended.
      */
-    private static final String TEACHER_CANDIDATES = """
+    static final String TEACHER_CANDIDATES = """
             AND (sg.curator_teacher_id = :teacherId
                  OR EXISTS (SELECT 1 FROM load_item li JOIN load_item_teacher lt ON lt.load_item_id = li.id
                             WHERE lt.teacher_id = :teacherId AND li.semester_id = g.semester_id
@@ -137,13 +138,15 @@ public class GradebookReadService {
     private final CalendarQueries calendar;
     private final CurrentUserService currentUser;
     private final JournalProperties properties;
+    private final AccountingQueries accounting;
 
     @SuppressWarnings("java:S107") // читання журналу збирає дані з усіх своїх джерел
     GradebookReadService(EntityManager entityManager, JournalAccess journalAccess, JournalTime time,
                          JournalColumnRepository columns, JournalEntryRepository entries,
                          JournalStudentLabelRepository studentLabels, MarkService marks, LabelService labels,
                          ContingentQueries contingent, CatalogQueries catalog, CalendarQueries calendar,
-                         CurrentUserService currentUser, JournalProperties properties) {
+                         CurrentUserService currentUser, JournalProperties properties,
+                         AccountingQueries accounting) {
         this.entityManager = entityManager;
         this.journalAccess = journalAccess;
         this.time = time;
@@ -157,6 +160,7 @@ public class GradebookReadService {
         this.calendar = calendar;
         this.currentUser = currentUser;
         this.properties = properties;
+        this.accounting = accounting;
     }
 
     /**
@@ -310,7 +314,7 @@ public class GradebookReadService {
                 lastEntry, access.revision());
         return new GradebookDto(summary, students, columnDtos,
                 cells.stream().map(GradebookEntryDto::of).toList(), List.of(), markDtos, labelDtos,
-                labelsOfStudents, access.writeNeedsReason(), access.revision());
+                labelsOfStudents, access.writeNeedsReason(), access.revision(), accounting.hoursPerPair());
     }
 
     private GradebookColumnDto columnDto(ColumnRow row, GradebookAccess access, BellTimes bells, Now now,

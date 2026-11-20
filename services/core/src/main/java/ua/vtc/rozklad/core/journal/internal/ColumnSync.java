@@ -18,6 +18,7 @@ import ua.vtc.rozklad.core.journal.Gradebook;
 import ua.vtc.rozklad.core.journal.GradebookRepository;
 import ua.vtc.rozklad.core.journal.JournalColumn;
 import ua.vtc.rozklad.core.journal.JournalColumnRepository;
+import ua.vtc.rozklad.core.journal.JournalStructureChanged;
 import ua.vtc.rozklad.core.journal.internal.ColumnDiff.Existing;
 import ua.vtc.rozklad.core.journal.internal.ColumnDiff.Insert;
 import ua.vtc.rozklad.core.journal.internal.ColumnDiff.Move;
@@ -42,14 +43,16 @@ public class ColumnSync {
     private final JournalLessons lessons;
     private final ColumnEntries entries;
     private final Clock clock;
+    private final JournalEvents events;
 
     ColumnSync(GradebookRepository gradebooks, JournalColumnRepository columns, JournalLessons lessons,
-               ColumnEntries entries, Clock clock) {
+               ColumnEntries entries, Clock clock, JournalEvents events) {
         this.gradebooks = gradebooks;
         this.columns = columns;
         this.lessons = lessons;
         this.entries = entries;
         this.clock = clock;
+        this.events = events;
     }
 
     /**
@@ -95,6 +98,7 @@ public class ColumnSync {
             Instant now = clock.instant();
             Set<UUID> changed = plan.changedGradebooks();
             books.stream().filter(book -> changed.contains(book.getId())).forEach(book -> book.columnsSynced(now));
+            events.structureChanged(changed, JournalStructureChanged.Reason.COLUMN_SYNC);
         }
         return new SyncSummary(1, created, plan.inserts().size(), plan.relinks().size(), plan.moves().size(),
                 plan.orphans().size(), plan.deletes().size());

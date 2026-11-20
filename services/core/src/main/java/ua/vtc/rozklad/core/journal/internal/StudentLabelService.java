@@ -12,6 +12,7 @@ import tools.jackson.databind.node.ObjectNode;
 import ua.vtc.rozklad.core.contingent.ContingentQueries;
 import ua.vtc.rozklad.core.journal.AuditOp;
 import ua.vtc.rozklad.core.journal.GradebookRole;
+import ua.vtc.rozklad.core.journal.JournalChangeSource;
 import ua.vtc.rozklad.core.journal.JournalLabel;
 import ua.vtc.rozklad.core.journal.JournalLabelRepository;
 import ua.vtc.rozklad.core.journal.JournalStudentLabel;
@@ -36,14 +37,17 @@ public class StudentLabelService {
     private final JournalLabelRepository labels;
     private final ContingentQueries contingent;
     private final JournalAudit audit;
+    private final JournalEvents events;
 
     StudentLabelService(JournalAccess journalAccess, JournalStudentLabelRepository studentLabels,
-                        JournalLabelRepository labels, ContingentQueries contingent, JournalAudit audit) {
+                        JournalLabelRepository labels, ContingentQueries contingent, JournalAudit audit,
+                        JournalEvents events) {
         this.journalAccess = journalAccess;
         this.studentLabels = studentLabels;
         this.labels = labels;
         this.contingent = contingent;
         this.audit = audit;
+        this.events = events;
     }
 
     @Transactional(readOnly = true)
@@ -142,7 +146,9 @@ public class StudentLabelService {
                          String reason) {
         audit.write(access.gradebookId(), AuditOp.CONFIG, access.actor(), access.accountId(), row -> row
                 .cell(null, label.getStudentId(), null).change(before, after).reason(reason));
-        journalAccess.bumpRevision(access.gradebookId());
+        long revision = journalAccess.bumpRevision(access.gradebookId());
+        events.entriesChanged(access, revision, List.of(), List.of(label.getStudentId()),
+                JournalChangeSource.STUDENT_LABEL);
     }
 
     private static ObjectNode describe(JournalStudentLabel label) {

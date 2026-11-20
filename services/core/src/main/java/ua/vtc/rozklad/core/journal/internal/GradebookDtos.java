@@ -122,11 +122,16 @@ public final class GradebookDtos {
                                long version) {
     }
 
-    /** The whole gradebook in one read (ETag, §11.4). A substitute gets the students and its own columns only. */
+    /**
+     * The whole gradebook in one read (ETag, §11.4). A substitute gets the students and its own columns only.
+     * {@code hoursPerPair} (setting {@code accounting.hoursPerPair}) lets the client count absence hours of marks
+     * without their own hours, as {@code JournalQueries} does.
+     */
     public record GradebookDto(GradebookSummaryDto gradebook, List<GradebookStudentDto> students,
                                List<GradebookColumnDto> columns, List<GradebookEntryDto> entries,
                                List<LessonLogDto> log, List<MarkDto> marks, List<LabelDto> labels,
-                               List<StudentLabelDto> studentLabels, boolean writeNeedsReason, long revision) {
+                               List<StudentLabelDto> studentLabels, boolean writeNeedsReason, long revision,
+                               int hoursPerPair) {
     }
 
     /**
