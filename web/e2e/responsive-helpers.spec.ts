@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { validateRows, type ResponsivePage } from './responsive/model';
-import { expectNoHorizontalOverflow, expectNotUnderTabBar, measureOverflow } from './support/layout';
+import { expectNoHorizontalOverflow, expectNotUnderTabBar, measureOverflow, scrollToBottom } from './support/layout';
 
 /**
  * Self-tests of the viewport-matrix helpers on static markup (no app, no mocks): a check that never fails proves
@@ -53,6 +53,24 @@ test.describe('layout helpers', () => {
     await expect(expectNotUnderTabBar(page)).rejects.toThrow(/«last line» ends at \d+px, under the tab bar/);
     await page.setContent(withTabBar(72));
     await expectNotUnderTabBar(page);
+  });
+
+  test('tab bar: a page that resets its scroll after the first jump is still checked at its end', async ({ page }) => {
+    // як роутер, що повертає прокрутку нагору після заміни адреси: перший стрибок униз скасовується
+    await page.setContent(withTabBar(0) + `<script>
+      let reset = false;
+      addEventListener('scroll', () => { if (!reset && scrollY > 0) { reset = true; setTimeout(() => scrollTo(0, 0), 0); } });
+    </script>`);
+    await expect(expectNotUnderTabBar(page)).rejects.toThrow(/«last line» ends at \d+px, under the tab bar/);
+    await scrollToBottom(page);
+    expect(await page.evaluate(() => Math.ceil(scrollY + innerHeight) >= document.documentElement.scrollHeight - 1)).toBe(true);
+  });
+
+  test('scroll to bottom: a page that never stays at its end fails with a reason', async ({ page }) => {
+    await page.setContent(fixture(`<div style="height:2000px"></div><script>
+      addEventListener('scroll', () => setTimeout(() => scrollTo(0, 0), 0));
+    </script>`));
+    await expect(scrollToBottom(page, 1_500)).rejects.toThrow(/did not stay scrolled to its end/);
   });
 
   test('tab bar: rows scrolled inside a box that ends above the bar are not «under» it', async ({ page }) => {

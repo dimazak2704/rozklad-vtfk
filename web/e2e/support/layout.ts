@@ -125,6 +125,26 @@ export function tabBar(page: Page): Locator {
 }
 
 /**
+ * Scrolls the document to its very end and waits until it stays there: a page may still grow (late lists) or
+ * reset its scroll (router scroll restoration, a replaced URL) right after it looked settled. Fails when the
+ * end is never reached and kept for two frames.
+ */
+export async function scrollToBottom(page: Page, timeout = 5_000): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const doc = document.documentElement;
+          window.scrollTo({ top: doc.scrollHeight, behavior: 'instant' });
+          await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+          return Math.ceil(window.scrollY + window.innerHeight) >= doc.scrollHeight - 1;
+        }),
+      { message: 'the page did not stay scrolled to its end', timeout, intervals: [0, 100, 250, 500] },
+    )
+    .toBe(true);
+}
+
+/**
  * Fails when content ends up under the fixed bottom tab bar after scrolling to the very bottom: the layout must pad
  * its content above the bar and the safe area. «Content» is what a person sees: the lowest text, image, icon or
  * form control inside `target` (default `<main>`), not padding boxes. Without a visible tab bar (desktop, tablet
@@ -133,7 +153,7 @@ export function tabBar(page: Page): Locator {
 export async function expectNotUnderTabBar(page: Page, target: Locator = page.locator('main').last()): Promise<void> {
   const bar = tabBar(page);
   if (!(await bar.isVisible()) || (await target.count()) === 0) return;
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await scrollToBottom(page);
   const barBox = await bar.boundingBox();
   if (!barBox) return;
   // an open modal sheet or dialog covers the bar and makes the page behind it inert: nothing is «under» the bar
