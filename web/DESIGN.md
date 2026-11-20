@@ -850,7 +850,24 @@ groups changes by group and states each one in one sentence (for example «1 п�
 - The user block sits at the bottom.
 - The `AdminTopBar` keeps only the working-date switcher and the live status as a dot plus a word
   ("Онлайн" is not shown; only «Немає звʼязку» appears).
-- **Teacher cabinet:** the same shell, with Мій день and Мої відсутності.
+- **Below 1024 the admin has no sidebar drawer:** the role tab bar («Сьогодні · Заміни · Журнали · Ще») is
+  the navigation, and «Ще» lists every other sidebar item grouped like the sidebar (§11.11).
+- **Teacher cabinet:** the same shell, with Сьогодні, Журнал, Відсутності, Побажання, Сповіщення in the header.
+
+**Role tab bars below 1024 (DEC-17):** the bar is built from the route registry (`nav.tab: 'primary' | 'more'`,
+filtered by roles and `nav.when`), never hard-coded in a layout. At most 4 primary tabs plus «Ще»; extra
+primaries move into «Ще» instead of squeezing the labels.
+
+| Role | Tabs | In «Ще» |
+|---|---|---|
+| Guest (public) | Розклад · Заміни · Дзвінки | — (no «Ще») |
+| Teacher | Сьогодні · Журнал · Розклад · Ще | Відсутності, Побажання, Сповіщення, profile, theme, sign-out |
+| Student | Сьогодні · Оцінки · Пропуски · Ще | Рейтинг, Профіль, Сповіщення, theme, sign-out |
+| Admin | Сьогодні · Заміни · Журнали · Ще | every other sidebar item, grouped «Щодня» / «Планування» |
+| Curator | the teacher bar; «Мої журнали · Моя група» is a switch inside «Журнал» (DEC-05) | — |
+
+When the current page lives in «Ще», the «Ще» tab takes that page's icon and label (accent), so the person sees
+where they are; inside the sheet the page is marked like the sidebar (`bg-selected`, 650).
 
 ---
 
@@ -1079,7 +1096,8 @@ a design refresh changes web files only. The Google button shows only when Googl
 - **Selection checkboxes** appear only when bulk actions exist. Bulk actions show in a slim bar that
   replaces the table header while something is selected.
 - **< 768:** tables become stacked lists: the primary field as the title, two secondary fields as a
-  caption line, and the rest in the row's sheet. No horizontal scroll of a squeezed table.
+  caption line, and the rest in the row's sheet. No horizontal scroll of a squeezed table. Report-style
+  tables without sorting use `ResponsiveTable` (§11.11).
 
 ### 11.8 Cards and lists in admin
 
@@ -1111,6 +1129,56 @@ a design refresh changes web files only. The Google button shows only when Googl
 - Remove the tram and route vocabulary from the UI: «зупинка», «Маршрут ранку», «обʼїзд»,
   «Нічого не горить».
 - No instructions about keys in the UI. Shortcuts live in `ShortcutsDialog` (opened with `?`).
+
+### 11.11 Phone primitives (`ResponsiveTable`, `FilterSheet`, `ActionSheet`, `StickySubHeader`, `BottomActionBar`)
+
+One rule above all: **no page scrolls sideways at any width.** These primitives are how a screen keeps it.
+All live in `src/components/ui`, are shown in `/dev/kitchen-sink#responsive`, and switch on media queries,
+not user-agent sniffing.
+
+- **`ResponsiveTable`** — light report table (no sort, paging or selection; that is `DataTable`).
+  - ≥ 768: a real `<table>` with a visually hidden caption and row headers.
+  - < 768, `narrow="stack"` (default): a list; title, one caption line, one value on the right
+    (`mobileRow`), or «Підпис: значення» pairs when no `mobileRow` is given.
+  - < 768, `narrow="scroll"`: for matrices where columns must be compared (hours per month). The table
+    scrolls inside its own region with a sticky first column; a hairline appears on that column only once
+    something is hidden under it; the region is a Tab stop only when it really overflows.
+- **`FilterSheet`** — filters of a list. ≥ 768 a row of fields with a quiet «Скинути» once something is set.
+  < 768 one button «Фільтри · N» opening a bottom sheet with the same fields in a column; the list updates
+  live, and the primary button states the result («Показати 12 журналів») and closes the sheet.
+- **`ActionSheet`** — the `⋯` actions as 48 px rows in a bottom sheet. Choosing an item closes the sheet
+  first, then runs the action (a dialog it opens does not fight the sheet for focus). Danger is a red word,
+  never a red fill; the confirmation is a separate dialog.
+- **`MoreMenu`** opens as an `ActionSheet` on coarse pointers below 768 (`(pointer: coarse) and
+  (max-width: 767.98px)`); a mouse on a narrow window keeps the dropdown.
+- **`StickySubHeader`** — sticks under the layout header (`--sticky-top`) above a long list: the group and
+  day stay visible while a teacher scrolls the journal. No line at rest; a hairline appears only once stuck.
+  Solid background, no blur. At most two controls on the right.
+- **`BottomActionBar`** — sticky «Зберегти» bar for roll call, journal edits and long forms. It sits in the
+  page flow (`sticky`, never `fixed`), so it covers nothing at the end of the page. Below 1024 it floats
+  12 px above the tab bar and the safe area (`aboveTabBar`, default on; off on print and sign-in pages); toasts
+  rise above it. Status on the left is one sentence, announced politely; on phones the buttons take the
+  full row. One primary (last) and at most one secondary.
+- **`Dialog`** becomes a bottom sheet below 768 (the same breakpoint as `Drawer`): full width, top radius only,
+  grab handle, footer above the safe area. A dialog opened at 700 px is a sheet.
+- Tap targets ≥ 44 px everywhere (sheet rows 48 px); motion uses the existing `anim-*` tokens, which already
+  respect `prefers-reduced-motion`.
+
+### 11.12 Design direction for the diploma surfaces
+
+The coursework look stays the base (calm canvas, one accent, discipline lines only as detail). The new surfaces
+add audiences, not a new style. Each gets one «wow moment» that must work at 360.
+
+| Surface | Who and when | Tone and density | Colour roles | Wow moment |
+|---|---|---|---|---|
+| **Student cabinet** (`/s`) | A student on a phone, between pairs or in the evening | Friendly but not playful; one idea per screen; low density (one list column, 16 px body) | Accent for «now» and links only; grades are ink, never traffic-light tiles; `danger` only for a real debt or a threshold crossed | «Як вийшла оцінка» sheet: the КП grade unfolds into the entries that made it, with weights, in one tap |
+| **Profile** (`/me/profile`, `/s/profile`) | Anyone, rarely | Quiet settings page; grouped rows, no cards | Neutral; `add` for a connected Telegram, nothing else coloured | Telegram link: one button, the bot opens, and the row turns «Підключено» live without reload |
+| **Curator** («Моя група») | The curator teacher, at a desk or on a phone after a pair | Dense on desktop (tables with figures), stacked lists on phones via `ResponsiveTable` | Hours are figures; risk is a word plus `danger` ink at the DEC-20 thresholds, never a whole red row | Group overview: who crossed 20/40 hours this month, and one tap to the student's absences by day |
+| **Documents** | Admin and curator before a deadline | Utilitarian: format picker, preview, download; no decoration | Neutral; status words (`StatusText`) for generating / ready / failed | Preview before download: the first page renders in place, then DOCX/XLSX/PDF in one row |
+
+Shared rules for these surfaces: no dashboards of cards, no charts where a sentence does («3 студенти понад 20
+год»), numbers in `figures`, Ukrainian copy per §11.10, every list has empty/loading/error states (§11.9), and
+every page appears in `e2e/responsive/<area>.pages.ts` at 360/390/768/1440 (light and dark).
 
 ---
 

@@ -54,7 +54,7 @@ function toItem(route: NavRoute): TabItem {
 export function buildTabs(layout: TabLayout, visible: readonly NavRoute[]): TabModel {
   const own = visible.filter((route) => route.nav.tab === 'primary');
   // посилання оболонки — лише поруч із власними вкладками макета: без доступу до кабінету панель порожня
-  const extras = own.length === 0 ? [] : (EXTRA_PRIMARY[layout] ?? []).map((extra) => ({ order: extra.order, item: extra as TabItem }));
+  const extras = own.length === 0 ? [] : (EXTRA_PRIMARY[layout] ?? []).map((extra) => ({ order: extra.order, item: extra }));
   const primaryAll = [
     ...own.map((route) => ({ order: route.nav.order, item: toItem(route) })),
     ...extras,

@@ -62,6 +62,7 @@ import { LINE_COUNT } from '@/lib/discipline-color';
 import { cn } from '@/lib/cn';
 import { confirm } from '@/stores/confirm';
 import { useThemeStore, type ThemePreference } from '@/stores/theme';
+import { ResponsiveDemos } from './ResponsiveDemos';
 import { BELLS_MON_THU, DEMO_BLOCK, DEMO_OPTIONS, DEMO_WEEK, DISCIPLINES } from './demo-data';
 
 const DEMO_TODAY: IsoDate = '2026-11-09';
@@ -73,6 +74,7 @@ const NAV = [
   ['overlays', 'Шари'],
   ['navigation', 'Навігація'],
   ['table', 'Таблиця'],
+  ['responsive', 'Телефон'],
   ['schedule', 'Розклад'],
   ['themes', 'Обидві теми'],
 ] as const;
@@ -857,6 +859,8 @@ export default function KitchenSinkPage() {
             />
         </Panel>
       </Section>
+
+      <ResponsiveDemos />
 
       <Section
         id="schedule"

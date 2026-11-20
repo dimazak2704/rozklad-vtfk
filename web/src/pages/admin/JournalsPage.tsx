@@ -10,23 +10,11 @@ import { EmptyState, Field, FilterSheet, Input, LoadingRegion, PageErrorScope, P
 import { lineAttr } from '@/lib/discipline-color';
 import { countLabel } from '@/lib/labels';
 import { formatTeacherName } from '@/lib/teacher-name';
+import { matchesQuery } from './journals-filter';
 
 const JOURNAL_FORMS = ['журнал', 'журнали', 'журналів'] as const;
 const ORPHAN_FORMS = ['стовпець без пари', 'стовпці без пари', 'стовпців без пари'] as const;
 const ALL = 'all';
-
-/** Пошук без регістру й апострофів: «обʼєкт» і «об'єкт» — те саме. */
-function normalize(value: string): string {
-  return value.toLocaleLowerCase('uk').replace(/[’'ʼ`]/g, '');
-}
-
-/** Чи підходить журнал під пошук за дисципліною або викладачем. */
-export function matchesQuery(gradebook: GradebookSummaryDto, query: string): boolean {
-  const needle = normalize(query.trim());
-  if (!needle) return true;
-  const haystack = [gradebook.discipline.name, ...gradebook.teachers.map((teacher) => formatTeacherName(teacher, 'grid'))];
-  return haystack.some((text) => normalize(text).includes(needle));
-}
 
 /**
  * «Журнали» диспетчера: усі журнали поточного семестру за групами (DEC-17, третя вкладка адмінки на телефоні).

@@ -18,7 +18,7 @@ const original = window.matchMedia;
 
 /** Емуляція ширини й вказівника: збігаються лише перелічені медіазапити. */
 function emulate(...matching: string[]) {
-  window.matchMedia = ((query: string) => ({ ...original(query), matches: matching.includes(query) })) as typeof window.matchMedia;
+  window.matchMedia = ((query: string) => ({ ...original(query), matches: matching.includes(query) }));
 }
 
 beforeAll(() => {
