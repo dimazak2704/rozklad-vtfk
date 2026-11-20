@@ -16,6 +16,8 @@ import ua.vtc.rozklad.notification.binding.BindingType;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
 import ua.vtc.rozklad.notification.binding.ChatBindings;
 import ua.vtc.rozklad.notification.bot.BotUpdate.ChatMessage;
+import ua.vtc.rozklad.notification.bot.menu.BotAudience;
+import ua.vtc.rozklad.notification.bot.menu.BotMenu;
 import ua.vtc.rozklad.notification.config.BotProperties;
 import ua.vtc.rozklad.notification.config.TelegramProperties;
 import ua.vtc.rozklad.notification.email.EmailKind;
@@ -54,10 +56,11 @@ public class BindingFlow {
     private final BotProperties bot;
     private final EmailNotices mail;
     private final Clock clock;
+    private final BotMenu menu;
 
     public BindingFlow(BindingCodes codes, BindingAttempts attempts, ChatAccess access, ChatBindings bindings,
                        ChatAdmins admins, BotReplies replies, TelegramProperties telegram, BotProperties bot,
-                       EmailNotices mail, Clock clock) {
+                       EmailNotices mail, Clock clock, BotMenu menu) {
         this.codes = codes;
         this.attempts = attempts;
         this.access = access;
@@ -68,6 +71,7 @@ public class BindingFlow {
         this.bot = bot;
         this.mail = mail;
         this.clock = clock;
+        this.menu = menu;
     }
 
     public void redeem(ChatMessage message, String code) {
@@ -97,7 +101,7 @@ public class BindingFlow {
                     long displaced = bound.displacedChatId();
                     log.info("Teacher chat {} replaced by chat {}", ChatIds.mask(displaced), ChatIds.mask(chatId));
                     replies.send(displaced, displacedText(bound.target()),
-                            bindings.isKnownChat(displaced) ? BotTexts.mainMenu(false) : null);
+                            bindings.isKnownChat(displaced) ? menu.keyboard(BotAudience.GUEST) : null);
                     mailRelinked(bound.target(), bound.binding());
                 }
             }
@@ -182,8 +186,8 @@ public class BindingFlow {
 
     private ReplyMarkup keyboard(BindingTarget target) {
         return switch (target.type()) {
-            case TEACHER -> BotTexts.mainMenu(true);
-            case SUBSCRIBER -> BotTexts.mainMenu(false);
+            case TEACHER -> menu.keyboard(BotAudience.TEACHER);
+            case SUBSCRIBER -> menu.keyboard(BotAudience.GUEST);
             case GROUP_CHAT, ADMIN_CHAT -> null;
         };
     }

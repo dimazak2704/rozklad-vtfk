@@ -233,6 +233,12 @@ public class ChatBindings {
         return binding;
     }
 
+    /** The binding with this id, if it still exists (the last check of a routed message). */
+    @Transactional(readOnly = true)
+    public Optional<ChatBinding> byId(UUID bindingId) {
+        return repository.findById(bindingId);
+    }
+
     /**
      * Is the binding a queued message was addressed to still there, for that chat? A message for a deleted
      * binding is not sent even when the chat keeps another binding (a subscription, say).

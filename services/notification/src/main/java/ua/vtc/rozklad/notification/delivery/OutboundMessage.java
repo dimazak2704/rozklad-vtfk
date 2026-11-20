@@ -72,6 +72,13 @@ public class OutboundMessage extends IdentifiableEntity {
     @Column(name = "dedup_key", length = 200, updatable = false)
     private String dedupKey;
 
+    /** Routed messages: the {@code NotificationKind} name and the addressed account (checked again before sending). */
+    @Column(name = "notification_kind", length = 40, updatable = false)
+    private String notificationKind;
+
+    @Column(name = "account_id", updatable = false)
+    private UUID accountId;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private OutboundStatus status;
@@ -118,8 +125,10 @@ public class OutboundMessage extends IdentifiableEntity {
         this.orderId = draft.orderId();
         this.eventId = draft.eventId();
         this.dedupKey = dedupKey;
+        this.notificationKind = draft.notificationKind();
+        this.accountId = draft.accountId();
         this.status = OutboundStatus.QUEUED;
-        this.nextAttemptAt = now;
+        this.nextAttemptAt = now.plus(draft.delay());
         this.createdAt = now;
         this.updatedAt = now;
     }
@@ -236,6 +245,14 @@ public class OutboundMessage extends IdentifiableEntity {
 
     public String getDedupKey() {
         return dedupKey;
+    }
+
+    public String getNotificationKind() {
+        return notificationKind;
+    }
+
+    public UUID getAccountId() {
+        return accountId;
     }
 
     public OutboundStatus getStatus() {

@@ -14,6 +14,7 @@ import ua.vtc.rozklad.notification.config.MailChannelProperties;
 import ua.vtc.rozklad.notification.config.StandClock;
 import ua.vtc.rozklad.notification.core.CoreDtos.MailRecipient;
 import ua.vtc.rozklad.notification.email.MailModels.TestMail;
+import ua.vtc.rozklad.notification.preference.NotificationPreference;
 import ua.vtc.rozklad.notification.web.BusinessRuleException;
 import ua.vtc.rozklad.notification.web.FieldValidationException;
 import ua.vtc.rozklad.notification.web.ServiceUnavailableException;
@@ -80,7 +81,7 @@ public class EmailSettings {
                         "Цей вид листів не можна змінити для вашого облікового запису: " + kind.label() + ".");
             }
         }
-        EmailPreference saved = preferences.update(accountId, enabled, parsed, expectedVersion);
+        NotificationPreference saved = preferences.update(accountId, enabled, parsed, expectedVersion);
         return view(accountId, me, tokenRoles, saved);
     }
 
@@ -120,7 +121,7 @@ public class EmailSettings {
                 "test:" + accountId + ":" + UUID.randomUUID());
     }
 
-    private View view(UUID accountId, Optional<MailRecipient> me, Set<String> tokenRoles, EmailPreference preference) {
+    private View view(UUID accountId, Optional<MailRecipient> me, Set<String> tokenRoles, NotificationPreference preference) {
         Set<EmailAudience> audiences = audiences(me, tokenRoles);
         List<KindSetting> kinds = Arrays.stream(EmailKind.values())
                 .filter(kind -> kind.listed() && audiences.contains(kind.audience()))
@@ -129,8 +130,8 @@ public class EmailSettings {
                 .map(kind -> new KindSetting(kind, preference.chosen(kind)))
                 .toList();
         return new View(accountId, channel.enabled(), channel.enabled() ? null
-                : "Надсилання листів на сервері не налаштовано.", verification(me), preference.isEnabled(),
-                preference.isNew() ? null : preference.getVersion(), kinds);
+                : "Надсилання листів на сервері не налаштовано.", verification(me), preference.isEmailEnabled(),
+                preference.savedVersion().orElse(null), kinds);
     }
 
     private MailAddresses.Verification verification(Optional<MailRecipient> me) {

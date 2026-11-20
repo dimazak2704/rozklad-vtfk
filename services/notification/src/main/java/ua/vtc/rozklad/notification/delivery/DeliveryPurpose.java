@@ -14,7 +14,9 @@ public enum DeliveryPurpose {
     ABSENCE_ADMIN,
     GENERATION_ADMIN,
     DIGEST,
-    TEST;
+    TEST,
+    /** A kind routed by {@code ChannelRouter} (the kind and the addressed account are on the message). */
+    NOTIFICATION;
 
     /** Messages with answer buttons whose ids must be remembered for later edits. */
     public boolean isSubstitutionRequest() {

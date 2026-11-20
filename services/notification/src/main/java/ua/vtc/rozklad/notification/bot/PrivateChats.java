@@ -7,6 +7,9 @@ import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
 import ua.vtc.rozklad.notification.binding.ChatBindings;
 import ua.vtc.rozklad.notification.bot.BotUpdate.ChatMessage;
+import ua.vtc.rozklad.notification.bot.menu.BotAudience;
+import ua.vtc.rozklad.notification.bot.menu.BotMenu;
+import ua.vtc.rozklad.notification.bot.menu.BotMenuItem;
 import ua.vtc.rozklad.notification.config.TelegramProperties;
 import ua.vtc.rozklad.notification.shared.ChatIds;
 
@@ -30,10 +33,11 @@ public class PrivateChats {
     private final AbsenceFlow absence;
     private final BindingFlow binding;
     private final TelegramProperties telegram;
+    private final BotMenu menu;
 
     public PrivateChats(ChatAccess access, ChatBindings bindings, DialogStore dialogs, BotReplies replies,
                         ScheduleViews views, MyGroupFlow myGroup, SearchFlow search, AbsenceFlow absence,
-                        BindingFlow binding, TelegramProperties telegram) {
+                        BindingFlow binding, TelegramProperties telegram, BotMenu menu) {
         this.access = access;
         this.bindings = bindings;
         this.dialogs = dialogs;
@@ -44,6 +48,7 @@ public class PrivateChats {
         this.absence = absence;
         this.binding = binding;
         this.telegram = telegram;
+        this.menu = menu;
     }
 
     public void onMessage(ChatMessage message) {
@@ -68,6 +73,12 @@ public class PrivateChats {
             onMenu(chatId, action.get());
             return;
         }
+        Optional<BotMenuItem> item = visibleItem(chatId, menu.match(message.text()));
+        if (item.isPresent()) {
+            dialogs.clear(chatId);
+            item.get().open(chatId, menu.audienceOf(chatId));
+            return;
+        }
         Optional<Dialog> dialog = dialogs.get(chatId);
         if (dialog.isPresent()) {
             switch (dialog.get().mode()) {
@@ -87,7 +98,7 @@ public class PrivateChats {
         switch (command.name()) {
             case "start" -> greet(chatId);
             case "help" -> replies.send(chatId, BotTexts.help(isTeacher(chatId), telegram.botUsername()),
-                    BotTexts.mainMenu(isTeacher(chatId)));
+                    menu.keyboard(chatId));
             case "today" -> views.today(chatId);
             case "tomorrow" -> views.tomorrow(chatId);
             case "group", "mygroup" -> myGroup.open(chatId);
@@ -96,10 +107,22 @@ public class PrivateChats {
             case "parity" -> views.parity(chatId);
             case "mytomorrow" -> views.teacherTomorrow(chatId);
             case "absence" -> absence.start(chatId);
-            case "cancel" -> replies.send(chatId, "Добре, скасовано.", BotTexts.mainMenu(isTeacher(chatId)));
-            default -> replies.send(chatId, "Не знаю такої команди 🤔 Скористайтеся кнопками нижче або /help.",
-                    BotTexts.mainMenu(isTeacher(chatId)));
+            case "cancel" -> replies.send(chatId, "Добре, скасовано.", menu.keyboard(chatId));
+            default -> {
+                Optional<BotMenuItem> item = visibleItem(chatId, menu.match(command));
+                if (item.isPresent()) {
+                    item.get().open(chatId, menu.audienceOf(chatId));
+                } else {
+                    replies.send(chatId, "Не знаю такої команди 🤔 Скористайтеся кнопками нижче або /help.",
+                            menu.keyboard(chatId));
+                }
+            }
         }
+    }
+
+    /** A menu item opens only for its audiences; for anybody else its text is ordinary text. */
+    private Optional<BotMenuItem> visibleItem(long chatId, Optional<BotMenuItem> item) {
+        return item.filter(found -> found.audiences().contains(menu.audienceOf(chatId)));
     }
 
     private void onMenu(long chatId, MenuAction action) {
@@ -119,7 +142,7 @@ public class PrivateChats {
         Optional<ChatBinding> teacher = bindings.teacherBinding(chatId);
         String groupCode = bindings.subscription(chatId).map(ChatBinding::getGroupCode).orElse(null);
         replies.send(chatId, BotTexts.greeting(groupCode, teacher.map(ChatBinding::getTitle).orElse(null)),
-                BotTexts.mainMenu(teacher.isPresent()));
+                menu.keyboard(teacher.isPresent() ? BotAudience.TEACHER : BotAudience.GUEST));
     }
 
     private boolean isTeacher(long chatId) {

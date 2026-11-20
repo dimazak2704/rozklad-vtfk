@@ -238,6 +238,13 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(body);
     }
 
+    @ExceptionHandler(ConflictException.class)
+    ResponseEntity<Object> handleConflict(ConflictException ex, HttpServletRequest request) {
+        ProblemDetail body = body(HttpStatus.CONFLICT, "stale-data", "Дані змінилися", ex.getMessage(), request);
+        body.setProperty("code", ex.getCode());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
     @ExceptionHandler(OptimisticLockingFailureException.class)
     ResponseEntity<Object> handleStaleData(OptimisticLockingFailureException ex, HttpServletRequest request) {
         return problem(HttpStatus.CONFLICT, "stale-data", "Дані змінилися",
