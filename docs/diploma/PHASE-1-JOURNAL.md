@@ -405,8 +405,12 @@ audit to entries. The audit drawer can restore a previous value (a new audited w
 ### 11.11 Sheets parity in phase 1
 
 - Fill down / fill the selection, range paste, undo of a whole paste as one step.
-- Export of a gradebook to CSV and a print view (A4 landscape). XLSX export needs a new production dependency and
-  waits for the owner's approval.
+- Export of a gradebook to CSV and a print view (A4 landscape).
+- **XLSX export (owner approved, 20.11.2026).** Server-side in core with Apache POI `poi-ooxml`, the version already
+  managed in the parent pom (`apache-poi.version`, used by the importer), so no new library enters the project. One
+  workbook per gradebook, or per group with a sheet per discipline (like the college's Sheets journals): frozen header
+  and name column, dates as real dates, grades as numbers, marks as text, label colours as cell fills with a legend
+  sheet, the lesson log on the right or on its own sheet, subgroup columns marked. Done right after phase 1a.
 
 ### 11.12 Housekeeping
 
