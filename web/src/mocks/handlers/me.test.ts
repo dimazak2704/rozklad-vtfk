@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '@/api/client';
 import type { ApiError } from '@/api/errors';
 import type { AbsenceDto, BindingCodeDto, ChangeDto, MeDto, PreferenceDto, ScheduleDto } from '@/api/types';
-import { ACTIVE_SEMESTER, teacherNamed } from '../fixtures';
+import { ACTIVE_SEMESTER, groupNamed, teacherNamed } from '../fixtures';
+import { ME, meFor, STUDENT_ME } from './me';
 
 const failure = (promise: Promise<unknown>) => promise.then(() => null, (e: unknown) => e as ApiError);
 
@@ -20,6 +21,22 @@ const krentsin = teacherNamed('Кренцін');
 describe('GET /api/me', () => {
   it('демо-обліковий запис повʼязаний з викладачем Кренціним', async () => {
     expect(await api.get<MeDto>('/me')).toMatchObject({ username: 'krentsin', roles: ['TEACHER'], teacher: { id: krentsin.id } });
+  });
+});
+
+describe('хто «увійшов» у мок-режимі', () => {
+  it('лише STUDENT — демо-студент 4КІ1 з extensions.student, без викладача', () => {
+    const student = meFor(['STUDENT']);
+    expect(student).toBe(STUDENT_ME);
+    expect(student).toMatchObject({ username: 'student1', roles: ['STUDENT'], teacher: null });
+    expect(student.extensions?.student).toMatchObject({ groupId: groupNamed('4КІ1').id, groupCode: '4КІ1', subgroups: [1] });
+  });
+
+  it('персонал і dev за замовчуванням — Кренцін, без розширення студента', () => {
+    expect(meFor(['TEACHER'])).toBe(ME);
+    expect(meFor(['ADMIN', 'TEACHER'])).toBe(ME);
+    expect(meFor([])).toBe(ME);
+    expect((meFor(['TEACHER']) as { extensions?: unknown }).extensions).toBeUndefined();
   });
 });
 

@@ -1,6 +1,7 @@
 /**
  * Мок-API кабінету викладача (CONTRACTS §3) і коду привʼязки Telegram для викладача (CONTRACTS §6).
- * Користувач — демо-обліковий запис `krentsin`, повʼязаний з викладачем «Кренцін» (DOMAIN §12).
+ * Користувач — демо-обліковий запис `krentsin`, повʼязаний з викладачем «Кренцін» (DOMAIN §12); якщо фіктивний
+ * dev-користувач лише студент (`rozklad.mockRoles = 'STUDENT'`), `/me` віддає демо-студента `student1` з 4КІ1.
  * Запити на заміну беруться з демо-змін handlers/public.ts, тож підтверджена заміна видна і в публічному
  * розкладі групи (щойно «опубліковано» розпорядження на той день).
  */
@@ -14,13 +15,16 @@ import type {
   IsoDate,
   MeDto,
   MyAbsenceRequest,
+  Role,
   PreferenceDto,
   PreferenceKind,
   Uuid,
 } from '@/api/types';
 import { addDays, compareIsoDates, formatDateRange, isIsoDate, todayInKyiv } from '@/lib/date';
+import type { MeProfile } from '@/app/routes/model';
+import { DEV_ROLES } from '@/auth/devUser';
 import { emitServerEvent } from '../events';
-import { bellSlots, buildSchedule, isStudyDay, scheduleRangeError, SEMESTERS } from '../fixtures';
+import { bellSlots, buildSchedule, groupNamed, isStudyDay, scheduleRangeError, SEMESTERS } from '../fixtures';
 import { mockId } from '../ids';
 import { apiPath, badRequest, businessRule, notFound, problem, readJson, requiredParam } from '../kit';
 import { createMockStore } from '../store';
@@ -35,6 +39,29 @@ export const ME: MeDto = {
   roles: ['TEACHER'],
   teacher: KRENTSIN,
 };
+
+/** Група демо-студента: та сама, що в мок-контингенті й журналі. */
+const STUDENT_GROUP = groupNamed('4КІ1');
+
+/**
+ * Демо-студент `student1` (4КІ1, 1 підгрупа), як його віддасть core для STUDENT (ROADMAP §5.2): без викладача,
+ * зі `extensions.student`. Id студента — перший згенерований студент 4КІ1 мок-контингенту.
+ */
+export const STUDENT_ME: MeProfile = {
+  userId: 'a0000000-0000-4000-8000-000000000101',
+  username: 'student1',
+  roles: ['STUDENT'],
+  teacher: null,
+  extensions: {
+    student: { id: mockId('student', '4КІ1-0'), groupId: STUDENT_GROUP.id, groupCode: STUDENT_GROUP.code, subgroups: [1] },
+  },
+};
+
+/** Хто «увійшов» у мок-режимі: лише студент — демо-студент, інакше (персонал чи dev за замовчуванням) — Кренцін. */
+export function meFor(roles: readonly Role[]): MeProfile {
+  const staff = roles.includes('TEACHER') || roles.includes('ADMIN');
+  return roles.includes('STUDENT') && !staff ? STUDENT_ME : ME;
+}
 
 const REASONS: readonly AbsenceReasonCategory[] = ['SICK_LEAVE', 'VACATION', 'BUSINESS_TRIP', 'PERSONAL', 'OTHER'];
 const KINDS: readonly PreferenceKind[] = ['UNWANTED', 'UNAVAILABLE'];
@@ -221,7 +248,7 @@ async function reply(id: string, request: Request, decision: 'CONFIRM' | 'DECLIN
 }
 
 export const handlers = [
-  http.get(apiPath('/me'), () => HttpResponse.json(ME)),
+  http.get(apiPath('/me'), () => HttpResponse.json(meFor(DEV_ROLES))),
 
   http.get(apiPath('/me/schedule'), ({ request }) => {
     const url = new URL(request.url);

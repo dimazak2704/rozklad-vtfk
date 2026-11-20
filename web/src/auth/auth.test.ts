@@ -90,6 +90,27 @@ describe('куди вести після входу', () => {
     expect(canAccessPath('/me', ['ADMIN'])).toBe(true);
   });
 
+  it('студент після входу — у свій кабінет /s, навіть якщо прийшов зі сторінки персоналу', () => {
+    expect(postLoginPath(['STUDENT'])).toBe('/s');
+    expect(postLoginPath(['STUDENT'], '/')).toBe('/s');
+    expect(postLoginPath(['STUDENT'], '/s/grades')).toBe('/s/grades');
+    expect(postLoginPath(['STUDENT'], '/me/journal')).toBe('/s');
+    expect(postLoginPath(['STUDENT'], '/admin')).toBe('/s');
+    // публічні сторінки студенту відкриті: повертаємо туди, звідки прийшов
+    expect(postLoginPath(['STUDENT'], '/g/4КІ1')).toBe('/g/4КІ1');
+  });
+
+  it('кабінет студента — лише для STUDENT: персонал туди не повертаємо', () => {
+    expect(canAccessPath('/s', ['STUDENT'])).toBe(true);
+    expect(canAccessPath('/s/grades?x=1', ['STUDENT'])).toBe(true);
+    expect(canAccessPath('/s', ['TEACHER'])).toBe(false);
+    expect(canAccessPath('/s/grades', ['ADMIN'])).toBe(false);
+    // `/schedule` не кабінет студента, хоч і починається з `/s`
+    expect(canAccessPath('/schedule', ['TEACHER'])).toBe(true);
+    expect(canAccessPath('/me', ['STUDENT'])).toBe(false);
+    expect(postLoginPath(['TEACHER'], '/s')).toBe('/me');
+  });
+
   it('відкидає зовнішні й службові адреси', () => {
     expect(isSafeReturnPath('//evil.example')).toBe(false);
     expect(isSafeReturnPath('https://evil.example')).toBe(false);

@@ -24,6 +24,11 @@ export interface CurrentUserState {
   roles: Role[];
   isAdmin: boolean;
   isTeacher: boolean;
+  /**
+   * Студент (роль STUDENT у токені). Персоналом одночасно бути не може (DEC-15): сервіс входу таку пару ролей
+   * відхиляє. Хто саме студент (група, підгрупи) — у профілі `/api/me`, `useCurrentProfile()`.
+   */
+  isStudent: boolean;
   /** Чи має користувач хоча б одну з ролей. */
   hasRole: (...roles: Role[]) => boolean;
   signIn: (returnTo?: string) => Promise<void>;
@@ -61,13 +66,21 @@ export function useCurrentUser(): CurrentUserState {
 
     if (DEV_ROLES.length > 0) {
       const devRoles = [...DEV_ROLES];
-      const user: CurrentUser = { id: 'dev-user', username: 'dev', name: 'Розробник (dev)', email: null, roles: devRoles };
+      const devStudent = DEV_ROLES.includes('STUDENT') && !DEV_ROLES.includes('TEACHER') && !DEV_ROLES.includes('ADMIN');
+      const user: CurrentUser = {
+        id: 'dev-user',
+        username: devStudent ? 'student1' : 'dev',
+        name: devStudent ? 'Студент (dev)' : 'Розробник (dev)',
+        email: null,
+        roles: devRoles,
+      };
       return {
         status: 'authenticated',
         user,
         roles: devRoles,
         isAdmin: DEV_ROLES.includes('ADMIN'),
         isTeacher: DEV_ROLES.includes('TEACHER'),
+        isStudent: DEV_ROLES.includes('STUDENT'),
         hasRole: (...roles) => roles.some((r) => DEV_ROLES.includes(r)),
         signIn: () => Promise.resolve(),
         signOut: () => {
@@ -101,6 +114,7 @@ export function useCurrentUser(): CurrentUserState {
       roles,
       isAdmin: roles.includes('ADMIN'),
       isTeacher: roles.includes('TEACHER'),
+      isStudent: roles.includes('STUDENT'),
       hasRole: (...wanted) => wanted.some((r) => roles.includes(r)),
       signIn,
       signOut,

@@ -109,10 +109,10 @@ describe('збирання файлів маршрутів', () => {
     expect(ACTIVE_ROUTES.some((r) => r.id === 'kitchen-sink')).toBe(import.meta.env.DEV);
   });
 
-  it('нижні вкладки — лише значення primary чи more; кабінету студента поки без сторінок', () => {
+  it('нижні вкладки — лише значення primary чи more; кабінет студента — поки лише «Сьогодні»', () => {
     for (const r of ACTIVE_ROUTES) if (r.nav?.tab !== undefined) expect(['primary', 'more']).toContain(r.nav.tab);
     expect(navFor('public').filter((r) => r.nav.tab === 'primary').map((r) => r.id)).toEqual(['home', 'changes', 'bells']);
-    expect(routesFor('student')).toEqual([]);
+    expect(routesFor('student').map((r) => r.id)).toEqual(['s-today']);
   });
 });
 

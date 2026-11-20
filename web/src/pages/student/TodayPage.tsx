@@ -1,0 +1,101 @@
+import { CalendarRange } from 'lucide-react';
+import { Link } from 'react-router';
+import { useBells, usePublicMeta } from '@/api/meta';
+import { usePublicSchedule } from '@/api/public';
+import { paths } from '@/app/routes';
+import { useCurrentProfile } from '@/auth/useCurrentProfile';
+import { useDocumentTitle } from '@/components/public/useDocumentTitle';
+import { DayList, DayListSkeleton } from '@/components/schedule/DayList';
+import { EmptyState, PageErrorBanner, PageErrorScope, PageHeader, Skeleton, buttonClass } from '@/components/ui';
+import { mySubgroupDay, studentContext } from './today';
+
+const TITLE = 'Сьогодні';
+
+/**
+ * «Сьогодні» студента: пари своєї групи й підгрупи на сьогодні (у вихідний — на найближчий навчальний день),
+ * з живою лінією «зараз». Поки кабінетного API розкладу немає, дані — з публічного розкладу групи, відфільтровані
+ * за підгрупами з профілю (`extensions.student`); заміни там уже враховано.
+ */
+export default function TodayPage() {
+  const profile = useCurrentProfile();
+  const student = profile.student;
+  const meta = usePublicMeta();
+  // у навчальний день — сьогодні, інакше найближчий навчальний (null — семестр скінчився)
+  const date = meta.data ? (meta.data.studyDay ? meta.data.today : (meta.data.nextStudyDay?.date ?? null)) : null;
+  const schedule = usePublicSchedule('GROUP', student?.groupId, date ?? '', date ?? '', { enabled: Boolean(student && date) });
+  const bells = useBells(date);
+
+  useDocumentTitle(student ? `${student.groupCode} — сьогодні` : null);
+
+  if (profile.profilePending) {
+    return (
+      <div className="flex flex-col gap-6" aria-busy="true">
+        <span className="sr-only" role="status">
+          Відкриваємо кабінет…
+        </span>
+        <Skeleton className="h-9 w-40" />
+        <Skeleton className="h-4 w-32" />
+        <DayListSkeleton />
+      </div>
+    );
+  }
+  if (profile.profileError) {
+    return (
+      <div className="flex flex-col gap-6">
+        <PageHeader title={TITLE} size="headline" back={false} />
+        <PageErrorBanner
+          error={profile.profileError}
+          title="Не вдалося відкрити кабінет"
+          onRetry={profile.refetchProfile}
+          retrying={profile.profileFetching}
+        />
+      </div>
+    );
+  }
+  if (!student) {
+    return (
+      <div className="flex flex-col gap-6">
+        <PageHeader title={TITLE} size="headline" back={false} />
+        <EmptyState
+          align="start"
+          title="Обліковий запис ще не повʼязаний зі студентом."
+          description="Кабінет показує пари вашої групи й підгрупи. Попросіть куратора чи диспетчера привʼязати обліковий запис до вас у списку групи."
+          action={
+            <Link to="/" className={buttonClass({ variant: 'secondary' })}>
+              Розклад коледжу
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  const day = schedule.data?.days.find((d) => d.date === date);
+  const subgroup = student.subgroups.length === 1 ? student.subgroups[0] : undefined;
+  const weekLink = `${paths.group(student.groupCode)}${subgroup ? `?sub=${subgroup}` : ''}`;
+
+  return (
+    <div className="flex flex-col gap-6 lg:gap-8">
+      <PageErrorScope queries={[meta, schedule, bells]} className="gap-6 lg:gap-8">
+        <PageHeader title={TITLE} size="headline" back={false} meta={studentContext(student)} />
+        {meta.data && date === null ? (
+          <EmptyState align="start" title="Навчальних днів у цьому семестрі більше немає." />
+        ) : day ? (
+          <DayList
+            day={mySubgroupDay(day, student.subgroups)}
+            bells={bells.data?.slots}
+            perspective="group"
+            today={meta.data?.today}
+            headingLevel={2}
+          />
+        ) : schedule.isError || meta.isError ? null : (
+          <DayListSkeleton />
+        )}
+        <Link to={weekLink} className={buttonClass({ variant: 'ghost', className: '-ms-3 self-start' })}>
+          <CalendarRange aria-hidden="true" className="size-4" />
+          Розклад групи на тиждень
+        </Link>
+      </PageErrorScope>
+    </div>
+  );
+}

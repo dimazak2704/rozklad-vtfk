@@ -9,6 +9,9 @@ const UNSAFE_PATH_CHARS = /[\u0000-\u001F\u007F\\]/;
 /** Умовне походження для розбору шляху: важить лише, чи шлях лишається на ньому. */
 const PARSE_BASE = 'https://rozklad.invalid';
 
+/** Головна кабінету студента (DEC-06). */
+export const STUDENT_HOME = '/s';
+
 /** Чи безпечний шлях повернення (лише внутрішній, без `//host` і протоколів). */
 export function isSafeReturnPath(path: unknown): path is string {
   if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || UNSAFE_PATH_CHARS.test(path)) {
@@ -28,12 +31,13 @@ export function canAccessPath(path: string, roles: readonly Role[]): boolean {
   const pathname = path.split(/[?#]/)[0] ?? '/';
   if (pathname === '/admin' || pathname.startsWith('/admin/')) return roles.includes('ADMIN');
   if (pathname === '/me' || pathname.startsWith('/me/')) return roles.includes('TEACHER') || roles.includes('ADMIN');
+  if (pathname === '/s' || pathname.startsWith('/s/')) return roles.includes('STUDENT');
   return true;
 }
 
 /**
  * Куди вести після входу: на сторінку, з якої прийшли (якщо вона дозволена), інакше
- * ADMIN → /admin, TEACHER → /me, решта → на головну.
+ * ADMIN → /admin, TEACHER → /me, STUDENT → /s (кабінет студента), решта → на головну.
  */
 export function postLoginPath(roles: readonly Role[], returnTo?: unknown): string {
   if (isSafeReturnPath(returnTo) && returnTo !== '/' && !returnTo.startsWith('/login') && !returnTo.startsWith('/auth/')) {
@@ -41,6 +45,7 @@ export function postLoginPath(roles: readonly Role[], returnTo?: unknown): strin
   }
   if (roles.includes('ADMIN')) return '/admin';
   if (roles.includes('TEACHER')) return '/me';
+  if (roles.includes('STUDENT')) return STUDENT_HOME;
   return '/';
 }
 
