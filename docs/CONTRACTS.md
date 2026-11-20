@@ -303,10 +303,16 @@ only.
 | `POST /api/notify/events/dead-letters/replay` (ADMIN) | `{replayed}`: moves the messages now in the DLQ back to `notification.q.events`, each once; 503 when RabbitMQ cannot be asked |
 | `GET /api/documents/orders/{orderId}.{docx\|pdf\|png}` (public for PUBLISHED orders; visitors only for orders dated from core's `publicHistoryFrom`, else 404 `history-not-public`; ADMIN or TEACHER token: any; `Vary: Authorization`, staff answers `private`; core unreachable for a past-dated order of a visitor → 503) | file |
 | `POST /api/documents/orders/render?format=docx\|pdf\|png` body `OrderPayload` (ADMIN, drafts) | file |
+| `GET /api/notify/inbox?cursor&limit` (ADMIN, TEACHER, STUDENT; own inbox: the token's `sub`) | `{items:[{id, kind, title, body, link, createdAt, read}], nextCursor}` newest first (`createdAt` desc, then `id` desc); `limit` 1..50 (default 20); `cursor` = the opaque `nextCursor` of the previous page, `null` on the last page; 400 `errors[cursor]` for a cursor the service did not issue, `errors[limit]`. `kind` is a `NotificationKind` name, `body`/`link` may be `null`, `link` is a path inside the web app. Items older than 90 days are removed |
+| `GET /api/notify/inbox/unread-count` (ADMIN, TEACHER, STUDENT) | `{unread}` |
+| `POST /api/notify/inbox/{id}/read` (ADMIN, TEACHER, STUDENT) | 200 `{unread}` (count after the change); idempotent (an already read item: 200, nothing changes); a foreign or unknown id → 404 `not-found` (never reveals another account's item) |
+| `POST /api/notify/inbox/read-all` (ADMIN, TEACHER, STUDENT) | 200 `{unread}`: marks read every item created up to the call; an item arriving during the call stays unread |
 
 ## 7. Events (exchange `rozklad.events`, topic; JSON; every payload has `eventId`, `occurredAt`, `version`=1)
 
-Records live in `libs/contracts` (`ua.vtc.rozklad.contracts.events`).
+Records live in `libs/contracts` (`ua.vtc.rozklad.contracts.events`). Coursework events implement `RozkladEvent`
+(topology `RozkladEvents`); diploma platform events implement `PlatformEvent` (topology `PlatformEvents`), same
+exchange and envelope.
 
 | Routing key | Producer → consumers | Payload (besides envelope) |
 |---|---|---|
@@ -322,6 +328,8 @@ Records live in `libs/contracts` (`ua.vtc.rozklad.contracts.events`).
 | `substitution.status-changed` | core → notification | `changeId, status, teacherId, date, groupCode` (edit bot message / notify admins) |
 | `absence.reported` | core → notification | `absenceId, teacherId, teacherName, dateFrom, dateTo, pairs, source` |
 | `order.published` | core → notification | `OrderPayload` (all fields of `OrderDto` + `semesterName`, `affectedGroups:[{groupId, code}]`, `affectedTeachers:[{teacherId, name}]`) |
+| `inbox.changed` (diploma, `PlatformEvent`) | notification → core | `accountId, unread` (v1): the account's in-app inbox changed (an item arrived or was read), `unread` ≥ 0 is the count after the commit. Ids and a count only. Core relays it as SSE `inbox.changed {unread}` to that account's streams only; each core instance consumes from its own exclusive queue `core.q.inbox-relay.<random>` (TTL 60 s, no DLQ): a live hint, the web polls the count every 60 s and on focus |
+| `rating.snapshot.published` (diploma, `PlatformEvent`) | core → notification (pre-declared, no publisher or queue yet) | `snapshotId, studentIds:[uuid]` (v1); ids only (DEC-09) |
 
 Message properties (additive, optional): `message_id` = the event's `eventId`; header `X-Request-Id` = the
 request id of the HTTP request (or of the consumed message) that caused the event. A consumer puts both into
