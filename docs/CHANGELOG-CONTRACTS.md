@@ -817,3 +817,16 @@ Additive; no `libs/contracts` change. Details: `docs/ARCHITECTURE.md` §4, §6, 
 | Service tokens | Auth client `rozklad-core` gets roles `SERVICE`, `SERVICE_CORE`; core's scopeless registration `rozklad-core-service` is used for notification and the importer. | The service token cannot be replayed against the auth accounts API. |
 | Notification | STUDENT allowed on `/api/notify/bindings/me/**`, `/api/notify/preferences/me`, `/api/notify/inbox/**`; `/api/internal/**` SERVICE_CORE only. Until student binding arrives, `GET /api/notify/bindings/me` answers a student 422 `teacher-not-linked`. | Prepared for the student cabinet. |
 | Importer and gateway | `/api/import/ai/assist/**` SERVICE_CORE only; 404 from outside (gateway `PrivatePathFilter`, Caddy `@api_private`). | Only core may call AI help, after masking personal data. |
+
+## Diploma wave 0b: inbox and live relay (lane 0b-3b, 20.11.2026)
+
+Additive. Notification migration `V102__inbox_item`.
+
+| Area | Decision | Why |
+|---|---|---|
+| Platform events | New sealed family `PlatformEvent` (`InboxChanged`, `RatingSnapshotPublished`) with its own topology class `PlatformEvents`, on the same exchange `rozklad.events` and with the same flat envelope. `RozkladEvent` is unchanged. | Adding records to the sealed `RozkladEvent` would break the exhaustive `switch` of notification's `EventHandlers` (and any future consumer) for events they never receive; a second family keeps coursework consumers untouched. |
+| `inbox.changed` v1 | `{eventId, occurredAt, version, accountId, unread}`, notification → core, published after the commit that changed an inbox, one per account and transaction; the count is read after the commit. `message_id` = `eventId`, `X-Request-Id` when known. A broker failure is logged, not retried. | A live hint (DEC-04): polling heals a lost one, so no outbox. |
+| Core inbox relay | Per-instance exclusive, auto-delete queue `core.q.inbox-relay.<random>` bound to `inbox.changed`, `x-message-ttl` 60 s, no DLQ; unreadable messages are dropped. SSE `inbox.changed {unread}` goes to the account's streams only. | Each instance relays to the streams it holds; old hints are worthless. |
+| `rating.snapshot.published` v1 | `{eventId, occurredAt, version, snapshotId, studentIds}` pre-declared; no queue binds it yet. | 4-1a publishes and 4-4a consumes it without editing `libs/contracts`. |
+| Inbox API | `GET /api/notify/inbox?cursor&limit` keyset pages `{items, nextCursor}` (not the `{items, page, size, total}` page envelope); `unread-count`, `POST /{id}/read`, `POST /read-all` answer `{unread}`. Read marks carry no `version`. | A feed that grows at the top pages without gaps or repeats only with a cursor; marking read is monotonic and idempotent, so there is no lost update to guard. |
+| Inbox writes | `InboxWriter.write(accountId, kind, title, body, link, dedupKey)` in notification: once per `(accountId, dedupKey)`; `kind` is a `NotificationKind` name (`[A-Z][A-Z0-9_]*`, at most 40); title at most 200 and body at most 2000 characters (longer text is cut with «…»); `link` only a path inside the app. Items are kept 90 days (nightly, domain clock). | Redelivered events write nothing new; links in notifications cannot point outside the app. |
