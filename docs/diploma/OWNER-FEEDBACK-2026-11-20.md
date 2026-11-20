@@ -38,10 +38,16 @@ the ROADMAP; where they disagree, this file wins.
 - **D-F3 Pair topic.** Lanes 2-1a and 2-1c (topic plan) become **MVP**. In 1f the grid already gets a free-text
   topic per pair column (`lesson_log.topic`, same table 2-1a will extend). The topic shows in the column header
   tooltip and in column details, and is editable there. 2-1a later adds the plan and suggestions on top.
-- **D-F4 AI models.** Per purpose, configurable in `application.yml`:
-  - roster parsing of messy tables (importer, structured output), program topic extraction, NL ask over masked data,
-    drafting texts: `claude-opus-5-5`, adaptive thinking (default), effort `low` for extraction and `medium` for
-    ask and drafting, structured outputs through `output_config.format` where the answer is data;
+- **D-F4 AI models.** The college will run this on its own key and budget, so the choice is what the college
+  would pay for, not the most capable model (owner, 2026-11-20). Per purpose, configurable in `application.yml`:
+  - default `claude-sonnet-5-5` for NL ask over masked data and drafting texts; `claude-haiku-5-5` for extraction
+    (roster parsing of messy tables, program topic extraction) **if** the eval shows it holds quality, else Sonnet;
+    `claude-opus-5-5` only as the ceiling in the eval, never the default;
+  - the choice is made by the eval: run each purpose's eval set on Haiku 5.5 and Sonnet 5.5 with two or three
+    system-prompt variants and effort levels on the real key (money for testing is available), record accuracy,
+    latency and cost per call in `docs/diploma/AI-EVAL.md`, pick the cheapest model and prompt that meets the bar;
+  - adaptive thinking (default), effort `low` for extraction and `low`/`medium` for ask and drafting as the eval
+    shows, structured outputs through `output_config.format` where the answer is data;
   - the coursework purposes keep their current models;
   - server-side refusal fallbacks on (`server-side-fallback-2026-07-01`, `fallbacks: "default"`);
   - stable system prompts first and cached (`cache_control` on the system block), the volatile masked payload last;
