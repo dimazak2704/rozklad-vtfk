@@ -54,6 +54,8 @@ import ua.vtc.rozklad.core.shared.time.StandClock;
  * username; an account granted by e-mail without a username gets the chosen one. A revoked account
  * (DESIGN D11) is never re-enabled by an invite: the invite is revoked and the answer is 410. An account with
  * the role ADMIN is never changed by an invite (422 {@code INVITE_NOT_FOR_ADMIN}): only a password link does that.
+ * A student account (role STUDENT) signs in with Google only (DEC-07): it never gets a password from an invite or a
+ * password link (422 {@code STUDENT_GOOGLE_ONLY}).
  */
 @Service
 public class InviteService {
@@ -63,6 +65,9 @@ public class InviteService {
     /** SPA pages of the links: registration and a new password. */
     static final String INVITE_PATH = "/invite/{token}";
     static final String PASSWORD_PATH = "/password/{token}";
+    static final String STUDENT_GOOGLE_ONLY = "STUDENT_GOOGLE_ONLY";
+    static final String STUDENT_GOOGLE_ONLY_MESSAGE = "Студенти входять лише через Google: пароль для облікового "
+            + "запису студента не створюється.";
 
     private final InviteRepository invites;
     private final TeacherRepository teachers;
@@ -142,6 +147,7 @@ public class InviteService {
      *
      * @throws NotFoundException no such account in {@code auth}
      * @throws org.springframework.web.ErrorResponseException 409 {@code ACCOUNT_REVOKED}, 503 sign-in service down
+     * @throws BusinessRuleException  {@code STUDENT_GOOGLE_ONLY} (422): a student account
      */
     @Transactional
     public PasswordLinkDto createPasswordLink(UUID accountId, String actor) {
@@ -152,6 +158,7 @@ public class InviteService {
         } catch (IdentityProviderException unavailable) {
             throw IdentityProblems.identityLookupUnavailable(unavailable);
         }
+        requireNotStudent(account);
         if (account.revoked()) {
             throw IdentityProblems.accessConflict("ACCOUNT_REVOKED", "Спершу поверніть доступ.");
         }
@@ -179,7 +186,8 @@ public class InviteService {
      * @throws org.springframework.web.ErrorResponseException 410 used / expired / revoked invite or revoked
      *                                account, 503 sign-in service down
      * @throws ConflictException      username taken, or another username than the teacher's account (409)
-     * @throws BusinessRuleException  {@code INVITE_NOT_FOR_ADMIN} (422): the teacher's account has the role ADMIN
+     * @throws BusinessRuleException  {@code INVITE_NOT_FOR_ADMIN} (422): the teacher's account has the role ADMIN;
+     *                                {@code STUDENT_GOOGLE_ONLY} (422): the account is a student's
      */
     @Transactional(noRollbackFor = IdentityProblems.AccessRevokedException.class)
     public AcceptedInviteDto accept(String token, String rawUsername, String password) {
@@ -246,6 +254,8 @@ public class InviteService {
         UUID accountId = invite.getAccountId();
         try {
             Account account = linkedAccount(invite);
+            // посилання могло з'явитися до того, як обліковий запис став студентським
+            requireNotStudent(account);
             if (account.revoked()) {
                 throw accessRevoked(invite, now);
             }
@@ -319,6 +329,7 @@ public class InviteService {
     }
 
     private UUID restore(Account account, String username, String password) {
+        requireNotStudent(account);
         if (account.roles().contains(Roles.ADMIN)) {
             // запрошення — посилання для викладача, яке довго живе й легко пересилається; пароль адміністратора
             // змінює лише окреме посилання для пароля з «Доступів». Ім'я облікового запису не називаємо
@@ -350,6 +361,13 @@ public class InviteService {
             }
         });
         return identityProvider.createUser(account);
+    }
+
+    /** A student account never gets a password here (DEC-07): 422 {@code STUDENT_GOOGLE_ONLY}. */
+    private static void requireNotStudent(Account account) {
+        if (account.roles().contains(Roles.STUDENT)) {
+            throw new BusinessRuleException(STUDENT_GOOGLE_ONLY, STUDENT_GOOGLE_ONLY_MESSAGE);
+        }
     }
 
     private void deleteQuietly(UUID userId) {

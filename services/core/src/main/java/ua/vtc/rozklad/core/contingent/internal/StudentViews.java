@@ -125,6 +125,7 @@ class StudentViews {
         return new StudentDto(student.getId(), student.getLastName(), student.getFirstName(),
                 student.getMiddleName(), ref.fullName(), ref.shortName(), student.getRecordBookNo(),
                 student.getEmail(), student.isNeedsReview(), student.getNote(),
-                MembershipRules.statusOn(spans(spans), on), group, fundingOn(funding, on), student.getVersion());
+                MembershipRules.statusOn(spans(spans), on), group, fundingOn(funding, on), student.getAccountId(),
+                student.getVersion());
     }
 }

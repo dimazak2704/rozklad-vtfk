@@ -218,6 +218,49 @@ class InviteServiceTest {
     }
 
     @Test
+    void aStudentAccountGetsNoPasswordLink() {
+        UUID student = auth.grantedByEmail("student1@demo.rozklad.local", Set.of(Roles.STUDENT));
+
+        assertThatThrownBy(() -> service.createPasswordLink(student, "admin"))
+                .isInstanceOfSatisfying(BusinessRuleException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo("STUDENT_GOOGLE_ONLY");
+                    assertThat(error.getMessage()).contains("лише через Google");
+                });
+        org.mockito.Mockito.verify(invites, org.mockito.Mockito.never()).save(any(Invite.class));
+    }
+
+    @Test
+    void aPasswordLinkMadeBeforeTheAccountBecameAStudentsSetsNoPassword() {
+        UUID account = auth.grantedByEmail("former@demo.rozklad.local", Set.of(Roles.STUDENT));
+        String token = InviteTokens.newToken();
+        Invite link = Invite.forAccount(account, InviteTokens.hash(token), NOW.plus(Duration.ofHours(24)), "admin");
+        given(invites.lockByTokenHash(InviteTokens.hash(token))).willReturn(Optional.of(link));
+
+        assertThatThrownBy(() -> service.accept(token, "former", "secret-password"))
+                .isInstanceOfSatisfying(BusinessRuleException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("STUDENT_GOOGLE_ONLY"));
+        assertThat(auth.user(account)).hasValueSatisfying(user -> {
+            assertThat(user.password()).isNull();
+            assertThat(user.username()).isNull();
+        });
+    }
+
+    @Test
+    void anInviteNeverGivesAStudentAccountAPassword() {
+        UUID account = auth.grantedByEmail("student2@demo.rozklad.local", Set.of(Roles.STUDENT));
+        teacher.setAccountId(account);
+        String token = activeInvite();
+
+        assertThatThrownBy(() -> service.accept(token, "student2", "secret-password"))
+                .isInstanceOfSatisfying(BusinessRuleException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("STUDENT_GOOGLE_ONLY"));
+        assertThat(auth.user(account)).hasValueSatisfying(user -> {
+            assertThat(user.password()).isNull();
+            assertThat(user.roles()).containsExactly(Roles.STUDENT);
+        });
+    }
+
+    @Test
     void aPasswordLinkLivesADayAndAnInviteAWeek() {
         UUID account = auth.usableAdmin("zavuch");
 

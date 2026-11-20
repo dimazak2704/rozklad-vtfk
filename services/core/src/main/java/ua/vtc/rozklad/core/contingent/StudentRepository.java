@@ -36,6 +36,33 @@ public interface StudentRepository extends JpaRepository<Student, UUID>, JpaSpec
     @Query("select s from Student s where lower(s.email) in :emails")
     List<Student> findAllByLowerEmailIn(Collection<String> emails);
 
+    /** The student linked to the sign-in account ({@code student.account_id} is unique). */
+    Optional<Student> findByAccountId(UUID accountId);
+
+    @Query("select s.id from Student s where s.accountId = :accountId")
+    Optional<UUID> findIdByAccountId(UUID accountId);
+
+    /**
+     * The profile of the student linked to the account on the date, in one statement ({@code GET /api/me} runs it on
+     * every call): one row per subgroup assignment covering the date inside the semester that contains it, or one
+     * row with {@code null} subgroup columns. Columns: student id, group id, group code (both {@code null} when the
+     * student studies in no group on the date), discipline id ({@code null} = the default subgroup), subgroup number.
+     * No rows when no student is linked to the account.
+     */
+    @Query(nativeQuery = true, value = """
+            SELECT s.id, m.group_id, g.code, ss.discipline_id, ss.subgroup_number
+            FROM student s
+            LEFT JOIN student_membership m ON m.student_id = s.id
+                AND m.valid_from <= :on AND (m.valid_to IS NULL OR m.valid_to >= :on)
+            LEFT JOIN student_group g ON g.id = m.group_id
+            LEFT JOIN (student_subgroup ss JOIN semester se ON se.id = ss.semester_id
+                    AND se.starts_on <= :on AND se.ends_on >= :on)
+                ON ss.student_id = s.id AND ss.group_id = m.group_id
+                AND ss.valid_from <= :on AND (ss.valid_to IS NULL OR ss.valid_to >= :on)
+            WHERE s.account_id = :accountId
+            """)
+    List<Object[]> findProfileRowsByAccountId(UUID accountId, LocalDate on);
+
     /** Students with a membership span in the group covering the date. */
     @Query("""
             select s from Student s where exists (select 1 from StudentMembership m where m.studentId = s.id

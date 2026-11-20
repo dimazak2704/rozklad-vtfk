@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.UUID;
 
@@ -15,6 +16,12 @@ public interface ContingentQueries {
 
     /** Batch lookup for DTOs; an unknown id is absent from the map. */
     Map<UUID, StudentRef> studentRefs(Collection<UUID> ids);
+
+    /**
+     * The student linked to the sign-in account ({@code student.account_id}), whatever their status; empty when no
+     * student is. One indexed query.
+     */
+    Optional<StudentRef> studentByAccount(UUID accountId);
 
     /** Students in the group on the date. */
     List<StudentRef> studentsOn(UUID groupId, LocalDate date);

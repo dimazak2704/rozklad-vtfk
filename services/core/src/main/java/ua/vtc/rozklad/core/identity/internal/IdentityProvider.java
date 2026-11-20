@@ -36,8 +36,17 @@ public interface IdentityProvider {
     /** The accounts that exist among {@code ids}; unknown ids are skipped. */
     List<Account> findUsers(Collection<UUID> ids);
 
-    /** Every account of {@code auth} (people only: admins and teachers), for «Доступи». */
-    List<Account> listUsers();
+    /** Every account of {@code auth} (people: admins, teachers and students). */
+    default List<Account> listUsers() {
+        return listUsers(null);
+    }
+
+    /**
+     * Every account of {@code auth} without the role {@code excludeRole} ({@code null} = all). «Доступи» passes
+     * {@link Roles#STUDENT}: students are managed on the student card, and listing them would page through the
+     * whole college. The result never contains an account with that role, even if {@code auth} ignored the filter.
+     */
+    List<Account> listUsers(String excludeRole);
 
     /**
      * Sets a new password and enables the account (re-invite). Never clears a revocation.
