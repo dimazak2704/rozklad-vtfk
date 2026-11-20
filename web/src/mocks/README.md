@@ -170,3 +170,18 @@ export const handlers = [
 | `GET /api/events/stream` | `handlers/events.ts` (відкритий потік, `ping` кожні 25 с) |
 
 Решта ендпоінтів — справа агентів сторінок: кожен додає свій `handlers/<область>.ts`.
+
+### Диплом: журнал оцінок і контингент
+
+`handlers/gradebook.ts` (`/me/journal/**`, `/admin/journal/gradebooks`) і `handlers/contingent.ts` (`/admin/students/**`,
+`/admin/groups/{id}/students|subgroup-assignments`) — за docs/diploma/PHASE-1-JOURNAL.md §5 і §11.
+
+- Студенти 4КІ1 **згенеровані** (`fixtures/students.ts`): справжніх списків у репозиторії немає й не буде.
+- Журнал — один на групу × дисципліну × семестр, стовпці LESSON — з опублікованого розкладу за весь семестр.
+  Демо: у СТП скасована пара з оцінками (ORPHANED), обмін парами з ОПЦЗ, додаткова пара, «Модуль 1»; у КМ Кренцін — заміна.
+- «Хто увійшов» для журналу — `setMockGradebookViewer({ teacherId, admin })`: типово Кренцін з правами ADMIN
+  (як `npm run dev:mock`); у тесті — куратор, інший викладач чи лише адміністратор. Скидається після тесту.
+- Пакетний запис застосовує дії в памʼяті: повтор `opId` — DUPLICATE, чужа `baseVersion` — CONFLICT,
+  атомарний пакет з відмовою — 422 `GRADEBOOK_BATCH_REJECTED` з `results`. Межі (шкала 1–12, 14 днів для заміни) —
+  константи в `gradebook.ts`, це припущення дизайну §9, а не правила коледжу.
+- Обидва сховища сіються при першому зверненні, тож тести інших областей за це не платять.

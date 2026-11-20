@@ -1,0 +1,340 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { api } from '@/api/client';
+import { ApiError } from '@/api/errors';
+import type {
+  GradebookAuditDto,
+  GradebookColumnDto,
+  GradebookDto,
+  GradebookEntryBatchRequest,
+  GradebookEntryBatchResponse,
+  GradebookEntryOp,
+  GradebookSummaryDto,
+  GroupSubgroupsDto,
+  Page,
+} from '@/api/types';
+import { ACTIVE_SEMESTER, groupNamed, teacherNamed } from '../fixtures';
+import { apiPath } from '../kit';
+import { DEMO_TRANSFER_FROM } from './contingent';
+import { demoGradebookId, LABEL_REMOTE_ID, MARK_ABSENT_ID, MARK_LATE_ID, setMockGradebookViewer } from './gradebook';
+import { setMockStandTime } from './meta';
+
+async function failure(request: Promise<unknown>): Promise<ApiError> {
+  try {
+    await request;
+  } catch (error) {
+    if (error instanceof ApiError) return error;
+    throw error;
+  }
+  throw new Error('Запит мав завершитися помилкою');
+}
+
+const STP = () => demoGradebookId('СТП');
+const load = (id: string) => api.get<GradebookDto>(`/me/journal/gradebooks/${id}`);
+let opCounter = 0;
+const op = (fields: Omit<GradebookEntryOp, 'opId'> & { opId?: string }): GradebookEntryOp => ({ opId: `op-${(opCounter += 1)}`, ...fields });
+const batch = (id: string, ops: GradebookEntryOp[], extra: Partial<GradebookEntryBatchRequest> = {}) =>
+  api.post<GradebookEntryBatchResponse>(`/me/journal/gradebooks/${id}/entries/batch`, { atomic: false, source: 'GRID', ops, ...extra });
+
+/** Стовпець пари за датою (і парою). */
+const lessonAt = (gradebook: GradebookDto, date: string, pair?: number) =>
+  gradebook.columns.find((c) => c.kind === 'LESSON' && c.date === date && (pair === undefined || c.pair === pair)) as GradebookColumnDto;
+/** Студент, який був у групі весь семестр. */
+const steady = (gradebook: GradebookDto) =>
+  gradebook.students.find((s) => s.memberFrom === ACTIVE_SEMESTER.startsOn && s.memberTo === null)?.student.id as string;
+
+beforeEach(() => {
+  // четвер 19.11.2026, 10:00 у Києві
+  setMockStandTime('2026-11-19T08:00:00Z');
+});
+
+describe('списки журналів', () => {
+  it('Кренцін: СТП — власник, КМ — заміна; решта 4КІ1 — лише у списку адміністратора', async () => {
+    const mine = await api.get<GradebookSummaryDto[]>('/me/journal/gradebooks', { semesterId: ACTIVE_SEMESTER.id });
+    expect(mine.map((g) => [g.discipline.shortName, g.role])).toEqual([
+      ['КМ', 'SUBSTITUTE'],
+      ['СТП', 'OWNER'],
+    ]);
+    const all = await api.get<GradebookSummaryDto[]>('/admin/journal/gradebooks', { semesterId: ACTIVE_SEMESTER.id, groupId: groupNamed('4КІ1').id });
+    expect(all.length).toBeGreaterThan(10);
+    expect(all.find((g) => g.discipline.shortName === 'Ін.мова')).toMatchObject({ split: true, subgroups: [1, 2], role: 'ADMIN', studentCount: 25 });
+    expect((await failure(api.get('/me/journal/gradebooks'))).fieldErrors()).toEqual({ semesterId: 'Обовʼязковий параметр' });
+  });
+
+  it('куратор бачить усі журнали групи лише для читання; сторонній викладач — 403', async () => {
+    const curator = groupNamed('4КІ1').curator?.id as string;
+    setMockGradebookViewer({ teacherId: curator, admin: false });
+    const list = await api.get<GradebookSummaryDto[]>('/me/journal/gradebooks', { semesterId: ACTIVE_SEMESTER.id });
+    expect(list.length).toBeGreaterThan(10);
+    expect(list.every((g) => g.role === 'CURATOR')).toBe(true);
+    expect((await failure(api.get('/admin/journal/gradebooks', { semesterId: ACTIVE_SEMESTER.id }))).status).toBe(403);
+
+    setMockGradebookViewer({ teacherId: teacherNamed('Стець').id, admin: false });
+    expect(await failure(load(STP()))).toMatchObject({ status: 403, code: 'JOURNAL_NOT_OWNER' });
+  });
+});
+
+describe('GET /api/me/journal/gradebooks/{id}', () => {
+  it('СТП 4КІ1: 25 студентів, пари семестру, стовпець без пари, переїзд, додаткова, модуль', async () => {
+    const gradebook = await load(STP());
+    expect(gradebook.students).toHaveLength(25);
+    expect(gradebook.students.map((s) => s.position)).toEqual(Array.from({ length: 25 }, (_, i) => i + 1));
+    const lessons = gradebook.columns.filter((c) => c.kind === 'LESSON');
+    expect(lessons.length).toBeGreaterThanOrEqual(30);
+    expect(lessons.filter((c) => c.date <= '2026-11-30').length).toBeGreaterThanOrEqual(20);
+
+    const orphan = gradebook.columns.filter((c) => c.state === 'ORPHANED');
+    expect(orphan).toHaveLength(1);
+    expect(orphan[0]).toMatchObject({ date: '2026-10-13', writable: false, readOnlyReason: 'COLUMN_ORPHANED', lesson: { lessonId: null, changeKind: 'CANCEL' } });
+    expect(orphan[0]?.entryCount).toBeGreaterThan(0);
+    expect(gradebook.gradebook.orphanedCount).toBe(1);
+
+    expect(lessonAt(gradebook, '2026-10-27')).toMatchObject({ pair: 4, startsAt: '12:10', movedFrom: { date: '2026-10-27', pair: 3 }, lesson: { changeKind: 'SWAP' } });
+    expect(lessonAt(gradebook, '2026-11-11')).toMatchObject({ pair: 4, lesson: { origin: 'CHANGE', changeKind: 'ADDITIONAL' } });
+    expect(gradebook.columns.find((c) => c.kind === 'MODULE')).toMatchObject({ title: 'Модуль 1', shortTitle: 'М1', pair: null, writable: true });
+
+    // минула пара — можна писати, майбутня — ще ні
+    expect(lessonAt(gradebook, '2026-11-10')).toMatchObject({ writable: true, readOnlyReason: null });
+    expect(lessonAt(gradebook, '2026-11-30')).toMatchObject({ writable: false, readOnlyReason: 'PAIR_NOT_STARTED' });
+  });
+
+  it('оцінки, «н», «в», «8 в», довідники й мітка «Дистанційне навчання» у трьох студентів', async () => {
+    const gradebook = await load(STP());
+    expect(gradebook.entries.some((e) => e.markId === MARK_ABSENT_ID)).toBe(true);
+    expect(gradebook.entries.some((e) => e.markId === MARK_LATE_ID && e.grade === null)).toBe(true);
+    expect(gradebook.entries.some((e) => e.markId === MARK_LATE_ID && e.grade !== null)).toBe(true);
+    expect(gradebook.entries.every((e) => e.grade === null || (e.grade >= 1 && e.grade <= 12))).toBe(true);
+    expect(gradebook.marks.map((m) => [m.code, m.scope])).toEqual([
+      ['н', 'COLLEGE'],
+      ['в', 'COLLEGE'],
+      ['на', 'COLLEGE'],
+      ['доп', 'TEACHER'],
+    ]);
+    expect(gradebook.labels.every((l) => l.meaning.length > 0)).toBe(true);
+    expect(gradebook.studentLabels.filter((l) => l.labelId === LABEL_REMOTE_ID)).toHaveLength(3);
+    expect(gradebook.log.length).toBeGreaterThan(0);
+    expect(gradebook.writeNeedsReason).toBe(false);
+    // переведений студент не має клітинок до переведення
+    const transferred = gradebook.students.find((s) => s.memberFrom === DEMO_TRANSFER_FROM)?.student.id;
+    const columnDate = new Map(gradebook.columns.map((c) => [c.id, c.date]));
+    expect(gradebook.entries.filter((e) => e.studentId === transferred).every((e) => (columnDate.get(e.columnId) as string) >= DEMO_TRANSFER_FROM)).toBe(true);
+  });
+
+  it('ETag з ревізією: той самий — 304, після запису — нове тіло', async () => {
+    const url = new URL(apiPath(`/me/journal/gradebooks/${STP()}`), window.location.origin);
+    const first = await fetch(url);
+    const etag = first.headers.get('ETag') as string;
+    expect(etag).toMatch(/^"r\d+-c\d+-OWNER"$/);
+    expect((await fetch(url, { headers: { 'If-None-Match': etag } })).status).toBe(304);
+    const gradebook = (await first.json()) as GradebookDto;
+    await batch(gradebook.gradebook.id, [op({ columnId: lessonAt(gradebook, '2026-11-10').id, studentId: steady(gradebook), grade: 9 })]);
+    expect((await fetch(url, { headers: { 'If-None-Match': etag } })).status).toBe(200);
+  });
+
+  it('невідомий журнал — 404', async () => {
+    expect((await failure(load('00000000-0000-4000-8000-000000000000'))).status).toBe(404);
+  });
+});
+
+describe('POST …/entries/batch', () => {
+  it('APPLIED, повтор opId — DUPLICATE, стара версія — CONFLICT з поточним значенням; ревізія росте, аудит пишеться', async () => {
+    const gradebook = await load(STP());
+    const column = lessonAt(gradebook, '2026-11-10');
+    const studentId = gradebook.students.find((s) => !gradebook.entries.some((e) => e.columnId === column.id && e.studentId === s.student.id) && s.memberTo === null)?.student.id as string;
+
+    const first = await batch(gradebook.gradebook.id, [op({ opId: 'op-a', columnId: column.id, studentId, baseVersion: null, grade: 11, markCode: 'В' })]);
+    expect(first.revision).toBe(gradebook.revision + 1);
+    expect(first.results[0]).toMatchObject({ status: 'APPLIED', entry: { grade: 11, markId: MARK_LATE_ID, version: 0, updatedBy: 'Кренцін' } });
+
+    const again = await batch(gradebook.gradebook.id, [op({ opId: 'op-a', columnId: column.id, studentId, baseVersion: null, grade: 11 })]);
+    expect(again).toMatchObject({ revision: first.revision, results: [{ status: 'DUPLICATE', entry: { grade: 11, version: 0 } }] });
+
+    const stale = await batch(gradebook.gradebook.id, [op({ columnId: column.id, studentId, baseVersion: null, grade: 4 })]);
+    expect(stale.results[0]).toMatchObject({ status: 'CONFLICT', current: { grade: 11, version: 0 } });
+
+    const update = await batch(gradebook.gradebook.id, [op({ columnId: column.id, studentId, baseVersion: 0, markCode: null })]);
+    expect(update.results[0]).toMatchObject({ status: 'APPLIED', entry: { grade: 11, markId: null, version: 1 } });
+
+    const history = await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${gradebook.gradebook.id}/history`, { studentId, columnId: column.id });
+    expect(history.items.map((a) => [a.op, a.before?.markCode ?? null, a.after?.markCode ?? null])).toEqual([
+      ['UPDATE', 'в', null],
+      ['CREATE', null, 'в'],
+    ]);
+  });
+
+  it('відмови з кодами: шкала, позначка, майбутня пара, без пари, не в групі', async () => {
+    const gradebook = await load(STP());
+    const held = lessonAt(gradebook, '2026-11-10').id;
+    const studentId = steady(gradebook);
+    const transferred = gradebook.students.find((s) => s.memberFrom === DEMO_TRANSFER_FROM)?.student.id as string;
+    const response = await batch(gradebook.gradebook.id, [
+      op({ columnId: held, studentId, grade: 13 }),
+      op({ columnId: held, studentId, markCode: 'зк' }),
+      op({ columnId: lessonAt(gradebook, '2026-11-30').id, studentId, grade: 10 }),
+      op({ columnId: gradebook.columns.find((c) => c.state === 'ORPHANED')?.id as string, studentId, grade: 10 }),
+      op({ columnId: lessonAt(gradebook, '2026-09-01').id, studentId: transferred, grade: 10 }),
+      op({ columnId: 'unknown', studentId, grade: 10 }),
+    ]);
+    expect(response.results.map((r) => [r.status, r.problem?.code])).toEqual([
+      ['REJECTED', 'GRADE_OUT_OF_SCALE'],
+      ['REJECTED', 'MARK_UNKNOWN'],
+      ['REJECTED', 'PAIR_NOT_STARTED'],
+      ['REJECTED', 'COLUMN_ORPHANED'],
+      ['REJECTED', 'STUDENT_NOT_IN_GRADEBOOK'],
+      ['REJECTED', 'COLUMN_NOT_FOUND'],
+    ]);
+    expect(response.revision).toBe(gradebook.revision);
+  });
+
+  it('атомарна вставка з однією відмовою — 422 з results і нічого не збережено', async () => {
+    const gradebook = await load(STP());
+    const held = lessonAt(gradebook, '2026-11-10').id;
+    const studentId = steady(gradebook);
+    const error = await failure(
+      batch(gradebook.gradebook.id, [op({ columnId: held, studentId, grade: 12 }), op({ columnId: held, studentId, grade: 0 })], { atomic: true, source: 'PASTE' }),
+    );
+    expect(error).toMatchObject({ status: 422, code: 'GRADEBOOK_BATCH_REJECTED' });
+    expect(error.batchResults.map((r) => r.status)).toEqual(['APPLIED', 'REJECTED']);
+    const after = await load(gradebook.gradebook.id);
+    expect(after.revision).toBe(gradebook.revision);
+    expect(after.entries).toEqual(gradebook.entries);
+  });
+
+  it('clear і порожнє значення прибирають клітинку', async () => {
+    const gradebook = await load(STP());
+    const [first, second] = gradebook.entries.filter((e) => e.grade !== null && e.markId === null && e.comment === null && e.labelId === null);
+    const response = await batch(gradebook.gradebook.id, [
+      op({ columnId: first?.columnId as string, studentId: first?.studentId as string, clear: true }),
+      op({ columnId: second?.columnId as string, studentId: second?.studentId as string, grade: null }),
+    ]);
+    expect(response.results.map((r) => [r.status, r.entry])).toEqual([
+      ['APPLIED', null],
+      ['APPLIED', null],
+    ]);
+    expect((await load(gradebook.gradebook.id)).entries).toHaveLength(gradebook.entries.length - 2);
+  });
+
+  it('перевірка пакета: порожній, понад 500 дій, адміністратор без причини — 400', async () => {
+    const id = STP();
+    expect((await failure(batch(id, []))).fieldErrors()).toEqual({ ops: 'Немає жодної дії' });
+    const many = Array.from({ length: 501 }, () => op({ columnId: 'c', studentId: 's', grade: 5 }));
+    expect((await failure(batch(id, many))).fieldErrors()).toEqual({ ops: 'Не більше 500 дій за раз' });
+    setMockGradebookViewer({ teacherId: null, admin: true });
+    expect((await failure(batch(id, [op({ columnId: 'c', studentId: 's', grade: 5 })]))).fieldErrors()).toEqual({
+      reason: 'Адміністратор вносить зміни лише з причиною',
+    });
+  });
+
+  it('адміністратор пише з причиною — аудит її зберігає; куратор — 403', async () => {
+    const gradebook = await load(STP());
+    setMockGradebookViewer({ teacherId: null, admin: true });
+    const column = lessonAt(gradebook, '2026-11-10').id;
+    const studentId = steady(gradebook);
+    await batch(gradebook.gradebook.id, [op({ columnId: column, studentId, grade: 7 })], { reason: 'Виправлення за заявою викладача' });
+    const [audit] = (await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${gradebook.gradebook.id}/history`)).items;
+    expect(audit).toMatchObject({ actor: 'Адміністратор', reason: 'Виправлення за заявою викладача', source: 'GRID', after: { grade: 7 } });
+
+    setMockGradebookViewer({ teacherId: groupNamed('4КІ1').curator?.id as string, admin: false });
+    const error = await failure(batch(gradebook.gradebook.id, [op({ columnId: column, studentId, grade: 7 })]));
+    expect(error).toMatchObject({ status: 403, code: 'JOURNAL_NOT_OWNER' });
+  });
+});
+
+describe('заміна (SUBSTITUTE)', () => {
+  it('бачить лише свій стовпець і пише в нього 14 днів після пари', async () => {
+    const id = demoGradebookId('КМ');
+    const gradebook = await load(id);
+    expect(gradebook.gradebook.role).toBe('SUBSTITUTE');
+    expect(gradebook.columns).toHaveLength(1);
+    const [column] = gradebook.columns as [GradebookColumnDto];
+    expect(column).toMatchObject({ date: '2026-11-12', writable: true, lesson: { changeKind: 'REPLACE_TEACHER', teacher: { shortName: 'Кренцін' } } });
+    const ok = await batch(id, [op({ columnId: column.id, studentId: steady(gradebook), markCode: 'н' })]);
+    expect(ok.results[0]?.status).toBe('APPLIED');
+
+    setMockStandTime('2026-11-27T08:00:00Z');
+    const late = await batch(id, [op({ columnId: column.id, studentId: steady(gradebook), grade: 8 })]);
+    expect(late.results[0]?.problem?.code).toBe('SUBSTITUTE_EXPIRED');
+  });
+});
+
+describe('поділена дисципліна (Ін.мова)', () => {
+  it('стовпці несуть підгрупу; студент іншої підгрупи — відмова; перехід між підгрупами враховано', async () => {
+    const id = demoGradebookId('Ін.мова');
+    const gradebook = await load(id);
+    expect(gradebook.gradebook).toMatchObject({ role: 'ADMIN', split: true });
+    expect(gradebook.writeNeedsReason).toBe(true);
+    expect(new Set(gradebook.columns.map((c) => c.subgroupNumber))).toEqual(new Set([1, 2]));
+    const moved = gradebook.students.find((s) => s.subgroups.length === 2) as GradebookDto['students'][number];
+    expect(moved.subgroups.map((s) => s.number)).toEqual([2, 1]);
+
+    const column = (date: string, subgroup: number) =>
+      gradebook.columns.find((c) => c.date === date && c.subgroupNumber === subgroup) as GradebookColumnDto;
+    const reason = { reason: 'Перенесення з паперового журналу' };
+    // до 12.10 студент у 2-й підгрупі, після — у 1-й
+    const response = await batch(
+      id,
+      [op({ columnId: column('2026-10-08', 2).id, studentId: moved.student.id, grade: 10 }), op({ columnId: column('2026-11-12', 1).id, studentId: moved.student.id, grade: 9 })],
+      reason,
+    );
+    expect(response.results.map((r) => r.status)).toEqual(['APPLIED', 'APPLIED']);
+    const wrong = await batch(id, [op({ columnId: column('2026-11-12', 2).id, studentId: moved.student.id, grade: 10 })], reason);
+    expect(wrong.results[0]?.problem?.code).toBe('STUDENT_NOT_IN_GRADEBOOK');
+  });
+
+  it('власник змінює поділ для своєї дисципліни; не поділена — 422', async () => {
+    const english = demoGradebookId('Ін.мова');
+    setMockGradebookViewer({ teacherId: teacherNamed('Прокопчук').id, admin: false });
+    const before = await api.get<GroupSubgroupsDto>(`/me/journal/gradebooks/${english}/subgroups`);
+    expect(before.disciplineId).toBeNull(); // поки що типовий поділ групи
+    const studentId = before.assignments.find((a) => a.subgroupNumber === 1 && a.validTo === null)?.studentId as string;
+    const after = await api.put<GroupSubgroupsDto>(`/me/journal/gradebooks/${english}/subgroups`, { effectiveFrom: '2026-11-19', assignments: [{ studentId, subgroupNumber: 2 }], version: 0 });
+    expect(after.disciplineId).not.toBeNull();
+    expect(after.assignments.find((a) => a.studentId === studentId && a.validTo === null)?.subgroupNumber).toBe(2);
+    const gradebook = await load(english);
+    expect(gradebook.gradebook.role).toBe('OWNER');
+    expect(gradebook.students.find((s) => s.student.id === studentId)?.subgroups.at(-1)).toMatchObject({ number: 2, validFrom: '2026-11-19' });
+
+    setMockGradebookViewer({ teacherId: teacherNamed('Кренцін').id, admin: false });
+    const error = await failure(api.put(`/me/journal/gradebooks/${STP()}/subgroups`, { effectiveFrom: '2026-11-19', assignments: [], version: 0 }));
+    expect(error).toMatchObject({ status: 422, code: 'GRADEBOOK_NOT_SPLIT' });
+  });
+});
+
+describe('власні стовпці', () => {
+  const columns = () => `/me/journal/gradebooks/${STP()}/columns`;
+
+  it('створення, правка з версією, видалення з оцінками лише з підтвердженням', async () => {
+    const created = await api.post<GradebookColumnDto>(columns(), { kind: 'CONTROL', title: 'Контрольна робота 1', shortTitle: 'КР1', date: '2026-11-03' });
+    expect(created).toMatchObject({ kind: 'CONTROL', state: 'ACTIVE', pair: null, position: 100, writable: true, entryCount: 0, version: 0 });
+    const updated = await api.put<GradebookColumnDto>(`${columns()}/${created.id}`, { kind: 'CONTROL', title: 'КР 1', date: '2026-11-03', version: 0 });
+    expect(updated).toMatchObject({ title: 'КР 1', version: 1 });
+    expect((await failure(api.put(`${columns()}/${created.id}`, { kind: 'CONTROL', title: 'x', date: '2026-11-03', version: 0 }))).isStaleData).toBe(true);
+
+    const gradebook = await load(STP());
+    await batch(STP(), [op({ columnId: created.id, studentId: steady(gradebook), grade: 9 })]);
+    const blocked = await failure(api.delete(`${columns()}/${created.id}`));
+    expect(blocked).toMatchObject({ status: 409, code: 'COLUMN_HAS_ENTRIES' });
+    await api.delete(`${columns()}/${created.id}`, { query: { withEntries: true } });
+    const after = await load(STP());
+    expect(after.columns.some((c) => c.id === created.id)).toBe(false);
+    expect(after.entries.some((e) => e.columnId === created.id)).toBe(false);
+    const [audit] = (await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${STP()}/history`, { columnId: created.id })).items;
+    expect(audit?.op).toBe('DELETE_COLUMN');
+  });
+
+  it('стовпець пари вручну не створити й не видалити; стовпець без пари — можна', async () => {
+    const lesson = await failure(api.post(columns(), { kind: 'LESSON', title: 'Пара', date: '2026-11-03' }));
+    expect(lesson.fieldErrors()).toEqual({ kind: 'Стовпці пар створює розклад: оберіть інший вид' });
+    const gradebook = await load(STP());
+    expect(await failure(api.delete(`${columns()}/${lessonAt(gradebook, '2026-11-10').id}`))).toMatchObject({ status: 422, code: 'COLUMN_NOT_CUSTOM' });
+    const orphan = gradebook.columns.find((c) => c.state === 'ORPHANED') as GradebookColumnDto;
+    await api.delete(`${columns()}/${orphan.id}`, { query: { withEntries: true, version: orphan.version } });
+    expect((await load(STP())).gradebook.orphanedCount).toBe(0);
+  });
+
+  it('поля перевіряються; куратор стовпців не змінює', async () => {
+    const error = await failure(api.post(columns(), { kind: 'MODULE', title: ' ', date: '2027-01-10', subgroupNumber: 3 }));
+    expect(error.fieldErrors()).toEqual({ date: 'Дата в межах семестру', subgroupNumber: 'Немає такої підгрупи', title: 'Обовʼязкове поле' });
+    setMockGradebookViewer({ teacherId: groupNamed('4КІ1').curator?.id as string, admin: false });
+    expect(await failure(api.post(columns(), { kind: 'MODULE', title: 'М2', date: '2026-11-03' }))).toMatchObject({ status: 403, code: 'JOURNAL_NOT_OWNER' });
+  });
+});

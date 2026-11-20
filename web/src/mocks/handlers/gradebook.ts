@@ -1,0 +1,1057 @@
+/**
+ * Мок-API журналу оцінок (диплом, PHASE-1-JOURNAL §4, §5, §11): журнали 4КІ1 за дисциплінами семестру,
+ * стовпці LESSON з опублікованого розкладу, власні стовпці, пакетний запис з `opId` (повтор — DUPLICATE),
+ * `baseVersion` (розбіжність — CONFLICT), атомарний пакет (відмова — 422 з `results`), аудит, ETag/304.
+ *
+ * Один журнал на групу × дисципліну × семестр (§11.1); стовпці поділеної дисципліни несуть номер підгрупи.
+ * Роль визначається на кожен запит (§11.2) для «глядача» мока: типово Кренцін (TEACHER) з правами ADMIN, як
+ * користувач `npm run dev:mock`; у тестах — `setMockGradebookViewer`.
+ *
+ * ДЕМО-дані (не з документів): студенти ЗГЕНЕРОВАНІ (handlers/contingent.ts); у СТП скасовану 13.10 пару з
+ * оцінками (ORPHANED), обмін парами з ОПЦЗ 27.10 (стовпці переїхали з даними), додаткову пару 11.11 і
+ * «Модуль 1»; у КМ 12.11 Кренцін замінює Колесника (SUBSTITUTE). Оцінки, «н», «в» розставлено детерміновано.
+ */
+import { http, HttpResponse } from 'msw';
+import type {
+  ChangeKind,
+  DisciplineRef,
+  FieldErrorDto,
+  GradebookAuditDto,
+  GradebookAuditOp,
+  GradebookColumnDto,
+  GradebookColumnKind,
+  GradebookColumnRequest,
+  GradebookDto,
+  GradebookEntryBatchRequest,
+  GradebookEntryDto,
+  GradebookEntryOp,
+  GradebookEntryOpResult,
+  GradebookEntrySnapshot,
+  GradebookEntrySource,
+  GradebookLabelDto,
+  GradebookLessonLogDto,
+  GradebookMarkDto,
+  GradebookRole,
+  GradebookStudentDto,
+  GradebookStudentLabelDto,
+  GradebookSummaryDto,
+  GroupRef,
+  IsoDate,
+  IsoTime,
+  SubgroupsUpdateRequest,
+  TeacherRef,
+  Uuid,
+} from '@/api/types';
+import { addDays, compareIsoDates, isIsoDate, kyivClock, timeToMinutes } from '@/lib/date';
+import { ACTIVE_SEMESTER, bellSlots, findGroup, groupNamed, lessonsOn, teacherNamed, teacherRef, TEMPLATE_LESSONS } from '../fixtures';
+import { mockId } from '../ids';
+import { apiPath, badRequest, notFound, paginate, problem, readJson, requiredParam } from '../kit';
+import { createMockStore } from '../store';
+import {
+  contingentStamp,
+  DEMO_GROUP_CODE,
+  effectiveSubgroups,
+  findStudent,
+  groupMembers,
+  isMemberOn,
+  studentStatus,
+  subgroupOn,
+  subgroupsDto,
+  toStudentRef,
+  updateSubgroups,
+} from './contingent';
+import { mockNow } from './meta';
+
+// ───────────────────────── Налаштування (припущення §9) ─────────────────────────
+
+/** Шкала оцінок: 12-бальна (припущення до відповіді коледжу; CHECK у БД 0..12, межі — у сервісі). */
+export const GRADE_MIN = 1;
+export const GRADE_MAX = 12;
+/** Доступ заміни закінчується через 14 днів після пари (§11.2, припущення). */
+export const SUBSTITUTE_ACCESS_DAYS = 14;
+export const BATCH_MAX_OPS = 500;
+const COMMENT_MAX = 500;
+const TITLE_MAX = 60;
+/** Власні стовпці стоять після пар свого дня. */
+const CUSTOM_POSITION_BASE = 100;
+
+// ───────────────────────── Глядач мока ─────────────────────────
+
+export interface MockGradebookViewer {
+  /** Викладач облікового запису; null — лише адміністратор. */
+  teacherId: Uuid | null;
+  admin: boolean;
+}
+
+const KRENTSIN = teacherRef(teacherNamed('Кренцін'));
+const viewerStore = createMockStore<MockGradebookViewer>(() => ({ teacherId: KRENTSIN.id, admin: true }));
+
+/** Хто «увійшов» у мок журналу (скидається після кожного тесту). */
+export function setMockGradebookViewer(viewer: MockGradebookViewer): void {
+  viewerStore.set(viewer);
+}
+
+// ───────────────────────── Стан ─────────────────────────
+
+type StoredColumn = Omit<GradebookColumnDto, 'writable' | 'readOnlyReason' | 'entryCount'>;
+type StoredEntry = GradebookEntryDto;
+
+interface StoredGradebook {
+  id: Uuid;
+  semesterId: Uuid;
+  group: GroupRef;
+  discipline: DisciplineRef;
+  owners: TeacherRef[];
+  split: boolean;
+  subgroups: number[];
+  columns: Map<Uuid, StoredColumn>;
+  /** За ключем `columnId:studentId`. */
+  entries: Map<string, StoredEntry>;
+  log: Map<Uuid, GradebookLessonLogDto>;
+  revision: number;
+  lastEntryAt: string | null;
+}
+
+interface GradebookState {
+  gradebooks: Map<Uuid, StoredGradebook>;
+  marks: GradebookMarkDto[];
+  labels: GradebookLabelDto[];
+  studentLabels: GradebookStudentLabelDto[];
+  /** Застосовані дії за `opId` (`journal_client_op`): повтор повертає той самий результат. */
+  clientOps: Map<Uuid, GradebookEntryOpResult>;
+  /** Аудит: нові в кінці. */
+  audit: Array<GradebookAuditDto & { gradebookId: Uuid }>;
+}
+
+const key = (columnId: Uuid, studentId: Uuid) => `${columnId}:${studentId}`;
+
+// ───────────────────────── Довідники ─────────────────────────
+
+/** Вбудовані позначки коледжу з фіксованими id `b1000000-…` (§3, §11.6). */
+export const MARK_ABSENT_ID = 'b1000000-0000-4000-8000-000000000001';
+export const MARK_LATE_ID = 'b1000000-0000-4000-8000-000000000002';
+export const MARK_NOT_CERTIFIED_ID = 'b1000000-0000-4000-8000-000000000003';
+
+function seedMarks(): GradebookMarkDto[] {
+  const mark = (m: Partial<GradebookMarkDto> & Pick<GradebookMarkDto, 'id' | 'code' | 'meaning' | 'position'>): GradebookMarkDto => ({
+    scope: 'COLLEGE',
+    absence: false,
+    absenceHours: null,
+    averageMode: 'IGNORE',
+    numericValue: null,
+    colorToken: null,
+    builtin: true,
+    active: true,
+    version: 0,
+    ...m,
+  });
+  return [
+    mark({ id: MARK_ABSENT_ID, code: 'н', meaning: 'Відсутній на парі', absence: true, colorToken: 'danger', position: 1 }),
+    mark({ id: MARK_LATE_ID, code: 'в', meaning: 'Запізнився', colorToken: 'change', position: 2 }),
+    mark({ id: MARK_NOT_CERTIFIED_ID, code: 'на', meaning: 'Не атестований', averageMode: 'ZERO', colorToken: 'cancel', position: 3 }),
+    // ДЕМО: позначку викладач завів сам (власні позначки — справа викладача, §11.6)
+    mark({
+      id: mockId('gradebook-mark', 'krentsin-dop'),
+      scope: 'TEACHER',
+      code: 'доп',
+      meaning: 'Допущено до захисту лабораторної',
+      colorToken: 'accent',
+      builtin: false,
+      position: 10,
+    }),
+  ];
+}
+
+/** Мітка коледжу «Дистанційне навчання» (STUDENT). */
+export const LABEL_REMOTE_ID = mockId('gradebook-label', 'remote');
+/** Мітка Кренціна для клітинок «Відпрацьовано» (CELL). */
+export const LABEL_MADE_UP_ID = mockId('gradebook-label', 'krentsin-made-up');
+const LABEL_MODULE_ID = mockId('gradebook-label', 'krentsin-module');
+
+function seedLabels(): GradebookLabelDto[] {
+  return [
+    { id: LABEL_REMOTE_ID, scope: 'COLLEGE', target: 'STUDENT', name: 'Дистанційне навчання', meaning: 'Студент навчається дистанційно', colorToken: 'room', active: true, position: 1, version: 0 },
+    { id: LABEL_MADE_UP_ID, scope: 'TEACHER', target: 'CELL', name: 'Відпрацьовано', meaning: 'Пропуск відпрацьовано', colorToken: 'add', active: true, position: 10, version: 0 },
+    { id: LABEL_MODULE_ID, scope: 'TEACHER', target: 'COLUMN', name: 'Модульний контроль', meaning: 'Оцінка за модульну контрольну роботу', colorToken: 'accent', active: true, position: 11, version: 0 },
+  ];
+}
+
+/** Власник позначок і міток викладача в демо. */
+const DICTIONARY_OWNER: Uuid = KRENTSIN.id;
+
+// ───────────────────────── Стовпці з розкладу ─────────────────────────
+
+/** Детермінований «випадковий» дріб [0, 1) для розстановки демо-оцінок. */
+function noise(text: string): number {
+  return Number.parseInt(mockId('gradebook-noise', text).slice(0, 8), 16) / 0x1_0000_0000;
+}
+
+interface DemoChange {
+  kind: ChangeKind;
+  /** Слот, з якого пара (дата, пара, підгрупа). */
+  from: { date: IsoDate; pair: number };
+  /** Куди переїхала (SWAP) — або null. */
+  toPair?: number;
+  teacher?: TeacherRef;
+}
+
+const DEMO = {
+  orphan: { date: '2026-10-13', pair: 3 },
+  swapDate: '2026-10-27',
+  additional: { date: '2026-11-11', pair: 4 },
+  substitute: { date: '2026-11-12', pair: 3 },
+  moduleDate: '2026-10-20',
+  /** Останній день з оцінками в демо (далі — «майбутні» пари або ще не заповнені). */
+  gradedUntil: '2026-11-10',
+} as const;
+
+const bellOf = (date: IsoDate, pair: number): { startsAt: IsoTime; endsAt: IsoTime } => {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  const slot = bellSlots(weekday as 1 | 2 | 3 | 4 | 5).find((s) => s.pair === pair);
+  if (!slot) throw new Error(`Мок-дані неузгоджені: немає дзвінка на ${pair} пару ${date}`);
+  return { startsAt: slot.startsAt, endsAt: slot.endsAt };
+};
+
+function lessonColumns(gradebookId: Uuid, groupId: Uuid, disciplineId: Uuid): StoredColumn[] {
+  const columns: StoredColumn[] = [];
+  for (let date = ACTIVE_SEMESTER.startsOn; compareIsoDates(date, ACTIVE_SEMESTER.endsOn) <= 0; date = addDays(date, 1)) {
+    for (const lesson of lessonsOn(date)) {
+      if (lesson.group.id !== groupId || lesson.discipline.id !== disciplineId) continue;
+      columns.push({
+        id: mockId('gradebook-column', `${gradebookId}|${date}|${lesson.pair}|${lesson.subgroup}`),
+        kind: 'LESSON',
+        state: 'ACTIVE',
+        subgroupNumber: lesson.subgroup,
+        date,
+        pair: lesson.pair,
+        startsAt: lesson.startsAt,
+        endsAt: lesson.endsAt,
+        title: null,
+        shortTitle: null,
+        position: lesson.pair,
+        lesson: {
+          lessonId: lesson.id,
+          origin: 'TEMPLATE',
+          lessonKind: 'MIXED',
+          teacher: lesson.teacher,
+          online: lesson.online,
+          changeId: null,
+          changeKind: null,
+        },
+        movedFrom: null,
+        labelId: null,
+        countsInAverage: true,
+        version: 0,
+      });
+    }
+  }
+  return columns;
+}
+
+function findColumn(columns: StoredColumn[], date: IsoDate, pair: number): StoredColumn {
+  const column = columns.find((c) => c.date === date && c.pair === pair);
+  if (!column) throw new Error(`Мок-дані неузгоджені: немає пари ${pair} ${date} для демо-зміни`);
+  return column;
+}
+
+function applyChange(column: StoredColumn, change: DemoChange): void {
+  const changeId = mockId('change', `gradebook-demo-${change.kind}-${change.from.date}-${change.from.pair}`);
+  const lesson = column.lesson;
+  if (!lesson) return;
+  if (change.kind === 'CANCEL') {
+    // пари немає, а оцінки є: стовпець лишається без пари (§4)
+    column.state = 'ORPHANED';
+    column.lesson = { ...lesson, lessonId: null, origin: 'CHANGE', changeId, changeKind: 'CANCEL' };
+  } else if (change.kind === 'SWAP' && change.toPair !== undefined) {
+    column.movedFrom = { date: column.date, pair: column.pair as number };
+    column.pair = change.toPair;
+    column.position = change.toPair;
+    Object.assign(column, bellOf(column.date, change.toPair));
+    column.lesson = { ...lesson, lessonId: mockId('lesson', `${changeId}-${column.id}`), origin: 'CHANGE', changeId, changeKind: 'SWAP' };
+  } else if (change.kind === 'REPLACE_TEACHER' && change.teacher) {
+    column.lesson = { ...lesson, lessonId: mockId('lesson', `${changeId}-replaced`), origin: 'CHANGE', teacher: change.teacher, changeId, changeKind: 'REPLACE_TEACHER' };
+  }
+  column.version += 1;
+}
+
+interface GradebookTemplate {
+  gradebook: StoredGradebook;
+  /** Демо-оцінки ставляться окремо: потрібні студенти контингенту. */
+  demo: 'main' | 'english' | 'substitute' | 'swap' | null;
+}
+
+/** Статична частина сіду (стовпці з розкладу): рахується раз, далі копіюється. */
+let templates: GradebookTemplate[] | null = null;
+
+function buildTemplates(): GradebookTemplate[] {
+  const group = groupNamed(DEMO_GROUP_CODE);
+  const ref: GroupRef = { id: group.id, code: group.code, course: group.course };
+  const byDiscipline = new Map<Uuid, { discipline: DisciplineRef; owners: Map<Uuid, TeacherRef>; split: boolean }>();
+  for (const lesson of TEMPLATE_LESSONS) {
+    if (lesson.group.id !== group.id) continue;
+    const item = byDiscipline.get(lesson.discipline.id) ?? { discipline: lesson.discipline, owners: new Map(), split: false };
+    if (lesson.teacher) item.owners.set(lesson.teacher.id, lesson.teacher);
+    if (lesson.subgroup > 0) item.split = true;
+    byDiscipline.set(lesson.discipline.id, item);
+  }
+  const UK = new Intl.Collator('uk');
+  return [...byDiscipline.values()]
+    .sort((a, b) => UK.compare(a.discipline.shortName, b.discipline.shortName))
+    .map(({ discipline, owners, split }) => {
+      const id = mockId('gradebook', `${ACTIVE_SEMESTER.id}|${group.id}|${discipline.id}`);
+      const columns = lessonColumns(id, group.id, discipline.id);
+      let demo: GradebookTemplate['demo'] = null;
+      if (discipline.shortName === 'СТП') {
+        demo = 'main';
+        applyChange(findColumn(columns, DEMO.orphan.date, DEMO.orphan.pair), { kind: 'CANCEL', from: DEMO.orphan });
+        applyChange(findColumn(columns, DEMO.swapDate, 3), { kind: 'SWAP', from: { date: DEMO.swapDate, pair: 3 }, toPair: 4 });
+        const changeId = mockId('change', `gradebook-demo-ADDITIONAL-${DEMO.additional.date}`);
+        columns.push({
+          id: mockId('gradebook-column', `${id}|${DEMO.additional.date}|${DEMO.additional.pair}|0`),
+          kind: 'LESSON',
+          state: 'ACTIVE',
+          subgroupNumber: 0,
+          date: DEMO.additional.date,
+          pair: DEMO.additional.pair,
+          ...bellOf(DEMO.additional.date, DEMO.additional.pair),
+          title: null,
+          shortTitle: null,
+          position: DEMO.additional.pair,
+          lesson: { lessonId: mockId('lesson', changeId), origin: 'CHANGE', lessonKind: 'MIXED', teacher: KRENTSIN, online: false, changeId, changeKind: 'ADDITIONAL' },
+          movedFrom: null,
+          labelId: null,
+          countsInAverage: true,
+          version: 0,
+        });
+        columns.push({
+          id: mockId('gradebook-column', `${id}|module-1`),
+          kind: 'MODULE',
+          state: 'ACTIVE',
+          subgroupNumber: 0,
+          date: DEMO.moduleDate,
+          pair: null,
+          startsAt: null,
+          endsAt: null,
+          title: 'Модуль 1',
+          shortTitle: 'М1',
+          position: CUSTOM_POSITION_BASE,
+          lesson: null,
+          movedFrom: null,
+          labelId: LABEL_MODULE_ID,
+          countsInAverage: true,
+          version: 0,
+        });
+      } else if (discipline.shortName === 'ОПЦЗ') {
+        demo = 'swap';
+        applyChange(findColumn(columns, DEMO.swapDate, 4), { kind: 'SWAP', from: { date: DEMO.swapDate, pair: 4 }, toPair: 3 });
+      } else if (discipline.shortName === 'КМ') {
+        demo = 'substitute';
+        applyChange(findColumn(columns, DEMO.substitute.date, DEMO.substitute.pair), { kind: 'REPLACE_TEACHER', from: DEMO.substitute, teacher: KRENTSIN });
+      } else if (split) {
+        demo = 'english';
+      }
+      const UKs = new Intl.Collator('uk');
+      const gradebook: StoredGradebook = {
+        id,
+        semesterId: ACTIVE_SEMESTER.id,
+        group: ref,
+        discipline,
+        owners: [...owners.values()].sort((a, b) => UKs.compare(a.shortName, b.shortName)),
+        split,
+        subgroups: split ? (group.subgroups ?? []).map((s) => s.number).sort((a, b) => a - b) : [],
+        columns: new Map(columns.map((c) => [c.id, c])),
+        entries: new Map(),
+        log: new Map(),
+        revision: 1,
+        lastEntryAt: null,
+      };
+      return { gradebook, demo };
+    });
+}
+
+const DEMO_TOPICS = [
+  'Вступ. Мета й зміст курсу',
+  'Життєвий цикл програмного забезпечення',
+  'Методології проєктування: каскадна та гнучкі',
+  'UML: діаграми варіантів використання',
+  'UML: діаграми класів',
+  'Патерни проєктування: огляд',
+] as const;
+
+/** Демо-оцінки: детерміновано за студентом і стовпцем, лише там, де студент у групі (і в підгрупі). */
+function seedEntries(gradebook: StoredGradebook, demo: GradebookTemplate['demo']): void {
+  if (demo === null) return;
+  const members = groupMembers(gradebook.group.id, ACTIVE_SEMESTER.startsOn, ACTIVE_SEMESTER.endsOn);
+  const spans = gradebook.split ? effectiveSubgroups(gradebook.semesterId, gradebook.group.id, gradebook.discipline.id) : null;
+  const teacherName = gradebook.owners[0]?.shortName ?? null;
+  const at = (date: IsoDate) => `${date}T15:00:00Z`;
+  const columns = [...gradebook.columns.values()].filter((c) => compareIsoDates(c.date, DEMO.gradedUntil) <= 0);
+  for (const column of columns) {
+    // у КМ демо заповнено лише пару заміни: решта — справа Колесника
+    if (demo === 'substitute' && column.lesson?.changeKind !== 'REPLACE_TEACHER') continue;
+    for (const { student } of members) {
+      if (!isMemberOn(student.id, gradebook.group.id, column.date)) continue;
+      if (spans && column.subgroupNumber > 0 && subgroupOn(spans.get(student.id), column.date) !== column.subgroupNumber) continue;
+      const roll = noise(`${column.id}|${student.id}`);
+      const custom = column.kind !== 'LESSON';
+      let grade: number | null = null;
+      let markId: string | null = null;
+      let labelId: string | null = null;
+      let comment: string | null = null;
+      if (custom) grade = 4 + Math.floor(roll * 9); // модуль: оцінка в усіх
+      else if (roll < 0.07) markId = MARK_ABSENT_ID;
+      else if (roll < 0.09) markId = MARK_LATE_ID;
+      else if (roll < 0.11) {
+        grade = 7 + Math.floor(noise(student.id + column.date) * 5);
+        markId = MARK_LATE_ID; // «8 в»: оцінка разом з позначкою
+      } else if (roll < (demo === 'main' ? 0.42 : 0.3)) grade = 5 + Math.floor(noise(column.id + student.id) * 8);
+      else continue;
+      if (markId === MARK_ABSENT_ID && roll < 0.015) labelId = LABEL_MADE_UP_ID;
+      if (grade !== null && grade <= 5 && roll > 0.3) comment = 'Не здано звіт до кінця пари';
+      gradebook.entries.set(key(column.id, student.id), {
+        id: mockId('gradebook-entry', key(column.id, student.id)),
+        columnId: column.id,
+        studentId: student.id,
+        grade,
+        markId,
+        comment,
+        labelId,
+        overrideReason: null,
+        version: 0,
+        updatedAt: at(column.date),
+        updatedBy: column.lesson?.teacher?.shortName ?? teacherName,
+      });
+    }
+  }
+  // скасована пара мусить мати дані — інакше вона б зникла, а не лишилася ORPHANED
+  const orphan = [...gradebook.columns.values()].find((c) => c.state === 'ORPHANED');
+  const first = members.find((m) => orphan && isMemberOn(m.student.id, gradebook.group.id, orphan.date));
+  if (orphan && first && ![...gradebook.entries.values()].some((e) => e.columnId === orphan.id)) {
+    gradebook.entries.set(key(orphan.id, first.student.id), {
+      id: mockId('gradebook-entry', key(orphan.id, first.student.id)),
+      columnId: orphan.id,
+      studentId: first.student.id,
+      grade: 10,
+      markId: null,
+      comment: null,
+      labelId: null,
+      overrideReason: null,
+      version: 0,
+      updatedAt: at(orphan.date),
+      updatedBy: teacherName,
+    });
+  }
+  if (demo === 'main') {
+    const held = [...gradebook.columns.values()]
+      .filter((c) => c.kind === 'LESSON' && c.state === 'ACTIVE')
+      .sort((a, b) => compareIsoDates(a.date, b.date) || (a.pair ?? 0) - (b.pair ?? 0))
+      .slice(0, DEMO_TOPICS.length);
+    held.forEach((column, index) => {
+      gradebook.log.set(column.id, { columnId: column.id, topicShort: DEMO_TOPICS[index] as string, topicFull: null, kind: 'LECTURE', hours: 2, version: 0 });
+    });
+  }
+  const stamps = [...gradebook.entries.values()].map((e) => e.updatedAt).sort();
+  gradebook.lastEntryAt = stamps.at(-1) ?? null;
+}
+
+function cloneGradebook(source: StoredGradebook): StoredGradebook {
+  return {
+    ...source,
+    owners: [...source.owners],
+    subgroups: [...source.subgroups],
+    columns: new Map([...source.columns].map(([id, c]) => [id, { ...c, lesson: c.lesson ? { ...c.lesson } : null }])),
+    entries: new Map(),
+    log: new Map(),
+  };
+}
+
+function seed(): GradebookState {
+  templates ??= buildTemplates();
+  const gradebooks = new Map<Uuid, StoredGradebook>();
+  for (const { gradebook, demo } of templates) {
+    const copy = cloneGradebook(gradebook);
+    seedEntries(copy, demo);
+    gradebooks.set(copy.id, copy);
+  }
+  // мітка «Дистанційне навчання» у трьох студентів групи (у всіх журналах групи)
+  const group = groupNamed(DEMO_GROUP_CODE);
+  const members = groupMembers(group.id, ACTIVE_SEMESTER.startsOn, ACTIVE_SEMESTER.endsOn);
+  const studentLabels: GradebookStudentLabelDto[] = [3, 11, 19].flatMap((index) => {
+    const member = members[index];
+    if (!member) return [];
+    return [{ id: mockId('gradebook-student-label', member.student.id), studentId: member.student.id, labelId: LABEL_REMOTE_ID, gradebookId: null, validFrom: ACTIVE_SEMESTER.startsOn, validTo: null, version: 0 }];
+  });
+  return { gradebooks, marks: seedMarks(), labels: seedLabels(), studentLabels, clientOps: new Map(), audit: [] };
+}
+
+/** Сіється при першому зверненні (дорогий розрахунок стовпців не потрібен тестам інших областей). */
+const store = createMockStore<GradebookState | null>(() => null);
+
+function state(): GradebookState {
+  const current = store.get();
+  if (current) return current;
+  const created = seed();
+  store.set(created);
+  return created;
+}
+
+/** Id демо-журналу 4КІ1 за скороченою назвою дисципліни (для тестів і e2e). */
+export function demoGradebookId(disciplineShortName: string): Uuid {
+  const found = [...state().gradebooks.values()].find((g) => g.discipline.shortName === disciplineShortName);
+  if (!found) throw new Error(`Немає демо-журналу «${disciplineShortName}»`);
+  return found.id;
+}
+
+// ───────────────────────── Доступ ─────────────────────────
+
+function roleOf(gradebook: StoredGradebook, viewer: MockGradebookViewer): GradebookRole | null {
+  const teacherId = viewer.teacherId;
+  if (teacherId) {
+    if (gradebook.owners.some((t) => t.id === teacherId)) return 'OWNER';
+    const columns = [...gradebook.columns.values()];
+    const scheduled = columns.some((c) => c.state === 'ACTIVE' && c.lesson?.origin === 'TEMPLATE' && c.lesson.teacher?.id === teacherId);
+    if (scheduled) return 'OWNER';
+    if (columns.some((c) => c.lesson?.origin === 'CHANGE' && c.lesson.teacher?.id === teacherId)) return 'SUBSTITUTE';
+    if (findGroup(gradebook.group.id)?.curator?.id === teacherId) return 'CURATOR';
+  }
+  return viewer.admin ? 'ADMIN' : null;
+}
+
+function notOwner(detail: string): Response {
+  return problem({ status: 403, slug: 'forbidden', code: 'JOURNAL_NOT_OWNER', detail });
+}
+
+function access(id: Uuid): { gradebook: StoredGradebook; role: GradebookRole; viewer: MockGradebookViewer } {
+  const gradebook = state().gradebooks.get(id);
+  if (!gradebook) throw notFound(`Журнал з id ${id} не знайдено.`);
+  const viewer = viewerStore.get();
+  const role = roleOf(gradebook, viewer);
+  if (!role) throw notOwner('Цей журнал вам недоступний.');
+  return { gradebook, role, viewer };
+}
+
+const isOwnSubstituteColumn = (column: StoredColumn, viewer: MockGradebookViewer) =>
+  column.lesson?.origin === 'CHANGE' && column.lesson.teacher?.id === viewer.teacherId && viewer.teacherId !== null;
+
+/** Стовпці, які бачить роль: заміна — лише свої (§11.2). */
+function visibleColumns(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGradebookViewer): StoredColumn[] {
+  return [...gradebook.columns.values()]
+    .filter((c) => c.state !== 'HIDDEN')
+    .filter((c) => role !== 'SUBSTITUTE' || isOwnSubstituteColumn(c, viewer))
+    .sort((a, b) => compareIsoDates(a.date, b.date) || a.position - b.position || a.subgroupNumber - b.subgroupNumber);
+}
+
+function pairStarted(column: StoredColumn, now: Date): boolean {
+  const clock = kyivClock(now);
+  const order = compareIsoDates(column.date, clock.date);
+  if (order !== 0) return order < 0;
+  return column.startsAt === null || clock.minutes >= timeToMinutes(column.startsAt);
+}
+
+/** Чому в стовпець не можна писати зараз (null — можна). */
+function readOnlyReason(column: StoredColumn, role: GradebookRole, viewer: MockGradebookViewer, now: Date): string | null {
+  if (role === 'CURATOR') return 'READ_ONLY_ROLE';
+  if (role === 'SUBSTITUTE') {
+    if (!isOwnSubstituteColumn(column, viewer)) return 'READ_ONLY_ROLE';
+    if (compareIsoDates(kyivClock(now).date, addDays(column.date, SUBSTITUTE_ACCESS_DAYS)) > 0) return 'SUBSTITUTE_EXPIRED';
+  }
+  if (column.state === 'ORPHANED') return 'COLUMN_ORPHANED';
+  if (column.state === 'HIDDEN') return 'COLUMN_HIDDEN';
+  if (column.kind === 'LESSON' && !pairStarted(column, now)) return 'PAIR_NOT_STARTED';
+  return null;
+}
+
+const OP_PROBLEMS: Readonly<Record<string, string>> = {
+  READ_ONLY_ROLE: 'Цей стовпець ви можете лише переглядати.',
+  SUBSTITUTE_EXPIRED: `Заміна може вносити оцінки ${SUBSTITUTE_ACCESS_DAYS} днів після пари.`,
+  COLUMN_ORPHANED: 'Пари вже немає в розкладі: перенесіть стовпець на іншу пару або видаліть його.',
+  COLUMN_HIDDEN: 'Стовпець приховано.',
+  PAIR_NOT_STARTED: 'Пара ще не почалася: оцінки можна ставити з її початку.',
+};
+
+// ───────────────────────── DTO ─────────────────────────
+
+const visibleMarks = (viewer: MockGradebookViewer) =>
+  state().marks.filter((m) => m.scope === 'COLLEGE' || (viewer.teacherId !== null && viewer.teacherId === DICTIONARY_OWNER));
+const visibleLabels = (viewer: MockGradebookViewer) =>
+  state().labels.filter((l) => l.scope === 'COLLEGE' || (viewer.teacherId !== null && viewer.teacherId === DICTIONARY_OWNER));
+
+function gradebookStudents(gradebook: StoredGradebook): GradebookStudentDto[] {
+  const members = groupMembers(gradebook.group.id, ACTIVE_SEMESTER.startsOn, ACTIVE_SEMESTER.endsOn);
+  const spans = gradebook.split ? effectiveSubgroups(gradebook.semesterId, gradebook.group.id, gradebook.discipline.id) : null;
+  return members.map((member, index) => ({
+    student: toStudentRef(member.student),
+    position: index + 1,
+    memberFrom: member.memberFrom,
+    memberTo: member.memberTo,
+    status: studentStatus(member.student.id, kyivClock(mockNow()).date),
+    subgroups: (spans?.get(member.student.id) ?? []).map(({ subgroupNumber, validFrom, validTo }) => ({ number: subgroupNumber, validFrom, validTo })),
+  }));
+}
+
+function summary(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGradebookViewer): GradebookSummaryDto {
+  const columns = visibleColumns(gradebook, role, viewer);
+  return {
+    id: gradebook.id,
+    semesterId: gradebook.semesterId,
+    group: gradebook.group,
+    discipline: gradebook.discipline,
+    teachers: gradebook.owners,
+    role,
+    split: gradebook.split,
+    subgroups: gradebook.subgroups,
+    studentCount: groupMembers(gradebook.group.id, ACTIVE_SEMESTER.startsOn, ACTIVE_SEMESTER.endsOn).length,
+    columnCount: columns.length,
+    orphanedCount: columns.filter((c) => c.state === 'ORPHANED').length,
+    lastEntryAt: gradebook.lastEntryAt,
+    revision: gradebook.revision,
+  };
+}
+
+function detail(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGradebookViewer): GradebookDto {
+  const now = mockNow();
+  const columns = visibleColumns(gradebook, role, viewer);
+  const columnIds = new Set(columns.map((c) => c.id));
+  const entries = [...gradebook.entries.values()].filter((e) => columnIds.has(e.columnId));
+  const counts = new Map<Uuid, number>();
+  for (const entry of entries) counts.set(entry.columnId, (counts.get(entry.columnId) ?? 0) + 1);
+  const studentIds = new Set(groupMembers(gradebook.group.id, ACTIVE_SEMESTER.startsOn, ACTIVE_SEMESTER.endsOn).map((m) => m.student.id));
+  return {
+    gradebook: summary(gradebook, role, viewer),
+    students: gradebookStudents(gradebook),
+    columns: columns.map((column) => {
+      const reason = readOnlyReason(column, role, viewer, now);
+      return { ...column, writable: reason === null, readOnlyReason: reason, entryCount: counts.get(column.id) ?? 0 };
+    }),
+    entries,
+    log: [...gradebook.log.values()].filter((l) => columnIds.has(l.columnId)),
+    marks: visibleMarks(viewer),
+    labels: visibleLabels(viewer),
+    studentLabels: state().studentLabels.filter((l) => studentIds.has(l.studentId) && (l.gradebookId === null || l.gradebookId === gradebook.id)),
+    writeNeedsReason: role === 'ADMIN',
+    revision: gradebook.revision,
+  };
+}
+
+/** ETag: ревізія, зміни контингенту й роль (§11.4) — інша роль бачить інше тіло. */
+const etagOf = (gradebook: StoredGradebook, role: GradebookRole) => `"r${gradebook.revision}-c${contingentStamp()}-${role}"`;
+
+// ───────────────────────── Пакетний запис ─────────────────────────
+
+function snapshot(entry: StoredEntry | null): GradebookEntrySnapshot | null {
+  if (!entry) return null;
+  const markCode = entry.markId ? (state().marks.find((m) => m.id === entry.markId)?.code ?? null) : null;
+  return { grade: entry.grade, markCode, comment: entry.comment, labelId: entry.labelId, overrideReason: entry.overrideReason };
+}
+
+const SOURCES: readonly GradebookEntrySource[] = ['GRID', 'PASTE', 'PHONE', 'OFFLINE_SYNC'];
+const has = (op: GradebookEntryOp, field: keyof GradebookEntryOp) => Object.prototype.hasOwnProperty.call(op, field) && op[field] !== undefined;
+
+function validateBatch(body: GradebookEntryBatchRequest, role: GradebookRole): void {
+  const errors: FieldErrorDto[] = [];
+  if (typeof body.atomic !== 'boolean') errors.push({ field: 'atomic', message: 'Вкажіть, чи пакет атомарний' });
+  if (!SOURCES.includes(body.source)) errors.push({ field: 'source', message: 'Невідоме джерело запису' });
+  if (!Array.isArray(body.ops) || body.ops.length === 0) errors.push({ field: 'ops', message: 'Немає жодної дії' });
+  else if (body.ops.length > BATCH_MAX_OPS) errors.push({ field: 'ops', message: `Не більше ${BATCH_MAX_OPS} дій за раз` });
+  else {
+    body.ops.forEach((op, index) => {
+      for (const field of ['opId', 'columnId', 'studentId'] as const) {
+        if (typeof op[field] !== 'string' || op[field] === '') errors.push({ field: `ops[${index}].${field}`, message: 'Обовʼязкове поле' });
+      }
+    });
+  }
+  if (role === 'ADMIN' && !body.reason?.trim()) errors.push({ field: 'reason', message: 'Адміністратор вносить зміни лише з причиною' });
+  if (errors.length > 0) throw badRequest('Перевірте пакет змін.', errors);
+}
+
+interface BatchContext {
+  gradebook: StoredGradebook;
+  role: GradebookRole;
+  viewer: MockGradebookViewer;
+  now: Date;
+  entries: Map<string, StoredEntry>;
+  spans: ReturnType<typeof effectiveSubgroups> | null;
+  actor: string;
+}
+
+const rejected = (opId: Uuid, code: string, detail: string): GradebookEntryOpResult => ({ opId, status: 'REJECTED', problem: { code, detail } });
+
+/** Одна дія над робочою копією клітинок; повертає результат і (для APPLIED) запис аудиту. */
+function applyOp(ctx: BatchContext, op: GradebookEntryOp): { result: GradebookEntryOpResult; audit?: { before: StoredEntry | null; after: StoredEntry | null } } {
+  const column = ctx.gradebook.columns.get(op.columnId);
+  if (!column || (ctx.role === 'SUBSTITUTE' && !isOwnSubstituteColumn(column, ctx.viewer))) {
+    return { result: rejected(op.opId, 'COLUMN_NOT_FOUND', 'Такого стовпця в журналі немає.') };
+  }
+  const reason = readOnlyReason(column, ctx.role, ctx.viewer, ctx.now);
+  if (reason) return { result: rejected(op.opId, reason === 'READ_ONLY_ROLE' ? 'JOURNAL_NOT_OWNER' : reason, OP_PROBLEMS[reason] ?? 'Запис неможливий.') };
+  const student = findStudent(op.studentId);
+  if (!student || !isMemberOn(op.studentId, ctx.gradebook.group.id, column.date)) {
+    return { result: rejected(op.opId, 'STUDENT_NOT_IN_GRADEBOOK', 'Студент не в групі на дату цього стовпця.') };
+  }
+  if (ctx.spans && column.subgroupNumber > 0 && subgroupOn(ctx.spans.get(op.studentId), column.date) !== column.subgroupNumber) {
+    return { result: rejected(op.opId, 'STUDENT_NOT_IN_GRADEBOOK', `Студент не в ${column.subgroupNumber} підгрупі на цю дату.`) };
+  }
+  const cell = key(op.columnId, op.studentId);
+  const current = ctx.entries.get(cell) ?? null;
+  if (has(op, 'baseVersion') && (op.baseVersion ?? null) !== (current?.version ?? null)) {
+    return { result: { opId: op.opId, status: 'CONFLICT', current, problem: { code: 'ENTRY_CHANGED', detail: 'Клітинку вже змінив хтось інший.' } } };
+  }
+
+  let next: StoredEntry | null;
+  if (op.clear) {
+    next = null;
+  } else {
+    let { grade, markId, comment, labelId, overrideReason } = current ?? { grade: null, markId: null, comment: null, labelId: null, overrideReason: null };
+    if (has(op, 'grade')) {
+      const value = op.grade ?? null;
+      if (value !== null && (!Number.isInteger(value) || value < GRADE_MIN || value > GRADE_MAX)) {
+        return { result: rejected(op.opId, 'GRADE_OUT_OF_SCALE', `Оцінка — ціле число від ${GRADE_MIN} до ${GRADE_MAX}.`) };
+      }
+      grade = value;
+    }
+    if (has(op, 'markCode')) {
+      const code = op.markCode?.trim() ?? '';
+      if (code === '') markId = null;
+      else {
+        // «Н» і «н» — та сама позначка (§11.6)
+        const mark = visibleMarks(ctx.viewer).find((m) => m.active && m.code.toLocaleLowerCase('uk') === code.toLocaleLowerCase('uk'));
+        if (!mark) return { result: rejected(op.opId, 'MARK_UNKNOWN', `Позначки «${code}» немає в довіднику.`) };
+        markId = mark.id;
+      }
+    }
+    if (has(op, 'comment')) {
+      const text = op.comment?.trim() ?? '';
+      if (text.length > COMMENT_MAX) return { result: rejected(op.opId, 'COMMENT_TOO_LONG', `Коментар — не більше ${COMMENT_MAX} символів.`) };
+      comment = text || null;
+    }
+    if (has(op, 'labelId')) {
+      if (op.labelId && !visibleLabels(ctx.viewer).some((l) => l.id === op.labelId && l.target === 'CELL' && l.active)) {
+        return { result: rejected(op.opId, 'LABEL_UNKNOWN', 'Такої мітки клітинки немає.') };
+      }
+      labelId = op.labelId ?? null;
+    }
+    if (has(op, 'overrideReason')) {
+      if (op.overrideReason && column.kind !== 'CONTROL_PERIOD') {
+        return { result: rejected(op.opId, 'OVERRIDE_NOT_ALLOWED', 'Причину ручного значення вказують лише для КП.') };
+      }
+      overrideReason = op.overrideReason?.trim() || null;
+    }
+    const empty = grade === null && markId === null && comment === null && labelId === null;
+    next = empty
+      ? null
+      : {
+          id: current?.id ?? mockId('gradebook-entry', `${cell}-${crypto.randomUUID()}`),
+          columnId: op.columnId,
+          studentId: op.studentId,
+          grade,
+          markId,
+          comment,
+          labelId,
+          overrideReason,
+          version: current ? current.version + 1 : 0,
+          updatedAt: ctx.now.toISOString(),
+          updatedBy: ctx.actor,
+        };
+  }
+  if (next) ctx.entries.set(cell, next);
+  else ctx.entries.delete(cell);
+  return { result: { opId: op.opId, status: 'APPLIED', entry: next }, audit: { before: current, after: next } };
+}
+
+function runBatch(id: Uuid, body: GradebookEntryBatchRequest): Response {
+  const { gradebook, role, viewer } = access(id);
+  validateBatch(body, role);
+  if (role === 'CURATOR') return notOwner('Куратор переглядає журнал, але не вносить оцінок.');
+  const now = mockNow();
+  const ctx: BatchContext = {
+    gradebook,
+    role,
+    viewer,
+    now,
+    entries: new Map(gradebook.entries),
+    spans: gradebook.split ? effectiveSubgroups(gradebook.semesterId, gradebook.group.id, gradebook.discipline.id) : null,
+    actor: role === 'ADMIN' ? 'Адміністратор' : (viewer.teacherId ? (teacherRefById(viewer.teacherId)?.shortName ?? 'Викладач') : 'Викладач'),
+  };
+  const results: GradebookEntryOpResult[] = [];
+  const audits: Array<{ op: GradebookEntryOp; before: StoredEntry | null; after: StoredEntry | null }> = [];
+  const seenInBatch = new Map<Uuid, GradebookEntryOpResult>();
+  for (const op of body.ops) {
+    const earlier = state().clientOps.get(op.opId) ?? seenInBatch.get(op.opId);
+    if (earlier) {
+      results.push({ opId: op.opId, status: 'DUPLICATE', entry: earlier.entry ?? null });
+      continue;
+    }
+    const { result, audit } = applyOp(ctx, op);
+    results.push(result);
+    if (result.status === 'APPLIED') seenInBatch.set(op.opId, result);
+    if (audit) audits.push({ op, ...audit });
+  }
+
+  const failed = results.some((r) => r.status === 'CONFLICT' || r.status === 'REJECTED');
+  if (body.atomic && failed) {
+    // атомарний пакет (вставка): нічого не збережено
+    return problem({
+      status: 422,
+      slug: 'business-rule',
+      code: 'GRADEBOOK_BATCH_REJECTED',
+      detail: 'Пакет відхилено: частину клітинок записати не можна, нічого не збережено.',
+      extensions: { results },
+    });
+  }
+  if (audits.length > 0) {
+    gradebook.entries = ctx.entries;
+    gradebook.revision += 1;
+    gradebook.lastEntryAt = now.toISOString();
+    for (const [opId, result] of seenInBatch) state().clientOps.set(opId, result);
+    for (const { op, before, after } of audits) {
+      const kind: GradebookAuditOp = before === null ? 'CREATE' : after === null ? 'DELETE' : 'UPDATE';
+      state().audit.push({
+        id: mockId('gradebook-audit', crypto.randomUUID()),
+        gradebookId: gradebook.id,
+        at: now.toISOString(),
+        actor: ctx.actor,
+        op: kind,
+        columnId: op.columnId,
+        studentId: op.studentId,
+        before: snapshot(before),
+        after: snapshot(after),
+        reason: body.reason?.trim() || null,
+        source: body.source,
+      });
+    }
+  }
+  return HttpResponse.json({ revision: gradebook.revision, results });
+}
+
+function teacherRefById(id: Uuid): TeacherRef | undefined {
+  for (const gradebook of state().gradebooks.values()) {
+    const owner = gradebook.owners.find((t) => t.id === id);
+    if (owner) return owner;
+  }
+  return id === KRENTSIN.id ? KRENTSIN : undefined;
+}
+
+// ───────────────────────── Власні стовпці ─────────────────────────
+
+const CUSTOM_KINDS: readonly GradebookColumnKind[] = ['CONTROL_PERIOD', 'MODULE', 'CONTROL', 'LAB', 'COURSE_PROJECT', 'OTHER'];
+
+function requireEditor(role: GradebookRole): void {
+  if (role !== 'OWNER' && role !== 'ADMIN') throw notOwner('Стовпці журналу змінює лише його власник.');
+}
+
+function validateColumn(gradebook: StoredGradebook, body: GradebookColumnRequest): void {
+  const errors: FieldErrorDto[] = [];
+  if (!CUSTOM_KINDS.includes(body.kind)) errors.push({ field: 'kind', message: 'Стовпці пар створює розклад: оберіть інший вид' });
+  const title = body.title?.trim() ?? '';
+  if (title === '') errors.push({ field: 'title', message: 'Обовʼязкове поле' });
+  else if (title.length > TITLE_MAX) errors.push({ field: 'title', message: `Не більше ${TITLE_MAX} символів` });
+  if ((body.shortTitle?.trim().length ?? 0) > 8) errors.push({ field: 'shortTitle', message: 'Не більше 8 символів' });
+  if (!isIsoDate(body.date) || compareIsoDates(body.date, ACTIVE_SEMESTER.startsOn) < 0 || compareIsoDates(body.date, ACTIVE_SEMESTER.endsOn) > 0) {
+    errors.push({ field: 'date', message: 'Дата в межах семестру' });
+  }
+  const subgroup = body.subgroupNumber ?? 0;
+  if (subgroup !== 0 && !gradebook.subgroups.includes(subgroup)) errors.push({ field: 'subgroupNumber', message: 'Немає такої підгрупи' });
+  if (body.labelId && !visibleLabels(viewerStore.get()).some((l) => l.id === body.labelId && l.target === 'COLUMN')) {
+    errors.push({ field: 'labelId', message: 'Такої мітки стовпця немає' });
+  }
+  if (errors.length > 0) throw badRequest('Перевірте стовпець.', errors);
+}
+
+function staleData(): Response {
+  return problem({
+    status: 409,
+    slug: 'stale-data',
+    title: 'Дані змінилися',
+    detail: 'Цей запис уже змінив хтось інший. Оновіть сторінку й внесіть зміни ще раз.',
+  });
+}
+
+function getColumn(gradebook: StoredGradebook, columnId: string): StoredColumn {
+  const column = gradebook.columns.get(columnId);
+  if (!column) throw notFound(`Стовпець з id ${columnId} не знайдено.`);
+  return column;
+}
+
+function notCustom(): Response {
+  return problem({ status: 422, slug: 'business-rule', code: 'COLUMN_NOT_CUSTOM', detail: 'Стовпці пар створює й змінює розклад.' });
+}
+
+function bump(gradebook: StoredGradebook): void {
+  gradebook.revision += 1;
+}
+
+function toColumnDto(gradebook: StoredGradebook, column: StoredColumn, role: GradebookRole, viewer: MockGradebookViewer): GradebookColumnDto {
+  const reason = readOnlyReason(column, role, viewer, mockNow());
+  const entryCount = [...gradebook.entries.values()].filter((e) => e.columnId === column.id).length;
+  return { ...column, writable: reason === null, readOnlyReason: reason, entryCount };
+}
+
+// ───────────────────────── Обробники ─────────────────────────
+
+export const handlers = [
+  http.get(apiPath('/me/journal/gradebooks'), ({ request }) => {
+    const semesterId = requiredParam(new URL(request.url), 'semesterId');
+    const viewer = viewerStore.get();
+    const list = [...state().gradebooks.values()]
+      .filter((g) => g.semesterId === semesterId)
+      .flatMap((g) => {
+        const role = roleOf(g, viewer);
+        // «мої» журнали: власні, заміна, куратор; усі решта — у списку адміністратора
+        return role && role !== 'ADMIN' ? [summary(g, role, viewer)] : [];
+      });
+    return HttpResponse.json(list);
+  }),
+
+  http.get(apiPath('/admin/journal/gradebooks'), ({ request }) => {
+    const url = new URL(request.url);
+    const semesterId = requiredParam(url, 'semesterId');
+    const groupId = url.searchParams.get('groupId');
+    const viewer = viewerStore.get();
+    if (!viewer.admin) return problem({ status: 403, detail: 'Список усіх журналів бачить лише адміністратор.' });
+    const list = [...state().gradebooks.values()]
+      .filter((g) => g.semesterId === semesterId && (!groupId || g.group.id === groupId))
+      .map((g) => summary(g, 'ADMIN', viewer));
+    return HttpResponse.json(list);
+  }),
+
+  http.get(apiPath('/me/journal/gradebooks/:id'), ({ params, request }) => {
+    const { gradebook, role, viewer } = access(String(params.id));
+    const etag = etagOf(gradebook, role);
+    const headers = { ETag: etag, 'Cache-Control': 'private', Vary: 'Authorization' };
+    if (request.headers.get('If-None-Match') === etag) return new HttpResponse(null, { status: 304, headers });
+    return HttpResponse.json(detail(gradebook, role, viewer), { headers });
+  }),
+
+  http.post(apiPath('/me/journal/gradebooks/:id/entries/batch'), async ({ params, request }) => {
+    const body = await readJson<GradebookEntryBatchRequest>(request);
+    return runBatch(String(params.id), body);
+  }),
+
+  http.post(apiPath('/me/journal/gradebooks/:id/columns'), async ({ params, request }) => {
+    const { gradebook, role, viewer } = access(String(params.id));
+    requireEditor(role);
+    const body = await readJson<GradebookColumnRequest>(request);
+    validateColumn(gradebook, body);
+    const sameDay = [...gradebook.columns.values()].filter((c) => c.kind !== 'LESSON' && c.date === body.date).length;
+    const column: StoredColumn = {
+      id: mockId('gradebook-column', crypto.randomUUID()),
+      kind: body.kind,
+      state: 'ACTIVE',
+      subgroupNumber: body.subgroupNumber ?? 0,
+      date: body.date,
+      pair: null,
+      startsAt: null,
+      endsAt: null,
+      title: body.title.trim(),
+      shortTitle: body.shortTitle?.trim() || null,
+      position: CUSTOM_POSITION_BASE + sameDay,
+      lesson: null,
+      movedFrom: null,
+      labelId: body.labelId ?? null,
+      countsInAverage: body.countsInAverage ?? true,
+      version: 0,
+    };
+    gradebook.columns.set(column.id, column);
+    bump(gradebook);
+    return HttpResponse.json(toColumnDto(gradebook, column, role, viewer), { status: 201 });
+  }),
+
+  http.put(apiPath('/me/journal/gradebooks/:id/columns/:columnId'), async ({ params, request }) => {
+    const { gradebook, role, viewer } = access(String(params.id));
+    requireEditor(role);
+    const current = getColumn(gradebook, String(params.columnId));
+    if (current.kind === 'LESSON') return notCustom();
+    const body = await readJson<GradebookColumnRequest>(request);
+    if (body.version !== current.version) return staleData();
+    validateColumn(gradebook, body);
+    const next: StoredColumn = {
+      ...current,
+      kind: body.kind,
+      title: body.title.trim(),
+      shortTitle: body.shortTitle?.trim() || null,
+      date: body.date,
+      subgroupNumber: body.subgroupNumber ?? current.subgroupNumber,
+      labelId: body.labelId === undefined ? current.labelId : body.labelId,
+      countsInAverage: body.countsInAverage ?? current.countsInAverage,
+      version: current.version + 1,
+    };
+    gradebook.columns.set(next.id, next);
+    bump(gradebook);
+    return HttpResponse.json(toColumnDto(gradebook, next, role, viewer));
+  }),
+
+  http.delete(apiPath('/me/journal/gradebooks/:id/columns/:columnId'), ({ params, request }) => {
+    const { gradebook, role, viewer } = access(String(params.id));
+    requireEditor(role);
+    const column = getColumn(gradebook, String(params.columnId));
+    // стовпець пари видаляє лише синхронізація; без пари (ORPHANED) — власник
+    if (column.kind === 'LESSON' && column.state === 'ACTIVE') return notCustom();
+    const url = new URL(request.url);
+    const version = url.searchParams.get('version');
+    if (version !== null && Number(version) !== column.version) return staleData();
+    const entries = [...gradebook.entries.values()].filter((e) => e.columnId === column.id);
+    if (entries.length > 0 && url.searchParams.get('withEntries') !== 'true') {
+      return problem({
+        status: 409,
+        slug: 'conflict',
+        code: 'COLUMN_HAS_ENTRIES',
+        detail: `У стовпці ${entries.length} заповнених клітинок.`,
+        extensions: { entryCount: entries.length },
+      });
+    }
+    for (const entry of entries) gradebook.entries.delete(key(entry.columnId, entry.studentId));
+    gradebook.columns.delete(column.id);
+    gradebook.log.delete(column.id);
+    bump(gradebook);
+    state().audit.push({
+      id: mockId('gradebook-audit', crypto.randomUUID()),
+      gradebookId: gradebook.id,
+      at: mockNow().toISOString(),
+      actor: role === 'ADMIN' ? 'Адміністратор' : (teacherRefById(viewer.teacherId ?? '')?.shortName ?? 'Викладач'),
+      op: 'DELETE_COLUMN',
+      columnId: column.id,
+      studentId: null,
+      before: null,
+      after: null,
+      reason: entries.length > 0 ? `Видалено разом з ${entries.length} клітинками` : null,
+      source: null,
+    });
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.get(apiPath('/me/journal/gradebooks/:id/history'), ({ params, request }) => {
+    const { gradebook, role, viewer } = access(String(params.id));
+    const url = new URL(request.url);
+    const columnId = url.searchParams.get('columnId');
+    const studentId = url.searchParams.get('studentId');
+    const visible = new Set(visibleColumns(gradebook, role, viewer).map((c) => c.id));
+    const rows = state()
+      .audit.filter((a) => a.gradebookId === gradebook.id)
+      .filter((a) => role !== 'SUBSTITUTE' || (a.columnId !== null && visible.has(a.columnId)))
+      .filter((a) => (!columnId || a.columnId === columnId) && (!studentId || a.studentId === studentId))
+      .reverse()
+      .map(({ gradebookId: _gradebookId, ...row }) => row);
+    return HttpResponse.json(paginate(rows, url, 50, 200));
+  }),
+
+  http.get(apiPath('/me/journal/gradebooks/:id/subgroups'), ({ params }) => {
+    const { gradebook } = access(String(params.id));
+    const group = findGroup(gradebook.group.id);
+    if (!group) throw notFound('Групу журналу не знайдено.');
+    return HttpResponse.json(subgroupsDto(group, gradebook.semesterId, gradebook.discipline.id));
+  }),
+
+  http.put(apiPath('/me/journal/gradebooks/:id/subgroups'), async ({ params, request }) => {
+    const { gradebook, role } = access(String(params.id));
+    requireEditor(role);
+    if (!gradebook.split) {
+      return problem({ status: 422, slug: 'business-rule', code: 'GRADEBOOK_NOT_SPLIT', detail: 'Цю дисципліну не ділять на підгрупи.' });
+    }
+    const group = findGroup(gradebook.group.id);
+    if (!group) throw notFound('Групу журналу не знайдено.');
+    const body = await readJson<SubgroupsUpdateRequest>(request);
+    const result = updateSubgroups(group, gradebook.semesterId, gradebook.discipline.id, body);
+    bump(gradebook);
+    return HttpResponse.json(result);
+  }),
+];

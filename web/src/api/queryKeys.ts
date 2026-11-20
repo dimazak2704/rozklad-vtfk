@@ -103,6 +103,25 @@ export const qk = {
     settings: () => ['admin', 'settings'] as const,
     invites: () => ['admin', 'invites'] as const,
   },
+  /** Журнал оцінок (диплом, PHASE-1-JOURNAL §7): «gradebook», бо «журнал» уже називає скасування дій. */
+  gradebook: {
+    all: ['gradebook'] as const,
+    list: (semesterId?: Uuid) => ['gradebook', 'list', clean({ semesterId })] as const,
+    adminList: (params?: Params) => ['gradebook', 'admin-list', clean(params)] as const,
+    detail: (id: Uuid) => ['gradebook', 'detail', id] as const,
+    history: (id: Uuid, params?: Params) => ['gradebook', 'history', id, clean(params)] as const,
+    subgroups: (id: Uuid) => ['gradebook', 'subgroups', id] as const,
+  },
+  /** Контингент: студенти, членство в групах, поділ на підгрупи. */
+  contingent: {
+    all: ['contingent'] as const,
+    students: (params?: Params) => ['contingent', 'students', clean(params)] as const,
+    student: (id: Uuid) => ['contingent', 'student', id] as const,
+    groupStudents: (groupId: Uuid, date?: IsoDate) => ['contingent', 'group-students', groupId, clean({ date })] as const,
+    memberships: (studentId: Uuid) => ['contingent', 'memberships', studentId] as const,
+    subgroups: (groupId: Uuid, semesterId: Uuid, disciplineId?: Uuid | null) =>
+      ['contingent', 'subgroups', groupId, semesterId, clean({ disciplineId: disciplineId ?? undefined })] as const,
+  },
   importer: {
     all: ['importer'] as const,
     jobs: (params?: Params) => ['importer', 'jobs', clean(params)] as const,

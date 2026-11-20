@@ -1,4 +1,4 @@
-import type { Conflict, FieldErrorDto, LoadProblemDto, ProblemDetail } from './types';
+import type { Conflict, FieldErrorDto, GradebookEntryOpResult, LoadProblemDto, ProblemDetail } from './types';
 
 export type ApiErrorKind = 'http' | 'network' | 'timeout' | 'aborted' | 'parse';
 
@@ -33,6 +33,13 @@ export const PROBLEM_CODE_MESSAGES: Readonly<Record<string, string>> = {
   'email-not-verified': 'Вашу адресу ще не підтверджено: увійдіть один раз через Google, і листи почнуть приходити.',
   'email-disabled': 'Сервер поки не надсилає листи: пошту на ньому не налаштовано.',
   'email-kind-not-allowed': 'Цей вид листів вам не надсилається або його не можна вимкнути.',
+  // журнал оцінок (PHASE-1-JOURNAL §5)
+  JOURNAL_NOT_OWNER: 'Цей журнал ви можете лише переглядати.',
+  GRADEBOOK_BATCH_REJECTED: 'Нічого не збережено: частину клітинок записати не можна. Вони позначені в журналі.',
+  COLUMN_HAS_ENTRIES: 'У стовпці є оцінки. Підтвердьте, що видаляєте його разом з ними.',
+  COLUMN_NOT_CUSTOM: 'Стовпці пар створює розклад: їх не можна додати чи змінити вручну.',
+  MEMBERSHIP_OVERLAP: 'Студент у цей час уже в іншій групі. Спершу закрийте попереднє членство.',
+  STUDENT_HAS_DATA: 'Студента не можна видалити: у нього є членство в групах або оцінки.',
 };
 
 /** Повідомлення 409 для оптимістичного блокування (`stale-data`): хтось інший змінив запис раніше. */
@@ -62,6 +69,8 @@ export interface ApiErrorInit {
   publicHistoryFrom?: string;
   /** З 422 `GENERATION_LOAD_EXCEEDS_SLOTS`: що саме не вміщується в сітку занять. */
   problems?: LoadProblemDto[];
+  /** З 422 `GRADEBOOK_BATCH_REJECTED`: результат кожної дії атомарного пакета журналу. */
+  batchResults?: GradebookEntryOpResult[];
   cause?: unknown;
 }
 
@@ -78,6 +87,7 @@ export class ApiError extends Error {
   readonly requestId: string | undefined;
   readonly publicHistoryFrom: string | undefined;
   readonly problems: LoadProblemDto[];
+  readonly batchResults: GradebookEntryOpResult[];
 
   constructor(init: ApiErrorInit) {
     const kind = init.kind ?? 'http';
@@ -96,6 +106,7 @@ export class ApiError extends Error {
     this.requestId = init.requestId;
     this.publicHistoryFrom = init.publicHistoryFrom;
     this.problems = init.problems ?? [];
+    this.batchResults = init.batchResults ?? [];
   }
 
   get isValidation(): boolean {
@@ -160,6 +171,12 @@ function isLoadProblem(value: unknown): value is LoadProblemDto {
   return typeof row.label === 'string' && typeof row.message === 'string';
 }
 
+function isOpResult(value: unknown): value is GradebookEntryOpResult {
+  if (typeof value !== 'object' || value === null) return false;
+  const row = value as Partial<GradebookEntryOpResult>;
+  return typeof row.opId === 'string' && typeof row.status === 'string';
+}
+
 /** Будує ApiError з HTTP-відповіді (problem+json, json або порожнє тіло). */
 export async function errorFromResponse(response: Response): Promise<ApiError> {
   const headerRequestId = response.headers.get('X-Request-Id') ?? undefined;
@@ -184,6 +201,7 @@ export async function errorFromResponse(response: Response): Promise<ApiError> {
     requestId: headerRequestId ?? (typeof problem.requestId === 'string' ? problem.requestId : undefined),
     publicHistoryFrom: typeof problem.publicHistoryFrom === 'string' ? problem.publicHistoryFrom : undefined,
     problems: Array.isArray(problem.problems) ? problem.problems.filter(isLoadProblem) : [],
+    batchResults: Array.isArray(problem.results) ? problem.results.filter(isOpResult) : [],
   });
 }
 

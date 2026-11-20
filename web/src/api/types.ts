@@ -178,6 +178,8 @@ export interface ProblemDetail {
   publicHistoryFrom?: IsoDate;
   /** Лише в 422 `GENERATION_LOAD_EXCEEDS_SLOTS` (genfix §3.6): що саме не вміщується в сітку. */
   problems?: LoadProblemDto[];
+  /** Лише в 422 `GRADEBOOK_BATCH_REJECTED` (атомарний пакет журналу): результат кожної дії. */
+  results?: GradebookEntryOpResult[];
 }
 
 export interface PageQuery {
@@ -1932,6 +1934,466 @@ export interface EmailDeliveryDto {
 }
 
 export type DocumentFormat = 'docx' | 'pdf' | 'png';
+
+// ───────────────────────── Диплом: контингент і журнал оцінок ─────────────────────────
+//
+// docs/diploma/PHASE-1-JOURNAL.md §5 і §11 (§11 обовʼязковий). Бекенд пишеться паралельно, тож увесь блок —
+// @inferred з дизайну: розбіжність з реальним API записуйте в docs/CHANGELOG-CONTRACTS.md і виправляйте тут.
+// У коді вебу — слово «gradebook», не «journal» (§11.12): «Журнал дій» — це скасування дій (lib/undo).
+
+/** Фінансування навчання (датоване: переведення змінює базу рейтингу, §11.10). */
+export type StudentFunding = 'REGIONAL_ORDER' | 'CONTRACT' | 'OTHER';
+
+/**
+ * Стан студента виводиться з історії членства (§11.10), окремого стовпця немає: відкрите членство — STUDYING,
+ * закрите з LEAVE — ACADEMIC_LEAVE, з EXPEL — EXPELLED, з GRADUATE — GRADUATED, інакше NOT_ENROLLED.
+ */
+export type StudentStatus = 'STUDYING' | 'ACADEMIC_LEAVE' | 'EXPELLED' | 'GRADUATED' | 'NOT_ENROLLED';
+
+/** Чому почалося членство в групі. */
+export type MembershipReason = 'ENROLL' | 'TRANSFER' | 'PROMOTION' | 'RETURN';
+/** Чому членство закрито: переведення, наступний курс, академвідпустка, відрахування, випуск. */
+export type MembershipEndReason = 'TRANSFER' | 'PROMOTION' | 'LEAVE' | 'EXPEL' | 'GRADUATE';
+
+/** Студент у списках журналу: ПІБ і коротке «Прізвище І. Б.». */
+export interface StudentRef {
+  id: Uuid;
+  lastName: string;
+  firstName: string;
+  middleName: Nullable<string>;
+  /** «Коваленко О. П.» */
+  shortName: string;
+}
+
+/** GET /api/admin/students (Page) і /api/admin/groups/{id}/students. */
+export interface StudentDto extends StudentRef {
+  recordBookNo: Nullable<string>;
+  email: Nullable<string>;
+  /** Поточне фінансування (останній запис `student_funding`). */
+  funding: Nullable<StudentFunding>;
+  /** Група з відкритого членства; null — зараз ні в якій групі. */
+  group: Nullable<GroupRef>;
+  status: StudentStatus;
+  enrolledOn: Nullable<IsoDate>;
+  needsReview: boolean;
+  note: Nullable<string>;
+  version: number;
+}
+
+/** POST /api/admin/students, PUT /api/admin/students/{id} (з `version`). */
+export interface StudentRequest {
+  lastName: string;
+  firstName: string;
+  middleName?: Nullable<string>;
+  recordBookNo?: Nullable<string>;
+  email?: Nullable<string>;
+  funding?: Nullable<StudentFunding>;
+  /** З якої дати діє `funding` (типово — сьогодні). */
+  fundingFrom?: Nullable<IsoDate>;
+  enrolledOn?: Nullable<IsoDate>;
+  needsReview?: boolean;
+  note?: Nullable<string>;
+  version?: number;
+}
+
+/** Членство в групі: інтервал дат, `validTo` null — досі в групі. */
+export interface MembershipDto {
+  id: Uuid;
+  studentId: Uuid;
+  group: GroupRef;
+  validFrom: IsoDate;
+  validTo: Nullable<IsoDate>;
+  reason: MembershipReason;
+  endReason: Nullable<MembershipEndReason>;
+  /** Номер наказу, як надруковано. */
+  orderRef: Nullable<string>;
+  version: number;
+}
+
+/**
+ * POST /api/admin/students/{id}/memberships. Перетин з іншим членством — 422 `MEMBERSHIP_OVERLAP`
+ * (сервер перевіряє під блокуванням студента, §3).
+ */
+export interface MembershipRequest {
+  groupId: Uuid;
+  validFrom: IsoDate;
+  validTo?: Nullable<IsoDate>;
+  reason: MembershipReason;
+  orderRef?: Nullable<string>;
+}
+
+/** PUT /api/admin/students/{id}/memberships/{membershipId}: закрити чи виправити членство. */
+export interface MembershipUpdateRequest {
+  validFrom: IsoDate;
+  validTo: Nullable<IsoDate>;
+  endReason: Nullable<MembershipEndReason>;
+  orderRef?: Nullable<string>;
+  version: number;
+}
+
+/**
+ * POST /api/admin/students/bulk?dryRun=true|false — вставка з таблиці (TSV). Рядок: «ПІБ» однією клітинкою
+ * або «Прізвище ⇥ Імʼя ⇥ По батькові», далі необовʼязкові «№ заліковки ⇥ e-mail». Рядок заголовка пропускається.
+ */
+export interface BulkStudentsRequest {
+  groupId: Uuid;
+  /** З якої дати студенти в групі. */
+  validFrom: IsoDate;
+  /** Чому почалося членство (типово ENROLL). */
+  reason?: MembershipReason;
+  tsv: string;
+}
+
+/** CREATE — новий студент; UPDATE — знайдено за № заліковки, змінено дані; SKIP — уже в групі без змін. */
+export type BulkRowAction = 'CREATE' | 'UPDATE' | 'SKIP' | 'ERROR';
+
+export interface BulkStudentRowDto {
+  /** Номер рядка у вставленому тексті, з 1. */
+  line: number;
+  action: BulkRowAction;
+  lastName: Nullable<string>;
+  firstName: Nullable<string>;
+  middleName: Nullable<string>;
+  recordBookNo: Nullable<string>;
+  email: Nullable<string>;
+  /** Наявний студент (UPDATE, SKIP) або створений (CREATE, лише коли не dryRun). */
+  studentId: Nullable<Uuid>;
+  errors: string[];
+}
+
+/** Результат вставки. Якщо хоч один рядок з ERROR, сервер нічого не зберігає (`applied: false`). */
+export interface BulkStudentsResultDto {
+  dryRun: boolean;
+  /** Чи щось збережено: false для dryRun і коли є рядки з ERROR. */
+  applied: boolean;
+  created: number;
+  updated: number;
+  skipped: number;
+  errorCount: number;
+  rows: BulkStudentRowDto[];
+}
+
+/** Запис поділу на підгрупи з датами (§11.1: студент може перейти посеред семестру, історія лишається). */
+export interface SubgroupAssignmentDto {
+  studentId: Uuid;
+  /** null — типовий поділ для всіх поділених дисциплін групи. */
+  disciplineId: Nullable<Uuid>;
+  subgroupNumber: number;
+  validFrom: IsoDate;
+  validTo: Nullable<IsoDate>;
+}
+
+/**
+ * GET /api/admin/groups/{id}/subgroup-assignments?semesterId[&disciplineId] і GET /api/me/journal/gradebooks/{id}/subgroups:
+ * поділ групи в семестрі. `subgroups` — номери з каталогу групи; `assignments` — уся історія для `disciplineId`.
+ */
+export interface GroupSubgroupsDto {
+  semesterId: Uuid;
+  group: GroupRef;
+  /** Дисципліна (поділ саме для неї) або null — типовий поділ. */
+  disciplineId: Nullable<Uuid>;
+  subgroups: number[];
+  assignments: SubgroupAssignmentDto[];
+  version: number;
+}
+
+/**
+ * PUT поділу: з `effectiveFrom` діє новий номер для кожного переліченого студента; попередній запис
+ * закривається днем раніше. Студента без рядка поділ не зачіпає. 409 `stale-data` — застаріла `version`.
+ */
+export interface SubgroupsUpdateRequest {
+  disciplineId?: Nullable<Uuid>;
+  effectiveFrom: IsoDate;
+  assignments: Array<{ studentId: Uuid; subgroupNumber: number }>;
+  version: number;
+}
+
+/** Хто я в журналі (§11.2): власник, заміна на своїй парі, куратор (лише читання), адміністратор. */
+export type GradebookRole = 'OWNER' | 'SUBSTITUTE' | 'CURATOR' | 'ADMIN';
+
+/** Вид стовпця: LESSON — з пари розкладу; решта — власні стовпці викладача. */
+export type GradebookColumnKind = 'LESSON' | 'CONTROL_PERIOD' | 'MODULE' | 'CONTROL' | 'LAB' | 'COURSE_PROJECT' | 'OTHER';
+
+/** ORPHANED — пари вже немає, а дані є: лише читання, «Перенести на іншу пару» чи «Видалити». */
+export type GradebookColumnState = 'ACTIVE' | 'ORPHANED' | 'HIDDEN';
+
+/** Звідки пара стовпця: з шаблону розкладу чи з розпорядження (заміна, додаткова, перенесення). */
+export type GradebookLessonOrigin = 'TEMPLATE' | 'CHANGE';
+
+/** Звідки запис клітинки (аудит): сітка, вставка діапазону, телефон, офлайн-черга. */
+export type GradebookEntrySource = 'GRID' | 'PASTE' | 'PHONE' | 'OFFLINE_SYNC';
+
+/** Як позначка рахується в середньому: не рахується, як 0, як `numericValue`. */
+export type MarkAverageMode = 'IGNORE' | 'ZERO' | 'VALUE';
+export type DictionaryScope = 'COLLEGE' | 'TEACHER';
+export type GradebookLabelTarget = 'STUDENT' | 'CELL' | 'COLUMN';
+/** Колір довідника — назва тону дизайн-системи (як `BadgeTone`), не hex (§3). */
+export type GradebookColorToken = 'neutral' | 'accent' | 'change' | 'cancel' | 'add' | 'room' | 'danger';
+
+/** Рядок списку журналів: GET /api/me/journal/gradebooks?semesterId і /api/admin/journal/gradebooks. */
+export interface GradebookSummaryDto {
+  id: Uuid;
+  semesterId: Uuid;
+  group: GroupRef;
+  discipline: DisciplineRef;
+  /** Власники (викладачі з навантаження й розкладу), за абеткою. */
+  teachers: TeacherRef[];
+  role: GradebookRole;
+  /** Чи дисципліну ділять на підгрупи; тоді `subgroups` — номери підгруп у стовпцях. */
+  split: boolean;
+  subgroups: number[];
+  studentCount: number;
+  columnCount: number;
+  /** Скільки стовпців без пари, але з даними: потребують рішення власника. */
+  orphanedCount: number;
+  lastEntryAt: Nullable<IsoInstant>;
+  revision: number;
+}
+
+/** Період у підгрупі студента всередині журналу. */
+export interface GradebookSubgroupSpan {
+  number: number;
+  validFrom: IsoDate;
+  validTo: Nullable<IsoDate>;
+}
+
+/**
+ * Рядок студента в журналі. Клітинка поза `memberFrom..memberTo` чи поза підгрупою стовпця — «не для цієї
+ * підгрупи / не в групі»: сіра, без запису (§11.1).
+ */
+export interface GradebookStudentDto {
+  student: StudentRef;
+  /** Номер у списку (за абеткою, з 1). */
+  position: number;
+  memberFrom: IsoDate;
+  memberTo: Nullable<IsoDate>;
+  status: StudentStatus;
+  /** Порожньо, коли дисципліну не ділять. */
+  subgroups: GradebookSubgroupSpan[];
+}
+
+/** Пара стовпця LESSON: знімок на момент синхронізації. */
+export interface GradebookLessonSnapshot {
+  /** null — пари вже немає (ORPHANED). */
+  lessonId: Nullable<Uuid>;
+  origin: GradebookLessonOrigin;
+  lessonKind: LessonKind;
+  teacher: Nullable<TeacherRef>;
+  online: boolean;
+  changeId: Nullable<Uuid>;
+  changeKind: Nullable<ChangeKind>;
+}
+
+export interface GradebookColumnDto {
+  id: Uuid;
+  kind: GradebookColumnKind;
+  state: GradebookColumnState;
+  /** 0 — уся група; 1..n — підгрупа (§11.1). */
+  subgroupNumber: number;
+  /** Дата пари (LESSON) або дата, біля якої стоїть власний стовпець. */
+  date: IsoDate;
+  /** Пара (лише LESSON). */
+  pair: Nullable<number>;
+  startsAt: Nullable<IsoTime>;
+  endsAt: Nullable<IsoTime>;
+  /** Назва власного стовпця («Модуль 1»); для LESSON — null. */
+  title: Nullable<string>;
+  shortTitle: Nullable<string>;
+  /** Порядок серед стовпців однієї дати: LESSON — номер пари, власні — після пар дня. */
+  position: number;
+  lesson: Nullable<GradebookLessonSnapshot>;
+  /** Звідки перенесено стовпець разом з даними (SWAP, перенесена пара, §11.3). */
+  movedFrom: Nullable<{ date: IsoDate; pair: number }>;
+  labelId: Nullable<Uuid>;
+  countsInAverage: boolean;
+  /** Чи можу я зараз писати в цей стовпець (роль, стан, пара почалася, строк заміни). */
+  writable: boolean;
+  /** Чому не можна писати: `PAIR_NOT_STARTED`, `COLUMN_ORPHANED`, `READ_ONLY_ROLE`, `SUBSTITUTE_EXPIRED`. */
+  readOnlyReason: Nullable<string>;
+  entryCount: number;
+  version: number;
+}
+
+/** Клітинка (розріджено: лише заповнені). Оцінка й позначка можуть стояти разом («5 в»). */
+export interface GradebookEntryDto {
+  id: Uuid;
+  columnId: Uuid;
+  studentId: Uuid;
+  grade: Nullable<number>;
+  markId: Nullable<Uuid>;
+  comment: Nullable<string>;
+  labelId: Nullable<Uuid>;
+  /** Причина ручного значення КП (лише CONTROL_PERIOD). */
+  overrideReason: Nullable<string>;
+  version: number;
+  updatedAt: IsoInstant;
+  /** Хто змінив востаннє: «Кренцін М. Д.» або «Адміністратор». */
+  updatedBy: Nullable<string>;
+}
+
+export interface GradebookMarkDto {
+  id: Uuid;
+  scope: DictionaryScope;
+  code: string;
+  meaning: string;
+  /** Пропуск: рахує години пари (або `absenceHours`). */
+  absence: boolean;
+  absenceHours: Nullable<number>;
+  averageMode: MarkAverageMode;
+  numericValue: Nullable<number>;
+  colorToken: Nullable<GradebookColorToken>;
+  builtin: boolean;
+  active: boolean;
+  position: number;
+  version: number;
+}
+
+export interface GradebookLabelDto {
+  id: Uuid;
+  scope: DictionaryScope;
+  target: GradebookLabelTarget;
+  name: string;
+  /** Що означає мітка — це легенда, тому поле обовʼязкове. */
+  meaning: string;
+  colorToken: Nullable<GradebookColorToken>;
+  active: boolean;
+  position: number;
+  version: number;
+}
+
+/** Мітка студента: `gradebookId` null — у всіх журналах групи. */
+export interface GradebookStudentLabelDto {
+  id: Uuid;
+  studentId: Uuid;
+  labelId: Uuid;
+  gradebookId: Nullable<Uuid>;
+  validFrom: IsoDate;
+  validTo: Nullable<IsoDate>;
+  version: number;
+}
+
+/** Запис про пару: тема, вид, години (редагування — фаза 1b; у журналі вже читається). */
+export interface GradebookLessonLogDto {
+  columnId: Uuid;
+  topicShort: Nullable<string>;
+  topicFull: Nullable<string>;
+  kind: Nullable<LessonKind>;
+  hours: Nullable<number>;
+  version: number;
+}
+
+/**
+ * GET /api/me/journal/gradebooks/{id}: увесь журнал одним запитом. `ETag: "r<revision>"`;
+ * з `If-None-Match` — 304. SUBSTITUTE бачить лише список студентів і свої стовпці.
+ */
+export interface GradebookDto {
+  gradebook: GradebookSummaryDto;
+  students: GradebookStudentDto[];
+  columns: GradebookColumnDto[];
+  entries: GradebookEntryDto[];
+  log: GradebookLessonLogDto[];
+  /** Видимі мені позначки: коледжу й мої. */
+  marks: GradebookMarkDto[];
+  labels: GradebookLabelDto[];
+  studentLabels: GradebookStudentLabelDto[];
+  /** Запис від ADMIN потребує причини (`reason` у пакеті), її пише аудит. */
+  writeNeedsReason: boolean;
+  revision: number;
+}
+
+/**
+ * Одна дія над клітинкою. Відсутнє поле не змінюється; `null` — очистити поле; `clear: true` — видалити
+ * клітинку цілком. `baseVersion` — версія, яку бачив клієнт (null — клітинки ще не було; не передано — без
+ * перевірки); розбіжність → CONFLICT.
+ */
+export interface GradebookEntryOp {
+  /** `crypto.randomUUID()`: повтор того самого `opId` повертає DUPLICATE з першим результатом. */
+  opId: Uuid;
+  columnId: Uuid;
+  studentId: Uuid;
+  baseVersion?: Nullable<number>;
+  grade?: Nullable<number>;
+  markCode?: Nullable<string>;
+  comment?: Nullable<string>;
+  labelId?: Nullable<Uuid>;
+  overrideReason?: Nullable<string>;
+  clear?: boolean;
+}
+
+/**
+ * POST /api/me/journal/gradebooks/{id}/entries/batch, не більше 500 дій. `atomic: true` (вставка): будь-яка
+ * відмова чи конфлікт відкочує все — 422 `GRADEBOOK_BATCH_REJECTED` з `results`. `atomic: false` (офлайн-черга):
+ * кожна дія окремо. `reason` обовʼязкова для ADMIN.
+ */
+export interface GradebookEntryBatchRequest {
+  atomic: boolean;
+  source: GradebookEntrySource;
+  reason?: Nullable<string>;
+  ops: GradebookEntryOp[];
+}
+
+export type GradebookOpStatus = 'APPLIED' | 'DUPLICATE' | 'CONFLICT' | 'REJECTED';
+
+/** Код і пояснення відмови однієї дії (коди — §5 «Errors»). */
+export interface GradebookOpProblem {
+  code: string;
+  detail: string;
+}
+
+export interface GradebookEntryOpResult {
+  opId: Uuid;
+  status: GradebookOpStatus;
+  /** Клітинка після дії (APPLIED, DUPLICATE); null — клітинку видалено. */
+  entry?: Nullable<GradebookEntryDto>;
+  /** CONFLICT: що зараз на сервері (null — клітинки немає), щоб показати обидва значення. */
+  current?: Nullable<GradebookEntryDto>;
+  problem?: Nullable<GradebookOpProblem>;
+}
+
+export interface GradebookEntryBatchResponse {
+  /** Ревізія журналу після пакета (не змінюється, якщо нічого не застосовано). */
+  revision: number;
+  results: GradebookEntryOpResult[];
+}
+
+/** POST /api/me/journal/gradebooks/{id}/columns і PUT …/columns/{columnId} — власний стовпець (не LESSON). */
+export interface GradebookColumnRequest {
+  kind: Exclude<GradebookColumnKind, 'LESSON'>;
+  title: string;
+  shortTitle?: Nullable<string>;
+  date: IsoDate;
+  subgroupNumber?: number;
+  labelId?: Nullable<Uuid>;
+  countsInAverage?: boolean;
+  /** Лише PUT. */
+  version?: number;
+}
+
+/** Що змінила дія аудиту (§11.9). */
+export type GradebookAuditOp = 'CREATE' | 'UPDATE' | 'DELETE' | 'MOVE' | 'DELETE_COLUMN' | 'CONFIG';
+
+/** Значення клітинки в аудиті («до» і «після»). */
+export interface GradebookEntrySnapshot {
+  grade: Nullable<number>;
+  markCode: Nullable<string>;
+  comment: Nullable<string>;
+  labelId: Nullable<Uuid>;
+  overrideReason: Nullable<string>;
+}
+
+/** GET /api/me/journal/gradebooks/{id}/history?columnId&studentId&page&size — Page, нові спершу. */
+export interface GradebookAuditDto {
+  id: Uuid;
+  at: IsoInstant;
+  actor: string;
+  op: GradebookAuditOp;
+  columnId: Nullable<Uuid>;
+  studentId: Nullable<Uuid>;
+  before: Nullable<GradebookEntrySnapshot>;
+  after: Nullable<GradebookEntrySnapshot>;
+  reason: Nullable<string>;
+  source: Nullable<GradebookEntrySource>;
+}
 
 // ───────────────────────── SSE: GET /api/events/stream ─────────────────────────
 

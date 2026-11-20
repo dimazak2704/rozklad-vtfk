@@ -6,3 +6,4 @@ export * from './catalog';
 export * from './calendar';
 export * from './timetable';
 export * from './schedule';
+export * from './students';

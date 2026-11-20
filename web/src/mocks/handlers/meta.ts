@@ -78,6 +78,11 @@ function mockStandOffset(): number | null {
   return storedStand.offsetMs;
 }
 
+/** Момент мок-сервера: зі зсувом стенда, якщо його задано (`setMockStandTime`). */
+export function mockNow(): Date {
+  return new Date(Date.now() + (mockStandOffset() ?? 0));
+}
+
 /** GET /api/public/meta на момент мок-сервера: зі зсувом стенда, якщо його задано. */
 export function publicMetaNow(): PublicMetaDto {
   const offset = mockStandOffset();
