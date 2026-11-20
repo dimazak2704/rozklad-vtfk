@@ -15,8 +15,12 @@ BEGIN
                  FROM account_role r
                 WHERE r.account_id = NEW.account_id
                   AND r.role <> NEW.role
-                  AND (r.role = 'STUDENT' OR NEW.role = 'STUDENT')) THEN
-        RAISE EXCEPTION 'account % cannot combine STUDENT with a staff role', NEW.account_id
+                  AND (r.role = 'STUDENT' OR NEW.role = 'STUDENT')
+                  -- UPDATE: старе значення цього ж рядка не рахується
+                  AND NOT (TG_OP = 'UPDATE' AND r.account_id = OLD.account_id AND r.role = OLD.role)) THEN
+        -- назва обмеження в тексті: застосунок розпізнає відмову за повідомленням, як і для унікальних індексів
+        RAISE EXCEPTION 'ck_account_role_combination: account % cannot combine STUDENT with a staff role',
+            NEW.account_id
             USING ERRCODE = 'check_violation', CONSTRAINT = 'ck_account_role_combination';
     END IF;
     RETURN NEW;
