@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
 import ua.vtc.rozklad.notification.binding.ChatBindings;
 import ua.vtc.rozklad.notification.bot.BotUpdate.ChatMessage;
+import ua.vtc.rozklad.notification.bot.menu.BotMenu;
 import ua.vtc.rozklad.notification.config.TelegramProperties;
 import ua.vtc.rozklad.notification.shared.ChatIds;
 import ua.vtc.rozklad.notification.telegram.TelegramApiFailure;
@@ -35,9 +36,10 @@ public class GroupChats {
     private final ChatBindings bindings;
     private final ChatAdmins admins;
     private final TelegramProperties telegram;
+    private final BotMenu menu;
 
     public GroupChats(ChatAccess access, BotReplies replies, ScheduleViews views, BindingFlow binding,
-                      ChatBindings bindings, ChatAdmins admins, TelegramProperties telegram) {
+                      ChatBindings bindings, ChatAdmins admins, TelegramProperties telegram, BotMenu menu) {
         this.access = access;
         this.replies = replies;
         this.views = views;
@@ -45,11 +47,19 @@ public class GroupChats {
         this.bindings = bindings;
         this.admins = admins;
         this.telegram = telegram;
+        this.menu = menu;
     }
 
     public void onMessage(ChatMessage message) {
         Optional<Command> parsed = Command.parse(message.text());
-        if (parsed.isEmpty() || !parsed.get().addressedTo(telegram.botUsername())) {
+        if (parsed.isEmpty()) {
+            // the exact text of a menu button typed here: a group never gets a person's data, only the hint
+            if (menu.matchLabel(message.text()).isPresent() && access.mayTalkTo(message.chat().id())) {
+                replies.send(message.chat().id(), BotMenu.PRIVATE_ONLY, null);
+            }
+            return;
+        }
+        if (!parsed.get().addressedTo(telegram.botUsername())) {
             return;
         }
         Command command = parsed.get();
@@ -71,6 +81,10 @@ public class GroupChats {
             case "rozklad_off" -> switchDigest(message, false);
             case "help" -> replies.send(chatId, BotTexts.groupHelp(), null);
             default -> {
+                if (menu.match(command).isPresent()) {
+                    // особисті меню («Мої оцінки») — лише в особистому чаті з ботом
+                    replies.send(chatId, BotMenu.PRIVATE_ONLY, null);
+                }
                 // інші команди в групі не наші — мовчимо, щоб не заважати розмові
             }
         }

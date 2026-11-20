@@ -24,6 +24,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import ua.vtc.rozklad.notification.config.TokenRoles;
 import ua.vtc.rozklad.notification.core.CoreDtos.MailRecipient;
+import ua.vtc.rozklad.notification.preference.NotificationPreference;
 import ua.vtc.rozklad.notification.support.CoreFixtures;
 import ua.vtc.rozklad.notification.support.IntegrationTest;
 
@@ -147,7 +148,7 @@ class EmailPreferencesApiIT extends IntegrationTest {
                 .andExpect(jsonPath("$.kinds[?(@.kind == 'ORDER_TEACHER')].enabled").value(hasItem(true)))
                 .andExpect(jsonPath("$.kinds[?(@.kind == 'SUBSTITUTION_REQUEST')].enabled").value(hasItem(true)));
         // while letters were off nothing went out, the choice is what it was
-        EmailPreference saved = preferences.of(TEACHER);
+        NotificationPreference saved = preferences.of(TEACHER);
         assertThat(saved.allows(EmailKind.ORDER_TEACHER)).isTrue();
         assertThat(saved.allows(EmailKind.SUBSTITUTION_NOTICE)).isFalse();
     }

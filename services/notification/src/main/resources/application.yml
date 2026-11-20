@@ -116,6 +116,9 @@ app:
     webhook-url: ${TELEGRAM_WEBHOOK_URL:}
     # BOUND_ONLY: бот пише лише в чат власника та в чати, прив'язані через систему; OPEN — усім
     access: ${TELEGRAM_ACCESS:BOUND_ONLY}
+    # id чатів через кому, куди бот узагалі може писати (ROADMAP диплома §5.6); порожньо — без обмежень (прод).
+    # Дипломний стенд лишає тут лише особистий чат власника й тестову групу: інші чати не отримують нічого
+    chat-allowlist: ${TELEGRAM_CHAT_ALLOWLIST:}
   office:
     soffice-path: ${SOFFICE_PATH:}
   delivery:

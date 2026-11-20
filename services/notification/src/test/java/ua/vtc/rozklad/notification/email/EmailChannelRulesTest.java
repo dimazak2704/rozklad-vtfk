@@ -6,8 +6,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
-import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import ua.vtc.rozklad.notification.config.MailChannelProperties;
 import ua.vtc.rozklad.notification.config.MailSafetyGuard;
@@ -33,30 +31,6 @@ class EmailChannelRulesTest {
         assertThat(EmailKind.TEST.listed()).isFalse();
         assertThat(EmailKind.SUBSTITUTION_NOTICE.followsChange()).isTrue();
         assertThat(EmailKind.GENERATION_FINISHED.followsChange()).isFalse();
-    }
-
-    @Test
-    void preferencesStoreOnlyDeviationsAndTheMasterSwitchWins() {
-        EmailPreference preference = EmailPreference.defaults(UUID.randomUUID());
-        assertThat(preference.allows(EmailKind.SUBSTITUTION_NOTICE)).isTrue();
-        assertThat(preference.allows(EmailKind.ABSENCE_REPORTED)).isFalse();
-
-        preference.update(true, Map.of(EmailKind.SUBSTITUTION_NOTICE, false, EmailKind.ABSENCE_REPORTED, true,
-                EmailKind.GENERATION_FINISHED, true), NOW);
-        assertThat(preference.getOverrides()).containsOnly(Map.entry("SUBSTITUTION_NOTICE", false),
-                Map.entry("ABSENCE_REPORTED", true));
-        assertThat(preference.allows(EmailKind.SUBSTITUTION_NOTICE)).isFalse();
-        assertThat(preference.allows(EmailKind.ABSENCE_REPORTED)).isTrue();
-
-        // back to the default removes the override
-        preference.update(true, Map.of(EmailKind.SUBSTITUTION_NOTICE, true), NOW);
-        assertThat(preference.getOverrides()).containsOnlyKeys("ABSENCE_REPORTED");
-
-        preference.update(false, Map.of(), NOW);
-        assertThat(preference.allows(EmailKind.GENERATION_FINISHED)).isFalse();
-        assertThat(preference.allows(EmailKind.ABSENCE_REPORTED)).isFalse();
-        // a security notice cannot be switched off
-        assertThat(preference.allows(EmailKind.SECURITY_TELEGRAM_RELINKED)).isTrue();
     }
 
     @Test

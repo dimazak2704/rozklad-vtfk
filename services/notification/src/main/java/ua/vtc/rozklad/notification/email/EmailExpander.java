@@ -28,6 +28,7 @@ import ua.vtc.rozklad.notification.core.UpstreamUnavailableException;
 import ua.vtc.rozklad.notification.email.EmailMessage.Recipient;
 import ua.vtc.rozklad.notification.email.EmailRetryPolicy.Decision;
 import ua.vtc.rozklad.notification.email.MailModels.MailModel;
+import ua.vtc.rozklad.notification.preference.NotificationPreference;
 
 /**
  * Step one of the worker: turns due intents into letters. It asks core who the people are (cached), keeps those
@@ -154,7 +155,8 @@ public class EmailExpander {
             count("no_address");
             return new Selection(targets, skipped, Map.of());
         }
-        Map<UUID, EmailPreference> settings = preferences.of(people.stream().map(MailRecipient::accountId).toList());
+        Map<UUID, NotificationPreference> settings =
+                preferences.of(people.stream().map(MailRecipient::accountId).toList());
         for (MailRecipient person : people) {
             MailAddresses.Verification address = MailAddresses.verify(person.email(), person.googleLinked(),
                     properties.trustedDomains());
@@ -272,7 +274,8 @@ public class EmailExpander {
         meters.counter("notification.emails", "outcome", outcome).increment();
     }
 
-    private record Selection(List<Recipient> targets, List<String> skipped, Map<UUID, EmailPreference> settings) {
+    private record Selection(List<Recipient> targets, List<String> skipped,
+                             Map<UUID, NotificationPreference> settings) {
     }
 
     private record Settled(Optional<EmailKind> kind, List<EmailMessage> waiting) {

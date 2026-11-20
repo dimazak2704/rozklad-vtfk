@@ -22,6 +22,7 @@ import ua.vtc.rozklad.notification.config.TelegramProperties;
 import ua.vtc.rozklad.notification.delivery.MediaResolver.MediaUnavailableException;
 import ua.vtc.rozklad.notification.delivery.RetryPolicy.Decision;
 import ua.vtc.rozklad.notification.shared.ChatIds;
+import ua.vtc.rozklad.notification.telegram.ChatAllowlist;
 import ua.vtc.rozklad.notification.telegram.TelegramApiFailure;
 
 /**
@@ -35,6 +36,8 @@ public class DeliveryWorker implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(DeliveryWorker.class);
     private static final Duration MAX_SYNC_WAIT = Duration.ofSeconds(3);
+    static final String NOT_ALLOWLISTED =
+            "Чат не входить до списку дозволених чатів стенду (TELEGRAM_CHAT_ALLOWLIST).";
 
     private final DeliveryRecorder recorder;
     private final MessageSender sender;
@@ -46,12 +49,13 @@ public class DeliveryWorker implements SmartLifecycle {
     private final Clock clock;
     private final MeterRegistry meters;
     private final ObjectProvider<OutboundRelevance> relevance;
+    private final ChatAllowlist allowlist;
     private ScheduledExecutorService executor;
 
     public DeliveryWorker(DeliveryRecorder recorder, MessageSender sender, RateLimiter limiter,
                           RetryPolicy retryPolicy, ChatBindings bindings, DeliveryProperties properties,
                           TelegramProperties telegram, Clock clock, MeterRegistry meters,
-                          ObjectProvider<OutboundRelevance> relevance) {
+                          ObjectProvider<OutboundRelevance> relevance, ChatAllowlist allowlist) {
         this.recorder = recorder;
         this.sender = sender;
         this.limiter = limiter;
@@ -62,6 +66,7 @@ public class DeliveryWorker implements SmartLifecycle {
         this.clock = StandClock.real(clock); // real time, not the stand time
         this.meters = meters;
         this.relevance = relevance;
+        this.allowlist = allowlist;
     }
 
     /** One poll: claims a batch and processes it. @return number of claimed messages */
@@ -96,13 +101,35 @@ public class DeliveryWorker implements SmartLifecycle {
             count("stale");
             return;
         }
+        if (!allowlist.permits(message.getChatId())) {
+            log.info("Message {} ({}) to chat {} dropped: the chat is not on TELEGRAM_CHAT_ALLOWLIST", id,
+                    message.getPurpose(), ChatIds.mask(message.getChatId()));
+            recorder.markFailed(id, NOT_ALLOWLISTED, false, now);
+            count("not_allowlisted");
+            return;
+        }
         if (!stillBound(message)) {
             recorder.markFailed(id, "Чат більше не прив’язаний до бота.", false, now);
             count("unbound");
             return;
         }
-        Optional<String> obsolete = obsoleteReason(message);
+        Optional<String> obsolete;
+        try {
+            obsolete = obsoleteReason(message);
+        } catch (RuntimeException e) {
+            // a check could not ask core (account of a routed message): try again later, never send unchecked
+            log.warn("Delivery {} to chat {} postponed: the last check failed: {}", id,
+                    ChatIds.mask(message.getChatId()), e.toString());
+            apply(message, retryPolicy.onTransientFailure(message.getAttempts() + 1, clock.instant()),
+                    "Не вдалося перевірити адресата: " + e.getMessage());
+            return;
+        }
         if (obsolete.isPresent()) {
+            if (message.getNotificationKind() != null) {
+                // без тексту: лише вид, чат під маскою і причина
+                log.info("Routed {} message {} to chat {} dropped: {}", message.getNotificationKind(), id,
+                        ChatIds.mask(message.getChatId()), obsolete.get());
+            }
             recorder.markFailed(id, obsolete.get(), false, now);
             count("obsolete");
             return;

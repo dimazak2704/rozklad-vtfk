@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.notification.delivery.RateLimiter;
 import ua.vtc.rozklad.notification.shared.ChatIds;
+import ua.vtc.rozklad.notification.telegram.ChatAllowlist;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineKeyboard;
 import ua.vtc.rozklad.notification.telegram.TelegramApi;
@@ -31,14 +32,19 @@ public class BotReplies {
 
     private final TelegramApi telegram;
     private final RateLimiter limiter;
+    private final ChatAllowlist allowlist;
 
-    public BotReplies(TelegramApi telegram, RateLimiter limiter) {
+    public BotReplies(TelegramApi telegram, RateLimiter limiter, ChatAllowlist allowlist) {
         this.telegram = telegram;
         this.limiter = limiter;
+        this.allowlist = allowlist;
     }
 
-    /** @return id of the (last) sent message */
+    /** @return id of the (last) sent message; empty when nothing was sent (a failure or a chat off the allowlist) */
     public Optional<Long> send(long chatId, String html, ReplyMarkup markup) {
+        if (!allowed(chatId)) {
+            return Optional.empty();
+        }
         List<String> parts = Html.split(html, Html.MAX_MESSAGE);
         Optional<Long> last = Optional.empty();
         for (int i = 0; i < parts.size(); i++) {
@@ -54,6 +60,9 @@ public class BotReplies {
      * edited (too old, deleted, text too long), the state is sent as a new message.
      */
     public void edit(long chatId, long messageId, String html, InlineKeyboard keyboard) {
+        if (!allowed(chatId)) {
+            return;
+        }
         if (html.length() > Html.MAX_MESSAGE) {
             send(chatId, html, keyboard);
             return;
@@ -107,6 +116,15 @@ public class BotReplies {
             // запит міг застаріти (Telegram чекає відповідь ~15 с) — на дію користувача це не впливає
             log.debug("Callback answer failed: {}", failure.getMessage());
         }
+    }
+
+    /** {@code TELEGRAM_CHAT_ALLOWLIST}: a chat off the list gets nothing (diploma ROADMAP §5.6). */
+    private boolean allowed(long chatId) {
+        if (allowlist.permits(chatId)) {
+            return true;
+        }
+        log.info("Reply to chat {} dropped: the chat is not on TELEGRAM_CHAT_ALLOWLIST", ChatIds.mask(chatId));
+        return false;
     }
 
     private <T> Optional<T> call(long chatId, Supplier<T> call) {

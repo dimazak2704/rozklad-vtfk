@@ -34,8 +34,8 @@
 #
 # Telegram: by default notification polls the bot of TELEGRAM_BOT_TOKEN from .env. One token can be
 # polled by one process only, so use --no-telegram (or TELEGRAM=off) when another copy runs the bot.
-# A stand other than the coursework one starts without Telegram until notification enforces
-# TELEGRAM_CHAT_ALLOWLIST (diploma ROADMAP §5.6) and .env sets it: see telegram_block_reason.
+# A stand other than the coursework one starts Telegram only when .env sets TELEGRAM_CHAT_ALLOWLIST, which
+# notification enforces (diploma ROADMAP §5.6): see telegram_block_reason.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -510,10 +510,10 @@ cmd_seed_diploma() {
   PYTHONIOENCODING=utf-8 "$(python_cmd)" "$runner" "$@"
 }
 
-# Notification drops chats outside TELEGRAM_CHAT_ALLOWLIST only from the lane that implements it (diploma
-# ROADMAP §5.6, lane 0b-3a): that lane sets this to 1. Until then the diploma stand's bot could message any chat
-# bound to the copied coursework token, so a non-coursework stand never starts it.
-telegram_allowlist_enforced=0
+# Notification drops every chat outside TELEGRAM_CHAT_ALLOWLIST (diploma ROADMAP §5.6, enforced since lane 0b-3a:
+# the outbound queue, immediate replies and the bot's conversation). A non-coursework stand still starts the bot
+# only when .env sets the allowlist (telegram_block_reason).
+telegram_allowlist_enforced=1
 
 # Why this stand must run without Telegram; empty when it may start the bot.
 telegram_block_reason() {

@@ -45,7 +45,7 @@ public enum MenuAction {
     }
 
     /** Lowercase letters, digits and single spaces only (emoji and punctuation dropped). */
-    static String normalize(String text) {
+    public static String normalize(String text) {
         if (text == null) {
             return "";
         }
