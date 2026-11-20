@@ -12,7 +12,8 @@ export function activeNavId(items: ReadonlyArray<AppRoute & { nav: NavMeta }>, p
   // найдовший збіг виграє: /me/absences — «Відсутності», а не «Мій розклад»
   const ranked = [...items].sort((a, b) => b.path.length - a.path.length);
   for (const item of ranked) {
-    const exact = item.path === '/' || item.path === '/me';
+    // головні сторінки розділів — лише точний збіг, інакше «Сьогодні» студента світилося б на /s/grades
+    const exact = item.path === '/' || item.path === '/me' || item.path === '/s';
     if (matchPath({ path: item.path, end: exact }, pathname)) return item.id;
     if (item.path === '/' && SCHEDULE_PATHS.some((path) => matchPath({ path, end: true }, pathname))) return item.id;
   }

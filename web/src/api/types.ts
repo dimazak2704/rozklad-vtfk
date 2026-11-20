@@ -102,7 +102,7 @@ export type ApprovalMode = 'NOTIFY' | 'CONFIRM' | 'AUTO';
 export type ConflictKind = 'TEACHER' | 'GROUP' | 'ROOM' | 'CAPACITY' | 'ROOM_TYPE' | 'SHIFT' | 'UNAVAILABLE';
 export type ConflictSeverity = 'HARD' | 'SOFT';
 export type EntityType = 'GROUP' | 'TEACHER' | 'ROOM';
-export type Role = 'ADMIN' | 'TEACHER' | 'SERVICE';
+export type Role = 'ADMIN' | 'TEACHER' | 'STUDENT' | 'SERVICE';
 export type ShiftNumber = 1 | 2;
 export type ReplyDecision = 'CONFIRM' | 'DECLINE';
 
@@ -2553,6 +2553,22 @@ export interface GenerationProgressPayload {
   softScore: number;
 }
 
+/** Подія `journal.changed` (ROADMAP §5.9): журнал змінився, клієнт перечитує його, якщо `revision` новіша. */
+export interface JournalChangedPayload {
+  gradebookId: Uuid;
+  revision: number;
+}
+
+/** Подія `inbox.changed` (§5.9): кількість непрочитаних у центрі сповіщень. */
+export interface InboxChangedPayload {
+  unread: number;
+}
+
+/** Подія `documents.ready` (§5.9): документ сформовано, його можна завантажити. */
+export interface DocumentsReadyPayload {
+  jobId: Uuid;
+}
+
 export interface ServerEventMap {
   'change.updated': ChangeDto;
   'absence.created': AbsenceSummaryDto;
@@ -2562,6 +2578,9 @@ export interface ServerEventMap {
   /** Короткий запис розпорядження (як рядок списку), а не повний OrderDto. */
   'order.published': OrderSummaryDto;
   'schedule.changed': ScheduleChangedPayload;
+  'journal.changed': JournalChangedPayload;
+  'inbox.changed': InboxChangedPayload;
+  'documents.ready': DocumentsReadyPayload;
   ping: unknown;
 }
 

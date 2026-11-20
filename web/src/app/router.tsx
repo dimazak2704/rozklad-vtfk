@@ -3,7 +3,7 @@ import { RoleGate } from '@/auth/RoleGate';
 import { PublicLayout } from '@/layouts/PublicLayout';
 import { RootLayout } from '@/layouts/RootLayout';
 import { RouteErrorPage } from '@/pages/system/RouteErrorPage';
-import { routesFor, type AppRoute } from './routes';
+import { routesFor, STUDENT_ROLES, type AppRoute } from './routes';
 
 /** Запис реєстру → маршрут React Router з лінивим завантаженням сторінки. */
 function toRouteObject(route: AppRoute): RouteObject {
@@ -84,6 +84,21 @@ export const routeTree: RouteObject[] = [
                 notFound('/admin/*'),
               ]),
             ],
+          },
+        ],
+      },
+      {
+        // кабінет студента (DEC-06): `/s/*`; сторінки додає `student.routes.ts`
+        element: (
+          <RoleGate roles={STUDENT_ROLES}>
+            <Outlet />
+          </RoleGate>
+        ),
+        children: [
+          {
+            lazy: async () => ({ Component: (await import('@/layouts/StudentLayout')).StudentLayout }),
+            errorElement: <RouteErrorPage />,
+            children: [withinLayout([...routesFor('student').map(toRouteObject), notFound('/s/*')])],
           },
         ],
       },

@@ -9,6 +9,7 @@ vi.mock('@/auth/useCurrentUser', () => ({
     user: { name: 'Кренцін Максим Дмитрович', username: 'krentsin' },
     isAdmin: false,
     isTeacher: true,
+    roles: ['TEACHER'],
     isDevBypass: false,
     signOut: () => undefined,
   }),

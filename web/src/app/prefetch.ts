@@ -10,7 +10,9 @@ const started = new Set<string>();
 
 /** Маршрут реєстру для адреси (`/admin/orders?date=…` → запис «Розпорядження»). */
 export function routeForPath(pathname: string, routes: readonly AppRoute[] = ACTIVE_ROUTES): AppRoute | undefined {
-  return routes.find((route) => matchPath({ path: route.path, end: true }, pathname) !== null);
+  // сталий шлях виграє в шаблону незалежно від порядку файлів маршрутів: /me/journal/settings — не журнал групи
+  const ranked = [...routes].sort((a, b) => Number(a.path.includes(':')) - Number(b.path.includes(':')));
+  return ranked.find((route) => matchPath({ path: route.path, end: true }, pathname) !== null);
 }
 
 /** Починає завантаження коду сторінки один раз; помилку (немає мережі) покаже сам перехід. */

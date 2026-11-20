@@ -5,8 +5,8 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { usePublicSearch } from '@/api/meta';
 import type { EntityType } from '@/api/types';
-import { ACTIVE_ROUTES, paths, type AppRoute, type LayoutKind } from '@/app/routes';
-import { useCurrentUser } from '@/auth/useCurrentUser';
+import { ACTIVE_ROUTES, isNavVisible, paths, type AppRoute, type LayoutKind } from '@/app/routes';
+import { useNavContext } from '@/app/useNavContext';
 import { routeForPath } from '@/hooks/useBackLink';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { cn } from '@/lib/cn';
@@ -23,10 +23,11 @@ const ENTITY_ICON: Record<EntityType, LucideIcon> = { GROUP: Users, TEACHER: Use
 
 /** Розділ, у якому людина зараз: його сторінки в палітрі йдуть першими. */
 const LAYOUT_RANK: Record<LayoutKind, Record<LayoutKind, number>> = {
-  admin: { admin: 0, teacher: 1, public: 2, bare: 3 },
-  teacher: { teacher: 0, public: 1, admin: 2, bare: 3 },
-  public: { public: 0, teacher: 1, admin: 2, bare: 3 },
-  bare: { public: 0, teacher: 1, admin: 2, bare: 3 },
+  admin: { admin: 0, teacher: 1, public: 2, student: 3, bare: 4 },
+  teacher: { teacher: 0, public: 1, admin: 2, student: 3, bare: 4 },
+  student: { student: 0, public: 1, teacher: 2, admin: 3, bare: 4 },
+  public: { public: 0, student: 1, teacher: 2, admin: 3, bare: 4 },
+  bare: { public: 0, student: 1, teacher: 2, admin: 3, bare: 4 },
 };
 
 /** Підказка праворуч від сторінки іншого розділу: «Заміни · диспетчер» і «Заміни · публічна» не сплутати. */
@@ -34,6 +35,7 @@ function pageHint(route: AppRoute, current: LayoutKind): string | undefined {
   if (route.layout === current) return undefined;
   if (route.layout === 'admin') return 'диспетчер';
   if (route.layout === 'teacher') return 'кабінет';
+  if (route.layout === 'student') return 'кабінет студента';
   return current === 'public' || current === 'bare' ? undefined : 'публічна';
 }
 
@@ -115,7 +117,7 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const layout: LayoutKind = routeForPath(pathname)?.layout ?? (pathname.startsWith('/admin') ? 'admin' : 'public');
-  const { hasRole } = useCurrentUser();
+  const navContext = useNavContext();
   const [query, setQuery] = useState(initialQuery);
   const debounced = useDebouncedValue(query, 180);
   const search = usePublicSearch(debounced, 8);
@@ -141,7 +143,7 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
   const directCodes = codes.filter((code) => !resultCodes.has(code) && (isFullGroupCode(code) || search.isError));
 
   const pages = useMemo(() => {
-    const available = ACTIVE_ROUTES.filter((route) => route.nav && (!route.roles || hasRole(...route.roles)));
+    const available = ACTIVE_ROUTES.filter((route) => route.nav && isNavVisible(route, navContext));
     const rank = LAYOUT_RANK[layout];
     const ordered = [...available].sort((a, b) => rank[a.layout] - rank[b.layout] || (a.nav?.order ?? 0) - (b.nav?.order ?? 0));
     if (trimmed) {
@@ -149,7 +151,7 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
     }
     // без запиту — спершу розділ, у якому людина: у панелі диспетчера це всі її розділи, далі решта
     return ordered.slice(0, layout === 'admin' ? 20 : 8);
-  }, [trimmed, hasRole, layout]);
+  }, [trimmed, navContext, layout]);
   const actions = useMemo(
     () => fuzzyFilter(Object.values(commands), trimmed, (c) => [c.label, c.group, ...(c.keywords ?? [])]),
     [commands, trimmed],

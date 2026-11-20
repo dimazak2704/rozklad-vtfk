@@ -3,7 +3,7 @@ import { routeById } from '@/app/routes';
 import { PageHeader } from './ui/PageHeader';
 
 interface PagePlaceholderProps {
-  /** id маршруту з src/app/routes.ts — звідти береться заголовок. */
+  /** id маршруту з реєстру src/app/routes (файли `*.routes.ts`) — звідти береться заголовок. */
   routeId: string;
 }
 

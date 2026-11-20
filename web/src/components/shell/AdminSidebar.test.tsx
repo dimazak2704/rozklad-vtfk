@@ -1,7 +1,10 @@
 import { screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@/test/render';
 import { AdminSidebar } from './AdminSidebar';
+
+// панель живе за RoleGate ADMIN: диспетчер бачить усі свої пункти
+vi.mock('@/app/useNavContext', () => ({ useNavContext: () => ({ roles: ['ADMIN'] }) }));
 
 describe('бічна панель диспетчера', () => {
   it('згорнута рейка: іконки по центру, вибраний пункт з тлом (клас не губиться в підказці)', () => {
