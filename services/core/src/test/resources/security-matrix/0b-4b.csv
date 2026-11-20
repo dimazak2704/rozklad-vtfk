@@ -1,0 +1,20 @@
+# Security matrix of core (diploma ROADMAP §5.3, checked by SecurityMatrixIT): one row per method + path
+# of the reports module (lane 0b-4b). Cells: 401 | 403 | pass (the security chain lets the request through).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/admin/reports/catalog,401,403,403,pass,403,403
+POST,/api/admin/reports/{kind},401,403,403,pass,403,403
+GET,/api/admin/reports/jobs/{id},401,403,403,pass,403,403
+GET,/api/admin/reports/jobs/{id}/file,401,403,403,pass,403,403
+GET,/api/admin/reports/jobs/{id}/preview.png,401,403,403,pass,403,403
+GET,/api/me/reports/catalog,401,403,pass,pass,403,403
+POST,/api/me/reports/{kind},401,403,pass,pass,403,403
+GET,/api/me/reports/jobs/{id},401,403,pass,pass,403,403
+GET,/api/me/reports/jobs/{id}/file,401,403,pass,pass,403,403
+GET,/api/me/reports/jobs/{id}/preview.png,401,403,pass,pass,403,403
+GET,/api/student/me/documents/catalog,401,pass,403,403,403,403
+POST,/api/student/me/documents/{kind},401,pass,403,403,403,403
+GET,/api/student/me/documents/jobs/{id},401,pass,403,403,403,403
+GET,/api/student/me/documents/jobs/{id}/file,401,pass,403,403,403,403
+GET,/api/student/me/documents/jobs/{id}/preview.png,401,pass,403,403,403,403
+GET,/api/admin/reports/signatories/{kind},401,403,403,pass,403,403
+PUT,/api/admin/reports/signatories/{kind},401,403,403,pass,403,403
