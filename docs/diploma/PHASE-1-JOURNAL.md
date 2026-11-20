@@ -425,3 +425,28 @@ audit to entries. The audit drawer can restore a previous value (a new audited w
   range paste, fill, undo), marks and labels settings, legend, audit drawer.
 - **Phase 1b**: КП periods and columns; topic plan and lesson log; `/me/journal/now`, phone mode and the offline
   queue; SSE refresh.
+
+## 12. Telegram (owner, 20.11.2026: «про функціонал телеграму не забувай»)
+
+The bot is how most teachers and students will meet the journal, so every phase ships its Telegram part. It reuses
+the notification service (bindings, delivery worker, quiet hours, outbox events) and keeps its rules: pushes only to
+bound chats, the binding is re-checked before sending.
+
+**Privacy rule (binding).** Grades, absences, labels and any per-student data go only to the private chat of that
+person (the student, later a consenting parent), of the gradebook's teacher or of the group's curator. Group chats
+never get per-student data; they keep getting the schedule and substitutions only.
+
+| Phase | For whom | What |
+|---|---|---|
+| 1b | Teacher | After a pair ends and its column has no attendance yet: one message «3 пара, 4КІ2 · СТП пройшла — журнал ще порожній» with a button that opens the phone attendance mode for that pair. One reminder per pair, none in quiet hours, can be switched off in «Сповіщення». |
+| 1b | Teacher | The morning brief adds «Чекають заповнення: N пар» with a link to the list. |
+| 1b | Teacher | Substitute: the substitution confirmation message gets «Відмітити присутніх» for that pair. |
+| 2 | Student | Student accounts bind to Telegram like teachers do. New grades and absences arrive as a short digest after the pair or in the evening (not one message per cell); КП results; an opened debt. Substitutions for the student's own subgroup. |
+| 2 | Student | Bot menu: «Мої оцінки» (by discipline, with the current average), «Мої пропуски» (hours). |
+| 2 | Curator | Daily summary of the group's absences; an alert when a student crosses an absence threshold (setting); debts after the session. |
+| 3 | Student | «Мій рейтинг»: place, the scholarship line, how many points are missing. Extra points applied for in the bot with a photo of the proof; the curator approves with buttons. |
+| 4 | All | Telegram Mini App: the phone attendance mode for teachers and «Мої оцінки» for students inside Telegram (initData verified on the server); parents channel with consent. |
+
+Contract work: new `journal.*` events in `libs/contracts` (phase 1b: a «pair has no attendance» signal, or the
+notification service asks core; decided in phase 1b design), versioned and recorded in `CHANGELOG-CONTRACTS.md`.
+Tests never message real chats.
