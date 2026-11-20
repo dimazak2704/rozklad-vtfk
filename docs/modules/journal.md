@@ -2,13 +2,16 @@
 
 The e-journal: gradebooks per semester × group × discipline, their LESSON columns kept in step with the dated
 lessons, and the dictionaries of marks and labels. Design: `docs/diploma/PHASE-1-JOURNAL.md` §3, §4, §11 (section 11
-is binding). This page covers step BE2; cells, the audit, the gradebook read and custom columns come next.
+is binding). Steps BE2 (gradebooks, column sync, dictionaries) and BE3 (cells, audit, access, the gradebook read,
+own columns, history, student labels, the owner's subgroups, CSV). Phase 1b adds control periods (КП), the lesson log
+and topic plan, `/me/journal/now`, the offline phone mode and SSE.
 
 Depends on `timetable` (lessons), `substitution` (the change behind a changed lesson), `load`, `calendar`, `catalog`,
-`identity` (the signed-in teacher) and `shared`. It reads `contingent` only through `ContingentQueries` (later steps).
+`identity` (the signed-in teacher), `settings` (the default bell profile) and `shared`. It reads `contingent` through
+`ContingentQueries` and writes a discipline's subgroups through `DisciplineSubgroups`.
 No coursework module may depend on it (`ArchitectureRulesTest.courseworkDoesNotDependOnDiplomaModules`).
 
-## Schema (`V2_200`, `V2_201`)
+## Schema (`V2_200` – `V2_203`)
 
 - `journal_mark`: `scope` COLLEGE | TEACHER, `owner_teacher_id` (set iff TEACHER), `code` (≤ 8, no spaces),
   `meaning`, `absence`, `absence_hours` (only with `absence`; NULL = the pair's hours), `average_mode` IGNORE | ZERO |
@@ -28,6 +31,20 @@ No coursework module may depend on it (`ArchitectureRulesTest.courseworkDoesNotD
   `anchor_date`, `position`, `label_id`, `counts_in_average`. Partial unique `(gradebook_id, slot_date, slot_pair,
   subgroup_number) WHERE kind = 'LESSON'`; index on `lesson_id`. CHECKs: a LESSON column has a slot and a snapshot,
   an own column has a title, only LESSON columns are orphaned or moved.
+- `journal_entry` (`V2_202`): `gradebook_id` (the column's, so a read is one indexed query), `column_id`,
+  `student_id`, `grade` (CHECK 0..12; the scale is checked by the service), `mark_id`, `comment` (≤ 500),
+  `label_id` (a CELL label), `override_reason` (КП only, phase 1b), `updated_by` (the actor's display name). Unique
+  `(column_id, student_id)`; at least one of grade, mark, comment, label (an empty cell is deleted, not stored). FKs
+  to the column, student, mark and label **without cascade**: deleting any of them while cells exist fails (a
+  dictionary entry or a student in use is 409), nothing disappears silently.
+- `journal_entry_audit` (`V2_202`): append-only, no version, no FKs. `gradebook_id`, `column_id`, `student_id`,
+  `entry_id`, `at`, `actor`, `actor_account_id`, `op` CREATE | UPDATE | DELETE | MOVE | DELETE_COLUMN | CONFIG,
+  `source` GRID | PASTE | PHONE | OFFLINE_SYNC, `before` / `after` jsonb, `reason`, `client_op_id`. Indexes
+  `(gradebook_id, at desc)` and `(column_id, student_id, at desc)`.
+- `journal_client_op` (`V2_202`): PK `(account_id, op_id)` (§11.8), `gradebook_id`, `applied_at`, `result` jsonb
+  (the cell after the op). `ClientOpRetention` deletes rows older than 30 days at 03:25 Kyiv.
+- `journal_student_label` (`V2_203`): `student_id`, `group_id`, `label_id` (a STUDENT label), `gradebook_id` (NULL =
+  every gradebook of the group), `valid_from`, `valid_to`. FKs without cascade.
 
 ## Column sync (`ColumnSync`, `ColumnDiff`)
 
@@ -46,9 +63,8 @@ discipline.
 | ADDITIONAL / BLOCK over pairs 1–4 | One column per pair; the block's replaced lessons lose their columns |
 | A lesson of a discipline without a gradebook | The sync creates the gradebook first, so no lesson is dropped |
 
-Only entries make a column «has data» (§11.3). The entries do not exist yet: `ColumnEntries` is the seam, and
-`NoEntriesYet` (no column has entries, a move audits nothing) is the bean until BE3 replaces it with the real
-`journal_entry` count and the MOVE audit.
+Only entries make a column «has data» (§11.3). `ColumnEntries` is the seam: `JournalColumnEntries` answers from
+`journal_entry` and audits a moved column as MOVE (`before` / `after` = the slot, actor «Розклад»).
 
 `ColumnSync.sync(semester, group, from, to, extraDisciplines)` runs in one transaction: a transaction advisory lock
 of the group's journal, the group's gradebooks `FOR UPDATE` in id order, missing gradebooks inserted in discipline
@@ -87,6 +103,92 @@ Rules:
 - A builtin mark keeps its code (400) and is not deleted (409); everything else, `active` included, may change.
 - An entry still used elsewhere is 409 on delete («…можна вимкнути»); a stale `version` is 409 `stale-data`.
 
+## Access (`JournalAccess`, §11.2)
+
+The role is resolved per request by one native query that also reads the gradebook, its semester, group and
+discipline, the caller's teacher (`teacher.account_id`), the owners and the ETag stamp:
+
+| Role | Who | May |
+|---|---|---|
+| OWNER | in `load_item_teacher` of any load item of (semester, group, discipline), any kind or subgroup; or the teacher of an ACTIVE LESSON column not made by a change | everything |
+| ADMIN | the ADMIN role (when not an owner) | reads all; every write needs `reason` (400 on `reason` without it), audited; actor «Адміністратор» unless the account has a teacher |
+| SUBSTITUTE | teaches a LESSON column made by a change (`change_id` set) | sees the students and only its own columns, writes them until `app.journal.substitute-access-days` (14) after the pair (**assumption**), reads their history |
+| CURATOR | `student_group.curator_teacher_id` | reads; sets group-wide student labels (**assumption**) |
+
+Order when several apply: OWNER, ADMIN, SUBSTITUTE, CURATOR. Anyone else: 403 `JOURNAL_NOT_OWNER`. Writers of one
+gradebook take its row lock (`SELECT … FOR UPDATE`) first, so version checks never race; the revision grows with
+`UPDATE gradebook SET revision = revision + 1 … RETURNING` (§11.4), once per change.
+
+## API (`/api/me/journal/gradebooks`, TEACHER or ADMIN)
+
+| Method & path | Notes |
+|---|---|
+| `GET ?semesterId` | `GradebookSummaryDto[]`: the caller's gradebooks (owner, substitute, curator) of the semester (empty = the active one); none without a linked teacher. Sorted by group code, then discipline |
+| `GET /api/admin/journal/gradebooks?semesterId&groupId` | ADMIN: every gradebook, role ADMIN |
+| `GET /{id}` | `GradebookDto {gradebook, students[], columns[], entries[] (sparse), log[] (empty until 1b), marks[], labels[], studentLabels[], writeNeedsReason, revision}`. `ETag`, `Cache-Control: no-cache, private`, `Vary: Authorization`; `If-None-Match` → 304 |
+| `GET /{id}/export.csv` | UTF-8 with a BOM, `;`, CRLF; «№», «Студент», «19.11 п.3 пг.1» or the own column's (short) title; cells «5 в»; a value starting with `= + - @` is quoted with a leading `'` |
+| `POST /{id}/entries/batch` | `{atomic, source, reason?, ops: [{opId, columnId, studentId, baseVersion?, grade?, markCode?, comment?, labelId?, overrideReason?, clear?}]}` (1..500 ops) → `{revision, results: [{opId, status, entry?, current?, problem?}]}` |
+| `POST /{id}/columns`, `PUT /{id}/columns/{cid}`, `DELETE /{id}/columns/{cid}?version&withEntries&reason` | own columns (owner, ADMIN) |
+| `GET /{id}/history?columnId&studentId&page&size` | `PageResponse<AuditDto>` newest first; a substitute sees its own columns only |
+| `POST /{id}/history/{auditId}/restore` `{reason?}` | sets the cell back to the audit row's `before` (none = cleared) as a new audited write through the batch rules → the op result |
+| `GET/POST /{id}/student-labels`, `PUT/DELETE /{id}/student-labels/{rowId}` | `{studentId, labelId, wholeGroup?, validFrom?, validTo?, version?, reason?}`; the gradebook's own labels and the group-wide ones of its group |
+| `GET/PUT /{id}/subgroups` | the discipline's subgroup rows (and default rows of students without them), shape of `SubgroupAssignmentDto`; `PUT {from?, items: [{studentId, subgroupNumber?}], reason?}` (owner, ADMIN) |
+
+**Read.** Students: every membership span in the group over the semester, one row per student in roster order
+(`memberFrom` the first start, `memberTo` the last end or null, all spans in `memberships`), `status` today
+(`ContingentQueries.statusesOn`), `subgroups` = the discipline's effective subgroup over the semester (only when
+split). Columns sorted by date, position, subgroup; HIDDEN ones only for owner and ADMIN; each with
+`startsAt`/`endsAt` from the bell profile, the lesson snapshot with the teacher and the change kind, `movedFrom`,
+`entryCount`, `writable` and `readOnlyReason` (`READ_ONLY_ROLE`, `SUBSTITUTE_EXPIRED`, `COLUMN_ORPHANED`,
+`COLUMN_HIDDEN`, `PAIR_NOT_STARTED`). Marks and labels: the college's and the caller's own. `split`: the load splits
+the discipline or a column has a subgroup; `subgroups` = numbers in the columns ∪ the group's subgroups when the load
+splits it. `lesson.origin` is the timetable's `LessonOrigin` (TEMPLATE, CHANGE, ADDITIONAL, BLOCK).
+
+**ETag** = `"r<revision>-<hash>"`, the hash over: an md5 of ids and versions of the group's memberships and their
+students, the semester's subgroup rows of the group, the marks and labels the caller sees, the group's student labels
+and the semester row; the caller's role and teacher; today's date (a substitute's window); the number of today's
+pairs that have started (a column opens at its pair's start). Not in it: catalog names (group code, discipline name,
+teacher names) and bell profile edits.
+
+**Batch rules**, per op, in this order; a failed op is `REJECTED` with `problem {code, detail}`:
+- the column belongs to the gradebook and the caller sees it, else `COLUMN_NOT_FOUND`;
+- the caller may write it now (`readOnlyReason`); `READ_ONLY_ROLE` is reported as `JOURNAL_NOT_OWNER`;
+- the student is in the group on the column's date and, for a subgroup column, in that subgroup of the discipline
+  (discipline row over the default): `STUDENT_NOT_IN_GRADEBOOK`;
+- `baseVersion` present and different from the stored version (null = no cell): `CONFLICT` with `current` and
+  `ENTRY_CHANGED`;
+- `grade` within `app.journal.grade-min..grade-max` (1..12, **assumption**): `GRADE_OUT_OF_SCALE`; `markCode` an
+  active mark the caller sees, case ignored («Н» = «н»): `MARK_UNKNOWN`; `comment` ≤ 500: `COMMENT_TOO_LONG`;
+  `labelId` an active CELL label the caller sees: `LABEL_UNKNOWN`; `overrideReason` only on a CONTROL_PERIOD column:
+  `OVERRIDE_NOT_ALLOWED`.
+
+An absent field stays, `null` clears it, `clear: true` deletes the cell; a cell left empty is deleted. A repeated
+`opId` of the same account (in the batch or applied before) is `DUPLICATE` with the first result's cell and writes
+nothing. An unchanged value is `APPLIED` without an audit row. `atomic: true` (a paste) with any CONFLICT or
+REJECTED: 422 `GRADEBOOK_BATCH_REJECTED` with `results`, nothing saved, no op id kept. Otherwise each APPLIED op
+writes its cell, one audit row (CREATE / UPDATE / DELETE with the cell values, the mark by its code, `source`,
+`reason`, `client_op_id`) and its `journal_client_op`; the revision grows once.
+
+**Own columns.** Kinds MODULE, CONTROL, LAB, COURSE_PROJECT, OTHER; CONTROL_PERIOD is 422
+`COLUMN_KIND_NOT_SUPPORTED` (phase 1b), LESSON 422 `COLUMN_NOT_CUSTOM`. `{kind, title (≤ 100), shortTitle? (≤ 20),
+date (inside the semester), subgroupNumber? (0 or a subgroup of the group), labelId? (active COLUMN label),
+countsInAverage?, version?, reason?}`. Position after the pairs of the day (101, 102, …). The kind does not change on
+PUT (400). Writable any time. DELETE: a column with cells is 409 `COLUMN_HAS_ENTRIES` (`entries` = how many) unless
+`withEntries=true`; an orphaned LESSON column may be deleted the same way, an active one is 422. Audit: CONFIG for
+create and update (`before`/`after` = the column), DELETE_COLUMN with every cell in `before.entries`.
+
+**Student labels.** A STUDENT label, active and visible to the caller, on a student who is in the group in
+`[validFrom (default the semester start), validTo or the semester end]`. A label in this gradebook: owner or ADMIN; a
+group-wide one (`wholeGroup`): also the curator (**assumption**). Audit CONFIG with `student_id`.
+
+**Subgroups.** 422 `GRADEBOOK_NOT_SPLIT` unless the load splits the discipline or a column has a subgroup. The rules,
+history and errors are the admin's `/student-subgroups` for this discipline (`DisciplineSubgroups`). Audit CONFIG.
+
+## Settings (`app.journal.*`, `JournalProperties`)
+
+`grade-min` 1, `grade-max` 12, `substitute-access-days` 14, `client-op-retention` 30d. These are assumptions (§9),
+not college rules.
+
 ## How to test
 
 `ColumnDiffTest` (every change kind of §4 and §11.3, each with a second diff that must be empty), `JournalColumnTest`,
@@ -94,15 +196,24 @@ Rules:
 MERGE_SUBGROUPS and ADDITIONAL; an order with a SWAP; a republication relinking by slot; two parallel creations and
 two parallel syncs of one group; an unchanged sync reads 4 statements; 404 and 403 of the admin endpoints),
 `JournalDictionaryIT` (builtins, scopes, shadowing both ways, versions, ownership, builtin rules, validation
-messages), `ModularityTests`, `ArchitectureRulesTest`.
+messages), `CellRulesTest` (who writes what when, membership and subgroup of a cell, effective subgroup periods, role
+order), `GradebookCsvTest`, `GradebookEtagTest`, `JournalColumnEntriesTest` (has data, MOVE audit),
+`MyGradebookControllerTest` (`@WebMvcTest`: validation messages, 403 / 409 / 422 codes, ETag and 304, CSV, 401),
+`EntryBatchIT` (audit row per op, atomic rollback, duplicate `opId`, conflicts, every rule's code, clear and restore,
+a gone pair keeps a column with cells), `JournalAccessIT` (the role matrix over HTTP with tokens), `GradebookReadIT`
+(25 × 80 read in ≤ 12 statements, 10 today; ETag after a cell, a mark and a membership change; own columns;
+student labels; subgroups; CSV), `ModularityTests`, `ArchitectureRulesTest`.
 
 ## Known gaps
 
-- No cells yet: nothing is ever ORPHANED in practice until BE3 replaces `NoEntriesYet`.
 - A same-discipline MERGE_SUBGROUPS does not carry the subgroups' entries into the whole-group column (two to one,
   §11.3 moves only one to one); with entries they stay as orphans for the owner to move.
 - A BLOCK has no single original lesson, so a block of the same discipline does not move columns either.
-- No gradebook list or read endpoint yet (`GET /api/admin/journal/gradebooks`, `/api/me/journal/gradebooks/**`).
+- An orphaned column cannot be moved to another pair yet («Перенести на іншу пару»): only deleted.
+- No hide / unhide of columns; HIDDEN exists in the schema only.
+- `JournalEntriesChanged` and the SSE `journal.changed` are phase 1b; clients refetch with `If-None-Match`.
+- The batch has no statement budget test (the design's «≤ 8 + inserts»); it reads a fixed number of queries.
+- The ETag ignores catalog renames and bell profile edits (a reload shows them).
 - The fact-parity check against `AccountingQueries` (§4) is not asserted yet.
 - The sync reads 4 statements before writing, one more than the design's «≤ 3»: the advisory lock that keeps
   gradebook creation and sync of one group from deadlocking.

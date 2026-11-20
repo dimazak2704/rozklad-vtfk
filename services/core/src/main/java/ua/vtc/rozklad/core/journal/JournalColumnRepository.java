@@ -19,5 +19,26 @@ public interface JournalColumnRepository extends JpaRepository<JournalColumn, UU
 
     List<JournalColumn> findAllByGradebookIdOrderBySlotDateAscPositionAscSubgroupNumberAsc(UUID gradebookId);
 
+    /**
+     * Every column of the gradebook with the kind of the change behind it ({@code null} for columns not made by a
+     * change): {@code [JournalColumn, ChangeKind]} rows, one query.
+     */
+    @Query("""
+            select c, ch.kind from JournalColumn c left join ua.vtc.rozklad.core.substitution.Change ch
+              on ch.id = c.changeId
+            where c.gradebookId = :gradebookId
+            """)
+    List<Object[]> findAllWithChangeKind(UUID gradebookId);
+
+    List<JournalColumn> findAllByIdInAndGradebookId(Collection<UUID> ids, UUID gradebookId);
+
+    /** The largest position of the gradebook's own columns at the date (0 when none). */
+    @Query("""
+            select coalesce(max(c.position), 0) from JournalColumn c
+            where c.gradebookId = :gradebookId and c.kind <> ua.vtc.rozklad.core.journal.ColumnKind.LESSON
+              and c.anchorDate = :date
+            """)
+    int maxCustomPosition(UUID gradebookId, LocalDate date);
+
     boolean existsByLabelId(UUID labelId);
 }

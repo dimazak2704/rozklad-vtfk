@@ -1,0 +1,352 @@
+package ua.vtc.rozklad.core.journal.internal;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import tools.jackson.databind.JsonNode;
+import ua.vtc.rozklad.contracts.ChangeKind;
+import ua.vtc.rozklad.contracts.LessonKind;
+import ua.vtc.rozklad.core.catalog.DisciplineRef;
+import ua.vtc.rozklad.core.catalog.GroupRef;
+import ua.vtc.rozklad.core.catalog.TeacherRef;
+import ua.vtc.rozklad.core.contingent.StudentRef;
+import ua.vtc.rozklad.core.contingent.StudentStatus;
+import ua.vtc.rozklad.core.journal.AuditOp;
+import ua.vtc.rozklad.core.journal.ColumnKind;
+import ua.vtc.rozklad.core.journal.ColumnState;
+import ua.vtc.rozklad.core.journal.EntrySource;
+import ua.vtc.rozklad.core.journal.GradebookRole;
+import ua.vtc.rozklad.core.journal.JournalEntry;
+import ua.vtc.rozklad.core.journal.JournalStudentLabel;
+import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.LabelDto;
+import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.MarkDto;
+import ua.vtc.rozklad.core.timetable.LessonOrigin;
+
+/** DTOs of {@code /api/me/journal/gradebooks/**}; they match the web's {@code Gradebook*} types. */
+public final class GradebookDtos {
+
+    /** The most ops of one batch (design §5). */
+    public static final int MAX_OPS = 500;
+    public static final int COMMENT_MAX = 500;
+    static final String REASON_REQUIRED = "Адміністратор вносить зміни лише з причиною.";
+
+    private GradebookDtos() {
+    }
+
+    /** A row of the gradebook list. {@code subgroups}: numbers of the subgroups in the columns (split ones). */
+    public record GradebookSummaryDto(UUID id, UUID semesterId, GroupRef group, DisciplineRef discipline,
+                                      List<TeacherRef> teachers, GradebookRole role, boolean split,
+                                      List<Integer> subgroups, int studentCount, int columnCount, int orphanedCount,
+                                      Instant lastEntryAt, long revision) {
+    }
+
+    /** A student as the gradebook shows them: name parts, full and short name. */
+    public record StudentNameDto(UUID id, String lastName, String firstName, String middleName, String fullName,
+                                 String shortName) {
+
+        static StudentNameDto of(StudentRef ref) {
+            return new StudentNameDto(ref.id(), ref.lastName(), ref.firstName(), ref.middleName(), ref.fullName(),
+                    ref.shortName());
+        }
+    }
+
+    public record SubgroupPeriodDto(int number, LocalDate validFrom, LocalDate validTo) {
+    }
+
+    public record MembershipPeriodDto(LocalDate from, LocalDate to) {
+    }
+
+    /**
+     * A student row: in the group from {@code memberFrom} to {@code memberTo} (all spans in {@code memberships});
+     * a cell outside them or outside the column's subgroup is not writable (§11.1). {@code subgroups}: the
+     * discipline's effective subgroup over the semester, empty when the discipline is not split.
+     */
+    public record GradebookStudentDto(StudentNameDto student, int position, LocalDate memberFrom, LocalDate memberTo,
+                                      List<MembershipPeriodDto> memberships, StudentStatus status,
+                                      List<SubgroupPeriodDto> subgroups) {
+    }
+
+    public record LessonSnapshotDto(UUID lessonId, LessonOrigin origin, LessonKind lessonKind, TeacherRef teacher,
+                                    boolean online, UUID changeId, ChangeKind changeKind) {
+    }
+
+    public record SlotDto(LocalDate date, int pair) {
+    }
+
+    /**
+     * A column. {@code writable}/{@code readOnlyReason}: whether the caller may write it now ({@code
+     * PAIR_NOT_STARTED}, {@code COLUMN_ORPHANED}, {@code COLUMN_HIDDEN}, {@code READ_ONLY_ROLE},
+     * {@code SUBSTITUTE_EXPIRED}).
+     */
+    public record GradebookColumnDto(UUID id, ColumnKind kind, ColumnState state, int subgroupNumber, LocalDate date,
+                                     Integer pair, LocalTime startsAt, LocalTime endsAt, String title,
+                                     String shortTitle, int position, LessonSnapshotDto lesson, SlotDto movedFrom,
+                                     UUID labelId, boolean countsInAverage, boolean writable, String readOnlyReason,
+                                     int entryCount, long version) {
+    }
+
+    /** A cell; {@code updatedBy}: who changed it last («Кренцін М.Д.», «Адміністратор»). */
+    public record GradebookEntryDto(UUID id, UUID columnId, UUID studentId, Integer grade, UUID markId,
+                                    String comment, UUID labelId, String overrideReason, long version,
+                                    Instant updatedAt, String updatedBy) {
+
+        static GradebookEntryDto of(JournalEntry entry) {
+            return new GradebookEntryDto(entry.getId(), entry.getColumnId(), entry.getStudentId(), entry.getGrade(),
+                    entry.getMarkId(), entry.getComment(), entry.getLabelId(), entry.getOverrideReason(),
+                    entry.getVersion(), entry.getUpdatedAt(), entry.getUpdatedBy());
+        }
+    }
+
+    public record StudentLabelDto(UUID id, UUID studentId, UUID labelId, UUID gradebookId, LocalDate validFrom,
+                                  LocalDate validTo, long version) {
+
+        static StudentLabelDto of(JournalStudentLabel label) {
+            return new StudentLabelDto(label.getId(), label.getStudentId(), label.getLabelId(),
+                    label.getGradebookId(), label.getValidFrom(), label.getValidTo(), label.getVersion());
+        }
+    }
+
+    /** The lesson log of a held pair (phase 1b): always empty in phase 1a. */
+    public record LessonLogDto(UUID columnId, String topicShort, String topicFull, LessonKind kind, Integer hours,
+                               long version) {
+    }
+
+    /** The whole gradebook in one read (ETag, §11.4). A substitute gets the students and its own columns only. */
+    public record GradebookDto(GradebookSummaryDto gradebook, List<GradebookStudentDto> students,
+                               List<GradebookColumnDto> columns, List<GradebookEntryDto> entries,
+                               List<LessonLogDto> log, List<MarkDto> marks, List<LabelDto> labels,
+                               List<StudentLabelDto> studentLabels, boolean writeNeedsReason, long revision) {
+    }
+
+    /**
+     * A batch of cell ops. {@code atomic} (a paste): any rejected or conflicting op rolls back everything, 422
+     * {@code GRADEBOOK_BATCH_REJECTED} with {@code results}; otherwise (the offline queue) each op on its own.
+     * {@code reason} is required for ADMIN and audited.
+     */
+    public record EntryBatchRequest(
+            @NotNull(message = "Вкажіть, чи пакет атомарний.") Boolean atomic,
+            @NotNull(message = "Вкажіть джерело запису.") EntrySource source,
+            @Size(max = 500) String reason,
+            @NotEmpty(message = "Немає жодної дії.") @Size(max = MAX_OPS, message = "Не більше 500 дій за раз.")
+            List<@Valid @NotNull EntryOp> ops) {
+    }
+
+    /** Fields of a cell op that may be absent (unchanged) or {@code null} (cleared). */
+    public enum OpField {
+        BASE_VERSION, GRADE, MARK_CODE, COMMENT, LABEL_ID, OVERRIDE_REASON
+    }
+
+    /**
+     * One cell op. An absent field stays as it is; {@code null} clears it; {@code clear: true} deletes the cell.
+     * {@code baseVersion}: the version the client saw ({@code null}: no cell then; absent: no check); a mismatch is
+     * CONFLICT. A mutable bean (not a record) so the presence of each field is known.
+     */
+    public static final class EntryOp {
+
+        @NotNull
+        private UUID opId;
+        @NotNull
+        private UUID columnId;
+        @NotNull
+        private UUID studentId;
+        private Long baseVersion;
+        private Integer grade;
+        private String markCode;
+        private String comment;
+        private UUID labelId;
+        private String overrideReason;
+        private boolean clear;
+        private final Set<OpField> present = EnumSet.noneOf(OpField.class);
+
+        public EntryOp() {
+        }
+
+        /** An op that sets (or clears) every value of the cell, e.g. a restore. */
+        static EntryOp replacing(UUID opId, UUID columnId, UUID studentId, Integer grade, String markCode,
+                                 String comment, UUID labelId, String overrideReason) {
+            EntryOp op = new EntryOp();
+            op.opId = opId;
+            op.columnId = columnId;
+            op.studentId = studentId;
+            op.setGrade(grade);
+            op.setMarkCode(markCode);
+            op.setComment(comment);
+            op.setLabelId(labelId);
+            op.setOverrideReason(overrideReason);
+            return op;
+        }
+
+        public boolean has(OpField field) {
+            return present.contains(field);
+        }
+
+        public UUID getOpId() {
+            return opId;
+        }
+
+        public void setOpId(UUID opId) {
+            this.opId = opId;
+        }
+
+        public UUID getColumnId() {
+            return columnId;
+        }
+
+        public void setColumnId(UUID columnId) {
+            this.columnId = columnId;
+        }
+
+        public UUID getStudentId() {
+            return studentId;
+        }
+
+        public void setStudentId(UUID studentId) {
+            this.studentId = studentId;
+        }
+
+        public Long getBaseVersion() {
+            return baseVersion;
+        }
+
+        public void setBaseVersion(Long baseVersion) {
+            this.baseVersion = baseVersion;
+            present.add(OpField.BASE_VERSION);
+        }
+
+        public Integer getGrade() {
+            return grade;
+        }
+
+        public void setGrade(Integer grade) {
+            this.grade = grade;
+            present.add(OpField.GRADE);
+        }
+
+        public String getMarkCode() {
+            return markCode;
+        }
+
+        public void setMarkCode(String markCode) {
+            this.markCode = markCode;
+            present.add(OpField.MARK_CODE);
+        }
+
+        public String getComment() {
+            return comment;
+        }
+
+        public void setComment(String comment) {
+            this.comment = comment;
+            present.add(OpField.COMMENT);
+        }
+
+        public UUID getLabelId() {
+            return labelId;
+        }
+
+        public void setLabelId(UUID labelId) {
+            this.labelId = labelId;
+            present.add(OpField.LABEL_ID);
+        }
+
+        public String getOverrideReason() {
+            return overrideReason;
+        }
+
+        public void setOverrideReason(String overrideReason) {
+            this.overrideReason = overrideReason;
+            present.add(OpField.OVERRIDE_REASON);
+        }
+
+        public boolean isClear() {
+            return clear;
+        }
+
+        public void setClear(boolean clear) {
+            this.clear = clear;
+        }
+    }
+
+    public enum OpStatus {
+        APPLIED, DUPLICATE, CONFLICT, REJECTED
+    }
+
+    public record OpProblem(String code, String detail) {
+    }
+
+    /**
+     * The result of one op: {@code entry} the cell after it (APPLIED, DUPLICATE; {@code null} = no cell),
+     * {@code current} the stored cell of a CONFLICT, {@code problem} why it was not applied.
+     */
+    public record EntryOpResult(UUID opId, OpStatus status, GradebookEntryDto entry, GradebookEntryDto current,
+                                OpProblem problem) {
+    }
+
+    /** {@code revision}: the gradebook's revision after the batch (unchanged when nothing was applied). */
+    public record EntryBatchResponse(long revision, List<EntryOpResult> results) {
+    }
+
+    /** An own column (not LESSON). {@code version} on PUT; {@code reason} required for ADMIN. */
+    public record ColumnRequest(
+            @NotNull ColumnKind kind,
+            @NotBlank @Size(max = 100) String title,
+            @Size(max = 20) String shortTitle,
+            @NotNull LocalDate date,
+            @Min(0) @Max(20) Integer subgroupNumber,
+            UUID labelId,
+            Boolean countsInAverage,
+            Long version,
+            @Size(max = 500) String reason) {
+    }
+
+    /** One audit row (newest first). {@code before}/{@code after}: cell values, a slot (MOVE) or a configuration. */
+    public record AuditDto(UUID id, Instant at, String actor, AuditOp op, UUID columnId, UUID studentId,
+                           JsonNode before, JsonNode after, String reason, EntrySource source) {
+    }
+
+    /** Restores the cell to the value before an audited change (a new audited write). */
+    public record RestoreRequest(@Size(max = 500) String reason) {
+    }
+
+    /**
+     * A label on a student. {@code wholeGroup}: in every gradebook of the group (otherwise only in this one);
+     * {@code validFrom} defaults to the semester start. {@code studentId} and {@code wholeGroup} are fixed after
+     * creation.
+     */
+    public record StudentLabelRequest(
+            UUID studentId,
+            @NotNull UUID labelId,
+            Boolean wholeGroup,
+            LocalDate validFrom,
+            LocalDate validTo,
+            Long version,
+            @Size(max = 500) String reason) {
+    }
+
+    /** The owner's subgroups of the gradebook's discipline ({@code subgroupNumber} null = out of the split). */
+    public record SubgroupsRequest(
+            LocalDate from,
+            @NotEmpty @Size(max = MAX_OPS) List<@Valid @NotNull SubgroupItem> items,
+            @Size(max = 500) String reason) {
+    }
+
+    public record SubgroupItem(@NotNull UUID studentId, @Min(1) @Max(20) Integer subgroupNumber) {
+    }
+
+    /** A subgroup row of the discipline; the shape of the admin's {@code SubgroupAssignmentDto}. */
+    public record SubgroupAssignmentDto(UUID id, UUID studentId, UUID semesterId, GroupRef group,
+                                        DisciplineRef discipline, int subgroupNumber, LocalDate validFrom,
+                                        LocalDate validTo) {
+    }
+}

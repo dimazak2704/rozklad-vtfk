@@ -32,7 +32,8 @@ public final class ReferenceData {
                          ('Д', 'SUSPEND'), ('А', 'SUSPEND'), ('ФН', 'ONLINE'), ('Р', 'INFO'),
                          ('ВКР', 'INFO')) AS seeded (code, effect)
             WHERE k.builtin AND k.code = seeded.code AND k.effect <> seeded.effect;
-            DELETE FROM journal_mark WHERE NOT builtin;
+            DELETE FROM journal_mark WHERE NOT builtin
+              AND id NOT IN (SELECT mark_id FROM journal_entry WHERE mark_id IS NOT NULL);
             INSERT INTO journal_mark (id, scope, code, meaning, absence, average_mode, color_token, builtin, position,
                                       created_at, updated_at)
             VALUES ('b1000000-0000-4000-8000-000000000001', 'COLLEGE', 'н', 'Відсутній на парі', true, 'IGNORE',
@@ -46,7 +47,9 @@ public final class ReferenceData {
                 absence_hours = NULL, average_mode = excluded.average_mode, numeric_value = NULL,
                 color_token = excluded.color_token, active = true, position = excluded.position;
             DELETE FROM journal_label
-            WHERE id NOT IN (SELECT label_id FROM journal_column WHERE label_id IS NOT NULL);
+            WHERE id NOT IN (SELECT label_id FROM journal_column WHERE label_id IS NOT NULL)
+              AND id NOT IN (SELECT label_id FROM journal_entry WHERE label_id IS NOT NULL)
+              AND id NOT IN (SELECT label_id FROM journal_student_label);
             """;
 
     private ReferenceData() {

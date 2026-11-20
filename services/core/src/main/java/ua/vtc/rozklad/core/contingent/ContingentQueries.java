@@ -25,8 +25,17 @@ public interface ContingentQueries {
      */
     List<GroupMember> members(UUID groupId, LocalDate from, LocalDate to);
 
+    /**
+     * Number of distinct students with a span in each group sharing a day with {@code [from, to]}; a group without
+     * any is absent. One query.
+     */
+    Map<UUID, Integer> memberCounts(Collection<UUID> groupIds, LocalDate from, LocalDate to);
+
     /** Status on the date, derived from the membership history ({@link StudentStatus}). */
     StudentStatus statusOn(UUID studentId, LocalDate date);
+
+    /** {@link #statusOn} of several students with one query; an unknown id is {@code NOT_ENROLLED}. */
+    Map<UUID, StudentStatus> statusesOn(Collection<UUID> studentIds, LocalDate date);
 
     /**
      * Subgroup of the student in the group for the discipline on the date: the assignment for the discipline,

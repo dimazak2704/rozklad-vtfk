@@ -7,8 +7,7 @@ import java.util.UUID;
 
 /**
  * What the column sync needs from the cells of the journal: which columns hold entries (only entries make a column
- * «has data», design §11.3) and the audit of a column that moved with its data. The entries and their audit come
- * with step BE3 ({@code journal_entry}, {@code journal_entry_audit}); until then {@link NoEntriesYet} answers.
+ * «has data», design §11.3) and the audit of a column that moved with its data ({@link JournalColumnEntries}).
  */
 public interface ColumnEntries {
 

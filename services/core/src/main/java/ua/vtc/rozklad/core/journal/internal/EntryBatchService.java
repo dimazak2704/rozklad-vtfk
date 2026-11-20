@@ -1,0 +1,409 @@
+package ua.vtc.rozklad.core.journal.internal;
+
+import jakarta.persistence.EntityManager;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.NullNode;
+import ua.vtc.rozklad.core.calendar.BellTimes;
+import ua.vtc.rozklad.core.contingent.ContingentQueries;
+import ua.vtc.rozklad.core.contingent.GroupMember;
+import ua.vtc.rozklad.core.contingent.SubgroupSpan;
+import ua.vtc.rozklad.core.journal.ColumnKind;
+import ua.vtc.rozklad.core.journal.EntrySource;
+import ua.vtc.rozklad.core.journal.JournalClientOp;
+import ua.vtc.rozklad.core.journal.JournalClientOpRepository;
+import ua.vtc.rozklad.core.journal.JournalColumn;
+import ua.vtc.rozklad.core.journal.JournalColumnRepository;
+import ua.vtc.rozklad.core.journal.JournalEntry;
+import ua.vtc.rozklad.core.journal.JournalEntryRepository;
+import ua.vtc.rozklad.core.journal.JournalLabel;
+import ua.vtc.rozklad.core.journal.JournalLabelRepository;
+import ua.vtc.rozklad.core.journal.JournalMark;
+import ua.vtc.rozklad.core.journal.JournalMarkRepository;
+import ua.vtc.rozklad.core.journal.LabelTarget;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.EntryBatchRequest;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.EntryBatchResponse;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.EntryOp;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.EntryOpResult;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookEntryDto;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.OpField;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.OpProblem;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.OpStatus;
+import ua.vtc.rozklad.core.journal.internal.JournalAudit.CellChange;
+import ua.vtc.rozklad.core.journal.internal.JournalAudit.CellValues;
+import ua.vtc.rozklad.core.journal.internal.JournalTime.Now;
+import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
+import ua.vtc.rozklad.core.shared.error.FieldErrors;
+
+/**
+ * Writes cells in batches (design §5, §11.4, §11.8, §11.9). Every op is checked on its own: the column exists and
+ * the caller may write it now, the student belongs to it on its date, {@code baseVersion} matches the stored cell,
+ * the grade is on the scale, the mark and the label are known to the caller. Results: APPLIED, DUPLICATE (the
+ * account already applied this {@code opId}: the first result again), CONFLICT (with the current cell), REJECTED
+ * (with a code). An atomic batch (a paste) with any CONFLICT or REJECTED saves nothing: 422
+ * {@code GRADEBOOK_BATCH_REJECTED} with the results. Every applied op leaves an audit row and its {@code opId};
+ * the gradebook's revision grows once per batch that changed something.
+ *
+ * <p>Writers of one gradebook go one at a time (the gradebook row lock), so version checks cannot race.
+ */
+@Service
+public class EntryBatchService {
+
+    static final String BATCH_REJECTED = "Пакет відхилено: частину клітинок записати не можна, нічого не збережено.";
+
+    private static final Map<String, String> READ_ONLY_DETAILS = Map.of(
+            JournalProblems.READ_ONLY_ROLE, "Цей стовпець ви можете лише переглядати.",
+            JournalProblems.SUBSTITUTE_EXPIRED, "Строк, протягом якого заміна вносить оцінки, минув.",
+            JournalProblems.COLUMN_ORPHANED,
+            "Пари вже немає в розкладі: перенесіть стовпець на іншу пару або видаліть його.",
+            JournalProblems.COLUMN_HIDDEN, "Стовпець приховано.",
+            JournalProblems.PAIR_NOT_STARTED, "Пара ще не почалася: оцінки можна ставити з її початку.");
+
+    private final JournalAccess journalAccess;
+    private final JournalTime time;
+    private final JournalColumnRepository columns;
+    private final JournalEntryRepository entries;
+    private final JournalMarkRepository marks;
+    private final JournalLabelRepository labels;
+    private final JournalClientOpRepository clientOps;
+    private final ContingentQueries contingent;
+    private final JournalAudit audit;
+    private final JournalProperties properties;
+    private final EntityManager entityManager;
+    private final JsonMapper json;
+    private final Clock clock;
+
+    @SuppressWarnings("java:S107") // пакет перевіряє кожну дію за всіма правилами журналу
+    EntryBatchService(JournalAccess journalAccess, JournalTime time, JournalColumnRepository columns,
+                      JournalEntryRepository entries, JournalMarkRepository marks, JournalLabelRepository labels,
+                      JournalClientOpRepository clientOps, ContingentQueries contingent, JournalAudit audit,
+                      JournalProperties properties, EntityManager entityManager, JsonMapper json, Clock clock) {
+        this.journalAccess = journalAccess;
+        this.time = time;
+        this.columns = columns;
+        this.entries = entries;
+        this.marks = marks;
+        this.labels = labels;
+        this.clientOps = clientOps;
+        this.contingent = contingent;
+        this.audit = audit;
+        this.properties = properties;
+        this.entityManager = entityManager;
+        this.json = json;
+        this.clock = clock;
+    }
+
+    /**
+     * {@code POST /api/me/journal/gradebooks/{id}/entries/batch}.
+     *
+     * @throws BusinessRuleException 422 {@code GRADEBOOK_BATCH_REJECTED} for an atomic batch with a failed op
+     */
+    @Transactional
+    public EntryBatchResponse apply(UUID gradebookId, EntryBatchRequest request) {
+        GradebookAccess access = journalAccess.resolveForCells(gradebookId);
+        String reason = requireReason(access, request.reason());
+        journalAccess.lockForWrite(gradebookId);
+        return run(access, request.ops(), Boolean.TRUE.equals(request.atomic()), request.source(), reason);
+    }
+
+    /** A batch of an already resolved caller (a restore from the history goes through here too). */
+    EntryBatchResponse run(GradebookAccess access, List<EntryOp> ops, boolean atomic, EntrySource source,
+                           String reason) {
+        Batch batch = load(access, ops);
+        List<EntryOpResult> results = new ArrayList<>(ops.size());
+        Map<UUID, EntryOpResult> appliedNow = new HashMap<>();
+        List<Applied> applied = new ArrayList<>();
+        Set<String> touched = new HashSet<>();
+        for (EntryOp op : ops) {
+            EntryOpResult earlier = appliedNow.get(op.getOpId());
+            if (earlier != null || batch.done().containsKey(op.getOpId())) {
+                results.add(new EntryOpResult(op.getOpId(), OpStatus.DUPLICATE,
+                        earlier != null ? earlier.entry() : batch.done().get(op.getOpId()), null, null));
+                continue;
+            }
+            if (!touched.add(op.getColumnId() + ":" + op.getStudentId())) {
+                // друга дія над тією самою клітинкою: попередня має бути в базі, щоб версія і вставки були точні
+                entityManager.flush();
+                touched.clear();
+                touched.add(op.getColumnId() + ":" + op.getStudentId());
+            }
+            Outcome outcome = applyOne(access, batch, op);
+            results.add(outcome.result());
+            if (outcome.result().status() == OpStatus.APPLIED) {
+                appliedNow.put(op.getOpId(), outcome.result());
+                applied.add(new Applied(op, outcome));
+            }
+        }
+        boolean failed = results.stream()
+                .anyMatch(r -> r.status() == OpStatus.CONFLICT || r.status() == OpStatus.REJECTED);
+        if (atomic && failed) {
+            throw new BusinessRuleException(JournalProblems.BATCH_REJECTED, BATCH_REJECTED,
+                    Map.of("results", results));
+        }
+        if (applied.isEmpty()) {
+            return new EntryBatchResponse(access.revision(), results);
+        }
+        entityManager.flush();
+        Instant now = clock.instant();
+        // версія й час клітинки відомі лише після запису в базу
+        Map<UUID, GradebookEntryDto> entryByOp = new HashMap<>();
+        for (Applied done : applied) {
+            entryByOp.put(done.op().getOpId(), done.outcome().entry() == null ? null
+                    : GradebookEntryDto.of(done.outcome().entry()));
+            if (done.outcome().changed()) {
+                audit.cell(new CellChange(access.gradebookId(), done.op().getColumnId(), done.op().getStudentId(),
+                        done.outcome().entryId(), done.outcome().before(), done.outcome().after(), access.actor(),
+                        access.accountId(), source, reason, done.op().getOpId()));
+            }
+            if (access.accountId() != null) {
+                GradebookEntryDto entry = entryByOp.get(done.op().getOpId());
+                JsonNode stored = entry == null ? NullNode.getInstance() : json.valueToTree(entry);
+                clientOps.save(new JournalClientOp(access.accountId(), done.op().getOpId(), access.gradebookId(),
+                        now, stored));
+            }
+        }
+        List<EntryOpResult> finished = results.stream()
+                .map(result -> entryByOp.containsKey(result.opId()) && result.status() != OpStatus.CONFLICT
+                        && result.status() != OpStatus.REJECTED
+                        ? new EntryOpResult(result.opId(), result.status(), entryByOp.get(result.opId()), null, null)
+                        : result)
+                .toList();
+        long revision = applied.stream().anyMatch(a -> a.outcome().changed())
+                ? journalAccess.bumpRevision(access.gradebookId()) : access.revision();
+        return new EntryBatchResponse(revision, finished);
+    }
+
+    /** ADMIN writes only with a reason (audited); the others' reason is kept when given. */
+    static String requireReason(GradebookAccess access, String reason) {
+        String stripped = reason == null || reason.isBlank() ? null : reason.strip();
+        if (access.writeNeedsReason() && stripped == null) {
+            new FieldErrors().add("reason", GradebookDtos.REASON_REQUIRED).throwIfAny();
+        }
+        return stripped;
+    }
+
+    private Batch load(GradebookAccess access, List<EntryOp> ops) {
+        Set<UUID> columnIds = ops.stream().map(EntryOp::getColumnId).collect(Collectors.toSet());
+        Set<UUID> studentIds = ops.stream().map(EntryOp::getStudentId).collect(Collectors.toSet());
+        Map<UUID, JournalColumn> columnById = columns.findAllByIdInAndGradebookId(columnIds, access.gradebookId())
+                .stream().collect(Collectors.toMap(JournalColumn::getId, Function.identity()));
+        Map<String, JournalEntry> cells = new HashMap<>();
+        entries.findAllByColumnIdInAndStudentIdIn(columnIds, studentIds)
+                .forEach(entry -> cells.put(entry.getColumnId() + ":" + entry.getStudentId(), entry));
+        List<GroupMember> members = contingent.members(access.groupId(), access.semesterStart(),
+                access.semesterEnd());
+        boolean subgroupColumns = columnById.values().stream().anyMatch(c -> c.getSubgroupNumber() > 0);
+        List<SubgroupSpan> subgroups = subgroupColumns
+                ? contingent.subgroupAssignments(access.semesterId(), access.groupId()) : List.of();
+        List<JournalMark> visibleMarks = access.teacherId() == null ? marks.findCollege()
+                : marks.findVisibleTo(access.teacherId());
+        Map<String, JournalMark> markByCode = new HashMap<>();
+        visibleMarks.stream().filter(JournalMark::isActive)
+                .forEach(mark -> markByCode.put(MarkService.key(mark.getCode()), mark));
+        Map<UUID, JournalMark> markById = visibleMarks.stream()
+                .collect(Collectors.toMap(JournalMark::getId, Function.identity()));
+        Map<UUID, JournalLabel> cellLabels = (access.teacherId() == null ? labels.findCollege()
+                : labels.findVisibleTo(access.teacherId())).stream()
+                .filter(label -> label.isActive() && label.getTarget() == LabelTarget.CELL)
+                .collect(Collectors.toMap(JournalLabel::getId, Function.identity()));
+        Map<UUID, GradebookEntryDto> done = new HashMap<>();
+        if (access.accountId() != null) {
+            clientOps.findAllByAccountIdAndOpIdIn(access.accountId(),
+                            ops.stream().map(EntryOp::getOpId).collect(Collectors.toSet()))
+                    .forEach(op -> done.put(op.getOpId(), op.getResult() == null || op.getResult().isNull() ? null
+                            : json.treeToValue(op.getResult(), GradebookEntryDto.class)));
+        }
+        BellTimes bells = columnById.values().stream().anyMatch(c -> c.getKind() == ColumnKind.LESSON)
+                ? time.bells(access) : BellTimes.none();
+        return new Batch(columnById, cells, members, subgroups, markByCode, markById, cellLabels, done, bells,
+                time.now());
+    }
+
+    private Outcome applyOne(GradebookAccess access, Batch batch, EntryOp op) {
+        JournalColumn column = batch.columns().get(op.getColumnId());
+        if (column == null || !access.sees(column)) {
+            return Outcome.rejected(op, JournalProblems.COLUMN_NOT_FOUND, "Такого стовпця в журналі немає.");
+        }
+        String readOnly = CellRules.readOnlyReason(access, column, batch.now().date(), batch.now().time(),
+                column.getKind() == ColumnKind.LESSON
+                        ? JournalTime.startOf(batch.bells(), column.date(), column.getSlotPair()) : null,
+                properties.substituteAccessDays());
+        if (readOnly != null) {
+            String code = JournalProblems.READ_ONLY_ROLE.equals(readOnly) ? JournalProblems.NOT_OWNER : readOnly;
+            return Outcome.rejected(op, code, READ_ONLY_DETAILS.get(readOnly));
+        }
+        if (!CellRules.inColumn(op.getStudentId(), column, access.disciplineId(), batch.members(),
+                batch.subgroups())) {
+            return Outcome.rejected(op, JournalProblems.STUDENT_NOT_IN_GRADEBOOK, column.getSubgroupNumber() == 0
+                    ? "Студент не навчається в групі на дату цього стовпця."
+                    : "Студент не в %d підгрупі на дату цього стовпця.".formatted(column.getSubgroupNumber()));
+        }
+        String key = op.getColumnId() + ":" + op.getStudentId();
+        JournalEntry current = batch.cells().get(key);
+        if (op.has(OpField.BASE_VERSION)
+                && !Objects.equals(op.getBaseVersion(), current == null ? null : current.getVersion())) {
+            return new Outcome(new EntryOpResult(op.getOpId(), OpStatus.CONFLICT, null,
+                    current == null ? null : GradebookEntryDto.of(current),
+                    new OpProblem(JournalProblems.ENTRY_CHANGED, "Клітинку вже змінив інший користувач.")),
+                    null, null, null, null, false);
+        }
+        CellValues before = current == null ? null : values(current, batch.markById());
+        Values next = current == null ? Values.EMPTY : new Values(current.getGrade(), current.getMarkId(),
+                current.getComment(), current.getLabelId(), current.getOverrideReason());
+        if (op.isClear()) {
+            next = Values.EMPTY;
+        } else {
+            Change changed = change(op, column, next, batch);
+            if (changed.rejection() != null) {
+                return changed.rejection();
+            }
+            next = changed.values();
+        }
+        return write(access, batch, op, key, current, before, next);
+    }
+
+    /** Applies the present fields of the op to the values, or rejects the op. */
+    private Change change(EntryOp op, JournalColumn column, Values values, Batch batch) {
+        Integer grade = values.grade();
+        UUID markId = values.markId();
+        String comment = values.comment();
+        UUID labelId = values.labelId();
+        String overrideReason = values.overrideReason();
+        if (op.has(OpField.GRADE)) {
+            grade = op.getGrade();
+            if (grade != null && (grade < properties.gradeMin() || grade > properties.gradeMax())) {
+                return reject(op, JournalProblems.GRADE_OUT_OF_SCALE, "Оцінка — ціле число від %d до %d."
+                        .formatted(properties.gradeMin(), properties.gradeMax()));
+            }
+        }
+        if (op.has(OpField.MARK_CODE)) {
+            String code = op.getMarkCode() == null ? "" : op.getMarkCode().strip();
+            if (code.isEmpty()) {
+                markId = null;
+            } else {
+                // «Н» і «н» — та сама позначка (§11.6)
+                JournalMark mark = batch.markByCode().get(code.toLowerCase(Locale.ROOT));
+                if (mark == null) {
+                    return reject(op, JournalProblems.MARK_UNKNOWN,
+                            "Позначки «%s» немає в довіднику.".formatted(code));
+                }
+                markId = mark.getId();
+            }
+        }
+        if (op.has(OpField.COMMENT)) {
+            String text = op.getComment() == null ? "" : op.getComment().strip();
+            if (text.length() > GradebookDtos.COMMENT_MAX) {
+                return reject(op, JournalProblems.COMMENT_TOO_LONG,
+                        "Коментар — не більше %d символів.".formatted(GradebookDtos.COMMENT_MAX));
+            }
+            comment = text.isEmpty() ? null : text;
+        }
+        if (op.has(OpField.LABEL_ID)) {
+            labelId = op.getLabelId();
+            if (labelId != null && !batch.cellLabels().containsKey(labelId)) {
+                return reject(op, JournalProblems.LABEL_UNKNOWN, "Такої мітки клітинки немає в довіднику.");
+            }
+        }
+        if (op.has(OpField.OVERRIDE_REASON)) {
+            String text = op.getOverrideReason() == null ? "" : op.getOverrideReason().strip();
+            if (!text.isEmpty() && column.getKind() != ColumnKind.CONTROL_PERIOD) {
+                return reject(op, JournalProblems.OVERRIDE_NOT_ALLOWED,
+                        "Причину ручного значення вказують лише для контрольного періоду.");
+            }
+            overrideReason = text.isEmpty() ? null : text;
+        }
+        return new Change(new Values(grade, markId, comment, labelId, overrideReason), null);
+    }
+
+    private Outcome write(GradebookAccess access, Batch batch, EntryOp op, String key, JournalEntry current,
+                          CellValues before, Values next) {
+        if (next.empty()) {
+            if (current == null) {
+                return new Outcome(new EntryOpResult(op.getOpId(), OpStatus.APPLIED, null, null, null), null, null,
+                        null, null, false);
+            }
+            entries.delete(current);
+            batch.cells().remove(key);
+            return new Outcome(new EntryOpResult(op.getOpId(), OpStatus.APPLIED, null, null, null), null,
+                    current.getId(), before, null, true);
+        }
+        JournalEntry entry = current != null ? current
+                : new JournalEntry(access.gradebookId(), op.getColumnId(), op.getStudentId());
+        CellValues after = new CellValues(next.grade(), next.markId() == null ? null
+                : batch.markById().get(next.markId()).getCode(), next.comment(), next.labelId(),
+                next.overrideReason());
+        boolean changed = !after.equals(before);
+        if (changed) {
+            entry.set(next.grade(), next.markId(), next.comment(), next.labelId(), next.overrideReason(),
+                    access.actor());
+            if (current == null) {
+                entries.save(entry);
+                batch.cells().put(key, entry);
+            }
+        }
+        return new Outcome(new EntryOpResult(op.getOpId(), OpStatus.APPLIED, null, null, null), entry,
+                entry.getId(), before, after, changed);
+    }
+
+    private static CellValues values(JournalEntry entry, Map<UUID, JournalMark> markById) {
+        JournalMark mark = entry.getMarkId() == null ? null : markById.get(entry.getMarkId());
+        return new CellValues(entry.getGrade(), mark == null ? null : mark.getCode(), entry.getComment(),
+                entry.getLabelId(), entry.getOverrideReason());
+    }
+
+    private static Change reject(EntryOp op, String code, String detail) {
+        return new Change(null, Outcome.rejected(op, code, detail));
+    }
+
+    /** The values after an op's fields, or why the op is rejected. */
+    private record Change(Values values, Outcome rejection) {
+    }
+
+    /** What a cell holds while an op is applied. */
+    private record Values(Integer grade, UUID markId, String comment, UUID labelId, String overrideReason) {
+
+        static final Values EMPTY = new Values(null, null, null, null, null);
+
+        boolean empty() {
+            return grade == null && markId == null && comment == null && labelId == null;
+        }
+    }
+
+    /** Everything a batch reads before applying its ops (a fixed number of queries). */
+    private record Batch(Map<UUID, JournalColumn> columns, Map<String, JournalEntry> cells, List<GroupMember> members,
+                         List<SubgroupSpan> subgroups, Map<String, JournalMark> markByCode,
+                         Map<UUID, JournalMark> markById, Map<UUID, JournalLabel> cellLabels,
+                         Map<UUID, GradebookEntryDto> done, BellTimes bells, Now now) {
+    }
+
+    /**
+     * One op's outcome: the result, the stored cell after it ({@code null}: none), whether anything changed and
+     * the values for the audit.
+     */
+    private record Outcome(EntryOpResult result, JournalEntry entry, UUID entryId, CellValues before,
+                           CellValues after, boolean changed) {
+
+        static Outcome rejected(EntryOp op, String code, String detail) {
+            return new Outcome(new EntryOpResult(op.getOpId(), OpStatus.REJECTED, null, null,
+                    new OpProblem(code, detail)), null, null, null, null, false);
+        }
+    }
+
+    private record Applied(EntryOp op, Outcome outcome) {
+    }
+}

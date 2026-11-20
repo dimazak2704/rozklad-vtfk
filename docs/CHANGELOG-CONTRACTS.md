@@ -784,3 +784,21 @@ Migrations `V2_200`, `V2_201`.
 | Listener scope | `ScheduleChanged` syncs only semesters that already have gradebooks; the admin starts a semester with `POST /api/admin/journal/semesters/{id}/gradebooks`. | Changes of a semester whose journal is not kept should not create one. |
 | Marks and labels | `/api/admin/journal/marks`, `/labels` (college) and `/api/me/journal/marks`, `/labels` (teacher). A code or label name taken in a teacher's visible set is 400 on the field, both ways (teacher vs college, college vs any teacher). Changing a college entry from the teacher path is 403 `JOURNAL_NOT_OWNER`, another teacher's entry is 404. | §11.6; a field error points the form at the input. |
 | Mark request | `absence` and `averageMode` optional (false, IGNORE); `numericValue` only with VALUE, `absenceHours` only with `absence` (400). | The table's CHECKs, reported per field. |
+
+## Journal: cells, audit, access and the gradebook read (diploma, phase 1 step BE3)
+
+Additive: new endpoints under `/api/me/journal/gradebooks/**` and `GET /api/admin/journal/gradebooks`; no event or
+`libs/contracts` change. Migrations `V2_202`, `V2_203`. Details: `docs/modules/journal.md`.
+
+| Area | Decision | Why |
+|---|---|---|
+| Read budget | 10 statements for 25 students x 80 columns (design: 12 with the access folded in). | §11.2. |
+| ETag | `"r<revision>-<hash>"`, not `"r<revision>"`: the hash covers the role, the stamp of memberships, subgroups, students, dictionaries and student labels, today's date and the started pairs of today. | §11.4; a column opens at its pair's start and a substitute's window ends by date, so time is part of the body. |
+| Role order | OWNER, ADMIN, SUBSTITUTE, CURATOR (the web mock checks ADMIN last). | An administrator who also curates or substitutes keeps full access with a reason. |
+| `lesson.origin` | The timetable's `LessonOrigin`: TEMPLATE, CHANGE, ADDITIONAL, BLOCK (the web type has the first two). | The snapshot stores the lesson's origin as it is. |
+| Student row | Adds `memberships: [{from, to}]` (every span in the group); `memberFrom`/`memberTo` are the first start and the last end. | A student who left and came back has a gap the two fields cannot show. |
+| Audit `before`/`after` | Cell values for CREATE/UPDATE/DELETE; a slot `{date, pair, subgroup, lessonId?, changeId?}` for MOVE; a column (with `entries[]` on DELETE_COLUMN) or a student label for CONFIG. | One audit table for everything that changes a grade (§11.9). |
+| New paths | `POST /{id}/history/{auditId}/restore`, `GET/POST /{id}/student-labels`, `PUT/DELETE /{id}/student-labels/{rowId}`, `GET /{id}/export.csv`. | Design §5 named `/me/journal/student-labels` without a gradebook; the gradebook gives the role and the group. |
+| Requests | Own columns, student labels and subgroups accept `reason` (required for ADMIN); `DELETE` takes `?reason`. Student label request: `{studentId, labelId, wholeGroup?, validFrom?, validTo?, version?}`. | ADMIN writes only with an audited reason (§5). |
+| Codes | 422 per op: `COLUMN_NOT_FOUND`, `COLUMN_HIDDEN`, `SUBSTITUTE_EXPIRED`, `LABEL_UNKNOWN`, `COMMENT_TOO_LONG`, `OVERRIDE_NOT_ALLOWED`, `ENTRY_CHANGED` besides §5's; whole request: 422 `COLUMN_KIND_NOT_SUPPORTED` (КП column, phase 1b), `AUDIT_NOT_RESTORABLE`, `GRADEBOOK_NOT_SPLIT`; 409 `COLUMN_HAS_ENTRIES` with `entries`. | The web mock uses the same codes. |
+| Grade scale | 1..12 by `app.journal.grade-min/max` (DB CHECK 0..12). | Assumption until the college answers (§9). |

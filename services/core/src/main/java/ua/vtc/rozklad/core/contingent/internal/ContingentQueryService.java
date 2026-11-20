@@ -3,6 +3,7 @@ package ua.vtc.rozklad.core.contingent.internal;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -65,20 +66,46 @@ class ContingentQueryService implements ContingentQueries {
         if (to.isBefore(from)) {
             throw new IllegalArgumentException("to must not be before from");
         }
-        List<StudentMembership> spans = memberships.findAllInGroupBetween(groupId, from, to);
-        Map<UUID, StudentRef> refs = studentRefs(spans.stream().map(StudentMembership::getStudentId)
-                .collect(Collectors.toSet()));
-        return spans.stream()
-                .map(span -> new GroupMember(refs.get(span.getStudentId()), span.getValidFrom(), span.getValidTo()))
+        // одним запитом: періоди разом зі студентами (журнал читає склад групи в межах бюджету запитів)
+        return memberships.findAllInGroupBetweenWithStudents(groupId, from, to).stream()
+                .map(row -> {
+                    StudentMembership span = (StudentMembership) row[0];
+                    return new GroupMember(((Student) row[1]).ref(), span.getValidFrom(), span.getValidTo());
+                })
                 .sorted(Comparator.comparing(GroupMember::student, StudentRef.ROSTER_ORDER)
                         .thenComparing(GroupMember::from))
                 .toList();
     }
 
     @Override
+    public Map<UUID, Integer> memberCounts(Collection<UUID> groupIds, LocalDate from, LocalDate to) {
+        if (groupIds.isEmpty()) {
+            return Map.of();
+        }
+        return memberships.countStudentsByGroup(Set.copyOf(groupIds), from, to).stream()
+                .collect(Collectors.toUnmodifiableMap(row -> (UUID) row[0], row -> ((Number) row[1]).intValue()));
+    }
+
+    @Override
     public StudentStatus statusOn(UUID studentId, LocalDate date) {
         return MembershipRules.statusOn(StudentViews.spans(memberships.findAllByStudentIdOrderByValidFrom(studentId)),
                 date);
+    }
+
+    @Override
+    public Map<UUID, StudentStatus> statusesOn(Collection<UUID> studentIds, LocalDate date) {
+        if (studentIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, List<StudentMembership>> byStudent = memberships
+                .findAllByStudentIdInOrderByValidFrom(Set.copyOf(studentIds)).stream()
+                .collect(Collectors.groupingBy(StudentMembership::getStudentId));
+        Map<UUID, StudentStatus> statuses = new HashMap<>();
+        for (UUID studentId : studentIds) {
+            statuses.put(studentId, MembershipRules.statusOn(
+                    StudentViews.spans(byStudent.getOrDefault(studentId, List.of())), date));
+        }
+        return statuses;
     }
 
     @Override

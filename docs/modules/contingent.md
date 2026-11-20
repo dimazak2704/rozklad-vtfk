@@ -12,7 +12,8 @@ may depend on it (`ArchitectureRulesTest.courseworkDoesNotDependOnDiplomaModules
 
 | Type | What |
 |---|---|
-| `ContingentQueries` | `studentRefs(ids)`; `studentsOn(group, date)`; `members(group, from, to)` (one `GroupMember` per membership span sharing a day with the range, not clipped); `statusOn(student, date)`; `subgroupOf(student, group, discipline, date)`; `subgroupAssignments(semester, group)` (history included, for in-memory resolution); `cohort(group, discipline, k, date)` (k = 0 the whole group) |
+| `ContingentQueries` | `studentRefs(ids)`; `studentsOn(group, date)`; `members(group, from, to)` (one `GroupMember` per membership span sharing a day with the range, not clipped; one query with the names); `memberCounts(groups, from, to)` (distinct students per group, one query); `statusOn(student, date)`; `statusesOn(students, date)` (one query); `subgroupOf(student, group, discipline, date)`; `subgroupAssignments(semester, group)` (history included, for in-memory resolution); `cohort(group, discipline, k, date)` (k = 0 the whole group) |
+| `DisciplineSubgroups` | the journal owner's subgroups of one discipline: `rows(semester, group, discipline)` (the discipline's rows, plus default rows of students without any), `assign(semester, group, discipline, from, items)` with the rules and errors of `/student-subgroups`; implemented by `SubgroupAssignmentService` |
 | `Subgroups.resolve` | pure resolution of a student's subgroup on a date: the assignment for the discipline wins over the default one |
 | `StudentRef` | id and name parts, `fullName()`, `shortName()` («Прізвище І. П.»), `ROSTER_ORDER` (Ukrainian alphabet, `UkrainianOrder.NATURAL`) |
 | `MembershipSpan`, `SubgroupSpan`, `GroupMember` | read models; dates inclusive, `validTo`/`to` `null` = open |
@@ -115,4 +116,7 @@ Membership changes, subgroup changes and a paste go to the undo journal as final
 - No endpoint to correct or delete a recorded membership span; a wrong history is fixed by deleting the student
   (cascade) until a correction flow is designed.
 - Year rollover (PROMOTION) and graduation are not implemented.
-- The teacher endpoint for subgroups (`/api/me/journal/gradebooks/{id}/subgroups`, §11.12) belongs to the journal.
+- The teacher endpoint for subgroups (`/api/me/journal/gradebooks/{id}/subgroups`, §11.12) lives in the journal and
+  writes through `DisciplineSubgroups`.
+- Cells and student labels of the journal reference students without cascade: deleting a student who has them is
+  409 (the journal's data never disappears silently).

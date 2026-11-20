@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.contingent.internal;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -16,6 +17,7 @@ import ua.vtc.rozklad.core.calendar.CalendarQueries;
 import ua.vtc.rozklad.core.calendar.SemesterInfo;
 import ua.vtc.rozklad.core.catalog.CatalogQueries;
 import ua.vtc.rozklad.core.catalog.GroupInfo;
+import ua.vtc.rozklad.core.contingent.DisciplineSubgroups;
 import ua.vtc.rozklad.core.contingent.Student;
 import ua.vtc.rozklad.core.contingent.StudentMembership;
 import ua.vtc.rozklad.core.contingent.StudentMembershipRepository;
@@ -35,7 +37,7 @@ import ua.vtc.rozklad.core.shared.text.UkrainianText;
  */
 @Service
 @Transactional(readOnly = true)
-public class SubgroupAssignmentService {
+public class SubgroupAssignmentService implements DisciplineSubgroups {
 
     private final StudentRepository students;
     private final StudentMembershipRepository memberships;
@@ -60,6 +62,36 @@ public class SubgroupAssignmentService {
         semester(semesterId);
         return views.assignments(subgroups.findAllBySemesterIdAndGroupIdOrderByValidFrom(semesterId, groupId),
                 Map.of(groupId, group.ref()));
+    }
+
+    @Override
+    public List<Row> rows(UUID semesterId, UUID groupId, UUID disciplineId) {
+        return disciplineRows(subgroups.findAllBySemesterIdAndGroupIdOrderByValidFrom(semesterId, groupId),
+                disciplineId);
+    }
+
+    @Override
+    @Transactional
+    public List<Row> assign(UUID semesterId, UUID groupId, UUID disciplineId, LocalDate from, List<Item> items) {
+        Objects.requireNonNull(disciplineId, "disciplineId");
+        assign(groupId, semesterId, new SubgroupAssignmentRequest(from, items.stream()
+                .map(item -> new SubgroupAssignmentItem(item.studentId(), disciplineId, item.subgroupNumber()))
+                .toList()));
+        return rows(semesterId, groupId, disciplineId);
+    }
+
+    /** The discipline's rows; for a student without any, the default rows. */
+    private static List<Row> disciplineRows(List<StudentSubgroup> all, UUID disciplineId) {
+        Set<UUID> withOwn = all.stream().filter(row -> disciplineId.equals(row.getDisciplineId()))
+                .map(StudentSubgroup::getStudentId).collect(Collectors.toSet());
+        return all.stream()
+                .filter(row -> disciplineId.equals(row.getDisciplineId())
+                        || row.getDisciplineId() == null && !withOwn.contains(row.getStudentId()))
+                .sorted(Comparator.comparing(StudentSubgroup::getStudentId)
+                        .thenComparing(StudentSubgroup::getValidFrom))
+                .map(row -> new Row(row.getId(), row.getStudentId(), row.getDisciplineId(), row.getSubgroupNumber(),
+                        row.getValidFrom(), row.getValidTo()))
+                .toList();
     }
 
     @Transactional

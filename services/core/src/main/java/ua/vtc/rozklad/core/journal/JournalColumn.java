@@ -101,6 +101,55 @@ public class JournalColumn extends BaseEntity {
         return column;
     }
 
+    /**
+     * The teacher's own column (a module, a test, a lab, …) standing at {@code anchorDate} after the pairs of that
+     * day ({@code position} orders own columns of one date).
+     */
+    public static JournalColumn custom(UUID gradebookId, ColumnKind kind, int subgroupNumber, LocalDate anchorDate,
+                                       int position) {
+        if (kind == ColumnKind.LESSON) {
+            throw new IllegalArgumentException("a LESSON column comes from the timetable");
+        }
+        if (subgroupNumber < 0) {
+            throw new IllegalArgumentException("subgroup number must be >= 0");
+        }
+        JournalColumn column = new JournalColumn();
+        column.gradebookId = Objects.requireNonNull(gradebookId, "gradebookId");
+        column.kind = kind;
+        column.subgroupNumber = subgroupNumber;
+        column.anchorDate = Objects.requireNonNull(anchorDate, "anchorDate");
+        column.position = position;
+        return column;
+    }
+
+    /** Changes an own column: title, short title, date and order, subgroup, column label, whether it averages. */
+    public void describe(String title, String shortTitle, LocalDate anchorDate, int position, int subgroupNumber,
+                         UUID labelId, boolean countsInAverage) {
+        if (kind == ColumnKind.LESSON) {
+            throw new IllegalStateException("a LESSON column is described by its lesson");
+        }
+        if (title == null || title.isBlank()) {
+            throw new IllegalArgumentException("an own column needs a title");
+        }
+        this.title = title;
+        this.shortTitle = shortTitle;
+        this.anchorDate = Objects.requireNonNull(anchorDate, "anchorDate");
+        this.position = position;
+        this.subgroupNumber = subgroupNumber;
+        this.labelId = labelId;
+        this.countsInAverage = countsInAverage;
+    }
+
+    /** The date the column stands at: the pair's date for LESSON, the anchor date for an own column. */
+    public LocalDate date() {
+        return kind == ColumnKind.LESSON ? slotDate : anchorDate;
+    }
+
+    /** A column made by a change of the schedule (a substitution, an extra pair): its teacher is a substitute. */
+    public boolean fromChange() {
+        return kind == ColumnKind.LESSON && changeId != null;
+    }
+
     public UUID getGradebookId() {
         return gradebookId;
     }
