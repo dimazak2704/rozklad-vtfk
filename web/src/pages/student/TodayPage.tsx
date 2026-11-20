@@ -91,7 +91,7 @@ export default function TodayPage() {
         ) : schedule.isError || meta.isError ? null : (
           <DayListSkeleton />
         )}
-        <Link to={weekLink} className={buttonClass({ variant: 'ghost', className: 'self-start' })}>
+        <Link to={weekLink} className={buttonClass({ variant: 'ghost', className: '-ms-3 self-start' })}>
           <CalendarRange aria-hidden="true" className="size-4" />
           Розклад групи на тиждень
         </Link>
