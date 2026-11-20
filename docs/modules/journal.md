@@ -11,7 +11,49 @@ Depends on `timetable` (lessons), `substitution` (the change behind a changed le
 `ContingentQueries` and writes a discipline's subgroups through `DisciplineSubgroups`.
 No coursework module may depend on it (`ArchitectureRulesTest.courseworkDoesNotDependOnDiplomaModules`).
 
-## Schema (`V2_200` – `V2_203`)
+## Read API for other modules (`JournalQueries`, 0b-1)
+
+Other modules read the journal only through the public types of the base package (never the entities or
+repositories, `ArchitectureRulesTest`). `JournalQueries` (implemented by `internal/JournalQueriesService`) answers
+for any id: the caller does its own access check. Records carry ids only (`JournalQueriesShapeTest`). Each call is one
+native query; the absence calls read the hours of a pair once more when a mark has no hours of its own (≤ 3
+statements, `JournalQueriesIT` on 30 students × 15 gradebooks × 200 pairs).
+
+| Method | Answer |
+|---|---|
+| `gradebooksOfGroup(groupId, semesterId)` | `GradebookRef {id, semesterId, groupId, disciplineId, revision}` by discipline id |
+| `gradebooksVisibleTo(teacherId, semesterId)` | `VisibleGradebook {gradebook, role}`: OWNER, SUBSTITUTE (pairs within `substitute-access-days`), CURATOR; never ADMIN |
+| `gradeAggregates(groupId, semesterId)` | `GradeAggregate {studentId, gradebookId, disciplineId, average, gradedCount, lastControlPeriod, twos, notCertified}` per (student, gradebook) with at least one cell |
+| `absenceHours(groupId, from, to)`, `studentAbsences(studentId, from, to)` | `StudentAbsence {studentId, date, pair, disciplineId, hours, excused}`; `excused` is false until 1-9 |
+| `pendingAttendance(teacherId, date)`, `pendingAttendanceOn(date)` | `PendingAttendance`: ACTIVE LESSON columns of the date without any cell (the caller decides whether the pair has started) |
+| `fillStats(FillScope, from, to)` | `FillStats {gradebookId, groupId, disciplineId, pairs, filledPairs, entries}` for gradebooks with ACTIVE pairs in the range; scope college, group, teacher (pairs taught) or gradebook |
+| `readersOf(gradebookId)` | account ids of the owners, fresh substitutes and the curator (ADMIN reads by role, not listed) |
+
+**Absences.** A cell with an absence mark in an ACTIVE LESSON column (ORPHANED and HIDDEN do not count; «в» is not
+an absence), inside a membership span of the student in the gradebook's group on the pair's date; hours =
+`journal_mark.absence_hours` or `AccountingQueries.hoursPerPair()`. One row per (student, date, pair): a stream or a
+merged pair holding the absence in several columns counts once, with the most hours.
+
+**Averages (`GradeAverages`).** Counting columns: `counts_in_average`, not HIDDEN, not CONTROL_PERIOD (an orphaned pair
+still counts). A grade counts as itself whatever mark stands next to it; a mark alone counts by its `average_mode`
+(IGNORE no, ZERO 0, VALUE its value). Average = mean, 2 decimals HALF_UP, null without values. `twos` = grades ≤ 2
+(the college's 5-point scale, DEC-01), `notCertified` = the builtin «на», `lastControlPeriod` = the grade of the
+latest КП cell (1-1a replaces it with the computed value). The shared fixture `testdata/journal-averages.json`
+(repo root) fixes these rules for `GradeAveragesTest` and the web's row summary. `GradebookDto.hoursPerPair` gives
+the client the hours of a pair for its own summary.
+
+**Events (in-process, published inside the writer's transaction; `@ApplicationModuleListener`s get them after the
+commit).**
+- `JournalEntriesChanged {gradebookId, groupId, revision, columnIds, studentIds, source, occurredAt, actorAccountId}`
+  (the 7-argument constructor of ROADMAP §5.9 leaves the author null): one per committed cell batch that changed
+  something (source GRID, PASTE, PHONE, OFFLINE_SYNC), a restore from the history (RESTORE), an own column created,
+  changed or deleted with its cells (COLUMN), a student label set, changed or removed (STUDENT_LABEL). A rejected
+  atomic batch, a batch of only conflicts or unchanged values publishes nothing.
+- `JournalStructureChanged {gradebookIds, reason}`: COLUMN_SYNC (the sync inserted, relinked, moved, orphaned or
+  deleted LESSON columns of these gradebooks), MARK_EDITED / LABEL_EDITED (an edited mark or label that the
+  gradebooks' cells, columns or student labels use). Never with an empty list.
+
+## Schema (`V2_200` – `V2_203`, `V2_210`)
 
 - `journal_mark`: `scope` COLLEGE | TEACHER, `owner_teacher_id` (set iff TEACHER), `code` (≤ 8, no spaces),
   `meaning`, `absence`, `absence_hours` (only with `absence`; NULL = the pair's hours), `average_mode` IGNORE | ZERO |
@@ -43,6 +85,8 @@ No coursework module may depend on it (`ArchitectureRulesTest.courseworkDoesNotD
   `(gradebook_id, at desc)` and `(column_id, student_id, at desc)`.
 - `journal_client_op` (`V2_202`): PK `(account_id, op_id)` (§11.8), `gradebook_id`, `applied_at`, `result` jsonb
   (the cell after the op). `ClientOpRetention` deletes rows older than 30 days at 03:25 Kyiv.
+- `idx_journal_column_lesson_date` (`V2_210`): partial index `(slot_date, slot_pair) WHERE kind = 'LESSON'` for the
+  date-only reads of `JournalQueries` (pending pairs of a day, fill stats of the college or a group).
 - `journal_student_label` (`V2_203`): `student_id`, `group_id`, `label_id` (a STUDENT label), `gradebook_id` (NULL =
   every gradebook of the group), `valid_from`, `valid_to`. FKs without cascade.
 
@@ -162,7 +206,8 @@ pairs that have started (a column opens at its pair's start).
   (discipline row over the default): `STUDENT_NOT_IN_GRADEBOOK`;
 - `baseVersion` present and different from the stored version (null = no cell): `CONFLICT` with `current` and
   `ENTRY_CHANGED`;
-- `grade` within `app.journal.grade-min..grade-max` (1..12, **assumption**): `GRADE_OUT_OF_SCALE`; `markCode` an
+- `grade` within `app.journal.grade-min..grade-max` (code default 1..12; the diploma stand sets `APP_JOURNAL_GRADE_MAX=5`,
+  DEC-01): `GRADE_OUT_OF_SCALE` «Оцінка — ціле число від 1 до 5.»; `markCode` an
   active mark the caller sees, case ignored («Н» = «н»): `MARK_UNKNOWN`; `comment` ≤ 500: `COMMENT_TOO_LONG`;
   `labelId` an active CELL label the caller sees: `LABEL_UNKNOWN`; `overrideReason` only on a CONTROL_PERIOD column:
   `OVERRIDE_NOT_ALLOWED`. A `markCode` equal to the cell's current mark keeps it even when that mark is inactive or
@@ -204,7 +249,9 @@ two parallel syncs of one group; an unchanged sync reads 4 statements; 404 and 4
 `JournalDictionaryIT` (builtins, scopes, shadowing both ways, versions, ownership, builtin rules, validation
 messages), `CellRulesTest` (who writes what when, membership and subgroup of a cell, effective subgroup periods, role
 order), `GradebookCsvTest`, `GradebookEtagTest`, `JournalColumnEntriesTest` (has data, MOVE audit),
-`MyGradebookControllerTest` (`@WebMvcTest`: validation messages, 403 / 409 / 422 codes, ETag and 304, CSV, 401),
+`GradeAveragesTest` (the shared fixture), `JournalQueriesShapeTest`, `JournalQueriesIT` (absence rules, averages,
+visibility, readers, pending, fill stats, budgets, the date index), `JournalEventsScenarioIT` (Modulith `Scenario`:
+one batch → one event after commit; sources; structure events), `MyGradebookControllerTest` (`@WebMvcTest`: validation messages, 403 / 409 / 422 codes, ETag and 304, CSV, 401),
 `EntryBatchIT` (audit row per op, atomic rollback, duplicate `opId`, conflicts, every rule's code, clear and restore,
 a gone pair keeps a column with cells), `JournalAccessIT` (the role matrix over HTTP with tokens), `GradebookReadIT`
 (25 × 80 read in ≤ 12 statements, 10 today; ETag after a cell, a mark and a membership change; own columns;
@@ -217,7 +264,10 @@ student labels; subgroups; CSV), `ModularityTests`, `ArchitectureRulesTest`.
 - A BLOCK has no single original lesson, so a block of the same discipline does not move columns either.
 - An orphaned column cannot be moved to another pair yet («Перенести на іншу пару»): only deleted.
 - No hide / unhide of columns; HIDDEN exists in the schema only.
-- `JournalEntriesChanged` and the SSE `journal.changed` are phase 1b; clients refetch with `If-None-Match`.
+- `JournalEntriesChanged` is published (0b-1); the SSE relay `journal.changed` comes with lane 1-2a; until then clients
+  refetch with `If-None-Match`.
+- `pendingAttendance` treats a pair without any cell as not marked: a pair where everybody was present and nothing
+  was written looks pending until the roll call records presence (1-2a/1-2b).
 - The batch has no statement budget test (the design's «≤ 8 + inserts»); it reads a fixed number of queries.
 - The ETag ignores catalog renames and bell profile edits (a reload shows them).
 - The fact-parity check against `AccountingQueries` (§4) is not asserted yet.
