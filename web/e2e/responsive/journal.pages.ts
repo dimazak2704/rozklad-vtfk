@@ -19,7 +19,8 @@ export const pages: ResponsivePage[] = [
       name: 'more-actions',
       run: async (page) => {
         await page.getByRole('button', { name: 'Ще дії з журналом' }).click();
-        return page.getByRole('menu');
+        // мишею — меню біля «⋯», на телефоні з дотиком — шторка з тими самими діями (MoreMenu, lane 0b-6a)
+        return page.getByRole('menu').or(page.getByRole('dialog'));
       },
     },
   },

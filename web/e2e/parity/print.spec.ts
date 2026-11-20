@@ -8,7 +8,10 @@ test.describe('SP-08 print the sheet', () => {
     await asTeacher(page);
     await openGradebook(page, info);
     await page.getByRole('button', { name: 'Ще дії з журналом' }).click();
-    const item = page.getByRole('menuitem', { name: 'Друк (A4, альбомна)' });
+    // мишею — пункт меню, на телефоні з дотиком — посилання в шторці дій (MoreMenu, lane 0b-6a)
+    const item = page
+      .getByRole('menuitem', { name: 'Друк (A4, альбомна)' })
+      .or(page.getByRole('dialog').getByRole('link', { name: 'Друк (A4, альбомна)' }));
     // друк відкривається в новій вкладці: перевіряємо адресу й відкриваємо її тут
     await expect(item).toHaveAttribute('href', `${gradebookPath()}/print`);
     await expect(item).toHaveAttribute('target', '_blank');

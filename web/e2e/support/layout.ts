@@ -174,7 +174,7 @@ export async function expectNotUnderTabBar(page: Page, target: Locator = page.lo
       if (node instanceof Element) {
         if (!visible(node)) continue;
         if (node.matches('img, svg, video, canvas, input, select, textarea, button, [role="button"]')) {
-          consider(node, node.getBoundingClientRect(), `<${node.tagName.toLowerCase()}> ${node.getAttribute('aria-label') ?? ''}`);
+          consider(node, node.getBoundingClientRect(), `<${node.tagName.toLowerCase()}> ${(node.getAttribute('aria-label') ?? node.textContent ?? '').trim().slice(0, 40)}`);
         }
       } else if (node.textContent?.trim() && node.parentElement && visible(node.parentElement)) {
         const range = document.createRange();
