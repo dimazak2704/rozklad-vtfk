@@ -9,7 +9,7 @@ import { notify } from '@/components/ui';
 import { api } from './client';
 import { isApiError, STALE_DATA_MESSAGE } from './errors';
 import { qk } from './queryKeys';
-import type { AiUsageDto, IsoDateTime, Nullable } from './types';
+import type { AiUsageDto, IsoInstant, Nullable } from './types';
 
 // ───────────────────────── Типи ─────────────────────────
 
@@ -63,7 +63,7 @@ export interface AssistPurposeSettingDto {
   /** Вхід будується з даних студентів (знеособлених). */
   studentData: boolean;
   mode: AiMode;
-  updatedAt: Nullable<IsoDateTime>;
+  updatedAt: Nullable<IsoInstant>;
   updatedBy: Nullable<string>;
 }
 

@@ -5,17 +5,14 @@ import {
   type AiMode,
   type AiPurposeUsageDto,
   type AiUsageBreakdownDto,
-  type AssistPurposeSettingDto,
   type AssistPurposesDto,
 } from '@/api/assist';
 import { AiBadge } from '@/components/ai';
 import { AI_MODE_SENTENCE, PROVIDER_LABEL, USAGE_PURPOSE_LABEL } from '@/components/ai/labels';
+import { CALL_FORMS, dayTotals, purposeLine, usd } from '@/components/ai/usage';
 import { DataTable, ErrorState, LoadingRegion, PageHeader, Panel, Section, Skeleton, Switch, type DataTableColumn } from '@/components/ui';
-import { formatInstant } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
 
-const CALL_FORMS = ['виклик', 'виклики', 'викликів'] as const;
-const usd = (value: number) => `$${value.toFixed(2)}`;
 const tokens = (value: number) => new Intl.NumberFormat('uk-UA').format(value);
 
 /**
@@ -119,30 +116,6 @@ function PurposeSwitches({ list, usage }: { list: AssistPurposesDto; usage: AiPu
   );
 }
 
-/** Рядок під назвою цілі: режим, сьогоднішні виклики й хто змінював (не більше двох «·»). */
-export function purposeLine(item: AssistPurposeSettingDto, providerMode: AiMode, usage: AiPurposeUsageDto[] | undefined): string {
-  const today = (usage ?? []).filter((row) => row.purpose === item.purpose);
-  const calls = today.reduce((sum, row) => sum + row.calls, 0);
-  const cost = today.reduce((sum, row) => sum + row.costUsd, 0);
-  const parts: string[] = [];
-  if (!item.enabled) parts.push(providerMode === 'OFF' ? 'Вимкнено' : 'Вимкнено, працюють звичайні правила');
-  else if (providerMode === 'DEMO') parts.push('Демо-ШІ');
-  else if (providerMode === 'OFF') parts.push('Увімкнено, але ключ ШІ не налаштовано');
-  else parts.push('Увімкнено');
-  if (calls > 0) parts.push(cost > 0 ? `сьогодні ${countLabel(calls, CALL_FORMS)}, ${usd(cost)}` : `сьогодні ${countLabel(calls, CALL_FORMS)}`);
-  if (item.updatedAt) parts.push(`змінено ${formatInstant(item.updatedAt)}${item.updatedBy ? `, ${item.updatedBy}` : ''}`);
-  return parts.join(' · ');
-}
-
-/** Підсумок дня з розбивки (у importer вони збігаються); без розбивки — загальні цифри. */
-export function dayTotals(usage: AiUsageBreakdownDto): { calls: number; costUsd: number } {
-  if (!usage.purposes) return { calls: usage.today.calls, costUsd: usage.today.costUsd };
-  return {
-    calls: usage.purposes.reduce((sum, row) => sum + row.calls, 0),
-    costUsd: usage.purposes.reduce((sum, row) => sum + row.costUsd, 0),
-  };
-}
-
 const COLUMNS: ReadonlyArray<DataTableColumn<AiPurposeUsageDto>> = [
   { id: 'purpose', header: 'Ціль', rowHeader: true, cell: (row) => USAGE_PURPOSE_LABEL[row.purpose] ?? row.purpose },
   { id: 'provider', header: 'Хто відповів', cell: (row) => PROVIDER_LABEL[row.provider] ?? row.provider },
@@ -193,7 +166,7 @@ function UsageSection({
           rows={usage?.purposes}
           loading={pending}
           getRowId={(row) => `${row.purpose}-${row.provider}`}
-          defaultSort={{ id: 'calls', desc: true }}
+          defaultSort={{ columnId: 'calls', direction: 'desc' }}
           empty={<p className="px-4 py-6 text-ui text-secondary">Сьогодні ШІ ще не викликали.</p>}
           mobileRow={(row) => ({
             title: USAGE_PURPOSE_LABEL[row.purpose] ?? row.purpose,

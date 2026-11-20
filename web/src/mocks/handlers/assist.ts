@@ -71,7 +71,10 @@ const liveUsage = (): AiPurposeUsageDto[] => [
 
 function rowVersionSum(rows: Record<AssistPurpose, Row>): number {
   // як core: Σ(версія рядка + 1) по наявних рядках
-  return ASSIST_PURPOSES.reduce((sum, purpose) => sum + (rows[purpose].version === null ? 0 : rows[purpose].version! + 1), 0);
+  return ASSIST_PURPOSES.reduce((sum, purpose) => {
+    const version = rows[purpose].version;
+    return sum + (version === null ? 0 : version + 1);
+  }, 0);
 }
 
 function purposesDto(): AssistPurposesDto {
@@ -100,7 +103,7 @@ function capabilities(): CapabilitiesDto {
   return {
     ai: {
       mode: dto.providerMode,
-      purposes: Object.fromEntries(dto.purposes.map((item) => [item.purpose, item.mode])) as Record<AssistPurpose, AiMode>,
+      purposes: Object.fromEntries(dto.purposes.map((item) => [item.purpose, item.mode])),
     },
   };
 }
@@ -115,7 +118,7 @@ function validateUpdate(body: Partial<AssistPurposesUpdate> | null): FieldErrorD
   const seen = new Set<string>();
   body.purposes.forEach((item, index) => {
     if (!item || !ASSIST_PURPOSES.includes(item.purpose)) errors.push({ field: `purposes[${index}].purpose`, message: 'Вкажіть ціль ШІ.' });
-    else if (seen.has(item.purpose)) errors.push({ field: `purposes[${index}].purpose`, message: 'Ціль згадано двічі.' });
+    else if (seen.has(item.purpose)) errors.push({ field: `purposes[${index}].purpose`, message: 'Ціль ШІ вказано двічі.' });
     else seen.add(item.purpose);
     if (typeof item?.enabled !== 'boolean') errors.push({ field: `purposes[${index}].enabled`, message: 'Вкажіть, увімкнено чи ні.' });
   });
@@ -145,8 +148,8 @@ export const handlers = [
       const next = { ...rows };
       for (const { purpose, enabled } of update.purposes) {
         const row = rows[purpose];
-        if (row.version !== null && row.enabled === enabled) continue; // без змін — версія та сама
-        if (row.version === null && row.enabled === enabled) continue;
+        // як core: рядок зʼявляється за першої згадки цілі (версія 0), наявний змінюється лише з іншим значенням
+        if (row.version !== null && row.enabled === enabled) continue;
         next[purpose] = { enabled, version: row.version === null ? 0 : row.version + 1, updatedAt: now, updatedBy: 'admin' };
       }
       return next;
