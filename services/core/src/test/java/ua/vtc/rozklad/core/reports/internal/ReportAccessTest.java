@@ -3,7 +3,10 @@ package ua.vtc.rozklad.core.reports.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -84,6 +87,20 @@ class ReportAccessTest {
                 .isInstanceOf(NotFoundException.class);
         assertThatThrownBy(() -> access.check(ReportChannel.ADMIN, ADMIN, null, ReportTarget.group(MISSING)))
                 .isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void readingABuiltJobSkipsTheExistenceCheckForAdminsOnly() {
+        for (ReportChannel channel : List.of(ReportChannel.ADMIN, ReportChannel.STAFF)) {
+            assertThatCode(() -> access.checkRead(channel, ADMIN, null, ReportTarget.group(MISSING)))
+                    .doesNotThrowAnyException();
+        }
+        verify(catalog, never()).group(any());
+
+        assertForbidden(() -> access.checkRead(ReportChannel.ADMIN, CURATOR_USER, null, ReportTarget.group(KI1)));
+        assertForbidden(() -> access.checkRead(ReportChannel.STAFF, CURATOR_USER, null, ReportTarget.group(KI2)));
+        assertThatThrownBy(() -> access.checkRead(ReportChannel.STAFF, CURATOR_USER, null,
+                ReportTarget.group(MISSING))).isInstanceOf(NotFoundException.class);
     }
 
     @Test

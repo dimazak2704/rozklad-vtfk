@@ -222,7 +222,7 @@ public class DocumentJobService {
                 .orElseThrow(ReportProblems::jobNotFound);
         UUID studentId = channel == ReportChannel.STUDENT ? access.requireStudentId(user) : null;
         try {
-            access.check(channel, user, studentId, job.target());
+            access.checkRead(channel, user, studentId, job.target());
         } catch (ErrorResponseException | NotFoundException lost) {
             // доступ втрачено після замовлення (інший куратор): документа для цього користувача більше немає
             throw ReportProblems.jobNotFound();

@@ -60,14 +60,32 @@ public class ReportAccess {
      * @throws NotFoundException                               the target group does not exist
      */
     public void check(ReportChannel channel, CurrentUser user, UUID studentId, ReportTarget target) {
+        check(channel, user, studentId, target, true);
+    }
+
+    /**
+     * The same rules for reading a job that was already built: the target need not exist any more for an admin
+     * (no statement for an admin), while a curator or teacher who lost the right loses the job.
+     *
+     * @throws org.springframework.web.ErrorResponseException 403 {@code REPORT_FORBIDDEN}
+     * @throws NotFoundException                               the target group is gone (non-admin staff)
+     */
+    public void checkRead(ReportChannel channel, CurrentUser user, UUID studentId, ReportTarget target) {
+        check(channel, user, studentId, target, false);
+    }
+
+    private void check(ReportChannel channel, CurrentUser user, UUID studentId, ReportTarget target,
+                       boolean targetMustExist) {
         switch (channel) {
             case ADMIN -> {
                 if (!user.isAdmin()) {
                     throw ReportProblems.forbidden(ADMIN_ONLY);
                 }
-                requireExisting(target);
+                if (targetMustExist) {
+                    requireExisting(target);
+                }
             }
-            case STAFF -> checkStaff(user, target);
+            case STAFF -> checkStaff(user, target, targetMustExist);
             case STUDENT -> {
                 if (target.id() == null || !target.id().equals(studentId)) {
                     throw ReportProblems.forbidden(OWN_ONLY);
@@ -76,9 +94,11 @@ public class ReportAccess {
         }
     }
 
-    private void checkStaff(CurrentUser user, ReportTarget target) {
+    private void checkStaff(CurrentUser user, ReportTarget target, boolean targetMustExist) {
         if (user.isAdmin()) {
-            requireExisting(target);
+            if (targetMustExist) {
+                requireExisting(target);
+            }
             return;
         }
         switch (target.scope()) {
