@@ -37,9 +37,9 @@ class AiExtractionServiceTest {
     void setUp() {
         AiProperties properties = new AiProperties("", "fake", null, "claude-haiku-5-5", "claude-sonnet-5-5",
                 new BigDecimal("2.00"), Duration.ofSeconds(60), 2, "low", "medium", 16000,
-                Map.of(), new AiProperties.ModelPrice(BigDecimal.TEN, BigDecimal.TEN, null, null, null), null);
-        when(usage.record(any(), any(), anyLong(), anyLong(), any(), any()))
-                .thenAnswer(call -> new AiCallInfo(call.getArgument(1), call.getArgument(2), call.getArgument(3),
+                Map.of(), new AiProperties.ModelPrice(BigDecimal.TEN, BigDecimal.TEN, null, null, null), null, false);
+        when(usage.record(any(), any(), any(), anyLong(), anyLong(), any(), any()))
+                .thenAnswer(call -> new AiCallInfo(call.getArgument(2), call.getArgument(3), call.getArgument(4),
                         new BigDecimal("0.010000")));
         service = new AiExtractionService(fake, usage, properties, JsonMapper.builder().build());
     }
@@ -59,7 +59,7 @@ class AiExtractionServiceTest {
         assertThat(request.effort()).isEqualTo("medium");
         assertThat(request.schema()).containsEntry("additionalProperties", false).containsKey("properties");
         assertThat(request.system()).contains("не вигадуй");
-        verify(usage).record(AiPurpose.ORDER_DOCUMENT, FakeAiAdapter.MODEL, 1500, 400, AiUsageRecord.Outcome.SUCCESS, JOB);
+        verify(usage).record(AiPurpose.ORDER_DOCUMENT, AiProvider.FAKE, FakeAiAdapter.MODEL, 1500, 400, AiUsageRecord.Outcome.SUCCESS, JOB);
     }
 
     @Test
@@ -85,7 +85,7 @@ class AiExtractionServiceTest {
         assertThatThrownBy(() -> service.extractOrder(List.of(new AiDocument("image/png", image("png", 40, 30))), JOB))
                 .isInstanceOf(AiExtractionException.class)
                 .hasMessageContaining("відмовилася");
-        verify(usage).record(AiPurpose.ORDER_DOCUMENT, "claude-sonnet-5-5", 1200, 0, AiUsageRecord.Outcome.REFUSED, JOB);
+        verify(usage).record(AiPurpose.ORDER_DOCUMENT, AiProvider.FAKE, "claude-sonnet-5-5", 1200, 0, AiUsageRecord.Outcome.REFUSED, JOB);
     }
 
     @Test
@@ -97,8 +97,8 @@ class AiExtractionServiceTest {
 
         assertThatThrownBy(() -> service.extractCurriculum(pdf, null, 7, JOB)).hasMessageContaining("обрізано");
         assertThatThrownBy(() -> service.extractCurriculum(pdf, null, 7, JOB)).hasMessageContaining("неочікуваному форматі");
-        verify(usage).record(eq(AiPurpose.CURRICULUM), eq("m"), eq(9000L), eq(16000L), eq(AiUsageRecord.Outcome.TRUNCATED), eq(JOB));
-        verify(usage).record(eq(AiPurpose.CURRICULUM), any(), eq(9000L), eq(100L), eq(AiUsageRecord.Outcome.INVALID), eq(JOB));
+        verify(usage).record(eq(AiPurpose.CURRICULUM), eq(AiProvider.FAKE), eq("m"), eq(9000L), eq(16000L), eq(AiUsageRecord.Outcome.TRUNCATED), eq(JOB));
+        verify(usage).record(eq(AiPurpose.CURRICULUM), eq(AiProvider.FAKE), any(), eq(9000L), eq(100L), eq(AiUsageRecord.Outcome.INVALID), eq(JOB));
     }
 
     @Test
@@ -108,18 +108,82 @@ class AiExtractionServiceTest {
         assertThatThrownBy(() -> service.extractProgramHours("текст", JOB)).isInstanceOf(AiBudgetExceededException.class)
                 .hasMessageContaining("$2.1").hasMessageContaining("$2");
         assertThat(fake.requests()).isEmpty();
-        verify(usage, never()).record(any(), any(), anyLong(), anyLong(), any(), any());
+        verify(usage, never()).record(any(), any(), any(), anyLong(), anyLong(), any(), any());
     }
 
     @Test
     void disabledAdapterIsReportedAsUnavailable() {
         AiExtractionService disabled = new AiExtractionService(new DisabledAiAdapter(), usage, new AiProperties("",
                 "anthropic", null, "t", "v", BigDecimal.ONE, Duration.ofSeconds(1), 0, "low", "low", 2048, Map.of(),
-                new AiProperties.ModelPrice(BigDecimal.ONE, BigDecimal.ONE, null, null, null), null), JsonMapper.builder().build());
+                new AiProperties.ModelPrice(BigDecimal.ONE, BigDecimal.ONE, null, null, null), null, false), JsonMapper.builder().build());
 
         assertThat(disabled.available()).isFalse();
         assertThatThrownBy(disabled::ensureCanCall).isInstanceOf(AiUnavailableException.class)
                 .hasMessageContaining("ANTHROPIC_API_KEY");
+    }
+
+    @Test
+    void completeChecksTheAnswerAgainstTheSchemaAndRecordsTheProvider() {
+        Map<String, Object> schema = AiSchemas.object(AiSchemas.props("draft", AiSchemas.string()));
+        fake.reply(AiPurpose.TEXT_DRAFT, "{\"draft\":\"Текст\"}", 200, 30);
+        fake.reply(AiPurpose.TEXT_DRAFT, "{\"draft\":7}", 200, 30);
+
+        AiResult<tools.jackson.databind.JsonNode> result = service.complete(AiPurpose.TEXT_DRAFT, "напиши", schema,
+                tools.jackson.databind.JsonNode.class);
+
+        assertThat(result.value().get("draft").stringValue()).isEqualTo("Текст");
+        AiRequest request = fake.requests().getFirst();
+        assertThat(request.model()).isEqualTo("claude-haiku-5-5");
+        assertThat(request.effort()).isEqualTo("low");
+        assertThat(request.maxTokens()).isEqualTo(16000);
+        verify(usage).record(AiPurpose.TEXT_DRAFT, AiProvider.FAKE, FakeAiAdapter.MODEL, 200, 30,
+                AiUsageRecord.Outcome.SUCCESS, null);
+
+        assertThatThrownBy(() -> service.complete(AiPurpose.TEXT_DRAFT, "напиши", schema,
+                tools.jackson.databind.JsonNode.class))
+                .isInstanceOf(AiExtractionException.class).hasMessageContaining("неочікуваному форматі");
+        verify(usage).record(AiPurpose.TEXT_DRAFT, AiProvider.FAKE, FakeAiAdapter.MODEL, 200, 30,
+                AiUsageRecord.Outcome.INVALID, null);
+    }
+
+    @Test
+    void completeUsesTheCallsOwnSettings() {
+        fake.reply(AiPurpose.PED_COUNCIL_NARRATIVE, "{\"summary\":\"Висновок\"}", 10, 10);
+
+        service.complete(new AiCall(AiPurpose.PED_COUNCIL_NARRATIVE, "системний", "текст",
+                AiSchemas.object(AiSchemas.props("summary", AiSchemas.string())), "claude-opus-5-5", "high", 8000L),
+                tools.jackson.databind.JsonNode.class);
+
+        AiRequest request = fake.requests().getFirst();
+        assertThat(request.system()).isEqualTo("системний");
+        assertThat(request.model()).isEqualTo("claude-opus-5-5");
+        assertThat(request.effort()).isEqualTo("high");
+        assertThat(request.maxTokens()).isEqualTo(8000);
+    }
+
+    @Test
+    void demoAnswersAssistPurposesForFreeButNeverImports() {
+        AiExtractionService demo = new AiExtractionService(new DemoAiAdapter(), usage, new AiProperties("",
+                "anthropic", null, "t", "v", BigDecimal.ZERO, Duration.ofSeconds(1), 0, "low", "low", 2048, Map.of(),
+                new AiProperties.ModelPrice(BigDecimal.ONE, BigDecimal.ONE, null, null, null), null, true),
+                JsonMapper.builder().build());
+        doThrow(new AiBudgetExceededException(BigDecimal.ZERO, BigDecimal.ZERO)).when(usage).ensureWithinBudget();
+
+        assertThat(demo.available()).isFalse();
+        assertThat(demo.available(AiPurpose.TEXT_DRAFT)).isTrue();
+        assertThat(demo.available(AiPurpose.ORDER_DOCUMENT)).isFalse();
+        assertThatThrownBy(demo::ensureCanCall).isInstanceOf(AiUnavailableException.class);
+        assertThatThrownBy(() -> demo.parseAbsence("завтра не буду", LocalDate.of(2026, 11, 7)))
+                .isInstanceOf(AiUnavailableException.class);
+
+        // бюджет 0 не зупиняє безкоштовні демо-відповіді
+        var result = demo.complete(AiPurpose.TEXT_DRAFT, "напиши",
+                new ua.vtc.rozklad.importer.ai.purpose.TextDraftSpec().schema(),
+                tools.jackson.databind.JsonNode.class);
+
+        assertThat(result.value().get("draft").stringValue()).startsWith("Демо-ШІ");
+        verify(usage).record(AiPurpose.TEXT_DRAFT, AiProvider.DEMO, DemoAiAdapter.MODEL, 0, 0,
+                AiUsageRecord.Outcome.SUCCESS, null);
     }
 
     @Test
@@ -182,7 +246,7 @@ class AiExtractionServiceTest {
         assertThatThrownBy(() -> service.extractCurriculum(List.of(new AiDocument(AiDocument.PDF, fakePdf)), null, 7, JOB))
                 .isInstanceOf(AiExtractionException.class).hasMessage(AiDocumentPreparer.DAMAGED_PDF);
         assertThat(fake.requests()).isEmpty();
-        verify(usage, never()).record(any(), any(), anyLong(), anyLong(), any(), any());
+        verify(usage, never()).record(any(), any(), any(), anyLong(), anyLong(), any(), any());
     }
 
     static byte[] image(String format, int width, int height) {

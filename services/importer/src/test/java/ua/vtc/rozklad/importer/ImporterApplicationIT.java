@@ -152,6 +152,24 @@ class ImporterApplicationIT {
                 .andExpect(jsonPath("$.model.text").value("claude-haiku-5-5"));
     }
 
+    /** No key and no demo flag (production default): core learns OFF and gets 503 AI_DISABLED, nothing recorded. */
+    @Test
+    void assistIsDisabledWithoutAKey() throws Exception {
+        mockMvc.perform(get("/api/import/ai/assist/status").with(token("SERVICE_CORE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mode").value("OFF"))
+                .andExpect(jsonPath("$.provider").value("disabled"));
+        mockMvc.perform(post("/api/import/ai/assist/STUDENT_LIST_LAYOUT").with(token("SERVICE_CORE"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"input\":{\"rows\":[[\"[S1]\"]]},\"guard\":{\"salt\":\"s\",\"hashes\":[]}}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("AI_DISABLED"))
+                .andExpect(jsonPath("$.type").value("urn:rozklad:problem:ai-disabled"));
+        mockMvc.perform(get("/api/import/ai/usage").with(token("ADMIN")))
+                .andExpect(jsonPath("$.mode").value("OFF"))
+                .andExpect(jsonPath("$.purposes").isEmpty());
+    }
+
     @Test
     void secretsAreNeverPrintedAndClientsAreWired() {
         assertThat(aiProperties.enabled()).isFalse();

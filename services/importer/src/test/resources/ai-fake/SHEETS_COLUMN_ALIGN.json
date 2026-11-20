@@ -1,0 +1,19 @@
+{
+  "columns": [
+    {
+      "index": 0,
+      "kind": "NAME",
+      "date": null,
+      "pair": null,
+      "confidence": 1
+    },
+    {
+      "index": 1,
+      "kind": "LESSON",
+      "date": "2026-09-02",
+      "pair": 2,
+      "confidence": 0.9
+    }
+  ],
+  "warnings": []
+}

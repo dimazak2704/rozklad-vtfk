@@ -1,0 +1,12 @@
+{
+  "intent": "GRADES",
+  "filters": {
+    "groupCode": "4КІ1",
+    "student": "[S1]",
+    "discipline": null,
+    "from": null,
+    "to": null,
+    "threshold": 3
+  },
+  "clarification": null
+}

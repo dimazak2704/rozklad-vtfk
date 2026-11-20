@@ -94,7 +94,7 @@ public final class AiSchemas {
 
     // ───────────────────────── мінімальний DSL схем ─────────────────────────
 
-    private static Map<String, Object> props(Object... keysAndValues) {
+    public static Map<String, Object> props(Object... keysAndValues) {
         Map<String, Object> result = new LinkedHashMap<>();
         for (int i = 0; i < keysAndValues.length; i += 2) {
             result.put((String) keysAndValues[i], keysAndValues[i + 1]);
@@ -102,7 +102,7 @@ public final class AiSchemas {
         return result;
     }
 
-    private static Map<String, Object> object(Map<String, Object> properties) {
+    public static Map<String, Object> object(Map<String, Object> properties) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("type", "object");
         result.put("properties", properties);
@@ -111,36 +111,36 @@ public final class AiSchemas {
         return result;
     }
 
-    private static Map<String, Object> string() {
+    public static Map<String, Object> string() {
         return Map.of("type", "string");
     }
 
-    private static Map<String, Object> integer() {
+    public static Map<String, Object> integer() {
         return Map.of("type", "integer");
     }
 
-    private static Map<String, Object> bool() {
+    public static Map<String, Object> bool() {
         return Map.of("type", "boolean");
     }
 
-    private static Map<String, Object> date() {
+    public static Map<String, Object> date() {
         return Map.of("type", "string", "format", "date");
     }
 
-    private static Map<String, Object> nullableString() {
+    public static Map<String, Object> nullableString() {
         return nullable("string");
     }
 
     /** {@code anyOf [type, null]} — the documented way to express an optional value in structured outputs. */
-    private static Map<String, Object> nullable(String type) {
+    public static Map<String, Object> nullable(String type) {
         return Map.of("anyOf", List.of(Map.of("type", type), Map.of("type", "null")));
     }
 
-    private static Map<String, Object> enumOf(String... values) {
+    public static Map<String, Object> enumOf(String... values) {
         return Map.of("type", "string", "enum", List.of(values));
     }
 
-    private static Map<String, Object> arrayOf(Map<String, Object> items) {
+    public static Map<String, Object> arrayOf(Map<String, Object> items) {
         return Map.of("type", "array", "items", items);
     }
 }

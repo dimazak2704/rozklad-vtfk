@@ -29,8 +29,8 @@ import org.slf4j.LoggerFactory;
  * left at the model default (adaptive). Documents go as base64 PDF/image blocks before the text
  * instruction. The response is read by block type (thinking blocks are skipped) and checked for a
  * refusal or a cut-off before use. Nothing of the documents or the API key is logged.
- * Interactive calls ({@link AiPurpose#ABSENCE_TEXT}: the bot waits 20 s for the answer) use a short
- * timeout and no retries, so a stalled API falls back to the rule-based answer in time; document
+ * Interactive calls ({@link AiPurpose#interactive()}: the bot waits 20 s for an absence, core 10 s for an assist
+ * answer) use a short timeout and no retries, so a stalled API falls back to the rule-based answer in time; document
  * reading keeps the client's long timeout and retries.
  */
 public class AnthropicAiAdapter implements AiExtractionPort {
@@ -56,10 +56,15 @@ public class AnthropicAiAdapter implements AiExtractionPort {
     }
 
     @Override
+    public AiProvider provider() {
+        return AiProvider.ANTHROPIC;
+    }
+
+    @Override
     public AiResponse complete(AiRequest request) {
         Message message;
         try {
-            AnthropicClient target = request.purpose() == AiPurpose.ABSENCE_TEXT ? interactiveClient : client;
+            AnthropicClient target = request.purpose().interactive() ? interactiveClient : client;
             message = target.messages().create(params(request));
         } catch (AnthropicServiceException e) {
             throw translate(request, e);

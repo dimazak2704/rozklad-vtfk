@@ -1,0 +1,12 @@
+{
+  "intent": "ABSENCES",
+  "filters": {
+    "groupCode": null,
+    "student": null,
+    "discipline": null,
+    "from": null,
+    "to": null,
+    "threshold": null
+  },
+  "clarification": "Демо-ШІ: це відповідь-зразок. Уточніть групу й період, щоб отримати справжню відповідь."
+}
