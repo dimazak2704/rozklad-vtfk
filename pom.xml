@@ -20,6 +20,7 @@
 
     <modules>
         <module>libs/contracts</module>
+        <module>libs/office-docs</module>
         <module>services/core</module>
         <module>services/scheduler</module>
         <module>services/importer</module>
@@ -80,6 +81,11 @@
             <dependency>
                 <groupId>ua.vtc.rozklad</groupId>
                 <artifactId>rozklad-contracts</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>ua.vtc.rozklad</groupId>
+                <artifactId>rozklad-office-docs</artifactId>
                 <version>${project.version}</version>
             </dependency>
 
