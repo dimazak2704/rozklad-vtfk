@@ -9,12 +9,12 @@ import { now as clockNow } from '@/lib/clock';
 import { formatDateRange } from '@/lib/date';
 import { api } from './client';
 import { qk } from './queryKeys';
+import type { MeProfile } from '@/app/routes/model';
 import type {
   AbsenceDto,
   ChangeDto,
   ChangeStatus,
   IsoDate,
-  MeDto,
   MyAbsenceRequest,
   PreferenceDto,
   ReplyDecision,
@@ -23,13 +23,44 @@ import type {
   Uuid,
 } from './types';
 
-/** GET /api/me — хто увійшов і з яким викладачем повʼязаний обліковий запис. */
-export function useMe() {
+/** Студент, з яким повʼязаний обліковий запис (`extensions.student` від contingent, ROADMAP §5.2). */
+export type MeStudent = NonNullable<NonNullable<MeProfile['extensions']>['student']>;
+/** Група, де людина куратор (`extensions.curatedGroups`, DEC-05). */
+export type MeCuratedGroup = NonNullable<NonNullable<MeProfile['extensions']>['curatedGroups']>[number];
+
+/**
+ * GET /api/me — хто увійшов: викладач, з яким повʼязаний обліковий запис, і розширення модулів ядра
+ * (`extensions.student` для студента, `extensions.curatedGroups` для куратора). Розширення адитивні:
+ * старіший core їх не має, тож обидва поля необовʼязкові. Персонал і студент питають ту саму адресу.
+ */
+export function useMe({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: qk.me.profile(),
-    queryFn: ({ signal }) => api.get<MeDto>('/me', undefined, { signal }),
+    queryFn: ({ signal }) => api.get<MeProfile>('/me', undefined, { signal }),
     staleTime: 5 * 60_000,
+    enabled,
   });
+}
+
+/**
+ * Студент із профілю або null. Захищаємося від неповного розширення (без id чи групи — не студент для
+ * інтерфейсу), а номери підгруп лишаємо лише додатні цілі: 0 у розкладі — уся група.
+ */
+export function studentOf(me: MeProfile | null | undefined): MeStudent | null {
+  const student = me?.extensions?.student;
+  if (!student || typeof student.id !== 'string' || typeof student.groupId !== 'string' || typeof student.groupCode !== 'string') {
+    return null;
+  }
+  const subgroups = Array.isArray(student.subgroups)
+    ? [...new Set(student.subgroups.filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b)
+    : [];
+  return { ...student, subgroups };
+}
+
+/** Групи, де людина куратор; порожньо, якщо не куратор або core ще не віддає розширення. */
+export function curatedGroupsOf(me: MeProfile | null | undefined): MeCuratedGroup[] {
+  const groups = me?.extensions?.curatedGroups;
+  return Array.isArray(groups) ? groups.filter((g) => typeof g?.id === 'string' && typeof g.code === 'string') : [];
 }
 
 /** GET /api/me/schedule?from&to — мої пари (і ті, де мене замінили, і ті, де замінюю я). */
