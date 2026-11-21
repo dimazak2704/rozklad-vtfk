@@ -86,7 +86,8 @@ export function UserMenu({ variant = 'avatar' }: UserMenuProps) {
         {/* у шапці — лише аватар: підказка називає меню, як у сусідніх кнопок пошуку й теми; у бічній панелі імʼя видно */}
         <Tooltip content={`Обліковий запис: ${user.name}`} side="bottom" align="end" disabled={variant === 'block'}>
           <DropdownMenu.Trigger
-            aria-label={`Обліковий запис: ${user.name}`}
+            // у бічній панелі видно ще й роль: видимий текст кнопки має бути частиною її назви (WCAG 2.5.3)
+            aria-label={variant === 'block' ? `Обліковий запис: ${user.name}, ${roleLabel}` : `Обліковий запис: ${user.name}`}
             className={cn(
               'flex shrink-0 items-center rounded-control transition-[background-color] duration-150',
               'hover:bg-hover active:bg-active aria-expanded:bg-hover',

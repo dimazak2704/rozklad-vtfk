@@ -3,15 +3,18 @@ import { cn } from '@/lib/cn';
 import { IS_MAC, keyLabel } from '@/lib/keys';
 
 interface KbdProps {
-  children: ReactNode;
+  children?: ReactNode;
+  /** Текст клавіші для CSS (`data-keys`, `before:content-[attr(data-keys)]`), коли він лише прикраса. */
+  keys?: string;
   className?: string;
   tone?: 'default' | 'on-shell' | 'inverse';
 }
 
 /** Одна клавіша. */
-export function Kbd({ children, className, tone = 'default' }: KbdProps) {
+export function Kbd({ children, keys, className, tone = 'default' }: KbdProps) {
   return (
     <kbd
+      data-keys={keys}
       className={cn(
         'inline-flex h-5 min-w-5 items-center justify-center rounded-tag px-1 font-sans text-meta font-semibold',
         (tone === 'default' || tone === 'on-shell') && 'border border-separator bg-sunken text-secondary',

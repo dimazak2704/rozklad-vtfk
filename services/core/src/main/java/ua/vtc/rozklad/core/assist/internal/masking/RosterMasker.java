@@ -57,7 +57,8 @@ public final class RosterMasker {
     static final Pattern DIGITS_PATTERN = Pattern.compile("\\d{6,}");
 
     private static final String UPPER = "[\\p{IsCyrillic}&&\\p{Lu}]";
-    private static final String LOWER = "[\\p{IsCyrillic}&&\\p{Ll}'’ʼ]";
+    // the inner class keeps the apostrophes out of the intersection: [a&&b'] would intersect with the apostrophes too
+    private static final String LOWER = "[[\\p{IsCyrillic}&&\\p{Ll}]'’ʼ]";
     private static final String CAP_WORD = UPPER + LOWER + "+(?:-" + UPPER + LOWER + "+)?";
     private static final String INITIAL = UPPER + "\\.";
     private static final String PATRONYMIC = UPPER + LOWER + "*(?:ович|евич|йович|ьович|івна|ївна|ічна|інічна)";

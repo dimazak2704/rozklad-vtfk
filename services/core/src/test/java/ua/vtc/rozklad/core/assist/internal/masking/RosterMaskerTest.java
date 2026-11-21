@@ -219,6 +219,12 @@ class RosterMaskerTest {
         }
 
         @Test
+        void namesWithAnApostropheOutsideTheRosterArePeopleToo() {
+            assertThat(mask(List.of(), "Звернувся Лук'ян Ілля Андрійович")).isEqualTo("Звернувся [PERSON]");
+            assertThat(mask(List.of(), "Підписав Остап’юк М. Т. сьогодні")).isEqualTo("Підписав [PERSON] сьогодні");
+        }
+
+        @Test
         void ordinaryTextStaysAsItIs() {
             String text = "Лабораторна робота №3, оцінка 5, 2 пари пропусків за 20.11.2026, група 4КІ1.";
             assertThat(mask(List.of(student("Коваленко", "Олег", "Петрович"), student("Мельник", "Яна", null)), text))

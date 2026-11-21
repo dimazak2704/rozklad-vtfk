@@ -139,5 +139,6 @@ export function testGradebook({ students = 3, columns = 5, entries = [], split =
     studentLabels: [],
     writeNeedsReason: false,
     revision: 1,
+    hoursPerPair: 2,
   };
 }

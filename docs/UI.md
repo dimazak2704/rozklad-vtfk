@@ -44,6 +44,12 @@ The main audience is students, parents and teachers who just want *the schedule 
 /me/journal/:id/print     The gradebook on A4 landscape sheets (25 columns per sheet, names on each), no site chrome
 
 /admin                    Dispatcher dashboard for today/tomorrow
+/admin/journals           «Журнали» (diploma): every gradebook of the semester by group, a group filter and search
+                          («Фільтри» sheet on phones); a primary phone tab of the dispatcher
+/admin/documents          «Документи» (diploma): the report catalog, parameters (a bottom sheet on phones), the live
+                          PNG preview of the first page with paging, DOCX/XLSX/PDF download (Web Share on phones)
+/admin/ai                 «ШІ» (diploma): the AI mode in one sentence (real, «Демо-ШІ», off), the purpose switches
+                          grouped by «Без даних студентів» / «З даними студентів» (DEC-10), today's usage per purpose
 /admin/changes            Absences → affected lessons → ranked options → confirmations (main daily screen)
 /admin/orders             Order drafts by date, preview in college layout, publish, amend, archive + search
 /admin/timetable          Base timetable editor (grid, drag & drop, conflicts, versions, diff, publish)
@@ -64,13 +70,17 @@ The main audience is students, parents and teachers who just want *the schedule 
 
 /s, /s/*                  Student cabinet (diploma, DEC-06): `StudentLayout` (shared header with the cabinet's
                           sections, no site footer, content padded above the bottom tabs and the safe area);
-                          pages arrive with `student.routes.ts` (0b-2c and later lanes). STUDENT only (RoleGate).
+                          pages come from `student.routes.ts`. STUDENT only (RoleGate sends a student who opens
+                          /me or /admin back to /s with a toast). /s «Сьогодні»: today's pairs of the student's
+                          group and subgroups (the next study day on a day off) with the «зараз» line.
 ```
 
 Public header: logo/wordmark «Розклад ВТФК», global search, parity badge, theme toggle, «Увійти».
 Admin layout: compact left sidebar (icons + labels, collapsible), top bar with date switcher
 («Сьогодні / Завтра / дата»), command palette, user menu. Mobile: public bottom tab bar
-(Розклад · Заміни · Дзвінки · Пошук); admin works on tablet+, phone gets read-only friendly views.
+(Розклад · Заміни · Дзвінки · Пошук). Every role has a bottom tab bar on phones (at most four tabs plus «Ще»,
+`web/DESIGN.md` §9): teacher «Сьогодні · Журнал · Розклад · Ще», dispatcher «Сьогодні · Заміни · Журнали · Ще» below
+1024 px instead of the old side drawer, student «Сьогодні · …»; dialogs open as bottom sheets below 768 px.
 
 ## 2. Visual direction — anti «AI slop» rules
 

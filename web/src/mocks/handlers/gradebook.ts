@@ -659,6 +659,8 @@ function detail(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGra
     studentLabels: state().studentLabels.filter((l) => studentIds.has(l.studentId) && (l.gradebookId === null || l.gradebookId === gradebook.id)),
     writeNeedsReason: role === 'ADMIN',
     revision: gradebook.revision,
+    // код за замовчуванням (AccountingQueries.hoursPerPair): пара = 2 академічні години
+    hoursPerPair: 2,
   };
 }
 

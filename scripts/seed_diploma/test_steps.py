@@ -326,10 +326,35 @@ class JournalStepTest(unittest.TestCase):
             JOURNAL.run(ctx)
 
 
+class AssistStepTest(unittest.TestCase):
+
+    def test_every_purpose_is_switched_on_once(self):
+        core = fake_core.FakeCore()
+        ctx, lines = context(core)
+        STEPS["w0b_5b_assist"].run(ctx)
+        self.assertTrue(all(row["enabled"] for row in core.assist_purposes.values()))
+        self.assertEqual(core.writes, [("PUT", "/api/admin/assist/purposes")])
+
+        core.writes.clear()
+        STEPS["w0b_5b_assist"].run(ctx)
+        self.assertEqual(core.writes, [])
+        self.assertIn("усі цілі вже увімкнені", lines[-1])
+
+    def test_a_purpose_switched_off_meanwhile_is_switched_on_again_with_the_fresh_version(self):
+        core = fake_core.FakeCore()
+        ctx, _ = context(core)
+        STEPS["w0b_5b_assist"].run(ctx)
+        core.assist_purposes["NL_QUERY"].update(enabled=False, version=5)
+        STEPS["w0b_5b_assist"].run(ctx)
+        self.assertTrue(core.assist_purposes["NL_QUERY"]["enabled"])
+
+
 class RunnerTest(unittest.TestCase):
 
     def test_steps_run_in_name_order_after_their_dependencies(self):
-        self.assertEqual([s.name for s in framework.load_steps()][:2], ["w0b_7_students", "w0b_7_journal"])
+        names = [s.name for s in framework.load_steps()]
+        self.assertLess(names.index("w0b_7_students"), names.index("w0b_7_journal"))
+        self.assertEqual(names[0], "w0b_5b_assist")  # no AFTER: plain name order
 
     def write_steps(self, files: dict[str, str]) -> Path:
         directory = Path(tempfile.mkdtemp())

@@ -107,13 +107,13 @@ Spring Modulith application modules = direct sub-packages of `ua.vtc.rozklad.cor
 | `accounting` | plan/fact/forecast per group×discipline, teacher substitution stats |
 | `identity` | current user resolution, invites and password links, access grants («Доступи»), teacher↔account link; accounts live in `auth` |
 | `settings` | key/value system settings with typed accessors |
-| `contingent` | diploma: students, group membership history, dated funding, subgroup assignments per semester and discipline, bulk paste from Sheets (`docs/modules/contingent.md`) |
-| `journal` | diploma: gradebooks per semester × group × discipline, LESSON columns synced with the dated lessons on `ScheduleChanged`, marks and labels dictionaries, cells with an append-only audit and idempotent batches, per-request access (owner, substitute, curator, ADMIN), the gradebook read with ETag, own columns, student labels, CSV export (`docs/modules/journal.md`) |
+| `contingent` | diploma: students, group membership history, dated funding, subgroup assignments per semester and discipline, bulk paste from Sheets, the student-account link and `CurrentStudent` (`docs/modules/contingent.md`) |
+| `journal` | diploma: gradebooks per semester × group × discipline, LESSON columns synced with the dated lessons on `ScheduleChanged`, marks and labels dictionaries, cells with an append-only audit and idempotent batches, per-request access (owner, substitute, curator, ADMIN), the gradebook read with ETag, own columns, student labels, CSV export; the read API `JournalQueries` and the in-process events `JournalEntriesChanged` / `JournalStructureChanged` (`docs/modules/journal.md`) |
 | `curator` | diploma: the curator's group (overview, excuses, rule set, notes, alerts); API `CuratorQueries` |
 | `cabinet` | diploma: the student cabinet (today, schedule, seen marks, ICS feed); API `CabinetQueries` |
 | `rating` | diploma: rating schemes, coefficients, extra points, snapshots; API `RatingQueries` |
-| `reports` | diploma: cross-module documents (DOCX/XLSX via `libs/office-docs`, PDF via notification), report jobs; API `ReportCatalog` |
-| `assist` | diploma: AI help with masking of personal data before anything leaves core; API `AssistFacade` |
+| `reports` | diploma: cross-module documents (DOCX/XLSX via `libs/office-docs`, PDF and page PNG via notification), report jobs kept 7 days, signatories; API `ReportCatalog`, SPI `ReportBuilder` (`docs/modules/reports.md`) |
+| `assist` | diploma: AI help through the importer with masking of personal data before anything leaves core, per-purpose switches, stored suggestions; API `AssistFacade` (`docs/modules/assist.md`) |
 | `search` | diploma: search across students, groups and gradebooks; API `SearchQueries` |
 
 Rules: modules talk via public API types in their base package (e.g. `catalog.CatalogQueries`)
@@ -137,7 +137,9 @@ that the lane delivering the feature fills. Each `package-info.java` declares
 
 `contingent` and `journal` declare no `allowedDependencies` yet; the ArchUnit rules below keep them away from
 `curator`, `rating` and `assist`. Where they need AI they declare an SPI in their own package (for example
-`contingent.RosterLayoutAdvisor`), implemented in `assist.internal` and injected as `Optional`.
+`contingent.RosterLayoutAdvisor`), implemented in `assist.internal` and injected as `Optional`. A port the other
+way round (a leaf module that needed a same-wave type) is closed by a small adapter after the merge, for example
+`reports.internal.StudentSelf`, implemented by `ContingentStudentSelf` over `ContingentQueries.studentByAccount`.
 
 `ArchitectureRulesTest` (each new rule is proven against a deliberate violation in `ArchitectureRulesViolationTest`):
 - entities and repositories stay in the module base package; controllers in the module's `web` package;
@@ -150,6 +152,13 @@ that the lane delivering the feature fills. Each `package-info.java` declares
   `RestClient.create/builder`, `RestTemplate`, `WebClient`, request factories, `java.net.http`, `URLConnection`);
   injecting a ready `RestClient` is fine. The only exemption is `shared.web.RequestIdPropagationConfig`, a
   customizer that builds no client (move or rename it together with the rule).
+
+**Journal events (wave 0b).** The journal announces its own writes with Spring application events published inside
+the writer's transaction (`journal.internal.JournalEvents`), so `@ApplicationModuleListener`s of other modules get
+them after the commit: `JournalEntriesChanged` (cell batches, history restore, own columns, student labels; carries
+`actorAccountId` so a live relay can skip the author) and `JournalStructureChanged` (column sync, mark and label
+edits used by a gradebook). They stay in process; the RabbitMQ contract `journal.entries.changed v1` arrives with
+lane 2-4a in the `PlatformEvent` family (section 5).
 
 **Profile contributions (identity SPI).** `identity` knows nothing about students or curators. Diploma modules
 implement `identity.UserProfileContributor` (`ProfileContribution contribute(CurrentUser)`, camelCase key,
@@ -175,6 +184,13 @@ catalog snapshot fetched from core, lets admin fix mappings, then **applies** vi
 Also serves `ai/parse-absence` (free text from the bot) and AI usage accounting with a daily budget.
 AI access goes through a port (`AiExtractionPort`) with an Anthropic adapter and a deterministic fake
 for tests. Import never writes core data directly.
+Diploma (wave 0b): the assist API `POST /api/import/ai/assist/{PURPOSE}` (SERVICE_CORE only) answers core's
+already masked requests for eight purposes (`ai/purpose/<X>Spec` components: prompt, closed JSON schema, model,
+daily call cap). `AssistPayloadGuard` re-checks every payload before a paid call (salted hashes of the roster's
+name forms sent by core, e-mails, phones, digit runs, name triples, initials) and the answer is checked against the
+schema. Without `ANTHROPIC_API_KEY` and with `APP_AI_DEMO_FALLBACK=true` (refused in production) the
+`DemoAiAdapter` answers assist purposes with labelled samples («Демо-ШІ») at no cost; imports and the bot never get
+demo answers. `ai_usage.provider` records who answered (`docs/modules/importer.md`).
 
 ### notification
 Telegram bot (long polling by default, webhook optional), chat bindings (group chats, teacher private
@@ -183,12 +199,22 @@ delivery log; renders orders to DOCX (POI, college layout) → PDF (LibreOffice)
 Consumes `order.published`, `substitution.confirmation-requested`, `substitution.details-changed`, `absence.reported`,
 `schedule.changed`, `generation.completed`. Calls core internal REST for confirmations and absences,
 core public REST for schedule replies, importer for free-text absence parsing.
+Diploma (wave 0b): `NotificationKind` (the coursework e-mail kinds plus all 13 diploma kinds) with per-account
+preferences in `notification_preference` (channels in-app, Telegram and e-mail, digest mode, quiet hours; the
+e-mail page is a facade over the same row). `ChannelRouter` decides per channel, and `TelegramTargetPolicy` keeps
+personal kinds in the addressee's own private chat (diploma roadmap §5.6), checked again right before sending
+(`RoutedDeliveryCheck`). `ChatAllowlist` (`TELEGRAM_CHAT_ALLOWLIST`) drops every other chat. The in-app inbox
+(`inbox_item`, 90 days, `InboxWriter`) announces its unread count with `inbox.changed`. Core's documents are
+converted by `POST /api/internal/documents/convert` (DOCX/XLSX to PDF or one page PNG, SERVICE_CORE only, one
+LibreOffice conversion at a time; Times New Roman is metric-aliased to Liberation Serif in the image).
 
 ### auth
 Sign-in service (`docs/modules/auth.md`): OIDC provider for the SPA, scripts and the service clients,
 accounts with BCrypt passwords and Google bindings, lockout, sign-in sessions, the signing key. Own
 database `auth`; core manages accounts through its internal API. Not behind the gateway: the browser
-reaches it on the site's own origin under `/auth`.
+reaches it on the site's own origin under `/auth`. Roles `ADMIN`, `TEACHER` and (diploma) `STUDENT`; a STUDENT
+account never carries a staff role (409 in the API, a trigger in the database), never has a password outside the
+local demo seed and signs in with Google only on the college domain.
 
 ### gateway
 Routes (see topology), CORS for the SPA origins, Redis rate limiting per client IP (`/api/public/**`,
@@ -219,6 +245,13 @@ Consumers: core `reports` (wave 0b) and the gradebook export (wave 2).
   `eventId` (UUID), `occurredAt` (ISO instant), `version` (int).
 - Consumers are **idempotent**: store processed `eventId` (table `processed_event` or Redis SETNX with TTL).
 - Retries: Spring AMQP retry interceptor (3 attempts, exponential backoff) then DLQ.
+- **Diploma event family.** New diploma events live in the sealed `PlatformEvent` family with its own topology class
+  `PlatformEvents` (same exchange and envelope): `inbox.changed v1 {accountId, unread}` (notification to core) and
+  the pre-declared `rating.snapshot.published v1` (no publisher yet). `RozkladEvent` stays closed, so the
+  exhaustive coursework consumers keep compiling; later lanes add to `PlatformEvent`.
+- **Inbox relay.** Each core instance declares its own exclusive auto-delete queue `core.q.inbox-relay.<random>`
+  (TTL 60 s, no DLQ) bound to `inbox.changed` and forwards `{unread}` to the addressed account's SSE streams only.
+  A lost hint is harmless: the web polls the unread count every 60 s, on focus and after an SSE reconnect.
 
 ## 6. Security
 
@@ -241,8 +274,9 @@ Sign-in service `auth` (`services/auth`, details in `docs/modules/auth.md`):
   importer cannot be replayed against `/auth/internal/accounts`. `ProdGuard` refuses an https issuer without the
   `rozklad-core` secret.
 - The SPA has no refresh token: it renews in a hidden iframe with `prompt=none` while the sign-in session lives.
-- Demo users (development, fixed ids so core can link teachers): `admin` (ADMIN), `krentsin` and
-  `nepyivoda` (TEACHER); passwords in `infra/dev/demo-users.env`.
+- Demo users (development, fixed ids so core can link teachers and students): `admin` (ADMIN), `krentsin` and
+  `nepyivoda` (TEACHER), `student1..3` (STUDENT, linked to demo students by `seed-diploma`); passwords in
+  `infra/dev/demo-users.env`. The students exist only with an `http` issuer (`ProdGuard`).
 - Core authorization is one table in `SecurityConfig` (order matters):
 
   | # | Matcher | Access |
@@ -316,6 +350,9 @@ Sign-in service `auth` (`services/auth`, details in `docs/modules/auth.md`):
 | `APP_JOURNAL_GRADE_MAX` | core | code default `12`; the diploma stand sets `5` (DEC-01) |
 | `AVATAR_URL_KEY` | core, auth | unset (avatars arrive later) |
 | `APP_AI_DEMO_FALLBACK` | importer | unset; the diploma stand sets `true` (demo AI without a key, DEC-35) |
+| `app.reports.*` (`retention`, `workers`, `queue-capacity`, `convert-timeout`, `stale-after`, `watchdog-interval`) | core | code defaults `7d`, `2`, `16`, `200s`, `15m`, `PT5M` (no YAML) |
+| `app.assist.*` (`suggestion-ttl`, `timeout`, `status-ttl`, `status-failure-ttl`, `max-input-chars`) | core | code defaults `7d`, `10s`, `60s`, `15s`, `100000` |
+| `AI_INTERACTIVE_TIMEOUT` | importer (assist and absence calls) | `10s`; keep it at or below core's `app.assist.timeout` |
 | `TELEGRAM_CHAT_ALLOWLIST` | notification | empty = no restriction; the diploma stand lists the owner's chats (DEC-37) |
 | `ROZKLAD_PROJECT`, `ROZKLAD_IMAGE_TAG`, `ROZKLAD_SUBNET`, `ROZKLAD_IP_RANGE`, `ROZKLAD_GATEWAY` | compose, `scripts/dev-stack.sh` | `rozklad`, `dev`, `172.29.0.0/16`, `172.29.1.0/24`, `172.29.0.1`; see §7.2 |
 
@@ -367,7 +404,8 @@ at a time (both use port 8088). Details and commands: `docs/RUNNING.md`, section
 on the `diploma` and `lane/*` branches, refuses a non-`rozklad` project that keeps the `dev` tag or the 172.29
 subnet, and refuses `up` while another `rozklad*` project runs. `prune` removes dangling images and build cache
 older than 24 h (never volumes) and runs at the end of every building `up`; `config` prints the project, network
-and tag; `seed-diploma` runs the diploma demo-data runner (from wave 0b).
+and tag; `seed-diploma` runs the diploma demo-data runner `scripts/seed_diploma/run.py` (one step file per lane,
+safe to repeat; `scripts/seed_diploma/README.md`).
 
 ## 8. Persistence conventions
 

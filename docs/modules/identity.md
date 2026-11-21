@@ -98,3 +98,18 @@ authorizations; `account-revoked`) and `LastAdminIT` (the usable-admin rule).
 
 - No end-to-end test runs core against a live `auth`; the contract is covered from both sides (see above).
 - No endpoint to unlink an account or to delete invites; old invites stay as history.
+
+## Diploma: students (wave 0b)
+
+- `AccountDirectory` (public, read-only, `internal.AuthAccountDirectory`): `find(accountId)` →
+  `AccountSummary(id, roles, enabled)` with `isStaff()` / `isStudent()`; 503 when `auth` is down. The contingent uses it
+  to link student accounts.
+- «Доступи»: `AccessService.list` asks `auth` with `excludeRole=STUDENT` (`IdentityProvider.listUsers(excludeRole)`)
+  and drops STUDENT accounts itself too; `PATCH /api/admin/access/{id}` on a STUDENT account → 422 `STUDENT_ACCOUNT`.
+- `InviteService`: a password link for a STUDENT account, an old password link of an account that is now a student's,
+  or an invite whose teacher account has the STUDENT role → 422 `STUDENT_GOOGLE_ONLY`, nothing written (DEC-07).
+- `MailRecipientService.admins()` reads `listUsers(excludeRole=STUDENT)` and keeps the ADMIN accounts (a student is
+  never an admin, DEC-15).
+- Not yet mapped: `auth`'s `role-combination-forbidden` and `student-google-only` still surface as the generic
+  `IdentityProviderException` branch; core refuses those cases before calling `auth` (lane 1-3a maps them for
+  provisioning).

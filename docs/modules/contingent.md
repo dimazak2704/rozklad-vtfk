@@ -19,6 +19,8 @@ may depend on it (`ArchitectureRulesTest.courseworkDoesNotDependOnDiplomaModules
 | `MembershipSpan`, `SubgroupSpan`, `GroupMember` | read models; dates inclusive, `validTo`/`to` `null` = open |
 | `StudentStatus` | `STUDYING`, `ACADEMIC_LEAVE`, `EXPELLED`, `GRADUATED`, `NOT_ENROLLED` (derived, never stored) |
 | `Funding` | `REGIONAL_ORDER` (бюджет), `CONTRACT`, `OTHER` |
+| `ContingentQueries.studentByAccount(accountId)` | the student linked to an account (`student.account_id`), wave 0b |
+| `CurrentStudent` | the caller's student: `current()` (empty for guests, non-students, unlinked accounts), `requireStudentId()` (401 without a caller, 403 `ACCOUNT_NOT_LINKED_TO_STUDENT` otherwise; the code is `CurrentStudent.NOT_LINKED`) |
 | Entities, repositories | `Student`, `StudentMembership`, `StudentFunding`, `StudentSubgroup` (foundation rule: base package) |
 
 `ContingentSubgroupUsage` implements the catalog SPI: a subgroup with student assignments (history too) cannot be
@@ -55,6 +57,21 @@ btree_gist in the repo for an exclusion constraint.
 | `GET/PUT /api/admin/groups/{id}/student-subgroups?semesterId=` | `PUT {from?, items:[{studentId, disciplineId?, subgroupNumber?}]}` (≤ 500); `from` defaults to the semester start; `subgroupNumber` null removes the student from the split from then. Errors per item: `items[i].studentId` (unknown, not in the group in the semester, repeated), `items[i].disciplineId`, `items[i].subgroupNumber` (no such subgroup); `from` outside the semester |
 
 `/student-subgroups` is not `/subgroups`: that path is the catalog's list of the group's subgroups.
+
+### Student accounts (wave 0b)
+
+`PUT /api/admin/students/{id}/account {accountId, version}` links an existing STUDENT account of `auth`
+(`AdminStudentAccountController`; the roles come from `identity.AccountDirectory`) → `StudentDetailDto`. 400 missing
+field or unknown account (`errors[accountId]`), 404 unknown student, 409 `ACCOUNT_IS_STAFF` (ADMIN or TEACHER, even
+next to STUDENT) or `ACCOUNT_LINKED_ELSEWHERE` (also when a race hits the unique index) or a stale `version`, 422
+`ACCOUNT_NOT_STUDENT`, 503 when `auth` cannot be asked. The same account again changes nothing; a different account
+replaces the link. Unlinking (`DELETE`) and bulk provisioning arrive with 1-3a. `StudentDto.accountId` is nullable.
+
+`internal.StudentProfileContributor` adds `extensions.student = {id, groupId, groupCode, subgroups:[{disciplineId,
+number}]}` to `GET /api/me` of a linked STUDENT for today, in one native statement (it joins `student_group` and
+`semester` to stay at one statement; a schema change there must update it). `groupId`/`groupCode` are `null` outside
+a group; subgroups are today's assignments in the semester containing today, the default one first. Staff and
+services trigger no query.
 
 ## Decisions
 

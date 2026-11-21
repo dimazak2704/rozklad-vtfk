@@ -617,3 +617,59 @@ image and rasterized by `PdfPngRenderer`; the PNG matches the layout of `seed/or
   `generation.completed`: no Telegram message and no letter. Import results have no event yet, so there is no
   «import finished» letter. Bounces are not parsed (they reach the `MAIL_FROM` mailbox). A letter is sent at least
   once: a crash between the SMTP call and its record resends it after the lease (2 min).
+
+## 13. Diploma (wave 0b): kinds, preferences, router, inbox, conversion
+
+Package `preference`:
+
+- `NotificationKind`: the coursework `EmailKind` values (same names, e-mail defaults kept) plus every diploma kind,
+  declared up front so later lanes never edit the enum: `STUDENT_GRADES_DIGEST`, `STUDENT_SUBSTITUTION`,
+  `STUDENT_CONTROL_PERIOD`, `STUDENT_DEBT`, `STUDENT_RATING_PUBLISHED`, `STUDENT_WEEKLY`, `CLAIM_SUBMITTED`,
+  `CLAIM_DECIDED`, `JOURNAL_REMINDER`, `CURATOR_DAILY`, `CURATOR_THRESHOLD`, `CURATOR_DEBTS`, `DOCUMENT_READY`. Each
+  has an audience (TEACHER, CURATOR, ADMIN, STUDENT, ANYONE, SELF), `personal`, `urgent` (ignores quiet hours), a
+  `ChannelRule` (NONE, ALWAYS, ON, OFF) per channel INAPP/TELEGRAM/EMAIL and its digest modes (first = default).
+  Diploma kinds use INAPP and TELEGRAM, never EMAIL yet. The coursework kinds keep their own flows; their TELEGRAM rule
+  only describes what those flows do.
+- `NotificationPreference` (`notification_preference`, `V101__notification_preference`): Telegram and e-mail master
+  switches, quiet hours (default 22:00–07:30) and only the deviations per kind. It is the single store of e-mail
+  settings: `EmailPreferences` is a facade over the EMAIL channel; V101 copied `email_preference` (the old table stays,
+  no longer written). `outbound_message` gains `notification_kind`, `account_id` (together, with a `binding_id`) and
+  the purpose `NOTIFICATION`.
+- `ChannelRouter.decide(Addressee, kind, now)` → `Route` (per channel SEND, DEFER until the end of quiet hours, or
+  SKIP with NOT_USED / CHANNEL_OFF / KIND_OFF / NO_CHAT; plus the digest mode). Quiet hours defer only Telegram and only
+  non-urgent kinds; the inbox is never deferred.
+- `TelegramTargetPolicy` (§5.6 of the diploma roadmap): a message addressed to an account goes only to that person's
+  own chat; a personal kind also needs a private chat and never goes to GROUP_CHAT, ADMIN_CHAT or SUBSCRIBER; a
+  personal broadcast is refused. The switch over `BindingType` has no default branch, so `BindingType.STUDENT` (1-4a)
+  will not compile until it is handled there.
+- `RoutedTelegram.enqueue(route, html, dedupKey)` queues the Telegram part; `RoutedDeliveryCheck` re-checks the binding,
+  the account (core `mail-recipients`, cached 1 min) and the policy right before sending. A failed check marks the
+  message FAILED and logs only kind, masked chat and reason; core unreachable → retry, never an unchecked send.
+- API `GET/PUT /api/notify/preferences/me` (CONTRACTS §6): kinds by the token's roles, GET one statement and no core
+  call, `version` 0 for defaults and +1 per save, stale → 409 `PREFERENCES_CHANGED`.
+- `ChatAllowlist` (`app.telegram.chat-allowlist` = `TELEGRAM_CHAT_ALLOWLIST`; empty = no restriction; a malformed
+  entry stops the start): enforced in the delivery worker (FAILED, not retried), `BotReplies.send/edit` and
+  `ChatAccess.mayTalkTo` (no conversation, no inline answers).
+- Bot: `bot/menu/BotMenuItem` SPI and the `BotMenu` registry (rows per audience, typed text, aliases, commands;
+  collisions stop the start). In a group an item's command or exact button text gets only «🔒 Доступно лише в
+  особистому чаті з ботом.». `InlineQueries` offers groups, teachers and rooms only, never students.
+
+Package `inbox`: `inbox_item` (`V102__inbox_item`; unique `(account_id, dedup_key)`, keyset page index, partial unread
+index). `InboxWriter.write(accountId, kind, title, body, link, dedupKey)` joins the caller's transaction, writes once
+per dedup key, accepts only in-app links and cuts long text with «…». `InboxRetention` deletes items older than 90
+days at 03:50 Kyiv. `InboxChangedPublisher` sends one `inbox.changed {accountId, unread}` per account and transaction
+after commit (count read after the commit; nothing on rollback; a broker failure is logged). Endpoints (CONTRACTS §6):
+`GET /api/notify/inbox?cursor&limit`, `GET …/unread-count`, `POST …/{id}/read`, `POST …/read-all`; own items only, a
+foreign id is 404. Nothing writes items in production yet: senders route with `ChannelRouter` and call `InboxWriter`
+when the INAPP decision is not SKIP.
+
+Package `documents`: `POST /api/internal/documents/convert` (SERVICE_CORE) for core's reports. `OfficeFormat` detects
+DOCX/XLSX from the bytes and picks `writer_pdf_Export` / `calc_pdf_Export`; `PdfConverter` is the new SPI that
+`LibreOfficeConverter` implements next to `DocxToPdfConverter` (the order path is unchanged); `DocumentConversion`
+checks size (20 MB), kind and availability, then returns the PDF or one page PNG (`PdfPngRenderer.renderPage`,
+`app.documents.png-scale` 2 = 144 DPI) with `X-Page-Count`; `DocumentsInternalProblems` maps the codes
+(`DOCUMENT_TOO_LARGE` 413, `UNSUPPORTED_DOCUMENT` 415, `PAGE_OUT_OF_RANGE` 422 + `pageCount`, `CONVERTER_UNAVAILABLE`
+503, `CONVERSION_FAILED` 500). Conversions run one at a time (90 s timeout each); every preview page is its own
+conversion, so core caches pages per job. The image adds `libreoffice-calc-nogui`, fontconfig and Carlito/Caladea; a
+fontconfig file maps Times New Roman → Liberation Serif, Arial → Liberation Sans, Calibri → Carlito, and the build
+fails if `fc-match` disagrees. `LibreOfficeConversionIT` runs only with `SOFFICE_PATH`.

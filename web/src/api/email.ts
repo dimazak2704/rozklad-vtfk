@@ -6,6 +6,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { notify } from '@/components/ui';
 import { api } from './client';
 import { isApiError, STALE_DATA_MESSAGE } from './errors';
+import { notifyPreferenceKeys } from './notify-preferences';
 import { qk } from './queryKeys';
 import type {
   EmailDeliveryDto,
@@ -77,8 +78,12 @@ export function useUpdateEmailPreferences() {
       queryClient.setQueryData<EmailPreferencesDto>(key, (prefs) => (prefs ? applyEmailPatch(prefs, patch) : prefs));
     },
     onSuccess: (saved) => {
-      // відповідь сервера — правда, але поки в черзі є ще натискання, вона не знає про них
+      // відповідь сервера — правда, але поки в черзі є ще натискання, вона не знає про них: тоді беремо лише
+      // нову версію, інакше наступний PUT у черзі піде зі старою й отримає 409
       if (queryClient.isMutating({ mutationKey: MUTATION_KEY }) <= 1) queryClient.setQueryData(key, saved);
+      else queryClient.setQueryData<EmailPreferencesDto>(key, (prefs) => (prefs ? { ...prefs, version: saved.version } : saved));
+      // ті самі налаштування показує сторінка сповіщень (notification_preference)
+      void queryClient.invalidateQueries({ queryKey: notifyPreferenceKeys.all });
     },
     onError: (error) => {
       if (isApiError(error) && error.status === 409) notify.error(STALE_DATA_MESSAGE);

@@ -10,14 +10,14 @@ line (never renumber); an item that moves to another lane keeps its id.
 
 | Id | Sheets habit | Delivered by | Spec | Status |
 |---|---|---|---|---|
-| SP-01 | Open the group/discipline sheet in two clicks | phase 1a | `parity/open-gradebook.spec.ts` (0b-6b writes it against phase 1a) | [ ] |
-| SP-02 | Type grades with keyboard, Tab/Enter moves | phase 1a | `parity/keyboard-entry.spec.ts` (0b-6b) | [ ] |
-| SP-03 | Paste a range from Excel/Sheets, fill down, undo | phase 1a | `parity/paste-fill-undo.spec.ts` (0b-6b) | [ ] |
-| SP-04 | «н» marks and own column kinds (КР, МКР) | phase 1a | `parity/marks-columns.spec.ts` (0b-6b) | [ ] |
-| SP-05 | Cell colours / labels as legend | phase 1a | `parity/labels.spec.ts` (0b-6b) | [ ] |
-| SP-06 | Frozen names and header | phase 1a | `parity/frozen.spec.ts` (0b-6b) | [ ] |
-| SP-07 | Change history of a cell | phase 1a | `parity/history.spec.ts` (0b-6b) | [ ] |
-| SP-08 | Print the sheet | phase 1a | `parity/print.spec.ts` (0b-6b) | [ ] |
+| SP-01 | Open the group/discipline sheet in two clicks | phase 1a | `parity/open-gradebook.spec.ts` (0b-6b writes it against phase 1a) | [x] 0b |
+| SP-02 | Type grades with keyboard, Tab/Enter moves | phase 1a | `parity/keyboard-entry.spec.ts` (0b-6b) | [x] 0b |
+| SP-03 | Paste a range from Excel/Sheets, fill down, undo | phase 1a | `parity/paste-fill-undo.spec.ts` (0b-6b) | [x] 0b |
+| SP-04 | «н» marks and own column kinds (КР, МКР) | phase 1a | `parity/marks-columns.spec.ts` (0b-6b) | [x] 0b |
+| SP-05 | Cell colours / labels as legend | phase 1a | `parity/labels.spec.ts` (0b-6b) | [x] 0b |
+| SP-06 | Frozen names and header | phase 1a | `parity/frozen.spec.ts` (0b-6b) | [x] 0b |
+| SP-07 | Change history of a cell | phase 1a | `parity/history.spec.ts` (0b-6b) | [x] 0b |
+| SP-08 | Print the sheet | phase 1a | `parity/print.spec.ts` (0b-6b) | [x] 0b |
 | SP-09 | КП average formula | 1-1b | `parity/kp-average.spec.ts` | [ ] |
 | SP-10 | Several teachers see changes live | 1-1b | `parity/live-refresh.spec.ts` | [ ] |
 | SP-11 | Attendance from the phone | 1-2b | `parity/phone-roll-call.spec.ts` | [ ] |

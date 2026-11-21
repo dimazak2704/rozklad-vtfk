@@ -502,12 +502,7 @@ cmd_prune() {
 }
 
 cmd_seed_diploma() {
-  local runner="$root/scripts/seed_diploma/run.py"
-  if [[ ! -f $runner ]]; then
-    echo "Дипломного сіду ще немає (scripts/seed_diploma/run.py): його додає хвиля 0b (лейн 0b-7)."
-    return 0
-  fi
-  PYTHONIOENCODING=utf-8 "$(python_cmd)" "$runner" "$@"
+  PYTHONIOENCODING=utf-8 "$(python_cmd)" "$root/scripts/seed_diploma/run.py" "$@"
 }
 
 # Notification drops every chat outside TELEGRAM_CHAT_ALLOWLIST (diploma ROADMAP §5.6, enforced since lane 0b-3a:

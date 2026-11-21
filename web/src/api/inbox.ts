@@ -9,6 +9,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { notify } from '@/components/ui';
 import { api } from './client';
+import { qk } from './queryKeys';
 import { useServerEvent } from './live';
 import type { IsoInstant, Uuid } from './types';
 
@@ -40,7 +41,7 @@ export const INBOX_PAGE_SIZE = 20;
 export const INBOX_POLL_MS = 60_000;
 
 export const inboxKeys = {
-  all: ['notify', 'inbox'] as const,
+  all: qk.notify.inbox,
   lists: () => ['notify', 'inbox', 'list'] as const,
   list: (limit: number) => ['notify', 'inbox', 'list', { limit }] as const,
   unread: () => ['notify', 'inbox', 'unread'] as const,

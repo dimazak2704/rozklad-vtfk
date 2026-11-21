@@ -53,7 +53,8 @@ public class MailRecipientService {
 
     /** Every account with the role ADMIN, disabled ones included (the caller filters). */
     public List<MailRecipientDto> admins() {
-        List<Account> admins = call(identityProvider::listUsers).stream()
+        // students can never be admins (DEC-15), so auth leaves them out of the page walk
+        List<Account> admins = call(() -> identityProvider.listUsers(Roles.STUDENT)).stream()
                 .filter(account -> account.roles().contains(Roles.ADMIN))
                 .toList();
         Map<UUID, UUID> teacherByAccount = admins.isEmpty() ? Map.of()

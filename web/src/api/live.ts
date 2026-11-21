@@ -28,7 +28,7 @@ const TIMETABLE_VERSIONS_KEY = ['admin', 'timetable', 'versions'] as const;
  * перечитуємо це самі: подія могла прийти, поки потоку не було.
  */
 export function invalidateAfterGap(queryClient: QueryClient): void {
-  for (const queryKey of [...DAILY_KEYS, qk.admin.generation.all, TIMETABLE_VERSIONS_KEY, qk.public.all, qk.me.all]) {
+  for (const queryKey of [...DAILY_KEYS, qk.admin.generation.all, TIMETABLE_VERSIONS_KEY, qk.public.all, qk.me.all, qk.notify.inbox]) {
     void queryClient.invalidateQueries({ queryKey });
   }
 }

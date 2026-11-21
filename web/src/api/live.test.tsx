@@ -73,6 +73,6 @@ describe('useLiveConnection: розрив потоку', () => {
     closers[0]!();
     await flush(30_000);
     const keys = spy.mock.calls.map(([filters]) => filters?.queryKey);
-    expect(keys).toEqual(expect.arrayContaining([...DAILY, qk.admin.generation.all, qk.public.all, qk.me.all]));
+    expect(keys).toEqual(expect.arrayContaining([...DAILY, qk.admin.generation.all, qk.public.all, qk.me.all, qk.notify.inbox]));
   });
 });

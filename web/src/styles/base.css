@@ -10,6 +10,13 @@
     text-size-adjust: 100%;
   }
 
+  /* вужче 1024 px унизу закріплені вкладки (BottomTabBar): фокус і прокрутка до елемента не ховають його під ними */
+  @media (width < 64rem) {
+    :root {
+      scroll-padding-block-end: calc(var(--tabbar-height) + env(safe-area-inset-bottom) + 0.5rem);
+    }
+  }
+
   html {
     font-family: var(--font-sans);
     font-size: 100%;

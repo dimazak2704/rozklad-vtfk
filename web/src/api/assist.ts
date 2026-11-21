@@ -10,22 +10,12 @@ import { api } from './client';
 import { isApiError, STALE_DATA_MESSAGE } from './errors';
 import { qk } from './queryKeys';
 import type { AiUsageDto, IsoInstant, Nullable } from './types';
+import type { AssistPurpose } from './assist-model';
+
+// чисті константи живуть окремо: мок-API (і тести в середовищі node) не тягнуть API-клієнт і авторизацію
+export { ASSIST_PURPOSES, ASSIST_PURPOSES_CHANGED, type AssistPurpose } from './assist-model';
 
 // ───────────────────────── Типи ─────────────────────────
-
-/** Цілі допомоги ШІ (core `AssistPurpose`, importer `AiPurpose` assist-цілі) у порядку core. */
-export const ASSIST_PURPOSES = [
-  'STUDENT_LIST_LAYOUT',
-  'PROGRAM_TOPICS',
-  'SHEETS_COLUMN_ALIGN',
-  'REPORT_INTENT',
-  'NL_QUERY',
-  'GROUP_SUMMARY',
-  'TEXT_DRAFT',
-  'PED_COUNCIL_NARRATIVE',
-] as const;
-
-export type AssistPurpose = (typeof ASSIST_PURPOSES)[number];
 
 /** Цілі importer, що розпізнають документи диспетчера (лише в обліку витрат). */
 export type ImportAiPurpose = 'ORDER_DOCUMENT' | 'CURRICULUM' | 'PROGRAM_HOURS' | 'ABSENCE_TEXT';
@@ -110,8 +100,6 @@ export const assistKeys = {
   usage: () => qk.importer.aiUsage(),
 };
 
-/** 409 конкурентної зміни перемикачів (core `AdminAssistPurposeController`). */
-export const ASSIST_PURPOSES_CHANGED = 'ASSIST_PURPOSES_CHANGED';
 
 // ───────────────────────── Хуки ─────────────────────────
 

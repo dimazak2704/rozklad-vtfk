@@ -6,17 +6,16 @@
  * сьогодні. Інший постачальник у тесті — `setMockAiProvider('LIVE' | 'OFF')`, скидається після тесту.
  */
 import { getResponse, http, HttpResponse } from 'msw';
-import {
-  ASSIST_PURPOSES,
-  ASSIST_PURPOSES_CHANGED,
-  type AiMode,
-  type AiPurposeUsageDto,
-  type AiUsageBreakdownDto,
-  type AssistPurpose,
-  type AssistPurposeSettingDto,
-  type AssistPurposesDto,
-  type AssistPurposesUpdate,
-  type CapabilitiesDto,
+import { ASSIST_PURPOSES, ASSIST_PURPOSES_CHANGED } from '@/api/assist-model';
+import type {
+  AiMode,
+  AiPurposeUsageDto,
+  AiUsageBreakdownDto,
+  AssistPurpose,
+  AssistPurposeSettingDto,
+  AssistPurposesDto,
+  AssistPurposesUpdate,
+  CapabilitiesDto,
 } from '@/api/assist';
 import type { AiUsageDto, FieldErrorDto } from '@/api/types';
 import { apiPath, badRequest, problem, readJson } from '../kit';

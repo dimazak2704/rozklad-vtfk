@@ -1984,6 +1984,8 @@ export interface StudentDto extends StudentRef {
   status: StudentStatus;
   group: Nullable<GroupRef>;
   funding: Nullable<StudentFunding>;
+  /** Привʼязаний студентський обліковий запис (`PUT /admin/students/{id}/account`). */
+  accountId?: Nullable<Uuid>;
   version: number;
 }
 
@@ -2376,6 +2378,8 @@ export interface GradebookDto {
   /** Запис від ADMIN потребує причини (`reason` у пакеті), її пише аудит. */
   writeNeedsReason: boolean;
   revision: number;
+  /** Академічних годин в одній парі (для годин пропусків у підсумку рядка). */
+  hoursPerPair: number;
 }
 
 /**

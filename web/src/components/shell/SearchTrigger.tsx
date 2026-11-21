@@ -1,7 +1,10 @@
 import { Search } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { IS_MAC, keyLabel } from '@/lib/keys';
 import { useCommandStore } from '@/stores/commands';
-import { KbdCombo } from '../ui/Kbd';
+import { Kbd } from '../ui/Kbd';
+
+const SHORTCUT = ['mod', 'k'].map(keyLabel).join(IS_MAC ? '' : ' ');
 
 interface SearchTriggerProps {
   /** Застаріле: колишня синя смуга. */
@@ -25,6 +28,7 @@ export function SearchTrigger({ label = 'Група, викладач, ауди�
       onClick={() => setOpen(true)}
       aria-label={`Пошук: ${label}`}
       aria-haspopup="dialog"
+      aria-keyshortcuts={IS_MAC ? 'Meta+K' : 'Control+K'}
       className={cn(
         '@container/search flex h-10 w-full min-w-0 items-center gap-2 rounded-control border border-transparent bg-sunken px-3 text-start text-ui text-muted',
         'transition-[background-color,border-color] duration-150 ease-out hover:border-default',
@@ -41,12 +45,16 @@ export function SearchTrigger({ label = 'Група, викладач, ауди�
       </span>
       {showShortcut ? (
         // клавіша — лише там, де вона не накриває підказку. Пороги — ширина вмісту поля (без відступів):
-        // «Пошук» + Ctrl K — від 7,5 rem; повна підказка (13 rem) + Ctrl K — від 16,5 rem
-        <KbdCombo
-          keys="mod+k"
-          joined
+        // «Пошук» + Ctrl K — від 7,5 rem; повна підказка (13 rem) + Ctrl K — від 16,5 rem. Це підказка, а не назва:
+        // її малює CSS (`data-keys`), щоб видимий текст кнопки лишався частиною її назви (WCAG 2.5.3), а читачу
+        // екрана клавішу називає aria-keyshortcuts
+        <span
+          aria-hidden="true"
+          data-shortcut
           className="hidden @[7.5rem]/search:inline-flex @[13rem]/search:hidden @[16.5rem]/search:inline-flex"
-        />
+        >
+          <Kbd className="px-1.5 before:content-[attr(data-keys)]" keys={SHORTCUT} />
+        </span>
       ) : null}
     </button>
   );

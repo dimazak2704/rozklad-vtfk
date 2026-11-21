@@ -59,7 +59,7 @@ scripts/dev-stack.sh reset-data --yes   # empty the four app databases, queues a
 scripts/dev-stack.sh reset-auth --yes   # drop the auth database; the next `up` creates the demo accounts again
 scripts/dev-stack.sh config             # compose project, image tag and network of this checkout («Diploma stand»)
 scripts/dev-stack.sh prune              # dangling images + build cache older than 24 h; never volumes
-scripts/dev-stack.sh seed-diploma       # synthetic diploma demo data (scripts/seed_diploma/run.py, from wave 0b)
+scripts/dev-stack.sh seed-diploma       # synthetic diploma demo data (scripts/seed_diploma/run.py), safe to repeat
 ```
 
 A fresh demo database: `reset-data --yes`, `up --no-build`, `seed` (a living one: §5, «A living stand»).
@@ -151,7 +151,7 @@ ROZKLAD_IP_RANGE=172.30.1.0/24
 ROZKLAD_GATEWAY=172.30.0.1
 APP_JOURNAL_GRADE_MAX=5             # the college grades on 5 points
 APP_AI_DEMO_FALLBACK=true           # no API key: labelled demo AI answers
-TELEGRAM_CHAT_ALLOWLIST=<owner chat id>[,<test group id>]   # enforced from lane 0b-3a, see below
+TELEGRAM_CHAT_ALLOWLIST=<owner chat id>[,<test group id>]   # notification drops every other chat, see below
 ```
 
 `scripts/dev-stack.sh config` prints the project, image tag and network a checkout uses (and the network as
@@ -164,10 +164,10 @@ Docker has it now). Guards in the script:
 * `up` refuses while another `rozklad*` project has running containers and prints the command that stops it,
   for example `docker compose -p rozklad stop` (containers stop, volumes and data stay).
 * `reset-data` and `reset-auth` print the project first.
-* `up` starts a project other than `rozklad` without Telegram (as with `--no-telegram`, and it says why) until
-  notification enforces `TELEGRAM_CHAT_ALLOWLIST` (diploma ROADMAP §5.6, lane 0b-3a sets
-  `telegram_allowlist_enforced=1` in the script), and after that whenever `.env` leaves the allowlist empty.
-  `config` prints whether Telegram can start.
+* Notification enforces `TELEGRAM_CHAT_ALLOWLIST` (diploma ROADMAP §5.6): queued messages to any other chat fail
+  without a retry, and the bot neither replies nor converses there. `up` starts a project other than `rozklad`
+  without Telegram (as with `--no-telegram`, and it says why) whenever `.env` leaves the allowlist empty. `config`
+  prints whether Telegram can start.
 
 Switching stands:
 
@@ -175,7 +175,7 @@ Switching stands:
 docker compose -p rozklad stop                      # the coursework stand; never `down -v`, never `volume prune`
 scripts/dev-stack.sh up --no-telegram               # in rozklad-diploma: build, start, wait, then `prune`
 scripts/dev-stack.sh seed                           # coursework reference data (groups, teachers, timetable)
-scripts/dev-stack.sh seed-diploma                   # synthetic diploma data (from wave 0b; until then it says so)
+scripts/dev-stack.sh seed-diploma                   # synthetic diploma data: students, journals, student1..3 links
 scripts/dev-stack.sh down --all                     # stop the diploma stand, data stays
 ```
 

@@ -78,7 +78,10 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
 - **Google** (`docs/GOOGLE_SIGNIN.md`): only verified addresses that have access in «Доступи»; an address on
   the college domain must come with the matching `hd`; a binding is kept by Google's `sub`. A refusal shows
   «Цієї адреси немає у списку доступу. Зверніться до навчальної частини.» Development uses a mock provider
-  (`scripts/dev-stack.sh up --google-mock`).
+  (`scripts/dev-stack.sh up --google-mock`). **Students** (diploma): with a configured domain a STUDENT account signs
+  in only with an address on it **and** a matching `hd`; consumer accounts never (whatever
+  `AUTH_GOOGLE_ALLOW_CONSUMER_ACCOUNTS` says), also for an existing binding (`GoogleAllowlist.studentAllowed`, outcome
+  `DOMAIN_MISMATCH`, the same message). Without a configured domain (the local mock) there is no extra rule.
 - **Sessions** are Spring Session JDBC (cookie `RZ_AUTH`, on the server `__Secure-RZ_AUTH`, path `/auth`,
   `HttpOnly`, `SameSite=Lax`): idle 8 h / absolute 24 h in development, 1 h / 10 h on the server. A deploy
   does not sign anybody out. Logout (`/auth/connect/logout`) ends the session and deletes the authorization
@@ -88,20 +91,33 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
 
 - `account` (id = `sub`, username and e-mail unique in lower case, display name, BCrypt hash or none,
   `enabled`, `disabled_reason` `REVOKED`/`DEMO_OFF`, `demo`), `account_role`, `federated_identity`.
+- **Roles** (`Roles`): `ADMIN`, `TEACHER`, `STUDENT` (diploma, `V1_200__account_role_student`); `STAFF` = ADMIN +
+  TEACHER, `ALL` = the three. STUDENT never sits next to a staff role: `AccountAdministration` answers 409
+  `role-combination-forbidden` (a patch locks the account row first), and the trigger `trg_account_role_combination`
+  (`ck_account_role_combination` in the message) refuses it on INSERT and UPDATE of `account_role`; a refusal of a
+  parallel change maps to the same 409. A student has no password (DEC-07): a password on create, a password link, or
+  turning a staff account that has a password into a student → 422 `student-google-only`. `BootstrapAdmin` refuses to
+  repair a STUDENT account as the admin.
 - **Revocation is sticky:** a revoked account comes back only through «Повернути доступ»
   (`POST …/enable` with `clearRevocation=true`); invites and password links never enable it. Revoke deletes
   the account's sessions and authorizations; so does a new password (`PUT …/password`, the bootstrap repair).
 - **Usable admin:** an enabled ADMIN with a password or a Google binding. A change that would leave no usable
   admin is refused (`last-admin`).
 - **Internal API** (`/auth/internal/accounts`, only a token with `sub=rozklad-core` and scope
-  `accounts.manage`): `GET /{id}`, `GET ?username=|email=|ids=|q=&role=&enabled=` (search, pages), `PUT /{id}` (idempotent create with the id core
-  chose), `PATCH /{id}`, `PUT /{id}/password`, `POST /{id}/revoke`, `POST /{id}/enable`,
+  `accounts.manage`): `GET /{id}`, `GET ?username=|email=|ids=|q=&role=&excludeRole=&enabled=` (search, pages; `ids`
+  combines with `role`/`excludeRole`; an unknown role → 400 `validation`), `PUT /{id}` (idempotent create with the id core
+  chose), `POST /batch` (diploma: 1..200 items `{id, username?, email?, displayName, roles, password?, enabled?}`, each in
+  its own transaction, `200 {results:[{id, outcome: CREATED|EXISTING|REFUSED, account?, problem?}]}` in request order;
+  `EXISTING` changes nothing; empty, over 200, an item without `id` or a repeated id → 400 for the whole batch, nothing
+  written; about 5 statements per item), `PATCH /{id}`, `PUT /{id}/password`, `POST /{id}/revoke`, `POST /{id}/enable`,
   `DELETE /{id}/federated/google`, `DELETE /{id}`. Errors are RFC 9457 problems with stable types
-  (`username-taken`, `email-taken`, `last-admin`, `account-revoked`, `password-rejected` with `reason`).
+  (`username-taken`, `email-taken`, `last-admin`, `account-revoked`, `password-rejected` with `reason`,
+  `role-combination-forbidden` 409, `student-google-only` 422) and the same `code` as a property.
   `X-Actor` names the admin for the audit columns.
 - **Own password** (`selfservice`, CONTRACTS §0.1): `GET/POST /auth/api/account/password`, filter chain 2 beside the
   internal API (stateless bearer of this service, only people with `ADMIN`/`TEACHER`, no CSRF; CORS with credentials
-  for `AUTH_CORS_ORIGINS` only). The SPA calls it from «Змінити пароль» in the account menu. The current password is
+  for `AUTH_CORS_ORIGINS` only). A token with only STUDENT gets `403 application/problem+json` `student-google-only`
+  with a Ukrainian detail; service tokens keep the plain 403. The SPA calls it from «Змінити пароль» in the account menu. The current password is
   checked like a sign-in: recorded in `login_attempt` as `PASSWORD_CHANGE` under the account's identifier and network,
   counted in the per-identifier lockout and the global gate (not the network throttle). The new one passes
   `PasswordPolicy` and must differ from the current one. Afterwards the account's other sessions end; the session of
@@ -126,8 +142,8 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
 
 | What | When | Accounts |
 |---|---|---|
-| `DemoSeed` | development only (`AUTH_DEMO_SEED=true`, http issuer) | `admin`, `krentsin`, `nepyivoda` with the fixed ids `a0000000-0000-4000-8000-000000000001/2/3` and the passwords of `infra/dev/demo-users.env`; existing rows are not touched |
-| `ServerDemoAccounts` | https issuer, every start | `krentsin`, `nepyivoda` (TEACHER, `demo=true`) with `DEMO_TEACHER_PASSWORD`; empty password = they are disabled with `DEMO_OFF` and signed out; a revoked or non-demo account is left alone |
+| `DemoSeed` | development only (`AUTH_DEMO_SEED=true`, http issuer) | `admin`, `krentsin`, `nepyivoda` with the fixed ids `a0000000-0000-4000-8000-000000000001/2/3`, and the students `student1..3` (STUDENT, ids `a0000000-0000-4000-8000-000000000101/102/103`, e-mails `student{n}@demo.rozklad.local`, «Демо-студент N»), with the passwords of `infra/dev/demo-users.env` (which also lists `STUDENT{n}_ID`/`_USERNAME` for `seed-diploma`); missing rows are added, existing rows are not touched |
+| `ServerDemoAccounts` | https issuer, every start | `krentsin`, `nepyivoda` (TEACHER, `demo=true`; never the students) with `DEMO_TEACHER_PASSWORD`; empty password = they are disabled with `DEMO_OFF` and signed out; a revoked or non-demo account is left alone |
 | `BootstrapAdmin` | every start, only while no usable admin exists | `AUTH_BOOTSTRAP_ADMIN_USERNAME`/`_EMAIL` + `AUTH_BOOTSTRAP_ADMIN_PASSWORD`: creates the admin or repairs the matching account; `AUTH_BOOTSTRAP_FORCE=true` repairs it even when other admins exist |
 
 The readiness group includes `adminCredential`: `auth` is not ready until a usable admin exists.

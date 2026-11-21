@@ -100,7 +100,11 @@ test.describe('заміни', () => {
     await expect(page.getByRole('radio', { name: 'Лише мої' })).toHaveCount(0);
     await page.goto('/g/4%D0%9A%D0%861?date=2026-10-19');
     await page.getByRole('button', { name: 'Ще дії' }).click();
-    await page.getByRole('menuitem', { name: 'Додати в обране' }).click();
+    // мишею «⋯» — випадне меню, на телефоні з дотиком — шторка знизу з кнопками (MoreMenu → ActionSheet)
+    await page
+      .getByRole('menuitem', { name: 'Додати в обране' })
+      .or(page.getByRole('dialog').getByRole('button', { name: 'Додати в обране' }))
+      .click();
     await page.goto('/changes?date=2026-10-19');
     await page.getByRole('radio', { name: 'Лише мої' }).click();
     await expect(group('4КІ1')).toBeVisible();

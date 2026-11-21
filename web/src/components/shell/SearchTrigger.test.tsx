@@ -23,7 +23,7 @@ describe('SearchTrigger у шапці', () => {
 
   it('Ctrl K ніколи не накриває підказку: є лише там, де вміщається поруч із нею', () => {
     renderWithProviders(<SearchTrigger />);
-    const chip = screen.getByRole('button').querySelector('[aria-label]');
+    const chip = screen.getByRole('button').querySelector('[data-shortcut]');
     // «Пошук» + Ctrl K від 7,5 rem; на 13–16,5 rem повна підказка без клавіші; ширше — обидві
     expect(classes(chip)).toEqual(
       expect.arrayContaining(['hidden', '@[7.5rem]/search:inline-flex', '@[13rem]/search:hidden', '@[16.5rem]/search:inline-flex']),

@@ -14,7 +14,8 @@ import org.springframework.validation.annotation.Validated;
  * @param retention      how long a generated document is kept (DEC-42: 7 days)
  * @param workers        background jobs built at the same time
  * @param queueCapacity  jobs waiting for a worker; one more is refused with 503 {@code REPORT_QUEUE_FULL}
- * @param convertTimeout read timeout of one call to notification's converter (LibreOffice can take seconds)
+ * @param convertTimeout read timeout of one call to notification's converter: it runs one LibreOffice at a time
+ *                       (90 s limit each), so a call may wait behind another conversion
  * @param staleAfter     a job still waiting or running after this is failed (its worker died with the process)
  */
 @Validated
@@ -23,6 +24,6 @@ public record ReportsProperties(
         @NotNull @DefaultValue("7d") Duration retention,
         @Min(1) @Max(8) @DefaultValue("2") int workers,
         @Min(1) @Max(200) @DefaultValue("16") int queueCapacity,
-        @NotNull @DefaultValue("60s") Duration convertTimeout,
+        @NotNull @DefaultValue("200s") Duration convertTimeout,
         @NotNull @DefaultValue("15m") Duration staleAfter) {
 }

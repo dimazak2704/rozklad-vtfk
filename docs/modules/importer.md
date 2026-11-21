@@ -420,3 +420,29 @@ run the jar with `SERVER_PORT=18083 DB_NAME=importer_<name>` and a key from `.en
   the importer was verified against a stubbed core only. `outOfSemester[].kept` is read leniently (objects with
   `startsOn`/`endsOn` give «обрізано до …», anything else «імпортується лише частина»). `summary.recognized` still
   counts matched catalog entities (groups, rooms), not periods.
+
+## 11. Diploma (wave 0b): assist API and the demo provider
+
+- `V100__ai_purpose_assist`: `ck_ai_usage_purpose` allows 12 purposes; `ai_usage.provider` (`anthropic`, `demo`,
+  `fake`); index `(usage_date, purpose)` replaces the date index.
+- `AiPurpose` += `STUDENT_LIST_LAYOUT, PROGRAM_TOPICS, SHEETS_COLUMN_ALIGN, NL_QUERY, REPORT_INTENT, GROUP_SUMMARY,
+  TEXT_DRAFT, PED_COUNCIL_NARRATIVE` (`assist()`, `interactive()`: assist calls use `AI_INTERACTIVE_TIMEOUT` without
+  retries). `AiProvider` `ANTHROPIC|DEMO|FAKE|DISABLED` with `mode()` `LIVE|DEMO|LIVE|OFF`.
+- `AiExtractionService.complete(purpose, instruction, schema, type)` / `complete(AiCall, type)`: the answer is checked by
+  `JsonSchemaCheck` and recorded as `INVALID` when it does not fit; demo calls skip the money budget (cost 0).
+- `AiConfig`: a key → Anthropic; no key and `APP_AI_DEMO_FALLBACK=true` → `DemoAiAdapter` (startup fails in
+  production); no key → disabled; `fake` for tests. `DemoAiAdapter` answers assist purposes only, from
+  `classpath:ai-demo/<PURPOSE>.json` (synthetic, labelled «Демо-ШІ», model `demo`, 0 tokens); its `available()` stays
+  false, so import jobs and parse-absence keep their rules. `FakeAiAdapter` falls back to `ai-fake/<PURPOSE>.json`.
+- `ai/purpose/AssistPurposeSpec` SPI + `AssistPurposeSpecs` registry (a missing, duplicate or non-assist spec stops
+  the start) + one `<X>Spec` per purpose (prompt, closed schema, model, effort, max tokens, daily cap: layout 200,
+  topics 100, sheets 100, NL query 300, report intent 300, group summary 100, text draft 300, ped council 30). A later
+  lane owns its spec and its `ai-demo`/`ai-fake` files; `AssistPurposeSpecsTest` checks them against the schema.
+- `assist/AssistController`: `POST /api/import/ai/assist/{PURPOSE}` and `GET /api/import/ai/assist/status`
+  (SERVICE_CORE only; contract in CONTRACTS §5). `AssistPayloadGuard` rejects before any paid call or usage row: a word
+  whose salted hash is in core's list, e-mails, phones, 6+ digits, a Cyrillic full-name triple, initials; only
+  `[UPPER_CASE]` placeholders can be allowlisted. Its normal form and hash are byte-for-byte core's `NameText` /
+  `RosterHashes`.
+- `GET /api/import/ai/usage` adds `mode`, `provider` and today's `purposes[]` (for the admin page `/admin/ai`).
+- Timeout: core reads for 10 s and the importer's interactive client gives up after 10 s too; if live calls time out
+  on a stand, lower `AI_INTERACTIVE_TIMEOUT` (for example `8s`).

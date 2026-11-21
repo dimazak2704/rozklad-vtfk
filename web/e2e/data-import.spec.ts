@@ -50,6 +50,10 @@ test.describe('імпорт', () => {
     // у «Вс.» є схожі записи, тож «Створити» — у «⋯» рядка
     await truncated.getByRole('button', { name: 'Дії: «Вс.»' }).click();
     await page.getByRole('menuitem', { name: 'Створити дисципліну' }).click();
+    // на телефоні сповіщення про завантаження стоїть над нижніми вкладками, саме там, де кнопка; курсор над ним
+    // зупиняє його таймер, тож відводимо курсор і чекаємо, поки воно зникне (людина змахнула б його)
+    await page.mouse.move(0, 0);
+    await expect(page.getByRole('region', { name: /^Сповіщення/ }).getByText(/завантажено/)).toHaveCount(0, { timeout: 15_000 });
     await page.getByRole('button', { name: 'Зберегти рішення' }).click();
     await expect(applyPanel).toContainText('Готово до застосування');
 

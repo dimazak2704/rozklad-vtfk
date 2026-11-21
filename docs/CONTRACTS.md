@@ -28,7 +28,7 @@ Every protected call carries `Authorization: Bearer <access token>` issued by `a
 | `iss` | the one issuer of the environment: `http://localhost:8088/auth` (development), `https://<DOMAIN>/auth` (server) |
 | `aud` | contains `rozklad-api` (every resource server checks it) |
 | `sub` | the account id (UUID) for people; the client id for services |
-| `roles` | flat list of `ADMIN`, `TEACHER`, `SERVICE` → authorities `ROLE_<NAME>`; a service token also has its own role: `SERVICE_NOTIFICATION` (`rozklad-notification`), `SERVICE_IMPORTER` (`rozklad-importer`) |
+| `roles` | flat list of `ADMIN`, `TEACHER`, `STUDENT` (diploma; never together with a staff role), `SERVICE` → authorities `ROLE_<NAME>`; a service token also has its own role: `SERVICE_NOTIFICATION` (`rozklad-notification`), `SERVICE_IMPORTER` (`rozklad-importer`) |
 | `preferred_username` | the username (else the e-mail) for people; `service-account-<client_id>` for services; written to the actor columns |
 
 Keys: `<issuer>/oauth2/jwks` (RS256, `kid` in the header). Service tokens: `client_credentials` at
@@ -40,7 +40,8 @@ deprecated `keycloakUserId` of `GET /api/internal/teachers/{id}` (`docs/CHANGELO
 
 The SPA calls `auth` directly at `<issuer>/api/account/…` (on the server the same origin under `/auth`) with its
 access token; only people tokens (`sub` = account id, `roles` ∋ `ADMIN` or `TEACHER`) pass, service tokens → 403,
-no token → 401. No CSRF (bearer only). The sign-in cookie that comes along (`credentials: 'include'`) only names the
+no token → 401. A STUDENT token (diploma) gets `403 application/problem+json` `{type: urn:rozklad:auth:student-google-only,
+code, detail}`: students sign in with Google only and have no own password. No CSRF (bearer only). The sign-in cookie that comes along (`credentials: 'include'`) only names the
 session to keep. CORS only for `AUTH_CORS_ORIGINS` (development), with credentials.
 
 | Endpoint | Answer |
@@ -145,6 +146,32 @@ date, orderRef?}` (422 codes `STUDENT_ALREADY_STUDYING`, `STUDENT_NOT_STUDYING`,
 {funding, validFrom}`, `DELETE /{id}/funding/{fundingId}`, `POST /api/admin/students/bulk?dryRun {groupId, enrolledOn,
 semesterId?, orderRef?, text}` → `BulkResult` (422 `STUDENT_PASTE_INVALID` + `rows` when the real run has row errors);
 `GET/POST /api/admin/groups/{id}/students?on`, `GET/PUT /api/admin/groups/{id}/student-subgroups?semesterId`.
+`StudentDto` has `accountId` (nullable, wave 0b). `PUT /api/admin/students/{id}/account {accountId, version}` links an
+existing STUDENT account of `auth` → `StudentDetailDto`; 400 missing field or unknown account (`errors[accountId]`),
+404 unknown student, 409 `ACCOUNT_IS_STAFF` (ADMIN or TEACHER role) \| `ACCOUNT_LINKED_ELSEWHERE` \| stale `version`,
+422 `ACCOUNT_NOT_STUDENT`, 503 `auth` down; linking the same account again changes nothing. Unlinking arrives with 1-3a.
+
+Reports (diploma, `docs/modules/reports.md`): three families with the same endpoints, `/api/admin/reports` (ADMIN),
+`/api/me/reports` (TEACHER, ADMIN; curator and own-teacher scopes) and `/api/student/me/documents` (STUDENT, own
+documents only): `GET …/catalog` → `[{kind, title, description, scope: COLLEGE|GROUP|TEACHER|STUDENT, formats:[docx|xlsx|pdf],
+params:[{name, type, required, label}], async}]`; `POST …/{kind}?format=docx|xlsx|pdf` body `{groupId?, date?, …}` → a sync
+kind **200** file (`Content-Disposition: attachment; filename*=UTF-8''…`, `X-Report-Job-Id`, `Cache-Control: no-store`), an
+async kind **202** `JobDto` + `Location`; `GET …/jobs/{id}` → `JobDto {id, kind, title, format, status: PENDING|RUNNING|DONE|FAILED,
+fileName, sizeBytes, pageCount, dataRevision, createdAt, finishedAt, expiresAt, error:{code, message}?}`; `GET …/jobs/{id}/file`
+(not finished → 409 `REPORT_NOT_READY`; a FAILED job → its problem); `GET …/jobs/{id}/preview.png?page=1` (PNG of one page,
+`X-Page-Count`; any format, pages rendered once and cached; past the end → 422 `PAGE_OUT_OF_RANGE` + `pageCount`). Admin only:
+`GET/PUT /api/admin/reports/signatories/{kind}` `{kind, version?, signatories:[{title, fullName}]}` (≤ 10; `version: null`
+creates; stale → 409 `SIGNATORIES_CHANGED`). Codes: 404 `REPORT_KIND_NOT_FOUND` (unknown or not in this family), 400
+`REPORT_FORMAT_NOT_SUPPORTED` and field errors, 403 `REPORT_FORBIDDEN` \| `ACCOUNT_NOT_LINKED_TO_STUDENT`, 404
+`REPORT_JOB_NOT_FOUND` (unknown, expired after 7 days, someone else's, another family, access lost), 503
+`REPORT_QUEUE_FULL` \| `CONVERTER_UNAVAILABLE` (PDF and preview only; DOCX and XLSX keep working), 502 `CONVERSION_FAILED`,
+422 `REPORT_TOO_LARGE`, 500 `REPORT_FAILED`. First kind: `group-roster` (sync; DOCX, XLSX, PDF; params `groupId`, `date`).
+
+AI help (diploma, `docs/modules/assist.md`): `GET/PUT /api/admin/assist/purposes` → `{version, providerMode: LIVE|DEMO|OFF,
+purposes:[{purpose, title, enabled, defaultEnabled, studentData, mode, updatedAt?, updatedBy?}]}` in enum order; PUT
+`{version, purposes:[{purpose, enabled}]}` (a partial list; the others keep theirs) → the same; stale → 409
+`ASSIST_PURPOSES_CHANGED`, a duplicate, unknown or incomplete entry → 400 `errors[]`. The list `version` is the sum of
+(row version + 1).
 
 Journal (diploma, `docs/modules/journal.md`): `POST /api/admin/journal/semesters/{id}/gradebooks` → `{semesterId,
 gradebooks, sync: SyncSummary}`; `POST /api/admin/journal/gradebooks/{id}/sync` → `SyncSummary {groups,
@@ -203,10 +230,13 @@ Accounting: `GET /api/admin/accounting?semesterId&groupId` → `[{group, discipl
 (groups with load, by course and code; weeks off theory are not planned, DOMAIN §9);
 `GET /api/admin/accounting/teachers?month=2026-10` → `[{teacher, substitutionsCount, substitutionsHours, missedCount}]`.
 
-Identity & settings: `POST /api/admin/invites {teacherId}` → `{token, url, expiresAt}`; `GET /api/admin/invites`;
+Identity & settings: `POST /api/admin/invites {teacherId}` → `{token, url, expiresAt}`; `GET /api/admin/invites`
+(a password link for a STUDENT account, an old link of an account that became a student's, or an invite whose teacher
+account has the STUDENT role → 422 `STUDENT_GOOGLE_ONLY`, nothing written);
 Access («Доступи», CHANGELOG-CONTRACTS «step 4»): `GET /api/admin/access?q&role&status` → `[AccessDto]`, `POST {email,
 displayName?, roles, teacherId?}` → 201, `PATCH /{accountId}`, `POST /{accountId}/revoke|restore|password-link`,
-`DELETE /{accountId}/google`;
+`DELETE /{accountId}/google`; students never appear in the list (`excludeRole=STUDENT` at `auth` plus a filter in core),
+and `PATCH` of a STUDENT account → 422 `STUDENT_ACCOUNT`;
 `GET/PUT/DELETE /api/admin/teachers/{id}/account` (`PUT {username}` links an existing account of the sign-in service → `{teacherId,
 teacherName, linked, userId, username, enabled}`; 422 `ACCOUNT_NOT_FOUND`/`ACCOUNT_DISABLED`, 409 taken, 503; `DELETE` → 204);
 `GET/PUT /api/admin/settings` → `{approvalMode: NOTIFY (default)|CONFIRM|AUTO, confirmTimeoutMinutes, signatoryPosition, signatoryName, collegeName, hoursPerPair, showTeacherFullNames, changesHistoryDays, activeBellProfileId, teacherMaxPairsPerDay, fridayMaxPairs, version}` (PUT needs the `version` of GET, stale → 409; `changesHistoryDays` 0..365, default 7, days of substitution history visitors see; a PUT without it keeps the stored value; `teacherMaxPairsPerDay` 1..8, default 4, the generator's soft daily limit of a teacher, kept the same way; `fridayMaxPairs` 1..8, default 3, the most pairs a group has on Friday, a hard rule of the generator (owner, 15.11.2026), kept the same way).
@@ -222,8 +252,9 @@ Import apply (role ADMIN or SERVICE_IMPORTER): `POST /api/admin/import/catalog` 
 
 SSE: `GET /api/events/stream` (ADMIN, TEACHER, STUDENT) → events `change.updated`, `absence.created`, `generation.progress`,
 `generation.completed`, `order.published`, `schedule.changed`, `ping` (every 25 s). Data = JSON of the related DTO.
-Diploma event names are reserved (core `SseEventTypes`, web `ServerEventMap`) and are sent once their lanes deliver
-them: `journal.changed {gradebookId, revision}`, `inbox.changed {unread}`, `documents.ready {jobId}`.
+Diploma event names (core `SseEventTypes`, web `ServerEventMap`): `inbox.changed {unread}` (since wave 0b, to the
+addressed account only, relayed from notification), `documents.ready {jobId}` (since wave 0b, to the requester of a
+report job when it is DONE or FAILED); `journal.changed {gradebookId, revision}` is reserved for wave 1.
 The server ends a stream when the access token it was opened with expires (at most 30 min); the client
 reconnects with a fresh token. Staff (an account with ADMIN or TEACHER) and students have separate pools:
 429 (`too-many-requests`) above 10 streams of one staff account or 3 of one student, 503 (`service-unavailable`)
@@ -234,9 +265,18 @@ take the streams of the dispatcher and the teachers.
 
 `GET /api/me` (TEACHER, ADMIN, STUDENT) → `{userId, username, roles, teacher:{id,shortName,displayName}?, extensions?}`;
 `extensions` is an object filled by diploma modules (`identity.UserProfileContributor`) and is omitted when empty, so
-the coursework JSON is unchanged. Planned keys: `student` `{id, groupId, groupCode, subgroups}` and `curatedGroups`
-`[{id, code}]`. Everything else under `/api/me/**` stays TEACHER and ADMIN only; the student's own data lives under
-`/api/student/**` (STUDENT only).
+the coursework JSON is unchanged. `student` (wave 0b, STUDENT accounts linked to a student only):
+`{id, groupId?, groupCode?, subgroups:[{disciplineId?, number}]}` for today: `groupId`/`groupCode` are `null` when the
+student studies in no group today (before enrolment, academic leave, expelled); `subgroups` are today's assignments in the
+semester that contains today, the default one (`disciplineId: null`) first. One SQL statement; the whole `/api/me` of a
+student is at most 3. Planned: `curatedGroups` `[{id, code}]`. Everything else under `/api/me/**` stays TEACHER and ADMIN only; the student's own data lives under
+`/api/student/**` (STUDENT only). Server code resolves the caller's student with `contingent.CurrentStudent`: no caller
+→ 401, a non-student or an unlinked STUDENT account → 403 `ACCOUNT_NOT_LINKED_TO_STUDENT`.
+
+`GET /api/capabilities` (TEACHER, ADMIN, STUDENT; `Cache-Control: no-store`) → `{ai:{mode: LIVE|DEMO|OFF, purposes:
+{STUDENT_LIST_LAYOUT: LIVE|DEMO|OFF, …all 8}}}`: `ai.mode` is the importer's provider (OFF while the importer cannot be
+asked; cached 60 s, 15 s after a failure), a purpose is OFF when switched off. Errors of AI help (any assist caller): 503
+`AI_DISABLED` \| `AI_UNAVAILABLE`, 429 `AI_BUDGET_EXCEEDED`, 422 `AI_PAYLOAD_REJECTED`, 502 `AI_ANSWER_INVALID`.
 
 `GET /api/me/schedule?from&to` → `ScheduleDto`; `GET/POST /api/me/absences`, `DELETE /api/me/absences/{id}` (own only, future only;
 a report starts today to 90 days ahead and at most 10 reports per teacher in 24 hours: 422 `ABSENCE_TOO_FAR`, `ABSENCE_LIMIT`;
@@ -260,8 +300,25 @@ none of them.
 
 ## 5. Importer (role ADMIN; `ai/parse-absence` also SERVICE)
 
-`/api/import/ai/assist/**` is reserved for core's AI help (diploma): SERVICE_CORE only, hidden from outside by the
+`/api/import/ai/assist/**` is core's AI help (diploma, wave 0b): SERVICE_CORE only, hidden from outside by the
 gateway and Caddy (404).
+
+```
+POST /api/import/ai/assist/{PURPOSE}   PURPOSE = STUDENT_LIST_LAYOUT | PROGRAM_TOPICS | SHEETS_COLUMN_ALIGN | NL_QUERY |
+                                                 REPORT_INTENT | GROUP_SUMMARY | TEXT_DRAFT | PED_COUNCIL_NARRATIVE
+  {"input": <masked JSON>, "guard": {"salt": "<base64url>", "hashes": ["<32 lower hex>", …], "allowlist": ["[S1]", …]}}
+  200 {purpose, output, mode: LIVE|DEMO, provider: anthropic|demo|fake, model, inputTokens, outputTokens, costUsd}
+  404 AI_PURPOSE_UNKNOWN · 400 validation · 422 AI_PAYLOAD_REJECTED + reasons[ROSTER_NAME|EMAIL|PHONE|DIGITS|NAME_TRIPLE|
+  INITIALS|TOO_LARGE] (never the text) · 429 AI_BUDGET_EXCEEDED (money budget or the purpose's daily cap) ·
+  502 AI_ANSWER_INVALID · 503 AI_DISABLED | AI_UNAVAILABLE
+GET /api/import/ai/assist/status → {mode: LIVE|DEMO|OFF, provider: anthropic|demo|fake|disabled}
+```
+
+`hash` = hex of the first 16 bytes of SHA-256(UTF-8(`salt + ":" + word`)), `word` in the normal form (NFC, Ukrainian
+lower case, every apostrophe as `'`, Latin look-alikes as Cyrillic inside a mixed-script word); the guard scans only
+`input`, and only `[UPPER_CASE]` allowlist entries count, so a name can never be allowlisted. Checks run in the order
+purpose → size (≤ 200 000 chars) → guard → provider → daily cap → money budget → call → schema, so a rejected payload
+costs nothing and records no usage.
 
 | `POST /api/import/jobs` multipart `file`, `kind` (TIMETABLE_XLSX\|DISCIPLINE_PROGRAM\|CURRICULUM\|ORDER_DOCUMENT\|ACADEMIC_CALENDAR_XLSX), `semesterId?`, `options?` (json) | 202 `ImportJobDto` |
 | `GET /api/import/jobs?kind&status` · `GET /api/import/jobs/{id}` | `ImportJobDto {id, kind, fileName, status: UPLOADED|PARSING|NEEDS_REVIEW|READY|APPLYING|APPLIED|FAILED, createdAt, summary:{recognized, unknown, conflicts, warnings}, report:[ReportRow], draft:json, ai:{model, inputTokens, outputTokens, costUsd}?, error?}` |
@@ -270,7 +327,7 @@ gateway and Caddy (404).
 | `PUT /api/import/jobs/{id}/options` `{version, options:{groupCodes?, hoursPerWeek?, versionName?, …}}` | new application parameters (same validation as upload; `sheet`/`semesterNumber` cannot change), report rebuilt, returns job |
 | `POST /api/import/jobs/{id}/apply` | 202 → APPLIED with core result ids |
 | `POST /api/import/ai/parse-absence` `{text, teacherId?, today}` | `{dateFrom, dateTo, pairs?, reasonCategory, confidence, clarification?}` |
-| `GET /api/import/ai/usage` | `{today:{calls, inputTokens, outputTokens, costUsd}, dailyBudgetUsd, model:{text,vision}}` |
+| `GET /api/import/ai/usage` | `{today:{calls, inputTokens, outputTokens, costUsd}, dailyBudgetUsd, model:{text,vision}}` + additive (wave 0b) `mode: LIVE\|DEMO\|OFF`, `provider`, `purposes:[{purpose, provider, calls, inputTokens, outputTokens, costUsd}]` (today, Kyiv day) |
 `ReportRow {severity: OK|INFO|WARN|ERROR, type, raw, matched?:{id,label,score}, suggestions:[{id,label,score}], location}`
 (`type` adds `PERIOD_KIND`, `PERIOD` for ACADEMIC_CALENDAR_XLSX; a code of a kind with effect ONLINE is a blocking ERROR `PERIOD_KIND`
 until skipped, because the file has no study mode.) ACADEMIC_CALENDAR_XLSX (графік освітнього процесу): XLSX only,
@@ -282,9 +339,26 @@ run); one apply step `calendar` → `POST /api/admin/import/calendar-periods` wi
 ## 6. Notification (role ADMIN unless stated)
 
 Diploma access: STUDENT may call `/api/notify/bindings/me/**`, `/api/notify/preferences/me` and
-`/api/notify/inbox/**` (the endpoints arrive with their lanes; until then `GET /api/notify/bindings/me` answers a
-student 422 `teacher-not-linked`). `/api/internal/**` of notification (documents, binding counts) is SERVICE_CORE
-only.
+`/api/notify/inbox/**` (`GET /api/notify/bindings/me` answers a student 422 `teacher-not-linked` until student chats
+arrive in wave 1). `/api/internal/**` of notification (documents, binding counts) is SERVICE_CORE only.
+
+Notification preferences (wave 0b, ADMIN, TEACHER, STUDENT; own settings):
+`GET /api/notify/preferences/me` → `PreferencesDto {version, channels:[{channel: INAPP|TELEGRAM|EMAIL, available, enabled,
+switchable}], quietHours:{enabled, from "HH:mm", to}, kinds:[{kind, audience, label, description, personal, urgent,
+channels:[{channel, enabled, defaultEnabled, switchable}], digestModes:[IMMEDIATE|DAILY|WEEKLY], digestMode,
+defaultDigestMode}]}`; kinds are listed by the token's roles; one SQL statement, no call to core. `version` is 0 for the
+defaults and grows by one per save. `PUT` `{version (required), telegramEnabled?, emailEnabled?, quietHours?, kinds?:
+{KIND: {channels?: {CHANNEL: bool}, digestMode?}}}` (unmentioned values keep their state) → the same DTO; stale → 409
+`PREFERENCES_CHANGED`; 400 field errors (`version`, `kinds.X`, `kinds.X.channels.Y`, `kinds.X.digestMode`,
+`quietHours.from|to`); 422 `KIND_NOT_ALLOWED` \| `CHANNEL_NOT_SWITCHABLE` \| `DIGEST_MODE_NOT_SUPPORTED`. The e-mail page
+(`/api/notify/email/me`) keeps its contract and edits the EMAIL channel of the same settings (its `version` is the raw
+row version, `null` before the first save).
+
+Document conversion for core (wave 0b, SERVICE_CORE only): `POST /api/internal/documents/convert?format=pdf|png&page=1`,
+multipart part `file` (DOCX or XLSX, detected from the bytes, ≤ 20 MB) → `application/pdf` or `image/png` of one page
+(144 DPI), headers `X-Page-Count`, `Cache-Control: no-store`. Errors with `code`: 413 `DOCUMENT_TOO_LARGE`, 415
+`UNSUPPORTED_DOCUMENT`, 422 `PAGE_OUT_OF_RANGE` + `pageCount`, 503 `CONVERTER_UNAVAILABLE` (no LibreOffice), 500
+`CONVERSION_FAILED` (error, 90 s timeout, or the single LibreOffice slot busy too long), 400 bad `format`/`page`/empty file.
 
 | `GET /api/notify/bot` | `{username, link, mode: POLLING|WEBHOOK, connected}` |
 | `GET /api/notify/bindings` · `DELETE /api/notify/bindings/{id}` | `[{id, type: GROUP_CHAT|TEACHER|ADMIN_CHAT|SUBSCRIBER, chatId(masked), title, groupId?, teacherId?, createdAt}]` (+ `groupCode`, `digestEnabled`, `telegramAccount`) |

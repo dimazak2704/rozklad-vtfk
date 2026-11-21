@@ -118,7 +118,7 @@ services:
     env_file:
       - path: ../.env
         required: false
-      # демо-акаунти admin / krentsin / nepyivoda (лише розробка)
+      # демо-акаунти admin / krentsin / nepyivoda і студенти student1..3 (лише розробка)
       - path: ./dev/demo-users.env
     environment:
       DB_HOST: postgres

@@ -23,4 +23,39 @@ export const pages: ResponsivePage[] = [
   { path: '/admin/notifications', role: 'ADMIN', heading: 'Сповіщення' },
   { path: '/admin/settings', role: 'ADMIN', heading: 'Налаштування' },
   { path: '/admin/access', role: 'ADMIN', heading: 'Доступи' },
+  // wave 0b
+  {
+    path: '/admin/journals',
+    role: 'ADMIN',
+    heading: 'Журнали',
+    dark: true,
+    a11y: 'strict',
+    open: {
+      name: 'filters',
+      run: async (page) => {
+        // вужче 768 px фільтри ховаються за кнопкою «Фільтри» (FilterSheet), ширше — рядок полів над списком
+        const button = page.getByRole('button', { name: /^Фільтри/ });
+        if (!(await button.isVisible())) return page.getByRole('main');
+        await button.click();
+        return page.getByRole('dialog');
+      },
+    },
+  },
+  {
+    path: '/admin/documents',
+    role: 'ADMIN',
+    heading: 'Документи',
+    dark: true,
+    a11y: 'strict',
+    open: {
+      name: 'group-roster',
+      run: async (page) => {
+        // на телефоні параметри відкриваються шторкою знизу, ширше — панеллю поруч зі списком
+        await page.getByRole('button', { name: /Список групи/ }).first().click();
+        const sheet = page.getByRole('dialog');
+        return (await sheet.isVisible().catch(() => false)) ? sheet : page.getByRole('main');
+      },
+    },
+  },
+  { path: '/admin/ai', role: 'ADMIN', heading: 'ШІ', dark: true, a11y: 'strict' },
 ];

@@ -385,6 +385,43 @@ describe('контракт мок-API ↔ notification', () => {
     await expectShape(page, `${NOTIFY}shared/PageResponse.java`, 'PageResponse');
     await expectShape(first(page.items, 'листи'), adminPath, 'EmailDeliveryDto');
   });
+
+  it('налаштування сповіщень і скринька', async () => {
+    const prefsPath = `${NOTIFY}preference/web/NotificationPreferencesController.java`;
+    const prefs = await api.get<{
+      channels: unknown[];
+      quietHours: unknown;
+      kinds: { channels: unknown[] }[];
+    }>('/notify/preferences/me');
+    await expectShape(prefs, prefsPath, 'PreferencesDto');
+    await expectShape(first(prefs.channels, 'канали'), prefsPath, 'ChannelDto');
+    await expectShape(prefs.quietHours, `${NOTIFY}preference/NotificationSettings.java`, 'QuietHoursValue');
+    const kind = first(prefs.kinds, 'види сповіщень');
+    await expectShape(kind, prefsPath, 'KindDto');
+    await expectShape(first(kind.channels, 'канали виду'), prefsPath, 'KindChannelDto');
+    const inboxPath = `${NOTIFY}inbox/web/InboxController.java`;
+    const inbox = await api.get<{ items: unknown[] }>('/notify/inbox');
+    await expectShape(inbox, inboxPath, 'InboxPageDto');
+    await expectShape(first(inbox.items, 'сповіщення скриньки'), inboxPath, 'InboxItemDto');
+    await expectShape(await api.get('/notify/inbox/unread-count'), inboxPath, 'UnreadDto');
+  });
+});
+
+describe('контракт мок-API ↔ core: документи й ШІ', () => {
+  it('каталог звітів, можливості ШІ й перемикачі цілей', async () => {
+    const reportsPath = `${CORE}reports/internal/ReportDtos.java`;
+    const catalog = await api.get<{ params: unknown[] }[]>('/admin/reports/catalog');
+    const entry = first(catalog, 'звіти');
+    await expectShape(entry, reportsPath, 'CatalogEntryDto');
+    await expectShape(first(entry.params, 'параметри звіту'), reportsPath, 'ParamDto');
+    const assistPath = `${CORE}assist/internal/AssistDtos.java`;
+    const capabilities = await api.get<{ ai: unknown }>('/capabilities');
+    await expectShape(capabilities, assistPath, 'CapabilitiesDto');
+    await expectShape(capabilities.ai, assistPath, 'AiCapabilities');
+    const purposes = await api.get<{ purposes: unknown[] }>('/admin/assist/purposes');
+    await expectShape(purposes, assistPath, 'PurposesDto');
+    await expectShape(first(purposes.purposes, 'цілі ШІ'), assistPath, 'PurposeDto');
+  });
 });
 
 describe('контракт мок-API ↔ importer', () => {
@@ -400,10 +437,11 @@ describe('контракт мок-API ↔ importer', () => {
     const full = await api.get<ImportJobDto>(`/import/jobs/${timetable.id}`);
     await expectShape(first(full.report, 'звіт'), `${IMPORTER}report/ReportRow.java`, 'ReportRow');
     await expectShape(full.summary, `${IMPORTER}report/ImportSummary.java`, 'ImportSummary');
-    const usage = await api.get<{ today: unknown; model: unknown }>('/import/ai/usage');
+    const usage = await api.get<{ today: unknown; model: unknown; purposes: unknown[] }>('/import/ai/usage');
     const aiPath = `${IMPORTER}ai/AiUsageController.java`;
     await expectShape(usage, aiPath, 'AiUsageDto');
     await expectShape(usage.today, aiPath, 'Today');
     await expectShape(usage.model, aiPath, 'Models');
+    await expectShape(first(usage.purposes, 'витрати за цілями'), aiPath, 'PurposeUsage');
   });
 });

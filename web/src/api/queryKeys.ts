@@ -136,6 +136,8 @@ export const qk = {
     bindings: () => ['notify', 'bindings'] as const,
     myBinding: () => ['notify', 'bindings', 'me'] as const,
     deliveries: (params?: Params) => ['notify', 'deliveries', clean(params)] as const,
+    /** Корінь скриньки сповіщень (`inboxKeys` в `api/inbox.ts` будуються від нього). */
+    inbox: ['notify', 'inbox'] as const,
     email: {
       all: ['notify', 'email'] as const,
       me: () => ['notify', 'email', 'me'] as const,

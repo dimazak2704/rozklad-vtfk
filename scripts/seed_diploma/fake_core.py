@@ -26,6 +26,9 @@ STUDENT_ACCOUNTS = {"STUDENT1": "a0000000-0000-4000-8000-000000000101",
                     "STUDENT2": "a0000000-0000-4000-8000-000000000102",
                     "STUDENT3": "a0000000-0000-4000-8000-000000000103"}
 STAFF_ACCOUNT = "a0000000-0000-4000-8000-000000000001"
+ASSIST_PURPOSES = ("STUDENT_LIST_LAYOUT", "PROGRAM_TOPICS", "SHEETS_COLUMN_ALIGN", "NL_QUERY", "REPORT_INTENT",
+                   "GROUP_SUMMARY", "TEXT_DRAFT", "PED_COUNCIL_NARRATIVE")
+ASSIST_DEFAULT_ON = {"STUDENT_LIST_LAYOUT", "PROGRAM_TOPICS", "SHEETS_COLUMN_ALIGN", "REPORT_INTENT"}
 
 
 def _id() -> str:
@@ -98,6 +101,9 @@ class FakeCore:
         self.reject_codes: dict[str, str] = {}               # column id -> problem code for every op on it
         self.batch_sizes: list[int] = []
         self.groups_without_gradebooks: set[str] = set()     # codes the timetable has no pairs for
+        # AI purpose switches with core's DEC-10 defaults; the list version is the sum of (row version + 1)
+        self.assist_purposes: dict[str, dict] = {
+            purpose: {"enabled": purpose in ASSIST_DEFAULT_ON, "version": 0} for purpose in ASSIST_PURPOSES}
 
     # ------------------------------------------------------------------ the client interface
     def account(self, key: str) -> "AccountClient":
@@ -163,7 +169,28 @@ class FakeCore:
             (("GET", "/api/admin/journal/gradebooks"), self._list_gradebooks),
             (("GET", f"/api/me/journal/gradebooks/{uid}"), self._read_gradebook),
             (("POST", f"/api/me/journal/gradebooks/{uid}/entries/batch"), self._batch),
+            (("GET", "/api/admin/assist/purposes"), self._assist_purposes),
+            (("PUT", "/api/admin/assist/purposes"), self._update_assist_purposes),
         )
+
+    # ------------------------------------------------------------------ assist
+    def _assist_version(self) -> int:
+        return sum(row["version"] + 1 for row in self.assist_purposes.values())
+
+    def _assist_purposes(self, query, body):
+        return {"version": self._assist_version(), "providerMode": "DEMO",
+                "purposes": [{"purpose": purpose, "enabled": row["enabled"]}
+                             for purpose, row in self.assist_purposes.items()]}
+
+    def _update_assist_purposes(self, query, body):
+        if body.get("version") != self._assist_version():
+            self._fail(409, "ASSIST_PURPOSES_CHANGED")
+        for item in body["purposes"]:
+            row = self.assist_purposes[item["purpose"]]
+            if row["enabled"] != item["enabled"]:
+                row["enabled"] = item["enabled"]
+                row["version"] += 1
+        return self._assist_purposes(query, None)
 
     @staticmethod
     def _fail(status: int, code: str = ""):

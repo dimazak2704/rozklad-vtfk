@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.core.reports.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -17,6 +18,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -35,6 +37,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.web.ErrorResponseException;
 import org.springframework.web.context.WebApplicationContext;
 import ua.vtc.rozklad.core.catalog.ApiTestSupport;
 import ua.vtc.rozklad.core.reports.ReportChannel;
@@ -44,6 +47,7 @@ import ua.vtc.rozklad.core.reports.ReportJob;
 import ua.vtc.rozklad.core.reports.ReportJobStatus;
 import ua.vtc.rozklad.core.reports.ReportParams;
 import ua.vtc.rozklad.core.reports.ReportTarget;
+import ua.vtc.rozklad.core.shared.security.CurrentUser;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
 import ua.vtc.rozklad.core.support.TestClock;
 import ua.vtc.rozklad.core.support.TestJwts;
@@ -80,6 +84,9 @@ class DocumentJobIT {
 
     @Autowired
     private EntityManagerFactory entityManagerFactory;
+
+    @Autowired
+    private ReportAccess access;
 
     private MockMvc mvc;
     private UUID ki1;
@@ -198,6 +205,21 @@ class DocumentJobIT {
                         .with(TestJwts.user(UUID.randomUUID(), "student1", "STUDENT")))
                 .andExpect(status().isNotFound());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM report_job", Long.class)).isZero();
+    }
+
+    @Test
+    void theStudentChannelResolvesTheLinkedStudentAndRefusesAnUnlinkedAccount() {
+        UUID account = UUID.fromString("a0000000-0000-4000-8000-000000000101");
+        UUID student = jdbc.queryForObject("SELECT id FROM student WHERE last_name = 'Ярошенко'", UUID.class);
+        jdbc.update("UPDATE student SET account_id = ? WHERE id = ?", account, student);
+
+        assertThat(access.requireStudentId(new CurrentUser(account, "student1", Set.of("STUDENT"))))
+                .isEqualTo(student);
+        CurrentUser unlinked = new CurrentUser(UUID.randomUUID(), "student9", Set.of("STUDENT"));
+        assertThatThrownBy(() -> access.requireStudentId(unlinked))
+                .isInstanceOfSatisfying(ErrorResponseException.class, problem ->
+                        assertThat(problem.getBody().getProperties())
+                                .containsEntry("code", ReportProblems.NOT_LINKED));
     }
 
     @Test

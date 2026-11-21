@@ -22,6 +22,7 @@ python -m unittest discover -s scripts/seed_diploma  # offline tests (no stand n
 | `roster.py` | the deterministic plan: groups, students, funding, subgroups, at-risk habits, demo accounts |
 | `steps/w0b_7_students.py` | subgroups, students, default subgroups, curators, one expelled and one on leave, `student1..3` linked |
 | `steps/w0b_7_journal.py` | a semester of «н», «в» and grades 1..5 up to the stand date, reason «демо-дані» |
+| `steps/w0b_5b_assist.py` | every AI purpose switched on (synthetic students only, DEC-10) |
 | `fake_core.py` | in-memory core for the offline tests |
 
 ## Adding a step (later lanes)
