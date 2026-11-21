@@ -9,7 +9,6 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.core.calendar.BellProfileRepository;
-import ua.vtc.rozklad.core.calendar.CalendarQueries;
 import ua.vtc.rozklad.core.calendar.CalendarQueries.BellProfileInfo;
 import ua.vtc.rozklad.core.calendar.DayInfo;
 import ua.vtc.rozklad.core.calendar.SemesterInfo;
@@ -39,13 +38,13 @@ public class PublicCalendarService {
     /** How far {@code nextStudyDay} looks ahead: covers the summer break between two semesters. */
     static final int NEXT_STUDY_DAY_HORIZON_DAYS = 120;
 
-    private final CalendarQueries calendar;
+    private final CalendarQueryService calendar;
     private final BellProfileRepository bellProfiles;
     private final SettingsService settings;
     private final PublicHistory history;
     private final Clock clock;
 
-    public PublicCalendarService(CalendarQueries calendar, BellProfileRepository bellProfiles,
+    public PublicCalendarService(CalendarQueryService calendar, BellProfileRepository bellProfiles,
                                  SettingsService settings, PublicHistory history, Clock clock) {
         this.calendar = calendar;
         this.bellProfiles = bellProfiles;
@@ -63,13 +62,15 @@ public class PublicCalendarService {
     public PublicMetaDto meta() {
         Instant now = clock.instant();
         LocalDate today = LocalDate.now(clock);
-        Optional<SemesterInfo> semester = calendar.semesterOn(today).or(calendar::activeSemester);
-        Optional<WeekInfo> week = semester.filter(found -> found.contains(today)).flatMap(found -> calendar.week(today));
-        boolean studyDay = calendar.isStudyDay(today);
-        PairDto current = calendar.currentPair(now)
+        // one read of the day (semester, parity, periods, bell profile, slots) instead of one per question
+        CalendarQueryService.Moment moment = calendar.moment(now, today);
+        Optional<SemesterInfo> semester = moment.semester();
+        Optional<WeekInfo> week = moment.week();
+        boolean studyDay = moment.studyDay();
+        PairDto current = moment.currentPair()
                 .map(pair -> new PairDto(pair.pair(), pair.startsAt(), pair.endsAt(), pair.minutesLeft()))
                 .orElse(null);
-        PairDto next = calendar.nextPair(now)
+        PairDto next = moment.nextPair()
                 .map(pair -> new PairDto(pair.pair(), pair.startsAt(), pair.endsAt(), null))
                 .orElse(null);
         return new PublicMetaDto(
@@ -82,7 +83,7 @@ public class PublicCalendarService {
                 studyDay,
                 current,
                 next,
-                calendar.bellProfileOn(today).map(PublicCalendarService::profileRef).orElse(null),
+                moment.bellProfile().map(PublicCalendarService::profileRef).orElse(null),
                 nextStudyDay(today),
                 history.from(),
                 now,

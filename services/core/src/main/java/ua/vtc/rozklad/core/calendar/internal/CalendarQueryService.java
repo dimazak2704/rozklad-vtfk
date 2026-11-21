@@ -214,6 +214,50 @@ class CalendarQueryService implements CalendarQueries {
         return PairClock.next(bellSlots(now.toLocalDate()), now.toLocalTime());
     }
 
+    /**
+     * Everything the page header ({@code GET /api/public/meta}) needs about one moment, read once: one semester
+     * lookup, one parity table, one period list, one bell profile and one slot list. The public methods above
+     * answer each question on its own and would repeat these reads six times for the same day.
+     * {@code date} is today on the domain clock; the pair is looked up on the Kyiv date of {@code instant}
+     * (the same day unless the two disagree, then the single-question methods answer).
+     */
+    Moment moment(Instant instant, LocalDate date) {
+        Optional<Semester> containing = semesters.findContaining(date);
+        Optional<SemesterInfo> semester = containing.map(this::info).or(this::activeSemester);
+        Optional<SemesterCalendar> calendar = containing.map(this::calendar);
+        Optional<WeekInfo> week = containing.map(found -> {
+            SemesterCalendar weeks = calendar.orElseThrow();
+            return new WeekInfo(found.getId(), weeks.weekNumber(date), SemesterCalendar.weekStartOf(date),
+                    weeks.parity(date), weeks.isOverridden(date));
+        });
+        boolean studyDay = containing
+                .map(found -> PeriodRules.isStudyDay(date, calendar.orElseThrow(), periodsOf(found, date)))
+                .orElse(false);
+        UUID profileId = containing.map(Semester::getBellProfileId).or(settings::activeBellProfileId).orElse(null);
+        Optional<BellProfileInfo> profile = profileId == null
+                ? Optional.empty()
+                : bellProfiles.findById(profileId).map(found -> new BellProfileInfo(found.getId(), found.getName()));
+
+        ZonedDateTime now = instant.atZone(TimeConfig.KYIV);
+        if (!now.toLocalDate().equals(date)) {
+            return new Moment(semester, week, studyDay, profile, currentPair(instant), nextPair(instant));
+        }
+        int weekday = date.getDayOfWeek().getValue();
+        List<PairTime> slots = !studyDay || weekday > 5 || profile.isEmpty()
+                ? List.of()
+                : bellSlots.findDaySlots(profile.get().id(), weekday).stream()
+                        .map(slot -> new PairTime(slot.getPairNumber(), slot.getStartsAt(), slot.getEndsAt()))
+                        .toList();
+        return new Moment(semester, week, studyDay, profile, PairClock.current(slots, now.toLocalTime()),
+                PairClock.next(slots, now.toLocalTime()));
+    }
+
+    /** Answer of {@link #moment}: the same values the single-question methods return for that day. */
+    record Moment(Optional<SemesterInfo> semester, Optional<WeekInfo> week, boolean studyDay,
+                  Optional<BellProfileInfo> bellProfile, Optional<CurrentPair> currentPair,
+                  Optional<PairTime> nextPair) {
+    }
+
     @Override
     public ShiftWindowInfo shiftWindow(int shift, int weekday) {
         return shiftWindows.findByShiftAndWeekday(shift, weekday)

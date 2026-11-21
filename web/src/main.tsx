@@ -6,7 +6,10 @@ import './styles/index.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { dropAuthorizedCopies } from './api/public-api-cache';
+import { queryClient } from './api/queryClient';
+import { userManager } from './auth/userManager';
 import { App } from './app/App';
+import { startBootQueries } from './app/bootPrefetch';
 
 /**
  * Сайт оновили, поки вкладка була відкрита: частини коду з новими хешами є, старих уже немає, і перехід на
@@ -45,6 +48,8 @@ async function startMocksIfEnabled(): Promise<void> {
 
 startMocksIfEnabled().then(
   () => {
+    // meta і профіль — у дорозі, поки вантажиться код сторінки (src/app/bootPrefetch.ts)
+    void startBootQueries({ client: queryClient, manager: userManager, pathname: window.location.pathname });
     createRoot(root).render(
       <StrictMode>
         <App />

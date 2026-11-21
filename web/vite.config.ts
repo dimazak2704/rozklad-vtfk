@@ -15,6 +15,9 @@ const DAY_SECONDS = 24 * 60 * 60;
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 /** Вхід збірки для стилів сторінки входу auth (/brand/auth.css). */
 const AUTH_CSS_ENTRY = 'brand-auth';
+/** Пакети спільного файлу «vendor» (React, маршрутизатор, кеш запитів, вхід). */
+const VENDOR_CHUNK =
+  /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|@tanstack[\\/](query-core|react-query)|oidc-client-ts|react-oidc-context|tailwind-merge|clsx|zustand)[\\/]/;
 
 /**
  * PWA для публічних сторінок (UI.md §4.13): встановлюється на телефон, оболонка кешується заздалегідь,
@@ -58,7 +61,7 @@ function pwa(): Plugin[] {
       // заздалегідь — лише код оболонки; HTML не тут: збережений index.html після оновлення сайту посилався б
       // на частини коду, яких на сервері вже немає. Сторінки — NetworkFirst нижче (rozklad-pages).
       // Поліфіл modulepreload — окремий шматок, бо його ділять index.html і login/silent.html
-      globPatterns: ['assets/index-*.{js,css}', 'assets/modulepreload-polyfill-*.js', 'favicon.svg'],
+      globPatterns: ['assets/index-*.{js,css}', 'assets/vendor-*.js', 'assets/modulepreload-polyfill-*.js', 'favicon.svg'],
       // без navigateFallback: збережений index.html після оновлення сайту посилався б на частини коду,
       // яких на сервері вже немає (порожня сторінка). Переходи — NetworkFirst нижче, оболонка лише офлайн.
       navigateFallback: undefined,
@@ -171,6 +174,13 @@ export default defineConfig(({ mode }) => {
           [AUTH_CSS_ENTRY]: resolve(rootDir, 'src/styles/auth-page.css'),
         },
         output: {
+          // Бібліотеки, без яких не відкривається жодна сторінка, — одним файлом «vendor»: він рідко міняється між
+          // оновленнями сайту (кеш браузера живе довше), а на HTTP/1.1 стенда це менше окремих запитів.
+          // Решту ділить автоматичне розбиття: сторінка вантажить лише те, що імпортує
+          // (docs/diploma/PERFORMANCE.md, бюджет оболонки — scripts/bundle-budget.mjs).
+          codeSplitting: {
+            groups: [{ name: 'vendor', test: VENDOR_CHUNK }],
+          },
           assetFileNames: (asset) =>
             asset.names.includes(`${AUTH_CSS_ENTRY}.css`) ? 'brand/auth.css' : 'assets/[name]-[hash][extname]',
         },
