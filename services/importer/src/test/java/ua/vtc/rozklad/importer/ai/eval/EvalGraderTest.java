@@ -72,6 +72,17 @@ class EvalGraderTest {
     }
 
     @Test
+    void aRewrittenDateCountsAsItsDayAndMonth() {
+        JsonNode input = JSON.readTree("{\"date\":\"2026-12-18\"}");
+        JsonNode checks = JSON.readTree("[{\"path\":\"\",\"numbersFromInput\":true}]");
+
+        assertThat(EvalGrader.grade(JSON.readTree("{\"t\":\"18.12 о 10\"}"), input, checks)).singleElement()
+                .asString().contains("number 10 ");
+        assertThat(EvalGrader.grade(JSON.readTree("{\"t\":\"18.12.2026\"}"), input, checks)).isEmpty();
+        assertThat(EvalGrader.grade(JSON.readTree("{\"t\":\"19.12\"}"), input, checks)).hasSize(1);
+    }
+
+    @Test
     void ukrainianTextIsMostlyCyrillicPlaceholdersAside() {
         assertThat(grade("[{\"path\":\"/draft\",\"ukrainian\":true}]")).isEmpty();
         JsonNode english = JSON.readTree("{\"draft\":\"Dear parents, [S1] missed 12 hours.\"}");

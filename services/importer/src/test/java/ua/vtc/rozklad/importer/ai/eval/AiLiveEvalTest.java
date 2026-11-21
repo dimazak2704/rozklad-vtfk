@@ -102,9 +102,22 @@ class AiLiveEvalTest {
         AnthropicClient client = AnthropicOkHttpClient.builder().apiKey(key).timeout(Duration.ofSeconds(120))
                 .maxRetries(0).build();
         List<Outcome> outcomes = new ArrayList<>();
+        List<Outcome> cold = new ArrayList<>();
         try {
             AnthropicAiAdapter adapter = new AnthropicAiAdapter(client, Duration.ofSeconds(120));
             ExecutorService pool = Executors.newFixedThreadPool(threads);
+            // прогрів: перший виклик схеми й промпту (компіляція граматики, запис кешу) — окремо, як «холодний»
+            List<Future<Outcome>> warmUps = new ArrayList<>();
+            for (AiPurpose purpose : purposes) {
+                AssistPurposeSpec spec = AiEvalSetTest.spec(purpose);
+                EvalSuite.EvalCase first = EvalSuite.cases(purpose).getFirst();
+                for (Config config : configs) {
+                    warmUps.add(pool.submit(() -> run(adapter, prices, spec, config, first)));
+                }
+            }
+            for (Future<Outcome> warmUp : warmUps) {
+                cold.add(warmUp.get());
+            }
             List<Future<Outcome>> futures = new ArrayList<>();
             for (AiPurpose purpose : purposes) {
                 AssistPurposeSpec spec = AiEvalSetTest.spec(purpose);
@@ -122,7 +135,9 @@ class AiLiveEvalTest {
             client.close();
         }
         writeResults(out.resolve("results.jsonl"), outcomes);
-        Files.writeString(out.resolve("summary.md"), summary(purposes, configs, outcomes), StandardCharsets.UTF_8);
+        writeResults(out.resolve("cold.jsonl"), cold);
+        Files.writeString(out.resolve("summary.md"), summary(purposes, configs, outcomes, cold),
+                StandardCharsets.UTF_8);
         assertThat(outcomes).as("some calls answered").anyMatch(o -> o.error() == null);
     }
 
@@ -257,15 +272,17 @@ class AiLiveEvalTest {
         }
     }
 
-    static String summary(List<AiPurpose> purposes, List<Config> configs, List<Outcome> outcomes) {
+    static String summary(List<AiPurpose> purposes, List<Config> configs, List<Outcome> outcomes,
+                          List<Outcome> cold) {
         StringBuilder md = new StringBuilder("# Live eval summary\n\n");
-        BigDecimal total = outcomes.stream().map(Outcome::costUsd).reduce(BigDecimal.ZERO, BigDecimal::add);
-        md.append("Calls: ").append(outcomes.size()).append(", total cost $").append(total.setScale(4,
-                RoundingMode.HALF_UP)).append(".\n\n");
+        BigDecimal total = java.util.stream.Stream.concat(outcomes.stream(), cold.stream()).map(Outcome::costUsd)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        md.append("Measured calls: ").append(outcomes.size()).append(", warm-up calls: ").append(cold.size())
+                .append(", total cost $").append(total.setScale(4, RoundingMode.HALF_UP)).append(".\n\n");
         for (AiPurpose purpose : purposes) {
             md.append("## ").append(purpose.name()).append("\n\n")
-                    .append("| Model · effort · prompt | Cases passed | Checks passed | p50 ms | p95 ms | Mean in/out tokens | "
-                            + "Cache read | $ per call | Errors |\n|---|---|---|---|---|---|---|---|---|\n");
+                    .append("| Model · effort · prompt | Cases passed | Checks passed | p50 ms | p95 ms | Cold ms | Mean in/out tokens | "
+                            + "Cache read | $ per call | Errors |\n|---|---|---|---|---|---|---|---|---|---|\n");
             for (Config config : configs) {
                 List<Outcome> rows = outcomes.stream()
                         .filter(o -> o.purpose() == purpose && o.config().equals(config)).toList();
@@ -287,6 +304,8 @@ class AiLiveEvalTest {
                 md.append("| ").append(config.label()).append(" | ").append(passed).append('/').append(rows.size())
                         .append(" | ").append(percent(checks - failed, checks)).append(" | ")
                         .append(percentile(latencies, 50)).append(" | ").append(percentile(latencies, 95)).append(" | ")
+                        .append(cold.stream().filter(o -> o.purpose() == purpose && o.config().equals(config))
+                                .mapToLong(Outcome::latencyMs).findFirst().orElse(0)).append(" | ")
                         .append(in).append(" / ").append(outTokens).append(" | ").append(cacheRead).append(" | ")
                         .append(cost.toPlainString()).append(" | ").append(errors).append(" |\n");
             }

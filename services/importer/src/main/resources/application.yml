@@ -114,10 +114,51 @@ app:
       "[claude-opus-5-5]":
         input-per-mtok: 4.00
         output-per-mtok: 20.00
+      # цілі серверного резервного переходу після відмови (fallbacks: "default")
+      "[claude-sonnet-5]":
+        input-per-mtok: 2.00
+        output-per-mtok: 10.00
+      "[claude-opus-5]":
+        input-per-mtok: 5.00
+        output-per-mtok: 25.00
+      "[claude-opus-4-8]":
+        input-per-mtok: 5.00
+        output-per-mtok: 25.00
     # для невідомих моделей — найдорожча ціна, щоб бюджет не занижувався
     default-price:
       input-per-mtok: 10.00
       output-per-mtok: 50.00
+    # серверний резервний перехід після відмови (beta server-side-fallback-2026-07-01); Haiku 5.5 його не має
+    server-fallback-models:
+      - claude-sonnet-5-5
+      - claude-opus-5-5
+    # D-F4: модель і effort для кожної цілі допомоги ШІ — вибір за eval (docs/diploma/AI-EVAL.md);
+    # цілі імпорту курсової (ORDER_DOCUMENT, CURRICULUM, PROGRAM_HOURS, ABSENCE_TEXT) лишаються на model-text/vision
+    purposes:
+      STUDENT_LIST_LAYOUT:
+        model: claude-haiku-5-5
+        effort: low
+      PROGRAM_TOPICS:
+        model: claude-haiku-5-5
+        effort: low
+      SHEETS_COLUMN_ALIGN:
+        model: claude-haiku-5-5
+        effort: low
+      NL_QUERY:
+        model: claude-sonnet-5-5
+        effort: low
+      REPORT_INTENT:
+        model: claude-sonnet-5-5
+        effort: low
+      GROUP_SUMMARY:
+        model: claude-sonnet-5-5
+        effort: low
+      TEXT_DRAFT:
+        model: claude-sonnet-5-5
+        effort: low
+      PED_COUNCIL_NARRATIVE:
+        model: claude-sonnet-5-5
+        effort: low
   import:
     max-file-size: ${IMPORT_MAX_FILE_SIZE:20MB}
     # DATABASE — bytea в import_file; FILESYSTEM — каталог (том у compose)

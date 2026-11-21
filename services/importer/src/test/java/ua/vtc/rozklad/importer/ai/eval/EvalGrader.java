@@ -34,6 +34,7 @@ import tools.jackson.databind.node.JsonNodeFactory;
 public final class EvalGrader {
 
     private static final Pattern NUMBER = Pattern.compile("(?<![\\p{L}\\d])\\d+(?:[.,]\\d+)?");
+    private static final Pattern DAY_MONTH = Pattern.compile("(\\d{1,2})\\.(\\d{2})");
     private static final Pattern PSEUDONYM = Pattern.compile("\\[S\\d+]");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\[[A-Z][A-Z0-9_]*]");
 
@@ -231,13 +232,27 @@ public final class EvalGrader {
         for (String text : strings(values)) {
             Matcher matcher = NUMBER.matcher(text);
             while (matcher.find()) {
-                BigDecimal number = new BigDecimal(matcher.group().replace(',', '.'));
-                if (known.stream().noneMatch(n -> n.compareTo(number) == 0)) {
+                if (!known(matcher.group(), known)) {
                     return "number " + matcher.group() + " is not in the input";
                 }
             }
         }
         return null;
+    }
+
+    /** The number is in the input, or it is a date such as «18.12» whose day and month are. */
+    private static boolean known(String written, Set<BigDecimal> known) {
+        BigDecimal number = new BigDecimal(written.replace(',', '.'));
+        if (contains(known, number)) {
+            return true;
+        }
+        Matcher date = DAY_MONTH.matcher(written);
+        return date.matches() && contains(known, new BigDecimal(date.group(1)))
+                && contains(known, new BigDecimal(date.group(2)));
+    }
+
+    private static boolean contains(Set<BigDecimal> known, BigDecimal number) {
+        return known.stream().anyMatch(n -> n.compareTo(number) == 0);
     }
 
     private static void collectNumbers(JsonNode node, Set<BigDecimal> into) {
