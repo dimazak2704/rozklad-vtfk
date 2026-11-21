@@ -5,7 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import ua.vtc.rozklad.core.journal.GradeScale;
+import ua.vtc.rozklad.core.journal.GradeScaleSource;
 import org.junit.jupiter.api.Test;
 import ua.vtc.rozklad.contracts.LessonKind;
 import ua.vtc.rozklad.core.catalog.DisciplineRef;
@@ -82,11 +85,12 @@ class CellRulesTest {
 
     @Test
     void rolesGoFromTheMostCapable() {
-        assertThat(GradebookAccess.roleOf(true, true, true, true)).contains(GradebookRole.OWNER);
-        assertThat(GradebookAccess.roleOf(false, true, true, true)).contains(GradebookRole.ADMIN);
-        assertThat(GradebookAccess.roleOf(false, false, true, true)).contains(GradebookRole.SUBSTITUTE);
-        assertThat(GradebookAccess.roleOf(false, false, false, true)).contains(GradebookRole.CURATOR);
-        assertThat(GradebookAccess.roleOf(false, false, false, false)).isEmpty();
+        assertThat(GradebookAccess.roleOf(true, true, true, true, true)).contains(GradebookRole.OWNER);
+        assertThat(GradebookAccess.roleOf(false, true, true, true, true)).contains(GradebookRole.ADMIN);
+        assertThat(GradebookAccess.roleOf(false, false, true, true, true)).contains(GradebookRole.SUBSTITUTE);
+        assertThat(GradebookAccess.roleOf(false, false, false, true, true)).contains(GradebookRole.CURATOR);
+        assertThat(GradebookAccess.roleOf(false, false, false, false, true)).contains(GradebookRole.VIEWER);
+        assertThat(GradebookAccess.roleOf(false, false, false, false, false)).isEmpty();
     }
 
     @Test
@@ -146,24 +150,57 @@ class CellRulesTest {
     }
 
     private static GradebookAccess access(GradebookRole role) {
+        return access(role, Set.of());
+    }
+
+    private static GradebookAccess access(GradebookRole role, Set<Integer> ownSubgroups) {
         return new GradebookAccess(GRADEBOOK, UUID.randomUUID(), SEMESTER_START, SEMESTER_END, null,
                 new GroupRef(UUID.randomUUID(), "4КІ1", 4), null,
                 new DisciplineRef(DISCIPLINE, "СТП", "Сучасні технології проєктування", null), 0, role,
                 UUID.randomUUID(), ME, "Тест", List.of(), false, List.of(1, 2), "stamp",
-                JournalAccess.substituteSince(TODAY, 14));
+                JournalAccess.substituteSince(TODAY, 14),
+                new GradebookAccess.EffectiveScale(GradeScale.FIVE, GradeScaleSource.COLLEGE), 0, ownSubgroups);
     }
 
     @Test
-    void theGradeScaleComesFromTheSettingsAndIsExplainedInUkrainian() {
-        JournalProperties fivePoint = new JournalProperties(1, 5, 14, java.time.Duration.ofDays(30));
+    void theGradeScaleIsTheGradebooksAndIsExplainedInUkrainian() {
+        assertThat(CellRules.gradeOutOfScale(7, GradeScale.FIVE)).isEqualTo("Оцінка — ціле число від 1 до 5.");
+        assertThat(CellRules.gradeOutOfScale(0, GradeScale.FIVE)).isEqualTo("Оцінка — ціле число від 1 до 5.");
+        assertThat(CellRules.gradeOutOfScale(5, GradeScale.FIVE)).isNull();
+        assertThat(CellRules.gradeOutOfScale(1, GradeScale.FIVE)).isNull();
+        assertThat(CellRules.gradeOutOfScale(null, GradeScale.FIVE)).isNull();
+        assertThat(CellRules.gradeOutOfScale(7, GradeScale.TWELVE)).isNull();
+        assertThat(CellRules.gradeOutOfScale(13, GradeScale.TWELVE)).isEqualTo("Оцінка — ціле число від 1 до 12.");
+        assertThat(CellRules.gradeOutOfScale(0, GradeScale.HUNDRED)).isNull();
+        assertThat(CellRules.gradeOutOfScale(101, GradeScale.HUNDRED))
+                .isEqualTo("Оцінка — ціле число від 0 до 100.");
+    }
 
-        assertThat(CellRules.gradeOutOfScale(7, fivePoint)).isEqualTo("Оцінка — ціле число від 1 до 5.");
-        assertThat(CellRules.gradeOutOfScale(0, fivePoint)).isEqualTo("Оцінка — ціле число від 1 до 5.");
-        assertThat(CellRules.gradeOutOfScale(5, fivePoint)).isNull();
-        assertThat(CellRules.gradeOutOfScale(1, fivePoint)).isNull();
-        assertThat(CellRules.gradeOutOfScale(null, fivePoint)).isNull();
-        assertThat(CellRules.gradeOutOfScale(7, JournalProperties.defaults())).isNull();
-        assertThat(CellRules.gradeOutOfScale(13, JournalProperties.defaults()))
-                .isEqualTo("Оцінка — ціле число від 1 до 12.");
+    @Test
+    void anOwnerOfSomeSubgroupsWritesOnlyTheirColumnsAndStudents() {
+        GradebookAccess secondOnly = access(GradebookRole.OWNER, Set.of(2));
+        assertThat(secondOnly.writeSubgroups()).containsExactly(2);
+        assertThat(CellRules.readOnlyReason(secondOnly, column(TODAY.minusDays(1), 1), TODAY, TEN, null, 14))
+                .isEqualTo(JournalProblems.OTHER_SUBGROUP);
+        assertThat(CellRules.readOnlyReason(secondOnly, column(TODAY.minusDays(1), 2), TODAY, TEN, null, 14)).isNull();
+        assertThat(CellRules.readOnlyReason(secondOnly, column(TODAY.minusDays(1), 0), TODAY, TEN, null, 14)).isNull();
+
+        List<SubgroupSpan> spans = List.of(new SubgroupSpan(STUDENT, null, 1, SEMESTER_START, null));
+        assertThat(CellRules.inOwnSubgroups(STUDENT, column(TODAY.minusDays(1), 0), DISCIPLINE, secondOnly.writeSubgroups(),
+                spans)).as("a subgroup-1 student in a whole-group column").isFalse();
+        assertThat(CellRules.inOwnSubgroups(STUDENT, column(TODAY.minusDays(1), 0), DISCIPLINE, Set.of(1), spans)).isTrue();
+        assertThat(CellRules.inOwnSubgroups(STUDENT, column(TODAY.minusDays(1), 0), DISCIPLINE, Set.of(), List.of()))
+                .as("no limit").isTrue();
+
+        assertThat(access(GradebookRole.OWNER, Set.of(0, 2)).writeSubgroups()).as("teaches the whole group").isEmpty();
+        assertThat(access(GradebookRole.ADMIN, Set.of(2)).writeSubgroups()).isEmpty();
+        assertThat(CellRules.readOnlyReason(access(GradebookRole.VIEWER), column(TODAY.minusDays(1), 0), TODAY, TEN, null, 14))
+                .isEqualTo(JournalProblems.READ_ONLY_ROLE);
+    }
+
+    @Test
+    void subgroupsAreNamedInUkrainian() {
+        assertThat(EntryBatchService.subgroupsText(Set.of(2))).isEqualTo("підгрупу 2");
+        assertThat(EntryBatchService.subgroupsText(Set.of(3, 1))).isEqualTo("підгрупи 1, 3");
     }
 }

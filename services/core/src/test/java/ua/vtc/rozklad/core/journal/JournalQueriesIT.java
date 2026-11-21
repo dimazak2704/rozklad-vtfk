@@ -183,6 +183,8 @@ class JournalQueriesIT {
         cell(module, students.get(0), 4, null);
         cell(first.getId(), students.get(1), null, NOT_CERTIFIED);
         cell(second.getId(), students.get(1), 4, null);
+        // 3 is unsatisfactory on the gradebook's 12-point scale (it would not be on 5 points)
+        cell(module, students.get(1), 3, null);
         cell(first.getId(), students.get(2), null, ABSENT);
 
         List<GradeAggregate> aggregates = queries.gradeAggregates(fixture.group.getId(), fixture.semester.getId());
@@ -191,12 +193,13 @@ class JournalQueriesIT {
                         GradeAggregate::gradedCount, GradeAggregate::twos, GradeAggregate::notCertified)
                 .containsExactlyInAnyOrder(
                         tuple(students.get(0), new BigDecimal("3.67"), 3, 1, 0),
-                        tuple(students.get(1), new BigDecimal("2.00"), 2, 0, 1),
+                        tuple(students.get(1), new BigDecimal("2.33"), 3, 1, 1),
                         tuple(students.get(2), null, 0, 0, 0));
         assertThat(aggregates).allSatisfy(aggregate -> {
             assertThat(aggregate.gradebookId()).isEqualTo(fixture.gradebookId);
             assertThat(aggregate.disciplineId()).isEqualTo(fixture.stp.getId());
             assertThat(aggregate.lastControlPeriod()).isNull();
+            assertThat(aggregate.scale()).isEqualTo(GradeScale.TWELVE);
         });
         assertThat(queries.gradeAggregates(fixture.group.getId(), UUID.randomUUID())).isEmpty();
     }
@@ -213,6 +216,8 @@ class JournalQueriesIT {
 
         assertThat(queries.gradebooksOfGroup(fixture.group.getId(), semesterId)).extracting(GradebookRef::id)
                 .containsExactlyInAnyOrder(fixture.gradebookId, otherBook);
+        assertThat(queries.gradebooksOfGroup(fixture.group.getId(), semesterId))
+                .extracting(GradebookRef::gradeScale).containsOnly(GradeScale.TWELVE);
         assertThat(queries.gradebooksOfGroup(fixture.group.getId(), UUID.randomUUID())).isEmpty();
 
         assertThat(queries.gradebooksVisibleTo(fixture.owner.getId(), semesterId))

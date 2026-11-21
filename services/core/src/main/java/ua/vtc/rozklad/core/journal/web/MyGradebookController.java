@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ua.vtc.rozklad.core.journal.internal.CustomColumnService;
 import ua.vtc.rozklad.core.journal.internal.EntryBatchService;
+import ua.vtc.rozklad.core.journal.internal.GradeScaleService;
 import ua.vtc.rozklad.core.journal.internal.GradebookCsv;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.AuditDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.ColumnRequest;
@@ -29,6 +30,8 @@ import ua.vtc.rozklad.core.journal.internal.GradebookDtos.EntryBatchResponse;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.EntryOpResult;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookColumnDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookDto;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradeScaleDto;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradeScaleRequest;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookSummaryDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.RestoreRequest;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.StudentLabelDto;
@@ -59,16 +62,19 @@ class MyGradebookController {
     private final JournalHistoryService history;
     private final StudentLabelService studentLabels;
     private final GradebookSubgroupService subgroups;
+    private final GradeScaleService scales;
 
+    @SuppressWarnings("java:S107") // один контролер на весь журнал викладача
     MyGradebookController(GradebookReadService reads, EntryBatchService batches, CustomColumnService columns,
                           JournalHistoryService history, StudentLabelService studentLabels,
-                          GradebookSubgroupService subgroups) {
+                          GradebookSubgroupService subgroups, GradeScaleService scales) {
         this.reads = reads;
         this.batches = batches;
         this.columns = columns;
         this.history = history;
         this.studentLabels = studentLabels;
         this.subgroups = subgroups;
+        this.scales = scales;
     }
 
     @GetMapping
@@ -163,6 +169,11 @@ class MyGradebookController {
                                             @RequestParam(required = false) String reason) {
         studentLabels.delete(id, labelId, version, reason);
         return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/{id}/grade-scale")
+    GradeScaleDto updateGradeScale(@PathVariable UUID id, @Valid @RequestBody GradeScaleRequest request) {
+        return scales.updateGradebookScale(id, request);
     }
 
     @GetMapping("/{id}/subgroups")

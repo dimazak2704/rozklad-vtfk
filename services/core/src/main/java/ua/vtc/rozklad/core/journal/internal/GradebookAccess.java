@@ -3,9 +3,12 @@ package ua.vtc.rozklad.core.journal.internal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import ua.vtc.rozklad.core.catalog.DisciplineRef;
 import ua.vtc.rozklad.core.catalog.GroupRef;
+import ua.vtc.rozklad.core.journal.GradeScale;
+import ua.vtc.rozklad.core.journal.GradeScaleSource;
 import ua.vtc.rozklad.core.journal.GradebookRole;
 import ua.vtc.rozklad.core.journal.JournalColumn;
 
@@ -22,25 +25,33 @@ import ua.vtc.rozklad.core.journal.JournalColumn;
  *                  gradebook change (part of the ETag, §11.4)
  * @param substituteSince the oldest pair date a substitute still has access to (§11.2: its access ends
  *                  {@code app.journal.substitute-access-days} after the pair)
+ * @param scale     the gradebook's effective grade scale and where it comes from (D-F1)
+ * @param version   the gradebook row's version (the optimistic lock of its own scale)
+ * @param ownSubgroups the subgroups an OWNER teaches here (load items and scheduled pairs, 0 = the whole group);
+ *                  empty for every other role
  */
 public record GradebookAccess(UUID gradebookId, UUID semesterId, LocalDate semesterStart, LocalDate semesterEnd,
                               UUID bellProfileId, GroupRef group, UUID curatorTeacherId, DisciplineRef discipline,
                               long revision, GradebookRole role, UUID accountId, UUID teacherId, String actor,
                               List<UUID> owners, boolean split, List<Integer> groupSubgroups, String stamp,
-                              LocalDate substituteSince) {
+                              LocalDate substituteSince, EffectiveScale scale, long version,
+                              Set<Integer> ownSubgroups) {
 
     public static final String ADMIN_ACTOR = "Адміністратор";
 
     public GradebookAccess {
         owners = List.copyOf(owners);
         groupSubgroups = List.copyOf(groupSubgroups);
+        ownSubgroups = Set.copyOf(ownSubgroups);
     }
 
     /**
      * The role of a caller (design §11.2), most capable first: OWNER; ADMIN (reads everything, writes with a
-     * reason); SUBSTITUTE (its own pairs); CURATOR (reads). Empty: the gradebook is not the caller's.
+     * reason); SUBSTITUTE (its own pairs); CURATOR (reads); VIEWER (a teacher of the group reads its other
+     * gradebooks, D-F2). Empty: the gradebook is not the caller's.
      */
-    public static Optional<GradebookRole> roleOf(boolean owner, boolean admin, boolean substitute, boolean curator) {
+    public static Optional<GradebookRole> roleOf(boolean owner, boolean admin, boolean substitute, boolean curator,
+                                                 boolean viewer) {
         if (owner) {
             return Optional.of(GradebookRole.OWNER);
         }
@@ -50,7 +61,32 @@ public record GradebookAccess(UUID gradebookId, UUID semesterId, LocalDate semes
         if (substitute) {
             return Optional.of(GradebookRole.SUBSTITUTE);
         }
-        return curator ? Optional.of(GradebookRole.CURATOR) : Optional.empty();
+        if (curator) {
+            return Optional.of(GradebookRole.CURATOR);
+        }
+        return viewer ? Optional.of(GradebookRole.VIEWER) : Optional.empty();
+    }
+
+    /** Roles that only read: the curator and a viewer. */
+    public boolean readsOnly() {
+        return role == GradebookRole.CURATOR || role == GradebookRole.VIEWER;
+    }
+
+    /**
+     * The subgroups whose students the caller may write (D-F2); empty: no limit. Only an OWNER who teaches some
+     * subgroups and not the whole group is limited; ADMIN and a substitute (on its own pairs) are not.
+     */
+    public Set<Integer> writeSubgroups() {
+        if (role != GradebookRole.OWNER || ownSubgroups.isEmpty() || ownSubgroups.contains(0)) {
+            return Set.of();
+        }
+        return ownSubgroups;
+    }
+
+    /** The caller may write the students of subgroup {@code number} (0: a whole-group column). */
+    public boolean writesSubgroup(int number) {
+        Set<Integer> limit = writeSubgroups();
+        return limit.isEmpty() || number == 0 || limit.contains(number);
     }
 
     public UUID groupId() {
@@ -85,5 +121,20 @@ public record GradebookAccess(UUID gradebookId, UUID semesterId, LocalDate semes
 
     public boolean semesterContains(LocalDate date) {
         return !date.isBefore(semesterStart) && !date.isAfter(semesterEnd);
+    }
+
+    /** A gradebook's scale and where it comes from. */
+    public record EffectiveScale(GradeScale scale, GradeScaleSource source) {
+
+        public static EffectiveScale of(String own, String discipline, String college) {
+            if (own != null) {
+                return new EffectiveScale(GradeScale.valueOf(own), GradeScaleSource.GRADEBOOK);
+            }
+            if (discipline != null) {
+                return new EffectiveScale(GradeScale.valueOf(discipline), GradeScaleSource.DISCIPLINE);
+            }
+            return new EffectiveScale(college == null ? GradeScale.FIVE : GradeScale.valueOf(college),
+                    GradeScaleSource.COLLEGE);
+        }
     }
 }

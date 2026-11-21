@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import ua.vtc.rozklad.core.contingent.GroupMember;
@@ -13,6 +14,7 @@ import ua.vtc.rozklad.core.contingent.SubgroupSpan;
 import ua.vtc.rozklad.core.contingent.Subgroups;
 import ua.vtc.rozklad.core.journal.ColumnKind;
 import ua.vtc.rozklad.core.journal.ColumnState;
+import ua.vtc.rozklad.core.journal.GradeScale;
 import ua.vtc.rozklad.core.journal.GradebookRole;
 import ua.vtc.rozklad.core.journal.JournalColumn;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.SubgroupPeriodDto;
@@ -24,25 +26,29 @@ final class CellRules {
     }
 
     /**
-     * Why the grade is off the configured scale ({@code app.journal.grade-min..grade-max}; the college's stand sets
-     * 5, DEC-01), as the Ukrainian detail of {@code GRADE_OUT_OF_SCALE}; {@code null}: no grade or on the scale.
+     * Why the grade is off the gradebook's scale (D-F1), as the Ukrainian detail of {@code GRADE_OUT_OF_SCALE};
+     * {@code null}: no grade or on the scale.
      */
-    static String gradeOutOfScale(Integer grade, JournalProperties properties) {
-        if (grade == null || grade >= properties.gradeMin() && grade <= properties.gradeMax()) {
+    static String gradeOutOfScale(Integer grade, GradeScale scale) {
+        if (grade == null || scale.contains(grade)) {
             return null;
         }
-        return "Оцінка — ціле число від %d до %d.".formatted(properties.gradeMin(), properties.gradeMax());
+        return scale.outOfScaleDetail();
     }
 
     /**
-     * Why the caller may not write the column now, or {@code null}: a curator reads only; a substitute writes its
-     * own columns until {@code substituteDays} after the pair; orphaned and hidden columns are read-only; a LESSON
-     * column opens at the start of its pair ({@code startsAt} {@code null}: no bell time, the whole day is open).
+     * Why the caller may not write the column now, or {@code null}: a curator and a viewer read only; a substitute
+     * writes its own columns until {@code substituteDays} after the pair; an owner of some subgroups does not write
+     * another subgroup's column (D-F2); orphaned and hidden columns are read-only; a LESSON column opens at the start
+     * of its pair ({@code startsAt} {@code null}: no bell time, the whole day is open).
      */
     static String readOnlyReason(GradebookAccess access, JournalColumn column, LocalDate today, LocalTime now,
                                  LocalTime startsAt, int substituteDays) {
-        if (access.role() == GradebookRole.CURATOR) {
+        if (access.readsOnly()) {
             return JournalProblems.READ_ONLY_ROLE;
+        }
+        if (!access.writesSubgroup(column.getSubgroupNumber())) {
+            return JournalProblems.OTHER_SUBGROUP;
         }
         if (access.role() == GradebookRole.SUBSTITUTE) {
             if (!access.ownsAsSubstitute(column)) {
@@ -88,6 +94,19 @@ final class CellRules {
         }
         return Subgroups.resolve(subgroups, studentId, disciplineId, date)
                 .equals(OptionalInt.of(column.getSubgroupNumber()));
+    }
+
+    /**
+     * Whether a caller limited to some subgroups (D-F2) may write the student in the column: the student's subgroup
+     * of the discipline on the column's date is one the caller teaches. No limit: always.
+     */
+    static boolean inOwnSubgroups(UUID studentId, JournalColumn column, UUID disciplineId, Set<Integer> limit,
+                                  Collection<SubgroupSpan> subgroups) {
+        if (limit.isEmpty()) {
+            return true;
+        }
+        OptionalInt number = Subgroups.resolve(subgroups, studentId, disciplineId, column.date());
+        return number.isPresent() && limit.contains(number.getAsInt());
     }
 
     /**

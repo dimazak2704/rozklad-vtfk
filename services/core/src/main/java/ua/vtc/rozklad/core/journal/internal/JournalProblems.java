@@ -24,6 +24,11 @@ public final class JournalProblems {
     public static final String READ_ONLY_ROLE = "READ_ONLY_ROLE";
     /** A substitute's column more than {@code app.journal.substitute-access-days} after the pair. */
     public static final String SUBSTITUTE_EXPIRED = "SUBSTITUTE_EXPIRED";
+    /**
+     * A cell or a pair of a subgroup the caller does not teach: an owner whose load (and scheduled pairs) cover only
+     * some subgroups writes only their students (OWNER-FEEDBACK D-F2).
+     */
+    public static final String OTHER_SUBGROUP = "OTHER_SUBGROUP";
     public static final String COLUMN_NOT_FOUND = "COLUMN_NOT_FOUND";
     /** Not in the group on the column's date, or in another subgroup (§11.1). */
     public static final String STUDENT_NOT_IN_GRADEBOOK = "STUDENT_NOT_IN_GRADEBOOK";
@@ -48,6 +53,15 @@ public final class JournalProblems {
     /** 422: only a cell change of the audit can be restored. */
     public static final String AUDIT_NOT_RESTORABLE = "AUDIT_NOT_RESTORABLE";
 
+    /** 422: the gradebook holds grades, so its owner can no longer change its scale (ADMIN can, with a reason). */
+    public static final String SCALE_LOCKED = "GRADE_SCALE_LOCKED";
+    /** 422: the scale is above the system's upper bound ({@code app.journal.grade-max}). */
+    public static final String SCALE_NOT_ALLOWED = "GRADE_SCALE_NOT_ALLOWED";
+    /** 422: grades already in the gradebook do not fit the new scale. */
+    public static final String GRADES_OUT_OF_NEW_SCALE = "GRADES_OUT_OF_NEW_SCALE";
+    /** 422: a lesson log (topic) belongs to a LESSON column only. */
+    public static final String COLUMN_NOT_LESSON = "COLUMN_NOT_LESSON";
+
     private JournalProblems() {
     }
 
@@ -56,6 +70,15 @@ public final class JournalProblems {
         body.setType(ProblemTypes.FORBIDDEN);
         body.setTitle("Доступ заборонено");
         body.setProperty("code", NOT_OWNER);
+        return new ErrorResponseException(HttpStatus.FORBIDDEN, body, null);
+    }
+
+    /** 403 with a journal code other than {@code JOURNAL_NOT_OWNER} ({@code SUBSTITUTE_EXPIRED}, …). */
+    public static ErrorResponseException forbidden(String code, String detail) {
+        ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, detail);
+        body.setType(ProblemTypes.FORBIDDEN);
+        body.setTitle("Доступ заборонено");
+        body.setProperty("code", code);
         return new ErrorResponseException(HttpStatus.FORBIDDEN, body, null);
     }
 

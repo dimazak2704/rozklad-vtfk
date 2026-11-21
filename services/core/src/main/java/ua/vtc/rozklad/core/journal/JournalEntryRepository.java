@@ -16,6 +16,18 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, UUID
 
     List<JournalEntry> findAllByColumnId(UUID columnId);
 
+    long countByColumnId(UUID columnId);
+
+    /** Grades of the gradebook outside {@code [min, max]} (a scale change must not strand them). */
+    @Query("""
+            select count(e) from JournalEntry e
+            where e.gradebookId = :gradebookId and e.grade is not null and (e.grade < :min or e.grade > :max)
+            """)
+    long countGradesOutside(UUID gradebookId, int min, int max);
+
+    /** Whether the gradebook holds any grade (its owner may change its scale only before the first). */
+    boolean existsByGradebookIdAndGradeIsNotNull(UUID gradebookId);
+
     /** The columns among {@code columnIds} that hold at least one cell. */
     @Query("select distinct e.columnId from JournalEntry e where e.columnId in :columnIds")
     List<UUID> findColumnIdsWithEntries(Collection<UUID> columnIds);

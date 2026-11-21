@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.core.journal.AuditOp;
 import ua.vtc.rozklad.core.journal.EntrySource;
+import ua.vtc.rozklad.core.journal.GradeScale;
 import ua.vtc.rozklad.core.journal.JournalChangeSource;
 import ua.vtc.rozklad.core.journal.GradebookRole;
 import ua.vtc.rozklad.core.journal.JournalColumn;
@@ -100,7 +101,7 @@ public class JournalHistoryService {
         if (!CELL_OPS.contains(row.getOp()) || row.getColumnId() == null || row.getStudentId() == null) {
             throw new BusinessRuleException(JournalProblems.AUDIT_NOT_RESTORABLE, NOT_RESTORABLE);
         }
-        journalAccess.lockForWrite(gradebookId);
+        GradeScale scale = journalAccess.lockForCells(gradebookId).scale();
         CellValues before = JournalAudit.values(row.getBefore());
         EntryOp op;
         if (before == null) {
@@ -113,7 +114,7 @@ public class JournalHistoryService {
             op = EntryOp.replacing(Ids.newId(), row.getColumnId(), row.getStudentId(), before.grade(),
                     before.markCode(), before.comment(), before.labelId(), before.overrideReason());
         }
-        EntryBatchResponse response = batches.run(access, List.of(op), true, EntrySource.GRID,
+        EntryBatchResponse response = batches.run(access, scale, List.of(op), true, EntrySource.GRID,
                 JournalChangeSource.RESTORE, reason);
         EntryOpResult result = response.results().getFirst();
         if (result.status() != OpStatus.APPLIED) {

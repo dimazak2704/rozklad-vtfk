@@ -29,12 +29,14 @@ import ua.vtc.rozklad.core.journal.FillScope;
 import ua.vtc.rozklad.core.journal.FillStats;
 import ua.vtc.rozklad.core.journal.GradeAggregate;
 import ua.vtc.rozklad.core.journal.GradeAverages;
+import ua.vtc.rozklad.core.journal.GradeScale;
 import ua.vtc.rozklad.core.journal.GradebookRef;
 import ua.vtc.rozklad.core.journal.JournalQueries;
 import ua.vtc.rozklad.core.journal.MarkAverageMode;
 import ua.vtc.rozklad.core.journal.PendingAttendance;
 import ua.vtc.rozklad.core.journal.StudentAbsence;
 import ua.vtc.rozklad.core.journal.VisibleGradebook;
+import ua.vtc.rozklad.core.journal.internal.GradebookAccess.EffectiveScale;
 
 /**
  * {@link JournalQueries} on PostgreSQL: every method is one native query (the absences read the hours of a pair
@@ -46,35 +48,47 @@ class JournalQueriesService implements JournalQueries {
 
     private static final String GRADEBOOKS_OF_GROUP = """
             SELECT g.id AS id, g.semester_id AS semester_id, g.group_id AS group_id,
-                   g.discipline_id AS discipline_id, g.revision AS revision
+                   g.discipline_id AS discipline_id, g.revision AS revision,
+                   g.grade_scale AS own_scale,
+                   (SELECT ds.grade_scale FROM discipline_grade_scale ds WHERE ds.discipline_id = g.discipline_id)
+                       AS discipline_scale,
+                   (SELECT js.default_grade_scale FROM journal_setting js) AS college_scale
             FROM gradebook g
             WHERE g.group_id = :groupId AND g.semester_id = :semesterId
             ORDER BY g.discipline_id
             """;
 
+    /** The teacher's candidates first (a set of ids), then the role facts of those few gradebooks only. */
     private static final String VISIBLE_TO = """
+            WITH cand AS (%s)
             SELECT g.id AS id, g.semester_id AS semester_id, g.group_id AS group_id,
                    g.discipline_id AS discipline_id, g.revision AS revision,
+                   g.grade_scale AS own_scale,
+                   (SELECT ds.grade_scale FROM discipline_grade_scale ds WHERE ds.discipline_id = g.discipline_id)
+                       AS discipline_scale,
+                   (SELECT js.default_grade_scale FROM journal_setting js) AS college_scale,
                    EXISTS (SELECT 1 FROM (%s) o WHERE o.teacher_id = :teacherId) AS owner,
                    EXISTS (SELECT 1 FROM journal_column c WHERE c.gradebook_id = g.id AND c.kind = 'LESSON'
                            AND c.change_id IS NOT NULL AND c.teacher_id = :teacherId
                            AND c.slot_date >= :substituteSince) AS substitute,
                    sg.curator_teacher_id = :teacherId AS curator
-            FROM gradebook g JOIN student_group sg ON sg.id = g.group_id
-            WHERE g.semester_id = :semesterId %s
+            FROM cand JOIN gradebook g ON g.id = cand.id JOIN student_group sg ON sg.id = g.group_id
             ORDER BY g.id
-            """.formatted(JournalAccess.OWNERS_OF_G, GradebookReadService.TEACHER_CANDIDATES);
+            """.formatted(GradebookReadService.TEACHER_CANDIDATES, JournalAccess.OWNERS_OF_G);
 
     private static final String CELLS_OF_GROUP = """
             SELECT e.student_id AS student_id, e.gradebook_id AS gradebook_id, g.discipline_id AS discipline_id,
                    c.kind AS kind, c.state AS state, c.counts_in_average AS counts,
                    coalesce(c.slot_date, c.anchor_date) AS day, c.position AS position,
                    e.grade AS grade, e.mark_id AS mark_id, m.average_mode AS average_mode,
-                   m.numeric_value AS numeric_value
+                   m.numeric_value AS numeric_value, g.grade_scale AS own_scale,
+                   ds.grade_scale AS discipline_scale, js.default_grade_scale AS college_scale
             FROM journal_entry e
                      JOIN gradebook g ON g.id = e.gradebook_id
                      JOIN journal_column c ON c.id = e.column_id
                      LEFT JOIN journal_mark m ON m.id = e.mark_id
+                     LEFT JOIN discipline_grade_scale ds ON ds.discipline_id = g.discipline_id
+                     LEFT JOIN journal_setting js ON true
             WHERE g.group_id = :groupId AND g.semester_id = :semesterId
             ORDER BY e.student_id, g.discipline_id
             """;
@@ -166,7 +180,7 @@ class JournalQueriesService implements JournalQueries {
                 .setParameter("substituteSince", journalAccess.substituteSince()))) {
             // ADMIN is an account role, never a relation to a gradebook
             GradebookAccess.roleOf(bool(row.get("owner")), false, bool(row.get("substitute")),
-                            bool(row.get("curator")))
+                            bool(row.get("curator")), false)
                     .ifPresent(role -> visible.add(new VisibleGradebook(gradebook(row), role)));
         }
         return visible;
@@ -178,11 +192,13 @@ class JournalQueriesService implements JournalQueries {
         Objects.requireNonNull(semesterId, "semesterId");
         Map<List<UUID>, List<GradeAverages.Cell>> cells = new LinkedHashMap<>();
         Map<List<UUID>, UUID> disciplines = new LinkedHashMap<>();
+        Map<List<UUID>, GradeScale> scales = new LinkedHashMap<>();
         for (Tuple row : rows(entityManager.createNativeQuery(CELLS_OF_GROUP, Tuple.class)
                 .setParameter("groupId", groupId)
                 .setParameter("semesterId", semesterId))) {
             List<UUID> key = List.of(uuid(row.get("student_id")), uuid(row.get("gradebook_id")));
             disciplines.putIfAbsent(key, uuid(row.get("discipline_id")));
+            scales.putIfAbsent(key, scale(row));
             String mode = text(row.get("average_mode"));
             Object grade = row.get("grade");
             cells.computeIfAbsent(key, k -> new ArrayList<>()).add(new GradeAverages.Cell(
@@ -193,9 +209,11 @@ class JournalQueriesService implements JournalQueries {
         }
         List<GradeAggregate> aggregates = new ArrayList<>(cells.size());
         cells.forEach((key, list) -> {
-            GradeAverages.Summary summary = GradeAverages.summarize(list);
+            GradeScale scale = scales.get(key);
+            GradeAverages.Summary summary = GradeAverages.summarize(list, scale);
             aggregates.add(new GradeAggregate(key.get(0), key.get(1), disciplines.get(key), summary.average(),
-                    summary.gradedCount(), summary.lastControlPeriod(), summary.twos(), summary.notCertified()));
+                    summary.gradedCount(), summary.lastControlPeriod(), summary.twos(), summary.notCertified(),
+                    scale));
         });
         return aggregates;
     }
@@ -299,7 +317,12 @@ class JournalQueriesService implements JournalQueries {
 
     private static GradebookRef gradebook(Tuple row) {
         return new GradebookRef(uuid(row.get("id")), uuid(row.get("semester_id")), uuid(row.get("group_id")),
-                uuid(row.get("discipline_id")), number(row.get("revision")));
+                uuid(row.get("discipline_id")), number(row.get("revision")), scale(row));
+    }
+
+    private static GradeScale scale(Tuple row) {
+        return EffectiveScale.of(text(row.get("own_scale")), text(row.get("discipline_scale")),
+                text(row.get("college_scale"))).scale();
     }
 
     private static void requireRange(LocalDate from, LocalDate to) {
