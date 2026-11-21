@@ -25,13 +25,20 @@ export async function fetchPublicMeta(signal?: AbortSignal): Promise<PublicMetaD
 /** GET /api/public/meta — семестр, тиждень, чисельник/знаменник, поточна пара. */
 export function usePublicMeta() {
   return useQuery({
-    queryKey: qk.public.meta(),
-    queryFn: ({ signal }) => fetchPublicMeta(signal),
-    staleTime: 60_000,
+    ...publicMetaQuery(),
     refetchInterval: 5 * 60_000,
     // у шапці: одна повторна спроба, щоб недоступний сервер не тримав силует довго
     retry: 1,
   });
+}
+
+/** Ключ, запит і свіжість meta: спільні для `usePublicMeta` і попереднього запиту під час старту (app/bootPrefetch). */
+export function publicMetaQuery() {
+  return {
+    queryKey: qk.public.meta(),
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchPublicMeta(signal),
+    staleTime: 60_000,
+  };
 }
 
 /**

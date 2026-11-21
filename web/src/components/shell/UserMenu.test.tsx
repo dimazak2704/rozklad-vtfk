@@ -76,7 +76,8 @@ describe('меню облікового запису', () => {
   it('викладач бачить «Змінити пароль»; пункт відкриває вікно', async () => {
     const user = await openMenu();
     await user.click(screen.getByRole('menuitem', { name: 'Змінити пароль' }));
-    expect(await screen.findByRole('dialog', { name: 'Змінити пароль' })).toBeInTheDocument();
+    // вікно — окрема частина коду (лінивий імпорт): перший імпорт у тестовому середовищі довший за секунду
+    expect(await screen.findByRole('dialog', { name: 'Змінити пароль' }, { timeout: 10_000 })).toBeInTheDocument();
     expect(await screen.findByLabelText(/Поточний пароль/)).toHaveAttribute('autocomplete', 'current-password');
   });
 

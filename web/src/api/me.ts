@@ -34,12 +34,16 @@ export type MeCuratedGroup = NonNullable<NonNullable<MeProfile['extensions']>['c
  * старіший core їх не має, тож обидва поля необовʼязкові. Персонал і студент питають ту саму адресу.
  */
 export function useMe({ enabled = true }: { enabled?: boolean } = {}) {
-  return useQuery({
+  return useQuery({ ...meProfileQuery(), enabled });
+}
+
+/** Ключ, запит і свіжість профілю: спільні для `useMe` і попереднього запиту під час старту (app/bootPrefetch). */
+export function meProfileQuery() {
+  return {
     queryKey: qk.me.profile(),
-    queryFn: ({ signal }) => api.get<MeProfile>('/me', undefined, { signal }),
+    queryFn: ({ signal }: { signal: AbortSignal }) => api.get<MeProfile>('/me', undefined, { signal }),
     staleTime: 5 * 60_000,
-    enabled,
-  });
+  };
 }
 
 /**
