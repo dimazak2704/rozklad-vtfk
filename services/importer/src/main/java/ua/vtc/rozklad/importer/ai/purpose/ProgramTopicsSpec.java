@@ -19,22 +19,9 @@ import ua.vtc.rozklad.importer.ai.AiPurpose;
 @Component
 public class ProgramTopicsSpec implements AssistPurposeSpec {
 
-    static final String PROMPT = """
-            Це текст тематичного плану з робочої програми навчальної дисципліни коледжу. Випиши всі теми в тому
-            порядку, як вони йдуть у документі. number — номер теми, як надруковано («1», «1.2»), або null; title — назва теми
-            без номера; hours — кількість годин теми з плану або null, якщо її не видно; kind — вид заняття: LECTURE (лекція),
-            PRACTICE (практичне чи семінар), LAB (лабораторна), SELF_STUDY (самостійна робота), OTHER; section — назва розділу
-            чи модуля, до якого належить тема, або null. Нічого не додавай від себе. Сумніви пиши у warnings.
-            """;
-
     @Override
     public AiPurpose purpose() {
         return AiPurpose.PROGRAM_TOPICS;
-    }
-
-    @Override
-    public String prompt() {
-        return PROMPT;
     }
 
     @Override

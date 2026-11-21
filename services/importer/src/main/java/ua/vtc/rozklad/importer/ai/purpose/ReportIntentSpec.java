@@ -19,22 +19,9 @@ import ua.vtc.rozklad.importer.ai.AiPurpose;
 @Component
 public class ReportIntentSpec implements AssistPurposeSpec {
 
-    static final String PROMPT = """
-            Це запит адміністратора коледжу на документ і каталог звітів (код, назва, параметри). Обери один звіт
-            з каталогу: reportCode — його код або null, якщо жоден не підходить; params — значення параметрів з запиту
-            (groupCode — шифр групи, from і to — дати YYYY-MM-DD, semester — номер семестру 1 або 2), решта null; alternatives —
-            коди до трьох інших звітів з каталогу, які теж можуть підійти. Якщо запит неоднозначний, коротко спитай
-            у clarification, інакше clarification = null. Не вигадуй кодів, яких немає в каталозі.
-            """;
-
     @Override
     public AiPurpose purpose() {
         return AiPurpose.REPORT_INTENT;
-    }
-
-    @Override
-    public String prompt() {
-        return PROMPT;
     }
 
     @Override

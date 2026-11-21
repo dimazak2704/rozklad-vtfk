@@ -55,8 +55,9 @@ public class AiConfig {
             builder.baseUrl(properties.baseUrl());
         }
         AnthropicClient client = builder.build();
-        log.info("AI extraction via Anthropic: text model {}, vision model {}", properties.modelText(),
-                properties.modelVision());
+        log.info("AI extraction via Anthropic: text model {}, vision model {}, per purpose {}, server-side "
+                + "refusal fallback for {}", properties.modelText(), properties.modelVision(), properties.purposes(),
+                properties.serverFallbackModels());
         return new ClosingAnthropicAdapter(client, properties.interactiveTimeout());
     }
 

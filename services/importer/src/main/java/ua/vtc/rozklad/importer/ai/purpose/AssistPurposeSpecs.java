@@ -29,6 +29,8 @@ public class AssistPurposeSpecs {
                 throw new IllegalStateException("Two specs for " + spec.purpose() + ": "
                         + previous.getClass().getSimpleName() + " and " + spec.getClass().getSimpleName());
             }
+            // промпт ресурсом: його відсутність зупиняє старт, а не перший виклик
+            spec.system();
             if (spec.dailyCap() < 1) {
                 throw new IllegalStateException(spec.getClass().getSimpleName() + " has no daily cap");
             }

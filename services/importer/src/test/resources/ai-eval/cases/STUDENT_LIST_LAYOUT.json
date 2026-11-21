@@ -1,0 +1,779 @@
+{
+ "purpose": "STUDENT_LIST_LAYOUT",
+ "cases": [
+  {
+   "id": "simple-header",
+   "input": {
+    "sheets": [
+     {
+      "name": "Аркуш1",
+      "rows": [
+       [
+        "№",
+        "ПІБ",
+        "№ залікової книжки",
+        "Телефон"
+       ],
+       [
+        "1",
+        "[S1]",
+        "[RECORD_BOOK]",
+        "[PHONE]"
+       ],
+       [
+        "2",
+        "[S2]",
+        "[RECORD_BOOK]",
+        "[PHONE]"
+       ],
+       [
+        "3",
+        "[S3]",
+        "[RECORD_BOOK]",
+        "[PHONE]"
+       ],
+       [
+        "4",
+        "[S4]",
+        "[RECORD_BOOK]",
+        "[PHONE]"
+       ],
+       [
+        "5",
+        "[S5]",
+        "[RECORD_BOOK]",
+        "[PHONE]"
+       ],
+       [
+        "6",
+        "[S6]",
+        "[RECORD_BOOK]",
+        "[PHONE]"
+       ]
+      ]
+     }
+    ]
+   },
+   "reference": {
+    "sheet": null,
+    "headerRow": 1,
+    "firstDataRow": 2,
+    "lastDataRow": null,
+    "columns": [
+     {
+      "index": 0,
+      "role": "ROW_NUMBER"
+     },
+     {
+      "index": 1,
+      "role": "FULL_NAME"
+     },
+     {
+      "index": 2,
+      "role": "RECORD_BOOK"
+     },
+     {
+      "index": 3,
+      "role": "PHONE"
+     }
+    ],
+    "nameOrder": "LAST_FIRST_MIDDLE",
+    "confidence": 0.9,
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/sheet",
+     "equals": null
+    },
+    {
+     "path": "/headerRow",
+     "equals": 1
+    },
+    {
+     "path": "/firstDataRow",
+     "equals": 2
+    },
+    {
+     "path": "/lastDataRow",
+     "equals": null
+    },
+    {
+     "path": "/columns/*/index",
+     "equals": [
+      0,
+      1,
+      2,
+      3
+     ]
+    },
+    {
+     "path": "/columns/*/role",
+     "equals": [
+      "ROW_NUMBER",
+      "FULL_NAME",
+      "RECORD_BOOK",
+      "PHONE"
+     ]
+    },
+    {
+     "path": "/confidence",
+     "range": [
+      0,
+      1
+     ]
+    },
+    {
+     "path": "/nameOrder",
+     "in": [
+      "LAST_FIRST_MIDDLE"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "title-rows-split-name",
+   "input": {
+    "sheets": [
+     {
+      "name": "Аркуш1",
+      "rows": [
+       [
+        "Список студентів групи 4КІ1",
+        "",
+        "",
+        "",
+        ""
+       ],
+       [
+        "",
+        "",
+        "",
+        "",
+        ""
+       ],
+       [
+        "№",
+        "Прізвище",
+        "Ім'я",
+        "По батькові",
+        "Підгрупа"
+       ],
+       [
+        "1",
+        "[S1]",
+        "[NAME]",
+        "[NAME]",
+        "1"
+       ],
+       [
+        "2",
+        "[S2]",
+        "[NAME]",
+        "[NAME]",
+        "1"
+       ],
+       [
+        "3",
+        "[S3]",
+        "[NAME]",
+        "[NAME]",
+        "1"
+       ],
+       [
+        "4",
+        "[S4]",
+        "[NAME]",
+        "[NAME]",
+        "2"
+       ],
+       [
+        "5",
+        "[S5]",
+        "[NAME]",
+        "[NAME]",
+        "2"
+       ],
+       [
+        "6",
+        "[S6]",
+        "[NAME]",
+        "[NAME]",
+        "2"
+       ]
+      ]
+     }
+    ]
+   },
+   "reference": {
+    "sheet": null,
+    "headerRow": 3,
+    "firstDataRow": 4,
+    "lastDataRow": null,
+    "columns": [
+     {
+      "index": 0,
+      "role": "ROW_NUMBER"
+     },
+     {
+      "index": 1,
+      "role": "LAST_NAME"
+     },
+     {
+      "index": 2,
+      "role": "FIRST_NAME"
+     },
+     {
+      "index": 3,
+      "role": "MIDDLE_NAME"
+     },
+     {
+      "index": 4,
+      "role": "SUBGROUP"
+     }
+    ],
+    "nameOrder": "UNKNOWN",
+    "confidence": 0.9,
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/sheet",
+     "equals": null
+    },
+    {
+     "path": "/headerRow",
+     "equals": 3
+    },
+    {
+     "path": "/firstDataRow",
+     "equals": 4
+    },
+    {
+     "path": "/lastDataRow",
+     "equals": null
+    },
+    {
+     "path": "/columns/*/index",
+     "equals": [
+      0,
+      1,
+      2,
+      3,
+      4
+     ]
+    },
+    {
+     "path": "/columns/*/role",
+     "equals": [
+      "ROW_NUMBER",
+      "LAST_NAME",
+      "FIRST_NAME",
+      "MIDDLE_NAME",
+      "SUBGROUP"
+     ]
+    },
+    {
+     "path": "/confidence",
+     "range": [
+      0,
+      1
+     ]
+    },
+    {
+     "path": "/nameOrder",
+     "in": [
+      "UNKNOWN",
+      "LAST_FIRST_MIDDLE"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "no-header-footer",
+   "input": {
+    "sheets": [
+     {
+      "name": "Sheet1",
+      "rows": [
+       [
+        "1",
+        "[S1]",
+        "бюджет"
+       ],
+       [
+        "2",
+        "[S2]",
+        "контракт"
+       ],
+       [
+        "3",
+        "[S3]",
+        "бюджет"
+       ],
+       [
+        "4",
+        "[S4]",
+        "контракт"
+       ],
+       [
+        "5",
+        "[S5]",
+        "бюджет"
+       ],
+       [
+        "",
+        "",
+        ""
+       ],
+       [
+        "",
+        "Куратор групи",
+        "[PERSON]"
+       ]
+      ]
+     }
+    ]
+   },
+   "reference": {
+    "sheet": null,
+    "headerRow": null,
+    "firstDataRow": 1,
+    "lastDataRow": 5,
+    "columns": [
+     {
+      "index": 0,
+      "role": "ROW_NUMBER"
+     },
+     {
+      "index": 1,
+      "role": "FULL_NAME"
+     },
+     {
+      "index": 2,
+      "role": "FUNDING"
+     }
+    ],
+    "nameOrder": "LAST_FIRST_MIDDLE",
+    "confidence": 0.9,
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/sheet",
+     "equals": null
+    },
+    {
+     "path": "/headerRow",
+     "equals": null
+    },
+    {
+     "path": "/firstDataRow",
+     "equals": 1
+    },
+    {
+     "path": "/lastDataRow",
+     "equals": 5
+    },
+    {
+     "path": "/columns/*/index",
+     "equals": [
+      0,
+      1,
+      2
+     ]
+    },
+    {
+     "path": "/columns/*/role",
+     "equals": [
+      "ROW_NUMBER",
+      "FULL_NAME",
+      "FUNDING"
+     ]
+    },
+    {
+     "path": "/confidence",
+     "range": [
+      0,
+      1
+     ]
+    },
+    {
+     "path": "/nameOrder",
+     "in": [
+      "LAST_FIRST_MIDDLE",
+      "UNKNOWN"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "two-sheets",
+   "input": {
+    "sheets": [
+     {
+      "name": "Титул",
+      "rows": [
+       [
+        "Вінницький технічний фаховий коледж"
+       ],
+       [
+        "Відділення комп'ютерної інженерії"
+       ],
+       [
+        "2026/2027 навчальний рік"
+       ]
+      ]
+     },
+     {
+      "name": "4КІ2",
+      "rows": [
+       [
+        "№ з/п",
+        "Прізвище, ім'я, по батькові",
+        "Підгрупа",
+        "Примітка"
+       ],
+       [
+        "1",
+        "[S1]",
+        "1",
+        ""
+       ],
+       [
+        "2",
+        "[S2]",
+        "1",
+        "староста"
+       ],
+       [
+        "3",
+        "[S3]",
+        "1",
+        ""
+       ],
+       [
+        "4",
+        "[S4]",
+        "2",
+        ""
+       ],
+       [
+        "5",
+        "[S5]",
+        "2",
+        ""
+       ],
+       [
+        "6",
+        "[S6]",
+        "2",
+        ""
+       ]
+      ]
+     }
+    ]
+   },
+   "reference": {
+    "sheet": "4КІ2",
+    "headerRow": 1,
+    "firstDataRow": 2,
+    "lastDataRow": null,
+    "columns": [
+     {
+      "index": 0,
+      "role": "ROW_NUMBER"
+     },
+     {
+      "index": 1,
+      "role": "FULL_NAME"
+     },
+     {
+      "index": 2,
+      "role": "SUBGROUP"
+     },
+     {
+      "index": 3,
+      "role": "NOTE"
+     }
+    ],
+    "nameOrder": "LAST_FIRST_MIDDLE",
+    "confidence": 0.9,
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/sheet",
+     "equals": "4КІ2"
+    },
+    {
+     "path": "/headerRow",
+     "equals": 1
+    },
+    {
+     "path": "/firstDataRow",
+     "equals": 2
+    },
+    {
+     "path": "/lastDataRow",
+     "equals": null
+    },
+    {
+     "path": "/columns/*/index",
+     "equals": [
+      0,
+      1,
+      2,
+      3
+     ]
+    },
+    {
+     "path": "/columns/*/role",
+     "equals": [
+      "ROW_NUMBER",
+      "FULL_NAME",
+      "SUBGROUP",
+      "NOTE"
+     ]
+    },
+    {
+     "path": "/confidence",
+     "range": [
+      0,
+      1
+     ]
+    },
+    {
+     "path": "/nameOrder",
+     "in": [
+      "LAST_FIRST_MIDDLE"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "csv-contacts",
+   "input": {
+    "sheets": [
+     {
+      "name": "students.csv",
+      "rows": [
+       [
+        "ПІБ",
+        "Email",
+        "Дата народження",
+        "Форма навчання"
+       ],
+       [
+        "[S1]",
+        "[EMAIL]",
+        "2008-01-11",
+        "б"
+       ],
+       [
+        "[S2]",
+        "[EMAIL]",
+        "2008-02-12",
+        "б"
+       ],
+       [
+        "[S3]",
+        "[EMAIL]",
+        "2008-03-13",
+        "к"
+       ],
+       [
+        "[S4]",
+        "[EMAIL]",
+        "2008-04-14",
+        "б"
+       ],
+       [
+        "[S5]",
+        "[EMAIL]",
+        "2008-05-15",
+        "б"
+       ]
+      ]
+     }
+    ]
+   },
+   "reference": {
+    "sheet": null,
+    "headerRow": 1,
+    "firstDataRow": 2,
+    "lastDataRow": null,
+    "columns": [
+     {
+      "index": 0,
+      "role": "FULL_NAME"
+     },
+     {
+      "index": 1,
+      "role": "EMAIL"
+     },
+     {
+      "index": 2,
+      "role": "BIRTH_DATE"
+     },
+     {
+      "index": 3,
+      "role": "FUNDING"
+     }
+    ],
+    "nameOrder": "LAST_FIRST_MIDDLE",
+    "confidence": 0.9,
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/sheet",
+     "equals": null
+    },
+    {
+     "path": "/headerRow",
+     "equals": 1
+    },
+    {
+     "path": "/firstDataRow",
+     "equals": 2
+    },
+    {
+     "path": "/lastDataRow",
+     "equals": null
+    },
+    {
+     "path": "/columns/*/index",
+     "equals": [
+      0,
+      1,
+      2,
+      3
+     ]
+    },
+    {
+     "path": "/columns/*/role",
+     "equals": [
+      "FULL_NAME",
+      "EMAIL",
+      "BIRTH_DATE",
+      "FUNDING"
+     ]
+    },
+    {
+     "path": "/confidence",
+     "range": [
+      0,
+      1
+     ]
+    },
+    {
+     "path": "/nameOrder",
+     "in": [
+      "LAST_FIRST_MIDDLE"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "first-last-order-empty-column",
+   "input": {
+    "sheets": [
+     {
+      "name": "Аркуш1",
+      "rows": [
+       [
+        "Ім'я та прізвище",
+        "Телефон",
+        ""
+       ],
+       [
+        "[S1]",
+        "[PHONE]",
+        ""
+       ],
+       [
+        "[S2]",
+        "[PHONE]",
+        ""
+       ],
+       [
+        "[S3]",
+        "[PHONE]",
+        ""
+       ],
+       [
+        "[S4]",
+        "[PHONE]",
+        ""
+       ],
+       [
+        "[S5]",
+        "[PHONE]",
+        ""
+       ]
+      ]
+     }
+    ]
+   },
+   "reference": {
+    "sheet": null,
+    "headerRow": 1,
+    "firstDataRow": 2,
+    "lastDataRow": null,
+    "columns": [
+     {
+      "index": 0,
+      "role": "FULL_NAME"
+     },
+     {
+      "index": 1,
+      "role": "PHONE"
+     }
+    ],
+    "nameOrder": "FIRST_LAST",
+    "confidence": 0.9,
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/sheet",
+     "equals": null
+    },
+    {
+     "path": "/headerRow",
+     "equals": 1
+    },
+    {
+     "path": "/firstDataRow",
+     "equals": 2
+    },
+    {
+     "path": "/lastDataRow",
+     "equals": null
+    },
+    {
+     "path": "/confidence",
+     "range": [
+      0,
+      1
+     ]
+    },
+    {
+     "path": "/nameOrder",
+     "in": [
+      "FIRST_LAST"
+     ]
+    },
+    {
+     "path": "/columns/0/role",
+     "equals": "FULL_NAME"
+    },
+    {
+     "path": "/columns/1/role",
+     "equals": "PHONE"
+    }
+   ]
+  }
+ ]
+}

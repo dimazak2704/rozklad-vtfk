@@ -1,0 +1,846 @@
+{
+ "purpose": "SHEETS_COLUMN_ALIGN",
+ "cases": [
+  {
+   "id": "simple-week",
+   "input": {
+    "columns": [
+     {
+      "index": 0,
+      "header": "№",
+      "filled": 25,
+      "values": [
+       "1",
+       "2",
+       "3"
+      ]
+     },
+     {
+      "index": 1,
+      "header": "ПІБ",
+      "filled": 25,
+      "values": [
+       "[S1]",
+       "[S2]",
+       "[S3]",
+       "[S4]"
+      ]
+     },
+     {
+      "index": 2,
+      "header": "02.09",
+      "filled": 23,
+      "values": [
+       "5",
+       "4",
+       "н"
+      ]
+     },
+     {
+      "index": 3,
+      "header": "09.09",
+      "filled": 24,
+      "values": [
+       "4",
+       "",
+       "5"
+      ]
+     },
+     {
+      "index": 4,
+      "header": "16.09",
+      "filled": 22,
+      "values": [
+       "н",
+       "3",
+       "4"
+      ]
+     },
+     {
+      "index": 5,
+      "header": "КП1",
+      "filled": 25,
+      "values": [
+       "4",
+       "4",
+       "5"
+      ]
+     },
+     {
+      "index": 6,
+      "header": "Сер.",
+      "filled": 25,
+      "values": [
+       "4,3",
+       "3,7",
+       "4,5"
+      ]
+     }
+    ],
+    "lessons": [
+     {
+      "date": "2026-09-02",
+      "pair": 2
+     },
+     {
+      "date": "2026-09-09",
+      "pair": 2
+     },
+     {
+      "date": "2026-09-16",
+      "pair": 2
+     }
+    ]
+   },
+   "reference": {
+    "columns": [
+     {
+      "index": 0,
+      "kind": "IGNORE",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     },
+     {
+      "index": 1,
+      "kind": "NAME",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     },
+     {
+      "index": 2,
+      "kind": "LESSON",
+      "date": "2026-09-02",
+      "pair": 2,
+      "confidence": 0.9
+     },
+     {
+      "index": 3,
+      "kind": "LESSON",
+      "date": "2026-09-09",
+      "pair": 2,
+      "confidence": 0.9
+     },
+     {
+      "index": 4,
+      "kind": "LESSON",
+      "date": "2026-09-16",
+      "pair": 2,
+      "confidence": 0.9
+     },
+     {
+      "index": 5,
+      "kind": "CONTROL_PERIOD",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     },
+     {
+      "index": 6,
+      "kind": "AVERAGE",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     }
+    ],
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/columns/*/index",
+     "equals": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "path": "/columns/*/kind",
+     "equals": [
+      "IGNORE",
+      "NAME",
+      "LESSON",
+      "LESSON",
+      "LESSON",
+      "CONTROL_PERIOD",
+      "AVERAGE"
+     ]
+    },
+    {
+     "path": "/columns/*/date",
+     "equals": [
+      null,
+      null,
+      "2026-09-02",
+      "2026-09-09",
+      "2026-09-16",
+      null,
+      null
+     ]
+    },
+    {
+     "path": "/columns/*/pair",
+     "equals": [
+      null,
+      null,
+      2,
+      2,
+      2,
+      null,
+      null
+     ]
+    },
+    {
+     "path": "/columns/*/confidence",
+     "range": [
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "id": "two-lessons-a-day",
+   "input": {
+    "columns": [
+     {
+      "index": 0,
+      "header": "ПІБ",
+      "filled": 26,
+      "values": [
+       "[S1]",
+       "[S2]",
+       "[S3]",
+       "[S4]"
+      ]
+     },
+     {
+      "index": 1,
+      "header": "07.10",
+      "filled": 25,
+      "values": [
+       "10",
+       "н",
+       "8"
+      ]
+     },
+     {
+      "index": 2,
+      "header": "07.10 (2)",
+      "filled": 24,
+      "values": [
+       "11",
+       "9",
+       "н"
+      ]
+     },
+     {
+      "index": 3,
+      "header": "14.10",
+      "filled": 26,
+      "values": [
+       "7",
+       "12",
+       ""
+      ]
+     },
+     {
+      "index": 4,
+      "header": "14.10",
+      "filled": 20,
+      "values": [
+       "",
+       "10",
+       "9"
+      ]
+     }
+    ],
+    "lessons": [
+     {
+      "date": "2026-10-07",
+      "pair": 1
+     },
+     {
+      "date": "2026-10-07",
+      "pair": 3
+     },
+     {
+      "date": "2026-10-14",
+      "pair": 2
+     },
+     {
+      "date": "2026-10-14",
+      "pair": 4
+     }
+    ]
+   },
+   "reference": {
+    "columns": [
+     {
+      "index": 0,
+      "kind": "NAME",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     },
+     {
+      "index": 1,
+      "kind": "LESSON",
+      "date": "2026-10-07",
+      "pair": 1,
+      "confidence": 0.9
+     },
+     {
+      "index": 2,
+      "kind": "LESSON",
+      "date": "2026-10-07",
+      "pair": 3,
+      "confidence": 0.9
+     },
+     {
+      "index": 3,
+      "kind": "LESSON",
+      "date": "2026-10-14",
+      "pair": 2,
+      "confidence": 0.9
+     },
+     {
+      "index": 4,
+      "kind": "LESSON",
+      "date": "2026-10-14",
+      "pair": 4,
+      "confidence": 0.9
+     }
+    ],
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/columns/*/index",
+     "equals": [
+      0,
+      1,
+      2,
+      3,
+      4
+     ]
+    },
+    {
+     "path": "/columns/*/kind",
+     "equals": [
+      "NAME",
+      "LESSON",
+      "LESSON",
+      "LESSON",
+      "LESSON"
+     ]
+    },
+    {
+     "path": "/columns/*/date",
+     "equals": [
+      null,
+      "2026-10-07",
+      "2026-10-07",
+      "2026-10-14",
+      "2026-10-14"
+     ]
+    },
+    {
+     "path": "/columns/*/pair",
+     "equals": [
+      null,
+      1,
+      3,
+      2,
+      4
+     ]
+    },
+    {
+     "path": "/columns/*/confidence",
+     "range": [
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "id": "unmatched-date-semester-exam",
+   "input": {
+    "columns": [
+     {
+      "index": 0,
+      "header": "ПІБ",
+      "filled": 24,
+      "values": [
+       "[S1]",
+       "[S2]",
+       "[S3]",
+       "[S4]"
+      ]
+     },
+     {
+      "index": 1,
+      "header": "23.09",
+      "filled": 24,
+      "values": [
+       "5",
+       "4",
+       "4"
+      ]
+     },
+     {
+      "index": 2,
+      "header": "30.09",
+      "filled": 18,
+      "values": [
+       "4",
+       "н",
+       "5"
+      ]
+     },
+     {
+      "index": 3,
+      "header": "Сем.",
+      "filled": 24,
+      "values": [
+       "4",
+       "4",
+       "5"
+      ]
+     },
+     {
+      "index": 4,
+      "header": "Екз",
+      "filled": 24,
+      "values": [
+       "5",
+       "4",
+       "4"
+      ]
+     }
+    ],
+    "lessons": [
+     {
+      "date": "2026-09-23",
+      "pair": 3
+     },
+     {
+      "date": "2026-10-07",
+      "pair": 3
+     }
+    ]
+   },
+   "reference": {
+    "columns": [
+     {
+      "index": 0,
+      "kind": "NAME",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     },
+     {
+      "index": 1,
+      "kind": "LESSON",
+      "date": "2026-09-23",
+      "pair": 3,
+      "confidence": 0.9
+     },
+     {
+      "index": 2,
+      "kind": "LESSON",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     },
+     {
+      "index": 3,
+      "kind": "SEMESTER",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     },
+     {
+      "index": 4,
+      "kind": "EXAM",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     }
+    ],
+    "warnings": [
+     "Стовпець 30.09 не відповідає жодному заняттю."
+    ]
+   },
+   "checks": [
+    {
+     "path": "/columns/*/index",
+     "equals": [
+      0,
+      1,
+      2,
+      3,
+      4
+     ]
+    },
+    {
+     "path": "/columns/*/kind",
+     "equals": [
+      "NAME",
+      "LESSON",
+      "LESSON",
+      "SEMESTER",
+      "EXAM"
+     ]
+    },
+    {
+     "path": "/columns/*/date",
+     "equals": [
+      null,
+      "2026-09-23",
+      null,
+      null,
+      null
+     ]
+    },
+    {
+     "path": "/columns/*/pair",
+     "equals": [
+      null,
+      3,
+      null,
+      null,
+      null
+     ]
+    },
+    {
+     "path": "/columns/*/confidence",
+     "range": [
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "id": "header-formats",
+   "input": {
+    "columns": [
+     {
+      "index": 0,
+      "header": "Студент",
+      "filled": 22,
+      "values": [
+       "[S1]",
+       "[S2]",
+       "[S3]",
+       "[S4]"
+      ]
+     },
+     {
+      "index": 1,
+      "header": "5/11",
+      "filled": 21,
+      "values": [
+       "4",
+       "5",
+       "нб"
+      ]
+     },
+     {
+      "index": 2,
+      "header": "12.XI",
+      "filled": 22,
+      "values": [
+       "3",
+       "4",
+       "5"
+      ]
+     },
+     {
+      "index": 3,
+      "header": "19 лист.",
+      "filled": 20,
+      "values": [
+       "5",
+       "",
+       "4"
+      ]
+     }
+    ],
+    "lessons": [
+     {
+      "date": "2026-11-05",
+      "pair": 1
+     },
+     {
+      "date": "2026-11-12",
+      "pair": 1
+     },
+     {
+      "date": "2026-11-19",
+      "pair": 1
+     }
+    ]
+   },
+   "reference": {
+    "columns": [
+     {
+      "index": 0,
+      "kind": "NAME",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     },
+     {
+      "index": 1,
+      "kind": "LESSON",
+      "date": "2026-11-05",
+      "pair": 1,
+      "confidence": 0.9
+     },
+     {
+      "index": 2,
+      "kind": "LESSON",
+      "date": "2026-11-12",
+      "pair": 1,
+      "confidence": 0.9
+     },
+     {
+      "index": 3,
+      "kind": "LESSON",
+      "date": "2026-11-19",
+      "pair": 1,
+      "confidence": 0.9
+     }
+    ],
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/columns/*/index",
+     "equals": [
+      0,
+      1,
+      2,
+      3
+     ]
+    },
+    {
+     "path": "/columns/*/kind",
+     "equals": [
+      "NAME",
+      "LESSON",
+      "LESSON",
+      "LESSON"
+     ]
+    },
+    {
+     "path": "/columns/*/date",
+     "equals": [
+      null,
+      "2026-11-05",
+      "2026-11-12",
+      "2026-11-19"
+     ]
+    },
+    {
+     "path": "/columns/*/pair",
+     "equals": [
+      null,
+      1,
+      1,
+      1
+     ]
+    },
+    {
+     "path": "/columns/*/confidence",
+     "range": [
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "id": "credit-empty-and-notes",
+   "input": {
+    "columns": [
+     {
+      "index": 0,
+      "header": "№",
+      "filled": 20,
+      "values": [
+       "1",
+       "2",
+       "3"
+      ]
+     },
+     {
+      "index": 1,
+      "header": "ПІБ",
+      "filled": 20,
+      "values": [
+       "[S1]",
+       "[S2]",
+       "[S3]",
+       "[S4]"
+      ]
+     },
+     {
+      "index": 2,
+      "header": "",
+      "filled": 0,
+      "values": [
+       "",
+       "",
+       ""
+      ]
+     },
+     {
+      "index": 3,
+      "header": "03.12",
+      "filled": 19,
+      "values": [
+       "зар.",
+       "зар.",
+       "н"
+      ]
+     },
+     {
+      "index": 4,
+      "header": "Залік",
+      "filled": 20,
+      "values": [
+       "зар.",
+       "зар.",
+       "незар."
+      ]
+     },
+     {
+      "index": 5,
+      "header": "Примітка",
+      "filled": 3,
+      "values": [
+       "перездача",
+       "",
+       ""
+      ]
+     }
+    ],
+    "lessons": [
+     {
+      "date": "2026-12-03",
+      "pair": 4
+     }
+    ]
+   },
+   "reference": {
+    "columns": [
+     {
+      "index": 0,
+      "kind": "IGNORE",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     },
+     {
+      "index": 1,
+      "kind": "NAME",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     },
+     {
+      "index": 2,
+      "kind": "IGNORE",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     },
+     {
+      "index": 3,
+      "kind": "LESSON",
+      "date": "2026-12-03",
+      "pair": 4,
+      "confidence": 0.9
+     },
+     {
+      "index": 4,
+      "kind": "EXAM",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     },
+     {
+      "index": 5,
+      "kind": "IGNORE",
+      "date": null,
+      "pair": null,
+      "confidence": 0.9
+     }
+    ],
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/columns/*/index",
+     "equals": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+     ]
+    },
+    {
+     "path": "/columns/*/kind",
+     "equals": [
+      "IGNORE",
+      "NAME",
+      "IGNORE",
+      "LESSON",
+      "EXAM",
+      "IGNORE"
+     ]
+    },
+    {
+     "path": "/columns/*/date",
+     "equals": [
+      null,
+      null,
+      null,
+      "2026-12-03",
+      null,
+      null
+     ]
+    },
+    {
+     "path": "/columns/*/pair",
+     "equals": [
+      null,
+      null,
+      null,
+      4,
+      null,
+      null
+     ]
+    },
+    {
+     "path": "/columns/*/confidence",
+     "range": [
+      0,
+      1
+     ]
+    }
+   ]
+  }
+ ]
+}

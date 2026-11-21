@@ -3,6 +3,7 @@ package ua.vtc.rozklad.importer.ai;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -113,27 +114,49 @@ public class AiExtractionService {
         return complete(AiCall.of(purpose, instruction, schema), type);
     }
 
-    /** A text call with its own system prompt, model, effort and token cap ({@code null} = configuration). */
+    /**
+     * A text call with its own system prompt, model, effort and token cap. Each setting comes from the first source
+     * that has it: {@code app.ai.purposes.<PURPOSE>} (D-F4, chosen by the eval), the call (the purpose's spec), then
+     * {@code app.ai.model-text}, {@code effort-text} and {@code max-tokens}.
+     */
     public <T> AiResult<T> complete(AiCall call, Class<T> type) {
         ensureCanCall(call.purpose());
-        String model = call.model() == null || call.model().isBlank() ? properties.modelText() : call.model();
-        String effort = call.effort() == null || call.effort().isBlank() ? properties.effortText() : call.effort();
-        long maxTokens = call.maxTokens() == null ? properties.maxTokens() : call.maxTokens();
+        Optional<AiProperties.PurposeSettings> configured = properties.purpose(call.purpose());
+        String model = first(configured.map(AiProperties.PurposeSettings::model).orElse(null), call.model(),
+                properties.modelText());
+        String effort = first(configured.map(AiProperties.PurposeSettings::effort).orElse(null), call.effort(),
+                properties.effortText());
+        long maxTokens = configured.map(AiProperties.PurposeSettings::maxTokens)
+                .or(() -> Optional.ofNullable(call.maxTokens()))
+                .orElse(properties.maxTokens());
         String system = call.system() == null || call.system().isBlank() ? AiPrompts.SYSTEM : call.system();
         AiRequest request = new AiRequest(call.purpose(), model, system, List.of(), call.instruction(), call.schema(),
-                maxTokens, effort);
+                maxTokens, effort, properties.serverFallback(model));
         return send(request, model, type, null, true);
+    }
+
+    private static String first(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        throw new IllegalStateException("No AI model setting configured");
     }
 
     private <T> AiResult<T> call(AiPurpose purpose, List<AiDocument> documents, String instruction,
                                  Map<String, Object> schema, Class<T> type, UUID jobId) {
         ensureCanCall(purpose);
         boolean vision = purpose.vision() && !documents.isEmpty();
-        String model = vision ? properties.modelVision() : properties.modelText();
-        String effort = vision ? properties.effortVision() : properties.effortText();
+        Optional<AiProperties.PurposeSettings> configured = properties.purpose(purpose);
+        String model = first(configured.map(AiProperties.PurposeSettings::model).orElse(null),
+                vision ? properties.modelVision() : properties.modelText());
+        String effort = first(configured.map(AiProperties.PurposeSettings::effort).orElse(null),
+                vision ? properties.effortVision() : properties.effortText());
+        long maxTokens = configured.map(AiProperties.PurposeSettings::maxTokens).orElse(properties.maxTokens());
         List<AiDocument> prepared = documents.stream().map(AiDocumentPreparer::prepare).toList();
         AiRequest request = new AiRequest(purpose, model, AiPrompts.SYSTEM, prepared, instruction, schema,
-                properties.maxTokens(), effort);
+                maxTokens, effort, properties.serverFallback(model));
         return send(request, model, type, jobId, false);
     }
 
@@ -151,6 +174,11 @@ public class AiExtractionService {
                 record(purpose, provider, answeredBy, response, AiUsageRecord.Outcome.TRUNCATED, jobId);
                 throw new AiExtractionException("Відповідь моделі обрізано через ліміт токенів — документ завеликий "
                         + "для одного запиту. Розділіть його на частини.");
+            }
+            case UNEXPECTED -> {
+                record(purpose, provider, answeredBy, response, AiUsageRecord.Outcome.INVALID, jobId);
+                log.warn("AI {} stopped without an answer to read", purpose);
+                throw new AiExtractionException("Модель не завершила відповідь. Спробуйте ще раз.");
             }
             case COMPLETE -> {
                 // далі розбір JSON
@@ -181,6 +209,6 @@ public class AiExtractionService {
 
     private AiCallInfo record(AiPurpose purpose, AiProvider provider, String model, AiResponse response,
                               AiUsageRecord.Outcome outcome, UUID jobId) {
-        return usage.record(purpose, provider, model, response.inputTokens(), response.outputTokens(), outcome, jobId);
+        return usage.record(purpose, provider, model, response, outcome, jobId);
     }
 }

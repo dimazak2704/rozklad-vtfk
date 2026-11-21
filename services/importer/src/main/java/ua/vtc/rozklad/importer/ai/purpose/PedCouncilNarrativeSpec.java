@@ -16,21 +16,9 @@ import ua.vtc.rozklad.importer.ai.AiPurpose;
 @Component
 public class PedCouncilNarrativeSpec implements AssistPurposeSpec {
 
-    static final String PROMPT = """
-            Це знеособлені підсумки семестру (успішність, якість знань, пропуски, борги за групами й курсами;
-            кількості менші за 3 показано як «<3») для звіту на педагогічну раду коледжу. Напиши текст офіційно-діловим
-            стилем: sections — розділи у логічному порядку (title — назва розділу, text — один-два абзаци з цифрами з вхідних
-            даних); summary — висновок у двох-трьох реченнях. Не називай студентів навіть псевдонімами і не вигадуй цифр.
-            """;
-
     @Override
     public AiPurpose purpose() {
         return AiPurpose.PED_COUNCIL_NARRATIVE;
-    }
-
-    @Override
-    public String prompt() {
-        return PROMPT;
     }
 
     @Override

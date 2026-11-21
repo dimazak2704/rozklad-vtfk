@@ -1,0 +1,551 @@
+{
+ "purpose": "REPORT_INTENT",
+ "cases": [
+  {
+   "id": "statement-semester",
+   "input": {
+    "query": "відомість 4КІ1 за перший семестр",
+    "today": "2026-11-20",
+    "reports": [
+     {
+      "code": "GROUP_ROSTER",
+      "title": "Список групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "GRADE_STATEMENT",
+      "title": "Зведена відомість успішності групи за семестр",
+      "params": [
+       "groupCode",
+       "semester"
+      ]
+     },
+     {
+      "code": "ATTENDANCE_REPORT",
+      "title": "Звіт про пропуски занять групи за період",
+      "params": [
+       "groupCode",
+       "from",
+       "to"
+      ]
+     },
+     {
+      "code": "DEBT_LIST",
+      "title": "Перелік академічних заборгованостей групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "PED_COUNCIL_REPORT",
+      "title": "Звіт на педагогічну раду за семестр",
+      "params": [
+       "semester"
+      ]
+     },
+     {
+      "code": "STUDENT_CERTIFICATE",
+      "title": "Довідка з місця навчання",
+      "params": []
+     }
+    ]
+   },
+   "reference": {
+    "reportCode": "GRADE_STATEMENT",
+    "params": {
+     "groupCode": "4КІ1",
+     "from": null,
+     "to": null,
+     "semester": 1
+    },
+    "alternatives": [],
+    "clarification": null
+   },
+   "checks": [
+    {
+     "path": "/reportCode",
+     "equals": "GRADE_STATEMENT"
+    },
+    {
+     "path": "/params/groupCode",
+     "equals": "4КІ1"
+    },
+    {
+     "path": "/params/semester",
+     "equals": 1
+    },
+    {
+     "path": "/params/from",
+     "equals": null
+    },
+    {
+     "path": "/params/to",
+     "equals": null
+    },
+    {
+     "path": "/alternatives",
+     "notContains": [
+      "GRADE_STATEMENT"
+     ],
+     "maxSize": 3
+    }
+   ]
+  },
+  {
+   "id": "attendance-month",
+   "input": {
+    "query": "пропуски 4кі2 за жовтень",
+    "today": "2026-11-20",
+    "reports": [
+     {
+      "code": "GROUP_ROSTER",
+      "title": "Список групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "GRADE_STATEMENT",
+      "title": "Зведена відомість успішності групи за семестр",
+      "params": [
+       "groupCode",
+       "semester"
+      ]
+     },
+     {
+      "code": "ATTENDANCE_REPORT",
+      "title": "Звіт про пропуски занять групи за період",
+      "params": [
+       "groupCode",
+       "from",
+       "to"
+      ]
+     },
+     {
+      "code": "DEBT_LIST",
+      "title": "Перелік академічних заборгованостей групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "PED_COUNCIL_REPORT",
+      "title": "Звіт на педагогічну раду за семестр",
+      "params": [
+       "semester"
+      ]
+     },
+     {
+      "code": "STUDENT_CERTIFICATE",
+      "title": "Довідка з місця навчання",
+      "params": []
+     }
+    ]
+   },
+   "reference": {
+    "reportCode": "ATTENDANCE_REPORT",
+    "params": {
+     "groupCode": "4КІ2",
+     "from": "2026-10-01",
+     "to": "2026-10-31",
+     "semester": null
+    },
+    "alternatives": [],
+    "clarification": null
+   },
+   "checks": [
+    {
+     "path": "/reportCode",
+     "equals": "ATTENDANCE_REPORT"
+    },
+    {
+     "path": "/params/groupCode",
+     "equals": "4КІ2"
+    },
+    {
+     "path": "/params/from",
+     "equals": "2026-10-01"
+    },
+    {
+     "path": "/params/to",
+     "equals": "2026-10-31"
+    },
+    {
+     "path": "/params/semester",
+     "equals": null
+    }
+   ]
+  },
+  {
+   "id": "roster",
+   "input": {
+    "query": "список студентів 3КІ1",
+    "today": "2026-11-20",
+    "reports": [
+     {
+      "code": "GROUP_ROSTER",
+      "title": "Список групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "GRADE_STATEMENT",
+      "title": "Зведена відомість успішності групи за семестр",
+      "params": [
+       "groupCode",
+       "semester"
+      ]
+     },
+     {
+      "code": "ATTENDANCE_REPORT",
+      "title": "Звіт про пропуски занять групи за період",
+      "params": [
+       "groupCode",
+       "from",
+       "to"
+      ]
+     },
+     {
+      "code": "DEBT_LIST",
+      "title": "Перелік академічних заборгованостей групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "PED_COUNCIL_REPORT",
+      "title": "Звіт на педагогічну раду за семестр",
+      "params": [
+       "semester"
+      ]
+     },
+     {
+      "code": "STUDENT_CERTIFICATE",
+      "title": "Довідка з місця навчання",
+      "params": []
+     }
+    ]
+   },
+   "reference": {
+    "reportCode": "GROUP_ROSTER",
+    "params": {
+     "groupCode": "3КІ1",
+     "from": null,
+     "to": null,
+     "semester": null
+    },
+    "alternatives": [],
+    "clarification": null
+   },
+   "checks": [
+    {
+     "path": "/reportCode",
+     "equals": "GROUP_ROSTER"
+    },
+    {
+     "path": "/params/groupCode",
+     "equals": "3КІ1"
+    }
+   ]
+  },
+  {
+   "id": "debts",
+   "input": {
+    "query": "хто з 4КІ1 має борги",
+    "today": "2026-11-20",
+    "reports": [
+     {
+      "code": "GROUP_ROSTER",
+      "title": "Список групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "GRADE_STATEMENT",
+      "title": "Зведена відомість успішності групи за семестр",
+      "params": [
+       "groupCode",
+       "semester"
+      ]
+     },
+     {
+      "code": "ATTENDANCE_REPORT",
+      "title": "Звіт про пропуски занять групи за період",
+      "params": [
+       "groupCode",
+       "from",
+       "to"
+      ]
+     },
+     {
+      "code": "DEBT_LIST",
+      "title": "Перелік академічних заборгованостей групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "PED_COUNCIL_REPORT",
+      "title": "Звіт на педагогічну раду за семестр",
+      "params": [
+       "semester"
+      ]
+     },
+     {
+      "code": "STUDENT_CERTIFICATE",
+      "title": "Довідка з місця навчання",
+      "params": []
+     }
+    ]
+   },
+   "reference": {
+    "reportCode": "DEBT_LIST",
+    "params": {
+     "groupCode": "4КІ1",
+     "from": null,
+     "to": null,
+     "semester": null
+    },
+    "alternatives": [],
+    "clarification": null
+   },
+   "checks": [
+    {
+     "path": "/reportCode",
+     "equals": "DEBT_LIST"
+    },
+    {
+     "path": "/params/groupCode",
+     "equals": "4КІ1"
+    }
+   ]
+  },
+  {
+   "id": "not-in-catalogue",
+   "input": {
+    "query": "розклад дзвінків на суботу",
+    "today": "2026-11-20",
+    "reports": [
+     {
+      "code": "GROUP_ROSTER",
+      "title": "Список групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "GRADE_STATEMENT",
+      "title": "Зведена відомість успішності групи за семестр",
+      "params": [
+       "groupCode",
+       "semester"
+      ]
+     },
+     {
+      "code": "ATTENDANCE_REPORT",
+      "title": "Звіт про пропуски занять групи за період",
+      "params": [
+       "groupCode",
+       "from",
+       "to"
+      ]
+     },
+     {
+      "code": "DEBT_LIST",
+      "title": "Перелік академічних заборгованостей групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "PED_COUNCIL_REPORT",
+      "title": "Звіт на педагогічну раду за семестр",
+      "params": [
+       "semester"
+      ]
+     },
+     {
+      "code": "STUDENT_CERTIFICATE",
+      "title": "Довідка з місця навчання",
+      "params": []
+     }
+    ]
+   },
+   "reference": {
+    "reportCode": null,
+    "params": {
+     "groupCode": null,
+     "from": null,
+     "to": null,
+     "semester": null
+    },
+    "alternatives": [],
+    "clarification": "У каталозі немає такого документа."
+   },
+   "checks": [
+    {
+     "path": "/reportCode",
+     "equals": null
+    },
+    {
+     "path": "/alternatives",
+     "maxSize": 3
+    }
+   ]
+  },
+  {
+   "id": "ped-council-spring",
+   "input": {
+    "query": "звіт для педради за весняний семестр",
+    "today": "2026-11-20",
+    "reports": [
+     {
+      "code": "GROUP_ROSTER",
+      "title": "Список групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "GRADE_STATEMENT",
+      "title": "Зведена відомість успішності групи за семестр",
+      "params": [
+       "groupCode",
+       "semester"
+      ]
+     },
+     {
+      "code": "ATTENDANCE_REPORT",
+      "title": "Звіт про пропуски занять групи за період",
+      "params": [
+       "groupCode",
+       "from",
+       "to"
+      ]
+     },
+     {
+      "code": "DEBT_LIST",
+      "title": "Перелік академічних заборгованостей групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "PED_COUNCIL_REPORT",
+      "title": "Звіт на педагогічну раду за семестр",
+      "params": [
+       "semester"
+      ]
+     },
+     {
+      "code": "STUDENT_CERTIFICATE",
+      "title": "Довідка з місця навчання",
+      "params": []
+     }
+    ]
+   },
+   "reference": {
+    "reportCode": "PED_COUNCIL_REPORT",
+    "params": {
+     "groupCode": null,
+     "from": null,
+     "to": null,
+     "semester": 2
+    },
+    "alternatives": [],
+    "clarification": null
+   },
+   "checks": [
+    {
+     "path": "/reportCode",
+     "equals": "PED_COUNCIL_REPORT"
+    },
+    {
+     "path": "/params/semester",
+     "equals": 2
+    },
+    {
+     "path": "/params/groupCode",
+     "equals": null
+    }
+   ]
+  },
+  {
+   "id": "certificate",
+   "input": {
+    "query": "довідка з місця навчання для студента",
+    "today": "2026-11-20",
+    "reports": [
+     {
+      "code": "GROUP_ROSTER",
+      "title": "Список групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "GRADE_STATEMENT",
+      "title": "Зведена відомість успішності групи за семестр",
+      "params": [
+       "groupCode",
+       "semester"
+      ]
+     },
+     {
+      "code": "ATTENDANCE_REPORT",
+      "title": "Звіт про пропуски занять групи за період",
+      "params": [
+       "groupCode",
+       "from",
+       "to"
+      ]
+     },
+     {
+      "code": "DEBT_LIST",
+      "title": "Перелік академічних заборгованостей групи",
+      "params": [
+       "groupCode"
+      ]
+     },
+     {
+      "code": "PED_COUNCIL_REPORT",
+      "title": "Звіт на педагогічну раду за семестр",
+      "params": [
+       "semester"
+      ]
+     },
+     {
+      "code": "STUDENT_CERTIFICATE",
+      "title": "Довідка з місця навчання",
+      "params": []
+     }
+    ]
+   },
+   "reference": {
+    "reportCode": "STUDENT_CERTIFICATE",
+    "params": {
+     "groupCode": null,
+     "from": null,
+     "to": null,
+     "semester": null
+    },
+    "alternatives": [],
+    "clarification": null
+   },
+   "checks": [
+    {
+     "path": "/reportCode",
+     "equals": "STUDENT_CERTIFICATE"
+    },
+    {
+     "path": "/params/groupCode",
+     "equals": null
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,467 @@
+{
+ "purpose": "PROGRAM_TOPICS",
+ "cases": [
+  {
+   "id": "numbered-with-total",
+   "input": {
+    "discipline": "Бази даних",
+    "text": "Тема 1. Вступ до баз даних\t2\nТема 2. Реляційна модель даних\t4\nТема 3. Мова SQL: вибірка даних\t6\nТема 4. Індекси і транзакції\t4\nТема 5. Резервне копіювання\t2\nРазом\t18"
+   },
+   "reference": {
+    "topics": [
+     {
+      "number": "1",
+      "title": "Вступ до баз даних",
+      "hours": 2,
+      "kind": "LECTURE",
+      "section": null
+     },
+     {
+      "number": "2",
+      "title": "Реляційна модель даних",
+      "hours": 4,
+      "kind": "LECTURE",
+      "section": null
+     },
+     {
+      "number": "3",
+      "title": "Мова SQL: вибірка даних",
+      "hours": 6,
+      "kind": "LECTURE",
+      "section": null
+     },
+     {
+      "number": "4",
+      "title": "Індекси і транзакції",
+      "hours": 4,
+      "kind": "LECTURE",
+      "section": null
+     },
+     {
+      "number": "5",
+      "title": "Резервне копіювання",
+      "hours": 2,
+      "kind": "LECTURE",
+      "section": null
+     }
+    ],
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/topics",
+     "size": 5
+    },
+    {
+     "path": "/topics/*/hours",
+     "equals": [
+      2,
+      4,
+      6,
+      4,
+      2
+     ]
+    },
+    {
+     "path": "/topics/*/title",
+     "equals": [
+      "Вступ до баз даних",
+      "Реляційна модель даних",
+      "Мова SQL: вибірка даних",
+      "Індекси і транзакції",
+      "Резервне копіювання"
+     ]
+    },
+    {
+     "path": "/topics/*/number",
+     "equals": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sections",
+   "input": {
+    "discipline": "Бази даних",
+    "text": "Розділ 1. Основи SQL\n1.1 Оператор SELECT\t4\n1.2 Об'єднання таблиць\t4\nРозділ 2. Проєктування баз даних\n2.1 Нормалізація\t6\n2.2 ER-діаграми\t2\nУсього годин\t16"
+   },
+   "reference": {
+    "topics": [
+     {
+      "number": "1.1",
+      "title": "Оператор SELECT",
+      "hours": 4,
+      "kind": "LECTURE",
+      "section": "Основи SQL"
+     },
+     {
+      "number": "1.2",
+      "title": "Об'єднання таблиць",
+      "hours": 4,
+      "kind": "LECTURE",
+      "section": "Основи SQL"
+     },
+     {
+      "number": "2.1",
+      "title": "Нормалізація",
+      "hours": 6,
+      "kind": "LECTURE",
+      "section": "Проєктування баз даних"
+     },
+     {
+      "number": "2.2",
+      "title": "ER-діаграми",
+      "hours": 2,
+      "kind": "LECTURE",
+      "section": "Проєктування баз даних"
+     }
+    ],
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/topics",
+     "size": 4
+    },
+    {
+     "path": "/topics/*/hours",
+     "equals": [
+      4,
+      4,
+      6,
+      2
+     ]
+    },
+    {
+     "path": "/topics/*/title",
+     "equals": [
+      "Оператор SELECT",
+      "Об'єднання таблиць",
+      "Нормалізація",
+      "ER-діаграми"
+     ]
+    },
+    {
+     "path": "/topics/*/number",
+     "equals": [
+      "1.1",
+      "1.2",
+      "2.1",
+      "2.2"
+     ]
+    },
+    {
+     "path": "/topics/*/section",
+     "equals": [
+      "Основи SQL",
+      "Основи SQL",
+      "Проєктування баз даних",
+      "Проєктування баз даних"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "labs",
+   "input": {
+    "discipline": "Комп'ютерні мережі",
+    "text": "Перелік лабораторних робіт\nЛабораторна робота №1. Налаштування IP-адресації — 2 год.\nЛабораторна робота №2. Статична маршрутизація — 2 год.\nЛабораторна робота №3. Налаштування VLAN — 4 год.\nЛабораторна робота №4. Протокол OSPF — 4 год.\nРазом: 12 год."
+   },
+   "reference": {
+    "topics": [
+     {
+      "number": "1",
+      "title": "Налаштування IP-адресації",
+      "hours": 2,
+      "kind": "LAB",
+      "section": null
+     },
+     {
+      "number": "2",
+      "title": "Статична маршрутизація",
+      "hours": 2,
+      "kind": "LAB",
+      "section": null
+     },
+     {
+      "number": "3",
+      "title": "Налаштування VLAN",
+      "hours": 4,
+      "kind": "LAB",
+      "section": null
+     },
+     {
+      "number": "4",
+      "title": "Протокол OSPF",
+      "hours": 4,
+      "kind": "LAB",
+      "section": null
+     }
+    ],
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/topics",
+     "size": 4
+    },
+    {
+     "path": "/topics/*/hours",
+     "equals": [
+      2,
+      2,
+      4,
+      4
+     ]
+    },
+    {
+     "path": "/topics/*/title",
+     "equals": [
+      "Налаштування IP-адресації",
+      "Статична маршрутизація",
+      "Налаштування VLAN",
+      "Протокол OSPF"
+     ]
+    },
+    {
+     "path": "/topics/*/number",
+     "equals": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ]
+    },
+    {
+     "path": "/topics/*/kind",
+     "equals": [
+      "LAB",
+      "LAB",
+      "LAB",
+      "LAB"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "lectures-and-practice",
+   "input": {
+    "discipline": "Основи програмування",
+    "text": "Лекція 1. Поняття алгоритму (2 год)\nПрактичне заняття 1. Побудова блок-схем (2 год)\nЛекція 2. Змінні та типи даних (2 год)\nПрактичне заняття 2. Лінійні програми (4 год)\nСемінар. Порівняння мов програмування (2 год)"
+   },
+   "reference": {
+    "topics": [
+     {
+      "number": "1",
+      "title": "Поняття алгоритму",
+      "hours": 2,
+      "kind": "LECTURE",
+      "section": null
+     },
+     {
+      "number": "1",
+      "title": "Побудова блок-схем",
+      "hours": 2,
+      "kind": "PRACTICE",
+      "section": null
+     },
+     {
+      "number": "2",
+      "title": "Змінні та типи даних",
+      "hours": 2,
+      "kind": "LECTURE",
+      "section": null
+     },
+     {
+      "number": "2",
+      "title": "Лінійні програми",
+      "hours": 4,
+      "kind": "PRACTICE",
+      "section": null
+     },
+     {
+      "number": null,
+      "title": "Порівняння мов програмування",
+      "hours": 2,
+      "kind": "PRACTICE",
+      "section": null
+     }
+    ],
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/topics",
+     "size": 5
+    },
+    {
+     "path": "/topics/*/hours",
+     "equals": [
+      2,
+      2,
+      2,
+      4,
+      2
+     ]
+    },
+    {
+     "path": "/topics/*/title",
+     "equals": [
+      "Поняття алгоритму",
+      "Побудова блок-схем",
+      "Змінні та типи даних",
+      "Лінійні програми",
+      "Порівняння мов програмування"
+     ]
+    },
+    {
+     "path": "/topics/*/kind",
+     "equals": [
+      "LECTURE",
+      "PRACTICE",
+      "LECTURE",
+      "PRACTICE",
+      "PRACTICE"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "broken-table-text",
+   "input": {
+    "discipline": "Економіка підприємства",
+    "text": "№\nНазва теми\nГодин\n1\nВступ. Предмет і завдання\nдисципліни\n2\n2\nОсновні поняття\nекономіки\nпідприємства\n4\n3\nВиробничі ресурси\n4"
+   },
+   "reference": {
+    "topics": [
+     {
+      "number": "1",
+      "title": "Вступ. Предмет і завдання дисципліни",
+      "hours": 2,
+      "kind": "LECTURE",
+      "section": null
+     },
+     {
+      "number": "2",
+      "title": "Основні поняття економіки підприємства",
+      "hours": 4,
+      "kind": "LECTURE",
+      "section": null
+     },
+     {
+      "number": "3",
+      "title": "Виробничі ресурси",
+      "hours": 4,
+      "kind": "LECTURE",
+      "section": null
+     }
+    ],
+    "warnings": []
+   },
+   "checks": [
+    {
+     "path": "/topics",
+     "size": 3
+    },
+    {
+     "path": "/topics/*/hours",
+     "equals": [
+      2,
+      4,
+      4
+     ]
+    },
+    {
+     "path": "/topics/*/title",
+     "equals": [
+      "Вступ. Предмет і завдання дисципліни",
+      "Основні поняття економіки підприємства",
+      "Виробничі ресурси"
+     ]
+    },
+    {
+     "path": "/topics/*/number",
+     "equals": [
+      "1",
+      "2",
+      "3"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "missing-hours-self-study",
+   "input": {
+    "discipline": "Комп'ютерні мережі",
+    "text": "Тема 1. Класифікація комп'ютерних мереж — 2 год.\nТема 2. Мережеве обладнання (години уточнюються)\nСамостійна робота\nТема 3. Історія розвитку мереж — 4 год."
+   },
+   "reference": {
+    "topics": [
+     {
+      "number": "1",
+      "title": "Класифікація комп'ютерних мереж",
+      "hours": 2,
+      "kind": "LECTURE",
+      "section": null
+     },
+     {
+      "number": "2",
+      "title": "Мережеве обладнання",
+      "hours": null,
+      "kind": "LECTURE",
+      "section": null
+     },
+     {
+      "number": "3",
+      "title": "Історія розвитку мереж",
+      "hours": 4,
+      "kind": "SELF_STUDY",
+      "section": null
+     }
+    ],
+    "warnings": [
+     "Для теми 2 години не вказано."
+    ]
+   },
+   "checks": [
+    {
+     "path": "/topics",
+     "size": 3
+    },
+    {
+     "path": "/topics/*/hours",
+     "equals": [
+      2,
+      null,
+      4
+     ]
+    },
+    {
+     "path": "/topics/*/title",
+     "equals": [
+      "Класифікація комп'ютерних мереж",
+      "Мережеве обладнання",
+      "Історія розвитку мереж"
+     ]
+    },
+    {
+     "path": "/topics/*/number",
+     "equals": [
+      "1",
+      "2",
+      "3"
+     ]
+    },
+    {
+     "path": "/topics/2/kind",
+     "equals": "SELF_STUDY"
+    }
+   ]
+  }
+ ]
+}

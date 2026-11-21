@@ -22,23 +22,9 @@ import ua.vtc.rozklad.importer.ai.AiPurpose;
 @Component
 public class SheetsColumnAlignSpec implements AssistPurposeSpec {
 
-    static final String PROMPT = """
-            Це знеособлені заголовки стовпців журналу групи з Google Таблиць (зі статистикою значень) і список занять
-            за розкладом. Для кожного стовпця визнач kind: NAME — стовпець з іменами студентів; LESSON — оцінки чи пропуски
-            одного заняття; CONTROL_PERIOD — контрольний період (КП); SEMESTER — семестрова оцінка; EXAM — екзамен чи залік;
-            AVERAGE — середній бал; IGNORE — усе інше. Для LESSON вкажи date (YYYY-MM-DD) і pair (номер пари) заняття зі списку,
-            якому відповідає стовпець, інакше null. confidence — від 0 до 1. Не вигадуй дат, яких немає у списку занять.
-            Сумніви пиши у warnings.
-            """;
-
     @Override
     public AiPurpose purpose() {
         return AiPurpose.SHEETS_COLUMN_ALIGN;
-    }
-
-    @Override
-    public String prompt() {
-        return PROMPT;
     }
 
     @Override

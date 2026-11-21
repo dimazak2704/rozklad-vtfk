@@ -3,7 +3,7 @@ package ua.vtc.rozklad.importer.ai;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -38,9 +38,9 @@ class AiExtractionServiceTest {
         AiProperties properties = new AiProperties("", "fake", null, "claude-haiku-5-5", "claude-sonnet-5-5",
                 new BigDecimal("2.00"), Duration.ofSeconds(60), 2, "low", "medium", 16000,
                 Map.of(), new AiProperties.ModelPrice(BigDecimal.TEN, BigDecimal.TEN, null, null, null), null, false);
-        when(usage.record(any(), any(), any(), anyLong(), anyLong(), any(), any()))
-                .thenAnswer(call -> new AiCallInfo(call.getArgument(2), call.getArgument(3), call.getArgument(4),
-                        new BigDecimal("0.010000")));
+        when(usage.record(any(), any(), any(), any(AiResponse.class), any(), any()))
+                .thenAnswer(call -> new AiCallInfo(call.getArgument(2), call.<AiResponse>getArgument(3).inputTokens(),
+                        call.<AiResponse>getArgument(3).outputTokens(), new BigDecimal("0.010000")));
         service = new AiExtractionService(fake, usage, properties, JsonMapper.builder().build());
     }
 
@@ -59,7 +59,7 @@ class AiExtractionServiceTest {
         assertThat(request.effort()).isEqualTo("medium");
         assertThat(request.schema()).containsEntry("additionalProperties", false).containsKey("properties");
         assertThat(request.system()).contains("не вигадуй");
-        verify(usage).record(AiPurpose.ORDER_DOCUMENT, AiProvider.FAKE, FakeAiAdapter.MODEL, 1500, 400, AiUsageRecord.Outcome.SUCCESS, JOB);
+        verify(usage).record(eq(AiPurpose.ORDER_DOCUMENT), eq(AiProvider.FAKE), eq(FakeAiAdapter.MODEL), tokens(1500, 400), eq(AiUsageRecord.Outcome.SUCCESS), eq(JOB));
     }
 
     @Test
@@ -85,7 +85,7 @@ class AiExtractionServiceTest {
         assertThatThrownBy(() -> service.extractOrder(List.of(new AiDocument("image/png", image("png", 40, 30))), JOB))
                 .isInstanceOf(AiExtractionException.class)
                 .hasMessageContaining("відмовилася");
-        verify(usage).record(AiPurpose.ORDER_DOCUMENT, AiProvider.FAKE, "claude-sonnet-5-5", 1200, 0, AiUsageRecord.Outcome.REFUSED, JOB);
+        verify(usage).record(eq(AiPurpose.ORDER_DOCUMENT), eq(AiProvider.FAKE), eq("claude-sonnet-5-5"), tokens(1200, 0), eq(AiUsageRecord.Outcome.REFUSED), eq(JOB));
     }
 
     @Test
@@ -97,8 +97,8 @@ class AiExtractionServiceTest {
 
         assertThatThrownBy(() -> service.extractCurriculum(pdf, null, 7, JOB)).hasMessageContaining("обрізано");
         assertThatThrownBy(() -> service.extractCurriculum(pdf, null, 7, JOB)).hasMessageContaining("неочікуваному форматі");
-        verify(usage).record(eq(AiPurpose.CURRICULUM), eq(AiProvider.FAKE), eq("m"), eq(9000L), eq(16000L), eq(AiUsageRecord.Outcome.TRUNCATED), eq(JOB));
-        verify(usage).record(eq(AiPurpose.CURRICULUM), eq(AiProvider.FAKE), any(), eq(9000L), eq(100L), eq(AiUsageRecord.Outcome.INVALID), eq(JOB));
+        verify(usage).record(eq(AiPurpose.CURRICULUM), eq(AiProvider.FAKE), eq("m"), tokens(9000, 16000), eq(AiUsageRecord.Outcome.TRUNCATED), eq(JOB));
+        verify(usage).record(eq(AiPurpose.CURRICULUM), eq(AiProvider.FAKE), any(), tokens(9000, 100), eq(AiUsageRecord.Outcome.INVALID), eq(JOB));
     }
 
     @Test
@@ -108,7 +108,7 @@ class AiExtractionServiceTest {
         assertThatThrownBy(() -> service.extractProgramHours("текст", JOB)).isInstanceOf(AiBudgetExceededException.class)
                 .hasMessageContaining("$2.1").hasMessageContaining("$2");
         assertThat(fake.requests()).isEmpty();
-        verify(usage, never()).record(any(), any(), any(), anyLong(), anyLong(), any(), any());
+        verify(usage, never()).record(any(), any(), any(), any(AiResponse.class), any(), any());
     }
 
     @Test
@@ -136,14 +136,12 @@ class AiExtractionServiceTest {
         assertThat(request.model()).isEqualTo("claude-haiku-5-5");
         assertThat(request.effort()).isEqualTo("low");
         assertThat(request.maxTokens()).isEqualTo(16000);
-        verify(usage).record(AiPurpose.TEXT_DRAFT, AiProvider.FAKE, FakeAiAdapter.MODEL, 200, 30,
-                AiUsageRecord.Outcome.SUCCESS, null);
+        verify(usage).record(eq(AiPurpose.TEXT_DRAFT), eq(AiProvider.FAKE), eq(FakeAiAdapter.MODEL), tokens(200, 30), eq(AiUsageRecord.Outcome.SUCCESS), eq(null));
 
         assertThatThrownBy(() -> service.complete(AiPurpose.TEXT_DRAFT, "напиши", schema,
                 tools.jackson.databind.JsonNode.class))
                 .isInstanceOf(AiExtractionException.class).hasMessageContaining("неочікуваному форматі");
-        verify(usage).record(AiPurpose.TEXT_DRAFT, AiProvider.FAKE, FakeAiAdapter.MODEL, 200, 30,
-                AiUsageRecord.Outcome.INVALID, null);
+        verify(usage).record(eq(AiPurpose.TEXT_DRAFT), eq(AiProvider.FAKE), eq(FakeAiAdapter.MODEL), tokens(200, 30), eq(AiUsageRecord.Outcome.INVALID), eq(null));
     }
 
     @Test
@@ -159,6 +157,51 @@ class AiExtractionServiceTest {
         assertThat(request.model()).isEqualTo("claude-opus-5-5");
         assertThat(request.effort()).isEqualTo("high");
         assertThat(request.maxTokens()).isEqualTo(8000);
+    }
+
+    /** D-F4: the configured purpose settings win over the spec, the spec over the global text settings. */
+    @Test
+    void configuredPurposeSettingsWinAndPickTheServerFallback() {
+        AiProperties properties = new AiProperties("", "fake", null, "claude-haiku-5-5", "claude-sonnet-5-5",
+                new BigDecimal("2.00"), Duration.ofSeconds(60), 2, "low", "medium", 16000, Map.of(),
+                new AiProperties.ModelPrice(BigDecimal.TEN, BigDecimal.TEN, null, null, null), null, false,
+                Map.of(AiPurpose.TEXT_DRAFT, new AiProperties.PurposeSettings("claude-sonnet-5-5", "medium", null),
+                        AiPurpose.PROGRAM_TOPICS, new AiProperties.PurposeSettings(null, null, 4096L)),
+                null);
+        AiExtractionService configured = new AiExtractionService(fake, usage, properties, JsonMapper.builder().build());
+        Map<String, Object> schema = AiSchemas.object(AiSchemas.props("draft", AiSchemas.string()));
+        fake.reply(AiPurpose.TEXT_DRAFT, "{\"draft\":\"Текст\"}", 10, 10);
+        fake.reply(AiPurpose.PROGRAM_TOPICS, "{\"draft\":\"Текст\"}", 10, 10);
+        fake.reply(AiPurpose.NL_QUERY, "{\"draft\":\"Текст\"}", 10, 10);
+
+        configured.complete(new AiCall(AiPurpose.TEXT_DRAFT, "с", "т", schema, "claude-opus-5-5", "high", 8000L),
+                tools.jackson.databind.JsonNode.class);
+        configured.complete(new AiCall(AiPurpose.PROGRAM_TOPICS, "с", "т", schema, null, null, 8000L),
+                tools.jackson.databind.JsonNode.class);
+        configured.complete(AiPurpose.NL_QUERY, "т", schema, tools.jackson.databind.JsonNode.class);
+
+        AiRequest draft = fake.requests().get(0);
+        assertThat(draft.model()).isEqualTo("claude-sonnet-5-5");
+        assertThat(draft.effort()).isEqualTo("medium");
+        assertThat(draft.maxTokens()).as("not configured: the spec's cap").isEqualTo(8000);
+        assertThat(draft.serverFallback()).isTrue();
+        AiRequest topics = fake.requests().get(1);
+        assertThat(topics.model()).isEqualTo("claude-haiku-5-5");
+        assertThat(topics.effort()).isEqualTo("low");
+        assertThat(topics.maxTokens()).isEqualTo(4096);
+        assertThat(topics.serverFallback()).as("Haiku 5.5 has no server-side fallback").isFalse();
+        assertThat(fake.requests().get(2).model()).isEqualTo("claude-haiku-5-5");
+    }
+
+    @Test
+    void anotherStopReasonIsAFailureWithUsage() {
+        fake.reply(AiPurpose.TEXT_DRAFT, new AiResponse("", "claude-sonnet-5-5", 300, 20, AiResponse.Stop.UNEXPECTED));
+
+        assertThatThrownBy(() -> service.complete(AiPurpose.TEXT_DRAFT, "т",
+                AiSchemas.object(AiSchemas.props("draft", AiSchemas.string())), tools.jackson.databind.JsonNode.class))
+                .isInstanceOf(AiExtractionException.class).hasMessageContaining("не завершила");
+        verify(usage).record(eq(AiPurpose.TEXT_DRAFT), eq(AiProvider.FAKE), eq("claude-sonnet-5-5"), tokens(300, 20),
+                eq(AiUsageRecord.Outcome.INVALID), eq(null));
     }
 
     @Test
@@ -182,8 +225,12 @@ class AiExtractionServiceTest {
                 tools.jackson.databind.JsonNode.class);
 
         assertThat(result.value().get("draft").stringValue()).startsWith("Демо-ШІ");
-        verify(usage).record(AiPurpose.TEXT_DRAFT, AiProvider.DEMO, DemoAiAdapter.MODEL, 0, 0,
-                AiUsageRecord.Outcome.SUCCESS, null);
+        verify(usage).record(eq(AiPurpose.TEXT_DRAFT), eq(AiProvider.DEMO), eq(DemoAiAdapter.MODEL), tokens(0, 0), eq(AiUsageRecord.Outcome.SUCCESS), eq(null));
+    }
+
+    private static AiResponse tokens(long input, long output) {
+        return argThat(response -> response != null && response.inputTokens() == input
+                && response.outputTokens() == output);
     }
 
     @Test
@@ -246,7 +293,7 @@ class AiExtractionServiceTest {
         assertThatThrownBy(() -> service.extractCurriculum(List.of(new AiDocument(AiDocument.PDF, fakePdf)), null, 7, JOB))
                 .isInstanceOf(AiExtractionException.class).hasMessage(AiDocumentPreparer.DAMAGED_PDF);
         assertThat(fake.requests()).isEmpty();
-        verify(usage, never()).record(any(), any(), any(), anyLong(), anyLong(), any(), any());
+        verify(usage, never()).record(any(), any(), any(), any(AiResponse.class), any(), any());
     }
 
     static byte[] image(String format, int width, int height) {
