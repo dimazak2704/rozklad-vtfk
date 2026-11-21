@@ -11,7 +11,6 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 import ua.vtc.rozklad.core.contingent.ContingentQueries;
 import ua.vtc.rozklad.core.journal.AuditOp;
-import ua.vtc.rozklad.core.journal.GradebookRole;
 import ua.vtc.rozklad.core.journal.JournalChangeSource;
 import ua.vtc.rozklad.core.journal.JournalLabel;
 import ua.vtc.rozklad.core.journal.JournalLabelRepository;
@@ -107,10 +106,10 @@ public class StudentLabelService {
         audited(access, label, before, null, reason);
     }
 
-    /** The owner or ADMIN; the curator reads only (§11.2). */
+    /** The owner or ADMIN; the curator and a viewer read only (§11.2, D-F2). */
     private static void requireWriter(GradebookAccess access) {
         if (!access.manages()) {
-            throw JournalProblems.notOwner(access.role() == GradebookRole.CURATOR ? JournalAccess.READ_ONLY
+            throw JournalProblems.notOwner(access.readsOnly() ? JournalAccess.readOnlyDetail(access)
                     : JournalAccess.MANAGE_ONLY);
         }
     }

@@ -25,6 +25,7 @@ import ua.vtc.rozklad.core.contingent.GroupMember;
 import ua.vtc.rozklad.core.contingent.SubgroupSpan;
 import ua.vtc.rozklad.core.journal.ColumnKind;
 import ua.vtc.rozklad.core.journal.EntrySource;
+import ua.vtc.rozklad.core.journal.GradeScale;
 import ua.vtc.rozklad.core.journal.JournalChangeSource;
 import ua.vtc.rozklad.core.journal.JournalClientOp;
 import ua.vtc.rozklad.core.journal.JournalClientOpRepository;
@@ -73,6 +74,7 @@ public class EntryBatchService {
             JournalProblems.COLUMN_ORPHANED,
             "Пари вже немає в розкладі: перенесіть стовпець на іншу пару або видаліть його.",
             JournalProblems.COLUMN_HIDDEN, "Стовпець приховано.",
+            JournalProblems.OTHER_SUBGROUP, "Цю підгрупу веде інший викладач: ви вносите оцінки лише своїй підгрупі.",
             JournalProblems.PAIR_NOT_STARTED, "Пара ще не почалася: оцінки можна ставити з її початку.");
 
     private final JournalAccess journalAccess;
@@ -121,18 +123,19 @@ public class EntryBatchService {
     public EntryBatchResponse apply(UUID gradebookId, EntryBatchRequest request) {
         GradebookAccess access = journalAccess.resolveForCells(gradebookId);
         String reason = requireReason(access, request.reason());
-        journalAccess.lockForWrite(gradebookId);
-        return run(access, request.ops(), Boolean.TRUE.equals(request.atomic()), request.source(),
+        GradeScale scale = journalAccess.lockForCells(gradebookId).scale();
+        return run(access, scale, request.ops(), Boolean.TRUE.equals(request.atomic()), request.source(),
                 JournalChangeSource.of(request.source()), reason);
     }
 
     /**
      * A batch of an already resolved caller (a restore from the history goes through here too). A batch that
-     * changed a cell publishes one {@code JournalEntriesChanged} with {@code changeSource}.
+     * changed a cell publishes one {@code JournalEntriesChanged} with {@code changeSource}. The caller holds the
+     * gradebook's lock ({@link JournalAccess#lockForCells}) and passes the scale it read under it.
      */
-    EntryBatchResponse run(GradebookAccess access, List<EntryOp> ops, boolean atomic, EntrySource source,
-                           JournalChangeSource changeSource, String reason) {
-        Batch batch = load(access, ops);
+    EntryBatchResponse run(GradebookAccess access, GradeScale scale, List<EntryOp> ops, boolean atomic,
+                           EntrySource source, JournalChangeSource changeSource, String reason) {
+        Batch batch = load(access, ops, scale);
         List<EntryOpResult> results = new ArrayList<>(ops.size());
         Map<UUID, EntryOpResult> appliedNow = new HashMap<>();
         List<Applied> applied = new ArrayList<>();
@@ -210,7 +213,7 @@ public class EntryBatchService {
         return stripped;
     }
 
-    private Batch load(GradebookAccess access, List<EntryOp> ops) {
+    private Batch load(GradebookAccess access, List<EntryOp> ops, GradeScale scale) {
         Set<UUID> columnIds = ops.stream().map(EntryOp::getColumnId).collect(Collectors.toSet());
         Set<UUID> studentIds = ops.stream().map(EntryOp::getStudentId).collect(Collectors.toSet());
         Map<UUID, JournalColumn> columnById = columns.findAllByIdInAndGradebookId(columnIds, access.gradebookId())
@@ -220,7 +223,9 @@ public class EntryBatchService {
                 .forEach(entry -> cells.put(entry.getColumnId() + ":" + entry.getStudentId(), entry));
         List<GroupMember> members = contingent.members(access.groupId(), access.semesterStart(),
                 access.semesterEnd());
-        boolean subgroupColumns = columnById.values().stream().anyMatch(c -> c.getSubgroupNumber() > 0);
+        // підгрупи потрібні для стовпців підгруп і для викладача, що веде лише деякі підгрупи (D-F2)
+        boolean subgroupColumns = columnById.values().stream().anyMatch(c -> c.getSubgroupNumber() > 0)
+                || !access.writeSubgroups().isEmpty();
         List<SubgroupSpan> subgroups = subgroupColumns
                 ? contingent.subgroupAssignments(access.semesterId(), access.groupId()) : List.of();
         List<JournalMark> visibleMarks = access.teacherId() == null ? marks.findCollege()
@@ -251,7 +256,7 @@ public class EntryBatchService {
         BellTimes bells = columnById.values().stream().anyMatch(c -> c.getKind() == ColumnKind.LESSON)
                 ? time.bells(access) : BellTimes.none();
         return new Batch(columnById, cells, members, subgroups, markByCode, markById, cellLabels, done, bells,
-                time.now());
+                time.now(), scale);
     }
 
     private Outcome applyOne(GradebookAccess access, Batch batch, EntryOp op) {
@@ -267,6 +272,12 @@ public class EntryBatchService {
         if (readOnly != null) {
             String code = JournalProblems.READ_ONLY_ROLE.equals(readOnly) ? JournalProblems.NOT_OWNER : readOnly;
             return Outcome.rejected(op, code, READ_ONLY_DETAILS.get(readOnly));
+        }
+        if (!CellRules.inOwnSubgroups(op.getStudentId(), column, access.disciplineId(), access.writeSubgroups(),
+                batch.subgroups())) {
+            // власник лише деяких підгруп не пише студентів чужої підгрупи навіть у стовпці всієї групи (D-F2)
+            return Outcome.rejected(op, JournalProblems.OTHER_SUBGROUP,
+                    "Студент не у вашій підгрупі: ви ведете %s.".formatted(subgroupsText(access.writeSubgroups())));
         }
         if (!CellRules.inColumn(op.getStudentId(), column, access.disciplineId(), batch.members(),
                 batch.subgroups())) {
@@ -307,7 +318,7 @@ public class EntryBatchService {
         String overrideReason = values.overrideReason();
         if (op.has(OpField.GRADE)) {
             grade = op.getGrade();
-            String outOfScale = CellRules.gradeOutOfScale(grade, properties);
+            String outOfScale = CellRules.gradeOutOfScale(grade, batch.scale());
             if (outOfScale != null) {
                 return reject(op, JournalProblems.GRADE_OUT_OF_SCALE, outOfScale);
             }
@@ -386,6 +397,12 @@ public class EntryBatchService {
                 entry.getId(), before, after, changed);
     }
 
+    /** «підгрупу 2», «підгрупи 1, 3». */
+    static String subgroupsText(Set<Integer> numbers) {
+        String list = numbers.stream().sorted().map(String::valueOf).collect(Collectors.joining(", "));
+        return (numbers.size() == 1 ? "підгрупу " : "підгрупи ") + list;
+    }
+
     private static CellValues values(JournalEntry entry, Map<UUID, JournalMark> markById) {
         JournalMark mark = entry.getMarkId() == null ? null : markById.get(entry.getMarkId());
         return new CellValues(entry.getGrade(), mark == null ? null : mark.getCode(), entry.getComment(),
@@ -414,7 +431,7 @@ public class EntryBatchService {
     private record Batch(Map<UUID, JournalColumn> columns, Map<String, JournalEntry> cells, List<GroupMember> members,
                          List<SubgroupSpan> subgroups, Map<String, JournalMark> markByCode,
                          Map<UUID, JournalMark> markById, Map<UUID, JournalLabel> cellLabels,
-                         Map<UUID, GradebookEntryDto> done, BellTimes bells, Now now) {
+                         Map<UUID, GradebookEntryDto> done, BellTimes bells, Now now, GradeScale scale) {
     }
 
     /**

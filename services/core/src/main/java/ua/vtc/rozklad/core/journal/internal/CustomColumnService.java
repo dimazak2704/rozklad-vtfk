@@ -37,7 +37,8 @@ import ua.vtc.rozklad.core.shared.text.UkrainianText;
  * comes with phase 1b (§11.7). An own column stands at its date after the pairs of the day. Creating and changing
  * one is audited as CONFIG; deleting one that holds entries needs {@code withEntries=true} (409
  * {@code COLUMN_HAS_ENTRIES} otherwise) and is audited as DELETE_COLUMN with every cell it held. An orphaned LESSON
- * column may be deleted the same way. Every change bumps the gradebook's revision.
+ * column may be deleted the same way. Any column, a LESSON one too, may be tinted with a palette colour through the
+ * same update (OWNER-FEEDBACK §1.4). Every change bumps the gradebook's revision.
  */
 @Service
 public class CustomColumnService {
@@ -46,6 +47,7 @@ public class CustomColumnService {
     static final int CUSTOM_POSITION_BASE = 100;
     static final String KIND_NOT_SUPPORTED = "Стовпці контрольних періодів з’являться разом з їхнім розрахунком.";
     static final String NOT_CUSTOM = "Стовпці пар створює й змінює розклад.";
+    static final String LESSON_COLOUR_ONLY = "У стовпці пари змінюється лише колір: решту задає розклад.";
 
     private final JournalAccess journalAccess;
     private final JournalColumnRepository columns;
@@ -78,6 +80,7 @@ public class CustomColumnService {
         JournalColumn column = JournalColumn.custom(gradebookId, request.kind(), subgroup(request),
                 request.date(), position);
         describe(column, request, position);
+        paint(column, request.colour());
         columns.saveAndFlush(column);
         audit.write(gradebookId, AuditOp.CONFIG, access.actor(), access.accountId(), row -> row
                 .cell(column.getId(), null, null).change(null, describe(column)).reason(reason));
@@ -92,7 +95,7 @@ public class CustomColumnService {
         journalAccess.lockForWrite(gradebookId);
         JournalColumn column = find(gradebookId, columnId);
         if (column.getKind() == ColumnKind.LESSON) {
-            throw new BusinessRuleException(JournalProblems.COLUMN_NOT_CUSTOM, NOT_CUSTOM);
+            return paintLesson(access, column, request, reason);
         }
         checkVersion(column, request.version());
         if (request.kind() != column.getKind()) {
@@ -103,6 +106,7 @@ public class CustomColumnService {
         int position = column.getAnchorDate().equals(request.date()) ? column.getPosition()
                 : Math.max(CUSTOM_POSITION_BASE, columns.maxCustomPosition(gradebookId, request.date())) + 1;
         describe(column, request, position);
+        paint(column, request.colour());
         columns.flush();
         audit.write(gradebookId, AuditOp.CONFIG, access.actor(), access.accountId(), row -> row
                 .cell(column.getId(), null, null).change(before, describe(column)).reason(reason));
@@ -110,6 +114,37 @@ public class CustomColumnService {
         // the column's date or «counts in average» may move its cells' place in averages
         changed(access, column.getId(), held.stream().map(JournalEntry::getStudentId).toList());
         return dto(column, held.size());
+    }
+
+    /**
+     * The colour of a LESSON column: the only thing the owner changes in a pair's column. Any other field in the
+     * request is refused (400), {@code version} is required.
+     */
+    private GradebookColumnDto paintLesson(GradebookAccess access, JournalColumn column, ColumnRequest request,
+                                           String reason) {
+        FieldErrors errors = new FieldErrors();
+        if (request.kind() != ColumnKind.LESSON) {
+            errors.add("kind", "Вид стовпця не змінюється: створіть новий стовпець.");
+        }
+        if (request.title() != null || request.shortTitle() != null || request.labelId() != null
+                || request.countsInAverage() != null
+                || request.date() != null && !request.date().equals(column.date())
+                || request.subgroupNumber() != null && request.subgroupNumber() != column.getSubgroupNumber()) {
+            errors.add("colour", LESSON_COLOUR_ONLY);
+        }
+        if (request.version() == null) {
+            errors.add("version", "Вкажіть версію стовпця.");
+        }
+        validateColour(request.colour(), errors);
+        errors.throwIfAny();
+        checkVersion(column, request.version());
+        ObjectNode before = describe(column);
+        paint(column, request.colour());
+        columns.flush();
+        audit.write(access.gradebookId(), AuditOp.CONFIG, access.actor(), access.accountId(), row -> row
+                .cell(column.getId(), null, null).change(before, describe(column)).reason(reason));
+        changed(access, column.getId(), List.of());
+        return dto(column, (int) entries.countByColumnId(column.getId()));
     }
 
     /**
@@ -159,7 +194,13 @@ public class CustomColumnService {
 
     private void validate(GradebookAccess access, ColumnRequest request) {
         FieldErrors errors = new FieldErrors();
-        if (!access.semesterContains(request.date())) {
+        if (request.title() == null || request.title().isBlank()) {
+            errors.add("title", "Вкажіть назву стовпця.");
+        }
+        validateColour(request.colour(), errors);
+        if (request.date() == null) {
+            errors.add("date", "Вкажіть дату стовпця.");
+        } else if (!access.semesterContains(request.date())) {
             errors.add("date", "Дата має бути в межах семестру (%s – %s).".formatted(
                     UkrainianText.date(access.semesterStart()), UkrainianText.date(access.semesterEnd())));
         }
@@ -176,6 +217,19 @@ public class CustomColumnService {
             }
         }
         errors.throwIfAny();
+    }
+
+    private static void validateColour(String colour, FieldErrors errors) {
+        if (colour != null && !colour.isBlank() && !ColumnColours.known(colour.strip())) {
+            errors.add("colour", ColumnColours.UNKNOWN);
+        }
+    }
+
+    /** {@code null} keeps the colour, blank removes it, a token sets it. */
+    private static void paint(JournalColumn column, String colour) {
+        if (colour != null) {
+            column.paint(colour.isBlank() ? null : colour.strip());
+        }
     }
 
     private static void requireCustomKind(ColumnKind kind) {
@@ -207,7 +261,8 @@ public class CustomColumnService {
                 .put("pair", column.getSlotPair())
                 .put("subgroup", column.getSubgroupNumber())
                 .put("labelId", column.getLabelId() == null ? null : column.getLabelId().toString())
-                .put("countsInAverage", column.isCountsInAverage());
+                .put("countsInAverage", column.isCountsInAverage())
+                .put("colour", column.getColour());
     }
 
     private JournalColumn find(UUID gradebookId, UUID columnId) {
@@ -223,6 +278,6 @@ public class CustomColumnService {
         return new GradebookColumnDto(column.getId(), column.getKind(), column.getState(),
                 column.getSubgroupNumber(), column.date(), column.getSlotPair(), null, null, column.getTitle(),
                 column.getShortTitle(), column.getPosition(), null, null, column.getLabelId(),
-                column.isCountsInAverage(), true, null, entryCount, column.getVersion());
+                column.isCountsInAverage(), true, null, entryCount, column.getVersion(), column.getColour());
     }
 }

@@ -3,7 +3,6 @@ package ua.vtc.rozklad.core.journal.internal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -26,9 +25,12 @@ import ua.vtc.rozklad.core.journal.AuditOp;
 import ua.vtc.rozklad.core.journal.ColumnKind;
 import ua.vtc.rozklad.core.journal.ColumnState;
 import ua.vtc.rozklad.core.journal.EntrySource;
+import ua.vtc.rozklad.core.journal.GradeScale;
+import ua.vtc.rozklad.core.journal.GradeScaleSource;
 import ua.vtc.rozklad.core.journal.GradebookRole;
 import ua.vtc.rozklad.core.journal.JournalEntry;
 import ua.vtc.rozklad.core.journal.JournalStudentLabel;
+import ua.vtc.rozklad.core.journal.LessonLog;
 import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.LabelDto;
 import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.MarkDto;
 import ua.vtc.rozklad.core.timetable.LessonOrigin;
@@ -44,11 +46,14 @@ public final class GradebookDtos {
     private GradebookDtos() {
     }
 
-    /** A row of the gradebook list. {@code subgroups}: numbers of the subgroups in the columns (split ones). */
+    /**
+     * A row of the gradebook list. {@code subgroups}: numbers of the subgroups in the columns (split ones);
+     * {@code gradeScale}: the gradebook's effective scale (D-F1).
+     */
     public record GradebookSummaryDto(UUID id, UUID semesterId, GroupRef group, DisciplineRef discipline,
                                       List<TeacherRef> teachers, GradebookRole role, boolean split,
                                       List<Integer> subgroups, int studentCount, int columnCount, int orphanedCount,
-                                      Instant lastEntryAt, long revision) {
+                                      Instant lastEntryAt, long revision, GradeScale gradeScale) {
     }
 
     /** A student as the gradebook shows them: name parts, full and short name. */
@@ -87,13 +92,14 @@ public final class GradebookDtos {
     /**
      * A column. {@code writable}/{@code readOnlyReason}: whether the caller may write it now ({@code
      * PAIR_NOT_STARTED}, {@code COLUMN_ORPHANED}, {@code COLUMN_HIDDEN}, {@code READ_ONLY_ROLE},
-     * {@code SUBSTITUTE_EXPIRED}).
+     * {@code SUBSTITUTE_EXPIRED}, {@code OTHER_SUBGROUP}). {@code colour}: the palette token tinting the whole column
+     * ({@code null}: none).
      */
     public record GradebookColumnDto(UUID id, ColumnKind kind, ColumnState state, int subgroupNumber, LocalDate date,
                                      Integer pair, LocalTime startsAt, LocalTime endsAt, String title,
                                      String shortTitle, int position, LessonSnapshotDto lesson, SlotDto movedFrom,
                                      UUID labelId, boolean countsInAverage, boolean writable, String readOnlyReason,
-                                     int entryCount, long version) {
+                                     int entryCount, long version, String colour) {
     }
 
     /** A cell; {@code updatedBy}: who changed it last («Кренцін М.Д.», «Адміністратор»). */
@@ -117,21 +123,53 @@ public final class GradebookDtos {
         }
     }
 
-    /** The lesson log of a held pair (phase 1b): always empty in phase 1a. */
-    public record LessonLogDto(UUID columnId, String topicShort, String topicFull, LessonKind kind, Integer hours,
-                               long version) {
+    /**
+     * The lesson log of a LESSON column (D-F3): the pair's topic ({@code null}: cleared), its row version for the
+     * next PUT, who changed it last and when. 2-1a adds the kind, the hours and the program topic.
+     */
+    public record LessonLogDto(UUID columnId, String topic, long version, Instant updatedAt, String updatedBy) {
+
+        static LessonLogDto of(LessonLog log) {
+            return new LessonLogDto(log.getColumnId(), log.getTopic(), log.getVersion(), log.getUpdatedAt(),
+                    log.getUpdatedBy());
+        }
+    }
+
+    /** {@code PUT /api/me/journal/columns/{cid}/log}: {@code version} null = no log yet; blank topic clears it. */
+    public record LessonLogRequest(
+            @Size(max = LessonLog.TOPIC_MAX, message = "Тема пари — не більше 500 символів.") String topic,
+            Long version,
+            @Size(max = 500) String reason) {
+    }
+
+    /**
+     * The gradebook's grade scale in a read (D-F1): the scale with its bounds, where it comes from, whether the
+     * gradebook holds grades, whether the caller may change it now ({@code changeable}: the owner while there are
+     * no grades, ADMIN with a reason) and the gradebook's version for {@code PUT .../grade-scale}.
+     */
+    public record GradeScaleDto(GradeScale scale, int min, int max, GradeScaleSource source, boolean hasGrades,
+                                boolean changeable, long version) {
+    }
+
+    /** {@code PUT /api/me/journal/gradebooks/{id}/grade-scale}: {@code gradeScale} null = inherit the defaults. */
+    public record GradeScaleRequest(
+            GradeScale gradeScale,
+            @NotNull(message = "Вкажіть версію журналу.") Long version,
+            @Size(max = 500) String reason) {
     }
 
     /**
      * The whole gradebook in one read (ETag, §11.4). A substitute gets the students and its own columns only.
      * {@code hoursPerPair} (setting {@code accounting.hoursPerPair}) lets the client count absence hours of marks
-     * without their own hours, as {@code JournalQueries} does.
+     * without their own hours, as {@code JournalQueries} does. {@code log}: the topics of the LESSON columns
+     * (D-F3). {@code scale}: the grade scale (D-F1). {@code writeSubgroups}: the subgroups whose students the caller
+     * may write, empty = no limit (an owner of some subgroups only, D-F2).
      */
     public record GradebookDto(GradebookSummaryDto gradebook, List<GradebookStudentDto> students,
                                List<GradebookColumnDto> columns, List<GradebookEntryDto> entries,
                                List<LessonLogDto> log, List<MarkDto> marks, List<LabelDto> labels,
                                List<StudentLabelDto> studentLabels, boolean writeNeedsReason, long revision,
-                               int hoursPerPair) {
+                               int hoursPerPair, GradeScaleDto scale, List<Integer> writeSubgroups) {
     }
 
     /**
@@ -302,17 +340,23 @@ public final class GradebookDtos {
     public record EntryBatchResponse(long revision, List<EntryOpResult> results) {
     }
 
-    /** An own column (not LESSON). {@code version} on PUT; {@code reason} required for ADMIN. */
+    /**
+     * An own column, or the colour of any column. Own columns (not LESSON) need {@code title} and {@code date}; a
+     * LESSON column (PUT only) changes only its {@code colour} and needs {@code version}. {@code colour}: a palette
+     * token; absent ({@code null}) keeps the colour, blank removes it. {@code version} on PUT; {@code reason}
+     * required for ADMIN.
+     */
     public record ColumnRequest(
             @NotNull ColumnKind kind,
-            @NotBlank @Size(max = 100) String title,
+            @Size(max = 100) String title,
             @Size(max = 20) String shortTitle,
-            @NotNull LocalDate date,
+            LocalDate date,
             @Min(0) @Max(20) Integer subgroupNumber,
             UUID labelId,
             Boolean countsInAverage,
             Long version,
-            @Size(max = 500) String reason) {
+            @Size(max = 500) String reason,
+            @Size(max = 16) String colour) {
     }
 
     /** One audit row (newest first). {@code before}/{@code after}: cell values, a slot (MOVE) or a configuration. */

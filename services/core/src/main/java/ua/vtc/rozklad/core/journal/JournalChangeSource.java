@@ -15,7 +15,9 @@ public enum JournalChangeSource {
     /** An own column created, changed or deleted (with its cells). */
     COLUMN,
     /** A student label set, changed or removed. */
-    STUDENT_LABEL;
+    STUDENT_LABEL,
+    /** The topic of a pair (the lesson log) set or cleared. */
+    LESSON_LOG;
 
     /** The source of a cell batch. */
     public static JournalChangeSource of(EntrySource source) {

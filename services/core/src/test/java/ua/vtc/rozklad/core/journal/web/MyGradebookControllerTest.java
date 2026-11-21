@@ -19,6 +19,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import ua.vtc.rozklad.core.journal.GradeScale;
+import ua.vtc.rozklad.core.journal.GradeScaleSource;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradeScaleDto;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -40,6 +43,7 @@ import ua.vtc.rozklad.core.journal.internal.GradebookDtos.OpProblem;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.OpStatus;
 import ua.vtc.rozklad.core.journal.internal.GradebookReadService;
 import ua.vtc.rozklad.core.journal.internal.GradebookReadService.GradebookRead;
+import ua.vtc.rozklad.core.journal.internal.GradeScaleService;
 import ua.vtc.rozklad.core.journal.internal.GradebookSubgroupService;
 import ua.vtc.rozklad.core.journal.internal.JournalHistoryService;
 import ua.vtc.rozklad.core.journal.internal.JournalProblems;
@@ -82,6 +86,9 @@ class MyGradebookControllerTest {
 
     @MockitoBean
     private GradebookSubgroupService subgroups;
+
+    @MockitoBean
+    private GradeScaleService scales;
 
     @Test
     void anEmptyOrUnknownBatchIs400WithUkrainianMessages() throws Exception {
@@ -177,13 +184,15 @@ class MyGradebookControllerTest {
         then(columns).should().delete(ID, column, 2L, true, null);
     }
 
+    /** Title and date are checked by the service (a LESSON column's colour PUT has neither): see GradebookReadIT. */
     @Test
-    void anOwnColumnNeedsATitleAndADate() throws Exception {
+    void aColumnNeedsAKindAndAShortColourToken() throws Exception {
         mockMvc.perform(post("/api/me/journal/gradebooks/{id}/columns", ID).with(TestJwts.teacher())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"kind\":\"MODULE\",\"title\":\" \"}"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Модуль\",\"colour\":\"a-very-long-colour-name\"}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errors[0].field").value("date"))
-                .andExpect(jsonPath("$.errors[1].field").value("title"));
+                .andExpect(jsonPath("$.errors[0].field").value("colour"))
+                .andExpect(jsonPath("$.errors[1].field").value("kind"));
         then(columns).should(never()).create(any(), any());
     }
 
@@ -202,8 +211,8 @@ class MyGradebookControllerTest {
         GradebookSummaryDto summary = new GradebookSummaryDto(ID, UUID.randomUUID(),
                 new GroupRef(UUID.randomUUID(), "4КІ1", 4),
                 new DisciplineRef(UUID.randomUUID(), "СТП", "Сучасні технології проєктування", null), List.of(),
-                GradebookRole.OWNER, false, List.of(), 0, 0, 0, null, 3);
+                GradebookRole.OWNER, false, List.of(), 0, 0, 0, null, 3, GradeScale.FIVE);
         return new GradebookDto(summary, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
-                List.of(), false, 3, 2);
+                List.of(), false, 3, 2, new GradeScaleDto(GradeScale.FIVE, 1, 5, GradeScaleSource.COLLEGE, false, true, 0), List.of());
     }
 }

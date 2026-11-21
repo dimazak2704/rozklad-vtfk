@@ -12,12 +12,14 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.Tuple;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.core.catalog.DisciplineRef;
 import ua.vtc.rozklad.core.catalog.GroupRef;
 import ua.vtc.rozklad.core.identity.CurrentUserService;
 import ua.vtc.rozklad.core.journal.GradebookRole;
+import ua.vtc.rozklad.core.journal.internal.GradebookAccess.EffectiveScale;
 import ua.vtc.rozklad.core.shared.error.NotFoundException;
 import ua.vtc.rozklad.core.shared.security.CurrentUser;
 
@@ -30,15 +32,20 @@ import ua.vtc.rozklad.core.shared.security.CurrentUser;
  *   <li>ADMIN: the ADMIN role (reads all, writes with a reason);</li>
  *   <li>SUBSTITUTE: teaches a LESSON column made by a change whose access has not ended (the pair was at most
  *       {@code app.journal.substitute-access-days} ago); after that the substitute no longer sees the gradebook;</li>
- *   <li>CURATOR: the group's curator, read-only.</li>
+ *   <li>CURATOR: the group's curator, read-only;</li>
+ *   <li>VIEWER: a teacher of the group in the gradebook's semester (a load item or a scheduled pair of any of the
+ *       group's disciplines) while the college setting {@code teachersSeeGroupJournals} is on; read-only
+ *       (OWNER-FEEDBACK D-F2).</li>
  * </ul>
- * Nobody else sees the gradebook: 403 {@code JOURNAL_NOT_OWNER}.
+ * Nobody else sees the gradebook: 403 {@code JOURNAL_NOT_OWNER}. The same query reads the gradebook's effective
+ * grade scale (own, discipline's, college's; D-F1) and the subgroups an owner teaches (the subgroup write rule).
  */
 @Component
 public class JournalAccess {
 
     static final String NOT_YOURS = "Цей журнал вам недоступний.";
     static final String READ_ONLY = "Куратор переглядає журнал, але не вносить змін.";
+    static final String VIEW_ONLY = "Журнал іншої дисципліни групи відкрито лише для перегляду.";
     static final String MANAGE_ONLY = "Стовпці, підгрупи й мітки журналу змінює його власник.";
 
     /** Owners of gradebook {@code g}: the load's teachers and the scheduled teachers of its active pairs. */
@@ -87,6 +94,10 @@ public class JournalAccess {
                 SELECT 'b' || b.id || ':' || b.version FROM journal_student_label b WHERE b.group_id = g.group_id
                 UNION ALL
                 SELECT 'e' || s.version
+                UNION ALL
+                SELECT 'j' || coalesce((SELECT jset.version FROM journal_setting jset)::text, '-') || ':'
+                    || coalesce((SELECT ds.version::text FROM discipline_grade_scale ds
+                                 WHERE ds.discipline_id = g.discipline_id), '-')
             ) t
             """.formatted(OWNERS_OF_G);
 
@@ -107,6 +118,27 @@ public class JournalAccess {
                            AND li.split_subgroups) AS split_load,
                    (SELECT string_agg(sb.number::text, ',') FROM subgroup sb WHERE sb.group_id = g.group_id)
                        AS group_subgroups,
+                   (SELECT string_agg(DISTINCT x.n::text, ',') FROM (
+                        SELECT lt.subgroup_number AS n FROM load_item li
+                            JOIN load_item_teacher lt ON lt.load_item_id = li.id
+                        WHERE li.semester_id = g.semester_id AND li.group_id = g.group_id
+                          AND li.discipline_id = g.discipline_id AND lt.teacher_id = me.id
+                        UNION
+                        SELECT c.subgroup_number FROM journal_column c
+                        WHERE c.gradebook_id = g.id AND c.kind = 'LESSON' AND c.state = 'ACTIVE'
+                          AND c.change_id IS NULL AND c.teacher_id = me.id) x) AS own_subgroups,
+                   (coalesce((SELECT jset.teachers_see_group_journals FROM journal_setting jset), false) AND (
+                        EXISTS (SELECT 1 FROM load_item li JOIN load_item_teacher lt ON lt.load_item_id = li.id
+                                WHERE li.semester_id = g.semester_id AND li.group_id = g.group_id
+                                  AND lt.teacher_id = me.id)
+                        OR EXISTS (SELECT 1 FROM gradebook g2 JOIN journal_column c ON c.gradebook_id = g2.id
+                                   WHERE g2.semester_id = g.semester_id AND g2.group_id = g.group_id
+                                     AND c.teacher_id = me.id AND c.kind = 'LESSON' AND c.state = 'ACTIVE'
+                                     AND c.change_id IS NULL))) AS viewer,
+                   g.version AS version, g.grade_scale AS own_scale,
+                   (SELECT ds.grade_scale FROM discipline_grade_scale ds WHERE ds.discipline_id = g.discipline_id)
+                       AS discipline_scale,
+                   (SELECT jset.default_grade_scale FROM journal_setting jset) AS college_scale,
                    (%s) AS stamp
             FROM gradebook g
                      JOIN semester s ON s.id = g.semester_id
@@ -115,6 +147,15 @@ public class JournalAccess {
                      LEFT JOIN teacher me ON me.account_id = :accountId
             WHERE g.id = :id
             """.formatted(OWNERS_OF_G, STAMP_OF_G);
+
+    /** Locks the gradebook row and reads its effective scale after the lock (a default may have just changed). */
+    private static final String LOCK_WITH_SCALE = """
+            SELECT g.grade_scale AS own_scale,
+                   (SELECT ds.grade_scale FROM discipline_grade_scale ds WHERE ds.discipline_id = g.discipline_id)
+                       AS discipline_scale,
+                   (SELECT js.default_grade_scale FROM journal_setting js) AS college_scale
+            FROM gradebook g WHERE g.id = :id FOR UPDATE OF g
+            """;
 
     /** An account id that matches no teacher, so the native query never binds a null uuid. */
     private static final UUID NOBODY = new UUID(0, 0);
@@ -163,7 +204,8 @@ public class JournalAccess {
         List<UUID> owners = uuids(row.get("owners"));
         boolean owner = teacherId != null && owners.contains(teacherId);
         boolean curator = teacherId != null && teacherId.equals(uuid(row.get("curator_id")));
-        GradebookRole role = GradebookAccess.roleOf(owner, user.isAdmin(), bool(row.get("substitute")), curator)
+        GradebookRole role = GradebookAccess.roleOf(owner, user.isAdmin(), bool(row.get("substitute")), curator,
+                        teacherId != null && bool(row.get("viewer")))
                 .orElseThrow(() -> JournalProblems.notOwner(NOT_YOURS));
         String teacherName = text(row.get("me_name"));
         return new GradebookAccess(gradebookId, uuid(row.get("semester_id")), date(row.get("starts_on")),
@@ -176,14 +218,16 @@ public class JournalAccess {
                 number(row.get("revision")), role, user.id(), teacherId,
                 teacherName != null ? teacherName : GradebookAccess.ADMIN_ACTOR, owners,
                 bool(row.get("split_load")), integers(row.get("group_subgroups")), text(row.get("stamp")),
-                substituteSince);
+                substituteSince, EffectiveScale.of(text(row.get("own_scale")), text(row.get("discipline_scale")),
+                        text(row.get("college_scale"))), number(row.get("version")),
+                role == GradebookRole.OWNER ? Set.copyOf(integers(row.get("own_subgroups"))) : Set.of());
     }
 
     /** The caller writes cells (everyone but the curator; a substitute only its own columns, checked per op). */
     public GradebookAccess resolveForCells(UUID gradebookId) {
         GradebookAccess access = resolve(gradebookId);
-        if (access.role() == GradebookRole.CURATOR) {
-            throw JournalProblems.notOwner(READ_ONLY);
+        if (access.readsOnly()) {
+            throw JournalProblems.notOwner(readOnlyDetail(access));
         }
         return access;
     }
@@ -192,9 +236,13 @@ public class JournalAccess {
     public GradebookAccess resolveForManagement(UUID gradebookId) {
         GradebookAccess access = resolve(gradebookId);
         if (!access.manages()) {
-            throw JournalProblems.notOwner(access.role() == GradebookRole.CURATOR ? READ_ONLY : MANAGE_ONLY);
+            throw JournalProblems.notOwner(access.readsOnly() ? readOnlyDetail(access) : MANAGE_ONLY);
         }
         return access;
+    }
+
+    static String readOnlyDetail(GradebookAccess access) {
+        return access.role() == GradebookRole.VIEWER ? VIEW_ONLY : READ_ONLY;
     }
 
     /**
@@ -206,6 +254,24 @@ public class JournalAccess {
         entityManager.createNativeQuery("SELECT id FROM gradebook WHERE id = :id FOR UPDATE")
                 .setParameter("id", gradebookId)
                 .getResultList();
+    }
+
+    /**
+     * {@link #lockForWrite} that also returns the gradebook's effective scale as it is once the lock is held: a
+     * change of a default scale locks the gradebooks it pins first ({@code GradeScaleService}), so a cell batch
+     * validates against the scale its grades will live in.
+     */
+    public EffectiveScale lockForCells(UUID gradebookId) {
+        @SuppressWarnings("unchecked")
+        List<Tuple> rows = entityManager.createNativeQuery(LOCK_WITH_SCALE, Tuple.class)
+                .setParameter("id", gradebookId)
+                .getResultList();
+        if (rows.isEmpty()) {
+            throw NotFoundException.of("Журнал", gradebookId);
+        }
+        Tuple row = rows.getFirst();
+        return EffectiveScale.of(text(row.get("own_scale")), text(row.get("discipline_scale")),
+                text(row.get("college_scale")));
     }
 
     /** {@code revision + 1} with {@code UPDATE … RETURNING} (§11.4), not the entity version: the new revision. */

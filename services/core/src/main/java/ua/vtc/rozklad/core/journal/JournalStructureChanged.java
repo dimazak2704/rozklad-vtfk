@@ -6,8 +6,8 @@ import java.util.UUID;
 
 /**
  * In-process event (ROADMAP §5.9): what several gradebooks show changed without a cell write: the column sync
- * added, moved, relinked, orphaned or deleted LESSON columns, or a mark or label the gradebooks' cells use was
- * edited (an average or the hours of an absence may change). Published inside the writer's transaction; never
+ * added, moved, relinked, orphaned or deleted LESSON columns, a mark or label the gradebooks' cells use was
+ * edited (an average or the hours of an absence may change), or their grade scale changed. Published inside the writer's transaction; never
  * with an empty list.
  *
  * @param gradebookIds the affected gradebooks, sorted
@@ -29,6 +29,8 @@ public record JournalStructureChanged(List<UUID> gradebookIds, Reason reason) {
         /** A mark used by the gradebooks' cells was edited. */
         MARK_EDITED,
         /** A label used by the gradebooks' cells, columns or student labels was edited. */
-        LABEL_EDITED
+        LABEL_EDITED,
+        /** The gradebooks' grade scale changed (their own, their discipline's or the college's default). */
+        GRADE_SCALE
     }
 }

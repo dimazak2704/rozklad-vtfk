@@ -87,6 +87,10 @@ public class JournalColumn extends BaseEntity {
     @Column(name = "counts_in_average", nullable = false)
     private boolean countsInAverage = true;
 
+    /** A palette token that tints the whole column (OWNER-FEEDBACK §1.4); {@code null}: no colour. */
+    @Column(name = "colour", length = 16)
+    private String colour;
+
     protected JournalColumn() {
     }
 
@@ -266,6 +270,15 @@ public class JournalColumn extends BaseEntity {
 
     public boolean isCountsInAverage() {
         return countsInAverage;
+    }
+
+    public String getColour() {
+        return colour;
+    }
+
+    /** Tints the column, any kind ({@code null} removes the colour); the caller checks the token. */
+    public void paint(String colour) {
+        this.colour = colour;
     }
 
     private void placeAt(LocalDate date, int pair, int subgroupNumber) {

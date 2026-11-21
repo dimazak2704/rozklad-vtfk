@@ -19,7 +19,8 @@ import java.util.UUID;
  *   <li>a mark without a grade counts by its {@link MarkAverageMode}: IGNORE not at all, ZERO as 0 («на»), VALUE as
  *       its numeric value;</li>
  *   <li>the average is the mean of what counts, two decimals HALF_UP, none when nothing counts;</li>
- *   <li>{@code twos}: grades at most {@link #UNSATISFACTORY_MAX} in counting columns (the college's 5-point scale);
+ *   <li>{@code twos}: unsatisfactory grades in counting columns, at most {@link GradeScale#unsatisfactoryMax()} of
+ *       the gradebook's scale ({@link #UNSATISFACTORY_MAX} on the college's 5-point scale);
  *       {@code notCertified}: cells with the builtin «на» in counting columns;</li>
  *   <li>the last control period is the grade of the КП cell with the latest date (then position).</li>
  * </ul>
@@ -45,6 +46,12 @@ public final class GradeAverages {
      *         «на» cells
      */
     public static Summary summarize(Collection<Cell> cells) {
+        return summarize(cells, GradeScale.FIVE);
+    }
+
+    /** {@link #summarize(Collection)} in the gradebook's scale: what counts as unsatisfactory follows it. */
+    public static Summary summarize(Collection<Cell> cells, GradeScale scale) {
+        Objects.requireNonNull(scale, "scale");
         BigDecimal sum = BigDecimal.ZERO;
         int counted = 0;
         int twos = 0;
@@ -58,7 +65,7 @@ public final class GradeAverages {
                 sum = sum.add(value.get());
                 counted++;
             }
-            if (cell.grade() != null && cell.grade() <= UNSATISFACTORY_MAX) {
+            if (cell.grade() != null && cell.grade() <= scale.unsatisfactoryMax()) {
                 twos++;
             }
             if (NOT_CERTIFIED_MARK.equals(cell.markId())) {

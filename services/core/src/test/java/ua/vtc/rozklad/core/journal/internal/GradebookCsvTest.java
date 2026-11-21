@@ -7,6 +7,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import ua.vtc.rozklad.core.journal.GradeScale;
+import ua.vtc.rozklad.core.journal.GradeScaleSource;
 import org.junit.jupiter.api.Test;
 import ua.vtc.rozklad.core.catalog.DisciplineRef;
 import ua.vtc.rozklad.core.catalog.GroupRef;
@@ -66,17 +68,18 @@ class GradebookCsvTest {
         GradebookSummaryDto summary = new GradebookSummaryDto(UUID.randomUUID(), UUID.randomUUID(),
                 new GroupRef(UUID.randomUUID(), "4КІ1", 4),
                 new DisciplineRef(UUID.randomUUID(), "СТП/1", "Сучасні технології проєктування", null), List.of(),
-                GradebookRole.OWNER, false, List.of(), students.size(), columns.size(), 0, null, 3);
+                GradebookRole.OWNER, false, List.of(), students.size(), columns.size(), 0, null, 3,
+                GradeScale.FIVE);
         MarkDto late = new MarkDto(MARK, DictionaryScope.COLLEGE, "в", "Запізнився", false, null,
                 MarkAverageMode.IGNORE, null, "change", true, true, 20, 0, false);
         return new GradebookDto(summary, students, columns, entries, List.of(), List.of(late), List.of(), List.of(),
-                false, 3, 2);
+                false, 3, 2, new GradebookDtos.GradeScaleDto(GradeScale.FIVE, 1, 5, GradeScaleSource.COLLEGE, false, true, 0), List.of());
     }
 
     private static GradebookColumnDto column(ColumnKind kind, LocalDate date, Integer pair, int subgroup,
                                              String title, String shortTitle) {
         return new GradebookColumnDto(UUID.randomUUID(), kind, ColumnState.ACTIVE, subgroup, date, pair, null, null,
-                title, shortTitle, pair == null ? 101 : pair, null, null, null, true, true, null, 0, 0);
+                title, shortTitle, pair == null ? 101 : pair, null, null, null, true, true, null, 0, 0, null);
     }
 
     private static GradebookStudentDto student(UUID id, int position, String last, String first, String middle) {

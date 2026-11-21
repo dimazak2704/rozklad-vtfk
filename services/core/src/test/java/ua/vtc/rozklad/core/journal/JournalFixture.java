@@ -85,12 +85,18 @@ final class JournalFixture {
         return this;
     }
 
+    /**
+     * A gradebook of the discipline on the 12-point scale (its own setting): the journal's tests write grades up to
+     * 12, while the college default is 5 (OWNER-FEEDBACK D-F1; the scale tests set their own).
+     */
     UUID gradebook(Discipline discipline) {
-        return transaction.execute(status -> {
+        UUID id = transaction.execute(status -> {
             Gradebook gradebook = new Gradebook(semester.getId(), group.getId(), discipline.getId());
             entityManager.persist(gradebook);
             return gradebook.getId();
         });
+        jdbc.update("UPDATE gradebook SET grade_scale = 'TWELVE' WHERE id = ?", id);
+        return id;
     }
 
     /** A pair of the gradebook taught by {@code teacher}; {@code changeId} non-null: made by a change. */

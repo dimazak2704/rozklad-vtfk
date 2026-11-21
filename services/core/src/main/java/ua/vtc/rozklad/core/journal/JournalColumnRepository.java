@@ -21,11 +21,13 @@ public interface JournalColumnRepository extends JpaRepository<JournalColumn, UU
 
     /**
      * Every column of the gradebook with the kind of the change behind it ({@code null} for columns not made by a
-     * change): {@code [JournalColumn, ChangeKind]} rows, one query.
+     * change) and its lesson log ({@code null} without one): {@code [JournalColumn, ChangeKind, LessonLog]} rows,
+     * one query.
      */
     @Query("""
-            select c, ch.kind from JournalColumn c left join ua.vtc.rozklad.core.substitution.Change ch
+            select c, ch.kind, l from JournalColumn c left join ua.vtc.rozklad.core.substitution.Change ch
               on ch.id = c.changeId
+              left join LessonLog l on l.columnId = c.id
             where c.gradebookId = :gradebookId
             """)
     List<Object[]> findAllWithChangeKind(UUID gradebookId);
