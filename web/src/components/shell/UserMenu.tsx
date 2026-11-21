@@ -1,12 +1,13 @@
 import { CalendarDays, ChevronRight, ChevronsUpDown, GraduationCap, KeyRound, LayoutDashboard, LogOut, SunMoon, UserRound } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
-import { lazy, Suspense, useCallback, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useOwnPasswordInfo } from '@/api/account';
 import { MOCK_API } from '@/api/client';
 import { ACTIVE_ROUTES, paths } from '@/app/routes';
 import { useCurrentUser } from '@/auth/useCurrentUser';
 import { cn } from '@/lib/cn';
+import { notify } from '../ui/toast';
 import { Avatar } from '../ui/Avatar';
 import { Tooltip, TruncatedText } from '../ui/Tooltip';
 import { profilePath } from './tab-model';
@@ -20,7 +21,33 @@ import { ThemeRadioItems } from './ThemeToggle';
  * пункт вона зазвичай уже є.
  */
 const loadChangePasswordDialog = () => import('./ChangePasswordDialog');
-const ChangePasswordDialog = lazy(() => loadChangePasswordDialog().then((module) => ({ default: module.ChangePasswordDialog })));
+const lazyPasswordDialog = () =>
+  lazy(() => loadChangePasswordDialog().then((module) => ({ default: module.ChangePasswordDialog })));
+
+/**
+ * Частина коду вікна не завантажилась (немає мережі): замість сторінки помилки — тост, вікно закривається, а
+ * наступне відкриття пробує завантажити його знову (браузер може тримати невдале завантаження до перезавантаження
+ * сторінки — тоді знову тост, але сторінка працює далі).
+ */
+class PasswordDialogBoundary extends Component<{ onFail: () => void; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  override componentDidCatch() {
+    notify.error('Не вдалося відкрити вікно пароля', undefined, {
+      id: 'password-dialog-load',
+      description: "Перевірте з'єднання з інтернетом і спробуйте ще раз.",
+    });
+    this.props.onFail();
+  }
+
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 const ITEM =
   'flex min-h-9 cursor-default select-none items-center gap-2.5 rounded-control px-2.5 text-ui text-primary outline-none data-highlighted:bg-hover pointer-coarse:min-h-11';
@@ -51,7 +78,19 @@ export function UserMenu({ variant = 'avatar' }: UserMenuProps) {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [returnedFromGoogle, setReturnedFromGoogle] = useState(false);
   // вікно монтується після першого відкриття і лишається змонтованим: анімація закриття відіграє до кінця
-  const passwordMounted = useMountedOnce(passwordOpen);
+  const [passwordMounted, setPasswordMounted] = useState(false);
+  if (passwordOpen && !passwordMounted) setPasswordMounted(true);
+  // новий лінивий компонент після збою: React.lazy запам'ятовує відмову і сам уже не повторив би.
+  // Вікно знімається до наступного відкриття, тож без мережі завантаження не повторюється по колу
+  const [PasswordDialog, setPasswordDialog] = useState(lazyPasswordDialog);
+  const [dialogAttempt, setDialogAttempt] = useState(0);
+  const passwordDialogFailed = () => {
+    setPasswordOpen(false);
+    setReturnedFromGoogle(false);
+    setPasswordMounted(false);
+    setPasswordDialog(lazyPasswordDialog);
+    setDialogAttempt((attempt) => attempt + 1);
+  };
   const staff = status === 'authenticated' && !!user && (isTeacher || isAdmin);
   // стан пароля визначає назву пункту меню; той самий запит потім читає вікно
   const passwordInfo = useOwnPasswordInfo(staff);
@@ -213,22 +252,18 @@ export function UserMenu({ variant = 'avatar' }: UserMenuProps) {
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
       {(isTeacher || isAdmin) && passwordMounted ? (
-        <Suspense fallback={null}>
-          <ChangePasswordDialog
-            open={passwordOpen}
-            onOpenChange={changePasswordOpen}
-            username={user.username || undefined}
-            returnedFromGoogle={returnedFromGoogle}
-          />
-        </Suspense>
+        <PasswordDialogBoundary key={dialogAttempt} onFail={passwordDialogFailed}>
+          <Suspense fallback={null}>
+            <PasswordDialog
+              open={passwordOpen}
+              onOpenChange={changePasswordOpen}
+              username={user.username || undefined}
+              returnedFromGoogle={returnedFromGoogle}
+            />
+          </Suspense>
+        </PasswordDialogBoundary>
       ) : null}
     </>
   );
 }
 
-/** `true` з першого разу, коли `value` став `true`, і далі назавжди (для лінивих вікон). */
-function useMountedOnce(value: boolean): boolean {
-  const [mounted, setMounted] = useState(value);
-  if (value && !mounted) setMounted(true);
-  return mounted || value;
-}

@@ -18,6 +18,12 @@ const AUTH_CSS_ENTRY = 'brand-auth';
 /** Пакети спільного файлу «vendor» (React, маршрутизатор, кеш запитів, вхід). */
 const VENDOR_CHUNK =
   /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|@tanstack[\\/](query-core|react-query)|oidc-client-ts|react-oidc-context|tailwind-merge|clsx|zustand)[\\/]/;
+/** Іконки lucide: кожна — крихітний модуль, без групи кожна спільна іконка була б окремим файлом. */
+const ICONS_CHUNK = /[\\/]node_modules[\\/]lucide-react[\\/]/;
+/** Примітиви `src/components/ui` (разом із Radix, від якого вони залежать), крім DateNav із react-day-picker. */
+function isUiPrimitive(id: string): boolean {
+  return /[\\/]src[\\/]components[\\/]ui[\\/]/.test(id) && !/[\\/]DateNav\.tsx$/.test(id);
+}
 
 /**
  * PWA для публічних сторінок (UI.md §4.13): встановлюється на телефон, оболонка кешується заздалегідь,
@@ -61,7 +67,7 @@ function pwa(): Plugin[] {
       // заздалегідь — лише код оболонки; HTML не тут: збережений index.html після оновлення сайту посилався б
       // на частини коду, яких на сервері вже немає. Сторінки — NetworkFirst нижче (rozklad-pages).
       // Поліфіл modulepreload — окремий шматок, бо його ділять index.html і login/silent.html
-      globPatterns: ['assets/index-*.{js,css}', 'assets/vendor-*.js', 'assets/modulepreload-polyfill-*.js', 'favicon.svg'],
+      globPatterns: ['assets/index-*.{js,css}', 'assets/{vendor,ui,icons}-*.js', 'assets/modulepreload-polyfill-*.js', 'favicon.svg'],
       // без navigateFallback: збережений index.html після оновлення сайту посилався б на частини коду,
       // яких на сервері вже немає (порожня сторінка). Переходи — NetworkFirst нижче, оболонка лише офлайн.
       navigateFallback: undefined,
@@ -174,12 +180,18 @@ export default defineConfig(({ mode }) => {
           [AUTH_CSS_ENTRY]: resolve(rootDir, 'src/styles/auth-page.css'),
         },
         output: {
-          // Бібліотеки, без яких не відкривається жодна сторінка, — одним файлом «vendor»: він рідко міняється між
-          // оновленнями сайту (кеш браузера живе довше), а на HTTP/1.1 стенда це менше окремих запитів.
-          // Решту ділить автоматичне розбиття: сторінка вантажить лише те, що імпортує
-          // (docs/diploma/PERFORMANCE.md, бюджет оболонки — scripts/bundle-budget.mjs).
+          // Без груп автоматичне розбиття (з sideEffects у package.json) дає десятки дрібних спільних файлів:
+          // сторінка тягнула 55–98 файлів, і на HTTP/1.1 стенда (6 з'єднань) це повільніше за зайві байти.
+          // Тому три спільні файли: «vendor» (React, маршрутизатор, кеш запитів, вхід; рідко міняється між
+          // оновленнями сайту), «icons» (усі іконки lucide, ~12 КБ gzip) і «ui» (примітиви дизайн-системи з Radix,
+          // крім DateNav із календарем, який потрібен лише кільком сторінкам). Решту ділить автоматичне розбиття
+          // (docs/diploma/PERFORMANCE.md; бюджет оболонки — scripts/bundle-budget.mjs).
           codeSplitting: {
-            groups: [{ name: 'vendor', test: VENDOR_CHUNK }],
+            groups: [
+              { name: 'vendor', test: VENDOR_CHUNK, priority: 4 },
+              { name: 'icons', test: ICONS_CHUNK, priority: 3 },
+              { name: 'ui', test: isUiPrimitive, priority: 2 },
+            ],
           },
           assetFileNames: (asset) =>
             asset.names.includes(`${AUTH_CSS_ENTRY}.css`) ? 'brand/auth.css' : 'assets/[name]-[hash][extname]',

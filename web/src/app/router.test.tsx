@@ -44,14 +44,15 @@ function renderAs(roles: string[], path: string) {
 describe('кабінет студента в справжньому роутері', () => {
   it('студент із токеном STUDENT потрапляє в кабінет, а не на вхід чи 403', async () => {
     const router = renderAs(['STUDENT'], '/s');
-    expect(await screen.findByRole('navigation', { name: 'Кабінет студента' })).toBeInTheDocument();
+    // макет кабінету — лінива частина коду; її перший імпорт у тестовому середовищі буває довшим за секунду
+    expect(await screen.findByRole('navigation', { name: 'Кабінет студента' }, { timeout: 10_000 })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/s');
     expect(screen.queryByRole('heading', { name: 'Цей розділ для студентів' })).not.toBeInTheDocument();
   });
 
   it('викладач у кабінеті студента: 403 і вкладка «Немає доступу», а не «Сторінку не знайдено»', async () => {
     renderAs(['TEACHER'], '/s/grades');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Цей розділ для студентів' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Цей розділ для студентів' }, { timeout: 10_000 })).toBeInTheDocument();
     expect(document.title).toBe('Немає доступу — Розклад ВТФК');
   });
 });
