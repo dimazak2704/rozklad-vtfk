@@ -1,0 +1,10 @@
+# Security matrix rows of lane 1f-1 (journal grade scales, column topic, group view; ROADMAP §5.3, SecurityMatrixIT).
+# Cells: 401 | 403 | pass (the security chain lets the request through).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/admin/journal/settings,401,403,403,pass,403,403
+PUT,/api/admin/journal/settings,401,403,403,pass,403,403
+GET,/api/admin/journal/discipline-grade-scales,401,403,403,pass,403,403
+PUT,/api/admin/journal/discipline-grade-scales/{disciplineId},401,403,403,pass,403,403
+PUT,/api/me/journal/gradebooks/{id}/grade-scale,401,403,pass,pass,403,403
+PUT,/api/me/journal/columns/{columnId}/log,401,403,pass,pass,403,403
+GET,/api/me/journal/groups/{groupId}/gradebooks,401,403,pass,pass,403,403

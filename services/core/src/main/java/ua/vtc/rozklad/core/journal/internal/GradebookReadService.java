@@ -58,7 +58,6 @@ import ua.vtc.rozklad.core.journal.GradeScale;
 import ua.vtc.rozklad.core.journal.GradebookRole;
 import ua.vtc.rozklad.core.journal.JournalColumn;
 import ua.vtc.rozklad.core.journal.JournalColumnRepository;
-import ua.vtc.rozklad.core.journal.JournalEntry;
 import ua.vtc.rozklad.core.journal.JournalEntryRepository;
 import ua.vtc.rozklad.core.journal.JournalStudentLabelRepository;
 import ua.vtc.rozklad.core.journal.LessonLog;
@@ -368,11 +367,13 @@ public class GradebookReadService {
                         .thenComparingInt(row -> row.column().getSubgroupNumber()))
                 .toList();
         Set<UUID> visibleColumns = columnRows.stream().map(row -> row.column().getId()).collect(Collectors.toSet());
-        List<JournalEntry> cells = entries.findAllByGradebookId(gradebookId).stream()
-                .filter(entry -> visibleColumns.contains(entry.getColumnId()))
+        // клітинки читаємо проєкцією, не сутностями: 1800 сутностей у контексті персистентності коштують ~20 мс
+        List<GradebookEntryDto> cells = entries.findRowsByGradebookId(gradebookId).stream()
+                .map(GradebookReadService::entryRow)
+                .filter(entry -> visibleColumns.contains(entry.columnId()))
                 .toList();
         Map<UUID, Integer> entryCounts = new HashMap<>();
-        cells.forEach(entry -> entryCounts.merge(entry.getColumnId(), 1, Integer::sum));
+        cells.forEach(entry -> entryCounts.merge(entry.columnId(), 1, Integer::sum));
 
         List<GroupMember> members = contingent.members(access.groupId(), access.semesterStart(),
                 access.semesterEnd());
@@ -398,14 +399,14 @@ public class GradebookReadService {
         List<MarkDto> markDtos = new ArrayList<>(access.teacherId() == null ? marks.college()
                 : marks.visibleTo(access.teacherId()));
         markDtos.addAll(marks.foreign(missing(markDtos.stream().map(MarkDto::id),
-                cells.stream().map(JournalEntry::getMarkId))));
+                cells.stream().map(GradebookEntryDto::markId))));
         List<LabelDto> labelDtos = new ArrayList<>(access.teacherId() == null ? labels.college()
                 : labels.visibleTo(access.teacherId()));
         labelDtos.addAll(labels.foreign(missing(labelDtos.stream().map(LabelDto::id), Stream.of(
-                cells.stream().map(JournalEntry::getLabelId),
+                cells.stream().map(GradebookEntryDto::labelId),
                 columnRows.stream().map(row -> row.column().getLabelId()),
                 labelsOfStudents.stream().map(StudentLabelDto::labelId)).flatMap(ids -> ids))));
-        Instant lastEntry = cells.stream().map(JournalEntry::getUpdatedAt).filter(Objects::nonNull)
+        Instant lastEntry = cells.stream().map(GradebookEntryDto::updatedAt).filter(Objects::nonNull)
                 .max(Comparator.naturalOrder()).orElse(null);
         GradebookSummaryDto summary = new GradebookSummaryDto(gradebookId, access.semesterId(), access.group(),
                 access.discipline(), teacherRefs(access.owners(), teachers), access.role(), split, subgroups,
@@ -415,9 +416,9 @@ public class GradebookReadService {
         List<LessonLogDto> log = columnRows.stream().map(ColumnRow::log).filter(Objects::nonNull)
                 .map(LessonLogDto::of).toList();
         // власник і адміністратор бачать усі стовпці (і приховані), тож для тих, хто змінює шкалу, це всі оцінки
-        boolean hasGrades = cells.stream().anyMatch(entry -> entry.getGrade() != null);
+        boolean hasGrades = cells.stream().anyMatch(entry -> entry.grade() != null);
         return new GradebookDto(summary, students, columnDtos,
-                cells.stream().map(GradebookEntryDto::of).toList(), log, markDtos, labelDtos,
+                cells, log, markDtos, labelDtos,
                 labelsOfStudents, access.writeNeedsReason(), access.revision(), accounting.hoursPerPair(),
                 GradeScaleService.dto(access, hasGrades), access.writeSubgroups().stream().sorted().toList());
     }
@@ -462,6 +463,13 @@ public class GradebookReadService {
                             access.semesterStart(), access.semesterEnd()) : List.of()));
         }
         return students;
+    }
+
+    /** A row of {@code JournalEntryRepository#findRowsByGradebookId}. */
+    private static GradebookEntryDto entryRow(Object[] row) {
+        return new GradebookEntryDto((UUID) row[0], (UUID) row[1], (UUID) row[2],
+                row[3] == null ? null : ((Number) row[3]).intValue(), (UUID) row[4], (String) row[5], (UUID) row[6],
+                (String) row[7], ((Number) row[8]).longValue(), (Instant) row[9], (String) row[10]);
     }
 
     /**

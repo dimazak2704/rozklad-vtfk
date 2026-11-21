@@ -40,10 +40,11 @@ import ua.vtc.rozklad.core.support.TestClock;
 import ua.vtc.rozklad.core.support.TestJwts;
 
 /**
- * The gradebook lists on a college-sized semester (1f-1 speed): 60 groups × 10 disciplines = 600 gradebooks with
- * 20 pairs each, as on the stand. The teacher's list, the admin's list and a group's list each cost a fixed number
- * of statements, and the teacher's list plans well below PostgreSQL's JIT threshold: the former correlated query
- * crossed it, and JIT compilation alone took ~0.4 s of a 0.75 s list on the stand.
+ * The gradebook lists and one read on a college-sized semester (1f-1 speed): 60 groups × 10 disciplines = 600
+ * gradebooks with 20 pairs each, as on the stand. The teacher's list, the admin's list and a group's list each cost
+ * a fixed number of statements, and the lists plan well below PostgreSQL's JIT threshold: the former correlated query
+ * crossed it, and JIT compilation alone took ~0.4 s of a 0.75 s list on the stand. A 30-student × 60-pair gradebook
+ * with every cell and topic filled reads within the read budget, and its 304 costs two statements.
  */
 @CoreIntegrationTest
 class GradebookListBudgetIT {
@@ -55,6 +56,10 @@ class GradebookListBudgetIT {
     private static final long LIST_BUDGET = 6;
     /** The same and the group (two statements of the catalog: the group and its subgroups). */
     private static final long GROUP_BUDGET = 8;
+    /** Header with access, bells, columns with changes and topics, cells, members, statuses, marks, labels, … */
+    private static final long READ_BUDGET = 12;
+    /** The header with access and the bells: an unchanged gradebook answers 304 from these. */
+    private static final long NOT_MODIFIED_BUDGET = 3;
     /** PostgreSQL's default {@code jit_above_cost}. */
     private static final double JIT_ABOVE_COST = 100_000;
 
@@ -89,7 +94,7 @@ class GradebookListBudgetIT {
         clock.stopAt(JournalFixture.NOW);
         mvc = ApiTestSupport.mockMvc(context);
         fixture = new JournalFixture(transaction, entityManager, jdbc).create();
-        fixture.students(25, fixture.semester.getStartsOn());
+        fixture.students(30, fixture.semester.getStartsOn());
         List<Teacher> teachers = new ArrayList<>();
         for (int t = 0; t < 30; t++) {
             teachers.add(fixture.schedule.teacher("Викладач" + t + " Т.Т.", "Викладач" + t));
@@ -187,6 +192,56 @@ class GradebookListBudgetIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(11)))))
                 .isLessThanOrEqualTo(GROUP_BUDGET);
+    }
+
+    @Test
+    void aThirtyBySixtyGradebookReadsWithinTheBudget() throws Exception {
+        jdbc.update("""
+                INSERT INTO journal_column (id, gradebook_id, kind, subgroup_number, slot_date, slot_pair,
+                                            lesson_origin, lesson_kind, teacher_id, online, state, position,
+                                            counts_in_average, created_at, updated_at, version)
+                SELECT gen_random_uuid(), ?, 'LESSON', 0, ?::date + n / 2, 1 + n % 2, 'TEMPLATE', 'PRACTICE', ?,
+                       false, 'ACTIVE', 1 + n % 2, true, now(), now(), 0
+                FROM generate_series(0, 59) n""", fixture.gradebookId, Date.valueOf(fixture.semester.getStartsOn()),
+                fixture.owner.getId());
+        int cells = jdbc.update("""
+                INSERT INTO journal_entry (id, gradebook_id, column_id, student_id, grade, updated_by, created_at,
+                                           updated_at, version)
+                SELECT gen_random_uuid(), c.gradebook_id, c.id, m.student_id, 1 + abs(hashtext(c.id::text)) % 12,
+                       'Кренцін М.Д.', now(), now(), 0
+                FROM journal_column c CROSS JOIN student_membership m
+                WHERE c.gradebook_id = ? AND m.group_id = ?""", fixture.gradebookId, fixture.group.getId());
+        assertThat(cells).isEqualTo(30 * 60);
+        jdbc.update("""
+                INSERT INTO lesson_log (id, gradebook_id, column_id, topic, updated_by, created_at, updated_at,
+                                        version)
+                SELECT gen_random_uuid(), c.gradebook_id, c.id, 'Тема ' || c.slot_date, 'Кренцін М.Д.', now(),
+                       now(), 0
+                FROM journal_column c WHERE c.gradebook_id = ?""", fixture.gradebookId);
+        jdbc.execute("ANALYZE journal_column, journal_entry, lesson_log");
+
+        String[] etag = new String[1];
+        long statements = statements(() -> etag[0] = read().andExpect(status().isOk())
+                .andExpect(jsonPath("$.students", hasSize(30)))
+                .andExpect(jsonPath("$.columns", hasSize(60)))
+                .andExpect(jsonPath("$.entries", hasSize(1800)))
+                .andExpect(jsonPath("$.log", hasSize(60)))
+                .andReturn().getResponse().getHeader("ETag"));
+        assertThat(statements).isLessThanOrEqualTo(READ_BUDGET);
+        assertThat(statements(() -> mvc.perform(get("/api/me/journal/gradebooks/{id}", fixture.gradebookId)
+                        .with(fixture.ownerJwt()).header("If-None-Match", etag[0]))
+                .andExpect(status().isNotModified())))
+                .isLessThanOrEqualTo(NOT_MODIFIED_BUDGET);
+
+        long started = System.nanoTime();
+        for (int i = 0; i < 5; i++) {
+            read().andExpect(status().isOk());
+        }
+        log.info("30 x 60 gradebook read warm: {} ms per call", (System.nanoTime() - started) / 5_000_000);
+    }
+
+    private ResultActions read() throws Exception {
+        return mvc.perform(get("/api/me/journal/gradebooks/{id}", fixture.gradebookId).with(fixture.ownerJwt()));
     }
 
     private double planCost(String sql, UUID teacherId) {
