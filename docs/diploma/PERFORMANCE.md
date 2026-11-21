@@ -187,3 +187,24 @@ node scripts/perf/page-load.mjs --runs 5 --profile phone --json /tmp/pages-phone
 
 Compare with section 2 and fill the «stand after» rows here. `/api/public/meta` should show about 10 statements
 (`PublicMetaMomentIT`) and fewer scans than 33.
+
+### 6.1 Stand after (Integration 1f, 2026-11-21)
+
+Rebuilt stand (all 1f lanes merged, core with `jit=off`, `DatabaseSessionSettingsIT`), seeded, stand time
+2026-11-20 10:00. **The machine was not quiet**: another project's JVM and MySQL ran next to the stand (MySQL at
+18–50 % CPU, 0.5–2.2 GB RAM free), so absolute times are noisier than the baseline and only the structural numbers
+(statements, scans, bytes, files) compare cleanly.
+
+| Measure | Baseline (§2) | After | Comment |
+|---|---|---|---|
+| `/api/me/journal/gradebooks` (teacher list) direct / edge | 175 / 173 ms, 169 scans | 50–71 / 65–79 ms, 50–112 scans | the set-based list of 1f-1; on a loaded machine still 2.5–3.5× faster |
+| `/api/me/journal/gradebooks/{id}` direct | 36 ms | 40–58 ms | now carries topics, colours and the scale; within noise of the load |
+| `/api/public/meta` statements | 23 | 10 (`PublicMetaMomentIT`) | direct 23–66 ms under load (curl 12 calls: median ~38 ms) |
+| Shell JS (gzip) | 341 KB / 16 files | 274.7 KB / 13 files | `bundle-budget.mjs` in `npm run build` |
+| JS per page on a cold load | 361–410 KB, 25–46 files | 294–378 KB, 22–41 files | the gradebook carries 1f-2's grid features and is still lighter (396 → 370 KB) |
+| Desktop cold «ready» `/me/journal` / gradebook | 450 / 367 ms | 323–468 / 442–740 ms | two runs a few minutes apart; the spread is the machine |
+| Phone profile cold «ready» (all six pages) | 3.9–5.8 s | 3.9–6.3 s | not comparable under this load; the lane's alternated A/B (§4.2) remains the evidence |
+
+Not concluded: the phone-profile gradebook (warm 3.7 s vs 1.8 s baseline) needs a rerun on a quiet machine before
+anyone reads it as a regression of the 1f-2 grid; desktop numbers of the same page moved between 442 and 740 ms in
+two runs ten minutes apart.
