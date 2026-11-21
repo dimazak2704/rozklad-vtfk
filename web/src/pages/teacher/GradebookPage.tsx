@@ -60,6 +60,14 @@ const ROLE_NOTE: Partial<Record<GradebookDto['gradebook']['role'], string>> = {
 
 const NO_SELECTION: GridSelection = { row: undefined, column: undefined, rect: null };
 
+/**
+ * Після діалогу коментаря (Shift+F2 не має кнопки-тригера) фокус повертається на клітинку у фокусі сітки, а не
+ * на <body>: викладач продовжує стрілками з того самого місця, і нотатка з коментарем одразу видна.
+ */
+function refocusGrid(): void {
+  requestAnimationFrame(() => document.querySelector<HTMLElement>('[role="grid"] [role="gridcell"][tabindex="0"]')?.focus({ preventScroll: true }));
+}
+
 /** Журнал групи з дисципліни: сітка «студенти × пари» на широкому екрані, список стовпця — на телефоні. */
 export default function GradebookPage() {
   const { gradebookId } = useParams();
@@ -400,10 +408,14 @@ export default function GradebookPage() {
             open={commentOpen}
             target={rect && rectSize(rect) > 1 ? planLabel('Виділено', rectSize(rect)) : activeRow && activeColumn ? cellCaption(data, activeColumn.id, activeRow.student.id) : ''}
             initial={rect && rectSize(rect) === 1 ? (cellValueOf(activeEntry, snapshot?.marks ?? new Map())?.comment ?? '') : ''}
-            onClose={() => setCommentOpen(false)}
+            onClose={() => {
+              setCommentOpen(false);
+              refocusGrid();
+            }}
             onSave={(comment) => {
               setCommentOpen(false);
               writeField({ comment }, comment ? 'Коментар до' : 'Прибрано коментар з');
+              refocusGrid();
             }}
           />
           <CellHistoryDrawer

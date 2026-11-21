@@ -118,13 +118,15 @@ describe('коментар як нотатка', () => {
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
   });
 
-  it('довгий дотик закріплює нотатку з кнопкою «Змінити коментар» (планшет без Shift+F2)', async () => {
+  it('довгий дотик закріплює нотатку з кнопкою «Змінити коментар» (планшет без Shift+F2)', () => {
     vi.useFakeTimers();
     try {
       const { onComment } = renderGrid(commented());
       const target = cell(/^Студент01 І\., 03\.09/);
       fireEvent.pointerDown(target, { pointerType: 'touch', clientX: 10, clientY: 10 });
-      act(() => vi.advanceTimersByTime(600));
+      void act(() => {
+        vi.advanceTimersByTime(600);
+      });
       const note = screen.getByRole('note');
       expect(note).toHaveAttribute('data-pinned', 'true');
       fireEvent.click(within(note).getByRole('button', { name: 'Змінити коментар' }));
@@ -135,7 +137,9 @@ describe('коментар як нотатка', () => {
       // палець повів — це прокрутка: нотатки немає
       fireEvent.pointerDown(target, { pointerType: 'touch', clientX: 10, clientY: 10 });
       fireEvent.pointerMove(target, { pointerType: 'touch', clientX: 10, clientY: 40 });
-      act(() => vi.advanceTimersByTime(600));
+      void act(() => {
+        vi.advanceTimersByTime(600);
+      });
       expect(screen.queryByRole('note', { name: /Коментар/ })?.dataset.pinned).toBeUndefined();
     } finally {
       vi.useRealTimers();

@@ -53,6 +53,7 @@ import type {
   TeacherRef,
   Uuid,
 } from '@/api/types';
+import { DEV_ROLES } from '@/auth/devUser';
 import { addDays, compareIsoDates, isIsoDate, kyivClock, timeToMinutes } from '@/lib/date';
 import { ACTIVE_SEMESTER, bellSlots, findGroup, groupNamed, lessonsOn, teacherNamed, teacherRef, TEMPLATE_LESSONS } from '../fixtures';
 import { mockId } from '../ids';
@@ -108,7 +109,11 @@ export interface MockGradebookViewer {
 }
 
 const KRENTSIN = teacherRef(teacherNamed('Кренцін'));
-const viewerStore = createMockStore<MockGradebookViewer>(() => ({ teacherId: KRENTSIN.id, admin: true }));
+/**
+ * Типово адміністратор, як dev-користувач `npm run dev:mock` і тести; увійшли в мок лише викладачем (e2e:
+ * `loginWithMockRoles(page, 'TEACHER')`) — без прав адміністратора, тож чужий журнал групи — лише перегляд (D-F2).
+ */
+const viewerStore = createMockStore<MockGradebookViewer>(() => ({ teacherId: KRENTSIN.id, admin: DEV_ROLES.length === 0 || DEV_ROLES.includes('ADMIN') }));
 
 /** Старіший сервер без шкали в DTO (D-F1): межі перевіряє лише він. Скидається після кожного тесту. */
 const scaleHiddenStore = createMockStore<boolean>(() => false);
@@ -612,8 +617,10 @@ function pairStarted(column: StoredColumn, now: Date): boolean {
 }
 
 /** Чому в стовпець не можна писати зараз (null — можна). */
-function readOnlyReason(column: StoredColumn, role: GradebookRole, viewer: MockGradebookViewer, now: Date): string | null {
+function readOnlyReason(column: StoredColumn, role: GradebookRole, viewer: MockGradebookViewer, now: Date, own: ReadonlySet<number> | null = null): string | null {
   if (role === 'CURATOR' || role === 'VIEWER') return 'READ_ONLY_ROLE';
+  // D-F2: власник лише своєї підгрупи не пише в пари іншої підгрупи
+  if (own && column.subgroupNumber > 0 && !own.has(column.subgroupNumber)) return 'SUBGROUP_NOT_OWNED';
   if (role === 'SUBSTITUTE') {
     if (!isOwnSubstituteColumn(column, viewer)) return 'READ_ONLY_ROLE';
     if (compareIsoDates(kyivClock(now).date, addDays(column.date, SUBSTITUTE_ACCESS_DAYS)) > 0) return 'SUBSTITUTE_EXPIRED';
@@ -624,8 +631,22 @@ function readOnlyReason(column: StoredColumn, role: GradebookRole, viewer: MockG
   return null;
 }
 
+/**
+ * Підгрупи, які веде власник поділеної дисципліни (D-F2, «англійська другої підгрупи»): номери підгруп його пар
+ * за розкладом. null — обмеження немає (не власник, не поділена дисципліна або веде всю групу).
+ */
+function ownSubgroups(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGradebookViewer): ReadonlySet<number> | null {
+  if (role !== 'OWNER' || !gradebook.split || viewer.teacherId === null) return null;
+  const own = new Set<number>();
+  for (const column of gradebook.columns.values()) {
+    if (column.kind === 'LESSON' && column.lesson?.changeId === null && column.lesson.teacher?.id === viewer.teacherId) own.add(column.subgroupNumber);
+  }
+  return own.size === 0 || own.has(0) ? null : own;
+}
+
 const OP_PROBLEMS: Readonly<Record<string, string>> = {
   READ_ONLY_ROLE: 'Цей стовпець ви можете лише переглядати.',
+  SUBGROUP_NOT_OWNED: 'Ви ведете іншу підгрупу: оцінки цієї підгрупи ставить її викладач.',
   SUBSTITUTE_EXPIRED: `Заміна може вносити оцінки ${SUBSTITUTE_ACCESS_DAYS} днів після пари.`,
   COLUMN_ORPHANED: 'Пари вже немає в розкладі: перенесіть стовпець на іншу пару або видаліть його.',
   COLUMN_HIDDEN: 'Стовпець приховано.',
@@ -679,6 +700,7 @@ function summary(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGr
 function detail(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGradebookViewer): GradebookDto {
   const now = mockNow();
   const columns = visibleColumns(gradebook, role, viewer);
+  const own = ownSubgroups(gradebook, role, viewer);
   const columnIds = new Set(columns.map((c) => c.id));
   const entries = [...gradebook.entries.values()].filter((e) => columnIds.has(e.columnId));
   const counts = new Map<Uuid, number>();
@@ -688,7 +710,7 @@ function detail(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGra
     gradebook: summary(gradebook, role, viewer),
     students: gradebookStudents(gradebook),
     columns: columns.map((column) => {
-      const reason = readOnlyReason(column, role, viewer, now);
+      const reason = readOnlyReason(column, role, viewer, now, own);
       return { ...column, writable: reason === null, readOnlyReason: reason, entryCount: counts.get(column.id) ?? 0 };
     }),
     entries,
@@ -753,7 +775,8 @@ function applyOp(ctx: BatchContext, op: GradebookEntryOp): { result: GradebookEn
   if (!column || (ctx.role === 'SUBSTITUTE' && !isOwnSubstituteColumn(column, ctx.viewer))) {
     return { result: rejected(op.opId, 'COLUMN_NOT_FOUND', 'Такого стовпця в журналі немає.') };
   }
-  const reason = readOnlyReason(column, ctx.role, ctx.viewer, ctx.now);
+  const own = ownSubgroups(ctx.gradebook, ctx.role, ctx.viewer);
+  const reason = readOnlyReason(column, ctx.role, ctx.viewer, ctx.now, own);
   if (reason) return { result: rejected(op.opId, reason === 'READ_ONLY_ROLE' ? 'JOURNAL_NOT_OWNER' : reason, OP_PROBLEMS[reason] ?? 'Запис неможливий.') };
   const student = findStudent(op.studentId);
   if (!student || !isMemberOn(op.studentId, ctx.gradebook.group.id, column.date)) {
@@ -761,6 +784,11 @@ function applyOp(ctx: BatchContext, op: GradebookEntryOp): { result: GradebookEn
   }
   if (ctx.spans && column.subgroupNumber > 0 && subgroupOn(ctx.spans.get(op.studentId), column.date) !== column.subgroupNumber) {
     return { result: rejected(op.opId, 'STUDENT_NOT_IN_GRADEBOOK', `Студент не в ${column.subgroupNumber} підгрупі на цю дату.`) };
+  }
+  // стовпець усієї групи (модуль, контрольна): власник своєї підгрупи пише лише своїм студентам
+  const studentSubgroup = ctx.spans ? subgroupOn(ctx.spans.get(op.studentId), column.date) : null;
+  if (own && column.subgroupNumber === 0 && (studentSubgroup === null || !own.has(studentSubgroup))) {
+    return { result: rejected(op.opId, 'SUBGROUP_NOT_OWNED', 'Цей студент в іншій підгрупі: його оцінки ставить викладач тієї підгрупи.') };
   }
   const cell = key(op.columnId, op.studentId);
   const current = ctx.entries.get(cell) ?? null;
@@ -1064,7 +1092,7 @@ function saveLessonTopic(columnId: string, body: GradebookLessonLogRequest): Res
   const { gradebook, role, viewer } = access(found.id);
   const column = gradebook.columns.get(columnId) as StoredColumn;
   // чужий журнал (VIEWER), куратор чи заміна не на своїй парі: як будь-який запис у стовпець
-  const blocked = readOnlyReason(column, role, viewer, mockNow());
+  const blocked = readOnlyReason(column, role, viewer, mockNow(), ownSubgroups(gradebook, role, viewer));
   if (column.kind !== 'LESSON') return problem({ status: 422, slug: 'business-rule', code: 'TOPIC_NOT_LESSON', detail: 'Тему має лише пара розкладу.' });
   if (blocked === 'READ_ONLY_ROLE') return notOwner(OP_PROBLEMS.READ_ONLY_ROLE as string);
   if (blocked) return problem({ status: 422, slug: 'business-rule', code: blocked, detail: OP_PROBLEMS[blocked] ?? 'Запис неможливий.' });
@@ -1089,7 +1117,7 @@ function saveLessonTopic(columnId: string, body: GradebookLessonLogRequest): Res
 }
 
 function toColumnDto(gradebook: StoredGradebook, column: StoredColumn, role: GradebookRole, viewer: MockGradebookViewer): GradebookColumnDto {
-  const reason = readOnlyReason(column, role, viewer, mockNow());
+  const reason = readOnlyReason(column, role, viewer, mockNow(), ownSubgroups(gradebook, role, viewer));
   const entryCount = [...gradebook.entries.values()].filter((e) => e.columnId === column.id).length;
   return { ...column, writable: reason === null, readOnlyReason: reason, entryCount };
 }

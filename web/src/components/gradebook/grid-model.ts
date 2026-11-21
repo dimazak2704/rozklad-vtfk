@@ -169,6 +169,7 @@ export const READ_ONLY_REASON_TEXT: Readonly<Record<string, string>> = {
   READ_ONLY_ROLE: 'Цей стовпець ви можете лише переглядати.',
   SUBSTITUTE_EXPIRED: 'Строк, коли заміна може вносити оцінки, минув.',
   COLUMN_HIDDEN: 'Стовпець приховано.',
+  SUBGROUP_NOT_OWNED: 'Це пара іншої підгрупи: оцінки ставить її викладач.',
 };
 
 /** Колір довідника → клас тексту (`bg-current` на позначці бере той самий колір). */

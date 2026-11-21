@@ -87,7 +87,7 @@ export function ColumnColourDialog({ gradebookId, column, columns, reason, onClo
         >
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-2 text-ui font-[650] text-primary">Заливка шапки й клітинок</legend>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+            <div className="grid grid-cols-3 gap-2">
               {options.map((option) => {
                 const checked = option === colour;
                 const name = option ? COLUMN_COLOUR_LABEL[option] : 'Без кольору';
@@ -96,7 +96,7 @@ export function ColumnColourDialog({ gradebookId, column, columns, reason, onClo
                     key={option ?? 'none'}
                     data-colour={option ?? undefined}
                     className={cn(
-                      'relative flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-control border px-1 py-1.5 text-caption text-secondary',
+                      'relative flex min-h-14 cursor-pointer flex-col items-center justify-center gap-1 rounded-control border px-1 py-1.5 text-center text-caption text-secondary',
                       'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus',
                       checked ? 'border-strong text-primary' : 'border-default hover-fine:bg-hover',
                     )}
