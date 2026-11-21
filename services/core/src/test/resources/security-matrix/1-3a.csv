@@ -1,0 +1,8 @@
+# Security matrix of core (diploma ROADMAP §5.3, checked by SecurityMatrixIT): rows of lane 1-3a «Student
+# accounts». Cells: 401 | 403 | pass (the security chain lets the request through).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/admin/groups/{groupId}/student-accounts,401,403,403,pass,403,403
+POST,/api/admin/groups/{groupId}/student-accounts,401,403,403,pass,403,403
+POST,/api/admin/students/{id}/account,401,403,403,pass,403,403
+DELETE,/api/admin/students/{id}/account,401,403,403,pass,403,403
+GET,/api/internal/notify/students/by-account/{accountId},401,403,403,403,pass,403
