@@ -17,22 +17,9 @@ import ua.vtc.rozklad.importer.ai.AiPurpose;
 @Component
 public class GroupSummarySpec implements AssistPurposeSpec {
 
-    static final String PROMPT = """
-            Це знеособлені підсумки тижня однієї групи для куратора: пропуски в годинах, оцінки, борги, зміни
-            порівняно з минулим тижнем; кількості менші за 3 показано як «<3». Напиши короткий огляд: headline — одне
-            речення про головне; highlights — до п'яти коротких фактів; risks — до п'яти ризиків (student — псевдонім студента,
-            якщо ризик стосується одного студента, інакше null; text — що саме); suggestions — до трьох порад куратору.
-            Лише факти з вхідних даних, без оцінок особистості.
-            """;
-
     @Override
     public AiPurpose purpose() {
         return AiPurpose.GROUP_SUMMARY;
-    }
-
-    @Override
-    public String prompt() {
-        return PROMPT;
     }
 
     @Override

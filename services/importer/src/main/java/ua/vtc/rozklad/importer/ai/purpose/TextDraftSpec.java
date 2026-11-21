@@ -17,21 +17,9 @@ import ua.vtc.rozklad.importer.ai.AiPurpose;
 @Component
 public class TextDraftSpec implements AssistPurposeSpec {
 
-    static final String PROMPT = """
-            Напиши чернетку тексту від імені викладача чи куратора коледжу за описом у вхідних даних: kind — що це
-            (коментар до оцінки, повідомлення батькам, оголошення групі тощо), tone — тон, context — знеособлені факти. draft —
-            готовий текст українською, ввічливо й коротко (до 600 символів), лише з фактів контексту; псевдоніми студентів
-            ([S1]) залишай як є. alternatives — до двох коротших варіантів.
-            """;
-
     @Override
     public AiPurpose purpose() {
         return AiPurpose.TEXT_DRAFT;
-    }
-
-    @Override
-    public String prompt() {
-        return PROMPT;
     }
 
     @Override

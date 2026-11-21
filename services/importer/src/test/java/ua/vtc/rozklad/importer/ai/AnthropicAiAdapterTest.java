@@ -31,6 +31,7 @@ class AnthropicAiAdapterTest {
     private final JsonMapper json = JsonMapper.builder().build();
     private final AtomicReference<String> requestBody = new AtomicReference<>();
     private final AtomicReference<String> apiKey = new AtomicReference<>();
+    private final AtomicReference<String> betas = new AtomicReference<>();
     private final AtomicInteger calls = new AtomicInteger();
     private volatile long delayMillis;
     private volatile int status = 200;
@@ -58,6 +59,7 @@ class AnthropicAiAdapterTest {
                             || header.getKey().equalsIgnoreCase("authorization"))
                     .map(header -> header.getValue().getFirst().replace("Bearer ", ""))
                     .findFirst().orElse(null));
+            betas.set(exchange.getRequestHeaders().getFirst("anthropic-beta"));
             byte[] body = responseBody.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(status, body.length);
@@ -98,7 +100,14 @@ class AnthropicAiAdapterTest {
         assertThat(apiKey.get()).isEqualTo("sk-ant-api03-test-only");
         assertThat(sent.get("model").asString()).isEqualTo("claude-sonnet-5-5");
         assertThat(sent.get("max_tokens").asLong()).isEqualTo(16000);
-        assertThat(sent.get("system").asString()).isEqualTo("система");
+        // D-F4: системний промпт — один стабільний блок із cache_control
+        assertThat(sent.at("/system/0/type").asString()).isEqualTo("text");
+        assertThat(sent.at("/system/0/text").asString()).isEqualTo("система");
+        assertThat(sent.at("/system/0/cache_control/type").asString()).isEqualTo("ephemeral");
+        assertThat(sent.has("fallbacks")).as("no fallback unless the model supports it").isFalse();
+        assertThat(sent.has("thinking")).as("adaptive thinking is the model default").isFalse();
+        assertThat(sent.has("tool_choice")).isFalse();
+        assertThat(sent.at("/messages").size()).as("no prefill").isEqualTo(1);
         assertThat(sent.has("temperature")).isFalse();
         assertThat(sent.at("/output_config/effort").asString()).isEqualTo("medium");
         assertThat(sent.at("/output_config/format/type").asString()).isEqualTo("json_schema");
@@ -111,6 +120,53 @@ class AnthropicAiAdapterTest {
         assertThat(Base64.getDecoder().decode(content.get(0).at("/source/data").asString())).containsExactly(1, 2, 3);
         assertThat(content.get(1).get("type").asString()).isEqualTo("text");
         assertThat(content.get(1).get("text").asString()).isEqualTo("прочитай розпорядження");
+    }
+
+    @Test
+    void cacheUsageIsReportedAsOneAttempt() {
+        responseBody = message("end_turn", "{}");
+
+        AiResponse response = adapter.complete(request());
+
+        assertThat(response.attempts()).containsExactly(new AiResponse.Attempt("claude-sonnet-5-5", 1200, 40, 0, 56));
+    }
+
+    @Test
+    void aFallbackModelGetsTheServerSideFallbackAndEveryAttemptIsBilled() throws Exception {
+        responseBody = """
+                {"id":"msg_test","type":"message","role":"assistant","model":"claude-sonnet-5",
+                 "content":[{"type":"text","text":"{\\"part"},
+                            {"type":"fallback","from":{"model":"claude-sonnet-5-5"},"to":{"model":"claude-sonnet-5"}},
+                            {"type":"text","text":"{\\"number\\":7}"}],
+                 "stop_reason":"end_turn","stop_sequence":null,
+                 "usage":{"input_tokens":900,"output_tokens":30,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,
+                  "iterations":[
+                   {"type":"message","model":"claude-sonnet-5-5","input_tokens":800,"output_tokens":5,
+                    "cache_creation_input_tokens":100,"cache_read_input_tokens":0},
+                   {"type":"fallback_message","model":"claude-sonnet-5","input_tokens":900,"output_tokens":30,
+                    "cache_creation_input_tokens":0,"cache_read_input_tokens":0}]}}
+                """;
+
+        AiResponse response = adapter.complete(fallbackRequest());
+
+        JsonNode sent = json.readTree(requestBody.get());
+        assertThat(sent.get("fallbacks").asString()).isEqualTo("default");
+        assertThat(betas.get()).contains("server-side-fallback-2026-07-01");
+        assertThat(response.text()).as("only the text after the switch point").isEqualTo("{\"number\":7}");
+        assertThat(response.model()).isEqualTo("claude-sonnet-5");
+        assertThat(response.attempts()).containsExactly(
+                new AiResponse.Attempt("claude-sonnet-5-5", 800, 100, 0, 5),
+                new AiResponse.Attempt("claude-sonnet-5", 900, 0, 0, 30));
+        assertThat(response.inputTokens()).isEqualTo(1800);
+        assertThat(response.outputTokens()).isEqualTo(35);
+    }
+
+    @Test
+    void anotherStopReasonIsUnexpected() {
+        responseBody = message("pause_turn", "");
+        assertThat(adapter.complete(request()).stop()).isEqualTo(AiResponse.Stop.UNEXPECTED);
+        responseBody = message("tool_use", "");
+        assertThat(adapter.complete(request()).stop()).isEqualTo(AiResponse.Stop.UNEXPECTED);
     }
 
     @Test
@@ -175,6 +231,11 @@ class AnthropicAiAdapterTest {
     private static AiRequest absenceRequest() {
         return new AiRequest(AiPurpose.ABSENCE_TEXT, "claude-haiku-5-5", "система", List.of(), "мене не буде",
                 AiSchemas.order(), 1000, "low");
+    }
+
+    private static AiRequest fallbackRequest() {
+        return new AiRequest(AiPurpose.TEXT_DRAFT, "claude-sonnet-5-5", "система", List.of(), "<input>{}</input>",
+                AiSchemas.order(), 4000, "medium", true);
     }
 
     private static AiRequest request() {

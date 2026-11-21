@@ -65,19 +65,20 @@ public class AiUsageService {
     }
 
     /**
-     * Stores one call (even a failed one: its tokens were billed) and returns its cost estimate; a demo answer
-     * costs 0.
+     * Stores one answer (even a failed one: its tokens were billed) with every billed attempt behind it (cache writes and reads at their rates, a refusal
+     * fallback at the fallback model's price) and returns its cost estimate; a demo answer costs 0. {@code model} is
+     * the model that served the answer.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public AiCallInfo record(AiPurpose purpose, AiProvider provider, String model, long inputTokens, long outputTokens,
+    public AiCallInfo record(AiPurpose purpose, AiProvider provider, String model, AiResponse response,
                              AiUsageRecord.Outcome outcome, UUID jobId) {
         BigDecimal cost = provider == AiProvider.DEMO
                 ? BigDecimal.ZERO.setScale(6)
-                : prices.cost(model, inputTokens, outputTokens);
+                : prices.cost(response.attempts());
         Instant now = clock.instant();
-        usages.save(new AiUsageRecord(Ids.newId(), now, LocalDate.now(clock), purpose, provider, model, inputTokens,
-                outputTokens, cost, outcome, jobId));
-        return new AiCallInfo(model, inputTokens, outputTokens, cost);
+        usages.save(new AiUsageRecord(Ids.newId(), now, LocalDate.now(clock), purpose, provider, model,
+                response.inputTokens(), response.outputTokens(), cost, outcome, jobId));
+        return new AiCallInfo(model, response.inputTokens(), response.outputTokens(), cost);
     }
 
     /** Sum of all calls made for a job, or {@code null} when there were none. */

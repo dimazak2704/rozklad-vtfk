@@ -4,18 +4,21 @@ import com.anthropic.client.AnthropicClient;
 import com.anthropic.core.JsonValue;
 import com.anthropic.errors.AnthropicIoException;
 import com.anthropic.errors.AnthropicServiceException;
-import com.anthropic.models.messages.Base64ImageSource;
-import com.anthropic.models.messages.Base64PdfSource;
-import com.anthropic.models.messages.ContentBlock;
-import com.anthropic.models.messages.ContentBlockParam;
-import com.anthropic.models.messages.DocumentBlockParam;
-import com.anthropic.models.messages.ImageBlockParam;
-import com.anthropic.models.messages.JsonOutputFormat;
-import com.anthropic.models.messages.Message;
-import com.anthropic.models.messages.MessageCreateParams;
-import com.anthropic.models.messages.OutputConfig;
-import com.anthropic.models.messages.StopReason;
-import com.anthropic.models.messages.Usage;
+import com.anthropic.models.beta.AnthropicBeta;
+import com.anthropic.models.beta.messages.BetaBase64ImageSource;
+import com.anthropic.models.beta.messages.BetaBase64PdfSource;
+import com.anthropic.models.beta.messages.BetaCacheControlEphemeral;
+import com.anthropic.models.beta.messages.BetaContentBlock;
+import com.anthropic.models.beta.messages.BetaContentBlockParam;
+import com.anthropic.models.beta.messages.BetaImageBlockParam;
+import com.anthropic.models.beta.messages.BetaJsonOutputFormat;
+import com.anthropic.models.beta.messages.BetaMessage;
+import com.anthropic.models.beta.messages.BetaOutputConfig;
+import com.anthropic.models.beta.messages.BetaRequestDocumentBlock;
+import com.anthropic.models.beta.messages.BetaStopReason;
+import com.anthropic.models.beta.messages.BetaTextBlockParam;
+import com.anthropic.models.beta.messages.BetaUsage;
+import com.anthropic.models.beta.messages.MessageCreateParams;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -24,11 +27,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * {@link AiExtractionPort} over the official Anthropic Java SDK: Messages API with structured
- * outputs ({@code output_config.format} = JSON schema) and an explicit effort level. Thinking is
- * left at the model default (adaptive). Documents go as base64 PDF/image blocks before the text
- * instruction. The response is read by block type (thinking blocks are skipped) and checked for a
- * refusal or a cut-off before use. Nothing of the documents or the API key is logged.
+ * {@link AiExtractionPort} over the official Anthropic Java SDK (beta Messages endpoint, D-F4): structured outputs
+ * ({@code output_config.format} = JSON schema) and an explicit effort level; thinking is left at the model default
+ * (adaptive); no prefill and no forced tool choice. The system prompt is one stable block with {@code cache_control},
+ * so the volatile payload in the user message comes after the cached prefix. Requests flagged
+ * {@link AiRequest#serverFallback()} carry the server-side refusal fallback ({@code fallbacks: "default"}, beta
+ * {@code server-side-fallback-2026-07-01}). Documents go as base64 PDF/image blocks before the text instruction.
+ * The stop reason is checked before the content is read; only text after the last fallback switch point counts, and
+ * every billed attempt ({@code usage.iterations}) is reported with its model. Nothing of the documents or the API key
+ * is logged.
  * Interactive calls ({@link AiPurpose#interactive()}: the bot waits 20 s for an absence, core 10 s for an assist
  * answer) use a short timeout and no retries, so a stalled API falls back to the rule-based answer in time; document
  * reading keeps the client's long timeout and retries.
@@ -62,10 +69,10 @@ public class AnthropicAiAdapter implements AiExtractionPort {
 
     @Override
     public AiResponse complete(AiRequest request) {
-        Message message;
+        BetaMessage message;
         try {
             AnthropicClient target = request.purpose().interactive() ? interactiveClient : client;
-            message = target.messages().create(params(request));
+            message = target.beta().messages().create(params(request));
         } catch (AnthropicServiceException e) {
             throw translate(request, e);
         } catch (AnthropicIoException e) {
@@ -76,54 +83,89 @@ public class AnthropicAiAdapter implements AiExtractionPort {
     }
 
     static MessageCreateParams params(AiRequest request) {
-        List<ContentBlockParam> blocks = new ArrayList<>();
+        List<BetaContentBlockParam> blocks = new ArrayList<>();
         Base64.Encoder base64 = Base64.getEncoder();
         for (AiDocument document : request.documents()) {
             String data = base64.encodeToString(document.content());
             if (document.pdf()) {
-                blocks.add(ContentBlockParam.ofDocument(DocumentBlockParam.builder()
-                        .source(Base64PdfSource.builder().data(data).build())
+                blocks.add(BetaContentBlockParam.ofDocument(BetaRequestDocumentBlock.builder()
+                        .source(BetaBase64PdfSource.builder().data(data).build())
                         .build()));
             } else {
-                blocks.add(ContentBlockParam.ofImage(ImageBlockParam.builder()
-                        .source(Base64ImageSource.builder()
+                blocks.add(BetaContentBlockParam.ofImage(BetaImageBlockParam.builder()
+                        .source(BetaBase64ImageSource.builder()
                                 .data(data)
-                                .mediaType(Base64ImageSource.MediaType.of(document.mediaType()))
+                                .mediaType(BetaBase64ImageSource.MediaType.of(document.mediaType()))
                                 .build())
                         .build()));
             }
         }
-        blocks.add(ContentBlockParam.ofText(request.instruction()));
-        JsonOutputFormat.Schema.Builder schema = JsonOutputFormat.Schema.builder();
+        blocks.add(BetaContentBlockParam.ofText(BetaTextBlockParam.builder().text(request.instruction()).build()));
+        BetaJsonOutputFormat.Schema.Builder schema = BetaJsonOutputFormat.Schema.builder();
         request.schema().forEach((key, value) -> schema.putAdditionalProperty(key, JsonValue.from(value)));
-        return MessageCreateParams.builder()
+        MessageCreateParams.Builder builder = MessageCreateParams.builder()
                 .model(request.model())
                 .maxTokens(request.maxTokens())
-                .system(request.system())
-                .outputConfig(OutputConfig.builder()
-                        .effort(OutputConfig.Effort.of(request.effort()))
-                        .format(JsonOutputFormat.builder().schema(schema.build()).build())
+                // стабільний системний промпт — кешований префікс; змінні дані йдуть після нього
+                .systemOfBetaTextBlockParams(List.of(BetaTextBlockParam.builder()
+                        .text(request.system())
+                        .cacheControl(BetaCacheControlEphemeral.builder().build())
+                        .build()))
+                .outputConfig(BetaOutputConfig.builder()
+                        .effort(BetaOutputConfig.Effort.of(request.effort()))
+                        .format(BetaJsonOutputFormat.builder().schema(schema.build()).build())
                         .build())
-                .addUserMessageOfContentBlockParams(blocks)
-                .build();
+                .addUserMessageOfContentBlockParams(blocks);
+        if (request.serverFallback()) {
+            builder.addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01).fallbacksDefault();
+        }
+        return builder.build();
     }
 
-    static AiResponse response(Message message) {
+    static AiResponse response(BetaMessage message) {
         StringBuilder text = new StringBuilder();
-        for (ContentBlock block : message.content()) {
+        for (BetaContentBlock block : message.content()) {
+            if (block.fallback().isPresent()) {
+                // точка перемикання на резервну модель: текст до неї — від моделі, що відмовила
+                text.setLength(0);
+            }
             block.text().ifPresent(textBlock -> text.append(textBlock.text()));
         }
-        AiResponse.Stop stop = AiResponse.Stop.COMPLETE;
-        StopReason reason = message.stopReason().orElse(null);
-        if (StopReason.REFUSAL.equals(reason)) {
-            stop = AiResponse.Stop.REFUSED;
-        } else if (StopReason.MAX_TOKENS.equals(reason) || StopReason.MODEL_CONTEXT_WINDOW_EXCEEDED.equals(reason)) {
-            stop = AiResponse.Stop.TRUNCATED;
+        String model = message.model().asString();
+        return AiResponse.of(text.toString(), model, stop(message.stopReason().orElse(null)),
+                attempts(model, message.usage()));
+    }
+
+    static AiResponse.Stop stop(BetaStopReason reason) {
+        if (BetaStopReason.END_TURN.equals(reason) || BetaStopReason.STOP_SEQUENCE.equals(reason)) {
+            return AiResponse.Stop.COMPLETE;
         }
-        Usage usage = message.usage();
-        long input = usage.inputTokens() + usage.cacheCreationInputTokens().orElse(0L)
-                + usage.cacheReadInputTokens().orElse(0L);
-        return new AiResponse(text.toString(), message.model().asString(), input, usage.outputTokens(), stop);
+        if (BetaStopReason.REFUSAL.equals(reason)) {
+            return AiResponse.Stop.REFUSED;
+        }
+        if (BetaStopReason.MAX_TOKENS.equals(reason) || BetaStopReason.MODEL_CONTEXT_WINDOW_EXCEEDED.equals(reason)) {
+            return AiResponse.Stop.TRUNCATED;
+        }
+        return AiResponse.Stop.UNEXPECTED;
+    }
+
+    /** Every billed attempt: {@code usage.iterations} when the API reports them, else the top-level usage. */
+    static List<AiResponse.Attempt> attempts(String servedBy, BetaUsage usage) {
+        List<AiResponse.Attempt> attempts = new ArrayList<>();
+        for (BetaUsage.Iteration iteration : usage.iterations().orElse(List.of())) {
+            if (iteration.isCompaction()) {
+                continue;
+            }
+            String model = iteration.model().map(m -> m.asString()).orElse(servedBy);
+            attempts.add(new AiResponse.Attempt(model, iteration.inputTokens(), iteration.cacheCreationInputTokens(),
+                    iteration.cacheReadInputTokens(), iteration.outputTokens()));
+        }
+        if (attempts.isEmpty()) {
+            attempts.add(new AiResponse.Attempt(servedBy, usage.inputTokens(),
+                    usage.cacheCreationInputTokens().orElse(0L), usage.cacheReadInputTokens().orElse(0L),
+                    usage.outputTokens()));
+        }
+        return attempts;
     }
 
     private static RuntimeException translate(AiRequest request, AnthropicServiceException e) {

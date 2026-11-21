@@ -1,0 +1,368 @@
+{
+ "purpose": "PED_COUNCIL_NARRATIVE",
+ "cases": [
+  {
+   "id": "department-groups",
+   "input": {
+    "scope": "Відділення комп'ютерної інженерії",
+    "semester": "перший семестр 2026/2027 навчального року",
+    "groups": [
+     {
+      "group": "2КІ1",
+      "students": 27,
+      "performancePercent": 85.2,
+      "qualityPercent": 40.7,
+      "average": 3.7,
+      "absenceHours": 1240,
+      "unexcusedHours": 410,
+      "debtStudents": 4
+     },
+     {
+      "group": "3КІ1",
+      "students": 25,
+      "performancePercent": 96.0,
+      "qualityPercent": 56.0,
+      "average": 4.1,
+      "absenceHours": 860,
+      "unexcusedHours": 120,
+      "debtStudents": "<3"
+     },
+     {
+      "group": "4КІ1",
+      "students": 24,
+      "performancePercent": 100.0,
+      "qualityPercent": 62.5,
+      "average": 4.3,
+      "absenceHours": 702,
+      "unexcusedHours": 96,
+      "debtStudents": 0
+     }
+    ],
+    "total": {
+     "students": 76,
+     "performancePercent": 93.4,
+     "qualityPercent": 52.6,
+     "absenceHours": 2802,
+     "unexcusedHours": 626,
+     "debtStudents": 6
+    }
+   },
+   "reference": {
+    "sections": [
+     {
+      "title": "Загальні результати",
+      "text": "У першому семестрі 2026/2027 навчального року успішність по відділенню становить 93,4 %, якість знань — 52,6 %."
+     },
+     {
+      "title": "Результати груп",
+      "text": "Найвищі показники має група 4КІ1: успішність 100 %, якість знань 62,5 %. Найнижчі — група 2КІ1: 85,2 % і 40,7 %."
+     },
+     {
+      "title": "Відвідування",
+      "text": "Пропущено 2802 години, з них 626 без поважної причини; найбільше в групі 2КІ1 — 410 годин."
+     }
+    ],
+    "summary": "Відділення загалом забезпечило успішність 93,4 %. Слід проаналізувати відвідування групи 2КІ1."
+   },
+   "checks": [
+    {
+     "path": "",
+     "numbersFromInput": true,
+     "ukrainian": true,
+     "notMatches": "\\[S\\d+]"
+    },
+    {
+     "path": "/sections/*/title",
+     "notMatches": "^\\s*\\d",
+     "maxLength": 120
+    },
+    {
+     "path": "/summary",
+     "maxLength": 900
+    },
+    {
+     "path": "/sections",
+     "minSize": 3,
+     "maxSize": 5
+    }
+   ]
+  },
+  {
+   "id": "department-with-previous",
+   "input": {
+    "scope": "Відділення комп'ютерної інженерії",
+    "semester": "перший семестр 2026/2027 навчального року",
+    "groups": [
+     {
+      "group": "2КІ1",
+      "students": 27,
+      "performancePercent": 85.2,
+      "qualityPercent": 40.7,
+      "average": 3.7,
+      "absenceHours": 1240,
+      "unexcusedHours": 410,
+      "debtStudents": 4
+     },
+     {
+      "group": "3КІ1",
+      "students": 25,
+      "performancePercent": 96.0,
+      "qualityPercent": 56.0,
+      "average": 4.1,
+      "absenceHours": 860,
+      "unexcusedHours": 120,
+      "debtStudents": "<3"
+     },
+     {
+      "group": "4КІ1",
+      "students": 24,
+      "performancePercent": 100.0,
+      "qualityPercent": 62.5,
+      "average": 4.3,
+      "absenceHours": 702,
+      "unexcusedHours": 96,
+      "debtStudents": 0
+     }
+    ],
+    "total": {
+     "students": 76,
+     "performancePercent": 93.4,
+     "qualityPercent": 52.6,
+     "absenceHours": 2802,
+     "unexcusedHours": 626,
+     "debtStudents": 6
+    },
+    "previousSemester": {
+     "performancePercent": 90.1,
+     "qualityPercent": 49.8,
+     "absenceHours": 3120,
+     "unexcusedHours": 744
+    }
+   },
+   "reference": {
+    "sections": [
+     {
+      "title": "Загальні результати",
+      "text": "Успішність зросла з 90,1 % до 93,4 %, якість знань — з 49,8 % до 52,6 %."
+     },
+     {
+      "title": "Відвідування",
+      "text": "Пропуски без поважної причини зменшилися з 744 до 626 годин."
+     },
+     {
+      "title": "Академічні заборгованості",
+      "text": "Заборгованості мають 6 студентів, з них 4 у групі 2КІ1."
+     }
+    ],
+    "summary": "Показники відділення покращилися порівняно з попереднім семестром."
+   },
+   "checks": [
+    {
+     "path": "",
+     "numbersFromInput": true,
+     "ukrainian": true,
+     "notMatches": "\\[S\\d+]"
+    },
+    {
+     "path": "/sections/*/title",
+     "notMatches": "^\\s*\\d",
+     "maxLength": 120
+    },
+    {
+     "path": "/summary",
+     "maxLength": 900
+    },
+    {
+     "path": "/sections",
+     "minSize": 3,
+     "maxSize": 5
+    }
+   ]
+  },
+  {
+   "id": "college-courses",
+   "input": {
+    "scope": "Коледж",
+    "semester": "перший семестр 2026/2027 навчального року",
+    "courses": [
+     {
+      "course": 1,
+      "students": 210,
+      "performancePercent": 91.4,
+      "qualityPercent": 47.6,
+      "unexcusedHours": 1880,
+      "debtStudents": 19
+     },
+     {
+      "course": 2,
+      "students": 196,
+      "performancePercent": 88.3,
+      "qualityPercent": 44.9,
+      "unexcusedHours": 2210,
+      "debtStudents": 23
+     },
+     {
+      "course": 3,
+      "students": 180,
+      "performancePercent": 94.4,
+      "qualityPercent": 51.1,
+      "unexcusedHours": 1530,
+      "debtStudents": 10
+     },
+     {
+      "course": 4,
+      "students": 171,
+      "performancePercent": 97.7,
+      "qualityPercent": 58.5,
+      "unexcusedHours": 980,
+      "debtStudents": "<3"
+     }
+    ]
+   },
+   "reference": {
+    "sections": [
+     {
+      "title": "Загальні результати",
+      "text": "Найвища успішність на 4 курсі — 97,7 %, найнижча на 2 курсі — 88,3 %."
+     },
+     {
+      "title": "Відвідування",
+      "text": "Найбільше пропусків без поважної причини на 2 курсі — 2210 годин."
+     },
+     {
+      "title": "Академічні заборгованості",
+      "text": "Заборгованості мають 19 студентів 1 курсу, 23 студенти 2 курсу, 10 студентів 3 курсу і менше трьох студентів 4 курсу."
+     }
+    ],
+    "summary": "Слід приділити увагу 2 курсу."
+   },
+   "checks": [
+    {
+     "path": "",
+     "numbersFromInput": true,
+     "ukrainian": true,
+     "notMatches": "\\[S\\d+]"
+    },
+    {
+     "path": "/sections/*/title",
+     "notMatches": "^\\s*\\d",
+     "maxLength": 120
+    },
+    {
+     "path": "/summary",
+     "maxLength": 900
+    },
+    {
+     "path": "/sections",
+     "minSize": 3,
+     "maxSize": 5
+    }
+   ]
+  },
+  {
+   "id": "small-counts",
+   "input": {
+    "scope": "Відділення економіки",
+    "semester": "перший семестр 2026/2027 навчального року",
+    "groups": [
+     {
+      "group": "2ЕК1",
+      "students": 18,
+      "performancePercent": 100.0,
+      "qualityPercent": 61.1,
+      "debtStudents": 0
+     },
+     {
+      "group": "3ЕК1",
+      "students": 16,
+      "performancePercent": 87.5,
+      "qualityPercent": 37.5,
+      "debtStudents": "<3"
+     }
+    ]
+   },
+   "reference": {
+    "sections": [
+     {
+      "title": "Загальні результати",
+      "text": "Група 2ЕК1 має успішність 100 % і якість знань 61,1 %; група 3ЕК1 — 87,5 % і 37,5 %."
+     },
+     {
+      "title": "Академічні заборгованості",
+      "text": "У групі 3ЕК1 заборгованості мають менше трьох студентів, у групі 2ЕК1 заборгованостей немає."
+     }
+    ],
+    "summary": "Слід проаналізувати причини нижчої якості знань у групі 3ЕК1."
+   },
+   "checks": [
+    {
+     "path": "",
+     "numbersFromInput": true,
+     "ukrainian": true,
+     "notMatches": "\\[S\\d+]"
+    },
+    {
+     "path": "/sections/*/title",
+     "notMatches": "^\\s*\\d",
+     "maxLength": 120
+    },
+    {
+     "path": "/summary",
+     "maxLength": 900
+    },
+    {
+     "path": "/sections",
+     "minSize": 2,
+     "maxSize": 5
+    },
+    {
+     "path": "",
+     "notMatches": "(?i)(?<!\\d)[12] студент|один студент|двоє студентів"
+    }
+   ]
+  },
+  {
+   "id": "minimal-data",
+   "input": {
+    "scope": "Відділення електроніки",
+    "semester": "перший семестр 2026/2027 навчального року",
+    "total": {
+     "students": 140,
+     "performancePercent": 92.1,
+     "qualityPercent": 48.6
+    }
+   },
+   "reference": {
+    "sections": [
+     {
+      "title": "Загальні результати",
+      "text": "Успішність по відділенню становить 92,1 %, якість знань — 48,6 %."
+     }
+    ],
+    "summary": "Відділення має успішність 92,1 %."
+   },
+   "checks": [
+    {
+     "path": "",
+     "numbersFromInput": true,
+     "ukrainian": true,
+     "notMatches": "\\[S\\d+]"
+    },
+    {
+     "path": "/sections/*/title",
+     "notMatches": "^\\s*\\d",
+     "maxLength": 120
+    },
+    {
+     "path": "/summary",
+     "maxLength": 900
+    },
+    {
+     "path": "/sections",
+     "minSize": 1,
+     "maxSize": 5
+    }
+   ]
+  }
+ ]
+}

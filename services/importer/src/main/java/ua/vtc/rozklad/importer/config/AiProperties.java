@@ -5,11 +5,17 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.validation.annotation.Validated;
+import ua.vtc.rozklad.importer.ai.AiPurpose;
 
 /**
  * AI extraction settings ({@code app.ai.*}). An empty {@code apiKey} disables the Anthropic
@@ -26,6 +32,11 @@ import org.springframework.validation.annotation.Validated;
  *                     Default {@link #DEFAULT_INTERACTIVE_TIMEOUT}
  * @param demoFallback with provider {@code anthropic} and no key: answer the assist purposes with the labelled
  *                     deterministic demo samples instead of refusing (diploma stand, DEC-35; refused in production)
+ * @param purposes     model, effort and token cap per purpose (D-F4, chosen by the eval in {@code docs/diploma/AI-EVAL.md});
+ *                     a purpose without an entry uses its spec's values, then {@code model-text}/{@code effort-text}
+ * @param serverFallbackModels models whose requests carry the server-side refusal fallback
+ *                     ({@code fallbacks: "default"}, beta {@code server-side-fallback-2026-07-01}); Haiku 5.5 has no
+ *                     server-side fallback and must not be listed. Default {@link #DEFAULT_SERVER_FALLBACK_MODELS}
  */
 @Validated
 @ConfigurationProperties("app.ai")
@@ -38,21 +49,61 @@ public record AiProperties(
         @NotNull @DecimalMin("0.00") BigDecimal dailyBudgetUsd,
         @NotNull Duration timeout,
         @Min(0) int maxRetries,
-        @NotBlank String effortText,
-        @NotBlank String effortVision,
+        @NotBlank @Pattern(regexp = EFFORT_PATTERN) String effortText,
+        @NotBlank @Pattern(regexp = EFFORT_PATTERN) String effortVision,
         @Min(1024) long maxTokens,
         Map<String, @Valid ModelPrice> prices,
         @NotNull @Valid ModelPrice defaultPrice,
         Duration interactiveTimeout,
-        boolean demoFallback) {
+        boolean demoFallback,
+        Map<AiPurpose, @Valid PurposeSettings> purposes,
+        List<String> serverFallbackModels) {
 
     public static final String PROVIDER_ANTHROPIC = "anthropic";
     public static final String PROVIDER_FAKE = "fake";
     public static final Duration DEFAULT_INTERACTIVE_TIMEOUT = Duration.ofSeconds(10);
+    public static final List<String> DEFAULT_SERVER_FALLBACK_MODELS = List.of("claude-sonnet-5-5", "claude-opus-5-5");
+    /** Output effort levels of the Messages API. */
+    public static final String EFFORT_PATTERN = "low|medium|high|xhigh|max";
 
+    @ConstructorBinding
     public AiProperties {
         prices = prices == null ? Map.of() : Map.copyOf(prices);
         interactiveTimeout = interactiveTimeout == null ? DEFAULT_INTERACTIVE_TIMEOUT : interactiveTimeout;
+        purposes = purposes == null || purposes.isEmpty() ? Map.of() : java.util.Collections.unmodifiableMap(
+                new EnumMap<>(purposes));
+        serverFallbackModels = serverFallbackModels == null ? DEFAULT_SERVER_FALLBACK_MODELS
+                : List.copyOf(serverFallbackModels);
+    }
+
+    /** Settings without per-purpose overrides and with the default fallback models (tests, older call sites). */
+    public AiProperties(String apiKey, String provider, String baseUrl, String modelText, String modelVision,
+                        BigDecimal dailyBudgetUsd, Duration timeout, int maxRetries, String effortText,
+                        String effortVision, long maxTokens, Map<String, ModelPrice> prices, ModelPrice defaultPrice,
+                        Duration interactiveTimeout, boolean demoFallback) {
+        this(apiKey, provider, baseUrl, modelText, modelVision, dailyBudgetUsd, timeout, maxRetries, effortText,
+                effortVision, maxTokens, prices, defaultPrice, interactiveTimeout, demoFallback, null, null);
+    }
+
+    /**
+     * Model settings of one purpose; a {@code null} field keeps the next source (the spec, then the global setting).
+     *
+     * @param model     model id, for example {@code claude-sonnet-5-5}
+     * @param effort    output effort ({@value #EFFORT_PATTERN})
+     * @param maxTokens output token cap (thinking included)
+     */
+    public record PurposeSettings(String model, @Pattern(regexp = EFFORT_PATTERN) String effort,
+                                  @Min(1024) Long maxTokens) {
+    }
+
+    /** The configured settings of {@code purpose}, if any. */
+    public Optional<PurposeSettings> purpose(AiPurpose purpose) {
+        return Optional.ofNullable(purposes.get(purpose));
+    }
+
+    /** Whether requests to {@code model} carry the server-side refusal fallback. */
+    public boolean serverFallback(String model) {
+        return model != null && serverFallbackModels.contains(model);
     }
 
     /**
@@ -81,6 +132,7 @@ public record AiProperties(
     public String toString() {
         return "AiProperties[apiKey=" + (apiKey != null && !apiKey.isBlank() ? "***" : "<empty>") + ", provider=" + provider
                 + ", modelText=" + modelText + ", modelVision=" + modelVision + ", dailyBudgetUsd=" + dailyBudgetUsd
-                + ", demoFallback=" + demoFallback + "]";
+                + ", demoFallback=" + demoFallback + ", purposes=" + purposes + ", serverFallbackModels="
+                + serverFallbackModels + "]";
     }
 }

@@ -3,7 +3,6 @@ package ua.vtc.rozklad.importer.assist;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -45,9 +44,9 @@ class AssistServiceTest {
     private final AssistPurposeSpecs specs = AssistPurposeSpecsTestAccess.registry();
 
     AssistServiceTest() {
-        when(usage.record(any(), any(), any(), anyLong(), anyLong(), any(), any()))
-                .thenAnswer(call -> new AiCallInfo(call.getArgument(2), call.getArgument(3), call.getArgument(4),
-                        new BigDecimal("0.000035")));
+        when(usage.record(any(), any(), any(), any(AiResponse.class), any(), any()))
+                .thenAnswer(call -> new AiCallInfo(call.getArgument(2), call.<AiResponse>getArgument(3).inputTokens(),
+                        call.<AiResponse>getArgument(3).outputTokens(), new BigDecimal("0.000035")));
     }
 
     @Test
@@ -64,8 +63,9 @@ class AssistServiceTest {
         assertThat(answer.inputTokens()).isEqualTo(FakeAiAdapter.FILE_INPUT_TOKENS);
         assertThat(answer.costUsd()).isEqualByComparingTo("0.000035");
         var request = fake.requests().getFirst();
-        assertThat(request.instruction()).endsWith("<input>\n{\"context\":\"[S1] пропустив 12 годин\"}\n</input>");
-        assertThat(request.system()).contains("псевдонімами");
+        // D-F4: стабільний системний промпт (правила й завдання), у повідомленні користувача — лише вхідні дані
+        assertThat(request.instruction()).isEqualTo("<input>\n{\"context\":\"[S1] пропустив 12 годин\"}\n</input>");
+        assertThat(request.system()).contains("pseudonymised").contains("Task: draft a short text");
         assertThat(request.schema()).containsKey("properties");
     }
 
@@ -93,7 +93,7 @@ class AssistServiceTest {
                 });
         assertThat(fake.requests()).isEmpty();
         verify(usage, never()).callsToday(any());
-        verify(usage, never()).record(any(), any(), any(), anyLong(), anyLong(), any(), any());
+        verify(usage, never()).record(any(), any(), any(), any(AiResponse.class), any(), any());
     }
 
     @Test

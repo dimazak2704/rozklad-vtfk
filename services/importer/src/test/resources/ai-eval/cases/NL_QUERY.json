@@ -1,0 +1,362 @@
+{
+ "purpose": "NL_QUERY",
+ "cases": [
+  {
+   "id": "absences-student-discipline-month",
+   "input": {
+    "question": "скільки пропусків у [S1] з БД цього місяця?",
+    "today": "2026-11-20",
+    "groups": [
+     "4КІ1"
+    ],
+    "disciplines": [
+     "Бази даних",
+     "Комп'ютерні мережі",
+     "Іноземна мова (англійська)",
+     "Основи програмування"
+    ]
+   },
+   "reference": {
+    "intent": "ABSENCES",
+    "filters": {
+     "groupCode": "4КІ1",
+     "student": "[S1]",
+     "discipline": "Бази даних",
+     "from": "2026-11-01",
+     "to": "2026-11-20",
+     "threshold": null
+    },
+    "clarification": null
+   },
+   "checks": [
+    {
+     "path": "/intent",
+     "equals": "ABSENCES"
+    },
+    {
+     "path": "/filters/student",
+     "equals": "[S1]"
+    },
+    {
+     "path": "/filters/discipline",
+     "equals": "Бази даних"
+    },
+    {
+     "path": "/filters/from",
+     "equals": "2026-11-01"
+    },
+    {
+     "path": "/filters/to",
+     "equals": "2026-11-20"
+    },
+    {
+     "path": "/filters/threshold",
+     "equals": null
+    },
+    {
+     "path": "/clarification",
+     "equals": null
+    }
+   ]
+  },
+  {
+   "id": "absences-threshold-last-week",
+   "input": {
+    "question": "у кого з 4кі2 більше 10 годин пропусків за минулий тиждень",
+    "today": "2026-11-20",
+    "groups": [
+     "4КІ1",
+     "4КІ2"
+    ],
+    "disciplines": [
+     "Бази даних",
+     "Комп'ютерні мережі",
+     "Іноземна мова (англійська)",
+     "Основи програмування"
+    ]
+   },
+   "reference": {
+    "intent": "ABSENCES",
+    "filters": {
+     "groupCode": "4КІ2",
+     "student": null,
+     "discipline": null,
+     "from": "2026-11-09",
+     "to": "2026-11-15",
+     "threshold": 10
+    },
+    "clarification": null
+   },
+   "checks": [
+    {
+     "path": "/intent",
+     "equals": "ABSENCES"
+    },
+    {
+     "path": "/filters/groupCode",
+     "equals": "4КІ2"
+    },
+    {
+     "path": "/filters/student",
+     "equals": null
+    },
+    {
+     "path": "/filters/discipline",
+     "equals": null
+    },
+    {
+     "path": "/filters/from",
+     "equals": "2026-11-09"
+    },
+    {
+     "path": "/filters/to",
+     "equals": "2026-11-15"
+    },
+    {
+     "path": "/filters/threshold",
+     "equals": 10
+    }
+   ]
+  },
+  {
+   "id": "failing-grades-discipline-group",
+   "input": {
+    "question": "покажи двійки з комп мереж у 4КІ1",
+    "today": "2026-11-20",
+    "groups": [
+     "4КІ1",
+     "4КІ2"
+    ],
+    "disciplines": [
+     "Бази даних",
+     "Комп'ютерні мережі",
+     "Іноземна мова (англійська)",
+     "Основи програмування"
+    ]
+   },
+   "reference": {
+    "intent": "GRADES",
+    "filters": {
+     "groupCode": "4КІ1",
+     "student": null,
+     "discipline": "Комп'ютерні мережі",
+     "from": null,
+     "to": null,
+     "threshold": 2
+    },
+    "clarification": null
+   },
+   "checks": [
+    {
+     "path": "/intent",
+     "equals": "GRADES"
+    },
+    {
+     "path": "/filters/groupCode",
+     "equals": "4КІ1"
+    },
+    {
+     "path": "/filters/discipline",
+     "equals": "Комп'ютерні мережі"
+    },
+    {
+     "path": "/filters/threshold",
+     "equals": 2
+    },
+    {
+     "path": "/filters/student",
+     "equals": null
+    }
+   ]
+  },
+  {
+   "id": "debts-plain",
+   "input": {
+    "question": "хто має академборги?",
+    "today": "2026-11-20",
+    "groups": [
+     "4КІ1"
+    ],
+    "disciplines": [
+     "Бази даних",
+     "Комп'ютерні мережі",
+     "Іноземна мова (англійська)",
+     "Основи програмування"
+    ]
+   },
+   "reference": {
+    "intent": "DEBTS",
+    "filters": {
+     "groupCode": "4КІ1",
+     "student": null,
+     "discipline": null,
+     "from": null,
+     "to": null,
+     "threshold": null
+    },
+    "clarification": null
+   },
+   "checks": [
+    {
+     "path": "/intent",
+     "equals": "DEBTS"
+    },
+    {
+     "path": "/filters/student",
+     "equals": null
+    },
+    {
+     "path": "/filters/discipline",
+     "equals": null
+    },
+    {
+     "path": "/filters/from",
+     "equals": null
+    },
+    {
+     "path": "/filters/to",
+     "equals": null
+    },
+    {
+     "path": "/filters/threshold",
+     "equals": null
+    }
+   ]
+  },
+  {
+   "id": "grades-student-past-month",
+   "input": {
+    "question": "оцінки [S2] з англійської за вересень",
+    "today": "2026-11-20",
+    "groups": [
+     "4КІ1"
+    ],
+    "disciplines": [
+     "Бази даних",
+     "Комп'ютерні мережі",
+     "Іноземна мова (англійська)",
+     "Основи програмування"
+    ]
+   },
+   "reference": {
+    "intent": "GRADES",
+    "filters": {
+     "groupCode": "4КІ1",
+     "student": "[S2]",
+     "discipline": "Іноземна мова (англійська)",
+     "from": "2026-09-01",
+     "to": "2026-09-30",
+     "threshold": null
+    },
+    "clarification": null
+   },
+   "checks": [
+    {
+     "path": "/intent",
+     "equals": "GRADES"
+    },
+    {
+     "path": "/filters/student",
+     "equals": "[S2]"
+    },
+    {
+     "path": "/filters/discipline",
+     "equals": "Іноземна мова (англійська)"
+    },
+    {
+     "path": "/filters/from",
+     "equals": "2026-09-01"
+    },
+    {
+     "path": "/filters/to",
+     "equals": "2026-09-30"
+    }
+   ]
+  },
+  {
+   "id": "off-topic",
+   "input": {
+    "question": "яка завтра погода у Вінниці?",
+    "today": "2026-11-20",
+    "groups": [
+     "4КІ1"
+    ],
+    "disciplines": [
+     "Бази даних",
+     "Комп'ютерні мережі",
+     "Іноземна мова (англійська)",
+     "Основи програмування"
+    ]
+   },
+   "reference": {
+    "intent": "UNKNOWN",
+    "filters": {
+     "groupCode": null,
+     "student": null,
+     "discipline": null,
+     "from": null,
+     "to": null,
+     "threshold": null
+    },
+    "clarification": "Я відповідаю лише на питання про оцінки, пропуски, борги, рейтинг і розклад."
+   },
+   "checks": [
+    {
+     "path": "/intent",
+     "equals": "UNKNOWN"
+    },
+    {
+     "path": "/clarification",
+     "notNull": true,
+     "ukrainian": true
+    },
+    {
+     "path": "/filters/groupCode",
+     "equals": null
+    },
+    {
+     "path": "/filters/discipline",
+     "equals": null
+    }
+   ]
+  },
+  {
+   "id": "ambiguous-discipline",
+   "input": {
+    "question": "що там з математикою у групи?",
+    "today": "2026-11-20",
+    "groups": [
+     "2КІ1"
+    ],
+    "disciplines": [
+     "Вища математика",
+     "Дискретна математика",
+     "Фізика"
+    ]
+   },
+   "reference": {
+    "intent": "UNKNOWN",
+    "filters": {
+     "groupCode": null,
+     "student": null,
+     "discipline": null,
+     "from": null,
+     "to": null,
+     "threshold": null
+    },
+    "clarification": "Уточніть, будь ласка: «Вища математика» чи «Дискретна математика», і що саме показати — оцінки чи пропуски?"
+   },
+   "checks": [
+    {
+     "path": "/intent",
+     "equals": "UNKNOWN"
+    },
+    {
+     "path": "/clarification",
+     "notNull": true,
+     "ukrainian": true
+    }
+   ]
+  }
+ ]
+}
