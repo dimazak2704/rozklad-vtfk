@@ -163,7 +163,8 @@ public final class GradebookDtos {
      * {@code hoursPerPair} (setting {@code accounting.hoursPerPair}) lets the client count absence hours of marks
      * without their own hours, as {@code JournalQueries} does. {@code log}: the topics of the LESSON columns
      * (D-F3). {@code scale}: the grade scale (D-F1). {@code writeSubgroups}: the subgroups whose students the caller
-     * may write, empty = no limit (an owner of some subgroups only, D-F2).
+     * may write, empty = no limit (an owner of some subgroups only, D-F2); a pair the caller substitutes in has no
+     * limit, which its column's {@code writable} already says.
      */
     public record GradebookDto(GradebookSummaryDto gradebook, List<GradebookStudentDto> students,
                                List<GradebookColumnDto> columns, List<GradebookEntryDto> entries,

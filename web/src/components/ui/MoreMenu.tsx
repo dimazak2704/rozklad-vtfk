@@ -19,7 +19,7 @@ export interface MoreMenuItem {
   href?: string;
   tone?: 'default' | 'danger';
   disabled?: boolean;
-  /** Розділювач перед цим пунктом. */
+  /** Розділювач перед цим пунктом (перед першим видимим пунктом його немає). */
   separatorBefore?: boolean;
 }
 
@@ -81,7 +81,7 @@ export function MoreMenu({ items, label = 'Ще дії', sheetTitle, align = 'en
             'max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto overscroll-contain',
           )}
         >
-          {visible.map((item) => {
+          {visible.map((item, index) => {
             const content = (
               <>
                 {item.icon ? <span className="text-muted [&_svg]:size-4">{item.icon}</span> : null}
@@ -91,7 +91,8 @@ export function MoreMenu({ items, label = 'Ще дії', sheetTitle, align = 'en
             const tone = item.tone === 'danger' && 'text-danger data-highlighted:bg-danger-subtle [&_span]:text-danger';
             return (
               <div key={item.label}>
-                {item.separatorBefore ? <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" /> : null}
+                {/* розділювач лише між пунктами: коли попередні сховано, меню не починається рискою */}
+                {index > 0 && item.separatorBefore ? <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" /> : null}
                 {item.to ? (
                   <DropdownMenu.Item asChild disabled={item.disabled} className={cn(ITEM, tone)}>
                     <Link to={item.to}>{content}</Link>

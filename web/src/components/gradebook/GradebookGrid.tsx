@@ -249,7 +249,6 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
   /** Нотатку фокуса закрили Esc: не показувати її знову, поки фокус на тій самій клітинці. */
   const [dismissedNote, setDismissedNote] = useState<string | null>(null);
   const [gridFocused, setGridFocused] = useState(false);
-  const [scrollTick, setScrollTick] = useState(0);
   const hoverTimer = useRef<number | undefined>(undefined);
   const press = useRef<{ timer: number | undefined; x: number; y: number; fired: boolean }>({ timer: undefined, x: 0, y: 0, fired: false });
   useEffect(
@@ -706,6 +705,7 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
   const noteRow = shownNote ? students[shownNote.row - 1] : undefined;
   const noteColumn = shownNote ? columns[shownNote.col] : undefined;
   const notePos = shownNote ? posAttr(shownNote) : '';
+  const noteViewport = useCallback(() => scrollRef.current, []);
   const noteAnchor = useCallback(() => (notePos ? (scrollRef.current?.querySelector<HTMLElement>(`[data-pos="${notePos}"]`) ?? null) : null), [notePos]);
   // змінити можна лише коментар клітинки у фокусі (Shift+F2 і діалог працюють з виділенням)
   const noteOnCurrent = shownNote !== null && shownNote.row === current.row && shownNote.col === current.col;
@@ -739,7 +739,6 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
         onBlur={(event) => {
           if (!scrollRef.current?.contains(event.relatedTarget)) setGridFocused(false);
         }}
-        onScroll={shownNote ? () => setScrollTick((tick) => tick + 1) : undefined}
         className="relative max-h-[calc(100dvh-17rem)] min-h-64 overflow-auto overscroll-x-contain rounded-panel border border-default bg-surface"
         style={{ scrollPaddingTop: HEADER_HEIGHT, scrollPaddingLeft: NAME_WIDTH }}
       >
@@ -865,7 +864,7 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
           key={notePos}
           id={noteId}
           getAnchor={noteAnchor}
-          scrollKey={scrollTick}
+          getViewport={noteViewport}
           entry={noteEntry}
           cell={`${studentShort(noteRow.student)}, ${columnLabel(noteColumn)}`}
           today={today}

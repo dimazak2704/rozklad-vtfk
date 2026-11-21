@@ -27,7 +27,9 @@ export function GroupGradebooksDrawer({ open, onOpenChange, group, semesterId, c
   const list = [...(query.data ?? [])].sort((a, b) => UK.compare(a.discipline.name, b.discipline.name));
 
   return (
-    <Drawer direction="right" open={open} onOpenChange={onOpenChange}>
+    // шторку відкривають з меню «⋯» (чи шторки дій на телефоні), і фокус лишався на кнопці меню за шторкою:
+    // autoFocus переносить його всередину, на «Закрити», як у діалогах; одна Esc закриває шторку
+    <Drawer direction="right" autoFocus open={open} onOpenChange={onOpenChange}>
       <DrawerContent side="right" title={`Журнали групи ${group.code}`} description="Чужі журнали відкриваються лише для перегляду.">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-4">
           {query.isError ? (

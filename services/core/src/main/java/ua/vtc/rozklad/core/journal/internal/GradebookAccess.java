@@ -83,10 +83,25 @@ public record GradebookAccess(UUID gradebookId, UUID semesterId, LocalDate semes
         return ownSubgroups;
     }
 
-    /** The caller may write the students of subgroup {@code number} (0: a whole-group column). */
-    public boolean writesSubgroup(int number) {
-        Set<Integer> limit = writeSubgroups();
+    /**
+     * The subgroup limit for writing in {@code column}: none in a pair the caller teaches as a substitute while its
+     * access lasts (the substitute stands in for that pair's teacher, D-F2 «substitute on the own pair»), otherwise
+     * {@link #writeSubgroups()}.
+     */
+    public Set<Integer> writeSubgroups(JournalColumn column) {
+        return substitutesIn(column) ? Set.of() : writeSubgroups();
+    }
+
+    /** The caller may write {@code column} as far as subgroups go (a whole-group column: yes, students apart). */
+    public boolean writesSubgroup(JournalColumn column) {
+        Set<Integer> limit = writeSubgroups(column);
+        int number = column.getSubgroupNumber();
         return limit.isEmpty() || number == 0 || limit.contains(number);
+    }
+
+    /** A pair the caller teaches as a substitute whose access has not ended (§11.2). */
+    public boolean substitutesIn(JournalColumn column) {
+        return ownsAsSubstitute(column) && !column.date().isBefore(substituteSince);
     }
 
     public UUID groupId() {
@@ -106,8 +121,7 @@ public record GradebookAccess(UUID gradebookId, UUID semesterId, LocalDate semes
      * A substitute sees only its own columns whose access has not ended (§11.2); every other role sees all of them.
      */
     public boolean sees(JournalColumn column) {
-        return role != GradebookRole.SUBSTITUTE
-                || ownsAsSubstitute(column) && !column.date().isBefore(substituteSince);
+        return role != GradebookRole.SUBSTITUTE || substitutesIn(column);
     }
 
     /** Owner and ADMIN manage the gradebook (own columns, subgroups, labels); ADMIN with a reason. */

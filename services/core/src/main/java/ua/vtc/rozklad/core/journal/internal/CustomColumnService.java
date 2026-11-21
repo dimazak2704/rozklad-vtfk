@@ -5,6 +5,7 @@ import static ua.vtc.rozklad.core.shared.persistence.EntityGuards.checkVersion;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
@@ -12,6 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
+import ua.vtc.rozklad.core.contingent.ContingentQueries;
+import ua.vtc.rozklad.core.contingent.SubgroupSpan;
 import ua.vtc.rozklad.core.journal.AuditOp;
 import ua.vtc.rozklad.core.journal.ColumnKind;
 import ua.vtc.rozklad.core.journal.JournalChangeSource;
@@ -48,6 +51,7 @@ public class CustomColumnService {
     static final String KIND_NOT_SUPPORTED = "Стовпці контрольних періодів з’являться разом з їхнім розрахунком.";
     static final String NOT_CUSTOM = "Стовпці пар створює й змінює розклад.";
     static final String LESSON_COLOUR_ONLY = "У стовпці пари змінюється лише колір: решту задає розклад.";
+    static final String OTHER_SUBGROUP_COLUMN = "Цей стовпець веде викладач іншої підгрупи: видалити його може він.";
 
     private final JournalAccess journalAccess;
     private final JournalColumnRepository columns;
@@ -56,10 +60,12 @@ public class CustomColumnService {
     private final JournalMarkRepository marks;
     private final JournalAudit audit;
     private final JournalEvents events;
+    private final ContingentQueries contingent;
 
+    @SuppressWarnings("java:S107") // стовпець зачіпає клітинки, довідники, аудит, події й підгрупи (D-F2)
     CustomColumnService(JournalAccess journalAccess, JournalColumnRepository columns, JournalEntryRepository entries,
                         JournalLabelRepository labels, JournalMarkRepository marks, JournalAudit audit,
-                        JournalEvents events) {
+                        JournalEvents events, ContingentQueries contingent) {
         this.journalAccess = journalAccess;
         this.columns = columns;
         this.entries = entries;
@@ -67,6 +73,7 @@ public class CustomColumnService {
         this.marks = marks;
         this.audit = audit;
         this.events = events;
+        this.contingent = contingent;
     }
 
     @Transactional
@@ -163,6 +170,7 @@ public class CustomColumnService {
         }
         checkVersion(column, version);
         List<JournalEntry> held = entries.findAllByColumnId(columnId);
+        requireOwnSubgroups(access, column, held);
         if (!held.isEmpty() && !withEntries) {
             throw JournalProblems.columnHasEntries(held.size());
         }
@@ -186,6 +194,31 @@ public class CustomColumnService {
         audit.write(gradebookId, held.isEmpty() ? AuditOp.CONFIG : AuditOp.DELETE_COLUMN, access.actor(),
                 access.accountId(), row -> row.cell(columnId, null, null).change(before, null).reason(reason));
         changed(access, columnId, held.stream().map(JournalEntry::getStudentId).toList());
+    }
+
+    /**
+     * An owner of some subgroups deletes neither another subgroup's column nor a column holding entries of another
+     * subgroup's students: deleting them would erase grades it may not write (D-F2). 403 {@code OTHER_SUBGROUP}.
+     */
+    private void requireOwnSubgroups(GradebookAccess access, JournalColumn column, List<JournalEntry> held) {
+        Set<Integer> limit = access.writeSubgroups(column);
+        if (limit.isEmpty()) {
+            return;
+        }
+        if (!access.writesSubgroup(column)) {
+            throw JournalProblems.forbidden(JournalProblems.OTHER_SUBGROUP, OTHER_SUBGROUP_COLUMN);
+        }
+        if (held.isEmpty()) {
+            return;
+        }
+        List<SubgroupSpan> subgroups = contingent.subgroupAssignments(access.semesterId(), access.groupId());
+        boolean foreign = held.stream().anyMatch(entry -> !CellRules.inOwnSubgroups(entry.getStudentId(), column,
+                access.disciplineId(), limit, subgroups));
+        if (foreign) {
+            throw JournalProblems.forbidden(JournalProblems.OTHER_SUBGROUP,
+                    "У стовпці є оцінки студентів, яких ви не ведете (ви ведете %s): видалити його може адміністратор."
+                            .formatted(EntryBatchService.subgroupsText(limit)));
+        }
     }
 
     private void changed(GradebookAccess access, UUID columnId, List<UUID> studentIds) {

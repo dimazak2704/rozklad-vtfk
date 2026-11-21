@@ -7,9 +7,20 @@ test.describe('SP-24 look at the other sheets of the group, read only', () => {
   test('«Інші журнали групи» lists the group journals; a foreign one opens without editing', async ({ page }, info) => {
     await asTeacher(page);
     await openGradebook(page, info);
-    await page.getByRole('button', { name: 'Ще дії з журналом' }).click();
-    // мишею — меню, на дотик — шторка з кнопками (MoreMenu)
-    await page.getByRole('menuitem', { name: 'Інші журнали групи' }).or(page.getByRole('button', { name: 'Інші журнали групи' })).click();
+    const more = page.getByRole('button', { name: 'Ще дії з журналом' });
+    const openGroup = async () => {
+      await more.click();
+      // мишею — меню, на дотик — шторка з кнопками (MoreMenu)
+      await page.getByRole('menuitem', { name: 'Інші журнали групи' }).or(page.getByRole('button', { name: 'Інші журнали групи' })).click();
+    };
+    await openGroup();
+
+    // фокус у шторці, а не на кнопці меню за нею; одна Esc закриває шторку
+    const drawer = page.getByRole('dialog', { name: 'Журнали групи 4КІ1' });
+    await expect(drawer.getByRole('button', { name: 'Закрити' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+    await openGroup();
 
     const list = page.getByRole('list', { name: 'Журнали групи 4КІ1' });
     await expect(list).toBeVisible();

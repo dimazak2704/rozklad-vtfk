@@ -53,8 +53,9 @@ export function GradebookLegend({ legend, shows, className }: GradebookLegendPro
         <dl aria-label="Кольори стовпців" className="flex flex-wrap gap-x-5 gap-y-1.5">
           {colours.map((item) => (
             <div key={item.colour} data-colour={item.colour} className="flex items-baseline gap-1.5">
-              <dt className="flex items-center gap-1.5 font-[650] text-primary">
-                <span aria-hidden="true" className="gb-tint-head relative inline-flex h-4 w-6 shrink-0 overflow-hidden rounded-[3px] border border-separator">
+              {/* базову лінію рядка дає текст назви, а не порожній зразок: зразок лише по центру */}
+              <dt className="flex items-baseline gap-1.5 font-[650] text-primary">
+                <span aria-hidden="true" className="gb-tint-head relative inline-flex h-4 w-6 shrink-0 self-center overflow-hidden rounded-[3px] border border-separator">
                   <span className="gb-tint-mark absolute inset-x-0 top-0 h-[3px]" />
                 </span>
                 {COLUMN_COLOUR_LABEL[item.colour]} стовпець

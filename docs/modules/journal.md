@@ -168,7 +168,11 @@ Order when several apply: OWNER, ADMIN, SUBSTITUTE, CURATOR, VIEWER.
 subgroup 0) writes only students whose subgroup of the discipline on the column's date is one of theirs, in subgroup
 columns and in whole-group columns: the op is `REJECTED OTHER_SUBGROUP` «Студент не у вашій підгрупі: ви ведете
 підгрупу 2.»; other subgroups' columns read `readOnlyReason: OTHER_SUBGROUP`; `GradebookDto.writeSubgroups` lists the
-caller's subgroups (empty = no limit). ADMIN and substitutes are not limited. `GroupViewIT` reproduces the case of an
+caller's subgroups (empty = no limit). ADMIN and substitutes are not limited, and neither is an owner of one subgroup
+in a pair it substitutes (a change column it teaches) while the substitute access lasts; after that the column reads
+`SUBSTITUTE_EXPIRED`. Deleting a column with its entries is writing them: such an owner gets 403 `OTHER_SUBGROUP` for
+another subgroup's column or a column holding grades of students outside its subgroups. The gradebook ETag includes
+the caller's own subgroups, so a swap of subgroups in the load is not a 304. `GroupViewIT` reproduces the case of an
 English teacher of subgroup 2 grading a student of subgroup 1.
 
 Group list: `GET /api/me/journal/groups/{groupId}/gradebooks?semesterId` lists every gradebook of the group with the
@@ -270,7 +274,10 @@ updatedAt, updatedBy}]`. Lane 2-1a extends this table (topic plan) with an ALTER
 `GRADES_OUT_OF_NEW_SCALE` with `outside`); a scale above `app.journal.grade-max` is 422 `GRADE_SCALE_NOT_ALLOWED`.
 When an admin changes the college or a discipline default (`/api/admin/journal/settings`,
 `/api/admin/journal/discipline-grade-scales`, both with `version`), gradebooks that follow that default and hold
-grades are pinned to their former scale (locked in id order). Averages are in the gradebook's own scale; `twos`
+grades are pinned to their former scale (locked in id order; a cell batch reads the scale in a statement after it
+holds the gradebook lock, so it never validates against a default that changed while it waited). `V2_216` pins
+gradebooks graded before `V2_211` under the old code default 1..12: no own scale and a grade above the inherited
+scale → TWELVE (HUNDRED above 12); grades within 1..5 cannot tell their scale and keep inheriting. Averages are in the gradebook's own scale; `twos`
 follow it. The rating reads `JournalGradeScales.ratingConversion()`: default 1–3 → 2, 4–6 → 3, 7–9 → 4, 10–12 → 5
 and 0–59 → 2, 60–74 → 3, 75–89 → 4, 90–100 → 5 (an open question for the college, ROADMAP §11 Q1).
 

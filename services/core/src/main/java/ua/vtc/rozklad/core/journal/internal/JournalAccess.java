@@ -148,13 +148,17 @@ public class JournalAccess {
             WHERE g.id = :id
             """.formatted(OWNERS_OF_G, STAMP_OF_G);
 
-    /** Locks the gradebook row and reads its effective scale after the lock (a default may have just changed). */
-    private static final String LOCK_WITH_SCALE = """
+    /**
+     * The gradebook's effective scale. Run after the row lock is held, as its own statement: in READ COMMITTED a
+     * statement reads the snapshot taken when it starts, so one that also took the lock would read the default
+     * scales as they were before the lock's previous holder committed (a default may have just changed).
+     */
+    private static final String SCALE = """
             SELECT g.grade_scale AS own_scale,
                    (SELECT ds.grade_scale FROM discipline_grade_scale ds WHERE ds.discipline_id = g.discipline_id)
                        AS discipline_scale,
                    (SELECT js.default_grade_scale FROM journal_setting js) AS college_scale
-            FROM gradebook g WHERE g.id = :id FOR UPDATE OF g
+            FROM gradebook g WHERE g.id = :id
             """;
 
     /** An account id that matches no teacher, so the native query never binds a null uuid. */
@@ -251,24 +255,29 @@ public class JournalAccess {
      * never wait for each other.
      */
     public void lockForWrite(UUID gradebookId) {
-        entityManager.createNativeQuery("SELECT id FROM gradebook WHERE id = :id FOR UPDATE")
+        lock(gradebookId);
+    }
+
+    private boolean lock(UUID gradebookId) {
+        return !entityManager.createNativeQuery("SELECT id FROM gradebook WHERE id = :id FOR UPDATE")
                 .setParameter("id", gradebookId)
-                .getResultList();
+                .getResultList().isEmpty();
     }
 
     /**
      * {@link #lockForWrite} that also returns the gradebook's effective scale as it is once the lock is held: a
      * change of a default scale locks the gradebooks it pins first ({@code GradeScaleService}), so a cell batch
-     * validates against the scale its grades will live in.
+     * validates against the scale its grades will live in. The scale is read by a second statement, whose snapshot
+     * is taken once the lock is held.
      */
     public EffectiveScale lockForCells(UUID gradebookId) {
-        @SuppressWarnings("unchecked")
-        List<Tuple> rows = entityManager.createNativeQuery(LOCK_WITH_SCALE, Tuple.class)
-                .setParameter("id", gradebookId)
-                .getResultList();
-        if (rows.isEmpty()) {
+        if (!lock(gradebookId)) {
             throw NotFoundException.of("Журнал", gradebookId);
         }
+        @SuppressWarnings("unchecked")
+        List<Tuple> rows = entityManager.createNativeQuery(SCALE, Tuple.class)
+                .setParameter("id", gradebookId)
+                .getResultList();
         Tuple row = rows.getFirst();
         return EffectiveScale.of(text(row.get("own_scale")), text(row.get("discipline_scale")),
                 text(row.get("college_scale")));

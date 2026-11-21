@@ -13,6 +13,11 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +31,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 import ua.vtc.rozklad.core.catalog.ApiTestSupport;
 import ua.vtc.rozklad.core.catalog.Discipline;
+import ua.vtc.rozklad.core.journal.internal.JournalAccess;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
 import ua.vtc.rozklad.core.support.TestClock;
 import ua.vtc.rozklad.core.support.TestJwts;
@@ -63,6 +69,9 @@ class GradeScaleIT {
 
     @Autowired
     private JournalGradeScales scales;
+
+    @Autowired
+    private JournalAccess journalAccess;
 
     private MockMvc mvc;
     private JournalFixture fixture;
@@ -155,6 +164,37 @@ class GradeScaleIT {
                 .andExpect(status().isForbidden());
     }
 
+    /**
+     * A cell batch that waited for the gradebook lock of a default change validates against the new default: the
+     * scale is read after the lock, not by the statement that waited, whose snapshot predates the change.
+     */
+    @Test
+    void aBatchThatWaitedForADefaultChangeReadsTheNewDefault() throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            // як pin() у GradeScaleService: замикає журнал, потім міняє типову шкалу коледжу
+            Future<?> admin = executor.submit(() -> transaction.executeWithoutResult(status -> {
+                jdbc.queryForList("SELECT id FROM gradebook WHERE id = ? FOR UPDATE", fixture.gradebookId);
+                locked.countDown();
+                awaitLatch(release);
+                jdbc.update("UPDATE journal_setting SET default_grade_scale = 'TWELVE'");
+            }));
+            assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<GradeScale> cells = executor.submit(() -> transaction.execute(status ->
+                    journalAccess.lockForCells(fixture.gradebookId).scale()));
+            awaitLockWaiter();
+            release.countDown();
+            admin.get(10, TimeUnit.SECONDS);
+
+            assertThat(cells.get(10, TimeUnit.SECONDS)).isEqualTo(GradeScale.TWELVE);
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
     @Test
     void aDisciplineDefaultSitsBetweenTheCollegeAndTheGradebook() throws Exception {
         String path = "/api/admin/journal/discipline-grade-scales/{id}";
@@ -202,6 +242,26 @@ class GradeScaleIT {
         mvc.perform(put(SETTINGS).with(TestJwts.admin()).contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest());
         assertThat(scales.ratingConversion()).isEqualTo(RatingConversion.DEFAULT);
+    }
+
+    /** Waits until a session of this database waits for a row lock (the cell batch behind the admin). */
+    private void awaitLockWaiter() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (jdbc.queryForObject("""
+                SELECT count(*) FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'""", Long.class) == 0) {
+            assertThat(System.nanoTime()).as("the batch waits for the lock").isLessThan(deadline);
+            Thread.sleep(20);
+        }
+    }
+
+    private static void awaitLatch(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(interrupted);
+        }
     }
 
     private long version() {

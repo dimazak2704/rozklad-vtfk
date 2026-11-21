@@ -112,6 +112,9 @@ describe('Журнал: тема пари, колір стовпця, журна
     await openStartCell();
     await menu(user, 'Інші журнали групи');
     const list = await screen.findByRole('list', { name: 'Журнали групи 4КІ1' });
+    // фокус переходить у шторку, а не лишається на кнопці меню за нею
+    const drawer = screen.getByRole('dialog', { name: 'Журнали групи 4КІ1' });
+    await waitFor(() => expect(within(drawer).getByRole('button', { name: 'Закрити' })).toHaveFocus());
     const here = within(list).getByRole('link', { name: /Сучасні технології проєктування/ });
     expect(here).toHaveAttribute('aria-current', 'page');
     expect(here).toHaveTextContent('Ви тут');

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { GradebookEntryDto } from '@/api/types';
 import { Button } from '@/components/ui';
@@ -13,8 +13,11 @@ export interface CellNoteProps {
   id: string;
   /** Клітинка, біля якої стоїть нотатка (елемент з `data-pos`); null — її зараз немає в DOM. */
   getAnchor: () => HTMLElement | null;
-  /** Перерахувати позицію, коли сітка прокрутилась (ключ змінюється — нотатка стає на нове місце). */
-  scrollKey: number;
+  /**
+   * Прокручувана область сітки. Її `scroll-padding` — закріплені заголовок і стовпець імен: клітинка, що пішла під
+   * них або за край області, нотатки не показує (нотатка не вказує в нікуди).
+   */
+  getViewport: () => HTMLElement | null;
   entry: GradebookEntryDto;
   /** «Студент01 І., 12.11 пара 3». */
   cell: string;
@@ -31,28 +34,36 @@ export interface CellNoteProps {
  * поруч із нею, з автором і часом останньої зміни клітинки. Не перехоплює мишу (крім закріпленої довгим
  * дотиком), тож не заважає вести курсор далі сіткою. Сам текст коментаря читач екрана чує в підписі клітинки.
  */
-export function CellNote({ id, getAnchor, scrollKey, entry, cell, today, pinned, onEdit, onClose }: CellNoteProps) {
+export function CellNote({ id, getAnchor, getViewport, entry, cell, today, pinned, onEdit, onClose }: CellNoteProps) {
   const note = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+  /** Де стоїть нотатка; `clipped` — клітинка вийшла з видимої частини сітки (або її вже немає в DOM). */
+  const [layout, setLayout] = useState<NoteLayout | null>(null);
 
   useLayoutEffect(() => {
-    const target = getAnchor();
-    const element = note.current;
-    if (!target || !element) return;
-    const box = target.getBoundingClientRect();
-    const height = element.offsetHeight;
-    const width = Math.min(NOTE_WIDTH, window.innerWidth - 2 * EDGE);
-    // праворуч від клітинки; не влазить — ліворуч; ще ні — під клітинкою
-    let left = box.right + GAP;
-    let top = box.top;
-    if (left + width > window.innerWidth - EDGE) left = box.left - GAP - width;
-    if (left < EDGE) {
-      left = Math.max(EDGE, Math.min(box.left, window.innerWidth - EDGE - width));
-      top = box.bottom + GAP;
-    }
-    if (top + height > window.innerHeight - EDGE) top = Math.max(EDGE, window.innerHeight - EDGE - height);
-    setPlace((previous) => (previous && previous.left === left && previous.top === top ? previous : { left, top }));
-  }, [getAnchor, scrollKey, entry.comment]);
+    const next = measureNote(getAnchor(), getViewport(), note.current);
+    if (next) setLayout((previous) => (sameLayout(previous, next) ? previous : next));
+  }, [getAnchor, getViewport, entry.comment]);
+
+  // нотатка стоїть у вікні (fixed): її зсуває прокрутка і сітки, і сторінки, і зміна розміру вікна
+  useEffect(() => {
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        const next = measureNote(getAnchor(), getViewport(), note.current);
+        if (next) setLayout((previous) => (sameLayout(previous, next) ? previous : next));
+      });
+    };
+    window.addEventListener('scroll', schedule, { capture: true, passive: true });
+    window.addEventListener('resize', schedule);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', schedule, { capture: true });
+      window.removeEventListener('resize', schedule);
+    };
+  }, [getAnchor, getViewport]);
+  const clipped = layout?.clipped ?? false;
 
   const who = [entry.updatedBy, auditMoment(entry.updatedAt, today)].filter(Boolean).join(' · ');
 
@@ -66,10 +77,11 @@ export function CellNote({ id, getAnchor, scrollKey, entry, cell, today, pinned,
       className="anim-pop fixed z-40 rounded-popover border border-default bg-raised p-3 text-primary shadow-popover"
       style={{
         width: `min(${NOTE_WIDTH}px, calc(100vw - ${2 * EDGE}px))`,
-        left: place?.left ?? -9999,
-        top: place?.top ?? -9999,
+        left: layout?.left ?? -9999,
+        top: layout?.top ?? -9999,
         // наведена нотатка — лише для читання: миша йде крізь неї до сусідніх клітинок
-        pointerEvents: pinned ? 'auto' : 'none',
+        pointerEvents: pinned && !clipped ? 'auto' : 'none',
+        visibility: clipped ? 'hidden' : undefined,
       }}
     >
       <p className="text-ui whitespace-pre-wrap break-words">{entry.comment}</p>
@@ -91,4 +103,53 @@ export function CellNote({ id, getAnchor, scrollKey, entry, cell, today, pinned,
     </div>,
     document.body,
   );
+}
+
+interface NoteLayout {
+  left: number;
+  top: number;
+  clipped: boolean;
+}
+
+function sameLayout(a: NoteLayout | null, b: NoteLayout): boolean {
+  return a !== null && a.left === b.left && a.top === b.top && a.clipped === b.clipped;
+}
+
+/**
+ * Місце нотатки біля клітинки: праворуч; не влазить — ліворуч; ще ні — під клітинкою. Клітинки немає в DOM або її
+ * не видно в сітці — нотатку ховаємо на старому місці. `null`: самої нотатки ще немає.
+ */
+function measureNote(target: HTMLElement | null, viewport: HTMLElement | null, element: HTMLElement | null): NoteLayout | null {
+  if (!element) return null;
+  if (!target) return { left: -9999, top: -9999, clipped: true };
+  const box = target.getBoundingClientRect();
+  if (outsideViewport(box, viewport)) return { left: -9999, top: -9999, clipped: true };
+  const height = element.offsetHeight;
+  const width = Math.min(NOTE_WIDTH, window.innerWidth - 2 * EDGE);
+  let left = box.right + GAP;
+  let top = box.top;
+  if (left + width > window.innerWidth - EDGE) left = box.left - GAP - width;
+  if (left < EDGE) {
+    left = Math.max(EDGE, Math.min(box.left, window.innerWidth - EDGE - width));
+    top = box.bottom + GAP;
+  }
+  if (top + height > window.innerHeight - EDGE) top = Math.max(EDGE, window.innerHeight - EDGE - height);
+  return { left, top, clipped: false };
+}
+
+/**
+ * Чи клітинка повністю поза видимою частиною сітки: за її краями або під закріпленими заголовком і стовпцем імен
+ * (`scroll-padding` області). Без розкладки (нульові розміри, як у jsdom) — не ховаємо.
+ */
+function outsideViewport(box: DOMRect, viewport: HTMLElement | null): boolean {
+  if (!viewport || (box.width === 0 && box.height === 0)) return false;
+  const area = viewport.getBoundingClientRect();
+  const style = window.getComputedStyle(viewport);
+  const padTop = Number.parseFloat(style.scrollPaddingTop) || 0;
+  const padLeft = Number.parseFloat(style.scrollPaddingLeft) || 0;
+  const top = area.top + viewport.clientTop + padTop;
+  const left = area.left + viewport.clientLeft + padLeft;
+  const bottom = area.top + viewport.clientTop + viewport.clientHeight;
+  const right = area.left + viewport.clientLeft + viewport.clientWidth;
+  return box.bottom <= top || box.top >= bottom || box.right <= left || box.left >= right;
 }

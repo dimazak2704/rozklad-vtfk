@@ -39,7 +39,7 @@ final class CellRules {
     /**
      * Why the caller may not write the column now, or {@code null}: a curator and a viewer read only; a substitute
      * writes its own columns until {@code substituteDays} after the pair; an owner of some subgroups does not write
-     * another subgroup's column (D-F2); orphaned and hidden columns are read-only; a LESSON column opens at the start
+     * another subgroup's column (D-F2) unless it substitutes in that pair; orphaned and hidden columns are read-only; a LESSON column opens at the start
      * of its pair ({@code startsAt} {@code null}: no bell time, the whole day is open).
      */
     static String readOnlyReason(GradebookAccess access, JournalColumn column, LocalDate today, LocalTime now,
@@ -47,8 +47,10 @@ final class CellRules {
         if (access.readsOnly()) {
             return JournalProblems.READ_ONLY_ROLE;
         }
-        if (!access.writesSubgroup(column.getSubgroupNumber())) {
-            return JournalProblems.OTHER_SUBGROUP;
+        if (!access.writesSubgroup(column)) {
+            // власник однієї підгрупи, що заміняв пару іншої, після строку заміни бачить саме цю причину
+            return access.ownsAsSubstitute(column) ? JournalProblems.SUBSTITUTE_EXPIRED
+                    : JournalProblems.OTHER_SUBGROUP;
         }
         if (access.role() == GradebookRole.SUBSTITUTE) {
             if (!access.ownsAsSubstitute(column)) {

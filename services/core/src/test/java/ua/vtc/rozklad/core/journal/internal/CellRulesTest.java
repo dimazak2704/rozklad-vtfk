@@ -199,6 +199,23 @@ class CellRulesTest {
     }
 
     @Test
+    void anOwnerOfOneSubgroupWritesTheOtherSubgroupsPairItSubstitutesWhileTheAccessLasts() {
+        GradebookAccess firstOnly = access(GradebookRole.OWNER, Set.of(1));
+        JournalColumn standIn = JournalColumn.lesson(GRADEBOOK, TODAY.minusDays(1), 3, 2, new LessonLink(
+                UUID.randomUUID(), LessonOrigin.CHANGE, LessonKind.LECTURE, ME, false, UUID.randomUUID()));
+        JournalColumn oldStandIn = JournalColumn.lesson(GRADEBOOK, TODAY.minusDays(15), 3, 2, new LessonLink(
+                UUID.randomUUID(), LessonOrigin.CHANGE, LessonKind.LECTURE, ME, false, UUID.randomUUID()));
+        JournalColumn someoneElses = JournalColumn.lesson(GRADEBOOK, TODAY.minusDays(1), 4, 2, new LessonLink(
+                UUID.randomUUID(), LessonOrigin.CHANGE, LessonKind.LECTURE, OTHER, false, UUID.randomUUID()));
+
+        assertThat(reason(firstOnly, standIn, null)).isNull();
+        assertThat(firstOnly.writeSubgroups(standIn)).as("stands in for the pair's teacher").isEmpty();
+        assertThat(reason(firstOnly, oldStandIn, null)).isEqualTo(JournalProblems.SUBSTITUTE_EXPIRED);
+        assertThat(firstOnly.writeSubgroups(oldStandIn)).containsExactly(1);
+        assertThat(reason(firstOnly, someoneElses, null)).isEqualTo(JournalProblems.OTHER_SUBGROUP);
+    }
+
+    @Test
     void subgroupsAreNamedInUkrainian() {
         assertThat(EntryBatchService.subgroupsText(Set.of(2))).isEqualTo("підгрупу 2");
         assertThat(EntryBatchService.subgroupsText(Set.of(3, 1))).isEqualTo("підгрупи 1, 3");

@@ -106,6 +106,37 @@ describe('коментар як нотатка', () => {
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
   });
 
+  it('нотатка йде за клітинкою, коли прокручується сторінка, і ховається, коли клітинка виходить із сітки', async () => {
+    const user = userEvent.setup();
+    const { grid } = renderGrid(commented());
+    await user.tab();
+    const note = screen.getByRole('note');
+    const target = focused();
+    const viewport = grid.closest<HTMLElement>('.overflow-auto') ?? grid;
+    // jsdom без розкладки: клітинка 48×40 у сітці 800×500 від y = 100
+    let box = { left: 400, top: 300 };
+    target.getBoundingClientRect = () => new DOMRect(box.left, box.top, 48, 40);
+    viewport.getBoundingClientRect = () => new DOMRect(0, 100, 800, 500);
+    Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 800 });
+    Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 500 });
+
+    box = { left: 400, top: 300 };
+    fireEvent.scroll(window);
+    await waitFor(() => expect(note).toHaveStyle({ left: '454px', top: '300px' }));
+    // сторінку прокрутили на 150 px: клітинка вище — нотатка теж
+    box = { left: 400, top: 150 };
+    fireEvent.scroll(document);
+    await waitFor(() => expect(note).toHaveStyle({ top: '150px' }));
+    expect(note.style.visibility).toBe('');
+    // сітку прокрутили вбік: клітинка за правим краєм — нотатка не вказує в нікуди
+    box = { left: 900, top: 150 };
+    fireEvent.scroll(viewport);
+    await waitFor(() => expect(note.style.visibility).toBe('hidden'));
+    box = { left: 400, top: 150 };
+    fireEvent.scroll(viewport);
+    await waitFor(() => expect(note.style.visibility).toBe(''));
+  });
+
   it('наведення мишею показує нотатку через мить; редактор її ховає', async () => {
     const user = userEvent.setup();
     renderGrid(commented());

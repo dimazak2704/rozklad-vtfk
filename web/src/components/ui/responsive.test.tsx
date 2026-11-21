@@ -127,6 +127,21 @@ describe('ActionSheet і MoreMenu', () => {
     await user.click(screen.getByRole('button', { name: 'Ще дії' }));
     expect(await screen.findByRole('menu')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('menu')).getAllByRole('separator')).toHaveLength(1);
+  });
+
+  it('розділювач перед першим видимим пунктом не малюється — ні в меню, ні в шторці', async () => {
+    const user = userEvent.setup();
+    const first = [{ label: 'Інші журнали групи', separatorBefore: true, onSelect: vi.fn() }, items[1]!];
+    const { unmount } = renderWithProviders(<MoreMenu items={first} />);
+    await user.click(screen.getByRole('button', { name: 'Ще дії' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByRole('separator')).not.toBeInTheDocument();
+    unmount();
+
+    renderWithProviders(<ActionSheet open onOpenChange={vi.fn()} title="Дії" items={first} />);
+    const sheet = await screen.findByRole('dialog', { name: 'Дії' });
+    expect(within(sheet).getAllByRole('listitem')[0]).not.toHaveClass('border-t');
   });
 
   it('MoreMenu пальцем на телефоні — шторка знизу з тими самими пунктами, посилання ведуть куди треба', async () => {

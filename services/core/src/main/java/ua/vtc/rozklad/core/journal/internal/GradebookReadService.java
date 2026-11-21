@@ -500,13 +500,18 @@ public class GradebookReadService {
     /**
      * {@code "r<revision>-<hash>"}: the revision, the stamp of the gradebook's surroundings, the role and teacher of
      * the caller (another role sees another body), the owners (a teacher added to the load changes the header), the
-     * bell times, the date (a substitute's access ends by date) and the pairs of today that have started (columns
-     * open at the start of the pair).
+     * subgroups the caller owns and whether the load is split (they decide {@code writeSubgroups} and the writable
+     * columns, D-F2, and a swap of subgroups in the load changes neither the owners nor the stamp), the bell times,
+     * the date (a substitute's access ends by date) and the pairs of today that have started (columns open at the
+     * start of the pair).
      */
     String etag(GradebookAccess access, BellTimes bells, Now now) {
         String owners = access.owners().stream().map(UUID::toString).sorted().collect(Collectors.joining(","));
+        String ownSubgroups = access.ownSubgroups().stream().sorted().map(String::valueOf)
+                .collect(Collectors.joining(","));
         String facts = String.join("|", access.stamp(), access.role().name(), String.valueOf(access.teacherId()),
-                owners, JournalTime.fingerprint(bells), now.date().toString(),
+                owners, ownSubgroups, String.valueOf(access.split()), JournalTime.fingerprint(bells),
+                now.date().toString(),
                 String.valueOf(JournalTime.startedPairsToday(bells, now)),
                 String.valueOf(properties.substituteAccessDays()));
         return "\"r" + access.revision() + "-" + sha256(facts).substring(0, 16) + "\"";

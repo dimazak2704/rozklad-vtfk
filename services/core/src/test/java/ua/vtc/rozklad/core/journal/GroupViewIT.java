@@ -1,12 +1,15 @@
 package ua.vtc.rozklad.core.journal;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -18,6 +21,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
@@ -131,6 +135,87 @@ class GroupViewIT {
         read(fixture.gradebookId, fixture.ownerJwt()).andExpect(jsonPath("$.writeSubgroups", hasSize(0)));
     }
 
+    /**
+     * «Substitute on the own pair» stays (D-F2): the owner of subgroup 1 who stands in for subgroup 2's teacher grades
+     * and writes the topic of that pair, a whole-group pair it substitutes too, until the substitute access ends.
+     */
+    @Test
+    void theOwnerOfSubgroupOneGradesTheSubgroupTwoPairItSubstitutes() throws Exception {
+        JournalColumn standIn = lesson(english, THURSDAY, 3, 2, fixture.substitute, UUID.randomUUID());
+        JournalColumn wholeGroupStandIn = lesson(english, THURSDAY, 4, 0, fixture.substitute, UUID.randomUUID());
+        JournalColumn oldStandIn = lesson(english, LocalDate.of(2026, 11, 2), 3, 2, fixture.substitute,
+                UUID.randomUUID());
+
+        batch(english, fixture.substituteJwt(), op(standIn, second), op(wholeGroupStandIn, second),
+                op(oldStandIn, second), op(secondPair, second))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].status").value("APPLIED"))
+                .andExpect(jsonPath("$.results[1].status").value("APPLIED"))
+                .andExpect(jsonPath("$.results[2].problem.code").value("SUBSTITUTE_EXPIRED"))
+                .andExpect(jsonPath("$.results[3].problem.code").value("OTHER_SUBGROUP"));
+        mvc.perform(put("/api/me/journal/columns/{id}/log", standIn.getId()).with(fixture.substituteJwt())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"topic\":\"Present Perfect\"}"))
+                .andExpect(status().isOk());
+        read(english, fixture.substituteJwt()).andExpect(jsonPath("$.gradebook.role").value("OWNER"))
+                .andExpect(jsonPath("$.writeSubgroups", contains(1)))
+                .andExpect(jsonPath("$.columns[?(@.id=='%s')].writable".formatted(standIn.getId()))
+                        .value(contains(true)))
+                .andExpect(jsonPath("$.columns[?(@.id=='%s')].readOnlyReason".formatted(oldStandIn.getId()))
+                        .value(contains("SUBSTITUTE_EXPIRED")));
+    }
+
+    /** Deleting a column with its entries is writing them: the owner of subgroup 1 erases no grades of subgroup 2. */
+    @Test
+    void theOwnerOfSubgroupOneDeletesNoColumnHoldingSubgroupTwoGrades() throws Exception {
+        UUID wholeGroup = createColumn(fixture.strangerJwt());
+        batch(english, fixture.strangerJwt(), op(wholeGroup, second), op(secondPair, second))
+                .andExpect(jsonPath("$.results[*].status", everyItem(is("APPLIED"))));
+        jdbc.update("UPDATE journal_column SET state = 'ORPHANED' WHERE id = ?", secondPair.getId());
+        String path = "/api/me/journal/gradebooks/{id}/columns/{column}";
+
+        mvc.perform(delete(path, english, wholeGroup).param("withEntries", "true").with(fixture.substituteJwt()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("OTHER_SUBGROUP"));
+        mvc.perform(delete(path, english, secondPair.getId()).param("withEntries", "true")
+                        .with(fixture.substituteJwt()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("OTHER_SUBGROUP"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM journal_entry WHERE gradebook_id = ?", Long.class,
+                english)).isEqualTo(2);
+
+        // викладач підгрупи 2 видаляє стовпці, де лише його студенти
+        mvc.perform(delete(path, english, wholeGroup).param("withEntries", "true").with(fixture.strangerJwt()))
+                .andExpect(status().isNoContent());
+        mvc.perform(delete(path, english, secondPair.getId()).param("withEntries", "true")
+                        .with(fixture.strangerJwt()))
+                .andExpect(status().isNoContent());
+    }
+
+    /** A swap of subgroups in the load changes the write limit, so a cached read is no longer current. */
+    @Test
+    void swappingTheSubgroupsOfTheLoadChangesTheGradebookEtag() throws Exception {
+        // лише навантаження визначає підгрупи власників: пари підгруп прибрано
+        jdbc.update("DELETE FROM journal_column WHERE id IN (?, ?)", firstPair.getId(), secondPair.getId());
+        String etag = read(english, fixture.strangerJwt()).andExpect(jsonPath("$.writeSubgroups", contains(2)))
+                .andReturn().getResponse().getHeader(HttpHeaders.ETAG);
+        mvc.perform(get("/api/me/journal/gradebooks/{id}", english).header(HttpHeaders.IF_NONE_MATCH, etag)
+                        .with(fixture.strangerJwt()))
+                .andExpect(status().isNotModified());
+
+        jdbc.update("""
+                UPDATE load_item_teacher SET subgroup_number = 3 - subgroup_number
+                WHERE load_item_id IN (SELECT li.id FROM load_item li JOIN gradebook g
+                                           ON g.semester_id = li.semester_id AND g.group_id = li.group_id
+                                          AND g.discipline_id = li.discipline_id
+                                       WHERE g.id = ?)""", english);
+
+        mvc.perform(get("/api/me/journal/gradebooks/{id}", english).header(HttpHeaders.IF_NONE_MATCH, etag)
+                        .with(fixture.strangerJwt()))
+                .andExpect(status().isOk())
+                .andExpect(header().exists(HttpHeaders.ETAG))
+                .andExpect(jsonPath("$.writeSubgroups", contains(1)));
+    }
+
     @Test
     void aTeacherOfTheGroupReadsItsOtherGradebooksButWritesNothingThere() throws Exception {
         read(fixture.gradebookId, fixture.strangerJwt()).andExpect(status().isOk())
@@ -195,9 +280,16 @@ class GroupViewIT {
     }
 
     private JournalColumn lesson(UUID gradebookId, int subgroup, ua.vtc.rozklad.core.catalog.Teacher teacher) {
+        return lesson(gradebookId, THURSDAY, 2, subgroup, teacher, null);
+    }
+
+    /** A pair of the gradebook; {@code changeId} non-null: made by a change, {@code teacher} substitutes. */
+    private JournalColumn lesson(UUID gradebookId, LocalDate date, int pair, int subgroup,
+                                 ua.vtc.rozklad.core.catalog.Teacher teacher, UUID changeId) {
         return transaction.execute(status -> {
-            JournalColumn column = JournalColumn.lesson(gradebookId, THURSDAY, 2, subgroup,
-                    new LessonLink(null, LessonOrigin.TEMPLATE, LessonKind.PRACTICE, teacher.getId(), false, null));
+            JournalColumn column = JournalColumn.lesson(gradebookId, date, pair, subgroup,
+                    new LessonLink(null, changeId == null ? LessonOrigin.TEMPLATE : LessonOrigin.CHANGE,
+                            LessonKind.PRACTICE, teacher.getId(), false, changeId));
             entityManager.persist(column);
             return column;
         });

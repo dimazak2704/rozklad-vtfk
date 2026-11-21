@@ -273,8 +273,8 @@ public class EntryBatchService {
             String code = JournalProblems.READ_ONLY_ROLE.equals(readOnly) ? JournalProblems.NOT_OWNER : readOnly;
             return Outcome.rejected(op, code, READ_ONLY_DETAILS.get(readOnly));
         }
-        if (!CellRules.inOwnSubgroups(op.getStudentId(), column, access.disciplineId(), access.writeSubgroups(),
-                batch.subgroups())) {
+        if (!CellRules.inOwnSubgroups(op.getStudentId(), column, access.disciplineId(),
+                access.writeSubgroups(column), batch.subgroups())) {
             // власник лише деяких підгруп не пише студентів чужої підгрупи навіть у стовпці всієї групи (D-F2)
             return Outcome.rejected(op, JournalProblems.OTHER_SUBGROUP,
                     "Студент не у вашій підгрупі: ви ведете %s.".formatted(subgroupsText(access.writeSubgroups())));

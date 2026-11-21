@@ -43,7 +43,7 @@ export function ActionSheet({ open, onOpenChange, title, showTitle = false, item
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent title={title} titleClassName={showTitle ? undefined : 'sr-only'} aria-describedby={undefined}>
         <ul className="flex flex-col gap-0.5">
-          {items.map((item) => {
+          {items.map((item, index) => {
             const tone = item.tone === 'danger' ? 'text-danger' : 'text-primary';
             const icon = item.icon ? (
               <span aria-hidden="true" className={cn('[&_svg]:size-5', item.tone === 'danger' ? 'text-danger' : 'text-muted')}>
@@ -57,7 +57,8 @@ export function ActionSheet({ open, onOpenChange, title, showTitle = false, item
               </>
             );
             return (
-              <li key={item.label} className={cn(item.separatorBefore && 'mt-1.5 border-t border-separator pt-1.5')}>
+              // розділювач лише між пунктами: перед першим він висів би над порожнім місцем
+              <li key={item.label} className={cn(index > 0 && item.separatorBefore && 'mt-1.5 border-t border-separator pt-1.5')}>
                 {item.to && !item.disabled ? (
                   <Link to={item.to} onClick={close} className={cn(ROW, tone)}>
                     {content}
