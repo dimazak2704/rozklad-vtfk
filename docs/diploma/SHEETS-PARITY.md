@@ -29,11 +29,11 @@ line (never renumber); an item that moves to another lane keeps its id.
 | SP-17 | Semester final formula | 3-1b | `parity/finals.spec.ts` | [ ] |
 | SP-18 | Lock the sheet after the session | 3-1b | `parity/lock.spec.ts` | [ ] |
 | SP-19 | Bring an old Sheets journal in | 3-5b (Later) | `parity/sheets-import.spec.ts` | [ ] |
-| SP-20 | The active cell is obvious (frame, row and column lit), double-click edits, the sheet's grade scale guides typing | 1f-2 | `parity/active-cell.spec.ts` | [ ] |
-| SP-21 | A cell comment reads like a note: corner mark, shown on hover, focus or long press, with author and time | 1f-2 | `parity/cell-notes.spec.ts` | [ ] |
-| SP-22 | Fill a whole column with a colour; the legend says what the colour means | 1f-2 | `parity/column-colour.spec.ts` | [ ] |
-| SP-23 | The topic of a pair lives in its column header (tooltip, details, edit) | 1f-2 | `parity/pair-topic.spec.ts` | [ ] |
-| SP-24 | Look at the group's other sheets, read only | 1f-2 | `parity/group-sheets.spec.ts` | [ ] |
+| SP-20 | The active cell is obvious (frame, row and column lit), double-click edits, the sheet's grade scale guides typing | 1f-2 | `parity/active-cell.spec.ts` | [x] 1f |
+| SP-21 | A cell comment reads like a note: corner mark, shown on hover, focus or long press, with author and time | 1f-2 | `parity/cell-notes.spec.ts` | [x] 1f |
+| SP-22 | Fill a whole column with a colour; the legend says what the colour means | 1f-2 | `parity/column-colour.spec.ts` | [x] 1f |
+| SP-23 | The topic of a pair lives in its column header (tooltip, details, edit) | 1f-2 | `parity/pair-topic.spec.ts` | [x] 1f |
+| SP-24 | Look at the group's other sheets, read only | 1f-2 | `parity/group-sheets.spec.ts` | [x] 1f |
 
 Notes:
 
