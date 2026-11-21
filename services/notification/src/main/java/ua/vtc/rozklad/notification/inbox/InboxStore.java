@@ -89,12 +89,10 @@ class InboxStore {
     }
 
     /** Marks every unread item of the account created no later than {@code upTo}; returns how many. */
-    int markAllRead(UUID accountId, Instant upTo, Instant now) {
-        return jdbc.sql("UPDATE inbox_item SET read_at = :now "
-                        + "WHERE account_id = :accountId AND read_at IS NULL AND created_at <= :upTo")
+    int markAllRead(UUID accountId, Instant now) {
+        return jdbc.sql("UPDATE inbox_item SET read_at = :now WHERE account_id = :accountId AND read_at IS NULL")
                 .param("now", Timestamp.from(now))
                 .param("accountId", accountId)
-                .param("upTo", Timestamp.from(upTo))
                 .update();
     }
 

@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronRight, ChevronsUpDown, KeyRound, LayoutDashboard, LogOut, SunMoon, UserRound } from 'lucide-react';
+import { CalendarDays, ChevronRight, ChevronsUpDown, GraduationCap, KeyRound, LayoutDashboard, LogOut, SunMoon, UserRound } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { useCallback, useState } from 'react';
 import { Link, useLocation } from 'react-router';
@@ -29,14 +29,15 @@ interface UserMenuProps {
 
 /**
  * Гостям — тихе текстове посилання «Увійти»; користувачу — меню з кабінетом, панеллю, профілем (коли сторінка
- * профілю є в реєстрі), темою, паролем і виходом.
+ * профілю є в реєстрі), темою, паролем і виходом. Студент поза /s бачить «Кабінет студента»: публічні сторінки
+ * не мають іншого шляху назад.
  * Тема — один пункт «Тема» з підменю (три варіанти, поточний позначено); однакова в кабінеті й панелі диспетчера.
  * Пароль — лише персоналу (викладач, диспетчер): «Змінити пароль», а без пароля (вхід лише через Google) —
  * «Встановити пароль». Після підтвердження через Google сервіс входу повертає сюди з `?password=set`, і вікно
  * відкривається знову.
  */
 export function UserMenu({ variant = 'avatar' }: UserMenuProps) {
-  const { status, user, roles, isAdmin, isTeacher, signOut, isDevBypass } = useCurrentUser();
+  const { status, user, roles, isAdmin, isTeacher, isStudent, signOut, isDevBypass } = useCurrentUser();
   const location = useLocation();
   const { pathname } = location;
   const themeLabel = useThemeLabel();
@@ -79,6 +80,7 @@ export function UserMenu({ variant = 'avatar' }: UserMenuProps) {
   const profile = profilePath(ACTIVE_ROUTES, roles ?? []);
   const inCabinet = pathname.startsWith('/me');
   const inAdmin = pathname.startsWith('/admin');
+  const inStudentCabinet = pathname === '/s' || pathname.startsWith('/s/');
 
   return (
     <>
@@ -128,6 +130,17 @@ export function UserMenu({ variant = 'avatar' }: UserMenuProps) {
                 </span>
               </div>
             </div>
+            {isStudent && !inStudentCabinet ? (
+              <>
+                <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" />
+                <DropdownMenu.Item asChild className={ITEM}>
+                  <Link to="/s">
+                    <GraduationCap aria-hidden="true" className="size-4 text-muted" />
+                    Кабінет студента
+                  </Link>
+                </DropdownMenu.Item>
+              </>
+            ) : null}
             {(isTeacher || isAdmin) && !inCabinet ? (
               <>
                 <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" />

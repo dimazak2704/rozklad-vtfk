@@ -16,19 +16,21 @@ describe('JournalsPage', () => {
     // перший виклик мок-API будує журнали семестру — це повільно
     const groups = await screen.findAllByRole('heading', { level: 2 }, { timeout: 15_000 });
     expect(groups.length).toBeGreaterThan(0);
-    const links = screen.getAllByRole('link').filter((link) => link.getAttribute('href')?.startsWith('/me/journal/'));
+    // журнал відкривається в панелі диспетчера, а не в кабінеті викладача
+    expect(screen.getAllByRole('link').some((link) => link.getAttribute('href')?.startsWith('/me/journal/'))).toBe(false);
+    const links = screen.getAllByRole('link').filter((link) => link.getAttribute('href')?.startsWith('/admin/journals/'));
     expect(links.length).toBeGreaterThan(1);
 
     const firstDiscipline = links[0]!.querySelector('.text-cell')!.textContent;
     await user.type(screen.getByRole('searchbox', { name: 'Дисципліна або викладач' }), firstDiscipline);
-    const filtered = screen.getAllByRole('link').filter((link) => link.getAttribute('href')?.startsWith('/me/journal/'));
+    const filtered = screen.getAllByRole('link').filter((link) => link.getAttribute('href')?.startsWith('/admin/journals/'));
     expect(filtered.length).toBeLessThanOrEqual(links.length);
     expect(filtered.every((link) => link.textContent?.includes(firstDiscipline))).toBe(true);
 
     await user.type(screen.getByRole('searchbox', { name: 'Дисципліна або викладач' }), ' такої дисципліни немає');
     expect(screen.getByText('Таких журналів немає.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Скинути' }));
-    expect(screen.getAllByRole('link').filter((link) => link.getAttribute('href')?.startsWith('/me/journal/'))).toHaveLength(links.length);
+    expect(screen.getAllByRole('link').filter((link) => link.getAttribute('href')?.startsWith('/admin/journals/'))).toHaveLength(links.length);
   }, 30_000);
 
   it('порожній семестр — речення замість списку і без фільтрів', async () => {

@@ -201,6 +201,20 @@ class InboxIT extends IntegrationTest {
     }
 
     @Test
+    void readAllAlsoMarksItemsStampedAfterTheCurrentStandTime() throws Exception {
+        write(STUDENT, "З попереднього запуску стенда", "earlier-run");
+        // новий up --time переносить годинник стенда назад
+        clock.advance(Duration.ofDays(-1));
+        write(STUDENT, "Свіже", "fresh");
+
+        mockMvc.perform(post("/api/notify/inbox/read-all").with(as(STUDENT, "STUDENT")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unread").value(0));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM inbox_item WHERE read_at IS NULL", Long.class))
+                .isZero();
+    }
+
+    @Test
     void itemsOlderThanNinetyDaysAreRemoved() {
         write(STUDENT, "Старе", "old");
         clock.advance(Duration.ofDays(2));

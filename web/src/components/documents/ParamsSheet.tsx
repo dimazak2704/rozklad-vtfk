@@ -116,10 +116,15 @@ export interface ParamsPanelProps extends ParamsFormProps {
   onSubmit: () => void;
   submitting?: boolean;
   submitLabel?: string;
+  /**
+   * Вага «Сформувати» в рядку: основна, доки документа немає чи він застарів; коли поруч уже є «Завантажити»,
+   * основною стає вона, а «Сформувати» — другорядна. У шторці телефона кнопка завжди основна: вона там одна.
+   */
+  submitVariant?: 'primary' | 'secondary';
 }
 
-/** Форма в рядку звіту (планшет і десктоп): поля й одна основна кнопка під ними. */
-export function ParamsPanel({ onSubmit, submitting = false, submitLabel = 'Сформувати', ...form }: ParamsPanelProps) {
+/** Форма в рядку звіту (планшет і десктоп): поля й одна кнопка «Сформувати» під ними. */
+export function ParamsPanel({ onSubmit, submitting = false, submitLabel = 'Сформувати', submitVariant = 'primary', ...form }: ParamsPanelProps) {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onSubmit();
@@ -128,7 +133,7 @@ export function ParamsPanel({ onSubmit, submitting = false, submitLabel = 'Сф�
     <form noValidate onSubmit={submit} className="flex flex-col gap-4">
       <ParamsForm {...form} />
       <div>
-        <Button type="submit" loading={submitting} loadingLabel="Формуємо документ">
+        <Button type="submit" variant={submitVariant} loading={submitting} loadingLabel="Формуємо документ">
           {submitLabel}
         </Button>
       </div>
@@ -143,7 +148,16 @@ export interface ParamsSheetProps extends ParamsPanelProps {
 }
 
 /** Шторка параметрів на телефоні: заголовок — назва звіту, кнопка «Сформувати» внизу. */
-export function ParamsSheet({ open, onOpenChange, title, onSubmit, submitting = false, submitLabel = 'Сформувати', ...form }: ParamsSheetProps) {
+export function ParamsSheet({
+  open,
+  onOpenChange,
+  title,
+  onSubmit,
+  submitting = false,
+  submitLabel = 'Сформувати',
+  submitVariant: _inlineOnly,
+  ...form
+}: ParamsSheetProps) {
   const formId = `${form.idPrefix}-form`;
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -154,7 +168,7 @@ export function ParamsSheet({ open, onOpenChange, title, onSubmit, submitting = 
       <DrawerContent
         title={title}
         footer={
-          <Button type="submit" form={formId} loading={submitting} loadingLabel="Формуємо документ" className="w-full">
+          <Button type="submit" variant="primary" form={formId} loading={submitting} loadingLabel="Формуємо документ" className="w-full">
             {submitLabel}
           </Button>
         }

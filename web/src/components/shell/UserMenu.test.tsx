@@ -9,7 +9,7 @@ import type * as UserManagerModule from '@/auth/userManager';
 import { renderWithProviders } from '@/test/render';
 import { UserMenu } from './UserMenu';
 
-const current = vi.hoisted(() => ({ isTeacher: true, isAdmin: false }));
+const current = vi.hoisted(() => ({ isTeacher: true, isAdmin: false, isStudent: false }));
 const renewSession = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
 vi.mock('@/auth/useCurrentUser', () => ({
@@ -18,6 +18,8 @@ vi.mock('@/auth/useCurrentUser', () => ({
     user: { name: 'Кренцін Максим Дмитрович', username: 'krentsin' },
     isAdmin: current.isAdmin,
     isTeacher: current.isTeacher,
+    isStudent: current.isStudent,
+    roles: current.isStudent ? ['STUDENT'] : current.isAdmin ? ['ADMIN'] : ['TEACHER'],
     isDevBypass: false,
     signOut: () => undefined,
   }),
@@ -34,9 +36,9 @@ function LocationProbe() {
   return <output data-testid="location">{location.pathname + location.search}</output>;
 }
 
-async function openMenu() {
+async function openMenu(route = '/me') {
   const user = userEvent.setup();
-  renderWithProviders(<UserMenu />, { route: '/me' });
+  renderWithProviders(<UserMenu />, { route });
   await user.click(screen.getByRole('button', { name: 'Обліковий запис: Кренцін Максим Дмитрович' }));
   await screen.findByRole('menu');
   return user;
@@ -46,6 +48,7 @@ describe('меню облікового запису', () => {
   beforeEach(() => {
     current.isTeacher = true;
     current.isAdmin = false;
+    current.isStudent = false;
     renewSession.mockReset();
     renewSession.mockImplementation(() => Promise.resolve());
     useThemeStore.getState().setPreference('system');
@@ -149,5 +152,20 @@ describe('меню облікового запису', () => {
     await openMenu();
     expect(screen.queryByRole('menuitem', { name: 'Змінити пароль' })).toBeNull();
     expect(screen.getByRole('menuitem', { name: 'Вийти' })).toBeInTheDocument();
+  });
+
+  it('студент поза кабінетом бачить шлях назад у «Кабінет студента»', async () => {
+    current.isTeacher = false;
+    current.isStudent = true;
+    await openMenu('/g/4КІ1');
+    expect(screen.getByRole('menuitem', { name: 'Кабінет студента' })).toHaveAttribute('href', '/s');
+    expect(screen.queryByRole('menuitem', { name: 'Мій розклад' })).toBeNull();
+  });
+
+  it('у кабінеті студента пункту «Кабінет студента» немає', async () => {
+    current.isTeacher = false;
+    current.isStudent = true;
+    await openMenu('/s/grades');
+    expect(screen.queryByRole('menuitem', { name: 'Кабінет студента' })).toBeNull();
   });
 });

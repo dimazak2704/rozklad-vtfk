@@ -147,11 +147,32 @@ class AccountAdministrationTest {
 
     @Test
     void aPasswordLinkForAStudentIsRefused() {
-        given(accounts.findById(ID)).willReturn(Optional.of(account(Set.of("STUDENT"), null)));
+        lockable(account(Set.of("STUDENT"), null));
 
         assertRefused(() -> administration.setPassword(ID, STRONG, "admin"), Rule.STUDENT_GOOGLE_ONLY);
         verify(accounts, never()).setPassword(any(), any(), any(), any());
         verify(accounts, never()).deleteSignIns(any());
+    }
+
+    @Test
+    void aNewPasswordChecksTheRolesUnderTheRowLock() {
+        lockable(account(Set.of("TEACHER"), null));
+        given(accounts.deleteSignIns(ID)).willReturn(new int[] {0, 0});
+
+        administration.setPassword(ID, STRONG, "admin");
+
+        var order = org.mockito.Mockito.inOrder(accounts);
+        order.verify(accounts).lockRow(ID);
+        order.verify(accounts).findById(ID);
+        order.verify(accounts).setPassword(eq(ID), eq("{bcrypt}hash"), any(), eq("admin"));
+    }
+
+    @Test
+    void aPasswordForAnUnknownAccountIsNotFound() {
+        given(accounts.lockRow(ID)).willReturn(false);
+
+        assertRefused(() -> administration.setPassword(ID, STRONG, "admin"), Rule.NOT_FOUND);
+        verify(accounts, never()).setPassword(any(), any(), any(), any());
     }
 
     @Test

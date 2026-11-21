@@ -51,6 +51,12 @@ describe('нижні вкладки з реєстру', () => {
     expect(tabs.more.find((item) => item.id === 'admin-catalog-groups')).toMatchObject({ label: 'Довідники', activePrefix: '/admin/catalog' });
   });
 
+  it('студент: «Сьогодні · Розклад» — розклад коледжу з телефона, як «Розклад коледжу» в шапці', () => {
+    const tabs = buildTabs('student', navFor('student', { roles: ['STUDENT'] }));
+    expect(tabs.primary.at(-1)).toMatchObject({ id: 'college-schedule', label: 'Розклад', path: '/' });
+    expect(tabs.primary[0]).toMatchObject({ path: '/s' });
+  });
+
   it('публічний сайт без «Ще»: три вкладки й нічого схованого', () => {
     const tabs = buildTabs('public', navFor('public', { roles: [] }));
     expect(tabs.primary.map((item) => item.label)).toEqual(['Розклад', 'Заміни', 'Дзвінки']);
@@ -59,7 +65,8 @@ describe('нижні вкладки з реєстру', () => {
 
   it('зайві окремі вкладки переходять у «Ще», а не стискають панель', () => {
     const visible = [1, 2, 3, 4, 5, 6].map((n) => route(`p${n}`, n, 'primary'));
-    const tabs = buildTabs('student', [...visible, route('m1', 0.5, 'more')]);
+    // макет без посилань оболонки: рахуються лише маршрути реєстру
+    const tabs = buildTabs('admin', [...visible, route('m1', 0.5, 'more')]);
     expect(tabs.primary.map((item) => item.id)).toEqual(['p1', 'p2', 'p3', 'p4']);
     expect(tabs.more.map((item) => item.id)).toEqual(['p5', 'p6', 'm1']);
   });

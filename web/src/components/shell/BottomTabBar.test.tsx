@@ -157,7 +157,7 @@ describe('нижні вкладки', () => {
   it('кабінет студента: лише primary, пункти «Ще» не стають вкладками; «Сьогодні» не світиться на /s/grades', () => {
     state.ctx = { roles: ['STUDENT'], me: { userId: 'u', username: 'student1', roles: ['STUDENT'] } };
     renderWithProviders(<BottomTabBar layout="student" />, { route: '/s/grades' });
-    expect(tabLabels()).toEqual(['Сьогодні', 'Оцінки']);
+    expect(tabLabels()).toEqual(['Сьогодні', 'Оцінки', 'Розклад']);
     expect(screen.getByRole('link', { name: 'Оцінки' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: 'Сьогодні' })).not.toHaveAttribute('aria-current');
   });
@@ -165,7 +165,7 @@ describe('нижні вкладки', () => {
   it('кабінет студента: пункт з nav.when зʼявляється лише за умовою профілю', () => {
     state.ctx = { roles: ['STUDENT'], me: { userId: 'u', username: 'student1', roles: ['STUDENT'], extensions: { monitor: true } } };
     renderWithProviders(<BottomTabBar layout="student" />, { route: '/s' });
-    expect(tabLabels()).toEqual(['Сьогодні', 'Оцінки', 'Староста']);
+    expect(tabLabels()).toEqual(['Сьогодні', 'Оцінки', 'Староста', 'Розклад']);
     expect(screen.getByRole('link', { name: 'Сьогодні' })).toHaveAttribute('aria-current', 'page');
   });
 });

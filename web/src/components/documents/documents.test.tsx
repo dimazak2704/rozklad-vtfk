@@ -68,7 +68,10 @@ describe('DocumentPreview', () => {
     expect(screen.getByRole('button', { name: 'Попередня сторінка' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Наступна сторінка' }));
     expect(await screen.findByRole('img', { name: 'Список групи 4КІ1, сторінка 2 з 3' })).toBeInTheDocument();
-    screen.getByLabelText(/стрілки ← → гортають сторінки/).focus();
+    // назва аркуша доступна читачу екрана лише з роллю (aria-label на div без ролі заборонений)
+    const sheet = screen.getByRole('group', { name: /стрілки ← → гортають сторінки/ });
+    expect(sheet).toHaveAttribute('aria-roledescription', 'перегляд документа');
+    sheet.focus();
     await user.keyboard('{ArrowRight}');
     expect(await screen.findByRole('img', { name: 'Список групи 4КІ1, сторінка 3 з 3' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Наступна сторінка' })).toBeDisabled();

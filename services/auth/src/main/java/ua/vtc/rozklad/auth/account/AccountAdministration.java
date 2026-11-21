@@ -23,8 +23,8 @@ import ua.vtc.rozklad.auth.account.AccountRuleException.Rule;
  *   <li>revocation is sticky (D11): only {@code enable(clearRevocation=true)} clears {@code REVOKED};</li>
  *   <li>passwords pass {@link PasswordPolicy}; identifiers are unique and lower case;</li>
  *   <li>STUDENT never shares an account with ADMIN or TEACHER (DEC-15) and never gets a password here: students
- *       sign in with Google only (DEC-07). Role changes lock the account row, so two parallel changes cannot
- *       combine them either.</li>
+ *       sign in with Google only (DEC-07). Role changes and a new password lock the account row, so two
+ *       parallel changes cannot combine them either.</li>
  * </ul>
  * Revoke, delete and a new password also end the account's sign-in sessions and drop its OAuth2
  * authorizations, so the next silent renew fails (ASVS V3.3.3: a password reset logs out whoever knew the old
@@ -139,11 +139,13 @@ public class AccountAdministration {
 
     /**
      * Sets a new password and ends every sign-in of the account, so a session opened with the old password
-     * cannot renew; never changes {@code enabled}. A STUDENT account is refused (Google only).
+     * cannot renew; never changes {@code enabled}. A STUDENT account is refused (Google only). The row lock
+     * serialises this with {@link #update}: a parallel change that adds STUDENT is either seen here or sees the
+     * password and is refused itself.
      */
     @Transactional
     public void setPassword(UUID id, String password, String actor) {
-        Account account = require(id);
+        Account account = lock(id);
         if (account.roles().contains(Roles.STUDENT)) {
             throw studentGoogleOnly();
         }

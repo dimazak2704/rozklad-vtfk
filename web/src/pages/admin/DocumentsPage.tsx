@@ -155,7 +155,8 @@ export default function DocumentsPage() {
               </button>
               {selected && !phone && formProps ? (
                 <div className="px-3 pt-1 pb-5">
-                  <ParamsPanel {...formProps} idPrefix="doc-inline" />
+                  {/* готовий свіжий документ — основна дія «Завантажити» поруч із переглядом */}
+                  <ParamsPanel {...formProps} idPrefix="doc-inline" submitVariant={doc.previewJobId !== null && !doc.stale ? 'secondary' : 'primary'} />
                 </div>
               ) : null}
             </li>

@@ -19,15 +19,21 @@ const LINK = cn(
  * Усередині кабінету чи панелі посилання на них самих теж немає.
  */
 function AccountLink() {
-  const { status, isAdmin, isTeacher } = useCurrentUser();
+  const { status, isAdmin, isTeacher, isStudent } = useCurrentUser();
   const { pathname } = useLocation();
   if (status !== 'authenticated') return null;
-  const to = isTeacher ? '/me' : isAdmin ? '/admin' : null;
-  if (!to || pathname === to || pathname.startsWith(`${to}/`)) return null;
+  const target = isTeacher
+    ? { to: '/me', label: 'Кабінет викладача' }
+    : isAdmin
+      ? { to: '/admin', label: 'Панель диспетчера' }
+      : isStudent
+        ? { to: '/s', label: 'Кабінет студента' }
+        : null;
+  if (!target || pathname === target.to || pathname.startsWith(`${target.to}/`)) return null;
   return (
     <li>
-      <Link to={to} className={LINK}>
-        <span className="u-line">{isTeacher ? 'Кабінет викладача' : 'Панель диспетчера'}</span>
+      <Link to={target.to} className={LINK}>
+        <span className="u-line">{target.label}</span>
       </Link>
     </li>
   );

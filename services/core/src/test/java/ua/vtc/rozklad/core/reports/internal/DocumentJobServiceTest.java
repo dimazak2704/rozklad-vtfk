@@ -241,6 +241,27 @@ class DocumentJobServiceTest {
         verify(sse).sendToUser(ADMIN.id(), SseEventTypes.DOCUMENTS_READY, Map.of("jobId", orphan.getId()));
     }
 
+    @Test
+    void theWatchdogLeavesJobsThatWaitOrRunInThisProcess() throws Exception {
+        UUID running = service.submit(ReportChannel.ADMIN, ADMIN, "blocking-list", "xlsx", Map.of()).job().id();
+        awaitStatus(running, ReportJobStatus.RUNNING);
+        UUID queued = service.submit(ReportChannel.ADMIN, ADMIN, "slow-list", "docx", Map.of()).job().id();
+        // обидва чекають довше за stale-after, але процес живий і тримає їх
+        ReflectionTestUtils.setField(store.jobs.get(running), "createdAt", NOW.minus(Duration.ofHours(1)));
+        ReflectionTestUtils.setField(store.jobs.get(queued), "createdAt", NOW.minus(Duration.ofHours(1)));
+
+        service.failStale();
+
+        assertThat(service.job(ReportChannel.ADMIN, ADMIN, running).status()).isEqualTo(ReportJobStatus.RUNNING);
+        assertThat(service.job(ReportChannel.ADMIN, ADMIN, queued).status()).isEqualTo(ReportJobStatus.PENDING);
+        release.countDown();
+        assertThat(awaitFinished(running).status()).isEqualTo(ReportJobStatus.DONE);
+        assertThat(awaitFinished(queued).status()).isEqualTo(ReportJobStatus.DONE);
+        // після завершення сторож їх уже не чіпає: вони не активні
+        service.failStale();
+        assertThat(service.job(ReportChannel.ADMIN, ADMIN, queued).status()).isEqualTo(ReportJobStatus.DONE);
+    }
+
     private JobDto awaitFinished(UUID id) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (System.nanoTime() < deadline) {

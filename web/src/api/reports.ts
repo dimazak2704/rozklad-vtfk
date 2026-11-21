@@ -110,6 +110,11 @@ export function isJobFinished(job: Pick<ReportJobDto, 'status'> | undefined): bo
   return job?.status === 'DONE' || job?.status === 'FAILED';
 }
 
+/** Стан задачі звіту (`GET …/jobs/{id}`). */
+export function fetchReportJob(family: ReportFamily, id: Uuid, signal?: AbortSignal): Promise<ReportJobDto> {
+  return api.get<ReportJobDto>(reportPaths.job(family, id), undefined, { signal });
+}
+
 /** Задача фонового звіту: опитування до DONE/FAILED і миттєве оновлення за `documents.ready`. */
 export function useReportJob(family: ReportFamily, id: Uuid | null) {
   const queryClient = useQueryClient();
@@ -118,7 +123,7 @@ export function useReportJob(family: ReportFamily, id: Uuid | null) {
   });
   return useQuery({
     queryKey: reportKeys.job(family, id ?? ''),
-    queryFn: ({ signal }) => api.get<ReportJobDto>(reportPaths.job(family, id ?? ''), undefined, { signal }),
+    queryFn: ({ signal }) => fetchReportJob(family, id ?? '', signal),
     enabled: id !== null,
     refetchInterval: (query) => (isJobFinished(query.state.data) ? false : POLL_MS),
     staleTime: 0,

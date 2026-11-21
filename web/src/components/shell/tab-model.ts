@@ -27,11 +27,13 @@ export interface TabModel {
 }
 
 /**
- * Посилання вкладок, яких немає в реєстрі макета: у кабінеті викладача «Розклад» веде на розклад коледжу
- * (`/`, публічний макет), як «Розклад коледжу» в шапці. DEC-17: «Сьогодні · Журнал · Розклад · Ще».
+ * Посилання вкладок, яких немає в реєстрі макета: у кабінетах викладача й студента «Розклад» веде на розклад
+ * коледжу (`/`, публічний макет), як «Розклад коледжу» в шапці. DEC-17: «Сьогодні · Журнал · Розклад · Ще».
  */
+const COLLEGE_SCHEDULE: TabItem & { order: number } = { id: 'college-schedule', path: '/', label: 'Розклад', icon: CalendarRange, order: 50 };
 const EXTRA_PRIMARY: Partial<Record<TabLayout, Array<TabItem & { order: number }>>> = {
-  teacher: [{ id: 'college-schedule', path: '/', label: 'Розклад', icon: CalendarRange, order: 50 }],
+  teacher: [COLLEGE_SCHEDULE],
+  student: [COLLEGE_SCHEDULE],
 };
 
 function toItem(route: NavRoute): TabItem {

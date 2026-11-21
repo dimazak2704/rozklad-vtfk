@@ -3,20 +3,24 @@
  * задачею. Уже сформовані файли (на ці самі параметри) віддаються миттєво, ще в жесті натискання — так на
  * телефоні відкривається меню «Поділитися». Змінені параметри роблять попередній перегляд застарілим.
  */
-import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import { isApiError } from '@/api/errors';
 import {
   cleanParams,
+  fetchReportJob,
   FORMAT_LABEL,
   generateReport,
   isJobFinished,
   previewFormat,
+  reportKeys,
   reportPaths,
   useReportJob,
   type GeneratedReport,
   type ReportCatalogEntryDto,
   type ReportFamily,
   type ReportFormat,
+  type ReportJobDto,
   type ReportParamValues,
 } from '@/api/reports';
 import type { Uuid } from '@/api/types';
@@ -27,6 +31,12 @@ import { downloadFile, saveFile } from '@/lib/files';
 export function documentKey(kind: string, values: ReportParamValues): string {
   const params = cleanParams(values);
   return JSON.stringify([kind, Object.keys(params).sort().map((name) => [name, params[name]])]);
+}
+
+const FAILED_TEXT = 'Не вдалося сформувати документ.';
+
+function failedToastId(jobId: Uuid): string {
+  return `report-job-failed-${jobId}`;
 }
 
 interface Generated {
@@ -57,19 +67,20 @@ export function useReportDocument(family: ReportFamily, entry: ReportCatalogEntr
   const [preview, setPreview] = useState<Generated | null>(null);
   const [generating, setGenerating] = useState(false);
   const [busy, setBusy] = useState<ReportFormat | null>(null);
+  const queryClient = useQueryClient();
 
   const key = entry ? documentKey(entry.kind, values) : null;
   const asyncJobId = preview?.result.type === 'job' ? preview.result.jobId : null;
   const job = useReportJob(family, asyncJobId);
   const jobDone = job.data?.status === 'DONE';
   const waiting = asyncJobId !== null && !isJobFinished(job.data);
-  const jobFailed = job.data?.status === 'FAILED' ? job.data : null;
+  const failedJobId = job.data?.status === 'FAILED' ? job.data.id : null;
+  const failedMessage = job.data?.status === 'FAILED' ? job.data.error?.message : undefined;
 
-  const [reportedFailure, setReportedFailure] = useState<Uuid | null>(null);
-  if (jobFailed && reportedFailure !== jobFailed.id) {
-    setReportedFailure(jobFailed.id);
-    notify.error(jobFailed.error?.message ?? 'Не вдалося сформувати документ.');
-  }
+  // тост — побічна дія, тож в ефекті; id задачі робить його одним, навіть якщо ефект спрацює двічі (StrictMode)
+  useEffect(() => {
+    if (failedJobId) notify.error(failedMessage ?? FAILED_TEXT, undefined, { id: failedToastId(failedJobId) });
+  }, [failedJobId, failedMessage]);
 
   const remember = (format: ReportFormat, result: GeneratedReport) => {
     if (!key) return;
@@ -100,12 +111,25 @@ export function useReportDocument(family: ReportFamily, entry: ReportCatalogEntr
       await saveFile(result.file, result.file.name);
       return;
     }
-    const doneJob = result.jobId === asyncJobId && jobDone ? job.data : null;
-    if (!doneJob) {
+    // стан кожної сформованої задачі свій: формат, зроблений раніше, лишається доступним і після іншого перегляду
+    const known = result.jobId === asyncJobId ? job.data : undefined;
+    const state: ReportJobDto =
+      known?.status === 'DONE'
+        ? known
+        : await queryClient.fetchQuery({
+            queryKey: reportKeys.job(family, result.jobId),
+            queryFn: ({ signal }) => fetchReportJob(family, result.jobId, signal),
+            staleTime: 0,
+          });
+    if (state.status === 'FAILED') {
+      notify.error(state.error?.message ?? FAILED_TEXT, undefined, { id: failedToastId(state.id) });
+      return;
+    }
+    if (state.status !== 'DONE') {
       notify.info('Документ ще формується. Кнопка завантаження спрацює, щойно він буде готовий.');
       return;
     }
-    await downloadFile(reportPaths.file(family, result.jobId), doneJob.fileName ?? `${entry?.title ?? 'Документ'}.${format}`);
+    await downloadFile(reportPaths.file(family, result.jobId), state.fileName ?? `${entry?.title ?? 'Документ'}.${format}`);
   };
 
   const download = async (format: ReportFormat) => {

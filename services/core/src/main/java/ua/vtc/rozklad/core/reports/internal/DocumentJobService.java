@@ -7,8 +7,10 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -48,6 +50,10 @@ import ua.vtc.rozklad.core.shared.sse.SseEventTypes;
  * </ul>
  * A job is read back only by the account that asked for it, through the channel it was asked in, and the access
  * rule is checked again on every read (404 for anything else, never «exists but not yours»).
+ * <p>
+ * The watchdog fails only jobs this process does not hold: a job waiting in the live queue or being built here is
+ * never stale, however long it takes. Core runs as one instance, so a job it does not hold was left by a
+ * previous process.
  */
 @Service
 public class DocumentJobService {
@@ -63,6 +69,8 @@ public class DocumentJobService {
     private final ReportsProperties properties;
     private final Clock clock;
     private final ThreadPoolExecutor workers;
+    /** Ids of jobs queued in or running on {@link #workers} of this process. */
+    private final Set<UUID> owned = ConcurrentHashMap.newKeySet();
 
     public DocumentJobService(ReportCatalogService catalog, ReportAccess access, DocumentRenderer renderer,
                               DocumentStore store, PdfClient pdf, SseAfterCommit sse, ReportsProperties properties,
@@ -133,9 +141,11 @@ public class DocumentJobService {
             throw ReportProblems.queueFull();
         }
         UUID id = store.save(job).getId();
+        owned.add(id);
         try {
             workers.execute(() -> run(id));
         } catch (RejectedExecutionException full) {
+            owned.remove(id);
             store.fail(id, ReportProblems.QUEUE_FULL, "Черга документів заповнена. Спробуйте за хвилину.");
             throw ReportProblems.queueFull();
         }
@@ -171,6 +181,14 @@ public class DocumentJobService {
 
     /** Runs a queued job in a worker thread. */
     void run(UUID id) {
+        try {
+            build(id);
+        } finally {
+            owned.remove(id);
+        }
+    }
+
+    private void build(UUID id) {
         Optional<ReportJob> started = store.start(id);
         if (started.isEmpty()) {
             return;
@@ -202,9 +220,12 @@ public class DocumentJobService {
         }
     }
 
-    /** Fails jobs whose worker is gone (a restart while they waited or ran). */
+    /** Fails jobs whose worker is gone (a restart while they waited or ran); jobs held here are skipped. */
     void failStale() {
         for (UUID id : store.activeCreatedBefore(clock.instant().minus(properties.staleAfter()))) {
+            if (owned.contains(id)) {
+                continue;
+            }
             store.fail(id, ReportProblems.INTERRUPTED, ReportProblems.INTERRUPTED_DETAIL).ifPresent(job -> {
                 log.warn("Report job {} ({}) was interrupted", id, job.getKind());
                 announce(job);

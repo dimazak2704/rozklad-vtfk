@@ -65,15 +65,15 @@ public class Inbox {
     }
 
     /**
-     * Marks read what the person could have seen: items created up to now. An item that arrives during the call
-     * stays unread.
+     * Marks read every item stored before the call: the update sees only committed rows, so an item that arrives
+     * during the call stays unread. No time bound: items carry the domain clock, which on the demo stand moves
+     * back on every {@code up --time}, and an item «from the future» must not stay unread.
      *
      * @return the unread count after the change
      */
     @Transactional
     public long markAllRead(UUID accountId) {
-        Instant now = now();
-        if (store.markAllRead(accountId, now, now) > 0) {
+        if (store.markAllRead(accountId, now()) > 0) {
             publisher.changed(accountId);
         }
         return store.unread(accountId);

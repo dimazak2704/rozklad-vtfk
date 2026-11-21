@@ -55,6 +55,7 @@ describe('«Сьогодні» студента', { timeout: 20_000 }, () => {
     expect(screen.getByText('4КІ1, 1 підгрупа')).toBeInTheDocument();
     const dayList = await daySection(/10 листопада/);
     expect(dayList).toHaveAccessibleName(/^Вівторок, 10\sлистопада$/);
+    expect(screen.queryByText(/Сьогодні вихідний|Сьогодні пар немає/)).not.toBeInTheDocument();
     expect(within(dayList).getAllByRole('listitem').length).toBeGreaterThan(0);
     expect(screen.getByRole('link', { name: 'Розклад групи на тиждень' })).toHaveAttribute('href', '/g/4%D0%9A%D0%861?sub=1');
   });
@@ -64,6 +65,9 @@ describe('«Сьогодні» студента', { timeout: 20_000 }, () => {
     renderWithProviders(<TodayPage />, { route: '/s' });
     expect(await daySection(/16 листопада/)).toHaveAccessibleName(/^Понеділок, 16\sлистопада$/);
     expect(screen.queryByText('Не навчальний день.')).not.toBeInTheDocument();
+    // сторінка «Сьогодні» не видає понеділок за сьогодні
+    expect(screen.getByText('Сьогодні вихідний.')).toBeInTheDocument();
+    expect(screen.getByText(/Нижче — пари найближчого навчального дня/)).toBeInTheDocument();
   });
 
   it('обліковий запис не повʼязаний зі студентом — пояснення й шлях до розкладу коледжу', async () => {

@@ -19,7 +19,7 @@ const ALL = 'all';
 /**
  * «Журнали» диспетчера: усі журнали поточного семестру за групами (DEC-17, третя вкладка адмінки на телефоні).
  * Фільтр групи й пошук за дисципліною чи викладачем — рядком над списком, а на телефоні в шторці «Фільтри».
- * Журнал відкривається тією ж сторінкою, що й у викладача (`/me/journal/:id`), з роллю «Адміністратор».
+ * Журнал відкривається тією ж сторінкою, що й у викладача, але в панелі (`/admin/journals/:id`), з роллю «Адміністратор».
  */
 export default function JournalsPage() {
   const meta = usePublicMeta();
@@ -77,7 +77,8 @@ export default function JournalsPage() {
             <FilterSheet
               activeCount={activeCount}
               onReset={reset}
-              resultLabel={filtered.length === 0 ? 'Нічого не знайдено' : `Показати ${countLabel(filtered.length, JOURNAL_FORMS)}`}
+              resultLabel={filtered.length === 0 ? undefined : `Показати ${countLabel(filtered.length, JOURNAL_FORMS)}`}
+              resultNote={filtered.length === 0 ? 'Нічого не знайдено. Змініть групу чи пошук або скиньте фільтри.' : undefined}
             >
               <Field label="Група" className="md:w-44">
                 <Select value={groupId} onValueChange={setGroupId} options={groupOptions} />
@@ -125,7 +126,7 @@ function JournalRow({ gradebook }: { gradebook: GradebookSummaryDto }) {
   return (
     <li className="border-b border-separator">
       <Link
-        to={`/me/journal/${gradebook.id}`}
+        to={`/admin/journals/${gradebook.id}`}
         className="group/row flex min-h-14 items-center gap-3 rounded-control px-2 py-3 outline-none hover-fine:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
       >
         <span {...lineAttr(gradebook.discipline)} aria-hidden="true" className="size-2 shrink-0 rounded-full bg-[var(--line-dot)]" />

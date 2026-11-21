@@ -6,20 +6,26 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import ua.vtc.rozklad.core.assist.AssistException;
 import ua.vtc.rozklad.core.assist.AssistMode;
 import ua.vtc.rozklad.core.assist.AssistPurpose;
 
-/** {@link ProviderStatus}: the importer is asked once per TTL, a failure is retried sooner and is not «known off». */
+/**
+ * {@link ProviderStatus}: the importer is asked once per TTL, a failure is retried sooner and is not «known off»,
+ * and an expired mode is refreshed in the background (a direct executor here, except in the background case).
+ */
 class ProviderStatusTest {
+
+    private static final AssistProperties PROPERTIES = new AssistProperties(Duration.ofDays(7),
+            Duration.ofSeconds(10), Duration.ofSeconds(60), Duration.ofSeconds(15), 100_000);
 
     private final MutableClock clock = new MutableClock();
     private final CountingGateway gateway = new CountingGateway();
-    private final ProviderStatus status = new ProviderStatus(gateway,
-            new AssistProperties(Duration.ofDays(7), Duration.ofSeconds(10), Duration.ofSeconds(60),
-                    Duration.ofSeconds(15), 100_000), clock);
+    private final ProviderStatus status = new ProviderStatus(gateway, PROPERTIES, clock, Runnable::run);
 
     @Test
     void aKnownModeIsReusedUntilTheTtl() {
@@ -60,6 +66,50 @@ class ProviderStatusTest {
         assertThat(status.current()).isEqualTo(AssistMode.LIVE);
         assertThat(status.knownOff()).isFalse();
         assertThat(gateway.calls).isEqualTo(1);
+    }
+
+    @Test
+    void anExpiredModeIsAnsweredWhileOneBackgroundRefreshAsksTheImporter() {
+        List<Runnable> scheduled = new ArrayList<>();
+        ProviderStatus background = new ProviderStatus(gateway, PROPERTIES, clock, scheduled::add);
+        gateway.mode = AssistMode.DEMO;
+        assertThat(background.current()).isEqualTo(AssistMode.DEMO);
+        assertThat(gateway.calls).isEqualTo(1);
+
+        gateway.mode = AssistMode.LIVE;
+        clock.advance(Duration.ofSeconds(60));
+        // читачі не чекають імпортера: старий режим одразу, оновлення — одне на всіх
+        assertThat(background.current()).isEqualTo(AssistMode.DEMO);
+        assertThat(background.knownOff()).isFalse();
+        assertThat(background.current()).isEqualTo(AssistMode.DEMO);
+        assertThat(gateway.calls).isEqualTo(1);
+        assertThat(scheduled).hasSize(1);
+
+        scheduled.removeFirst().run();
+        assertThat(background.current()).isEqualTo(AssistMode.LIVE);
+        assertThat(gateway.calls).isEqualTo(2);
+        assertThat(scheduled).isEmpty();
+    }
+
+    @Test
+    void aFailedBackgroundRefreshAllowsTheNextOne() {
+        List<Runnable> scheduled = new ArrayList<>();
+        ProviderStatus background = new ProviderStatus(gateway, PROPERTIES, clock, scheduled::add);
+        gateway.mode = AssistMode.LIVE;
+        background.current();
+        clock.advance(Duration.ofSeconds(60));
+        gateway.failure = AssistException.unavailable(null);
+        background.current();
+        scheduled.removeFirst().run();
+        assertThat(background.current()).isEqualTo(AssistMode.OFF);
+        assertThat(background.knownOff()).isFalse();
+
+        gateway.failure = null;
+        clock.advance(Duration.ofSeconds(15));
+        background.current();
+        assertThat(scheduled).hasSize(1);
+        scheduled.removeFirst().run();
+        assertThat(background.current()).isEqualTo(AssistMode.LIVE);
     }
 
     private static final class CountingGateway implements AssistGateway {

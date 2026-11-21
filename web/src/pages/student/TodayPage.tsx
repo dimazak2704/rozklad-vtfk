@@ -7,13 +7,14 @@ import { useCurrentProfile } from '@/auth/useCurrentProfile';
 import { useDocumentTitle } from '@/components/public/useDocumentTitle';
 import { DayList, DayListSkeleton } from '@/components/schedule/DayList';
 import { EmptyState, PageErrorBanner, PageErrorScope, PageHeader, Skeleton, buttonClass } from '@/components/ui';
+import { isWeekend } from '@/lib/date';
 import { mySubgroupDay, studentContext } from './today';
 
 const TITLE = 'Сьогодні';
 
 /**
- * «Сьогодні» студента: пари своєї групи й підгрупи на сьогодні (у вихідний — на найближчий навчальний день),
- * з живою лінією «зараз». Поки кабінетного API розкладу немає, дані — з публічного розкладу групи, відфільтровані
+ * «Сьогодні» студента: пари своєї групи й підгрупи на сьогодні (у вихідний — на найближчий навчальний день,
+ * і сторінка прямо каже, що сьогодні пар немає), з живою лінією «зараз». Поки кабінетного API розкладу немає, дані — з публічного розкладу групи, відфільтровані
  * за підгрупами з профілю (`extensions.student`); заміни там уже враховано.
  */
 export default function TodayPage() {
@@ -73,6 +74,8 @@ export default function TodayPage() {
   const day = schedule.data?.days.find((d) => d.date === date);
   const subgroup = student.subgroups.length === 1 ? student.subgroups[0] : undefined;
   const weekLink = `${paths.group(student.groupCode)}${subgroup ? `?sub=${subgroup}` : ''}`;
+  // не навчальний день: показуємо найближчий, але без підміни «сьогодні»
+  const dayOff = meta.data && !meta.data.studyDay && date ? (isWeekend(meta.data.today) ? 'Сьогодні вихідний' : 'Сьогодні пар немає') : null;
 
   return (
     <div className="flex flex-col gap-6 lg:gap-8">
@@ -81,13 +84,20 @@ export default function TodayPage() {
         {meta.data && date === null ? (
           <EmptyState align="start" title="Навчальних днів у цьому семестрі більше немає." />
         ) : day ? (
-          <DayList
+          <div className="flex flex-col gap-3">
+            {dayOff ? (
+              <p className="text-body text-secondary">
+                <span className="font-[650] text-primary">{dayOff}.</span> Нижче — пари найближчого навчального дня.
+              </p>
+            ) : null}
+            <DayList
             day={mySubgroupDay(day, student.subgroups)}
             bells={bells.data?.slots}
             perspective="group"
             today={meta.data?.today}
             headingLevel={2}
-          />
+            />
+          </div>
         ) : schedule.isError || meta.isError ? null : (
           <DayListSkeleton />
         )}

@@ -127,9 +127,11 @@ export function DocumentPreview({ family, jobId, title, generating = false, stal
   return (
     <figure className={cn('flex min-w-0 flex-col gap-3', className)}>
       <div
-        // фокус на аркуші — стрілки гортають сторінки
+        // фокус на аркуші — стрілки гортають сторінки; роль групи, щоб читач екрана назвав її й підказав клавіші
         tabIndex={total > 1 ? 0 : undefined}
         onKeyDown={onKeyDown}
+        role={total > 1 ? 'group' : undefined}
+        aria-roledescription={total > 1 ? 'перегляд документа' : undefined}
         aria-label={total > 1 ? `${title}: стрілки ← → гортають сторінки` : undefined}
         className={cn('relative rounded-panel focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus', stale && 'opacity-50')}
       >

@@ -72,6 +72,24 @@ describe('FilterSheet', () => {
     expect(trigger).toHaveAccessibleName(/^Фільтри\s*, вибрано:\s*1$/);
   });
 
+  it('на телефоні без результатів — рядок стану, а головна кнопка лишається «Готово»', async () => {
+    emulate(FILTER_SHEET_QUERY);
+    const user = userEvent.setup();
+    renderWithProviders(
+      <FilterSheet activeCount={1} onReset={() => {}} resultNote="Нічого не знайдено.">
+        <label>
+          Курс
+          <input defaultValue="9" />
+        </label>
+      </FilterSheet>,
+    );
+    await user.click(screen.getByRole('button', { name: /Фільтри/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'Фільтри' });
+    expect(within(sheet).getByRole('status')).toHaveTextContent('Нічого не знайдено.');
+    expect(within(sheet).getByRole('button', { name: 'Готово' })).toBeInTheDocument();
+    expect(within(sheet).queryByRole('button', { name: 'Нічого не знайдено.' })).not.toBeInTheDocument();
+  });
+
   it('на телефоні без вибраних фільтрів «Скинути» вимкнене', async () => {
     emulate(FILTER_SHEET_QUERY);
     const user = userEvent.setup();

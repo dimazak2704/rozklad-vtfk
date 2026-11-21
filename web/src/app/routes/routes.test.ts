@@ -44,6 +44,11 @@ describe('макети маршрутів', () => {
     expect(routeById('me-journal-gradebook')?.nav).toBeUndefined();
   });
 
+  it('журнал групи з панелі диспетчера лишається в панелі й веде назад до «Журналів»', () => {
+    expect(routeById('admin-journal-gradebook')).toMatchObject({ path: '/admin/journals/:gradebookId', layout: 'admin', parent: 'admin-journals', roles: ['ADMIN'] });
+    expect(routeById('admin-journal-gradebook')?.nav).toBeUndefined();
+  });
+
   it('налаштування журналу й друк: налаштування в кабінеті, друк без оболонки, обидва ведуть назад', () => {
     expect(routeById('me-journal-settings')).toMatchObject({ path: '/me/journal/settings', layout: 'teacher', parent: 'me-journal', roles: ['TEACHER', 'ADMIN'] });
     expect(routeById('me-journal-print')).toMatchObject({ path: '/me/journal/:gradebookId/print', layout: 'bare', parent: 'me-journal-gradebook' });

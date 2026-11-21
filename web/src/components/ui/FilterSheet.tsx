@@ -17,6 +17,11 @@ export interface FilterSheetProps {
   onReset: () => void;
   /** Підпис головної кнопки шторки з результатом: «Показати 12 журналів». За замовчуванням — «Готово». */
   resultLabel?: string;
+  /**
+   * Рядок стану в шторці під полями, наприклад «Нічого не знайдено». Стан не пишемо на головній кнопці: вона
+   * лише закриває шторку, і підпис-повідомлення на ній читався б як помилка.
+   */
+  resultNote?: string;
   /** Заголовок шторки й підпис групи полів. */
   title?: string;
   className?: string;
@@ -28,7 +33,7 @@ export interface FilterSheetProps {
  * оновлюється одразу, а головна кнопка шторки каже, скільки лишилося («Показати 12 журналів»), і закриває її.
  * Поля рендеряться в одному місці за раз, тож стан фільтрів живе в сторінці, а не тут.
  */
-export function FilterSheet({ children, activeCount, onReset, resultLabel, title = 'Фільтри', className }: FilterSheetProps) {
+export function FilterSheet({ children, activeCount, onReset, resultLabel, resultNote, title = 'Фільтри', className }: FilterSheetProps) {
   const phone = useMediaQuery(FILTER_SHEET_QUERY);
   const [open, setOpen] = useState(false);
   const reset = (
@@ -79,6 +84,9 @@ export function FilterSheet({ children, activeCount, onReset, resultLabel, title
           <div role="group" aria-label={title} className="flex flex-col gap-4 pt-1">
             {children}
           </div>
+          <p role="status" className="pt-3 text-caption text-secondary empty:hidden">
+            {resultNote}
+          </p>
         </DrawerContent>
       </Drawer>
     </>

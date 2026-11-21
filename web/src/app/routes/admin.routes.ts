@@ -50,6 +50,17 @@ export const routes: readonly AppRoute[] = [
     },
   },
   {
+    // той самий журнал, що й у викладача, але в панелі: вкладки й бічна панель лишаються, «‹ Журнали» веде до списку
+    id: 'admin-journal-gradebook',
+    parent: 'admin-journals',
+    path: '/admin/journals/:gradebookId',
+    title: 'Журнал групи',
+    description: 'Студенти й пари дисципліни: оцінки, позначки, мітки й коментарі.',
+    layout: 'admin',
+    roles: ADMIN_ROLES,
+    page: () => import('@/pages/teacher/GradebookPage'),
+  },
+  {
     id: 'admin-orders',
     usesWorkingDate: true,
     parent: 'admin',
