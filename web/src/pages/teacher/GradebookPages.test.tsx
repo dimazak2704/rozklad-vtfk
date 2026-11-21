@@ -143,8 +143,17 @@ describe('Журнал групи', () => {
     expect(screen.getByText('Куратор')).toBeInTheDocument();
   });
 
-  it('чужий журнал — помилка доступу замість сітки', async () => {
+  it('викладач групи відкриває журнал іншої дисципліни лише для перегляду (D-F2)', async () => {
     setMockGradebookViewer({ teacherId: teacherNamed('Стець').id, admin: false });
+    renderGradebook('СТП');
+    expect(await screen.findByText(/Журнал іншої дисципліни вашої групи: лише для перегляду/)).toBeInTheDocument();
+    expect(screen.getByText('Перегляд')).toBeInTheDocument();
+    expect(screen.queryByRole('toolbar', { name: 'Дії з журналом' })).not.toBeInTheDocument();
+    expect(screen.getByRole('toolbar', { name: 'Дії з журналом для перегляду' })).toBeInTheDocument();
+  });
+
+  it('чужий журнал — помилка доступу замість сітки', async () => {
+    setMockGradebookViewer({ teacherId: teacherNamed('Довгань').id, admin: false });
     renderGradebook('СТП');
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.queryByRole('grid')).not.toBeInTheDocument();

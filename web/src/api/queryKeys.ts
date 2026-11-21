@@ -108,6 +108,8 @@ export const qk = {
     all: ['gradebook'] as const,
     list: (semesterId?: Uuid) => ['gradebook', 'list', clean({ semesterId })] as const,
     adminList: (params?: Params) => ['gradebook', 'admin-list', clean(params)] as const,
+    /** Журнали групи для перегляду (D-F2): усі дисципліни групи, де я викладаю. */
+    groupList: (groupId: Uuid, semesterId?: Uuid) => ['gradebook', 'group-list', groupId, clean({ semesterId })] as const,
     detail: (id: Uuid) => ['gradebook', 'detail', id] as const,
     history: (id: Uuid, params?: Params) => ['gradebook', 'history', id, clean(params)] as const,
     subgroups: (id: Uuid) => ['gradebook', 'subgroups', id] as const,

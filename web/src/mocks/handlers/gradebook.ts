@@ -10,14 +10,20 @@
  * ДЕМО-дані (не з документів): студенти ЗГЕНЕРОВАНІ (handlers/contingent.ts); у СТП скасовану 13.10 пару з
  * оцінками (ORPHANED), обмін парами з ОПЦЗ 27.10 (стовпці переїхали з даними), додаткову пару 11.11 і
  * «Модуль 1»; у КМ 12.11 Кренцін замінює Колесника (SUBSTITUTE). Оцінки, «н», «в» розставлено детерміновано.
+ *
+ * Хвиля 1f (OWNER-FEEDBACK 2026-11-20): шкала журналу (D-F1; журнали з демо-оцінками — 12-бальні, решта — 5),
+ * колір стовпця з поясненням («Модуль 1» СТП — фіолетовий), тема пари (`lesson_log.topic`, PUT …/columns/{id}/log),
+ * перегляд журналів групи викладачем іншої дисципліни (D-F2, роль VIEWER, лише читання).
  */
 import { http, HttpResponse } from 'msw';
 import type {
   ChangeKind,
+  ColumnColour,
   DisciplineRef,
   FieldErrorDto,
   GradebookAuditDto,
   GradebookAuditOp,
+  GradebookColumnColourRequest,
   GradebookColumnDto,
   GradebookColumnKind,
   GradebookColumnRequest,
@@ -31,6 +37,7 @@ import type {
   GradebookLabelDto,
   GradebookLabelRequest,
   GradebookLessonLogDto,
+  GradebookLessonLogRequest,
   GradebookMarkDto,
   GradebookMarkRequest,
   GradebookRole,
@@ -38,6 +45,7 @@ import type {
   GradebookStudentLabelDto,
   GradebookStudentLabelRequest,
   GradebookSummaryDto,
+  GradeScale,
   GroupRef,
   IsoDate,
   IsoTime,
@@ -69,9 +77,16 @@ import { mockNow } from './meta';
 
 // ───────────────────────── Налаштування (припущення §9) ─────────────────────────
 
-/** Шкала оцінок: 12-бальна (припущення до відповіді коледжу; CHECK у БД 0..12, межі — у сервісі). */
-export const GRADE_MIN = 1;
-export const GRADE_MAX = 12;
+/** Межі шкал журналу (D-F1): як `GradeScale` у core. Системна верхня межа — 100. */
+export const GRADE_SCALE_BOUNDS: Readonly<Record<GradeScale, { min: number; max: number }>> = {
+  FIVE: { min: 1, max: 5 },
+  TWELVE: { min: 1, max: 12 },
+  HUNDRED: { min: 0, max: 100 },
+};
+/** Найдовша тема пари (`lesson_log.topic`) і пояснення кольору стовпця. */
+const TOPIC_MAX = 500;
+const COLOUR_MEANING_MAX = 100;
+const COLUMN_COLOURS: readonly ColumnColour[] = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'violet', 'pink'];
 /** Доступ заміни закінчується через 14 днів після пари (§11.2, припущення). */
 export const SUBSTITUTE_ACCESS_DAYS = 14;
 export const BATCH_MAX_OPS = 500;
@@ -94,6 +109,12 @@ export interface MockGradebookViewer {
 
 const KRENTSIN = teacherRef(teacherNamed('Кренцін'));
 const viewerStore = createMockStore<MockGradebookViewer>(() => ({ teacherId: KRENTSIN.id, admin: true }));
+
+/** Старіший сервер без шкали в DTO (D-F1): межі перевіряє лише він. Скидається після кожного тесту. */
+const scaleHiddenStore = createMockStore<boolean>(() => false);
+export function hideMockGradeScale(hidden: boolean): void {
+  scaleHiddenStore.set(hidden);
+}
 
 /** Хто «увійшов» у мок журналу (скидається після кожного тесту). */
 export function setMockGradebookViewer(viewer: MockGradebookViewer): void {
@@ -119,6 +140,7 @@ interface StoredGradebook {
   log: Map<Uuid, GradebookLessonLogDto>;
   revision: number;
   lastEntryAt: string | null;
+  gradeScale: GradeScale;
 }
 
 interface GradebookState {
@@ -351,6 +373,8 @@ function buildTemplates(): GradebookTemplate[] {
           labelId: LABEL_MODULE_ID,
           countsInAverage: true,
           version: 0,
+          colour: 'violet',
+          colourMeaning: 'модульний контроль',
         });
       } else if (discipline.shortName === 'ОПЦЗ') {
         demo = 'swap';
@@ -375,6 +399,8 @@ function buildTemplates(): GradebookTemplate[] {
         log: new Map(),
         revision: 1,
         lastEntryAt: null,
+        // демо-оцінки 4..12, тож ці журнали 12-бальні; журнали без оцінок — у типовій шкалі коледжу (5)
+        gradeScale: demo === null ? 'FIVE' : 'TWELVE',
       };
       return { gradebook, demo };
     });
@@ -458,7 +484,7 @@ function seedEntries(gradebook: StoredGradebook, demo: GradebookTemplate['demo']
       .sort((a, b) => compareIsoDates(a.date, b.date) || (a.pair ?? 0) - (b.pair ?? 0))
       .slice(0, DEMO_TOPICS.length);
     held.forEach((column, index) => {
-      gradebook.log.set(column.id, { columnId: column.id, topicShort: DEMO_TOPICS[index] as string, topicFull: null, kind: 'LECTURE', hours: 2, version: 0 });
+      gradebook.log.set(column.id, { columnId: column.id, topic: DEMO_TOPICS[index], topicShort: null, topicFull: null, kind: 'LECTURE', hours: 2, version: 0 });
     });
   }
   const stamps = [...gradebook.entries.values()].map((e) => e.updatedAt).sort();
@@ -527,7 +553,7 @@ export function demoGradebookId(disciplineShortName: string): Uuid {
  * Роль як `GradebookAccess.roleOf` у core: OWNER, потім ADMIN, SUBSTITUTE, CURATOR. Адміністратор, який ще й
  * заміна чи куратор, у журналі — ADMIN; список «мої журнали» (`admin: false`) показує його справжню роль.
  */
-function roleOf(gradebook: StoredGradebook, viewer: MockGradebookViewer, admin = viewer.admin): GradebookRole | null {
+function roleOf(gradebook: StoredGradebook, viewer: MockGradebookViewer, admin = viewer.admin, groupView = true): GradebookRole | null {
   const teacherId = viewer.teacherId;
   const columns = [...gradebook.columns.values()];
   const owner =
@@ -538,7 +564,19 @@ function roleOf(gradebook: StoredGradebook, viewer: MockGradebookViewer, admin =
   if (admin) return 'ADMIN';
   if (teacherId === null) return null;
   if (columns.some((c) => c.kind === 'LESSON' && c.lesson?.changeId != null && c.lesson.teacher?.id === teacherId)) return 'SUBSTITUTE';
-  return findGroup(gradebook.group.id)?.curator?.id === teacherId ? 'CURATOR' : null;
+  if (findGroup(gradebook.group.id)?.curator?.id === teacherId) return 'CURATOR';
+  // D-F2: викладач групи (будь-яка дисципліна цього семестру) бачить її інші журнали лише для читання
+  return groupView && teachesGroup(gradebook.group.id, gradebook.semesterId, teacherId) ? 'VIEWER' : null;
+}
+
+/** Чи веде викладач хоч одну дисципліну групи в семестрі (власник чи пара за розкладом). */
+function teachesGroup(groupId: Uuid, semesterId: Uuid, teacherId: Uuid): boolean {
+  return [...state().gradebooks.values()].some(
+    (g) =>
+      g.group.id === groupId &&
+      g.semesterId === semesterId &&
+      (g.owners.some((t) => t.id === teacherId) || [...g.columns.values()].some((c) => c.kind === 'LESSON' && c.lesson?.teacher?.id === teacherId)),
+  );
 }
 
 function notOwner(detail: string): Response {
@@ -575,7 +613,7 @@ function pairStarted(column: StoredColumn, now: Date): boolean {
 
 /** Чому в стовпець не можна писати зараз (null — можна). */
 function readOnlyReason(column: StoredColumn, role: GradebookRole, viewer: MockGradebookViewer, now: Date): string | null {
-  if (role === 'CURATOR') return 'READ_ONLY_ROLE';
+  if (role === 'CURATOR' || role === 'VIEWER') return 'READ_ONLY_ROLE';
   if (role === 'SUBSTITUTE') {
     if (!isOwnSubstituteColumn(column, viewer)) return 'READ_ONLY_ROLE';
     if (compareIsoDates(kyivClock(now).date, addDays(column.date, SUBSTITUTE_ACCESS_DAYS)) > 0) return 'SUBSTITUTE_EXPIRED';
@@ -634,6 +672,7 @@ function summary(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGr
     orphanedCount: columns.filter((c) => c.state === 'ORPHANED').length,
     lastEntryAt: gradebook.lastEntryAt,
     revision: gradebook.revision,
+    ...(scaleHiddenStore.get() ? {} : { gradeScale: gradebook.gradeScale }),
   };
 }
 
@@ -661,6 +700,7 @@ function detail(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGra
     revision: gradebook.revision,
     // код за замовчуванням (AccountingQueries.hoursPerPair): пара = 2 академічні години
     hoursPerPair: 2,
+    ...(scaleHiddenStore.get() ? {} : { gradeScale: gradebook.gradeScale }),
   };
 }
 
@@ -735,8 +775,9 @@ function applyOp(ctx: BatchContext, op: GradebookEntryOp): { result: GradebookEn
     let { grade, markId, comment, labelId, overrideReason } = current ?? { grade: null, markId: null, comment: null, labelId: null, overrideReason: null };
     if (has(op, 'grade')) {
       const value = op.grade ?? null;
-      if (value !== null && (!Number.isInteger(value) || value < GRADE_MIN || value > GRADE_MAX)) {
-        return { result: rejected(op.opId, 'GRADE_OUT_OF_SCALE', `Оцінка — ціле число від ${GRADE_MIN} до ${GRADE_MAX}.`) };
+      const { min, max } = GRADE_SCALE_BOUNDS[ctx.gradebook.gradeScale];
+      if (value !== null && (!Number.isInteger(value) || value < min || value > max)) {
+        return { result: rejected(op.opId, 'GRADE_OUT_OF_SCALE', `Оцінка в цьому журналі — ціле число від ${min} до ${max}.`) };
       }
       grade = value;
     }
@@ -793,6 +834,7 @@ function runBatch(id: Uuid, body: GradebookEntryBatchRequest): Response {
   const { gradebook, role, viewer } = access(id);
   validateBatch(body, role);
   if (role === 'CURATOR') return notOwner('Куратор переглядає журнал, але не вносить оцінок.');
+  if (role === 'VIEWER') return notOwner('Журнал іншої дисципліни можна лише переглядати.');
   const now = mockNow();
   const ctx: BatchContext = {
     gradebook,
@@ -909,6 +951,8 @@ function describeColumn(column: StoredColumn): Record<string, unknown> {
     subgroup: column.subgroupNumber,
     labelId: column.labelId,
     countsInAverage: column.countsInAverage,
+    colour: column.colour ?? null,
+    colourMeaning: column.colourMeaning ?? null,
   };
 }
 
@@ -982,6 +1026,66 @@ function notCustom(): Response {
 
 function bump(gradebook: StoredGradebook): void {
   gradebook.revision += 1;
+}
+
+function saveColumnColour(
+  gradebook: StoredGradebook,
+  current: StoredColumn,
+  body: GradebookColumnColourRequest,
+  role: GradebookRole,
+  viewer: MockGradebookViewer,
+  reason: string | null,
+): Response {
+  if (body.version !== current.version) return staleData();
+  const errors: FieldErrorDto[] = [];
+  if (body.colour !== null && !COLUMN_COLOURS.includes(body.colour)) errors.push({ field: 'colour', message: 'Такого кольору в палітрі немає' });
+  const meaning = body.colourMeaning?.trim() || null;
+  if (meaning && meaning.length > COLOUR_MEANING_MAX) errors.push({ field: 'colourMeaning', message: `Не більше ${COLOUR_MEANING_MAX} символів` });
+  if (errors.length > 0) throw badRequest('Перевірте колір стовпця.', errors);
+  const next: StoredColumn = { ...current, colour: body.colour, colourMeaning: body.colour ? meaning : null, version: current.version + 1 };
+  gradebook.columns.set(next.id, next);
+  bump(gradebook);
+  configAudit(gradebook, viewer, next.id, describeColumn(current), describeColumn(next), reason);
+  return HttpResponse.json(toColumnDto(gradebook, next, role, viewer));
+}
+
+/** Стовпець і його журнал за id стовпця (тема пари: шлях без id журналу). */
+function findColumnAnywhere(columnId: string): { gradebook: StoredGradebook; column: StoredColumn } {
+  for (const gradebook of state().gradebooks.values()) {
+    const column = gradebook.columns.get(columnId);
+    if (column) return { gradebook, column };
+  }
+  throw notFound(`Стовпець з id ${columnId} не знайдено.`);
+}
+
+/** PUT /me/journal/columns/{columnId}/log: тема пари з версією запису (D-F3). */
+function saveLessonTopic(columnId: string, body: GradebookLessonLogRequest): Response {
+  const { gradebook: found } = findColumnAnywhere(columnId);
+  const { gradebook, role, viewer } = access(found.id);
+  const column = gradebook.columns.get(columnId) as StoredColumn;
+  // чужий журнал (VIEWER), куратор чи заміна не на своїй парі: як будь-який запис у стовпець
+  const blocked = readOnlyReason(column, role, viewer, mockNow());
+  if (column.kind !== 'LESSON') return problem({ status: 422, slug: 'business-rule', code: 'TOPIC_NOT_LESSON', detail: 'Тему має лише пара розкладу.' });
+  if (blocked === 'READ_ONLY_ROLE') return notOwner(OP_PROBLEMS.READ_ONLY_ROLE as string);
+  if (blocked) return problem({ status: 422, slug: 'business-rule', code: blocked, detail: OP_PROBLEMS[blocked] ?? 'Запис неможливий.' });
+  const reason = requireReason(role, body.reason);
+  const current = gradebook.log.get(columnId) ?? null;
+  if ((body.version ?? null) !== (current?.version ?? null)) return staleData();
+  const topic = body.topic?.trim() || null;
+  if (topic && topic.length > TOPIC_MAX) throw badRequest('Перевірте тему.', [{ field: 'topic', message: `Не більше ${TOPIC_MAX} символів` }]);
+  const next: GradebookLessonLogDto = {
+    columnId,
+    topic,
+    topicShort: current?.topicShort ?? null,
+    topicFull: current?.topicFull ?? null,
+    kind: current?.kind ?? null,
+    hours: current?.hours ?? null,
+    version: current ? current.version + 1 : 0,
+  };
+  gradebook.log.set(columnId, next);
+  bump(gradebook);
+  configAudit(gradebook, viewer, columnId, current ? { topic: current.topic ?? null } : null, { topic }, reason);
+  return HttpResponse.json(next);
 }
 
 function toColumnDto(gradebook: StoredGradebook, column: StoredColumn, role: GradebookRole, viewer: MockGradebookViewer): GradebookColumnDto {
@@ -1154,8 +1258,8 @@ export const handlers = [
     const list = [...state().gradebooks.values()]
       .filter((g) => g.semesterId === semesterId)
       .flatMap((g) => {
-        // «мої» журнали: власні, заміна, куратор; права адміністратора тут не рахуються
-        const role = roleOf(g, viewer, false);
+        // «мої» журнали: власні, заміна, куратор; права адміністратора й перегляд групи (D-F2) тут не рахуються
+        const role = roleOf(g, viewer, false, false);
         return role ? [summary(g, role, viewer)] : [];
       });
     return HttpResponse.json(list);
@@ -1172,6 +1276,21 @@ export const handlers = [
       .map((g) => summary(g, 'ADMIN', viewer));
     return HttpResponse.json(list);
   }),
+
+  http.get(apiPath('/me/journal/groups/:groupId/gradebooks'), ({ params, request }) => {
+    // D-F2: усі журнали групи, якщо я її викладач чи куратор цього семестру; інакше — 404, як чужі дані
+    const semesterId = new URL(request.url).searchParams.get('semesterId') ?? ACTIVE_SEMESTER.id;
+    const groupId = String(params.groupId);
+    const viewer = viewerStore.get();
+    const ofGroup = [...state().gradebooks.values()].filter((g) => g.group.id === groupId && g.semesterId === semesterId);
+    const roles = ofGroup.map((g) => ({ g, role: roleOf(g, viewer, false) }));
+    if (!viewer.teacherId || roles.length === 0 || roles.every(({ role }) => role === null)) throw notFound('Журналів цієї групи для вас немає.');
+    return HttpResponse.json(roles.map(({ g, role }) => summary(g, role ?? 'VIEWER', viewer)));
+  }),
+
+  http.put(apiPath('/me/journal/columns/:columnId/log'), async ({ params, request }) =>
+    saveLessonTopic(String(params.columnId), await readJson<GradebookLessonLogRequest>(request)),
+  ),
 
   http.get(apiPath('/me/journal/gradebooks/:id'), ({ params, request }) => {
     const { gradebook, role, viewer } = access(String(params.id));
@@ -1222,9 +1341,12 @@ export const handlers = [
   http.put(apiPath('/me/journal/gradebooks/:id/columns/:columnId'), async ({ params, request }) => {
     const { gradebook, role, viewer } = access(String(params.id));
     requireEditor(role);
-    const body = await readJson<GradebookColumnRequest>(request);
-    const reason = requireReason(role, body.reason);
+    const raw = await readJson<GradebookColumnRequest | GradebookColumnColourRequest>(request);
+    const reason = requireReason(role, raw.reason);
     const current = getColumn(gradebook, String(params.columnId));
+    // лише колір (будь-який вид стовпця, і пара): решта стовпця не змінюється
+    if (!('title' in raw) && 'colour' in raw) return saveColumnColour(gradebook, current, raw, role, viewer, reason);
+    const body = raw;
     if (current.kind === 'LESSON') return notCustom();
     if (body.version != null && body.version !== current.version) return staleData();
     if (body.kind !== current.kind) throw badRequest('Перевірте стовпець.', [{ field: 'kind', message: 'Вид стовпця не змінюється: створіть новий стовпець.' }]);

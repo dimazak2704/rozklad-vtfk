@@ -12,6 +12,7 @@ import { qk } from './queryKeys';
 import { saveBlob } from './public';
 import type {
   GradebookAuditDto,
+  GradebookColumnColourRequest,
   GradebookColumnDto,
   GradebookColumnRequest,
   GradebookDto,
@@ -22,6 +23,8 @@ import type {
   GradebookEntrySnapshot,
   GradebookLabelDto,
   GradebookLabelRequest,
+  GradebookLessonLogDto,
+  GradebookLessonLogRequest,
   GradebookMarkDto,
   GradebookMarkRequest,
   GradebookRestoreRequest,
@@ -56,6 +59,19 @@ export function useAdminGradebooks(semesterId: Uuid | null | undefined, groupId?
     queryKey: qk.gradebook.adminList(params),
     queryFn: ({ signal }) => api.get<GradebookSummaryDto[]>('/admin/journal/gradebooks', params, { signal }),
     enabled: Boolean(semesterId),
+  });
+}
+
+/**
+ * Журнали групи, які я можу переглянути (OWNER-FEEDBACK D-F2): усі дисципліни групи, де я викладаю цього семестру.
+ * Писати можна лише у свої (роль у рядку); решта відкривається лише для читання.
+ */
+export function useGroupGradebooks(groupId: Uuid | null | undefined, semesterId?: Uuid | null, enabled = true) {
+  return useQuery({
+    queryKey: qk.gradebook.groupList(groupId ?? '', semesterId ?? undefined),
+    queryFn: ({ signal }) =>
+      api.get<GradebookSummaryDto[]>(`/me/journal/groups/${groupId as Uuid}/gradebooks`, { semesterId: semesterId ?? undefined }, { signal }),
+    enabled: Boolean(groupId) && enabled,
   });
 }
 
@@ -165,6 +181,50 @@ export function useSaveGradebookColumn(gradebookId: Uuid) {
         : api.post<GradebookColumnDto>(`${base(gradebookId)}/columns`, body),
     onSuccess: () => invalidateGradebook(queryClient, gradebookId),
   });
+}
+
+/**
+ * Колір стовпця й що він означає (OWNER-FEEDBACK §3, lane 1f-1): той самий PUT стовпця, лише з кольором,
+ * для будь-якого виду стовпця. Застаріла `version` → 409 (хтось змінив стовпець раніше).
+ */
+export function useSetColumnColour(gradebookId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ columnId, body }: { columnId: Uuid; body: GradebookColumnColourRequest }) =>
+      api.put<GradebookColumnDto>(`${base(gradebookId)}/columns/${columnId}`, body),
+    onSuccess: (column) => {
+      // колір видно одразу; повне перечитування журналу підтягне ревізію й аудит
+      queryClient.setQueryData<GradebookDto>(qk.gradebook.detail(gradebookId), (current) =>
+        current ? { ...current, columns: current.columns.map((c) => (c.id === column.id ? { ...c, ...column } : c)) } : current,
+      );
+      invalidateGradebook(queryClient, gradebookId);
+    },
+    // 409: стовпець змінив хтось інший — перечитати, щоб наступна спроба мала свіжу версію
+    onError: () => invalidateGradebook(queryClient, gradebookId),
+  });
+}
+
+/**
+ * Тема пари (D-F3): PUT /api/me/journal/columns/{columnId}/log з версією запису (null — запису ще не було).
+ * Застаріла версія → 409; тоді журнал перечитується, щоб людина побачила чужу тему.
+ */
+export function useSaveLessonTopic(gradebookId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ columnId, body }: { columnId: Uuid; body: GradebookLessonLogRequest }) =>
+      api.put<GradebookLessonLogDto>(`/me/journal/columns/${columnId}/log`, body),
+    onSuccess: (log) => {
+      queryClient.setQueryData<GradebookDto>(qk.gradebook.detail(gradebookId), (current) => (current ? withLessonLog(current, log) : current));
+      invalidateGradebook(queryClient, gradebookId);
+    },
+    onError: () => invalidateGradebook(queryClient, gradebookId),
+  });
+}
+
+/** Журнал з новим записом про пару (замінює запис того самого стовпця або додає). */
+export function withLessonLog(gradebook: GradebookDto, log: GradebookLessonLogDto): GradebookDto {
+  const others = gradebook.log.filter((item) => item.columnId !== log.columnId);
+  return { ...gradebook, log: [...others, log] };
 }
 
 /** Видалити стовпець; з оцінками — лише з `withEntries` (інакше 409 `COLUMN_HAS_ENTRIES` з `entries`). */

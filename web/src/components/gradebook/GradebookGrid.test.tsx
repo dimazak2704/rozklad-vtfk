@@ -88,8 +88,13 @@ describe('GradebookGrid: розмітка', () => {
     expect(cell).toHaveTextContent('8В');
     expect(cell).toHaveAttribute('title', 'Відпрацьовано — Пропуск відпрацьовано');
     expect(cell).toHaveAttribute('tabindex', '0');
-    expect(cell).toHaveClass('outline-focus');
-    expect(screen.getByRole('gridcell', { name: 'Студент02 І., 03.09 пара 1: порожньо' })).not.toHaveClass('outline-focus');
+    // рамку активної клітинки малює сітка поверх клітинки: видно без фокуса й наведення, як у таблицях
+    const frame = screen.getByTestId('active-cell-frame');
+    expect(frame).toHaveStyle({ left: '352px', top: '72px', width: '56px', height: '40px' });
+    expect(frame).toHaveClass('border-strong'); // сітка лише для читання: рамка нейтральна, не акцентна
+    expect(screen.getByRole('rowheader', { name: /Студент01/ })).toHaveAttribute('data-active-row', 'true');
+    expect(screen.getByRole('rowheader', { name: /Студент02/ })).not.toHaveAttribute('data-active-row');
+    expect(screen.getAllByTestId('column-highlight')).toHaveLength(1);
     const header = screen.getByRole('rowheader', { name: /Студент01/ });
     expect(within(header).getByTitle('Дистанційне навчання — Навчається дистанційно')).toHaveTextContent('Д');
   });
@@ -149,14 +154,14 @@ describe('GradebookGrid: клавіатура', () => {
   it('стрілка вгору з першого рядка — у шапку пар; Enter відкриває картку пари', async () => {
     const user = userEvent.setup();
     const gradebook = testGradebook();
-    gradebook.log = [{ columnId: 'col-2', topicShort: 'UML: діаграми класів', topicFull: null, kind: 'LECTURE', hours: 2, version: 0 }];
+    gradebook.log = [{ columnId: 'col-2', topic: 'UML: діаграми класів', topicShort: null, topicFull: null, kind: 'LECTURE', hours: 2, version: 0 }];
     renderGrid(gradebook);
     await user.tab();
     await user.keyboard('{ArrowUp}');
-    expect(focused()).toHaveAccessibleName('03.09 пара 1');
+    expect(focused()).toHaveAccessibleName('03.09 пара 1; тема: UML: діаграми класів');
     expect(focused().tagName).toBe('BUTTON');
     await user.keyboard('{ArrowUp}');
-    expect(focused()).toHaveAccessibleName('03.09 пара 1');
+    expect(focused()).toHaveAccessibleName('03.09 пара 1; тема: UML: діаграми класів');
 
     await user.keyboard('{Enter}');
     const card = await screen.findByRole('dialog', { name: /^Четвер, 3\s+вересня · 1 пара$/ });
@@ -165,7 +170,9 @@ describe('GradebookGrid: клавіатура', () => {
     expect(card).toHaveTextContent('Тема: UML: діаграми класів');
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(focused()).toHaveAccessibleName('03.09 пара 1');
+    expect(focused()).toHaveAccessibleName('03.09 пара 1; тема: UML: діаграми класів');
+    // тема видно й у рядку під сіткою, коли вибрано шапку
+    expect(screen.getByText(/Тема: UML: діаграми класів/, { selector: 'p' })).toBeInTheDocument();
 
     await user.keyboard('{ArrowDown}');
     expect(focused()).toHaveAccessibleName(/^Студент01 І., 03.09/);

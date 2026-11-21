@@ -1,3 +1,4 @@
+import { Eye } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import {
@@ -11,28 +12,35 @@ import {
 } from '@/api/gradebook';
 import type { GradebookColumnDto, GradebookDto, Uuid } from '@/api/types';
 import { CellHistoryDrawer } from '@/components/gradebook/CellHistoryDrawer';
+import { ColumnColourDialog } from '@/components/gradebook/ColumnColourDialog';
 import { ColumnDialog } from '@/components/gradebook/ColumnDialog';
 import { cellsCount, cellValueOf, planField, planLabel, rectSize, type GridSnapshot } from '@/components/gradebook/editing';
 import { CommentDialog, ConflictDialog, PastePreviewDialog, ReasonDialog, RejectedPanel } from '@/components/gradebook/GradebookDialogs';
 import { GradebookColumnList } from '@/components/gradebook/GradebookColumnList';
-import { GradebookGrid, type GridSelection, type GridWriteRequest } from '@/components/gradebook/GradebookGrid';
+import { GradebookGrid, type GridColumnActions, type GridSelection, type GridWriteRequest } from '@/components/gradebook/GradebookGrid';
 import { GradebookLegend } from '@/components/gradebook/GradebookLegend';
 import { GradebookReadActions, GradebookToolbar } from '@/components/gradebook/GradebookToolbar';
 import {
   cellCaption,
   cellScope,
   columnTitle,
+  gradeScaleOf,
   gridColumns,
   gridStudents,
   initialColumn,
   isFutureColumn,
+  isReadOnlyRole,
   legendOf,
   parseSubgroupFilter,
-  ROLE_LABEL,
-  ROLE_TONE,
+  roleLabel,
+  roleTone,
+  scaleText,
   studentShort,
+  topicEditable,
 } from '@/components/gradebook/grid-model';
+import { GroupGradebooksDrawer } from '@/components/gradebook/GroupGradebooksDrawer';
 import { LabelMenu } from '@/components/gradebook/LabelMenu';
+import { LessonTopicDialog } from '@/components/gradebook/LessonTopicDialog';
 import { useGradebookWriter } from '@/components/gradebook/useGradebookWriter';
 import { Badge, EmptyState, LoadingRegion, notify, PageErrorScope, PageHeader, SegmentedControl, Skeleton, type MoreMenuItem } from '@/components/ui';
 import { useHotkeys } from '@/hooks/useHotkeys';
@@ -47,6 +55,7 @@ const NARROW_QUERY = '(max-width: 767.98px)';
 const ROLE_NOTE: Partial<Record<GradebookDto['gradebook']['role'], string>> = {
   CURATOR: 'Ви куратор групи: журнал лише для перегляду.',
   SUBSTITUTE: 'Тут лише пари, на яких ви замінювали.',
+  VIEWER: 'Журнал іншої дисципліни вашої групи: лише для перегляду. Оцінки тут ставить викладач дисципліни.',
 };
 
 const NO_SELECTION: GridSelection = { row: undefined, column: undefined, rect: null };
@@ -62,7 +71,9 @@ export default function GradebookPage() {
   const data = writer.view;
   const summary = data?.gradebook;
   const role = summary?.role;
-  const canEdit = Boolean(role && role !== 'CURATOR') && !narrow;
+  // куратор і викладач групи з іншої дисципліни (D-F2) лише дивляться; писати — власник, заміна, адміністратор
+  const canEdit = Boolean(role && !isReadOnlyRole(role)) && !narrow;
+  const scale = data ? gradeScaleOf(data) : null;
   const canEditColumns = role === 'OWNER' || role === 'ADMIN';
 
   const filter = parseSubgroupFilter(params.get('sub'), summary?.split ? summary.subgroups : []);
@@ -89,6 +100,10 @@ export default function GradebookPage() {
   const [commentOpen, setCommentOpen] = useState(false);
   const [historyCell, setHistoryCell] = useState<{ columnId: Uuid; studentId: Uuid } | null>(null);
   const [columnDialog, setColumnDialog] = useState<{ column: GradebookColumnDto | null } | null>(null);
+  /** Відкриті діалоги стовпця за id: стовпець і запис про пару беруться з живого журналу (свіжа версія після 409). */
+  const [topicFor, setTopicFor] = useState<{ columnId: Uuid; reason: string | null } | null>(null);
+  const [colourFor, setColourFor] = useState<{ columnId: Uuid; reason: string | null } | null>(null);
+  const [groupOpen, setGroupOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const deleteColumn = useDeleteGradebookColumn(gradebookId ?? '');
   const createStudentLabel = useCreateStudentLabel(gradebookId ?? '');
@@ -219,6 +234,14 @@ export default function GradebookPage() {
     }
   };
 
+  const { withReason } = writer;
+  const openTopic = useCallback((column: GradebookColumnDto) => withReason((reason) => setTopicFor({ columnId: column.id, reason })), [withReason]);
+  const openColour = useCallback((column: GradebookColumnDto) => withReason((reason) => setColourFor({ columnId: column.id, reason })), [withReason]);
+  const columnActions = useMemo<GridColumnActions>(
+    () => ({ onTopic: canEdit ? openTopic : undefined, onColour: canEdit && canEditColumns ? openColour : undefined }),
+    [canEdit, canEditColumns, openTopic, openColour],
+  );
+
   const customColumn = activeColumn && activeColumn.kind !== 'LESSON' ? activeColumn : null;
   const deletable = activeColumn && (activeColumn.kind !== 'LESSON' || activeColumn.state === 'ORPHANED') ? activeColumn : null;
   const more: MoreMenuItem[] = [
@@ -228,10 +251,13 @@ export default function GradebookPage() {
           ...(customColumn
             ? [{ label: `Змінити «${customColumn.shortTitle ?? customColumn.title ?? ''}»`, onSelect: () => writer.withReason(() => setColumnDialog({ column: customColumn })) }]
             : []),
+          ...(activeColumn ? [{ label: 'Колір стовпця…', onSelect: () => openColour(activeColumn) }] : []),
           ...(deletable ? [{ label: 'Видалити стовпець…', tone: 'danger' as const, onSelect: () => onDeleteColumn(deletable) }] : []),
         ]
       : []),
-    { label: exporting ? 'Завантажуємо CSV…' : 'Завантажити CSV', onSelect: () => void onExport(), disabled: exporting, separatorBefore: canEditColumns && canEdit },
+    ...(canEdit && activeColumn && topicEditable(activeColumn) ? [{ label: 'Тема пари…', onSelect: () => openTopic(activeColumn) }] : []),
+    ...(summary ? [{ label: 'Інші журнали групи', onSelect: () => setGroupOpen(true), separatorBefore: true }] : []),
+    { label: exporting ? 'Завантажуємо CSV…' : 'Завантажити CSV', onSelect: () => void onExport(), disabled: exporting },
     { label: 'Друк (A4, альбомна)', href: gradebookId ? `/me/journal/${gradebookId}/print${filter > 0 ? `?sub=${filter}` : ''}` : undefined },
     { label: 'Мої позначки й мітки', to: '/me/journal/settings' },
   ];
@@ -259,8 +285,9 @@ export default function GradebookPage() {
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="font-[650] text-primary">{summary.group.code}</span>
               {teachers ? <span>· {teachers}</span> : null}
-              <Badge tone={ROLE_TONE[summary.role]} size="sm">
-                {ROLE_LABEL[summary.role]}
+              {scale ? <span title="Шкала оцінок цього журналу">· шкала {scaleText(scale)}</span> : null}
+              <Badge tone={roleTone(summary.role)} size="sm">
+                {roleLabel(summary.role)}
               </Badge>
             </span>
           ) : undefined
@@ -295,7 +322,12 @@ export default function GradebookPage() {
           <EmptyState title="У журналі ще немає стовпців." description="Стовпці зʼявляються з пар групи, щойно розклад опубліковано." />
         ) : (
           <div className="flex flex-col gap-4">
-            {note ? <p className="text-caption text-secondary">{note}</p> : null}
+            {note ? (
+              <p className="flex items-start gap-2 text-caption text-secondary">
+                {isReadOnlyRole(summary?.role) ? <Eye aria-hidden="true" className="mt-px size-4 shrink-0" /> : null}
+                {note}
+              </p>
+            ) : null}
             {canEdit ? (
               <GradebookToolbar
                 undoLabel={writer.undoLabel}
@@ -339,6 +371,7 @@ export default function GradebookPage() {
                 clock={clock}
                 label={`Журнал: ${data.gradebook.discipline.shortName}, ${data.gradebook.group.code}`}
                 editing={canEdit ? editing : undefined}
+                columnActions={columnActions}
                 onSelectionChange={setSelection}
               />
             )}
@@ -392,6 +425,31 @@ export default function GradebookPage() {
               onSaved={(column) => notify.success(columnDialog.column ? `Стовпець «${column.title ?? ''}» змінено` : `Додано стовпець «${column.title ?? ''}»`)}
             />
           ) : null}
+          {topicFor && data.columns.some((c) => c.id === topicFor.columnId) ? (
+            <LessonTopicDialog
+              gradebookId={data.gradebook.id}
+              column={data.columns.find((c) => c.id === topicFor.columnId) as GradebookColumnDto}
+              log={data.log.find((l) => l.columnId === topicFor.columnId)}
+              reason={topicFor.reason}
+              onClose={() => setTopicFor(null)}
+            />
+          ) : null}
+          {colourFor && data.columns.some((c) => c.id === colourFor.columnId) ? (
+            <ColumnColourDialog
+              gradebookId={data.gradebook.id}
+              column={data.columns.find((c) => c.id === colourFor.columnId) as GradebookColumnDto}
+              columns={data.columns}
+              reason={colourFor.reason}
+              onClose={() => setColourFor(null)}
+            />
+          ) : null}
+          <GroupGradebooksDrawer
+            open={groupOpen}
+            onOpenChange={setGroupOpen}
+            group={data.gradebook.group}
+            semesterId={data.gradebook.semesterId}
+            currentId={data.gradebook.id}
+          />
           <ReasonDialog key={writer.reasonRequested ? 'reason-open' : 'reason'} open={writer.reasonRequested} onSubmit={(text) => void writer.provideReason(text)} />
         </>
       ) : null}

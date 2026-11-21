@@ -1,0 +1,94 @@
+/*
+ * Колір стовпця журналу (OWNER-FEEDBACK 2026-11-20 §1.4, lane 1f-2): заливка стовпця, як у Google Таблицях.
+ * Вісім тонів, рівно розставлених по колу відтінків; у кожного три значення на тему:
+ *   cell — тло клітинок (світле: L 95.5 %, темне: L 25.5 %), текст primary/secondary на ньому ≥ 7:1, muted ≥ 4.5:1;
+ *   head — тло шапки стовпця, трохи щільніше (L 93 % / 29 %), muted-номер майбутньої пари на ньому ≥ 4.5:1;
+ *   mark — смужка над шапкою, зразок у палітрі й легенді (L 62 % / 72 %), ≥ 3:1 до surface (WCAG 1.4.11).
+ * Колір — лише прикраса й групування: значення кольору пише легенда словами (WCAG 1.4.1).
+ * Значення задано окремо для кожної теми, без light-dark() (DESIGN §3.1): світлі «острівці» лишаються світлими.
+ */
+:root,
+[data-theme='light'] {
+  --gb-red-cell: oklch(95.5% 0.03 25);
+  --gb-red-head: oklch(93% 0.045 25);
+  --gb-red-mark: oklch(62% 0.16 25);
+  --gb-orange-cell: oklch(95.5% 0.035 55);
+  --gb-orange-head: oklch(93% 0.055 55);
+  --gb-orange-mark: oklch(66% 0.15 55);
+  --gb-yellow-cell: oklch(96.5% 0.05 95);
+  --gb-yellow-head: oklch(93.5% 0.075 95);
+  --gb-yellow-mark: oklch(68% 0.14 90);
+  --gb-green-cell: oklch(95.5% 0.035 145);
+  --gb-green-head: oklch(93% 0.055 145);
+  --gb-green-mark: oklch(60% 0.14 145);
+  --gb-teal-cell: oklch(95.5% 0.03 190);
+  --gb-teal-head: oklch(93% 0.045 190);
+  --gb-teal-mark: oklch(60% 0.1 190);
+  --gb-blue-cell: oklch(95.5% 0.03 240);
+  --gb-blue-head: oklch(93% 0.045 240);
+  --gb-blue-mark: oklch(60% 0.13 240);
+  --gb-violet-cell: oklch(95.5% 0.03 295);
+  --gb-violet-head: oklch(93% 0.045 295);
+  --gb-violet-mark: oklch(60% 0.15 295);
+  --gb-pink-cell: oklch(95.5% 0.03 345);
+  --gb-pink-head: oklch(93% 0.045 345);
+  --gb-pink-mark: oklch(62% 0.16 345);
+  --gb-tint-hover: oklch(0% 0 0 / 0.04);
+}
+
+[data-theme='dark'] {
+  --gb-red-cell: oklch(25.5% 0.03 25);
+  --gb-red-head: oklch(29% 0.045 25);
+  --gb-red-mark: oklch(72% 0.13 25);
+  --gb-orange-cell: oklch(25.5% 0.03 55);
+  --gb-orange-head: oklch(29% 0.045 55);
+  --gb-orange-mark: oklch(74% 0.12 60);
+  --gb-yellow-cell: oklch(25.5% 0.03 95);
+  --gb-yellow-head: oklch(29% 0.045 95);
+  --gb-yellow-mark: oklch(78% 0.12 95);
+  --gb-green-cell: oklch(25.5% 0.03 145);
+  --gb-green-head: oklch(29% 0.045 145);
+  --gb-green-mark: oklch(74% 0.12 145);
+  --gb-teal-cell: oklch(25.5% 0.028 190);
+  --gb-teal-head: oklch(29% 0.04 190);
+  --gb-teal-mark: oklch(74% 0.09 190);
+  --gb-blue-cell: oklch(25.5% 0.03 240);
+  --gb-blue-head: oklch(29% 0.045 240);
+  --gb-blue-mark: oklch(72% 0.11 240);
+  --gb-violet-cell: oklch(25.5% 0.03 295);
+  --gb-violet-head: oklch(29% 0.045 295);
+  --gb-violet-mark: oklch(72% 0.12 295);
+  --gb-pink-cell: oklch(25.5% 0.03 345);
+  --gb-pink-head: oklch(29% 0.045 345);
+  --gb-pink-mark: oklch(72% 0.13 345);
+  --gb-tint-hover: oklch(100% 0 0 / 0.05);
+}
+
+[data-colour='red'] { --gb-cell: var(--gb-red-cell); --gb-head: var(--gb-red-head); --gb-mark: var(--gb-red-mark); }
+[data-colour='orange'] { --gb-cell: var(--gb-orange-cell); --gb-head: var(--gb-orange-head); --gb-mark: var(--gb-orange-mark); }
+[data-colour='yellow'] { --gb-cell: var(--gb-yellow-cell); --gb-head: var(--gb-yellow-head); --gb-mark: var(--gb-yellow-mark); }
+[data-colour='green'] { --gb-cell: var(--gb-green-cell); --gb-head: var(--gb-green-head); --gb-mark: var(--gb-green-mark); }
+[data-colour='teal'] { --gb-cell: var(--gb-teal-cell); --gb-head: var(--gb-teal-head); --gb-mark: var(--gb-teal-mark); }
+[data-colour='blue'] { --gb-cell: var(--gb-blue-cell); --gb-head: var(--gb-blue-head); --gb-mark: var(--gb-blue-mark); }
+[data-colour='violet'] { --gb-cell: var(--gb-violet-cell); --gb-head: var(--gb-violet-head); --gb-mark: var(--gb-violet-mark); }
+[data-colour='pink'] { --gb-cell: var(--gb-pink-cell); --gb-head: var(--gb-pink-head); --gb-mark: var(--gb-pink-mark); }
+
+/*
+ * Без @layer: файл компонента може потрапити в збірку раніше за index.css, і власний шар змінив би порядок
+ * шарів Tailwind. Тому ці класи ніколи не стоять поруч з іншим тлом: вибрана, сіра (поза підгрупою) і
+ * заштрихована клітинка заливки стовпця не отримують (GradebookGrid).
+ */
+.gb-tint-cell {
+  background-color: var(--gb-cell);
+}
+.gb-tint-head {
+  background-color: var(--gb-head);
+}
+.gb-tint-mark {
+  background-color: var(--gb-mark);
+}
+@media (hover: hover) and (pointer: fine) {
+  .gb-tint-cell:hover {
+    box-shadow: inset 0 0 0 100px var(--gb-tint-hover);
+  }
+}

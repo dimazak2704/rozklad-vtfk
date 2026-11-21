@@ -74,7 +74,7 @@ describe('списки журналів', () => {
     expect(km.columns.length).toBeGreaterThan(1);
   });
 
-  it('куратор бачить усі журнали групи лише для читання; сторонній викладач — 403', async () => {
+  it('куратор бачить усі журнали групи лише для читання; викладач групи — чужі для перегляду (D-F2); сторонній — 403', async () => {
     const curator = groupNamed('4КІ1').curator?.id as string;
     setMockGradebookViewer({ teacherId: curator, admin: false });
     const list = await api.get<GradebookSummaryDto[]>('/me/journal/gradebooks', { semesterId: ACTIVE_SEMESTER.id });
@@ -82,7 +82,17 @@ describe('списки журналів', () => {
     expect(list.every((g) => g.role === 'CURATOR')).toBe(true);
     expect((await failure(api.get('/admin/journal/gradebooks', { semesterId: ACTIVE_SEMESTER.id }))).status).toBe(403);
 
+    // Стець веде в 4КІ1 програмування: СТП відкривається, але лише для читання
     setMockGradebookViewer({ teacherId: teacherNamed('Стець').id, admin: false });
+    const viewed = await load(STP());
+    expect(viewed.gradebook.role).toBe('VIEWER');
+    expect(viewed.columns.every((c) => !c.writable && c.readOnlyReason !== null)).toBe(true);
+    // у «моїх журналах» чужі дисципліни групи не зʼявляються
+    const mine = await api.get<GradebookSummaryDto[]>('/me/journal/gradebooks', { semesterId: ACTIVE_SEMESTER.id });
+    expect(mine.map((g) => g.discipline.shortName)).toEqual(['Прогр.']);
+
+    // Довгань у 4КІ1 не викладає
+    setMockGradebookViewer({ teacherId: teacherNamed('Довгань').id, admin: false });
     expect(await failure(load(STP()))).toMatchObject({ status: 403, code: 'JOURNAL_NOT_OWNER' });
   });
 });

@@ -8,7 +8,7 @@ import type { GradebookAuditDto, GradebookDto, GradebookEntryBatchResponse, Page
 import { gridColumns, gridStudents } from '@/components/gradebook/grid-model';
 import { ConfirmDialogHost } from '@/components/ui';
 import { groupNamed } from '@/mocks/fixtures';
-import { demoGradebookId, setMockGradebookViewer } from '@/mocks/handlers/gradebook';
+import { demoGradebookId, hideMockGradeScale, setMockGradebookViewer } from '@/mocks/handlers/gradebook';
 import { apiPath } from '@/mocks/kit';
 import { server } from '@/mocks/server';
 import { renderWithProviders } from '@/test/render';
@@ -261,7 +261,28 @@ describe('Журнал: редагування з сервером', () => {
     await saved();
   });
 
+  it('оцінка поза шкалою журналу (1–12): редактор пояснює одразу, нічого не надіслано', async () => {
+    const user = userEvent.setup();
+    const posted = vi.fn();
+    server.events.on('request:start', ({ request }) => {
+      if (request.method === 'POST' && request.url.includes('/entries/batch')) posted();
+    });
+    renderGradebook();
+    expect(await screen.findByText('· шкала 1–12')).toBeInTheDocument();
+    const { cell } = await startCell();
+    await user.click(cell);
+    await user.keyboard('1');
+    expect(screen.getByText('Оцінка 1–12 або позначка')).toBeInTheDocument();
+    await user.keyboard('3{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Оцінка в цьому журналі — від 1 до 12.');
+    expect(screen.getByRole('combobox')).toHaveValue('13');
+    expect(posted).not.toHaveBeenCalled();
+    server.events.removeAllListeners();
+  });
+
   it('відмова сервера: значення відкочено, причина над сіткою, клітинка позначена', async () => {
+    // старіший сервер не віддає шкалу: межі знає лише він, і відмову видно над сіткою
+    hideMockGradeScale(true);
     const user = userEvent.setup();
     renderGradebook();
     const { grid, cell, pos } = await startCell();
@@ -269,7 +290,7 @@ describe('Журнал: редагування з сервером', () => {
     await user.click(cell);
     await user.keyboard('13{Enter}');
     const panel = await screen.findByRole('alert', { name: 'Зміни не збережено' });
-    expect(panel).toHaveTextContent('«13» — Оцінка — ціле число від 1 до 12.');
+    expect(panel).toHaveTextContent('«13» — Оцінка в цьому журналі — ціле число від 1 до 12.');
     expect(cellAt(grid, pos).textContent).toBe(before);
     expect(cellAt(grid, pos)).toHaveAttribute('aria-invalid', 'true');
     await user.click(within(panel).getByRole('button', { name: 'Зрозуміло' }));
