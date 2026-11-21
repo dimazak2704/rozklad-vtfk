@@ -18,6 +18,10 @@
    "checks": [
     {
      "path": "",
+     "notMatches": "\\((?:-?л?а|-ла)\\)|син/доньк|йому/їй|його/її|/донька|(?<![\\d.])\\d\\.\\d(?![\\d.])"
+    },
+    {
+     "path": "",
      "numbersFromInput": true,
      "pseudonymsFromInput": true
     },
@@ -61,6 +65,10 @@
     ]
    },
    "checks": [
+    {
+     "path": "",
+     "notMatches": "\\((?:-?л?а|-ла)\\)|син/доньк|йому/їй|його/її|/донька|(?<![\\d.])\\d\\.\\d(?![\\d.])"
+    },
     {
      "path": "",
      "numbersFromInput": true,
@@ -109,6 +117,10 @@
    "checks": [
     {
      "path": "",
+     "notMatches": "\\((?:-?л?а|-ла)\\)|син/доньк|йому/їй|його/її|/донька|(?<![\\d.])\\d\\.\\d(?![\\d.])"
+    },
+    {
+     "path": "",
      "numbersFromInput": true,
      "pseudonymsFromInput": true
     },
@@ -150,6 +162,10 @@
     "alternatives": []
    },
    "checks": [
+    {
+     "path": "",
+     "notMatches": "\\((?:-?л?а|-ла)\\)|син/доньк|йому/їй|його/її|/донька|(?<![\\d.])\\d\\.\\d(?![\\d.])"
+    },
     {
      "path": "",
      "numbersFromInput": true,
@@ -198,6 +214,10 @@
    "checks": [
     {
      "path": "",
+     "notMatches": "\\((?:-?л?а|-ла)\\)|син/доньк|йому/їй|його/її|/донька|(?<![\\d.])\\d\\.\\d(?![\\d.])"
+    },
+    {
+     "path": "",
      "numbersFromInput": true,
      "pseudonymsFromInput": true
     },
@@ -240,6 +260,10 @@
     ]
    },
    "checks": [
+    {
+     "path": "",
+     "notMatches": "\\((?:-?л?а|-ла)\\)|син/доньк|йому/їй|його/її|/донька|(?<![\\d.])\\d\\.\\d(?![\\d.])"
+    },
     {
      "path": "",
      "numbersFromInput": true,

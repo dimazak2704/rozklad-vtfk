@@ -44,22 +44,23 @@ import ua.vtc.rozklad.importer.config.AiProperties.ModelPrice;
  * ANTHROPIC_API_KEY=… mvn -q -pl services/importer -am test -Dtest=AiLiveEvalTest -Dai.live=true \
  *     -Dsurefire.failIfNoSpecifiedTests=false [-Dai.eval.purposes=NL_QUERY,TEXT_DRAFT] \
  *     [-Dai.eval.models=claude-haiku-5-5,claude-sonnet-5-5] [-Dai.eval.efforts=low,medium] \
- *     [-Dai.eval.variants=v1,v2] [-Dai.eval.ceiling=claude-opus-5-5] [-Dai.eval.out=target/ai-eval]
+ *     [-Dai.eval.variants=v1,v2,v3] [-Dai.eval.ceiling=claude-opus-5-5] [-Dai.eval.out=target/ai-eval]
  * </pre>
  * Every case of {@link EvalSuite} runs on every model × effort × prompt variant, plus the ceiling model (Opus 5.5,
- * effort medium, production prompt) for reference. Variant {@code v2} is the production prompt
- * ({@link AssistPrompts}: rules and task in the cached system prompt, the input alone in the user message);
- * {@code v1} is the 0b baseline kept in {@code src/test/resources/ai-eval/prompts/v1} (Ukrainian rules as system,
- * the task before the input in the user message). Each call goes through the production adapter (structured output,
+ * effort medium, production prompt) for reference. The variant {@link AssistPrompts#VERSION} is the production
+ * prompt (rules and task in the cached system prompt, the input alone in the user message); earlier versions are kept
+ * for comparison in {@code src/test/resources/ai-eval/prompts/<version>}: {@code v1} is the 0b baseline (Ukrainian
+ * rules as system, the task before the input in the user message), later ones have the production layout. The first
+ * case of every configuration runs once more before the measured run (cold: grammar compilation, cache write). Each call goes through the production adapter (structured output,
  * adaptive thinking, cache control, server-side fallback where the model supports it) and is graded with the schema
  * and the case's checks. Results: {@code results.jsonl} (one line per call, with the answer) and {@code summary.md}
  * (accuracy, latency and cost per configuration) in {@code ai.eval.out}.
  */
-@EnabledIfSystemProperty(named = "ai.live", matches = "true")
 class AiLiveEvalTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final String BASELINE = "ai-eval/prompts/v1";
+    private static final String VARIANTS = "ai-eval/prompts/";
+    private static final String BASELINE = VARIANTS + "v1";
     private static final int ATTEMPTS = 3;
 
     record Config(String model, String effort, String variant) {
@@ -75,6 +76,7 @@ class AiLiveEvalTest {
     }
 
     @Test
+    @EnabledIfSystemProperty(named = "ai.live", matches = "true")
     void runTheEvalSetAgainstTheApi() throws Exception {
         String key = System.getenv("ANTHROPIC_API_KEY");
         assertThat(key).as("ANTHROPIC_API_KEY for the live eval").isNotBlank();
@@ -85,7 +87,7 @@ class AiLiveEvalTest {
         List<Config> configs = new ArrayList<>();
         for (String model : list("ai.eval.models", "claude-haiku-5-5,claude-sonnet-5-5")) {
             for (String effort : list("ai.eval.efforts", "low,medium")) {
-                for (String variant : list("ai.eval.variants", "v1,v2")) {
+                for (String variant : list("ai.eval.variants", AssistPrompts.VERSION)) {
                     configs.add(new Config(model, effort, variant));
                 }
             }
@@ -139,6 +141,77 @@ class AiLiveEvalTest {
         Files.writeString(out.resolve("summary.md"), summary(purposes, configs, outcomes, cold),
                 StandardCharsets.UTF_8);
         assertThat(outcomes).as("some calls answered").anyMatch(o -> o.error() == null);
+    }
+
+    /**
+     * Grades stored answers again with the current checks, without calls: {@code -Dai.eval.regrade=<dir>[,<dir>]}
+     * reads {@code results.jsonl} and {@code cold.jsonl} of earlier runs and writes {@code summary.md} into
+     * {@code ai.eval.out}. Use it after a check is fixed, so every configuration is judged by the same rules.
+     */
+    @Test
+    @EnabledIfSystemProperty(named = "ai.eval.regrade", matches = ".+")
+    void regradeStoredAnswers() throws Exception {
+        List<Outcome> outcomes = new ArrayList<>();
+        List<Outcome> cold = new ArrayList<>();
+        for (String dir : list("ai.eval.regrade", null)) {
+            outcomes.addAll(regrade(Path.of(dir, "results.jsonl")));
+            cold.addAll(regrade(Path.of(dir, "cold.jsonl")));
+        }
+        List<AiPurpose> purposes = EvalSuite.purposes().stream()
+                .filter(p -> outcomes.stream().anyMatch(o -> o.purpose() == p)).toList();
+        List<Config> configs = outcomes.stream().map(Outcome::config).distinct()
+                .sorted(java.util.Comparator.comparing(Config::model).thenComparing(Config::effort)
+                        .thenComparing(Config::variant)).toList();
+        Path out = Path.of(System.getProperty("ai.eval.out", "target/ai-eval"));
+        Files.createDirectories(out);
+        writeResults(out.resolve("results.jsonl"), outcomes);
+        writeResults(out.resolve("cold.jsonl"), cold);
+        Files.writeString(out.resolve("summary.md"), summary(purposes, configs, outcomes, cold),
+                StandardCharsets.UTF_8);
+        assertThat(outcomes).isNotEmpty();
+    }
+
+    private static List<Outcome> regrade(Path file) throws IOException {
+        List<Outcome> outcomes = new ArrayList<>();
+        if (!Files.exists(file)) {
+            return outcomes;
+        }
+        for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+            if (line.isBlank()) {
+                continue;
+            }
+            JsonNode row = JSON.readTree(line);
+            AiPurpose purpose = AiPurpose.valueOf(row.get("purpose").asString());
+            Config config = new Config(row.get("model").asString(), row.get("effort").asString(),
+                    row.get("variant").asString());
+            EvalSuite.EvalCase evalCase = EvalSuite.cases(purpose).stream()
+                    .filter(c -> c.id().equals(row.get("case").asString())).findFirst().orElseThrow();
+            JsonNode stored = row.get("answer");
+            JsonNode answer = stored == null || stored.isNull() ? null : stored;
+            int checks = evalCase.checks().size();
+            List<String> failures = new ArrayList<>();
+            String stop = row.get("stop").asString();
+            if (answer == null) {
+                failures.add("ERROR".equals(stop) ? "call failed" : "stop " + stop);
+            } else {
+                List<String> schema = JsonSchemaCheck.violations(answer, AiEvalSetTest.spec(purpose).schema());
+                if (!schema.isEmpty()) {
+                    failures.add("schema " + schema);
+                }
+                failures.addAll(evalCase.grade(answer));
+            }
+            int failedChecks = answer == null ? checks : Math.min(checks, (int) failures.stream()
+                    .filter(f -> !f.startsWith("schema")).count());
+            JsonNode error = row.get("error");
+            JsonNode servedBy = row.get("servedBy");
+            outcomes.add(new Outcome(purpose, config, evalCase.id(), failures.isEmpty(), checks, failedChecks,
+                    failures, stop, servedBy == null || servedBy.isNull() ? null : servedBy.asString(),
+                    row.get("latencyMs").asLong(), row.get("retries").asInt(), row.get("inputTokens").asLong(),
+                    row.get("cacheWriteTokens").asLong(), row.get("cacheReadTokens").asLong(),
+                    row.get("outputTokens").asLong(), row.get("costUsd").decimalValue(), answer,
+                    error == null || error.isNull() ? null : error.asString()));
+        }
+        return outcomes;
     }
 
     private static Outcome run(AnthropicAiAdapter adapter, AiPriceTable prices, AssistPurposeSpec spec, Config config,
@@ -210,7 +283,9 @@ class AiLiveEvalTest {
             system = spec.system();
             instruction = spec.instruction(json);
         } else {
-            throw new IllegalArgumentException("Unknown prompt variant " + config.variant());
+            // попередня версія у форматі поточної: правила й завдання в системному промпті
+            system = AssistPrompts.system(VARIANTS + config.variant(), spec.purpose());
+            instruction = spec.instruction(json);
         }
         long maxTokens = spec.maxTokens() == null ? 16000 : spec.maxTokens();
         return new AiRequest(spec.purpose(), config.model(), system, List.of(), instruction, spec.schema(), maxTokens,

@@ -18,7 +18,7 @@ import ua.vtc.rozklad.importer.ai.AiPurpose;
 public final class AssistPrompts {
 
     /** The prompt version in production. */
-    public static final String VERSION = "v2";
+    public static final String VERSION = "v3";
     static final String ROOT = "ai-prompts/";
     static final String SHARED = "SYSTEM";
 

@@ -156,8 +156,9 @@ app:
       TEXT_DRAFT:
         model: claude-sonnet-5-5
         effort: low
+      # Sonnet проходить усі випадки, але p95 9,2 с — впритул до 10-секундного очікування core; Haiku — 4,4 с
       PED_COUNCIL_NARRATIVE:
-        model: claude-sonnet-5-5
+        model: claude-haiku-5-5
         effort: low
   import:
     max-file-size: ${IMPORT_MAX_FILE_SIZE:20MB}
