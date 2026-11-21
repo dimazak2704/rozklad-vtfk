@@ -95,8 +95,9 @@ public class JournalAccess {
                 UNION ALL
                 SELECT 'e' || s.version
                 UNION ALL
-                SELECT 'j' || coalesce(js.version::text, '-') || ':' || coalesce((SELECT ds.version::text
-                    FROM discipline_grade_scale ds WHERE ds.discipline_id = g.discipline_id), '-')
+                SELECT 'j' || coalesce((SELECT jset.version FROM journal_setting jset)::text, '-') || ':'
+                    || coalesce((SELECT ds.version::text FROM discipline_grade_scale ds
+                                 WHERE ds.discipline_id = g.discipline_id), '-')
             ) t
             """.formatted(OWNERS_OF_G);
 
@@ -126,7 +127,7 @@ public class JournalAccess {
                         SELECT c.subgroup_number FROM journal_column c
                         WHERE c.gradebook_id = g.id AND c.kind = 'LESSON' AND c.state = 'ACTIVE'
                           AND c.change_id IS NULL AND c.teacher_id = me.id) x) AS own_subgroups,
-                   (coalesce(js.teachers_see_group_journals, false) AND (
+                   (coalesce((SELECT jset.teachers_see_group_journals FROM journal_setting jset), false) AND (
                         EXISTS (SELECT 1 FROM load_item li JOIN load_item_teacher lt ON lt.load_item_id = li.id
                                 WHERE li.semester_id = g.semester_id AND li.group_id = g.group_id
                                   AND lt.teacher_id = me.id)
@@ -137,14 +138,13 @@ public class JournalAccess {
                    g.version AS version, g.grade_scale AS own_scale,
                    (SELECT ds.grade_scale FROM discipline_grade_scale ds WHERE ds.discipline_id = g.discipline_id)
                        AS discipline_scale,
-                   js.default_grade_scale AS college_scale,
+                   (SELECT jset.default_grade_scale FROM journal_setting jset) AS college_scale,
                    (%s) AS stamp
             FROM gradebook g
                      JOIN semester s ON s.id = g.semester_id
                      JOIN student_group sg ON sg.id = g.group_id
                      JOIN discipline d ON d.id = g.discipline_id
                      LEFT JOIN teacher me ON me.account_id = :accountId
-                     LEFT JOIN journal_setting js ON true
             WHERE g.id = :id
             """.formatted(OWNERS_OF_G, STAMP_OF_G);
 

@@ -77,10 +77,9 @@ public class GradeScaleService implements JournalGradeScales {
 
     private static final String SCALES_OF = """
             SELECT g.id AS id, g.grade_scale AS own_scale, ds.grade_scale AS discipline_scale,
-                   js.default_grade_scale AS college_scale
+                   (SELECT jset.default_grade_scale FROM journal_setting jset) AS college_scale
             FROM gradebook g
                      LEFT JOIN discipline_grade_scale ds ON ds.discipline_id = g.discipline_id
-                     LEFT JOIN journal_setting js ON true
             WHERE g.id IN (:ids)
             """;
 

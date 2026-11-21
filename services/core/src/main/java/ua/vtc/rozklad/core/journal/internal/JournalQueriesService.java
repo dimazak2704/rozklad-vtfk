@@ -82,13 +82,13 @@ class JournalQueriesService implements JournalQueries {
                    coalesce(c.slot_date, c.anchor_date) AS day, c.position AS position,
                    e.grade AS grade, e.mark_id AS mark_id, m.average_mode AS average_mode,
                    m.numeric_value AS numeric_value, g.grade_scale AS own_scale,
-                   ds.grade_scale AS discipline_scale, js.default_grade_scale AS college_scale
+                   ds.grade_scale AS discipline_scale,
+                   (SELECT jset.default_grade_scale FROM journal_setting jset) AS college_scale
             FROM journal_entry e
                      JOIN gradebook g ON g.id = e.gradebook_id
                      JOIN journal_column c ON c.id = e.column_id
                      LEFT JOIN journal_mark m ON m.id = e.mark_id
                      LEFT JOIN discipline_grade_scale ds ON ds.discipline_id = g.discipline_id
-                     LEFT JOIN journal_setting js ON true
             WHERE g.group_id = :groupId AND g.semester_id = :semesterId
             ORDER BY e.student_id, g.discipline_id
             """;

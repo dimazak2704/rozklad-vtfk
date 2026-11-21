@@ -132,8 +132,8 @@ public class GradebookReadService {
                    coalesce(col.orphaned, 0) AS orphaned,
                    (SELECT max(e.updated_at) FROM journal_entry e WHERE e.gradebook_id = g.id) AS last_entry,
                    g.grade_scale AS own_scale, ds.grade_scale AS discipline_scale,
-                   js.default_grade_scale AS college_scale,
-                   coalesce(js.teachers_see_group_journals, false) AS group_view
+                   (SELECT jset.default_grade_scale FROM journal_setting jset) AS college_scale,
+                   coalesce((SELECT jset.teachers_see_group_journals FROM journal_setting jset), false) AS group_view
             FROM cand
                      JOIN gradebook g ON g.id = cand.id
                      JOIN student_group sg ON sg.id = g.group_id
@@ -141,7 +141,6 @@ public class GradebookReadService {
                      LEFT JOIN ld ON ld.id = g.id
                      LEFT JOIN col ON col.id = g.id
                      LEFT JOIN discipline_grade_scale ds ON ds.discipline_id = g.discipline_id
-                     LEFT JOIN journal_setting js ON true
             """;
 
     /**
@@ -167,6 +166,16 @@ public class GradebookReadService {
 
     private static final String SEMESTER_CANDIDATES = "SELECT g.id FROM gradebook g WHERE g.semester_id = :semesterId";
     private static final String GROUP_CANDIDATES = SEMESTER_CANDIDATES + " AND g.group_id = :groupId";
+
+    /** The teacher list's statement, for the IT that keeps its plan cost under PostgreSQL's JIT threshold. */
+    public static String teacherListSql() {
+        return LIST.formatted(TEACHER_CANDIDATES);
+    }
+
+    /** The admin's list of a whole semester, for the same IT. */
+    public static String semesterListSql() {
+        return LIST.formatted(SEMESTER_CANDIDATES);
+    }
 
     static final String NOT_TEACHING = "Ви не викладаєте в цій групі в цьому семестрі.";
 
