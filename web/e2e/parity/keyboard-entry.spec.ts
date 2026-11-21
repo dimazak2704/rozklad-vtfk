@@ -47,11 +47,10 @@ test.describe('SP-02 type grades with the keyboard, Tab and Enter move', () => {
     await cellAt(grid, row, col).click();
     await page.keyboard.type('99');
     await page.keyboard.press('Enter');
-    // журнал не приймає 99: панель називає клітинку й межі шкали, у клітинці лишається попереднє
-    const rejected = page.getByRole('alert', { name: 'Зміни не збережено' });
-    await expect(rejected).toBeVisible();
-    await expect(rejected).toContainText('«99»');
-    await expect(rejected).toContainText(/ціле число від 1 до \d+/);
+    // журнал не приймає 99: редактор одразу називає межі шкали журналу (1f-2), на сервер нічого не йде;
+    // Esc скасовує, у клітинці лишається попереднє
+    await expect(page.getByRole('alert').filter({ hasText: /Оцінка в цьому журналі — від 1 до \d+\./ })).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(cellAt(grid, row, col)).toHaveText(before);
   });
 });

@@ -97,7 +97,7 @@ describe('useGradebookBatch (з мок-API)', () => {
     });
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).batchResults).toEqual([
-      { opId: 'hook-2', status: 'REJECTED', problem: { code: 'GRADE_OUT_OF_SCALE', detail: 'Оцінка — ціле число від 1 до 12.' } },
+      { opId: 'hook-2', status: 'REJECTED', problem: { code: 'GRADE_OUT_OF_SCALE', detail: 'Оцінка в цьому журналі — ціле число від 1 до 12.' } },
     ]);
     expect((error as ApiError).message).toBe('Нічого не збережено: частину клітинок записати не можна. Вони позначені в журналі.');
     expect(client.getQueryData<GradebookDto>(qk.gradebook.detail(id))?.entries).toEqual(before?.entries);

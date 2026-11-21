@@ -4,17 +4,20 @@
  * тож усе це перевіряють звичайні модульні тести.
  */
 import type {
+  ColumnColour,
   GradebookColorToken,
   GradebookColumnDto,
   GradebookColumnKind,
   GradebookDto,
   GradebookEntryDto,
   GradebookLabelDto,
+  GradebookLessonLogDto,
   GradebookMarkDto,
   GradebookRole,
   GradebookStudentDto,
   GradebookSubgroupSpan,
   GradebookSummaryDto,
+  GradeScale,
   IsoDate,
   StudentRef,
   Uuid,
@@ -29,6 +32,7 @@ export const ROLE_LABEL: Record<GradebookRole, string> = {
   SUBSTITUTE: 'Заміна',
   CURATOR: 'Куратор',
   ADMIN: 'Адміністратор',
+  VIEWER: 'Перегляд',
 };
 
 /** Тон бейджа ролі: заміна — бурштин, як заміни в розкладі; решта тихі. */
@@ -37,7 +41,116 @@ export const ROLE_TONE: Record<GradebookRole, 'neutral' | 'change' | 'room'> = {
   SUBSTITUTE: 'change',
   CURATOR: 'room',
   ADMIN: 'neutral',
+  VIEWER: 'room',
 };
+
+/** Ролі, що лише дивляться журнал: куратор і викладач групи з іншої дисципліни (D-F2). */
+export const isReadOnlyRole = (role: GradebookRole | undefined): boolean => role === 'CURATOR' || role === 'VIEWER';
+
+/** Невідома серверу роль (новіший бекенд) не ламає бейдж: показуємо «Перегляд». */
+export const roleLabel = (role: GradebookRole): string => ROLE_LABEL[role] ?? ROLE_LABEL.VIEWER;
+export const roleTone = (role: GradebookRole): 'neutral' | 'change' | 'room' => ROLE_TONE[role] ?? 'room';
+
+// ───────────────────────── Шкала оцінок (D-F1) ─────────────────────────
+
+export interface GradeScaleRange {
+  scale: GradeScale;
+  min: number;
+  max: number;
+}
+
+export const GRADE_SCALES: Readonly<Record<GradeScale, GradeScaleRange>> = {
+  FIVE: { scale: 'FIVE', min: 1, max: 5 },
+  TWELVE: { scale: 'TWELVE', min: 1, max: 12 },
+  HUNDRED: { scale: 'HUNDRED', min: 0, max: 100 },
+};
+
+/**
+ * Шкала журналу: з журналу, інакше з рядка списку. null — сервер шкали не віддав (старіший бекенд): тоді межі
+ * перевіряє лише сервер, а клієнт не вигадує їх.
+ */
+export function gradeScaleOf(gradebook: Pick<GradebookDto, 'gradeScale' | 'gradebook'>): GradeScaleRange | null {
+  const scale = gradebook.gradeScale ?? gradebook.gradebook.gradeScale;
+  return scale ? (GRADE_SCALES[scale] ?? null) : null;
+}
+
+/** «1–12» — у шапці журналу й у підказці редактора. */
+export const scaleText = (range: GradeScaleRange): string => `${range.min}–${range.max}`;
+
+/** Чому оцінка не входить у шкалу журналу (null — входить або шкала невідома). */
+export function gradeOutOfScale(grade: number | null | undefined, range: GradeScaleRange | null): string | null {
+  if (grade === null || grade === undefined || !range) return null;
+  if (Number.isInteger(grade) && grade >= range.min && grade <= range.max) return null;
+  return `Оцінка в цьому журналі — від ${range.min} до ${range.max}.`;
+}
+
+// ───────────────────────── Колір стовпця ─────────────────────────
+
+/** Палітра кольорів стовпця в порядку вибору (як рядок кольорів у Sheets). */
+export const COLUMN_COLOURS: readonly ColumnColour[] = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'violet', 'pink'];
+
+export const COLUMN_COLOUR_LABEL: Readonly<Record<ColumnColour, string>> = {
+  red: 'Червоний',
+  orange: 'Помаранчевий',
+  yellow: 'Жовтий',
+  green: 'Зелений',
+  teal: 'Бірюзовий',
+  blue: 'Синій',
+  violet: 'Фіолетовий',
+  pink: 'Рожевий',
+};
+
+/** Пояснення кольору в легенді — не довше за це (як `colourMeaning` на сервері). */
+export const COLOUR_MEANING_MAX = 100;
+
+/** Колір стовпця, який сітка вміє малювати; невідома назва (новіша палітра сервера) — як без кольору. */
+export function columnColour(column: Pick<GradebookColumnDto, 'colour'>): ColumnColour | null {
+  const colour = column.colour ?? null;
+  return colour && (COLUMN_COLOURS as readonly string[]).includes(colour) ? colour : null;
+}
+
+export interface ColourLegendItem {
+  colour: ColumnColour;
+  /** Різні пояснення цього кольору (зазвичай одне). */
+  meanings: string[];
+}
+
+/**
+ * Кольори стовпців для легенди: лише ті, яким викладач дав пояснення (колір без пояснення — просто заливка,
+ * як у Sheets), у порядку палітри.
+ */
+export function colourLegendOf(columns: readonly GradebookColumnDto[]): ColourLegendItem[] {
+  const meanings = new Map<ColumnColour, Set<string>>();
+  for (const column of columns) {
+    const colour = columnColour(column);
+    const meaning = column.colourMeaning?.trim();
+    if (!colour || !meaning) continue;
+    const set = meanings.get(colour) ?? new Set<string>();
+    set.add(meaning);
+    meanings.set(colour, set);
+  }
+  return COLUMN_COLOURS.filter((colour) => meanings.has(colour)).map((colour) => ({ colour, meanings: [...(meanings.get(colour) ?? [])] }));
+}
+
+/** Пояснення, яке цей колір уже має в журналі (щоб не набирати його вдруге для наступного стовпця). */
+export function knownColourMeaning(columns: readonly GradebookColumnDto[], colour: ColumnColour): string | null {
+  for (const column of columns) if (columnColour(column) === colour && column.colourMeaning?.trim()) return column.colourMeaning.trim();
+  return null;
+}
+
+// ───────────────────────── Тема пари (D-F3) ─────────────────────────
+
+/** Найдовша тема пари (`lesson_log.topic`). */
+export const TOPIC_MAX = 500;
+
+/** Тема пари: вільний текст, інакше коротка тема з плану (2-1a). */
+export function lessonTopic(log: Pick<GradebookLessonLogDto, 'topic' | 'topicShort'> | undefined): string | null {
+  const topic = log?.topic?.trim() || log?.topicShort?.trim();
+  return topic ? topic : null;
+}
+
+/** Тему має лише пара (LESSON), і змінює її той, хто може писати в стовпець, поки пара в розкладі. */
+export const topicEditable = (column: GradebookColumnDto): boolean => column.kind === 'LESSON' && column.writable && column.state === 'ACTIVE';
 
 export const COLUMN_KIND_LABEL: Record<GradebookColumnKind, string> = {
   LESSON: 'Пара',
@@ -56,6 +169,7 @@ export const READ_ONLY_REASON_TEXT: Readonly<Record<string, string>> = {
   READ_ONLY_ROLE: 'Цей стовпець ви можете лише переглядати.',
   SUBSTITUTE_EXPIRED: 'Строк, коли заміна може вносити оцінки, минув.',
   COLUMN_HIDDEN: 'Стовпець приховано.',
+  SUBGROUP_NOT_OWNED: 'Це пара іншої підгрупи: оцінки ставить її викладач.',
 };
 
 /** Колір довідника → клас тексту (`bg-current` на позначці бере той самий колір). */
@@ -238,6 +352,8 @@ export function columnTitle(column: GradebookColumnDto): string {
 export interface GradebookLegend {
   marks: GradebookMarkDto[];
   labels: GradebookLabelDto[];
+  /** Кольори стовпців з поясненням (порожньо — легенда кольорів не потрібна). */
+  colours?: ColourLegendItem[];
 }
 
 /** Позначки й мітки, які справді є на екрані (у клітинках, стовпцях і студентів), у порядку довідника. */
@@ -257,6 +373,7 @@ export function legendOf(gradebook: GradebookDto, columns: readonly GradebookCol
   return {
     marks: gradebook.marks.filter((mark) => markIds.has(mark.id)).sort(byPosition),
     labels: gradebook.labels.filter((label) => labelIds.has(label.id)).sort(byPosition),
+    colours: colourLegendOf(columns),
   };
 }
 

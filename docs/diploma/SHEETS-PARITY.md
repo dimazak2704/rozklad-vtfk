@@ -29,6 +29,11 @@ line (never renumber); an item that moves to another lane keeps its id.
 | SP-17 | Semester final formula | 3-1b | `parity/finals.spec.ts` | [ ] |
 | SP-18 | Lock the sheet after the session | 3-1b | `parity/lock.spec.ts` | [ ] |
 | SP-19 | Bring an old Sheets journal in | 3-5b (Later) | `parity/sheets-import.spec.ts` | [ ] |
+| SP-20 | The active cell is obvious (frame, row and column lit), double-click edits, the sheet's grade scale guides typing | 1f-2 | `parity/active-cell.spec.ts` | [ ] |
+| SP-21 | A cell comment reads like a note: corner mark, shown on hover, focus or long press, with author and time | 1f-2 | `parity/cell-notes.spec.ts` | [ ] |
+| SP-22 | Fill a whole column with a colour; the legend says what the colour means | 1f-2 | `parity/column-colour.spec.ts` | [ ] |
+| SP-23 | The topic of a pair lives in its column header (tooltip, details, edit) | 1f-2 | `parity/pair-topic.spec.ts` | [ ] |
+| SP-24 | Look at the group's other sheets, read only | 1f-2 | `parity/group-sheets.spec.ts` | [ ] |
 
 Notes:
 
@@ -36,4 +41,7 @@ Notes:
 - SP-15 is read-only: the per-group XLSX (J-07) opens in Google Sheets with a frozen header, a legend and real
   numbers; there is no live two-way sync.
 - SP-19 is a Later lane (3-5b); in MVP-only mode it stays unticked.
+- SP-20…SP-24 come from the owner's feedback of 2026-11-20 (`OWNER-FEEDBACK-2026-11-20.md`, wave 1f). SP-02's
+  out-of-scale case now stops in the editor (the sheet's scale is known to the client) instead of a server refusal.
+  SP-14 (editing comments, 2-1b) stays separate from SP-21 (reading them as notes).
 - Specs use synthetic data from the MSW mocks (Vite) or the diploma seed (stand); never a real college journal.

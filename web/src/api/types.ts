@@ -2163,8 +2163,23 @@ export interface GradebookSubgroupsRequest {
   reason?: Nullable<string>;
 }
 
-/** Хто я в журналі (§11.2): власник, заміна на своїй парі, куратор (лише читання), адміністратор. */
-export type GradebookRole = 'OWNER' | 'SUBSTITUTE' | 'CURATOR' | 'ADMIN';
+/**
+ * Хто я в журналі (§11.2): власник, заміна на своїй парі, куратор (лише читання), адміністратор; VIEWER — викладач
+ * групи, який дивиться журнал іншої дисципліни (OWNER-FEEDBACK D-F2, лише читання).
+ */
+export type GradebookRole = 'OWNER' | 'SUBSTITUTE' | 'CURATOR' | 'ADMIN' | 'VIEWER';
+
+/**
+ * Шкала оцінок журналу (OWNER-FEEDBACK D-F1): FIVE — 1–5, TWELVE — 1–12, HUNDRED — 0–100. Типова — коледжу, далі
+ * дисципліни, далі журналу. Середні, КП і підсумки — у шкалі журналу.
+ */
+export type GradeScale = 'FIVE' | 'TWELVE' | 'HUNDRED';
+
+/**
+ * Колір стовпця, як заливка стовпця в Sheets (OWNER-FEEDBACK §3, lane 1f-1: `journal_column.colour`): одна з восьми назв палітри
+ * дизайн-системи, не hex. Тон кольору — у `components/gradebook/column-colours.css`.
+ */
+export type ColumnColour = 'red' | 'orange' | 'yellow' | 'green' | 'teal' | 'blue' | 'violet' | 'pink';
 
 /** Вид стовпця: LESSON — з пари розкладу; решта — власні стовпці викладача. */
 export type GradebookColumnKind = 'LESSON' | 'CONTROL_PERIOD' | 'MODULE' | 'CONTROL' | 'LAB' | 'COURSE_PROJECT' | 'OTHER';
@@ -2206,6 +2221,8 @@ export interface GradebookSummaryDto {
   orphanedCount: number;
   lastEntryAt: Nullable<IsoInstant>;
   revision: number;
+  /** Шкала журналу (D-F1). Відсутня — сервер ще не віддає шкалу: межі перевіряє лише він. */
+  gradeScale?: GradeScale;
 }
 
 /** Період у підгрупі студента всередині журналу. */
@@ -2283,6 +2300,10 @@ export interface GradebookColumnDto {
   readOnlyReason: Nullable<string>;
   entryCount: number;
   version: number;
+  /** Колір стовпця (заливка шапки й клітинок); null чи відсутній — без кольору. Невідома назва не малюється. */
+  colour?: Nullable<ColumnColour>;
+  /** Що означає колір — для легенди (≤ 100 символів); null — колір без пояснення в легенді. */
+  colourMeaning?: Nullable<string>;
 }
 
 /** Клітинка (розріджено: лише заповнені). Оцінка й позначка можуть стояти разом («5 в»). */
@@ -2350,9 +2371,13 @@ export interface GradebookStudentLabelDto {
   version: number;
 }
 
-/** Запис про пару: тема, вид, години (редагування — фаза 1b; у журналі вже читається). */
+/**
+ * Запис про пару (`lesson_log`): тема, вид, години. `topic` — вільний текст теми пари (≤ 500, D-F3), його пише
+ * PUT /api/me/journal/columns/{columnId}/log; `topicShort`/`topicFull` — поля плану тем (2-1a), поки порожні.
+ */
 export interface GradebookLessonLogDto {
   columnId: Uuid;
+  topic?: Nullable<string>;
   topicShort: Nullable<string>;
   topicFull: Nullable<string>;
   kind: Nullable<LessonKind>;
@@ -2380,6 +2405,29 @@ export interface GradebookDto {
   revision: number;
   /** Академічних годин в одній парі (для годин пропусків у підсумку рядка). */
   hoursPerPair: number;
+  /** Шкала журналу (D-F1); якщо її немає тут — з `gradebook.gradeScale`. */
+  gradeScale?: GradeScale;
+}
+
+/**
+ * PUT /api/me/journal/columns/{columnId}/log — тема пари (D-F3). `version` — версія запису, яку бачив клієнт;
+ * null — запису ще не було. Застаріла версія → 409. Порожня тема (null) прибирає її. `reason` — для ADMIN.
+ */
+export interface GradebookLessonLogRequest {
+  topic: Nullable<string>;
+  version: Nullable<number>;
+  reason?: Nullable<string>;
+}
+
+/**
+ * PUT /api/me/journal/gradebooks/{id}/columns/{columnId} лише з кольором (будь-який вид стовпця, і LESSON):
+ * інші поля стовпця не змінюються. `version` — версія стовпця (застаріла → 409), `reason` — для ADMIN.
+ */
+export interface GradebookColumnColourRequest {
+  colour: Nullable<ColumnColour>;
+  colourMeaning: Nullable<string>;
+  version: number;
+  reason?: Nullable<string>;
 }
 
 /**
