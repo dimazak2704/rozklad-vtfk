@@ -446,3 +446,22 @@ run the jar with `SERVER_PORT=18083 DB_NAME=importer_<name>` and a key from `.en
 - `GET /api/import/ai/usage` adds `mode`, `provider` and today's `purposes[]` (for the admin page `/admin/ai`).
 - Timeout: core reads for 10 s and the importer's interactive client gives up after 10 s too; if live calls time out
   on a stand, lower `AI_INTERACTIVE_TIMEOUT` (for example `8s`).
+
+## 12. Diploma (wave 1f): models and prompts per purpose (D-F4)
+
+- `app.ai.purposes.<PURPOSE>.{model, effort, max-tokens}` (validated at start) override the purpose spec, which
+  overrides `app.ai.model-text`/`effort-text`. The eval (`docs/diploma/AI-EVAL.md`) picked Haiku 5.5 at effort low for
+  `STUDENT_LIST_LAYOUT`, `PROGRAM_TOPICS`, `SHEETS_COLUMN_ALIGN` and `PED_COUNCIL_NARRATIVE`, Sonnet 5.5 at effort low
+  for `NL_QUERY`, `REPORT_INTENT`, `GROUP_SUMMARY`, `TEXT_DRAFT`. Coursework import purposes keep their models.
+- Assist prompts are files `src/main/resources/ai-prompts/v3/{SYSTEM,<PURPOSE>}.md` (`AssistPrompts.VERSION`); the
+  shared rules plus the task form one stable system block with `cache_control`, the masked input alone is the user
+  message (`<input>…</input>`). A missing prompt file stops the start.
+- `AnthropicAiAdapter` uses the beta Messages endpoint: `fallbacks: "default"` with beta
+  `server-side-fallback-2026-07-01` only for `app.ai.server-fallback-models` (Sonnet 5.5, Opus 5.5); only text after
+  the last fallback block is read; every billed attempt comes from `usage.iterations` and is priced at its own model
+  (`AiPriceTable`: cache writes ×1.25, reads ×0.1); stop reasons other than `end_turn`, `stop_sequence`, `refusal`,
+  `max_tokens` are `UNEXPECTED` (recorded INVALID). No prefill, no forced `tool_choice`, adaptive thinking.
+- Eval: 47 masked cases in `src/test/resources/ai-eval/cases`; `AiEvalSetTest` runs them on the fake provider in CI,
+  `AiLiveEvalTest` with `-Dai.live=true` on the real API (`-Dai.eval.regrade` regrades stored answers at no cost).
+- The first call of a purpose with a new output schema can take up to ~8 s (grammar compilation, cached by the API
+  for about a day); core's `app.assist.timeout` is 10 s.

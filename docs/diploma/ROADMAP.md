@@ -424,7 +424,7 @@ takes the next free number of **its module's** range and states it in the handof
 |---|---|---|
 | core `calendar` (diploma edit, top of calendar range) | `V1_290–V1_299` | `V1_290__calendar_control_period_kind` (1-1a) |
 | core `contingent` | `V2_100–V2_199` (V2_100–V2_101 used) | `V2_102__contingent_student_claim` (1-3b), `V2_103__contingent_student_search_index` (3-6a, btree prefix index only, no `pg_trgm`) |
-| core `journal` | `V2_200–V2_299` (V2_200–V2_204 used; V2_204 = `journal_entry_last_change_index` from the phase-1a fix) | `V2_210__journal_analytics_index` (0b-1, only if EXPLAIN needs it), `V2_205__journal_control_period` (1-1a), `V2_206__journal_topic_plan_lesson_log` (2-1a), `V2_207__journal_visibility_and_sources` (1-9), `V2_208__journal_finals_and_lock` (3-1a), `V2_209__journal_debt` (3-1a) |
+| core `journal` | `V2_200–V2_299` (V2_200–V2_204 used; V2_204 = `journal_entry_last_change_index` from the phase-1a fix) | `V2_210__journal_analytics_index` (0b-1, only if EXPLAIN needs it), `V2_211`–`V2_215` (1f-1 and Integration 1f: grade scale, column colour, `lesson_log`, group view, colour meaning), `V2_205__journal_control_period` (1-1a), `V2_206__journal_topic_plan_lesson_log` (2-1a: **ALTERs** `lesson_log` from `V2_213`, never creates it), `V2_207__journal_visibility_and_sources` (1-9), `V2_208__journal_finals_and_lock` (3-1a), `V2_209__journal_debt` (3-1a) |
 | core `rating` | `V2_300–V2_399` | `V2_300__rating_scheme`, `V2_301__rating_coefficient` (1-7a), `V2_302__rating_snapshot` (4-1a), `V2_303__rating_extra` (3-2a) |
 | core `curator` | `V2_400–V2_499` | `V2_400__curator_excuse`, `V2_401__curator_rule_set` (1-5a), `V2_402__curator_note` (2-5a), `V2_403__curator_alert` (3-3a) |
 | core `cabinet` | `V2_500–V2_599` | `V2_500__cabinet_seen_and_feed_token` (2-3b) |
@@ -1612,7 +1612,7 @@ monitoring of the new modules), a department-head role (approval workflows).
 
 | # | Decision | Reversal cost |
 |---|---|---|
-| DEC-01 | VTC grades on 5 points: the stand sets `app.journal.grade-max=5` (min 1; «на» = 0); code default stays 12; rating divides by `scheme.gradeScaleMax`. | config |
+| DEC-01 | Superseded by D-F1 (OWNER-FEEDBACK-2026-11-20): a scale per gradebook (FIVE 1–5, TWELVE 1–12, HUNDRED 0–100) from the gradebook, else the discipline default, else the college default (FIVE); `app.journal.grade-max` is only the system's upper bound (code default 100, the stand 100); «на» = 0; the rating converts 12- and 100-point grades to 5 points by the table in the journal settings (`JournalGradeScales.ratingConversion()`). | config |
 | DEC-02 | Rosters and Sheets journals are parsed in core; importer sees only masked structure or headers and holds no student data. | medium |
 | DEC-03 | Finals, lock and debts belong to `journal`; others read them through `JournalFinals`, `JournalDebts`, `JournalQueries`, `StudentJournalQueries`. | medium |
 | DEC-04 | The in-app inbox lives in notification; core relays `inbox.changed` over SSE; 60 s polling + on-focus fallback. | medium |
@@ -1658,7 +1658,8 @@ monitoring of the new modules), a department-head role (approval workflows).
 
 ## 11. Questions only the college can answer (defaults in §10 apply meanwhile)
 
-1. Grade scale for current grades and finals (5 or 12 points)? Is a conversion table needed?
+1. Grade scale for current grades and finals (5 or 12 points)? Is a conversion table needed? (D-F1: per gradebook; the
+   12→5 table defaults to 1–3 → 2, 4–6 → 3, 7–9 → 4, 10–12 → 5 and is a setting the college confirms.)
 2. КП bounds this year; do they differ by course; is a КП grade mandatory; what is shown below N grades?
 3. The semester final rule (КП average? weights with modules and the exam?) and rounding; how «зар/незар» is recorded.
 4. Is there an excused-absence mark (з, зк, нп) or only certificates? Which documents count, and who records them?

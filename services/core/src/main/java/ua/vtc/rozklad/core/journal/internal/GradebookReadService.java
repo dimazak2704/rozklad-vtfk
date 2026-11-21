@@ -441,7 +441,8 @@ public class GradebookReadService {
                 slot.map(BellTimes.Slot::startsAt).orElse(null), slot.map(BellTimes.Slot::endsAt).orElse(null),
                 column.getTitle(), column.getShortTitle(), column.getPosition(), snapshot, movedFrom,
                 column.getLabelId(), column.isCountsInAverage(), reason == null, reason,
-                entryCounts.getOrDefault(column.getId(), 0), column.getVersion(), column.getColour());
+                entryCounts.getOrDefault(column.getId(), 0), column.getVersion(), column.getColour(),
+                column.getColourMeaning());
     }
 
     private static List<GradebookStudentDto> students(List<GroupMember> members, Map<UUID, StudentStatus> statuses,

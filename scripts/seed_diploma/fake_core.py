@@ -4,8 +4,10 @@ It keeps the rules the seed relies on, as core implements them: paged student se
 and e-mail; status on a date derived from membership spans (EXPEL/LEAVE end the span the day before); the default
 subgroup assignment only for members; group PUT with optimistic ``version``; the account link with ``version`` and
 the 409/422 cases of lane 0b-2b; gradebook columns writable only from their date on; batch ops with ``opId``
-dedup, ``baseVersion: null`` conflicts and the reason required for ADMIN. Every write is recorded in ``writes`` so a
-test can assert that a second run writes nothing.
+dedup, ``baseVersion: null`` conflicts and the reason required for ADMIN; wave 1f: the pair topic PUT with the row
+``version``, the colour-only column PUT with the column ``version`` and the discipline default scale (stored rows
+only, pinning counted for gradebooks with grades). Every write is recorded in ``writes`` so a test can assert that a
+second run writes nothing.
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ STUDENT_ACCOUNTS = {"STUDENT1": "a0000000-0000-4000-8000-000000000101",
 STAFF_ACCOUNT = "a0000000-0000-4000-8000-000000000001"
 ASSIST_PURPOSES = ("STUDENT_LIST_LAYOUT", "PROGRAM_TOPICS", "SHEETS_COLUMN_ALIGN", "NL_QUERY", "REPORT_INTENT",
                    "GROUP_SUMMARY", "TEXT_DRAFT", "PED_COUNCIL_NARRATIVE")
+DISCIPLINES = (("СТП", "PRACTICE", False), ("НДКС", "LECTURE", False), ("Ін. мова", "PRACTICE", True))
 ASSIST_DEFAULT_ON = {"STUDENT_LIST_LAYOUT", "PROGRAM_TOPICS", "SHEETS_COLUMN_ALIGN", "REPORT_INTENT"}
 
 
@@ -76,7 +79,8 @@ class FakeCore:
     """``get``/``post``/``put`` like ``seed_demo.Client``; ``account(key)`` gives the client of a demo account."""
 
     def __init__(self, today: date = TODAY, groups: tuple[str, ...] = ("4КІ1", "4КІ2", "3КІ1", "1КІ1"),
-                 lessons_per_day: int = 2, split_discipline: bool = True):
+                 lessons_per_day: int = 2, split_discipline: bool = True,
+                 disciplines: tuple[tuple[str, str, bool], ...] = DISCIPLINES):
         self.today = today
         self.semester = {"id": _id(), "name": "I семестр 2026/2027", "startsOn": SEMESTER_START.isoformat(),
                          "endsOn": SEMESTER_END.isoformat(), "active": True}
@@ -93,6 +97,9 @@ class FakeCore:
         self.gradebooks_created = False
         self.lessons_per_day = lessons_per_day
         self.split_discipline = split_discipline
+        self.disciplines = disciplines
+        self.discipline_ids = {name: _id() for name, _, _ in disciplines}
+        self.discipline_scales: dict[str, dict] = {}         # discipline id -> stored default row
         self.entries: dict[tuple[str, str, str], dict] = {}   # (gradebook, column, student) -> entry
         self.ops: set[str] = set()
         self.writes: list[tuple[str, str]] = []
@@ -169,6 +176,10 @@ class FakeCore:
             (("GET", "/api/admin/journal/gradebooks"), self._list_gradebooks),
             (("GET", f"/api/me/journal/gradebooks/{uid}"), self._read_gradebook),
             (("POST", f"/api/me/journal/gradebooks/{uid}/entries/batch"), self._batch),
+            (("PUT", f"/api/me/journal/gradebooks/{uid}/columns/{uid}"), self._paint_column),
+            (("PUT", f"/api/me/journal/columns/{uid}/log"), self._write_topic),
+            (("GET", "/api/admin/journal/discipline-grade-scales"), self._discipline_scales),
+            (("PUT", f"/api/admin/journal/discipline-grade-scales/{uid}"), self._set_discipline_scale),
             (("GET", "/api/admin/assist/purposes"), self._assist_purposes),
             (("PUT", "/api/admin/assist/purposes"), self._update_assist_purposes),
         )
@@ -326,11 +337,11 @@ class FakeCore:
             if group["code"] in self.groups_without_gradebooks or any(
                     g["groupId"] == group["id"] for g in self.gradebooks.values()):
                 continue
-            for discipline, kind, split in (("СТП", "PRACTICE", False), ("НДКС", "LECTURE", False),
-                                            ("Ін. мова", "PRACTICE", self.split_discipline)):
+            for discipline, kind, split in self.disciplines:
                 gradebook_id = _id()
                 self.gradebooks[gradebook_id] = {"id": gradebook_id, "groupId": group["id"],
-                                                 "discipline": discipline, "columns": self._columns(kind, split)}
+                                                 "discipline": discipline, "log": {},
+                                                 "columns": self._columns(kind, split and self.split_discipline)}
                 created += 1
         return {"semesterId": semester_id, "gradebooks": len(self.gradebooks), "sync": {"created": created}}
 
@@ -343,7 +354,8 @@ class FakeCore:
                 for pair in range(1, self.lessons_per_day + 1):
                     for subgroup in ((1, 2) if split else (0,)):
                         columns.append({"id": _id(), "kind": "LESSON", "state": "ACTIVE", "date": day.isoformat(),
-                                        "pair": pair, "subgroupNumber": subgroup, "lesson": {"lessonKind": kind}})
+                                        "pair": pair, "subgroupNumber": subgroup, "lesson": {"lessonKind": kind},
+                                        "version": 0, "colour": None, "colourMeaning": None})
             day += timedelta(days=1)
         # an orphaned pair and an own column: the seed never writes them
         columns.append({"id": _id(), "kind": "LESSON", "state": "ORPHANED", "date": SEMESTER_START.isoformat(),
@@ -353,8 +365,9 @@ class FakeCore:
         return columns
 
     def _list_gradebooks(self, query, body):
-        return [{"id": g["id"], "discipline": {"shortName": g["discipline"]}}
-                for g in self.gradebooks.values() if g["groupId"] == query.get("groupId")]
+        return [{"id": g["id"], "discipline": {"id": self.discipline_ids[g["discipline"]], "name": g["discipline"],
+                                               "shortName": g["discipline"]}}
+                for g in self.gradebooks.values() if query.get("groupId") in (None, g["groupId"])]
 
     def _subgroup_periods(self, student: Student) -> list[dict]:
         return [{"number": row["subgroupNumber"], "validFrom": row["validFrom"], "validTo": row["validTo"]}
@@ -372,7 +385,68 @@ class FakeCore:
                                               for span in s.spans if span.group_id == gradebook["groupId"]],
                               "subgroups": self._subgroup_periods(s)} for s in members],
                 "columns": columns,
+                "log": [dict(item) for item in gradebook["log"].values()],
                 "entries": [dict(entry) for key, entry in self.entries.items() if key[0] == gradebook_id]}
+
+    # ------------------------------------------------------------------ wave 1f: topic, colour, scale
+    def _column_anywhere(self, column_id: str) -> tuple[dict, dict]:
+        for gradebook in self.gradebooks.values():
+            for column in gradebook["columns"]:
+                if column["id"] == column_id:
+                    return gradebook, column
+        self._fail(404)
+
+    def _write_topic(self, column_id, query, body):
+        gradebook, column = self._column_anywhere(column_id)
+        if column["kind"] != "LESSON":
+            self._fail(422, "COLUMN_NOT_LESSON")
+        if not (body.get("reason") or "").strip():
+            self._fail(400, "REASON_REQUIRED")
+        current = gradebook["log"].get(column_id)
+        if body.get("version") != (None if current is None else current["version"]):
+            self._fail(409, "stale-data")
+        if len(body.get("topic") or "") > 500:
+            self._fail(400)
+        item = {"columnId": column_id, "topic": (body.get("topic") or "").strip() or None,
+                "version": 0 if current is None else current["version"] + 1}
+        gradebook["log"][column_id] = item
+        return item
+
+    def _paint_column(self, gradebook_id, column_id, query, body):
+        gradebook = self.gradebooks.get(gradebook_id) or self._fail(404)
+        column = next((c for c in gradebook["columns"] if c["id"] == column_id), None) or self._fail(404)
+        if not (body.get("reason") or "").strip():
+            self._fail(400, "REASON_REQUIRED")
+        if body.get("kind") != column["kind"] or any(key in body for key in ("title", "date", "subgroupNumber")):
+            self._fail(400)
+        if body.get("version") != column["version"]:
+            self._fail(409, "stale-data")
+        if body.get("colour") is not None:
+            column["colour"] = body["colour"] or None
+        if body.get("colourMeaning") is not None:
+            column["colourMeaning"] = body["colourMeaning"] or None
+        if column["colour"] is None:
+            column["colourMeaning"] = None
+        column["version"] += 1
+        return dict(column)
+
+    def _discipline_scales(self, query, body):
+        names = {value: key for key, value in self.discipline_ids.items()}
+        return [dict(row, discipline={"id": discipline_id, "name": names[discipline_id]})
+                for discipline_id, row in self.discipline_scales.items()]
+
+    def _set_discipline_scale(self, discipline_id, query, body):
+        name = next((key for key, value in self.discipline_ids.items() if value == discipline_id), None)
+        if name is None:
+            self._fail(404)
+        current = self.discipline_scales.get(discipline_id)
+        if body.get("version") != (None if current is None else current["version"]):
+            self._fail(409, "stale-data")
+        graded = {key[0] for key, entry in self.entries.items() if entry.get("grade") is not None}
+        pinned = sum(1 for g in self.gradebooks.values() if g["discipline"] == name and g["id"] in graded)
+        row = {"gradeScale": body.get("gradeScale"), "version": 0 if current is None else current["version"] + 1}
+        self.discipline_scales[discipline_id] = row
+        return dict(row, discipline={"id": discipline_id, "name": name}, pinnedGradebooks=pinned)
 
     def _writable(self, column: dict) -> bool:
         return column["state"] == "ACTIVE" and date.fromisoformat(column["date"]) <= self.today

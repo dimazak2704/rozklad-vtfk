@@ -93,13 +93,13 @@ public final class GradebookDtos {
      * A column. {@code writable}/{@code readOnlyReason}: whether the caller may write it now ({@code
      * PAIR_NOT_STARTED}, {@code COLUMN_ORPHANED}, {@code COLUMN_HIDDEN}, {@code READ_ONLY_ROLE},
      * {@code SUBSTITUTE_EXPIRED}, {@code OTHER_SUBGROUP}). {@code colour}: the palette token tinting the whole column
-     * ({@code null}: none).
+     * ({@code null}: none); {@code colourMeaning}: what it means, for the legend ({@code null}: not explained).
      */
     public record GradebookColumnDto(UUID id, ColumnKind kind, ColumnState state, int subgroupNumber, LocalDate date,
                                      Integer pair, LocalTime startsAt, LocalTime endsAt, String title,
                                      String shortTitle, int position, LessonSnapshotDto lesson, SlotDto movedFrom,
                                      UUID labelId, boolean countsInAverage, boolean writable, String readOnlyReason,
-                                     int entryCount, long version, String colour) {
+                                     int entryCount, long version, String colour, String colourMeaning) {
     }
 
     /** A cell; {@code updatedBy}: who changed it last («Кренцін М.Д.», «Адміністратор»). */
@@ -342,9 +342,10 @@ public final class GradebookDtos {
 
     /**
      * An own column, or the colour of any column. Own columns (not LESSON) need {@code title} and {@code date}; a
-     * LESSON column (PUT only) changes only its {@code colour} and needs {@code version}. {@code colour}: a palette
-     * token; absent ({@code null}) keeps the colour, blank removes it. {@code version} on PUT; {@code reason}
-     * required for ADMIN.
+     * PUT that carries none of the descriptive fields (title, short title, date, subgroup, label, counts in average)
+     * changes only the colour, for any kind; a LESSON column accepts only that. {@code colour}: a palette token;
+     * absent ({@code null}) keeps the colour, blank removes it together with its meaning. {@code colourMeaning}: the
+     * legend text; absent keeps it, blank removes it. {@code version} on PUT; {@code reason} required for ADMIN.
      */
     public record ColumnRequest(
             @NotNull ColumnKind kind,
@@ -356,7 +357,9 @@ public final class GradebookDtos {
             Boolean countsInAverage,
             Long version,
             @Size(max = 500) String reason,
-            @Size(max = 16) String colour) {
+            @Size(max = 16) String colour,
+            @Size(max = ColumnColours.MEANING_MAX, message = "Пояснення кольору — не більше 100 символів.")
+            String colourMeaning) {
     }
 
     /** One audit row (newest first). {@code before}/{@code after}: cell values, a slot (MOVE) or a configuration. */

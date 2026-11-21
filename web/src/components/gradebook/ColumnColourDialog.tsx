@@ -45,7 +45,7 @@ export function ColumnColourDialog({ gradebookId, column, columns, reason, onClo
     try {
       await save.mutateAsync({
         columnId: column.id,
-        body: { colour, colourMeaning: colour ? meaning.trim() || null : null, version: column.version, reason },
+        body: { kind: column.kind, colour: colour ?? '', colourMeaning: colour ? meaning.trim() : '', version: column.version, reason },
       });
       notify.success(colour ? `Стовпець «${columnTitle(column)}»: ${COLUMN_COLOUR_LABEL[colour].toLowerCase()}` : `Колір стовпця «${columnTitle(column)}» прибрано`);
       onClose();

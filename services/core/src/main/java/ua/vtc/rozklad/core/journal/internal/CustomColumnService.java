@@ -80,7 +80,7 @@ public class CustomColumnService {
         JournalColumn column = JournalColumn.custom(gradebookId, request.kind(), subgroup(request),
                 request.date(), position);
         describe(column, request, position);
-        paint(column, request.colour());
+        paint(column, request);
         columns.saveAndFlush(column);
         audit.write(gradebookId, AuditOp.CONFIG, access.actor(), access.accountId(), row -> row
                 .cell(column.getId(), null, null).change(null, describe(column)).reason(reason));
@@ -94,8 +94,8 @@ public class CustomColumnService {
         String reason = EntryBatchService.requireReason(access, request.reason());
         journalAccess.lockForWrite(gradebookId);
         JournalColumn column = find(gradebookId, columnId);
-        if (column.getKind() == ColumnKind.LESSON) {
-            return paintLesson(access, column, request, reason);
+        if (column.getKind() == ColumnKind.LESSON || colourOnly(request)) {
+            return paintOnly(access, column, request, reason);
         }
         checkVersion(column, request.version());
         if (request.kind() != column.getKind()) {
@@ -106,7 +106,7 @@ public class CustomColumnService {
         int position = column.getAnchorDate().equals(request.date()) ? column.getPosition()
                 : Math.max(CUSTOM_POSITION_BASE, columns.maxCustomPosition(gradebookId, request.date())) + 1;
         describe(column, request, position);
-        paint(column, request.colour());
+        paint(column, request);
         columns.flush();
         audit.write(gradebookId, AuditOp.CONFIG, access.actor(), access.accountId(), row -> row
                 .cell(column.getId(), null, null).change(before, describe(column)).reason(reason));
@@ -117,13 +117,14 @@ public class CustomColumnService {
     }
 
     /**
-     * The colour of a LESSON column: the only thing the owner changes in a pair's column. Any other field in the
-     * request is refused (400), {@code version} is required.
+     * Only the colour of a column: the one thing the owner changes in a pair's column, and a colour-only PUT of an
+     * own column (none of the descriptive fields). Any other field on a LESSON column is refused (400);
+     * {@code version} is required.
      */
-    private GradebookColumnDto paintLesson(GradebookAccess access, JournalColumn column, ColumnRequest request,
-                                           String reason) {
+    private GradebookColumnDto paintOnly(GradebookAccess access, JournalColumn column, ColumnRequest request,
+                                         String reason) {
         FieldErrors errors = new FieldErrors();
-        if (request.kind() != ColumnKind.LESSON) {
+        if (request.kind() != column.getKind()) {
             errors.add("kind", "Вид стовпця не змінюється: створіть новий стовпець.");
         }
         if (request.title() != null || request.shortTitle() != null || request.labelId() != null
@@ -139,7 +140,7 @@ public class CustomColumnService {
         errors.throwIfAny();
         checkVersion(column, request.version());
         ObjectNode before = describe(column);
-        paint(column, request.colour());
+        paint(column, request);
         columns.flush();
         audit.write(access.gradebookId(), AuditOp.CONFIG, access.actor(), access.accountId(), row -> row
                 .cell(column.getId(), null, null).change(before, describe(column)).reason(reason));
@@ -225,11 +226,23 @@ public class CustomColumnService {
         }
     }
 
-    /** {@code null} keeps the colour, blank removes it, a token sets it. */
-    private static void paint(JournalColumn column, String colour) {
-        if (colour != null) {
-            column.paint(colour.isBlank() ? null : colour.strip());
-        }
+    /** A request with none of the descriptive fields: it changes only the colour and its meaning. */
+    private static boolean colourOnly(ColumnRequest request) {
+        return request.title() == null && request.shortTitle() == null && request.date() == null
+                && request.subgroupNumber() == null && request.labelId() == null
+                && request.countsInAverage() == null;
+    }
+
+    /**
+     * {@code colour}: {@code null} keeps it, blank removes it (and its meaning), a token sets it.
+     * {@code colourMeaning}: {@code null} keeps it, blank removes it, text sets it.
+     */
+    private static void paint(JournalColumn column, ColumnRequest request) {
+        String colour = request.colour() == null ? column.getColour()
+                : request.colour().isBlank() ? null : request.colour().strip();
+        String meaning = request.colourMeaning() == null ? column.getColourMeaning()
+                : request.colourMeaning().isBlank() ? null : request.colourMeaning().strip();
+        column.paint(colour, meaning);
     }
 
     private static void requireCustomKind(ColumnKind kind) {
@@ -262,7 +275,8 @@ public class CustomColumnService {
                 .put("subgroup", column.getSubgroupNumber())
                 .put("labelId", column.getLabelId() == null ? null : column.getLabelId().toString())
                 .put("countsInAverage", column.isCountsInAverage())
-                .put("colour", column.getColour());
+                .put("colour", column.getColour())
+                .put("colourMeaning", column.getColourMeaning());
     }
 
     private JournalColumn find(UUID gradebookId, UUID columnId) {
@@ -278,6 +292,7 @@ public class CustomColumnService {
         return new GradebookColumnDto(column.getId(), column.getKind(), column.getState(),
                 column.getSubgroupNumber(), column.date(), column.getSlotPair(), null, null, column.getTitle(),
                 column.getShortTitle(), column.getPosition(), null, null, column.getLabelId(),
-                column.isCountsInAverage(), true, null, entryCount, column.getVersion(), column.getColour());
+                column.isCountsInAverage(), true, null, entryCount, column.getVersion(), column.getColour(),
+                column.getColourMeaning());
     }
 }

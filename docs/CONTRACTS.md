@@ -180,6 +180,15 @@ gradebooksCreated, inserted, relinked, moved, orphaned, deleted}`; marks and lab
 `JOURNAL_NOT_OWNER`), CRUD with `version` (409 `stale-data`), `DELETE …?version=`; a code or name taken in the
 teacher's visible set is 400 on `code` / `name`.
 
+Journal, wave 1f (details and codes: `docs/CHANGELOG-CONTRACTS.md` «Diploma wave 1f»): grade scale per gradebook
+(`GradebookSummaryDto.gradeScale`, `GradebookDto.scale`, `PUT /api/me/journal/gradebooks/{id}/grade-scale
+{gradeScale|null, version, reason?}`); admin `GET/PUT /api/admin/journal/settings` and
+`GET /api/admin/journal/discipline-grade-scales`, `PUT …/{disciplineId}`; column colour `colour` + `colourMeaning`
+through the column PUT (colour-only body: `kind`, `version`, `colour`, `colourMeaning`); pair topic
+`PUT /api/me/journal/columns/{cid}/log {topic, version|null, reason?}` and `GradebookDto.log[] {columnId, topic,
+version, updatedAt, updatedBy}`; group view `GET /api/me/journal/groups/{groupId}/gradebooks?semesterId` (role
+`VIEWER`, read only); subgroup write rule (`OTHER_SUBGROUP`, `GradebookDto.writeSubgroups`).
+
 Timetable:
 | Method & path | Notes |
 |---|---|

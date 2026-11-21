@@ -26,7 +26,8 @@ describe('шкала журналу (D-F1)', () => {
     const gradebook = testGradebook();
     expect(gradeScaleOf(gradebook)).toBeNull();
     expect(gradeScaleOf({ ...gradebook, gradebook: { ...gradebook.gradebook, gradeScale: 'TWELVE' } })).toEqual(GRADE_SCALES.TWELVE);
-    expect(gradeScaleOf({ ...gradebook, gradeScale: 'HUNDRED', gradebook: { ...gradebook.gradebook, gradeScale: 'FIVE' } })).toEqual(GRADE_SCALES.HUNDRED);
+    const scale = { scale: 'HUNDRED', min: 0, max: 100, source: 'DISCIPLINE', hasGrades: false, changeable: true, version: 1 } as const;
+    expect(gradeScaleOf({ ...gradebook, scale, gradebook: { ...gradebook.gradebook, gradeScale: 'FIVE' } })).toEqual(GRADE_SCALES.HUNDRED);
     expect(scaleText(GRADE_SCALES.FIVE)).toBe('1–5');
     expect(scaleText(GRADE_SCALES.HUNDRED)).toBe('0–100');
   });
@@ -92,10 +93,10 @@ describe('колір стовпця', () => {
 });
 
 describe('тема пари (D-F3) і роль перегляду (D-F2)', () => {
-  it('тема: вільний текст, інакше коротка тема плану; порожнє — немає теми', () => {
-    expect(lessonTopic({ topic: ' UML ', topicShort: 'План' })).toBe('UML');
-    expect(lessonTopic({ topic: null, topicShort: 'План' })).toBe('План');
-    expect(lessonTopic({ topic: '   ', topicShort: null })).toBeNull();
+  it('тема: вільний текст без пробілів по краях; порожнє — немає теми', () => {
+    expect(lessonTopic({ topic: ' UML ' })).toBe('UML');
+    expect(lessonTopic({ topic: null })).toBeNull();
+    expect(lessonTopic({ topic: '   ' })).toBeNull();
     expect(lessonTopic(undefined)).toBeNull();
   });
 

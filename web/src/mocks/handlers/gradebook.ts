@@ -39,6 +39,7 @@ import type {
   GradebookLessonLogDto,
   GradebookLessonLogRequest,
   GradebookMarkDto,
+  GradebookScaleDto,
   GradebookMarkRequest,
   GradebookRole,
   GradebookStudentDto,
@@ -489,7 +490,7 @@ function seedEntries(gradebook: StoredGradebook, demo: GradebookTemplate['demo']
       .sort((a, b) => compareIsoDates(a.date, b.date) || (a.pair ?? 0) - (b.pair ?? 0))
       .slice(0, DEMO_TOPICS.length);
     held.forEach((column, index) => {
-      gradebook.log.set(column.id, { columnId: column.id, topic: DEMO_TOPICS[index], topicShort: null, topicFull: null, kind: 'LECTURE', hours: 2, version: 0 });
+      gradebook.log.set(column.id, { columnId: column.id, topic: DEMO_TOPICS[index] ?? null, version: 0, updatedAt: null, updatedBy: null });
     });
   }
   const stamps = [...gradebook.entries.values()].map((e) => e.updatedAt).sort();
@@ -620,7 +621,7 @@ function pairStarted(column: StoredColumn, now: Date): boolean {
 function readOnlyReason(column: StoredColumn, role: GradebookRole, viewer: MockGradebookViewer, now: Date, own: ReadonlySet<number> | null = null): string | null {
   if (role === 'CURATOR' || role === 'VIEWER') return 'READ_ONLY_ROLE';
   // D-F2: власник лише своєї підгрупи не пише в пари іншої підгрупи
-  if (own && column.subgroupNumber > 0 && !own.has(column.subgroupNumber)) return 'SUBGROUP_NOT_OWNED';
+  if (own && column.subgroupNumber > 0 && !own.has(column.subgroupNumber)) return 'OTHER_SUBGROUP';
   if (role === 'SUBSTITUTE') {
     if (!isOwnSubstituteColumn(column, viewer)) return 'READ_ONLY_ROLE';
     if (compareIsoDates(kyivClock(now).date, addDays(column.date, SUBSTITUTE_ACCESS_DAYS)) > 0) return 'SUBSTITUTE_EXPIRED';
@@ -646,7 +647,7 @@ function ownSubgroups(gradebook: StoredGradebook, role: GradebookRole, viewer: M
 
 const OP_PROBLEMS: Readonly<Record<string, string>> = {
   READ_ONLY_ROLE: 'Цей стовпець ви можете лише переглядати.',
-  SUBGROUP_NOT_OWNED: 'Ви ведете іншу підгрупу: оцінки цієї підгрупи ставить її викладач.',
+  OTHER_SUBGROUP: 'Ви ведете іншу підгрупу: оцінки цієї підгрупи ставить її викладач.',
   SUBSTITUTE_EXPIRED: `Заміна може вносити оцінки ${SUBSTITUTE_ACCESS_DAYS} днів після пари.`,
   COLUMN_ORPHANED: 'Пари вже немає в розкладі: перенесіть стовпець на іншу пару або видаліть його.',
   COLUMN_HIDDEN: 'Стовпець приховано.',
@@ -722,8 +723,15 @@ function detail(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGra
     revision: gradebook.revision,
     // код за замовчуванням (AccountingQueries.hoursPerPair): пара = 2 академічні години
     hoursPerPair: 2,
-    ...(scaleHiddenStore.get() ? {} : { gradeScale: gradebook.gradeScale }),
+    ...(scaleHiddenStore.get() ? {} : { scale: scaleDto(gradebook, role), writeSubgroups: own ? [...own].sort((a, b) => a - b) : [] }),
   };
+}
+
+/** Шкала журналу в читанні (D-F1), як `GradeScaleDto` сервера: межі, джерело, чи є оцінки, чи можна змінити. */
+function scaleDto(gradebook: StoredGradebook, role: GradebookRole): GradebookScaleDto {
+  const hasGrades = [...gradebook.entries.values()].some((entry) => entry.grade !== null);
+  const { min, max } = GRADE_SCALE_BOUNDS[gradebook.gradeScale];
+  return { scale: gradebook.gradeScale, min, max, source: 'COLLEGE', hasGrades, changeable: role === 'ADMIN' || (role === 'OWNER' && !hasGrades), version: gradebook.revision };
 }
 
 /** ETag: ревізія, зміни контингенту й роль (§11.4) — інша роль бачить інше тіло. */
@@ -788,7 +796,7 @@ function applyOp(ctx: BatchContext, op: GradebookEntryOp): { result: GradebookEn
   // стовпець усієї групи (модуль, контрольна): власник своєї підгрупи пише лише своїм студентам
   const studentSubgroup = ctx.spans ? subgroupOn(ctx.spans.get(op.studentId), column.date) : null;
   if (own && column.subgroupNumber === 0 && (studentSubgroup === null || !own.has(studentSubgroup))) {
-    return { result: rejected(op.opId, 'SUBGROUP_NOT_OWNED', 'Цей студент в іншій підгрупі: його оцінки ставить викладач тієї підгрупи.') };
+    return { result: rejected(op.opId, 'OTHER_SUBGROUP', 'Цей студент в іншій підгрупі: його оцінки ставить викладач тієї підгрупи.') };
   }
   const cell = key(op.columnId, op.studentId);
   const current = ctx.entries.get(cell) ?? null;
@@ -1066,11 +1074,14 @@ function saveColumnColour(
 ): Response {
   if (body.version !== current.version) return staleData();
   const errors: FieldErrorDto[] = [];
-  if (body.colour !== null && !COLUMN_COLOURS.includes(body.colour)) errors.push({ field: 'colour', message: 'Такого кольору в палітрі немає' });
+  if (body.colour !== '' && !COLUMN_COLOURS.includes(body.colour)) errors.push({ field: 'colour', message: 'Такого кольору в палітрі немає' });
   const meaning = body.colourMeaning?.trim() || null;
   if (meaning && meaning.length > COLOUR_MEANING_MAX) errors.push({ field: 'colourMeaning', message: `Не більше ${COLOUR_MEANING_MAX} символів` });
   if (errors.length > 0) throw badRequest('Перевірте колір стовпця.', errors);
-  const next: StoredColumn = { ...current, colour: body.colour, colourMeaning: body.colour ? meaning : null, version: current.version + 1 };
+  if (body.kind !== current.kind) errors.push({ field: 'kind', message: 'Вид стовпця не змінюється: створіть новий стовпець.' });
+  if (errors.length > 0) throw badRequest('Перевірте колір стовпця.', errors);
+  const colour = body.colour === '' ? null : body.colour;
+  const next: StoredColumn = { ...current, colour, colourMeaning: colour ? meaning : null, version: current.version + 1 };
   gradebook.columns.set(next.id, next);
   bump(gradebook);
   configAudit(gradebook, viewer, next.id, describeColumn(current), describeColumn(next), reason);
@@ -1104,11 +1115,9 @@ function saveLessonTopic(columnId: string, body: GradebookLessonLogRequest): Res
   const next: GradebookLessonLogDto = {
     columnId,
     topic,
-    topicShort: current?.topicShort ?? null,
-    topicFull: current?.topicFull ?? null,
-    kind: current?.kind ?? null,
-    hours: current?.hours ?? null,
     version: current ? current.version + 1 : 0,
+    updatedAt: new Date().toISOString(),
+    updatedBy: viewer.admin ? 'Адміністратор' : 'Викладач',
   };
   gradebook.log.set(columnId, next);
   bump(gradebook);

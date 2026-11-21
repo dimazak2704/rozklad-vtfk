@@ -143,14 +143,14 @@ class ColumnTopicAndColourIT {
     void anyColumnTakesAPaletteColourThroughTheColumnUpdate() throws Exception {
         String path = "/api/me/journal/gradebooks/{id}/columns/{columnId}";
         String lesson = "{\"kind\":\"LESSON\",\"colour\":\"%s\",\"version\":%d}";
-        updateColumn(path, pair.getId(), lesson.formatted("add", pair.getVersion()))
+        updateColumn(path, pair.getId(), lesson.formatted("green", pair.getVersion()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.colour").value("add"));
-        updateColumn(path, pair.getId(), lesson.formatted("room", pair.getVersion()))
+                .andExpect(jsonPath("$.colour").value("green"));
+        updateColumn(path, pair.getId(), lesson.formatted("teal", pair.getVersion()))
                 .andExpect(status().isConflict());
-        updateColumn(path, pair.getId(), "{\"kind\":\"LESSON\",\"colour\":\"room\"}").andExpect(status().isBadRequest())
+        updateColumn(path, pair.getId(), "{\"kind\":\"LESSON\",\"colour\":\"teal\"}").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors[0].field").value("version"));
-        updateColumn(path, pair.getId(), "{\"kind\":\"LESSON\",\"title\":\"Інша\",\"colour\":\"room\",\"version\":1}")
+        updateColumn(path, pair.getId(), "{\"kind\":\"LESSON\",\"title\":\"Інша\",\"colour\":\"teal\",\"version\":1}")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors[0].message")
                         .value("У стовпці пари змінюється лише колір: решту задає розклад."));
@@ -170,18 +170,29 @@ class ColumnTopicAndColourIT {
         updateColumn(path, module, "{\"kind\":\"MODULE\",\"date\":\"2026-11-20\",\"version\":2}")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors[0].field").value("title"));
+        // лише колір і його пояснення (без полів опису) — для будь-якого стовпця; без кольору пояснення зникає
+        updateColumn(path, module, "{\"kind\":\"MODULE\",\"colour\":\"blue\",\"colourMeaning\":\" модульний контроль \","
+                + "\"version\":2}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.colour").value("blue"))
+                .andExpect(jsonPath("$.colourMeaning").value("модульний контроль"))
+                .andExpect(jsonPath("$.title").value("Модуль 1а"));
+        updateColumn(path, module, "{\"kind\":\"LAB\",\"colour\":\"blue\",\"version\":3}")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("kind"));
+        updateColumn(path, module, "{\"kind\":\"MODULE\",\"colour\":\"\",\"version\":3}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.colour").doesNotExist())
+                .andExpect(jsonPath("$.colourMeaning").doesNotExist());
 
         read(fixture.ownerJwt())
-                .andExpect(jsonPath("$.columns[?(@.id=='%s')].colour".formatted(pair.getId())).value(contains("add")));
+                .andExpect(jsonPath("$.columns[?(@.id=='%s')].colour".formatted(pair.getId())).value(contains("green")));
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path,
                                 fixture.gradebookId, pair.getId()).with(fixture.curatorJwt())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"kind\":\"LESSON\",\"colour\":\"room\",\"version\":1}"))
+                        .content("{\"kind\":\"LESSON\",\"colour\":\"teal\",\"version\":1}"))
                 .andExpect(status().isForbidden());
         assertThat(jdbc.queryForObject("""
                         SELECT after ->> 'colour' FROM journal_entry_audit
                         WHERE column_id = ? AND op = 'CONFIG' ORDER BY at LIMIT 1""", String.class, pair.getId()))
-                .isEqualTo("add");
+                .isEqualTo("green");
     }
 
     private UUID createColumn(String body) throws Exception {

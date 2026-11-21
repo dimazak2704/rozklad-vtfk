@@ -154,7 +154,7 @@ describe('GradebookGrid: клавіатура', () => {
   it('стрілка вгору з першого рядка — у шапку пар; Enter відкриває картку пари', async () => {
     const user = userEvent.setup();
     const gradebook = testGradebook();
-    gradebook.log = [{ columnId: 'col-2', topic: 'UML: діаграми класів', topicShort: null, topicFull: null, kind: 'LECTURE', hours: 2, version: 0 }];
+    gradebook.log = [{ columnId: 'col-2', topic: 'UML: діаграми класів', version: 0, updatedAt: null, updatedBy: null }];
     renderGrid(gradebook);
     await user.tab();
     await user.keyboard('{ArrowUp}');

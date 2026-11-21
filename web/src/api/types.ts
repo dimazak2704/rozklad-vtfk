@@ -2372,16 +2372,32 @@ export interface GradebookStudentLabelDto {
 }
 
 /**
- * Запис про пару (`lesson_log`): тема, вид, години. `topic` — вільний текст теми пари (≤ 500, D-F3), його пише
- * PUT /api/me/journal/columns/{columnId}/log; `topicShort`/`topicFull` — поля плану тем (2-1a), поки порожні.
+ * Запис про пару (`lesson_log`, D-F3): `topic` — вільний текст теми пари (≤ 500, null — тему прибрано), його пише
+ * PUT /api/me/journal/columns/{columnId}/log; `version` — версія запису для наступного PUT; хто й коли змінив.
+ * План тем (2-1a) додасть сюди вид пари, години й тему з програми.
  */
 export interface GradebookLessonLogDto {
   columnId: Uuid;
-  topic?: Nullable<string>;
-  topicShort: Nullable<string>;
-  topicFull: Nullable<string>;
-  kind: Nullable<LessonKind>;
-  hours: Nullable<number>;
+  topic: Nullable<string>;
+  version: number;
+  updatedAt: Nullable<IsoInstant>;
+  updatedBy: Nullable<string>;
+}
+
+/** Звідки шкала журналу: свій вибір журналу, типова шкала дисципліни чи коледжу. */
+export type GradeScaleSource = 'GRADEBOOK' | 'DISCIPLINE' | 'COLLEGE';
+
+/**
+ * Шкала журналу в читанні (D-F1): межі оцінок, звідки вона, чи є вже оцінки, чи може читач змінити її зараз
+ * (`changeable`: власник, поки оцінок немає; ADMIN — з причиною) і версія журналу для PUT …/grade-scale.
+ */
+export interface GradebookScaleDto {
+  scale: GradeScale;
+  min: number;
+  max: number;
+  source: GradeScaleSource;
+  hasGrades: boolean;
+  changeable: boolean;
   version: number;
 }
 
@@ -2405,8 +2421,10 @@ export interface GradebookDto {
   revision: number;
   /** Академічних годин в одній парі (для годин пропусків у підсумку рядка). */
   hoursPerPair: number;
-  /** Шкала журналу (D-F1); якщо її немає тут — з `gradebook.gradeScale`. */
-  gradeScale?: GradeScale;
+  /** Шкала журналу з межами (D-F1); якщо її немає — з `gradebook.gradeScale`. */
+  scale?: GradebookScaleDto;
+  /** Підгрупи, студентам яких я можу ставити оцінки (D-F2); порожньо — без обмеження. */
+  writeSubgroups?: number[];
 }
 
 /**
@@ -2421,11 +2439,14 @@ export interface GradebookLessonLogRequest {
 
 /**
  * PUT /api/me/journal/gradebooks/{id}/columns/{columnId} лише з кольором (будь-який вид стовпця, і LESSON):
- * інші поля стовпця не змінюються. `version` — версія стовпця (застаріла → 409), `reason` — для ADMIN.
+ * без полів опису (назва, дата, підгрупа…) інші поля стовпця не змінюються. `kind` — вид цього стовпця.
+ * Порожній рядок `colour` прибирає колір разом із поясненням; порожнє `colourMeaning` прибирає пояснення.
+ * `version` — версія стовпця (застаріла → 409), `reason` — для ADMIN.
  */
 export interface GradebookColumnColourRequest {
-  colour: Nullable<ColumnColour>;
-  colourMeaning: Nullable<string>;
+  kind: GradebookColumnKind;
+  colour: ColumnColour | '';
+  colourMeaning: string;
   version: number;
   reason?: Nullable<string>;
 }

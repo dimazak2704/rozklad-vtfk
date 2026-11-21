@@ -277,8 +277,8 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
         });
   const snapshot = useMemo<GridSnapshot>(() => ({ columns, students, entries, marks: dictionaries.marks }), [columns, students, entries, dictionaries.marks]);
   const scale = useMemo<GradeScaleRange | null>(
-    () => gradeScaleOf({ gradeScale: gradebook.gradeScale, gradebook: gradebook.gradebook }),
-    [gradebook.gradeScale, gradebook.gradebook],
+    () => gradeScaleOf({ scale: gradebook.scale, gradebook: gradebook.gradebook }),
+    [gradebook.scale, gradebook.gradebook],
   );
   const marksList = useMemo(() => [...dictionaries.marks.values()], [dictionaries.marks]);
 

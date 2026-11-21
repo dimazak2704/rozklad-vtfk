@@ -160,8 +160,19 @@ discipline, the caller's teacher (`teacher.account_id`), the owners and the ETag
 | ADMIN | the ADMIN role (when not an owner) | reads all; every write needs `reason` (400 on `reason` without it), audited; actor «Адміністратор» unless the account has a teacher |
 | SUBSTITUTE | teaches a LESSON column made by a change (`change_id` set) whose pair was at most `app.journal.substitute-access-days` (14, **assumption**) ago | sees the students and only those columns, writes them, reads their history; when the last such pair is older, the role ends (403, not in the list) |
 | CURATOR | `student_group.curator_teacher_id` | reads only |
+| VIEWER | a teacher of the group in the gradebook's semester (a load item or a scheduled ACTIVE pair of any discipline of the group) while `journal_setting.teachers_see_group_journals` is on (default on, D-F2) | reads cells, columns, labels, topics and the scale; every write is 403 «Журнал іншої дисципліни групи відкрито лише для перегляду.»; no live pushes (not in `gradebooksVisibleTo`/`readersOf`) |
 
-Order when several apply: OWNER, ADMIN, SUBSTITUTE, CURATOR. Anyone else: 403 `JOURNAL_NOT_OWNER`. Writers of one
+Order when several apply: OWNER, ADMIN, SUBSTITUTE, CURATOR, VIEWER.
+
+**Subgroup write rule (D-F2).** An OWNER whose load items and scheduled pairs cover only some subgroups (no
+subgroup 0) writes only students whose subgroup of the discipline on the column's date is one of theirs, in subgroup
+columns and in whole-group columns: the op is `REJECTED OTHER_SUBGROUP` «Студент не у вашій підгрупі: ви ведете
+підгрупу 2.»; other subgroups' columns read `readOnlyReason: OTHER_SUBGROUP`; `GradebookDto.writeSubgroups` lists the
+caller's subgroups (empty = no limit). ADMIN and substitutes are not limited. `GroupViewIT` reproduces the case of an
+English teacher of subgroup 2 grading a student of subgroup 1.
+
+Group list: `GET /api/me/journal/groups/{groupId}/gradebooks?semesterId` lists every gradebook of the group with the
+caller's role (403 for a teacher who neither teaches nor curates the group, 404 for an unknown group). Anyone else: 403 `JOURNAL_NOT_OWNER`. Writers of one
 gradebook take its row lock (`SELECT … FOR UPDATE`) first, so version checks never race; the revision grows with
 `UPDATE gradebook SET revision = revision + 1 … RETURNING` (§11.4), once per change.
 
@@ -206,8 +217,8 @@ pairs that have started (a column opens at its pair's start).
   (discipline row over the default): `STUDENT_NOT_IN_GRADEBOOK`;
 - `baseVersion` present and different from the stored version (null = no cell): `CONFLICT` with `current` and
   `ENTRY_CHANGED`;
-- `grade` within `app.journal.grade-min..grade-max` (code default 1..12; the diploma stand sets `APP_JOURNAL_GRADE_MAX=5`,
-  DEC-01): `GRADE_OUT_OF_SCALE` «Оцінка — ціле число від 1 до 5.»; `markCode` an
+- `grade` within the gradebook's scale (read under the gradebook lock, see «Grade scale»): `GRADE_OUT_OF_SCALE`
+  «Оцінка в цьому журналі — ціле число від 1 до 5.»; `markCode` an
   active mark the caller sees, case ignored («Н» = «н»): `MARK_UNKNOWN`; `comment` ≤ 500: `COMMENT_TOO_LONG`;
   `labelId` an active CELL label the caller sees: `LABEL_UNKNOWN`; `overrideReason` only on a CONTROL_PERIOD column:
   `OVERRIDE_NOT_ALLOWED`. A `markCode` equal to the cell's current mark keeps it even when that mark is inactive or
@@ -223,7 +234,7 @@ writes its cell, one audit row (CREATE / UPDATE / DELETE with the cell values, t
 **Own columns.** Kinds MODULE, CONTROL, LAB, COURSE_PROJECT, OTHER; CONTROL_PERIOD is 422
 `COLUMN_KIND_NOT_SUPPORTED` (phase 1b), LESSON 422 `COLUMN_NOT_CUSTOM`. `{kind, title (≤ 100), shortTitle? (≤ 20),
 date (inside the semester), subgroupNumber? (0 or a subgroup of the group), labelId? (active COLUMN label),
-countsInAverage?, version?, reason?}`. Position after the pairs of the day (101, 102, …). The kind does not change on
+countsInAverage?, version?, reason?, colour?, colourMeaning?}`. Position after the pairs of the day (101, 102, …). The kind does not change on
 PUT (400). Writable any time. DELETE: a column with cells is 409 `COLUMN_HAS_ENTRIES` (`entries` = how many) unless
 `withEntries=true`; an orphaned LESSON column may be deleted the same way, an active one is 422. Audit: CONFIG for
 create and update (`before`/`after` = the column), DELETE_COLUMN with every cell in `before.entries`.
@@ -235,10 +246,44 @@ create and update (`before`/`after` = the column), DELETE_COLUMN with every cell
 **Subgroups.** 422 `GRADEBOOK_NOT_SPLIT` unless the load splits the discipline or a column has a subgroup. The rules,
 history and errors are the admin's `/student-subgroups` for this discipline (`DisciplineSubgroups`). Audit CONFIG.
 
+**Column colour (owner point 4).** Any column may be tinted with a palette token `red, orange, yellow, green, teal,
+blue, violet, pink` (`ColumnColours`; the DB checks only the token's form, `V2_212`) and carry `colourMeaning`
+(≤ 100, `V2_215`; kept only with a colour) for the legend. A PUT with `kind`, `version` and none of the descriptive
+fields changes only the colour, for any kind; a LESSON column accepts nothing else (400). `colour` absent keeps,
+`""` removes it with its meaning; `colourMeaning` absent keeps, `""` removes. Audit CONFIG.
+
+**Pair topic (D-F3).** `lesson_log` (`V2_213`, one row per LESSON column, `topic` ≤ 500, row `version`).
+`PUT /api/me/journal/columns/{cid}/log {topic, version|null, reason?}` (null version = no row yet; a blank topic
+clears it and keeps the row). Writers are the column's cell writers (owner, ADMIN with reason, substitute on its own
+pair while access lasts, a subgroup owner only for its subgroups); allowed before the pair starts and in a hidden
+column, 422 in an orphaned (`COLUMN_ORPHANED`) or non-LESSON (`COLUMN_NOT_LESSON`) column. Audited CONFIG, bumps the
+revision, `JournalEntriesChanged` with source `LESSON_LOG`. The read's `log` is `[{columnId, topic, version,
+updatedAt, updatedBy}]`. Lane 2-1a extends this table (topic plan) with an ALTER.
+
+## Grade scale (D-F1, `V2_211`)
+
+`GradeScale` FIVE 1–5 (unsatisfactory 2), TWELVE 1–12 (3), HUNDRED 0–100 (59). Effective scale =
+`gradebook.grade_scale` → `discipline_grade_scale` → `journal_setting.default_grade_scale` (seeded FIVE).
+`GradebookDto.scale {scale, min, max, source, hasGrades, changeable, version}`. The owner changes the scale with
+`PUT /api/me/journal/gradebooks/{id}/grade-scale` only while the gradebook holds no grades (else 422
+`GRADE_SCALE_LOCKED`); ADMIN any time with a reason if every grade fits the new scale (else 422
+`GRADES_OUT_OF_NEW_SCALE` with `outside`); a scale above `app.journal.grade-max` is 422 `GRADE_SCALE_NOT_ALLOWED`.
+When an admin changes the college or a discipline default (`/api/admin/journal/settings`,
+`/api/admin/journal/discipline-grade-scales`, both with `version`), gradebooks that follow that default and hold
+grades are pinned to their former scale (locked in id order). Averages are in the gradebook's own scale; `twos`
+follow it. The rating reads `JournalGradeScales.ratingConversion()`: default 1–3 → 2, 4–6 → 3, 7–9 → 4, 10–12 → 5
+and 0–59 → 2, 60–74 → 3, 75–89 → 4, 90–100 → 5 (an open question for the college, ROADMAP §11 Q1).
+
 ## Settings (`app.journal.*`, `JournalProperties`)
 
-`grade-min` 1, `grade-max` 12, `substitute-access-days` 14, `client-op-retention` 30d. These are assumptions (§9),
-not college rules.
+`grade-max` 100 (the system's upper bound of a grade, 5..100; `grade-min` is gone), `substitute-access-days` 14,
+`client-op-retention` 30d. These are assumptions (§9), not college rules. College settings with a `version` live in
+`journal_setting` (default scale, `teachers_see_group_journals`, rating conversion table).
+
+**Speed (1f-1).** The teacher's gradebook list is one set-based statement (candidate ids first, columns and load
+aggregated once): plan cost ~2 100 on the stand data instead of > 100 000, so it stays under PostgreSQL's
+`jit_above_cost`; core sessions also run with `jit=off`. `GradebookListBudgetIT` asserts statements and plan cost
+(601 gradebooks); the gradebook read loads cells as projections.
 
 ## How to test
 

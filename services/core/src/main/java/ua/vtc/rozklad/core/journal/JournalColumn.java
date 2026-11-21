@@ -91,6 +91,10 @@ public class JournalColumn extends BaseEntity {
     @Column(name = "colour", length = 16)
     private String colour;
 
+    /** What the colour means, for the legend under the grid (≤ 100); {@code null}: not explained. */
+    @Column(name = "colour_meaning", length = 100)
+    private String colourMeaning;
+
     protected JournalColumn() {
     }
 
@@ -276,9 +280,17 @@ public class JournalColumn extends BaseEntity {
         return colour;
     }
 
-    /** Tints the column, any kind ({@code null} removes the colour); the caller checks the token. */
-    public void paint(String colour) {
+    public String getColourMeaning() {
+        return colourMeaning;
+    }
+
+    /**
+     * Tints the column, any kind ({@code null} removes the colour and its meaning); the caller checks the token.
+     * {@code meaning} is kept only with a colour.
+     */
+    public void paint(String colour, String meaning) {
         this.colour = colour;
+        this.colourMeaning = colour == null ? null : meaning;
     }
 
     private void placeAt(LocalDate date, int pair, int subgroupNumber) {

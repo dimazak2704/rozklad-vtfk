@@ -15,6 +15,9 @@ spring:
         # повідомлення помилок PostgreSQL без значень рядків і параметрів запиту (коментарі
         # відсутностей, назви): вони потрапляють у журнал Hibernate і в винятки (ARCHITECTURE §10)
         logServerErrorDetail: false
+        # JIT PostgreSQL вимкнено для сесій core: короткий OLTP-запит із великою оцінкою плану платив ~0,4 с
+        # компіляції за кілька мілісекунд роботи (docs/diploma/PERFORMANCE.md, вимір 1f-1 на стенді)
+        options: "-c jit=off"
   jpa:
     open-in-view: false
     hibernate:

@@ -512,7 +512,7 @@ describe('хвиля 1f: шкала, колір стовпця, тема пар�
   it('шкала журналу у DTO і в перевірці запису: 12-бальний СТП, 5-бальний журнал без демо-оцінок', async () => {
     owner();
     const stp = await load(STP());
-    expect(stp.gradeScale).toBe('TWELVE');
+    expect(stp.scale).toMatchObject({ scale: 'TWELVE', min: 1, max: 12 });
     expect(stp.gradebook.gradeScale).toBe('TWELVE');
     setMockGradebookViewer({ teacherId: teacherNamed('Кренцін').id, admin: true });
     const five = (await api.get<GradebookSummaryDto[]>('/admin/journal/gradebooks', { semesterId: ACTIVE_SEMESTER.id })).find((g) => g.gradeScale === 'FIVE');
@@ -534,16 +534,16 @@ describe('хвиля 1f: шкала, колір стовпця, тема пар�
     const gradebook = await load(STP());
     const lesson = lessonAt(gradebook, '2026-11-10');
     const url = `/me/journal/gradebooks/${STP()}/columns/${lesson.id}`;
-    const saved = await api.put<GradebookColumnDto>(url, { colour: 'teal', colourMeaning: ' практичні ', version: lesson.version });
+    const saved = await api.put<GradebookColumnDto>(url, { kind: 'LESSON', colour: 'teal', colourMeaning: ' практичні ', version: lesson.version });
     expect(saved).toMatchObject({ id: lesson.id, kind: 'LESSON', colour: 'teal', colourMeaning: 'практичні', version: lesson.version + 1, date: lesson.date });
     const after = await load(STP());
     expect(after.revision).toBeGreaterThan(gradebook.revision);
     const history = await api.get<Page<GradebookAuditDto>>(`/me/journal/gradebooks/${STP()}/history`, { columnId: lesson.id });
     expect(history.items[0]).toMatchObject({ op: 'CONFIG', after: expect.objectContaining({ colour: 'teal' }) });
 
-    expect(await failure(api.put(url, { colour: 'red', colourMeaning: null, version: lesson.version }))).toMatchObject({ status: 409 });
-    expect((await failure(api.put(url, { colour: 'magenta', colourMeaning: null, version: saved.version }))).status).toBe(400);
-    const cleared = await api.put<GradebookColumnDto>(url, { colour: null, colourMeaning: 'без кольору не зберігається', version: saved.version });
+    expect(await failure(api.put(url, { kind: 'LESSON', colour: 'red', colourMeaning: '', version: lesson.version }))).toMatchObject({ status: 409 });
+    expect((await failure(api.put(url, { kind: 'LESSON', colour: 'magenta', colourMeaning: '', version: saved.version }))).status).toBe(400);
+    const cleared = await api.put<GradebookColumnDto>(url, { kind: 'LESSON', colour: '', colourMeaning: 'без кольору не зберігається', version: saved.version });
     expect(cleared).toMatchObject({ colour: null, colourMeaning: null });
     // демо: «Модуль 1» має колір з поясненням, а повна зміна власного стовпця колір не губить
     const module = after.columns.find((c) => c.kind === 'MODULE') as GradebookColumnDto;
@@ -609,11 +609,11 @@ describe('хвиля 1f: шкала, колір стовпця, тема пар�
     expect(gradebook.gradebook.role).toBe('OWNER');
     const first = gradebook.columns.find((c) => c.subgroupNumber === 1 && c.date <= '2026-11-19') as GradebookColumnDto;
     const second = gradebook.columns.find((c) => c.subgroupNumber === 2 && c.date <= '2026-11-19' && c.writable) as GradebookColumnDto;
-    expect(first).toMatchObject({ writable: false, readOnlyReason: 'SUBGROUP_NOT_OWNED' });
+    expect(first).toMatchObject({ writable: false, readOnlyReason: 'OTHER_SUBGROUP' });
     expect(second.writable).toBe(true);
     const studentOfFirst = gradebook.students.find((s) => s.subgroups.length === 1 && s.subgroups[0]?.number === 1)?.student.id as string;
     const response = await batch(id, [op({ columnId: first.id, studentId: studentOfFirst, grade: 10 })]);
-    expect(response.results[0]).toMatchObject({ status: 'REJECTED', problem: { code: 'SUBGROUP_NOT_OWNED' } });
+    expect(response.results[0]).toMatchObject({ status: 'REJECTED', problem: { code: 'OTHER_SUBGROUP' } });
 
     // викладач першої підгрупи пише своїм
     setMockGradebookViewer({ teacherId: teacherNamed('Прокопчук').id, admin: false });

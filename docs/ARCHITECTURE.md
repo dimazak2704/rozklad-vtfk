@@ -342,12 +342,12 @@ Sign-in service `auth` (`services/auth`, details in `docs/modules/auth.md`):
 | `CORE_URL`,`IMPORTER_URL` | notification, importer | `http://localhost:8081`, `http://localhost:8083` |
 | `PUBLIC_WEB_URL` | core, notification | `http://localhost:5180` |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID` | notification | from `.env` |
-| `ANTHROPIC_API_KEY`, `AI_MODEL_TEXT`, `AI_MODEL_VISION`, `AI_DAILY_BUDGET_USD` | importer | key from `.env`, `claude-haiku-5-5`, `claude-sonnet-5-5`, `2.00` |
+| `ANTHROPIC_API_KEY`, `AI_MODEL_TEXT`, `AI_MODEL_VISION`, `AI_DAILY_BUDGET_USD` | importer | key from `.env`, `claude-haiku-5-5`, `claude-sonnet-5-5`, `2.00` (the diploma stand sets `5.00`, D-F4); per-purpose model, effort and token cap in `app.ai.purposes` (`application.yml`, chosen by `docs/diploma/AI-EVAL.md`), assist prompts versioned in `ai-prompts/<version>/` |
 | `SOFFICE_PATH` | importer, notification | `soffice` (container), empty on host ⇒ conversion disabled gracefully |
 | `ROZKLAD_STAND_TIME`, `ROZKLAD_STAND_TIME_ANCHOR` | core, importer, notification | empty = real time; development stand only, see §7.1 |
 | `APP_SERVICES_NOTIFICATION_URL`, `APP_SERVICES_IMPORTER_URL`, `SERVICES_TIMEOUT` | core (`ServiceRestClients`) | `http://localhost:8084`, `http://localhost:8083` (host), `http://notification:8084`, `http://importer:8083` (compose and prod), `10s` |
 | `UPLOAD_MAX_FILE_SIZE`, `UPLOAD_MAX_REQUEST_SIZE` | core (`spring.servlet.multipart`) | `20MB`, `21MB` (over the limit → 413 ProblemDetail) |
-| `APP_JOURNAL_GRADE_MAX` | core | code default `12`; the diploma stand sets `5` (DEC-01) |
+| `APP_JOURNAL_GRADE_MAX` | core | the system's upper bound of a grade (5..100), code default `100`; the scale itself is per gradebook (FIVE/TWELVE/HUNDRED, D-F1, `docs/modules/journal.md`); the diploma stand sets `100` |
 | `AVATAR_URL_KEY` | core, auth | unset (avatars arrive later) |
 | `APP_AI_DEMO_FALLBACK` | importer | unset; the diploma stand sets `true` (demo AI without a key, DEC-35) |
 | `app.reports.*` (`retention`, `workers`, `queue-capacity`, `convert-timeout`, `stale-after`, `watchdog-interval`) | core | code defaults `7d`, `2`, `16`, `200s`, `15m`, `PT5M` (no YAML) |

@@ -72,7 +72,7 @@ describe('шкала журналу в редакторі', () => {
   it('підказка називає шкалу; оцінка поза нею не йде на запис', async () => {
     const user = userEvent.setup();
     const gradebook = testGradebook();
-    gradebook.gradeScale = 'FIVE';
+    gradebook.scale = { scale: 'FIVE', min: 1, max: 5, source: 'COLLEGE', hasGrades: true, changeable: false, version: 0 };
     const { onWrite } = renderGrid(gradebook);
     await user.click(cell(/^Студент01 І\., 01\.09/));
     await user.keyboard('6');
@@ -172,7 +172,7 @@ describe('колір стовпця й тема пари', () => {
     const onColour = vi.fn();
     const gradebook = testGradebook();
     gradebook.columns[0] = testColumn(0, { colour: 'violet', colourMeaning: 'модульний контроль' });
-    gradebook.log = [{ columnId: 'col-0', topic: 'Вступ до курсу', topicShort: null, topicFull: null, kind: 'LECTURE', hours: 2, version: 3 }];
+    gradebook.log = [{ columnId: 'col-0', topic: 'Вступ до курсу', version: 3, updatedAt: null, updatedBy: null }];
     gradebook.columns[1] = testColumn(1, { writable: false, readOnlyReason: 'READ_ONLY_ROLE' });
     renderGrid(gradebook, { columnActions: { onTopic, onColour } });
 

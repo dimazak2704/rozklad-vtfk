@@ -79,7 +79,7 @@ class GradebookCsvTest {
     private static GradebookColumnDto column(ColumnKind kind, LocalDate date, Integer pair, int subgroup,
                                              String title, String shortTitle) {
         return new GradebookColumnDto(UUID.randomUUID(), kind, ColumnState.ACTIVE, subgroup, date, pair, null, null,
-                title, shortTitle, pair == null ? 101 : pair, null, null, null, true, true, null, 0, 0, null);
+                title, shortTitle, pair == null ? 101 : pair, null, null, null, true, true, null, 0, 0, null, null);
     }
 
     private static GradebookStudentDto student(UUID id, int position, String last, String first, String middle) {

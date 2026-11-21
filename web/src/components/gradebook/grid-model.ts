@@ -69,8 +69,9 @@ export const GRADE_SCALES: Readonly<Record<GradeScale, GradeScaleRange>> = {
  * Шкала журналу: з журналу, інакше з рядка списку. null — сервер шкали не віддав (старіший бекенд): тоді межі
  * перевіряє лише сервер, а клієнт не вигадує їх.
  */
-export function gradeScaleOf(gradebook: Pick<GradebookDto, 'gradeScale' | 'gradebook'>): GradeScaleRange | null {
-  const scale = gradebook.gradeScale ?? gradebook.gradebook.gradeScale;
+export function gradeScaleOf(gradebook: Pick<GradebookDto, 'scale' | 'gradebook'>): GradeScaleRange | null {
+  if (gradebook.scale) return { scale: gradebook.scale.scale, min: gradebook.scale.min, max: gradebook.scale.max };
+  const scale = gradebook.gradebook.gradeScale;
   return scale ? (GRADE_SCALES[scale] ?? null) : null;
 }
 
@@ -143,9 +144,9 @@ export function knownColourMeaning(columns: readonly GradebookColumnDto[], colou
 /** Найдовша тема пари (`lesson_log.topic`). */
 export const TOPIC_MAX = 500;
 
-/** Тема пари: вільний текст, інакше коротка тема з плану (2-1a). */
-export function lessonTopic(log: Pick<GradebookLessonLogDto, 'topic' | 'topicShort'> | undefined): string | null {
-  const topic = log?.topic?.trim() || log?.topicShort?.trim();
+/** Тема пари (вільний текст, D-F3); порожня — null. */
+export function lessonTopic(log: Pick<GradebookLessonLogDto, 'topic'> | undefined): string | null {
+  const topic = log?.topic?.trim();
   return topic ? topic : null;
 }
 
@@ -169,7 +170,7 @@ export const READ_ONLY_REASON_TEXT: Readonly<Record<string, string>> = {
   READ_ONLY_ROLE: 'Цей стовпець ви можете лише переглядати.',
   SUBSTITUTE_EXPIRED: 'Строк, коли заміна може вносити оцінки, минув.',
   COLUMN_HIDDEN: 'Стовпець приховано.',
-  SUBGROUP_NOT_OWNED: 'Це пара іншої підгрупи: оцінки ставить її викладач.',
+  OTHER_SUBGROUP: 'Це пара іншої підгрупи: оцінки ставить її викладач.',
 };
 
 /** Колір довідника → клас тексту (`bg-current` на позначці бере той самий колір). */

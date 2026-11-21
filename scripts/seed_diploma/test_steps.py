@@ -22,6 +22,7 @@ from framework import Context, SeedError  # noqa: E402
 STEPS = {step.name: step for step in framework.load_steps()}
 STUDENTS = STEPS["w0b_7_students"]
 JOURNAL = STEPS["w0b_7_journal"]
+JOURNAL_1F = STEPS["w1f_1_journal"]
 CREDENTIALS = {f"{key}_ID": value for key, value in fake_core.STUDENT_ACCOUNTS.items()}
 
 
@@ -324,6 +325,64 @@ class JournalStepTest(unittest.TestCase):
         ctx, _ = context(core)
         with self.assertRaisesRegex(SeedError, "w0b_7_students"):
             JOURNAL.run(ctx)
+
+
+class JournalWave1fStepTest(unittest.TestCase):
+
+    def seeded(self, **kwargs) -> tuple[fake_core.FakeCore, list[str]]:
+        core = fake_core.FakeCore(**kwargs)
+        return core, seed(core)
+
+    def demo_gradebooks(self, core: fake_core.FakeCore) -> list[dict]:
+        demo = {core.group_id(group.code) for group in roster.GROUPS}
+        return [g for g in core.gradebooks.values() if g["groupId"] in demo]
+
+    def test_last_held_pairs_get_topics_and_the_last_one_is_a_coloured_quiz(self):
+        core, _ = self.seeded()
+        for gradebook in self.demo_gradebooks(core):
+            held = [c for c in gradebook["columns"] if c["kind"] == "LESSON" and c["state"] == "ACTIVE"
+                    and date.fromisoformat(c["date"]) <= fake_core.TODAY]
+            held.sort(key=lambda c: (c["date"], c["pair"], c["subgroupNumber"]))
+            last = held[-JOURNAL_1F.module.TOPICS_PER_GRADEBOOK:]
+            self.assertEqual(set(gradebook["log"]), {c["id"] for c in last})
+            self.assertEqual(gradebook["log"][last[-1]["id"]]["topic"], "Контрольне опитування")
+            self.assertTrue(all(item["topic"] for item in gradebook["log"].values()))
+            coloured = [c for c in gradebook["columns"] if c.get("colour")]
+            self.assertEqual([(c["id"], c["colour"], c["colourMeaning"]) for c in coloured],
+                             [(last[-1]["id"], "violet", "контрольне опитування")])
+        others = [g for g in core.gradebooks.values() if g not in self.demo_gradebooks(core)]
+        self.assertTrue(others)
+        self.assertTrue(all(not g["log"] for g in others))
+
+    def test_a_second_run_writes_nothing_and_human_topics_and_colours_stay(self):
+        core, _ = self.seeded()
+        gradebook = self.demo_gradebooks(core)[0]
+        column_id = next(iter(gradebook["log"]))
+        gradebook["log"][column_id].update(topic=None, version=4)          # a teacher cleared the topic
+        core.writes.clear()
+        ctx, _ = context(core)
+        JOURNAL_1F.run(ctx)
+        self.assertEqual(core.writes, [])
+        self.assertIsNone(gradebook["log"][column_id]["topic"])
+
+    def test_without_a_school_discipline_the_scale_is_left_alone(self):
+        core, lines = self.seeded()
+        self.assertEqual(core.discipline_scales, {})
+        self.assertTrue(any("шкільного компонента на стенді немає" in line for line in lines))
+
+    def test_a_school_discipline_gets_the_twelve_point_default_once(self):
+        disciplines = fake_core.DISCIPLINES + (("Іноземна мова (за професійним спрямуванням)", "PRACTICE", False),
+                                               ("Українська мова", "PRACTICE", False))
+        core, lines = self.seeded(disciplines=disciplines)
+        ukrainian = core.discipline_ids["Українська мова"]
+        self.assertEqual(list(core.discipline_scales), [ukrainian])
+        self.assertEqual(core.discipline_scales[ukrainian]["gradeScale"], "TWELVE")
+        self.assertTrue(any("«Українська мова» — 12 балів" in line for line in lines))
+        core.writes.clear()
+        ctx, lines = context(core)
+        JOURNAL_1F.run(ctx)
+        self.assertEqual(core.writes, [])
+        self.assertTrue(any("вже задано" in line for line in lines))
 
 
 class AssistStepTest(unittest.TestCase):

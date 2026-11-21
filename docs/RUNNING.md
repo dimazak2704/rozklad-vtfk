@@ -149,7 +149,8 @@ ROZKLAD_IMAGE_TAG=diploma
 ROZKLAD_SUBNET=172.30.0.0/16
 ROZKLAD_IP_RANGE=172.30.1.0/24
 ROZKLAD_GATEWAY=172.30.0.1
-APP_JOURNAL_GRADE_MAX=5             # the college grades on 5 points
+APP_JOURNAL_GRADE_MAX=100           # upper bound only; each gradebook has its scale (5, 12 or 100, D-F1)
+AI_DAILY_BUDGET_USD=5.00            # real key on the stand: daily AI budget (D-F4)
 APP_AI_DEMO_FALLBACK=true           # no API key: labelled demo AI answers
 TELEGRAM_CHAT_ALLOWLIST=<owner chat id>[,<test group id>]   # notification drops every other chat, see below
 ```
