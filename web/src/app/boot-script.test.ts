@@ -112,6 +112,30 @@ describe('вбудований скрипт старту: код після пе
     expect(document.head.querySelector('script')?.type).toBe('module');
   });
 
+  it('є Paint Timing: стартує, щойно оболонку справді показано (first-contentful-paint), і лише раз', () => {
+    let notify: ((list: { getEntries: () => Array<{ name: string }> }, observer: { disconnect: () => void }) => void) | null = null;
+    const disconnect = vi.fn();
+    const observe = vi.fn();
+    class FakeObserver {
+      static supportedEntryTypes = ['paint', 'largest-contentful-paint'];
+      constructor(callback: typeof notify) {
+        notify = callback;
+      }
+      observe = observe;
+      disconnect = disconnect;
+    }
+    vi.stubGlobal('PerformanceObserver', FakeObserver);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    runBoot('/');
+
+    expect(observe).toHaveBeenCalledWith({ type: 'paint', buffered: true });
+    notify!({ getEntries: () => [{ name: 'first-paint' }] }, { disconnect });
+    expect(document.head.querySelector('script')).toBeNull();
+    notify!({ getEntries: () => [{ name: 'first-contentful-paint' }] }, { disconnect });
+    expect(document.head.querySelectorAll('script')).toHaveLength(1);
+    expect(disconnect).toHaveBeenCalled();
+  });
+
   it('кадр не настав за пів секунди — стартує однаково, і лише один раз', () => {
     vi.useFakeTimers();
     const frames: FrameRequestCallback[] = [];

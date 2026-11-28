@@ -232,8 +232,24 @@
           }
         }
         prefetch();
-        // наступний кадр після першого малювання; прихована вкладка кадрів не малює — стартуємо одразу
-        if (document.visibilityState === 'visible' && window.requestAnimationFrame) {
+        // Щойно оболонку показано на екрані (first-contentful-paint: момент, коли кадр справді зʼявився, а не
+        // лише намальований); без Paint Timing — через кадр. Прихована вкладка кадрів не малює — стартуємо
+        // одразу; кадр не зʼявився за пів секунди — однаково стартуємо
+        var supported = window.PerformanceObserver && PerformanceObserver.supportedEntryTypes;
+        if (document.visibilityState !== 'visible') {
+          start();
+        } else if (supported && supported.indexOf('paint') !== -1) {
+          new PerformanceObserver(function (list, observer) {
+            var entries = list.getEntries();
+            for (var p = 0; p < entries.length; p++) {
+              if (entries[p].name === 'first-contentful-paint') {
+                observer.disconnect();
+                start();
+              }
+            }
+          }).observe({ type: 'paint', buffered: true });
+          setTimeout(start, 500);
+        } else if (window.requestAnimationFrame) {
           requestAnimationFrame(function () {
             requestAnimationFrame(start);
           });
