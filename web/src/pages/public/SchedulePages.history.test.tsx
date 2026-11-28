@@ -146,7 +146,7 @@ describe('Розклад: персонал бачить увесь архів', 
     renderSchedule('/g/4КІ1?view=week&date=2026-10-19');
 
     expect(await screen.findByRole('button', { name: /^19–23\s+жовтня\. Обрати тиждень$/ })).toBeInTheDocument();
-    expect(await screen.findAllByText('Понеділок')).not.toHaveLength(0);
+    await waitFor(() => expect(weekShown()).toBe(true));
     expect(screen.queryByText('Цей тиждень уже в архіві')).not.toBeInTheDocument();
     expect(previousWeek()).not.toHaveAttribute('aria-disabled');
     expect(seen.length).toBeGreaterThan(0);

@@ -1,5 +1,4 @@
-import { QRCodeSVG } from 'qrcode.react';
-import { useEffect, useState } from 'react';
+import { createElement, useEffect, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { LessonView, ScheduleDto } from '@/api/types';
 import { useGridNames } from '@/components/schedule/grid-names';
@@ -8,6 +7,7 @@ import { now as clockNow } from '@/lib/clock';
 import { formatDateRange, formatInstant, parseIsoDate } from '@/lib/date';
 import { capitalize, PARITY_LABEL, weekdayName } from '@/lib/labels';
 import { lessonCounterpart, lessonsByPair, pairRange, roomLabel, rowTimes, type Perspective } from '@/lib/schedule';
+import { loadedQrCode, loadQrCode, type QrCodeProps } from '../qr-code';
 import { changeSummary } from '../schedule/schedule-utils';
 import type { PrintMode } from './usePrintMode';
 import './print.css';
@@ -25,15 +25,36 @@ interface SchedulePrintProps {
   weekNumber?: number | null;
 }
 
-/** Мітка часу друку: оновлюється перед кожним друком, щоб на папері було видно, наскільки він свіжий. */
+/** Скільки чекати після відкриття сторінки, щоб тихо довантажити бібліотеку QR-кодів для друку. */
+const QR_PRELOAD_MS = 4000;
+
+/**
+ * Друк: аркуш будується лише перед друком (`beforeprint`, синхронно — браузер знімає сторінку вже з ним) і
+ * зникає після нього. Так звичайне відкриття розкладу не будує вдруге весь тиждень і QR-код, яких на екрані
+ * не видно. Мітка часу — момент друку, щоб на папері було видно, наскільки він свіжий.
+ */
 function usePrintedAt(): Date | null {
   const [printedAt, setPrintedAt] = useState<Date | null>(null);
   useEffect(() => {
     const onBeforePrint = () => flushSync(() => setPrintedAt(clockNow()));
+    const onAfterPrint = () => setPrintedAt(null);
     window.addEventListener('beforeprint', onBeforePrint);
-    return () => window.removeEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+    // QR-код друкується синхронно, тож бібліотеку беремо наперед, коли сторінка вже відкрилась
+    const timer = window.setTimeout(() => void loadQrCode().catch(() => undefined), QR_PRELOAD_MS);
+    return () => {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', onAfterPrint);
+      window.clearTimeout(timer);
+    };
   }, []);
   return printedAt;
+}
+
+/** QR-код на папері; бібліотека ще не встигла завантажитись — лишається адреса текстом поруч. */
+function PrintQr(props: QrCodeProps) {
+  const qr = loadedQrCode();
+  return qr ? createElement(qr, props) : null;
 }
 
 function PrintedLesson({ lesson, perspective }: { lesson: LessonView; perspective: Perspective }) {
@@ -87,7 +108,7 @@ function WeekSheet({ schedule, perspective, kindLabel, title, url, weekNumber, p
             <br />
             <span className="break-all">{url}</span>
           </p>
-          <QRCodeSVG value={url} size={92} level="M" marginSize={0} bgColor="transparent" fgColor="currentColor" />
+          <PrintQr value={url} size={92} level="M" marginSize={0} bgColor="transparent" fgColor="currentColor" />
         </div>
       </header>
 
@@ -163,7 +184,7 @@ function DoorSheet({ kindLabel, title, url }: Pick<SchedulePrintProps, 'kindLabe
     <div className="flex min-h-[262mm] flex-col items-center justify-center gap-[9mm] text-center text-primary">
       <p className="text-title">{kindLabel}</p>
       <p className="font-condensed text-[118pt] leading-none font-extrabold tracking-[-0.01em]">{title}</p>
-      <QRCodeSVG value={url} size={420} level="M" marginSize={0} bgColor="transparent" fgColor="currentColor" />
+      <PrintQr value={url} size={420} level="M" marginSize={0} bgColor="transparent" fgColor="currentColor" />
       <p className="max-w-[150mm] text-title">Наведіть камеру телефона на код: розклад на сьогодні й тиждень, заміни та дзвінки</p>
       <p className="text-body break-all">{url}</p>
       <p className="text-heading font-bold">Розклад ВТФК</p>
@@ -173,11 +194,12 @@ function DoorSheet({ kindLabel, title, url }: Pick<SchedulePrintProps, 'kindLabe
 
 /**
  * Аркуш для друку (портал у <body>): тиждень на A4 альбомно або табличка з QR-кодом на двері (A4 книжково).
- * Ховається на екрані; під час друку ховається все, крім нього (print.css).
+ * Є в документі лише під час друку; тоді ховається все, крім нього (print.css).
  */
 export function SchedulePrint(props: SchedulePrintProps) {
   const printedAt = usePrintedAt();
   const { mode, schedule } = props;
+  if (!printedAt) return null;
   if (mode === 'week' && !schedule) return null;
   return createPortal(
     <div data-theme="light" className={`print-sheet print-sheet--${mode} bg-surface`} aria-hidden="true">
