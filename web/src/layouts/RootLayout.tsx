@@ -5,7 +5,7 @@ import { dropAuthorizedCopies } from '@/api/public-api-cache';
 import { paths } from '@/app/routes';
 import { loginAfterRejection, noteRejectedToken } from '@/auth/rejectedToken';
 import { takeUnsavedChange } from '@/auth/unsavedChange';
-import { userManager } from '@/auth/userManager';
+import { forgetUser } from '@/auth/session';
 import { CommandPaletteHost } from '@/components/shell/CommandPaletteHost';
 import { NavigationProgress } from '@/components/shell/NavigationProgress';
 import { ShortcutsDialog } from '@/components/shell/ShortcutsDialog';
@@ -92,7 +92,7 @@ export function UnsavedChangeNotice() {
  * попередні збірки: інакше токен лишився б на пристрої. Не падає — далі однаково гість або вхід.
  */
 function forgetRejectedToken(): Promise<void> {
-  return Promise.all([userManager.removeUser().catch(() => undefined), dropAuthorizedCopies()]).then(() => undefined);
+  return Promise.all([forgetUser(), dropAuthorizedCopies()]).then(() => undefined);
 }
 
 function isProtected(path: string): boolean {

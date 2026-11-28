@@ -27,7 +27,7 @@ vi.mock('@/auth/useCurrentUser', () => ({
       ? { status: 'authenticated', isAdmin: false, isTeacher: true, roles: ['TEACHER'] }
       : { status: 'anonymous', isAdmin: false, isTeacher: false, roles: [] },
 }));
-vi.mock('@/auth/userManager', () => ({ getAccessToken: () => Promise.resolve(auth.staff ? auth.token : null) }));
+vi.mock('@/auth/session', () => ({ getAccessToken: () => Promise.resolve(auth.staff ? auth.token : null) }));
 
 /** Четвер, 12.11.2026: гостю відкрито з 5 листопада, тобто розклад — з тижня 2–6 листопада. */
 const NOW = new Date('2026-11-12T08:00:00Z');

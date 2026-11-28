@@ -4,7 +4,7 @@ import { api } from './client';
 import { fetchPublicMeta } from './meta';
 import { clockState } from '@/lib/clock';
 
-vi.mock('@/auth/userManager', () => ({
+vi.mock('@/auth/session', () => ({
   getAccessToken: vi.fn(() => Promise.resolve(null)),
 }));
 
@@ -58,7 +58,7 @@ describe('запити наперед зі старту (boot-prefetch)', () => 
   });
 
   it('запит з токеном (персонал) готову гостьову відповідь не бере', async () => {
-    const { getAccessToken } = await import('@/auth/userManager');
+    const { getAccessToken } = await import('@/auth/session');
     vi.mocked(getAccessToken).mockResolvedValueOnce('staff-token');
     early('/api/public/changes?date=2026-11-19', Promise.resolve(Response.json({ from: 'guest' })));
     await expect(api.get('/public/changes', { date: '2026-11-19' })).resolves.toEqual({ from: 'network' });

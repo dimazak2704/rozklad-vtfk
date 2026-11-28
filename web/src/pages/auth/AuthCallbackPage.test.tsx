@@ -15,7 +15,7 @@ const signIn = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
 const stored = vi.hoisted((): { user: unknown; opened: string[] } => ({ user: null, opened: [] }));
 
-vi.mock('react-oidc-context', () => ({ useAuth: () => ({ user: { state: auth.state } }) }));
+vi.mock('@/auth/auth-state', () => ({ useAuthState: () => ({ auth: { user: { state: auth.state } }, loading: false, error: null }) }));
 vi.mock('@/auth/userManager', () => ({ userManager: { getUser: () => Promise.resolve(stored.user) } }));
 vi.mock('@/auth/postLogin', async (importOriginal) => ({
   ...(await importOriginal<typeof PostLogin>()),

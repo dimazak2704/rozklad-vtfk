@@ -5,7 +5,7 @@ import { useLocation } from 'react-router';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { server } from '@/mocks/server';
 import { useThemeStore } from '@/stores/theme';
-import type * as UserManagerModule from '@/auth/userManager';
+import type * as SessionModule from '@/auth/session';
 import { renderWithProviders } from '@/test/render';
 import { UserMenu } from './UserMenu';
 
@@ -23,8 +23,8 @@ vi.mock('@/auth/useCurrentUser', () => ({
   }),
 }));
 
-vi.mock('@/auth/userManager', async (importOriginal) => ({
-  ...(await importOriginal<typeof UserManagerModule>()),
+vi.mock('@/auth/session', async (importOriginal) => ({
+  ...(await importOriginal<typeof SessionModule>()),
   getAccessToken: () => Promise.resolve('test-access-token'),
   renewSession,
 }));

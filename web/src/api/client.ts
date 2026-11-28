@@ -6,7 +6,7 @@
  */
 import { DEV_ROLES } from '@/auth/devUser';
 import { noteUnsavedChange } from '@/auth/unsavedChange';
-import { getAccessToken } from '@/auth/userManager';
+import { getAccessToken } from '@/auth/session';
 import { takePrefetched } from './boot-prefetch';
 import { ApiError, errorFromResponse } from './errors';
 import { noteResponseSource } from './saved-copy';
