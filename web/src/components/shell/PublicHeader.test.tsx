@@ -29,9 +29,9 @@ describe('шапка кабінету: права група не стискає
     expect(classes(icon)).toEqual(expect.arrayContaining(['shrink-0', 'lg:@[22rem]/tools:hidden']));
   });
 
-  it('аватар — коло 44 px, яке тісна шапка не стискає в овал', () => {
+  it('аватар — коло 44 px, яке тісна шапка не стискає в овал', async () => {
     renderWithProviders(<PublicHeader layout="teacher" />, { route: '/me' });
-    const avatar = screen.getByRole('button', { name: 'Обліковий запис: Кренцін Максим Дмитрович' });
+    const avatar = await screen.findByRole('button', { name: 'Обліковий запис: Кренцін Максим Дмитрович' });
     expect(classes(avatar)).toEqual(expect.arrayContaining(['size-11', 'rounded-full', 'shrink-0']));
     expect(classes(avatar)).not.toContain('rounded-control');
   });
