@@ -25,7 +25,7 @@ RUN npm run build
 
 # стабільна гілка nginx (парна мінорна версія) отримує виправлення безпеки; mainline-тег на кшталт 1.29
 # замерзає, щойно починається наступна mainline
-FROM nginx:1.30-alpine AS runtime
+FROM nginx:1.31-alpine AS runtime
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80
