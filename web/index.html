@@ -98,6 +98,143 @@
       </div>
     </div>
     <noscript>Для роботи розкладу потрібен увімкнений JavaScript.</noscript>
+    <!--
+      Старт після першого малювання (src/app/boot.ts): список файлів (#rozklad-boot) пише збірка, у dev його
+      немає — там код підключає сам Vite. Хеш скрипту — у CSP (nginx.conf, scripts/csp-hash.test.mjs).
+    -->
+    <script>
+      (function () {
+        var data = document.getElementById('rozklad-boot');
+        if (!data) return;
+        var boot = JSON.parse(data.textContent);
+        var started = false;
+        function add(tag, attrs) {
+          var el = document.createElement(tag);
+          for (var name in attrs) el.setAttribute(name, attrs[name]);
+          document.head.appendChild(el);
+          return el;
+        }
+        function start() {
+          if (started) return;
+          started = true;
+          var styles = [boot.styles];
+          var modules = boot.modules.slice();
+          for (var i = 0; i < boot.routes.length; i++) {
+            if (new RegExp(boot.routes[i].match).test(location.pathname)) {
+              styles = styles.concat(boot.routes[i].styles);
+              modules = modules.concat(boot.routes[i].modules);
+              break;
+            }
+          }
+          // вхідний модуль першим: браузер тримає лише кілька зʼєднань, а решта файлів чекає в черзі
+          add('script', { type: 'module', crossorigin: '', src: boot.entry });
+          for (var s = 0; s < styles.length; s++) add('link', { rel: 'preload', as: 'style', crossorigin: '', href: styles[s] });
+          add('link', { rel: 'stylesheet', crossorigin: '', href: boot.styles, media: 'print', 'data-app-styles': '' });
+          for (var m = 0; m < modules.length; m++) add('link', { rel: 'modulepreload', crossorigin: '', href: modules[m] });
+        }
+        // Дані першої сторінки — паралельно з кодом, а не після нього. Застосунок бере ці відповіді замість
+        // власних запитів з тими самими адресами (src/api/boot-prefetch.ts). Розклад і заміни — лише гостю:
+        // персонал (є сесія входу) просить їх з токеном.
+        function prefetch() {
+          var early = (window.__rozkladPrefetch = {});
+          function get(path) {
+            var url = boot.api + path;
+            if (early[url]) return early[url].json;
+            var entry = { sentAt: Date.now() };
+            entry.response = fetch(url, { headers: { Accept: 'application/json, application/problem+json' } });
+            entry.json = entry.response.then(
+              function (response) {
+                entry.receivedAt = Date.now();
+                return response.ok ? response.clone().json() : null;
+              },
+              function () {
+                return null;
+              },
+            ).catch(function () {
+              return null;
+            });
+            early[url] = entry;
+            return entry.json;
+          }
+          function isoDay(value) {
+            var date = /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? new Date(value + 'T00:00:00Z') : null;
+            return date && !isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null;
+          }
+          // найближчий навчальний день: вихідні → понеділок (lib/date.ts, nearestStudyDay)
+          function studyDay(date) {
+            var weekday = date.getUTCDay();
+            if (weekday === 6 || weekday === 0) date.setUTCDate(date.getUTCDate() + (weekday === 6 ? 2 : 1));
+            return date;
+          }
+          function iso(date) {
+            return date.toISOString().slice(0, 10);
+          }
+          // тиждень дня: понеділок–пʼятниця (schedule-params.ts, studyWeek)
+          function week(date) {
+            var from = new Date(date.getTime() - ((date.getUTCDay() + 6) % 7) * 864e5);
+            return '?from=' + iso(from) + '&to=' + iso(new Date(from.getTime() + 4 * 864e5));
+          }
+          var staff = false;
+          try {
+            for (var k = 0; k < sessionStorage.length; k++) if (String(sessionStorage.key(k)).indexOf('oidc.user:') === 0) staff = true;
+          } catch (e) {}
+          var asked = /[?&]date=([^&]*)/.exec(location.search);
+          // день на екрані: з адреси, інакше сьогодні за сервером (meta)
+          function shownDay(meta) {
+            return studyDay(isoDay(asked && asked[1]) || new Date(meta.today + 'T00:00:00Z'));
+          }
+          var path = location.pathname;
+          var meta = get('/public/meta');
+          var owner = /^\/(g|t|r)\/([^/]+)\/?$/.exec(path);
+          if (path === '/') {
+            get('/public/groups');
+            get('/public/teachers');
+            get('/public/rooms');
+            meta.then(function (m) {
+              if (m && m.studyDay) get('/public/bells?date=' + m.today);
+            });
+          } else if (owner) {
+            var kind = { g: 'group', t: 'teacher', r: 'room' }[owner[1]];
+            var id;
+            try {
+              id = decodeURIComponent(owner[2]).trim();
+            } catch (e) {
+              return;
+            }
+            var list = get(kind === 'room' ? '/public/rooms' : kind === 'group' ? '/public/groups' : '/public/teachers');
+            if (kind !== 'teacher') get('/public/teachers');
+            get('/public/bells');
+            Promise.all([meta, list]).then(function (got) {
+              if (!got[0]) return;
+              var day = shownDay(got[0]);
+              get('/public/bells?date=' + iso(day));
+              if (staff) return;
+              var target = id;
+              if (kind === 'group') {
+                target = null;
+                for (var g = 0; got[1] && g < got[1].length; g++) if (got[1][g].code === id) target = got[1][g].id;
+              }
+              if (target) get('/public/schedule/' + kind + '/' + encodeURIComponent(target) + week(day));
+            });
+          } else if (/^\/changes\/?$/.test(path)) {
+            get('/public/groups');
+            meta.then(function (m) {
+              if (m && !staff) get('/public/changes?date=' + iso(shownDay(m)));
+            });
+          }
+        }
+        prefetch();
+        // наступний кадр після першого малювання; прихована вкладка кадрів не малює — стартуємо одразу
+        if (document.visibilityState === 'visible' && window.requestAnimationFrame) {
+          requestAnimationFrame(function () {
+            requestAnimationFrame(start);
+          });
+          setTimeout(start, 500);
+        } else {
+          start();
+        }
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

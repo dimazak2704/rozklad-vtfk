@@ -6,6 +6,7 @@ import { keepPreviousData, queryOptions, useQuery, type QueryClient } from '@tan
 import { usePublicViewer } from '@/auth/usePublicViewer';
 import { syncClock } from '@/lib/clock';
 import { isIsoDate } from '@/lib/date';
+import { peekPrefetched } from './boot-prefetch';
 import { api, buildUrl } from './client';
 import { qk } from './queryKeys';
 import { isSavedCopy } from './saved-copy';
@@ -16,9 +17,16 @@ import type { BellsDto, IsoDate, PublicMetaDto, SearchResultDto } from './types'
  * Збережена копія Service Worker годинник не чіпає: її `now` — з минулого.
  */
 export async function fetchPublicMeta(signal?: AbortSignal): Promise<PublicMetaDto> {
+  const url = buildUrl('/public/meta');
+  // запит наперед зі старту (boot-prefetch): серверний `now` відноситься до його часу, а не до цього виклику
+  const early = peekPrefetched(url);
   const sentAt = Date.now();
   const meta = await api.get<PublicMetaDto>('/public/meta', undefined, { signal, auth: false });
-  if (!isSavedCopy(buildUrl('/public/meta'))) syncClock(meta, sentAt, Date.now());
+  const receivedAt = Date.now();
+  if (isSavedCopy(url)) return meta;
+  // відповідь прийшла на запит наперед (а не на повтор після його збою) — рахуємо за його часом
+  if (early?.receivedAt !== undefined) syncClock(meta, early.sentAt, early.receivedAt);
+  else syncClock(meta, sentAt, receivedAt);
   return meta;
 }
 

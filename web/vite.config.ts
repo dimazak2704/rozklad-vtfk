@@ -4,13 +4,14 @@ import { resolve } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin, type Rollup } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { offlineShellPlugin } from './src/api/offline-shell-plugin.ts';
 import { isCachedPageNavigation } from './src/api/page-cache-route.ts';
 import { isCachedPublicApiRequest, PUBLIC_API_CACHE } from './src/api/public-api-cache.ts';
 import { savedCopyPlugin } from './src/api/saved-copy-plugin.ts';
-import { deferAppStyles } from './src/app/app-styles.ts';
+import { BOOT_PAGES, pathPattern } from './src/app/boot-routes.ts';
+import { deferBoot, type BootRoute } from './src/app/boot.ts';
 
 const DAY_SECONDS = 24 * 60 * 60;
 /** Бібліотеки, без яких не відкривається жодна сторінка (окрема частина коду `framework`). */
@@ -139,19 +140,49 @@ function dropMockServiceWorker(): Plugin {
 }
 
 /**
- * Стилі застосунку в index.html не блокують перше малювання: його робить статична оболонка з власними
- * вбудованими стилями, а main.tsx вмикає стилі застосунку перед рендером (src/app/app-styles.ts).
- * Сторінку тихого оновлення входу (login/silent.html) не чіпаємо.
+ * Код і стилі застосунку в index.html не блокують перше малювання й не вантажаться до нього: збірка замінює
+ * їхні посилання списком `#rozklad-boot`, а вбудований скрипт старту додає їх наступним кадром після того, як
+ * браузер намалював статичну оболонку (src/app/boot.ts). До списку йде й код публічних сторінок (BOOT_PAGES):
+ * він вантажиться паралельно з кодом застосунку, а не після нього. Сторінку тихого оновлення входу
+ * (login/silent.html) не чіпаємо.
  */
-function nonBlockingAppStyles(): Plugin {
+function deferredBoot(api: string): Plugin {
   return {
-    name: 'rozklad:non-blocking-app-styles',
+    name: 'rozklad:deferred-boot',
     apply: 'build',
     transformIndexHtml: {
       order: 'post',
-      handler: (html, { path }) => (path === '/index.html' ? deferAppStyles(html) : html),
+      handler: (html, { path, bundle }) => (path === '/index.html' ? deferBoot(html, { api, routes: bootRoutes(bundle) }) : html),
     },
   };
+}
+
+/** Код і стилі кожної сторінки з BOOT_PAGES, крім того, що вже вантажить вхідний модуль. */
+function bootRoutes(bundle: Rollup.OutputBundle | undefined): BootRoute[] {
+  if (!bundle) return [];
+  const chunks = Object.values(bundle).filter((item): item is Rollup.OutputChunk => item.type === 'chunk');
+  const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
+  const closure = (start: Rollup.OutputChunk): Set<string> => {
+    const seen = new Set<string>();
+    const visit = (chunk: Rollup.OutputChunk | undefined) => {
+      if (!chunk || seen.has(chunk.fileName)) return;
+      seen.add(chunk.fileName);
+      for (const file of chunk.imports) visit(byFile.get(file));
+    };
+    visit(start);
+    return seen;
+  };
+  const entry = chunks.find((chunk) => chunk.isEntry && chunk.name === 'index');
+  if (!entry) throw new Error('Збірка: не знайдено вхідний модуль index');
+  const initial = closure(entry);
+  return BOOT_PAGES.map(({ path, page }) => {
+    const target = resolve(rootDir, page);
+    const chunk = chunks.find((item) => item.facadeModuleId && resolve(item.facadeModuleId) === target);
+    if (!chunk) throw new Error(`Збірка: не знайдено частину коду сторінки ${page}`);
+    const files = [...closure(chunk)].filter((file) => !initial.has(file));
+    const styles = files.flatMap((file) => [...(byFile.get(file)?.viteMetadata?.importedCss ?? [])]);
+    return { match: pathPattern(path), modules: files.map((file) => `/${file}`), styles: styles.map((file) => `/${file}`) };
+  });
 }
 
 // Dev-сервер на 5180 (5173 зайнятий іншим проєктом), /api проксіюємо на gateway.
@@ -169,7 +200,7 @@ export default defineConfig(({ mode }) => {
   };
 
   return {
-    plugins: [react(), tailwindcss(), dropMockServiceWorker(), nonBlockingAppStyles(), ...pwa()],
+    plugins: [react(), tailwindcss(), dropMockServiceWorker(), deferredBoot(env.VITE_API_BASE || '/api'), ...pwa()],
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
     },

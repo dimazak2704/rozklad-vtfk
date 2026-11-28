@@ -1,23 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { APP_STYLES_ATTR, APP_STYLES_TIMEOUT_MS, applyAppStyles, deferAppStyles } from './app-styles';
-
-const BUILT = `<head>
-    <link rel="stylesheet" crossorigin href="/assets/index-CnlIwFVg.css">
-  </head>`;
-
-describe('deferAppStyles (збірка index.html)', () => {
-  it('стилі застосунку вантажаться першочергово, але не блокують перше малювання', () => {
-    const html = deferAppStyles(BUILT);
-
-    expect(html).toContain('<link rel="preload" as="style" crossorigin href="/assets/index-CnlIwFVg.css">');
-    expect(html).toContain(`<link rel="stylesheet" crossorigin href="/assets/index-CnlIwFVg.css" media="print" ${APP_STYLES_ATTR}>`);
-    expect(html).not.toContain('<link rel="stylesheet" crossorigin href="/assets/index-CnlIwFVg.css">');
-  });
-
-  it('немає посилання на стилі — збірка падає, а не мовчки лишає сторінку без них', () => {
-    expect(() => deferAppStyles('<head></head>')).toThrow(/стилі застосунку/);
-  });
-});
+import { APP_STYLES_ATTR, APP_STYLES_TIMEOUT_MS, applyAppStyles } from './app-styles';
 
 function styleLink(loaded: boolean): HTMLLinkElement {
   const link = document.createElement('link');
