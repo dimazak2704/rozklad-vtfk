@@ -30,7 +30,7 @@ type WarmQuery = Parameters<QueryClient['prefetchQuery']>[0];
  */
 export function queryForPrefetchedUrl(url: string, guest: boolean = !hasStoredSession()): WarmQuery | null {
   if (!url.startsWith(`${API_BASE}/`)) return null;
-  const parsed = new URL(url.slice(API_BASE.length), 'http://boot.invalid');
+  const parsed = new URL(url.slice(API_BASE.length), 'https://boot.invalid');
   const path = parsed.pathname;
   const date = parsed.searchParams.get('date');
   const catalog = CATALOG[path];
