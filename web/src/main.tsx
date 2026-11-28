@@ -11,6 +11,7 @@ import { queryClient } from './api/queryClient';
 import { App } from './app/App';
 import { applyAppStyles } from './app/app-styles';
 import { whenRouterReady } from './app/router';
+import { registerServiceWorkerLater } from './app/service-worker';
 
 /**
  * Сайт оновили, поки вкладка була відкрита: частини коду з новими хешами є, старих уже немає, і перехід на
@@ -83,6 +84,8 @@ async function start(): Promise<void> {
       </StrictMode>,
     );
   });
+  // PWA лише в production-збірці: у dev працює воркер мок-API (MSW)
+  if (import.meta.env.PROD) registerServiceWorkerLater();
 }
 
 void start();

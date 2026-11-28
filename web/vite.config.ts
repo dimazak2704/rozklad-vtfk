@@ -31,8 +31,9 @@ const AUTH_CSS_ENTRY = 'brand-auth';
 function pwa(): Plugin[] {
   return VitePWA({
     registerType: 'autoUpdate',
-    // окремий скрипт, а не вбудований: CSP у nginx дозволяє лише скрипти з того ж походження
-    injectRegister: 'script-defer',
+    // реєструє main.tsx, коли перша сторінка вже показана (src/app/service-worker.ts): інакше заздалегідь кешування
+    // оболонки ділило б мережу з кодом і даними першої сторінки
+    injectRegister: false,
     devOptions: { enabled: false },
     includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
     manifest: {
