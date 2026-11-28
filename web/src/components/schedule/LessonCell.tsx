@@ -1,5 +1,5 @@
 import { CornerDownRight, MonitorSmartphone } from 'lucide-react';
-import { memo, useState, type ComponentProps, type ReactElement } from 'react';
+import { cloneElement, memo, useEffect, useState, type ComponentProps, type ReactElement } from 'react';
 import type { IsoDate, LessonView } from '@/api/types';
 import { cn } from '@/lib/cn';
 import { lineAttr } from '@/lib/discipline-color';
@@ -7,10 +7,12 @@ import { LESSON_VIEW_KIND_LABEL } from '@/lib/labels';
 import { pairOrdinalGenitive } from '@/lib/ordinal';
 import { LESSON_TONE, lessonCounterpart, lessonSummary, lessonTime, PROVISIONAL_TEXT, roomLabel, type Perspective, type ProvisionalState } from '@/lib/schedule';
 import { formatTeacherName } from '@/lib/teacher-name';
-import { Drawer, DrawerContent, DrawerTrigger } from '../ui/Drawer';
+import { useLazyComponent } from '@/hooks/useLazyComponent';
 import { HoverDetails } from '../ui/HoverCard';
+import { notify } from '../ui/toast';
 import { useGridNames } from './grid-names';
 import { LessonDetails } from './LessonDetails';
+import type { LessonSheetProps } from './LessonSheet';
 import { usePhoneLayout } from './usePhoneLayout';
 
 export interface LessonCellProps {
@@ -68,6 +70,35 @@ const STATE_WORD = {
 const STRUCK = 'line-through decoration-[var(--text-decoration-color-change)] decoration-1';
 const STRUCK_CANCEL = 'line-through decoration-[var(--text-decoration-color-cancel)] decoration-2';
 
+const loadSheet = () => import('./LessonSheet').then((module) => module.LessonSheet);
+
+function notifySheetFailed() {
+  notify.error('Не вдалося відкрити деталі пари', undefined, { description: 'Перевірте звʼязок і оновіть сторінку.' });
+}
+
+/**
+ * Телефон: дотик відкриває шторку з деталями. Код шторки (vaul) вантажиться з першим дотиком, а сама шторка
+ * монтується лише відтоді — сотня клітинок тижня не тримає по шторці кожна. Не завантажилась — пояснюємо.
+ */
+function SheetTrigger({ label, content, children }: Omit<LessonSheetProps, 'open' | 'onOpenChange'> & { children: ReactElement<ComponentProps<'button'>> }) {
+  const [open, setOpen] = useState(false);
+  const { Component: Sheet, failed } = useLazyComponent(loadSheet, open);
+  // збій завантаження після першого дотику; далі кожен дотик одразу пояснює те саме
+  useEffect(() => {
+    if (failed) notifySheetFailed();
+  }, [failed]);
+  return (
+    <>
+      {cloneElement(children, {
+        'aria-haspopup': 'dialog',
+        'aria-expanded': open && !failed,
+        onClick: () => (failed ? notifySheetFailed() : setOpen(true)),
+      })}
+      {Sheet ? <Sheet open={open} onOpenChange={setOpen} label={label} content={content} /> : null}
+    </>
+  );
+}
+
 /** Деталі: на компʼютері — картка при наведенні/Enter, на телефоні — шторка знизу. */
 function DetailsTrigger({
   phone,
@@ -78,18 +109,13 @@ function DetailsTrigger({
   phone: boolean;
   label: string;
   content: ComponentProps<typeof LessonDetails>;
-  children: ReactElement;
+  children: ReactElement<ComponentProps<'button'>>;
 }) {
-  const [sheetOpen, setSheetOpen] = useState(false);
   if (phone) {
-    // перехід з шторки (викладач, аудиторія, група) закриває її: нова сторінка не відкривається під шторкою
     return (
-      <Drawer open={sheetOpen} onOpenChange={setSheetOpen}>
-        <DrawerTrigger asChild>{children}</DrawerTrigger>
-        <DrawerContent title={label} titleClassName="sr-only">
-          <LessonDetails {...content} onNavigate={() => setSheetOpen(false)} />
-        </DrawerContent>
-      </Drawer>
+      <SheetTrigger label={label} content={content}>
+        {children}
+      </SheetTrigger>
     );
   }
   return (
