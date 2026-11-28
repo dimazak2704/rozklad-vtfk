@@ -17,6 +17,11 @@ const DAY_SECONDS = 24 * 60 * 60;
 /** Бібліотеки, без яких не відкривається жодна сторінка (окрема частина коду `framework`). */
 const FRAMEWORK_MODULES =
   /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|@tanstack[\\/](query-core|react-query)|zustand|clsx|tailwind-merge|use-sync-external-store)[\\/]/;
+/** Модулі застосунку (без стилів) і вхідний модуль: для частин коду `shell` і `public`. */
+const SOURCE_MODULE = /[\\/]src[\\/].+\.(ts|tsx)$/;
+const ENTRY_MODULE = /[\\/]src[\\/]main\.tsx$/;
+/** Публічні сторінки, що відкриваються першими найчастіше: головна, розклади й заміни. */
+const PUBLIC_PAGES = /[\\/]src[\\/]pages[\\/]public[\\/](Home|GroupSchedule|TeacherSchedule|RoomSchedule|Changes)Page\.tsx$/;
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 /** Вхід збірки для стилів сторінки входу auth (/brand/auth.css). */
 const AUTH_CSS_ENTRY = 'brand-auth';
@@ -178,7 +183,10 @@ function bootRoutes(bundle: Rollup.OutputBundle | undefined): BootRoute[] {
   const initial = closure(entry);
   return BOOT_PAGES.map(({ path, page }) => {
     const target = resolve(rootDir, page);
-    const chunk = chunks.find((item) => item.facadeModuleId && resolve(item.facadeModuleId) === target);
+    // сторінка — окрема частина коду або модуль у спільній (codeSplitting нижче)
+    const chunk =
+      chunks.find((item) => item.facadeModuleId && resolve(item.facadeModuleId) === target) ??
+      chunks.find((item) => item.moduleIds.some((id) => resolve(id) === target));
     if (!chunk) throw new Error(`Збірка: не знайдено частину коду сторінки ${page}`);
     const files = [...closure(chunk)].filter((file) => !initial.has(file));
     const styles = files.flatMap((file) => [...(byFile.get(file)?.viteMetadata?.importedCss ?? [])]);
@@ -243,12 +251,33 @@ export default defineConfig(({ mode }) => {
                 // за раз). Ціна — кілька кілобайтів коду, якого конкретній сторінці не треба
                 name: 'lib',
                 test: /[\\/]src[\\/](lib|hooks|stores)[\\/]/,
+                // лише ті, що потрібні на старті: помічники панелі диспетчера (журнал скасування, форми) і все,
+                // що вони тягнуть за собою (API довідників), лишаються в її частинах коду
+                tags: ['$initial'],
                 priority: 10,
               },
               {
                 name: 'icons',
                 test: /[\\/]lucide-react[\\/]/,
                 priority: 9,
+              },
+              {
+                // код оболонки (шапка, підвал, хости вікон), без якого не стартує жодна сторінка: лишається у
+                // своїй частині, а не переїжджає в `public` нижче — інакше кожна сторінка, і кабінет теж, тягнула б
+                // на старті код публічних сторінок
+                name: 'shell',
+                test: (id: string) => SOURCE_MODULE.test(id) && !ENTRY_MODULE.test(id),
+                tags: ['$initial'],
+                priority: 2,
+              },
+              {
+                // розклад, головна й заміни разом з усім, що вони імпортують статично, — однією частиною коду:
+                // окремо це три-чотири десятки файлів по 1–4 КБ, а на HTTP/1.1 браузер вантажить їх по шість
+                // за раз, і кожен коштує ще одного кола до сервера. Ціна — кілька десятків кілобайтів коду
+                // сусідніх публічних сторінок. Ліниві частини (шторка, QR, меню користувача) лишаються лінивими
+                name: 'public',
+                test: PUBLIC_PAGES,
+                priority: 1,
               },
             ],
           },
