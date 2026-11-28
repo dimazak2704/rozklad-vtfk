@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useLazyComponent } from '@/hooks/useLazyComponent';
 import { useConfirmStore } from '@/stores/confirm';
+import { notify } from './toast';
 
 const loadDialog = () => import('./ConfirmDialog').then((module) => module.ConfirmDialog);
 
@@ -28,7 +29,11 @@ export function ConfirmDialogHost() {
     }
     void Promise.resolve(current.onConfirm?.()).then(
       () => settle(true),
-      () => settle(false),
+      (cause: unknown) => {
+        // вікно показало б помилку дії в собі; стандартне вікно вже закрите — кажемо сповіщенням
+        notify.error(cause);
+        settle(false);
+      },
     );
   }, [failed, current, settle]);
 

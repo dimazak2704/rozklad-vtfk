@@ -43,4 +43,26 @@ describe('ConfirmDialogHost: вікно підтвердження окремо�
     await expect(second).resolves.toBe(false);
     vi.doUnmock('./ConfirmDialog');
   });
+
+  it('вікно не завантажилось, а дія впала — помилку видно сповіщенням, відповідь «ні»', async () => {
+    vi.resetModules();
+    vi.doMock('./ConfirmDialog', () => {
+      throw new Error('Failed to fetch dynamically imported module');
+    });
+    const { ConfirmDialogHost } = await import('./ConfirmDialogHost');
+    const { confirm } = await import('@/stores/confirm');
+    const { notify } = await import('./toast');
+    const shown = vi.spyOn(notify, 'error').mockReturnValue('id');
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
+    const failure = new Error('Сервер не відповів');
+    render(<ConfirmDialogHost />);
+
+    let answer: Promise<boolean> = Promise.resolve(true);
+    act(() => {
+      answer = confirm({ title: 'Видалити групу?', onConfirm: () => Promise.reject(failure) });
+    });
+    await expect(answer).resolves.toBe(false);
+    expect(shown).toHaveBeenCalledWith(failure);
+    vi.doUnmock('./ConfirmDialog');
+  });
 });
