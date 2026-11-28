@@ -1,48 +1,24 @@
 import { Ellipsis } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
-import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/lib/cn';
 import { IconButton } from './IconButton';
-
-export interface MoreMenuItem {
-  label: string;
-  icon?: ReactNode;
-  /** Дія. Або `to` (перехід у застосунку), або `href` (зовнішнє посилання, нова вкладка). */
-  onSelect?: () => void;
-  to?: string;
-  href?: string;
-  tone?: 'default' | 'danger';
-  disabled?: boolean;
-  /** Розділювач перед цим пунктом. */
-  separatorBefore?: boolean;
-}
-
-export interface MoreMenuProps {
-  items: readonly MoreMenuItem[];
-  /** Підпис кнопки для читача екрана й підказки. */
-  label?: string;
-  align?: 'start' | 'end';
-  className?: string;
-}
+import type { MoreMenuProps } from './MoreMenu';
 
 const ITEM = cn(
   'flex min-h-9 cursor-default select-none items-center gap-2.5 rounded-control px-2.5 py-2 text-ui text-primary outline-none',
   'data-highlighted:bg-hover data-disabled:text-disabled pointer-coarse:min-h-11',
 );
 
-/**
- * Меню «⋯» — усе другорядне, що не потрібне в першу секунду: поділитися, календар, QR, друк, фільтри.
- * Одне на заголовок сторінки чи панелі (правило «одна головна дія + ⋯»).
- */
-export function MoreMenu({ items, label = 'Ще дії', align = 'end', className }: MoreMenuProps) {
+/** Меню «⋯» (Radix): окрема частина коду, яку MoreMenu вантажить на першу взаємодію й відкриває одразу. */
+export function MoreMenuDropdown({ items, label = 'Ще дії', align = 'end', className, defaultOpen }: MoreMenuProps & { defaultOpen?: boolean }) {
   const visible = items.filter(Boolean);
   // вужче 1024 внизу нижня панель вкладок: меню не заходить під неї, а прокручується всередині
   const tabBar = useMediaQuery('(max-width: 1023.98px)');
   if (visible.length === 0) return null;
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root defaultOpen={defaultOpen}>
       <DropdownMenu.Trigger asChild>
         <IconButton label={label} icon={<Ellipsis aria-hidden="true" className="size-5" />} className={className} />
       </DropdownMenu.Trigger>
