@@ -89,11 +89,17 @@ export function SchedulePage({
   const { Component: SubgroupDialog, failed: subgroupFailed } = useLazyComponent(loadSubgroupDialog, subgroupOpen);
   const { Component: CalendarDialog, failed: calendarFailed } = useLazyComponent(loadCalendarDialog, calendarOpen);
   const { Component: QrDoorDialog, failed: qrFailed } = useLazyComponent(loadQrDoorDialog, qrOpen);
-  // вікно не завантажилось: пояснюємо; наступне натискання спробує те саме й скаже те саме
-  const dialogFailed = subgroupFailed || calendarFailed || qrFailed;
+  // вікно не завантажилось: пояснюємо (кожне вікно окремо — збій другого вікна теж має відповідь);
+  // наступне натискання скаже те саме
   useEffect(() => {
-    if (dialogFailed) notifyDialogFailed();
-  }, [dialogFailed]);
+    if (subgroupFailed) notifyDialogFailed();
+  }, [subgroupFailed]);
+  useEffect(() => {
+    if (calendarFailed) notifyDialogFailed();
+  }, [calendarFailed]);
+  useEffect(() => {
+    if (qrFailed) notifyDialogFailed();
+  }, [qrFailed]);
   const openSubgroup = () => (subgroupFailed ? notifyDialogFailed() : setSubgroupOpen(true));
   // підгрупа має сенс, лише коли цього тижня є пари підгруп; запамʼятована без них нічого не ховає
   const subgroupShown = subgroups.length > 0 ? params.subgroup : null;
