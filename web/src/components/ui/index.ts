@@ -44,6 +44,6 @@ export { Tabs, TabsContent, TabsList, TabsTrigger } from './Tabs';
 export { Textarea } from './Textarea';
 export { notify } from './toast';
 export { toastClearanceRef } from './toastClearance';
-export { Toaster } from './Toaster';
+export { ToasterHost } from './ToasterHost';
 export { Tooltip, TooltipProvider, TruncatedText } from './Tooltip';
 export { HOVER_DELAY_MS, isTruncated } from './Tooltip.helpers';

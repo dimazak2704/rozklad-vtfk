@@ -12,7 +12,7 @@ import { ShortcutsDialog } from '@/components/shell/ShortcutsDialog';
 import { ClockEpoch, StandClockSync } from '@/components/shell/StandClock';
 import { ThemeController } from '@/components/shell/ThemeController';
 import { ConfirmDialogHost } from '@/components/ui/ConfirmDialog';
-import { Toaster } from '@/components/ui/Toaster';
+import { ToasterHost } from '@/components/ui/ToasterHost';
 import { notify } from '@/components/ui/toast';
 
 const SITE = 'Розклад ВТФК';
@@ -115,7 +115,7 @@ export function RootLayout() {
       <CommandPaletteHost />
       <ShortcutsDialog />
       <ConfirmDialogHost />
-      <Toaster />
+      <ToasterHost />
       <ScrollRestoration />
     </>
   );
