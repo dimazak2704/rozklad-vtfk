@@ -23,7 +23,7 @@ beforeEach(() => {
 });
 
 describe('UserMenu: меню користувача окремою частиною коду', () => {
-  it('гість бачить лише «Увійти» з поверненням на цю сторінку, меню не вантажиться', () => {
+  it('гість бачить лише «Увійти», що після входу веде на цю саму сторінку; меню не вантажиться', () => {
     renderWithProviders(<UserMenu />, { route: '/g/4КІ1?view=week' });
     expect(screen.getByRole('link', { name: 'Увійти' })).toHaveAttribute(
       'href',
