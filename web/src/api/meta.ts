@@ -80,10 +80,14 @@ export function usePublicSearch(query: string, limit = 10) {
 
 /** GET /api/public/bells?date= — дзвінки на конкретну дату (профіль, що діє). */
 export function useBells(date: IsoDate | null | undefined) {
-  return useQuery({
-    queryKey: qk.public.bells(date ?? undefined),
+  return useQuery({ ...bellsQuery(date ?? ''), enabled: Boolean(date) });
+}
+
+/** Ключ і запит дзвінків на дату: для хука й для запиту зі старту застосунку. */
+export function bellsQuery(date: IsoDate) {
+  return queryOptions({
+    queryKey: qk.public.bells(date || undefined),
     queryFn: ({ signal }) => api.get<BellsDto>('/public/bells', { date }, { signal, auth: false }),
-    enabled: Boolean(date),
     staleTime: 60 * 60_000,
   });
 }

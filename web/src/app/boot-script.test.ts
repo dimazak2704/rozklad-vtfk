@@ -30,6 +30,7 @@ const DATA: BootData = {
 interface Meta {
   today: string;
   studyDay: boolean;
+  nextStudyDay?: { date: string };
 }
 
 const META: Meta = { today: '2026-11-19', studyDay: true };
@@ -133,12 +134,26 @@ describe('вбудований скрипт старту: код після пе
 });
 
 describe('вбудований скрипт старту: дані першої сторінки наперед', () => {
-  it('головна: meta, довідники пошуку й дзвінки на сьогодні', async () => {
-    runBoot('/');
-    await vi.waitFor(() => expect(requested()).toContain('/api/public/bells?date=2026-11-19'));
+  it('головна: meta, довідники пошуку, дзвінки й заміни на сьогодні і на наступний навчальний день', async () => {
+    runBoot('/', { meta: { ...META, nextStudyDay: { date: '2026-11-20' } } });
+    await vi.waitFor(() => expect(requested()).toContain('/api/public/changes?date=2026-11-20'));
     expect(requested().sort()).toEqual(
-      ['/api/public/meta', '/api/public/groups', '/api/public/teachers', '/api/public/rooms', '/api/public/bells?date=2026-11-19'].sort(),
+      [
+        '/api/public/meta',
+        '/api/public/groups',
+        '/api/public/teachers',
+        '/api/public/rooms',
+        '/api/public/bells?date=2026-11-19',
+        '/api/public/changes?date=2026-11-19',
+        '/api/public/changes?date=2026-11-20',
+      ].sort(),
     );
+  });
+
+  it('головна у вихідний: лише заміни на наступний навчальний день, дзвінків на сьогодні немає', async () => {
+    runBoot('/', { meta: { today: '2026-11-21', studyDay: false, nextStudyDay: { date: '2026-11-23' } } });
+    await vi.waitFor(() => expect(requested()).toContain('/api/public/changes?date=2026-11-23'));
+    expect(requested().some((url) => url.includes('date=2026-11-21'))).toBe(false);
   });
 
   it.each([

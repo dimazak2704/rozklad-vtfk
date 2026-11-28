@@ -15,6 +15,8 @@ export interface PrefetchEntry {
 declare global {
   interface Window {
     __rozkladPrefetch?: Record<string, PrefetchEntry | undefined>;
+    /** Виконується, коли скрипт старту поставив усі запити першої сторінки (і ті, що чекали на meta). */
+    __rozkladPrefetchReady?: Promise<unknown>;
   }
 }
 
@@ -37,4 +39,18 @@ export function takePrefetched(url: string, now: number = Date.now()): PrefetchE
   const entry = peekPrefetched(url, now);
   if (all && url in all) delete all[url];
   return entry;
+}
+
+/** Чекає, доки скрипт старту поставить усі запити наперед (без нього — одразу). Не падає. */
+export function bootPrefetchReady(): Promise<void> {
+  const ready = typeof window === 'undefined' ? undefined : window.__rozkladPrefetchReady;
+  return Promise.resolve(ready).then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
+/** Адреси свіжих запитів наперед, яких ще ніхто не забрав. */
+export function prefetchedUrls(now: number = Date.now()): string[] {
+  return Object.keys(entries() ?? {}).filter((url) => peekPrefetched(url, now) !== undefined);
 }

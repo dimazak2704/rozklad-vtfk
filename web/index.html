@@ -185,13 +185,21 @@
           }
           var path = location.pathname;
           var meta = get('/public/meta');
+          // застосунок чекає, доки поставлено й залежні від meta запити (src/api/boot-warm.ts)
+          window.__rozkladPrefetchReady = meta;
           var owner = /^\/(g|t|r)\/([^/]+)\/?$/.exec(path);
           if (path === '/') {
             get('/public/groups');
             get('/public/teachers');
             get('/public/rooms');
-            meta.then(function (m) {
-              if (m && m.studyDay) get('/public/bells?date=' + m.today);
+            // заміни головної — на сьогодні, а після останньої пари й у вихідні — на наступний навчальний день
+            // (useHomeDay): питаємо обидва, бо котрий із них, сторінка вирішує лише за дзвінками
+            window.__rozkladPrefetchReady = meta.then(function (m) {
+              if (!m) return;
+              if (m.studyDay) get('/public/bells?date=' + m.today);
+              if (staff) return;
+              if (m.studyDay) get('/public/changes?date=' + m.today);
+              if (m.nextStudyDay && m.nextStudyDay.date) get('/public/changes?date=' + m.nextStudyDay.date);
             });
           } else if (owner) {
             var kind = { g: 'group', t: 'teacher', r: 'room' }[owner[1]];
@@ -204,7 +212,7 @@
             var list = get(kind === 'room' ? '/public/rooms' : kind === 'group' ? '/public/groups' : '/public/teachers');
             if (kind !== 'teacher') get('/public/teachers');
             get('/public/bells');
-            Promise.all([meta, list]).then(function (got) {
+            window.__rozkladPrefetchReady = Promise.all([meta, list]).then(function (got) {
               if (!got[0]) return;
               var day = shownDay(got[0]);
               get('/public/bells?date=' + iso(day));
@@ -218,7 +226,7 @@
             });
           } else if (/^\/changes\/?$/.test(path)) {
             get('/public/groups');
-            meta.then(function (m) {
+            window.__rozkladPrefetchReady = meta.then(function (m) {
               if (m && !staff) get('/public/changes?date=' + iso(shownDay(m)));
             });
           }

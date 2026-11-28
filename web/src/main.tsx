@@ -3,8 +3,12 @@
 import '@fontsource-variable/manrope/wght.css';
 import '@fontsource-variable/geologica/wght.css';
 import './styles/index.css';
+// правила друку — у загальних стилях, а не окремим файлом, що довантажується зі сторінкою розкладу й
+// перераховує стилі вже готової сторінки
+import './components/public/print/print.css';
 import { startTransition, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { warmBootQueries } from './api/boot-warm';
 import { prefetchPublicMeta } from './api/meta';
 import { dropAuthorizedCopies } from './api/public-api-cache';
 import { queryClient } from './api/queryClient';
@@ -48,8 +52,8 @@ async function startMocksIfEnabled(): Promise<void> {
   }
 }
 
-/** Найдовше, скільки перший рендер чекає на meta. */
-const META_WAIT_MS = 1000;
+/** Найдовше, скільки перший рендер чекає на meta й дані першої сторінки. */
+const DATA_WAIT_MS = 1000;
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -70,9 +74,11 @@ async function start(): Promise<void> {
     return;
   }
   const meta = prefetchPublicMeta(queryClient);
-  // meta (вбудований скрипт старту запитав її разом з кодом) зазвичай уже тут: з нею перша сторінка одразу
-  // будується за днем і годинником сервера, а не перебудовується після неї. Повільний сервер рендер не тримає
-  await Promise.all([applyAppStyles(), whenRouterReady(), Promise.race([meta, delay(META_WAIT_MS)])]);
+  const data = warmBootQueries(queryClient);
+  // meta й дані першої сторінки (вбудований скрипт старту запитав їх разом з кодом) зазвичай уже тут: з ними
+  // перша сторінка одразу будується за днем і годинником сервера й з даними, а не перебудовується, коли
+  // відповіді приходять. Повільний сервер рендер не тримає
+  await Promise.all([applyAppStyles(), whenRouterReady(), Promise.race([Promise.all([meta, data]), delay(DATA_WAIT_MS)])]);
   // перший рендер — перехідом: React будує сторінку частинами по кілька мілісекунд і між ними віддає потік
   // браузеру, а не тримає його одним довгим завданням (на слабкому телефоні — сотні мілісекунд без відгуку).
   // Оболонка з index.html лишається на екрані, доки сторінка не готова повністю

@@ -10,7 +10,6 @@ import { lessonCounterpart, lessonsByPair, pairRange, roomLabel, rowTimes, type 
 import { loadedQrCode, loadQrCode, type QrCodeProps } from '../qr-code';
 import { changeSummary } from '../schedule/schedule-utils';
 import type { PrintMode } from './usePrintMode';
-import './print.css';
 
 interface SchedulePrintProps {
   mode: PrintMode;
