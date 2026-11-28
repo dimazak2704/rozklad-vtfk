@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MeDto, MyBindingDto } from '@/api/types';
 import { TelegramConnect } from '@/components/teacher/TelegramConnect';
 import { notify } from '@/components/ui';
-import { ConfirmDialogHost } from '@/components/ui/ConfirmDialog';
+import { ConfirmDialogHost } from '@/components/ui/ConfirmDialogHost';
 import { teacherNamed } from '@/mocks/fixtures';
 import { apiPath, problem } from '@/mocks/kit';
 import { server } from '@/mocks/server';

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import { confirm } from '@/stores/confirm';
 import { renderWithProviders } from '@/test/render';
-import { ConfirmDialogHost } from './ConfirmDialog';
+import { ConfirmDialogHost } from './ConfirmDialogHost';
 import { DateNav } from './DateNav';
 import { DataTable, type DataTableColumn } from './DataTable';
 import { ErrorState } from './ErrorState';

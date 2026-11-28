@@ -8,10 +8,10 @@ import { takeUnsavedChange } from '@/auth/unsavedChange';
 import { forgetUser } from '@/auth/session';
 import { CommandPaletteHost } from '@/components/shell/CommandPaletteHost';
 import { NavigationProgress } from '@/components/shell/NavigationProgress';
-import { ShortcutsDialog } from '@/components/shell/ShortcutsDialog';
+import { ShortcutsHost } from '@/components/shell/ShortcutsHost';
 import { ClockEpoch, StandClockSync } from '@/components/shell/StandClock';
 import { ThemeController } from '@/components/shell/ThemeController';
-import { ConfirmDialogHost } from '@/components/ui/ConfirmDialog';
+import { ConfirmDialogHost } from '@/components/ui/ConfirmDialogHost';
 import { ToasterHost } from '@/components/ui/ToasterHost';
 import { notify } from '@/components/ui/toast';
 
@@ -113,7 +113,7 @@ export function RootLayout() {
         <Outlet />
       </ClockEpoch>
       <CommandPaletteHost />
-      <ShortcutsDialog />
+      <ShortcutsHost />
       <ConfirmDialogHost />
       <ToasterHost />
       <ScrollRestoration />
