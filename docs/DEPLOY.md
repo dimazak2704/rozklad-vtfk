@@ -693,8 +693,8 @@ exhaust the limit of everyone. Other routes have their own per-IP buckets with g
 documents `DOCUMENTS_RATE_LIMIT_PER_SECOND=10` / `DOCUMENTS_RATE_LIMIT_BURST=30`, the rest of the API
 `API_RATE_LIMIT_PER_SECOND=50` / `API_RATE_LIMIT_BURST=150` (to change them, pass these variables to
 the gateway in `compose.prod.yml`). Caddy writes that header itself and removes the client's `Forwarded`,
-`X-Forwarded-Port` and `X-Forwarded-Prefix` (snippet `strip_client_forwarding`); otherwise a forged
-`Forwarded: for=...` would give every request a fresh bucket. Raise the values in `.env` if needed
+`X-Forwarded-Port` and `X-Forwarded-Prefix` (snippet `strip_client_forwarding`): with older Reactor Netty a forged
+`Forwarded: for=...` gave every request a fresh bucket (the current one ignores it, so this is defence in depth). Raise the values in `.env` if needed
 and run `compose.sh up -d`.
 
 **429 «Забагато запитів до входу» at sign-in.** Caddy sends `/auth/*` through the web nginx, which

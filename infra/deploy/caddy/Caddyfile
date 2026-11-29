@@ -37,9 +37,10 @@
 
 # Forwarding headers a client could forge. Caddy itself replaces X-Forwarded-For, -Proto and -Host
 # (it trusts no proxy in front of it), but passes these through. The gateway reads forwarding
-# headers (SERVER_FORWARD_HEADERS_STRATEGY=native) and Reactor Netty prefers RFC 7239 `Forwarded`
-# over X-Forwarded-For, so `Forwarded: for=<random>` would give every request its own bucket of the
-# per-IP rate limit. Every site imports this before anything is proxied.
+# headers (SERVER_FORWARD_HEADERS_STRATEGY=native). Reactor Netty 1.3 preferred RFC 7239 `Forwarded`
+# over X-Forwarded-For, so `Forwarded: for=<random>` gave every request its own bucket of the per-IP
+# rate limit; 1.4 ignores it (ForwardedClientRateLimitIT), and stripping it stays as defence in depth.
+# Every site imports this before anything is proxied.
 (strip_client_forwarding) {
 	request_header -Forwarded
 	request_header -X-Forwarded-Port
