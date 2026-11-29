@@ -1,10 +1,11 @@
-import { useContext, useMemo } from 'react';
-import { AuthContext } from 'react-oidc-context';
+import { useMemo } from 'react';
 import { dropAuthorizedCopies } from '@/api/public-api-cache';
 import type { Role } from '@/api/types';
+import { useAuthState } from './auth-state';
 import { DEV_ROLES } from './devUser';
 import { rolesFromAccessToken } from './roles';
 import type { SigninState } from './postLogin';
+import { signInRedirect } from './session';
 
 export interface CurrentUser {
   /** `sub` з токена: id облікового запису в сервісі входу. */
@@ -41,17 +42,19 @@ function displayName(profile: Record<string, unknown>, fallback: string): string
 }
 
 /**
- * Поточний користувач і ролі з поля `roles` access-токена. Поза AuthProvider (окремі компоненти в тестах) —
- * гість: публічні сторінки питають, чи увійшла людина, і мають працювати й без сервісу входу.
+ * Поточний користувач і ролі з поля `roles` access-токена. Поза AuthHost (окремі компоненти в тестах) і без
+ * сесії у вкладці — гість: публічні сторінки питають, чи увійшла людина, і мають працювати й без сервісу входу.
  */
 export function useCurrentUser(): CurrentUserState {
-  const auth = useContext(AuthContext);
+  const state = useAuthState();
 
   return useMemo<CurrentUserState>(() => {
+    const auth = state?.auth ?? null;
     const signIn = async (returnTo?: string) => {
-      const state: SigninState = { returnTo };
-      if (!auth) throw new Error('Вхід недоступний: немає AuthProvider');
-      await auth.signinRedirect({ state });
+      const signin: SigninState = { returnTo };
+      // гість без модуля входу: модуль довантажується саме зараз, на «Увійти»
+      if (auth) await auth.signinRedirect({ state: signin });
+      else await signInRedirect(signin);
     };
     const signOut = async () => {
       // до переходу на сервіс входу: відповіді з токеном, які зберегли попередні збірки PWA, не лишаються на пристрої
@@ -81,7 +84,7 @@ export function useCurrentUser(): CurrentUserState {
 
     const oidcUser = auth?.user;
     const authenticated = Boolean(auth?.isAuthenticated) && oidcUser != null;
-    const status: AuthStatus = auth?.isLoading ? 'loading' : authenticated ? 'authenticated' : 'anonymous';
+    const status: AuthStatus = state?.loading || auth?.isLoading ? 'loading' : authenticated ? 'authenticated' : 'anonymous';
     const roles = authenticated ? rolesFromAccessToken(oidcUser.access_token) : [];
     const profile = (oidcUser?.profile ?? {}) as Record<string, unknown>;
     const username = typeof profile.preferred_username === 'string' ? profile.preferred_username : '';
@@ -104,8 +107,8 @@ export function useCurrentUser(): CurrentUserState {
       hasRole: (...wanted) => wanted.some((r) => roles.includes(r)),
       signIn,
       signOut,
-      error: auth?.error ?? null,
+      error: auth?.error ?? state?.error ?? null,
       isDevBypass: false,
     };
-  }, [auth]);
+  }, [state]);
 }

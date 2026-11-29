@@ -6,7 +6,7 @@ import { pageNavigation } from '@/api/account';
 import { notify } from '@/components/ui';
 import { MOCK_CURRENT_PASSWORD } from '@/mocks/handlers/account';
 import { server } from '@/mocks/server';
-import type * as UserManagerModule from '@/auth/userManager';
+import type * as SessionModule from '@/auth/session';
 import { renderWithProviders } from '@/test/render';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
 
@@ -15,8 +15,8 @@ const token = vi.hoisted(() => {
   return state;
 });
 
-vi.mock('@/auth/userManager', async (importOriginal) => ({
-  ...(await importOriginal<typeof UserManagerModule>()),
+vi.mock('@/auth/session', async (importOriginal) => ({
+  ...(await importOriginal<typeof SessionModule>()),
   getAccessToken: () => Promise.resolve(token.value),
 }));
 

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invalidateFor, useLiveConnection } from './live';
 import { qk } from './queryKeys';
 
-vi.mock('@/auth/userManager', () => ({ getAccessToken: () => Promise.resolve(null) }));
+vi.mock('@/auth/session', () => ({ getAccessToken: () => Promise.resolve(null) }));
 
 function invalidatedKeys(run: (client: QueryClient) => void): unknown[] {
   const client = new QueryClient();

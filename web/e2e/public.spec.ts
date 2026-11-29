@@ -49,7 +49,7 @@ test.describe('публічний розклад', () => {
     await page.goto('/g/4%D0%9A%D0%861?view=week&date=2026-10-19');
     // зміни тижня — одним рядком у заголовку, самі зміни видно в клітинках; тиждень не поточний — «на тижні»
     await expect(page.getByRole('button', { name: /(заміна|заміни|замін) на тижні/ })).toBeVisible();
-    const lesson = page.getByRole('button', { name: /^2 пара, 09:40–10:40\. Надійність/ });
+    const lesson = page.getByRole('button', { name: /^Заміна .*2 пара, 09:40–10:40\. Надійність/ });
     if (isMobile) await lesson.click();
     else await lesson.hover();
     const details = page.getByRole('dialog', { name: /Деталі: НДЕКСМ, 2 пара/ });

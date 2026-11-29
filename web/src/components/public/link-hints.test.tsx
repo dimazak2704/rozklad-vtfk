@@ -7,7 +7,7 @@ import { apiPath } from '@/mocks/kit';
 import { server } from '@/mocks/server';
 import { useFavoritesStore } from '@/stores/favorites';
 import { renderWithProviders } from '@/test/render';
-import { UserMenu } from '../shell/UserMenu';
+import { UserMenuSignedIn } from '../shell/UserMenuSignedIn';
 import { Wordmark } from '../shell/Wordmark';
 import { GroupHint } from './GroupHint';
 import { ScheduleFinder } from './home/ScheduleFinder';
@@ -80,15 +80,15 @@ describe('підказки до посилань на розклад', () => {
 
 describe('підказки до кнопок лише з іконкою', () => {
   it('аватар у шапці: підказка й назва кажуть, що це обліковий запис', async () => {
-    renderWithProviders(<UserMenu />);
+    renderWithProviders(<UserMenuSignedIn variant="avatar" />);
     const trigger = screen.getByRole('button', { name: 'Обліковий запис: Кренцін Максим Дмитрович' });
     fireEvent.focus(trigger);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Обліковий запис: Кренцін Максим Дмитрович');
   });
 
   it('у бічній панелі імʼя видно, тож підказки до меню немає', () => {
-    renderWithProviders(<UserMenu variant="block" />);
-    fireEvent.focus(screen.getByRole('button', { name: 'Обліковий запис: Кренцін Максим Дмитрович' }));
+    renderWithProviders(<UserMenuSignedIn variant="block" />);
+    fireEvent.focus(screen.getByRole('button', { name: /Обліковий запис$/ }));
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   });
 

@@ -1,11 +1,15 @@
 import { renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { AuthContext, type AuthContextProps } from 'react-oidc-context';
+import type { AuthContextProps } from 'react-oidc-context';
 import { describe, expect, it, vi } from 'vitest';
+import { AuthStateContext } from './auth-state';
 import { useCurrentUser } from './useCurrentUser';
 
 /** Порядок дій виходу: прибирання кешу PWA має закінчитися до переходу на сервіс входу. */
 const steps = vi.hoisted((): string[] => []);
+
+const signInRedirect = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock('./session', () => ({ signInRedirect }));
 
 vi.mock('@/api/public-api-cache', () => ({
   dropAuthorizedCopies: () => {
@@ -22,11 +26,20 @@ describe('useCurrentUser', () => {
     });
     const auth = { isLoading: false, isAuthenticated: false, user: null, signoutRedirect } as unknown as AuthContextProps;
     const { result } = renderHook(() => useCurrentUser(), {
-      wrapper: ({ children }: { children: ReactNode }) => <AuthContext.Provider value={auth}>{children}</AuthContext.Provider>,
+      wrapper: ({ children }: { children: ReactNode }) => <AuthStateContext.Provider value={{ auth, loading: false, error: null }}>{children}</AuthStateContext.Provider>,
     });
 
     await result.current.signOut();
 
     expect(steps).toEqual(['кеш без відповідей з токеном', 'сервіс входу']);
+  });
+
+  it('гість без модуля входу: «Увійти» веде на сервіс входу через довантажений модуль, зі сторінкою повернення', async () => {
+    const { result } = renderHook(() => useCurrentUser());
+    expect(result.current.status).toBe('anonymous');
+
+    await result.current.signIn('/g/4КІ1');
+
+    expect(signInRedirect).toHaveBeenCalledWith({ returnTo: '/g/4КІ1' });
   });
 });

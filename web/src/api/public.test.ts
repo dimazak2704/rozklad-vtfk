@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { downloadIcs, openOrderDocument } from './public';
 
-vi.mock('@/auth/userManager', () => ({ getAccessToken: () => Promise.resolve('teacher-token') }));
+vi.mock('@/auth/session', () => ({ getAccessToken: () => Promise.resolve('teacher-token') }));
 
 const SERVER_NAME = 'rozporiadzhennia-35-2026-10-19.pdf';
 const TITLE = 'Розпорядження №35 від 19.10.2026.pdf';

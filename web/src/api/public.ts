@@ -9,7 +9,7 @@
  * токена, лише з `publicHistoryFrom` (meta). Хто питає, записано і в ключ запиту (`usePublicViewer`), тож під
  * ключем персоналу лежить лише відповідь персоналу: без дійсного токена запит не йде гостьовим (`viewerAuth`).
  */
-import { useMutation, useQuery, type QueryKey } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, type QueryKey } from '@tanstack/react-query';
 import { usePublicViewer, type PublicViewer } from '@/auth/usePublicViewer';
 import { saveBlob } from '@/lib/download';
 import { API_BASE, api } from './client';
@@ -40,31 +40,41 @@ export const OWNER_SEGMENT: Record<EntityType, 'group' | 'teacher' | 'room'> = {
   ROOM: 'room',
 };
 
-export function usePublicGroups() {
-  return useQuery({
+/** Параметри запитів — спільні для хуків і для запитів зі старту застосунку (boot-warm.ts). */
+export const publicGroupsQuery = () =>
+  queryOptions({
     queryKey: qk.public.groups(),
     queryFn: ({ signal }) => api.get<PublicGroupDto[]>('/public/groups', undefined, { signal, auth: false }),
     staleTime: CATALOG_STALE_MS,
     networkMode: 'offlineFirst',
   });
-}
 
-export function usePublicTeachers() {
-  return useQuery({
+export const publicTeachersQuery = () =>
+  queryOptions({
     queryKey: qk.public.teachers(),
     queryFn: ({ signal }) => api.get<PublicTeacherDto[]>('/public/teachers', undefined, { signal, auth: false }),
     staleTime: CATALOG_STALE_MS,
     networkMode: 'offlineFirst',
   });
-}
 
-export function usePublicRooms() {
-  return useQuery({
+export const publicRoomsQuery = () =>
+  queryOptions({
     queryKey: qk.public.rooms(),
     queryFn: ({ signal }) => api.get<PublicRoomDto[]>('/public/rooms', undefined, { signal, auth: false }),
     staleTime: CATALOG_STALE_MS,
     networkMode: 'offlineFirst',
   });
+
+export function usePublicGroups() {
+  return useQuery(publicGroupsQuery());
+}
+
+export function usePublicTeachers() {
+  return useQuery(publicTeachersQuery());
+}
+
+export function usePublicRooms() {
+  return useQuery(publicRoomsQuery());
 }
 
 /** `/public/schedule/{group|teacher|room}/{id}` — шлях розкладу відносно API. */
@@ -86,6 +96,15 @@ function sameOwnerKey(key: QueryKey | undefined, owner: EntityType, id: Uuid | u
   return Array.isArray(key) && key[2] === owner && key[3] === id && key[5] === viewer;
 }
 
+/** Ключ і запит розкладу (без умов показу): для хука й для запиту зі старту застосунку. */
+export function publicScheduleQuery(owner: EntityType, id: Uuid, from: IsoDate, to: IsoDate, viewer: PublicViewer | null) {
+  return queryOptions({
+    queryKey: qk.public.schedule(owner, id, from, to, viewer ?? 'guest'),
+    queryFn: ({ signal }) => api.get<ScheduleDto>(publicSchedulePath(owner, id), { from, to }, { signal, auth: viewerAuth(viewer) }),
+    networkMode: 'offlineFirst',
+  });
+}
+
 /**
  * GET /api/public/schedule/{group|teacher|room}/{id}?from=&to= (не більше 31 дня).
  * Поки вантажиться інший тиждень того самого власника, показуємо попередній (`isPlaceholderData`),
@@ -101,9 +120,7 @@ export function usePublicSchedule(
 ) {
   const viewer = usePublicViewer();
   return useQuery({
-    queryKey: qk.public.schedule(owner, id ?? '', from, to, viewer ?? 'guest'),
-    queryFn: ({ signal }) =>
-      api.get<ScheduleDto>(publicSchedulePath(owner, id ?? ''), { from, to }, { signal, auth: viewerAuth(viewer) }),
+    ...publicScheduleQuery(owner, id ?? '', from, to, viewer),
     enabled: enabled && viewer !== null && Boolean(id && from && to),
     // дані іншого глядача (персонал → гість після виходу) заглушкою не показуємо
     placeholderData: (previous, previousQuery) => (sameOwnerKey(previousQuery?.queryKey, owner, id, viewer) ? previous : undefined),
@@ -118,22 +135,32 @@ export function usePublicSchedule(
 export function usePublicChanges(date: IsoDate, { refetchInterval }: { refetchInterval?: number } = {}) {
   const viewer = usePublicViewer();
   return useQuery({
-    queryKey: qk.public.changes(date, viewer ?? 'guest'),
-    queryFn: ({ signal }) => api.get<PublicChangesDto>('/public/changes', { date }, { signal, auth: viewerAuth(viewer) }),
+    ...publicChangesQuery(date, viewer),
     enabled: viewer !== null,
     refetchInterval,
+  });
+}
+
+/** Ключ і запит замін на дату: для хука й для запиту зі старту застосунку. */
+export function publicChangesQuery(date: IsoDate, viewer: PublicViewer | null) {
+  return queryOptions({
+    queryKey: qk.public.changes(date, viewer ?? 'guest'),
+    queryFn: ({ signal }) => api.get<PublicChangesDto>('/public/changes', { date }, { signal, auth: viewerAuth(viewer) }),
     networkMode: 'offlineFirst',
   });
 }
 
 /** GET /api/public/bells без дати — профіль, що діє, і всі профілі зі слотами. */
-export function useBellProfiles() {
-  return useQuery({
+export const bellProfilesQuery = () =>
+  queryOptions({
     queryKey: qk.public.bells(),
     queryFn: ({ signal }) => api.get<BellsDto>('/public/bells', undefined, { signal, auth: false }),
     staleTime: CATALOG_STALE_MS,
     networkMode: 'offlineFirst',
   });
+
+export function useBellProfiles() {
+  return useQuery(bellProfilesQuery());
 }
 
 // ───────────────────────── Календар (ICS) ─────────────────────────
