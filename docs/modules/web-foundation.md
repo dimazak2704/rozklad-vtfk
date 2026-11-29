@@ -86,7 +86,8 @@ web/
 `ConfirmDialog` + `confirm()`, `Drawer` (vaul), `Popover`, `HoverCard`, `HoverDetails` (наведення + клавіатура),
 `Tooltip`, `Tabs`, `Badge`, `Chip`, `Plate` (табличка коду), `Panel`, `Section`, `DataTable` (сортування, липка
 шапка, стани, пагінація, `RowActions`), `Pagination`, `Skeleton`/`SkeletonText`/`LoadingRegion`, `EmptyState`,
-`ErrorState`, `Toaster` + `notify` (success/info/warning/error/undo/promise), `Kbd`/`KbdCombo`, `Avatar`,
+`ErrorState`, `ToasterHost` + `notify` (success/info/warning/error/undo/promise; sonner довантажується на перше
+сповіщення, ранні стоять у черзі), `Kbd`/`KbdCombo`, `Avatar`,
 `Spinner`, `DateNav` (‹ сьогодні › + календар, ←/→/T), `ParityBadge`/`ParityMark`, `StatusDot`,
 `PageHeader`, `Breadcrumbs`.
 
@@ -97,7 +98,8 @@ ROOM_CHANGED/BLOCK, підгрупа, онлайн, колір лінії дис
 визначає, що писати в клітинці.
 
 **Оболонка (`components/shell`):** `PublicHeader`, `PublicFooter`, `BottomTabBar`, `AdminSidebar`, `AdminTopBar`,
-`WorkingDateSwitcher`, `CommandPalette` (+ `CommandPaletteHost`, лінива), `ShortcutsDialog`, `UserMenu`,
+`WorkingDateSwitcher`, `CommandPalette` (+ `CommandPaletteHost`, лінива), `ShortcutsDialog` (+ `ShortcutsHost`, лінива),
+`UserMenu` (гостю — «Увійти», меню `UserMenuSignedIn` — лише тому, хто увійшов), `ThemeMenu` (Radix-меню — на першу взаємодію),
 `ThemeToggle`, `ThemeController`, `LiveStatus`, `SearchTrigger`, `SkipLink`, `NavigationProgress`, `Wordmark`.
 
 ## Дизайн-правила (стисло; повністю — `web/DESIGN.md`)

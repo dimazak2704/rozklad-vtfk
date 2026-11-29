@@ -1,0 +1,68 @@
+import { Ellipsis } from 'lucide-react';
+import { DropdownMenu } from 'radix-ui';
+import { Link } from 'react-router';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { cn } from '@/lib/cn';
+import { IconButton } from './IconButton';
+import type { MoreMenuProps } from './MoreMenu';
+
+const ITEM = cn(
+  'flex min-h-9 cursor-default select-none items-center gap-2.5 rounded-control px-2.5 py-2 text-ui text-primary outline-none',
+  'data-highlighted:bg-hover data-disabled:text-disabled pointer-coarse:min-h-11',
+);
+
+/** Меню «⋯» (Radix): окрема частина коду, яку MoreMenu вантажить на першу взаємодію й відкриває одразу. */
+export function MoreMenuDropdown({ items, label = 'Ще дії', align = 'end', className, defaultOpen }: MoreMenuProps & { defaultOpen?: boolean }) {
+  const visible = items.filter(Boolean);
+  // вужче 1024 внизу нижня панель вкладок: меню не заходить під неї, а прокручується всередині
+  const tabBar = useMediaQuery('(max-width: 1023.98px)');
+  if (visible.length === 0) return null;
+  return (
+    <DropdownMenu.Root defaultOpen={defaultOpen}>
+      <DropdownMenu.Trigger asChild>
+        <IconButton label={label} icon={<Ellipsis aria-hidden="true" className="size-5" />} className={className} />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align={align}
+          sideOffset={6}
+          collisionPadding={{ top: 8, right: 8, left: 8, bottom: tabBar ? 76 : 8 }}
+          className={cn(
+            'anim-pop z-50 min-w-56 rounded-popover border border-default bg-raised p-1.5 text-primary shadow-popover',
+            'max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto overscroll-contain',
+          )}
+        >
+          {visible.map((item) => {
+            const content = (
+              <>
+                {item.icon ? <span className="text-muted [&_svg]:size-4">{item.icon}</span> : null}
+                <span className="min-w-0 flex-1">{item.label}</span>
+              </>
+            );
+            const tone = item.tone === 'danger' && 'text-danger data-highlighted:bg-danger-subtle [&_span]:text-danger';
+            return (
+              <div key={item.label}>
+                {item.separatorBefore ? <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" /> : null}
+                {item.to ? (
+                  <DropdownMenu.Item asChild disabled={item.disabled} className={cn(ITEM, tone)}>
+                    <Link to={item.to}>{content}</Link>
+                  </DropdownMenu.Item>
+                ) : item.href ? (
+                  <DropdownMenu.Item asChild disabled={item.disabled} className={cn(ITEM, tone)}>
+                    <a href={item.href} target="_blank" rel="noreferrer">
+                      {content}
+                    </a>
+                  </DropdownMenu.Item>
+                ) : (
+                  <DropdownMenu.Item disabled={item.disabled} onSelect={item.onSelect} className={cn(ITEM, tone)}>
+                    {content}
+                  </DropdownMenu.Item>
+                )}
+              </div>
+            );
+          })}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
