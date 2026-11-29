@@ -1,8 +1,5 @@
 package ua.vtc.rozklad.notification.telegram;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -13,6 +10,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import org.telegram.telegrambots.meta.api.objects.Update;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 import ua.vtc.rozklad.notification.config.TelegramProperties;
 import ua.vtc.rozklad.notification.web.FieldValidationException;
 import ua.vtc.rozklad.notification.web.ForbiddenOperationException;
@@ -23,7 +23,7 @@ import ua.vtc.rozklad.notification.web.NotFoundException;
  * is authenticated by {@code X-Telegram-Bot-Api-Secret-Token}. The mode and the secret are checked before the
  * body is read, and at most {@value #MAX_UPDATE_BYTES} bytes are read (a Telegram update is a few kilobytes):
  * an anonymous client cannot make the service buffer megabytes, least of all in POLLING mode, where the path is
- * of no use. The body is parsed with Jackson 2, the mapper of the Telegram library's types.
+ * of no use. The body is parsed with a mapper of its own that ignores unknown fields, so new Telegram API fields do not break updates.
  */
 @Hidden
 @RestController
@@ -34,8 +34,9 @@ public class TelegramWebhookController {
 
     private final TelegramProperties telegram;
     private final TelegramBotRunner runner;
-    private final ObjectMapper telegramJson = new ObjectMapper()
-            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    private final JsonMapper telegramJson = JsonMapper.builder()
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .build();
 
     public TelegramWebhookController(TelegramProperties telegram, TelegramBotRunner runner) {
         this.telegram = telegram;
@@ -59,7 +60,7 @@ public class TelegramWebhookController {
         Update update;
         try {
             update = telegramJson.readValue(body, Update.class);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new FieldValidationException("body", "Некоректне оновлення Telegram.");
         }
         UpdateMapper.map(update).ifPresent(runner::submit);

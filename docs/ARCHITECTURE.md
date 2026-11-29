@@ -42,12 +42,12 @@ Docker Postgres is published on **5433** and the Vite dev server runs on **5180*
 | Area | Choice |
 |---|---|
 | JDK | Temurin **25** (`scripts/env.sh` finds it; `ROZKLAD_JAVA_HOME` overrides) |
-| Backend | Spring Boot **4.1.2**, Spring Framework 7, Spring Security 7, Hibernate 7, **Jackson 3** (`tools.jackson.*`, `JsonMapper`) |
-| Gateway | Spring Cloud **2025.1.4** (`spring-cloud-starter-gateway-server-webflux`) |
-| Modular core | Spring Modulith **2.1.2** (JPA event publication registry + AMQP externalization) |
+| Backend | Spring Boot **4.2.0**, Spring Framework 7, Spring Security 7, Hibernate 7, **Jackson 3** (`tools.jackson.*`, `JsonMapper`) |
+| Gateway | Spring Cloud **2026.0.0** (`spring-cloud-starter-gateway-server-webflux`) |
+| Modular core | Spring Modulith **2.2.0** (JPA event publication registry + AMQP externalization) |
 | Solver | Timefold Solver **2.8.0** (`timefold-solver-spring-boot-starter`, Boot 4 only) |
 | DB | PostgreSQL 18 + Flyway (via `spring-boot-starter-flyway`) |
-| Messaging | RabbitMQ 4.4 (`spring-boot-starter-amqp`) |
+| Messaging | RabbitMQ 4.4 (`spring-boot-starter-rabbitmq`) |
 | Cache/state | Redis 8 (`spring-boot-starter-data-redis`) |
 | Auth | own service `auth`: `spring-boot-starter-security-oauth2-authorization-server` (Spring Authorization Server in Spring Security 7), Spring Session JDBC, Thymeleaf; services: `spring-boot-starter-oauth2-resource-server` |
 | Docs/API | springdoc-openapi **3.2.0** |
@@ -66,7 +66,7 @@ annotations stay `com.fasterxml.jackson.annotation.*`; Security config is lambda
 
 ```
 rozklad/
-├── pom.xml                      parent (Boot 4.1.2), BOMs, plugin management, modules
+├── pom.xml                      parent (Boot 4.2.0), BOMs, plugin management, modules
 ├── .mvn/maven.config            named file locks → safe parallel Maven runs
 ├── libs/contracts/              shared event payload records (ua.vtc.rozklad.contracts.*)
 ├── services/
