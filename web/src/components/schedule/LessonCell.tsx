@@ -1,16 +1,18 @@
 import { CornerDownRight, MonitorSmartphone } from 'lucide-react';
-import { memo, useState, type ComponentProps, type ReactElement } from 'react';
+import { cloneElement, memo, useEffect, useState, type ComponentProps, type ReactElement } from 'react';
 import type { IsoDate, LessonView } from '@/api/types';
 import { cn } from '@/lib/cn';
 import { lineAttr } from '@/lib/discipline-color';
 import { LESSON_VIEW_KIND_LABEL } from '@/lib/labels';
 import { pairOrdinalGenitive } from '@/lib/ordinal';
-import { LESSON_TONE, lessonCounterpart, lessonSummary, lessonTime, roomLabel, type Perspective } from '@/lib/schedule';
+import { LESSON_TONE, lessonCounterpart, lessonSummary, lessonTime, PROVISIONAL_TEXT, roomLabel, type Perspective, type ProvisionalState } from '@/lib/schedule';
 import { formatTeacherName } from '@/lib/teacher-name';
-import { Drawer, DrawerContent, DrawerTrigger } from '../ui/Drawer';
+import { useLazyComponent } from '@/hooks/useLazyComponent';
 import { HoverDetails } from '../ui/HoverCard';
+import { notify } from '../ui/toast';
 import { useGridNames } from './grid-names';
 import { LessonDetails } from './LessonDetails';
+import type { LessonSheetProps } from './LessonSheet';
 import { usePhoneLayout } from './usePhoneLayout';
 
 export interface LessonCellProps {
@@ -33,6 +35,11 @@ export interface LessonCellProps {
    * потім проявляються тло й слово стану. Без руху — одразу кінцевий стан.
    */
   arrived?: boolean;
+  /**
+   * Заміна ще не остаточна (кабінет викладача): запит чекає відповіді чи розпорядження не опубліковане.
+   * Замість тла заміни — пунктирний контур її кольору і слово стану, що це ще не факт.
+   */
+  provisional?: ProvisionalState | undefined;
   className?: string;
 }
 
@@ -63,6 +70,35 @@ const STATE_WORD = {
 const STRUCK = 'line-through decoration-[var(--text-decoration-color-change)] decoration-1';
 const STRUCK_CANCEL = 'line-through decoration-[var(--text-decoration-color-cancel)] decoration-2';
 
+const loadSheet = () => import('./LessonSheet').then((module) => module.LessonSheet);
+
+function notifySheetFailed() {
+  notify.error('Не вдалося відкрити деталі пари', undefined, { description: 'Перевірте звʼязок і оновіть сторінку.' });
+}
+
+/**
+ * Телефон: дотик відкриває шторку з деталями. Код шторки (vaul) вантажиться з першим дотиком, а сама шторка
+ * монтується лише відтоді — сотня клітинок тижня не тримає по шторці кожна. Не завантажилась — пояснюємо.
+ */
+function SheetTrigger({ label, content, children }: Omit<LessonSheetProps, 'open' | 'onOpenChange'> & { children: ReactElement<ComponentProps<'button'>> }) {
+  const [open, setOpen] = useState(false);
+  const { Component: Sheet, failed } = useLazyComponent(loadSheet, open);
+  // збій завантаження після першого дотику; далі кожен дотик одразу пояснює те саме
+  useEffect(() => {
+    if (failed) notifySheetFailed();
+  }, [failed]);
+  return (
+    <>
+      {cloneElement(children, {
+        'aria-haspopup': 'dialog',
+        'aria-expanded': open && !failed,
+        onClick: () => (failed ? notifySheetFailed() : setOpen(true)),
+      })}
+      {Sheet ? <Sheet open={open} onOpenChange={setOpen} label={label} content={content} /> : null}
+    </>
+  );
+}
+
 /** Деталі: на компʼютері — картка при наведенні/Enter, на телефоні — шторка знизу. */
 function DetailsTrigger({
   phone,
@@ -73,18 +109,13 @@ function DetailsTrigger({
   phone: boolean;
   label: string;
   content: ComponentProps<typeof LessonDetails>;
-  children: ReactElement;
+  children: ReactElement<ComponentProps<'button'>>;
 }) {
-  const [sheetOpen, setSheetOpen] = useState(false);
   if (phone) {
-    // перехід з шторки (викладач, аудиторія, група) закриває її: нова сторінка не відкривається під шторкою
     return (
-      <Drawer open={sheetOpen} onOpenChange={setSheetOpen}>
-        <DrawerTrigger asChild>{children}</DrawerTrigger>
-        <DrawerContent title={label} titleClassName="sr-only">
-          <LessonDetails {...content} onNavigate={() => setSheetOpen(false)} />
-        </DrawerContent>
-      </Drawer>
+      <SheetTrigger label={label} content={content}>
+        {children}
+      </SheetTrigger>
     );
   }
   return (
@@ -108,6 +139,7 @@ function LessonCellView({
   past = false,
   showTime = false,
   arrived = false,
+  provisional,
   className,
 }: LessonCellProps) {
   const phone = usePhoneLayout();
@@ -131,7 +163,11 @@ function LessonCellView({
   const isList = variant === 'list';
   // слово стану завжди видно (DESIGN §3.3), «Інша аудиторія» теж: інакше зміну аудиторії лічильник «N заміни»
   // рахує, а клітинка її не називає
-  const stateWord = tone === 'change' || tone === 'cancel' || tone === 'add' || tone === 'room' ? LESSON_VIEW_KIND_LABEL[lesson.kind] : null;
+  const stateWord = provisional
+    ? PROVISIONAL_TEXT[provisional].word
+    : tone === 'change' || tone === 'cancel' || tone === 'add' || tone === 'room'
+      ? LESSON_VIEW_KIND_LABEL[lesson.kind]
+      : null;
   const title = lesson.discipline.name || lesson.discipline.shortName;
   // минула пара сьогодні «осідає»: назва вторинним чорнилом (контраст лишається AA), крапка на 40 %
   const titleTone = cn('anim-settle', past || cancelled ? 'text-secondary' : 'text-primary', cancelled && STRUCK_CANCEL);
@@ -154,7 +190,6 @@ function LessonCellView({
     >
       <button
         type="button"
-        aria-label={`${lessonSummary(lesson, perspective, names)}${now ? ' Іде зараз.' : ''}${past ? ' Пара завершилась.' : ''}`}
         className={cn(
           'lesson-cell group/lesson relative isolate flex w-full min-w-0 flex-col items-stretch gap-1 text-start',
           // тло стану — псевдоелемент з відступом 4 px (у сітці) і радіусом 10
@@ -162,15 +197,17 @@ function LessonCellView({
           'rounded-cell px-3.5 py-3',
           isList ? 'before:inset-0' : '@container/cell h-full before:inset-1',
           'focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus',
-          TONE_SURFACE[tone],
-          arrived && (tone === 'change' || tone === 'add') && 'anim-wash-in',
+          // ще не остаточна заміна — без тла опублікованої, лише пунктирний контур кольору заміни
+          provisional ? TONE_SURFACE.regular : TONE_SURFACE[tone],
+          arrived && !provisional && (tone === 'change' || tone === 'add') && 'anim-wash-in',
+          provisional && 'after:pointer-events-none after:absolute after:inset-1 after:rounded-cell after:border after:border-dashed after:border-[var(--border-color-change)]',
           // перенесена пара — пунктирний контур замість п'ятого кольору
           moved && 'after:pointer-events-none after:absolute after:inset-1 after:rounded-cell after:border after:border-dashed after:border-control',
           className,
         )}
       >
         {stateWord ? (
-          <span className={cn('text-meta font-semibold', STATE_WORD[tone as keyof typeof STATE_WORD], arrived && 'anim-word-in')}>
+          <span className={cn('text-meta font-semibold', provisional ? 'text-change' : STATE_WORD[tone as keyof typeof STATE_WORD], arrived && 'anim-word-in')}>
             {stateWord}
           </span>
         ) : null}
@@ -191,8 +228,8 @@ function LessonCellView({
               <span className={cn('min-w-0 truncate text-cell font-[650] @[12.5rem]/cell:hidden', titleTone)}>
                 {lesson.discipline.shortName}
               </span>
+              {/* обидві назви — у доступній назві кнопки: у браузері видно (і читається) лише одна з них */}
               <span
-                aria-hidden="true"
                 data-lesson-title=""
                 className={cn('hidden min-w-0 text-cell font-[650] text-pretty wrap-break-word @[12.5rem]/cell:line-clamp-2', titleTone)}
               >
@@ -275,6 +312,13 @@ function LessonCellView({
         ) : null}
 
         {showTime && lessonTime(lesson) ? <span className="ps-4 text-meta text-muted figures">{lessonTime(lesson)}</span> : null}
+        {/*
+          Назва кнопки починається з того, що видно (WCAG 2.5.3): голосом її викликають словами з клітинки.
+          Решту — пару, час, повні імена, причину — читач екрана чує одразу після видимого тексту.
+        */}
+        <span className="sr-only">
+          {`. ${lessonSummary(lesson, perspective, names)}${provisional ? ` ${PROVISIONAL_TEXT[provisional].sentence}` : ''}${now ? ' Іде зараз.' : ''}${past ? ' Пара завершилась.' : ''}`}
+        </span>
       </button>
     </DetailsTrigger>
   );

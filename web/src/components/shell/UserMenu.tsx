@@ -1,23 +1,10 @@
-import { CalendarDays, ChevronRight, ChevronsUpDown, KeyRound, LayoutDashboard, LogOut, SunMoon } from 'lucide-react';
-import { DropdownMenu } from 'radix-ui';
-import { useCallback, useState } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 import { Link, useLocation } from 'react-router';
-import { useOwnPasswordInfo } from '@/api/account';
-import { MOCK_API } from '@/api/client';
 import { paths } from '@/app/routes';
 import { useCurrentUser } from '@/auth/useCurrentUser';
 import { cn } from '@/lib/cn';
 import { Avatar } from '../ui/Avatar';
-import { Tooltip, TruncatedText } from '../ui/Tooltip';
-import { ChangePasswordDialog } from './ChangePasswordDialog';
-import { useThemeLabel } from './theme-options';
-import { useReopenAfterGoogle } from './useReopenAfterGoogle';
-import { ThemeRadioItems } from './ThemeToggle';
-
-const ITEM =
-  'flex min-h-9 cursor-default select-none items-center gap-2.5 rounded-control px-2.5 text-ui text-primary outline-none data-highlighted:bg-hover pointer-coarse:min-h-11';
-
-const POPOVER = 'anim-pop z-50 rounded-popover border border-default bg-raised p-1.5 text-primary shadow-popover';
+import type { UserMenuSignedInProps } from './UserMenuSignedIn';
 
 interface UserMenuProps {
   /** `avatar` — коло 32 px з ціллю 44 px (шапки); `block` — аватар, імʼя й роль рядком (низ бічної панелі). */
@@ -26,161 +13,72 @@ interface UserMenuProps {
   tone?: 'default' | 'on-shell';
 }
 
+const loadSignedIn = () => import('./UserMenuSignedIn');
+
+const LINK = cn(
+  // та сама нейтральна риска наведення, що й у розділів шапки (interaction.css, `.nav-link`)
+  'nav-link relative inline-flex h-10 items-center rounded-control px-3 text-ui font-[650] whitespace-nowrap text-primary',
+  'active:bg-active pointer-coarse:h-11',
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+);
+
+/** Меню користувача (Radix, тема, пароль) — окремою частиною коду: гостю воно не потрібне зовсім. */
+function SignedInMenu({ variant }: UserMenuSignedInProps) {
+  const { user, signOut } = useCurrentUser();
+  const [Menu, setMenu] = useState<ComponentType<UserMenuSignedInProps> | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current = true;
+    loadSignedIn()
+      .then((module) => {
+        if (current) setMenu(() => module.UserMenuSignedIn);
+      })
+      .catch(() => {
+        if (current) setFailed(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  if (Menu) return <Menu variant={variant} />;
+  if (failed) {
+    // меню не завантажилось (немає мережі, сайт оновили): лишаємо головне — вийти
+    return (
+      <button type="button" className={LINK} onClick={() => void signOut()}>
+        Вийти
+      </button>
+    );
+  }
+  // місце меню, поки воно вантажиться: той самий аватар на тому ж місці, шапка не зсувається
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'flex shrink-0 items-center',
+        variant === 'block' ? 'h-11 w-full gap-2.5 px-2' : '-m-1 size-11 justify-center rounded-full',
+      )}
+    >
+      {user ? <Avatar name={user.name} /> : null}
+    </span>
+  );
+}
+
 /**
- * Гостям — тихе текстове посилання «Увійти»; користувачу — меню з кабінетом, панеллю, темою, паролем і виходом.
- * Тема — один пункт «Тема» з підменю (три варіанти, поточний позначено); однакова в кабінеті й панелі диспетчера.
- * Пароль — лише персоналу (викладач, диспетчер): «Змінити пароль», а без пароля (вхід лише через Google) —
- * «Встановити пароль». Після підтвердження через Google сервіс входу повертає сюди з `?password=set`, і вікно
- * відкривається знову.
+ * Гостям — тихе текстове посилання «Увійти»; користувачу — меню з кабінетом, панеллю, темою, паролем і виходом
+ * (UserMenuSignedIn, довантажується).
  */
 export function UserMenu({ variant = 'avatar' }: UserMenuProps) {
-  const { status, user, isAdmin, isTeacher, signOut, isDevBypass } = useCurrentUser();
+  const { status, user } = useCurrentUser();
   const location = useLocation();
-  const { pathname } = location;
-  const themeLabel = useThemeLabel();
-  const [passwordOpen, setPasswordOpen] = useState(false);
-  const [returnedFromGoogle, setReturnedFromGoogle] = useState(false);
-  const staff = status === 'authenticated' && !!user && (isTeacher || isAdmin);
-  // стан пароля визначає назву пункту меню; той самий запит потім читає вікно
-  const passwordInfo = useOwnPasswordInfo(staff);
-  const passwordLabel = passwordInfo.data?.status === 'NO_PASSWORD' ? 'Встановити пароль' : 'Змінити пароль';
-  const reopen = useCallback(() => {
-    setReturnedFromGoogle(true);
-    setPasswordOpen(true);
-  }, []);
-  // dev без сервісу входу (VITE_DEV_AUTH_ROLES, мок-API) токенів не має: оновлювати нічого
-  useReopenAfterGoogle(staff, reopen, !isDevBypass && !MOCK_API);
-  const changePasswordOpen = (open: boolean) => {
-    setPasswordOpen(open);
-    if (!open) setReturnedFromGoogle(false);
-  };
 
   if (status !== 'authenticated' || !user) {
-    const to = paths.login(pathname === '/' ? undefined : pathname + location.search);
+    const to = paths.login(location.pathname === '/' ? undefined : location.pathname + location.search);
     return (
-      <Link
-        to={to}
-        className={cn(
-          // та сама нейтральна риска наведення, що й у розділів шапки (interaction.css, `.nav-link`)
-          'nav-link relative inline-flex h-10 items-center rounded-control px-3 text-ui font-[650] whitespace-nowrap text-primary',
-          'active:bg-active pointer-coarse:h-11',
-          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-        )}
-      >
+      <Link to={to} className={LINK}>
         Увійти
       </Link>
     );
   }
-
-  const roleLabel = isAdmin ? 'Диспетчер' : isTeacher ? 'Викладач' : 'Користувач';
-  const inCabinet = pathname.startsWith('/me');
-  const inAdmin = pathname.startsWith('/admin');
-
-  return (
-    <>
-      <DropdownMenu.Root>
-        {/* у шапці — лише аватар: підказка називає меню, як у сусідніх кнопок пошуку й теми; у бічній панелі імʼя видно */}
-        <Tooltip content={`Обліковий запис: ${user.name}`} side="bottom" align="end" disabled={variant === 'block'}>
-          <DropdownMenu.Trigger
-            aria-label={`Обліковий запис: ${user.name}`}
-            className={cn(
-              'flex shrink-0 items-center rounded-control transition-[background-color] duration-150',
-              'hover:bg-hover active:bg-active aria-expanded:bg-hover',
-              'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-              // у шапці — коло 44 px навколо аватара 32 px; shrink-0, бо тісна шапка стискала кнопку до овалу 32×44
-              variant === 'block' ? 'h-11 w-full gap-2.5 px-2 text-start' : '-m-1 size-11 justify-center rounded-full',
-            )}
-          >
-            <Avatar name={user.name} />
-            {variant === 'block' ? (
-              <>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  {/* довге імʼя в рейці 232 px обрізається — повне в підказці, лише коли справді обрізане */}
-                  <TruncatedText className="truncate text-ui font-[650] text-primary">{user.name}</TruncatedText>
-                  <span className="truncate text-caption text-muted">{roleLabel}</span>
-                </span>
-                <ChevronsUpDown aria-hidden="true" className="size-4 text-muted" />
-              </>
-            ) : null}
-          </DropdownMenu.Trigger>
-        </Tooltip>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content
-            align={variant === 'block' ? 'start' : 'end'}
-            side={variant === 'block' ? 'top' : 'bottom'}
-            sideOffset={6}
-            collisionPadding={8}
-            className={cn(POPOVER, 'min-w-60')}
-          >
-            <div className="flex items-center gap-2.5 px-2.5 py-2">
-              <Avatar name={user.name} size="lg" />
-              <div className="flex min-w-0 flex-col">
-                <TruncatedText className="truncate text-ui font-[650]">{user.name}</TruncatedText>
-                <span className="truncate text-caption text-muted">
-                  {roleLabel}
-                  {user.username ? ` · ${user.username}` : ''}
-                  {isDevBypass ? ' · dev' : ''}
-                </span>
-              </div>
-            </div>
-            {(isTeacher || isAdmin) && !inCabinet ? (
-              <>
-                <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" />
-                <DropdownMenu.Item asChild className={ITEM}>
-                  <Link to="/me">
-                    <CalendarDays aria-hidden="true" className="size-4 text-muted" />
-                    Мій розклад
-                  </Link>
-                </DropdownMenu.Item>
-              </>
-            ) : null}
-            {isAdmin && !inAdmin ? (
-              <>
-                {inCabinet ? <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" /> : null}
-                <DropdownMenu.Item asChild className={ITEM}>
-                  <Link to="/admin">
-                    <LayoutDashboard aria-hidden="true" className="size-4 text-muted" />
-                    Панель диспетчера
-                  </Link>
-                </DropdownMenu.Item>
-              </>
-            ) : null}
-            <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" />
-            <DropdownMenu.Sub>
-              <DropdownMenu.SubTrigger className={cn(ITEM, 'data-[state=open]:bg-hover')}>
-                <SunMoon aria-hidden="true" className="size-4 text-muted" />
-                <span className="flex-1">Тема</span>
-                <span className="text-caption text-muted">{themeLabel}</span>
-                <ChevronRight aria-hidden="true" className="size-4 text-muted" />
-              </DropdownMenu.SubTrigger>
-              <DropdownMenu.Portal>
-                <DropdownMenu.SubContent sideOffset={6} alignOffset={-6} collisionPadding={8} className={cn(POPOVER, 'min-w-48')}>
-                  <ThemeRadioItems />
-                </DropdownMenu.SubContent>
-              </DropdownMenu.Portal>
-            </DropdownMenu.Sub>
-            {isTeacher || isAdmin ? (
-              <DropdownMenu.Item className={ITEM} onSelect={() => setPasswordOpen(true)}>
-                <KeyRound aria-hidden="true" className="size-4 text-muted" />
-                {passwordLabel}
-              </DropdownMenu.Item>
-            ) : null}
-            <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" />
-            <DropdownMenu.Item className={ITEM} onSelect={() => void signOut()}>
-              <LogOut aria-hidden="true" className="size-4 text-muted" />
-              Вийти
-            </DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
-      {isTeacher || isAdmin ? (
-        <ChangePasswordDialog
-          open={passwordOpen}
-          onOpenChange={changePasswordOpen}
-          username={user.username || undefined}
-          returnedFromGoogle={returnedFromGoogle}
-        />
-      ) : null}
-    </>
-  );
+  return <SignedInMenu variant={variant} />;
 }

@@ -2,7 +2,7 @@ import { ArrowUpRight } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { useCurrentUser } from '@/auth/useCurrentUser';
 import { cn } from '@/lib/cn';
-import { ThemeMenu } from './ThemeToggle';
+import { ThemeMenu } from './ThemeMenu';
 
 const TELEGRAM_BOT_URL = import.meta.env.VITE_TELEGRAM_BOT_URL || 'https://t.me/scheduler_vtfk_bot';
 const COLLEGE_URL = 'https://vtc.vn.ua';

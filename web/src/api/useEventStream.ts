@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useState } from 'react';
-import { getAccessToken } from '@/auth/userManager';
+import { getAccessToken } from '@/auth/session';
 import { buildUrl } from './client';
 import { backoffDelay, createSseParser, type SseMessage } from './sse';
 import type { ServerEvent, ServerEventType } from './types';

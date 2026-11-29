@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { accountKeys, PASSWORD_RETURN_PARAM, PASSWORD_RETURN_VALUE } from '@/api/account';
-import { renewSession } from '@/auth/userManager';
+import { renewSession } from '@/auth/session';
 
 /**
  * Після повернення з Google (`?password=set`) прибирає позначку з адреси й відкриває вікно ще раз. Меню буває

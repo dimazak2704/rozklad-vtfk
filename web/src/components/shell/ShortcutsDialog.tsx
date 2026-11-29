@@ -1,19 +1,17 @@
 import { Fragment, useMemo } from 'react';
-import { useHotkeys } from '@/hooks/useHotkeys';
 import { helpGroups, useShortcutsStore } from '@/stores/shortcuts';
 import { Dialog, DialogContent } from '../ui/Dialog';
 import { KbdCombo } from '../ui/Kbd';
 
 /**
  * Довідка «?»: клавіші, що діють саме на цьому екрані, — спершу розділи сторінки, потім загальні.
- * Кожна клавіша — один раз і з тим значенням, яке вона має тут.
+ * Кожна клавіша — один раз і з тим значенням, яке вона має тут. Окрема частина коду: ShortcutsHost
+ * вантажить її з першим відкриттям.
  */
 export function ShortcutsDialog() {
   const entries = useShortcutsStore((state) => state.entries);
   const open = useShortcutsStore((state) => state.helpOpen);
   const setOpen = useShortcutsStore((state) => state.setHelpOpen);
-
-  useHotkeys([{ keys: '?', handler: () => setOpen(true), description: 'Довідка зі скорочень', group: 'Загальні' }]);
 
   const groups = useMemo(() => helpGroups(entries), [entries]);
 
