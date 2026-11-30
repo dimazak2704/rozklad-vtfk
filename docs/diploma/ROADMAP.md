@@ -23,6 +23,11 @@ M-) are stable; lane ids changed (big lanes are split into `a`/`b`/`c`).
 - **ШІ без персональних даних**: імпорт списку групи з будь-якого Excel, міграція журналу з Sheets, питання
   звичайною мовою, чернетки коментарів. Імена студентів у ШІ не передаються. Без ключа на стенді працює
   позначений «демо-ШІ».
+- **Google Classroom** (ідея власника, 30.11.2026): на початку року викладач одним натиском створює класруми для
+  всіх своїх журналів («Дисципліна · Група · 2026/27»), коди зберігаються біля журналу. Вкладка «Класруми» показує
+  «група — дисципліна — викладач — клас — код», є кнопки «Надіслати групі через бота» і «Експорт для куратора»,
+  куратор додається співвикладачем. Потрібні акаунти коледжу в Google Workspace for Education (з gmail Google не
+  дає створювати активні класи); на стенді працює позначений «демо-Classroom».
 - **Усе на телефоні**: нижня панель для кожної ролі, аркуші замість діалогів, перевірка на 360/390/768/1440.
 - **Окремий дипломний стенд** (`rozklad-diploma`): курсовий стенд зупиняється, але його бази не чіпаються.
   Стенд одразу має синтетичні демо-дані: групи, студентів, оцінки за семестр, борги, демо-входи студента й куратора.
@@ -271,11 +276,12 @@ List `shared` explicitly unless it is declared an open/shared module (check the 
 | `cabinet` | journal, contingent, curator, rating, catalog, calendar, timetable, substitution, identity, settings, shared | everyone (leaf) |
 | `assist` | journal, contingent, catalog, calendar, identity, settings, shared | coursework, journal, contingent |
 | `search` | journal, contingent, catalog, identity, shared | everyone (leaf) |
+| `classroom` (3-8a) | journal, contingent, catalog, calendar, identity, settings, shared | everyone (leaf) |
 
 ArchUnit (0a-3): the six new modules never depend on `@Entity` classes or `Repository` types of `journal` or
 `contingent` (only `JournalQueries`, `ContingentQueries`, `CurrentStudent`, named facades, records and events);
 coursework packages never depend on any of the eight diploma modules; outbound HTTP to other services goes only
-through `shared.http.ServiceRestClients`; `ModularityTests` expects 18 modules.
+through `shared.http.ServiceRestClients`; `ModularityTests` expects 18 modules (19 after 3-8a adds `classroom`).
 
 `contingent` and `journal` must not use `assist` (assist depends on them: a cycle). Where they need AI (roster
 layout 1-6a, Sheets column alignment 3-5a) they declare a public SPI in their own package
@@ -360,6 +366,9 @@ SERVICE_CORE only. Gateway: `/api/import/ai/assist/**` added to `PrivatePathFilt
   `ADMIN_CHAT` (which may be a group) or `SUBSCRIBER`. The binding, the account and (for students) enrolment are
   re-checked right before send in the outbox sender; a failed check drops the message and logs the reason without
   content.
+- Google Classroom codes (I-01) are group-level, not personal: kind `CLASSROOM_CODES` has `personal=false` and may
+  go to the `GROUP_CHAT` bound to **that** group and to its students' private chats, never to another group's chat or
+  to `SUBSCRIBER` chats; the allowlist applies as for every kind.
 - `bot/InlineQueries` never returns per-student data. Personal menus («Мої оцінки», «Мої пропуски», «Мій рейтинг»)
   asked in a group answer «Доступно лише в особистому чаті з ботом».
 - `app.telegram.chat-allowlist` (`TELEGRAM_CHAT_ALLOWLIST`, empty = no restriction, prod default empty): when set,
@@ -431,8 +440,9 @@ takes the next free number of **its module's** range and states it in the handof
 | core `reports` | `V2_600–V2_699` | `V2_600__report_job`, `V2_601__report_signatory` (0b-4b) |
 | core `assist` | `V2_700–V2_799` | `V2_700__assist_suggestion`, `V2_701__assist_purpose_setting` (0b-5b) |
 | core `search` | `V2_800–V2_899` | reserved, no tables |
-| auth | `V1_200–V1_299` (develop keeps `V1_0xx`, `V1_1xx`) | `V1_200__account_role_student` (0b-2a), `V1_201__account_avatar`, `V1_202__authorization_meta` (2-6a), `V1_203__claim_ticket` (1-3b) |
-| notification | `V100–V199` (develop keeps `V10–V99`) | `V100__chat_binding_student` (1-4a), `V101__notification_preference` (0b-3a), `V102__inbox_item` (0b-3b), `V103__student_digest_queue` (2-4a), `V104__journal_reminder_dedupe` (3-3a), `V105__student_substitution_push` (2-4a), `V106__push_subscription` (4-5c, optional) |
+| core `classroom` | `V2_900–V2_999` | `V2_900__classroom_link`, `V2_901__classroom_setting` (3-8a) |
+| auth | `V1_200–V1_299` (develop keeps `V1_0xx`, `V1_1xx`) | `V1_200__account_role_student` (0b-2a), `V1_201__account_avatar`, `V1_202__authorization_meta` (2-6a), `V1_203__claim_ticket` (1-3b), `V1_204__google_classroom_grant` (3-8c) |
+| notification | `V100–V199` (develop keeps `V10–V99`) | `V100__chat_binding_student` (1-4a), `V101__notification_preference` (0b-3a), `V102__inbox_item` (0b-3b), `V103__student_digest_queue` (2-4a), `V104__journal_reminder_dedupe` (3-3a), `V105__student_substitution_push` (2-4a), `V106__push_subscription` (4-5c, optional), `V107__classroom_dispatch` (4-4b) |
 | importer | `V100–V199` (develop keeps `V3–V99`) | `V100__ai_purpose_assist` (0b-5a, mandatory: widens `ck_ai_usage_purpose`, adds `provider`) |
 | scheduler | none | — |
 
@@ -513,6 +523,7 @@ Tier: core = must for the defence, strong = should, nice = if time remains. MVP 
 | M-02 | Design polish pass | strong | 4-5b |
 | M-03 | Phone-friendly exports | strong | 0b-4c (helper), 4-5b |
 | M-04 | Whole-app mobile audit, cross-role e2e, real stand | core | 5-1, 5-2, 5-3 |
+| I-01 | Google Classroom: a class per gradebook created in one click, codes beside the journal, curator as co-teacher, «Класруми» page, curator export, codes sent to the group through the bot (owner idea, 2026-11-30) | strong | 3-8a, 3-8b, 3-8c, 4-4b (bot) |
 
 ## 8. Cut line: defence MVP vs later
 
@@ -527,7 +538,7 @@ list in DOCX/XLSX/PDF; a messy group list is imported with masked AI help; every
   1-7a, 1-7b, 1-9; 2-1b, 2-2, 2-3a, 2-3b, 2-3c, 2-4a, 2-4b, 2-5a, 2-5b, 2-7a; 3-1a, 3-1b, 3-4a; 4-1a, 4-1b, 4-2a,
   4-2b, 4-5b; 5-1, 5-2, 5-3.
 - **Later lanes**: 1-3b, 1-8; 2-1a, 2-1c, 2-6a, 2-6b, 2-7b; 3-2a, 3-2b, 3-3a, 3-3b, 3-4b, 3-5a, 3-5b, 3-6a, 3-6b,
-  3-7a, 3-7b; 4-3a, 4-3b, 4-4a, 4-4b, 4-5a, 4-5c.
+  3-7a, 3-7b, 3-8a, 3-8b, 3-8c; 4-3a, 4-3b, 4-4a, 4-4b, 4-5a, 4-5c.
 - Scheduling: within a wave the MVP lanes start first; Later lanes of the same wave run after them under the same
   ownership table. In **MVP-only mode** the workflow skips Later lanes; no MVP lane depends on a Later lane (where
   a Later lane would add something an MVP lane can use, the MVP lane states the fallback).
@@ -542,7 +553,7 @@ flowchart LR
   W0a --> W0b[0b: foundations + demo seed]
   W0b --> W1[1: КП, roll call, student access, profile, curator I, list import, rating engine, visibility]
   W1 --> W2[2: phone grid, student cabinet, digests and bell, curator II, exports]
-  W2 --> W3[3: finals and debts, attendance reports + Later: points, reminders, Sheets, search, ask]
+  W2 --> W3[3: finals and debts, attendance reports + Later: points, reminders, Sheets, search, ask, Classroom]
   W3 --> W4[4: rating approval, statement and debts, polish + Later: pedrada, Telegram III]
   W4 --> W5[5: mobile audit, cross-role journeys, real stand]
 ```
@@ -621,6 +632,9 @@ Sizes are agent hours. «Merge» = Integration's merge order inside the wave.
 | 3 | 12 | 3-6b Role homes and admin widget | P-07, D-08 | Later | 2 | 5512 | 14 |
 | 3 | 13 | 3-7a NL ask and drafting backend | A-02, A-03 | Later | 2 | — | 8 |
 | 3 | 14 | 3-7b Ask page and draft button | A-02, A-03 | Later | 1.5 | 5514 | 15 |
+| 3 | 15 | 3-8a Google Classroom backend | I-01 | Later | 2 | — | 16 |
+| 3 | 16 | 3-8b Classrooms web | I-01 | Later | 1.5 | 5516 | 18 |
+| 3 | 17 | 3-8c Teacher Google grant for Classroom | I-01 | Later | 1.5 | — | 17 |
 | 4 | 1 | 4-1a Rating snapshots and official lists | R-02, D-03, S-08 | MVP | 2 | — | 1 |
 | 4 | 2 | 4-1b Rating approval web | R-02, D-03, S-08 | MVP | 1.5 | 5602 | 4 |
 | 4 | 3 | 4-2a Statement and debts backend | D-02, C-09, S-09, C-06 | MVP | 2 | — | 2 |
@@ -628,7 +642,7 @@ Sizes are agent hours. «Merge» = Integration's merge order inside the wave.
 | 4 | 5 | 4-3a Pedrada report and report finder | D-06, D-07 | Later | 2 | 5605 | 7 |
 | 4 | 6 | 4-3b Curator pulse | C-10 | Later | 1.5 | 5606 | 8 |
 | 4 | 7 | 4-4a Telegram III: debts, rating, КП | S-07, C-07, S-08 | Later | 2 | — | 3 |
-| 4 | 8 | 4-4b Telegram III: claims, weekly summary | R-03, S-11 | Later | 1.5 | — | 9 |
+| 4 | 8 | 4-4b Telegram III: claims, weekly summary, Classroom codes | R-03, S-11, I-01 | Later | 2 | — | 9 |
 | 4 | 9 | 4-5a Palette ask mode | A-02 | Later | 1 | 5609 | 10 |
 | 4 | 10 | 4-5b Polish and phone exports | M-02, M-03 | MVP | 2 | 5610 | 6 |
 | 4 | 11 | 4-5c PWA push (optional) | S-12 | Later | 2 | 5611 | 11 |
@@ -1312,7 +1326,7 @@ docs, new `journal/internal/JournalContractPublisher.java` → 2-4a. Web `compon
 
 ---
 
-### Wave 3 — Finals and debts, attendance reports (MVP) + points, reminders, Sheets, search, ask (Later) (14 lanes)
+### Wave 3 — Finals and debts, attendance reports (MVP) + points, reminders, Sheets, search, ask, Classroom (Later) (17 lanes)
 
 Ownership: journal hot files, `JournalQueries`, new `journal/{JournalFinals,JournalDebts}.java`, `journal/internal/finals/**`,
 `journal/internal/export/**` (final column and, if 2-1a merged, the «Журнал занять» sheet) → 3-1a. Web grid set +
@@ -1330,7 +1344,11 @@ files), web `pages/teacher/AbsenceReportPage.tsx`, `reports.routes.ts` → 3-4a.
 `components/home/**`, `pages/teacher/MyDayPage.tsx`, `pages/student/TodayPage.tsx`, `pages/admin/DashboardPage.tsx` →
 3-6b. Core `assist/**` except `assist/internal/sheets/**`, importer `ai/purpose/{NlQuerySpec,TextDraftSpec}.java` +
 fixtures → 3-7a. Web
-`pages/ask/**`, `ask.routes.ts`, `components/ai/DraftButton.tsx` → 3-7b. `libs/contracts`: untouched (DEC-29).
+`pages/ask/**`, `ask.routes.ts`, `components/ai/DraftButton.tsx` → 3-7b. Core `classroom/**`, `V2_900`–`V2_901`, the
+module lists in `ModularityTests` and `ArchitectureRulesTest` → 3-8a. Web `pages/classroom/**`,
+`components/classroom/**`, `api/classroom.ts`, `mocks/handlers/classroom.ts`, `classroom.routes.ts`,
+`e2e/responsive/classroom.pages.ts` → 3-8b. Auth `google/classroom/**`, `V1_204`, web
+`components/profile/ClassroomGrant.tsx` → 3-8c. `libs/contracts`: untouched (DEC-29).
 
 **3-1a «Finals, lock, debts backend»** — J-03, J-04, J-13
 - `V2_208__journal_finals_and_lock` (kinds SEMESTER_FINAL and EXAM; `final_formula` with `version` (college or
@@ -1463,8 +1481,60 @@ fixtures → 3-7a. Web
   Design pass.
 - Done (stand): «хто має більше 20 год пропусків у 4КІ1 за жовтень» → chips → a table with names (rules path).
 
+**3-8a «Google Classroom backend»** — I-01 (Later)
+- New core module `classroom` (`package-info.java` with the §5.1 dependencies, public `ClassroomQueries`);
+  `ModularityTests` expects 19 modules. `V2_900__classroom_link` (`gradebook_id` unique, `course_id`, `alias`,
+  `enrollment_code`, `alternate_link`, `course_state`, `owner_email`, `created_by`, `created_at`, `version`),
+  `V2_901__classroom_setting` (name template, default `{discipline} · {group} · {years}`; section `{group}`; add the
+  curator as co-teacher on/off; provider; `version`).
+- `ClassroomGateway` port, provider from `app.classroom.provider`:
+  - `fake` (stand default and tests): deterministic course ids and 7-character codes, labelled «демо-Classroom»;
+  - `domain`: a Google Workspace service account with domain-wide delegation impersonates the gradebook owner's
+    college e-mail, creates the course `ACTIVE` (an admin-created course is `PROVISIONED` by default) and adds the
+    curator through `courses.teachers.create`;
+  - `teacher`: uses the teacher's own grant from 3-8c (auth `POST /auth/internal/google/classroom-token`, fixed here:
+    `{accountId}` → `{accessToken, expiresAt}`; 3-8a codes against a JSON fixture, Integration 3 runs the pair); the
+    curator gets an invitation, since only admins add teachers directly.
+  Plain REST through `shared.http` unless the owner approves the Google client library (DEC-30). Check every call,
+  field and scope against the current Classroom REST reference; never guess.
+- Idempotent create: project alias `p:rozklad-<gradebookId>`; `ALREADY_EXISTS` reads the course and links it, so a
+  second «Створити відсутні» creates nothing. Linking an existing course the teacher picks from
+  `courses.list?teacherId=me` replaces creation where the class already exists.
+- Endpoints: `GET /api/me/classroom` (teacher: own gradebooks; curator: the group; links, codes, state),
+  `POST /api/me/classroom/create {gradebookIds[]}` (per-row result, partial failure reported per row, Google 429/503
+  → ProblemDetail), `POST /api/me/classroom/link`, `DELETE /api/me/classroom/{gradebookId}` (unlinks only, never
+  deletes or edits the Google course), `GET /api/me/classroom/export.{xlsx,pdf}?groupId` (curator and admin;
+  office-docs, PDF through the convert endpoint), `GET/PUT /api/admin/classroom/settings`, `GET /api/admin/classroom`.
+  The gradebook owner writes; curator, VIEWER and admin read. `security-matrix/3-8a.csv`.
+- `ClassroomCodesSender` port, no-op until 4-4b; `POST /api/me/classroom/send {groupId}` answers `capability=false`
+  while no sender exists.
+- No real Google calls in CI; `-Dclassroom.live=true` smoke only against a test Workspace account the owner names.
+  `.env.example`: `CLASSROOM_PROVIDER`, `CLASSROOM_SA_KEY_FILE`, `CLASSROOM_DOMAIN` (placeholders). Seed step
+  `w3_8a_classroom.py` (fake links for 4КІ1).
+- Tests: name template; second batch creates 0; partial failure; unlink keeps the course; curator and VIEWER read,
+  another teacher 403; one provider contract test run against `fake` and against `domain` with WireMock.
+
+**3-8b «Classrooms web»** — I-01 (Later)
+- `pages/classroom/ClassroomsPage.tsx` at `/me/classroom` (teacher; in «Ще» on phones) and the curator's group view:
+  table «Група · Дисципліна · Викладач · Клас · Код · Стан» (cards below 768); «Створити відсутні» with a preview of
+  the names, per-row progress and errors; copy code, open in Classroom, «Прив'язати наявний»; «Надіслати групі через
+  бота» (hidden while `capability=false`); «Експорт для куратора» (XLSX/PDF through `lib/files.ts`); admin settings
+  tab with the name template and a live example. Design pass.
+- Done (stand, fake provider): `krentsin` creates classes for all own gradebooks at 360 and 1440, a second click
+  creates nothing, the curator of 4КІ1 downloads the list.
+
+**3-8c «Teacher Google grant for Classroom»** — I-01 (Later)
+- Auth: incremental Google consent for `classroom.courses` and `classroom.rosters`, TEACHER and ADMIN only, `hd` = the
+  college domain; refresh token encrypted at rest (`V1_204__google_classroom_grant`, key from `.env`), revoked on
+  «Відключити» and on sign-out everywhere; `POST /auth/internal/google/classroom-token` (SERVICE_CORE only) returns a
+  short-lived access token, never the refresh token. `components/profile/ClassroomGrant.tsx` («Google Classroom:
+  підключено / Підключити»), mounted on the profile by Integration 3.
+- Tests: no grant → 409 «Підключіть Google Classroom»; tokens never logged; revoke; a personal gmail account is
+  refused with a hint that Google allows active classes only for Workspace accounts.
+
 **Integration 3** — merge order per §9.0. Mounts: Sheets-migration toolbar entry (if 3-5b merged); DraftButton wiring
-(if 3-7b merged). Reseed; walk; parity specs.
+(if 3-7b merged); ClassroomGrant on the profile and a «Classroom» link in the gradebook header (if 3-8b and 3-8c
+merged). Reseed; walk; parity specs.
 
 ---
 
@@ -1548,7 +1618,12 @@ Notification `bot/menu/Claim*`, `claims/**`, `weekly/**` → 4-4b. Web `componen
 - Extra-points claim in the bot with a photo streamed to core (no copy kept, EXIF stripped in core) and the curator's
   inline «Погодити / Відхилити» (callback re-checks binding and curator role); optional Sunday summary from a
   deterministic builder.
-- Tests: callback role check; no photo bytes persisted in notification.
+- Classroom codes (I-01): `POST /api/internal/classroom-codes` (SERVICE_CORE) posts «Класруми групи …» with class
+  names and codes to the `GROUP_CHAT` bound to that group (kind `CLASSROOM_CODES`, `personal=false`, §5.6) and,
+  optionally, to its students' private chats; one send per group per hour (`V107__classroom_dispatch`). Core
+  `classroom/internal/send/**` implements `ClassroomCodesSender` through `ServiceRestClients`.
+- Tests: callback role check; no photo bytes persisted in notification; codes never reach another group's chat;
+  the allowlist drops non-listed chats; fake Telegram API only.
 
 **4-5a «Palette ask mode»** — A-02 (Later)
 - CommandPalette «?» mode on `/api/assist/query`. Done (stand): Ctrl+K «?» answers from the palette.
@@ -1655,6 +1730,7 @@ monitoring of the new modules), a department-head role (approval workflows).
 | DEC-41 | Security rows live in per-lane CSV files checked by `SecurityMatrixIT`. | low |
 | DEC-42 | Generated documents are stored as `bytea` in `report_job` (≤ 20 MB, 7 days). | low |
 | DEC-43 | Demo data is one runner with per-lane step files; synthetic names only. | low |
+| DEC-44 | Google Classroom (I-01): one class per gradebook linked by a project alias; providers `fake` (stand), `domain` (Workspace domain-wide delegation) and `teacher` (own grant); the system only creates courses, adds co-teachers and reads codes, never deletes or edits a course; class codes are group-level and may go to the group's own chat. | config |
 
 ## 11. Questions only the college can answer (defaults in §10 apply meanwhile)
 
@@ -1678,9 +1754,13 @@ monitoring of the new modules), a department-head role (approval workflows).
     visible to all students, or only one's own place and the thresholds?
 14. Is a department-head role needed for department-wide lists and approvals?
 15. Which documents does the pedagogical council expect each semester, and in which format?
+16. Google Classroom: do teachers and students have accounts on the college's Google Workspace for Education domain?
+    Who is its admin, and will they allow a service account with domain-wide delegation, or should each teacher
+    connect their own account? Is there a naming rule for classes? Who sends class codes today, and may the bot post
+    them in the group chat?
 
 Owner (not the college): the Anthropic key and daily budget for the stand (optional, demo AI otherwise); the chat id
-of the group «test for bot» for `TELEGRAM_CHAT_ALLOWLIST`; which real phone is used in 5-3; whether to run Later lanes
+of the group «test for bot» for `TELEGRAM_CHAT_ALLOWLIST`; which real phone is used in 5-3; a test Google Workspace account for the Classroom smoke (3-8a); whether to run Later lanes
 or stop at the MVP.
 
 ## 12. Risks and mitigations
@@ -1708,6 +1788,7 @@ or stop at the MVP.
 | Migration collisions with develop | high diploma ranges + out-of-order (DEC-28); re-check on merge |
 | Design quality slips | design pass per UI lane, screenshots at 360/1440, polish lane 4-5b, sweep 5-1 |
 | Scope overrun | MVP cut (§8), lanes ≤ 2 h, MVP-only mode |
+| Google Classroom refuses or duplicates (personal gmail cannot create active classes, OAuth verification of Classroom scopes, quotas) | Workspace accounts (§11 Q16), an internal OAuth app in the college domain, batches with backoff, project-alias idempotency, unlink never deletes |
 | iOS Safari jitter with the sticky virtualised grid | phone list views below 768; real-phone check in 5-3 |
 
 ## Appendix A. Sheets parity checklist (seed for `docs/diploma/SHEETS-PARITY.md`)
