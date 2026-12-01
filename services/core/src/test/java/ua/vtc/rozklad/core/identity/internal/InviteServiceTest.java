@@ -202,6 +202,20 @@ class InviteServiceTest {
     }
 
     @Test
+    void anInviteWithAnEmailNeverChangesTheAddressOfAnAdmin() {
+        UUID account = auth.grantedByEmail("zavuch@college.example", Set.of(Roles.ADMIN, Roles.TEACHER));
+        teacher.setAccountId(account);
+
+        assertThatThrownBy(() -> service.create(teacher.getId(), "intruder@college.example", "admin"))
+                .isInstanceOfSatisfying(BusinessRuleException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo("INVITE_NOT_FOR_ADMIN");
+                    assertThat(error.getMessage()).contains("«Доступах»");
+                });
+        assertThat(auth.user(account).orElseThrow().email()).isEqualTo("zavuch@college.example");
+        org.mockito.Mockito.verify(invites, org.mockito.Mockito.never()).save(any(Invite.class));
+    }
+
+    @Test
     void anInviteDoesNotGiveAnAdminGrantedByEmailAUsernameOrAPassword() {
         UUID account = auth.grantedByEmail("zavuch@college.example", Set.of(Roles.ADMIN));
         teacher.setAccountId(account);
