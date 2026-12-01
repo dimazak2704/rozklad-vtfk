@@ -832,7 +832,8 @@ groups changes by group and states each one in one sentence (for example «1 п�
   - The active tab uses accent icon and label.
 
 **Footer:**
-- One row of quiet links: «Telegram-бот · Про систему · Сайт коледжу ↗».
+- One row of quiet links: «Telegram-бот · Про систему · Сайт коледжу ↗» («Telegram-бот» only while the bot runs,
+  `features.telegram`; the coursework has none).
 - Right: «Тема: як у системі ▾». The `ThemeToggle` becomes a small menu, not a radio row.
 - `TelegramCard` with its QR leaves home; the QR stays in the `⋯` menu (`QrDoorDialog`).
 
@@ -843,7 +844,7 @@ groups changes by group and states each one in one sentence (for example «1 п�
   2. «Заміни»
   3. «Розпорядження»
   4. «Розклад»
-  5. A collapsible group «Планування»: Навантаження, Облік годин, Генерація, Імпорт, Календар, Довідники, Налаштування, Telegram. Its open state is remembered.
+  5. A collapsible group «Планування»: Навантаження, Облік годин, Генерація, Імпорт, Календар, Довідники, Налаштування, Telegram (only with the bot). Its open state is remembered.
 - Items are 36 px rows with a 16 px Lucide icon and `ui` text. The active item uses `bg-selected`
   and primary ink. No count badges, except one dot on «Заміни» when something needs a decision.
 - At 1024–1279 the sidebar collapses to a 64 px icon rail with tooltips.

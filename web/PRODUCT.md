@@ -17,7 +17,7 @@ web
   They know their group code (`4КІ1`) by heart and type it in Latin as often as in Cyrillic *(inferred from the
   normalisation rules in DOMAIN §10)*.
 - **Teachers** (sign in with Google or a password on the college's own sign-in page). They check their own day/week, confirm or decline substitution requests,
-  report absences and mark unwanted slots. Mostly on phones, often from Telegram links *(inferred)*.
+  report absences and mark unwanted slots. Mostly on phones, often from links in e-mails *(inferred)*.
 - **Dispatcher / deputy director** (role ADMIN). Every school morning they turn absences into substitutions,
   collect confirmations and publish the daily «розпорядження». They work at a desktop, under time pressure,
   before the first pair at 08:30 *(inferred from the bell schedule and order workflow)*. Several times a year they
@@ -34,7 +34,8 @@ publishes a correct order before the first pair; teachers confirm substitutions 
 
 It speaks the college's own format instead of a generic calendar: numerator/denominator weeks, pairs from the
 bell profile, subgroups, the official «розпорядження» layout with its reason codes («Відп.», «Зв.зам.», «Вичит.»),
-ranked substitution candidates with reasons, confirmations through the college Telegram bot.
+ranked substitution candidates with reasons, confirmations in the teacher cabinet with e-mail notices (the college
+Telegram bot is off in the coursework and returns in the diploma branch).
 
 ## Operating Context
 
@@ -42,16 +43,19 @@ ranked substitution candidates with reasons, confirmations through the college T
   two rows per pair for numerator/denominator) — `seed/schedule-2025-26.xlsx`.
 - Daily orders in the college Word layout, numbered per semester — `seed/orders/*.jpg`.
 - Bell profile «2 зміни, 60 хв»: Mon–Thu 8 pairs from 08:30, Friday 6 pairs with different breaks.
-- Telegram group chats per study group, bot `@scheduler_vtfk_bot`; QR codes on classroom doors *(planned, UI §4)*.
+- Corporate e-mail (`vtc.vn.ua`) is the push channel of the coursework; students rely on the public site and the
+  installable PWA. Telegram group chats per study group (bot `@scheduler_vtfk_bot`) exist only with the bot on
+  (`features.telegram`, diploma). QR codes on classroom doors *(planned, UI §4)*.
 - The system is a 4th-year coursework project (курсова робота) that must look and work like a real college
   website, not a template.
 
 ## Capabilities and Constraints
 
 - Public: schedule by group / teacher / room, changes by date, bells, about page, fuzzy search, ICS, invite registration.
-- Teacher cabinet: my schedule, my substitutions, absences, preferences, Telegram binding.
+- Teacher cabinet: my schedule, my substitutions, absences, preferences, e-mail notifications (Telegram binding only
+  with the bot).
 - Admin: dashboard, changes, orders, timetable editor, generator, load, accounting, import, catalog, calendar,
-  Telegram, settings.
+  notifications, access (with the account e-mail), settings; Telegram only with the bot.
 - All UI text Ukrainian. WCAG 2.2 AA. Responsive 360–1920 px. Light and dark themes. Lighthouse mobile ≥ 85.
 - Stack fixed in ARCHITECTURE §2 (React 19.3, Vite 8, Tailwind 4.3, Radix, …).
 
