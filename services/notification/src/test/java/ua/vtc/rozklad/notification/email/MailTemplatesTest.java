@@ -332,6 +332,18 @@ class MailTemplatesTest {
                 UUID.randomUUID(), "Кренцін М.Д.", MONDAY, false, List.of(), null)));
         assertThat(request.text()).contains("Лист із запитом на заміну до викладача не дійде")
                 .doesNotContain("Причина");
+
+        // the advice follows the reason: an address is not what is missing when letters are off or there is no account
+        assertThat(noEmailText(MailReach.OPTED_OUT)).contains("попросіть його ввімкнути їх знову")
+                .doesNotContain("додайте викладачеві корпоративну адресу");
+        assertThat(noEmailText(MailReach.NO_ACCOUNT)).contains("надішліть викладачеві запрошення")
+                .doesNotContain("додайте викладачеві корпоративну адресу");
+        assertThat(noEmailText(MailReach.UNVERIFIED)).contains("увійти через Google");
+    }
+
+    private String noEmailText(String reason) {
+        return templates.render(mailOnly.compose(EmailKind.TEACHER_NO_EMAIL, new UnreachableMail(UUID.randomUUID(),
+                "Кренцін М.Д.", MONDAY, true, List.of(), reason))).text();
     }
 
     @Test

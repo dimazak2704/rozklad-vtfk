@@ -407,8 +407,24 @@ public class MailTexts {
                 List.copyOf(details), false, mail.lessons().isEmpty() ? null : "Пари:", mail.lessons(),
                 List.of(mail.notice() ? "Повідомте викладача самі."
                                 : "Підтвердьте заміну в панелі або зв’яжіться з викладачем.",
-                        "Щоб листи доходили, додайте викладачеві корпоративну адресу в «Доступах»."),
+                        reachHint(mail.reason())),
                 new Link("Відкрити зміни", links.adminChanges(mail.date())), List.of(), settings);
+    }
+
+    /** What the dispatcher can do so that letters reach the teacher, by the reason {@link MailReach} gave. */
+    private static String reachHint(String reason) {
+        if (MailReach.OPTED_OUT.equals(reason)) {
+            return "Викладач вимкнув такі листи у своїх налаштуваннях: попросіть його ввімкнути їх знову.";
+        }
+        if (MailReach.NO_ACCOUNT.equals(reason)) {
+            return "Щоб листи доходили, надішліть викладачеві запрошення з його корпоративною адресою "
+                    + "або надайте йому доступ у «Доступах».";
+        }
+        if (MailReach.UNVERIFIED.equals(reason)) {
+            return "Щоб листи доходили, вкажіть викладачеві корпоративну адресу в «Доступах» "
+                    + "або попросіть його увійти через Google.";
+        }
+        return "Щоб листи доходили, додайте викладачеві корпоративну адресу в «Доступах».";
     }
 
     // ---- teacher: order, security -----------------------------------------------------------------------------
