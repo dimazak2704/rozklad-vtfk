@@ -41,6 +41,18 @@ public interface SubstitutionRequestRepository extends JpaRepository<Substitutio
                                         ua.vtc.rozklad.contracts.ChangeStatus.APPLIED)))
             """;
 
+    /**
+     * Without the bot: requests and notices created before {@code noticedBefore}, not checked yet, and still worth a
+     * word (as in {@link #UNREPORTED_WITHOUT_TELEGRAM}); the job checks whether a letter reaches their teacher.
+     */
+    String UNCHECKED_BY_MAIL = """
+            r.createdAt <= :noticedBefore and r.adminWarnedAt is null
+              and (r.status = ua.vtc.rozklad.contracts.ChangeStatus.PENDING_CONFIRMATION
+                   or (r.mode = ua.vtc.rozklad.contracts.SubstitutionRequestMode.NOTIFY and r.teacherAnswer is null
+                       and r.status in (ua.vtc.rozklad.contracts.ChangeStatus.CONFIRMED,
+                                        ua.vtc.rozklad.contracts.ChangeStatus.APPLIED)))
+            """;
+
     /*
      * The locking queries of the scheduled jobs lock their rows in one order, by change id. A request of a
      * teacher without Telegram can be overdue and unreported at once, so both jobs may lock it; with
@@ -62,6 +74,14 @@ public interface SubstitutionRequestRepository extends JpaRepository<Substitutio
     /** Teachers of {@link #findUnreportedWithoutTelegram}, read without locks. */
     @Query("select distinct r.teacherId from SubstitutionRequest r where " + UNREPORTED_WITHOUT_TELEGRAM)
     List<UUID> findUnreportedWithoutTelegramTeachers(Instant noticedBefore);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from SubstitutionRequest r where " + UNCHECKED_BY_MAIL + " order by r.changeId")
+    List<SubstitutionRequest> findUncheckedByMail(Instant noticedBefore);
+
+    /** Teachers of {@link #findUncheckedByMail}, read without locks. */
+    @Query("select distinct r.teacherId from SubstitutionRequest r where " + UNCHECKED_BY_MAIL)
+    List<UUID> findUncheckedByMailTeachers(Instant noticedBefore);
 
     @Modifying
     @Query("delete from SubstitutionRequest r where r.lessonDate < :before")

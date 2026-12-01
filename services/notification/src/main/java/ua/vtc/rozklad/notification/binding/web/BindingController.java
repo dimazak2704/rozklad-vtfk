@@ -28,12 +28,19 @@ import ua.vtc.rozklad.notification.binding.MyTelegramBinding;
 import ua.vtc.rozklad.notification.config.TokenRoles;
 import ua.vtc.rozklad.notification.config.TelegramProperties;
 import ua.vtc.rozklad.notification.shared.ChatIds;
+import ua.vtc.rozklad.notification.web.ConflictException;
 
-/** Chat bindings and one-time binding codes (CONTRACTS §6). */
+/**
+ * Chat bindings and one-time binding codes (CONTRACTS §6). With the bot switched off ({@code TELEGRAM_ENABLED})
+ * the reads and the unlinks still work (old rows can be cleaned up), but a new code or a digest change answers
+ * 409 {@code TELEGRAM_DISABLED}: nobody could finish the binding or receive the digest.
+ */
 @RestController
 @RequestMapping("/api/notify/bindings")
 @Tag(name = "Прив’язки чатів")
 public class BindingController {
+
+    public static final String TELEGRAM_DISABLED = "TELEGRAM_DISABLED";
 
     private final ChatBindings bindings;
     private final BindingCodeRequests codeRequests;
@@ -79,6 +86,7 @@ public class BindingController {
     @PatchMapping("/{id}")
     @Operation(summary = "Увімкнути чи вимкнути ранковий розклад о 7:30 (чат групи, підписник; 422 для інших)")
     public BindingDto update(@PathVariable UUID id, @Valid @RequestBody BindingUpdate request) {
+        requireBot();
         return BindingDto.of(bindings.setDigest(id, request.digestEnabled()));
     }
 
@@ -86,10 +94,18 @@ public class BindingController {
     @Operation(summary = "Одноразовий код прив’язки і deep link (чат викладача і службовий — 15 хв, інші — 24 год); "
             + "викладач — лише для себе")
     public BindingCodeDto createCode(@Valid @RequestBody BindingCodeRequest request, @AuthenticationPrincipal Jwt jwt) {
+        requireBot();
         Caller caller = new Caller(jwt.getClaimAsString("preferred_username") != null
                 ? jwt.getClaimAsString("preferred_username") : jwt.getSubject(),
                 TokenRoles.of(jwt), jwt.getTokenValue());
         return BindingCodeDto.of(codeRequests.create(request.type(), request.groupId(), request.teacherId(), caller));
+    }
+
+    private void requireBot() {
+        if (!telegram.enabled()) {
+            throw new ConflictException(TELEGRAM_DISABLED, "Telegram-бот вимкнено: сповіщення надходять листами "
+                    + "й у кабінет.");
+        }
     }
 
     /** {@code PATCH /api/notify/bindings/{id}}: the only setting an admin changes in a binding. */

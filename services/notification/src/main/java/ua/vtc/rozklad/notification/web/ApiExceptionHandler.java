@@ -189,6 +189,13 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(body);
     }
 
+    @ExceptionHandler(ConflictException.class)
+    ResponseEntity<Object> handleConflict(ConflictException ex, HttpServletRequest request) {
+        ProblemDetail body = body(HttpStatus.CONFLICT, "conflict", "Конфлікт стану", ex.getMessage(), request);
+        body.setProperty("code", ex.getCode());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
     @ExceptionHandler(TooManyRequestsException.class)
     ResponseEntity<Object> handleTooManyRequests(TooManyRequestsException ex, HttpServletRequest request) {
         ProblemDetail body = body(HttpStatus.TOO_MANY_REQUESTS, "too-many-requests", "Забагато запитів",

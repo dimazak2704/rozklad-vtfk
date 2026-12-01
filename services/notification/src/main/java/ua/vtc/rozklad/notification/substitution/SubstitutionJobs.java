@@ -5,9 +5,11 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,16 +18,20 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
 import ua.vtc.rozklad.notification.config.BotProperties;
+import ua.vtc.rozklad.notification.core.UpstreamRejectedException;
+import ua.vtc.rozklad.notification.core.UpstreamUnavailableException;
 import ua.vtc.rozklad.notification.delivery.DeliveryPurpose;
 import ua.vtc.rozklad.notification.delivery.OutboundDraft;
 import ua.vtc.rozklad.notification.delivery.Recipient;
 import ua.vtc.rozklad.notification.email.EmailKind;
+import ua.vtc.rozklad.notification.email.MailReach;
 import ua.vtc.rozklad.notification.text.WebLinks;
 
 /**
  * The periodic jobs on substitutions: the reminder after a passed deadline (CONFIRM only) with a notice to
  * admins, the calm warnings about teachers without Telegram (both write the e-mail intents too,
- * {@link SubstitutionMails}, and with the bot off only those), and the purge of old local copies.
+ * {@link SubstitutionMails}, and with the bot off only those), without the bot the warnings about teachers whom no
+ * letter reaches ({@link #reportTeachersUnreachableByMail()}), and the purge of old local copies.
  */
 @Service
 public class SubstitutionJobs {
@@ -43,12 +49,14 @@ public class SubstitutionJobs {
     private final WebLinks links;
     private final TransactionTemplate transactions;
     private final BotProperties properties;
+    private final MailReach reach;
     private final Clock clock;
 
     /** Public for tests of the scheduler, which stub the jobs. */
     public SubstitutionJobs(SubstitutionRequestRepository requests, SubstitutionChats chats,
                                  SubstitutionMails mails, TeacherNames names, WebLinks links,
-                                 TransactionTemplate transactions, BotProperties properties, Clock clock) {
+                                 TransactionTemplate transactions, BotProperties properties, MailReach reach,
+                                 Clock clock) {
         this.requests = requests;
         this.chats = chats;
         this.mails = mails;
@@ -56,6 +64,7 @@ public class SubstitutionJobs {
         this.links = links;
         this.transactions = transactions;
         this.properties = properties;
+        this.reach = reach;
         this.clock = clock;
     }
 
@@ -189,6 +198,73 @@ public class SubstitutionJobs {
         }
         log.info("Teachers without Telegram: {} warning(s) for {} pending request(s)", warnings, due.size());
         return warnings;
+    }
+
+    /**
+     * Without the bot: warnings about teachers whom no letter reaches (no account, no or an unverified address, or
+     * letters of that kind switched off), so the dispatcher knows whom to phone. The same calm rules as
+     * {@link #reportTeachersWithoutTelegram()}: only requests and notices still waiting
+     * {@code app.bot.no-telegram-notice-delay} after they came, only for today and later, one letter per teacher and
+     * lesson date. Every request is checked once; a reassigned one is checked again for the new teacher. Who the
+     * teacher's accounts are is asked before the rows are locked; core unreachable — nothing is marked, the next
+     * run tries again.
+     *
+     * @return number of (teacher, date) warnings written
+     */
+    public int reportTeachersUnreachableByMail() {
+        Instant noticedBefore = clock.instant().minus(properties.noTelegramNoticeDelay());
+        List<UUID> teachers = requests.findUncheckedByMailTeachers(noticedBefore);
+        if (teachers.isEmpty()) {
+            return 0;
+        }
+        Map<UUID, MailReach.Reach> reachOf = new HashMap<>();
+        try {
+            teachers.forEach(teacher -> reachOf.put(teacher, reach.teacher(teacher)));
+        } catch (UpstreamUnavailableException | UpstreamRejectedException e) {
+            log.warn("Teachers' e-mail reach is unknown ({}); checked again in a minute", e.getMessage());
+            return 0;
+        }
+        Map<UUID, String> teacherNames = names.of(teachers);
+        return count(transactions.execute(tx -> reportTeachersUnreachableByMail(noticedBefore, reachOf,
+                teacherNames)));
+    }
+
+    private int reportTeachersUnreachableByMail(Instant noticedBefore, Map<UUID, MailReach.Reach> reachOf,
+                                                Map<UUID, String> teacherNames) {
+        Instant now = clock.instant();
+        LocalDate today = LocalDate.now(clock);
+        List<SubstitutionRequest> due = new ArrayList<>(requests.findUncheckedByMail(noticedBefore));
+        due.sort(BY_TEACHER_DATE_PAIR);
+        Map<TeacherDate, List<SubstitutionRequest>> byTeacherAndDate = new LinkedHashMap<>();
+        Map<TeacherDate, String> reasons = new LinkedHashMap<>();
+        int checked = 0;
+        for (SubstitutionRequest request : due) {
+            MailReach.Reach teacher = reachOf.get(request.getTeacherId());
+            if (teacher == null) {
+                // came (or went to another teacher) after the accounts were read: the next run checks it
+                continue;
+            }
+            request.markAdminWarned(now);
+            checked++;
+            Optional<String> why = teacher.whyNot(request.isNotice() ? EmailKind.SUBSTITUTION_NOTICE
+                    : EmailKind.SUBSTITUTION_REQUEST);
+            if (why.isPresent() && !request.getLessonDate().isBefore(today)) {
+                TeacherDate key = new TeacherDate(request.getTeacherId(), request.getLessonDate(), request.isNotice());
+                byTeacherAndDate.computeIfAbsent(key, ignored -> new ArrayList<>()).add(request);
+                reasons.putIfAbsent(key, why.get());
+            }
+        }
+        for (Map.Entry<TeacherDate, List<SubstitutionRequest>> entry : byTeacherAndDate.entrySet()) {
+            TeacherDate key = entry.getKey();
+            mails.teacherNoEmail(key.teacherId(), names.name(teacherNames, key.teacherId()), key.date(), key.notice(),
+                    entry.getValue(), reasons.get(key), "no-email:" + key.teacherId() + ":" + key.date()
+                            + (key.notice() ? ":notice" : "") + ":mail");
+        }
+        if (checked > 0) {
+            log.info("Teachers unreachable by e-mail: {} warning(s) for {} checked request(s)", byTeacherAndDate.size(),
+                    checked);
+        }
+        return byTeacherAndDate.size();
     }
 
     @Transactional

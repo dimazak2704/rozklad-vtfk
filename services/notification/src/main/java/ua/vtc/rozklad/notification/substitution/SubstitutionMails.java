@@ -59,6 +59,17 @@ class SubstitutionMails {
                 lessons), null, null, dedupKey);
     }
 
+    /** Without the bot: one warning per teacher and date about requests whose letter cannot reach him. */
+    void teacherNoEmail(UUID teacherId, String teacherName, LocalDate date, boolean notice,
+                        List<SubstitutionRequest> requests, String reason, String dedupKey) {
+        if (!notices.enabled()) {
+            return;
+        }
+        List<String> lessons = requests.stream().map(SubstitutionMails::lesson).toList();
+        notices.toAdmins(EmailKind.TEACHER_NO_EMAIL, new UnreachableMail(teacherId, teacherName, date, notice,
+                lessons, reason), null, null, dedupKey);
+    }
+
     static SubstitutionMail model(SubstitutionRequest request, String whatChanged, boolean reassigned) {
         return new SubstitutionMail(request.getChangeId(), request.getMode().name(), request.getLessonDate(),
                 request.getPair(), request.getStartsAt(), request.getEndsAt(), request.getGroupCode(),

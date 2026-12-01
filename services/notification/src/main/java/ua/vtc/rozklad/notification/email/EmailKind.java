@@ -17,6 +17,11 @@ import ua.vtc.rozklad.notification.email.MailModels.UnreachableMail;
  * only a person's deviations are stored ({@code email_preference.overrides}), so a changed default reaches
  * everyone who never touched that kind.
  *
+ * <p>Some kinds depend on the Telegram bot ({@code TELEGRAM_ENABLED}, {@link EmailKinds}): the warning about a
+ * teacher without Telegram and the security notice about a re-linked chat exist only with the bot; without it the
+ * warning is about a teacher whom no letter reaches ({@link #TEACHER_NO_EMAIL}), and the teacher's order rows and
+ * the dispatchers' absence letters are on by default, because letters are then the only push channel.
+ *
  * <p>{@code followsChange}: a letter about a teacher's substitution. It waits {@code app.mail.settle-delay}
  * before it is sent, a newer letter of the same change replaces it while it waits, and it is checked against the
  * change right before sending ({@link EmailRelevance}).
@@ -49,6 +54,9 @@ public enum EmailKind {
             "Відсутність викладача", "Викладач повідомив про відсутність (причина в листі не вказується)."),
     TEACHER_UNREACHABLE(EmailAudience.ADMIN, false, true, false, UnreachableMail.class,
             "Викладач без Telegram", "Викладач не підключив Telegram, тож про заміну треба сказати самим."),
+    TEACHER_NO_EMAIL(EmailAudience.ADMIN, true, true, false, UnreachableMail.class,
+            "Викладач не отримає листа", "У викладача немає підтвердженої пошти або листи вимкнено, тож про заміну "
+            + "треба сказати самим."),
     TEST(EmailAudience.SELF, true, false, false, TestMail.class,
             "Тестовий лист", "Перевірка, що листи доходять.");
 
@@ -75,9 +83,26 @@ public enum EmailKind {
         return audience;
     }
 
-    /** On for a person who never changed it. */
+    /** On for a person who never changed it, with the bot on (see {@link #defaultOn(boolean)}). */
     public boolean defaultOn() {
         return defaultOn;
+    }
+
+    /**
+     * On for a person who never changed it: without the bot letters are the only push channel, so the teacher's
+     * rows of an order and the dispatchers' absence letters are on too.
+     */
+    public boolean defaultOn(boolean telegram) {
+        return defaultOn || !telegram && (this == ORDER_TEACHER || this == ABSENCE_REPORTED);
+    }
+
+    /** The kind exists with the bot on ({@code telegram}) or off: Telegram warnings only with it, e-mail ones only without. */
+    public boolean availableWith(boolean telegram) {
+        return switch (this) {
+            case TEACHER_UNREACHABLE, SECURITY_TELEGRAM_RELINKED -> telegram;
+            case TEACHER_NO_EMAIL -> !telegram;
+            default -> true;
+        };
     }
 
     /** A person may switch it off (or on); a security notice and the test letter cannot be switched. */

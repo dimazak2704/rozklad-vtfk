@@ -67,12 +67,14 @@ public class TelegramBotRunner implements SmartLifecycle {
     @Override
     public synchronized void start() {
         running = true;
+        if (!telegram.enabled()) {
+            // вимкнений бот нічого не пише в базу: чат власника не реєструється, черга Telegram не росте
+            log.info("Telegram bot is disabled: {} (documents, e-mail and REST still work)",
+                    telegram.switchedOn() ? "TELEGRAM_BOT_TOKEN is empty" : "TELEGRAM_ENABLED is not true");
+            return;
+        }
         if (telegram.hasOwnerChat()) {
             bindings.ensureOwnerAdminChat(telegram.ownerChatId());
-        }
-        if (!telegram.enabled()) {
-            log.info("Telegram bot is disabled: TELEGRAM_BOT_TOKEN is empty (documents and REST still work)");
-            return;
         }
         executor = new PerChatExecutor();
         Thread.ofVirtual().name("telegram-startup").start(this::connect);

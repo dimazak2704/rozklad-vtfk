@@ -20,6 +20,7 @@ import ua.vtc.rozklad.contracts.events.OrderPublished;
 import ua.vtc.rozklad.contracts.events.RozkladEvent;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
 import ua.vtc.rozklad.notification.binding.ChatBindings;
+import ua.vtc.rozklad.notification.config.TelegramProperties;
 import ua.vtc.rozklad.notification.core.CoreQueries;
 import ua.vtc.rozklad.notification.core.UpstreamRejectedException;
 import ua.vtc.rozklad.notification.core.UpstreamUnavailableException;
@@ -39,7 +40,8 @@ import ua.vtc.rozklad.notification.text.WebLinks;
 /**
  * {@code order.published}: stores the order for public documents and queues its distribution —
  * each bound group chat gets only its rows plus the order picture, each affected teacher with
- * Telegram gets his rows, admin chats get a summary with the picture. Group chats are visitors: an order dated
+ * Telegram gets his rows, admin chats get a summary with the picture; with the bot off only the order is stored
+ * and the teachers' letters are written. Group chats are visitors: an order dated
  * before core's public history window (back-filled or amended later) skips them ({@link #beforePublicWindow}).
  */
 @Service
@@ -56,10 +58,12 @@ public class OrderDistribution {
     private final PublicHistoryGate history;
     private final WebLinks links;
     private final EmailNotices mail;
+    private final TelegramProperties telegram;
 
     public OrderDistribution(PublishedOrders publishedOrders, OrderDocuments documents,
                              DocumentPrerenderer prerenderer, ChatBindings bindings, Outbox outbox,
-                             CoreQueries queries, PublicHistoryGate history, WebLinks links, EmailNotices mail) {
+                             CoreQueries queries, PublicHistoryGate history, WebLinks links, EmailNotices mail,
+                             TelegramProperties telegram) {
         this.publishedOrders = publishedOrders;
         this.documents = documents;
         this.prerenderer = prerenderer;
@@ -69,6 +73,7 @@ public class OrderDistribution {
         this.history = history;
         this.links = links;
         this.mail = mail;
+        this.telegram = telegram;
     }
 
     /**
@@ -108,7 +113,8 @@ public class OrderDistribution {
         int groupChats = 0;
         Map<UUID, String> codes = new LinkedHashMap<>();
         order.affectedGroups().forEach(group -> codes.put(group.groupId(), group.code()));
-        List<ChatBinding> groupChatsOfOrder = beforePublicWindow ? List.of() : bindings.groupChatsFor(codes.keySet());
+        List<ChatBinding> groupChatsOfOrder = beforePublicWindow || !telegram.enabled() ? List.of()
+                : bindings.groupChatsFor(codes.keySet());
         for (ChatBinding chat : groupChatsOfOrder) {
             String code = codes.getOrDefault(chat.getGroupId(), chat.getGroupCode());
             List<Item> rows = OrderRows.forGroup(order, code);
@@ -130,15 +136,19 @@ public class OrderDistribution {
         int teachers = 0;
         List<String> withoutTelegram = new ArrayList<>();
         for (AffectedTeacher teacher : order.affectedTeachers()) {
-            Optional<ChatBinding> chat = bindings.teacherChat(teacher.teacherId());
             List<Item> rows = OrderRows.forTeacher(order, teacher.name());
             if (!rows.isEmpty()) {
-                // opt-in: useful mostly to teachers without Telegram
+                // with the bot on it is opt-in (useful mostly to teachers without Telegram); without the bot it is
+                // on by default: the letter is how a teacher learns that his own lesson moved or went to another
                 mail.toTeacher(EmailKind.ORDER_TEACHER, teacher.teacherId(), new OrderMail(order.id(), order.number(),
                                 order.kind() == OrderKind.AMENDMENT, order.date(), order.parityLabel(),
                                 rows.stream().map(OrderTexts::plain).toList()), order.id(), null, null,
                         event.eventId(), EmailNotices.eventKey(event.eventId(), "teacher:" + teacher.teacherId()));
             }
+            if (!telegram.enabled()) {
+                continue;
+            }
+            Optional<ChatBinding> chat = bindings.teacherChat(teacher.teacherId());
             if (chat.isEmpty()) {
                 withoutTelegram.add(teacher.name());
                 continue;
@@ -155,7 +165,7 @@ public class OrderDistribution {
 
         String summary = OrderTexts.adminSummary(order, groupChats, teachers, withoutTelegram, picture,
                 beforePublicWindow, links.changes(order.date()));
-        List<ChatBinding> adminChats = bindings.adminChats();
+        List<ChatBinding> adminChats = telegram.enabled() ? bindings.adminChats() : List.of();
         for (ChatBinding admin : adminChats) {
             Recipient recipient = Recipient.of(admin);
             outbox.enqueue(OutboundDraft.text(recipient, DeliveryPurpose.ORDER_ADMIN, summary)

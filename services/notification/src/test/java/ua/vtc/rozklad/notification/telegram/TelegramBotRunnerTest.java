@@ -1,13 +1,33 @@
 package ua.vtc.rozklad.notification.telegram;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import ua.vtc.rozklad.notification.binding.ChatBindings;
+import ua.vtc.rozklad.notification.config.TelegramProperties;
 import ua.vtc.rozklad.notification.telegram.TelegramApi.BotCommandSpec;
 
-/** Command menus: what Telegram shows after «/» and what it accepts in {@code setMyCommands}. */
+/** Command menus (what Telegram shows after «/» and accepts in {@code setMyCommands}) and the start. */
 class TelegramBotRunnerTest {
+
+    @Test
+    void aSwitchedOffBotWritesNothingNotEvenTheOwnerChat() {
+        ChatBindings bindings = mock(ChatBindings.class);
+        TelegramApi api = mock(TelegramApi.class);
+        TelegramBotRunner runner = new TelegramBotRunner(properties(false), api, bindings, null);
+        runner.start();
+        verifyNoInteractions(bindings, api);
+        assertThat(runner.isReceiving()).isFalse();
+        runner.stop();
+    }
+
+    private static TelegramProperties properties(boolean switchedOn) {
+        return new TelegramProperties("123:token", "scheduler_vtfk_bot", 1000L, TelegramProperties.Mode.WEBHOOK, null,
+                null, TelegramProperties.Access.BOUND_ONLY, switchedOn);
+    }
 
     @Test
     void groupMenuOffersTheMorningScheduleSwitchesAndTheStatus() {

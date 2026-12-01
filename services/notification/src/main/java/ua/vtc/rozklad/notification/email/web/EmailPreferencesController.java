@@ -97,7 +97,7 @@ public class EmailPreferencesController {
         static KindDto of(EmailSettings.KindSetting setting) {
             EmailKind kind = setting.kind();
             return new KindDto(kind, kind.audience(), kind.label(), kind.description(), setting.enabled(),
-                    kind.defaultOn(), kind.switchable());
+                    setting.defaultOn(), kind.switchable());
         }
     }
 }

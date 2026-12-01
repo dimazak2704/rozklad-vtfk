@@ -46,6 +46,11 @@ public class EmailRecipients {
         return found.stream().filter(MailRecipient::active).toList();
     }
 
+    /** The active accounts linked to a teacher (cached like an intent's people). */
+    public List<MailRecipient> teacher(UUID teacherId) {
+        return cached(MailRecipientQuery.teacher(teacherId)).stream().filter(MailRecipient::active).toList();
+    }
+
     /** The caller's own account, read fresh (the settings page). */
     public Optional<MailRecipient> account(UUID accountId) {
         return core.mailRecipients(MailRecipientQuery.account(accountId)).stream()
