@@ -6,8 +6,9 @@ Telegram bot @scheduler_vtfk_bot, chat bindings, the outbound message queue with
 internal REST, schedules are read from core's public REST.
 
 **Coursework: e-mail only.** The bot is switched off by default: `app.telegram.enabled` (env `TELEGRAM_ENABLED`,
-default `false`); `TelegramProperties.enabled()` is that flag **and** a token. The bot is part of the diploma branch,
-where `TELEGRAM_ENABLED=true` brings everything below back unchanged. With it off:
+default `false`); `TelegramProperties.enabled()` is that flag **and** a token, and the flag without a token stops the
+service at startup, so core's `features.telegram` (the same variable) never shows a bot that is not there. The bot
+is part of the diploma branch, where `TELEGRAM_ENABLED=true` brings everything below back unchanged. With it off:
 - no polling, no webhook; `TelegramBotRunner` returns before registering the owner chat;
 - `Outbox.enqueue` writes nothing, so chats left bound in the database get no rows (nothing waits QUEUED);
   `OrderDistribution` stores the order and writes the teachers' letters only;
@@ -455,7 +456,7 @@ is rendered once per order no matter how many chats receive it.
 | Env | Default | Meaning |
 |---|---|---|
 | `TELEGRAM_ENABLED` | `false` | the bot is switched on (property `app.telegram.enabled`); off ⇒ no bot, nothing queued for Telegram, binding writes 409 (coursework). core reads the same variable (`app.features.telegram`) |
-| `TELEGRAM_BOT_TOKEN` | empty | empty ⇒ bot disabled even when switched on (documents/REST/e-mail work) |
+| `TELEGRAM_BOT_TOKEN` | empty | needed when `TELEGRAM_ENABLED=true`: switched on without it the service does not start (core would show the bot to the web from the switch alone); off, the token is ignored |
 | `TELEGRAM_OWNER_CHAT_ID` | empty | test messages; registered as ADMIN_CHAT |
 | `TELEGRAM_MODE` | `POLLING` | `WEBHOOK` + `TELEGRAM_WEBHOOK_URL` + `TELEGRAM_WEBHOOK_SECRET`; WEBHOOK without URL = send-only |
 | `TELEGRAM_ACCESS` | `BOUND_ONLY` | `OPEN` for a public bot |
