@@ -44,7 +44,7 @@ import ua.vtc.rozklad.notification.email.EmailWorker;
  * All subclasses share one Spring context.
  */
 @SpringBootTest(properties = {
-        // the diploma's bot: on with a token; the coursework without it is EmailOnlyIT
+        // the diploma's bot: on with a token; the coursework without it is MailOnlyModeIT
         "app.telegram.enabled=true",
         "app.telegram.bot-token=123456:integration-test-token",
         "app.telegram.owner-chat-id=" + IntegrationTest.OWNER_CHAT,

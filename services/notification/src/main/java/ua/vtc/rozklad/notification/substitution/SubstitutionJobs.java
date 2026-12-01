@@ -138,27 +138,21 @@ public class SubstitutionJobs {
      * Calm warnings about teachers without Telegram: only requests still pending after
      * {@code app.bot.no-telegram-notice-delay} (a seeded or quickly confirmed/published order causes
      * none), only for today and later, and at most one message per teacher and lesson date for each
-     * admin chat — the same teacher's further changes of that date are in the web panel.
+     * admin chat — the same teacher's further changes of that date are in the web panel. Runs only with the bot on
+     * (without it nobody is marked «without Telegram»: {@link #reportTeachersUnreachableByMail()} warns instead).
      *
      * @return number of (teacher, date) warnings queued
      */
     public int reportTeachersWithoutTelegram() {
-        return reportTeachersWithoutTelegram(true);
-    }
-
-    /** @param telegram the bot is on; with it off only the dispatchers' e-mail intents are written */
-    public int reportTeachersWithoutTelegram(boolean telegram) {
         Instant noticedBefore = clock.instant().minus(properties.noTelegramNoticeDelay());
         Map<UUID, String> teacherNames = names.of(requests.findUnreportedWithoutTelegramTeachers(noticedBefore));
         if (teacherNames.isEmpty()) {
             return 0;
         }
-        return count(transactions.execute(tx -> reportTeachersWithoutTelegram(noticedBefore, teacherNames,
-                telegram)));
+        return count(transactions.execute(tx -> reportTeachersWithoutTelegram(noticedBefore, teacherNames)));
     }
 
-    private int reportTeachersWithoutTelegram(Instant noticedBefore, Map<UUID, String> teacherNames,
-                                              boolean telegram) {
+    private int reportTeachersWithoutTelegram(Instant noticedBefore, Map<UUID, String> teacherNames) {
         Instant now = clock.instant();
         LocalDate today = LocalDate.now(clock);
         // rows are locked in change id order (as in remindOverdue), grouped by teacher, date and pair
@@ -175,7 +169,7 @@ public class SubstitutionJobs {
         if (byTeacherAndDate.isEmpty()) {
             return 0;
         }
-        List<ChatBinding> admins = telegram ? chats.adminChats() : List.of();
+        List<ChatBinding> admins = chats.adminChats();
         int warnings = 0;
         for (Map.Entry<TeacherDate, List<SubstitutionRequest>> entry : byTeacherAndDate.entrySet()) {
             TeacherDate key = entry.getKey();

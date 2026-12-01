@@ -84,7 +84,7 @@ public class ScheduledJobs {
         }
         runSafely("confirmation deadlines", () -> substitutions.remindOverdue(bot));
         if (bot) {
-            runSafely("teachers without Telegram", () -> substitutions.reportTeachersWithoutTelegram(true));
+            runSafely("teachers without Telegram", substitutions::reportTeachersWithoutTelegram);
         } else {
             runSafely("teachers unreachable by e-mail", substitutions::reportTeachersUnreachableByMail);
         }

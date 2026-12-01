@@ -19,13 +19,13 @@ class ScheduledJobsTest {
     @Test
     void deadlinesThenTeachersWithoutTelegramInOneRun() {
         jobs(substitutions(false), "123:token").substitutionDeadlines();
-        assertThat(calls).containsExactly("remindOverdue telegram=true", "reportTeachersWithoutTelegram telegram=true");
+        assertThat(calls).containsExactly("remindOverdue telegram=true", "reportTeachersWithoutTelegram");
     }
 
     @Test
     void failureOfTheFirstJobDoesNotSkipTheSecond() {
         jobs(substitutions(true), "123:token").substitutionDeadlines();
-        assertThat(calls).containsExactly("remindOverdue telegram=true", "reportTeachersWithoutTelegram telegram=true");
+        assertThat(calls).containsExactly("remindOverdue telegram=true", "reportTeachersWithoutTelegram");
     }
 
     @Test
@@ -81,8 +81,8 @@ class ScheduledJobsTest {
             }
 
             @Override
-            public int reportTeachersWithoutTelegram(boolean telegram) {
-                calls.add("reportTeachersWithoutTelegram telegram=" + telegram);
+            public int reportTeachersWithoutTelegram() {
+                calls.add("reportTeachersWithoutTelegram");
                 return 0;
             }
 
