@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { Role } from '@/api/types';
+import { prepareSignIn } from '@/auth/session';
 
 export type LayoutKind = 'public' | 'teacher' | 'admin' | 'bare';
 
@@ -79,6 +80,11 @@ export interface AppRoute {
   parent?: string;
   /** Лише в `npm run dev`. */
   devOnly?: boolean;
+  /**
+   * Що ще підготувати наперед, коли людина збирається перейти сюди (src/app/prefetch.ts), крім коду сторінки:
+   * для «Вхід» — модуль і опис сервісу входу.
+   */
+  warm?: () => void;
   /**
    * Сторінка адмінки читає робочу дату (`?date=`): лише тоді у верхній панелі є «Сьогодні | Завтра» і ‹ дата ›.
    * На довідниках, налаштуваннях чи навантаженні дата нічого не змінює, тож її там немає.
@@ -174,6 +180,7 @@ export const ROUTES: readonly AppRoute[] = [
     // без оболонки, як /login/callback: сторінка лише веде на вхід, шапка й підвал блимали б перед переходом
     layout: 'bare',
     page: () => import('@/pages/auth/LoginPage'),
+    warm: prepareSignIn,
   },
   {
     id: 'password',

@@ -59,7 +59,8 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
 ## Sign-in
 
 - **Password.** `/auth/login` (Thymeleaf, `lang="uk"`, no inline scripts, CSP with `form-action` limited to
-  the redirect origins). BCrypt cost 12; one generic error for every failure; the account state is checked
+  the redirect origins). Its scripts (`static/ui`) are linked by a content hash (`/auth/ui/theme-<md5>.js`) and
+  cached for a year; the page itself is `no-store`. BCrypt cost 12; one generic error for every failure; the account state is checked
   after the password, so a disabled account is revealed only to someone who knows its password.
 - **Policy** (`PasswordPolicy`): at least `AUTH_PASSWORD_MIN_LENGTH` (12) characters, at most 64 characters
   and 72 UTF-8 bytes, not the username or e-mail, not in the bundled list of common passwords.

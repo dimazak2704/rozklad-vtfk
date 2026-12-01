@@ -19,7 +19,7 @@ vi.mock('@/auth/useCurrentUser', () => ({
       ? { status: 'authenticated', isAdmin: false, isTeacher: true, roles: ['TEACHER'] }
       : { status: 'anonymous', isAdmin: false, isTeacher: false, roles: [] },
 }));
-vi.mock('@/auth/session', () => ({ getAccessToken: () => Promise.resolve(auth.staff ? 'teacher-token' : null) }));
+vi.mock('@/auth/session', () => ({ getAccessToken: () => Promise.resolve(auth.staff ? 'teacher-token' : null), prepareSignIn: () => undefined }));
 
 /** Четвер, 12.11.2026, 10:00 у Києві: гостю (типово 7 днів) відкрито заміни з четверга, 5 листопада. */
 const NOW = new Date('2026-11-12T08:00:00Z');
