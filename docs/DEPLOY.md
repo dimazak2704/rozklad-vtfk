@@ -53,7 +53,7 @@ How this covers the coursework requirements (level A):
 ## 2. Create the server
 
 Recommended: 4 vCPU, 8+ GB RAM, 40+ GB disk, Ubuntu 24.04, x86_64 or ARM64; for the defense take
-8 GB or the Oracle A1 VM below. The memory limits of the containers add up to about 6 GB (they are
+8 GB or the Oracle A1 VM below. The memory limits of the containers add up to about 5.6 GB (they are
 caps, not reservations). 2 vCPU / 4 GB with 2 GB of swap is best effort and has not been measured:
 on such a server let GitHub Actions build the images (section 13) instead of building on the VPS,
 and watch `docker stats --no-stream` while the solver runs.
@@ -61,7 +61,8 @@ and watch `docker stats --no-stream` while the solver runs.
 **Oracle Cloud Always Free (recommended, 2 OCPU / 12 GB ARM64, free).** In June 2026 Oracle halved the
 Always Free Ampere allowance to 1 500 OCPU-hours and 9 000 GB-hours a month, that is **2 OCPU / 12 GB for the
 whole account** (older guides still say 4 / 24), and since 18.08.2026 instances above it are removed. The
-stack uses about 3.4 GB, so 12 GB is plenty.
+stack used about 3 GB at rest on the local stand (measured 01.12.2026 with `docker stats`; not yet on a VPS),
+so 12 GB is plenty.
 
 1. Sign up at cloud.oracle.com. A card is checked but Always Free resources are not charged. The
    **home region cannot be changed later** and the free A1 capacity exists only there: pick one close
@@ -201,7 +202,7 @@ works the same way. Google sign-in on the server needs a redirect URI on this ho
 ## 5. Get the code and configure
 
 ```bash
-git clone https://github.com/<user>/<repo>.git ~/rozklad
+git clone -b main https://github.com/<user>/<repo>.git ~/rozklad   # the server deploys main only
 cd ~/rozklad
 infra/deploy/scripts/gen-secrets.sh     # creates infra/deploy/.env, fills every "change-me", makes the signing key
 nano infra/deploy/.env
@@ -209,7 +210,7 @@ nano infra/deploy/.env
 
 A private repository needs a read-only deploy key on the server: `ssh-keygen -t ed25519 -f
 ~/.ssh/rozklad_deploy -N ''`, add `~/.ssh/rozklad_deploy.pub` in GitHub → repository → Settings →
-Deploy keys, then clone with `GIT_SSH_COMMAND='ssh -i ~/.ssh/rozklad_deploy' git clone
+Deploy keys, then clone with `GIT_SSH_COMMAND='ssh -i ~/.ssh/rozklad_deploy' git clone -b main
 git@github.com:<user>/<repo>.git ~/rozklad` and run `git config core.sshCommand 'ssh -i
 ~/.ssh/rozklad_deploy'` inside the clone.
 
@@ -298,7 +299,8 @@ mode `SMTP`, no `problem`); «Надіслати тестовий лист» mus
 ## 8. Before the defense
 
 - Open the site from a phone on mobile data (not the server's network) and log in with both roles.
-- Check that the bot answers and no other instance polls the same token (section 10).
+- Send yourself a test letter (section 7). With `TELEGRAM_ENABLED=true` only: check that the bot answers and no
+  other instance polls the same token (section 10).
 - Make a backup (`infra/deploy/scripts/backup-db.sh`) and copy it to your PC.
 - Do not deploy in the last hours before the defense.
 
@@ -306,7 +308,8 @@ mode `SMTP`, no `problem`); «Надіслати тестовий лист» mus
 
 **The first admin.** On the first start `auth` creates the account `AUTH_BOOTSTRAP_ADMIN_USERNAME`
 (default `admin`) with `AUTH_BOOTSTRAP_ADMIN_PASSWORD` (`gen-secrets.sh` generated it; read it in
-`.env`). It does this only while no admin can sign in, and `auth` does not become ready before that.
+`.env`) and the address `AUTH_BOOTSTRAP_ADMIN_EMAIL`; set the address before the first start, auth reads it only
+when it creates the account, and without it the admin gets no letters. It does this only while no admin can sign in, and `auth` does not become ready before that.
 After your first sign-in, empty the value (`AUTH_BOOTSTRAP_ADMIN_PASSWORD=`) and run `deploy.sh`.
 Forgotten admin password (break-glass): put a new password into `AUTH_BOOTSTRAP_ADMIN_PASSWORD`, set
 `AUTH_BOOTSTRAP_FORCE=true`, run `infra/deploy/scripts/compose.sh up -d auth`, sign in, then set
