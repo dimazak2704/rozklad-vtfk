@@ -29,6 +29,19 @@ spring:
   web:
     locale: uk
     locale-resolver: fixed
+    # Скрипти сторінки входу (static/ui) — за адресою з хешем вмісту: шаблон пише @{/ui/theme.js}, а сторінка
+    # отримує /auth/ui/theme-<md5>.js (ResourceUrlEncodingFilter). Браузер бере їх з кешу рік, а не питає
+    # сервіс входу щоразу: theme.js у <head> блокує перше малювання. Нова версія — нова адреса.
+    resources:
+      chain:
+        strategy:
+          content:
+            enabled: true
+            paths: /ui/**
+      cache:
+        cachecontrol:
+          max-age: 365d
+          cache-public: true
   mvc:
     problemdetails:
       enabled: true
