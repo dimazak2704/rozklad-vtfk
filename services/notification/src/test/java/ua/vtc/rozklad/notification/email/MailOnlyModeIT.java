@@ -128,7 +128,7 @@ class MailOnlyModeIT extends IntegrationTest {
         // a teacher with a verified address is reachable: no warning to the dispatcher
         clock.advance(Duration.ofMinutes(3));
         assertThat(jobs.reportTeachersUnreachableByMail()).isZero();
-        assertThat(jobs.reportTeachersWithoutTelegram(false)).isZero();
+        assertThat(jobs.reportTeachersWithoutTelegram()).isZero();
         assertThat(letters.findAll()).extracting(EmailMessage::getKind)
                 .doesNotContain(EmailKind.TEACHER_NO_EMAIL, EmailKind.TEACHER_UNREACHABLE);
     }
@@ -180,6 +180,36 @@ class MailOnlyModeIT extends IntegrationTest {
             assertThat(letter.text()).contains("Причина: немає e-mail").contains("2 пара · 4КІ1");
         });
         assertThat(outbound.count()).isZero();
+    }
+
+    @Test
+    void aReassignedRequestWaitsTheDelayAgainBeforeTheCheck() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA));
+        clock.advance(Duration.ofMinutes(3));
+        assertThat(jobs.reportTeachersUnreachableByMail()).as("Непийвода gets letters").isZero();
+
+        // the dispatcher gives the change to Кренцін, who has no account: not reported on the next run
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_KRENTSIN));
+        assertThat(jobs.reportTeachersUnreachableByMail()).as("calm-down window").isZero();
+        clock.advance(Duration.ofMinutes(3));
+        assertThat(jobs.reportTeachersUnreachableByMail()).isEqualTo(1);
+    }
+
+    @Test
+    void theOtherKindOfLetterIsCheckedAgain() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_KRENTSIN));
+        clock.advance(Duration.ofMinutes(3));
+        assertThat(jobs.reportTeachersUnreachableByMail()).isEqualTo(1);
+
+        // the same teacher is now asked to confirm: another letter, another warning
+        handlers.handle(new SubstitutionConfirmationRequested(EventEnvelope.create(Clock.systemUTC()), CHANGE,
+                CoreFixtures.TEACHER_KRENTSIN, Order35.DATE, 2, LocalTime.of(9, 40), LocalTime.of(10, 40), "4КІ1", 0,
+                "Комп'ютерні мережі", "Кренцін М.Д.", "6", clock.instant().plus(Duration.ofMinutes(30)),
+                SubstitutionRequestMode.CONFIRM, null, null, null));
+        clock.advance(Duration.ofMinutes(3));
+        assertThat(jobs.reportTeachersUnreachableByMail()).isEqualTo(1);
+        mailWorker.drain();
+        assertThat(mail.sentTo(DISPATCHER)).hasSize(2);
     }
 
     @Test

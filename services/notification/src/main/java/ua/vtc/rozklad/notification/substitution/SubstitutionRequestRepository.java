@@ -42,11 +42,13 @@ public interface SubstitutionRequestRepository extends JpaRepository<Substitutio
             """;
 
     /**
-     * Without the bot: requests and notices created before {@code noticedBefore}, not checked yet, and still worth a
-     * word (as in {@link #UNREPORTED_WITHOUT_TELEGRAM}); the job checks whether a letter reaches their teacher.
+     * Without the bot: requests and notices last changed before {@code noticedBefore}, not checked yet, and still
+     * worth a word (as in {@link #UNREPORTED_WITHOUT_TELEGRAM}); the job checks whether a letter reaches their
+     * teacher. {@code updatedAt}, not {@code createdAt}: a request given to another teacher (or sent as the other
+     * kind) is checked again only after the same calm-down window, not on the next run.
      */
     String UNCHECKED_BY_MAIL = """
-            r.createdAt <= :noticedBefore and r.adminWarnedAt is null
+            r.updatedAt <= :noticedBefore and r.adminWarnedAt is null
               and (r.status = ua.vtc.rozklad.contracts.ChangeStatus.PENDING_CONFIRMATION
                    or (r.mode = ua.vtc.rozklad.contracts.SubstitutionRequestMode.NOTIFY and r.teacherAnswer is null
                        and r.status in (ua.vtc.rozklad.contracts.ChangeStatus.CONFIRMED,

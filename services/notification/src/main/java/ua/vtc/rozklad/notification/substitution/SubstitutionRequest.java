@@ -133,6 +133,9 @@ public class SubstitutionRequest implements Persistable<UUID> {
             // інший викладач — попередження про Telegram стосувалося попереднього
             this.noTelegramAt = null;
             this.adminWarnedAt = null;
+        } else if (mode != null && mode != event.effectiveMode()) {
+            // той самий викладач, але інший вид (запит ↔ повідомлення): інший лист, перевіряємо, чи дійде він
+            this.adminWarnedAt = null;
         }
         // той самий викладач і той самий строк — той самий раунд: нагадування core не скидає позначку нагадування
         boolean sameRound = sameTeacher && deadline != null && deadline.equals(event.deadline());

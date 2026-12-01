@@ -204,8 +204,9 @@ public class SubstitutionJobs {
      * Without the bot: warnings about teachers whom no letter reaches (no account, no or an unverified address, or
      * letters of that kind switched off), so the dispatcher knows whom to phone. The same calm rules as
      * {@link #reportTeachersWithoutTelegram()}: only requests and notices still waiting
-     * {@code app.bot.no-telegram-notice-delay} after they came, only for today and later, one letter per teacher and
-     * lesson date. Every request is checked once; a reassigned one is checked again for the new teacher. Who the
+     * {@code app.bot.no-telegram-notice-delay} after they came or last changed, only for today and later, one letter
+     * per teacher and lesson date. Every request is checked once; one given to another teacher or sent as the other
+     * kind (request or notice) is checked again after the same delay. Who the
      * teacher's accounts are is asked before the rows are locked; core unreachable — nothing is marked, the next
      * run tries again.
      *
