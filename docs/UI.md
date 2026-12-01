@@ -1,10 +1,10 @@
 # UI / UX spec — web SPA and Telegram bot
 
 > **Telegram in the coursework.** The bot is switched off (`TELEGRAM_ENABLED=false`); it lives on in the diploma
-> branch. The SPA reads `features.telegram` of `GET /api/public/meta` (`useTelegramEnabled`, a missing field counts
-> as off) and, while it is false, shows no bot UI at all: no `/admin/telegram` (not in the menu or the palette, the
-> address answers «Такої сторінки немає»), no bot alert on «Сьогодні», no Telegram block in the cabinet or on
-> `/about`, no bot link in the footer. Requests and notices reach teachers in the cabinet and by e-mail, so the
+> branch. The SPA reads `features.telegram` of `GET /api/public/meta` (`useTelegramEnabled`; a missing field is an
+> older core, which had the bot, so it counts as on; meta not loaded counts as off) and, while it is false, shows no
+> bot UI at all: no `/admin/telegram` (not in the menu or the palette, the address answers «Такої сторінки немає»),
+> no bot alert on «Сьогодні», no Telegram block in the cabinet or on `/about`, no bot link in the footer. Requests and notices reach teachers in the cabinet and by e-mail, so the
 > texts say «Чекаємо відповіді в кабінеті», «Нагадати», «отримає свої рядки листом». Everything marked *(bot)*
 > below appears only when the bot is on.
 

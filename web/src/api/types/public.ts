@@ -45,7 +45,7 @@ export interface PublicMetaDto {
   publicHistoryFrom?: IsoDate;
   /**
    * Що ввімкнено на цьому сервері. `telegram` — працює Telegram-бот (`TELEGRAM_ENABLED`); у курсовій вимкнено:
-   * канали — пошта й кабінет. Немає поля (старіший core) — вважаємо, що бота немає.
+   * канали — пошта й кабінет. Немає поля (старіший core, у якому бот був) — вважаємо, що бот працює.
    */
   features?: PublicFeaturesDto;
 }

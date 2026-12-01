@@ -30,7 +30,7 @@ describe('FeatureGate: сторінка лише з ботом', () => {
     expect(await screen.findByRole('heading', { name: 'Сторінка бота' })).toBeInTheDocument();
   });
 
-  it('старіший core без `features` — вважаємо, що бота немає', async () => {
+  it('старіший core без `features` — бот у ньому був, сторінка як є', async () => {
     server.use(
       http.get(apiPath('/public/meta'), () => {
         const { features: _omitted, ...meta } = publicMetaNow();
@@ -38,7 +38,13 @@ describe('FeatureGate: сторінка лише з ботом', () => {
       }),
     );
     renderGate();
-    expect(await screen.findByRole('heading', { name: 'Такої сторінки немає' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Сторінка бота' })).toBeInTheDocument();
+  });
+
+  it('meta не завантажилась — бота не показуємо', async () => {
+    server.use(http.get(apiPath('/public/meta'), () => HttpResponse.json({ status: 500 }, { status: 500 })));
+    renderGate();
+    expect(await screen.findByRole('heading', { name: 'Такої сторінки немає' }, { timeout: 5000 })).toBeInTheDocument();
   });
 
   it('поки meta вантажиться — ні сторінки, ні «немає»: порожнє місце', () => {

@@ -132,7 +132,8 @@ PW_PORT=5181 npx playwright test e2e/public.spec.ts e2e/public-teacher.spec.ts
   у моку відповідають 404.
 - Telegram у кабінеті (`TelegramConnect` на `/me`, колонка на `/me/notifications`), блок бота на `/about`, посилання в
   підвалі й згадки бота в текстах є лише тоді, коли `features.telegram` у meta — `true`. У курсовій бот вимкнений:
-  `/me/notifications` — лише пошта, `/bindings/me` навіть не запитується. Немає поля (старіший core) — теж без бота.
+  `/me/notifications` — лише пошта, `/bindings/me` навіть не запитується. Немає поля (старіший core, у якому бот був) —
+  бот є; meta не завантажилась — без бота.
 - Викладач не може дізнатися, чи Telegram уже привʼязано (`GET /api/notify/bindings` — лише ADMIN), тож кабінет завжди
   пропонує отримати посилання (коли бот працює).
 - Стан SSE-зʼєднання кабінету (`useLiveConnection`) тримає макет і не віддає сторінкам — індикатора «наживо» на `/me` немає.
