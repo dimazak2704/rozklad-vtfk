@@ -346,6 +346,36 @@ class AccessServiceIT {
                 "admin")), "EMAIL_FROM_GOOGLE");
     }
 
+    @Test
+    void aRefusedRoleChangeLeavesTheEmailAndTheNameAsTheyWere() {
+        String nameBefore = auth.user(admin.id()).orElseThrow().displayName();
+
+        assertConflict(() -> tx(() -> access.update(admin.id(), new UpdateRequest(Set.of("TEACHER"), "Нове ім'я",
+                teacher, "new@vtc.vn.ua"), "admin")), "LAST_ADMIN");
+
+        var account = auth.user(admin.id()).orElseThrow();
+        assertThat(account.email()).as("the address is not changed by a refused PATCH").isNull();
+        assertThat(account.displayName()).isEqualTo(nameBefore);
+        assertThat(account.roles()).containsExactly("ADMIN");
+        assertThat(teacherRepository.findById(teacher).orElseThrow().getAccountId()).isNull();
+    }
+
+    @Test
+    void aTakenAddressLeavesTheRolesAndTheNameAsTheyWere() {
+        UUID accountId = tx(() -> access.grant(new GrantRequest("zavuch@vtc.vn.ua", "Завуч", Set.of("ADMIN"), null),
+                "admin")).id();
+        auth.grantedByEmail("other@vtc.vn.ua", Set.of("TEACHER"));
+
+        assertConflict(() -> tx(() -> access.update(accountId, new UpdateRequest(Set.of("ADMIN", "TEACHER"),
+                "Завуч Ж.", teacher, "other@vtc.vn.ua"), "admin")), "EMAIL_TAKEN");
+
+        var account = auth.user(accountId).orElseThrow();
+        assertThat(account.email()).isEqualTo("zavuch@vtc.vn.ua");
+        assertThat(account.displayName()).isEqualTo("Завуч");
+        assertThat(account.roles()).containsExactly("ADMIN");
+        assertThat(teacherRepository.findById(teacher).orElseThrow().getAccountId()).isNull();
+    }
+
     private GrantRequest teacherGrant(String email) {
         return new GrantRequest(email, null, Set.of("TEACHER"), teacher);
     }

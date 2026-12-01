@@ -62,6 +62,15 @@ public interface IdentityProvider {
     /** The name shown in «Доступи» and in the ID token. */
     void setDisplayName(UUID userId, String displayName);
 
+    /**
+     * Changes the e-mail, the roles and the name in one step: either all of them change or none ({@code null} keeps
+     * a field; {@code auth} applies one PATCH in one transaction).
+     *
+     * @throws EmailTakenException when another account has the address
+     * @throws LastAdminException  when the roles remove ADMIN from the last usable admin
+     */
+    void updateAccount(UUID userId, AccountChanges changes);
+
     /** Idempotent: a role the account already has is not an error. */
     void grantRole(UUID userId, String role);
 
@@ -101,6 +110,18 @@ public interface IdentityProvider {
         public String toString() {
             return "NewAccount[id=" + id + ", username=" + username + ", email=" + email + ", roles=" + roles
                     + ", password=***]";
+        }
+    }
+
+    /** What {@link #updateAccount} changes; {@code null} keeps a field. */
+    record AccountChanges(String email, Set<String> roles, String displayName) {
+
+        public AccountChanges {
+            roles = roles == null ? null : Set.copyOf(roles);
+        }
+
+        public boolean isEmpty() {
+            return email == null && roles == null && displayName == null;
         }
     }
 

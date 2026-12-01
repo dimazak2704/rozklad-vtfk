@@ -27,6 +27,7 @@ import ua.vtc.rozklad.core.identity.internal.AccessDtos.AccessStatus;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.GrantRequest;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.UpdateRequest;
 import ua.vtc.rozklad.core.identity.internal.IdentityProvider.Account;
+import ua.vtc.rozklad.core.identity.internal.IdentityProvider.AccountChanges;
 import ua.vtc.rozklad.core.identity.internal.IdentityProvider.AccountNotFoundException;
 import ua.vtc.rozklad.core.identity.internal.IdentityProvider.EmailTakenException;
 import ua.vtc.rozklad.core.identity.internal.IdentityProvider.IdentityProviderException;
@@ -135,7 +136,8 @@ public class AccessService {
 
     /**
      * Changes roles, the name, the e-mail and the linked teacher; removing TEACHER also removes the teacher link.
-     * The e-mail is checked first, so a refused address changes nothing else.
+     * The e-mail, the roles and the name change in {@code auth} in one step, so a refused address or a refused role
+     * change (the last admin) changes none of them, and the teacher link is not changed either.
      */
     @Transactional
     public AccessDto update(UUID accountId, UpdateRequest request, String actor) {
@@ -160,14 +162,19 @@ public class AccessService {
                 requireUnlinked(teacher);
             }
         }
-        if (emails.set(account, email)) {
+        String newEmail = emails.change(account, email);
+        String newName = request.displayName() == null || request.displayName().strip().equals(account.displayName())
+                ? null : request.displayName().strip();
+        AccountChanges changes = new AccountChanges(newEmail, roles.equals(account.roles()) ? null : roles, newName);
+        if (!changes.isEmpty()) {
+            try {
+                mutate(() -> identityProvider.updateAccount(accountId, changes));
+            } catch (EmailTakenException taken) {
+                throw AccountEmails.taken();
+            }
+        }
+        if (newEmail != null) {
             log.info("E-mail of account {} changed by {}", accountId, actor);
-        }
-        if (!roles.equals(account.roles())) {
-            mutate(() -> identityProvider.setRoles(accountId, roles));
-        }
-        if (request.displayName() != null && !request.displayName().strip().equals(account.displayName())) {
-            mutate(() -> identityProvider.setDisplayName(accountId, request.displayName().strip()));
         }
         Teacher target = teacher;
         linked.filter(current -> target == null || !current.getId().equals(target.getId()))

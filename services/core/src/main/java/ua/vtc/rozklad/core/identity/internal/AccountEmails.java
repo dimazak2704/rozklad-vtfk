@@ -52,11 +52,8 @@ public class AccountEmails {
      *                                                        with Google under another address), 503 auth down
      */
     boolean set(Account account, String email) {
-        if (email == null || email.equalsIgnoreCase(account.email())) {
+        if (change(account, email) == null) {
             return false;
-        }
-        if (account.googleLinked() && account.email() != null) {
-            throw IdentityProblems.accessConflict("EMAIL_FROM_GOOGLE", EMAIL_FROM_GOOGLE);
         }
         try {
             identityProvider.setEmail(account.id(), email);
@@ -67,5 +64,27 @@ public class AccountEmails {
         }
         log.info("E-mail of account {} set", account.id());
         return true;
+    }
+
+    /**
+     * The address {@code account} should get, checked by the same rules as {@link #set} but not sent anywhere, for a
+     * caller that changes it together with other fields ({@link IdentityProvider#updateAccount}).
+     *
+     * @return {@code email}, or {@code null} when nothing changes (no address given or the same one)
+     * @throws org.springframework.web.ErrorResponseException 409 {@code EMAIL_FROM_GOOGLE}
+     */
+    String change(Account account, String email) {
+        if (email == null || email.equalsIgnoreCase(account.email())) {
+            return null;
+        }
+        if (account.googleLinked() && account.email() != null) {
+            throw IdentityProblems.accessConflict("EMAIL_FROM_GOOGLE", EMAIL_FROM_GOOGLE);
+        }
+        return email;
+    }
+
+    /** 409 {@code EMAIL_TAKEN}: another account has the address. */
+    static RuntimeException taken() {
+        return IdentityProblems.accessConflict("EMAIL_TAKEN", EMAIL_TAKEN);
     }
 }
