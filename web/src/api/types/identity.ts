@@ -4,12 +4,16 @@ import type { ApprovalMode, IsoInstant, Nullable, TeacherRef, Uuid } from './com
 
 export interface CreateInviteRequest {
   teacherId: Uuid;
+  /** Адреса викладача (до 254 символів): одразу стає адресою його облікового запису для листів. */
+  email?: string;
 }
 
 export interface InviteCreatedDto {
   token: string;
   url: string;
   expiresAt: IsoInstant;
+  /** Адреса, яку отримав обліковий запис викладача; null — її не вказали. */
+  email?: Nullable<string>;
 }
 
 /** Елемент GET /api/admin/invites. @inferred */
