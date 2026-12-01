@@ -26,14 +26,16 @@ const OUT = process.env.QA_SHOTS_DIR ?? join(tmpdir(), 'rozklad-admin-daily-qa')
 /** Понеділок 09.11.2026, 08:10 за Києвом: демо-ранок на «Сьогодні». */
 const NOW = new Date('2026-11-09T06:10:00Z');
 
-async function prepare(page: Page, theme: (typeof THEMES)[number]): Promise<void> {
+/** `bot` — увімкнути Telegram-бота мок-сервера (сторінка Telegram існує лише з ним). */
+async function prepare(page: Page, theme: (typeof THEMES)[number], bot: boolean): Promise<void> {
   await loginWithMockRoles(page, 'ADMIN');
   await page.addInitScript(
-    ([preference]) => {
+    ([preference, withBot]) => {
       window.sessionStorage.setItem('rozklad.mockTelegram', 'manual');
+      if (withBot) window.sessionStorage.setItem('rozklad.mockBot', 'on');
       window.localStorage.setItem('rozklad.theme', JSON.stringify({ state: { preference }, version: 1 }));
     },
-    [theme] as const,
+    [theme, bot] as const,
   );
   await page.clock.setFixedTime(NOW);
 }
@@ -44,7 +46,7 @@ for (const target of PAGES.filter((p) => selected.has(p.id))) {
   test(`знімки: ${target.id}`, async ({ page }) => {
     mkdirSync(OUT, { recursive: true });
     for (const theme of THEMES) {
-      await prepare(page, theme);
+      await prepare(page, theme, target.id === 'telegram');
       for (const width of WIDTHS) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(target.path);
