@@ -2,7 +2,7 @@
 # Local stack of «Розклад ВТФК» in Docker: infrastructure, the Java services, the sign-in service auth and
 # the web container (nginx: SPA, /api, /auth) (docs/RUNNING.md).
 #
-#   scripts/dev-stack.sh up [--no-telegram] [--no-build] [--no-web] [--google-mock] [--time 2026-11-20T10:00]
+#   scripts/dev-stack.sh up [--telegram] [--no-build] [--no-web] [--google-mock] [--time 2026-11-20T10:00]
 #                           [--lan[=192.168.1.20]]
 #                                  build jars and images, start everything detached, wait until healthy;
 #                                  --time starts core, importer and notification at that Kyiv date-time ("stand
@@ -24,8 +24,9 @@
 #                                  the next `up` creates the demo accounts again
 #   scripts/dev-stack.sh logs <service>    follow the logs of one service
 #
-# Telegram: by default notification polls the bot of TELEGRAM_BOT_TOKEN from .env. One token can be
-# polled by one process only, so use --no-telegram (or TELEGRAM=off) when another copy runs the bot.
+# Telegram: off by default, as in the coursework (letters land in Mailpit, http://127.0.0.1:8025). --telegram
+# (or TELEGRAM=on) switches the bot on (TELEGRAM_ENABLED=true) and polls the bot of TELEGRAM_BOT_TOKEN from .env;
+# one token can be polled by one process only. --no-telegram is still accepted and changes nothing.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -204,10 +205,11 @@ stop_google_mock() {
 }
 
 cmd_up() {
-  local build=1 web=1 telegram=${TELEGRAM:-on} google_mock=0 time_flag=0 stand_time="" lan=0 lan_ip=""
+  local build=1 web=1 telegram=${TELEGRAM:-off} google_mock=0 time_flag=0 stand_time="" lan=0 lan_ip=""
   while (($#)); do
     case $1 in
       --google-mock) google_mock=1 ;;
+      --telegram) telegram=on ;;
       --no-telegram) telegram=off ;;
       --no-build) build=0 ;;
       --web) web=1 ;;
@@ -244,7 +246,12 @@ cmd_up() {
         "port 443 in; only devices with the key get past the gate, but prefer a home network or the deployed site." >&2
     fi
   fi
-  [[ $telegram == off ]] && compose_files+=(-f infra/docker-compose.no-telegram.yml)
+  if [[ $telegram == on ]]; then
+    export TELEGRAM_ENABLED=true
+  else
+    export TELEGRAM_ENABLED=false
+    compose_files+=(-f infra/docker-compose.no-telegram.yml)
+  fi
   ((google_mock)) && compose_files+=(-f infra/docker-compose.google-mock.yml)
   ((lan)) && compose_files+=(-f infra/docker-compose.lan.yml)
   local targets=("${services[@]}")

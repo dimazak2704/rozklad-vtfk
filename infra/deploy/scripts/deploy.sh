@@ -269,8 +269,10 @@ summary() {
     printf '  Demo:      krentsin, nepyivoda (password: DEMO_TEACHER_PASSWORD)\n'
   fi
   printf '  Logs:      infra/deploy/scripts/compose.sh logs -f --tail=100 <service>\n'
-  if [[ -n $(env_get TELEGRAM_BOT_TOKEN) ]]; then
+  if [[ $(env_get TELEGRAM_ENABLED false) == true && -n $(env_get TELEGRAM_BOT_TOKEN) ]]; then
     printf '  Telegram:  the bot now polls from this server; stop every other instance using the same token\n'
+  else
+    printf '  Telegram:  off (TELEGRAM_ENABLED); notifications go by e-mail and to the web cabinet\n'
   fi
 }
 

@@ -118,6 +118,14 @@ class Client:
         return self.call("POST", path, raw=b"".join(parts), content_type=f"multipart/form-data; boundary={boundary}")
 
 
+def telegram_enabled(client: Client) -> bool:
+    """Whether the stand runs the Telegram bot (features.telegram of /api/public/meta; off in the coursework).
+
+    An older core without `features` had the bot, so a missing field counts as on."""
+    meta = client.get("/api/public/meta")
+    return bool((meta.get("features") or {}).get("telegram", True))
+
+
 def items(page_or_list):
     return page_or_list["items"] if isinstance(page_or_list, dict) and "items" in page_or_list else page_or_list
 
@@ -693,8 +701,9 @@ STEPS = {"structure": step_structure, "calendar": step_calendar, "import": step_
 # for the dispatcher). Run it before demo_day.py, so the order numbers follow the dates. Every change is the system's own proposal for the absence (GET
 # /absences/{id}/plan, the college's rules: another discipline of the same group by its own teacher, merged
 # subgroups, a cancelled pair when nothing fits), accepted as a dispatcher would. Not in the default run: the
-# dates follow the stand's clock, and the e2e suites expect a stand with order №35 only. Run `recent` before the
-# Telegram chats are bound (or with the bot off): publishing past orders would message the bound group chats.
+# dates follow the stand's clock, and the e2e suites expect a stand with order №35 only. With the bot on
+# (TELEGRAM_ENABLED=true) run `recent` before the Telegram chats are bound: publishing past orders would message the
+# bound group chats. Without the bot (the coursework) only letters go out, to the stand's Mailpit.
 # Groups in a suspending period of the academic calendar (4ОП2 19.10–30.10, 4ВЕ 02.11–13.11, 4КІ1 from 16.11 on
 # national resistance) have no dated lessons on those days, so absences and plans simply do not reach them.
 RECENT_FROM = date(2026, 10, 20)  # the day after order №35

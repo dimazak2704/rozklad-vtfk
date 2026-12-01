@@ -13,8 +13,9 @@ so the scenario also exercises the substitution workflow. Run it on the demo sta
     «Потрібне рішення». The order of Friday is NOT published.
   Thursday 19.11: absences of Колесник, Можаровська (pair 1), Феліксов and Непийвода, decisions of most kinds,
     Кренцін answers «Добре», and with --publish the order (or the amendment of an already published order) of the
-    date is published. Publication sends Telegram messages, so it also needs every bound chat to be allowed with
-    --allow-chat (the masked chat id as GET /api/notify/bindings shows it); any other bound chat aborts it.
+    date is published. Publication sends letters (and, with the bot on, Telegram messages: then every bound chat
+    must be allowed with --allow-chat, the masked chat id as GET /api/notify/bindings shows it; any other bound chat
+    aborts it). Without the bot (the coursework, TELEGRAM_ENABLED=false) bound chats get nothing and are not checked.
 
 4КІ1 is on national resistance from 16.11 to 27.11 (seed step `academic`, the college's academic calendar): it has
 no pairs on both days, so the scenario uses 4КІ2, 4КІ3 and other groups that study then.
@@ -46,7 +47,7 @@ import seed_demo as seed  # noqa: E402  (shared HTTP client)
 
 THURSDAY = "2026-11-19"
 FRIDAY = "2026-11-20"
-SUBSTITUTE = "Кренцін"  # the demo teacher «krentsin»: his Telegram receives the requests
+SUBSTITUTE = "Кренцін"  # the demo teacher «krentsin»: his cabinet and mailbox (and Telegram with the bot) get the requests
 
 
 @dataclass(frozen=True)
@@ -96,7 +97,7 @@ ABSENCES = [
 DECISIONS = [
     # ---- Friday 20.11 (not published)
     Decision(FRIDAY, "REPLACE_DISCIPLINE", "4КІ2", 2, absent="Ординський", discipline="СТП", teacher=SUBSTITUTE,
-             reason="MUTUAL", note="NOTIFY: Кренцін is informed in Telegram"),
+             reason="MUTUAL", note="NOTIFY: Кренцін is informed by letter and in his cabinet"),
     Decision(FRIDAY, "REPLACE_DISCIPLINE", "4КІ3", 3, absent="Ординський", discipline="СТП", teacher=SUBSTITUTE,
              reason="MUTUAL", answer="decline", note="Кренцін declines: the lesson needs a decision again"),
     Decision(FRIDAY, "REPLACE_DISCIPLINE", "4КІ2", 1, absent="Непийвода", discipline="СТП", teacher=SUBSTITUTE,
@@ -314,7 +315,8 @@ class Scenario:
         if not draft["items"]:
             print(f"  {THURSDAY}: the draft has no rows, nothing to publish", flush=True)
             return
-        bindings = self.admin.get("/api/notify/bindings")
+        # without the bot nothing goes to Telegram, whatever chats are left bound
+        bindings = self.admin.get("/api/notify/bindings") if seed.telegram_enabled(self.admin) else []
         foreign = [b for b in bindings if b["chatId"] not in allowed_chats]
         if foreign:
             listed = ", ".join(f"{b['type']} {b['chatId']} «{b['title']}»" for b in foreign)
