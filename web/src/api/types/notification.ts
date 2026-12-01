@@ -13,6 +13,8 @@ export interface BotStatusDto {
   connected: boolean;
   /** Чому бот не працює (лише коли `connected=false`), адитивне поле notification. */
   problem?: Nullable<string>;
+  /** Бот увімкнено (`TELEGRAM_ENABLED`); `false` — вимкнено навмисно, `connected` теж false. Старіший сервер поля не має. */
+  enabled?: boolean;
 }
 
 /** GET /api/notify/bindings. Адитивно до контракту: `groupCode`, `digestEnabled`. */

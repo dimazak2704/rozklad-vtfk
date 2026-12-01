@@ -5,6 +5,10 @@
  *
  * Мок не бачить ролей (як і handlers/telegram.ts): демо-користувач krentsin — і викладач, і диспетчер, тому
  * віддаються обидві групи листів. Стенд мока — тестова пошта (Mailpit): нічого нікуди не надсилається.
+ *
+ * Набір видів і типові значення залежать від бота (../features.ts), як `EmailKinds` у notification: без бота
+ * розпорядження й відсутності типово увімкнені, «Викладач без Telegram» і лист безпеки про Telegram не
+ * показуються, а «Викладач не отримає листа» — так.
  */
 import { http, HttpResponse } from 'msw';
 import type {
@@ -17,6 +21,7 @@ import type {
   IsoInstant,
 } from '@/api/types';
 import { teacherNamed } from '../fixtures';
+import { mockTelegramEnabled } from '../features';
 import { mockId } from '../ids';
 import { apiPath, badRequest, businessRule, conflict, paginate, problem, readJson } from '../kit';
 import { createMockCollection, createMockStore } from '../store';
@@ -29,24 +34,38 @@ interface KindSpec {
   /** Назва й опис виду, як у `EmailKind` notification (SPA показує власні тексти). */
   label: string;
   description: string;
+  /** Типове значення без бота, коли воно інше. */
+  defaultWithoutBot?: boolean;
+  /** Вид є лише з ботом (`bot`) або лише без нього (`no-bot`). */
+  only?: 'bot' | 'no-bot';
 }
 
 /** Як `EmailKind` у notification: порядок — як у списку на сторінці. */
-export const EMAIL_KINDS: readonly KindSpec[] = [
+const ALL_KINDS: readonly KindSpec[] = [
   { kind: 'SUBSTITUTION_NOTICE', audience: 'TEACHER', defaultEnabled: true, switchable: true, label: 'Вам поставили заміну', description: 'Нова заміна, про яку диспетчер повідомляє (можна відповісти «Не можу»).' },
   { kind: 'SUBSTITUTION_REQUEST', audience: 'TEACHER', defaultEnabled: true, switchable: true, label: 'Прохання про заміну', description: 'Заміна, яку треба підтвердити до строку.' },
   { kind: 'SUBSTITUTION_CHANGED', audience: 'TEACHER', defaultEnabled: true, switchable: true, label: 'Заміну змінено', description: 'Диспетчер змінив аудиторію чи інші деталі заміни, про яку ви вже отримали лист.' },
   { kind: 'SUBSTITUTION_CANCELLED', audience: 'TEACHER', defaultEnabled: true, switchable: true, label: 'Заміну скасовано', description: 'Заміну, про яку ви отримали лист, скасовано або передано іншому викладачу.' },
   { kind: 'SUBSTITUTION_REMINDER', audience: 'TEACHER', defaultEnabled: true, switchable: true, label: 'Нагадування про відповідь', description: 'Строк підтвердити заміну минув, а відповіді ще немає.' },
-  { kind: 'ORDER_TEACHER', audience: 'TEACHER', defaultEnabled: false, switchable: true, label: 'Розпорядження з вашими змінами', description: 'Рядки опублікованого розпорядження, що стосуються вас.' },
-  { kind: 'SECURITY_TELEGRAM_RELINKED', audience: 'TEACHER', defaultEnabled: true, switchable: false, label: 'Telegram підключено в іншому чаті', description: 'Попередження безпеки: його не можна вимкнути.' },
+  { kind: 'ORDER_TEACHER', audience: 'TEACHER', defaultEnabled: false, defaultWithoutBot: true, switchable: true, label: 'Розпорядження з вашими змінами', description: 'Рядки опублікованого розпорядження, що стосуються вас.' },
+  { kind: 'SECURITY_TELEGRAM_RELINKED', audience: 'TEACHER', defaultEnabled: true, switchable: false, only: 'bot', label: 'Telegram підключено в іншому чаті', description: 'Попередження безпеки: його не можна вимкнути.' },
   { kind: 'GENERATION_FINISHED', audience: 'ADMIN', defaultEnabled: true, switchable: true, label: 'Генерацію розкладу завершено', description: 'Генератор закінчив роботу, не впорався або його зупинили.' },
   { kind: 'SUBSTITUTION_DECLINED', audience: 'ADMIN', defaultEnabled: true, switchable: true, label: 'Відмова від заміни', description: 'Викладач не може взяти заміну: потрібен інший варіант.' },
   { kind: 'SUBSTITUTION_OBJECTION', audience: 'ADMIN', defaultEnabled: true, switchable: true, label: 'Потрібне доповнення до розпорядження', description: 'Викладач не може взяти заміну з опублікованого розпорядження.' },
   { kind: 'REQUEST_OVERDUE', audience: 'ADMIN', defaultEnabled: true, switchable: true, label: 'Немає відповіді на запит заміни', description: 'Строк підтвердження минув, а викладач не відповів.' },
-  { kind: 'ABSENCE_REPORTED', audience: 'ADMIN', defaultEnabled: false, switchable: true, label: 'Відсутність викладача', description: 'Викладач повідомив про відсутність (причина в листі не вказується).' },
-  { kind: 'TEACHER_UNREACHABLE', audience: 'ADMIN', defaultEnabled: false, switchable: true, label: 'Викладач без Telegram', description: 'Викладач не підключив Telegram, тож про заміну треба сказати самим.' },
+  { kind: 'ABSENCE_REPORTED', audience: 'ADMIN', defaultEnabled: false, defaultWithoutBot: true, switchable: true, label: 'Відсутність викладача', description: 'Викладач повідомив про відсутність (причина в листі не вказується).' },
+  { kind: 'TEACHER_UNREACHABLE', audience: 'ADMIN', defaultEnabled: false, switchable: true, only: 'bot', label: 'Викладач без Telegram', description: 'Викладач не підключив Telegram, тож про заміну треба сказати самим.' },
+  { kind: 'TEACHER_NO_EMAIL', audience: 'ADMIN', defaultEnabled: true, switchable: true, only: 'no-bot', label: 'Викладач не отримає листа', description: 'У викладача немає підтвердженої пошти або листи вимкнено, тож про заміну треба сказати самим.' },
 ];
+
+/** Види, які бачить людина на цьому «сервері», з його типовими значеннями (залежать від бота). */
+export function emailKinds(): KindSpec[] {
+  const bot = mockTelegramEnabled();
+  return ALL_KINDS.filter((spec) => !spec.only || (spec.only === 'bot') === bot).map((spec) => ({
+    ...spec,
+    defaultEnabled: !bot && spec.defaultWithoutBot !== undefined ? spec.defaultWithoutBot : spec.defaultEnabled,
+  }));
+}
 
 /** ДЕМО: адреса облікового запису krentsin, підтверджена входом через Google. */
 export const DEMO_ADDRESS = 'krentsin@vtc.vn.ua';
@@ -74,7 +93,7 @@ function preferencesDto(): EmailPreferencesDto {
     addressStatus: 'VERIFIED',
     verifiedBy: 'GOOGLE',
     enabled: state.enabled,
-    kinds: EMAIL_KINDS.map((spec) => ({
+    kinds: emailKinds().map((spec) => ({
       kind: spec.kind,
       audience: spec.audience,
       label: spec.label,
@@ -168,14 +187,16 @@ export const handlers = [
       return badRequest('Перевірте дані запиту.', [{ field: 'kinds', message: 'Очікується обʼєкт «вид листа → увімкнено».' }]);
     }
     const entries = Object.entries(kinds as Record<string, unknown>);
-    const unknown = entries.filter(([kind, value]) => !EMAIL_KINDS.some((s) => s.kind === kind) || typeof value !== 'boolean');
+    const listed = emailKinds();
+    const unknown = entries.filter(([kind, value]) => !ALL_KINDS.some((s) => s.kind === kind) || typeof value !== 'boolean');
     if (unknown.length > 0) {
       return badRequest(
         'Невідомий вид листів.',
         unknown.map(([kind]) => ({ field: `kinds.${kind}`, message: 'Такого виду листів немає.' })),
       );
     }
-    if (entries.some(([kind]) => !EMAIL_KINDS.find((s) => s.kind === kind)?.switchable)) {
+    // як EmailKinds: вид, якого цей сервер не показує (Telegram без бота), — теж 422
+    if (entries.some(([kind]) => !listed.find((s) => s.kind === kind)?.switchable)) {
       return businessRule('email-kind-not-allowed', 'Цей вид листів не можна вимкнути.');
     }
     const state = preference.get();
@@ -186,7 +207,7 @@ export const handlers = [
     const on = new Set(state.kindsOn);
     const off = new Set(state.kindsOff);
     for (const [kind, value] of entries as Array<[EmailKind, boolean]>) {
-      const spec = EMAIL_KINDS.find((s) => s.kind === kind);
+      const spec = listed.find((s) => s.kind === kind);
       on.delete(kind);
       off.delete(kind);
       if (spec && value !== spec.defaultEnabled) (value ? on : off).add(kind);

@@ -32,6 +32,7 @@ import {
   specialtyOf,
   TEACHERS,
 } from '../fixtures';
+import { mockTelegramEnabled } from '../features';
 import { apiPath, badRequest, problem } from '../kit';
 import { createMockStore } from '../store';
 import { COLLEGE_NAME, publicHistoryFrom } from './settings';
@@ -82,7 +83,12 @@ function mockStandOffset(): number | null {
 export function publicMetaNow(): PublicMetaDto {
   const offset = mockStandOffset();
   const now = new Date(Date.now() + (offset ?? 0));
-  return { ...publicMeta(now), now: now.toISOString(), ...(offset === null ? {} : { standTime: true as const }) };
+  return {
+    ...publicMeta(now),
+    now: now.toISOString(),
+    ...(offset === null ? {} : { standTime: true as const }),
+    features: { telegram: mockTelegramEnabled() },
+  };
 }
 
 // ───────────────────────── Архів лише для персоналу ─────────────────────────

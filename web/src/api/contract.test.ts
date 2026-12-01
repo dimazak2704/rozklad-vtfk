@@ -25,6 +25,7 @@ import type {
   ScheduleDto,
   TimetableVersionDto,
 } from '@/api/types';
+import { setMockTelegram } from '@/mocks/features';
 import { ACTIVE_SEMESTER, groupNamed } from '@/mocks/fixtures';
 import { resetMockStores } from '@/mocks/store';
 
@@ -208,8 +209,9 @@ describe('контракт мок-API ↔ core', () => {
 
   it('публічні: meta, дзвінки, довідники, розклад, зміни', async () => {
     const calendar = `${CORE}calendar/internal/CalendarDtos.java`;
-    const meta = await api.get<{ semester: unknown; nextStudyDay: unknown }>('/public/meta');
+    const meta = await api.get<{ semester: unknown; nextStudyDay: unknown; features: unknown }>('/public/meta');
     await expectShape(meta, calendar, 'PublicMetaDto');
+    await expectShape(meta.features, calendar, 'FeaturesDto');
     await expectShape(meta.semester, calendar, 'SemesterRefDto');
     await expectShape(meta.nextStudyDay, calendar, 'StudyDayDto');
     const bells = await api.get<{ slots: unknown[] }>('/public/bells', { date: DAY });
@@ -358,6 +360,8 @@ describe('контракт мок-API ↔ notification', () => {
   });
 
   it('привʼязки, код привʼязки й стан бота', async () => {
+    // коди привʼязки є лише з ботом (без нього — 409 TELEGRAM_DISABLED)
+    setMockTelegram(true);
     const path = `${NOTIFY}binding/web/BindingController.java`;
     await expectShape(first(await api.get<ChatBindingDto[]>('/notify/bindings'), 'привʼязки'), path, 'BindingDto');
     const mine = await api.get<MyBindingDto>('/notify/bindings/me');
