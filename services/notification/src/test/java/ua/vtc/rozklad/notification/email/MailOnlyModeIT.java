@@ -107,6 +107,9 @@ class MailOnlyModeIT extends IntegrationTest {
                 .andExpect(jsonPath("$.code").value("TELEGRAM_DISABLED"));
         mockMvc.perform(get("/api/notify/bindings").with(admin()))
                 .andExpect(status().isOk());
+        mockMvc.perform(post("/api/notify/test").with(admin()))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("TELEGRAM_DISABLED"));
     }
 
     @Test
