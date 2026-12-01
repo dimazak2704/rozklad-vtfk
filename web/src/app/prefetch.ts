@@ -13,12 +13,16 @@ export function routeForPath(pathname: string, routes: readonly AppRoute[] = ACT
   return routes.find((route) => matchPath({ path: route.path, end: true }, pathname) !== null);
 }
 
-/** Починає завантаження коду сторінки один раз; помилку (немає мережі) покаже сам перехід. */
+/**
+ * Починає завантаження коду сторінки (і того, що маршрут просить підготувати, `warm`) один раз; помилку
+ * (немає мережі) покаже сам перехід.
+ */
 export function prefetchRoute(pathname: string, routes: readonly AppRoute[] = ACTIVE_ROUTES): void {
   const route = routeForPath(pathname, routes);
   if (!route || started.has(route.id)) return;
   started.add(route.id);
   route.page().catch(() => started.delete(route.id));
+  route.warm?.();
 }
 
 function internalPath(target: EventTarget | null, origin: string): string | undefined {

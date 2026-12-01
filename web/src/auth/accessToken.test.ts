@@ -1,7 +1,7 @@
 import { ErrorResponse, ErrorTimeout, type User } from 'oidc-client-ts';
 import { describe, expect, it, vi } from 'vitest';
 import { takeUnsavedChange, noteUnsavedChange } from './unsavedChange';
-import { forgetEndedSession, getAccessToken, isSessionEnded, renewSession } from './userManager';
+import { forgetEndedSession, getAccessToken, isSessionEnded, renewSession, warmSignIn } from './userManager';
 
 /** Токен без refresh token: сервіс входу публічному клієнту його не видає, оновлення — через iframe. */
 function user(token: string, expiresIn: number): User {
@@ -112,5 +112,32 @@ describe('renewSession (повернення з повторного входу 
     const offline = manager(user('fresh', 600), () => Promise.reject(new ErrorTimeout('IFrame timed out without a response')));
     await expect(renewSession(offline)).resolves.toBeUndefined();
     expect(offline.removeUser).not.toHaveBeenCalled();
+  });
+});
+
+describe('warmSignIn', () => {
+  function discovery(results: (() => Promise<object>)[]) {
+    const getMetadata = vi.fn(() => (results.shift() ?? (() => Promise.resolve({})))());
+    return { metadataService: { getMetadata } } as unknown as Parameters<typeof warmSignIn>[0] & {
+      metadataService: { getMetadata: typeof getMetadata };
+    };
+  }
+
+  it('паралельні виклики чекають один запит опису сервісу входу', async () => {
+    let finish: (value: object) => void = () => undefined;
+    const m = discovery([() => new Promise((resolve) => (finish = resolve))]);
+    const first = warmSignIn(m);
+    const second = warmSignIn(m);
+    finish({ issuer: 'http://localhost:8088/auth' });
+    await Promise.all([first, second]);
+    await warmSignIn(m);
+    expect(m.metadataService.getMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it('збій не запамʼятовується: наступний виклик питає сервіс входу знову', async () => {
+    const m = discovery([() => Promise.reject(new Error('Failed to fetch')), () => Promise.resolve({})]);
+    await expect(warmSignIn(m)).rejects.toThrow('Failed to fetch');
+    await expect(warmSignIn(m)).resolves.toBeUndefined();
+    expect(m.metadataService.getMetadata).toHaveBeenCalledTimes(2);
   });
 });
