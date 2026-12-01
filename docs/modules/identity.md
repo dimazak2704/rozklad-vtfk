@@ -14,7 +14,8 @@ username, roles, teacher?}`), `currentTeacher()`, `requireTeacherId()` (403 «В
 | Endpoint | Notes |
 |---|---|
 | `GET /api/me` (TEACHER, ADMIN) | `{userId, username, roles, teacher:{id, shortName, displayName}?}` |
-| `POST /api/admin/invites {teacherId}` | 201 `{id, token, url, expiresAt, teacher}` — the token is shown once |
+| `POST /api/admin/invites {teacherId, email?}` | 201 `{id, token, url, expiresAt, teacher, email}` — the token is shown once. `email` (optional, ≤ 254, an address): the teacher's address for letters, set at once (see «E-mail of an account» below); `email` in the answer is the address his account has now, `null` when none was given. Errors besides the old ones: 400 `errors[email]`, 409 `EMAIL_TAKEN` / `EMAIL_FROM_GOOGLE`, 422 `INVITE_NOT_FOR_ADMIN` (the teacher's account is an admin's), 503 sign-in service down |
+| `PATCH /api/admin/access/{accountId} {roles?, displayName?, teacherId?, email?}` | «Доступи»; `email` (optional) sets the address (it cannot be cleared: blank → 400 `errors[email]`); 409 `EMAIL_TAKEN` / `EMAIL_FROM_GOOGLE` as below. The address is checked before anything else changes |
 | `GET /api/admin/invites?teacherId=` | `[{id, teacher, status: ACTIVE\|USED\|EXPIRED\|REVOKED, expiresAt, usedAt, revokedAt, createdAt, createdBy}]` |
 | `GET /api/public/invites/{token}` | `{valid, status, teacherName, expiresAt}`; 404 for an unknown token |
 | `POST /api/public/invites/{token}/accept {username, password}` | 201 `{username}`; 400 validation (password 12–64 characters; `auth` may refuse it with a reason, shown in Ukrainian); 404; 409 username taken; 410 used/expired/revoked invite, or a revoked account («Доступ відкликано…», `inviteStatus: REVOKED`); 422 `INVITE_NOT_FOR_ADMIN` (a teacher invite never changes an account with the role ADMIN); 503 sign-in service unavailable |
@@ -24,6 +25,23 @@ username, roles, teacher?}`), `currentTeacher()`, `requireTeacherId()` (403 «В
 | `PUT /api/admin/teachers/{id}/account {username}` | links an **existing** account by username or e-mail (`TeacherAccountService`): grants TEACHER, revokes open invites; 404 teacher, 422 `ACCOUNT_NOT_FOUND`/`ACCOUNT_DISABLED`, 409 account of another teacher or the teacher already has a live account, 503 sign-in service down. `scripts/seed_demo.py` links `krentsin`/`nepyivoda` this way |
 | `DELETE /api/admin/teachers/{id}/account` | 204, idempotent; the account in `auth` stays |
 
+
+## E-mail of an account (01.12.2026)
+
+Letters (notification, the only push channel of the coursework) go to the account's own address, and only when it
+is verified: Google sign-in, or a domain of `MAIL_TRUSTED_DOMAINS` (`vtc.vn.ua`). Accounts created by an invite had no
+address, so the admin now types it (`AccountEmails`), never the person: the address also decides which Google account
+the first Google sign-in binds.
+- **In the invite** (`POST /api/admin/invites {teacherId, email}`): the teacher has an account → its address is set;
+  he has none → an account with the address, the role TEACHER and no password is created and linked right away (as a
+  grant by e-mail in «Доступи», rolled back with the transaction), and accepting the invite then gives it the chosen
+  username and password (step 4 below). So letters reach him even before he accepts. Teacher's account with the role
+  ADMIN → 422 `INVITE_NOT_FOR_ADMIN`.
+- **In «Доступи»** (`PATCH /api/admin/access/{accountId} {email}`), e.g. for teachers invited earlier.
+- Rules: trimmed, lower case; the same address changes nothing; another account has it → 409 `EMAIL_TAKEN`
+  («Ця адреса вже має доступ.»); the account signs in with Google and already has an address → 409
+  `EMAIL_FROM_GOOGLE` («…спершу відв'яжіть Google.»); `auth` down → 503. The SPA form needs one optional field
+  «E-mail (корпоративний)» in the invite dialog and in the account editor of «Доступи».
 
 ## Invite flow
 
@@ -87,7 +105,9 @@ exactly one unlinked teacher has the surname and the account is not linked yet.
 revocation rule of `auth`), `AuthServiceIdentityProviderTest` (the HTTP contract with `MockRestServiceServer`:
 201/200, 409s, 400 reasons, 404, 5xx, 403, timeout and retry, `X-Actor`), `DemoAccountLinksTest`,
 `PublicInviteControllerTest`, `MeControllerTest`, `InviteFlowIT` (PostgreSQL; account creation with
-the fake provider inside a real transaction, HTTP for 404/410/revocation/`/api/me`).
+the fake provider inside a real transaction, HTTP for 404/410/revocation/`/api/me`), `AccessServiceIT` (the e-mail
+of an invite and of «Доступи»: a new account before the invite is used, an existing one, taken and Google-bound
+addresses).
 
 The other side of the contract is tested in `auth`: `InternalAccountsApiIT` (only `rozklad-core` with
 `accounts.manage` may call; idempotent `PUT`; the 409s and password reasons; revoke ends sessions and

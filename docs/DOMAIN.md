@@ -331,7 +331,8 @@ the past. `score = max(0, 100 − 10·index)` reflects the position only (deprec
 
 **Choosing is not sending** (web): the dispatcher sees one list in server order (three rows, the rest behind
 «Ще варіанти»), no numbers. A click or `1–9` only selects a row; the change is created by the button in the selected
-row or `Enter` — «Надіслати прохання» in CONFIRM mode (the request goes to Telegram at once), «Призначити» otherwise.
+row or `Enter` — «Надіслати прохання» in CONFIRM mode (the request goes to the teacher at once: his cabinet and a letter, and
+Telegram when the bot is on), «Призначити» otherwise.
 Until the dispatcher changes it, the reason follows the kind: another discipline of the group → «Зв.зам.»,
 «Пари не буде» → «Відп.». The suggested room is sent with the change. «Інший викладач…» (any free teacher of the
 same discipline, REPLACE_TEACHER) is a manual exception, never ranked.
@@ -359,7 +360,7 @@ MERGE_SUBGROUPS`), the left side «{дисц.} | {відсутній} (п.)».
 **Approval** (`substitution.approvalMode`, college workflow 08.11.2026): one dispatcher (навчальна частина)
 picks every substitution; the substitute is **assigned first and informed afterwards**.
 - **NOTIFY** (default): a change with a new teacher is CONFIRMED at once (no deadline, no reminders) and the
-  teacher gets «Вам поставили заміну» with [👍 Добре] [❌ Не можу] (Telegram or the cabinet). «Добре» is recorded
+  teacher gets «Вам поставили заміну» with [👍 Добре] [❌ Не можу] (the cabinet, a letter, and Telegram when the bot is on). «Добре» is recorded
   (`change.teacher_answer = CONFIRM`, history entry CONFIRMED → CONFIRMED «Викладач побачив заміну»). «Не можу»
   before the change is in a published order: CONFIRMED → DECLINED (the only way into DECLINED from CONFIRMED,
   taken only by the informed teacher), the lessons are refreshed, the lesson needs a decision again, admin chats
@@ -371,8 +372,14 @@ picks every substitution; the substitute is **assigned first and informed afterw
   «Не можу» is refused once the change's pairs are over, in every mode (422 `CHANGE_LESSON_OVER`, «Пара вже
   минула — відмовитися вже не можна.»; the cabinet hides the button then): the lesson has taken place. «Добре»
   stays allowed.
-  A teacher without Telegram cannot be informed: admin chats get one «{викладач} не підключив Telegram — повідомте
-  про заміну самі» per teacher and date (never for past lessons).
+  A teacher nobody can reach must be told by phone: with the bot on, admin chats get one «{викладач} не підключив
+  Telegram — повідомте про заміну самі» per teacher and date (never for past lessons); in the coursework (no bot)
+  the dispatchers get one letter «Викладач не отримає листа» per teacher and date when no letter reaches him (no
+  account, no verified address, or such letters switched off), with the reason.
+- **Who learns about a changed lesson.** The new teacher of a change hears about it at once (above). Everyone whose
+  lesson the order changes (the absent teacher, a cancelled, moved or swapped pair, a new room) gets his rows when
+  the order or amendment is published: in Telegram with the bot, by letter otherwise (`ORDER_TEACHER`, on by default
+  without the bot). The morning schedule is a bot feature; without it the teacher sees «Мої пари» in the cabinet.
 - **CONFIRM**: DRAFT → PENDING_CONFIRMATION → CONFIRMED | DECLINED (declined returns the lesson to «needs
   decision»); pending longer than `substitution.confirmTimeoutMinutes` ⇒ reminder (SSE + admin chat).
   The answer is due before the lesson: `confirm_deadline` = now + `confirmTimeoutMinutes`, but not later than the

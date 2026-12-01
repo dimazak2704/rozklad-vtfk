@@ -219,10 +219,11 @@ Set by hand in `infra/deploy/.env`:
 |---|---|
 | `DOMAIN` | host name only, e.g. `rozklad.example.org` or `203-0-113-10.sslip.io` |
 | `ACME_EMAIL` | your real e-mail (Let's Encrypt refuses example.com) |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`, `TELEGRAM_BOT_USERNAME` | from @BotFather / your chat (section 10) |
+| `TELEGRAM_ENABLED` | `false` for the coursework (no bot, e-mail is the channel); `true` only for the diploma (section 10) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`, `TELEGRAM_BOT_USERNAME` | only with `TELEGRAM_ENABLED=true`: from @BotFather / your chat (section 10) |
 | `ANTHROPIC_API_KEY` | from console.anthropic.com; empty disables AI import |
 | `AUTH_GOOGLE_*` | optional: Google sign-in (`docs/GOOGLE_SIGNIN.md`); empty = password sign-in only |
-| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | optional: letters to the corporate mailboxes (section 10a); empty `MAIL_HOST` = no e-mail |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | letters to the corporate mailboxes (section 10a), the only push channel of the coursework; empty `MAIL_HOST` = no e-mail |
 | `MAIL_STARTTLS`, `MAIL_SSL`, `MAIL_REPLY_TO`, `MAIL_TRUSTED_DOMAINS` | defaults `true`, `false`, none, `vtc.vn.ua` (section 10a) |
 | memory block at the end | uncomment it on Oracle A1 (12 GB); keep the defaults on 4–8 GB |
 
@@ -335,6 +336,11 @@ and the e-mail and must not be a common password; five wrong passwords in a row 
 
 ## 10. Telegram bot
 
+The coursework runs **without** the bot: `TELEGRAM_ENABLED=false` (the default) keeps it off in notification and tells
+the web app (`features.telegram` of `/api/public/meta`) to hide every bot screen; a token left in `.env` is not used.
+The bot belongs to the diploma branch. To run it, set `TELEGRAM_ENABLED=true` and the token, then run `deploy.sh`.
+Turning it off later leaves the chat bindings in the database; nothing is sent to them while it is off.
+
 Long polling (the default `TELEGRAM_MODE=POLLING`) needs no inbound connection, but **one bot token
 can be polled by one process only**. A second poller makes Telegram answer `409 Conflict: terminated
 by other getUpdates request` and the two instances steal updates from each other. Before starting
@@ -350,16 +356,20 @@ and `GET /api/notify/bot` reports it in `problem`.
 
 ## 10a. E-mail
 
-notification can send letters to the corporate mailboxes besides Telegram: a teacher gets his substitution
-(notice or request, changes, cancellation, the deadline reminder), the dispatcher a finished generation, a refusal,
-an objection after the order, an unanswered request. Each person switches kinds on the page «Сповіщення»
-(`/me/notifications`, `/admin/notifications`). Empty `MAIL_HOST` (the default) = no e-mail at all; Telegram works
-the same either way.
+notification sends letters to the corporate mailboxes; in the coursework they are the only push channel (the bot is
+off, section 10). A teacher gets his substitution (notice or request, changes, cancellation, the deadline reminder) and
+his rows of every published order (his lesson cancelled, moved, swapped or given to another); the dispatcher a new
+absence, a finished generation, a refusal, an objection after the order, an unanswered request, and a warning about a
+teacher whom no letter reaches (`TEACHER_NO_EMAIL`: no account, no verified address or letters switched off, so the
+dispatcher phones him). Each person switches kinds on the page «Сповіщення» (`/me/notifications`,
+`/admin/notifications`). Empty `MAIL_HOST` (the default) = no e-mail at all: set it for the coursework. The morning
+schedule stays a bot feature; without the bot teachers see «Мої пари» in the cabinet.
 
 **Who gets letters.** Only the address of the person's own account (the address he signs in with), and only when it
 is verified: the account has Google sign-in, or the address is on `MAIL_TRUSTED_DOMAINS` (default `vtc.vn.ua`,
-an empty value = Google sign-in only). Accounts created by an invite have no address and get no letters; the page
-tells them so. Demo, disabled and revoked accounts get nothing.
+an empty value = Google sign-in only). The admin gives a teacher his address in the invite (`email` of the invite form)
+or later on «Доступи»; an account without an address gets no letters, and the page tells him so. Demo, disabled and
+revoked accounts get nothing.
 
 **Google Workspace, two ways** (check Google's current rules when you set it up):
 
@@ -373,7 +383,7 @@ tells them so. Demo, disabled and revoked accounts get nothing.
 Port 25 is blocked by many VPS providers; 587 (STARTTLS) or 465 (`MAIL_SSL=true`, `MAIL_STARTTLS=false`) work.
 SPF and DKIM of `vtc.vn.ua` are Google's when the letters go through Google. `MAIL_REPLY_TO` may name the
 dispatcher office: a reply then lands there. The letters make no promise either way about replies; a substitution
-is answered in the cabinet or in Telegram, as each letter says. Bounces (an unknown address) come back to the
+is answered in the cabinet (or in Telegram when the bot is on), as each letter says. Bounces (an unknown address) come back to the
 `MAIL_FROM` mailbox; nobody parses them, the letter log shows the server's refusal when it came at once. A relay
 that refuses the sender (`MAIL FROM`, e.g. an address outside the domain or the server's IP not allowed) is
 treated like a wrong password: the letters wait and are retried, and «Сповіщення» shows the problem.
@@ -420,7 +430,8 @@ by GitHub Actions a manual `deploy.sh` pulls the scripts and compose files of `m
 same images again; new images come only from the Deploy workflow. `deploy.sh --build` builds on the
 server instead.
 
-`TELEGRAM_BOT_USERNAME` is baked into the SPA (the bot link) when the web image is built: with images
+`TELEGRAM_BOT_USERNAME` is baked into the SPA (the bot link, shown only while `features.telegram` is true) when the
+web image is built: with images
 built on the server change `.env` and run `deploy.sh`; with images from GitHub Actions change the
 repository variable too and run the Deploy workflow (Actions → Deploy → Run workflow on `main`).
 

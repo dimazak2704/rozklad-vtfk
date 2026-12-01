@@ -5,6 +5,23 @@ Telegram bot @scheduler_vtfk_bot, chat bindings, the outbound message queue with
 (§4a) and the order documents (DOCX → PDF → PNG). It never writes core data: answers and absences go to core's
 internal REST, schedules are read from core's public REST.
 
+**Coursework: e-mail only.** The bot is switched off by default: `app.telegram.enabled` (env `TELEGRAM_ENABLED`,
+default `false`); `TelegramProperties.enabled()` is that flag **and** a token. The bot is part of the diploma branch,
+where `TELEGRAM_ENABLED=true` brings everything below back unchanged. With it off:
+- no polling, no webhook; `TelegramBotRunner` returns before registering the owner chat;
+- `Outbox.enqueue` writes nothing, so chats left bound in the database get no rows (nothing waits QUEUED);
+  `OrderDistribution` stores the order and writes the teachers' letters only;
+- `SubstitutionRequests` writes only the letter and never marks a request «without Telegram»; instead
+  `SubstitutionJobs.reportTeachersUnreachableByMail` warns the dispatchers about a teacher whom no letter reaches
+  (`TEACHER_NO_EMAIL`, §4a);
+- `POST /bindings/codes` and `PATCH /bindings/{id}` answer 409 `TELEGRAM_DISABLED`; reads and unlinks still work;
+  `GET /bot` says `enabled: false`;
+- e-mail defaults change (`EmailKinds`): `ORDER_TEACHER` and `ABSENCE_REPORTED` are on, the Telegram kinds are not
+  listed, and the letters' hints name only the cabinet;
+- the morning digest does not run: teachers see «Мої пари» in the cabinet, students the public site.
+core reads the same variable as `app.features.telegram` and shows it in `GET /api/public/meta` (`features.telegram`),
+which the web app uses to hide the Telegram page, chat binding and bot links.
+
 ## 1. Packages
 
 | Package | What is there |
@@ -32,15 +49,15 @@ from `V1`). `V9`: `email_notice` (intents), `email_message` (letters = the lette
 
 | Method & path | Access | Notes |
 |---|---|---|
-| `GET /api/notify/bot` | ADMIN | `{username, link, mode, connected}` **+ `problem`** (Ukrainian reason when not connected). `getMe` is cached for 1 min. |
+| `GET /api/notify/bot` | ADMIN | `{username, link, mode, connected}` **+ `problem`** (Ukrainian reason when not connected) **+ `enabled`** (false while the bot is switched off: `TELEGRAM_ENABLED` or no token; then `connected` is false and `problem` says so). `getMe` is cached for 1 min. |
 | `GET /api/notify/bindings` | ADMIN | `[{id, type, chatId (masked «-•••7890»), title, groupId, teacherId, createdAt}]` **+ `groupCode`, `digestEnabled`, `telegramAccount`** (TEACHER: «Ім’я (@nick)» of the account that redeemed the code; `null` for other types and for chats linked before 14.11.2026) |
 | `DELETE /api/notify/bindings/{id}` | ADMIN | 204 / 404 |
-| `PATCH /api/notify/bindings/{id}` `{digestEnabled}` | ADMIN | **round 7.** 200 `BindingDto`; morning schedule of a GROUP_CHAT or SUBSCRIBER; 422 `digest-not-supported` (TEACHER, ADMIN_CHAT), 404, 400 `errors[digestEnabled]`. The web Telegram page shows it as the switch «Ранковий розклад о 7:30». |
-| `POST /api/notify/bindings/codes` `{type, groupId?, teacherId?}` | ADMIN; TEACHER only `TEACHER` for himself | 200 `{code, deepLink, expiresAt}` **+ `type`, `label`, `groupLink`, `command`**. Code `K7QX-M2PA` (8 chars, no 0/O/1/I), deep link `https://t.me/scheduler_vtfk_bot?start=K7QXM2PA`; for GROUP_CHAT/ADMIN_CHAT also `?startgroup=` and `/bind K7QX-M2PA`. Errors: 400 `errors[groupId|teacherId|type]`, 404 unknown group/teacher, 403 teacher for someone else, 422 `teacher-not-linked`, 503 core down. A teacher is resolved from his own token (`GET /api/me` on core), never from the body. |
+| `PATCH /api/notify/bindings/{id}` `{digestEnabled}` | ADMIN | **round 7.** 200 `BindingDto`; morning schedule of a GROUP_CHAT or SUBSCRIBER; 422 `digest-not-supported` (TEACHER, ADMIN_CHAT), 404, 400 `errors[digestEnabled]`, 409 `TELEGRAM_DISABLED` (bot off). The web Telegram page shows it as the switch «Ранковий розклад о 7:30». |
+| `POST /api/notify/bindings/codes` `{type, groupId?, teacherId?}` | ADMIN; TEACHER only `TEACHER` for himself | 200 `{code, deepLink, expiresAt}` **+ `type`, `label`, `groupLink`, `command`**. Code `K7QX-M2PA` (8 chars, no 0/O/1/I), deep link `https://t.me/scheduler_vtfk_bot?start=K7QXM2PA`; for GROUP_CHAT/ADMIN_CHAT also `?startgroup=` and `/bind K7QX-M2PA`. Errors: 400 `errors[groupId|teacherId|type]`, 404 unknown group/teacher, 403 teacher for someone else, 422 `teacher-not-linked`, 503 core down, 409 `TELEGRAM_DISABLED` while the bot is off (checked first). A teacher is resolved from his own token (`GET /api/me` on core), never from the body. |
 | `GET /api/notify/bindings/me` | TEACHER, ADMIN with a linked teacher | `{teacherId, teacherName, bound, binding?, botUsername, botLink}`: the caller's own TEACHER binding (with `telegramAccount`); teacher from `GET /api/me` on core; 422 `teacher-not-linked` |
 | `DELETE /api/notify/bindings/me` | TEACHER, ADMIN with a linked teacher | 204 (also when nothing is bound): the caller unlinks his own TEACHER chat, for example an account he does not recognise; 422 `teacher-not-linked` |
 | `GET /api/notify/deliveries?orderId&status&page&size` | ADMIN | page `{items,page,size,total}` of `{id, orderId, chatId (masked), chatTitle, bindingType, purpose, kind, status QUEUED/RETRYING/SENT/FAILED, attempts, error, createdAt, sentAt, nextAttemptAt}`; newest first; size ≤ 200 |
-| `POST /api/notify/test` | ADMIN | sends «Тест: бот Розклад ВТФК підключено ✅» to `TELEGRAM_OWNER_CHAT_ID` right away and returns the delivery (200); 503 bot disabled, 422 no owner chat, 502 Telegram refused |
+| `POST /api/notify/test` | ADMIN | sends «Тест: бот Розклад ВТФК підключено ✅» to `TELEGRAM_OWNER_CHAT_ID` right away and returns the delivery (200); 503 `TELEGRAM_DISABLED` bot switched off or no token, 422 no owner chat, 502 Telegram refused |
 | `GET /api/documents/orders/{orderId}.{docx\|pdf\|png}` | public | only orders received in `order.published` (PUBLISHED); 404 otherwise; a visitor's order dated before core's `publicHistoryFrom` → 404 `history-not-public` (`PublicHistoryGate`: meta cached 30 s, orders of today and later need none, core unreachable → 503), an ADMIN or TEACHER token opens any (service tokens are visitors here; an invalid or expired token → 401); `ETag`, `Vary: Authorization`, `Cache-Control: public, max-age=300` (staff: `private`); DOCX as attachment, PDF/PNG inline; ASCII file names `rozporiadzhennia-35-2026-10-19.pdf`, `dopovnennia-36-…` |
 | `POST /api/documents/orders/render?format=docx\|pdf\|png` body `OrderPayload` | ADMIN | draft preview, `no-store`; 400 `errors[format]` |
 | `GET /api/notify/events/dead-letters` | ADMIN | `{queue, count}`: events in `notification.q.events.dlq`; 503 RabbitMQ unreachable (§5) |
@@ -277,11 +294,14 @@ another teacher or to none) is FAILED «Неактуальне: заміну п�
 
 ## 4a. E-mail
 
-Letters to the corporate mailboxes (owner's request 15.11.2026), **besides** Telegram: e-mail never replaces a
-Telegram message, never goes to group chats or subscribers (they have no accounts) and only to a person's own
-account. Empty `MAIL_HOST` = the channel is off: no intent is written, nothing is sent.
+Letters to the corporate mailboxes (owner's request 15.11.2026). With the bot on they come **besides** Telegram;
+in the coursework (bot off, 01.12.2026) they are the only push channel. They never go to group chats or subscribers
+(they have no accounts) and only to a person's own account. Empty `MAIL_HOST` = the channel is off: no intent is
+written, nothing is sent.
 
-**Kinds** (`EmailKind`; defaults live there, a person's deviations in `email_preference.overrides`):
+**Kinds** (`EmailKind`; defaults live there, a person's deviations from the defaults of the running instance in
+`email_preference.overrides`; `EmailKinds` picks what is listed and on by default with the bot on or off). The
+«Default» column is with the bot; «without bot» marks what differs in the coursework:
 
 | Kind | To | Trigger | Default |
 |---|---|---|---|
@@ -290,20 +310,24 @@ account. Empty `MAIL_HOST` = the channel is off: no intent is written, nothing i
 | `SUBSTITUTION_CHANGED` | teacher | what he reads changed (`confirmation-requested` with other details, `details-changed`): «Нова аудиторія: 214 (була 6)»; only after a letter of that change reached him | on |
 | `SUBSTITUTION_CANCELLED` | teacher | `status-changed` CANCELLED, or the change went to another teacher (to the previous one); only after a letter of that change reached him | on |
 | `SUBSTITUTION_REMINDER` | teacher | the deadline round (`remindOverdue` or core's re-sent request with the same passed deadline, one key `reminder:{change}:{deadline}:mail`) | on |
-| `ORDER_TEACHER` | teacher | `order.published`: his rows (the Telegram matching by name) + PDF link | off |
-| `SECURITY_TELEGRAM_RELINKED` | teacher | his Telegram chat was taken over by a newer code (`BindingFlow`); one letter per takeover, also when the same chat later takes over another teacher | always |
+| `ORDER_TEACHER` | teacher | `order.published`: his rows (the Telegram matching by name) + PDF link. Every teacher of the applied changes is affected (the absent one, the substitute, a cancelled, moved or swapped pair, a new room), so this is how he learns that his own lesson changed | off; **on without bot** |
+| `SECURITY_TELEGRAM_RELINKED` | teacher | his Telegram chat was taken over by a newer code (`BindingFlow`); one letter per takeover, also when the same chat later takes over another teacher | always; **not listed without bot** |
 | `GENERATION_FINISHED` | dispatchers | `generation.completed`: SOLVED (scores, why it stopped, «Найбільше порушень:» with the top 5 penalties, rewards excluded); hard > 0 is «з конфліктами» with «Перегляньте конфлікти перед застосуванням», as the web panel's «Готово з конфліктами»; CANCELLED with assignments = stopped, best timetable kept (scores and penalties as above), without = nothing kept; FAILED (the reason without a Java class name); `/admin/generation?job=` | on |
 | `SUBSTITUTION_DECLINED` | dispatchers | `status-changed` DECLINED | on |
 | `SUBSTITUTION_OBJECTION` | dispatchers | `teacher-replied` «Не можу» after the order | on |
 | `REQUEST_OVERDUE` | dispatchers | `remindOverdue` (CONFIRM, deadline passed, lesson not over) | on |
-| `ABSENCE_REPORTED` | dispatchers | `absence.reported` (never the reason) | off |
-| `TEACHER_UNREACHABLE` | dispatchers | `reportTeachersWithoutTelegram` (one per teacher and date) | off |
+| `ABSENCE_REPORTED` | dispatchers | `absence.reported` (never the reason) | off; **on without bot** |
+| `TEACHER_UNREACHABLE` | dispatchers | `reportTeachersWithoutTelegram` (one per teacher and date) | off; **not listed without bot** |
+| `TEACHER_NO_EMAIL` | dispatchers | **without bot only.** `reportTeachersUnreachableByMail`: a request or notice still waiting `app.bot.no-telegram-notice-delay` after it came, whose teacher no letter reaches (`MailReach`: no active account, no or an unverified address, or that kind switched off); one letter per teacher and lesson date «Викладач не отримає листа: …» with the reason and the pairs; each request is checked once (`admin_warned_at`), a reassigned one again for the new teacher; core down → nothing marked, retried next minute | on; **listed without bot only** |
 
 The every-minute deadline jobs run while either channel is on. With the bot off they write only the e-mail
 intents: no Telegram reminder or admin row is queued (nothing would send it, and a bot switched back on within the
-day would send it late).
+day would send it late), and the second job is `reportTeachersUnreachableByMail` instead of
+`reportTeachersWithoutTelegram`. Without the bot the hints of the teachers' letters name only the cabinet
+(«Підтвердити або відмовитися можна в кабінеті.»).
 
-Not offered: echoes of the teacher's own answers, «внесено до розпорядження», the morning digest, binding codes,
+Not offered: echoes of the teacher's own answers, «внесено до розпорядження», the morning digest (a bot feature; in
+the coursework the teacher sees «Мої пари» in the cabinet), binding codes,
 order summaries for the dispatcher. «Generation finished» goes to every dispatcher who keeps it on (the job's
 requester is not in `generation.completed`). A job the watchdog of core fails publishes no `generation.completed`,
 so neither Telegram nor e-mail hears about it (generator lane).
@@ -364,8 +388,10 @@ never reaches the stand; the demo domain `rozklad.local` is trusted there). `Mai
 
 **Addresses are personal data.** Logs and the admin log mask them (`k•••@vtc.vn.ua`); only the owner sees his own
 address (`GET /api/notify/email/me`). The address is the account's sign-in address from `auth` (through core),
-never the catalog's `teacher.email`. Accounts created by an invite have none: their page says
-«На вашому обліковому записі немає e-mail…» (editing it in «Доступи» is a later step).
+never the catalog's `teacher.email`. The admin sets it (01.12.2026): in the invite (`POST /api/admin/invites
+{teacherId, email}`) or later in «Доступи» (`PATCH /api/admin/access/{id} {email}`), see `identity.md`; a
+`vtc.vn.ua` address counts as verified at once. An account without one gets no letters: its page says
+«На вашому обліковому записі немає e-mail…», and without the bot its changes raise `TEACHER_NO_EMAIL`.
 
 ## 5. Events (`notification.q.events`, DLQ `notification.q.events.dlq`)
 
@@ -428,7 +454,8 @@ is rendered once per order no matter how many chats receive it.
 
 | Env | Default | Meaning |
 |---|---|---|
-| `TELEGRAM_BOT_TOKEN` | empty | empty ⇒ bot disabled (documents/REST work, queue stays QUEUED) |
+| `TELEGRAM_ENABLED` | `false` | the bot is switched on (property `app.telegram.enabled`); off ⇒ no bot, nothing queued for Telegram, binding writes 409 (coursework). core reads the same variable (`app.features.telegram`) |
+| `TELEGRAM_BOT_TOKEN` | empty | empty ⇒ bot disabled even when switched on (documents/REST/e-mail work) |
 | `TELEGRAM_OWNER_CHAT_ID` | empty | test messages; registered as ADMIN_CHAT |
 | `TELEGRAM_MODE` | `POLLING` | `WEBHOOK` + `TELEGRAM_WEBHOOK_URL` + `TELEGRAM_WEBHOOK_SECRET`; WEBHOOK without URL = send-only |
 | `TELEGRAM_ACCESS` | `BOUND_ONLY` | `OPEN` for a public bot |

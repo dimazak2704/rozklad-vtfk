@@ -2,8 +2,14 @@
 
 Web system for Vinnytsia Technical Professional College (ВТФК): timetable (base schedule with
 numerator/denominator weeks), automatic generation, daily substitutions with ranked candidates,
-teacher confirmation in Telegram, auto-generated orders («розпорядження») in the college format,
-distribution to group chats, and hours accounting (plan vs fact).
+teacher notices and confirmation by e-mail and in the web cabinet, auto-generated orders («розпорядження») in
+the college format, and hours accounting (plan vs fact).
+
+**Coursework vs diploma.** The coursework runs without the Telegram bot: e-mail is the only push channel, the cabinet
+(SSE) the in-app one. The bot (chats, group distribution, morning digest) stays in the code for the diploma branch and
+is switched on with `TELEGRAM_ENABLED=true` (notification `app.telegram.enabled` plus a token; core
+`app.features.telegram`, exposed to the web app as `features.telegram` of `/api/public/meta`). With it off nothing is
+written to the Telegram queue, binding writes answer 409 `TELEGRAM_DISABLED`, and the web app hides every bot UI.
 
 Companion specs (read them before coding):
 - `docs/DOMAIN.md` — glossary, business rules, core DB schema, Excel/order formats.
@@ -19,7 +25,7 @@ Browser (React SPA, :5180 dev / :8088 nginx)
    ▼
 gateway :8080 (Spring Cloud Gateway Server WebFlux: routing, CORS, rate limit, X-Request-Id)
    ├── /api/import/**     → importer      :8083   (files, parsers, AI extraction)
-   ├── /api/notify/**     → notification  :8084   (Telegram bot, bindings, deliveries)
+   ├── /api/notify/**     → notification  :8084   (e-mail settings and log, Telegram bot when on, bindings, deliveries)
    ├── /api/documents/**  → notification  :8084   (DOCX/PDF/PNG of orders)
    ├── /api/scheduler/**  → scheduler     :8082   (health/status only)
    └── /api/**            → core          :8081   (domain: catalog … accounting, SSE)
@@ -131,7 +137,8 @@ AI access goes through a port (`AiExtractionPort`) with an Anthropic adapter and
 for tests. Import never writes core data directly.
 
 ### notification
-Telegram bot (long polling by default, webhook optional), chat bindings (group chats, teacher private
+E-mail (own outbox `email_notice` → `email_message`, `EmailWorker`, SMTP; the push channel of the coursework) and,
+when `TELEGRAM_ENABLED=true` (the diploma), the Telegram bot (long polling by default, webhook optional), chat bindings (group chats, teacher private
 chats, admin chat), outbound queue with per-chat and global rate limiting, retries with backoff,
 delivery log; renders orders to DOCX (POI, college layout) → PDF (LibreOffice) → PNG (PDFBox).
 Consumes `order.published`, `substitution.confirmation-requested`, `substitution.details-changed`, `absence.reported`,
@@ -210,7 +217,8 @@ Sign-in service `auth` (`services/auth`, details in `docs/modules/auth.md`):
 | `AUTH_*` of the sign-in service | auth | `docs/modules/auth.md`, `services/auth/src/main/resources/application.yml` |
 | `CORE_URL`,`IMPORTER_URL` | notification, importer | `http://localhost:8081`, `http://localhost:8083` |
 | `PUBLIC_WEB_URL` | core, notification | `http://localhost:5180` |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID` | notification | from `.env` |
+| `TELEGRAM_ENABLED` | notification, core | `false` (the coursework); `true` switches the bot on (the diploma) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID` | notification | from `.env`; used only with `TELEGRAM_ENABLED=true` |
 | `ANTHROPIC_API_KEY`, `AI_MODEL_TEXT`, `AI_MODEL_VISION`, `AI_DAILY_BUDGET_USD` | importer | key from `.env`, `claude-haiku-5-5`, `claude-sonnet-5-5`, `2.00` |
 | `SOFFICE_PATH` | importer, notification | `soffice` (container), empty on host ⇒ conversion disabled gracefully |
 | `ROZKLAD_STAND_TIME`, `ROZKLAD_STAND_TIME_ANCHOR` | core, importer, notification | empty = real time; development stand only, see §7.1 |

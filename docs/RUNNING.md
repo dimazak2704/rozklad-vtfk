@@ -16,15 +16,15 @@ PC (Windows 11 + Git Bash + Docker Desktop); the server setup is in `docs/DEPLOY
 | core | 8081 | heap 512 MB, limit 900 MB | domain, SSE `/api/events/stream`, Swagger `/swagger-ui.html` |
 | scheduler | 8082 | 512 / 900 MB | Timefold |
 | importer | 8083 | 384 / 900 MB | parsers (Apache POI, PDFBox), AI with `ANTHROPIC_API_KEY` |
-| notification | 8084 | 384 / 900 MB | Telegram bot, e-mail (to Mailpit), documents (LibreOffice) |
+| notification | 8084 | 384 / 900 MB | e-mail (to Mailpit), documents (LibreOffice), Telegram bot only with `--telegram` |
 | gateway | **8080** | 256 / 512 MB | the only entry point for clients: `http://localhost:8080/api/...` |
 | web | 8088 | — | nginx with the SPA, `/api` → gateway, `/auth` → auth; every sign-in goes through it (also from `npm run dev` on 5180) |
 
-Every port is published on `127.0.0.1` only. The stand runs the real bot token from `.env` with public
+Every port is published on `127.0.0.1` only. With `--telegram` the stand runs the real bot token from `.env`; it has public
 development credentials (`rozklad`/`rozklad`, `postgres`/`postgres`, Redis without a password), so on a
 shared network (college or café Wi-Fi) nobody else may reach it. To use the stand from a phone, sign-in
 included, start it with `--lan` (below, «Phone on the LAN»): only Caddy's https port 443 is opened, behind a key. For a demo
-away from home prefer the deployed site, or at least `--no-telegram`.
+away from home prefer the deployed site, and leave the bot off (the default).
 
 Heaps are set with `JAVA_TOOL_OPTIONS=-Xmx…` (wins over `-XX:MaxRAMPercentage=75` of the images) and
 can be changed with `CORE_HEAP`, `CORE_MEM_LIMIT`, … in the shell or `.env`. The whole stack takes about
@@ -36,7 +36,7 @@ can be changed with `CORE_HEAP`, `CORE_MEM_LIMIT`, … in the shell or `.env`. T
 * JDK 25 and Maven 3.9 (`source scripts/env.sh` sets them on this PC) — only to build the jars.
 * Python 3.10+ (standard library only) for the seed and smoke scripts.
 * `.env` in the repository root (gitignored, never committed). Only secrets live there:
-  `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`, `ANTHROPIC_API_KEY`. Everything else has dev defaults in
+  `ANTHROPIC_API_KEY`, and for the bot (diploma only) `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`. Everything else has dev defaults in
   `infra/docker-compose.yml` (the client secrets are dev values shared by `auth` and the services). `.env.example` lists all
   variables.
 
@@ -44,7 +44,7 @@ can be changed with `CORE_HEAP`, `CORE_MEM_LIMIT`, … in the shell or `.env`. T
 
 ```bash
 scripts/dev-stack.sh up                 # infra + build jars and images + 6 services + web, waits until healthy
-scripts/dev-stack.sh up --no-telegram   # the same, the bot stays off (empty token for notification)
+scripts/dev-stack.sh up --telegram      # the same with the Telegram bot (the diploma); default: off, as in the coursework
 scripts/dev-stack.sh up --no-build      # start from the images already built
 scripts/dev-stack.sh up --no-web        # without the nginx SPA on :8088 (then nobody can sign in)
 scripts/dev-stack.sh up --google-mock   # automated tests only: a fake Google (mock-oauth2-server, :8090)
@@ -61,10 +61,12 @@ scripts/dev-stack.sh reset-auth --yes   # drop the auth database; the next `up` 
 
 A fresh demo database: `reset-data --yes`, `up --no-build`, `seed` (a living one: §5, «A living stand»).
 
-**Telegram.** One bot token can be polled by one process only. `up` without `--no-telegram` starts the bot
-with the token from `.env`; stop any other copy (server, IDE run) first. `--no-telegram` (or `TELEGRAM=off`)
-adds `infra/docker-compose.no-telegram.yml`, which empties the token: the bot and the delivery worker stay off,
-everything else works. To switch the running stack later: `scripts/dev-stack.sh up --no-build`.
+**Telegram.** Off by default, as in the coursework: `up` adds `infra/docker-compose.no-telegram.yml`
+(`TELEGRAM_ENABLED=false` and an empty token for notification and core), notifications go by e-mail to Mailpit
+(http://127.0.0.1:8025) and to the cabinet, and the web app hides the bot. `up --telegram` (or `TELEGRAM=on`) sets
+`TELEGRAM_ENABLED=true` and starts the bot with the token from `.env` (the diploma). One bot token can be polled by one
+process only: stop any other copy (server, IDE run) first. `--no-telegram` is still accepted and changes nothing. To
+switch the running stack later: `scripts/dev-stack.sh up --no-build [--telegram]`.
 
 **Stand time («машина часу»).** `up --time 2026-11-20T10:00` starts core, importer and notification as if it
 were Friday 20.11.2026 10:00 in Kyiv, and the time ticks on from there: the site shows the second pair as
@@ -211,9 +213,10 @@ A living stand (by name, not in the default run; the stand time `--time 2026-11-
   Friday 20.11 with every kind of decision and four lessons left «Потрібне рішення» (the docstring lists them).
   4КІ1 is on national resistance those days, so the scenario uses 4КІ2, 4КІ3 and other groups.
 
-The owner's chat (`TELEGRAM_OWNER_CHAT_ID`) is bound as the dispatchers' chat at start-up, so it gets a message
-for every absence and every order the seed creates. For a quiet seed run the three commands on a stand started
-with `--no-telegram`, then `up` again with the bot.
+With the bot on (`--telegram`), the owner's chat (`TELEGRAM_OWNER_CHAT_ID`) is bound as the dispatchers' chat at
+start-up, so it gets a message for every absence and every order the seed creates; for a quiet seed run the three
+commands without the bot, then `up --telegram` again. Without the bot (the default) the letters land in Mailpit, and
+`demo_day.py --publish` needs no `--allow-chat`.
 
 Differences from the paper original that the data does not allow to avoid: rows are sorted by course and
 group (the original is unsorted), «Ін. мова Крисак Л.» of a subgroup prints «Крисак Л. (п.)», ADDITIONAL rows
