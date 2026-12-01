@@ -1,16 +1,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { forgetUser, getAccessToken, hasStoredSession, OIDC_USER_KEY, renewSession, signInRedirect, type loadAuth } from './session';
+import {
+  forgetUser,
+  getAccessToken,
+  hasStoredSession,
+  OIDC_USER_KEY,
+  prepareSignIn,
+  renewSession,
+  signInRedirect,
+  type loadAuth,
+} from './session';
 
 const manager = vi.hoisted(() => ({
   getAccessToken: vi.fn(() => Promise.resolve('token-1')),
   renewSession: vi.fn(() => Promise.resolve()),
   removeUser: vi.fn(() => Promise.resolve()),
   signinRedirect: vi.fn(() => Promise.resolve()),
+  warmSignIn: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock('./userManager', () => ({
   getAccessToken: manager.getAccessToken,
   renewSession: manager.renewSession,
+  warmSignIn: manager.warmSignIn,
   userManager: { removeUser: manager.removeUser, signinRedirect: manager.signinRedirect },
 }));
 
@@ -46,6 +57,28 @@ describe('сесія входу без бібліотеки входу на ст
   it('«Увійти» довантажує модуль входу й веде на сервіс входу зі станом повернення', async () => {
     await signInRedirect({ returnTo: '/changes' });
     expect(manager.signinRedirect).toHaveBeenCalledWith({ state: { returnTo: '/changes' } });
+  });
+
+  it('«Увійти» спершу бере опис сервісу входу (готовий, якщо його запитали наперед), а потім веде на вхід', async () => {
+    await signInRedirect({ returnTo: '/changes' });
+    expect(manager.warmSignIn).toHaveBeenCalledTimes(1);
+    expect(manager.warmSignIn.mock.invocationCallOrder[0]).toBeLessThan(manager.signinRedirect.mock.invocationCallOrder[0] ?? 0);
+  });
+
+  it('опис сервісу входу не прийшов: на вхід не ведемо, помилку отримує сторінка входу', async () => {
+    manager.warmSignIn.mockRejectedValueOnce(new Error('Failed to fetch'));
+    await expect(signInRedirect({})).rejects.toThrow('Failed to fetch');
+    expect(manager.signinRedirect).not.toHaveBeenCalled();
+  });
+
+  it('намір увійти вантажить модуль і опис сервісу входу наперед, нікуди не переходячи; збій мовчить', async () => {
+    prepareSignIn();
+    await vi.waitFor(() => expect(manager.warmSignIn).toHaveBeenCalledTimes(1));
+    expect(manager.signinRedirect).not.toHaveBeenCalled();
+
+    manager.warmSignIn.mockRejectedValueOnce(new Error('Failed to fetch'));
+    prepareSignIn();
+    await vi.waitFor(() => expect(manager.warmSignIn).toHaveBeenCalledTimes(2));
   });
 
   it('модуль входу не завантажився: токена немає, запис сесії прибрано, наступна спроба вантажить знову', async () => {

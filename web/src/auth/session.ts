@@ -76,7 +76,23 @@ export async function forgetUser(): Promise<void> {
   }
 }
 
-/** Вхід через сервіс входу: переходить на його сторінку (`state` повернеться після входу). */
+/**
+ * Людина збирається увійти (навела курсор, торкнулася чи перейшла Tab на «Увійти»): модуль входу й опис
+ * сервісу входу вантажимо наперед, тож клік одразу веде на сторінку входу, без двох кіл до сервера.
+ * Тихо: збій повторить і покаже сам вхід.
+ */
+export function prepareSignIn(): void {
+  loadAuth()
+    .then((auth) => auth.warmSignIn())
+    .catch(() => undefined);
+}
+
+/**
+ * Вхід через сервіс входу: переходить на його сторінку (`state` повернеться після входу). Опис сервісу входу,
+ * запитаний наперед (`prepareSignIn`), береться готовим, а запит, що ще йде, — не повторюється.
+ */
 export async function signInRedirect(state: unknown): Promise<void> {
-  await (await loadAuth()).userManager.signinRedirect({ state });
+  const auth = await loadAuth();
+  await auth.warmSignIn();
+  await auth.userManager.signinRedirect({ state });
 }

@@ -52,6 +52,20 @@ describe('installRoutePrefetch', () => {
     expect(group.page).not.toHaveBeenCalled();
   });
 
+  it('маршрут, що просить підготувати більше (вхід), отримує це разом з кодом сторінки, один раз', () => {
+    const warm = vi.fn();
+    const login = { ...route('login', '/login'), warm };
+    uninstall();
+    uninstall = installRoutePrefetch(document, [...ROUTES, login]);
+
+    const a = link('/login?returnTo=%2Fchanges');
+    a.dispatchEvent(new Event('pointerover', { bubbles: true }));
+    a.dispatchEvent(new Event('focusin', { bubbles: true }));
+
+    expect(login.page).toHaveBeenCalledTimes(1);
+    expect(warm).toHaveBeenCalledTimes(1);
+  });
+
   it('не чіпає зовнішні посилання, нові вкладки й невідомі адреси', () => {
     link('https://example.com/admin/orders').dispatchEvent(new Event('pointerover', { bubbles: true }));
     link('/admin/orders', { target: '_blank' }).dispatchEvent(new Event('pointerover', { bubbles: true }));
