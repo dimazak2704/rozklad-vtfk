@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
@@ -37,6 +38,7 @@ import ua.vtc.rozklad.notification.substitution.SubstitutionRequest;
 import ua.vtc.rozklad.notification.substitution.SubstitutionRequestRepository;
 import ua.vtc.rozklad.notification.support.CoreFixtures;
 import ua.vtc.rozklad.notification.support.IntegrationTest;
+import ua.vtc.rozklad.notification.support.MutableClock;
 import ua.vtc.rozklad.notification.support.Order35;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -129,6 +131,35 @@ class MailOnlyModeIT extends IntegrationTest {
         assertThat(jobs.reportTeachersWithoutTelegram(false)).isZero();
         assertThat(letters.findAll()).extracting(EmailMessage::getKind)
                 .doesNotContain(EmailKind.TEACHER_NO_EMAIL, EmailKind.TEACHER_UNREACHABLE);
+    }
+
+    @Test
+    void theDispatchersReminderReachesTheTeacherByMail() {
+        Instant firstDeadline = MutableClock.START.plus(Duration.ofMinutes(30));
+        handlers.handle(request(firstDeadline));
+        deliverMail();
+        assertThat(mail.sentTo(NEPYIVODA)).singleElement()
+                .satisfies(letter -> assertThat(letter.subject()).startsWith("Підтвердіть заміну"));
+
+        // the deadline passed; the dispatcher clicks «Нагадати»: core starts a new round with a new deadline
+        clock.advance(Duration.ofMinutes(40));
+        handlers.handle(request(clock.instant().plus(Duration.ofMinutes(20))));
+        deliverMail();
+
+        assertThat(mail.sentTo(NEPYIVODA)).hasSize(2).last()
+                .satisfies(letter -> assertThat(letter.subject()).startsWith("Нагадування про заміну"));
+        assertThat(outbound.count()).isZero();
+    }
+
+    @Test
+    void aRepeatOfTheSameRoundWritesNoSecondReminder() {
+        Instant deadline = MutableClock.START.plus(Duration.ofMinutes(30));
+        handlers.handle(request(deadline));
+        handlers.handle(request(deadline));
+        deliverMail();
+
+        assertThat(mail.sentTo(NEPYIVODA)).singleElement()
+                .satisfies(letter -> assertThat(letter.subject()).startsWith("Підтвердіть заміну"));
     }
 
     @Test
@@ -226,6 +257,13 @@ class MailOnlyModeIT extends IntegrationTest {
 
     private static MailRecipient person(UUID account, UUID teacher, String name, String email, String role) {
         return new MailRecipient(account, teacher, name, null, email, false, List.of(role), true, false, false);
+    }
+
+    private static SubstitutionConfirmationRequested request(Instant deadline) {
+        return new SubstitutionConfirmationRequested(EventEnvelope.create(Clock.systemUTC()), CHANGE,
+                CoreFixtures.TEACHER_NEPYIVODA, Order35.DATE, 2, LocalTime.of(9, 40), LocalTime.of(10, 40), "4КІ1", 0,
+                "Комп'ютерні мережі", "Кренцін М.Д.", "6", deadline, SubstitutionRequestMode.CONFIRM, null, null,
+                null);
     }
 
     private static SubstitutionConfirmationRequested notice(UUID changeId, UUID teacherId) {
