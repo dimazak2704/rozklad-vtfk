@@ -52,6 +52,13 @@ public interface IdentityProvider {
     /** Gives an account without a username one (an access grant that signs in by password the first time). */
     void setUsername(UUID userId, String username);
 
+    /**
+     * Sets the account's e-mail (the address letters go to; the first Google sign-in with it binds the account).
+     *
+     * @throws EmailTakenException when another account has it
+     */
+    void setEmail(UUID userId, String email);
+
     /** The name shown in «Доступи» and in the ID token. */
     void setDisplayName(UUID userId, String displayName);
 

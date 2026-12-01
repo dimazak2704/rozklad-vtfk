@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -70,15 +71,19 @@ public class InviteService {
     private final IdentityProvider identityProvider;
     private final IdentityProperties properties;
     private final AppProperties appProperties;
+    private final AccountEmails emails;
+    private final AccountLinkLocks locks;
     private final Clock clock;
 
     public InviteService(InviteRepository invites, TeacherRepository teachers, CatalogQueries catalog,
                          IdentityProvider identityProvider, IdentityProperties properties, AppProperties appProperties,
-                         Clock clock) {
+                         AccountEmails emails, AccountLinkLocks locks, Clock clock) {
         this.invites = invites;
         this.teachers = teachers;
         this.catalog = catalog;
         this.identityProvider = identityProvider;
+        this.emails = emails;
+        this.locks = locks;
         this.properties = properties;
         this.appProperties = appProperties;
         this.clock = StandClock.real(clock); // expiry follows real time, not the stand time
@@ -86,18 +91,80 @@ public class InviteService {
 
     @Transactional
     public InviteCreatedDto create(UUID teacherId, String actor) {
+        return create(teacherId, null, actor);
+    }
+
+    /**
+     * An invite; with {@code rawEmail} the teacher's account gets that address first ({@link #attachEmail}), so
+     * letters reach him from the start.
+     *
+     * @throws org.springframework.web.ErrorResponseException 409 {@code EMAIL_TAKEN} / {@code EMAIL_FROM_GOOGLE},
+     *                                                        503 sign-in service down
+     */
+    @Transactional
+    public InviteCreatedDto create(UUID teacherId, String rawEmail, String actor) {
+        String email = AccountEmails.normalize(rawEmail);
         Teacher teacher = teachers.findById(teacherId)
                 .orElseThrow(() -> FieldValidationException.of("teacherId", "Викладача не знайдено."));
         if (!teacher.isActive()) {
             throw new BusinessRuleException("TEACHER_INACTIVE",
                     "Викладач «%s» неактивний: спершу активуйте його в каталозі.".formatted(teacher.getShortName()));
         }
+        String accountEmail = email == null ? null : attachEmail(teacher, email, actor);
         Instant now = clock.instant();
         invites.findAllByTeacherIdAndUsedAtIsNullAndRevokedAtIsNull(teacherId).forEach(old -> old.revoke(now));
         String token = InviteTokens.newToken();
         Invite invite = invites.save(new Invite(teacherId, InviteTokens.hash(token), now.plus(properties.inviteTtl()),
                 actor));
-        return new InviteCreatedDto(invite.getId(), token, link(token), invite.getExpiresAt(), TeacherRef.of(teacher));
+        return new InviteCreatedDto(invite.getId(), token, link(token), invite.getExpiresAt(), TeacherRef.of(teacher),
+                accountEmail);
+    }
+
+    /**
+     * The teacher's account gets {@code email}: an existing one (also a revoked one: the invite is refused later
+     * anyway) is changed by the rules of {@link AccountEmails}; without one an account with the address, the role
+     * TEACHER and no password is created and linked, as a grant by e-mail in «Доступи» does. The invite then sets
+     * its username and password ({@link #restore}). An admin's account is not changed by an invite.
+     *
+     * @return the address the account has now
+     */
+    private String attachEmail(Teacher teacher, String email, String actor) {
+        Optional<Account> existing;
+        try {
+            existing = existingAccount(teacher);
+        } catch (IdentityProviderException unavailable) {
+            throw IdentityProblems.identityLookupUnavailable(unavailable);
+        }
+        if (existing.isPresent()) {
+            if (existing.get().roles().contains(Roles.ADMIN)) {
+                throw new BusinessRuleException("INVITE_NOT_FOR_ADMIN", "Обліковий запис викладача має роль "
+                        + "адміністратора: змініть його адресу в «Доступах».");
+            }
+            emails.set(existing.get(), email);
+            return email;
+        }
+        UUID id = UUID.randomUUID();
+        locks.lockAccountAndTeacher(id, teacher.getId());
+        // якщо транзакція не закомітиться (запрошення чи зв'язок не збережено), обліковий запис не має лишитися
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_COMMITTED) {
+                    deleteQuietly(id);
+                }
+            }
+        });
+        try {
+            identityProvider.createUser(new NewAccount(id, null, email, displayName(teacher), Set.of(Roles.TEACHER),
+                    null));
+        } catch (IdentityProvider.EmailTakenException taken) {
+            throw IdentityProblems.accessConflict("EMAIL_TAKEN", AccountEmails.EMAIL_TAKEN);
+        } catch (IdentityProviderException unavailable) {
+            throw IdentityProblems.identityChangeUnavailable(unavailable);
+        }
+        teacher.setAccountId(id);
+        log.info("Invite for teacher {}: account {} created with an e-mail by {}", teacher.getId(), id, actor);
+        return email;
     }
 
     /** Newest first; optionally of one teacher. */

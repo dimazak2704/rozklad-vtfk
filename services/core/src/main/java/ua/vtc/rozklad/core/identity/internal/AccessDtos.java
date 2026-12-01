@@ -75,10 +75,18 @@ public final class AccessDtos {
             UUID teacherId) {
     }
 
-    /** {@code PATCH /api/admin/access/{accountId}}: absent fields stay as they are. */
+    /**
+     * {@code PATCH /api/admin/access/{accountId}}: absent fields stay as they are. {@code email} sets the address
+     * letters go to (it cannot be cleared; an account that signs in with Google keeps Google's address).
+     */
     public record UpdateRequest(
             Set<@Pattern(regexp = "ADMIN|TEACHER", message = "Невідома роль") String> roles,
             @Size(min = 1, max = 200, message = "Ім'я — від 1 до 200 символів") String displayName,
-            UUID teacherId) {
+            UUID teacherId,
+            @Email(message = "Перевірте адресу e-mail") @Size(max = 254, message = "E-mail задовгий") String email) {
+
+        public UpdateRequest(Set<String> roles, String displayName, UUID teacherId) {
+            this(roles, displayName, teacherId, null);
+        }
     }
 }

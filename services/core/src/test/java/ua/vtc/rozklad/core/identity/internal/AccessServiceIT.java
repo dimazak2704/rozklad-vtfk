@@ -84,8 +84,10 @@ class AccessServiceIT {
     void setUp() throws Exception {
         MockMvc mvc = ApiTestSupport.mockMvc(context);
         invites = new InviteService(inviteRepository, teacherRepository, catalog, auth,
-                new IdentityProperties(Duration.ofDays(7), Duration.ofHours(24)), appProperties, clock);
-        access = new AccessService(auth, teacherRepository, invites, new AccountLinkLocks(jdbc), clock);
+                new IdentityProperties(Duration.ofDays(7), Duration.ofHours(24)), appProperties,
+                new AccountEmails(auth), new AccountLinkLocks(jdbc), clock);
+        access = new AccessService(auth, teacherRepository, invites, new AccountLinkLocks(jdbc),
+                new AccountEmails(auth), clock);
         admin = new CurrentUser(auth.usableAdmin("admin"), "admin", Set.of("ADMIN"));
         teacher = id(mvc.perform(post("/api/admin/teachers").with(TestJwts.admin())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -286,6 +288,62 @@ class AccessServiceIT {
                 .extracting(e -> ((ErrorResponseException) e).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThatThrownBy(() -> tx(() -> access.grant(new GrantRequest("x@vtc.vn.ua", "X", Set.of("ADMIN"), null),
                 "admin"))).isInstanceOf(ErrorResponseException.class);
+    }
+
+    @Test
+    void anInviteWithAnEmailGivesTheTeacherAnAccountThatGetsLettersAndTheInviteCompletesIt() {
+        var created = tx(() -> invites.create(teacher, " Krentsin@VTC.vn.ua ", "admin"));
+        assertThat(created.email()).isEqualTo("krentsin@vtc.vn.ua");
+        UUID accountId = teacherRepository.findById(teacher).orElseThrow().getAccountId();
+        assertThat(accountId).as("linked before the invite is used").isNotNull();
+        assertThat(auth.user(accountId).orElseThrow().email()).isEqualTo("krentsin@vtc.vn.ua");
+        assertThat(auth.user(accountId).orElseThrow().password()).isNull();
+
+        tx(() -> invites.accept(token(created.url()), "krentsin", PASSWORD));
+
+        var account = auth.user(accountId).orElseThrow();
+        assertThat(account.username()).isEqualTo("krentsin");
+        assertThat(account.email()).as("the address stays").isEqualTo("krentsin@vtc.vn.ua");
+        assertThat(account.roles()).contains("TEACHER");
+        assertThat(auth.count()).as("one account, not a second one").isEqualTo(2);
+    }
+
+    @Test
+    void anInviteWithAnEmailUpdatesAnExistingAccountAndRefusesATakenAddress() {
+        tx(() -> invites.create(teacher, "admin"));
+        String invite = token(tx(() -> invites.create(teacher, "admin")).url());
+        tx(() -> invites.accept(invite, "krentsin", PASSWORD));
+        UUID accountId = teacherRepository.findById(teacher).orElseThrow().getAccountId();
+        assertThat(auth.user(accountId).orElseThrow().email()).as("an invite without an address").isNull();
+
+        assertThat(tx(() -> invites.create(teacher, "krentsin@vtc.vn.ua", "admin")).email())
+                .isEqualTo("krentsin@vtc.vn.ua");
+        assertThat(auth.user(accountId).orElseThrow().email()).isEqualTo("krentsin@vtc.vn.ua");
+
+        auth.grantedByEmail("dispatcher@vtc.vn.ua", Set.of("ADMIN"));
+        assertConflict(() -> tx(() -> invites.create(teacher, "dispatcher@vtc.vn.ua", "admin")), "EMAIL_TAKEN");
+    }
+
+    @Test
+    void anAdminSetsTheEmailOfAnAccountButNotOverGoogle() {
+        String invite = token(tx(() -> invites.create(teacher, "admin")).url());
+        tx(() -> invites.accept(invite, "krentsin", PASSWORD));
+        UUID accountId = teacherRepository.findById(teacher).orElseThrow().getAccountId();
+
+        AccessDto changed = tx(() -> access.update(accountId,
+                new UpdateRequest(null, null, null, "Krentsin@vtc.vn.ua"), "admin"));
+        assertThat(changed.email()).isEqualTo("krentsin@vtc.vn.ua");
+        assertThat(changed.teacher().id()).as("the link stays").isEqualTo(teacher);
+
+        assertThatThrownBy(() -> tx(() -> access.update(accountId, new UpdateRequest(null, null, null, "  "),
+                "admin"))).isInstanceOf(FieldValidationException.class);
+        UUID other = auth.grantedByEmail("other@vtc.vn.ua", Set.of("ADMIN"));
+        assertConflict(() -> tx(() -> access.update(accountId, new UpdateRequest(null, null, null,
+                "other@vtc.vn.ua"), "admin")), "EMAIL_TAKEN");
+
+        auth.linkGoogle(other);
+        assertConflict(() -> tx(() -> access.update(other, new UpdateRequest(null, null, null, "new@vtc.vn.ua"),
+                "admin")), "EMAIL_FROM_GOOGLE");
     }
 
     private GrantRequest teacherGrant(String email) {

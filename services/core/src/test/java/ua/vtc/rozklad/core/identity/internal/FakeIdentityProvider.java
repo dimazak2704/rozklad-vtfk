@@ -176,6 +176,17 @@ public class FakeIdentityProvider implements IdentityProvider {
     }
 
     @Override
+    public void setEmail(UUID userId, String email) {
+        ensureUp();
+        User user = require(userId);
+        findUserByEmail(email).filter(other -> !other.id().equals(userId)).ifPresent(other -> {
+            throw new EmailTakenException(email);
+        });
+        users.put(userId, new User(userId, user.username(), email, user.displayName(), user.password(),
+                user.enabled(), user.disabledReason(), user.roles(), user.googleLinked()));
+    }
+
+    @Override
     public void grantRole(UUID userId, String role) {
         ensureUp();
         require(userId).roles().add(role);

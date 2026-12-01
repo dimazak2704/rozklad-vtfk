@@ -50,8 +50,8 @@ class InviteServiceTest {
     private final TeacherRepository teachers = mock(TeacherRepository.class);
     private final FakeIdentityProvider auth = new FakeIdentityProvider();
     private final InviteService service = new InviteService(invites, teachers, mock(CatalogQueries.class), auth,
-            PROPERTIES, new AppProperties(URI.create("http://localhost:5180")),
-            Clock.fixed(NOW, ZoneId.of("Europe/Kyiv")));
+            PROPERTIES, new AppProperties(URI.create("http://localhost:5180")), new AccountEmails(auth),
+            mock(AccountLinkLocks.class), Clock.fixed(NOW, ZoneId.of("Europe/Kyiv")));
 
     private Teacher teacher;
 
@@ -320,8 +320,8 @@ class InviteServiceTest {
             }
         };
         InviteService withRace = new InviteService(invites, teachers, mock(CatalogQueries.class), racing,
-                PROPERTIES, new AppProperties(URI.create("http://localhost:5180")),
-                Clock.fixed(NOW, ZoneId.of("Europe/Kyiv")));
+                PROPERTIES, new AppProperties(URI.create("http://localhost:5180")), new AccountEmails(racing),
+                mock(AccountLinkLocks.class), Clock.fixed(NOW, ZoneId.of("Europe/Kyiv")));
 
         assertThatThrownBy(() -> withRace.accept(token, "krentsin", "secret-password"))
                 .isInstanceOf(IdentityProblems.AccessRevokedException.class);

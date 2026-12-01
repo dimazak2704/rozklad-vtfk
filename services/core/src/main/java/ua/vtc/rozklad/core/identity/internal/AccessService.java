@@ -59,14 +59,16 @@ public class AccessService {
     private final TeacherRepository teachers;
     private final InviteService invites;
     private final AccountLinkLocks locks;
+    private final AccountEmails emails;
     private final Clock clock;
 
     AccessService(IdentityProvider identityProvider, TeacherRepository teachers, InviteService invites,
-                  AccountLinkLocks locks, Clock clock) {
+                  AccountLinkLocks locks, AccountEmails emails, Clock clock) {
         this.identityProvider = identityProvider;
         this.teachers = teachers;
         this.invites = invites;
         this.locks = locks;
+        this.emails = emails;
         this.clock = StandClock.real(clock); // expiry follows real time, not the stand time
     }
 
@@ -131,10 +133,14 @@ public class AccessService {
         return AccessDto.of(account, teacher);
     }
 
-    /** Changes roles, the name and the linked teacher; removing TEACHER also removes the teacher link. */
+    /**
+     * Changes roles, the name, the e-mail and the linked teacher; removing TEACHER also removes the teacher link.
+     * The e-mail is checked first, so a refused address changes nothing else.
+     */
     @Transactional
     public AccessDto update(UUID accountId, UpdateRequest request, String actor) {
         Account account = account(accountId);
+        String email = AccountEmails.normalize(request.email());
         Optional<Teacher> linked = teachers.findByAccountId(accountId);
         Set<String> roles = request.roles() == null ? account.roles() : Set.copyOf(request.roles());
         if (roles.isEmpty()) {
@@ -153,6 +159,9 @@ public class AccessService {
             if (!accountId.equals(teacher.getAccountId())) {
                 requireUnlinked(teacher);
             }
+        }
+        if (emails.set(account, email)) {
+            log.info("E-mail of account {} changed by {}", accountId, actor);
         }
         if (!roles.equals(account.roles())) {
             mutate(() -> identityProvider.setRoles(accountId, roles));

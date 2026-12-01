@@ -166,6 +166,11 @@ class AuthServiceIdentityProvider implements IdentityProvider {
     }
 
     @Override
+    public void setEmail(UUID userId, String email) {
+        patch(userId, Map.of("email", email), email);
+    }
+
+    @Override
     public void setDisplayName(UUID userId, String displayName) {
         patch(userId, Map.of("displayName", displayName), userId.toString());
     }
