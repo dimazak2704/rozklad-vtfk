@@ -6,6 +6,7 @@ import type { MeDto, MyBindingDto } from '@/api/types';
 import { TelegramConnect } from '@/components/teacher/TelegramConnect';
 import { notify } from '@/components/ui';
 import { ConfirmDialogHost } from '@/components/ui/ConfirmDialogHost';
+import { setMockTelegram } from '@/mocks/features';
 import { teacherNamed } from '@/mocks/fixtures';
 import { apiPath, problem } from '@/mocks/kit';
 import { server } from '@/mocks/server';
@@ -28,11 +29,31 @@ function renderPage() {
 beforeEach(() => resetMockStores());
 afterEach(() => vi.restoreAllMocks());
 
+describe('сторінка «Сповіщення» без бота (курсова)', () => {
+  it('лише пошта: колонки Telegram немає, про бота ані слова, привʼязку не питаємо', async () => {
+    const asked = vi.fn();
+    server.use(
+      http.get(apiPath('/notify/bindings/me'), () => {
+        asked();
+        return HttpResponse.json({});
+      }),
+    );
+    renderPage();
+    expect(await screen.findByRole('heading', { name: 'Пошта' })).toBeInTheDocument();
+    expect(await screen.findByRole('switch', { name: 'Нова заміна' }, WAIT)).toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Telegram' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Telegram/)).not.toBeInTheDocument();
+    expect(asked).not.toHaveBeenCalled();
+  });
+});
+
 describe('сторінка «Сповіщення»', () => {
+  beforeEach(() => setMockTelegram(true));
+
   it('дві частини: пошта й Telegram; видно, чий Telegram привʼязано', async () => {
     renderPage();
     expect(await screen.findByRole('heading', { name: 'Пошта' })).toBeInTheDocument();
-    const telegram = screen.getByRole('complementary', { name: 'Telegram' });
+    const telegram = await screen.findByRole('complementary', { name: 'Telegram' }, WAIT);
     expect(await within(telegram).findByText(ACCOUNT_LINE, {}, WAIT)).toBeInTheDocument();
     expect(within(telegram).getByText(/^Чат/)).toHaveTextContent(/^Чат •••\d{4}$/);
     expect(within(telegram).getByRole('button', { name: 'Відвʼязати' })).toBeInTheDocument();
@@ -115,13 +136,15 @@ describe('сторінка «Сповіщення»', () => {
     const me: MeDto = { userId: 'u-1', username: 'dispatcher', roles: ['ADMIN'], teacher: null };
     server.use(http.get(apiPath('/me'), () => HttpResponse.json(me)));
     renderPage();
-    const telegram = screen.getByRole('complementary', { name: 'Telegram' });
+    const telegram = await screen.findByRole('complementary', { name: 'Telegram' }, WAIT);
     expect(await within(telegram).findByText(/Ваш обліковий запис з викладачем не повʼязаний/, {}, WAIT)).toBeInTheDocument();
     expect(within(telegram).queryByRole('button')).not.toBeInTheDocument();
   });
 });
 
 describe('Telegram на «Мій розклад»', () => {
+  beforeEach(() => setMockTelegram(true));
+
   it('без allowUnlink — лише стан, без «Відвʼязати»', async () => {
     renderWithProviders(<TelegramConnect teacherId={teacherNamed('Кренцін').id} />);
     expect(await screen.findByRole('status', {}, WAIT)).toHaveTextContent(/Telegram підключено/);

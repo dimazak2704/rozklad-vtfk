@@ -195,8 +195,8 @@ export function useNewChangeForm({ open, date, semester, prefill, onCreated, onO
       const group = groups.data?.find((g) => g.id === created.group.id)?.code ?? created.group.code;
       const label = newChangeLabel(state.mode, group, { from: created.pairFrom, to: created.pairTo }, formatShortWeekdayDate(created.date));
       track({
-        label: created.status === 'PENDING_CONFIRMATION' ? `${label}: надіслано прохання в Telegram` : label,
-        note: created.status === 'PENDING_CONFIRMATION' ? 'Якщо скасувати, бот повідомить викладача про скасування.' : undefined,
+        label: created.status === 'PENDING_CONFIRMATION' ? `${label}: надіслано прохання` : label,
+        note: created.status === 'PENDING_CONFIRMATION' ? 'Якщо скасувати, викладач отримає повідомлення про скасування.' : undefined,
         invalidate: [qk.admin.all],
         undo: () => cancel.mutateAsync(created.id),
       });

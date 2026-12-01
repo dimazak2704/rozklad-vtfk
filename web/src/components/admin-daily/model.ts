@@ -164,8 +164,9 @@ export function teacherAnswered(from: ChangeStatus | null, to: ChangeStatus, mod
 }
 
 /**
- * Тост диспетчеру про відповідь викладача в Telegram. Відмова від зміни без відсутності (додаткова пара, ручна
- * заміна) — інша дорога: варіантів сервера там немає, зміна чекає в «Інших змінах» на іншого викладача.
+ * Тост диспетчеру про відповідь викладача (з кабінету чи з Telegram — однаково). Відмова від зміни без
+ * відсутності (додаткова пара, ручна заміна) — інша дорога: варіантів сервера там немає, зміна чекає в «Інших
+ * змінах» на іншого викладача.
  */
 export function answerToast(
   change: Pick<ChangeDto, 'status' | 'teacherAnswer' | 'approvalMode' | 'absenceId' | 'pairFrom'> & { group: Pick<ChangeDto['group'], 'code'> },
@@ -178,7 +179,7 @@ export function answerToast(
   }
   if (change.status === 'DECLINED') return { tone: 'warning', text: `${teacher} відмовився (${where}) — оберіть інший варіант` };
   if (change.approvalMode === 'NOTIFY') return { tone: 'info', text: `${teacher}: «Добре» (${where})` };
-  return { tone: 'success', text: `Підтверджено в Telegram: ${teacher} (${where})` };
+  return { tone: 'success', text: `${teacher} підтвердив заміну (${where})` };
 }
 
 /**
@@ -421,7 +422,7 @@ export function rowChips(option: ChangeOption, name: TeacherLabel = gridTeacherN
   return chips;
 }
 
-/** Чи призначає варіант викладача (тоді в режимі «з підтвердженням» йому йде прохання в Telegram). */
+/** Чи призначає варіант викладача (тоді в режимі «з підтвердженням» йому йде прохання підтвердити). */
 export function assignsTeacher(option: Pick<ChangeOption, 'kind' | 'teacher'>): boolean {
   return option.kind !== 'CANCEL' && option.teacher !== null;
 }
@@ -527,7 +528,7 @@ export function planSummary(choices: readonly PlanChoice[], approvalMode: string
   if (teachers.length > 0) {
     lines.push(
       approvalMode === 'CONFIRM'
-        ? `${countLabel(teachers.length, REQUEST_FORMS)} в Telegram: ${teachers.join(', ')}`
+        ? `${countLabel(teachers.length, REQUEST_FORMS)} на підтвердження: ${teachers.join(', ')}`
         : `Призначимо: ${teachers.join(', ')}`,
     );
   }
@@ -598,17 +599,17 @@ export function buildFeed(
         text = `Призначено: ${who}${changeLine(change)}`;
       } else if (entry.to === 'PENDING_CONFIRMATION' && entry.from === 'PENDING_CONFIRMATION') {
         kind = 'reminder';
-        text = `Нагадування в Telegram: ${who}${changeLine(change)}`;
+        text = `Нагадування: ${who}${changeLine(change)}`;
       } else if (entry.to === 'PENDING_CONFIRMATION') {
         kind = 'request';
-        text = `Прохання в Telegram: ${who}${changeLine(change)}`;
+        text = `Прохання підтвердити: ${who}${changeLine(change)}`;
       } else if (entry.to === 'CONFIRMED') {
         kind = 'confirmed';
         text =
           change.kind === 'CANCEL'
             ? `Пари не буде: ${changeLine(change)}`
             : change.new.teacher && entry.actor === change.new.teacher.shortName
-              ? `Підтверджено в Telegram: ${who}${changeLine(change)}`
+              ? `Підтверджено викладачем: ${who}${changeLine(change)}`
               : `Підтверджено: ${who}${changeLine(change)}`;
       } else if (entry.to === 'DECLINED') {
         kind = 'declined';

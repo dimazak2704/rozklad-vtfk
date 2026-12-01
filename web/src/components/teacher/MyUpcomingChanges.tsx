@@ -1,4 +1,5 @@
 import { useMyChanges } from '@/api/me';
+import { useTelegramEnabled } from '@/api/meta';
 import type { BadgeTone } from '@/components/ui';
 import { ErrorState, Skeleton, TruncatedText } from '@/components/ui';
 import { cn } from '@/lib/cn';
@@ -19,6 +20,7 @@ const TONE_TEXT: Partial<Record<BadgeTone, string>> = {
  */
 export function MyUpcomingChanges() {
   const changes = useMyChanges();
+  const telegram = useTelegramEnabled();
   const today = todayInKyiv();
   const all = changes.data ?? [];
   const upcoming = all
@@ -42,7 +44,7 @@ export function MyUpcomingChanges() {
     if (waiting > 0) return null;
     body = (
       <p className="text-ui text-secondary">
-        Нових запитів на заміну немає. Коли диспетчер попросить вас замінити колегу, запит зʼявиться вгорі цієї сторінки й у Telegram.
+        Нових запитів на заміну немає. Коли диспетчер попросить вас замінити колегу, запит зʼявиться вгорі цієї сторінки й {telegram ? 'у Telegram' : 'прийде листом'}.
       </p>
     );
   } else {

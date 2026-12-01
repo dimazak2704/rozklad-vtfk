@@ -40,7 +40,7 @@ export function decidedMessage(created: ChangeDto, where: string, name: TeacherL
   if (created.kind === 'CANCEL') return `Знято пару — ${where}`;
   const who = created.new.teacher ? name(created.new.teacher) : (created.new.discipline?.shortName ?? 'зміну');
   const what = created.kind === 'MERGE_SUBGROUPS' ? `${who} на обидві підгрупи` : who;
-  if (created.status === 'PENDING_CONFIRMATION') return `Надіслано прохання в Telegram: ${what} — ${where}`;
+  if (created.status === 'PENDING_CONFIRMATION') return `Надіслано прохання: ${what} — ${where}`;
   if (created.kind === 'SWAP') return `Перенесено пару — ${where}`;
   return `Призначено ${what} — ${where}`;
 }
@@ -48,7 +48,7 @@ export function decidedMessage(created: ChangeDto, where: string, name: TeacherL
 /** Хто вже дізнався про рішення поза системою: тоді скасування теж піде йому повідомленням. */
 function sideEffect(created: readonly ChangeDto[]): string | undefined {
   const told = created.some((c) => c.status === 'PENDING_CONFIRMATION' || c.status === 'CONFIRMED' || c.approvalMode === 'NOTIFY');
-  return told ? 'Якщо скасувати, бот повідомить викладача про скасування.' : undefined;
+  return told ? 'Якщо скасувати, викладач отримає повідомлення про скасування.' : undefined;
 }
 
 /** Чому рішення вже не скасувати з журналу: зміна пішла далі, ніж була після рішення. */
@@ -211,7 +211,7 @@ export function useDecisionActions() {
         const created = await createBatch.mutateAsync({ changes: bodies as CreateChangeRequest[] });
         const pending = created.filter((c) => c.status === 'PENDING_CONFIRMATION').length;
         const decided = countLabel(created.length, DECISION_FORMS);
-        const message = pending > 0 ? `Застосовано план: ${decided}, прохань у Telegram — ${pending}` : `Застосовано план: ${decided}`;
+        const message = pending > 0 ? `Застосовано план: ${decided}, надіслано прохань: ${pending}` : `Застосовано план: ${decided}`;
         offerUndo(message, created);
         return true;
       } catch (error) {
@@ -235,8 +235,8 @@ export function useDecisionActions() {
           await resend.mutateAsync(change.id);
           notify.success(`Нагадування надіслано: ${change.new.teacher ? name(change.new.teacher) : 'викладачу'}`);
           trackFinal(
-            `Надіслано нагадування в Telegram: ${change.new.teacher ? name(change.new.teacher) : 'викладачу'}`,
-            'Повідомлення в Telegram не відкликається',
+            `Надіслано нагадування: ${change.new.teacher ? name(change.new.teacher) : 'викладачу'}`,
+            'Надіслане нагадування не відкликається',
           );
         } else {
           await confirmChange.mutateAsync(change.id);
@@ -259,7 +259,7 @@ export function useDecisionActions() {
         title: 'Скасувати рішення?',
         description:
           change.status === 'PENDING_CONFIRMATION' || change.status === 'CONFIRMED'
-            ? 'Пара знову чекатиме рішення. Якщо викладачу вже надіслали запит, бот повідомить про скасування.'
+            ? 'Пара знову чекатиме рішення. Якщо викладачу вже надіслали запит, він отримає повідомлення про скасування.'
             : 'Пара знову чекатиме рішення.',
         objectName: `${lessonLabel(entry)}${teacher ? ` — ${teacher}` : ''}`,
         confirmLabel: 'Скасувати рішення',

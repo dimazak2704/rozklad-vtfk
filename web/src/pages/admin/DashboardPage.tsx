@@ -227,7 +227,7 @@ export default function DashboardPage() {
       {weekend ? (
         <EmptyState
           title={`${formatWeekdayDate(date)} — вихідний, пар немає.`}
-          description="Відсутності, повідомлені через бота, уже чекають на найближчий навчальний день."
+          description="Відсутності, повідомлені заздалегідь, уже чекають на найближчий навчальний день."
           action={
             <Button variant="secondary" onClick={() => setDate(nextStudyDay)}>
               До {formatWeekdayDateAfterDo(nextStudyDay)}

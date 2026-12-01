@@ -5,7 +5,8 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { usePublicSearch } from '@/api/meta';
 import type { EntityType } from '@/api/types';
-import { ACTIVE_ROUTES, paths, type AppRoute, type LayoutKind } from '@/app/routes';
+import { ACTIVE_ROUTES, paths, routeAvailable, type AppRoute, type LayoutKind } from '@/app/routes';
+import { useRouteFeatures } from '@/app/useRouteFeatures';
 import { useCurrentUser } from '@/auth/useCurrentUser';
 import { routeForPath } from '@/hooks/useBackLink';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
@@ -133,6 +134,7 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
     action();
   };
 
+  const features = useRouteFeatures();
   const trimmed = query.trim();
   const codes = useMemo(() => groupCodeVariants(trimmed), [trimmed]);
   const results = search.data ?? [];
@@ -141,7 +143,9 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
   const directCodes = codes.filter((code) => !resultCodes.has(code) && (isFullGroupCode(code) || search.isError));
 
   const pages = useMemo(() => {
-    const available = ACTIVE_ROUTES.filter((route) => route.nav && (!route.roles || hasRole(...route.roles)));
+    const available = ACTIVE_ROUTES.filter(
+      (route) => route.nav && (!route.roles || hasRole(...route.roles)) && routeAvailable(route, features),
+    );
     const rank = LAYOUT_RANK[layout];
     const ordered = [...available].sort((a, b) => rank[a.layout] - rank[b.layout] || (a.nav?.order ?? 0) - (b.nav?.order ?? 0));
     if (trimmed) {
@@ -149,7 +153,7 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
     }
     // без запиту — спершу розділ, у якому людина: у панелі диспетчера це всі її розділи, далі решта
     return ordered.slice(0, layout === 'admin' ? 20 : 8);
-  }, [trimmed, hasRole, layout]);
+  }, [trimmed, hasRole, layout, features]);
   const actions = useMemo(
     () => fuzzyFilter(Object.values(commands), trimmed, (c) => [c.label, c.group, ...(c.keywords ?? [])]),
     [commands, trimmed],

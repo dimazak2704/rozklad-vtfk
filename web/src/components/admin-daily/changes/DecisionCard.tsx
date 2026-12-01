@@ -2,6 +2,7 @@ import { BellRing, CircleCheck, FileText, PencilLine, Undo2 } from 'lucide-react
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useUpdateChange } from '@/api/admin-daily';
+import { useTelegramStatus } from '@/api/meta';
 import { useBindings, useBotStatus } from '@/api/telegram';
 import { isApiError, STALE_DATA_MESSAGE } from '@/api/errors';
 import type { ChangeDto, IsoTime, ReasonCode } from '@/api/types';
@@ -77,19 +78,27 @@ interface DecisionCardProps {
   onCancel: () => void;
 }
 
+type RequestDelivery = 'sent' | 'cabinet' | 'noTelegram' | 'botOff' | 'unknown';
+
 /**
- * Чи міг запит на підтвердження дійти до замінника: notification надсилає його лише викладачеві з
- * привʼязаним Telegram і лише коли бот працює (інакше пише тільки в чат диспетчерів). `unknown` —
- * дані ще вантажаться або недоступні: тоді показуємо звичайне очікування.
+ * Чи міг запит на підтвердження дійти до замінника. Без бота (курсова) запит лежить у кабінеті викладача
+ * й іде листом — `cabinet`, нагадати можна завжди. З ботом notification надсилає його лише викладачеві з
+ * привʼязаним Telegram і лише коли бот працює (інакше пише тільки в чат диспетчерів). `unknown` — дані ще
+ * вантажаться або недоступні: тоді показуємо звичайне очікування.
  */
-function useRequestDelivery(teacherId: string | undefined, enabled: boolean): 'sent' | 'noTelegram' | 'botOff' | 'unknown' {
-  const bindings = useBindings();
-  const bot = useBotStatus();
-  if (!enabled || !teacherId) return 'unknown';
+function useRequestDelivery(teacherId: string | undefined, enabled: boolean): RequestDelivery {
+  const telegram = useTelegramStatus();
+  const bindings = useBindings({ enabled: telegram === true });
+  const bot = useBotStatus({ enabled: telegram === true });
+  if (!enabled || !teacherId || telegram === undefined) return 'unknown';
+  if (!telegram) return 'cabinet';
   if (bot.data && !bot.data.connected) return 'botOff';
   if (!bindings.data) return 'unknown';
   return bindings.data.some((binding) => binding.type === 'TEACHER' && binding.teacherId === teacherId) ? 'sent' : 'noTelegram';
 }
+
+/** Де чекаємо відповіді: канал називаємо лише тоді, коли знаємо його напевно. */
+const CHANNEL: Record<RequestDelivery, string> = { sent: ' в Telegram', cabinet: ' в кабінеті', noTelegram: '', botOff: '', unknown: '' };
 
 /** «СТП · Кренцін М. Д.» — сторона зміни без висячих розділювачів. */
 function side(part: ChangeDto['original'], name: TeacherLabel): string {
@@ -153,7 +162,7 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
   } else if (pending) {
     sentence = pending.overdue
       ? { tone: 'alert', text: `${substitute} не відповідає: строк минув (${pending.label}). Нагадайте або підтвердьте, якщо домовилися телефоном.` }
-      : { tone: 'plain', text: `Чекаємо відповіді в Telegram — ${pending.label}.` };
+      : { tone: 'plain', text: `Чекаємо відповіді${CHANNEL[delivery]} — ${pending.label}.` };
   } else if (state === 'declined') {
     sentence = { tone: 'plain', text: 'Оберіть інший варіант нижче або надішліть прохання ще раз.' };
   } else if (answer === 'waiting' && (state === 'confirmed' || state === 'applied')) {
@@ -164,7 +173,9 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
           ? `${substitute} не підключив Telegram — повідомте про заміну самі.`
           : delivery === 'botOff'
             ? 'Telegram-бот зараз вимкнений — повідомте викладача про заміну самі.'
-            : `${substitute} отримує повідомлення в Telegram. Якщо не зможе, ви побачите це тут.`,
+            : delivery === 'cabinet'
+              ? `${substitute} бачить заміну в кабінеті й отримує лист. Якщо не зможе, ви побачите це тут.`
+              : `${substitute} отримує повідомлення${CHANNEL[delivery]}. Якщо не зможе, ви побачите це тут.`,
     };
   } else if (answer === 'ok') {
     sentence = {
@@ -260,7 +271,7 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
         <div className="flex flex-wrap gap-2">
           {state === 'pending' && canAsk ? (
             <Button size="sm" variant="secondary" loading={busy === 'resend'} disabled={busy !== null} onClick={onResend} iconStart={<BellRing aria-hidden="true" className="size-4" />}>
-              Нагадати в Telegram
+              {delivery === 'sent' ? 'Нагадати в Telegram' : 'Нагадати'}
             </Button>
           ) : null}
           {state === 'pending' ? (

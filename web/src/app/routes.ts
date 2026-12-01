@@ -37,6 +37,10 @@ import type { Role } from '@/api/types';
 
 export type LayoutKind = 'public' | 'teacher' | 'admin' | 'bare';
 
+/** Можливості сервера, від яких залежить маршрут (`features` у /api/public/meta). */
+export type RouteFeature = 'telegram';
+export type RouteFeatures = Readonly<Record<RouteFeature, boolean>>;
+
 export interface NavMeta {
   /** Підпис у меню (може бути коротшим за заголовок сторінки). */
   label: string;
@@ -79,6 +83,11 @@ export interface AppRoute {
   parent?: string;
   /** Лише в `npm run dev`. */
   devOnly?: boolean;
+  /**
+   * Сторінка існує лише тоді, коли сервер має цю можливість (`features` у /api/public/meta): інакше її немає в
+   * меню й палітрі, а пряма адреса показує «Такої сторінки немає».
+   */
+  feature?: RouteFeature;
   /**
    * Сторінка адмінки читає робочу дату (`?date=`): лише тоді у верхній панелі є «Сьогодні | Завтра» і ‹ дата ›.
    * На довідниках, налаштуваннях чи навантаженні дата нічого не змінює, тож її там немає.
@@ -150,11 +159,11 @@ export const ROUTES: readonly AppRoute[] = [
     parent: 'home',
     path: '/about',
     title: 'Про систему',
-    description: 'Що вміє система, як читати розклад і як підписатися на Telegram-бота.',
+    description: 'Що вміє система, як читати розклад і як увійти викладачам.',
     layout: 'public',
     page: () => import('@/pages/public/AboutPage'),
     // у шапці лише три розділи; «Про систему» — у підвалі й палітрі команд
-    nav: { label: 'Про систему', icon: Info, order: 4, keywords: ['бот', 'telegram'] },
+    nav: { label: 'Про систему', icon: Info, order: 4, keywords: ['довідка', 'як читати'] },
   },
   {
     id: 'invite',
@@ -198,7 +207,7 @@ export const ROUTES: readonly AppRoute[] = [
     id: 'me',
     path: '/me',
     title: 'Мій розклад',
-    description: 'Мій день і тиждень, заміни на підтвердження, повідомлення про відсутність, Telegram.',
+    description: 'Мій день і тиждень, заміни на підтвердження, повідомлення про відсутність.',
     layout: 'teacher',
     roles: TEACHER_ROLES,
     page: () => import('@/pages/teacher/MyDayPage'),
@@ -436,6 +445,8 @@ export const ROUTES: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/TelegramPage'),
+    // бот вимкнений (курсова) — сторінки немає: ні в меню й палітрі, ні за прямою адресою
+    feature: 'telegram',
     nav: { label: 'Telegram', icon: Send, section: 'Планування', order: 16, keywords: ['бот', 'розсилка'] },
   },
   {
@@ -503,6 +514,11 @@ export function navFor(layout: LayoutKind): Array<AppRoute & { nav: NavMeta }> {
   return ACTIVE_ROUTES.filter((route): route is AppRoute & { nav: NavMeta } => route.layout === layout && route.nav !== undefined).sort(
     (a, b) => a.nav.order - b.nav.order,
   );
+}
+
+/** Чи є маршрут на цьому сервері: без `feature` — завжди. */
+export function routeAvailable(route: AppRoute, features: RouteFeatures): boolean {
+  return !route.feature || features[route.feature];
 }
 
 export function routeById(id: string): AppRoute | undefined {

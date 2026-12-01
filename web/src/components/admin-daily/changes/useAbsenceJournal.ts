@@ -91,7 +91,7 @@ export function useAbsenceJournal({ onAbsenceCancelled }: { onAbsenceCancelled: 
       description: declined
         ? 'Викладач уже відмовився, тож у розкладі групи цієї зміни немає. Її просто приберемо зі списку — нікому нічого не надішлемо.'
         : change.status === 'PENDING_CONFIRMATION' || change.status === 'CONFIRMED'
-          ? 'Розклад групи повернеться як був. Якщо викладачу вже надіслали запит, бот повідомить про скасування.'
+          ? 'Розклад групи повернеться як був. Якщо викладачу вже надіслали запит, він отримає повідомлення про скасування.'
           : 'Розклад групи повернеться як був.',
       objectName: `${standaloneHeading(change, true)} — ${decisionSummary(change, name)}`,
       confirmLabel: declined ? 'Прибрати' : 'Скасувати зміну',

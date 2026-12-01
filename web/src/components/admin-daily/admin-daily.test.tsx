@@ -305,13 +305,13 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     renderWithProviders(<Harness onAct={vi.fn()} onApplyPlan={onApplyPlan} planCount={2} />);
     await user.click(await screen.findByRole('button', { name: 'Запропонувати план дня' }));
     const dialog = await screen.findByRole('dialog', { name: 'План дня: Крисак Л.' });
-    expect(await within(dialog).findByText('2 прохання в Telegram: Непийвода, Балунь')).toBeInTheDocument();
+    expect(await within(dialog).findByText('2 прохання на підтвердження: Непийвода, Балунь')).toBeInTheDocument();
     expect(onApplyPlan).not.toHaveBeenCalled();
 
     // другу пару лишаємо без рішення — у підсумку й на кнопці одна
     await user.click(within(dialog).getByRole('combobox', { name: 'Рішення для 4 пари, 1М' }));
     await user.click(await screen.findByRole('option', { name: 'Не вирішувати зараз' }));
-    expect(within(dialog).getByText('1 прохання в Telegram: Непийвода')).toBeInTheDocument();
+    expect(within(dialog).getByText('1 прохання на підтвердження: Непийвода')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Надіслати всі (1)' }));
     expect(onApplyPlan).toHaveBeenCalledOnce();
     expect(onApplyPlan.mock.calls[0]?.[0].map((c) => c.option.title)).toEqual(['НДКС — Непийвода']);
