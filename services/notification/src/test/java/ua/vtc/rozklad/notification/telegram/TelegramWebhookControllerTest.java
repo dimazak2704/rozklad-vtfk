@@ -63,7 +63,7 @@ class TelegramWebhookControllerTest {
 
     private static TelegramWebhookController controller(Mode mode) {
         return new TelegramWebhookController(new TelegramProperties("123:token", "scheduler_vtfk_bot", null, mode,
-                SECRET, null, Access.BOUND_ONLY), null);
+                SECRET, null, Access.BOUND_ONLY, true), null);
     }
 
     /** A request whose content length is unknown, as with chunked transfer encoding. */

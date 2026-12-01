@@ -64,7 +64,7 @@ session a new id, and an ID token issued before it has a stale `sid` that RP-ini
 
 | Method & path | Response |
 |---|---|
-| `GET /api/public/meta` | `{collegeName, semester:{id,name,startsOn,endsOn}, today, weekNumber, parity, studyDay:bool, currentPair:{number,startsAt,endsAt,minutesLeft}?, nextPair?, bellProfile:{id,name}, nextStudyDay:{date,weekday,weekNumber,parity}?, publicHistoryFrom, now?, standTime?:true}`; `publicHistoryFrom` = today − `changesHistoryDays`, the same for every caller |
+| `GET /api/public/meta` | `{collegeName, semester:{id,name,startsOn,endsOn}, today, weekNumber, parity, studyDay:bool, currentPair:{number,startsAt,endsAt,minutesLeft}?, nextPair?, bellProfile:{id,name}, nextStudyDay:{date,weekday,weekNumber,parity}?, publicHistoryFrom, now?, standTime?:true, features:{telegram}}`; `publicHistoryFrom` = today − `changesHistoryDays`, the same for every caller; `features.telegram` = the Telegram bot runs (`TELEGRAM_ENABLED`, false in the coursework: hide every bot UI, e-mail and the cabinet are the channels; a response without `features` comes from an older core that had the bot) |
 | `GET /api/public/search?q=&limit=10` | `[{type: GROUP|TEACHER|ROOM, id, label, sublabel, url}]` (fuzzy, Latin/Cyrillic tolerant) |
 | `GET /api/public/groups` | `[{id, code, course, specialty:{letters,name}, department, shift}]` |
 | `GET /api/public/teachers` | `[{id, shortName, displayName, cycleCommission, fullName, firstName}]`; `fullName` («Кренцін Михайло Дмитрович») and `firstName` are `null` unless the setting `showTeacherFullNames` is on and the first name is known |
@@ -188,9 +188,12 @@ Accounting: `GET /api/admin/accounting?semesterId&groupId` → `[{group, discipl
 (groups with load, by course and code; weeks off theory are not planned, DOMAIN §9);
 `GET /api/admin/accounting/teachers?month=2026-10` → `[{teacher, substitutionsCount, substitutionsHours, missedCount}]`.
 
-Identity & settings: `POST /api/admin/invites {teacherId}` → `{token, url, expiresAt}`; `GET /api/admin/invites`;
+Identity & settings: `POST /api/admin/invites {teacherId, email?}` → `{token, url, expiresAt, email?}` (`email`: the teacher's
+address, set on his account at once, an account without a password is created if he has none; 409 `EMAIL_TAKEN` |
+`EMAIL_FROM_GOOGLE`, 422 `INVITE_NOT_FOR_ADMIN`, 400 `errors[email]`); `GET /api/admin/invites`;
 Access («Доступи», CHANGELOG-CONTRACTS «step 4»): `GET /api/admin/access?q&role&status` → `[AccessDto]`, `POST {email,
-displayName?, roles, teacherId?}` → 201, `PATCH /{accountId}`, `POST /{accountId}/revoke|restore|password-link`,
+displayName?, roles, teacherId?}` → 201, `PATCH /{accountId} {roles?, displayName?, teacherId?, email?}` (`email` sets the
+address letters go to; 409 `EMAIL_TAKEN` | `EMAIL_FROM_GOOGLE`, 400 `errors[email]`), `POST /{accountId}/revoke|restore|password-link`,
 `DELETE /{accountId}/google`;
 `GET/PUT/DELETE /api/admin/teachers/{id}/account` (`PUT {username}` links an existing account of the sign-in service → `{teacherId,
 teacherName, linked, userId, username, enabled}`; 422 `ACCOUNT_NOT_FOUND`/`ACCOUNT_DISABLED`, 409 taken, 503; `DELETE` → 204);
@@ -252,10 +255,10 @@ run); one apply step `calendar` → `POST /api/admin/import/calendar-periods` wi
 
 ## 6. Notification (role ADMIN unless stated)
 
-| `GET /api/notify/bot` | `{username, link, mode: POLLING|WEBHOOK, connected}` |
+| `GET /api/notify/bot` | `{username, link, mode: POLLING|WEBHOOK, connected}` (+ `problem`, `enabled`: false while the bot is switched off, `TELEGRAM_ENABLED`) |
 | `GET /api/notify/bindings` · `DELETE /api/notify/bindings/{id}` | `[{id, type: GROUP_CHAT|TEACHER|ADMIN_CHAT|SUBSCRIBER, chatId(masked), title, groupId?, teacherId?, createdAt}]` (+ `groupCode`, `digestEnabled`, `telegramAccount`) |
-| `PATCH /api/notify/bindings/{id}` `{digestEnabled}` (round 7) | 200 `BindingDto`; morning schedule at 07:30 for GROUP_CHAT/SUBSCRIBER only, else 422 `digest-not-supported`; 404 unknown; 400 `errors[digestEnabled]` |
-| `POST /api/notify/bindings/codes` `{type, groupId?, teacherId?}` (ADMIN; TEACHER may create own TEACHER code) | `{code, deepLink, expiresAt}`; TEACHER and ADMIN_CHAT codes expire in 15 min, others in 24 h |
+| `PATCH /api/notify/bindings/{id}` `{digestEnabled}` (round 7) | 200 `BindingDto`; morning schedule at 07:30 for GROUP_CHAT/SUBSCRIBER only, else 422 `digest-not-supported`; 404 unknown; 400 `errors[digestEnabled]`; 409 `TELEGRAM_DISABLED` while the bot is off |
+| `POST /api/notify/bindings/codes` `{type, groupId?, teacherId?}` (ADMIN; TEACHER may create own TEACHER code) | `{code, deepLink, expiresAt}`; TEACHER and ADMIN_CHAT codes expire in 15 min, others in 24 h; 409 `TELEGRAM_DISABLED` while the bot is off |
 | `GET /api/notify/bindings/me` (TEACHER, ADMIN with a linked teacher) | `{teacherId, teacherName, bound, binding?: BindingDto, botUsername, botLink}`; 422 `teacher-not-linked` |
 | `DELETE /api/notify/bindings/me` (TEACHER, ADMIN with a linked teacher) | 204: the caller's own TEACHER chat is unlinked (also when none); 422 `teacher-not-linked` |
 | `GET /api/notify/deliveries?orderId&status` | delivery log |

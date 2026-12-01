@@ -153,7 +153,12 @@ domain=$(ROZKLAD_ENV_FILE=$env_file env_get DOMAIN)
 email=$(ROZKLAD_ENV_FILE=$env_file env_get ACME_EMAIL)
 [[ -z $domain || $domain == *example.com ]] && todo+=("DOMAIN")
 [[ -z $email || $email == *@example.com ]] && todo+=("ACME_EMAIL")
-[[ -z $(ROZKLAD_ENV_FILE=$env_file env_get TELEGRAM_BOT_TOKEN) ]] && todo+=("TELEGRAM_BOT_TOKEN (optional)")
+# the bot is off in the coursework: its token is asked for only when TELEGRAM_ENABLED=true
+if [[ $(ROZKLAD_ENV_FILE=$env_file env_get TELEGRAM_ENABLED false) == true ]] \
+  && [[ -z $(ROZKLAD_ENV_FILE=$env_file env_get TELEGRAM_BOT_TOKEN) ]]; then
+  todo+=("TELEGRAM_BOT_TOKEN")
+fi
+[[ -z $(ROZKLAD_ENV_FILE=$env_file env_get MAIL_HOST) ]] && todo+=("MAIL_HOST and MAIL_* (letters are the push channel)")
 [[ -z $(ROZKLAD_ENV_FILE=$env_file env_get ANTHROPIC_API_KEY) ]] && todo+=("ANTHROPIC_API_KEY (optional)")
 if ((${#todo[@]})); then
   log "fill in by hand in $env_file: ${todo[*]}"

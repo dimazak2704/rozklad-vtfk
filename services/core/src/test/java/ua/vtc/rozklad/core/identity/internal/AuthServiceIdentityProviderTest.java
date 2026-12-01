@@ -27,9 +27,11 @@ import org.springframework.http.MediaType;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 import ua.vtc.rozklad.core.identity.internal.IdentityProvider.Account;
+import ua.vtc.rozklad.core.identity.internal.IdentityProvider.AccountChanges;
 import ua.vtc.rozklad.core.identity.internal.IdentityProvider.AccountRevokedException;
 import ua.vtc.rozklad.core.identity.internal.IdentityProvider.EmailTakenException;
 import ua.vtc.rozklad.core.identity.internal.IdentityProvider.IdentityProviderException;
@@ -240,6 +242,56 @@ class AuthServiceIdentityProviderTest {
                 .andRespond(withSuccess(account(true), MediaType.APPLICATION_JSON));
 
         provider.setDisplayName(ID, "Кренцін М. Д.");
+        server.verify();
+    }
+
+    @Test
+    void emailIsAPatchAndATakenAddressIsEmailTaken() {
+        server.expect(once(), requestTo(BASE + "/accounts/" + ID)).andExpect(method(HttpMethod.PATCH))
+                .andExpect(content().json("{\"email\":\"krentsin@vtc.vn.ua\"}", JsonCompareMode.STRICT))
+                .andRespond(withSuccess(account(true), MediaType.APPLICATION_JSON));
+        provider.setEmail(ID, "krentsin@vtc.vn.ua");
+        server.verify();
+
+        server.reset();
+        expectProblem(HttpMethod.PATCH, "/accounts/" + ID, 409, "email-taken", null);
+        assertThatThrownBy(() -> provider.setEmail(ID, "taken@vtc.vn.ua")).isInstanceOf(EmailTakenException.class);
+        server.verify();
+    }
+
+    @Test
+    void anAccountUpdateIsOnePatchOfTheChangedFields() {
+        server.expect(once(), requestTo(BASE + "/accounts/" + ID)).andExpect(method(HttpMethod.PATCH))
+                .andExpect(content().json("""
+                        {"email":"krentsin@vtc.vn.ua","roles":["TEACHER"],"displayName":"Кренцін М. Д."}""",
+                        JsonCompareMode.STRICT))
+                .andRespond(withSuccess(account(true), MediaType.APPLICATION_JSON));
+        provider.updateAccount(ID, new AccountChanges("krentsin@vtc.vn.ua", Set.of("TEACHER"), "Кренцін М. Д."));
+        server.verify();
+
+        server.reset();
+        server.expect(once(), requestTo(BASE + "/accounts/" + ID)).andExpect(method(HttpMethod.PATCH))
+                .andExpect(content().json("{\"roles\":[\"TEACHER\"]}", JsonCompareMode.STRICT))
+                .andRespond(withSuccess(account(true), MediaType.APPLICATION_JSON));
+        provider.updateAccount(ID, new AccountChanges(null, Set.of("TEACHER"), null));
+        server.verify();
+
+        server.reset();
+        provider.updateAccount(ID, new AccountChanges(null, null, null));
+        server.verify(); // nothing to change: no request
+    }
+
+    @Test
+    void anAccountUpdateMapsTheRulesOfAuth() {
+        expectProblem(HttpMethod.PATCH, "/accounts/" + ID, 409, "email-taken", null);
+        assertThatThrownBy(() -> provider.updateAccount(ID, new AccountChanges("taken@vtc.vn.ua", null, null)))
+                .isInstanceOf(EmailTakenException.class);
+        server.verify();
+
+        server.reset();
+        expectProblem(HttpMethod.PATCH, "/accounts/" + ID, 409, "last-admin", null);
+        assertThatThrownBy(() -> provider.updateAccount(ID, new AccountChanges("new@vtc.vn.ua", Set.of("TEACHER"),
+                null))).isInstanceOf(LastAdminException.class);
         server.verify();
     }
 

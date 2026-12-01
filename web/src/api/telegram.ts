@@ -28,18 +28,21 @@ export interface DeliveriesQuery {
 /** Найбільша сторінка журналу, яку віддає notification. */
 export const MAX_DELIVERIES_PAGE = 200;
 
-export function useBotStatus() {
+/** `enabled: false` — не питати зовсім (бот вимкнений на сервері, `useTelegramEnabled`). */
+export function useBotStatus({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: qk.notify.bot(),
     queryFn: ({ signal }) => api.get<BotStatusDto>('/notify/bot', undefined, { signal }),
     refetchInterval: 60_000,
+    enabled,
   });
 }
 
-export function useBindings() {
+export function useBindings({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: qk.notify.bindings(),
     queryFn: ({ signal }) => api.get<ChatBindingDto[]>('/notify/bindings', undefined, { signal }),
+    enabled,
   });
 }
 
@@ -61,10 +64,11 @@ export function useDeliveries(query: DeliveriesQuery, { keepPrevious = false }: 
  * Привʼязка Telegram самого викладача. Поки відкрито посилання для підключення (`waiting`), стан
  * перевіряється частіше: людина підключає бота на телефоні, а кабінет має це побачити сам.
  */
-export function useMyBinding({ waiting = false }: { waiting?: boolean } = {}) {
+export function useMyBinding({ waiting = false, enabled = true }: { waiting?: boolean; enabled?: boolean } = {}) {
   return useQuery({
     queryKey: qk.notify.myBinding(),
     queryFn: ({ signal }) => api.get<MyBindingDto>('/notify/bindings/me', undefined, { signal }),
+    enabled,
     refetchInterval: (query) => (waiting && !query.state.data?.bound ? 5_000 : false),
   });
 }

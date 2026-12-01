@@ -1,12 +1,26 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { qk } from '@/api/queryKeys';
+import { setMockTelegram } from '@/mocks/features';
 import { renderWithProviders } from '@/test/render';
 import AboutPage from './AboutPage';
 
+describe('AboutPage без бота (курсова)', () => {
+  it('ні блоку бота, ні QR: викладачам — кабінет і листи на пошту', async () => {
+    const { queryClient } = renderWithProviders(<AboutPage />);
+    await waitFor(() => expect(queryClient.getQueryData(qk.public.meta())).toBeDefined());
+    expect(screen.queryByRole('region', { name: /Telegram-бот/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Telegram/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /QR-код/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Викладачам' })).toHaveTextContent('Про нові заміни приходить лист на корпоративну пошту.');
+  });
+});
+
 describe('AboutPage: Telegram-бот', () => {
-  it('не обіцяє кнопок одного режиму: у «Призначити й повідомити» бот дає «Добре», а не «Підтверджую»', () => {
+  it('не обіцяє кнопок одного режиму: у «Призначити й повідомити» бот дає «Добре», а не «Підтверджую»', async () => {
+    setMockTelegram(true);
     renderWithProviders(<AboutPage />);
-    const bot = screen.getByRole('region', { name: /Telegram-бот/ });
+    const bot = await screen.findByRole('region', { name: /Telegram-бот/ });
     expect(bot).toHaveTextContent('Викладачам бот повідомляє про заміни, а відповісти можна однією кнопкою.');
     expect(bot).not.toHaveTextContent('Підтверджую');
   });

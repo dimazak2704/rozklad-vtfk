@@ -772,3 +772,21 @@ CONFIRM request to DECLINED or recorded an objection to a published NOTIFY chang
 | Area | Decision | Why |
 |---|---|---|
 | `GET /api/public/changes` (additive) | For a `ROOM_CHANGE` row of one change, `from` names the scheduled lesson (`discipline` short name, `teacher` display name), which the order does not print, and the new `ChangeView.previousRoom` is the room it had. Rows merged from several subgroups (`304/309`) and rows of imported paper orders keep the printed shape (`from` empty, `previousRoom: null`). | The page said «Пара за розкладом · ауд. 404» without the subject or the old room, while the group page showed «БіЕ, Кучер, ~~406~~ 404». |
+
+## E-mail as the only push channel of the coursework (01.12.2026)
+
+The coursework runs without the Telegram bot; the bot code stays for the diploma. One switch, `TELEGRAM_ENABLED`
+(default `false`): notification `app.telegram.enabled` (the bot works only when it is on **and** a token is set), core
+`app.features.telegram`. Everything below is additive.
+
+| Area | Decision | Why |
+|---|---|---|
+| `GET /api/public/meta` | New `features: {telegram: boolean}`. | The web app hides the bot UI (Telegram page, chat binding, bot QR, «Чекаємо відповіді в Telegram») from one runtime value that every caller, anonymous too, can read; a build-time flag of the web image could drift from the server. A response without `features` is an older core, which had the bot. |
+| `GET /api/notify/bot` | New `enabled: boolean`; with the bot off `connected` is false and `problem` says it is switched off. | The dashboard must not raise «бот не відповідає» for a bot that is off on purpose. |
+| `POST /api/notify/bindings/codes`, `PATCH /api/notify/bindings/{id}` | 409 ProblemDetail, `code: "TELEGRAM_DISABLED"`, while the bot is off. Reads (`GET /bindings`, `/bindings/me`) and unlinks (`DELETE`) still work. | Nobody could finish a binding or receive the digest; old rows can still be cleaned up. |
+| Telegram queue | With the bot off nothing is written to `outbound_message`, even for chats left bound, and no request is marked «without Telegram». | Rows would wait QUEUED forever and could go out late once the bot came back. |
+| `EmailKind` | New `TEACHER_NO_EMAIL` (dispatchers, on by default): a change waits for a teacher whom no letter reaches (no account, no or an unverified address, letters of that kind switched off), once per teacher and lesson date, after `app.bot.no-telegram-notice-delay`. Listed only without the bot; `TEACHER_UNREACHABLE` and `SECURITY_TELEGRAM_RELINKED` are listed only with it (saving them without the bot → 422 `email-kind-not-allowed`). | «Unreachable» must mean what is true in this channel; Telegram kinds would describe a channel that does not exist. |
+| E-mail defaults | Without the bot `ORDER_TEACHER` and `ABSENCE_REPORTED` are on by default (`kinds[].defaultEnabled` says so). With the bot they stay off. Stored settings keep only deviations from the default of the running instance. | A teacher whose own lesson was cancelled, moved, swapped or given to another learns it from his order rows; dispatchers learn about absences without the panel open. |
+| Letters | Without the bot the hints say «у кабінеті» only (no «або в Telegram»). | The letters must not send people to a bot that is off. |
+| `POST /api/admin/invites` | Optional `email`; the answer adds `email`. The teacher's account gets the address at once: an existing account is updated, otherwise an account with the address, the role TEACHER and no password is created and linked (as a grant by e-mail), and the invite then sets its username and password. 409 `EMAIL_TAKEN` (another account has it), 409 `EMAIL_FROM_GOOGLE` (the account signs in with Google under another address), 422 `INVITE_NOT_FOR_ADMIN` (the teacher's account is an admin's), 400 `errors[email]`. | Accounts created by invite had no address, so they got no letters. Only an admin types the address: it also decides which Google account the first Google sign-in binds. |
+| `PATCH /api/admin/access/{accountId}` | Optional `email` (cannot be cleared); same 409 codes, 400 `errors[email]`. | Gives existing invited teachers an address. |

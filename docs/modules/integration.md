@@ -145,7 +145,8 @@ Still open:
   and no mock handlers yet (the seed uses them through the API).
 - Item 16 (streams in the solver) is unchanged.
 - With the bot switched off the changes screen still says «Чекаємо відповіді в Telegram»; the teacher can answer
-  in the cabinet, but the text does not say so.
+  in the cabinet, but the text does not say so. Since 01.12.2026 the bot is off by default (`TELEGRAM_ENABLED`) and
+  `GET /api/public/meta` says so in `features.telegram`; the web lane hides the bot UI from that value.
 
 ## 6. How to verify
 

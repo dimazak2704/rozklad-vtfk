@@ -72,11 +72,20 @@ public final class MailModels {
     }
 
     /** {@code lessons}: «2 пара · 4КІ1 · Дисципліна» of one date. */
+    /**
+     * {@code reason}: why no letter reaches the teacher ({@code TEACHER_NO_EMAIL}, «немає e-mail»); null for the
+     * Telegram warning and in intents written before it existed.
+     */
     public record UnreachableMail(UUID teacherId, String teacherName, LocalDate date, boolean notice,
-                                  List<String> lessons) implements MailModel {
+                                  List<String> lessons, String reason) implements MailModel {
 
         public UnreachableMail {
             lessons = lessons == null ? List.of() : List.copyOf(lessons);
+        }
+
+        public UnreachableMail(UUID teacherId, String teacherName, LocalDate date, boolean notice,
+                               List<String> lessons) {
+            this(teacherId, teacherName, date, notice, lessons, null);
         }
     }
 

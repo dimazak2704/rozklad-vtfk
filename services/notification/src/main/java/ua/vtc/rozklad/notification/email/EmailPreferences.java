@@ -16,10 +16,12 @@ import ua.vtc.rozklad.notification.config.StandClock;
 public class EmailPreferences {
 
     private final EmailPreferenceRepository repository;
+    private final EmailKinds kinds;
     private final Clock clock;
 
-    public EmailPreferences(EmailPreferenceRepository repository, Clock clock) {
+    public EmailPreferences(EmailPreferenceRepository repository, EmailKinds kinds, Clock clock) {
         this.repository = repository;
+        this.kinds = kinds;
         this.clock = StandClock.real(clock);
     }
 
@@ -43,7 +45,7 @@ public class EmailPreferences {
      */
     @Transactional(readOnly = true)
     public boolean mightWant(EmailKind kind) {
-        return kind.defaultOn() || !kind.switchable() || repository.anyoneEnabled(kind.name());
+        return kinds.defaultOn(kind) || !kind.switchable() || repository.anyoneEnabled(kind.name());
     }
 
     /**
@@ -53,7 +55,7 @@ public class EmailPreferences {
      * @throws OptimisticLockingFailureException when somebody saved in between
      */
     @Transactional
-    public EmailPreference update(UUID accountId, boolean enabled, Map<EmailKind, Boolean> kinds,
+    public EmailPreference update(UUID accountId, boolean enabled, Map<EmailKind, Boolean> changes,
                                   Long expectedVersion) {
         EmailPreference preference = repository.findById(accountId)
                 .orElseGet(() -> new EmailPreference(accountId, clock.instant()));
@@ -61,7 +63,7 @@ public class EmailPreferences {
         if (expectedVersion != null && expectedVersion != current) {
             throw new OptimisticLockingFailureException("E-mail settings of " + accountId + " changed");
         }
-        preference.update(enabled, kinds, clock.instant());
+        preference.update(enabled, changes, kinds, clock.instant());
         return repository.saveAndFlush(preference);
     }
 }

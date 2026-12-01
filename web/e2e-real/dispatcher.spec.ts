@@ -183,8 +183,9 @@ test('відсутність на два дні: пари обох днів ок
   }
 });
 
-test('кабінет Кренціна: свої пари з сервера і стан Telegram', async ({ page }) => {
+test('кабінет Кренціна: свої пари з сервера і Telegram лише тоді, коли бот працює', async ({ page }) => {
   const day = '2026-11-16';
+  const meta = await getJson<{ features?: { telegram: boolean } }>(admin, '/api/public/meta');
   const catalog = await publicCatalog(admin);
   const own = await getJson<Schedule>(admin, `/api/public/schedule/teacher/${catalog.teacher('Кренцін').id}?from=${day}&to=${day}`);
   const lessons = own.days.flatMap((d) => d.lessons);
@@ -195,9 +196,14 @@ test('кабінет Кренціна: свої пари з сервера і с
   for (const lesson of lessons) {
     await expect(page.getByRole('main').getByRole('button', { name: new RegExp(`^${lesson.pair} пара`) }).first()).toBeVisible();
   }
-  // бот на стенді вимкнено і Кренцін його не підключав: кабінет пропонує підключення
   const telegram = page.getByRole('region', { name: 'Telegram' });
-  await expect(telegram.getByRole('button', { name: 'Підключити Telegram' })).toBeVisible();
+  if (meta.features?.telegram) {
+    // стенд з ботом (`dev-stack.sh up --telegram`), Кренцін його не підключав: кабінет пропонує підключення
+    await expect(telegram.getByRole('button', { name: 'Підключити Telegram' })).toBeVisible();
+  } else {
+    // курсова: бота немає — і блоку Telegram у кабінеті теж
+    await expect(telegram).toHaveCount(0);
+  }
 });
 
 test('панель диспетчера на дату з розпорядженням №35', async ({ page }) => {

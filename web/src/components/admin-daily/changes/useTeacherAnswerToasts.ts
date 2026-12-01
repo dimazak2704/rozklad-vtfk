@@ -13,7 +13,7 @@ interface AnswerInput {
   pulse: (lessonId: Uuid) => void;
 }
 
-/** Відповідь викладача в Telegram: тост одним реченням і короткий «пульс» на рядку пари. */
+/** Відповідь викладача (кабінет чи Telegram): тост одним реченням і короткий «пульс» на рядку пари. */
 export function useTeacherAnswerToasts({ workspace, isOwn, pulse }: AnswerInput) {
   const name = useTeacherLabel();
   useServerEvent('change.updated', (change) => {

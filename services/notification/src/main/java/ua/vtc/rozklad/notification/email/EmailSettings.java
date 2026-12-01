@@ -22,7 +22,8 @@ import ua.vtc.rozklad.notification.web.TooManyRequestsException;
 /**
  * {@code /api/notify/email/me}: the caller's own e-mail settings, always taken from his token (no account id is
  * accepted from the request). Teacher kinds are offered to an account linked to a teacher, dispatcher kinds to
- * the role ADMIN. The address is read fresh from core: the person sees his own address unmasked.
+ * the role ADMIN; kinds that need the bot are listed only while it is on ({@link EmailKinds}). The address is read
+ * fresh from core: the person sees his own address unmasked.
  */
 @Service
 public class EmailSettings {
@@ -36,16 +37,19 @@ public class EmailSettings {
     private final EmailRateGuard guard;
     private final MailChannel channel;
     private final MailChannelProperties properties;
+    private final EmailKinds kinds;
     private final Clock clock;
 
     public EmailSettings(EmailRecipients recipients, EmailPreferences preferences, EmailNotices notices,
-                         EmailRateGuard guard, MailChannel channel, MailChannelProperties properties, Clock clock) {
+                         EmailRateGuard guard, MailChannel channel, MailChannelProperties properties, EmailKinds kinds,
+                         Clock clock) {
         this.recipients = recipients;
         this.preferences = preferences;
         this.notices = notices;
         this.guard = guard;
         this.channel = channel;
         this.properties = properties;
+        this.kinds = kinds;
         this.clock = StandClock.real(clock);
     }
 
@@ -75,7 +79,7 @@ public class EmailSettings {
         Optional<MailRecipient> me = recipients.account(accountId);
         Set<EmailAudience> audiences = audiences(me, tokenRoles);
         for (EmailKind kind : parsed.keySet()) {
-            if (!kind.listed() || !kind.switchable() || !audiences.contains(kind.audience())) {
+            if (!this.kinds.listed(kind) || !kind.switchable() || !audiences.contains(kind.audience())) {
                 throw new BusinessRuleException("email-kind-not-allowed",
                         "Цей вид листів не можна змінити для вашого облікового запису: " + kind.label() + ".");
             }
@@ -122,15 +126,15 @@ public class EmailSettings {
 
     private View view(UUID accountId, Optional<MailRecipient> me, Set<String> tokenRoles, EmailPreference preference) {
         Set<EmailAudience> audiences = audiences(me, tokenRoles);
-        List<KindSetting> kinds = Arrays.stream(EmailKind.values())
-                .filter(kind -> kind.listed() && audiences.contains(kind.audience()))
+        List<KindSetting> listed = Arrays.stream(EmailKind.values())
+                .filter(kind -> kinds.listed(kind) && audiences.contains(kind.audience()))
                 // the choice itself, not master && choice: the page shows it while letters are off, and sends it
                 // back unchanged when they are switched on again
-                .map(kind -> new KindSetting(kind, preference.chosen(kind)))
+                .map(kind -> new KindSetting(kind, preference.chosen(kind, kinds), kinds.defaultOn(kind)))
                 .toList();
         return new View(accountId, channel.enabled(), channel.enabled() ? null
                 : "Надсилання листів на сервері не налаштовано.", verification(me), preference.isEnabled(),
-                preference.isNew() ? null : preference.getVersion(), kinds);
+                preference.isNew() ? null : preference.getVersion(), listed);
     }
 
     private MailAddresses.Verification verification(Optional<MailRecipient> me) {
@@ -157,7 +161,10 @@ public class EmailSettings {
                        MailAddresses.Verification address, boolean enabled, Long version, List<KindSetting> kinds) {
     }
 
-    /** {@code enabled}: the person's choice for the kind; letters go only while the master switch is on too. */
-    public record KindSetting(EmailKind kind, boolean enabled) {
+    /**
+     * {@code enabled}: the person's choice for the kind; letters go only while the master switch is on too.
+     * {@code defaultOn}: the default of this instance (it depends on the bot).
+     */
+    public record KindSetting(EmailKind kind, boolean enabled, boolean defaultOn) {
     }
 }

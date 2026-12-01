@@ -43,6 +43,15 @@ export interface PublicMetaDto {
    * токеном) обмежень не має. Старіший core поля не віддає — тоді сайт нічого не обмежує.
    */
   publicHistoryFrom?: IsoDate;
+  /**
+   * Що ввімкнено на цьому сервері. `telegram` — працює Telegram-бот (`TELEGRAM_ENABLED`); у курсовій вимкнено:
+   * канали — пошта й кабінет. Немає поля (старіший core, у якому бот був) — вважаємо, що бот працює.
+   */
+  features?: PublicFeaturesDto;
+}
+
+export interface PublicFeaturesDto {
+  telegram: boolean;
 }
 
 /** Навчальний день з тижнем: `weekday` ISO 1..5. */

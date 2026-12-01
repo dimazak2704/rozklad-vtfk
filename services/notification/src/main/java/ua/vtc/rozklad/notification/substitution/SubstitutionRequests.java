@@ -19,6 +19,7 @@ import ua.vtc.rozklad.contracts.events.SubstitutionDetailsChanged;
 import ua.vtc.rozklad.contracts.events.SubstitutionStatusChanged;
 import ua.vtc.rozklad.contracts.events.SubstitutionTeacherReplied;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
+import ua.vtc.rozklad.notification.config.TelegramProperties;
 import ua.vtc.rozklad.notification.delivery.DeliveryPurpose;
 import ua.vtc.rozklad.notification.delivery.OutboundDraft;
 import ua.vtc.rozklad.notification.delivery.Recipient;
@@ -49,15 +50,17 @@ public class SubstitutionRequests {
     private final SubstitutionMails mails;
     private final TeacherNames names;
     private final WebLinks links;
+    private final TelegramProperties telegram;
     private final Clock clock;
 
     SubstitutionRequests(SubstitutionRequestRepository requests, SubstitutionChats chats, SubstitutionMails mails,
-                         TeacherNames names, WebLinks links, Clock clock) {
+                         TeacherNames names, WebLinks links, TelegramProperties telegram, Clock clock) {
         this.requests = requests;
         this.chats = chats;
         this.mails = mails;
         this.names = names;
         this.links = links;
+        this.telegram = telegram;
         this.clock = clock;
     }
 
@@ -67,7 +70,8 @@ public class SubstitutionRequests {
      * «✏️ Заміну змінено» instead, a request or notice again with the same deadline. Nothing is sent about a
      * lesson that is already over: neither a notice (NOTIFY) nor a request or its reminder (CONFIRM). A teacher
      * without Telegram is not reported right away: {@link SubstitutionJobs#reportTeachersWithoutTelegram()}
-     * tells admins once per teacher and date about requests and notices that are still unanswered.
+     * tells admins once per teacher and date about requests and notices that are still unanswered. With the bot
+     * off only the letter is written and nobody is marked «without Telegram».
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void onConfirmationRequested(SubstitutionConfirmationRequested event) {
@@ -99,6 +103,9 @@ public class SubstitutionRequests {
         SubstitutionRequest.Details mailBefore = mailTold ? existing.get().details() : null;
         boolean mailDeadlinePassed = mailTold && event.deadline() != null && !event.deadline().isAfter(now)
                 && Objects.equals(existing.get().getDeadline(), event.deadline());
+        // the dispatcher's «Нагадати» starts a new round: the same pending request with a new deadline
+        boolean mailNewRound = mailTold && !notice && event.deadline() != null
+                && !Objects.equals(existing.get().getDeadline(), event.deadline());
         if (existing.isPresent() && !sameTeacher) {
             chats.retireMessages(existing.get(), event.eventId());
             // the previous teacher hears by e-mail too (only if a letter about the change reached him)
@@ -121,7 +128,12 @@ public class SubstitutionRequests {
             // диспетчер вносить це для обліку
             return;
         }
-        mailTeacher(request, notice, mailTold, mailBefore, mailDeadlinePassed, event.eventId());
+        mailTeacher(request, notice, mailTold, mailBefore, mailDeadlinePassed, mailNewRound, event.eventId());
+        if (!telegram.enabled()) {
+            // без бота «немає Telegram» нічого не означає: чи дійде лист, перевіряє
+            // SubstitutionJobs.reportTeachersUnreachableByMail()
+            return;
+        }
         Optional<ChatBinding> chat = chats.teacherChat(event.teacherId());
         if (chat.isPresent()) {
             request.markSent(now);
@@ -144,24 +156,29 @@ public class SubstitutionRequests {
 
     /**
      * The teacher's letter of a {@code confirmation-requested}: a notice or request when the change is new to him,
-     * «Заміну змінено» when what he reads changed, a reminder at the passed deadline; a pure repeat writes nothing.
+     * «Заміну змінено» when what he reads changed, a reminder at the passed deadline or when the dispatcher asks
+     * again (a new round with a new deadline); a pure repeat writes nothing. The deadline reminder shares its key
+     * with {@link SubstitutionJobs#remindOverdue()}; the dispatcher's reminder is its own letter per event, so it
+     * never swallows the later reminder of the new deadline.
      */
     private void mailTeacher(SubstitutionRequest request, boolean notice, boolean told,
-                             SubstitutionRequest.Details before, boolean deadlinePassed, UUID eventId) {
+                             SubstitutionRequest.Details before, boolean deadlinePassed, boolean newRound,
+                             UUID eventId) {
         boolean updated = told && SubstitutionTexts.differs(before, request.details());
         EmailKind kind;
         if (!told) {
             kind = notice ? EmailKind.SUBSTITUTION_NOTICE : EmailKind.SUBSTITUTION_REQUEST;
         } else if (updated) {
             kind = EmailKind.SUBSTITUTION_CHANGED;
-        } else if (!notice && deadlinePassed) {
+        } else if (!notice && (deadlinePassed || newRound)) {
             kind = EmailKind.SUBSTITUTION_REMINDER;
         } else {
             return;
         }
         mails.toTeacher(kind, request, request.getTeacherId(),
                 updated ? SubstitutionTexts.changeSummary(before, request.details()) : null, false, eventId,
-                kind == EmailKind.SUBSTITUTION_REMINDER ? SubstitutionJobs.reminderKey(request) + ":mail"
+                kind == EmailKind.SUBSTITUTION_REMINDER && deadlinePassed
+                        ? SubstitutionJobs.reminderKey(request) + ":mail"
                         : EmailNotices.eventKey(eventId, "request"));
     }
 

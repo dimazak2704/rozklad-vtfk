@@ -18,6 +18,7 @@ import ua.vtc.rozklad.core.calendar.SemesterInfo;
 import ua.vtc.rozklad.core.calendar.StudyCalendar;
 import ua.vtc.rozklad.core.calendar.WeekInfo;
 import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.BellsDto;
+import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.FeaturesDto;
 import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.PairDto;
 import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.ProfileRefDto;
 import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.PublicMetaDto;
@@ -26,6 +27,7 @@ import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.SlotDto;
 import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.StudyDayDto;
 import ua.vtc.rozklad.core.settings.PublicHistory;
 import ua.vtc.rozklad.core.settings.SettingsService;
+import ua.vtc.rozklad.core.shared.FeatureProperties;
 import ua.vtc.rozklad.core.shared.error.NotFoundException;
 import ua.vtc.rozklad.core.shared.time.StandClock;
 import ua.vtc.rozklad.core.shared.time.TimeConfig;
@@ -46,14 +48,17 @@ public class PublicCalendarService {
     private final BellProfileRepository bellProfiles;
     private final SettingsService settings;
     private final PublicHistory history;
+    private final FeatureProperties features;
     private final Clock clock;
 
     public PublicCalendarService(CalendarQueries calendar, BellProfileRepository bellProfiles,
-                                 SettingsService settings, PublicHistory history, Clock clock) {
+                                 SettingsService settings, PublicHistory history, FeatureProperties features,
+                                 Clock clock) {
         this.calendar = calendar;
         this.bellProfiles = bellProfiles;
         this.settings = settings;
         this.history = history;
+        this.features = features;
         this.clock = clock;
     }
 
@@ -95,7 +100,8 @@ public class PublicCalendarService {
                 nextStudyDay(today),
                 history.from(),
                 now,
-                StandClock.isShifted(clock) ? Boolean.TRUE : null);
+                StandClock.isShifted(clock) ? Boolean.TRUE : null,
+                new FeaturesDto(features.telegram()));
     }
 
     /**

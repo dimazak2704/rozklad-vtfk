@@ -17,7 +17,9 @@ import ua.vtc.rozklad.core.identity.internal.InviteService;
 import ua.vtc.rozklad.core.shared.security.CurrentUser;
 import ua.vtc.rozklad.core.shared.web.Created;
 
-/** {@code POST /api/admin/invites {teacherId}} → one-time link; {@code GET /api/admin/invites?teacherId=}. */
+/**
+ * {@code POST /api/admin/invites {teacherId, email?}} → one-time link; {@code GET /api/admin/invites?teacherId=}.
+ */
 @RestController
 @RequestMapping("/api/admin/invites")
 class AdminInviteController {
@@ -30,7 +32,7 @@ class AdminInviteController {
 
     @PostMapping
     ResponseEntity<InviteCreatedDto> create(@Valid @RequestBody CreateInviteRequest request, CurrentUser user) {
-        InviteCreatedDto created = invites.create(request.teacherId(), user.username());
+        InviteCreatedDto created = invites.create(request.teacherId(), request.email(), user.username());
         return Created.at(created.id(), created);
     }
 

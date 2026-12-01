@@ -1,7 +1,7 @@
 import { CalendarArrowDown, CalendarX, ExternalLink, House, Printer, Smartphone } from 'lucide-react';
 import { Link } from 'react-router';
 import { isApiError } from '@/api/errors';
-import { useBells, usePublicMeta } from '@/api/meta';
+import { useBells, usePublicMeta, useTelegramEnabled } from '@/api/meta';
 import { useMe, useMyChanges, useMySchedule } from '@/api/me';
 import { downloadIcs, icsUrls } from '@/api/public';
 import { useMyBinding } from '@/api/telegram';
@@ -37,7 +37,7 @@ const TITLE = <span className="whitespace-nowrap">Мій розклад</span>;
 
 /**
  * Кабінет викладача. Угорі — «зараз» (відлік до дзвінка і що я веду), далі заміни, що чекають відповіді,
- * мій день чи тиждень з урахуванням замін, а внизу — мої майбутні заміни й Telegram.
+ * мій день чи тиждень з урахуванням замін, а внизу — мої майбутні заміни й Telegram (коли бот працює).
  * Усе другорядне (календар, друк, публічна сторінка) — у меню «⋯»; одна помилка на сторінку.
  */
 export default function MyDayPage() {
@@ -54,7 +54,8 @@ export default function MyDayPage() {
   const weekend = isWeekend(params.today);
   const bells = useBells(weekend ? null : params.today);
   const changes = useMyChanges();
-  const binding = useMyBinding({ waiting: false });
+  const telegram = useTelegramEnabled();
+  const binding = useMyBinding({ waiting: false, enabled: telegram });
   // друк — ті самі пари, що й у сітці: з підтвердженими, ще не опублікованими замінами
   const printable = useAssignedSchedule(schedule.isPlaceholderData ? undefined : schedule.data);
   const { mode, print } = usePrintMode();
@@ -145,7 +146,7 @@ export default function MyDayPage() {
         <MyLessons query={schedule} params={params} weekNumber={weekNumber} />
         <div className="grid gap-x-12 gap-y-8 border-t border-separator pt-8 md:grid-cols-2">
           <MyUpcomingChanges />
-          <TelegramConnect teacherId={teacher.id} />
+          {telegram ? <TelegramConnect teacherId={teacher.id} /> : null}
         </div>
       </PageErrorScope>
 

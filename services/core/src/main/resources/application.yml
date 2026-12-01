@@ -107,6 +107,10 @@ server:
 
 app:
   public-web-url: ${PUBLIC_WEB_URL:http://localhost:5180}
+  # необов'язкові частини продукту, які бачать клієнти в /api/public/meta (features). Telegram-бот вимкнено за
+  # замовчуванням: у курсовій пошта — єдиний push-канал; notification читає ту саму змінну
+  features:
+    telegram: ${TELEGRAM_ENABLED:false}
   auth:
     # хто видає токени (iss, сервіс входу auth так, як його бачить браузер) і звідки брати ключі (з контейнера
     # це http://auth:8085/auth/oauth2/jwks); токен має містити audience в aud (обов'язкова: порожня зупиняє старт, токен без неї відхиляється)

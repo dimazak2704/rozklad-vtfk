@@ -30,7 +30,9 @@ public class TestMessages {
     /** @return the logged delivery (SENT, or RETRYING when Telegram was temporarily unreachable) */
     public OutboundMessage send() {
         if (!telegram.enabled()) {
-            throw new ServiceUnavailableException("Telegram-бот вимкнено: не задано TELEGRAM_BOT_TOKEN.");
+            throw new ServiceUnavailableException("TELEGRAM_DISABLED", telegram.switchedOn()
+                    ? "Telegram-бот вимкнено: не задано TELEGRAM_BOT_TOKEN."
+                    : "Telegram-бот вимкнено (TELEGRAM_ENABLED): сповіщення надходять листами й у кабінет.");
         }
         if (!telegram.hasOwnerChat()) {
             throw new BusinessRuleException("owner-chat-missing",

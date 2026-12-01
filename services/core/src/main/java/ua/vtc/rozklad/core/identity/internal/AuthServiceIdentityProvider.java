@@ -166,6 +166,29 @@ class AuthServiceIdentityProvider implements IdentityProvider {
     }
 
     @Override
+    public void setEmail(UUID userId, String email) {
+        patch(userId, Map.of("email", email), email);
+    }
+
+    @Override
+    public void updateAccount(UUID userId, AccountChanges changes) {
+        Map<String, Object> patch = new LinkedHashMap<>();
+        if (changes.email() != null) {
+            patch.put("email", changes.email());
+        }
+        if (changes.roles() != null) {
+            patch.put("roles", changes.roles());
+        }
+        if (changes.displayName() != null) {
+            patch.put("displayName", changes.displayName());
+        }
+        if (!patch.isEmpty()) {
+            // the subject of a 409 email-taken is the address, as in setEmail
+            patch(userId, patch, changes.email() != null ? changes.email() : userId.toString());
+        }
+    }
+
+    @Override
     public void setDisplayName(UUID userId, String displayName) {
         patch(userId, Map.of("displayName", displayName), userId.toString());
     }

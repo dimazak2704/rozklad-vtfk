@@ -1,7 +1,7 @@
 /**
  * «Доступи» (core `/api/admin/access`, ADMIN): хто може увійти і з якою роллю. Обліковий запис живе в сервісі
  * входу `auth`; доступ за e-mail — це запис без пароля, з яким людина входить через Google або за посиланням
- * для пароля. Помилки 409 мають `code`: EMAIL_TAKEN, TEACHER_ALREADY_LINKED, LAST_ADMIN, ACCOUNT_REVOKED.
+ * для пароля. Помилки 409 мають `code`: EMAIL_TAKEN, EMAIL_FROM_GOOGLE, TEACHER_ALREADY_LINKED, LAST_ADMIN, ACCOUNT_REVOKED.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
@@ -49,6 +49,12 @@ export interface UpdateAccessRequest {
   roles?: AccessRole[];
   displayName?: string;
   teacherId?: Uuid;
+  /**
+   * Адреса, на яку йдуть листи (і яку привʼяже перший вхід через Google). Очистити не можна: порожня — 400
+   * `errors[email]`; зайнята — 409 `EMAIL_TAKEN`; обліковий запис входить через Google під іншою адресою — 409
+   * `EMAIL_FROM_GOOGLE`.
+   */
+  email?: string;
 }
 
 /** Посилання для пароля: показується один раз, на сервері лише його хеш. */

@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EmailPreferencesDto, EmailPreferencesRequest } from '@/api/types';
 import { notify } from '@/components/ui';
+import { setMockTelegram } from '@/mocks/features';
 import { apiPath, problem } from '@/mocks/kit';
 import { server } from '@/mocks/server';
 import NotificationsPage from '@/pages/admin/NotificationsPage';
@@ -72,7 +73,15 @@ describe('addressNote', () => {
 });
 
 describe('EmailPreferences', () => {
+  it('кабінет без бота: про Telegram ані слова, рядки з розпорядження типово увімкнені', async () => {
+    renderWithProviders(<EmailPreferences audiences={['TEACHER']} />);
+    expect(await screen.findByRole('switch', { name: 'Нова заміна' }, WAIT)).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Ваші рядки з розпорядження' })).toBeChecked();
+    expect(screen.queryByText(/Telegram/)).not.toBeInTheDocument();
+  });
+
   it('кабінет: адреса лише для читання, перемикачі своїх замін з одним реченням, диспетчерських немає', async () => {
+    setMockTelegram(true);
     renderWithProviders(<EmailPreferences audiences={['TEACHER']} />);
     expect(await screen.findByText('krentsin@vtc.vn.ua', undefined, WAIT)).toBeInTheDocument();
     expect(screen.getByText('Адресу підтверджено входом через Google.')).toBeInTheDocument();
@@ -88,6 +97,7 @@ describe('EmailPreferences', () => {
     expect(screen.getByRole('switch', { name: 'Ваші рядки з розпорядження' })).not.toBeChecked();
     expect(screen.queryByRole('switch', { name: 'Генерацію розкладу завершено' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Для диспетчера' })).not.toBeInTheDocument();
+    expect(await screen.findByText(/Telegram працює як і раніше/, undefined, WAIT)).toBeInTheDocument();
   });
 
   it('перемикач діє одразу: PUT несе стан усіх перемикачів і версію', async () => {
@@ -210,6 +220,10 @@ describe('сторінка «Сповіщення» диспетчера', () =>
     expect(screen.getByText('mailpit:1025')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Для диспетчера' }, WAIT)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Про мої заміни' })).toBeInTheDocument();
+    // без бота: попередження про викладача, якого не досягне лист, замість «Викладач без Telegram»
+    expect(screen.getByRole('switch', { name: 'Викладач не отримає листа' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Нова відсутність' })).toBeChecked();
+    expect(screen.queryByText('Викладач без Telegram')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: 'Журнал листів' }));
     const table = await screen.findByRole('table', { name: 'Журнал листів' }, WAIT);

@@ -73,7 +73,8 @@ public class ScheduledJobs {
      * scheduler runs on virtual threads, so two methods with the same delay would start together and lock
      * overlapping {@code substitution_request} rows side by side. A failure of the first job does not
      * skip the second one; both are tried again in a minute. They run when either channel is on: with the bot
-     * off the reminders still go by e-mail, and nothing is queued for Telegram.
+     * off the reminders still go by e-mail, nothing is queued for Telegram, and the warnings are about teachers
+     * whom no letter reaches instead of teachers without Telegram.
      */
     @Scheduled(fixedDelayString = "PT1M", initialDelayString = "PT1M")
     public void substitutionDeadlines() {
@@ -82,7 +83,11 @@ public class ScheduledJobs {
             return;
         }
         runSafely("confirmation deadlines", () -> substitutions.remindOverdue(bot));
-        runSafely("teachers without Telegram", () -> substitutions.reportTeachersWithoutTelegram(bot));
+        if (bot) {
+            runSafely("teachers without Telegram", substitutions::reportTeachersWithoutTelegram);
+        } else {
+            runSafely("teachers unreachable by e-mail", substitutions::reportTeachersUnreachableByMail);
+        }
     }
 
     private static void runSafely(String job, Runnable task) {

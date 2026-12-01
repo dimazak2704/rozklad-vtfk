@@ -44,6 +44,29 @@ export function usePublicMeta() {
   return useQuery({ ...publicMetaQuery, refetchInterval: 5 * 60_000 });
 }
 
+/** Поля `features` немає — старіший core, у якому бот був (docs/CONTRACTS.md, public meta). */
+const telegramOf = (meta: PublicMetaDto): boolean => meta.features?.telegram ?? true;
+
+/**
+ * Чи працює Telegram-бот на цьому сервері (`features.telegram` у meta): `undefined`, поки meta вантажиться;
+ * `false` — бота немає (у курсовій він вимкнений) або meta не завантажилась; поля немає (старіший core) — `true`.
+ * Для сторінок, яким не можна блимнути станом «без бота», поки відповіді ще немає.
+ */
+export function useTelegramStatus(): boolean | undefined {
+  // `select`: перемальовуємо лише тоді, коли змінилося саме це значення, а не кожен `now` у meta
+  const query = useQuery({ ...publicMetaQuery, refetchInterval: 5 * 60_000, select: telegramOf });
+  if (query.isPending) return undefined;
+  return query.data ?? false;
+}
+
+/**
+ * Чи показувати все, що стосується Telegram-бота (сторінка бота, привʼязка чату, QR, «в Telegram» у текстах).
+ * Поки meta вантажиться — `false`: у курсовій бота немає, тож це й найчастіша відповідь.
+ */
+export function useTelegramEnabled(): boolean {
+  return useTelegramStatus() === true;
+}
+
 /**
  * Запитує meta одразу під час старту, паралельно з кодом першої сторінки, а не після нього: годинник
  * звіряється до першого малювання, тож на стенді з переведеним часом сторінка не будується двічі

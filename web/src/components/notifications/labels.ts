@@ -31,7 +31,7 @@ export const EMAIL_KIND_TEXT: Record<EmailKind, EmailKindText> = {
   },
   ORDER_TEACHER: {
     label: 'Ваші рядки з розпорядження',
-    description: 'Після кожного опублікованого розпорядження, де є ваші зміни; зручно, якщо ви не користуєтеся Telegram.',
+    description: 'Після кожного опублікованого розпорядження, де є ваші зміни: скасовані, перенесені пари чи заміни.',
   },
   SECURITY_TELEGRAM_RELINKED: {
     label: 'Telegram підключено в іншому чаті',
@@ -60,6 +60,10 @@ export const EMAIL_KIND_TEXT: Record<EmailKind, EmailKindText> = {
   TEACHER_UNREACHABLE: {
     label: 'Викладач без Telegram',
     description: 'Коли викладачу із заміною бот не може написати і його треба повідомити самому.',
+  },
+  TEACHER_NO_EMAIL: {
+    label: 'Викладач не отримає листа',
+    description: 'У викладача немає підтвердженої пошти або листи вимкнено, тож про заміну треба сказати самим.',
   },
 };
 

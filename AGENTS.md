@@ -1,6 +1,8 @@
 # Notes for coding agents
 
-Rozklad VTFK: timetable, substitutions and orders of a Ukrainian college, with a Telegram bot. Monorepo:
+Rozklad VTFK: timetable, substitutions and orders of a Ukrainian college. Notifications go by e-mail and to the
+web cabinet; the Telegram bot stays in the code but is off in the coursework (`TELEGRAM_ENABLED=false`, it belongs
+to the diploma branch). Monorepo:
 a Maven reactor (`libs/contracts`, `services/{core,scheduler,importer,notification,gateway}`) and a separate
 React app in `web/`. Start with `README.md`, then `docs/ARCHITECTURE.md`, `docs/DOMAIN.md` and the module
 doc in `docs/modules/` for the area you touch.
@@ -13,7 +15,7 @@ mvn -pl services/core -am verify              # one service with its dependencie
 mvn -pl services/core verify -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test='SomeIT#method'
 mvn verify                                    # everything (Testcontainers: Docker must run)
 cd web && npm run lint && npm test && npm run build && npm run e2e
-scripts/dev-stack.sh up --web [--no-telegram] # the whole stack in Docker; status | logs <svc> | down [--all]
+scripts/dev-stack.sh up --web [--telegram]  # the whole stack in Docker (bot off unless --telegram); status | logs <svc> | down [--all]
 ```
 
 On Windows use `http://127.0.0.1:8080` for the gateway: `localhost` may resolve to `::1`, where WSL can hold the port.
@@ -33,7 +35,10 @@ On Windows use `http://127.0.0.1:8080` for the gateway: `localhost` may resolve 
   rules. Open questions are listed there.
 - **Secrets.** Real values live only in `.env`, which is gitignored. Never print, log or commit them. Add
   new variables to `.env.example` with a placeholder.
-- **Telegram.** One bot token can be polled by one process only. Do not message real chats from tests.
+- **Telegram.** Off unless `TELEGRAM_ENABLED=true` (notification `app.telegram.enabled`, core `app.features.telegram`,
+  web reads `features.telegram` of `/api/public/meta`). With it off nothing may be queued for Telegram and nothing may
+  assume a chat: e-mail and the cabinet are the channels. Keep the bot code working for the diploma: tests that need
+  it set the property. One bot token can be polled by one process only. Do not message real chats from tests.
 - **Changelog and version.** `CHANGELOG.md` (Ukrainian, for users, like store release notes) gets a line under
   «Не випущено» for every user-visible change in the same pull request. One version for the whole product
   (`MAJOR.MINOR.PATCH`): fixes bump PATCH, new features MINOR, a break of compatibility MAJOR. A release renames

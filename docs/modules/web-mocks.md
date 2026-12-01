@@ -29,6 +29,14 @@
   мок-режимі відкривають SSE і для фіктивного користувача (`MOCK_API` у `src/api/client.ts`): потік подій дає мок.
   Фіктивний персонал (ADMIN/TEACHER) ще й шле `Authorization: Bearer mock-dev-staff`, бо справжнього токена немає,
   а мок має відрізнити його від гостя.
+- **Telegram-бот мока типово вимкнений, як у курсовій** (`src/mocks/features.ts`). `GET /api/public/meta` віддає
+  `features: { telegram: false }`; `/notify/bot` — `enabled: false`; коди привʼязки й `PATCH /notify/bindings/{id}` —
+  409 `TELEGRAM_DISABLED`, `/notify/test` — 503; публікація й прохання нічого не пишуть у журнал доставок; листи —
+  набір і типові значення без бота (розпорядження й відсутності увімкнені, `TEACHER_NO_EMAIL` замість
+  `TEACHER_UNREACHABLE` і без `SECURITY_TELEGRAM_RELINKED`). Увімкнути бота: у тестах `setMockTelegram(true)`
+  (скидається після кожного тесту), у браузері й e2e — `sessionStorage['rozklad.mockBot'] = 'on'` і перезавантаження.
+  Окремий ключ `rozklad.mockTelegram = 'manual'` вимикає самочинні відповіді викладачів (без бота вони «приходять» з
+  кабінету від будь-кого, з ботом — лише від викладачів із привʼязаним чатом).
 - **Архів лише для персоналу.** `GET /api/public/meta` віддає `publicHistoryFrom` — «сьогодні» мок-сервера (з
   переведеним часом стенда) мінус `changesHistoryDays` з `handlers/settings.ts` (типово 7, 0..365). Запит без
   `Authorization: Bearer …` (гість) до давніших замін, розкладу з `from` раніше за понеділок тижня межі чи файлів

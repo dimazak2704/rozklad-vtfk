@@ -2,6 +2,7 @@ import { CircleAlert, CircleCheck, Info, Mail } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useEmailPreferences, useSendTestEmail, useUpdateEmailPreferences } from '@/api/email';
 import { isApiError } from '@/api/errors';
+import { useTelegramEnabled } from '@/api/meta';
 import type { EmailAudience, EmailKindSettingDto, EmailPreferencesDto } from '@/api/types';
 import { Button, ErrorState, LoadingRegion, notify, Skeleton, Switch } from '@/components/ui';
 import { addressNote, emailKindText } from './labels';
@@ -23,7 +24,7 @@ export interface EmailPreferencesProps {
 /**
  * Мої листи на пошту: адреса (лише для читання) і що робити, якщо листи на неї не підуть; загальний
  * перемикач; по перемикачу на кожен вид листів з одним реченням, коли він приходить. Перемикачі діють
- * одразу — кнопки «Зберегти» немає. Telegram ці налаштування не змінюють.
+ * одразу — кнопки «Зберегти» немає. Telegram (коли бот працює) ці налаштування не змінюють.
  */
 export function EmailPreferences({ audiences, emptyNote, footer }: EmailPreferencesProps) {
   const prefs = useEmailPreferences();
@@ -54,6 +55,7 @@ export function EmailPreferences({ audiences, emptyNote, footer }: EmailPreferen
 
 function EmailPreferencesForm({ prefs, audiences, emptyNote, footer }: EmailPreferencesProps & { prefs: EmailPreferencesDto }) {
   const update = useUpdateEmailPreferences();
+  const telegram = useTelegramEnabled();
   const channelOff = !prefs.channel.enabled;
   const groups = audiences
     .map((audience) => ({ audience, kinds: prefs.kinds.filter((k) => k.audience === audience) }))
@@ -135,10 +137,13 @@ function EmailPreferencesForm({ prefs, audiences, emptyNote, footer }: EmailPref
         </>
       )}
 
-      <p className="text-caption text-muted">
-        Telegram працює як і раніше: ці перемикачі стосуються лише пошти.
-        {footer ? <> {footer}</> : null}
-      </p>
+      {telegram || footer ? (
+        <p className="text-caption text-muted">
+          {telegram ? 'Telegram працює як і раніше: ці перемикачі стосуються лише пошти.' : null}
+          {telegram && footer ? ' ' : null}
+          {footer}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -65,7 +65,10 @@ web/
    `export default function GroupSchedulePage()`. Роутер не чіпайте.
 2. Новий маршрут (якщо справді потрібен) — один запис у `ROUTES`: `id`, `path`, `title`, `description`,
    `layout` (`public | teacher | admin | bare`), `roles`, `page: () => import(...)`, за потреби `nav`.
-   Бічна панель, нижні вкладки, палітра й заголовок вкладки підхоплять його самі.
+   Бічна панель, нижні вкладки, палітра й заголовок вкладки підхоплять його самі. Сторінка, що існує лише з
+   можливістю сервера (`features` у `/api/public/meta`, зараз — `telegram`), має `feature: 'telegram'`: без неї її
+   немає в бічній панелі й палітрі (`routeAvailable`, `useRouteFeatures`), а пряма адреса показує «Такої сторінки
+   немає» (`app/FeatureGate.tsx`). Чи працює бот, у компонентах — `useTelegramEnabled()` з `api/meta.ts`.
 3. Каркас сторінки: `PageHeader` (єдиний h1) → `Section`/`Panel` → вміст. Параметри — `useParams()`,
    робоча дата адмінки — `useWorkingDate()` (синхронізована з `?date=`), стан подання — у query-параметрах.
 4. Дані — хуки з `src/api/<область>.ts` (правила — `web/src/api/README.md`). Стани: `Skeleton`/`LoadingRegion`

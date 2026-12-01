@@ -50,8 +50,8 @@ class InviteServiceTest {
     private final TeacherRepository teachers = mock(TeacherRepository.class);
     private final FakeIdentityProvider auth = new FakeIdentityProvider();
     private final InviteService service = new InviteService(invites, teachers, mock(CatalogQueries.class), auth,
-            PROPERTIES, new AppProperties(URI.create("http://localhost:5180")),
-            Clock.fixed(NOW, ZoneId.of("Europe/Kyiv")));
+            PROPERTIES, new AppProperties(URI.create("http://localhost:5180")), new AccountEmails(auth),
+            mock(AccountLinkLocks.class), Clock.fixed(NOW, ZoneId.of("Europe/Kyiv")));
 
     private Teacher teacher;
 
@@ -202,6 +202,20 @@ class InviteServiceTest {
     }
 
     @Test
+    void anInviteWithAnEmailNeverChangesTheAddressOfAnAdmin() {
+        UUID account = auth.grantedByEmail("zavuch@college.example", Set.of(Roles.ADMIN, Roles.TEACHER));
+        teacher.setAccountId(account);
+
+        assertThatThrownBy(() -> service.create(teacher.getId(), "intruder@college.example", "admin"))
+                .isInstanceOfSatisfying(BusinessRuleException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo("INVITE_NOT_FOR_ADMIN");
+                    assertThat(error.getMessage()).contains("«Доступах»");
+                });
+        assertThat(auth.user(account).orElseThrow().email()).isEqualTo("zavuch@college.example");
+        org.mockito.Mockito.verify(invites, org.mockito.Mockito.never()).save(any(Invite.class));
+    }
+
+    @Test
     void anInviteDoesNotGiveAnAdminGrantedByEmailAUsernameOrAPassword() {
         UUID account = auth.grantedByEmail("zavuch@college.example", Set.of(Roles.ADMIN));
         teacher.setAccountId(account);
@@ -320,8 +334,8 @@ class InviteServiceTest {
             }
         };
         InviteService withRace = new InviteService(invites, teachers, mock(CatalogQueries.class), racing,
-                PROPERTIES, new AppProperties(URI.create("http://localhost:5180")),
-                Clock.fixed(NOW, ZoneId.of("Europe/Kyiv")));
+                PROPERTIES, new AppProperties(URI.create("http://localhost:5180")), new AccountEmails(racing),
+                mock(AccountLinkLocks.class), Clock.fixed(NOW, ZoneId.of("Europe/Kyiv")));
 
         assertThatThrownBy(() -> withRace.accept(token, "krentsin", "secret-password"))
                 .isInstanceOf(IdentityProblems.AccessRevokedException.class);

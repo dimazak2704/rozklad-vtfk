@@ -31,8 +31,12 @@ class MailTemplatesTest {
     /** 14:30 Kyiv on 16.11.2026. */
     private static final Instant DEADLINE = Instant.parse("2026-11-16T12:30:00Z");
 
-    private final MailTexts texts = new MailTexts(new MailLinks(new ServiceUrlsProperties(URI.create("http://core"),
-            URI.create("http://importer"), URI.create("https://rozklad.vtc.vn.ua/"))));
+    private static final MailLinks LINKS = new MailLinks(new ServiceUrlsProperties(URI.create("http://core"),
+            URI.create("http://importer"), URI.create("https://rozklad.vtc.vn.ua/")));
+
+    private final MailTexts texts = new MailTexts(LINKS, EmailKinds.withTelegram(true));
+    /** The coursework: no bot, letters are the push channel. */
+    private final MailTexts mailOnly = new MailTexts(LINKS, EmailKinds.withTelegram(false));
     private final MailTemplates templates = new MailTemplates(MailConfig.templateEngine());
 
     @Test
@@ -292,6 +296,54 @@ class MailTemplatesTest {
         assertThat(render(EmailKind.TEACHER_UNREACHABLE, new UnreachableMail(UUID.randomUUID(), "Кренцін М.Д.",
                 MONDAY, false, List.of())).subject())
                 .isEqualTo("Запит на заміну не надіслано: Кренцін М.Д., пн, 16 листопада");
+    }
+
+    @Test
+    void withoutTheBotLettersNeverMentionTelegram() {
+        for (String mode : List.of("NOTIFY", "CONFIRM")) {
+            for (EmailKind kind : List.of(EmailKind.SUBSTITUTION_NOTICE, EmailKind.SUBSTITUTION_REQUEST,
+                    EmailKind.SUBSTITUTION_CHANGED, EmailKind.SUBSTITUTION_REMINDER)) {
+                Rendered letter = templates.render(mailOnly.compose(kind, substitution(mode, "214", "аудиторія")));
+                assertThat(letter.text()).as(kind + " " + mode).doesNotContain("Telegram");
+            }
+        }
+        Rendered notice = templates.render(mailOnly.compose(EmailKind.SUBSTITUTION_NOTICE,
+                substitution("NOTIFY", "214", null)));
+        assertThat(notice.text()).contains("Якщо не можете — натисніть «Не можу» в кабінеті, диспетчер обере інший "
+                + "варіант.");
+        Rendered request = templates.render(mailOnly.compose(EmailKind.SUBSTITUTION_REQUEST,
+                substitution("CONFIRM", "214", null)));
+        assertThat(request.text()).contains("Підтвердити або відмовитися можна в кабінеті.");
+    }
+
+    @Test
+    void aTeacherWhomNoLetterReachesIsReportedWithTheReason() {
+        Rendered notice = templates.render(mailOnly.compose(EmailKind.TEACHER_NO_EMAIL, new UnreachableMail(
+                UUID.randomUUID(), "Кренцін М.Д.", MONDAY, true, List.of("2 пара · 4КІ1 · КМ"), "немає e-mail")));
+        assertThat(notice.subject()).isEqualTo("Викладач не отримає листа: Кренцін М.Д., пн, 16 листопада");
+        assertThat(notice.text()).contains("Лист про заміну до викладача не дійде")
+                .contains("Викладач: Кренцін М.Д.\nДата: Понеділок, 16 листопада\nПричина: немає e-mail\n")
+                .contains("Пари:\n• 2 пара · 4КІ1 · КМ\n")
+                .contains("Повідомте викладача самі.")
+                .contains("додайте викладачеві корпоративну адресу в «Доступах»")
+                .contains("https://rozklad.vtc.vn.ua/admin/notifications")
+                .doesNotContain("Telegram");
+        Rendered request = templates.render(mailOnly.compose(EmailKind.TEACHER_NO_EMAIL, new UnreachableMail(
+                UUID.randomUUID(), "Кренцін М.Д.", MONDAY, false, List.of(), null)));
+        assertThat(request.text()).contains("Лист із запитом на заміну до викладача не дійде")
+                .doesNotContain("Причина");
+
+        // the advice follows the reason: an address is not what is missing when letters are off or there is no account
+        assertThat(noEmailText(MailReach.OPTED_OUT)).contains("попросіть його ввімкнути їх знову")
+                .doesNotContain("додайте викладачеві корпоративну адресу");
+        assertThat(noEmailText(MailReach.NO_ACCOUNT)).contains("надішліть викладачеві запрошення")
+                .doesNotContain("додайте викладачеві корпоративну адресу");
+        assertThat(noEmailText(MailReach.UNVERIFIED)).contains("увійти через Google");
+    }
+
+    private String noEmailText(String reason) {
+        return templates.render(mailOnly.compose(EmailKind.TEACHER_NO_EMAIL, new UnreachableMail(UUID.randomUUID(),
+                "Кренцін М.Д.", MONDAY, true, List.of(), reason))).text();
     }
 
     @Test

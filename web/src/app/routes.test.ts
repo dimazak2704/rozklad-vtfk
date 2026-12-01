@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { navFor, routeById, routesFor } from './routes';
+import { navFor, routeAvailable, routeById, routesFor } from './routes';
 
 describe('макети маршрутів', () => {
   it('вхід і його завершення — без оболонки сайту: шапка й підвал не блимають перед переходом', () => {
@@ -22,5 +22,24 @@ describe('макети маршрутів', () => {
     expect(admin).toMatchObject({ path: '/admin/notifications', layout: 'admin', roles: ['ADMIN'], nav: { section: 'Планування' } });
     const planning = navFor('admin').map((route) => route.id);
     expect(planning.indexOf('admin-notifications')).toBe(planning.indexOf('admin-telegram') + 1);
+  });
+
+  it('сторінка Telegram — лише з ботом; решта маршрутів від можливостей сервера не залежить', () => {
+    const telegram = routeById('admin-telegram')!;
+    expect(telegram.feature).toBe('telegram');
+    expect(routeAvailable(telegram, { telegram: false })).toBe(false);
+    expect(routeAvailable(telegram, { telegram: true })).toBe(true);
+    const gated = routesFor('admin')
+      .concat(routesFor('public'), routesFor('teacher'))
+      .filter((route) => !routeAvailable(route, { telegram: false }))
+      .map((route) => route.id);
+    expect(gated).toEqual(['admin-telegram']);
+  });
+
+  it('описи й ключові слова сторінок не обіцяють бота', () => {
+    for (const id of ['about', 'me']) {
+      const route = routeById(id)!;
+      expect([route.description, ...(route.nav?.keywords ?? [])].join(' ')).not.toMatch(/telegram|бот/i);
+    }
   });
 });

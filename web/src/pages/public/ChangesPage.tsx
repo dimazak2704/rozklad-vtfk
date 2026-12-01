@@ -2,7 +2,7 @@ import { Archive, FileImage, FileText, Info, Search, WifiOff, X } from 'lucide-r
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import { buildUrl } from '@/api/client';
-import { usePublicHistoryFrom } from '@/api/meta';
+import { usePublicHistoryFrom, useTelegramEnabled } from '@/api/meta';
 import { openOrderDocument, orderDocumentUrl, usePublicChanges } from '@/api/public';
 import { savedCopyTimeLabel, useSavedCopy } from '@/api/saved-copy';
 import type { DocumentFormat, IsoDate, Uuid } from '@/api/types';
@@ -101,6 +101,7 @@ export default function ChangesPage() {
   const [params, setParams] = useSearchParams();
   const online = useOnline();
   const today = todayInKyiv();
+  const telegram = useTelegramEnabled();
   const home = nearestStudyDay(today);
   const following = shiftStudyDay(home, 1);
   const rawDate = params.get('date');
@@ -241,7 +242,7 @@ export default function ChangesPage() {
             ? `У розпорядженні №${order.number} змін для груп немає — заняття йдуть за розкладом.`
             : past
               ? 'Цього дня заняття йшли за розкладом.'
-              : 'Поки що діє звичайний розклад. Щойно диспетчер опублікує розпорядження, зміни зʼявляться тут і в Telegram-боті.'
+              : `Поки що діє звичайний розклад. Щойно диспетчер опублікує розпорядження, зміни зʼявляться тут${telegram ? ' і в Telegram-боті' : ''}.`
         }
         action={
           date !== home ? (

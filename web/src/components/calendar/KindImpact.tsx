@@ -1,3 +1,4 @@
+import { useTelegramEnabled } from '@/api/meta';
 import type { PeriodEffect, PeriodKindImpactDto } from '@/api/types';
 import { formatDateRange } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
@@ -28,6 +29,8 @@ export function KindImpactSummary({ impact, from }: { impact: PeriodKindImpactDt
   const codes = impact.groups.map((g) => g.code);
   const shown = codes.slice(0, SHOWN_GROUPS).join(', ');
   const rest = codes.length - SHOWN_GROUPS;
+  // бот є лише там, де він працює (у курсовій його немає)
+  const channels = useTelegramEnabled() ? 'Сайт, бот і розпорядження' : 'Сайт і розпорядження';
   return (
     <span className="flex flex-col gap-2">
       <span>
@@ -41,7 +44,7 @@ export function KindImpactSummary({ impact, from }: { impact: PeriodKindImpactDt
         </span>
       ) : null}
       <span className="font-semibold text-primary">{lessonsSentence(impact.lessons)}</span>
-      <span>Сайт, бот і розпорядження покажуть період за новим ефектом одразу після збереження.</span>
+      <span>{channels} покажуть період за новим ефектом одразу після збереження.</span>
     </span>
   );
 }

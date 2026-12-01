@@ -148,8 +148,8 @@ class EmailPreferencesApiIT extends IntegrationTest {
                 .andExpect(jsonPath("$.kinds[?(@.kind == 'SUBSTITUTION_REQUEST')].enabled").value(hasItem(true)));
         // while letters were off nothing went out, the choice is what it was
         EmailPreference saved = preferences.of(TEACHER);
-        assertThat(saved.allows(EmailKind.ORDER_TEACHER)).isTrue();
-        assertThat(saved.allows(EmailKind.SUBSTITUTION_NOTICE)).isFalse();
+        assertThat(saved.allows(EmailKind.ORDER_TEACHER, EmailKinds.withTelegram(true))).isTrue();
+        assertThat(saved.allows(EmailKind.SUBSTITUTION_NOTICE, EmailKinds.withTelegram(true))).isFalse();
     }
 
     @Test

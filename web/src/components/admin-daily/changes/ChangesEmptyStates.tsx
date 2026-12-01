@@ -41,7 +41,7 @@ export function NoAbsencesState({ date, period, onNewAbsence, onNewChange, other
     <div className="flex flex-col gap-4">
       <EmptyState
         title={period === 'day' ? `На ${formatWeekdayDateAfterNa(date)} ніхто не відсутній.` : 'Цього тижня ніхто не відсутній.'}
-        description="Коли викладач повідомить про відсутність через бота чи кабінет, його пари зʼявляться тут разом з варіантами заміни. Додаткову пару, іншу аудиторію чи ручну заміну без відсутності додає «Нова зміна»."
+        description="Коли викладач повідомить про відсутність, його пари зʼявляться тут разом з варіантами заміни. Додаткову пару, іншу аудиторію чи ручну заміну без відсутності додає «Нова зміна»."
         action={
           <Tooltip content={null} shortcut="n">
             <Button variant="ghost" className="-ms-3" onClick={onNewAbsence} iconStart={<Plus aria-hidden="true" className="size-4" />}>

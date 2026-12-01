@@ -336,7 +336,7 @@ export function AbsenceDialog({ open, onOpenChange, date, semester, absence, onS
               />
             </Field>
 
-            <Field label="Коментар" hint="Видно лише в панелі диспетчера, у розпорядження й Telegram не потрапляє." error={formState.errors.comment?.message}>
+            <Field label="Коментар" hint="Видно лише в панелі диспетчера, у розпорядження й повідомлення не потрапляє." error={formState.errors.comment?.message}>
               <Controller
                 control={control}
                 name="comment"

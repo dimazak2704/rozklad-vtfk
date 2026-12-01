@@ -1,5 +1,6 @@
 import { ArrowUpRight } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
+import { useTelegramEnabled } from '@/api/meta';
 import { useCurrentUser } from '@/auth/useCurrentUser';
 import { cn } from '@/lib/cn';
 import { ThemeMenu } from './ThemeMenu';
@@ -34,10 +35,11 @@ function AccountLink() {
 }
 
 /**
- * Підвал: назва з коледжем, один рядок тихих посилань і «Тема: як у системі ▾» праворуч.
+ * Підвал: назва з коледжем, один рядок тихих посилань (бот — лише коли він працює) і «Тема: як у системі ▾» праворуч.
  * Усі рядки мають спільний лівий край. Над нижньою панеллю вкладок лишається місце.
  */
 export function PublicFooter({ className }: { className?: string }) {
+  const telegram = useTelegramEnabled();
   return (
     <footer className={cn('pb-[calc(var(--tabbar-height)+env(safe-area-inset-bottom))] lg:pb-0', className)}>
       <div className="mx-auto w-full max-w-[calc(76rem+2*var(--page-gutter))] px-(--page-gutter)">
@@ -52,13 +54,15 @@ export function PublicFooter({ className }: { className?: string }) {
           <nav aria-label="Додаткові посилання" className="lg:me-auto">
             {/* на телефоні — стовпчик рядків по 44 px, а не рвані два-плюс-два */}
             <ul className="flex flex-col sm:flex-row sm:flex-wrap sm:gap-x-5 sm:gap-y-1">
-              <li>
-                <a href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer" className={LINK}>
-                  {/* нерозривний дефіс (U+2011): «Telegram-бот» не рветься на два рядки */}
-                  <span className="u-line">Telegram{'‑'}бот</span>
-                  <span className="sr-only">(відкриється в новій вкладці)</span>
-                </a>
-              </li>
+              {telegram ? (
+                <li>
+                  <a href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer" className={LINK}>
+                    {/* нерозривний дефіс (U+2011): «Telegram-бот» не рветься на два рядки */}
+                    <span className="u-line">Telegram{'‑'}бот</span>
+                    <span className="sr-only">(відкриється в новій вкладці)</span>
+                  </a>
+                </li>
+              ) : null}
               <li>
                 <Link to="/about" className={LINK}>
                   <span className="u-line">Про систему</span>

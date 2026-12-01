@@ -19,6 +19,8 @@ import ua.vtc.rozklad.notification.support.MailTestProperties;
 class EmailChannelRulesTest {
 
     private static final Instant NOW = Instant.parse("2026-11-16T08:00:00Z");
+    private static final EmailKinds BOT = EmailKinds.withTelegram(true);
+    private static final EmailKinds MAIL_ONLY = EmailKinds.withTelegram(false);
 
     @Test
     void defaultsFollowTheDesign() {
@@ -29,6 +31,9 @@ class EmailChannelRulesTest {
                 .containsExactlyInAnyOrder(EmailKind.SECURITY_TELEGRAM_RELINKED, EmailKind.TEST);
         assertThat(EmailKind.listedFor(EmailAudience.ADMIN)).containsExactly(EmailKind.GENERATION_FINISHED,
                 EmailKind.SUBSTITUTION_DECLINED, EmailKind.SUBSTITUTION_OBJECTION, EmailKind.REQUEST_OVERDUE,
+                EmailKind.ABSENCE_REPORTED, EmailKind.TEACHER_UNREACHABLE, EmailKind.TEACHER_NO_EMAIL);
+        assertThat(BOT.listedFor(EmailAudience.ADMIN)).containsExactly(EmailKind.GENERATION_FINISHED,
+                EmailKind.SUBSTITUTION_DECLINED, EmailKind.SUBSTITUTION_OBJECTION, EmailKind.REQUEST_OVERDUE,
                 EmailKind.ABSENCE_REPORTED, EmailKind.TEACHER_UNREACHABLE);
         assertThat(EmailKind.TEST.listed()).isFalse();
         assertThat(EmailKind.SUBSTITUTION_NOTICE.followsChange()).isTrue();
@@ -36,27 +41,51 @@ class EmailChannelRulesTest {
     }
 
     @Test
+    void withoutTheBotLettersAreThePushChannel() {
+        // the Telegram warning and the security notice about a re-linked chat do not exist without the bot
+        assertThat(MAIL_ONLY.listedFor(EmailAudience.ADMIN)).containsExactly(EmailKind.GENERATION_FINISHED,
+                EmailKind.SUBSTITUTION_DECLINED, EmailKind.SUBSTITUTION_OBJECTION, EmailKind.REQUEST_OVERDUE,
+                EmailKind.ABSENCE_REPORTED, EmailKind.TEACHER_NO_EMAIL);
+        assertThat(MAIL_ONLY.listedFor(EmailAudience.TEACHER)).doesNotContain(EmailKind.SECURITY_TELEGRAM_RELINKED)
+                .contains(EmailKind.ORDER_TEACHER);
+        assertThat(BOT.listedFor(EmailAudience.TEACHER)).contains(EmailKind.SECURITY_TELEGRAM_RELINKED);
+        // the teacher's order rows, absences and «no letter reaches him» are on by default
+        assertThat(Arrays.stream(EmailKind.values())
+                .filter(kind -> MAIL_ONLY.listed(kind) && !MAIL_ONLY.defaultOn(kind))).isEmpty();
+        assertThat(BOT.defaultOn(EmailKind.ORDER_TEACHER)).isFalse();
+        assertThat(BOT.defaultOn(EmailKind.ABSENCE_REPORTED)).isFalse();
+
+        EmailPreference preference = EmailPreference.defaults(UUID.randomUUID());
+        assertThat(preference.allows(EmailKind.ORDER_TEACHER, MAIL_ONLY)).isTrue();
+        assertThat(preference.allows(EmailKind.ORDER_TEACHER, BOT)).isFalse();
+        // switched off without the bot: stored, since it deviates from that default
+        preference.update(true, Map.of(EmailKind.ORDER_TEACHER, false), MAIL_ONLY, NOW);
+        assertThat(preference.getOverrides()).containsOnly(Map.entry("ORDER_TEACHER", false));
+        assertThat(preference.allows(EmailKind.ORDER_TEACHER, MAIL_ONLY)).isFalse();
+    }
+
+    @Test
     void preferencesStoreOnlyDeviationsAndTheMasterSwitchWins() {
         EmailPreference preference = EmailPreference.defaults(UUID.randomUUID());
-        assertThat(preference.allows(EmailKind.SUBSTITUTION_NOTICE)).isTrue();
-        assertThat(preference.allows(EmailKind.ABSENCE_REPORTED)).isFalse();
+        assertThat(preference.allows(EmailKind.SUBSTITUTION_NOTICE, BOT)).isTrue();
+        assertThat(preference.allows(EmailKind.ABSENCE_REPORTED, BOT)).isFalse();
 
         preference.update(true, Map.of(EmailKind.SUBSTITUTION_NOTICE, false, EmailKind.ABSENCE_REPORTED, true,
-                EmailKind.GENERATION_FINISHED, true), NOW);
+                EmailKind.GENERATION_FINISHED, true), BOT, NOW);
         assertThat(preference.getOverrides()).containsOnly(Map.entry("SUBSTITUTION_NOTICE", false),
                 Map.entry("ABSENCE_REPORTED", true));
-        assertThat(preference.allows(EmailKind.SUBSTITUTION_NOTICE)).isFalse();
-        assertThat(preference.allows(EmailKind.ABSENCE_REPORTED)).isTrue();
+        assertThat(preference.allows(EmailKind.SUBSTITUTION_NOTICE, BOT)).isFalse();
+        assertThat(preference.allows(EmailKind.ABSENCE_REPORTED, BOT)).isTrue();
 
         // back to the default removes the override
-        preference.update(true, Map.of(EmailKind.SUBSTITUTION_NOTICE, true), NOW);
+        preference.update(true, Map.of(EmailKind.SUBSTITUTION_NOTICE, true), BOT, NOW);
         assertThat(preference.getOverrides()).containsOnlyKeys("ABSENCE_REPORTED");
 
-        preference.update(false, Map.of(), NOW);
-        assertThat(preference.allows(EmailKind.GENERATION_FINISHED)).isFalse();
-        assertThat(preference.allows(EmailKind.ABSENCE_REPORTED)).isFalse();
+        preference.update(false, Map.of(), BOT, NOW);
+        assertThat(preference.allows(EmailKind.GENERATION_FINISHED, BOT)).isFalse();
+        assertThat(preference.allows(EmailKind.ABSENCE_REPORTED, BOT)).isFalse();
         // a security notice cannot be switched off
-        assertThat(preference.allows(EmailKind.SECURITY_TELEGRAM_RELINKED)).isTrue();
+        assertThat(preference.allows(EmailKind.SECURITY_TELEGRAM_RELINKED, BOT)).isTrue();
     }
 
     @Test

@@ -59,7 +59,9 @@ bell/period readers were removed.
 - `GET /api/admin/group-semesters?semesterId=`.
 - `POST /api/admin/import/calendar-periods[?dryRun=true]` (ADMIN, SERVICE_IMPORTER).
 - `/api/admin/shift-windows` `GET`/`PUT` with the whole table (10 rows).
-- `GET /api/public/meta`, `GET /api/public/bells?date=`.
+- `GET /api/public/meta`, `GET /api/public/bells?date=`. Meta also carries `features: {telegram}` from
+  `app.features.telegram` (env `TELEGRAM_ENABLED`, default false: the coursework runs without the bot), so every
+  client can hide the bot UI (`FeatureProperties`, `CalendarApiIT`, `StandTimeMetaIT`).
 - `GET /api/internal/catalog/snapshot` (SERVICE).
 
 ## Decisions

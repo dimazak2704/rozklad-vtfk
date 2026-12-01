@@ -3,6 +3,7 @@ import { api } from '@/api/client';
 import type { ApiError } from '@/api/errors';
 import type { AbsenceDto, BindingCodeDto, ChangeDto, MeDto, PreferenceDto, ScheduleDto } from '@/api/types';
 import { ACTIVE_SEMESTER, teacherNamed } from '../fixtures';
+import { setMockTelegram } from '../features';
 
 const failure = (promise: Promise<unknown>) => promise.then(() => null, (e: unknown) => e as ApiError);
 
@@ -122,6 +123,7 @@ describe('побажання', () => {
 describe('код привʼязки Telegram', () => {
   // один мок на POST /notify/bindings/codes (область Telegram); що викладач просить код лише для себе, перевіряє сервер
   it('викладач отримує глибоке посилання на бота з кодом', async () => {
+    setMockTelegram(true);
     const code = await api.post<BindingCodeDto>('/notify/bindings/codes', { type: 'TEACHER', teacherId: krentsin.id });
     // код показують як «XXXX-XXXX», у посиланні він без дефіса; особистому чату groupLink і command не потрібні
     expect(code.deepLink).toBe(`https://t.me/scheduler_vtfk_bot?start=${code.code.replace('-', '')}`);

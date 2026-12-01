@@ -5,18 +5,22 @@ import { ApiError } from '@/api/errors';
 import type {
   AbsenceDto,
   BindingCodeDto,
+  BotStatusDto,
   ChangeDto,
+  ChatBindingDto,
   DashboardDto,
   DayPlanDto,
   DeliveryDto,
   OrderDto,
   OrderSummaryDto,
   Page,
+  PublicMetaDto,
   SettingsDto,
   TeacherAvailabilityDto,
 } from '@/api/types';
 import { resetMockStores } from '@/mocks/store';
 import { groupNamed, lessonsOn, teacherNamed } from '../fixtures';
+import { setMockTelegram } from '../features';
 
 /** Понеділок 09.11.2026, 07:40 за Києвом — демо-ранок припадає саме на цей день. */
 const NOW = new Date('2026-11-09T05:40:00Z');
@@ -456,6 +460,7 @@ describe('розпорядження', () => {
   });
 
   it('після публікації бот розсилає розпорядження в привʼязані чати груп і диспетчерам', async () => {
+    setMockTelegram(true);
     const draft = await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
     const published = await api.post<OrderDto>(`/admin/orders/${draft.id}/publish`);
     // журнал — сторінка, як у notification
@@ -467,8 +472,27 @@ describe('розпорядження', () => {
   });
 });
 
+describe('без Telegram-бота (курсова, типово)', () => {
+  it('meta і стан бота кажуть, що його немає; привʼязка — 409 TELEGRAM_DISABLED, тестове повідомлення — 503', async () => {
+    expect((await api.get<PublicMetaDto>('/public/meta', undefined, { auth: false })).features).toEqual({ telegram: false });
+    expect(await api.get<BotStatusDto>('/notify/bot')).toMatchObject({ enabled: false, connected: false });
+    const code = await failure(api.post('/notify/bindings/codes', { type: 'GROUP_CHAT', groupId: groupNamed('4КІ1').id }));
+    expect(code).toMatchObject({ status: 409, code: 'TELEGRAM_DISABLED' });
+    const [binding] = await api.get<ChatBindingDto[]>('/notify/bindings');
+    expect((await failure(api.patch(`/notify/bindings/${binding!.id}`, { digestEnabled: true }))).code).toBe('TELEGRAM_DISABLED');
+    expect(await failure(api.post('/notify/test'))).toMatchObject({ status: 503, code: 'TELEGRAM_DISABLED' });
+  });
+
+  it('публікація розпорядження нічого не пише в журнал доставок Telegram', async () => {
+    const draft = await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
+    const published = await api.post<OrderDto>(`/admin/orders/${draft.id}/publish`);
+    expect((await api.get<Page<DeliveryDto>>('/notify/deliveries', { orderId: published.id })).total).toBe(0);
+  });
+});
+
 describe('Telegram і налаштування', () => {
   it('код привʼязки чату групи вимагає групу й веде в Telegram через startgroup', async () => {
+    setMockTelegram(true);
     const missing = await failure(api.post('/notify/bindings/codes', { type: 'GROUP_CHAT' }));
     expect(missing.fieldErrors()).toHaveProperty('groupId');
     const code = await api.post<BindingCodeDto>('/notify/bindings/codes', { type: 'GROUP_CHAT', groupId: groupNamed('4КІ1').id });

@@ -22,7 +22,8 @@ export type EmailKind =
   | 'SUBSTITUTION_OBJECTION'
   | 'REQUEST_OVERDUE'
   | 'ABSENCE_REPORTED'
-  | 'TEACHER_UNREACHABLE';
+  | 'TEACHER_UNREACHABLE'
+  | 'TEACHER_NO_EMAIL';
 
 /** VERIFIED — листи йдуть; UNVERIFIED — адресу ніхто не підтвердив; MISSING — на обліковому записі немає e-mail. */
 export type EmailAddressStatus = 'VERIFIED' | 'UNVERIFIED' | 'MISSING';

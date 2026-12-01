@@ -388,10 +388,10 @@ describe('стрічка подій', () => {
     expect(buildFeed([nobody], [], [], '2026-11-09').map((f) => f.text)).toEqual(['Підтверджено: 1КІ2, 2 пара (Ін.мова)']);
   });
 
-  it('найновіші події першими, відповідь з Telegram названо прямо', () => {
+  it('найновіші події першими, відповідь самого викладача названо прямо', () => {
     const feed = buildFeed([change], [absence], [order], '2026-11-09');
     expect(feed.map((f) => f.kind)).toEqual(['order', 'confirmed', 'request', 'absence']);
-    expect(feed[1]?.text).toBe('Підтверджено в Telegram: Михальчук — 1КІ2, 2 пара (Ін.мова)');
+    expect(feed[1]?.text).toBe('Підтверджено викладачем: Михальчук — 1КІ2, 2 пара (Ін.мова)');
     expect(feed[3]?.text).toBe('Відсутність: Крисак Л. В. (через Telegram-бота)');
     expect(feed[0]).toMatchObject({
       sourceId: 'o-36',
