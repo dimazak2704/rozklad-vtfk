@@ -204,6 +204,14 @@ class ProductionSecrets(unittest.TestCase):
         conf = (ROOT / "infra/deploy/rabbitmq/20-rozklad.conf").read_text(encoding="utf-8")
         self.assertIn("default_user_tags.administrator = false", conf)
 
+    def test_broker_throttles_publishers_below_its_container_cap(self):
+        # a relative watermark may be taken from the host's RAM: the broker would be OOM-killed first
+        conf = (ROOT / "infra/deploy/rabbitmq/20-rozklad.conf").read_text(encoding="utf-8")
+        match = re.search(r"(?m)^vm_memory_high_watermark\.absolute = (\d+)MiB$", conf)
+        self.assertIsNotNone(match)
+        self.assertEqual(512 * 1024 * 1024, int(self.services["rabbitmq"]["mem_limit"]))
+        self.assertLessEqual(int(match.group(1)), 512 * 0.65)
+
 
 class ProductionHardening(unittest.TestCase):
     """After code execution in one container the attacker keeps as little as possible: no new
@@ -251,6 +259,17 @@ class ProductionHardening(unittest.TestCase):
         # BCrypt checks and new sessions of anonymous clients; Docker refuses more CPUs than the host has,
         # so the default must fit a one-CPU VPS too
         self.assertTrue(0 < float(self.services["auth"].get("cpus", 0)) <= 1, self.services["auth"].get("cpus"))
+
+    def test_java_services_get_minutes_to_become_ready(self):
+        # six JVMs starting at once on a burstable 2-vCPU VM: `up --wait` must not give up on a slow start
+        for name in self.JAVA:
+            with self.subTest(service=name):
+                healthcheck = self.services[name].get("healthcheck") or {}
+                self.assertTrue(healthcheck.get("test"), "the check of the base file stays")
+                self.assertEqual("5m0s", healthcheck.get("start_period"))
+
+    def test_the_solver_heap_fits_real_size_solves(self):
+        self.assertIn("-Xmx512m", self.services["scheduler"]["environment"]["JAVA_TOOL_OPTIONS"])
 
     def test_document_conversion_leaves_no_zombies(self):
         # LibreOffice forks helpers it never waits for; an init process reaps them before pids_limit is reached
@@ -320,6 +339,19 @@ class Workflows(unittest.TestCase):
 
     def test_images_are_rebuilt_on_a_schedule(self):
         self.assertRegex(self.text(".github/workflows/deploy.yml"), r"(?m)^\s+schedule:\s*\n\s+- cron:")
+
+    def test_the_scheduled_run_starts_a_run_on_main(self):
+        # GitHub runs a schedule on the default branch (develop), which is never deployed
+        text = self.text(".github/workflows/deploy.yml")
+        chunks = re.split(r"(?m)^  (?=[a-z][a-z0-9_-]*:\s*$)", text.split("\njobs:\n", 1)[1])
+        jobs = {chunk.split(":", 1)[0]: chunk for chunk in chunks if ":" in chunk}
+        weekly = [job for job in jobs.values() if "gh workflow run deploy.yml --ref main" in job]
+        self.assertEqual(1, len(weekly))
+        self.assertIn("if: github.event_name == 'schedule'", weekly[0])
+        self.assertRegex(weekly[0], r"(?m)^      actions: write$")
+        for name in ("ci", "config"):
+            with self.subTest(job=name):
+                self.assertIn("if: github.event_name != 'schedule'", jobs[name])
 
 
 if __name__ == "__main__":

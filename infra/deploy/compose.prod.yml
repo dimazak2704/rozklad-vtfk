@@ -37,6 +37,13 @@ x-java-hardening: &java-hardening
   <<: *hardening
   cap_drop: [ALL]
 
+# Merged into the healthcheck of the base file. A Java service on a small burstable VM (2 vCPU, CPU
+# credits used up, six JVMs starting at once) may need minutes before it is ready: failed checks do not
+# count during start_period, so `up --wait` waits for it instead of failing the deploy. A service that
+# becomes ready earlier is healthy at once.
+x-java-slow-start: &java-slow-start
+  start_period: 300s
+
 # Background work (the solver, imports, document conversion) gets half the CPU weight of the database,
 # the gateway, auth and Caddy when the CPU is busy; idle CPU is still used in full.
 x-background-cpu: &background-cpu
@@ -193,6 +200,7 @@ services:
     volumes:
       # one file, mode 644 inside the 700 directory infra/deploy/secrets (the container user reads it)
       - ./deploy/secrets/auth-signing-key.pem:/run/secrets/auth-signing-key.pem:ro
+    healthcheck: *java-slow-start
     stop_grace_period: 30s
     mem_limit: ${AUTH_MEM_LIMIT:-512m}
     # A flood of sign-ins (BCrypt checks, new sessions) takes at most one CPU; the edge limit of /auth/* is in
@@ -218,6 +226,7 @@ services:
       TELEGRAM_ENABLED: ${TELEGRAM_ENABLED:-false}
       # -Xmx in JAVA_TOOL_OPTIONS wins over -XX:MaxRAMPercentage=75 of the image entrypoint
       JAVA_TOOL_OPTIONS: -Xmx${CORE_HEAP:-384m}
+    healthcheck: *java-slow-start
     stop_grace_period: 30s
     mem_limit: ${CORE_MEM_LIMIT:-768m}
     logging: *logging
@@ -230,7 +239,9 @@ services:
     environment:
       <<: [*prod-java-env, *prod-rabbit-env]
       DB_PASSWORD: ${SCHEDULER_DB_PASSWORD:?}
-      JAVA_TOOL_OPTIONS: -Xmx${SCHEDULER_HEAP:-384m}
+      # real-size solves (a whole college week) went over 384m; the 768m cap leaves room outside the heap
+      JAVA_TOOL_OPTIONS: -Xmx${SCHEDULER_HEAP:-512m}
+    healthcheck: *java-slow-start
     stop_grace_period: 30s
     mem_limit: ${SCHEDULER_MEM_LIMIT:-768m}
     logging: *logging
@@ -251,8 +262,9 @@ services:
       AI_MODEL_TEXT: ${AI_MODEL_TEXT:-claude-haiku-5-5}
       AI_MODEL_VISION: ${AI_MODEL_VISION:-claude-sonnet-5-5}
       AI_DAILY_BUDGET_USD: ${AI_DAILY_BUDGET_USD:-2.00}
-      # heap below the limit: rendering PDF pages for the AI also uses native memory
+      # heap below the limit: the JVM also needs memory outside the heap (metaspace, threads, buffers)
       JAVA_TOOL_OPTIONS: -Xmx${IMPORTER_HEAP:-320m}
+    healthcheck: *java-slow-start
     stop_grace_period: 30s
     mem_limit: ${IMPORTER_MEM_LIMIT:-896m}
     logging: *logging
@@ -291,6 +303,7 @@ services:
       MAIL_ALLOW_REAL_SMTP: "false"
       # small heap on purpose: LibreOffice runs in the same container next to the JVM
       JAVA_TOOL_OPTIONS: -Xmx${NOTIFICATION_HEAP:-320m}
+    healthcheck: *java-slow-start
     stop_grace_period: 30s
     mem_limit: ${NOTIFICATION_MEM_LIMIT:-896m}
     logging: *logging
@@ -315,6 +328,7 @@ services:
       # strip_client_forwarding), so the per-IP limit of /api/public/** is per browser, not per Caddy.
       SERVER_FORWARD_HEADERS_STRATEGY: native
       JAVA_TOOL_OPTIONS: -Xmx${GATEWAY_HEAP:-256m}
+    healthcheck: *java-slow-start
     stop_grace_period: 30s
     mem_limit: ${GATEWAY_MEM_LIMIT:-512m}
     logging: *logging
