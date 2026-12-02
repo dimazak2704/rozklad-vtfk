@@ -39,7 +39,7 @@ import { orderDocx, orderPdf, orderPng } from './admin-daily/documents';
 import { findTemplateLesson, templateLessons } from './admin-daily/lessons';
 import { draftFor, listOrders, publishOrder, updateNotes } from './admin-daily/order-commands';
 import { nextOrderNumber } from './admin-daily/orders';
-import { affectedLessons, declinedFor, isAbsent, isCovered, optionsFor, teacherRelations, teacherSlots } from './admin-daily/rules';
+import { affectedLessons, declinedFor, isAbsent, isCovered, optionsFor, teacherDayText, teacherRelations, teacherSlots } from './admin-daily/rules';
 import { getChange, getOrder, world } from './admin-daily/state';
 import { changesOn, toChangeDto, toOrderDto } from './admin-daily/world';
 
@@ -164,12 +164,14 @@ export const handlers = [
         const declinedAt = declined.get(teacher.id);
         if (isAbsent(world(), teacher.id, date, lesson.pair)) return of('ABSENT', null);
         if (declinedAt) return of('DECLINED', formatInstantTime(declinedAt));
-        const busy = teacherSlots(world(), teacher.id, date).get(lesson.pair);
+        const slots = teacherSlots(world(), teacher.id, date);
+        const busy = slots.get(lesson.pair);
         if (busy) {
           const group = templateLessons(date).find((l) => l.id === busy.lessonId)?.group.code ?? busy.label;
           return of('BUSY', `${lesson.pair} пара, ${group}`);
         }
-        return of('FREE', null);
+        // як core: інші пари вільного викладача цього дня
+        return of('FREE', teacherDayText([...slots.keys()].sort((a, b) => a - b), date));
       })
       .sort(
         (a, b) =>
