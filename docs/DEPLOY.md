@@ -326,7 +326,12 @@ What it does:
 7. If the Caddy reload or a check of the SPA, the API, the issuer, the sign-in redirect or the closed
    internal paths failed, the new stack keeps running, but the script ends with an error that names
    them (and the GitHub deploy job turns red). A certificate that is not trusted yet and the
-   rate-limit probe only warn: Caddy may still be getting the certificate.
+   rate-limit probe only warn. While Caddy has no certificate at all (the first minutes, or days of
+   `rateLimited` on `cloudapp.azure.com`, section 4) every TLS handshake fails, so the script warns,
+   skips the HTTPS checks and succeeds; run it again once the certificate is there to run them.
+   These checks have not been run against a real Caddy yet (section 16), so a red job can also mean a
+   wrong check rather than a broken stack. `DEPLOY_SMOKE_STRICT=0` in `.env` makes the failed checks
+   warnings again (the summary still names them); remove the line once a deploy has passed them.
 
 The first run downloads a lot (Maven dependencies, LibreOffice packages for the notification image, npm
 packages) and takes roughly 15–30 minutes. Later runs take a few minutes. If a step fails, the script stops with the command to look at; it is
@@ -870,7 +875,9 @@ nginx without Caddy (development) is not limited.
 Not verified yet: the full stack on a real VPS (the file permissions of the key on Linux included), the
 memory use of the whole stack (so 4 GB is only best effort), the GitHub workflows on GitHub (the weekly
 schedule, Dependabot, environment secrets), the forced-command SSH key, certificates from Let's Encrypt,
-the smoke checks of `deploy.sh` against a running Caddy, Google sign-in with a real Google client, the
+the smoke checks of `deploy.sh` against a running Caddy (a failed one fails the deploy unless
+`DEPLOY_SMOKE_STRICT=0`, section 6; that a handshake without a certificate ends with curl exit 35 is
+tested only with a stub), Google sign-in with a real Google client, the
 images built from the changed Dockerfiles (nginx 1.30, importer without LibreOffice), the Java services
 with all capabilities dropped under real load, real `age` and `rclone` runs, a restore drill on a
 server, the timings above (estimates).

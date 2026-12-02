@@ -13,7 +13,9 @@
 # in .env.images, so compose.sh and restore-db.sh keep using them. After the stack is healthy (auth is
 # ready only once an admin can sign in) it reloads Caddy and runs smoke checks. A failed check (or
 # reload) leaves the new stack running but makes the script exit non-zero after the summary, so the
-# GitHub deploy job fails. A certificate still pending and the rate-limit probe only warn. docs/DEPLOY.md
+# GitHub deploy job fails; DEPLOY_SMOKE_STRICT=0 (environment or .env) makes them warnings again. A
+# certificate still pending (the HTTPS checks are then skipped) and the rate-limit probe only warn.
+# docs/DEPLOY.md
 set -Eeuo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -167,9 +169,21 @@ reload_caddy() {
 probe() { curl -sS --max-time 20 --resolve "$1:443:127.0.0.1" "${@:3}" "https://$1$2"; }
 
 smoke_checks() {
-  local domain status headers discovery location rate burst count limited
+  local domain status headers discovery location rate burst count limited handshake=0
   domain=$(env_get DOMAIN)
   log "Smoke checks through Caddy"
+
+  # Without a certificate Caddy fails the TLS handshake itself, even for -k (curl exit 35): nothing
+  # behind it can be checked yet, and that is not a broken stack. Caddy keeps retrying by itself.
+  probe "$domain" / -k -o /dev/null 2>/dev/null || handshake=$?
+  if ((handshake == 35)); then
+    warn "no TLS certificate for $domain yet (the TLS handshake fails), so the HTTPS checks are skipped.
+     DNS of $domain must point to this server and ports 80/443 must be open in the cloud firewall;
+     Caddy retries by itself. See: compose.sh logs caddy | grep -iE 'error|challenge'
+     Run deploy.sh again once the certificate is there to run the checks (docs/DEPLOY.md, section 14)."
+    acme_ca_warning
+    return 0
+  fi
 
   status=$(probe "$domain" / -k -o /dev/null -w '%{http_code}' 2>/dev/null || true)
   if [[ $status == 200 ]]; then
@@ -242,6 +256,10 @@ smoke_checks() {
     warn "the TLS certificate is not trusted (yet). DNS of $domain must point to this server and ports
      80/443 must be open in the cloud firewall; Caddy retries by itself. See: compose.sh logs caddy"
   fi
+  acme_ca_warning
+}
+
+acme_ca_warning() {
   if [[ $(env_get ACME_CA) == *staging* ]]; then
     warn "ACME_CA is the Let's Encrypt staging CA: browsers will not trust the certificates"
   fi
@@ -349,6 +367,14 @@ summary
 if ((${#failed_checks[@]})); then
   checks=$(printf '%s, ' "${failed_checks[@]}")
   printf '\n' >&2
-  die "the new stack is running, but these checks failed: ${checks%, }.
-       See the warnings above; roll back if needed (docs/DEPLOY.md, section 11)."
+  if [[ $(env_get DEPLOY_SMOKE_STRICT 1) == 0 ]]; then
+    warn "the new stack is running, but these checks failed: ${checks%, }.
+     DEPLOY_SMOKE_STRICT=0, so the run still succeeds. A failed check can also be a wrong check rather
+     than a broken stack; see the warnings above (docs/DEPLOY.md, section 6)."
+  else
+    die "the new stack is running, but these checks failed: ${checks%, }.
+       See the warnings above; roll back if needed (docs/DEPLOY.md, section 11). A failed check can also
+       be a wrong check rather than a broken stack: DEPLOY_SMOKE_STRICT=0 in .env makes the failed
+       checks warnings (docs/DEPLOY.md, section 6)."
+  fi
 fi

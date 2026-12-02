@@ -2,7 +2,9 @@
 # deploy.sh after the start: a failed smoke check or Caddy reload must fail the run (the GitHub deploy
 # job turns red) while the new stack keeps running, and the image clean-up must keep the rollback image
 # when the same commit is deployed again. docker and curl are stubs; the stubbed Caddy answers like a
-# healthy server unless log/broken names a path (or "caddy" for the reload, "tls" for the certificate).
+# healthy server unless log/broken names a path (or "caddy" for the reload, "nocert" for no certificate
+# yet, so every TLS handshake fails like with a real Caddy, "untrusted" for a certificate browsers do not
+# trust, such as one of the staging CA).
 # shellcheck source-path=SCRIPTDIR disable=SC2016 # stub bodies are single-quoted on purpose
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -33,6 +35,7 @@ case "$*" in
 esac'
   stub "$sb" curl '
 url=${*: -1}
+printf "%s\n" "$url" >>"$STUB_LOG/curl"
 path=/${url#https://*/}
 path=${path%%\?*}
 w="" headers=0 insecure=0 prev=""
@@ -43,7 +46,8 @@ for a in "$@"; do
   prev=$a
 done
 broken=$(cat "$STUB_LOG/broken" 2>/dev/null || true)
-if ((!insecure)); then [[ $broken != tls ]]; exit; fi
+[[ $broken != nocert ]] || { echo "curl: (35) TLS connect error" >&2; exit 35; }
+if ((!insecure)); then [[ $broken != untrusted ]]; exit; fi
 body="" redirect="" code=404 id=1
 case $path in
   /) code=200 ;;
@@ -66,7 +70,7 @@ esac'
 # deploy [BROKEN]: a full run of deploy.sh with the stubs
 deploy() {
   if [[ -n ${1:-} ]]; then printf '%s' "$1" >"$sb/log/broken"; else rm -f "$sb/log/broken"; fi
-  rm -f "$sb/log/docker"
+  rm -f "$sb/log/docker" "$sb/log/curl"
   run_script "$sb" deploy.sh --no-pull
   detail="exit $status; stdout: $(cat "$sb/log/out"); stderr: $(cat "$sb/log/err")"
 }
@@ -93,9 +97,26 @@ deploy caddy
 check "a failed caddy reload: exit non-zero" test "$status" != 0
 check "a failed caddy reload is named" grep -q 'these checks failed: caddy reload' "$sb/log/err"
 
-deploy tls
+printf 'DEPLOY_SMOKE_STRICT=0\n' >>"$sb/repo/infra/deploy/.env"
+deploy /auth/.well-known/openid-configuration
+check "DEPLOY_SMOKE_STRICT=0: a failed check only warns" test "$status" = 0
+check "DEPLOY_SMOKE_STRICT=0: the failed check is still named" \
+  grep -q 'these checks failed: issuer' "$sb/log/err"
+sed -i '/^DEPLOY_SMOKE_STRICT=/d' "$sb/repo/infra/deploy/.env"
+
+deploy nocert
+check "no certificate yet (every handshake fails): exit 0" test "$status" = 0
+check "no certificate yet: says so" grep -q 'no TLS certificate for rozklad.example.org yet' "$sb/log/err"
+check "no certificate yet: no check reported as failed" eval '! grep -q "checks failed" "$sb/log/err"'
+check "no certificate yet: the HTTPS checks are skipped" \
+  eval '! grep -q "/auth/.well-known/openid-configuration" "$sb/log/curl"'
+check "no certificate yet: summary and clean-up still ran" finished
+
+deploy untrusted
 check "a certificate not trusted yet only warns" test "$status" = 0
 check "and says so" grep -q 'TLS certificate is not trusted' "$sb/log/err"
+check "an untrusted certificate: the HTTPS checks still ran" \
+  grep -q "/auth/.well-known/openid-configuration" "$sb/log/curl"
 rm -rf "$sb"
 
 # ---- clean-up of older images --------------------------------------------------------------------------
