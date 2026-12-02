@@ -60,7 +60,8 @@ export function Tooltip({ content, shortcut, side = 'top', align = 'center', sid
             className,
           )}
         >
-          <span>{content}</span>
+          {/* лише клавіша — без порожнього тексту, інакше відступ між ними зсуває її з центру */}
+          {content ? <span>{content}</span> : null}
           {shortcut ? <KbdCombo keys={shortcut} /> : null}
         </RadixTooltip.Content>
       </RadixTooltip.Portal>
