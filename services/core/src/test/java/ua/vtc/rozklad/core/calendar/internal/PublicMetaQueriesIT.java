@@ -2,13 +2,10 @@ package ua.vtc.rozklad.core.calendar.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import jakarta.persistence.EntityManagerFactory;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZonedDateTime;
 import java.util.function.Supplier;
-import org.hibernate.SessionFactory;
-import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -21,6 +18,7 @@ import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.SemesterRequest;
 import ua.vtc.rozklad.core.catalog.ApiTestSupport;
 import ua.vtc.rozklad.core.shared.time.TimeConfig;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
+import ua.vtc.rozklad.core.support.StatementCounter;
 import ua.vtc.rozklad.core.support.TestClock;
 
 /**
@@ -44,9 +42,6 @@ class PublicMetaQueriesIT {
 
     @Autowired
     private SemesterService semesters;
-
-    @Autowired
-    private EntityManagerFactory entityManagerFactory;
 
     @Autowired
     private TestClock clock;
@@ -81,16 +76,8 @@ class PublicMetaQueriesIT {
         assertThat(statements).isLessThanOrEqualTo(META_BUDGET);
     }
 
+    /** Statements of this thread only: a scheduled job running meanwhile must not count (StatementCounter). */
     private long statements(Supplier<?> call) {
-        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-        boolean enabled = statistics.isStatisticsEnabled();
-        statistics.setStatisticsEnabled(true);
-        statistics.clear();
-        try {
-            call.get();
-            return statistics.getPrepareStatementCount();
-        } finally {
-            statistics.setStatisticsEnabled(enabled);
-        }
+        return StatementCounter.count(call);
     }
 }
