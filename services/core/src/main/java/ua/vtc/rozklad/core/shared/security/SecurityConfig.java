@@ -9,7 +9,6 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
 
@@ -17,7 +16,7 @@ import org.springframework.security.web.SecurityFilterChain;
  * Stateless resource server (ARCHITECTURE.md §6). Path rules: public API and health are open,
  * {@code /api/admin/**} → ADMIN (import apply also SERVICE_IMPORTER), {@code /api/me/**} → TEACHER or
  * ADMIN, SSE → ADMIN or TEACHER. The internal API is split per service account: the bot's endpoints
- * (teacher replies, absences, teachers) → SERVICE_NOTIFICATION, the catalog snapshot →
+ * (teacher replies, absences, teachers, mail recipients) → SERVICE_NOTIFICATION, the catalog snapshot →
  * SERVICE_IMPORTER, any other {@code /api/internal/**} is denied, as is everything else. The plain
  * SERVICE role opens nothing here, so a leaked importer token cannot answer for a teacher.
  * Ownership checks (a teacher touches only own data) live in the services.
@@ -48,7 +47,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/admin/**").hasRole(Roles.ADMIN)
                         .requestMatchers("/api/me", "/api/me/**").hasAnyRole(Roles.TEACHER, Roles.ADMIN)
                         .requestMatchers("/api/internal/changes/**", "/api/internal/absences",
-                                "/api/internal/absences/**", "/api/internal/teachers/**")
+                                "/api/internal/absences/**", "/api/internal/teachers/**",
+                                "/api/internal/mail-recipients")
                         .hasRole(Roles.SERVICE_NOTIFICATION)
                         .requestMatchers("/api/internal/catalog/**").hasRole(Roles.SERVICE_IMPORTER)
                         .requestMatchers("/api/internal/**").denyAll()
@@ -65,12 +65,13 @@ public class SecurityConfig {
         return http.build();
     }
 
-    /** JWKS from {@code AUTH_JWKS_URI}, issuer and audience from {@link AuthProperties} (no discovery call). */
+    /**
+     * JWKS from {@code AUTH_JWKS_URI} (cached; unknown key ids refetch it at most twice per 30 s), issuer and
+     * audience from {@link AuthProperties} (no discovery call).
+     */
     @Bean
     JwtDecoder jwtDecoder(AuthProperties auth) {
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(auth.jwksUri().toString()).build();
-        decoder.setJwtValidator(auth.tokenValidator());
-        return decoder;
+        return JwksDecoder.create(auth.jwksUri(), auth.tokenValidator());
     }
 
     @Bean

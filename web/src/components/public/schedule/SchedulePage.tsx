@@ -1,10 +1,11 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import { ChevronDown } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useBells, usePublicMeta } from '@/api/meta';
 import type { ScheduleDto } from '@/api/types';
 import { LessonLinksContext, lessonLinkSearch, NowIndicator, type LessonLinks, type ScheduleEntityKind } from '@/components/schedule';
-import { PageErrorScope, PageHeader } from '@/components/ui';
+import { notify, PageErrorScope, PageHeader, Tooltip } from '@/components/ui';
+import { useLazyComponent } from '@/hooks/useLazyComponent';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useTeacherNameDirectory } from '@/hooks/useTeacherNames';
 import type { Perspective } from '@/lib/schedule';
@@ -14,14 +15,24 @@ import { usePrintMode } from '../print/usePrintMode';
 import { HeaderParity } from '../HeaderParity';
 import { isHistoryClosed } from '../history';
 import { useDocumentTitle } from '../useDocumentTitle';
-import { CalendarDialog } from './CalendarDialog';
 import { ChangesNote } from './ChangesNote';
-import { QrDoorDialog } from './QrDoorDialog';
-import { SubgroupDialog } from './SubgroupDialog';
 import type { IcsTarget } from './ScheduleActions';
 import { useScheduleMenuItems } from './useScheduleMenuItems';
 import { PHONE_QUERY, ScheduleControls, ScheduleExplorer } from './ScheduleExplorer';
-import type { ScheduleParams } from './schedule-params';
+import { isHomeWeek, type ScheduleParams } from './schedule-params';
+/**
+ * Вікна «Підгрупа», «Календар» і «Табличка на двері» — окремими частинами коду (Radix Dialog, QR): більшість
+ * людей їх не відкриває, тож вони вантажаться з першим відкриттям і далі лишаються змонтованими (анімація
+ * закриття не обривається).
+ */
+const loadSubgroupDialog = () => import('./SubgroupDialog').then((module) => module.SubgroupDialog);
+const loadCalendarDialog = () => import('./CalendarDialog').then((module) => module.CalendarDialog);
+const loadQrDoorDialog = () => import('./QrDoorDialog').then((module) => module.QrDoorDialog);
+
+function notifyDialogFailed() {
+  notify.error('Не вдалося відкрити вікно', undefined, { description: 'Перевірте звʼязок і оновіть сторінку.' });
+}
+
 import { activePairs, changedLessons, dayOf, dayShareText, filterBySubgroup, ownRoomOf, semesterWeekOf, withoutOwnRoom } from './schedule-utils';
 
 const TARGET_KIND = { GROUP: 'group', TEACHER: 'teacher', ROOM: 'room' } as const satisfies Record<ScheduleTarget['type'], ScheduleEntityKind>;
@@ -67,12 +78,29 @@ export function SchedulePage({
   ics,
   doorSign = false,
 }: SchedulePageProps) {
+  // обгортка тижневої сітки в розкладі: за нею «2 заміни цього тижня» із заголовка знаходить першу змінену клітинку
+  const weekRegion = useRef<HTMLDivElement>(null);
   const meta = usePublicMeta();
   const phone = useMediaQuery(PHONE_QUERY);
   const { mode, print } = usePrintMode();
   const [qrOpen, setQrOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [subgroupOpen, setSubgroupOpen] = useState(false);
+  const { Component: SubgroupDialog, failed: subgroupFailed } = useLazyComponent(loadSubgroupDialog, subgroupOpen);
+  const { Component: CalendarDialog, failed: calendarFailed } = useLazyComponent(loadCalendarDialog, calendarOpen);
+  const { Component: QrDoorDialog, failed: qrFailed } = useLazyComponent(loadQrDoorDialog, qrOpen);
+  // вікно не завантажилось: пояснюємо (кожне вікно окремо — збій другого вікна теж має відповідь);
+  // наступне натискання скаже те саме
+  useEffect(() => {
+    if (subgroupFailed) notifyDialogFailed();
+  }, [subgroupFailed]);
+  useEffect(() => {
+    if (calendarFailed) notifyDialogFailed();
+  }, [calendarFailed]);
+  useEffect(() => {
+    if (qrFailed) notifyDialogFailed();
+  }, [qrFailed]);
+  const openSubgroup = () => (subgroupFailed ? notifyDialogFailed() : setSubgroupOpen(true));
   // підгрупа має сенс, лише коли цього тижня є пари підгруп; запамʼятована без них нічого не ховає
   const subgroupShown = subgroups.length > 0 ? params.subgroup : null;
   const url = `${window.location.origin}${target.url}`;
@@ -81,7 +109,7 @@ export function SchedulePage({
   const changes = useMemo(() => (placeholder ? [] : changedLessons(visible)), [visible, placeholder]);
   const parity = placeholder ? null : (visible?.days[0]?.parity ?? null);
   const weekNumber = semesterWeekOf(params.date, meta.data?.semester);
-  // тиждень, у якому є сьогодні: стан дня одним тихим рядком у рядку контексту («Зараз 2-га пара · ще 35 хв»,
+  // тиждень, у якому є сьогодні: стан дня одним тихим рядком у рядку контексту («Зараз 2 пара · ще 35 хв»,
   // «Пари закінчилися о 13:10»). Подання «День» показує його над списком, аудиторія має свій рядок стану
   const today = meta.data?.today ?? null;
   const todayDay = placeholder || !today || params.view !== 'week' || perspective === 'room' ? undefined : dayOf(visible, today);
@@ -121,10 +149,10 @@ export function SchedulePage({
       text: () => dayShareText(target.label, dayOf(visible, params.date), perspective, { names: teacherNames }),
       url,
     },
-    onCalendar: ics ? () => setCalendarOpen(true) : null,
+    onCalendar: ics ? () => (calendarFailed ? notifyDialogFailed() : setCalendarOpen(true)) : null,
     onPrintWeek: () => print('week'),
-    onQr: doorSign ? () => setQrOpen(true) : null,
-    onSubgroup: subgroups.length > 0 ? () => setSubgroupOpen(true) : null,
+    onQr: doorSign ? () => (qrFailed ? notifyDialogFailed() : setQrOpen(true)) : null,
+    onSubgroup: subgroups.length > 0 ? openSubgroup : null,
     subgroup: subgroupShown,
   });
 
@@ -135,6 +163,9 @@ export function SchedulePage({
 
   const headerMeta = (
     <>
+      {/* рядок контексту тримає висоту рядка «N замін» ще до даних: тиждень не підстрибує, коли вони приходять (CLS).
+          Нульова ширина, а -me-2 знімає проміжок flex-рядка після неї */}
+      <span aria-hidden="true" data-slot="meta-reserve" className="-me-2 min-h-8 pointer-coarse:min-h-11" />
       <HeaderParity parity={parity} />
       {liveDate && todayBells.data && todayBells.data.slots.length > 0 ? (
         <NowIndicator
@@ -149,17 +180,19 @@ export function SchedulePage({
       {status}
       {subgroupShown !== null ? (
         // обрана підгрупа — тихо в рядку контексту, поки вона не «уся група»: інакше людина не зрозуміє, куди зникли пари
-        <button
-          type="button"
-          onClick={() => setSubgroupOpen(true)}
-          aria-label={`${subgroupShown} підгрупа — змінити`}
-          className="-mx-1.5 inline-flex h-7 items-center gap-1 rounded-control px-1.5 text-caption font-[650] whitespace-nowrap text-primary transition-[background-color] duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:h-11"
-        >
-          {subgroupShown} підгрупа
-          <ChevronDown aria-hidden="true" className="size-3.5 text-muted" />
-        </button>
+        <Tooltip content="Змінити підгрупу" side="bottom" align="start">
+          <button
+            type="button"
+            onClick={openSubgroup}
+            aria-label={`${subgroupShown} підгрупа — змінити`}
+            className="-mx-1.5 inline-flex h-7 items-center gap-1 rounded-control px-1.5 text-caption font-[650] whitespace-nowrap text-primary transition-[background-color] duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:h-11"
+          >
+            {subgroupShown} підгрупа
+            <ChevronDown aria-hidden="true" className="size-3.5 text-muted" />
+          </button>
+        </Tooltip>
       ) : null}
-      <ChangesNote items={changes} view={params.view} onOpenDay={openDay} />
+      <ChangesNote items={changes} view={params.view} weekRegion={weekRegion} onOpenDay={openDay} currentWeek={isHomeWeek(params)} />
     </>
   );
 
@@ -189,6 +222,7 @@ export function SchedulePage({
           ownerLabel={target.label}
           toolbar={false}
           select={select}
+          weekRegion={weekRegion}
         />
       </LessonLinksContext>
       <SchedulePrint
@@ -200,7 +234,7 @@ export function SchedulePage({
         url={url}
         weekNumber={weekNumber}
       />
-      {subgroups.length > 0 ? (
+      {subgroups.length > 0 && SubgroupDialog ? (
         <SubgroupDialog
           open={subgroupOpen}
           onOpenChange={setSubgroupOpen}
@@ -210,8 +244,8 @@ export function SchedulePage({
           onChange={params.setSubgroup}
         />
       ) : null}
-      {ics ? <CalendarDialog ics={ics} label={target.label} open={calendarOpen} onOpenChange={setCalendarOpen} /> : null}
-      {doorSign ? (
+      {ics && CalendarDialog ? <CalendarDialog ics={ics} label={target.label} open={calendarOpen} onOpenChange={setCalendarOpen} /> : null}
+      {doorSign && QrDoorDialog ? (
         <QrDoorDialog
           open={qrOpen}
           onOpenChange={setQrOpen}

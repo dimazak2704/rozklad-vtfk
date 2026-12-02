@@ -65,7 +65,10 @@ web/
    `export default function GroupSchedulePage()`. Роутер не чіпайте.
 2. Новий маршрут (якщо справді потрібен) — один запис у `ROUTES`: `id`, `path`, `title`, `description`,
    `layout` (`public | teacher | admin | bare`), `roles`, `page: () => import(...)`, за потреби `nav`.
-   Бічна панель, нижні вкладки, палітра й заголовок вкладки підхоплять його самі.
+   Бічна панель, нижні вкладки, палітра й заголовок вкладки підхоплять його самі. Сторінка, що існує лише з
+   можливістю сервера (`features` у `/api/public/meta`, зараз — `telegram`), має `feature: 'telegram'`: без неї її
+   немає в бічній панелі й палітрі (`routeAvailable`, `useRouteFeatures`), а пряма адреса показує «Такої сторінки
+   немає» (`app/FeatureGate.tsx`). Чи працює бот, у компонентах — `useTelegramEnabled()` з `api/meta.ts`.
 3. Каркас сторінки: `PageHeader` (єдиний h1) → `Section`/`Panel` → вміст. Параметри — `useParams()`,
    робоча дата адмінки — `useWorkingDate()` (синхронізована з `?date=`), стан подання — у query-параметрах.
 4. Дані — хуки з `src/api/<область>.ts` (правила — `web/src/api/README.md`). Стани: `Skeleton`/`LoadingRegion`
@@ -86,7 +89,8 @@ web/
 `ConfirmDialog` + `confirm()`, `Drawer` (vaul), `Popover`, `HoverCard`, `HoverDetails` (наведення + клавіатура),
 `Tooltip`, `Tabs`, `Badge`, `Chip`, `Plate` (табличка коду), `Panel`, `Section`, `DataTable` (сортування, липка
 шапка, стани, пагінація, `RowActions`), `Pagination`, `Skeleton`/`SkeletonText`/`LoadingRegion`, `EmptyState`,
-`ErrorState`, `Toaster` + `notify` (success/info/warning/error/undo/promise), `Kbd`/`KbdCombo`, `Avatar`,
+`ErrorState`, `ToasterHost` + `notify` (success/info/warning/error/undo/promise; sonner довантажується на перше
+сповіщення, ранні стоять у черзі), `Kbd`/`KbdCombo`, `Avatar`,
 `Spinner`, `DateNav` (‹ сьогодні › + календар, ←/→/T), `ParityBadge`/`ParityMark`, `StatusDot`,
 `PageHeader`, `Breadcrumbs`.
 
@@ -97,7 +101,8 @@ ROOM_CHANGED/BLOCK, підгрупа, онлайн, колір лінії дис
 визначає, що писати в клітинці.
 
 **Оболонка (`components/shell`):** `PublicHeader`, `PublicFooter`, `BottomTabBar`, `AdminSidebar`, `AdminTopBar`,
-`WorkingDateSwitcher`, `CommandPalette` (+ `CommandPaletteHost`, лінива), `ShortcutsDialog`, `UserMenu`,
+`WorkingDateSwitcher`, `CommandPalette` (+ `CommandPaletteHost`, лінива), `ShortcutsDialog` (+ `ShortcutsHost`, лінива),
+`UserMenu` (гостю — «Увійти», меню `UserMenuSignedIn` — лише тому, хто увійшов), `ThemeMenu` (Radix-меню — на першу взаємодію),
 `ThemeToggle`, `ThemeController`, `LiveStatus`, `SearchTrigger`, `SkipLink`, `NavigationProgress`, `Wordmark`.
 
 ## Дизайн-правила (стисло; повністю — `web/DESIGN.md`)

@@ -1,5 +1,6 @@
 package ua.vtc.rozklad.core.identity.internal;
 
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -21,11 +22,26 @@ public final class InviteDtos {
     private InviteDtos() {
     }
 
-    public record CreateInviteRequest(@NotNull UUID teacherId) {
+    /**
+     * {@code email} (optional): the teacher's address, set on his account right away (an account without a password
+     * is created if he has none), so letters reach him from the start; the invite then sets the username and the
+     * password of that account.
+     */
+    public record CreateInviteRequest(
+            @NotNull UUID teacherId,
+            @Email(message = "Перевірте адресу e-mail") @Size(max = 254, message = "E-mail задовгий") String email) {
+
+        public CreateInviteRequest(UUID teacherId) {
+            this(teacherId, null);
+        }
     }
 
-    /** The token is shown once: only its hash is stored. */
-    public record InviteCreatedDto(UUID id, String token, String url, Instant expiresAt, TeacherRef teacher) {
+    /**
+     * The token is shown once: only its hash is stored. {@code email}: the address the teacher's account has now
+     * ({@code null} when none was given and the account has none).
+     */
+    public record InviteCreatedDto(UUID id, String token, String url, Instant expiresAt, TeacherRef teacher,
+                                   String email) {
 
         @Override
         public String toString() {

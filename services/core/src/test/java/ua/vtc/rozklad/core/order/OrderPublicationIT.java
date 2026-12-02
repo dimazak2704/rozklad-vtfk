@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.EntityManagerFactory;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -14,8 +13,6 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import org.hibernate.SessionFactory;
-import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -58,6 +55,7 @@ import ua.vtc.rozklad.core.substitution.internal.change.ChangeDto;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeViews;
 import ua.vtc.rozklad.core.substitution.internal.change.CreateChangeRequest;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
+import ua.vtc.rozklad.core.support.StatementCounter;
 import ua.vtc.rozklad.core.support.TestClock;
 import ua.vtc.rozklad.core.timetable.Lesson;
 import ua.vtc.rozklad.core.timetable.LessonConflictChecker;
@@ -130,9 +128,6 @@ class OrderPublicationIT {
 
     @Autowired
     private LessonConflictChecker datedConflicts;
-
-    @Autowired
-    private EntityManagerFactory entityManagerFactory;
 
     private ScheduleFixture fixture;
     private Semester semester;
@@ -386,6 +381,19 @@ class OrderPublicationIT {
         assertThat(published.title()).isEqualTo("ДОПОВНЕННЯ до розпорядження №35");
         assertThat(drafts.draftFor(MONDAY).id()).as("nothing new: the latest published document")
                 .isEqualTo(published.id());
+        // the order prints only group, pair and room; the site also names the lesson and its old room
+        visitorsLookOn(MONDAY);
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.groups[?(@.group.code == '4КІ1')].items[?(@.rowType == 'ROOM_CHANGE')].from.discipline")
+                .isEqualTo(List.of("НДКС"))
+                .jsonPath("$.groups[?(@.group.code == '4КІ1')].items[?(@.rowType == 'ROOM_CHANGE')].from.teacher")
+                .isEqualTo(List.of("Непийвода"))
+                .jsonPath("$.groups[?(@.group.code == '4КІ1')].items[?(@.rowType == 'ROOM_CHANGE')].previousRoom")
+                .isEqualTo(List.of("6"))
+                .jsonPath("$.groups[?(@.group.code == '4КІ1')].items[?(@.rowType == 'ROOM_CHANGE')].room")
+                .isEqualTo(List.of("12"));
         assertThat(lessons.findAllByGroupIdAndDateBetweenOrderByDateAscPairNumberAsc(ki41.getId(), MONDAY, MONDAY))
                 .filteredOn(lesson -> lesson.isScheduled() && lesson.getPairNumber() == 3)
                 .singleElement().satisfies(lesson -> {
@@ -625,17 +633,9 @@ class OrderPublicationIT {
         assertThat(lessons.findById(ki12English.getId()).orElseThrow().isScheduled()).isTrue();
     }
 
+    /** Statements of this thread only: a scheduled job running meanwhile must not count (StatementCounter). */
     private long statements(Supplier<?> call) {
-        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-        boolean enabled = statistics.isStatisticsEnabled();
-        statistics.setStatisticsEnabled(true);
-        statistics.clear();
-        try {
-            call.get();
-            return statistics.getPrepareStatementCount();
-        } finally {
-            statistics.setStatisticsEnabled(enabled);
-        }
+        return StatementCounter.count(call);
     }
 
     private List<UUID> createOrder35Changes() {

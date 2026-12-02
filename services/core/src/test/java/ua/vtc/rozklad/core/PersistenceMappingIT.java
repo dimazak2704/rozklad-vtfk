@@ -24,12 +24,14 @@ import ua.vtc.rozklad.contracts.AbsenceSource;
 import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.contracts.ChangeStatus;
 import ua.vtc.rozklad.contracts.GenerationStatus;
+import ua.vtc.rozklad.contracts.GenerationStopReason;
 import ua.vtc.rozklad.contracts.OrderRowType;
 import ua.vtc.rozklad.contracts.RoomType;
 import ua.vtc.rozklad.core.calendar.AcademicYear;
 import ua.vtc.rozklad.core.calendar.BellProfile;
 import ua.vtc.rozklad.core.calendar.BellProfileRepository;
 import ua.vtc.rozklad.core.calendar.CalendarPeriod;
+import ua.vtc.rozklad.core.calendar.CalendarFixtures;
 import ua.vtc.rozklad.core.calendar.CalendarPeriodKind;
 import ua.vtc.rozklad.core.calendar.CalendarPeriodRepository;
 import ua.vtc.rozklad.core.calendar.Semester;
@@ -177,6 +179,8 @@ class PersistenceMappingIT {
         JsonNode params = jsonMapper.readTree("{\"timeLimitSeconds\":120,\"scope\":{\"courses\":[4]}}");
         GenerationJob job = new GenerationJob(semester.getId(), params, "admin");
         job.setProgress(jsonMapper.readTree("[{\"t\":2000,\"hard\":-3,\"soft\":-120}]"));
+        job.requestStop(Instant.parse("2026-11-15T09:00:00Z"));
+        job.setStopReason(GenerationStopReason.STOPPED);
         generationJobs.save(job);
         settings.save(new Setting("substitution.approvalMode", jsonMapper.readTree("\"CONFIRM\""), "admin"));
         OrderDocument order = OrderDocument.mainOrder(semester.getId(), MONDAY,
@@ -189,6 +193,8 @@ class PersistenceMappingIT {
         GenerationJob loadedJob = generationJobs.findById(job.getId()).orElseThrow();
         assertThat(loadedJob.getParams().get("scope").get("courses").get(0).asInt()).isEqualTo(4);
         assertThat(loadedJob.getProgress().get(0).get("soft").asInt()).isEqualTo(-120);
+        assertThat(loadedJob.getStopRequestedAt()).isEqualTo(Instant.parse("2026-11-15T09:00:00Z"));
+        assertThat(loadedJob.getStopReason()).isEqualTo(GenerationStopReason.STOPPED);
         assertThat(settings.findById("substitution.approvalMode").orElseThrow().getValue().asString())
                 .isEqualTo("CONFIRM");
         assertThat(orders.findById(order.getId()).orElseThrow().getNotes())
@@ -234,8 +240,9 @@ class PersistenceMappingIT {
                 AbsenceSource.BOT, "krentsin");
         absence.setPairs(List.of(3, 1, 3));
         absences.save(absence);
-        CalendarPeriod online = new CalendarPeriod(semester.getId(), CalendarPeriodKind.STUDY_MODE,
-                "4 курс дистанційно", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 10, 31));
+        CalendarPeriod online = new CalendarPeriod(semester.getId(),
+                CalendarFixtures.builtin(em, CalendarPeriodKind.STUDY_MODE), "4 курс дистанційно",
+                LocalDate.of(2026, 9, 1), LocalDate.of(2026, 10, 31));
         online.setStudyMode(StudyMode.ONLINE);
         online.applyToCourses(List.of(4, 3));
         periods.save(online);
@@ -257,8 +264,9 @@ class PersistenceMappingIT {
         profile.addSlot(1, 1, LocalTime.of(8, 30), LocalTime.of(9, 30));
         profile.addSlot(1, 2, LocalTime.of(9, 40), LocalTime.of(10, 40));
         bellProfiles.save(profile);
-        CalendarPeriod practice = new CalendarPeriod(semester.getId(), CalendarPeriodKind.PRACTICE,
-                "Електрорадіомонтажна практика", LocalDate.of(2026, 10, 19), LocalDate.of(2026, 10, 30));
+        CalendarPeriod practice = new CalendarPeriod(semester.getId(),
+                CalendarFixtures.builtin(em, CalendarPeriodKind.PRACTICE), "Електрорадіомонтажна практика",
+                LocalDate.of(2026, 10, 19), LocalDate.of(2026, 10, 30));
         practice.applyToGroups(Set.of(group.getId()));
         periods.save(practice);
         LoadItem item = new LoadItem(semester.getId(), group.getId(), discipline.getId(), new BigDecimal("3.0"), 66);

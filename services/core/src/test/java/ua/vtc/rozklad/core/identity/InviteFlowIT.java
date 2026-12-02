@@ -24,6 +24,8 @@ import org.springframework.web.context.WebApplicationContext;
 import ua.vtc.rozklad.core.catalog.ApiTestSupport;
 import ua.vtc.rozklad.core.catalog.CatalogQueries;
 import ua.vtc.rozklad.core.catalog.TeacherRepository;
+import ua.vtc.rozklad.core.identity.internal.AccountEmails;
+import ua.vtc.rozklad.core.identity.internal.AccountLinkLocks;
 import ua.vtc.rozklad.core.identity.internal.FakeIdentityProvider;
 import ua.vtc.rozklad.core.identity.internal.IdentityProperties;
 import ua.vtc.rozklad.core.identity.internal.InviteService;
@@ -75,7 +77,8 @@ class InviteFlowIT {
     void setUp() throws Exception {
         mvc = ApiTestSupport.mockMvc(context);
         withFakeIdentity = new InviteService(inviteRepository, teacherRepository, catalog, identity,
-                new IdentityProperties(Duration.ofDays(7), Duration.ofHours(24)), appProperties, clock);
+                new IdentityProperties(Duration.ofDays(7), Duration.ofHours(24)), appProperties,
+                new AccountEmails(identity), new AccountLinkLocks(jdbc), clock);
         teacher = id(mvc.perform(post("/api/admin/teachers").with(TestJwts.admin())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"lastName\":\"Кренцін\",\"firstName\":\"Микола\",\"middleName\":\"Дмитрович\"}"))

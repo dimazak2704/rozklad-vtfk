@@ -4,15 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.EntityManagerFactory;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import org.hibernate.SessionFactory;
-import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +32,7 @@ import ua.vtc.rozklad.contracts.events.RozkladEvents;
 import ua.vtc.rozklad.contracts.events.ScheduleChangeReason;
 import ua.vtc.rozklad.contracts.events.ScheduleChanged;
 import ua.vtc.rozklad.contracts.events.TimetableVersionPublished;
+import ua.vtc.rozklad.core.calendar.CalendarFixtures;
 import ua.vtc.rozklad.core.calendar.CalendarPeriod;
 import ua.vtc.rozklad.core.calendar.CalendarPeriodKind;
 import ua.vtc.rozklad.core.calendar.PeriodScope;
@@ -55,6 +53,7 @@ import ua.vtc.rozklad.core.substitution.internal.change.ChangeDto;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeReplies;
 import ua.vtc.rozklad.core.substitution.internal.change.CreateChangeRequest;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
+import ua.vtc.rozklad.core.support.StatementCounter;
 import ua.vtc.rozklad.core.timetable.internal.importing.ImportTimetableCommand;
 import ua.vtc.rozklad.core.timetable.internal.importing.ImportTimetableResult;
 import ua.vtc.rozklad.core.timetable.internal.importing.TimetableImportService;
@@ -124,9 +123,6 @@ class TimetablePublicationIT {
     @Autowired
     private ChangeReplies changeReplies;
 
-    @Autowired
-    private EntityManagerFactory entityManagerFactory;
-
     private TimetableItData data;
 
     @BeforeEach
@@ -134,13 +130,15 @@ class TimetablePublicationIT {
         data = new TimetableItData(LocalDate.now(clock)).create(transaction, em);
         transaction.executeWithoutResult(status -> {
             UUID semesterId = data.semester.getId();
-            em.persist(new CalendarPeriod(semesterId, CalendarPeriodKind.HOLIDAY, "День самоврядування",
-                    data.monday(9), data.monday(9)));
-            CalendarPeriod practice = new CalendarPeriod(semesterId, CalendarPeriodKind.PRACTICE,
+            em.persist(new CalendarPeriod(semesterId, CalendarFixtures.builtin(em, CalendarPeriodKind.HOLIDAY),
+                    "День самоврядування", data.monday(9), data.monday(9)));
+            CalendarPeriod practice = new CalendarPeriod(semesterId,
+                    CalendarFixtures.builtin(em, CalendarPeriodKind.PRACTICE),
                     "4КІ2 – Переддипломна практика", data.monday(6), data.monday(6).plusDays(4));
             practice.applyToGroups(List.of(data.group4ki2.getId()));
             em.persist(practice);
-            CalendarPeriod online = new CalendarPeriod(semesterId, CalendarPeriodKind.STUDY_MODE,
+            CalendarPeriod online = new CalendarPeriod(semesterId,
+                    CalendarFixtures.builtin(em, CalendarPeriodKind.STUDY_MODE),
                     "Групи 4КІ навчаються дистанційно", data.monday(7), data.monday(8).plusDays(4));
             online.setStudyMode(StudyMode.ONLINE);
             online.applyToCourses(List.of(4));
@@ -221,7 +219,9 @@ class TimetablePublicationIT {
                 .jsonPath("$.days[0].lessons[1].discipline.shortName").isEqualTo("СТП")
                 .jsonPath("$.days[0].lessons[1].teacher.shortName").isEqualTo("Кренцін М.Д.")
                 .jsonPath("$.days[0].lessons[1].kind").isEqualTo("REGULAR")
+                .jsonPath("$.days[0].lessons[1].parity").isEqualTo("BOTH")
                 .jsonPath("$.days[2].lessons[0].discipline.shortName").isEqualTo("НДЕКСМ")
+                .jsonPath("$.days[2].lessons[0].parity").isEqualTo("NUMERATOR")
                 .returnResult();
         String etag = result.getResponseHeaders().getETag();
         assertThat(etag).isNotBlank();
@@ -282,13 +282,18 @@ class TimetablePublicationIT {
                 .jsonPath("$.days[0].lessons[1].kind").isEqualTo("SUBSTITUTED")
                 .jsonPath("$.days[0].lessons[1].teacher.shortName").isEqualTo("Непийвода М.В.")
                 .jsonPath("$.days[0].lessons[1].original.teacher.shortName").isEqualTo("Кренцін М.Д.")
-                .jsonPath("$.days[0].lessons[1].reasonText").isEqualTo("Відп.");
+                .jsonPath("$.days[0].lessons[1].reasonText").isEqualTo("Відп.")
+                // заміна разова: парності шаблону в неї немає
+                .jsonPath("$.days[0].lessons[1].parity").hasJsonPath()
+                .jsonPath("$.days[0].lessons[1].parity").value(parity -> assertThat(parity).isNull())
+                .jsonPath("$.days[0].lessons[0].parity").isEqualTo("BOTH");
         client.get().uri("/api/public/schedule/teacher/{id}?from={day}&to={day}", data.krentsin.getId(), nextMonday,
                         nextMonday)
                 .exchange()
                 .expectBody()
                 .jsonPath("$.days[0].lessons[0].kind").isEqualTo("CANCELLED")
-                .jsonPath("$.days[0].lessons[0].reasonText").isEqualTo("Відп.");
+                .jsonPath("$.days[0].lessons[0].reasonText").isEqualTo("Відп.")
+                .jsonPath("$.days[0].lessons[0].parity").isEqualTo("BOTH");
         assertThat(conflictChecker.preview(List.of(new PlannedLesson(UUID.randomUUID(), nextMonday, 2,
                 data.group4ki2.getId(), 0, data.ndeksm.getId(), data.nepyivoda.getId(), null, null)), List.of()))
                 .filteredOn(conflict -> conflict.kind() == ConflictKind.TEACHER)
@@ -950,17 +955,9 @@ class TimetablePublicationIT {
                 date);
     }
 
+    /** Statements of this thread only: a scheduled job running meanwhile must not count (StatementCounter). */
     private long statements(Runnable call) {
-        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-        boolean enabled = statistics.isStatisticsEnabled();
-        statistics.setStatisticsEnabled(true);
-        statistics.clear();
-        try {
-            call.run();
-            return statistics.getPrepareStatementCount();
-        } finally {
-            statistics.setStatisticsEnabled(enabled);
-        }
+        return StatementCounter.count(call);
     }
 
     private int count(String sql, Object... args) {

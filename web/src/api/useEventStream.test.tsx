@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerEvent } from './types';
 import { useEventStream } from './useEventStream';
 
-vi.mock('@/auth/userManager', () => ({ getAccessToken: () => Promise.resolve('token') }));
+vi.mock('@/auth/session', () => ({ getAccessToken: () => Promise.resolve('token') }));
 
 /** Одне зʼєднання фальшивого сервера: тіло — керований ReadableStream. */
 interface FakeStream {

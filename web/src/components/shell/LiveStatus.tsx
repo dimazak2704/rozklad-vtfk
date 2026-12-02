@@ -1,4 +1,5 @@
 import { RotateCcw } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type { EventStreamState } from '@/api/useEventStream';
 import { cn } from '@/lib/cn';
 import { Button } from '../ui/Button';
@@ -6,6 +7,26 @@ import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover';
 
 const RECONNECTING_HINT = 'Оновлення на екрані можуть запізнюватися, доки звʼязок не повернеться.';
 const CLOSED_HINT = 'Дані на екрані можуть бути застарілими.';
+/**
+ * Скільки перепідключення має тривати, щоб про нього сказати: обрив на секунду минає непомітно. Перший вхід
+ * (поки потік ще жодного разу не відкрився) не рахується зовсім — інакше «Перепідключення…» блимало б на кожному
+ * холодному завантаженні сторінки.
+ */
+export const RECONNECTING_GRACE_MS = 2_000;
+
+/** true, лише коли `active` тримається довше за `delayMs` (і одразу false, щойно минуло). */
+function useLasting(active: boolean, delayMs: number): boolean {
+  const [lasting, setLasting] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setTimeout(() => setLasting(true), delayMs);
+    return () => {
+      window.clearTimeout(timer);
+      setLasting(false);
+    };
+  }, [active, delayMs]);
+  return active && lasting;
+}
 
 function RetryButton({ onRetry }: { onRetry?: () => void }) {
   return (
@@ -36,7 +57,11 @@ export function LiveStatus({
   onRetry?: () => void;
   className?: string;
 }) {
-  const reconnecting = state.status === 'reconnecting';
+  // до першого відкриття потоку перепідключення — це ще холодний старт (токен, перший запит), а не обрив:
+  // про нього мовчимо, а якщо потік так і не відкриється, стан стане «closed» і скаже про себе сам
+  const [everOpen, setEverOpen] = useState(state.status === 'open');
+  if (!everOpen && state.status === 'open') setEverOpen(true);
+  const reconnecting = useLasting(everOpen && state.status === 'reconnecting', RECONNECTING_GRACE_MS);
   const closed = state.status === 'closed';
   const dot = (
     <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', reconnecting ? 'bg-change' : 'bg-[var(--fill-cancel)]')} />

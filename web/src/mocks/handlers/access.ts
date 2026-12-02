@@ -233,7 +233,27 @@ export const handlers = [
     if (teacherId && teacherTaken(state, teacherId, current.id)) {
       return problem({ status: 409, code: 'TEACHER_ALREADY_LINKED', detail: 'Цей викладач уже має обліковий запис.' });
     }
-    const updated: MockAccount = { ...current, roles, teacherId, displayName: body.displayName?.trim() || current.displayName };
+    let email = current.email;
+    if (body.email !== undefined) {
+      // як AccountEmails у core: очистити не можна, Google-адресу не замінити, одна адреса — один доступ
+      const next = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (!next) return badRequest('Перевірте поля.', [{ field: 'email', message: 'Вкажіть e-mail.' }]);
+      if (next.length > 254 || !EMAIL_RE.test(next)) return badRequest('Перевірте поля.', [{ field: 'email', message: 'Перевірте адресу e-mail' }]);
+      if (next !== current.email) {
+        if (current.google.linked && current.email) {
+          return problem({
+            status: 409,
+            code: 'EMAIL_FROM_GOOGLE',
+            detail: 'Адресу цього облікового запису підтвердив Google. Щоб змінити її, спершу відв’яжіть Google.',
+          });
+        }
+        if ([...state.accounts.values()].some((a) => a.id !== current.id && a.email === next)) {
+          return problem({ status: 409, code: 'EMAIL_TAKEN', detail: 'Ця адреса вже має доступ.' });
+        }
+        email = next;
+      }
+    }
+    const updated: MockAccount = { ...current, roles, teacherId, email, displayName: body.displayName?.trim() || current.displayName };
     if (wouldLeaveNoAdmin(state, current, updated)) return lastAdmin();
     state.accounts.set(updated.id, updated);
     return HttpResponse.json(toDto(updated));

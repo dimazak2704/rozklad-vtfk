@@ -1,19 +1,24 @@
-import { cleanup, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DayDto, PublicTeacherDto } from '@/api/types';
 import { apiPath } from '@/mocks/kit';
 import { server } from '@/mocks/server';
-import { BELLS_MON_THU, DEMO_WEEK } from '@/pages/dev/demo-data';
+import { BELLS_FRI, BELLS_MON_THU, DEMO_WEEK } from '@/pages/dev/demo-data';
 import { formatTeacherName } from '@/lib/teacher-name';
 import { renderWithProviders } from '@/test/render';
+import { resetHoverCards } from '@/components/ui/hover-intent';
+import { HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_DELAY_MS, HOVER_DELAY_MS } from '@/components/ui/Tooltip.helpers';
 import { DayList } from './DayList';
 import { GridNamesProvider } from './GridNames';
 import { LessonCell } from './LessonCell';
 import { LessonDetails } from './LessonDetails';
 import { LessonLinksContext, type LessonLinks } from './lesson-links';
 import { NowIndicator } from './NowIndicator';
+import { pillShift } from './track-hint';
+import { VacatedSlot } from './VacatedSlot';
+import { nowPillShift } from './now-pill';
 import { WeekGrid } from './WeekGrid';
 
 const monday = DEMO_WEEK.days[0]!;
@@ -25,10 +30,28 @@ describe('LessonCell', () => {
   it('показує заміну поверх розкладу: новий предмет, бейдж і закреслений оригінал', () => {
     renderWithProviders(<LessonCell lesson={substituted} />);
     const cell = screen.getByRole('button', { name: /2 пара/ });
-    expect(cell).toHaveAccessibleName(/Заміна, замість: СТП, Кренцін\sМ\.\sД\.\. Причина: Зв\.зам\./);
+    // причина — тим самим словом, що й на картці, а не скороченням розпорядження «Зв.зам.»
+    expect(cell).toHaveAccessibleName(/Заміна, замість: СТП, Кренцін\sМ\.\sД\.\. Причина: взаємна заміна\./);
+    expect(cell).not.toHaveAccessibleName(/Зв\.зам/);
     expect(within(cell).getByText('НДЕКСМ')).toBeInTheDocument();
     expect(within(cell).getByText('Заміна')).toBeInTheDocument();
     expect(within(cell).getByText('СТП · Кренцін М. Д.').tagName).toBe('S');
+  });
+
+  it('заміна, що ще не остаточна, — пунктир і слово «Чекає відповіді» замість тла опублікованої', () => {
+    const { unmount } = renderWithProviders(<LessonCell lesson={substituted} provisional="pending" />);
+    const pending = screen.getByRole('button', { name: /2 пара/ });
+    expect(within(pending).getByText('Чекає відповіді')).toBeInTheDocument();
+    expect(within(pending).queryByText('Заміна')).not.toBeInTheDocument();
+    expect(pending).toHaveAccessibleName(/Запит на заміну чекає вашої відповіді\./);
+    expect(pending.className).toContain('after:border-dashed');
+    expect(pending.className).not.toContain('before:bg-change-subtle');
+    unmount();
+
+    renderWithProviders(<LessonCell lesson={substituted} provisional="unpublished" />);
+    const unpublished = screen.getByRole('button', { name: /2 пара/ });
+    expect(within(unpublished).getByText('Заміна · не опубліковано')).toBeInTheDocument();
+    expect(unpublished).toHaveAccessibleName(/Розпорядження з цією заміною ще не опубліковане\./);
   });
 
   it('відкриває повні деталі з клавіатури', async () => {
@@ -163,6 +186,91 @@ describe('картка заняття: значення-посилання', () 
   });
 });
 
+describe('картка заняття: підказки до посилань', () => {
+  const lesson = monday.lessons[0]!;
+
+  it('фокус на значенні каже, куди веде посилання', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LessonDetails lesson={lesson} context="grid" />);
+    await user.tab();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Розклад викладача');
+    await user.tab();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Розклад аудиторії');
+    await user.tab();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Розклад групи');
+  });
+
+  it('сутність сторінки — не посилання, тож і підказки немає', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <LessonLinksContext value={{ self: { kind: 'teacher', id: lesson.teacher!.id, label: 'Непийвода' }, search: '' }}>
+        <LessonDetails lesson={lesson} context="grid" />
+      </LessonLinksContext>,
+    );
+    await user.tab();
+    // перше посилання тепер аудиторія: про викладача підказки немає
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Розклад аудиторії');
+  });
+
+  describe('у картці при наведенні', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      resetHoverCards();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const openCard = () => {
+      renderWithProviders(<LessonCell lesson={lesson} date={monday.date} />);
+      fireEvent.pointerOver(screen.getByRole('button', { name: /1 пара/ }), { pointerType: 'mouse' });
+      act(() => {
+        vi.advanceTimersByTime(HOVER_CARD_DELAY_MS);
+      });
+      return screen.getByRole('dialog');
+    };
+    const hoverLink = (link: HTMLElement) => {
+      fireEvent.pointerOver(link, { pointerType: 'mouse' });
+      fireEvent.pointerMove(link, { pointerType: 'mouse' });
+      act(() => {
+        vi.advanceTimersByTime(HOVER_DELAY_MS);
+      });
+    };
+
+    it('підказка до посилання не закриває картку, а миша проходить крізь неї', () => {
+      const card = openCard();
+      const teacher = within(card).getByRole('link', { name: /розклад викладача/ });
+      hoverLink(teacher);
+      const tooltip = screen.getByRole('tooltip');
+      expect(tooltip).toHaveTextContent('Розклад викладача');
+      // підказка лежить над сусіднім рядком: курсор іде до нього крізь неї
+      const bubble = screen.getByText('Розклад викладача', { selector: '[data-side] *' }).closest('[data-side]')!;
+      expect(bubble).toHaveAttribute('data-pass-through');
+
+      // курсор зійшов із посилання на саму підказку (вона в порталі, поза карткою в DOM): картка лишається
+      fireEvent.pointerOut(teacher, { pointerType: 'mouse', relatedTarget: bubble });
+      act(() => {
+        vi.advanceTimersByTime(HOVER_CARD_CLOSE_DELAY_MS * 3);
+      });
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
+    it('Escape спершу ховає підказку, другий — закриває картку', () => {
+      const card = openCard();
+      hoverLink(within(card).getByRole('link', { name: /розклад групи/ }));
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Розклад групи');
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      act(() => {
+        vi.runAllTimers();
+      });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+});
+
 describe('картка заняття: «Коли»', () => {
   const lesson = monday.lessons[0]!;
   const time = `${lesson.startsAt}–${lesson.endsAt}`;
@@ -275,11 +383,68 @@ describe('WeekGrid', () => {
     expect(rowHeaders.map((h) => h.textContent?.slice(0, 14))).toEqual(['108:30до 09:30', '209:40до 10:40', '311:00до 12:00', '412:10до 13:10']);
   });
 
+  it('пʼятниця з власними дзвінками: під часом рядка — «Пт 12:20», «зараз» у пʼятницю рахується за її часом', () => {
+    const bells = new Map([1, 2, 3, 4].map((weekday) => [weekday, BELLS_MON_THU] as const));
+    bells.set(5, BELLS_FRI);
+    // 12:15 у пʼятницю — перерва перед 4 парою (12:20), хоча пн–чт 4 пара вже йде з 12:10
+    renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-13" at={12 * 60 + 15} bells={bells} />);
+    const table = screen.getByRole('table', { name: /Розклад 4КІ1/ });
+    const fourth = within(table).getAllByRole('rowheader')[3]!;
+    expect(fourth).toHaveTextContent(/^412:10до 13:10/);
+    const friday = fourth.querySelector('[data-weekday-time="5"]')!;
+    expect(friday).toHaveTextContent('у пʼятницю Пт 12:20до 13:20');
+    expect(within(table).getAllByRole('rowheader')[0]!.querySelector('[data-weekday-time]')).toBeNull();
+    expect(table.querySelector('[data-now-progress]')).toBeNull();
+    expect(table.querySelector('[data-now-line="strong"]')).not.toBeNull();
+    expect(fourth).toHaveAttribute('data-now-row');
+  });
+
+  it('заняття пʼятниці за пʼятничними дзвінками не повторює час у клітинці; без дзвінків — повторює', () => {
+    const fridayLesson = { ...DEMO_WEEK.days[0]!.lessons[3]!, id: 'fri-4', startsAt: '12:20', endsAt: '13:20' };
+    const week = {
+      ...DEMO_WEEK,
+      days: DEMO_WEEK.days.map((day) => (day.weekday === 5 ? { ...day, lessons: [fridayLesson] } : day)),
+    };
+    const bells = new Map([1, 2, 3, 4].map((weekday) => [weekday, BELLS_MON_THU] as const));
+    bells.set(5, BELLS_FRI);
+    const { unmount } = renderWithProviders(<WeekGrid schedule={week} today="2026-11-09" at={6 * 60} bells={bells} />);
+    // видимий час у клітинці; повний опис пари для читача екрана (.sr-only) час називає завжди
+    const visible = { ignore: '.sr-only, script, style' };
+    expect(screen.queryByText('12:20–13:20', visible)).not.toBeInTheDocument();
+    unmount();
+    renderWithProviders(<WeekGrid schedule={week} today="2026-11-09" at={6 * 60} />);
+    expect(screen.getByText(/12:20.13:20/, visible)).toBeInTheDocument();
+  });
+
   it('лінія «зараз» має пігулку з часом у колонці часу, а не поверх заняття', () => {
     renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-09" at={10 * 60} />);
     const table = screen.getByRole('table', { name: /Розклад 4КІ1/ });
     const secondRow = within(table).getAllByRole('rowheader')[1]!;
     expect(secondRow).toHaveTextContent('10:00');
+  });
+
+  it('пігулка «зараз» не ховає час пари: стає над чи під підписами, а на вільному місці — на точній хвилині', () => {
+    // клітинка 0–100 px; підписи: номер 0–28 (ліворуч, не під пігулкою), початок 32–52, кінець 52–72
+    const cell = { top: 0, bottom: 100 };
+    const labels = [
+      { top: 32, bottom: 52 },
+      { top: 52, bottom: 72 },
+    ];
+    // 09:52 у парі 09:40–10:40 — центр на 20 % висоти, далеко від підписів: не зсуваємо
+    expect(nowPillShift(20, cell, labels)).toBe(0);
+    // на «09:40» — найближче вільне місце над стовпчиком підписів (32 + 3 − 10 = 25)
+    expect(nowPillShift(36, cell, labels)).toBe(25 - 36);
+    // на «10:40» — під ним (72 − 3 + 10 = 79)
+    expect(nowPillShift(66, cell, labels)).toBe(79 - 66);
+    // низька клітинка без місця — лишаємо як є, а не виносимо за межі рядка
+    expect(nowPillShift(40, { top: 30, bottom: 74 }, labels)).toBe(0);
+  });
+
+  it('час пари, на якій стоїть «зараз», не зникає', () => {
+    renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-09" at={9 * 60 + 52} />);
+    const rowHeaders = within(screen.getByRole('table', { name: /Розклад 4КІ1/ })).getAllByRole('rowheader');
+    expect(rowHeaders[1]).toHaveTextContent(/09:40до 10:40/);
+    expect(rowHeaders[1]!.querySelector('.opacity-0')).toBeNull();
   });
 
   it('у останні хвилини пари пігулку «зараз» не накриває колонка часу наступного рядка', () => {
@@ -291,35 +456,47 @@ describe('WeekGrid', () => {
     expect(rowHeaders[2]!.className).toMatch(/(^|\s)z-\[5\]/);
   });
 
-  it('лінія «зараз» — лише в колонці сьогодні: у попередніх днях немає уривків над порожніми клітинками', () => {
+  it('«зараз» — лише в колонці сьогодні: у попередніх днях немає уривків над порожніми клітинками', () => {
     renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-11" at={10 * 60} />);
     const table = screen.getByRole('table', { name: /Розклад 4КІ1/ });
-    const lines = table.querySelectorAll<HTMLElement>('[data-now-line]');
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toHaveAttribute('data-now-line', 'strong');
+    expect(table.querySelectorAll('[data-now-progress]')).toHaveLength(1);
+    expect(table.querySelectorAll('[data-now-marker]')).toHaveLength(1);
+    const todayColumn = within(table).getAllByRole('columnheader').findIndex((th) => th.getAttribute('aria-current') === 'date');
+    const cell = table.querySelector('[data-now-progress]')!.closest('td')!;
+    expect((cell.parentElement as HTMLTableRowElement).cells[todayColumn]).toBe(cell);
   });
 
-  it('лінія «зараз» не йде через текст заняття: лежить під вмістом, а в зайнятій клітинці — лише крапка на краю', () => {
-    renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-09" at={10 * 60} />);
+  it('під час пари «зараз» видно й над заняттям: смуга на краю клітинки росте до пройденої частки, лінії через текст немає', () => {
+    // 10:10 — середина 2 пари; у понеділок у цей час є заняття
+    renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-09" at={10 * 60 + 10} />);
     const table = screen.getByRole('table', { name: /Розклад 4КІ1/ });
-    const line = table.querySelector<HTMLElement>('[data-now-line="strong"]');
-    expect(line).not.toBeNull();
-    // без z-index і перед вмістом у DOM: клітинка з тим самим тлом малюється поверх лінії
-    const layer = line!.parentElement!;
-    expect(layer.className).not.toMatch(/(^|\s)z-/);
-    // лінія ковзає лише transform: шар висотою з клітинку зсунуто на пройдену частку пари
-    expect(layer.style.transform).toMatch(/^translateY\(/);
-    expect(layer.style.top).toBe('');
-    const cell = line!.closest('td')!;
-    const content = cell.querySelector(':scope > div');
-    expect(content).not.toBeNull();
-    expect(layer.compareDocumentPosition(content!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(content!.className).toMatch(/relative/);
-    expect(content!.className).toMatch(/bg-today-wash/);
-    // над заняттям від лінії лишається крапка на краю колонки, з ореолом «пара почалась»
+    // горизонтальна лінія лягала б під картку (лишалась «сирітська» крапка) або через текст (читалась би закресленням)
+    expect(table.querySelector('[data-now-line]')).toBeNull();
+    const progress = table.querySelector<HTMLElement>('[data-now-progress]')!;
+    expect(progress).not.toBeNull();
+    // росте лише transform (scaleY), без анімації висоти
+    expect(progress.style.transform).toBe('scaleY(0.5)');
+    const bar = progress.parentElement!;
+    // смуга — на лівому краї клітинки й над її вмістом (z-index), а не під карткою заняття
+    expect(bar.className).toMatch(/(^|\s)start-0(\s|$)/);
+    expect(bar.className).toMatch(/(^|\s)z-\[1\](\s|$)/);
+    const cell = progress.closest('td')!;
+    expect(within(cell).getByRole('button')).toBeInTheDocument();
+    // крапка на точній хвилині — кінець смуги, з ореолом «пара почалась»
     const marker = cell.querySelector('[data-now-marker]');
     expect(marker).not.toBeNull();
     expect(marker!.className).toMatch(/anim-halo/);
+  });
+
+  it('у перерві «зараз» — лінія 2 px на межі рядків, поверх клітинки, і без смуги прогресу', () => {
+    // 09:35 — перерва між 1 і 2 парою
+    renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-09" at={9 * 60 + 35} />);
+    const table = screen.getByRole('table', { name: /Розклад 4КІ1/ });
+    const line = table.querySelector<HTMLElement>('[data-now-line="strong"]')!;
+    expect(line).not.toBeNull();
+    expect(line.parentElement!.style.transform).toBe('translateY(0%)');
+    expect(line.parentElement!.className).toMatch(/z-\[1\]/);
+    expect(table.querySelector('[data-now-progress]')).toBeNull();
   });
 
   it('пʼятнична пара з іншим дзвінком показує свій час', () => {
@@ -434,5 +611,110 @@ describe('пара, звільнена перенесенням, і зміна �
     expect(pair2).toBeDefined();
     expect(pair2).toHaveTextContent('Пари не буде');
     expect(pair2).toHaveTextContent('перенесено на 1 пару');
+  });
+});
+
+describe('NowIndicator: одна форма пари й пігулка в межах колонки', () => {
+  it('рядок у заголовку сторінки пише «2 пара», як герой, а не «2-га пара»', () => {
+    renderWithProviders(<NowIndicator bells={BELLS_MON_THU} lessonPairs={[1, 2, 3, 4]} at={10 * 60 + 17} variant="inline" />);
+    expect(visibleText(/^Зараз/).textContent).toBe('Зараз 2\u00a0пара · ще 23\u00a0хв');
+    cleanup();
+    renderWithProviders(<NowIndicator bells={BELLS_MON_THU} lessonPairs={[1, 2, 3, 4]} at={9 * 60 + 35} variant="inline" />);
+    expect(visibleText(/^Перерва/).textContent).toBe('Перерва · 2\u00a0пара о\u00a009:40');
+  });
+
+  it('пігулка «зараз» рухається сама й ніколи не виходить за колонку пари (сторінка не гортається вбік)', () => {
+    // кінець пари: раніше невидима доріжка завширшки з колонку зсувалася на всю свою ширину й розширювала сторінку
+    const { container } = renderWithProviders(
+      <NowIndicator bells={BELLS_MON_THU} lessonPairs={[1, 2, 3, 4]} at={10 * 60 + 39.9} variant="strip" />,
+    );
+    expect(container.querySelector('[data-now-pill-track]')).toBeNull();
+    const pill = container.querySelector<HTMLElement>('[data-now-pill]')!;
+    expect(pill).not.toBeNull();
+    // зсув — частка «колонка мінус пігулка» (56 px): при progress → 1 правий край пігулки на краю колонки
+    expect(pill.style.transform).toMatch(/^translateX\(calc\(.*cqw.*rem\)\)$/);
+    expect(pill.className).toMatch(/(^|\s)w-14(\s|$)/);
+    const cell = pill.parentElement!;
+    expect(cell).toHaveAttribute('data-now-pill-cell');
+    expect(cell.className).toMatch(/(^|\s)@container(\s|$)/);
+    expect(cell.className).toMatch(/(^|\s)overflow-x-clip(\s|$)/);
+  });
+});
+
+describe('pillShift', () => {
+  it('зсуває пігулку на частку «колонка мінус пігулка» й тримає її в колонці', () => {
+    expect(pillShift(0)).toBe('translateX(calc((100cqw - 3.5rem) * 0))');
+    expect(pillShift(0.5)).toBe('translateX(calc((100cqw - 3.5rem) * 0.5))');
+    expect(pillShift(1)).toBe('translateX(calc((100cqw - 3.5rem) * 1))');
+    // поза межами (годинник трохи випередив дзвінок) — не далі краю
+    expect(pillShift(1.2)).toBe('translateX(calc((100cqw - 3.5rem) * 1))');
+    expect(pillShift(-0.1)).toBe('translateX(calc((100cqw - 3.5rem) * 0))');
+  });
+});
+
+describe('довга назва дисципліни в клітинці й картці', () => {
+  const LONG = 'Надійність, діагностика та експлуатація компʼютерних систем і мереж';
+  const longLesson = { ...monday.lessons[0]!, discipline: { ...monday.lessons[0]!.discipline, name: LONG, shortName: 'НДЕКСМ' } };
+
+  it('у списку — до трьох рядків із переносом довгого слова, і зі словом стану теж (не без обмеження)', () => {
+    renderWithProviders(<LessonCell lesson={{ ...longLesson, kind: 'SUBSTITUTED' }} variant="list" />);
+    const title = screen.getByText(LONG);
+    expect(title).toHaveAttribute('data-lesson-title');
+    expect(title.className.split(/\s+/)).toEqual(expect.arrayContaining(['line-clamp-3', 'min-w-0', 'wrap-break-word']));
+  });
+
+  it('у сітці — скорочення у вузькій колонці, повна назва до двох рядків у широкій; повна — у картці при наведенні', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LessonCell lesson={longLesson} variant="grid" />);
+    const full = screen.getByText(LONG);
+    expect(full.className.split(/\s+/)).toEqual(expect.arrayContaining(['@[12.5rem]/cell:line-clamp-2', 'wrap-break-word', 'min-w-0']));
+    expect(screen.getByText('НДЕКСМ').className.split(/\s+/)).toContain('truncate');
+    await user.hover(screen.getByRole('button', { name: /1 пара/ }));
+    const details = await screen.findByRole('dialog', { name: /Деталі/ });
+    expect(within(details).getByText(LONG)).toBeInTheDocument();
+  });
+
+  it('викладачу в денному списку — повна назва до двох рядків, а не обрізана одним', () => {
+    renderWithProviders(<LessonCell lesson={longLesson} variant="list" perspective="teacher" />);
+    const title = screen.getByText(LONG);
+    expect(title.className.split(/\s+/)).toEqual(expect.arrayContaining(['line-clamp-2', 'wrap-break-word']));
+    expect(title.className.split(/\s+/)).not.toContain('truncate');
+  });
+
+  it('звільнена перенесенням пара: у списку — до двох рядків, повна назва в підказці, лише коли її обрізано', () => {
+    renderWithProviders(<VacatedSlot lessons={[{ ...longLesson, pair: 2, kind: 'MOVED', original: { discipline: null, teacher: null, room: null, pair: 2 } }]} fullTitle />);
+    const struck = screen.getByText(LONG);
+    // підказка застосунку замість рідної підказки браузера
+    expect(struck).not.toHaveAttribute('title');
+    expect(struck.className.split(/\s+/)).toEqual(expect.arrayContaining(['line-clamp-2', 'wrap-break-word']));
+    Object.defineProperty(struck, 'scrollHeight', { configurable: true, value: 80 });
+    Object.defineProperty(struck, 'clientHeight', { configurable: true, value: 40 });
+    fireEvent.pointerMove(struck, { pointerType: 'mouse' });
+    return screen.findByRole('tooltip').then((tip) => expect(tip).toHaveTextContent(LONG));
+  });
+
+  it('звільнена пара в сітці: до скорочення дисципліни підказка — повна назва', async () => {
+    renderWithProviders(<VacatedSlot lessons={[{ ...longLesson, pair: 2, kind: 'MOVED', original: { discipline: null, teacher: null, room: null, pair: 2 } }]} />);
+    const struck = screen.getByText(longLesson.discipline.shortName);
+    fireEvent.pointerMove(struck, { pointerType: 'mouse' });
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(LONG);
+  });
+});
+
+describe('«зараз» на сторінці дзвінків', () => {
+  it('на телефоні — одна смуга поточної пари з часом, як у герої; доріжка дня — від md', () => {
+    const { container } = renderWithProviders(<NowIndicator bells={BELLS_MON_THU} at={10 * 60 + 17} variant="strip" />);
+    const phone = container.querySelector<HTMLElement>('[data-now-phone]')!;
+    expect(phone).not.toBeNull();
+    expect(phone.className.split(/\s+/)).toContain('md:hidden');
+    expect(within(phone).getByText('09:40')).toBeInTheDocument();
+    expect(within(phone).getByText('10:40')).toBeInTheDocument();
+    const track = screen.getByRole('img', { name: /Стан навчального дня/ });
+    expect(track.parentElement!.className.split(/\s+/)).toEqual(expect.arrayContaining(['hidden', 'md:block']));
+  });
+
+  it('до першої пари смуги на телефоні немає — порожнього блоку теж', () => {
+    const { container } = renderWithProviders(<NowIndicator bells={BELLS_MON_THU} at={8 * 60} variant="strip" />);
+    expect(container.querySelector('[data-now-phone]')).toBeNull();
   });
 });

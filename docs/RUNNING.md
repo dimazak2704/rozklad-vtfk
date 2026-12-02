@@ -11,19 +11,20 @@ PC (Windows 11 + Git Bash + Docker Desktop); the server setup is in `docs/DEPLOY
 | postgres 18 | 5433 | — | databases `core`, `scheduler`, `importer`, `notification`, `auth` (`infra/postgres/init.sql`) |
 | rabbitmq 4.4 | 5672, UI 15672 | — | `rozklad` / `rozklad` |
 | redis 8 | 6379 | — | |
+| mailpit | SMTP 1025, UI **8025** | — | SMTP catcher: every letter of the stand lands at `http://127.0.0.1:8025`, nothing reaches a real mailbox |
 | auth | 8085 (management 8086 in the container) | 256 / 512 MB | sign-in service (OIDC issuer `http://localhost:8088/auth`), database `auth` |
 | core | 8081 | heap 512 MB, limit 900 MB | domain, SSE `/api/events/stream`, Swagger `/swagger-ui.html` |
 | scheduler | 8082 | 512 / 900 MB | Timefold |
 | importer | 8083 | 384 / 900 MB | parsers (Apache POI, PDFBox), AI with `ANTHROPIC_API_KEY` |
-| notification | 8084 | 384 / 900 MB | Telegram bot, documents (LibreOffice) |
+| notification | 8084 | 384 / 900 MB | e-mail (to Mailpit), documents (LibreOffice), Telegram bot only with `--telegram` |
 | gateway | **8080** | 256 / 512 MB | the only entry point for clients: `http://localhost:8080/api/...` |
 | web | 8088 | — | nginx with the SPA, `/api` → gateway, `/auth` → auth; every sign-in goes through it (also from `npm run dev` on 5180) |
 
-Every port is published on `127.0.0.1` only. The stand runs the real bot token from `.env` with public
+Every port is published on `127.0.0.1` only. With `--telegram` the stand runs the real bot token from `.env`; it has public
 development credentials (`rozklad`/`rozklad`, `postgres`/`postgres`, Redis without a password), so on a
 shared network (college or café Wi-Fi) nobody else may reach it. To use the stand from a phone, sign-in
 included, start it with `--lan` (below, «Phone on the LAN»): only Caddy's https port 443 is opened, behind a key. For a demo
-away from home prefer the deployed site, or at least `--no-telegram`.
+away from home prefer the deployed site, and leave the bot off (the default).
 
 Heaps are set with `JAVA_TOOL_OPTIONS=-Xmx…` (wins over `-XX:MaxRAMPercentage=75` of the images) and
 can be changed with `CORE_HEAP`, `CORE_MEM_LIMIT`, … in the shell or `.env`. The whole stack takes about
@@ -35,7 +36,7 @@ can be changed with `CORE_HEAP`, `CORE_MEM_LIMIT`, … in the shell or `.env`. T
 * JDK 25 and Maven 3.9 (`source scripts/env.sh` sets them on this PC) — only to build the jars.
 * Python 3.10+ (standard library only) for the seed and smoke scripts.
 * `.env` in the repository root (gitignored, never committed). Only secrets live there:
-  `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`, `ANTHROPIC_API_KEY`. Everything else has dev defaults in
+  `ANTHROPIC_API_KEY`, and for the bot (diploma only) `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`. Everything else has dev defaults in
   `infra/docker-compose.yml` (the client secrets are dev values shared by `auth` and the services). `.env.example` lists all
   variables.
 
@@ -43,13 +44,13 @@ can be changed with `CORE_HEAP`, `CORE_MEM_LIMIT`, … in the shell or `.env`. T
 
 ```bash
 scripts/dev-stack.sh up                 # infra + build jars and images + 6 services + web, waits until healthy
-scripts/dev-stack.sh up --no-telegram   # the same, the bot stays off (empty token for notification)
+scripts/dev-stack.sh up --telegram      # the same with the Telegram bot (the diploma); default: off, as in the coursework
 scripts/dev-stack.sh up --no-build      # start from the images already built
 scripts/dev-stack.sh up --no-web        # without the nginx SPA on :8088 (then nobody can sign in)
 scripts/dev-stack.sh up --google-mock   # automated tests only: a fake Google (mock-oauth2-server, :8090)
 scripts/dev-stack.sh up --no-build --time 2026-11-20T10:00   # the stand lives at that Kyiv time (below)
 scripts/dev-stack.sh up --no-build --lan                     # phones on the LAN: https://<this PC's IP> (below)
-scripts/dev-stack.sh status             # containers, health, memory, URLs
+scripts/dev-stack.sh status             # containers, health, memory, URLs (Mailpit UI: http://127.0.0.1:8025)
 scripts/dev-stack.sh logs core          # follow one service
 scripts/dev-stack.sh seed               # real data through the API (idempotent, ~3 min)
 scripts/dev-stack.sh down               # stop the app services (infra and data stay)
@@ -60,10 +61,12 @@ scripts/dev-stack.sh reset-auth --yes   # drop the auth database; the next `up` 
 
 A fresh demo database: `reset-data --yes`, `up --no-build`, `seed` (a living one: §5, «A living stand»).
 
-**Telegram.** One bot token can be polled by one process only. `up` without `--no-telegram` starts the bot
-with the token from `.env`; stop any other copy (server, IDE run) first. `--no-telegram` (or `TELEGRAM=off`)
-adds `infra/docker-compose.no-telegram.yml`, which empties the token: the bot and the delivery worker stay off,
-everything else works. To switch the running stack later: `scripts/dev-stack.sh up --no-build`.
+**Telegram.** Off by default, as in the coursework: `up` adds `infra/docker-compose.no-telegram.yml`
+(`TELEGRAM_ENABLED=false` and an empty token for notification and core), notifications go by e-mail to Mailpit
+(http://127.0.0.1:8025) and to the cabinet, and the web app hides the bot. `up --telegram` (or `TELEGRAM=on`) sets
+`TELEGRAM_ENABLED=true` and starts the bot with the token from `.env` (the diploma). One bot token can be polled by one
+process only: stop any other copy (server, IDE run) first. `--no-telegram` is still accepted and changes nothing. To
+switch the running stack later: `scripts/dev-stack.sh up --no-build [--telegram]`.
 
 **Stand time («машина часу»).** `up --time 2026-11-20T10:00` starts core, importer and notification as if it
 were Friday 20.11.2026 10:00 in Kyiv, and the time ticks on from there: the site shows the second pair as
@@ -151,6 +154,13 @@ shown and the passwords remain. `--google-mock` replaces Google with `mock-oauth
 **«Доступи».** The admin page `/admin/access` grants access by e-mail (Google, or a password link the admin
 copies from the row menu), changes roles, revokes and restores access. A password link opens `/password/:token`.
 
+**E-mail.** The demo accounts have the addresses `admin@rozklad.local`, `krentsin@rozklad.local` and
+`nepyivoda@rozklad.local`; the stand trusts that domain (`MAIL_TRUSTED_DOMAINS` in `infra/docker-compose.yml`), so
+their letters arrive in Mailpit (`http://127.0.0.1:8025`). The compose file sets every `MAIL_*` of notification
+itself, so real SMTP settings in `.env` never reach the stand; the service also refuses a real SMTP server while
+`PUBLIC_WEB_URL` is plain http (`MAIL_ALLOW_REAL_SMTP=true` overrides that deliberately). A service run on the host
+has no letters unless `MAIL_HOST=localhost MAIL_PORT=1025 MAIL_STARTTLS=false MAIL_FROM=rozklad@rozklad.local`.
+
 ## 5. What the seed creates (`scripts/seed_demo.py`)
 
 Every step is a call to the running system (no SQL); a repeated run skips what exists.
@@ -164,22 +174,29 @@ Every step is a call to the running system (no SQL); a repeated run skips what e
    85 warnings: typos merged, two curators, clashes in the file) → review (READY) → apply: catalog (352
    entities) and the draft version «Розклад 2025/26 (імпорт з Excel)».
 4. **periods** — from the notes of order №35: 3rd course online 01.09–31.10, 4КІ online 01.09–31.10,
-   4ЕА/4ВЕ/4РТ/4ОП offline 01.09–31.10, practice of 2КІ3 19.10–30.10 (created before publication, which
-   uses them).
-5. **publish** — the Excel has 63 hard conflicts (61 rooms, mostly 3rd vs 4th course: the 3rd course studied
+   4ЕА/4ВЕ/4РТ/4ОП offline 01.09–31.10 (created before publication, which uses them). The practice of 2КІ3
+   19.10–30.10 from the same order comes from the academic calendar (step 5), not from here.
+5. **academic** — `seed/academic-calendar-2026-27.xlsx` uploaded as `ACADEMIC_CALENDAR_XLSX` → parsed (56 groups,
+   11 codes) and checked by core (dry run) → apply: the importer's periods of every group (national resistance
+   «Основи національного спротиву», room 401: 4ОП1 05.10–16.10, 4ОП2 19.10–30.10, 4ВЕ 02.11–13.11, 4КІ1
+   16.11–27.11, …; practice, sessions, ЗУ, holidays) and the theory weeks/exams per group. Also before
+   publication, so those groups have no pairs in their periods; parts outside the semesters are reported and
+   left out. Skipped when core already has imported periods; a blocking report row stops the seed.
+6. **publish** — the Excel has 63 hard conflicts (61 rooms, mostly 3rd vs 4th course: the 3rd course studied
    online; 2 teachers). The seed resolves them in the editor like a dispatcher: the PE lessons of Папулова
    for 2ЕА1/2М/2Ф become a stream; a double-booked room stays with one lesson and the others (3rd course
    first) are left without a room; Овчар's NUM-only Матем. in 2КІ1 is left without a teacher. Then the version
-   is published from 01.09.2026 (17 106 dated lessons) and 646 load items are derived from it.
-6. **accounts** — `krentsin` and `nepyivoda` linked to their teachers (`PUT /api/admin/teachers/{id}/account`).
-7. **order35** — order №35 of 19.10.2026 rebuilt from `seed/orders/order-035-2026-10-19.jpg`: numbering of the
+   is published from 01.09.2026 (17 106 dated lessons before the academic calendar existed; fewer with it) and
+   646 load items are derived from it.
+7. **accounts** — `krentsin` and `nepyivoda` linked to their teachers (`PUT /api/admin/teachers/{id}/account`).
+8. **order35** — order №35 of 19.10.2026 rebuilt from `seed/orders/order-035-2026-10-19.jpg`: numbering of the
    semester starts at 35 (`PUT /api/admin/orders/numbering`), teachers Ємельяненко and Яцуба and the
    discipline ЗУ «Захист України» added, absence of Крисак Л. (4 affected lessons), 16 changes (BLOCK 1ТК1 1-4,
    2 × ADDITIONAL, 2 × CANCEL of a subgroup, 2 × REPLACE_TEACHER, 9 × REPLACE_DISCIPLINE «Зв.зам.»; in the default
    approval mode NOTIFY they are confirmed at once — in mode CONFIRM Непийвода confirms hers in the cabinet and the
    dispatcher confirms the rest), the 5 notes of the original, publication →
    №35. Printed sheet: `GET /api/documents/orders/{id}.pdf|png|docx`.
-8. **names** — first names and patronymics of 89 of the 109 real teachers from `seed/teacher-names.csv`
+9. **names** — first names and patronymics of 89 of the 109 real teachers from `seed/teacher-names.csv`
    (`PUT /api/admin/teachers/{id}` with the version; short and display names stay). Sources are public: the
    cycle commission pages of vtc.vn.ua (Wayback snapshots 2025-2026; the site itself does not answer from
    here) and the «Кадрове забезпечення» PDFs of the OPPs on the college's Google Site. A row is used when the
@@ -190,13 +207,16 @@ A living stand (by name, not in the default run; the stand time `--time 2026-11-
 - **`seed recent`** — every study day from 20.10 to 18.11: 1–3 new absences (sick leave over 2–4 days, personal,
   business trip, other), the system's own plan for each absence accepted (`GET /api/admin/absences/{id}/plan`:
   another discipline of the group by its own teacher «Зв.зам.», merged subgroups, a cancelled pair), and the
-  order of the day published (№36…). Deterministic (seeded by the date) and resumable.
+  order of the day published (№36…). Deterministic (seeded by the date) and resumable. Groups in a period of the
+  academic calendar (4ОП2, 4ВЕ, 4КІ1 from 16.11) have no pairs then, so no absence reaches them.
 - **`python scripts/demo_day.py --publish --allow-chat='<masked id>'`** — then Thursday 19.11 (published) and
   Friday 20.11 with every kind of decision and four lessons left «Потрібне рішення» (the docstring lists them).
+  4КІ1 is on national resistance those days, so the scenario uses 4КІ2, 4КІ3 and other groups.
 
-The owner's chat (`TELEGRAM_OWNER_CHAT_ID`) is bound as the dispatchers' chat at start-up, so it gets a message
-for every absence and every order the seed creates. For a quiet seed run the three commands on a stand started
-with `--no-telegram`, then `up` again with the bot.
+With the bot on (`--telegram`), the owner's chat (`TELEGRAM_OWNER_CHAT_ID`) is bound as the dispatchers' chat at
+start-up, so it gets a message for every absence and every order the seed creates; for a quiet seed run the three
+commands without the bot, then `up --telegram` again. Without the bot (the default) the letters land in Mailpit, and
+`demo_day.py --publish` needs no `--allow-chat`.
 
 Differences from the paper original that the data does not allow to avoid: rows are sorted by course and
 group (the original is unsorted), «Ін. мова Крисак Л.» of a subgroup prints «Крисак Л. (п.)», ADDITIONAL rows
@@ -210,6 +230,11 @@ python scripts/smoke_workflows.py public                  # read-only: meta, sea
 python scripts/smoke_workflows.py substitution generation # creates data on 12.11.2026 and a generated draft
 python scripts/smoke_workflows.py ai                      # ONE paid Anthropic call (curriculum scan)
 ```
+
+E-mail by hand: as `admin`, give Кренцін a substitution (NOTIFY, the default); two minutes later (the settle delay
+that lets a quick correction replace the first letter) «Вам поставили заміну: …» from «Розклад ВТФК» is in Mailpit,
+with «Відкрити кабінет» pointing to `http://localhost:8088/me?change=…`. «Надіслати тестовий лист» on «Сповіщення»
+(`POST /api/notify/email/me/test`) arrives within seconds; the dispatcher's log is `GET /api/notify/email/deliveries`.
 
 `substitution`: absence of Непийвода → affected lessons → ranked options → change for Кренцін (NOTIFY:
 confirmed at once; CONFIRM: pending) → he declines in the cabinet → asked again → confirms → the rest cancelled → dashboard → order №36 → teacher's own schedule →
@@ -272,9 +297,30 @@ starts the container again and waits until it is healthy (about a minute).
 * `GET /api/documents/orders/{id}.pdf` is 404 for a moment after publication: notification gets the order
   through the `order.published` event.
 * Port 5432 belongs to a local PostgreSQL, therefore Docker Postgres is on 5433.
+* No letter in Mailpit: substitution letters wait two minutes first. Then, as the person,
+  `GET /api/notify/email/me` says whether the address is `VERIFIED` and which kinds are on; as an ADMIN,
+  `GET /api/notify/email/status` shows the channel (`DEV_CATCHER` on the stand) and
+  `GET /api/notify/email/deliveries` every letter with its status and error («Неактуальне: …» = the change moved on
+  before the letter left). notification logs skipped people by account id (`no_address`, `unverified`,
+  `opted_out`), never by address.
 * notification logs «… event(s) in notification.q.events.dlq failed every retry»: some events (an order, a
   substitution, an admin notice) were not handled, usually because notification's database was down for more
   than about a minute. Fix the cause, then, as an ADMIN, `GET /api/notify/events/dead-letters` shows how many and
   `POST /api/notify/events/dead-letters/replay` sends each of them back once (handlers skip events they already
   handled). A message that fails again returns to the DLQ; an unreadable one stays there for a developer
   (RabbitMQ management, `http://127.0.0.1:15672`). The gauge `notification.events.dead_letters` has the count.
+
+## 8. Test coverage
+
+CI sends both reports to SonarCloud (`sonar-project.properties`); the same reports can be built locally.
+
+* **Backend:** `mvn verify` (or `mvn -pl services/core -am verify` for one service). JaCoCo records the unit
+  (surefire) and the integration (failsafe, Testcontainers) tests into one `target/jacoco.exec` per module and
+  writes the report at `verify`: open `<module>/target/site/jacoco/index.html`; `jacoco.xml` next to it is what
+  SonarCloud reads. A module whose tests did not run (`-DskipTests`) has no report.
+  On Windows the JaCoCo agent cannot write to a path with non-ASCII characters (a Cyrillic folder name): Maven
+  then prints «Skipping JaCoCo execution due to missing execution data file». Point the data file at an ASCII
+  path: `J='C:/Temp/jacoco/${project.artifactId}.exec'; mvn verify -Djacoco.destFile="$J" -Djacoco.dataFile="$J"`.
+* **Web:** `cd web && npm run test:coverage`: the same tests as `npm test` plus a summary in the console,
+  `web/coverage/lcov-report/index.html` and `web/coverage/lcov.info` (for SonarCloud). Tests, the mock API
+  (`src/mocks`), test helpers and the dev kitchen sink are not counted.

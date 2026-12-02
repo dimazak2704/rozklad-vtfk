@@ -2,25 +2,29 @@ import { expect, test, type Page } from '@playwright/test';
 import { loginWithMockRoles } from './support/mock-auth';
 
 /**
- * Щоденна робота диспетчера на мок-API: відсутність → кандидат → підтвердження в Telegram → розпорядження → публікація.
+ * Щоденна робота диспетчера на мок-API: відсутність → кандидат → згода викладача → розпорядження → публікація.
  * Годинник зафіксовано на понеділок 09.11.2026, 07:40 за Києвом — на цей день припадає демо-ранок мок-даних.
- * Відповіді викладачів у Telegram не імітуються самі (rozklad.mockTelegram = manual): тест надсилає відповідь так,
- * як це робить бот, — POST /api/internal/changes/{id}/reply.
+ * Мок-сервер типово без Telegram-бота, як курсова: прохання йде в кабінет і листом. Тести з ботом вмикають його
+ * (`rozklad.mockBot = on`). Відповіді викладачів не імітуються самі (rozklad.mockTelegram = manual): тест надсилає
+ * відповідь так, як вона доходить у core, — POST /api/internal/changes/{id}/reply.
  */
 test.describe.configure({ timeout: 120_000 });
 
 const NOW = new Date('2026-11-09T05:40:00Z');
 const DAY = '2026-11-09';
 
-async function openAsDispatcher(page: Page, path: string): Promise<void> {
+async function openAsDispatcher(page: Page, path: string, { bot = false }: { bot?: boolean } = {}): Promise<void> {
   await loginWithMockRoles(page, 'ADMIN');
-  await page.addInitScript(() => window.sessionStorage.setItem('rozklad.mockTelegram', 'manual'));
+  await page.addInitScript((withBot) => {
+    window.sessionStorage.setItem('rozklad.mockTelegram', 'manual');
+    if (withBot) window.sessionStorage.setItem('rozklad.mockBot', 'on');
+  }, bot);
   await page.clock.setFixedTime(NOW);
   await page.goto(path);
 }
 
-/** Відповідь викладача в Telegram — так, як її передає бот у core. */
-async function replyInTelegram(page: Page, groupCode: string, decision: 'CONFIRM' | 'DECLINE'): Promise<void> {
+/** Відповідь викладача — так, як вона доходить у core. */
+async function replyAsTeacher(page: Page, groupCode: string, decision: 'CONFIRM' | 'DECLINE'): Promise<void> {
   await page.evaluate(
     async ({ date, groupCode: code, decision: answer }) => {
       const list = (await (await fetch(`/api/admin/changes?date=${date}&status=PENDING_CONFIRMATION`)).json()) as Array<{
@@ -35,52 +39,63 @@ async function replyInTelegram(page: Page, groupCode: string, decision: 'CONFIRM
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ teacherId: change.new.teacher.id, decision: answer }),
       });
-      if (!response.ok) throw new Error(`Бот отримав ${response.status}`);
+      if (!response.ok) throw new Error(`Відповідь отримала ${response.status}`);
     },
     { date: DAY, groupCode, decision },
   );
 }
 
+/**
+ * Нова відсутність Погосяна (пари 6 і 7 у групах 2ВЕ і 2ЕА1) і прохання найкращому кандидату на першу пару.
+ * Повертає прізвище кандидата.
+ */
+async function requestBestCandidate(page: Page): Promise<string> {
+  await expect(page.getByRole('heading', { level: 1, name: 'Заміни' })).toBeVisible({ timeout: 30_000 });
+
+  // 1. Нова відсутність: Погосян на весь день (пари 6 і 7 у групах 2ВЕ і 2ЕА1)
+  await page.getByRole('button', { name: 'Додати відсутність' }).first().click();
+  const form = page.getByRole('dialog', { name: 'Нова відсутність' });
+  await form.getByRole('combobox', { name: 'Викладач' }).click();
+  await page.getByPlaceholder('Прізвище, напр. «кренц»').fill('погосян');
+  await page.getByRole('option', { name: 'Погосян' }).click();
+  await expect(form.getByText('Потрібні рішення для 2')).toBeVisible();
+  await form.getByRole('button', { name: 'Додати відсутність' }).click();
+  await expect(form).toBeHidden();
+  await expect(page.getByRole('heading', { level: 3, name: 'Погосян' })).toBeVisible();
+
+  // 2. Перша пара відсутнього вже відкрита — обираємо викладача іншої дисципліни групи; вибір ще нічого не надсилає
+  const lesson = page.getByRole('button', { name: /2ВЕ/ }).filter({ hasText: 'Потрібне рішення' });
+  await expect(lesson).toHaveAttribute('aria-current', 'true');
+  // мок працює в режимі CONFIRM: дія над обраним варіантом надсилає викладачу прохання
+  const options = page.getByRole('list', { name: 'Варіанти' });
+  // інша дисципліна групи стоїть першою (сервер ставить її вище за обʼєднання, перестановку й скасування)
+  const best = options.locator('button[aria-pressed]').first();
+  const title = (await best.locator('span.text-pretty').textContent()) ?? '';
+  const candidate = title.split(' — ')[1] ?? '';
+  expect(candidate).not.toBe('');
+  await best.click();
+  await expect(lesson).toContainText('Потрібне рішення');
+  await options.getByRole('button', { name: 'Надіслати прохання' }).click();
+  return candidate;
+}
+
 test.describe('щоденна робота диспетчера', () => {
   test.skip(({ isMobile }) => isMobile, 'Панель диспетчера розрахована на планшет і більше');
 
-  test('відсутність → найкращий кандидат → підтвердження в Telegram → рядок у розпорядженні → публікація №36', async ({ page }) => {
+  test('відсутність → найкращий кандидат → згода в кабінеті → рядок у розпорядженні → публікація №36', async ({ page }) => {
     await openAsDispatcher(page, '/admin/changes');
-    await expect(page.getByRole('heading', { level: 1, name: 'Заміни' })).toBeVisible({ timeout: 30_000 });
+    const candidate = await requestBestCandidate(page);
 
-    // 1. Нова відсутність: Погосян на весь день (пари 6 і 7 у групах 2ВЕ і 2ЕА1)
-    await page.getByRole('button', { name: 'Додати відсутність' }).first().click();
-    const form = page.getByRole('dialog', { name: 'Нова відсутність' });
-    await form.getByRole('combobox', { name: 'Викладач' }).click();
-    await page.getByPlaceholder('Прізвище, напр. «кренц»').fill('погосян');
-    await page.getByRole('option', { name: 'Погосян' }).click();
-    await expect(form.getByText('Потрібні рішення для 2')).toBeVisible();
-    await form.getByRole('button', { name: 'Додати відсутність' }).click();
-    await expect(form).toBeHidden();
-    await expect(page.getByRole('heading', { level: 3, name: 'Погосян' })).toBeVisible();
-
-    // 2. Перша пара відсутнього вже відкрита — обираємо викладача іншої дисципліни групи; вибір ще нічого не надсилає
-    const lesson = page.getByRole('button', { name: /2ВЕ/ }).filter({ hasText: 'Потрібне рішення' });
-    await expect(lesson).toHaveAttribute('aria-current', 'true');
-    // мок працює в режимі CONFIRM: дія над обраним варіантом надсилає викладачу прохання
-    const options = page.getByRole('list', { name: 'Варіанти' });
-    // інша дисципліна групи стоїть першою (сервер ставить її вище за обʼєднання, перестановку й скасування)
-    const best = options.locator('button[aria-pressed]').first();
-    const title = (await best.locator('span.text-pretty').textContent()) ?? '';
-    const candidate = title.split(' — ')[1] ?? '';
-    expect(candidate).not.toBe('');
-    await best.click();
-    await expect(lesson).toContainText('Потрібне рішення');
-    await options.getByRole('button', { name: 'Надіслати прохання' }).click();
-
-    // 3. Заміна чекає підтвердження в Telegram
+    // 3. Заміна чекає відповіді в кабінеті викладача (прохання пішло й листом); нагадати можна
     const decision = page.getByRole('region', { name: 'Рішення щодо пари' });
-    await expect(decision.getByText('Чекаємо відповіді в Telegram', { exact: false })).toBeVisible();
+    await expect(decision.getByText('Чекаємо відповіді в кабінеті', { exact: false })).toBeVisible();
     await expect(decision.getByText('Чекає відповіді')).toBeVisible();
+    await expect(decision.getByRole('button', { name: 'Нагадати', exact: true })).toBeVisible();
+    await expect(decision.getByText(/Telegram/)).toHaveCount(0);
 
-    // 4. Викладач підтверджує в боті — картка оновлюється наживо, зʼявляється тост
-    await replyInTelegram(page, '2ВЕ', 'CONFIRM');
-    await expect(page.getByText(`Підтверджено в Telegram: ${candidate}`)).toBeVisible({ timeout: 15_000 });
+    // 4. Викладач погоджується — картка оновлюється наживо, зʼявляється тост
+    await replyAsTeacher(page, '2ВЕ', 'CONFIRM');
+    await expect(page.getByText(`${candidate} підтвердив заміну`)).toBeVisible({ timeout: 15_000 });
     // і бейдж стану, і остання зупинка історії кажуть «Підтверджено»
     await expect(decision.getByText('Підтверджено', { exact: true }).first()).toBeVisible();
 
@@ -120,8 +135,23 @@ test.describe('щоденна робота диспетчера', () => {
     await expect(page.getByRole('list', { name: 'Варіанти' })).toBeVisible();
   });
 
-  test('Telegram: код привʼязки чату групи з посиланням і QR', async ({ page }) => {
+  test('з ботом: прохання йде в Telegram, і диспетчер це бачить', async ({ page }) => {
+    await openAsDispatcher(page, '/admin/changes', { bot: true });
+    await requestBestCandidate(page);
+    const decision = page.getByRole('region', { name: 'Рішення щодо пари' });
+    // кандидат мок-даних або привʼязав чат (чекаємо в Telegram), або ні (прохання не дійшло) — канал названо прямо
+    await expect(decision.getByText(/Чекаємо відповіді в Telegram|не підключив Telegram/)).toBeVisible();
+  });
+
+  test('без бота сторінки Telegram немає: ні в меню, ні за прямою адресою', async ({ page }) => {
     await openAsDispatcher(page, '/admin/telegram');
+    await expect(page.getByRole('heading', { level: 1, name: 'Такої сторінки немає' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('navigation').getByRole('link', { name: 'Сповіщення' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Telegram', exact: true })).toHaveCount(0);
+  });
+
+  test('Telegram: код привʼязки чату групи з посиланням і QR', async ({ page }) => {
+    await openAsDispatcher(page, '/admin/telegram', { bot: true });
     await expect(page.getByRole('heading', { level: 1, name: 'Telegram' })).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Код привʼязки' }).click();
     const dialog = page.getByRole('dialog', { name: 'Новий код привʼязки' });

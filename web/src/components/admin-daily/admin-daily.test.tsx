@@ -204,7 +204,7 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     // смуги — реченнями: «Теж підходить», «З нюансами»
     expect(within(list).getByText('З нюансами')).toBeInTheDocument();
     expect(screen.queryByText('Рівноцінні варіанти — оберіть самі')).not.toBeInTheDocument();
-    expect(screen.getByText('Відмовились: Ганза (14:05)')).toBeInTheDocument();
+    expect(screen.getByText(/^Відмовились: Ганза.* 14:05$/)).toBeInTheDocument();
     // аудиторія, куди прийде група: своя аудиторія замінника й аудиторія іншої підгрупи
     expect(within(list).getByText('ауд. 6')).toBeInTheDocument();
     expect(within(list).getByText('ауд. 12')).toBeInTheDocument();
@@ -305,13 +305,13 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     renderWithProviders(<Harness onAct={vi.fn()} onApplyPlan={onApplyPlan} planCount={2} />);
     await user.click(await screen.findByRole('button', { name: 'Запропонувати план дня' }));
     const dialog = await screen.findByRole('dialog', { name: 'План дня: Крисак Л.' });
-    expect(await within(dialog).findByText('2 прохання в Telegram: Непийвода, Балунь')).toBeInTheDocument();
+    expect(await within(dialog).findByText('2 прохання на підтвердження: Непийвода, Балунь')).toBeInTheDocument();
     expect(onApplyPlan).not.toHaveBeenCalled();
 
     // другу пару лишаємо без рішення — у підсумку й на кнопці одна
     await user.click(within(dialog).getByRole('combobox', { name: 'Рішення для 4 пари, 1М' }));
     await user.click(await screen.findByRole('option', { name: 'Не вирішувати зараз' }));
-    expect(within(dialog).getByText('1 прохання в Telegram: Непийвода')).toBeInTheDocument();
+    expect(within(dialog).getByText('1 прохання на підтвердження: Непийвода')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Надіслати всі (1)' }));
     expect(onApplyPlan).toHaveBeenCalledOnce();
     expect(onApplyPlan.mock.calls[0]?.[0].map((c) => c.option.title)).toEqual(['НДКС — Непийвода']);
@@ -372,6 +372,56 @@ describe('налаштування', () => {
     await user.type(top, '-3');
     await user.tab();
     expect(top).toHaveValue('0');
+  });
+
+  it('найбільше пар на день у викладача (genfix §3.4): 1..8, іде на сервер; старий сервер без поля — поля немає', async () => {
+    let sent: unknown;
+    server.use(
+      http.put(apiPath('/admin/settings'), async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json({ ...settings, ...(sent as object), version: 1 });
+      }),
+    );
+    const user = userEvent.setup();
+    const { unmount } = renderWithProviders(
+      <SettingsForm settings={{ ...settings, teacherMaxPairsPerDay: 4 }} guardNavigation={false} numbering={null} ai={null} />,
+    );
+    const pairs = screen.getByRole('spinbutton', { name: /^Найбільше пар на день у викладача/ });
+    expect(pairs).toHaveValue('4');
+    expect(pairs).toHaveAttribute('aria-valuemin', '1');
+    expect(pairs).toHaveAttribute('aria-valuemax', '8');
+    await user.click(within(pairs.parentElement as HTMLElement).getByRole('button', { name: 'Збільшити' }));
+    await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+    await waitFor(() => expect(sent).toMatchObject({ teacherMaxPairsPerDay: 5 }));
+    unmount();
+
+    renderWithProviders(<SettingsForm settings={settings} guardNavigation={false} numbering={null} ai={null} />);
+    expect(screen.queryByRole('spinbutton', { name: /^Найбільше пар на день у викладача/ })).not.toBeInTheDocument();
+  });
+
+  it('максимум пар у пʼятницю (власник, 15.11.2026): 1..8, іде на сервер; старий сервер без поля — поля немає', async () => {
+    let sent: unknown;
+    server.use(
+      http.put(apiPath('/admin/settings'), async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json({ ...settings, ...(sent as object), version: 1 });
+      }),
+    );
+    const user = userEvent.setup();
+    const { unmount } = renderWithProviders(
+      <SettingsForm settings={{ ...settings, fridayMaxPairs: 3 }} guardNavigation={false} numbering={null} ai={null} />,
+    );
+    const pairs = screen.getByRole('spinbutton', { name: /^Максимум пар у пʼятницю/ });
+    expect(pairs).toHaveValue('3');
+    expect(pairs).toHaveAttribute('aria-valuemin', '1');
+    expect(pairs).toHaveAttribute('aria-valuemax', '8');
+    await user.click(within(pairs.parentElement as HTMLElement).getByRole('button', { name: 'Збільшити' }));
+    await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+    await waitFor(() => expect(sent).toMatchObject({ fridayMaxPairs: 4 }));
+    unmount();
+
+    renderWithProviders(<SettingsForm settings={settings} guardNavigation={false} numbering={null} ai={null} />);
+    expect(screen.queryByRole('spinbutton', { name: /^Максимум пар у пʼятницю/ })).not.toBeInTheDocument();
   });
 
   it('перевіряє поля до відправки й показує живий підпис', async () => {
@@ -456,7 +506,7 @@ describe('екран «Заміни»', () => {
     renderWithProviders(<ChangesPage />, { route: '/admin/changes?date=2026-11-09' });
 
     // демо-ранок: три відсутні, пара 3Ф (Крисак) — перша без рішення, її варіанти вже відкриті
-    expect(await screen.findByRole('heading', { level: 3, name: 'Крисак Л.В.' }, WAIT)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 3, name: 'Крисак Л. В.' }, WAIT)).toBeInTheDocument();
     // мок працює в режимі CONFIRM: вибір викладача лише просить його згоди
     const list = await screen.findByRole('list', { name: 'Варіанти' }, WAIT);
     expect(screen.getByRole('button', { name: /3Ф/, current: true })).toBeInTheDocument();
@@ -476,6 +526,8 @@ describe('екран «Заміни»', () => {
 
     await user.keyboard('j');
     await waitFor(() => expect(screen.getByRole('button', { name: /4КІ1/, current: true })).toBeInTheDocument(), WAIT);
+    // J/K переводять і фокус на обрану пару (через ref рядка, а не пошук за id)
+    await waitFor(() => expect(screen.getByRole('button', { name: /4КІ1/, current: true })).toHaveFocus(), WAIT);
   });
 
   it('телефон: відсутні → пари → варіанти в шторці, і з кожного рівня є дорога назад', { timeout: 30_000 }, async () => {
@@ -485,16 +537,16 @@ describe('екран «Заміни»', () => {
       const user = userEvent.setup();
       renderWithProviders(<ChangesPage />, { route: '/admin/changes?date=2026-11-09' });
       // перший рівень — лише відсутні, без пар і варіантів
-      const krysak = await screen.findByRole('button', { name: /Крисак Л\.В\./ }, WAIT);
+      const krysak = await screen.findByRole('button', { name: /Крисак Л\.\sВ\./ }, WAIT);
       expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument();
       expect(screen.queryByRole('list', { name: 'Варіанти' })).not.toBeInTheDocument();
 
       await user.click(krysak);
-      expect(await screen.findByRole('heading', { level: 3, name: 'Крисак Л.В.' }, WAIT)).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { level: 3, name: 'Крисак Л. В.' }, WAIT)).toBeInTheDocument();
       // назад на рівень відсутніх і знову до пар
       await user.click(screen.getByRole('button', { name: 'Усі відсутні' }));
       await waitFor(() => expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument(), WAIT);
-      await user.click(screen.getByRole('button', { name: /Крисак Л\.В\./ }));
+      await user.click(screen.getByRole('button', { name: /Крисак Л\.\sВ\./ }));
 
       // пара відкриває варіанти в шторці (там є «Закрити» і Esc)
       await user.click(await screen.findByRole('button', { name: /3Ф/ }, WAIT));
@@ -505,10 +557,33 @@ describe('екран «Заміни»', () => {
   });
 
   it('порожня чернетка — речення, а не порожній аркуш A4', { timeout: 20_000 }, async () => {
-    renderWithProviders(<OrdersPage />, { route: '/admin/orders?date=2026-11-17' });
-    expect(await screen.findByText(/^На вівторок, 17\sлистопада підтверджених змін ще немає\.$/, undefined, WAIT)).toBeInTheDocument();
+    // 1 грудня: ні змін, ні приміток періодів (16–27.11 розпорядження несуть примітку НС 4КІ1)
+    renderWithProviders(<OrdersPage />, { route: '/admin/orders?date=2026-12-01' });
+    expect(await screen.findByText(/^На вівторок, 1\sгрудня підтверджених змін ще немає\.$/, undefined, WAIT)).toBeInTheDocument();
     expect(screen.queryByRole('article')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Опублікувати/ })).not.toBeInTheDocument();
+  });
+
+  it('чернетка називає й пари без рішення, а не лише очікування й відмови', { timeout: 20_000 }, async () => {
+    // демо-ранок 9.11: 4 пари без заміни, з них 1 після відмови, і 2 заміни чекають відповіді
+    renderWithProviders(<OrdersPage />, { route: '/admin/orders?date=2026-11-09' });
+    expect(
+      await screen.findByText(/^3\sпари без рішення, 2\sзаміни ще чекають підтвердження і 1 без нового кандидата після відмови — у цей документ не потраплять\./, undefined, WAIT),
+    ).toBeInTheDocument();
+  });
+
+  it('дата з опублікованим документом: «Чернетки» поруч немає, коли сервер віддав сам документ чи лише автопримітки', { timeout: 20_000 }, async () => {
+    const summary = { id: ORDER.id, number: 35, date: ORDER.date, kind: 'ORDER', status: 'PUBLISHED', itemCount: 5, publishedAt: ORDER.publishedAt, imported: false };
+    server.use(
+      // як core для 19.11: на дату з опублікованим документом /draft повертає його самого
+      http.get(apiPath('/admin/orders/draft'), () => HttpResponse.json(ORDER)),
+      http.get(apiPath('/admin/orders'), () => HttpResponse.json({ items: [summary], page: 0, size: 50, total: 1 })),
+      http.get(apiPath(`/admin/orders/${ORDER.id}`), () => HttpResponse.json(ORDER)),
+    );
+    renderWithProviders(<OrdersPage />, { route: `/admin/orders?date=${ORDER.date}` });
+    const documents = await screen.findByRole('group', { name: 'Документи на цю дату' }, WAIT);
+    expect(within(documents).getByRole('button', { name: /Розпорядження №35/ })).toBeInTheDocument();
+    expect(within(documents).queryByRole('button', { name: /Чернетка/ })).not.toBeInTheDocument();
   });
 
   it('без мережі — пояснення замість вічних силуетів', { timeout: 20_000 }, async () => {
@@ -569,6 +644,29 @@ describe('екран «Заміни»', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Завтра' })).toBeInTheDocument();
   });
 
+  it('«Сьогодні» посеред дня: під доріжкою — пари без заміни на завтра й перехід на завтра', { timeout: 20_000 }, async () => {
+    // 12:00 за Києвом, пари ще йдуть; на завтра (10.11) дві пари без заміни й чернетка розпорядження
+    vi.setSystemTime(new Date('2026-11-09T10:00:00Z'));
+    server.use(
+      http.get(apiPath('/admin/dashboard'), ({ request }) => {
+        const date = new URL(request.url).searchParams.get('date');
+        if (date !== '2026-11-10') return undefined;
+        return HttpResponse.json({
+          date, parity: 'NUMERATOR', absences: 1, uncoveredLessons: 2, undecidedLessons: 2, pending: 0, confirmed: 3, declined: 0,
+          orderDraft: { id: 'd-10', itemCount: 3 }, generation: null, aiSpendToday: null, alerts: [],
+        });
+      }),
+    );
+    renderWithProviders(<DashboardPage />, { route: '/admin?date=2026-11-09' });
+    const next = await screen.findByRole('region', { name: 'Наступний навчальний день' }, WAIT);
+    expect(next).toHaveTextContent('Завтра 2 пари без заміни, розпорядження ще не опубліковане.');
+    // живий стан дня лишається: рядок «Пари закінчилися» — лише після останньої пари
+    expect(screen.queryByText(/^Пари закінчилися/)).not.toBeInTheDocument();
+
+    await userEvent.click(within(next).getByRole('button', { name: 'Перейти на завтра' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Завтра' }, WAIT)).toBeInTheDocument();
+  });
+
   it('розпорядження без мережі — пояснення замість вічного силуету аркуша', { timeout: 20_000 }, async () => {
     onlineManager.setOnline(false);
     try {
@@ -580,35 +678,48 @@ describe('екран «Заміни»', () => {
     }
   });
 
-  it('пари ще їдуть — силует замість хибного «пар немає» і без лічильника «вирішено»', { timeout: 30_000 }, async () => {
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    // зачеплені пари приходять пізніше за відсутніх; без відповіді обробник передає запит далі, до мок-API
-    server.use(
-      http.get(apiPath('/admin/absences/:id/affected'), async () => {
-        await gate;
-      }),
-    );
-    const width = window.innerWidth;
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 });
-    try {
-      renderWithProviders(<ChangesPage />, { route: '/admin/changes?date=2026-11-09' });
-      expect(await screen.findByRole('button', { name: /Крисак Л\.В\./ }, WAIT)).toBeInTheDocument();
-      expect(screen.getAllByText('завантажуємо пари').length).toBeGreaterThan(0);
-      expect(screen.queryByText('пар у цей період немає')).not.toBeInTheDocument();
-      expect(screen.queryByRole('progressbar', { name: 'Вирішено пар' })).not.toBeInTheDocument();
+  it(
+    'перше завантаження — силует усієї панелі, доки не прийшли пари: без напівзаповненого списку й хибного «пар немає»',
+    { timeout: 30_000 },
+    async () => {
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      // зачеплені пари приходять пізніше за відсутніх; без відповіді обробник передає запит далі, до мок-API
+      server.use(
+        http.get(apiPath('/admin/absences/:id/affected'), async () => {
+          await gate;
+        }),
+      );
+      const width = window.innerWidth;
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        value: 375,
+      });
+      try {
+        renderWithProviders(<ChangesPage />, {
+          route: '/admin/changes?date=2026-11-09',
+        });
+        expect(await screen.findByText('Завантажуємо відсутніх і їхні пари…', undefined, WAIT)).toBeInTheDocument();
+        // відсутні вже прийшли, але панель їх ще не показує: інакше рядки без смужок «вирішено» стрибали б
+        expect(screen.queryByRole('button', { name: /Крисак Л\.\sВ\./ })).not.toBeInTheDocument();
+        expect(screen.queryByText('пар у цей період немає')).not.toBeInTheDocument();
+        expect(screen.queryByRole('progressbar', { name: 'Вирішено пар' })).not.toBeInTheDocument();
 
-      release();
-      expect(await screen.findByRole('progressbar', { name: 'Вирішено пар' }, WAIT)).toBeInTheDocument();
-      expect(screen.queryByText('завантажуємо пари')).not.toBeInTheDocument();
-      expect(within(screen.getByRole('button', { name: /Крисак Л\.В\./ })).getByText(/вирішено|усе вирішено/)).toBeInTheDocument();
-    } finally {
-      release();
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
-    }
-  });
+        release();
+        expect(await screen.findByRole('progressbar', { name: 'Вирішено пар' }, WAIT)).toBeInTheDocument();
+        expect(screen.queryByText('Завантажуємо відсутніх і їхні пари…')).not.toBeInTheDocument();
+        expect(within(screen.getByRole('button', { name: /Крисак Л\.\sВ\./ })).getByText(/вирішено|усе вирішено/)).toBeInTheDocument();
+      } finally {
+        release();
+        Object.defineProperty(window, 'innerWidth', {
+          configurable: true,
+          value: width,
+        });
+      }
+    },
+  );
 
   it('помилка сервера — повідомлення з повтором, а не порожня сторінка', { timeout: 20_000 }, async () => {
     server.use(http.get(apiPath('/admin/absences'), () => problem({ status: 503 })));

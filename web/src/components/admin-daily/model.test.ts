@@ -23,11 +23,13 @@ import {
   optionsHeading,
   optionTitle,
   pendingInfo,
+  pendingNeedsAttention,
   planActionLabel,
   poolIsEmpty,
   reasonForOption,
   requestForOption,
   rowChips,
+  tallyEntries,
   teacherAnswered,
   toEntries,
 } from './model';
@@ -68,6 +70,32 @@ const option = (patch: Partial<ChangeOption>): ChangeOption => ({
 });
 
 const ctx = { date: '2026-11-09', lesson, absenceId: 'a-1', reasonCode: 'ABSENT' as const, reasonText: null };
+
+describe('пари, що чекають відповіді', () => {
+  it('рахуються окремо від вирішених і від тих, що потребують дії', () => {
+    expect(tallyEntries([{ state: 'confirmed' }, { state: 'pending' }, { state: 'uncovered' }, { state: 'applied' }])).toEqual({
+      done: 2,
+      waiting: 1,
+      open: 1,
+      total: 4,
+    });
+  });
+
+  it('потребують уваги, коли до строку відповіді година чи менше або строк минув, але не після пари', () => {
+    const now = new Date('2026-11-20T08:00:00Z'); // 10:00 за Києвом
+    const waiting = (deadline: string, endsAt = '12:50') => ({
+      state: 'pending' as const,
+      change: { confirmDeadline: deadline },
+      item: { date: '2026-11-20', lesson: { endsAt } },
+    });
+    expect(pendingNeedsAttention(waiting('2026-11-20T08:50:00Z'), now)).toBe(true);
+    expect(pendingNeedsAttention(waiting('2026-11-20T07:50:00Z'), now)).toBe(true);
+    expect(pendingNeedsAttention(waiting('2026-11-20T10:00:00Z'), now)).toBe(false);
+    // пара вже минула — просити запізно, підганяти нічого
+    expect(pendingNeedsAttention(waiting('2026-11-20T07:50:00Z', '09:30'), now)).toBe(false);
+    expect(pendingNeedsAttention({ ...waiting('2026-11-20T08:50:00Z'), state: 'confirmed' as const }, now)).toBe(false);
+  });
+});
 
 describe('стан пари', () => {
   it('скасоване рішення — знову без рішення, відмова — потрібен інший варіант', () => {
@@ -309,9 +337,9 @@ describe('стрічка подій', () => {
       ],
     };
     expect(buildFeed([notice], [], [], '2026-11-09').map((f) => [f.kind, f.text])).toEqual([
-      ['declined', 'Не може, потрібне доповнення: Михальчук — 1КІ2, 2 пара (Ін.мова)'],
-      ['confirmed', '«Добре»: Михальчук — 1КІ2, 2 пара (Ін.мова)'],
-      ['confirmed', 'Призначено: Михальчук — 1КІ2, 2 пара (Ін.мова)'],
+      ['declined', 'Не може, потрібне доповнення: Михальчук — 1КІ2, 2 пара (Ін.мова)'],
+      ['confirmed', '«Добре»: Михальчук — 1КІ2, 2 пара (Ін.мова)'],
+      ['confirmed', 'Призначено: Михальчук — 1КІ2, 2 пара (Ін.мова)'],
     ]);
   });
 
@@ -352,17 +380,23 @@ describe('стрічка подій', () => {
       new: { ...change.new, teacher: null },
       history: [{ at: '2026-11-09T05:00:00Z', actor: 'admin', from: null, to: 'CONFIRMED', comment: null }],
     };
-    expect(buildFeed([roomChange], [], [], '2026-11-09').map((f) => f.text)).toEqual(['Підтверджено: Кренцін — 1КІ2, 2 пара (Ін.мова)']);
-    const nobody: ChangeDto = { ...roomChange, original: { ...roomChange.original, teacher: null } };
-    expect(buildFeed([nobody], [], [], '2026-11-09').map((f) => f.text)).toEqual(['Підтверджено: 1КІ2, 2 пара (Ін.мова)']);
+    expect(buildFeed([roomChange], [], [], '2026-11-09').map((f) => f.text)).toEqual(['Підтверджено: Кренцін — 1КІ2, 2 пара (Ін.мова)']);
+    const nobody: ChangeDto = {
+      ...roomChange,
+      original: { ...roomChange.original, teacher: null },
+    };
+    expect(buildFeed([nobody], [], [], '2026-11-09').map((f) => f.text)).toEqual(['Підтверджено: 1КІ2, 2 пара (Ін.мова)']);
   });
 
-  it('найновіші події першими, відповідь з Telegram названо прямо', () => {
+  it('найновіші події першими, відповідь самого викладача названо прямо', () => {
     const feed = buildFeed([change], [absence], [order], '2026-11-09');
     expect(feed.map((f) => f.kind)).toEqual(['order', 'confirmed', 'request', 'absence']);
-    expect(feed[1]?.text).toBe('Підтверджено в Telegram: Михальчук — 1КІ2, 2 пара (Ін.мова)');
-    expect(feed[3]?.text).toBe('Відсутність: Крисак Л.В. (через Telegram-бота)');
-    expect(feed[0]).toMatchObject({ sourceId: 'o-36', text: 'Розпорядження №36 опубліковано' });
+    expect(feed[1]?.text).toBe('Підтверджено викладачем: Михальчук — 1КІ2, 2 пара (Ін.мова)');
+    expect(feed[3]?.text).toBe('Відсутність: Крисак Л. В. (через Telegram-бота)');
+    expect(feed[0]).toMatchObject({
+      sourceId: 'o-36',
+      text: 'Розпорядження №36 опубліковано',
+    });
   });
 });
 

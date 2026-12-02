@@ -335,6 +335,10 @@ body.auth {
 }
 
 .auth-footer a {
+  /* ціль дотику 44 px заввишки (рядок 1,125rem + 2 × 0,8125rem), а від'ємні поля не зсувають підвал */
+  display: inline-block;
+  padding: 0.8125rem 0.25rem;
+  margin: -0.8125rem -0.25rem;
   color: var(--text-color-secondary);
   font-weight: 600;
   text-decoration: none;
@@ -345,6 +349,19 @@ body.auth {
   color: var(--text-color-primary);
   text-decoration: underline;
   text-underline-offset: 0.2em;
+}
+
+/* Увесь підвал в один рядок потребує ~22em (13 px). Вужче — посилання й назва коледжу стовпчиком і без
+ * крапки, щоб «·» не висіла в кінці першого рядка. em у медіазапиті росте разом зі шрифтом користувача. */
+@media (max-width: 26em) {
+  .auth-footer {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .auth-footer-sep {
+    display: none;
+  }
 }
 
 /* Фокус лише з клавіатури: 2 px з відступом 2 px */

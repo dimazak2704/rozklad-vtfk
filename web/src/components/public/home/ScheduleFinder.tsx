@@ -4,29 +4,39 @@ import { Link, useNavigate } from 'react-router';
 import { usePublicSearch } from '@/api/meta';
 import { usePublicGroups, usePublicRooms, usePublicTeachers } from '@/api/public';
 import type { EntityType } from '@/api/types';
-import { IconButton, Plate, Spinner } from '@/components/ui';
+import { IconButton, Plate, Spinner, Tooltip } from '@/components/ui';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { handleSearchEscape } from '@/hooks/useHotkeys';
 import { cn } from '@/lib/cn';
-import { countLabel } from '@/lib/labels';
+import { countLabel, openScheduleHint } from '@/lib/labels';
 import { useFavoritesStore, type ScheduleTarget } from '@/stores/favorites';
 import { findItems, fromSearchResult, groupItems, roomItems, teacherItems, type FinderItem } from './finder-items';
 
 const TYPE_ICON: Record<EntityType, LucideIcon> = { GROUP: Users, TEACHER: UserRound, ROOM: DoorOpen };
 const TYPE_LABEL: Record<EntityType, string> = { GROUP: 'група', TEACHER: 'викладач', ROOM: 'аудиторія' };
 
-/** «4КІ1» чи «Кренцін» — тихе текстове посилання в рядку «Нещодавно: …»; ціль 44 px на дотику. */
+/**
+ * «4КІ1» чи «Кренцін» — тихе текстове посилання в рядку «Нещодавно: …». Сам текст малий (1ВЕ — 25 px завширшки),
+ * тож ціль більша за нього: невидимий псевдоелемент додає по 4 px з боків і зверху-знизу (не менше 32 px заввишки,
+ * сусідні посилання через кому не перекриваються), на дотику — 44 px заввишки. Вигляд рядка не змінюється.
+ * Короткий код («1ВЕ») не каже, чий це розклад, тож підказка при наведенні називає його: «Розклад групи».
+ */
 function TargetLink({ target }: { target: ScheduleTarget }) {
   return (
-    <Link
-      to={target.url}
-      className={cn(
-        'inline-flex min-h-6 items-center rounded-tag font-[650] text-accent pointer-coarse:min-h-11',
-        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-        target.type !== 'TEACHER' && 'figures',
-      )}
-    >
-      <span className="u-line">{target.label}</span>
-    </Link>
+    <Tooltip content={openScheduleHint(target.type)} side="top" align="start">
+      <Link
+        to={target.url}
+        data-target-link=""
+        className={cn(
+          'relative inline-flex min-h-6 items-center rounded-tag font-[650] text-accent pointer-coarse:min-h-11',
+          "before:absolute before:-inset-x-1 before:-inset-y-1 before:content-['']",
+          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+          target.type !== 'TEACHER' && 'figures',
+        )}
+      >
+        <span className="u-line">{target.label}</span>
+      </Link>
+    </Tooltip>
   );
 }
 
@@ -100,9 +110,9 @@ export function ScheduleFinder({ autoFocus = false }: { autoFocus?: boolean }) {
         event.preventDefault();
         go(item);
       }
-    } else if (event.key === 'Escape' && query) {
-      event.preventDefault();
-      setQuery('');
+    } else {
+      // перший Esc очищає текст, Esc у порожньому полі виводить з нього фокус — і знову діє «/» та інші скорочення
+      handleSearchEscape(event, query, () => setQuery(''));
     }
   };
 

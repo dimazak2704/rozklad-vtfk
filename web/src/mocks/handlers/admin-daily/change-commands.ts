@@ -35,6 +35,7 @@ import { emitServerEvent } from '../../events';
 import { mockId } from '../../ids';
 import { badRequest, businessRule, conflict, problem } from '../../kit';
 import { currentSettings } from '../settings';
+import { mockTelegramEnabled } from '../../features';
 import { isTeacherBound, recordConfirmationRequest } from '../telegram';
 import { confirmDeadline, lessonOver, makeChange, transition } from './factory';
 import { printedReason } from './printed';
@@ -428,8 +429,9 @@ function requestConfirmation(change: ChangeRecord): void {
   const teacherId = change.new.teacher?.id;
   if (!teacherId) return;
   recordConfirmationRequest(change.id, teacherId);
-  // запит без привʼязаного чату не доходить — відповіді не буде, диспетчер підтверджує вручну
-  if (!isTeacherBound(teacherId)) return;
+  // з ботом запит без привʼязаного чату не доходить — відповіді не буде, диспетчер підтверджує вручну;
+  // без бота запит лежить у кабінеті (і йде листом), тож відповісти може кожен викладач
+  if (mockTelegramEnabled() && !isTeacherBound(teacherId)) return;
   scheduleSimulatedReply(
     change.id,
     () => {

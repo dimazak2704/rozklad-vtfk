@@ -16,7 +16,7 @@ vi.mock('@/api/client', () => ({
     return () => undefined;
   },
 }));
-vi.mock('@/auth/userManager', () => ({ userManager: { removeUser: mocks.removeUser } }));
+vi.mock('@/auth/session', () => ({ forgetUser: mocks.removeUser, prepareSignIn: () => undefined }));
 vi.mock('@/api/public-api-cache', () => ({ dropAuthorizedCopies: mocks.dropAuthorizedCopies }));
 
 function Location() {

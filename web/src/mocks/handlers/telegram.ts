@@ -6,6 +6,9 @@
  * Форми відповідей — як у notification (CHANGELOG-CONTRACTS, розділ Notification): журнал — сторінка
  * `{items,page,size,total}`, код привʼязки — 200 з `type`, `label`, `groupLink`, `command`. Мок діє як
  * диспетчер (ролей не бачить), тож 422 `teacher-not-linked` тут не виникає — його перевіряють тести компонентів.
+ *
+ * Бот типово вимкнений, як у курсовій (../features.ts): стан каже `enabled: false`, коди привʼязки й зміна
+ * привʼязки — 409 `TELEGRAM_DISABLED`, тестове повідомлення — 503, у журнал доставок нічого не пишеться.
  */
 import { http, HttpResponse } from 'msw';
 import type {
@@ -28,8 +31,9 @@ import {
   teacherNamed,
   TEACHERS,
 } from '../fixtures';
+import { mockTelegramEnabled } from '../features';
 import { mockId } from '../ids';
-import { apiPath, badRequest, businessRule, notFound, paginate, readJson } from '../kit';
+import { apiPath, badRequest, businessRule, notFound, paginate, problem, readJson } from '../kit';
 import { createMockCollection, createMockStore } from '../store';
 
 export const BOT_USERNAME = 'scheduler_vtfk_bot';
@@ -78,7 +82,8 @@ function teacherBinding(shortName: string, createdAt: string): ChatBindingDto {
     teacherId: teacher.id,
     digestEnabled: false,
     createdAt: at(createdAt),
-    telegramAccount: null,
+    // мок-користувач кабінету бачить, чий Telegram привʼязано (як після погашення коду в notification)
+    telegramAccount: shortName === 'Кренцін' ? 'Микола (@krentsin)' : null,
   };
 }
 
@@ -238,8 +243,9 @@ export function recordDelivery(input: {
   return record;
 }
 
-/** Розсилка опублікованого розпорядження: чати груп зі змінами + чат диспетчерів. */
+/** Розсилка опублікованого розпорядження: чати груп зі змінами + чат диспетчерів (лише коли бот працює). */
 export function recordOrderDeliveries(orderId: Uuid, groupIds: readonly Uuid[]): void {
+  if (!mockTelegramEnabled()) return;
   for (const groupId of groupIds) {
     const group = findGroup(groupId);
     if (!group) continue;
@@ -263,6 +269,7 @@ export function recordOrderDeliveries(orderId: Uuid, groupIds: readonly Uuid[]):
 
 /** Запит на підтвердження заміни в особистий чат викладача. */
 export function recordConfirmationRequest(changeId: Uuid, teacherId: Uuid): void {
+  if (!mockTelegramEnabled()) return;
   const teacher = findTeacher(teacherId);
   if (!teacher) return;
   const binding = bindings.all().find((b) => b.type === 'TEACHER' && b.teacherId === teacherId);
@@ -290,10 +297,25 @@ const displayCode = (code: string) => `${code.slice(0, 4)}-${code.slice(4)}`;
 
 const DELIVERY_STATUSES: readonly DeliveryStatus[] = ['QUEUED', 'SENT', 'FAILED', 'RETRYING'];
 
+const BOT_OFF_DETAIL = 'Telegram-бот вимкнено: сповіщення надходять листами й у кабінет.';
+
+/** Як BindingController.requireBot: без бота привʼязку не завершити — 409 `TELEGRAM_DISABLED`. */
+const botDisabled = () => problem({ status: 409, code: 'TELEGRAM_DISABLED', detail: BOT_OFF_DETAIL });
+
 export const handlers = [
   http.get(apiPath('/notify/bot'), () => {
     // як BotStatus.Status: `problem` є завжди (null, коли бот на звʼязку)
-    const status: BotStatusDto = { username: BOT_USERNAME, link: BOT_LINK, mode: 'POLLING', connected: true, problem: null };
+    const enabled = mockTelegramEnabled();
+    const status: BotStatusDto = enabled
+      ? { username: BOT_USERNAME, link: BOT_LINK, mode: 'POLLING', connected: true, problem: null, enabled }
+      : {
+          username: BOT_USERNAME,
+          link: BOT_LINK,
+          mode: 'POLLING',
+          connected: false,
+          problem: 'Бот вимкнено (TELEGRAM_ENABLED): сповіщення надходять листами й у кабінет.',
+          enabled,
+        };
     return HttpResponse.json(status);
   }),
 
@@ -312,12 +334,22 @@ export const handlers = [
     return HttpResponse.json(status);
   }),
 
+  // як MyTelegramBinding.unlink: лише привʼязка TEACHER самого користувача; 204 і тоді, коли її немає.
+  // Стоїть перед /notify/bindings/:id, щоб «me» не сприйняло як id
+  http.delete(apiPath('/notify/bindings/me'), () => {
+    const teacher = teacherNamed('Кренцін');
+    const mine = bindings.all().find((b) => b.type === 'TEACHER' && b.teacherId === teacher.id);
+    if (mine) bindings.remove(mine.id);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
   http.get(apiPath('/notify/bindings'), () =>
     HttpResponse.json([...bindings.all()].sort((a, b) => b.createdAt.localeCompare(a.createdAt))),
   ),
 
   // як ChatBindings.setDigest: лише чат групи й підписник отримують ранковий розклад
   http.patch(apiPath('/notify/bindings/:id'), async ({ params, request }) => {
+    if (!mockTelegramEnabled()) return botDisabled();
     const body = await readJson<{ digestEnabled?: unknown }>(request);
     if (typeof body.digestEnabled !== 'boolean') {
       return badRequest('Перевірте дані запиту.', [{ field: 'digestEnabled', message: 'Вкажіть, чи надсилати ранковий розклад.' }]);
@@ -337,6 +369,7 @@ export const handlers = [
   }),
 
   http.post(apiPath('/notify/bindings/codes'), async ({ request }) => {
+    if (!mockTelegramEnabled()) return botDisabled();
     const body = await readJson<Partial<BindingCodeRequest>>(request);
     if (!body.type || !BINDING_TYPES.includes(body.type)) {
       return badRequest('Оберіть, що привʼязуємо.', [{ field: 'type', message: 'Оберіть тип чату' }]);
@@ -387,6 +420,9 @@ export const handlers = [
 
   // синхронно, як TestMessages.send: 200 із записом журналу (SENT одразу)
   http.post(apiPath('/notify/test'), () => {
+    if (!mockTelegramEnabled()) {
+      return problem({ status: 503, code: 'TELEGRAM_DISABLED', detail: 'Telegram-бот вимкнено (TELEGRAM_ENABLED): сповіщення надходять листами й у кабінет.' });
+    }
     const record = recordDelivery({
       key: 'test',
       chatTitle: 'Власник бота (тестове повідомлення)',

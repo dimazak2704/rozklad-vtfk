@@ -175,10 +175,10 @@ export const EntityGrid = memo(function EntityGrid({
                   лише там, де пару справді поділено за тижнями: у решті рядків вони — шум */}
               {splitRows.has(pair) ? (
                 <>
-                  <span aria-hidden="true" title="чисельник" className="absolute end-1 top-1/4 -translate-y-1/2 text-meta leading-none text-muted">
+                  <span aria-hidden="true" title="чисельник" className="absolute end-1 top-1/4 -translate-y-1/2 text-caption leading-none text-muted">
                     ч
                   </span>
-                  <span aria-hidden="true" title="знаменник" className="absolute end-1 top-3/4 -translate-y-1/2 text-meta leading-none text-muted">
+                  <span aria-hidden="true" title="знаменник" className="absolute end-1 top-3/4 -translate-y-1/2 text-caption leading-none text-muted">
                     з
                   </span>
                 </>
@@ -192,6 +192,7 @@ export const EntityGrid = memo(function EntityGrid({
                 pair={pair}
                 lastRow={rowIndex === rows.length - 1}
                 lastColumn={dayIndex === days.length - 1}
+                labelEmpty={single}
                 lessons={byCell.get(`${weekday}|${pair}`) ?? []}
                 inWindow={inShiftWindow(entity, windows, weekday, pair)}
                 editable={editable}
@@ -221,6 +222,11 @@ interface SlotCellProps {
   pair: number;
   lastRow: boolean;
   lastColumn: boolean;
+  /**
+   * Один день (телефон): порожня клітинка каже «пари немає», як публічний розклад, а не стоїть пустою.
+   * У тижневій сітці п'ять колонок таких написів були б шумом — там порожнє видно й так.
+   */
+  labelEmpty?: boolean;
   lessons: TemplateLessonDto[];
   inWindow: boolean;
   editable: boolean;
@@ -253,6 +259,7 @@ const SlotCell = memo(function SlotCell({
   pair,
   lastRow,
   lastColumn,
+  labelEmpty = false,
   lessons,
   inWindow,
   editable,
@@ -279,7 +286,9 @@ const SlotCell = memo(function SlotCell({
       aria-label={inWindow ? undefined : `${slotText}: поза вікном зміни`}
       data-cell={`${entity.id}|${weekday}|${pair}`}
       className={cn(
-        'relative grid min-h-16 min-w-0 grid-rows-2 gap-0.5 p-0.5',
+        // половинка ч/з не стискається нижче свого вмісту (назва + викладач і аудиторія): рядок пари з поділом
+        // за тижнями стає трохи вищим, зате нічого не ховається
+        'relative grid min-h-16 min-w-0 grid-rows-[repeat(2,minmax(min-content,1fr))] gap-0.5 p-0.5',
         !lastRow && 'border-b border-separator',
         !lastColumn && 'border-e border-separator',
         inWindow ? 'bg-surface' : 'hatch bg-block-subtle',
@@ -295,6 +304,16 @@ const SlotCell = memo(function SlotCell({
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-10 rounded-tag bg-selected-hover/70 outline-2 outline-offset-[-2px] outline-[var(--border-color-accent)] motion-safe:animate-[fade-out_2.2s_var(--ease-in)_forwards]"
         />
+      ) : null}
+      {labelEmpty && inWindow && lessons.length === 0 ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none z-[1] flex items-center px-1 text-caption text-muted"
+          style={{ gridRow: '1 / span 2', gridColumn: '1 / -1' }}
+        >
+          {/* тло клітинки під словами ховає пунктир між чисельником і знаменником */}
+          <span className="bg-surface px-1">пари немає</span>
+        </span>
       ) : null}
       {layout.items.map((item) => (
         <LessonChip

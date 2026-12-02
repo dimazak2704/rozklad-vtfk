@@ -2,6 +2,7 @@ import { BellRing, CircleCheck, FileText, PencilLine, Undo2 } from 'lucide-react
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useUpdateChange } from '@/api/admin-daily';
+import { useTelegramStatus } from '@/api/meta';
 import { useBindings, useBotStatus } from '@/api/telegram';
 import { isApiError, STALE_DATA_MESSAGE } from '@/api/errors';
 import type { ChangeDto, IsoTime, ReasonCode } from '@/api/types';
@@ -14,6 +15,8 @@ import { reasonWords } from '../format';
 import { lessonIsOver, noticeAnswer, pendingInfo, type LessonState } from '../model';
 import { StateText } from '../StateBadge';
 import { ReasonPicker } from './ReasonPicker';
+import type { TeacherLabel } from '../teacher-label';
+import { useTeacherLabel } from '../useTeacherLabel';
 
 /**
  * Зміна причини вже ухваленого рішення (PUT з `version`): аудиторію лишаємо як є, викладача й дисципліну
@@ -75,23 +78,31 @@ interface DecisionCardProps {
   onCancel: () => void;
 }
 
+type RequestDelivery = 'sent' | 'cabinet' | 'noTelegram' | 'botOff' | 'unknown';
+
 /**
- * Чи міг запит на підтвердження дійти до замінника: notification надсилає його лише викладачеві з
- * привʼязаним Telegram і лише коли бот працює (інакше пише тільки в чат диспетчерів). `unknown` —
- * дані ще вантажаться або недоступні: тоді показуємо звичайне очікування.
+ * Чи міг запит на підтвердження дійти до замінника. Без бота (курсова) запит лежить у кабінеті викладача
+ * й іде листом — `cabinet`, нагадати можна завжди. З ботом notification надсилає його лише викладачеві з
+ * привʼязаним Telegram і лише коли бот працює (інакше пише тільки в чат диспетчерів). `unknown` — дані ще
+ * вантажаться або недоступні: тоді показуємо звичайне очікування.
  */
-function useRequestDelivery(teacherId: string | undefined, enabled: boolean): 'sent' | 'noTelegram' | 'botOff' | 'unknown' {
-  const bindings = useBindings();
-  const bot = useBotStatus();
-  if (!enabled || !teacherId) return 'unknown';
+function useRequestDelivery(teacherId: string | undefined, enabled: boolean): RequestDelivery {
+  const telegram = useTelegramStatus();
+  const bindings = useBindings({ enabled: telegram === true });
+  const bot = useBotStatus({ enabled: telegram === true });
+  if (!enabled || !teacherId || telegram === undefined) return 'unknown';
+  if (!telegram) return 'cabinet';
   if (bot.data && !bot.data.connected) return 'botOff';
   if (!bindings.data) return 'unknown';
   return bindings.data.some((binding) => binding.type === 'TEACHER' && binding.teacherId === teacherId) ? 'sent' : 'noTelegram';
 }
 
-/** «СТП · Кренцін» — сторона зміни без висячих розділювачів. */
-function side(part: ChangeDto['original']): string {
-  return [part.discipline?.shortName, part.teacher?.shortName].filter(Boolean).join(' · ') || '—';
+/** Де чекаємо відповіді: канал називаємо лише тоді, коли знаємо його напевно. */
+const CHANNEL: Record<RequestDelivery, string> = { sent: ' в Telegram', cabinet: ' в кабінеті', noTelegram: '', botOff: '', unknown: '' };
+
+/** «СТП · Кренцін М. Д.» — сторона зміни без висячих розділювачів. */
+function side(part: ChangeDto['original'], name: TeacherLabel): string {
+  return [part.discipline?.shortName, part.teacher ? name(part.teacher) : null].filter(Boolean).join(' · ') || '—';
 }
 
 const WORD: Record<LessonState, string> = {
@@ -120,7 +131,8 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
   const over = (state === 'pending' || state === 'declined') && lessonIsOver(change.date, lessonEndsAt, now);
   const canAsk = !over && (state === 'declined' || (state === 'pending' && !undelivered));
   const pending = state === 'pending' && !undelivered && !over ? pendingInfo(change.confirmDeadline, now.getTime()) : null;
-  const substitute = change.new.teacher?.shortName ?? 'Викладач';
+  const name = useTeacherLabel();
+  const substitute = change.new.teacher ? name(change.new.teacher) : 'Викладач';
   const canCancel = state === 'pending' || state === 'confirmed' || state === 'cancelled' || state === 'substituteAbsent';
   const [editingReason, setEditingReason] = useState(false);
   // core дозволяє правити відкриті й відхилені рішення; «вичитано» має лише одну причину
@@ -150,7 +162,7 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
   } else if (pending) {
     sentence = pending.overdue
       ? { tone: 'alert', text: `${substitute} не відповідає: строк минув (${pending.label}). Нагадайте або підтвердьте, якщо домовилися телефоном.` }
-      : { tone: 'plain', text: `Чекаємо відповіді в Telegram — ${pending.label}.` };
+      : { tone: 'plain', text: `Чекаємо відповіді${CHANNEL[delivery]} — ${pending.label}.` };
   } else if (state === 'declined') {
     sentence = { tone: 'plain', text: 'Оберіть інший варіант нижче або надішліть прохання ще раз.' };
   } else if (answer === 'waiting' && (state === 'confirmed' || state === 'applied')) {
@@ -161,7 +173,9 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
           ? `${substitute} не підключив Telegram — повідомте про заміну самі.`
           : delivery === 'botOff'
             ? 'Telegram-бот зараз вимкнений — повідомте викладача про заміну самі.'
-            : `${substitute} отримує повідомлення в Telegram. Якщо не зможе, ви побачите це тут.`,
+            : delivery === 'cabinet'
+              ? `${substitute} бачить заміну в кабінеті й отримує лист. Якщо не зможе, ви побачите це тут.`
+              : `${substitute} отримує повідомлення${CHANNEL[delivery]}. Якщо не зможе, ви побачите це тут.`,
     };
   } else if (answer === 'ok') {
     sentence = {
@@ -205,16 +219,16 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
 
       {change.kind !== 'CANCEL' ? (
         <p className="flex flex-wrap items-baseline gap-x-2 text-cell">
-          <s className="text-muted decoration-[var(--fill-muted)]">{side(change.original)}</s>
+          <s className="text-muted decoration-[var(--fill-muted)]">{side(change.original, name)}</s>
           <span aria-hidden="true" className="text-muted">
             →
           </span>
           <span className="sr-only">замінено на</span>
-          <span className="font-[650] text-primary">{side(change.new)}</span>
+          <span className="font-[650] text-primary">{side(change.new, name)}</span>
         </p>
       ) : (
         <p className="text-cell">
-          <s className="text-muted decoration-[var(--fill-cancel)]">{side(change.original)}</s>{' '}
+          <s className="text-muted decoration-[var(--fill-cancel)]">{side(change.original, name)}</s>{' '}
           <span className="font-[650] text-cancel">— пари не буде</span>
         </p>
       )}
@@ -228,8 +242,14 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
         </p>
       ) : null}
 
+      {/* чому відмовився викладач — його слова окремим рядком; «Причина» нижче — це код розпорядження, а не його мотив */}
+      {state === 'declined' && change.responseComment ? (
+        <p className="text-ui text-secondary">
+          {substitute}: «{change.responseComment}»
+        </p>
+      ) : null}
       <p className="text-caption text-muted">
-        Причина: <span className="text-secondary">{reasonWords(change.reasonCode, change.reasonText)}</span>
+        Причина в розпорядженні: <span className="text-secondary">{reasonWords(change.reasonCode, change.reasonText)}</span>
       </p>
       {editingReason ? <ReasonEditor change={change} onDone={() => setEditingReason(false)} /> : null}
 
@@ -251,7 +271,7 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
         <div className="flex flex-wrap gap-2">
           {state === 'pending' && canAsk ? (
             <Button size="sm" variant="secondary" loading={busy === 'resend'} disabled={busy !== null} onClick={onResend} iconStart={<BellRing aria-hidden="true" className="size-4" />}>
-              Нагадати в Telegram
+              {delivery === 'sent' ? 'Нагадати в Telegram' : 'Нагадати'}
             </Button>
           ) : null}
           {state === 'pending' ? (

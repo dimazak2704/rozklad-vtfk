@@ -1,19 +1,25 @@
 import { CircleAlert, CircleCheck, Info, TriangleAlert } from 'lucide-react';
-import type { CSSProperties } from 'react';
-import { Toaster as Sonner } from 'sonner';
+import { useEffect, type CSSProperties } from 'react';
+import { Toaster as Sonner, toast } from 'sonner';
 import { useResolvedTheme } from '@/hooks/useResolvedTheme';
 import { Spinner } from './Spinner';
-import { TOAST_CLEARANCE_VAR } from './toastClearance';
+import { attachToaster } from './toast';
+import { TOAST_CLEARANCE_VAR, toastReserveRef } from './toastClearance';
 
 /**
- * Сповіщення (sonner) у кольорах системи. Один екземпляр у корені застосунку.
- * Показувати через `notify` з `@/components/ui/toast`. Над липкою панеллю дій унизу сторінки
- * (`toastClearanceRef`) сповіщення піднімаються, щоб не накривати її кнопки.
+ * Сповіщення (sonner) у кольорах системи. Один екземпляр у корені застосунку: його довантажує ToasterHost на
+ * перше сповіщення. Показувати через `notify` з `@/components/ui/toast`: щойно Toaster змонтувався, він
+ * показує чергу ранніх сповіщень. Над липкою панеллю дій унизу сторінки
+ * (`toastClearanceRef`) сповіщення піднімаються, щоб не накривати її кнопки. Поки сповіщення видно,
+ * `--toast-reserve` каже сторінкам, скільки місця знизу вони займають (`toastReserveRef`).
  */
 export function Toaster() {
   const theme = useResolvedTheme();
+  // ефект батька — після ефекту Sonner, який підписується на сповіщення: черга не загубиться
+  useEffect(() => attachToaster(toast), []);
   return (
     <Sonner
+      ref={toastReserveRef}
       theme={theme}
       position="bottom-right"
       offset={{ bottom: `calc(var(${TOAST_CLEARANCE_VAR}, 0px) + 16px)`, right: 16, left: 16, top: 16 }}

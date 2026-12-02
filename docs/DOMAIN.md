@@ -31,11 +31,36 @@ discipline programs) and the college site (bells, curriculum).
 - Study days Mon–Fri. Week = Monday-based. Week 1 = week containing `semester.startsOn`.
 - `parity(week n)` = `firstWeekParity` (default NUMERATOR) for odd n, the other for even n;
   `week_parity_override` wins. **Verified**: semester start 01.09.2026 (Tue) ⇒ week of 19.10.2026 is week 8 ⇒ ЗНАМЕННИК (matches order №35).
-- A date has lessons if inside the semester and not inside a global `HOLIDAY`/`NO_CLASSES` period.
-  Group-scoped `PRACTICE` periods remove that group's lessons. A practice may have supervisors (керівники
-  практики, teachers assigned by the dispatcher); the group's schedule shows the practice with them on its
-  days, a supervisor's schedule shows «Керівництво практикою». How practice hours are counted is an open question. `STUDY_MODE` periods (ONLINE/MIXED) keep
-  lessons but mark them online and produce notes for orders (e.g. «Групи 4КІ з 01.09.26р. по 31.10.26 навчаються – дистанційно.»).
+- **Period kinds are data** (owner's decision 15.11.2026): a calendar period has a kind (`period_kind`: code as in the
+  college's academic calendar — К, НП, НС, ЗУ…, name, colour, aliases, note template) and every kind has exactly one
+  **effect** from a closed list in code. Behaviour comes from the effect only; on overlap DAY_OFF > SUSPEND > ONLINE > INFO:
+  | Effect | Lessons | Site and bot | College codes (builtin defaults) |
+  |---|---|---|---|
+  | `DAY_OFF` | removed for everybody in scope; with scope ALL the date is not a study day of the college | «навчання немає» + title | К (канікули), С (святкові дні), БЗ (без занять) |
+  | `SUSPEND` | the groups in scope are not at their pairs; teachers work | a block «{вид}: {назва}», supervisors, room | НП, ВП, ПП, Т (practices), ЗУ (збори), НС (національний спротив), І (сесія), Д (ДПА), А (атестація) |
+  | `ONLINE` | kept, online/mixed (`studyMode`), the room is free | «дистанційно» mark | ФН (форма навчання, internal) |
+  | `INFO` | not touched | note of the day | Р (резерв), ВКР |
+  Defaults by the owner's answers of 15.11.2026: І, Д, А suspend the regular pairs (the effect is a switch, no code);
+  НС is SUSPEND with room 401 in its title and note and no ОНС lessons yet (a later `BLOCK` effect will give a block its own
+  pairs, teacher and room). A new kind (a new law, a new practice) is added by the dispatcher in «Види періодів»; a new
+  effect needs code. Builtin kinds keep their code and are switched off instead of deleted; an inactive kind keeps its
+  periods working. Changing the effect of a kind with periods is a calendar edit of all of them (§6: lessons follow from
+  today on, the same 409 for live changes, tried first with a dry run).
+- A date has lessons if inside the semester and not inside a DAY_OFF period for everybody (scope ALL). DAY_OFF and
+  SUSPEND periods whose scope includes a group remove that group's lessons. A SUSPEND period may have supervisors
+  (керівники, teachers assigned by the dispatcher) and a room (display only, it does not occupy the room); the group's
+  schedule shows the block with them on its days, a supervisor's schedule shows «Керівництво практикою» (other kinds:
+  «Керівництво: {вид}»). How practice hours are counted is an open question. ONLINE periods keep lessons but mark them
+  online (ONLINE/MIXED; the most specific decides: group > course > all, then the later start) and produce notes for
+  orders (e.g. «Групи 4КІ з 01.09.26р. по 31.10.26 навчаються – дистанційно.»).
+- **Academic calendar (графік освітнього процесу).** The college's XLSX is imported whole (importer
+  `ACADEMIC_CALENDAR_XLSX` → core `POST /api/admin/import/calendar-periods`): runs of equal codes become periods (Monday
+  to the Friday of the last week), cut to the semesters of the system; days outside every semester (January–February of
+  4th-course groups) are listed, not stored — one timetable per semester, no separate January–February timetable, and
+  semester bounds are not per group. The import touches only its own rows (`source = IMPORT`, by `source_key`); a row the
+  dispatcher edited becomes MANUAL and is only reported. Theory weeks and exams per group and semester (columns E–H) go to
+  `group_semester`; the plan does not use them (the graph's semester can be longer than the system's: 4th course to
+  14.02), accounting shows them as a cross-check next to the theory weeks counted from the calendar (§9).
 - Bell profiles (from Excel sheets «дзвінки (2 зм)», «дзвінки» and the college site). Active default = **«2 зміни, 60 хв»**:
   - Mon–Thu: 1 08:30–09:30, 2 09:40–10:40, 3 11:00–12:00, 4 12:10–13:10, 5 13:30–14:30, 6 14:40–15:40, 7 16:00–17:00, 8 17:10–18:10
   - Fri: 1 08:30–09:30, 2 09:40–10:40, 3 11:00–12:00, 4 12:20–13:20, 5 13:30–14:30, 6 14:50–15:50
@@ -70,7 +95,9 @@ All tables: `id uuid pk`; mutable aggregates also `created_at`, `updated_at time
 - `week_parity_override(semester_id, week_start, parity)`
 - `bell_profile(name, active)`; `bell_slot(profile_id, weekday 1..5, pair_number, starts_at time, ends_at time)`
 - `shift_window(shift, weekday, first_pair, last_pair)`
-- `calendar_period(semester_id, kind HOLIDAY|NO_CLASSES|PRACTICE|STUDY_MODE|EXAM_SESSION, title, starts_on, ends_on, study_mode OFFLINE|ONLINE|MIXED null, order_note text null, scope ALL|COURSES|GROUPS, courses smallint[] null)` + `calendar_period_group(period_id, group_id)` + `calendar_period_supervisor(period_id, teacher_id)` (PRACTICE only)
+- `period_kind(code unique case-insensitive, name, effect DAY_OFF|SUSPEND|ONLINE|INFO, color '#RRGGBB' null, aliases text[], note_template null, builtin, active, position)` — 15 builtin rows with fixed ids (`V1_203`)
+- `calendar_period(semester_id, kind_id → period_kind, title, starts_on, ends_on, study_mode OFFLINE|ONLINE|MIXED null (ONLINE effect only), order_note text null, scope ALL|COURSES|GROUPS, courses smallint[] null, room_id → room null (SUSPEND only, on delete set null), source MANUAL|IMPORT, source_key unique null)` + `calendar_period_group(period_id, group_id)` + `calendar_period_supervisor(period_id, teacher_id)` (SUSPEND only); the old column `kind` (HOLIDAY|NO_CLASSES|PRACTICE|STUDY_MODE|EXAM_SESSION) stays one release, nullable, written from the kind and never read (a trigger fills `kind_id` for SQL that writes only `kind`)
+- `group_semester(semester_id, group_id, theory_weeks 1..53 null, exams 0..20 null, source, updated_at)`, pk `(semester_id, group_id)`
 
 **load**
 - `load_item(semester_id, group_id, discipline_id, lesson_kind LECTURE|PRACTICE|LAB|SEMINAR|MIXED, hours_per_week numeric(4,1), planned_hours int, split_subgroups bool, required_room_type null, preferred_room_id null, control_form EXAM|CREDIT|NONE, stream_id null, source MANUAL|CURRICULUM|PROGRAM|TIMETABLE_DERIVED, note)`
@@ -106,9 +133,9 @@ All tables: `id uuid pk`; mutable aggregates also `created_at`, `updated_at time
 
 `pairsPerWeek = hoursPerWeek / hoursPerPair`; `whole = floor(p)`, remainder ≥ 0.25 and < 0.75 → one HALF
 unit (NUM or DEN, chosen by the solver), ≥ 0.75 → one more whole. Examples: 3 h → 1 + ½; 4 h → 2; 2 h → 1; 1 h → ½.
-Split subgroups ⇒ units per subgroup with that subgroup's teacher. Planned hours default = hoursPerWeek × weeks.
-Generator does **not** chase exact semester totals — the college stops with «Вичит.» when hours are done;
-accounting forecasts that (§8).
+Split subgroups ⇒ units per subgroup with that subgroup's teacher. Planned hours: §9 «Plan» (hours per week over the
+days the group is on theory; a set number stays). Generator does **not** chase exact semester totals — the college
+stops with «Вичит.» when hours are done; accounting forecasts that (§8).
 Real example (curriculum КІ 2023 ред. 2025, semester 7, 22 weeks, 31 h/week): Комп. мережі 4 h,
 Економіка та управління ІТ-проєктами 3 h, НДЕКСМ 2 h (24 lect + 20 lab = 44 h; the discipline program says 40),
 Системне програмування 2, Охорона праці та ЦЗ 2, Соціологія 2, Іноземна мова 2, Укр. мова (проф.) 2, Фізвиховання 2.
@@ -144,11 +171,74 @@ Key insight for «рівний день»: two HALF units of different disciplin
 keep both weeks equal. The real 4КІ1 schedule has a NUM-only pair on Wednesday and no NUM first pair on
 Thursday — two halves in different slots; putting them into one slot removes both broken days.
 
+**Cohorts all week.** A group's cohorts are its stored subgroups plus every subgroup it uses on any day of the
+checked lessons: a subgroup without a lesson today still sits through today's whole-group pairs, so its windows
+count (the catalog stores no subgroups for the 56 real groups).
+
+**Teacher waits between shifts** are not windows: a teacher's gap is a wait when every lesson before it is of a
+group of one shift and every lesson after it of a group of the other shift (186 of the 309 teacher gap pairs of
+the real timetable; 154 of 781 teacher-days use both shifts). Warnings and metrics count them apart; whether they
+are acceptable is open (§13).
+
+**Generator rules (owner's answers, 15.11.2026; §13 Q1, Q4–Q7 and the Friday rule).**
+- **Groups have no windows** (hard; Q7: «Вікна групам не варто лишати, краще викладачам вікна»): per kind of week the
+  worst subgroup's free pairs between its lessons, the same count as the core metric «Вікна груп», with one exemption: a
+  free pair where another subgroup studies, between the pairs at which every subgroup is at a lesson and the subgroup's
+  own nearest lesson on that side of them, is not a window (a lone subgroup pair at the edge of the day, e.g. one
+  teacher's two subgroups one after the other at the end of the day). A subgroup that waits between two whole-group
+  pairs, or between two of its own lessons (sub 1, sub 2, sub 1, with or without a whole-group pair that day), has a
+  window. Only group-days with a lesson the run may move count, so lessons pinned outside the scope never make a run
+  infeasible. Teacher windows stay a soft trade-off (`teacherWindows`); the request weight `windows` weighs nothing now.
+  The core conflict check keeps group windows as warnings: a manual edit may leave one, and publication is not blocked.
+  The published timetable has none (560 group-day-weeks). Its replay snapshot shows 1, 2КІ1 Thursday pair 6 in the
+  numerator week: the published «Матем.» there names Овчар Ін.М., the load unit Овчар Ів.М. (different people, §10),
+  so core sends that unit without a base lesson and the snapshot's base has a free pair where the timetable has none.
+- **Friday is an unloading day: at most 3 pairs for every group** (hard): the setting «Максимум пар у пʼятницю»
+  (`generation.fridayMaxPairs`, 1..8, default 3) counts the pairs of the group's row (any subgroup at a lesson) in each kind
+  of week, on group-days the run may change. The published 2025/26 timetable has 4 Friday pairs in 1КІ1, 1М, 4РТ1 and
+  4РТ2 (both weeks), so a whole-college run moves those pairs to other days; a scope run without them leaves them as
+  pinned. The B9 pre-check counts a first-shift group with 19 slots instead of 20. The owner's «the usual day is 3–4
+  pairs» is kept by the day-balance rules below; no hard minimum is added.
+- **Subgroups of a split discipline study at the same time** (hard): the subgroup copies of one weekly occurrence of
+  a split load item (`siblingKey`) with different teachers stand in one slot and the same weeks. When one teacher
+  teaches both, parallel is impossible, so they should stand on neighbouring pairs of one day in the same weeks: a soft
+  rule with the strongest default (`subgroupsTogether` 30), because a hard one made a full second shift with such labs
+  infeasible (the published timetable has no such case). Pinned lessons carry no sibling key and a pair of two pinned
+  copies is never scored, so lessons pinned outside the scope cannot make a run infeasible. A subgroup lesson without a counterpart
+  in the load (the three lone subgroup slots of the published timetable, §13 Q4) is not covered: it stays the soft
+  «Subgroup alone» (`subgroupsTogether`). In the published timetable 70 of the 72 sibling keys have a base placement and
+  all 70 are parallel; the other 2 have none, so a run from it reaches 0 hard within seconds, not from the start. A key
+  whose copies cannot all be parallel by the data (one teacher for two of three or more copies, or teachers without a
+  common free slot in the shift) is soft as a whole, so data alone cannot make a run infeasible; the real data has none.
+- **A group's one-pair day is to be avoided** and **PE stands in the sports hall or on the sports ground**: confirmed,
+  soft (`studentOnePairDay` 10, `specialRooms` 30, the strongest default), not offered to the dispatcher as a choice
+  (replay: one-pair days 0–3 at 10, 30 did not help the rest of the week, scheduler.md §11). PE stays
+  soft because the hall has 5 places and the published timetable fills all 5 in 4 slot-weeks: a full or closed hall
+  must cost points, not make the run infeasible. The PE items are found from the data, never by discipline name: a load
+  item whose base lessons with a room all stood in the hall or on the ground, or, without a base (from scratch), whose
+  teacher's usual room is the hall and the discipline is nowhere in an ordinary room (all 100 PE units of the real
+  request from scratch, no other unit). Generation derives no hard room type.
+- **The 4th pair of the shift is normal** (shift 1 the 4th pair 12:10–13:10, shift 2 the 8th; `contracts.LatePairs`;
+  the college uses it on 321 of 560 group-day-weeks, 57 %): the preference «4-та пара зміни» defaults to weight 0 and
+  stays switchable. The days stay balanced through the one-pair day, a discipline twice a day, broken days and the
+  teacher's daily limit (replay, scheduler.md §11 «Owner's rules»: scope runs as even as the published timetable; the
+  whole college a little less even, not equal: spread 186 vs 178, two-pair days 86 vs 75 group day-weeks, the 4th pair
+  337 vs 289, while one-pair days 2 vs 5 and broken days 28 vs 36 are better). Whether a two-pair day next to
+  four-pair days is acceptable is open (§13 Q1).
+
+**Generator preferences (genfix) are trade-offs, not college rules.** They are soft, each has a request weight
+(0 = off), and the defaults come from the real timetable (`seed/schedule-2025-26.xlsx`, 560 group-day-weeks, 781
+teacher-days): teacher windows, broken days, a discipline twice a day (12 of 560; 3 or more times stays
+the warning above), stability against the base version (a moved pair, a changed room), a teacher's one-pair day and
+extra teaching day, more than `teacherMaxPairsPerDay` pairs a day for a teacher (setting, default 4: 35 of 781 real
+teacher-days have 5–6), unwanted slots and the teacher's room.
+
 ## 6. Publication & materialization
 
 Publishing version V (effective from F): validate hard conflicts → archive the previously published
 version of the semester → for every study date d in [F, semester end]: parity(d), take template lessons
-with weekday(d) and parity ∈ {BOTH, parity(d)}, skip groups in PRACTICE on d, set `online` from STUDY_MODE,
+with weekday(d) and parity ∈ {BOTH, parity(d)}, skip groups a DAY_OFF or SUSPEND period closes on d (practice, НС,
+сесія…), set `online` from the deciding ONLINE period,
 insert `lesson` rows (origin TEMPLATE). Future TEMPLATE lessons of the old version (date ≥ F) not referenced
 by a live change are deleted first (a DECLINED or CANCELLED change pins nothing); lessons created/modified by
 applied changes are kept and reported if they now conflict; old-version lessons kept for an open decision are
@@ -241,7 +331,8 @@ the past. `score = max(0, 100 − 10·index)` reflects the position only (deprec
 
 **Choosing is not sending** (web): the dispatcher sees one list in server order (three rows, the rest behind
 «Ще варіанти»), no numbers. A click or `1–9` only selects a row; the change is created by the button in the selected
-row or `Enter` — «Надіслати прохання» in CONFIRM mode (the request goes to Telegram at once), «Призначити» otherwise.
+row or `Enter` — «Надіслати прохання» in CONFIRM mode (the request goes to the teacher at once: his cabinet and a letter, and
+Telegram when the bot is on), «Призначити» otherwise.
 Until the dispatcher changes it, the reason follows the kind: another discipline of the group → «Зв.зам.»,
 «Пари не буде» → «Відп.». The suggested room is sent with the change. «Інший викладач…» (any free teacher of the
 same discipline, REPLACE_TEACHER) is a manual exception, never ranked.
@@ -269,7 +360,7 @@ MERGE_SUBGROUPS`), the left side «{дисц.} | {відсутній} (п.)».
 **Approval** (`substitution.approvalMode`, college workflow 08.11.2026): one dispatcher (навчальна частина)
 picks every substitution; the substitute is **assigned first and informed afterwards**.
 - **NOTIFY** (default): a change with a new teacher is CONFIRMED at once (no deadline, no reminders) and the
-  teacher gets «Вам поставили заміну» with [👍 Добре] [❌ Не можу] (Telegram or the cabinet). «Добре» is recorded
+  teacher gets «Вам поставили заміну» with [👍 Добре] [❌ Не можу] (the cabinet, a letter, and Telegram when the bot is on). «Добре» is recorded
   (`change.teacher_answer = CONFIRM`, history entry CONFIRMED → CONFIRMED «Викладач побачив заміну»). «Не можу»
   before the change is in a published order: CONFIRMED → DECLINED (the only way into DECLINED from CONFIRMED,
   taken only by the informed teacher), the lessons are refreshed, the lesson needs a decision again, admin chats
@@ -278,8 +369,17 @@ picks every substitution; the substitute is **assigned first and informed afterw
   `substitution.teacher-replied`), admin chats are told that an amendment is needed and the web shows the lesson
   as «Потрібне доповнення» — the dispatcher marks the substitute absent at that pair and picks another option,
   which goes into the amendment. A repeated answer changes nothing; another answer once declined or objected → 409.
-  A teacher without Telegram cannot be informed: admin chats get one «{викладач} не підключив Telegram — повідомте
-  про заміну самі» per teacher and date (never for past lessons).
+  «Не можу» is refused once the change's pairs are over, in every mode (422 `CHANGE_LESSON_OVER`, «Пара вже
+  минула — відмовитися вже не можна.»; the cabinet hides the button then): the lesson has taken place. «Добре»
+  stays allowed.
+  A teacher nobody can reach must be told by phone: with the bot on, admin chats get one «{викладач} не підключив
+  Telegram — повідомте про заміну самі» per teacher and date (never for past lessons); in the coursework (no bot)
+  the dispatchers get one letter «Викладач не отримає листа» per teacher and date when no letter reaches him (no
+  account, no verified address, or such letters switched off), with the reason.
+- **Who learns about a changed lesson.** The new teacher of a change hears about it at once (above). Everyone whose
+  lesson the order changes (the absent teacher, a cancelled, moved or swapped pair, a new room) gets his rows when
+  the order or amendment is published: in Telegram with the bot, by letter otherwise (`ORDER_TEACHER`, on by default
+  without the bot). The morning schedule is a bot feature; without it the teacher sees «Мої пари» in the cabinet.
 - **CONFIRM**: DRAFT → PENDING_CONFIRMATION → CONFIRMED | DECLINED (declined returns the lesson to «needs
   decision»); pending longer than `substitution.confirmTimeoutMinutes` ⇒ reminder (SSE + admin chat).
   The answer is due before the lesson: `confirm_deadline` = now + `confirmTimeoutMinutes`, but not later than the
@@ -345,6 +445,29 @@ group chats: a new GROUP_CHAT binding starts without it; chat administrators swi
 `/rozklad_off` (the dispatcher can do it on the Telegram page). A private SUBSCRIBER keeps it on by default.
 
 ## 9. Accounting
+
+**Plan (owner's decision 15.11.2026, a college rule).** Weeks when a group is not on theory — every period whose effect
+takes it off its pairs (DAY_OFF: holidays; SUSPEND: НС/ОНС, practice, session, ДПА, training camp…) — simply do not
+count, and their hours are not caught up later. The plan of a load item is therefore its hours per week over the days
+the group really studies in the system's semester (`StudyCalendar.theory`: Mon–Fri dates of the semester no such period
+of the group closes, kept per weekday and per week parity with overrides):
+- with the item's lessons in the PUBLISHED version, every weekly lesson counts the group's study days on its weekday in
+  the weeks of its parity (`T` pairs; a numerator-only pair misses only numerator weeks off theory), the template has
+  `C` pairs per two-week cycle, and `plan = 2 × hoursPerWeek × T / C` (rounded half up) — exactly the timetable's pairs
+  on theory days when it gives the load's hours, scaled when the load says more or less; a split item takes its busiest
+  subgroup. Lessons are the item's by `load_item_id`, else (imported versions) by group × discipline × split, and by
+  lesson kind when two items share that key. `T` comes from the version published now, over the whole semester: after a
+  mid-semester republication the weeks before its `effectiveFrom` ran on the earlier version, so «exactly the
+  timetable's pairs» holds for one version only and the plan follows the new one (usually close);
+- without lessons (nothing published, or the discipline is not in it): `plan = hoursPerWeek × studyDays / 5`.
+Example (the live stand, 15.11.2026): 4КІ2 ДК 3 h/week (Monday every week + Wednesday numerator), НС 30.11–11.12 and
+holidays 28.12–30.12: 15 Mondays + 8 numerator Wednesdays = 23 pairs = 46 h (the old `3 × 18 = 54` was never reachable,
+«Додати 4 пари»). The theory-week count of the college's academic calendar (`group_semester.theory_weeks`) is only a
+cross-check shown when it differs. A plan set as a number (the dispatcher in the form, a program in the import) is
+FIXED and never recounted; a curriculum row's total (its own weeks × hours) does not fix the plan, neither in the
+import nor in the migration that marked the plans stored before this rule. AUTO plans are recounted on every calendar
+edit (`CalendarEdited`), on version publication and at start-up. So «Не вистачить» means a real shortfall: cancelled
+pairs, pairs given to another discipline, a discipline finished early, a fixed plan above what the timetable gives.
 
 For semester S, group G, discipline D: `plan = Σ planned_hours(load items)`, `fact = (#SCHEDULED lessons that
 already ended) × hoursPerPair`, `remaining = #future SCHEDULED × hoursPerPair`, `forecast = fact + remaining`,
@@ -419,8 +542,12 @@ Vision extraction target: rows {discipline, semester, hoursPerWeek, hoursPerSeme
   timetable (`TIMETABLE_DERIVED`: BOTH = 1 pair/week, NUM/DEN = ½) — feeds generation and accounting.
 - Departments: Комп'ютерне (КІ), Фінансово-економічне (Ф, ОБ, М, ЕП, ОД), Радіотехнічне (РТ, ТК),
   Електроенергетики та електромеханіки (ЕА, ВЕ), Транспортних технологій (ОП).
-- Calendar periods from order notes (practice 2КІ3 19.10–30.10.2026; 3rd course online 01.09–31.10.2026;
-  4КІ online 01.09–31.10.2026), autumn holidays 2026-10-26…2026-10-30 are NOT assumed (unknown) — leave none.
+- Calendar periods from order notes (3rd course online 01.09–31.10.2026 and 4КІ online 01.09–31.10.2026, kind ФН),
+  autumn holidays 2026-10-26…2026-10-30 are NOT assumed (unknown) — leave none. Step 1в of the period kinds imports
+  the real academic calendar 2026/27 on top and rebuilds the stand; the practice of 2КІ3 19.10–30.10.2026 (НП) comes
+  from that calendar only (`seed_demo.py` no longer creates it by hand, which gave two practice blocks).
+- Known gap of `V1_203`: the migration does not re-materialize lessons, so on a database that already had an EXAM_SESSION
+  period (now SUSPEND) its dated lessons stay until those dates are edited or the version is republished.
 - Demo accounts linked to teachers «Кренцін» and «Непийвода». A few demo absences/changes reproducing order №35.
 
 ## 13. Open questions
@@ -430,3 +557,38 @@ behaviour. Each could become a setting once the college confirms a rule:
 - How far ahead a teacher may report an absence. Now: from today up to a year (`ValidDateRange.MAX_DAYS`).
 - Until when a teacher may answer «Не можу». Now: until the order is published (§7, NOTIFY).
 - How far forecast may differ from plan before a warning. Now: ±2 hours (`HoursLedger.TOLERANCE_HOURS`, §9).
+
+Generator (genfix, 15.11.2026). The owner answered Q1, Q4, Q5 (for groups), Q6 and Q7 on 15.11.2026 and added the
+Friday rule; the rules are in §5. The open ones keep the soft defaults of `GenerationWeights.DEFAULT` (CONTRACTS; each
+can be switched off with its weight). Weights compare as costs per week occurrence: 30 is the strongest default (one
+teacher's subgroups apart, a lone subgroup, PE outside the hall).
+- Q1 (answered). Is the 4th pair of a shift «late»? No: for the 1st shift it is a normal pair. Now: «4-та пара зміни»
+  defaults to 0 and the dispatcher may switch it on. Follow-up (open): without that preference the generator makes
+  more two-pair days next to full four-pair days (whole college 86 vs 75 group day-weeks, spread 186 vs 178), while
+  one-pair and broken days are fewer than published; is that fine?
+- Q2. Are a teacher's waits between a 1st-shift and a 2nd-shift lesson acceptable, and what is a teacher's maximum
+  number of pairs a day? Now: waits weight 3 (a third of an in-shift teacher window); setting
+  `teacherMaxPairsPerDay` = 4, soft, weight 3 per pair above it.
+- Q3. May a discipline appear twice a day? Back-to-back lab pairs? Now: soft, weight 10 (12 of 560 real
+  group-days); three times a day is a separate soft rule (service config, 5).
+- Q4 (answered). Must subgroups be parallel? Yes, always: a hard rule (§5); one teacher of both → neighbouring pairs
+  (soft, strongest default).
+  Still open: a pair for one subgroup without a counterpart in the load, only at the first or last pair? The three lone
+  slots of the published timetable are such lessons, at a shift edge: 2ТК English on Tuesday pair 8 (Крисак Л.) and
+  Wednesday pair 5 (Можаровська О.), each marked «(п)» for a subgroup in the Excel, imported both as subgroup 1 (the
+  group stores only subgroup 1, its load has one item for subgroup 1, 2 pairs, so no sibling key and nothing to pair);
+  1ОП1 English on Wednesday pair 1 (Харченко О., subgroup 1; the load has no subgroup-2 counterpart). Now: soft «Subgroup
+  alone», weight `subgroupsTogether` 30; the 1ОП1 slot cannot be paired by any timetable of this load.
+- Q5 (answered for groups). Is a one-pair day allowed? For groups it is to be avoided: confirmed, soft, weight
+  `studentOnePairDay`, not offered as a choice. Teachers: still a preference («Дні викладачів»: one-pair and extra
+  days 5, overload 3).
+- Q6 (answered). Must PE always be in the gym or on the sports ground? Yes. Now: soft `specialRooms`, weight 30, not
+  offered as a choice (the hall's 5 places are the reason it is not hard, §5); from scratch the teacher's usual room
+  marks the PE items.
+- Q7 (answered). Are teacher windows as bad as student windows? No: groups must not have windows, teachers may get them.
+  Now: group windows are a hard rule (§5); teacher windows inside a shift 10 and waits between shifts 3 stay soft (the
+  college has 0 student windows and 117 in-shift teacher windows).
+- Friday (answered with Q7): at most 3 pairs a group, an unloading day; a hard rule with the setting
+  `generation.fridayMaxPairs` (§5).
+- Q8. On re-generation mid-semester, how much may lessons move? Now: soft «stability», weight 1 per moved week
+  occurrence and per room change in a kept slot.

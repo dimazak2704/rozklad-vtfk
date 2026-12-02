@@ -126,8 +126,20 @@ describe('календар', () => {
     }
   });
 
-  it('містить періоди з приміток розпорядження №35', () => {
-    expect(CALENDAR_PERIODS.map((p) => p.kind)).toEqual(['PRACTICE', 'STUDY_MODE', 'STUDY_MODE']);
+  it('містить періоди з приміток розпорядження №35 і НС 4КІ1 з графіка', () => {
+    expect(CALENDAR_PERIODS.map((p) => p.periodKind?.code)).toEqual(['НП', 'ФН', 'ФН', 'НС']);
+    // старий kind, який core ще пише: НС — за ефектом «група не на парах»
+    expect(CALENDAR_PERIODS.map((p) => p.kind)).toEqual(['PRACTICE', 'STUDY_MODE', 'STUDY_MODE', 'PRACTICE']);
+  });
+
+  it('НС 4КІ1 16.11–27.11 знімає пари групи, але не інших груп і не до 16.11', () => {
+    const ki1 = groupNamed('4КІ1');
+    const ki2 = groupNamed('4КІ2');
+    const day = (code: string, date: string) => buildSchedule('GROUP', groupNamed(code).id, date, date)?.days[0];
+    expect(day('4КІ1', '2026-11-16')).toMatchObject({ lessons: [], practices: [{ kind: { code: 'НС' }, room: { name: '401' } }] });
+    expect(day('4КІ1', '2026-11-13')?.lessons.length).toBeGreaterThan(0);
+    expect(day('4КІ2', '2026-11-16')?.lessons.length).toBeGreaterThan(0);
+    expect(ki1.id).not.toBe(ki2.id);
   });
 });
 
@@ -143,6 +155,9 @@ describe('генератор розкладу', () => {
     expect(monday?.lessons[0]).toMatchObject({ startsAt: '08:30', endsAt: '09:30', kind: 'REGULAR', online: false });
     // DOMAIN §5: у середу чисельника є ще перша пара ДК
     expect(pairsOf(wednesday?.lessons ?? [])[0]).toBe('1:ДК:0');
+    // як core: пара несе парність свого рядка шаблону — ДК лише по чисельниках, решта щотижня
+    expect(wednesday?.lessons[0]?.parity).toBe('NUMERATOR');
+    expect(monday?.lessons.map((l) => l.parity)).toEqual(['BOTH', 'BOTH', 'BOTH', 'BOTH']);
     // у четвер 4 пара — дві підгрупи іноземної мови
     expect(thursday?.lessons.filter((l) => l.pair === 4).map((l) => l.subgroup)).toEqual([1, 2]);
     expect(friday?.lessons.map((l) => l.discipline.shortName)).toEqual(['СП', 'КБ', 'НДЕКСМ']);
@@ -162,7 +177,8 @@ describe('генератор розкладу', () => {
     expect(buildSchedule('GROUP', group.id, '2026-11-02', '2026-11-02')?.days[0]?.lessons.some((l) => l.online)).toBe(false);
 
     const practice = buildSchedule('GROUP', groupNamed('2КІ3').id, '2026-10-20', '2026-10-20')?.days[0];
-    expect(practice).toMatchObject({ studyDay: true, lessons: [], note: 'Електрорадіомонтажна практика' });
+    // як core: день, коли група не на парах, для неї не навчальний (блок практики стоїть замість пар)
+    expect(practice).toMatchObject({ studyDay: false, lessons: [], note: 'Електрорадіомонтажна практика', practices: [{ title: 'Електрорадіомонтажна практика' }] });
   });
 
   it('збирає розклад викладача й аудиторії з усіх груп', () => {

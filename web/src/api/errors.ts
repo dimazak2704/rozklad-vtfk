@@ -1,4 +1,4 @@
-import type { Conflict, FieldErrorDto, ProblemDetail } from './types';
+import type { Conflict, FieldErrorDto, LoadProblemDto, ProblemDetail } from './types';
 
 export type ApiErrorKind = 'http' | 'network' | 'timeout' | 'aborted' | 'parse';
 
@@ -28,6 +28,11 @@ export const PROBLEM_CODE_MESSAGES: Readonly<Record<string, string>> = {
   ABSENCE_CANCELLED: 'Цю відсутність уже скасовано — оновіть список.',
   ABSENCE_MISMATCH: 'Ця відсутність належить іншому викладачу.',
   'teacher-not-linked': 'Ваш обліковий запис ще не повʼязаний з викладачем. Зверніться до диспетчера.',
+  'email-account-inactive': 'Листи на цей обліковий запис не надсилаються: його вимкнено або це демонстраційний доступ.',
+  'email-missing': 'На вашому обліковому записі немає e-mail — листу нікуди йти.',
+  'email-not-verified': 'Вашу адресу ще не підтверджено: увійдіть один раз через Google, і листи почнуть приходити.',
+  'email-disabled': 'Сервер поки не надсилає листи: пошту на ньому не налаштовано.',
+  'email-kind-not-allowed': 'Цей вид листів вам не надсилається або його не можна вимкнути.',
 };
 
 /** Повідомлення 409 для оптимістичного блокування (`stale-data`): хтось інший змінив запис раніше. */
@@ -55,6 +60,8 @@ export interface ApiErrorInit {
   requestId?: string;
   /** З 404 `history-not-public`: з якої дати гість бачить заміни й розклад. */
   publicHistoryFrom?: string;
+  /** З 422 `GENERATION_LOAD_EXCEEDS_SLOTS`: що саме не вміщується в сітку занять. */
+  problems?: LoadProblemDto[];
   cause?: unknown;
 }
 
@@ -70,6 +77,7 @@ export class ApiError extends Error {
   readonly code: string | undefined;
   readonly requestId: string | undefined;
   readonly publicHistoryFrom: string | undefined;
+  readonly problems: LoadProblemDto[];
 
   constructor(init: ApiErrorInit) {
     const kind = init.kind ?? 'http';
@@ -87,6 +95,7 @@ export class ApiError extends Error {
     this.code = init.code;
     this.requestId = init.requestId;
     this.publicHistoryFrom = init.publicHistoryFrom;
+    this.problems = init.problems ?? [];
   }
 
   get isValidation(): boolean {
@@ -145,6 +154,12 @@ function isProblemDetail(value: unknown): value is ProblemDetail {
   return typeof value === 'object' && value !== null;
 }
 
+function isLoadProblem(value: unknown): value is LoadProblemDto {
+  if (typeof value !== 'object' || value === null) return false;
+  const row = value as Partial<LoadProblemDto>;
+  return typeof row.label === 'string' && typeof row.message === 'string';
+}
+
 /** Будує ApiError з HTTP-відповіді (problem+json, json або порожнє тіло). */
 export async function errorFromResponse(response: Response): Promise<ApiError> {
   const headerRequestId = response.headers.get('X-Request-Id') ?? undefined;
@@ -168,6 +183,7 @@ export async function errorFromResponse(response: Response): Promise<ApiError> {
     code: typeof problem.code === 'string' ? problem.code : undefined,
     requestId: headerRequestId ?? (typeof problem.requestId === 'string' ? problem.requestId : undefined),
     publicHistoryFrom: typeof problem.publicHistoryFrom === 'string' ? problem.publicHistoryFrom : undefined,
+    problems: Array.isArray(problem.problems) ? problem.problems.filter(isLoadProblem) : [],
   });
 }
 

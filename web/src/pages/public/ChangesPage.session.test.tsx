@@ -2,9 +2,9 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http } from 'msw';
 import { User } from 'oidc-client-ts';
-import { AuthProvider } from 'react-oidc-context';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { qk } from '@/api/queryKeys';
+import { AuthHost } from '@/auth/AuthHost';
 import { userManager } from '@/auth/userManager';
 import { UnauthorizedRedirect } from '@/layouts/RootLayout';
 import { apiPath, problem } from '@/mocks/kit';
@@ -13,7 +13,7 @@ import { renderWithProviders } from '@/test/render';
 import ChangesPage from './ChangesPage';
 
 /**
- * Сесія персоналу закінчується просто на публічній сторінці: справжні AuthProvider, UserManager, API-клієнт і
+ * Сесія персоналу закінчується просто на публічній сторінці: справжні AuthHost (з AuthProvider), UserManager, API-клієнт і
  * UnauthorizedRedirect — як у застосунку. Замінено лише сервер (мок-API) і тихе оновлення токена.
  */
 
@@ -42,10 +42,10 @@ async function signInAsTeacher(): Promise<void> {
 
 function renderChanges(route: string) {
   return renderWithProviders(
-    <AuthProvider userManager={userManager}>
+    <AuthHost active onSigninCallback={() => undefined}>
       <UnauthorizedRedirect />
       <ChangesPage />
-    </AuthProvider>,
+    </AuthHost>,
     { route },
   );
 }

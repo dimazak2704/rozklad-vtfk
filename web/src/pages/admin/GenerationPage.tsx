@@ -12,17 +12,28 @@ import {
 } from '@/api/generation';
 import { useServerEvent } from '@/api/live';
 import { usePublicMeta } from '@/api/meta';
+import { useSettings } from '@/api/settings';
 import { usePlanningCatalog, useTimetableVersions } from '@/api/timetable';
-import type { Uuid } from '@/api/types';
+import type { LoadProblemDto, Uuid } from '@/api/types';
 import { BaselinePanel } from '@/components/generation/BaselinePanel';
 import { GenerationForm } from '@/components/generation/GenerationForm';
 import { JobHistory } from '@/components/generation/JobHistory';
 import { JobPanel } from '@/components/generation/JobPanel';
-import { initialForm, toJobRequest, validateForm, type GenerationFormState } from '@/components/generation/model';
+import {
+  completionNotice,
+  formFromJob,
+  generationToastId,
+  initialForm,
+  jobHasParams,
+  toJobRequest,
+  validateForm,
+  type GenerationFormState,
+} from '@/components/generation/model';
 import { publishedVersion } from '@/components/timetable/model/versions';
 import { Button, EmptyState, LoadingRegion, notify, PageErrorBanner, PageHeader, Skeleton } from '@/components/ui';
 import { useRegisterCommands } from '@/stores/commands';
 import { useHotkeys } from '@/hooks/useHotkeys';
+import { cn } from '@/lib/cn';
 
 /**
  * Генератор розкладу: параметри (групи, базова версія, ліміт часу, ваги), запуск, хід розвʼязання
@@ -33,6 +44,8 @@ export default function GenerationPage() {
   const semesterId = meta.data?.semester?.id;
   const versions = useTimetableVersions(semesterId);
   const catalog = usePlanningCatalog();
+  // число для рядка «Пʼятниця розвантажена»; поки не завантажено — типове значення core
+  const settings = useSettings();
   const jobs = useGenerationJobs(semesterId);
   const [params, setParams] = useSearchParams();
   const selectedJobId = params.get('job') ?? jobs.data?.[0]?.id ?? null;
@@ -41,19 +54,29 @@ export default function GenerationPage() {
   const cancel = useCancelGeneration();
   const [draft, setDraft] = useState<GenerationFormState | null>(null);
   const [submitted, setSubmitted] = useState(false);
+  const [loadProblems, setLoadProblems] = useState<readonly LoadProblemDto[]>([]);
   useGenerationLiveUpdates(selectedJobId);
 
   const published = publishedVersion(versions.data ?? []);
-  const form = draft ?? initialForm(published?.id ?? null);
+  const activeJob = isJobActive(job.data?.status) ? job.data : (jobs.data ?? []).find((j) => isJobActive(j.status));
+  const busy = Boolean(activeJob);
+  // поки задача йде, ліва панель показує її власні параметри, а не форму (genfix B8)
+  const showsJob = Boolean(activeJob && jobHasParams(activeJob));
+  const form = activeJob && showsJob ? formFromJob(activeJob) : (draft ?? initialForm(published?.id ?? null));
   const baseVersion = (versions.data ?? []).find((v) => v.id === form.baseVersionId) ?? published;
-  const busy = (jobs.data ?? []).some((j) => isJobActive(j.status)) || isJobActive(job.data?.status);
+  const versionNames = new Map((versions.data ?? []).map((v) => [v.id, v.name]));
+  const jobBase = job.data?.baseVersionId ? (versions.data ?? []).find((v) => v.id === job.data?.baseVersionId) : undefined;
+
+  const editForm = (next: GenerationFormState) => {
+    setDraft(next);
+    setLoadProblems([]);
+  };
 
   useServerEvent('generation.completed', (event) => {
-    if (event.status === 'SOLVED') {
-      notify.success('Генерацію завершено', {
-        description: 'Результат збережено як нову чернетку — відкрийте й перегляньте її.',
-      });
-    }
+    // з жорсткими конфліктами — попередження, а не зелена галочка (genfix B6)
+    const notice = completionNotice(event);
+    // той самий id, що й «запущено» / «зупиняємо»: сповіщення заміняє їх, а не стає в стос над результатом
+    if (notice) notify[notice.level](notice.title, { id: notice.id, description: notice.description });
   });
 
   const selectJob = (jobId: Uuid) =>
@@ -71,26 +94,34 @@ export default function GenerationPage() {
     // помилки полів показуємо лише після спроби запуску; невалідну форму не відправляємо
     setSubmitted(true);
     if (Object.keys(validateForm(form)).length > 0) return;
+    setLoadProblems([]);
     try {
       const created = await start.mutateAsync(toJobRequest(form, semesterId));
       selectJob(created.jobId);
       notify.info('Генерацію запущено', {
+        id: generationToastId(created.jobId),
         description: 'Хід розвʼязання видно на графіку; сторінку можна закрити — задача працює на сервері.',
       });
     } catch (error) {
+      // 422: навантаження не вміщується в сітку — список того, що саме, лишається під формою
+      if (isApiError(error) && error.problems.length > 0) setLoadProblems(error.problems);
       const fields = isApiError(error) ? error.errors.map((e) => e.message).join('; ') : '';
       notify.error(error, 'Генерацію не запущено', fields ? { description: fields } : undefined);
     }
   };
 
-  const stop = (jobId: Uuid) =>
+  // задача, що розвʼязується, зупиняється з найкращим варіантом; у черзі — скасовується без чернетки
+  // одне сповіщення на задачу (id): «зупиняємо» заміняє «запущено», а потім його заміняє «зупинено»
+  const stop = (jobId: Uuid) => {
+    const id = generationToastId(jobId);
     cancel.mutate(jobId, {
-      onSuccess: () =>
-        notify.info('Генерацію скасовано', {
-          description: 'Чернетку не створено.',
-        }),
-      onError: (error) => notify.error(error, 'Не вдалося скасувати генерацію'),
+      onSuccess: (stopped) =>
+        stopped.status === 'CANCELLED'
+          ? notify.info('Генерацію скасовано', { id, description: 'Розклад ще не склався, тож чернетку не створено.' })
+          : notify.info('Зупиняємо генерацію', { id, description: 'Найкращий варіант на цей момент збережеться як чернетка.' }),
+      onError: (error) => notify.error(error, 'Не вдалося зупинити генерацію', { id }),
     });
+  };
 
   useRegisterCommands([
     {
@@ -149,29 +180,43 @@ export default function GenerationPage() {
     );
   }
 
+  // задача скінчилася — на вузькому екрані її результат іде першим, над усією формою параметрів (і в порядку
+  // фокуса теж); на широкому колонки лишаються на своїх місцях
+  const resultFirst = Boolean(job.data && !isJobActive(job.data.status));
+  const formColumn = (
+    <div data-generation-form className={cn('min-w-0', resultFirst && 'lg:col-start-1 lg:row-start-1')}>
+      {!formReady ? (
+        <LoadingRegion label="Завантажуємо параметри…" className="flex flex-col gap-3 rounded-panel border border-default bg-surface p-4">
+          {Array.from({ length: 7 }, (_, i) => (
+            <Skeleton key={i} className="h-10 w-full" />
+          ))}
+        </LoadingRegion>
+      ) : (
+        <GenerationForm
+          form={form}
+          onChange={editForm}
+          groups={catalog.data?.groups ?? []}
+          versions={versions.data ?? []}
+          busy={busy}
+          submitted={submitted}
+          submit={launchButton}
+          title={showsJob ? 'Параметри запуску' : 'Параметри'}
+          loadProblems={loadProblems}
+          fridayMaxPairs={settings.data?.fridayMaxPairs}
+        />
+      )}
+    </div>
+  );
+
+  // поки видно сповіщення (запущено / зупиняємо / готово), низ сторінки має запас на його висоту:
+  // блок «Що лишилось» і історію запусків можна прокрутити над карткою (toastReserveRef)
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-6 pb-(--toast-reserve)">
       {header}
       <div className="grid items-start gap-6 lg:grid-cols-[22rem_minmax(0,1fr)] 2xl:grid-cols-[26rem_minmax(0,1fr)]">
-        {!formReady ? (
-          <LoadingRegion label="Завантажуємо параметри…" className="flex flex-col gap-3 rounded-panel border border-default bg-surface p-4">
-            {Array.from({ length: 7 }, (_, i) => (
-              <Skeleton key={i} className="h-10 w-full" />
-            ))}
-          </LoadingRegion>
-        ) : (
-          <GenerationForm
-            form={form}
-            onChange={setDraft}
-            groups={catalog.data?.groups ?? []}
-            versions={versions.data ?? []}
-            busy={busy}
-            submitted={submitted}
-            submit={launchButton}
-          />
-        )}
+        {resultFirst ? null : formColumn}
 
-        <div className="flex min-w-0 flex-col gap-6">
+        <div data-generation-result className={cn('flex min-w-0 flex-col gap-6', resultFirst && 'lg:col-start-2 lg:row-start-1')}>
           {jobs.error ? (
             <PageErrorBanner error={jobs.error} title="Запуски не завантажено" retrying={jobs.isFetching} onRetry={() => void jobs.refetch()} />
           ) : jobs.isPending || (selectedJobId && job.isPending) ? (
@@ -186,9 +231,17 @@ export default function GenerationPage() {
             <JobPanel
               job={job.data}
               publishedId={published?.id ?? null}
-              baseMetrics={(versions.data ?? []).find((v) => v.id === job.data?.baseVersionId)?.metrics ?? published?.metrics ?? null}
+              base={jobBase ?? null}
               cancelling={cancel.isPending}
               onCancel={() => job.data && stop(job.data.id)}
+              onUseParams={
+                job.data && jobHasParams(job.data)
+                  ? () => {
+                      if (job.data) editForm(formFromJob(job.data));
+                      notify.info('Параметри перенесено у форму', { description: 'Змініть, що треба, і запустіть генерацію.' });
+                    }
+                  : undefined
+              }
             />
           ) : (
             <div className="flex flex-col gap-6 lg:pt-2">
@@ -201,8 +254,9 @@ export default function GenerationPage() {
               />
             </div>
           )}
-          {jobs.data && jobs.data.length > 0 ? <JobHistory jobs={jobs.data} selectedId={selectedJobId} onSelect={selectJob} /> : null}
+          {jobs.data && jobs.data.length > 0 ? <JobHistory jobs={jobs.data} selectedId={selectedJobId} onSelect={selectJob} versionNames={versionNames} /> : null}
         </div>
+        {resultFirst ? formColumn : null}
       </div>
     </div>
   );

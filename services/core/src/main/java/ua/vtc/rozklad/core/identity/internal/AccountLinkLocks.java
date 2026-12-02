@@ -11,11 +11,11 @@ import org.springframework.stereotype.Component;
  * the unique {@code account_id} index.
  */
 @Component
-class AccountLinkLocks {
+public class AccountLinkLocks {
 
     private final JdbcTemplate jdbc;
 
-    AccountLinkLocks(JdbcTemplate jdbc) {
+    public AccountLinkLocks(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 

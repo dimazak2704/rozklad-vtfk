@@ -50,6 +50,23 @@ describe('ScheduleFinder', () => {
     expect(input).toHaveValue('');
   });
 
+  it('перший Esc очищає текст, другий виводить фокус із поля на сторінку — і знову діє «/»', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <main id="main" tabIndex={-1}>
+        <ScheduleFinder />
+      </main>,
+    );
+    const input = screen.getByRole('combobox', { name: /Знайти розклад/ });
+    await user.type(input, '4ki1');
+    await user.keyboard('{Escape}');
+    expect(input).toHaveValue('');
+    expect(input).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(input).not.toHaveFocus();
+    expect(document.getElementById('main')).toHaveFocus();
+  });
+
   it('без збігів пояснює, що спробувати; поки поле порожнє — обране', async () => {
     useFavoritesStore.setState({ favorites: [{ type: 'GROUP', id: 'x', label: '2КІ1', url: '/g/2КІ1' }], recent: [] });
     const user = userEvent.setup();
@@ -114,5 +131,17 @@ describe('useDocumentTitle', () => {
     expect(document.title).toBe('4КІ1 — розклад групи — Розклад ВТФК');
     rerender({ title: 'Розклад ВТФК' });
     expect(document.title).toBe('Розклад ВТФК');
+  });
+});
+
+describe('ScheduleFinder: «Нещодавно» на дотику', () => {
+  it('коротке посилання («1ВЕ») має ціль більшу за текст: невидимий псевдоелемент і 44 px заввишки на дотику', () => {
+    useFavoritesStore.setState({ favorites: [], recent: [{ type: 'GROUP', id: 'x', label: '1ВЕ', url: '/g/1ВЕ' }] });
+    renderFinder();
+    const link = screen.getByRole('link', { name: '1ВЕ' });
+    expect(link).toHaveAttribute('data-target-link');
+    for (const token of ['relative', 'pointer-coarse:min-h-11', 'before:absolute', 'before:-inset-x-1', 'before:-inset-y-1']) {
+      expect(link.className.split(/\s+/)).toContain(token);
+    }
   });
 });

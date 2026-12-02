@@ -7,7 +7,7 @@ import { paths } from '@/app/routes';
 import { ErrorState, Skeleton, Tooltip, TooltipProvider, useErrorCovered } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { countLabel } from '@/lib/labels';
-import { groupTooltipText } from '../group-hint';
+import { GroupTooltipContent } from '../GroupHint';
 import { useStalled } from '../useStalled';
 import { useRememberedGroup } from './useRememberedGroup';
 
@@ -37,7 +37,7 @@ function writeOpenCourses(courses: readonly number[]) {
  * Коди груп курсу — сіткою з однаковими колонками (без рамок), тож рядки рівні й ніде не лишається «сирота»
  * на окремому рядку. Ціль — 44 px заввишки, але видимий відгук обіймає лише сам код: мишею код синіє й під
  * ним проїжджає риска (без плями тла на всю клітинку), фокус — контур навколо коду. Своя група — тісною
- * тонованою «пігулкою». Підказка до коду — лише коли курсор затримався на ньому: без пропуску затримки
+ * тонованою «пігулкою». Підказка до коду (та сама, що в «Замінах»: «Розклад групи» і назва спеціальності) — лише коли курсор затримався на ньому: без пропуску затримки
  * прогін мишею по сітці не «блимає» назвою на кожному коді.
  */
 function CourseGrid({ list, ownId }: { list: readonly PublicGroupDto[]; ownId: string | null }) {
@@ -48,8 +48,8 @@ function CourseGrid({ list, ownId }: { list: readonly PublicGroupDto[]; ownId: s
           const own = group.id === ownId;
           return (
             <li key={group.id}>
-              {/* мишею — повна назва групи; на дотик вона є на сторінці групи */}
-              <Tooltip content={groupTooltipText(group)} align="start">
+              {/* мишею — куди веде код і, коли відома, назва спеціальності; на дотик вона є на сторінці групи */}
+              <Tooltip content={<GroupTooltipContent group={group} />} align="start">
                 <Link
                   to={paths.group(group.code)}
                   aria-current={own ? 'true' : undefined}

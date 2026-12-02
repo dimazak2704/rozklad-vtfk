@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useServerEvent } from '@/api/live';
+import { useBells } from '@/api/meta';
 import { useMyChanges, useReplyToChange, type ReplyVariables } from '@/api/me';
 import type { ChangeDto, Uuid } from '@/api/types';
 import { notify } from '@/components/ui';
+import { useElementRegistry } from '@/hooks/useElementRegistry';
+import { useNow } from '@/hooks/useNow';
 import { now as clockNow } from '@/lib/clock';
 import { formatDayMonth, relativeDayLabel, todayInKyiv } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
-import { awaitingAnswer, isUnansweredNotice, mostUrgent, REPLY_UNDO_MS } from './change-text';
+import { awaitingAnswer, changePassed, isUnansweredNotice, mostUrgent, REPLY_UNDO_MS } from './change-text';
 import { SubstitutionCard } from './SubstitutionCard';
 
 const REQUEST_FORMS = ['заміна чекає', 'заміни чекають', 'замін чекають'] as const;
@@ -145,8 +149,26 @@ export function SubstitutionRequests({ teacherId }: { teacherId: Uuid }) {
     notify.info(`${notice ? 'Вам поставили заміну' : 'Новий запит на заміну'}: ${shortTitle(change)}`);
   });
 
-  const waiting = awaitingAnswer(changes.data ?? [], todayInKyiv()).filter((change) => !held.has(change.id));
-  const urgent = mostUrgent(waiting, clockNow());
+  const { clock } = useNow();
+  const today = clock.date;
+  const todayBells = useBells(today);
+  const waiting = awaitingAnswer(changes.data ?? [], today).filter((change) => !held.has(change.id));
+  const dayClock = todayBells.data ? { bells: todayBells.data.slots, minutes: clock.minutes } : null;
+  // пара минула — рядок лише «Підтверджую», без заповненої кнопки: однакова ієрархія в усіх рядках
+  const urgent = mostUrgent(waiting, clockNow(), (change) => changePassed(change, today, dayClock));
+
+  // посилання з листа `/me?change={id}`: ця картка підсвічена й прокручена в поле зору (один раз)
+  const [params] = useSearchParams();
+  const linked = params.get('change');
+  const linkedWaiting = linked !== null && waiting.some((change) => change.id === linked);
+  const scrolled = useRef<string | null>(null);
+  const cards = useElementRegistry();
+  const { get: cardFor } = cards;
+  useEffect(() => {
+    if (!linkedWaiting || linked === null || scrolled.current === linked) return;
+    scrolled.current = linked;
+    cardFor(linked)?.scrollIntoView?.({ block: 'center' });
+  }, [linked, linkedWaiting, cardFor]);
 
   // помилку й завантаження показує сторінка (одна на всіх); тут — лише те, що треба вирішити
   return (
@@ -159,11 +181,11 @@ export function SubstitutionRequests({ teacherId }: { teacherId: Uuid }) {
           {/* пласка панель на лініях; про терміновість каже бурштиновий рядок стану, а не рамка */}
           <ul className="flex flex-col divide-y divide-[var(--border-color-separator)] rounded-panel border border-default bg-surface">
             {waiting.map((change) => (
-              <li key={change.id}>
+              <li key={change.id} id={`change-${change.id}`} ref={cards.register(change.id)} className="scroll-mt-(--sticky-top)">
                 <SubstitutionCard
                   change={change}
                   primary={change.id === urgent}
-                  fresh={fresh.has(change.id)}
+                  fresh={fresh.has(change.id) || change.id === linked}
                   onConfirm={() => answer(change, 'CONFIRM')}
                   onDecline={(comment) => answer(change, 'DECLINE', comment)}
                 />

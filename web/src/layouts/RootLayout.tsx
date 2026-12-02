@@ -5,14 +5,14 @@ import { dropAuthorizedCopies } from '@/api/public-api-cache';
 import { paths } from '@/app/routes';
 import { loginAfterRejection, noteRejectedToken } from '@/auth/rejectedToken';
 import { takeUnsavedChange } from '@/auth/unsavedChange';
-import { userManager } from '@/auth/userManager';
+import { forgetUser } from '@/auth/session';
 import { CommandPaletteHost } from '@/components/shell/CommandPaletteHost';
 import { NavigationProgress } from '@/components/shell/NavigationProgress';
-import { ShortcutsDialog } from '@/components/shell/ShortcutsDialog';
+import { ShortcutsHost } from '@/components/shell/ShortcutsHost';
 import { ClockEpoch, StandClockSync } from '@/components/shell/StandClock';
 import { ThemeController } from '@/components/shell/ThemeController';
-import { ConfirmDialogHost } from '@/components/ui/ConfirmDialog';
-import { Toaster } from '@/components/ui/Toaster';
+import { ConfirmDialogHost } from '@/components/ui/ConfirmDialogHost';
+import { ToasterHost } from '@/components/ui/ToasterHost';
 import { notify } from '@/components/ui/toast';
 
 const SITE = 'Розклад ВТФК';
@@ -92,7 +92,7 @@ export function UnsavedChangeNotice() {
  * попередні збірки: інакше токен лишився б на пристрої. Не падає — далі однаково гість або вхід.
  */
 function forgetRejectedToken(): Promise<void> {
-  return Promise.all([userManager.removeUser().catch(() => undefined), dropAuthorizedCopies()]).then(() => undefined);
+  return Promise.all([forgetUser(), dropAuthorizedCopies()]).then(() => undefined);
 }
 
 function isProtected(path: string): boolean {
@@ -113,9 +113,9 @@ export function RootLayout() {
         <Outlet />
       </ClockEpoch>
       <CommandPaletteHost />
-      <ShortcutsDialog />
+      <ShortcutsHost />
       <ConfirmDialogHost />
-      <Toaster />
+      <ToasterHost />
       <ScrollRestoration />
     </>
   );

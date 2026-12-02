@@ -122,16 +122,31 @@ public final class CoreDtos {
         }
     }
 
-    /** A practice period on a day: its title, supervisors (керівники) and groups or courses. */
+    /**
+     * A period that takes the group off its pairs on a day (practice, НС, session…, effect SUSPEND): its title,
+     * supervisors (керівники), groups or courses, its {@code kind} and the {@code room} where the group is.
+     * {@code kind} and {@code room} are absent from an older core (then the card reads as a practice).
+     */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Practice(UUID periodId, String title, List<TeacherRef> supervisors, List<GroupRef> groups,
-                           List<Integer> courses) {
+                           List<Integer> courses, PeriodKindRef kind, RoomRef room) {
 
         public Practice {
             supervisors = supervisors == null ? List.of() : List.copyOf(supervisors);
             groups = groups == null ? List.of() : List.copyOf(groups);
             courses = courses == null ? List.of() : List.copyOf(courses);
         }
+
+        /** A practice as an older core sends it: no kind, no room. */
+        public Practice(UUID periodId, String title, List<TeacherRef> supervisors, List<GroupRef> groups,
+                        List<Integer> courses) {
+            this(periodId, title, supervisors, groups, courses, null, null);
+        }
+    }
+
+    /** The kind of a calendar period ({@code effect}: DAY_OFF, SUSPEND, ONLINE, INFO; kept as text). */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record PeriodKindRef(String code, String name, String color, String effect) {
     }
 
     /**
@@ -172,6 +187,31 @@ public final class CoreDtos {
     /** {@code GET /api/me} (called with the user's own token). */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record CurrentUser(UUID userId, String username, List<String> roles, PublicTeacher teacher) {
+    }
+
+    /**
+     * {@code GET /api/internal/mail-recipients} item: the facts of one people account core reads from the sign-in
+     * service. {@code email} is the account's own address (nullable: accounts created by invite have none),
+     * {@code googleLinked}: the account signs in with Google, {@code teacherId}: the teacher linked to the account.
+     * The verification policy of the e-mail channel is applied in notification.
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record MailRecipient(UUID accountId, UUID teacherId, String displayName, String username, String email,
+                                boolean googleLinked, List<String> roles, boolean enabled, boolean revoked,
+                                boolean demo) {
+
+        public MailRecipient {
+            roles = roles == null ? List.of() : List.copyOf(roles);
+        }
+
+        /** A person who may get letters at all: enabled, not revoked, not a demo account. */
+        public boolean active() {
+            return accountId != null && enabled && !revoked && !demo;
+        }
+
+        public boolean hasRole(String role) {
+            return roles.contains(role);
+        }
     }
 
     /**

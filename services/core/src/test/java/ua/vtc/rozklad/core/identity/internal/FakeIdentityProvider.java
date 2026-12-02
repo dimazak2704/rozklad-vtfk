@@ -176,6 +176,40 @@ public class FakeIdentityProvider implements IdentityProvider {
     }
 
     @Override
+    public void setEmail(UUID userId, String email) {
+        ensureUp();
+        User user = require(userId);
+        findUserByEmail(email).filter(other -> !other.id().equals(userId)).ifPresent(other -> {
+            throw new EmailTakenException(email);
+        });
+        users.put(userId, new User(userId, user.username(), email, user.displayName(), user.password(),
+                user.enabled(), user.disabledReason(), user.roles(), user.googleLinked()));
+    }
+
+    /** All or nothing, as {@code auth}'s PATCH: the rules are checked before anything changes. */
+    @Override
+    public void updateAccount(UUID userId, AccountChanges changes) {
+        ensureUp();
+        User user = require(userId);
+        if (changes.roles() != null && !changes.roles().contains("ADMIN")) {
+            requireAnotherUsableAdmin(userId);
+        }
+        if (changes.email() != null) {
+            findUserByEmail(changes.email()).filter(other -> !other.id().equals(userId)).ifPresent(other -> {
+                throw new EmailTakenException(changes.email());
+            });
+        }
+        Set<String> roles = user.roles();
+        if (changes.roles() != null) {
+            roles.clear();
+            roles.addAll(changes.roles());
+        }
+        users.put(userId, new User(userId, user.username(), changes.email() != null ? changes.email() : user.email(),
+                changes.displayName() != null ? changes.displayName() : user.displayName(), user.password(),
+                user.enabled(), user.disabledReason(), roles, user.googleLinked()));
+    }
+
+    @Override
     public void grantRole(UUID userId, String role) {
         ensureUp();
         require(userId).roles().add(role);

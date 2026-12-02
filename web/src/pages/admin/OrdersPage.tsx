@@ -12,19 +12,20 @@ import {
   useOrders,
   usePublishOrder,
 } from '@/api/admin-daily';
-import { usePublicMeta } from '@/api/meta';
+import { usePublicMeta, useTelegramEnabled } from '@/api/meta';
 import { qk } from '@/api/queryKeys';
 import type { ChangeDto, IsoDate, OrderDto, Uuid } from '@/api/types';
 import { useFreshSources } from '@/components/admin-daily/dashboard/useFreshSources';
 import { waitsForNetwork } from '@/components/admin-daily/network';
 import { OfflineState } from '@/components/admin-daily/OfflineState';
-import { DeliverySummary } from '@/components/admin-daily/orders/DeliverySummary';
+import { DeliverySummary, MailDeliveryNote } from '@/components/admin-daily/orders/DeliverySummary';
 import { NotesEditor } from '@/components/admin-daily/orders/NotesEditor';
 import { useOrderFiles } from '@/components/admin-daily/orders/OrderFiles';
 import { OrderRows } from '@/components/admin-daily/orders/OrderRows';
 import { OrderSheet } from '@/components/admin-daily/orders/OrderSheet';
 import { OrdersArchive } from '@/components/admin-daily/orders/OrdersArchive';
 import { PublishDialog } from '@/components/admin-daily/orders/PublishDialog';
+import { leftOutOf, leftOutText } from '@/components/admin-daily/orders/left-out';
 import {
   Button,
   buttonClass,
@@ -47,7 +48,6 @@ import { useRegisterCommands } from '@/stores/commands';
 import { trackFinal } from '@/lib/undo/actions';
 
 const ROWS = ['рядок', 'рядки', 'рядків'] as const;
-const CHANGES = ['заміна', 'заміни', 'замін'] as const;
 
 function SheetSkeleton() {
   return (
@@ -95,20 +95,25 @@ export default function OrdersPage() {
   // документ з архіву (чи щойно опублікований), відкритий на цій робочій даті
   const [viewed, setViewed] = useState<{ id: Uuid; forDate: IsoDate } | null>(null);
   const viewedId = viewed && viewed.forDate === date ? viewed.id : null;
-  const draftHasContent = Boolean(draft.data && (draft.data.items.length + draft.data.roomChanges.length + draft.data.notes.length > 0));
-  const defaultPublishedId = !draftHasContent && publishedOfDay.length > 0 ? (publishedOfDay.at(-1)?.id ?? null) : null;
+  // справжня чернетка — лише DRAFT з рядками; сервер на дату з опублікованим документом може віддати сам документ,
+  // а самі автопримітки періодів (НС) — ще не зміни, заради яких варто відкривати чернетку замість документа
+  const draftHasRows = Boolean(
+    draft.data && draft.data.status === 'DRAFT' && draft.data.items.length + draft.data.roomChanges.length > 0,
+  );
+  const defaultPublishedId = !draftHasRows && publishedOfDay.length > 0 ? (publishedOfDay.at(-1)?.id ?? null) : null;
   const detailId = viewedId ?? defaultPublishedId;
   const detail = useOrder(detailId);
   const order: OrderDto | undefined = detailId ? detail.data : draft.data;
   const parent = useOrder(order?.parentId ?? null);
   const changes = useChanges(order?.date ?? date);
   const changesById = useMemo(() => new Map<Uuid, ChangeDto>((changes.data ?? []).map((c) => [c.id, c])), [changes.data]);
-  // відмова рахується, лише поки на пару не обрано нового кандидата — це знає сервер (панель на дату)
+  // пари без рішення, очікування й відмови без нового кандидата — це знає сервер (панель на дату)
   const dayDashboard = useDashboard(order?.date ?? date);
-  const pending = dayDashboard.data?.pending ?? 0;
-  const declined = dayDashboard.data?.declined ?? 0;
+  const leftOut = leftOutOf(dayDashboard.isPlaceholderData ? undefined : dayDashboard.data);
+  const leftOutSentence = leftOutText(leftOut);
   const next = useNextOrderNumber(semester ?? undefined);
   const publish = usePublishOrder();
+  const telegram = useTelegramEnabled();
   const [publishOpen, setPublishOpen] = useState(false);
   const files = useOrderFiles(order);
 
@@ -124,7 +129,11 @@ export default function OrdersPage() {
     setViewed({ id: published.id, forDate: date });
     const title = `${published.kind === 'AMENDMENT' ? 'Доповнення' : 'Розпорядження'} №${published.number ?? '—'}`;
     notify.success(`${title} опубліковано`);
-    trackFinal(`Опубліковано: ${title.toLocaleLowerCase('uk')}`, 'Опубліковане розпорядження не скасовується: потрібне доповнення', 'Викладачі й групи отримали його в Telegram.');
+    trackFinal(
+      `Опубліковано: ${title.toLocaleLowerCase('uk')}`,
+      'Опубліковане розпорядження не скасовується: потрібне доповнення',
+      telegram ? 'Викладачі й групи отримали його в Telegram.' : 'Викладачі отримали свої рядки листом, зміни вже на сайті.',
+    );
     return published;
   };
 
@@ -166,11 +175,9 @@ export default function OrdersPage() {
   };
 
   const waiting =
-    isDraft && (pending > 0 || declined > 0) ? (
+    isDraft && leftOutSentence ? (
       <p className="text-ui text-change">
-        {pending > 0 ? `${countLabel(pending, CHANGES)} ще ${pending === 1 ? 'чекає' : 'чекають'} підтвердження` : ''}
-        {pending > 0 && declined > 0 ? ', а ' : ''}
-        {declined > 0 ? `${declined} без нового кандидата після відмови` : ''} — у цей документ не потраплять.{' '}
+        {leftOutSentence} — у цей документ не потраплять.{' '}
         <Link to={`${changesLink}`} className="font-semibold underline underline-offset-4">
           До замін
         </Link>
@@ -220,7 +227,7 @@ export default function OrdersPage() {
                   {item.kind === 'AMENDMENT' ? 'Доповнення' : 'Розпорядження'} №{item.number ?? '—'}
                 </Chip>
               ))}
-              {draft.data && draftHasContent ? (
+              {draft.data && draftHasRows ? (
                 <Chip selected={isDraft} onToggle={() => setViewed(null)}>
                   {draft.data.kind === 'AMENDMENT' ? 'Чернетка доповнення' : 'Чернетка'}
                 </Chip>
@@ -267,11 +274,13 @@ export default function OrdersPage() {
               <NotesEditor key={`${order.id}:${order.notes.join('\n')}`} order={order} />
             </Section>
           ) : (
-            <Section title="Розсилка в Telegram" className="gap-3" headingLevel={2}>
+            <Section title={telegram ? 'Розсилка в Telegram' : 'Розсилка'} className="gap-3" headingLevel={2}>
               {order.imported ? (
                 <p className="text-ui text-secondary">Паперове розпорядження, внесене як текст: файлів і розсилки для нього немає.</p>
-              ) : (
+              ) : telegram ? (
                 <DeliverySummary orderId={order.id} />
+              ) : (
+                <MailDeliveryNote />
               )}
             </Section>
           )}
@@ -306,8 +315,7 @@ export default function OrdersPage() {
           order={order}
           parentNumber={parent.data?.number ?? null}
           nextNumber={next.nextNumber}
-          pending={pending}
-          declined={declined}
+          leftOut={leftOut}
           onPublish={runPublish}
         />
       ) : null}

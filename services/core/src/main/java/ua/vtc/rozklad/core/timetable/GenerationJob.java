@@ -14,14 +14,19 @@ import org.hibernate.type.SqlTypes;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.JsonNodeFactory;
 import ua.vtc.rozklad.contracts.GenerationStatus;
+import ua.vtc.rozklad.contracts.GenerationStopReason;
+import ua.vtc.rozklad.contracts.events.GenerationCompleted.BaseScore;
 import ua.vtc.rozklad.core.shared.domain.BaseEntity;
 
 /**
  * Timetable generation job as seen by core: request {@code params} (JSON), live {@code progress}
  * points ({@code [{t, hard, soft}]}, {@code t} in seconds), result version. {@code plan} keeps the
  * units sent to the scheduler so that its assignments can be turned into template lessons;
- * {@code analysis}, {@code metricsBefore} and {@code metricsAfter} are filled on completion.
- * The scheduler keeps its own job table.
+ * {@code analysis}, {@code metricsBefore}, {@code metricsAfter} and {@code outcome} are filled on completion.
+ * A running job the dispatcher stopped stays active ({@code stopRequestedAt}) until the scheduler returns its best
+ * timetable; {@code stopReason} says why a job with a timetable stopped. {@code baseHardScore} / {@code baseSoftScore}
+ * are the solver's score of the timetable the run started from, before solving ({@code null} from scratch, for older
+ * jobs and from older schedulers). The scheduler keeps its own job table.
  */
 @Entity
 @Table(name = "generation_job")
@@ -83,6 +88,23 @@ public class GenerationJob extends BaseEntity {
 
     @Column(name = "last_progress_at")
     private Instant lastProgressAt;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "outcome", columnDefinition = "jsonb")
+    private JsonNode outcome;
+
+    @Column(name = "stop_requested_at")
+    private Instant stopRequestedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "stop_reason", length = 16)
+    private GenerationStopReason stopReason;
+
+    @Column(name = "base_hard_score")
+    private Long baseHardScore;
+
+    @Column(name = "base_soft_score")
+    private Long baseSoftScore;
 
     protected GenerationJob() {
     }
@@ -193,6 +215,49 @@ public class GenerationJob extends BaseEntity {
         this.error = error;
     }
 
+    /**
+     * The dispatcher asked a running job to stop: it stays active until the scheduler returns the best timetable so
+     * far (or the watchdog gives up). Asking again changes nothing.
+     */
+    public void requestStop(Instant now) {
+        requireActive();
+        if (stopRequestedAt == null) {
+            stopRequestedAt = Objects.requireNonNull(now, "now");
+        }
+    }
+
+    public Instant getStopRequestedAt() {
+        return stopRequestedAt;
+    }
+
+    public GenerationStopReason getStopReason() {
+        return stopReason;
+    }
+
+    public void setStopReason(GenerationStopReason stopReason) {
+        this.stopReason = stopReason;
+    }
+
+    /** Hard score of the starting timetable under the solver's rules; {@code null} when unknown. */
+    public Long getBaseHardScore() {
+        return baseHardScore;
+    }
+
+    public Long getBaseSoftScore() {
+        return baseSoftScore;
+    }
+
+    /** The scheduler's score of the starting timetable; {@code null} clears it (from scratch, older scheduler). */
+    public void setBaseScore(BaseScore baseScore) {
+        this.baseHardScore = baseScore == null ? null : baseScore.hardScore();
+        this.baseSoftScore = baseScore == null ? null : baseScore.softScore();
+    }
+
+    /** No time limit in the request: the scheduler stops when the timetable stops getting better. */
+    public boolean isAutoMode() {
+        return !params.path("timeLimitSeconds").isNumber();
+    }
+
     private void requireActive() {
         if (!isActive()) {
             throw new IllegalStateException("Generation job " + getId() + " is already " + status);
@@ -241,5 +306,14 @@ public class GenerationJob extends BaseEntity {
 
     public Instant getLastProgressAt() {
         return lastProgressAt;
+    }
+
+    /** What a SOLVED result moved against the base version (moved, room changed, per group); else {@code null}. */
+    public JsonNode getOutcome() {
+        return outcome;
+    }
+
+    public void setOutcome(JsonNode outcome) {
+        this.outcome = outcome;
     }
 }

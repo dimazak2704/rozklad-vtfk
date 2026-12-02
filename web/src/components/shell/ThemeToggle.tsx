@@ -1,18 +1,13 @@
-import { Check, ChevronDown, Moon, Sun, SunMoon } from 'lucide-react';
+import { Check, Moon, Sun, SunMoon } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { useResolvedTheme } from '@/hooks/useResolvedTheme';
 import { cn } from '@/lib/cn';
 import { useThemeStore, type ThemePreference } from '@/stores/theme';
 import { IconButton } from '../ui/IconButton';
 import { SegmentedControl } from '../ui/SegmentedControl';
+import { THEME_OPTIONS as OPTIONS, useThemeLabel } from './theme-options';
 
-const OPTIONS: Array<{ value: ThemePreference; label: string; icon: typeof Sun }> = [
-  { value: 'system', label: 'Як у системі', icon: SunMoon },
-  { value: 'light', label: 'Світла', icon: Sun },
-  { value: 'dark', label: 'Темна', icon: Moon },
-];
-
-const MENU =
+export const MENU =
   'anim-pop z-50 min-w-48 rounded-popover border border-default bg-raised p-1.5 text-primary shadow-popover';
 
 const RADIO_ITEM = cn(
@@ -44,7 +39,7 @@ export function ThemeToggle({ className }: { tone?: 'default' | 'on-shell'; clas
   const preference = useThemeStore((state) => state.preference);
   const resolved = useResolvedTheme();
   const Icon = preference === 'system' ? SunMoon : resolved === 'dark' ? Moon : Sun;
-  const current = OPTIONS.find((o) => o.value === preference)?.label.toLocaleLowerCase('uk') ?? '';
+  const current = useThemeLabel();
 
   return (
     <DropdownMenu.Root>
@@ -66,36 +61,7 @@ export function ThemeToggle({ className }: { tone?: 'default' | 'on-shell'; clas
   );
 }
 
-/**
- * «Тема: як у системі ▾» — тихе текстове меню для підвалу. Тема за замовчуванням іде за системою,
- * тож більшості людей цей вибір не потрібен; він не займає місця в шапці.
- */
-export function ThemeMenu({ className }: { className?: string }) {
-  const preference = useThemeStore((state) => state.preference);
-  const current = OPTIONS.find((o) => o.value === preference)?.label.toLocaleLowerCase('uk') ?? '';
-  return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger
-        className={cn(
-          'inline-flex min-h-8 items-center gap-1 rounded-control px-1.5 text-ui text-secondary transition-colors duration-150',
-          'hover:text-primary data-[state=open]:text-primary pointer-coarse:min-h-11',
-          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-          className,
-        )}
-      >
-        Тема: {current}
-        <ChevronDown aria-hidden="true" className="size-4" />
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content align="end" side="top" sideOffset={6} className={MENU}>
-          <ThemeRadioItems />
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
-  );
-}
-
-/** Ті самі три варіанти перемикачем (сторінка компонентів, налаштування). У підвалі — `ThemeMenu`. */
+/** Ті самі три варіанти перемикачем (сторінка компонентів, налаштування). У підвалі — `ThemeMenu` (ThemeMenu.tsx). */
 export function ThemeSegmented({ className }: { className?: string }) {
   const preference = useThemeStore((state) => state.preference);
   const setPreference = useThemeStore((state) => state.setPreference);

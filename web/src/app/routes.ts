@@ -7,6 +7,7 @@
  */
 import {
   ArrowLeftRight,
+  Bell,
   BookOpen,
   Building,
   Calculator,
@@ -24,6 +25,7 @@ import {
   Send,
   Settings,
   Table2,
+  Tags,
   Upload,
   UserRound,
   Users,
@@ -32,8 +34,13 @@ import {
 } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { Role } from '@/api/types';
+import { prepareSignIn } from '@/auth/session';
 
 export type LayoutKind = 'public' | 'teacher' | 'admin' | 'bare';
+
+/** Можливості сервера, від яких залежить маршрут (`features` у /api/public/meta). */
+export type RouteFeature = 'telegram';
+export type RouteFeatures = Readonly<Record<RouteFeature, boolean>>;
 
 export interface NavMeta {
   /** Підпис у меню (може бути коротшим за заголовок сторінки). */
@@ -77,6 +84,16 @@ export interface AppRoute {
   parent?: string;
   /** Лише в `npm run dev`. */
   devOnly?: boolean;
+  /**
+   * Сторінка існує лише тоді, коли сервер має цю можливість (`features` у /api/public/meta): інакше її немає в
+   * меню й палітрі, а пряма адреса показує «Такої сторінки немає».
+   */
+  feature?: RouteFeature;
+  /**
+   * Що ще підготувати наперед, коли людина збирається перейти сюди (src/app/prefetch.ts), крім коду сторінки:
+   * для «Вхід» — модуль і опис сервісу входу.
+   */
+  warm?: () => void;
   /**
    * Сторінка адмінки читає робочу дату (`?date=`): лише тоді у верхній панелі є «Сьогодні | Завтра» і ‹ дата ›.
    * На довідниках, налаштуваннях чи навантаженні дата нічого не змінює, тож її там немає.
@@ -148,11 +165,11 @@ export const ROUTES: readonly AppRoute[] = [
     parent: 'home',
     path: '/about',
     title: 'Про систему',
-    description: 'Що вміє система, як читати розклад і як підписатися на Telegram-бота.',
+    description: 'Що вміє система, як читати розклад і як увійти викладачам.',
     layout: 'public',
     page: () => import('@/pages/public/AboutPage'),
     // у шапці лише три розділи; «Про систему» — у підвалі й палітрі команд
-    nav: { label: 'Про систему', icon: Info, order: 4, keywords: ['бот', 'telegram'] },
+    nav: { label: 'Про систему', icon: Info, order: 4, keywords: ['довідка', 'як читати'] },
   },
   {
     id: 'invite',
@@ -169,8 +186,10 @@ export const ROUTES: readonly AppRoute[] = [
     path: '/login',
     title: 'Вхід',
     description: 'Вхід для викладачів і диспетчерів через обліковий запис коледжу.',
-    layout: 'public',
+    // без оболонки, як /login/callback: сторінка лише веде на вхід, шапка й підвал блимали б перед переходом
+    layout: 'bare',
     page: () => import('@/pages/auth/LoginPage'),
+    warm: prepareSignIn,
   },
   {
     id: 'password',
@@ -195,7 +214,7 @@ export const ROUTES: readonly AppRoute[] = [
     id: 'me',
     path: '/me',
     title: 'Мій розклад',
-    description: 'Мій день і тиждень, заміни на підтвердження, повідомлення про відсутність, Telegram.',
+    description: 'Мій день і тиждень, заміни на підтвердження, повідомлення про відсутність.',
     layout: 'teacher',
     roles: TEACHER_ROLES,
     page: () => import('@/pages/teacher/MyDayPage'),
@@ -222,6 +241,17 @@ export const ROUTES: readonly AppRoute[] = [
     roles: TEACHER_ROLES,
     page: () => import('@/pages/teacher/MyPreferencesPage'),
     nav: { label: 'Побажання', icon: CalendarHeart, order: 3, tab: true, header: true },
+  },
+  {
+    id: 'me-notifications',
+    parent: 'me',
+    path: '/me/notifications',
+    title: 'Сповіщення',
+    description: 'Які листи про мої заміни приходять на корпоративну пошту; адреса й тестовий лист.',
+    layout: 'teacher',
+    roles: TEACHER_ROLES,
+    page: () => import('@/pages/teacher/MyNotificationsPage'),
+    nav: { label: 'Сповіщення', icon: Bell, order: 4, tab: true, header: true, keywords: ['пошта', 'e-mail', 'листи'] },
   },
 
   // ── Панель диспетчера ──
@@ -397,6 +427,23 @@ export const ROUTES: readonly AppRoute[] = [
     nav: { label: 'Календар', icon: CalendarCog, section: 'Планування', order: 9, keywords: ['семестр', 'дзвінки', 'канікули'] },
   },
   {
+    id: 'admin-period-kinds',
+    parent: 'admin-calendar',
+    path: '/admin/period-kinds',
+    title: 'Види періодів',
+    description: 'Коди графіка освітнього процесу (К, НП, НС, ЗУ…): назва, колір і що період робить із парами.',
+    layout: 'admin',
+    roles: ADMIN_ROLES,
+    page: () => import('@/pages/admin/PeriodKindsPage'),
+    nav: {
+      label: 'Види періодів',
+      icon: Tags,
+      section: 'Планування',
+      order: 9.5,
+      keywords: ['графік', 'практика', 'нс', 'канікули', 'сесія', 'ефект'],
+    },
+  },
+  {
     id: 'admin-telegram',
     parent: 'admin',
     path: '/admin/telegram',
@@ -405,7 +452,20 @@ export const ROUTES: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/TelegramPage'),
+    // бот вимкнений (курсова) — сторінки немає: ні в меню й палітрі, ні за прямою адресою
+    feature: 'telegram',
     nav: { label: 'Telegram', icon: Send, section: 'Планування', order: 16, keywords: ['бот', 'розсилка'] },
+  },
+  {
+    id: 'admin-notifications',
+    parent: 'admin',
+    path: '/admin/notifications',
+    title: 'Сповіщення',
+    description: 'Листи на пошту: стан поштового сервера, мої листи диспетчера, журнал листів.',
+    layout: 'admin',
+    roles: ADMIN_ROLES,
+    page: () => import('@/pages/admin/NotificationsPage'),
+    nav: { label: 'Сповіщення', icon: Bell, section: 'Планування', order: 16.5, keywords: ['пошта', 'e-mail', 'листи', 'mailpit'] },
   },
   {
     id: 'admin-settings',
@@ -461,6 +521,11 @@ export function navFor(layout: LayoutKind): Array<AppRoute & { nav: NavMeta }> {
   return ACTIVE_ROUTES.filter((route): route is AppRoute & { nav: NavMeta } => route.layout === layout && route.nav !== undefined).sort(
     (a, b) => a.nav.order - b.nav.order,
   );
+}
+
+/** Чи є маршрут на цьому сервері: без `feature` — завжди. */
+export function routeAvailable(route: AppRoute, features: RouteFeatures): boolean {
+  return !route.feature || features[route.feature];
 }
 
 export function routeById(id: string): AppRoute | undefined {

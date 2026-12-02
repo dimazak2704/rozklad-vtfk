@@ -1,13 +1,14 @@
 import { ExternalLink, LogIn, Send } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { usePublicMeta } from '@/api/meta';
+import { usePublicMeta, useTelegramEnabled } from '@/api/meta';
 import type { LessonView, LessonViewKind } from '@/api/types';
 import { paths } from '@/app/routes';
 import { QrPlate } from '@/components/public/QrPlate';
 import { TELEGRAM_BOT_HANDLE, TELEGRAM_BOT_URL } from '@/components/public/telegram';
 import { LessonCell } from '@/components/schedule';
 import { PageHeader, ParityBadge, ParityMark, buttonClass } from '@/components/ui';
+import { cn } from '@/lib/cn';
 import { LESSON_VIEW_KIND_LABEL } from '@/lib/labels';
 
 /** Приклад заняття для легенди: лише ілюстрація станів, не дані розкладу. */
@@ -50,6 +51,10 @@ const LEGEND: ReadonlyArray<{ lesson: LessonView; text: string }> = [
   { lesson: example('CANCELLED', { reasonText: 'Відп.' }), text: 'Група приходить пізніше чи йде раніше.' },
   { lesson: example('ADDITIONAL', { pair: 5 }), text: 'Відпрацювання чи перенесене заняття.' },
   {
+    lesson: example('MOVED', { pair: 4, original: { discipline: null, teacher: null, room: null, pair: 2 } }),
+    text: 'Пару переставили на інший час того ж дня; на старому місці — «Пари не буде».',
+  },
+  {
     lesson: example('ROOM_CHANGED', { room: { id: 'example-room-2', name: '309', type: 'CLASSROOM' }, original: { discipline: null, teacher: null, room: { id: 'example-room', name: '301', type: 'CLASSROOM' }, pair: null } }),
     text: 'Та сама пара в іншій аудиторії: стара → нова.',
   },
@@ -75,9 +80,10 @@ function Block({ title, children, id }: { title: string; children: ReactNode; id
   );
 }
 
-/** «Про систему» (вимога методички): що вміє, як читати розклад, Telegram-бот, для викладачів. */
+/** «Про систему» (вимога методички): що вміє, як читати розклад, Telegram-бот (коли він працює), для викладачів. */
 export default function AboutPage() {
   const meta = usePublicMeta();
+  const telegram = useTelegramEnabled();
 
   return (
     <div className="flex flex-col gap-8">
@@ -109,13 +115,8 @@ export default function AboutPage() {
               {LEGEND.map(({ lesson, text }) => (
                 <li key={lesson.id} className="grid items-center gap-x-5 gap-y-2 p-3 sm:grid-cols-[17rem_minmax(0,1fr)]">
                   {/* «список», а не клітинка сітки: у навчальному прикладі назва не обрізається */}
+                  {/* слово стану («Інша аудиторія» теж) пише сама клітинка — приклад його не дублює */}
                   <div className="flex min-w-0 flex-col">
-                    {lesson.kind === 'ROOM_CHANGED' ? (
-                      // клітинка розкладу пише лише нову аудиторію; у легенді назвемо стан, як і для інших прикладів
-                      <span aria-hidden="true" className="-mb-2.5 px-3.5 pt-3 text-meta font-semibold text-room">
-                        {LESSON_VIEW_KIND_LABEL[lesson.kind]}
-                      </span>
-                    ) : null}
                     <LessonCell lesson={lesson} perspective="group" variant="list" />
                   </div>
                   <p className="text-ui text-secondary">
@@ -124,6 +125,12 @@ export default function AboutPage() {
                 </li>
               ))}
             </ul>
+            <p className="max-w-prose text-ui text-secondary">
+              У списку замін трапляються ще два рядки розпорядження.{' '}
+              <span className="font-semibold text-primary">Вичитано</span> — години дисципліни закінчилися, пари більше не
+              буде. <span className="font-semibold text-primary">Обʼєднання підгруп</span> — викладач однієї підгрупи веде
+              пару для обох підгруп разом.
+            </p>
             <div className="flex flex-col gap-2 pt-2">
               <h3 className="flex items-center gap-2 text-heading font-semibold text-primary">
                 <ParityMark parity="NUMERATOR" className="text-secondary" />
@@ -162,35 +169,38 @@ export default function AboutPage() {
           </Block>
         </div>
 
-        <aside className="flex min-w-0 flex-col gap-6" aria-label="Telegram і вхід">
+        <aside className="flex min-w-0 flex-col gap-6" aria-label={telegram ? 'Telegram і вхід' : 'Вхід для викладачів'}>
           {/* на телефоні QR нічого не дає (сканувати нічим): лише кнопка, і одразу під заголовком */}
-          <section aria-labelledby="about-bot" className="flex flex-col gap-3">
-            <h2 id="about-bot" className="text-heading font-bold text-primary">
-              Telegram-бот {TELEGRAM_BOT_HANDLE}
-            </h2>
-            <a
-              href={TELEGRAM_BOT_URL}
-              target="_blank"
-              rel="noreferrer"
-              className={buttonClass({ variant: 'primary', className: 'self-start md:order-last' })}
-            >
-              <Send aria-hidden="true" className="size-4" />
-              Відкрити бота
-            </a>
-            <p className="text-ui text-secondary">
-              Розклад групи на сьогодні й завтра у два дотики, а групові чати отримують свої рядки розпорядження одразу
-              після публікації. Викладачам бот повідомляє про заміни, а відповісти можна однією кнопкою.
-            </p>
-            <QrPlate value={TELEGRAM_BOT_URL} size={152} label={`QR-код: бот ${TELEGRAM_BOT_HANDLE}`} className="self-start max-md:hidden" />
-          </section>
+          {telegram ? (
+            <section aria-labelledby="about-bot" className="flex flex-col gap-3">
+              <h2 id="about-bot" className="text-heading font-bold text-primary">
+                Telegram-бот {TELEGRAM_BOT_HANDLE}
+              </h2>
+              <a
+                href={TELEGRAM_BOT_URL}
+                target="_blank"
+                rel="noreferrer"
+                className={buttonClass({ variant: 'primary', className: 'self-start md:order-last' })}
+              >
+                <Send aria-hidden="true" className="size-4" />
+                Відкрити бота
+              </a>
+              <p className="text-ui text-secondary">
+                Розклад групи на сьогодні й завтра у два дотики, а групові чати отримують свої рядки розпорядження одразу
+                після публікації. Викладачам бот повідомляє про заміни, а відповісти можна однією кнопкою.
+              </p>
+              <QrPlate value={TELEGRAM_BOT_URL} size={152} label={`QR-код: бот ${TELEGRAM_BOT_HANDLE}`} className="self-start max-md:hidden" />
+            </section>
+          ) : null}
 
-          <section aria-labelledby="about-teachers" className="flex flex-col gap-3 border-t border-separator pt-6">
+          <section aria-labelledby="about-teachers" className={cn('flex flex-col gap-3', telegram && 'border-t border-separator pt-6')}>
             <h2 id="about-teachers" className="text-heading font-bold text-primary">
               Викладачам
             </h2>
             <p className="text-ui text-secondary">
               У кабінеті — ваш розклад, запити на заміну з підтвердженням в один дотик, відсутності й побажання до розкладу.
-              Обліковий запис створюється за запрошенням диспетчера.
+              {telegram ? null : ' Про нові заміни приходить лист на корпоративну пошту.'} Обліковий запис створюється за
+              запрошенням диспетчера.
             </p>
             <Link to={paths.login('/me')} className={buttonClass({ variant: 'secondary', className: 'self-start' })}>
               <LogIn aria-hidden="true" className="size-4" />

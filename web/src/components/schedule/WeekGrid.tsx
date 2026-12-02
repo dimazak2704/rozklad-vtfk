@@ -1,14 +1,16 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { IsoDate, ScheduleDto } from '@/api/types';
+import type { BellSlotDto, IsoDate, ScheduleDto } from '@/api/types';
 import { useNow } from '@/hooks/useNow';
 import { cn } from '@/lib/cn';
 import { formatDateRange, timeToMinutes, todayInKyiv } from '@/lib/date';
-import { capitalize, PARITY_LABEL, weekdayName, weekdayShort } from '@/lib/labels';
-import { lessonsByPair, pairRange, rowTimes, vacatedPairs, type Perspective } from '@/lib/schedule';
+import { capitalize, PARITY_LABEL, WEEKDAY_ACCUSATIVE, weekdayName, weekdayShort } from '@/lib/labels';
+import { lessonsByPair, pairRange, vacatedPairs, type Perspective, type ProvisionalState } from '@/lib/schedule';
 import { LessonCell } from './LessonCell';
-import { dayPractices, noteWithoutPractices } from './practice';
-import { PracticeBlock } from './PracticeBlock';
+import { nowPillShift } from './now-pill';
+import { blocksLabel, dayPractices, noteWithoutPractices } from './practice';
+import { PeriodBlock } from './PeriodBlock';
 import { VacatedSlot } from './VacatedSlot';
+import { weekTimes, type PairTime } from './week-times';
 
 export interface WeekGridProps {
   schedule: ScheduleDto;
@@ -20,7 +22,15 @@ export interface WeekGridProps {
   stickyTop?: string;
   /** Заняття, зміна в яких щойно прийшла наживо (`useArrivedChanges`). */
   arrived?: ReadonlySet<string>;
+  /** Заняття із заміною, що ще не остаточна (кабінет викладача): id → стан. */
+  provisional?: ReadonlyMap<string, ProvisionalState>;
+  /** Дзвінки за днями тижня (ISO 1..7, `bellsByWeekday`): у пʼятницю пари йдуть в інший час. */
+  bells?: ReadonlyMap<number, readonly BellSlotDto[]> | null;
   className?: string;
+}
+
+function weekdayAccusative(isoWeekday: number): string {
+  return WEEKDAY_ACCUSATIVE[isoWeekday] ?? '';
 }
 
 function clockLabel(minutes: number): string {
@@ -44,53 +54,48 @@ function AtNow({ fraction, className, children }: { fraction: number; className?
   );
 }
 
-/** Половина висоти пігулки «зараз» (20 px). */
-const PILL_REACH = 10;
-/** Рядок підпису вищий за самі цифри: зверху й знизу по ~3 px порожнього міжрядкового простору. */
-const CAPTION_LEADING = 3;
-
 /**
- * Номер пари, початок і кінець у колонці часу. Пігулка «зараз» стоїть тут же, на точній хвилині. Підпис,
- * який вона накрила б, на цей час тихо зникає (як в Apple Calendar): пігулка й так називає час, а читач
- * екрана підпис чує. Так пігулка ніколи не лягає на текст, хоч би якою високою була клітинка.
+ * Номер пари, початок і кінець у колонці часу. Пігулка «зараз» стоїть тут же, на точній хвилині, а якщо там
+ * підпис — зсувається над чи під нього: час пари, що йде зараз, лишається видно (штрих біля пігулки й далі
+ * показує точну хвилину). Так пігулка ніколи не лягає на текст, хоч би якою високою була клітинка.
  */
 function PairGutter({
   pair,
   time,
+  exceptions = [],
   current,
   now,
 }: {
   pair: number;
-  time: { startsAt: string; endsAt: string } | undefined;
+  time: PairTime | undefined;
+  /** Дні з іншим часом цієї пари — окремим підписом під основним: «Пт 12:20 / 13:20». */
+  exceptions?: ReadonlyArray<{ weekday: number; time: PairTime }>;
   current: boolean;
   now: { fraction: number; label: string } | null;
 }) {
   const pillRef = useRef<HTMLSpanElement>(null);
-  const startRef = useRef<HTMLSpanElement>(null);
-  const endRef = useRef<HTMLSpanElement>(null);
-  const [covered, setCovered] = useState({ start: false, end: false });
+  const labelsRef = useRef<HTMLSpanElement>(null);
+  const [shift, setShift] = useState(0);
   const fraction = now?.fraction ?? null;
 
   useLayoutEffect(() => {
     const pill = pillRef.current;
     const cell = pill?.closest('th');
     if (fraction === null || !pill || !(cell instanceof HTMLElement)) {
-      setCovered((prev) => (prev.start || prev.end ? { start: false, end: false } : prev));
+      setShift(0);
       return;
     }
     const measure = () => {
       const box = cell.getBoundingClientRect();
-      // jsdom і схована вкладка не мають розмірів — нічого не ховаємо
+      // jsdom і схована вкладка не мають розмірів — нічого не зсуваємо
       if (box.height === 0) return;
       const centre = box.top + fraction * box.height;
       const pillLeft = box.right - pill.offsetWidth - 4;
-      const hits = (el: HTMLElement | null) => {
-        if (!el) return false;
-        const r = el.getBoundingClientRect();
-        return r.right > pillLeft - 2 && r.bottom - CAPTION_LEADING > centre - PILL_REACH && r.top + CAPTION_LEADING < centre + PILL_REACH;
-      };
-      const next = { start: hits(startRef.current), end: hits(endRef.current) };
-      setCovered((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
+      const labels = [...(labelsRef.current?.children ?? [])]
+        .map((element) => element.getBoundingClientRect())
+        .filter((rect) => rect.height > 0 && rect.right > pillLeft - 2);
+      const next = Math.round(nowPillShift(centre, box, labels));
+      setShift((prev) => (prev === next ? prev : next));
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
@@ -101,31 +106,30 @@ function PairGutter({
 
   return (
     <>
-      <span className="flex flex-col">
+      <span ref={labelsRef} className="flex flex-col">
         <span className={cn('text-title leading-7 font-semibold figures', current ? 'text-accent' : 'text-primary')}>{pair}</span>
         {time ? (
           <>
-            <span
-              ref={startRef}
-              data-covered={covered.start || undefined}
-              className={cn(
-                'mt-1 text-caption figures transition-opacity duration-200',
-                current ? 'text-accent' : 'text-secondary',
-                covered.start && 'opacity-0',
-              )}
-            >
-              {time.startsAt}
-            </span>
-            <span
-              ref={endRef}
-              data-covered={covered.end || undefined}
-              className={cn('text-caption text-muted figures transition-opacity duration-200', covered.end && 'opacity-0')}
-            >
+            <span className={cn('mt-1 text-caption figures', current ? 'text-accent' : 'text-secondary')}>{time.startsAt}</span>
+            <span className="text-caption text-muted figures">
               <span className="sr-only">до </span>
               {time.endsAt}
             </span>
           </>
         ) : null}
+        {exceptions.map(({ weekday, time: other }) => (
+          <span key={weekday} data-weekday-time={weekday} className="mt-1.5 flex flex-col text-meta text-muted figures">
+            <span>
+              <span className="sr-only">{`у ${weekdayAccusative(weekday)} `}</span>
+              <span aria-hidden="true">{weekdayShort(weekday)} </span>
+              {other.startsAt}
+            </span>
+            <span>
+              <span className="sr-only">до </span>
+              {other.endsAt}
+            </span>
+          </span>
+        ))}
       </span>
       {now ? (
         <>
@@ -134,7 +138,9 @@ function PairGutter({
             <span className="absolute end-0 top-0 h-px w-1.5 -translate-y-1/2 bg-[var(--fill-now)] opacity-40" />
             <span
               ref={pillRef}
-              className="absolute end-1 top-0 flex h-5 -translate-y-1/2 items-center rounded-full bg-accent px-1.5 text-meta font-semibold text-on-accent figures"
+              data-shift={shift || undefined}
+              style={{ top: shift }}
+              className="absolute end-1 flex h-5 -translate-y-1/2 items-center rounded-full bg-accent px-1.5 text-meta font-semibold text-on-accent figures transition-[top] duration-200 motion-reduce:transition-none"
             >
               {now.label}
             </span>
@@ -148,19 +154,19 @@ function PairGutter({
 /**
  * Тижнева сітка (DESIGN.md, «Тижнева сітка») — справжня таблиця на одній панелі з горизонтальними лініями:
  * ліворуч колонка часу 88 px (номер пари, початок, кінець — кожне своїм рядком), дні — рівні колонки.
- * Сьогодні — тонована колонка й число в акцентній пігулці. «Зараз» — лінія 2 px через колонку сьогодні
- * на точній хвилині з крапкою ліворуч; пігулка з часом стоїть у колонці часу й не закриває заняття.
- * Лінія лежить під вмістом клітинки й через текст не йде (інакше заняття читалося б закресленим, тобто
- * скасованим): у зайнятій клітинці від неї лишається лише крапка на краю колонки. Від колонки часу
- * до сьогодні веде ледь помітна лінія 1 px — теж лише порожніми клітинками.
+ * Сьогодні — тонована колонка й число в акцентній пігулці. «Зараз» — як у денному списку: у перерві лінія
+ * 2 px через колонку сьогодні на межі рядків, а під час пари — смуга на лівому краї клітинки, що росте до
+ * пройденої частки, з крапкою на точній хвилині. Через текст заняття ніщо не йде (інакше воно читалося б
+ * закресленим, тобто скасованим). Пігулка з часом стоїть у колонці часу й не закриває заняття.
  * Рядки ростуть під вміст — нічого не обрізається.
  */
-export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(), at, stickyTop = '0px', arrived, className }: WeekGridProps) {
+export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(), at, stickyTop = '0px', arrived, provisional, bells, className }: WeekGridProps) {
   const days = schedule.days;
-  // керівник практики бачить її окремим рядком над парами; група на практиці — у клітинці замість пар
+  // керівник бачить свої блоки (практика, НС) окремим рядком над парами; група — у клітинці замість пар
   const supervisedRow = perspective === 'teacher' && days.some((day) => dayPractices(day, perspective).length > 0);
   const range = useMemo(() => pairRange(days, { withVacated: true }), [days]);
-  const times = useMemo(() => rowTimes(days), [days]);
+  // колонка часу — найчастіший час пари; дні з іншими дзвінками (пʼятниця) — підписом під ним і власним часом у «зараз»
+  const { rows: times, byDay: dayTimes, exceptions } = useMemo(() => weekTimes(days, bells), [days, bells]);
   const byDay = useMemo(() => days.map((day) => lessonsByPair(day.lessons)), [days]);
   // пари, які звільнило перенесення: «Пари не буде», а не порожня клітинка
   const vacatedByDay = useMemo(() => days.map((day) => vacatedPairs(day.lessons)), [days]);
@@ -181,13 +187,14 @@ export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(
   const pairs = Array.from({ length: range.last - range.first + 1 }, (_, i) => range.first + i);
   const liveDayIndex = days.findIndex((day) => day.date === liveDate);
   const liveDay = liveDayIndex >= 0 ? days[liveDayIndex] : undefined;
+  const liveTimes = liveDayIndex >= 0 ? dayTimes[liveDayIndex] : undefined;
 
   // рядок і місце лінії «зараз»: усередині пари — частка її тривалості; у перерві — верхній край наступної пари
   let nowRow: number | null = null;
   let nowTop = 0;
   if (liveDay?.studyDay) {
     for (const pair of pairs) {
-      const time = times.get(pair);
+      const time = liveTimes?.get(pair);
       if (!time) continue;
       const start = timeToMinutes(time.startsAt);
       const end = timeToMinutes(time.endsAt);
@@ -267,11 +274,11 @@ export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(
           {supervisedRow ? (
             <tr>
               <th scope="row" className="sticky left-0 z-[5] border-b border-separator bg-surface px-4 py-3 text-start align-top font-normal">
-                <span className="text-caption text-secondary">Практика</span>
+                <span className="text-caption text-secondary">{blocksLabel(days.flatMap((day) => dayPractices(day, perspective)), perspective)}</span>
               </th>
               {days.map((day) => (
                 <td key={day.date} className="border-b border-separator bg-surface px-3.5 py-3 align-top">
-                  <PracticeBlock practices={dayPractices(day, perspective)} perspective={perspective} />
+                  <PeriodBlock practices={dayPractices(day, perspective)} perspective={perspective} />
                 </td>
               ))}
             </tr>
@@ -279,7 +286,6 @@ export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(
           {pairs.map((pair, rowIndex) => {
             const time = times.get(pair);
             const lastRow = rowIndex === pairs.length - 1;
-            const rowEnd = time ? timeToMinutes(time.endsAt) : null;
             const currentRow = nowRow === pair && nowTop > 0;
             const line = nowRow === pair;
             return (
@@ -298,6 +304,7 @@ export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(
                   <PairGutter
                     pair={pair}
                     time={time}
+                    exceptions={exceptions.get(pair)}
                     current={currentRow}
                     now={line ? { fraction: nowTop, label: clockLabel(nowMinutes) } : null}
                   />
@@ -313,7 +320,7 @@ export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(
                     return pair === range.first ? (
                       <td key={day.date} rowSpan={pairs.length} className="hatch bg-block-subtle px-3.5 py-4 text-center align-middle">
                         {practices.length > 0 ? (
-                          <PracticeBlock practices={practices} perspective={perspective} className="rounded-tag bg-surface px-3 py-2.5" />
+                          <PeriodBlock practices={practices} perspective={perspective} className="rounded-tag bg-surface px-3 py-2.5" />
                         ) : null}
                         {note || practices.length === 0 ? (
                           <span className={cn('inline-block rounded-tag bg-surface px-2 py-1 text-caption text-secondary', practices.length > 0 && 'mt-2')}>
@@ -323,24 +330,22 @@ export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(
                       </td>
                     ) : null;
                   }
-                  const past = isLiveDay && rowEnd !== null && nowMinutes >= rowEnd;
+                  const dayTime = dayTimes[dayIndex]?.get(pair);
+                  const past = isLiveDay && dayTime !== undefined && nowMinutes >= timeToMinutes(dayTime.endsAt);
                   const cellBg = isToday ? 'bg-today-wash' : 'bg-surface';
-                  // лінія «зараз» — лише в колонці сьогодні (2 px); у днях до неї вона ховалася б під заняттями
-                  // й виринала уривками над порожніми клітинками, тож час біля неї показує пігулка в колонці часу
-                  const nowRule = line && isLiveDay ? 'strong' : null;
+                  // «зараз» — лише в колонці сьогодні; у днях до неї лінія ховалася б під заняттями й виринала
+                  // уривками над порожніми клітинками, тож час біля неї показує пігулка в колонці часу.
+                  // Як у денному списку: у перерві — лінія 2 px на межі рядків (там тексту немає), а під час пари —
+                  // смуга на лівому краї клітинки, що росте зверху до пройденої частки. Горизонтальна лінія під
+                  // заняттям ховалася б під карткою (лишалася б «сирітська» крапка), а поверх — читалась би закресленням.
+                  const nowHere = line && isLiveDay;
+                  const nowBreak = nowHere && nowTop === 0;
+                  const nowPair = nowHere && nowTop > 0;
                   return (
                     <td key={day.date} className={cn('relative h-px p-0 align-top', !lastRow && 'border-b border-separator', cellBg)}>
-                      {/* лінія йде першою й без z-index: вміст клітинки (з тим самим тлом) малюється поверх неї */}
-                      {nowRule ? (
-                        // у перерві лінія лежить на межі рядків, де тексту немає, — тож поверх
-                        <AtNow fraction={nowTop} className={cn(nowTop === 0 && 'z-[1]')}>
-                          <span
-                            data-now-line={nowRule}
-                            className={cn(
-                              'absolute inset-x-0 top-0 -translate-y-1/2 bg-[var(--fill-now)]',
-                              'h-0.5',
-                            )}
-                          />
+                      {nowBreak ? (
+                        <AtNow fraction={0} className="z-[1]">
+                          <span data-now-line="strong" className="absolute inset-x-0 top-0 h-0.5 -translate-y-1/2 bg-[var(--fill-now)]" />
                         </AtNow>
                       ) : null}
                       {lessons.length === 0 ? (
@@ -371,7 +376,8 @@ export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(
                                   now={current}
                                   past={lessonPast}
                                   arrived={arrived?.has(lesson.id)}
-                                  showTime={Boolean(time && (time.startsAt !== lesson.startsAt || time.endsAt !== lesson.endsAt))}
+                                  provisional={provisional?.get(lesson.id)}
+                                  showTime={Boolean(dayTime && (dayTime.startsAt !== lesson.startsAt || dayTime.endsAt !== lesson.endsAt))}
                                   className="flex-1"
                                 />
                               </Fragment>
@@ -379,8 +385,19 @@ export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(
                           })}
                         </div>
                       )}
-                      {/* крапка 8 px на лівому краї колонки сьогодні: початок лінії, видна й над зайнятою клітинкою */}
-                      {nowRule === 'strong' ? (
+                      {/* пара йде: смуга 2 px на лівому краї клітинки заповнюється акцентом — повз текст заняття;
+                          росте лише transform (scaleY від верху, 1 с лінійно) */}
+                      {nowPair ? (
+                        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 start-0 z-[1] w-0.5 -translate-x-1/2 rtl:translate-x-1/2">
+                          <span
+                            data-now-progress=""
+                            className="absolute inset-0 origin-top rounded-full bg-[var(--fill-now)] transition-transform duration-1000 ease-linear"
+                            style={{ transform: `scaleY(${Math.max(0.04, nowTop)})` }}
+                          />
+                        </span>
+                      ) : null}
+                      {/* крапка 8 px на лівому краї колонки сьогодні: «зараз» на точній хвилині, кінець смуги */}
+                      {nowHere ? (
                         <AtNow fraction={nowTop} className="z-[1]">
                           <span
                             // нова пара — новий ключ: ореол крапки розходиться двічі й затихає

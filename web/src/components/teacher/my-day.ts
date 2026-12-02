@@ -1,5 +1,6 @@
 /** Мій день як речення: що я веду і коли наступна пара. Чиста логіка без React — для тестів. */
 import type { BellSlotDto, ChangeDto, DayDto, IsoDate, LessonView } from '@/api/types';
+import type { ProvisionalState } from '@/lib/schedule';
 import {
   addDays,
   compareIsoDates,
@@ -46,7 +47,10 @@ export function nextOwnDay(days: readonly DayDto[], today: IsoDate, teacherId: s
 export function nextDaySentence(days: readonly DayDto[], today: IsoDate, teacherId: string): string | null {
   const next = nextOwnDay(days, today, teacherId);
   if (!next) return null;
-  const fact = `перша о ${next.first.startsAt} — ${lessonPhrase(next.first)}`;
+  // пара із заміни без дзвінків дня — номером пари, а не «о null»
+  const fact = next.first.startsAt
+    ? `перша о ${next.first.startsAt} — ${lessonPhrase(next.first)}`
+    : `перша — ${next.first.pair}\u00a0пара, ${lessonPhrase(next.first)}`;
   if (relativeDayLabel(next.day.date, today) === 'Завтра') return endSentence(`Завтра ${fact}`);
   const when = `У ${WEEKDAY_ACCUSATIVE[isoWeekday(next.day.date)] ?? ''}, ${formatDayMonth(next.day.date)}, ${fact}`;
   const tomorrow = addDays(today, 1);
@@ -71,14 +75,25 @@ function pairOver(pair: number, clock: DayClock): boolean {
  * не має вказувати на пару, яка минула.
  */
 export function nextRequest(changes: readonly ChangeDto[], today: IsoDate, clock?: DayClock): ChangeDto | null {
-  const open = changes.filter(
-    (c) =>
-      c.status === 'PENDING_CONFIRMATION' &&
-      !c.supersededBy &&
-      compareIsoDates(c.date, today) >= 0 &&
-      !(clock && c.date === today && pairOver(c.pairTo, clock)),
-  );
+  const open = changes.filter((c) => isOpenRequest(c, today, clock) && compareIsoDates(c.date, today) >= 0);
   return open.sort((a, b) => compareIsoDates(a.date, b.date) || a.pairFrom - b.pairFrom)[0] ?? null;
+}
+
+/** Запит (CONFIRM), що ще чекає моєї відповіді й не про пару, яка сьогодні вже скінчилася. */
+function isOpenRequest(change: ChangeDto, today: IsoDate, clock?: DayClock): boolean {
+  return (
+    change.status === 'PENDING_CONFIRMATION' &&
+    !change.supersededBy &&
+    !(clock && change.date === today && pairOver(change.pairTo, clock))
+  );
+}
+
+/**
+ * Сьогоднішні запити на заміну, що ще чекають моєї відповіді, на пари, які ще не скінчилися. Такої пари ще немає
+ * в моєму розкладі, але вести її, можливо, мені: «зараз» не каже «Це остання пара» чи «На сьогодні все», доки вона попереду.
+ */
+export function pendingRequests(changes: readonly ChangeDto[], today: IsoDate, clock?: DayClock): ChangeDto[] {
+  return changes.filter((c) => c.date === today && isOpenRequest(c, today, clock)).sort((a, b) => a.pairFrom - b.pairFrom);
 }
 
 /**
@@ -88,8 +103,18 @@ export function nextRequest(changes: readonly ChangeDto[], today: IsoDate, clock
  */
 export function confirmedAssignments(changes: readonly ChangeDto[], date: IsoDate): ChangeDto[] {
   return changes
-    .filter((c) => c.date === date && c.status === 'CONFIRMED' && !c.supersededBy && c.teacherAnswer !== 'DECLINE')
+    .filter((c) => c.date === date && c.status === 'CONFIRMED' && !c.supersededBy && c.teacherAnswer !== 'DECLINE' && !keepsOwnPair(c))
     .sort((a, b) => a.pairFrom - b.pairFrom);
+}
+
+/**
+ * Зміна моєї ж пари, а не нова пара: інша аудиторія, інша дисципліна чи перестановка, де викладач лишається тим самим
+ * (або нового не вказано), і скасування. Така пара вже стоїть у моєму розкладі — другою клітинкою «Заміна» вона не стає.
+ */
+function keepsOwnPair(change: ChangeDto): boolean {
+  if (change.kind === 'CANCEL' || change.kind === 'DISCIPLINE_FINISHED') return true;
+  const was = change.original.teacher;
+  return was !== null && (change.new.teacher === null || change.new.teacher.id === was.id);
 }
 
 /** Пари, які займають заміни (BLOCK/ADDITIONAL — кілька поспіль). */
@@ -99,9 +124,24 @@ export function assignmentPairs(assignments: readonly ChangeDto[]): number[] {
 
 /** «заміна: СТП, 4КІ1, ауд. 14» — пара із заміни так само, як власна пара в реченні «зараз». */
 export function assignmentPhrase(change: ChangeDto): string {
+  return `заміна: ${changeParts(change)}`;
+}
+
+/** «СТП, 4КІ1, ауд. 14» — що саме вестиму за заміною: нова дисципліна й аудиторія, а якщо їх не міняли — давні. */
+function changeParts(change: ChangeDto): string {
   const discipline = (change.new.discipline ?? change.original.discipline)?.shortName;
   const room = roomLabel((change.new.room ?? change.original.room)?.name);
-  return `заміна: ${[discipline, change.group.code, room].filter(Boolean).join(', ')}`;
+  return [discipline, change.group.code, room].filter(Boolean).join(', ');
+}
+
+/** «запит на заміну: СТП, 4КІ2 — чекає вашої відповіді» — пара з запиту, коли «зараз» саме про неї. */
+export function requestPhrase(change: ChangeDto): string {
+  return `запит на заміну: ${changeParts(change)}\u00a0— чекає вашої відповіді`;
+}
+
+/** «Ще чекає вашої відповіді запит на заміну — 3 пара: СТП, 4КІ2.» — запит на пізнішу пару сьогодні. */
+export function laterRequestSentence(change: ChangeDto): string {
+  return `Ще чекає вашої відповіді запит на заміну\u00a0— ${change.pairFrom}\u00a0пара: ${changeParts(change)}.`;
 }
 
 /**
@@ -130,4 +170,86 @@ export function withRequest(
   }
   if (ownDate && compareIsoDates(request.date, ownDate) > 0) return next;
   return [next, `Є запит на заміну на ${formatWeekdayDateAfterNa(request.date)}\u00a0— ${pair}.`].filter(Boolean).join(' ');
+}
+
+/** Префікс id заняття, яке `assignmentLessons` будує з ще не опублікованої заміни. */
+const ASSIGNED_PREFIX = 'assigned-';
+
+/** Вид заняття, яким заміна стоятиме в розкладі після публікації. */
+function assignedKind(change: ChangeDto): LessonView['kind'] {
+  if (change.kind === 'ADDITIONAL') return 'ADDITIONAL';
+  if (change.kind === 'BLOCK') return 'BLOCK';
+  return 'SUBSTITUTED';
+}
+
+/**
+ * Заняття з підтвердженої, але ще не опублікованої заміни — так, як його покаже розклад після публікації:
+ * «Заміна», закреслене «замість кого», група й аудиторія. BLOCK — одне заняття на кілька пар, решта — по одному на пару.
+ * Час — з дзвінків дня; без них — null (клітинка покаже пару без часу).
+ */
+export function assignmentLessons(change: ChangeDto, bells?: readonly BellSlotDto[]): LessonView[] {
+  const discipline = change.new.discipline ?? change.original.discipline;
+  if (!discipline) return [];
+  const block = change.kind === 'BLOCK';
+  const pairs = block ? [change.pairFrom] : assignmentPairs([change]);
+  return pairs.map((pair) => {
+    const last = block ? change.pairTo : pair;
+    return {
+      id: `${ASSIGNED_PREFIX}${change.id}-${pair}`,
+      pair,
+      startsAt: bells?.find((slot) => slot.pair === pair)?.startsAt ?? null,
+      endsAt: bells?.find((slot) => slot.pair === last)?.endsAt ?? null,
+      discipline,
+      teacher: change.new.teacher,
+      room: change.new.room ?? change.original.room,
+      group: change.group,
+      subgroup: change.subgroup,
+      kind: assignedKind(change),
+      online: false,
+      original: { discipline: change.original.discipline, teacher: change.original.teacher, room: change.original.room, pair: null },
+      reasonText: change.printedReason,
+      changeId: change.id,
+    };
+  });
+}
+
+/**
+ * Мій розклад разом із підтвердженими замінами, яких ще немає в опублікованому розпорядженні (`confirmedAssignments`).
+ * Одне правило для всього кабінету: що «зараз» називає моєю парою, те стоїть і в сітці, і в денному списку, і в
+ * переліку пар, які зачепить відсутність (DOMAIN §7: «lessons the teacher was to take over by a not yet published
+ * change»). Заміна, що вже є серед занять дня (той самий `changeId`), не дублюється.
+ */
+export function withAssignments<T extends { days: DayDto[] }>(
+  schedule: T,
+  changes: readonly ChangeDto[],
+  bellsByDate: ReadonlyMap<IsoDate, readonly BellSlotDto[]> = new Map(),
+): T {
+  let touched = false;
+  const days = schedule.days.map((day) => {
+    const known = new Set(day.lessons.map((lesson) => lesson.changeId).filter(Boolean));
+    const extra = confirmedAssignments(changes, day.date)
+      .filter((change) => !known.has(change.id))
+      .flatMap((change) => assignmentLessons(change, bellsByDate.get(day.date)));
+    if (extra.length === 0) return day;
+    touched = true;
+    return { ...day, lessons: [...day.lessons, ...extra].sort((a, b) => a.pair - b.pair || a.subgroup - b.subgroup) };
+  });
+  return touched ? { ...schedule, days } : schedule;
+}
+
+/**
+ * Пари моєї сітки, що ще не остаточні: заміна, яку я погодив, але розпорядження з нею ще не опубліковане
+ * (`withAssignments` додає її як `assigned-…`), і пара із запиту, що ще чекає моєї відповіді. Клітинка
+ * показує їх пунктиром, а не тлом опублікованої заміни. Ключ — id заняття.
+ */
+export function provisionalLessons(days: readonly DayDto[], changes: readonly ChangeDto[]): ReadonlyMap<string, ProvisionalState> {
+  const waiting = new Set(changes.filter((c) => c.status === 'PENDING_CONFIRMATION' && !c.supersededBy).map((c) => c.id));
+  const result = new Map<string, ProvisionalState>();
+  for (const day of days) {
+    for (const lesson of day.lessons) {
+      if (lesson.changeId && waiting.has(lesson.changeId)) result.set(lesson.id, 'pending');
+      else if (lesson.id.startsWith(ASSIGNED_PREFIX)) result.set(lesson.id, 'unpublished');
+    }
+  }
+  return result;
 }

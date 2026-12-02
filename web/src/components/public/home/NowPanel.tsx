@@ -12,6 +12,7 @@ import { compareIsoDates, formatLongDate, formatWeekdayDate, formatWeekdayDateAf
 import { capitalize, LESSON_VIEW_KIND_LABEL } from '@/lib/labels';
 import { LESSON_TONE, roomLabel } from '@/lib/schedule';
 import type { ScheduleTarget } from '@/stores/favorites';
+import { GroupHint } from '../GroupHint';
 import { useStalled } from '../useStalled';
 import { groupFocusPlan } from './group-focus';
 import { nowPanelRange } from './now-range';
@@ -72,15 +73,17 @@ function HeroSkeleton({ dateLine, withFocus, className }: { dateLine?: ReactNode
   );
 }
 
-/** Група одним посиланням у реченні героя. */
+/** Група одним посиланням у реченні героя; при наведенні — куди веде й повна назва групи. */
 function GroupLink({ group }: { group: ScheduleTarget }) {
   return (
-    <Link
-      to={group.url}
-      className="rounded-tag font-[650] text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-    >
-      <span className="u-line">{group.label}</span>
-    </Link>
+    <GroupHint code={group.label}>
+      <Link
+        to={group.url}
+        className="rounded-tag font-[650] text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+      >
+        <span className="u-line">{group.label}</span>
+      </Link>
+    </GroupHint>
   );
 }
 
@@ -127,7 +130,7 @@ function GroupFocus({ group, lessons, when }: { group: ScheduleTarget; lessons: 
         const repeated = index > 0 && lessons[index - 1]?.discipline.id === lesson.discipline.id;
         return (
           <Fragment key={lesson.id}>
-            {repeated ? null : <p className="text-heading font-bold text-balance text-primary">{name}</p>}
+            {repeated ? null : <p className="text-heading font-bold text-balance wrap-break-word text-primary">{name}</p>}
             <p className="text-ui text-secondary">{placeLine(lesson)}</p>
           </Fragment>
         );
@@ -268,7 +271,7 @@ export function NowPanel({ className }: { className?: string }) {
   // після пар чи у вихідний — коли наступного разу: «Завтра перша о 09:40 — ЕУ, ауд. 22»
   let afterDay: string | undefined;
   if (nextDay) {
-    const when = relativeDayLabel(nextDay, data.today) ?? capitalize(formatWeekdayDateAfterNa(nextDay).replace(/,.*$/, ''));
+    const when = relativeDayLabel(nextDay, data.today) ?? capitalize(formatWeekdayDateAfterNa(nextDay).split(',')[0] ?? '');
     const first = firstLesson(groupNextDay);
     if (group && first?.startsAt) {
       afterDay = `${when === 'Завтра' ? 'Завтра' : `У ${when.toLocaleLowerCase('uk')}`} у ${group.label} перша о ${first.startsAt} — ${lessonLine(first)}.`;

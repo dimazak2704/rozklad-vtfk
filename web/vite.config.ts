@@ -4,14 +4,24 @@ import { resolve } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin, type Rollup } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { offlineShellPlugin } from './src/api/offline-shell-plugin.ts';
 import { isCachedPageNavigation } from './src/api/page-cache-route.ts';
 import { isCachedPublicApiRequest, PUBLIC_API_CACHE } from './src/api/public-api-cache.ts';
 import { savedCopyPlugin } from './src/api/saved-copy-plugin.ts';
+import { BOOT_PAGES, pathPattern } from './src/app/boot-routes.ts';
+import { deferBoot, type BootRoute } from './src/app/boot.ts';
 
 const DAY_SECONDS = 24 * 60 * 60;
+/** Бібліотеки, без яких не відкривається жодна сторінка (окрема частина коду `framework`). */
+const FRAMEWORK_MODULES =
+  /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|@tanstack[\\/](query-core|react-query)|zustand|clsx|tailwind-merge|use-sync-external-store)[\\/]/;
+/** Модулі застосунку (без стилів) і вхідний модуль: для частин коду `shell` і `public`. */
+const SOURCE_MODULE = /[\\/]src[\\/].+\.(ts|tsx)$/;
+const ENTRY_MODULE = /[\\/]src[\\/]main\.tsx$/;
+/** Публічні сторінки, що відкриваються першими найчастіше: головна, розклади й заміни. */
+const PUBLIC_PAGES = /[\\/]src[\\/]pages[\\/]public[\\/](Home|GroupSchedule|TeacherSchedule|RoomSchedule|Changes)Page\.tsx$/;
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 /** Вхід збірки для стилів сторінки входу auth (/brand/auth.css). */
 const AUTH_CSS_ENTRY = 'brand-auth';
@@ -26,8 +36,9 @@ const AUTH_CSS_ENTRY = 'brand-auth';
 function pwa(): Plugin[] {
   return VitePWA({
     registerType: 'autoUpdate',
-    // окремий скрипт, а не вбудований: CSP у nginx дозволяє лише скрипти з того ж походження
-    injectRegister: 'script-defer',
+    // реєструє main.tsx, коли перша сторінка вже показана (src/app/service-worker.ts): інакше заздалегідь кешування
+    // оболонки ділило б мережу з кодом і даними першої сторінки
+    injectRegister: false,
     devOptions: { enabled: false },
     includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
     manifest: {
@@ -57,8 +68,13 @@ function pwa(): Plugin[] {
     workbox: {
       // заздалегідь — лише код оболонки; HTML не тут: збережений index.html після оновлення сайту посилався б
       // на частини коду, яких на сервері вже немає. Сторінки — NetworkFirst нижче (rozklad-pages).
-      // Поліфіл modulepreload — окремий шматок, бо його ділять index.html і login/silent.html
-      globPatterns: ['assets/index-*.{js,css}', 'assets/modulepreload-polyfill-*.js', 'favicon.svg'],
+      // Поліфіл modulepreload — окремий шматок, бо його ділять index.html і login/silent.html.
+      // Бібліотеки, помічники й іконки оболонки — окремі частини (codeSplitting нижче), тож беремо й їх
+      globPatterns: [
+        'assets/{index,framework,lib,icons,rolldown-runtime}-*.{js,css}',
+        'assets/modulepreload-polyfill-*.js',
+        'favicon.svg',
+      ],
       // без navigateFallback: збережений index.html після оновлення сайту посилався б на частини коду,
       // яких на сервері вже немає (порожня сторінка). Переходи — NetworkFirst нижче, оболонка лише офлайн.
       navigateFallback: undefined,
@@ -129,6 +145,55 @@ function dropMockServiceWorker(): Plugin {
   };
 }
 
+/**
+ * Код і стилі застосунку в index.html не блокують перше малювання й не вантажаться до нього: збірка замінює
+ * їхні посилання списком `#rozklad-boot`, а вбудований скрипт старту додає їх наступним кадром після того, як
+ * браузер намалював статичну оболонку (src/app/boot.ts). До списку йде й код публічних сторінок (BOOT_PAGES):
+ * він вантажиться паралельно з кодом застосунку, а не після нього. Сторінку тихого оновлення входу
+ * (login/silent.html) не чіпаємо.
+ */
+function deferredBoot(api: string): Plugin {
+  return {
+    name: 'rozklad:deferred-boot',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler: (html, { path, bundle }) => (path === '/index.html' ? deferBoot(html, { api, routes: bootRoutes(bundle) }) : html),
+    },
+  };
+}
+
+/** Код і стилі кожної сторінки з BOOT_PAGES, крім того, що вже вантажить вхідний модуль. */
+function bootRoutes(bundle: Rollup.OutputBundle | undefined): BootRoute[] {
+  if (!bundle) return [];
+  const chunks = Object.values(bundle).filter((item): item is Rollup.OutputChunk => item.type === 'chunk');
+  const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
+  const closure = (start: Rollup.OutputChunk): Set<string> => {
+    const seen = new Set<string>();
+    const visit = (chunk: Rollup.OutputChunk | undefined) => {
+      if (!chunk || seen.has(chunk.fileName)) return;
+      seen.add(chunk.fileName);
+      for (const file of chunk.imports) visit(byFile.get(file));
+    };
+    visit(start);
+    return seen;
+  };
+  const entry = chunks.find((chunk) => chunk.isEntry && chunk.name === 'index');
+  if (!entry) throw new Error('Збірка: не знайдено вхідний модуль index');
+  const initial = closure(entry);
+  return BOOT_PAGES.map(({ path, page }) => {
+    const target = resolve(rootDir, page);
+    // сторінка — окрема частина коду або модуль у спільній (codeSplitting нижче)
+    const chunk =
+      chunks.find((item) => item.facadeModuleId && resolve(item.facadeModuleId) === target) ??
+      chunks.find((item) => item.moduleIds.some((id) => resolve(id) === target));
+    if (!chunk) throw new Error(`Збірка: не знайдено частину коду сторінки ${page}`);
+    const files = [...closure(chunk)].filter((file) => !initial.has(file));
+    const styles = files.flatMap((file) => [...(byFile.get(file)?.viteMetadata?.importedCss ?? [])]);
+    return { match: pathPattern(path), modules: files.map((file) => `/${file}`), styles: styles.map((file) => `/${file}`) };
+  });
+}
+
 // Dev-сервер на 5180 (5173 зайнятий іншим проєктом), /api проксіюємо на gateway.
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -144,7 +209,7 @@ export default defineConfig(({ mode }) => {
   };
 
   return {
-    plugins: [react(), tailwindcss(), dropMockServiceWorker(), ...pwa()],
+    plugins: [react(), tailwindcss(), dropMockServiceWorker(), deferredBoot(env.VITE_API_BASE || '/api'), ...pwa()],
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
     },
@@ -171,6 +236,51 @@ export default defineConfig(({ mode }) => {
           [AUTH_CSS_ENTRY]: resolve(rootDir, 'src/styles/auth-page.css'),
         },
         output: {
+          codeSplitting: {
+            groups: [
+              {
+                // React, роутер і кеш запитів потрібні кожній сторінці й змінюються рідко: одна частина коду
+                // замість кількох дрібних, що їх інакше автоматичне розбиття розкидало б між сторінками
+                name: 'framework',
+                test: FRAMEWORK_MODULES,
+                priority: 20,
+              },
+              {
+                // дрібні спільні помічники й іконки — по одній частині: автоматичне розбиття робило з них
+                // десятки файлів по 0,2–1 КБ, і сторінка вантажила їх окремими запитами (на HTTP/1.1 — по шість
+                // за раз). Ціна — кілька кілобайтів коду, якого конкретній сторінці не треба
+                name: 'lib',
+                test: /[\\/]src[\\/](lib|hooks|stores)[\\/]/,
+                // лише ті, що потрібні на старті: помічники панелі диспетчера (журнал скасування, форми) і все,
+                // що вони тягнуть за собою (API довідників), лишаються в її частинах коду
+                tags: ['$initial'],
+                priority: 10,
+              },
+              {
+                name: 'icons',
+                test: /[\\/]lucide-react[\\/]/,
+                priority: 9,
+              },
+              {
+                // код оболонки (шапка, підвал, хости вікон), без якого не стартує жодна сторінка: лишається у
+                // своїй частині, а не переїжджає в `public` нижче — інакше кожна сторінка, і кабінет теж, тягнула б
+                // на старті код публічних сторінок
+                name: 'shell',
+                test: (id: string) => SOURCE_MODULE.test(id) && !ENTRY_MODULE.test(id),
+                tags: ['$initial'],
+                priority: 2,
+              },
+              {
+                // розклад, головна й заміни разом з усім, що вони імпортують статично, — однією частиною коду:
+                // окремо це три-чотири десятки файлів по 1–4 КБ, а на HTTP/1.1 браузер вантажить їх по шість
+                // за раз, і кожен коштує ще одного кола до сервера. Ціна — кілька десятків кілобайтів коду
+                // сусідніх публічних сторінок. Ліниві частини (шторка, QR, меню користувача) лишаються лінивими
+                name: 'public',
+                test: PUBLIC_PAGES,
+                priority: 1,
+              },
+            ],
+          },
           assetFileNames: (asset) =>
             asset.names.includes(`${AUTH_CSS_ENTRY}.css`) ? 'brand/auth.css' : 'assets/[name]-[hash][extname]',
         },
@@ -186,6 +296,15 @@ export default defineConfig(({ mode }) => {
       restoreMocks: true,
       unstubGlobals: true,
       unstubEnvs: true,
+      // npm run test:coverage → coverage/lcov.info (SonarCloud у CI) і підсумок у консолі.
+      // Лічимо лише код застосунку: без тестів, мок-API, тестових утиліт і dev-сторінки kitchen-sink
+      coverage: {
+        provider: 'v8',
+        include: ['src/**/*.{ts,tsx}'],
+        exclude: ['src/**/*.test.{ts,tsx}', 'src/test/**', 'src/mocks/**', 'src/pages/dev/**', 'src/**/*.d.ts'],
+        reporter: ['text-summary', 'lcov'],
+        reportsDirectory: 'coverage',
+      },
     },
   };
 });

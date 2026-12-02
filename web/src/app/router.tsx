@@ -3,13 +3,26 @@ import { RoleGate } from '@/auth/RoleGate';
 import { PublicLayout } from '@/layouts/PublicLayout';
 import { RootLayout } from '@/layouts/RootLayout';
 import { RouteErrorPage } from '@/pages/system/RouteErrorPage';
+import { FeatureGate } from './FeatureGate';
 import { routesFor, type AppRoute } from './routes';
 
 /** Запис реєстру → маршрут React Router з лінивим завантаженням сторінки. */
 function toRouteObject(route: AppRoute): RouteObject {
   const lazy = async () => {
     const module = await route.page();
-    return { Component: module.default };
+    const { feature } = route;
+    if (!feature) return { Component: module.default };
+    const Page = module.default;
+    // сторінка лише з можливістю сервера (бот): без неї — «Такої сторінки немає» у своєму макеті
+    return {
+      Component: function FeaturePage() {
+        return (
+          <FeatureGate feature={feature}>
+            <Page />
+          </FeatureGate>
+        );
+      },
+    };
   };
   const handle = { title: route.title, id: route.id };
   if (route.path === '/') return { index: true, handle, lazy };
@@ -93,3 +106,19 @@ export const routeTree: RouteObject[] = [
 ];
 
 export const router = createBrowserRouter(routeTree);
+
+/**
+ * Чекає, доки роутер завантажить код першої сторінки (ліниві маршрути) і буде готовий її показати. До того
+ * на екрані лишається статична оболонка з index.html: якби React почав рендер раніше, він замінив би її
+ * порожнім силуетом (hydrateFallbackElement), і людина бачила б мигання «шапка — порожньо — сторінка».
+ */
+export function whenRouterReady(target: Pick<typeof router, 'state' | 'subscribe'> = router): Promise<void> {
+  if (target.state.initialized) return Promise.resolve();
+  return new Promise((resolve) => {
+    const unsubscribe = target.subscribe((state) => {
+      if (!state.initialized) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}

@@ -6,7 +6,7 @@ import { qk } from './queryKeys';
 import { fetchAllDisciplines, useVersionMetrics } from './timetable';
 import type { DisciplineDto, MetricsDto, TimetableVersionDto } from './types';
 
-vi.mock('@/auth/userManager', () => ({ getAccessToken: () => Promise.resolve(null) }));
+vi.mock('@/auth/session', () => ({ getAccessToken: () => Promise.resolve(null) }));
 
 const METRICS: MetricsDto = { groupWindows: 1, teacherWindows: 2, brokenDays: 3, latePairs: 4, maxPairsPerDay: 4, perGroup: [] };
 

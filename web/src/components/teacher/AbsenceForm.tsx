@@ -1,33 +1,21 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CircleExclamationPoint, Send } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type BaseSyntheticEvent } from 'react';
-import { DayPicker, type DateRange } from 'react-day-picker';
-import { uk } from 'react-day-picker/locale/uk';
 import { Controller, useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { isApiError } from '@/api/errors';
 import { useCreateAbsence, useMySchedule } from '@/api/me';
-import type { DayDto, IsoDate, LessonView, Uuid } from '@/api/types';
-import { Button, Checkbox, Field, RadioGroup, Textarea, notify } from '@/components/ui';
-import { cn } from '@/lib/cn';
-import {
-  addDays,
-  compareIsoDates,
-  diffDays,
-  formatDateRange,
-  formatShortWeekdayDate,
-  formatWeekdayDate,
-  isIsoDate,
-  isoFromLocalDate,
-  isWeekend,
-  localDateFromIso,
-  nearestStudyDay,
-} from '@/lib/date';
-import { ABSENCE_REASON_LABEL, countLabel, PAIR_FORMS_ACC } from '@/lib/labels';
-import { DAY_PICKER_CLASSES } from '../public/schedule/day-picker-classes';
-import { absenceSchema, ALL_PAIRS, COMMENT_MAX, REASONS, toAbsenceRequest, type AbsenceFormValues } from './absence-schema';
+import type { IsoDate, Uuid } from '@/api/types';
+import { Button, Checkbox, RadioGroup, notify } from '@/components/ui';
+import { compareIsoDates, diffDays, formatDateRange, isIsoDate, nearestStudyDay } from '@/lib/date';
+import { ABSENCE_REASON_LABEL } from '@/lib/labels';
+import type { DaySelection } from './absence-days';
+import { AbsenceDayPicker } from './AbsenceDayPicker';
+import { absenceSchema, ALL_PAIRS, REASONS, toAbsenceRequest, type AbsenceFormValues } from './absence-schema';
+import { useAssignedSchedule } from './useAssignedSchedule';
+import { choiceText, pairChoices } from './absence-choices';
+import { AffectedPreview, CommentField, OtherPairs } from './AbsenceFormParts';
 
 const FIELDS: ReadonlyArray<keyof AbsenceFormValues> = ['dateFrom', 'dateTo', 'pairs', 'reasonCategory', 'comment'];
-const STUDY_DAY_FORMS = ['навчальний день', 'навчальні дні', 'навчальних днів'] as const;
 /** Найдовший діапазон, який віддає GET /me/schedule (core і мок: «не більше 31 дня від from»). */
 const PREVIEW_MAX_DAYS = 31;
 
@@ -51,130 +39,6 @@ function rememberReason(reason: AbsenceFormValues['reasonCategory']): void {
   }
 }
 
-/** Календар відсутностей: на дотику дні й стрілки — ціль 44 px. */
-const CALENDAR_CLASSES = {
-  ...DAY_PICKER_CLASSES,
-  selected: '',
-  month_caption: 'flex h-9 items-center justify-center font-[650] capitalize pointer-coarse:h-11',
-  nav: 'absolute inset-x-0 top-0 flex h-9 items-center justify-between pointer-coarse:h-11',
-  button_previous: `${DAY_PICKER_CLASSES.button_previous} pointer-coarse:size-11`,
-  button_next: `${DAY_PICKER_CLASSES.button_next} pointer-coarse:size-11`,
-  weekday: `${DAY_PICKER_CLASSES.weekday} pointer-coarse:w-11`,
-  day_button: `${DAY_PICKER_CLASSES.day_button} pointer-coarse:size-11`,
-};
-
-type OwnLesson = { day: DayDto; lesson: LessonView };
-
-function LessonLines({ items }: { items: readonly OwnLesson[] }) {
-  return (
-    <ul className="mt-1 flex flex-col gap-0.5 text-secondary">
-      {items.slice(0, 6).map(({ day, lesson }) => (
-        <li key={`${day.date}-${lesson.id}`} className="figures">
-          {formatShortWeekdayDate(day.date)} · {lesson.pair} пара — {lesson.group.code}, {lesson.discipline.shortName}
-        </li>
-      ))}
-      {items.length > 6 ? <li>і ще {items.length - 6}</li> : null}
-    </ul>
-  );
-}
-
-/** Що зачепить відсутність на весь день: його пари в обрані дні або спокійне «пар немає». */
-function AffectedPreview({ own }: { own: readonly OwnLesson[] }) {
-  if (own.length === 0) return <p className="text-secondary">У ці дні за розкладом у вас пар немає.</p>;
-  return (
-    <>
-      <p className="font-semibold text-primary">Зачепить {countLabel(own.length, PAIR_FORMS_ACC)}:</p>
-      <LessonLines items={own} />
-    </>
-  );
-}
-
-/** Одна пара за номером у межах обраних днів: час і що саме я веду (у кожен із днів). */
-interface PairChoice {
-  pair: number;
-  startsAt: string;
-  lessons: readonly OwnLesson[];
-}
-
-/** Мої пари в обрані дні, згруповані за номером: відсутність у core задає номери пар для кожного дня діапазону. */
-function pairChoices(own: readonly OwnLesson[]): PairChoice[] {
-  const byPair = new Map<number, OwnLesson[]>();
-  for (const item of own) byPair.set(item.lesson.pair, [...(byPair.get(item.lesson.pair) ?? []), item]);
-  return [...byPair.entries()]
-    .sort(([a], [b]) => a - b)
-    .map(([pair, lessons]) => ({ pair, startsAt: lessons[0]?.lesson.startsAt ?? '', lessons }));
-}
-
-/** «4КІ2, СТП» для одного дня; «Ср, 11.11 — 4КІ2, СТП; Чт, 12.11 — 4КІ1, СТП» для кількох. */
-function choiceText(choice: PairChoice, oneDay: boolean): string {
-  const what = ({ lesson }: OwnLesson) => `${lesson.group.code}, ${lesson.discipline.shortName}`;
-  if (oneDay) return choice.lessons.map(what).join('; ');
-  return choice.lessons.map((item) => `${formatShortWeekdayDate(item.day.date)} — ${what(item)}`).join('; ');
-}
-
-/**
- * Пара, якої немає в розкладі (консультація, перенесена пара): номери лише на запит — «Інша пара…».
- * Відкрито одразу, коли своїх пар у ці дні немає або вже обрано номер поза списком.
- */
-function OtherPairs({
-  pairs,
-  selected,
-  open: forced,
-  onToggle,
-  label = 'Інша пара',
-  caption = 'Інша пара — за номером:',
-}: {
-  pairs: readonly number[];
-  selected: readonly number[];
-  open: boolean;
-  onToggle: (pair: number, on: boolean) => void;
-  /** Назва групи кнопок для зчитувача екрана. */
-  label?: string;
-  /** Підпис над кнопками; null — без підпису (його вже каже речення вище). */
-  caption?: string | null;
-}) {
-  const [opened, setOpened] = useState(false);
-  if (pairs.length === 0) return null;
-  if (!forced && !opened) {
-    return (
-      <Button variant="ghost" className="-ms-2.5 self-start" onClick={() => setOpened(true)}>
-        Інша пара…
-      </Button>
-    );
-  }
-  return (
-    <div role="group" aria-label={label} className="flex flex-col gap-2 pt-2">
-      {caption ? <p className="text-caption text-secondary">{caption}</p> : null}
-      <div className="flex flex-wrap gap-1.5">
-        {pairs.map((pair) => {
-          const on = selected.includes(pair);
-          return (
-            <button
-              key={pair}
-              type="button"
-              aria-pressed={on}
-              aria-label={`${pair} пара`}
-              onClick={() => onToggle(pair, !on)}
-              className={cn(
-                'inline-flex size-10 items-center justify-center rounded-control border text-cell font-[650] figures pointer-coarse:size-11',
-                'transition-[background-color,border-color,color] duration-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-                on ? 'border-accent bg-selected text-primary' : 'border-control bg-surface text-primary hover-fine:border-strong hover-fine:bg-hover',
-              )}
-            >
-              {pair}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function studyDaysBetween(from: IsoDate, to: IsoDate): number {
-  let count = 0;
-  for (let cursor = from; compareIsoDates(cursor, to) <= 0; cursor = addDays(cursor, 1)) if (!isWeekend(cursor)) count += 1;
-  return count;
-}
 
 interface AbsenceFormProps {
   teacherId: Uuid;
@@ -184,7 +48,8 @@ interface AbsenceFormProps {
 }
 
 /**
- * Нова відсутність: дні в календарі, увесь день чи окремі пари, причина (бачить лише диспетчер) і коментар.
+ * Нова відсутність: дні в календарі, увесь день чи окремі пари, причина (подробиці бачить лише диспетчер, публічно — лише «Відп.» чи «Відр.») і коментар.
+ * Для причини «Інше» коментар — це «Що саме?»: він стоїть одразу під варіантами, окремого поля немає.
  * Поки людина обирає, форма показує, які її пари це зачепить.
  */
 export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceFormProps) {
@@ -201,7 +66,37 @@ export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceForm
   const reasonError = errors.reasonCategory?.message;
   const reasonErrorId = useId();
   const reasonHelpId = useId();
-  const [dateFrom, dateTo, wholeDay] = useWatch({ control: form.control, name: ['dateFrom', 'dateTo', 'wholeDay'] });
+  const [dateFrom, dateTo, wholeDay, reason] = useWatch({ control: form.control, name: ['dateFrom', 'dateTo', 'wholeDay', 'reasonCategory'] });
+  // «Інше»: коментар стає поясненням причини — те саме поле, лише під варіантами й з іншим підписом
+  const otherReason = reason === 'OTHER';
+  const commentRef = useRef<HTMLTextAreaElement | null>(null);
+  // фокус у поле — лише коли «Інше» обрали мишею: стрілки клавіатури мають і далі ходити варіантами,
+  // а на дотику клавіатура телефона закрила б форму заради необовʼязкового поля
+  const reasonByPointer = useRef(false);
+  const focusComment = useRef(false);
+  const reasonsBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // слухаємо напряму, а не через JSX: обгортка не стає «інтерактивним» елементом, кнопки — у RadioGroup
+    const box = reasonsBox.current;
+    if (!box) return;
+    const onPointer = (event: PointerEvent) => {
+      reasonByPointer.current = event.pointerType !== 'touch';
+    };
+    const onKey = () => {
+      reasonByPointer.current = false;
+    };
+    box.addEventListener('pointerdown', onPointer);
+    box.addEventListener('keydown', onKey);
+    return () => {
+      box.removeEventListener('pointerdown', onPointer);
+      box.removeEventListener('keydown', onKey);
+    };
+  }, []);
+  useEffect(() => {
+    if (!otherReason || !focusComment.current) return;
+    focusComment.current = false;
+    commentRef.current?.focus();
+  }, [otherReason]);
   const rangeValid = isIsoDate(dateFrom) && isIsoDate(dateTo) && compareIsoDates(dateFrom, dateTo) <= 0;
   // GET /me/schedule віддає щонайбільше 31 день: довшу відсутність (core приймає до року) не перевіряємо
   const tooLong = rangeValid && diffDays(dateFrom, dateTo) >= PREVIEW_MAX_DAYS;
@@ -215,7 +110,8 @@ export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceForm
   }, [autoFocus]);
 
   // useMySchedule тримає попередню відповідь, поки вантажиться нова: її дні — не ті, що обрано
-  const previewData = previewable && !preview.isPlaceholderData ? preview.data : undefined;
+  // пари, які зачепить відсутність, — і ті, що я мав узяти за ще не опублікованою заміною (DOMAIN §7)
+  const previewData = useAssignedSchedule(previewable && !preview.isPlaceholderData ? preview.data : undefined);
   // перевірити розклад не вийде: номери пар 1–8 і чесне речення замість «Перевіряємо…»
   const previewFailed = previewable && preview.isError && !preview.isPlaceholderData;
   const unchecked = tooLong || previewFailed;
@@ -268,11 +164,13 @@ export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceForm
     }
   }, focusFirstError);
 
-  // перший клік обирає початок: календар має бачити діапазон без кінця, щоб другий клік його завершив
-  // (форма тим часом уже має один день, і підсумок показує «навчальних днів: 1»)
-  const selected: DateRange | undefined = isIsoDate(dateFrom)
-    ? { from: localDateFromIso(dateFrom), to: isIsoDate(dateTo) && !awaitingEnd ? localDateFromIso(dateTo) : undefined }
-    : undefined;
+  // дні в календарі: форма тримає from/to, а «чекаємо кінця» — лише стан календаря (DaySelection)
+  const days: DaySelection | null = rangeValid ? { from: dateFrom, to: dateTo, awaitingEnd } : null;
+  const pickDays = (next: DaySelection) => {
+    setAwaitingEnd(next.awaitingEnd);
+    form.setValue('dateFrom', next.from, { shouldValidate: form.formState.isSubmitted, shouldDirty: true });
+    form.setValue('dateTo', next.to, { shouldValidate: form.formState.isSubmitted, shouldDirty: true });
+  };
 
   return (
     <form ref={container} noValidate onSubmit={(event) => void submit(event)} className="@container flex scroll-mt-24 flex-col gap-5" aria-labelledby="absence-form-heading">
@@ -283,42 +181,7 @@ export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceForm
       <div className="flex flex-col gap-5 @3xl:grid @3xl:grid-cols-[auto_minmax(0,1fr)] @3xl:items-start @3xl:gap-x-10">
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-2 text-ui font-[650] text-primary">Дні</legend>
-          <div className="-ms-px self-start rounded-popover focus-visible:outline-2 focus-visible:outline-focus" data-autofocus tabIndex={-1}>
-            <DayPicker
-              mode="range"
-              locale={uk}
-              // «Сьогодні» в календарі (і в підписі дня для читачів екрана) — за годинником застосунку, як і решта
-              today={localDateFromIso(today)}
-              selected={selected}
-              defaultMonth={localDateFromIso(first)}
-              resetOnSelect
-              onSelect={(range) => {
-                const from = range?.from ? isoFromLocalDate(range.from) : '';
-                const to = range?.to ? isoFromLocalDate(range.to) : from;
-                setAwaitingEnd(Boolean(range?.from) && !range?.to);
-                form.setValue('dateFrom', from, { shouldValidate: form.formState.isSubmitted, shouldDirty: true });
-                form.setValue('dateTo', to, { shouldValidate: form.formState.isSubmitted, shouldDirty: true });
-              }}
-              disabled={{ before: localDateFromIso(today) }}
-              modifiers={{ weekend: (date: Date) => isWeekend(isoFromLocalDate(date)), college_today: localDateFromIso(today) }}
-              modifiersClassNames={{
-                weekend: 'text-muted',
-                college_today: '[&>button]:font-bold [&>button]:underline [&>button]:decoration-2 [&>button]:underline-offset-4',
-              }}
-              classNames={CALENDAR_CLASSES}
-              showOutsideDays
-            />
-          </div>
-          <p role="status" className="text-ui text-primary figures">
-            {rangeValid ? (
-              <>
-                <span className="font-[650]">{dateFrom === dateTo ? formatWeekdayDate(dateFrom) : formatDateRange(dateFrom, dateTo)}</span>
-                {dateFrom === dateTo ? null : <span className="text-secondary">, {countLabel(studyDaysBetween(dateFrom, dateTo), STUDY_DAY_FORMS)}</span>}
-              </>
-            ) : (
-              <span className="text-secondary">Оберіть день, а для кількох днів — ще й останній.</span>
-            )}
-          </p>
+          <AbsenceDayPicker value={days} onChange={pickDays} today={today} defaultMonth={first} />
           {errors.dateFrom?.message || errors.dateTo?.message ? (
             <p className="flex items-start gap-1.5 text-caption font-medium text-danger">
               <CircleExclamationPoint aria-hidden="true" className="mt-px size-3.5" />
@@ -393,6 +256,8 @@ export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceForm
                               description={oneDay ? undefined : choiceText(choice, false)}
                             />
                           ))}
+                          {/* core задає номери пар на весь діапазон: позначене стосується кожного дня, де ця пара є */}
+                          {oneDay ? null : <p className="pt-1 text-caption text-muted">Позначена пара — в усі обрані дні, де вона у вас є.</p>}
                         </div>
                       ) : (
                         <p className="text-ui text-secondary">У ці дні за розкладом у вас пар немає.</p>
@@ -437,11 +302,17 @@ export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceForm
               // помилка стає на місце підказки, а не над нею (DESIGN §11.4); групу описує те, що зараз видно
               <fieldset className="flex flex-col gap-2" data-reasons aria-describedby={reasonError ? reasonErrorId : reasonHelpId}>
                 <legend className="mb-2 text-ui font-[650] text-primary">Причина</legend>
-                <RadioGroup
-                  value={field.value ?? null}
-                  onValueChange={field.onChange}
-                  options={REASONS.map((reason) => ({ value: reason, label: ABSENCE_REASON_LABEL[reason] }))}
-                />
+                <div ref={reasonsBox}>
+                  <RadioGroup
+                    value={field.value ?? null}
+                    onValueChange={(value) => {
+                      focusComment.current = value === 'OTHER' && reasonByPointer.current;
+                      field.onChange(value);
+                    }}
+                    options={REASONS.map((value) => ({ value, label: ABSENCE_REASON_LABEL[value] }))}
+                  />
+                </div>
+                {otherReason ? <CommentField control={form.control} inputRef={commentRef} other error={errors.comment?.message} /> : null}
                 {reasonError ? (
                   <p id={reasonErrorId} className="flex items-start gap-1.5 text-caption font-medium text-danger">
                     <CircleExclamationPoint aria-hidden="true" className="mt-px size-3.5" />
@@ -449,23 +320,14 @@ export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceForm
                   </p>
                 ) : (
                   <p id={reasonHelpId} className="text-caption text-muted">
-                    Причину й коментар бачить лише диспетчер.
+                    Причину й коментар бачить лише диспетчер. На сайті й у розпорядженні буде тільки «відсутній» («Відп.») або «відрядження» («Відр.»).
                   </p>
                 )}
               </fieldset>
             )}
           />
 
-          <Field
-            label={
-              <>
-                Коментар для диспетчера <span className="font-[500] text-muted">(необовʼязково)</span>
-              </>
-            }
-            error={errors.comment?.message}
-          >
-            <Textarea {...form.register('comment')} rows={2} maxLength={COMMENT_MAX} />
-          </Field>
+          {otherReason ? null : <CommentField control={form.control} inputRef={commentRef} error={errors.comment?.message} />}
 
           {errors.root?.server?.message ? (
             <p role="alert" className="flex items-start gap-2 rounded-control border border-cancel bg-danger-subtle px-3 py-2 text-ui text-danger">

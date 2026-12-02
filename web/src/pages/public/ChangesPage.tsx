@@ -2,7 +2,7 @@ import { Archive, FileImage, FileText, Info, Search, WifiOff, X } from 'lucide-r
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import { buildUrl } from '@/api/client';
-import { usePublicHistoryFrom } from '@/api/meta';
+import { usePublicHistoryFrom, useTelegramEnabled } from '@/api/meta';
 import { openOrderDocument, orderDocumentUrl, usePublicChanges } from '@/api/public';
 import { savedCopyTimeLabel, useSavedCopy } from '@/api/saved-copy';
 import type { DocumentFormat, IsoDate, Uuid } from '@/api/types';
@@ -20,6 +20,7 @@ import {
   EmptyState,
   ErrorState,
   HoverDetails,
+  IconButton,
   Input,
   LoadingRegion,
   notify,
@@ -56,10 +57,14 @@ const SEARCH_FROM = 6;
 const GROUP_FORMS_LOC = ['групі', 'групах', 'групах'] as const;
 /** Знахідний після дієслова: «мають 1 групу». */
 const GROUP_FORMS_ACC = ['групу', 'групи', 'груп'] as const;
-const ROW_FORMS = ['заміна', 'заміни', 'замін'] as const;
-/** Знахідний після «Показано» і родовий після «з»: «Показано 1 заміну з 2 замін». */
-const ROW_FORMS_ACC = ['заміну', 'заміни', 'замін'] as const;
-const ROW_FORMS_GEN = ['заміни', 'замін', 'замін'] as const;
+/**
+ * «Змін», а не «замін»: у списку й скасовані пари, інші аудиторії, додаткові й вичитані, а «заміну» студент читає як
+ * іншого викладача.
+ */
+const ROW_FORMS = ['зміна', 'зміни', 'змін'] as const;
+/** Знахідний після «Показано» і родовий після «з»: «Показано 1 зміну з 2 змін». */
+const ROW_FORMS_ACC = ['зміну', 'зміни', 'змін'] as const;
+const ROW_FORMS_GEN = ['зміни', 'змін', 'змін'] as const;
 /** Порожній стан — речення на тлі сторінки, без рамки. */
 const EMPTY_BOX = 'py-2';
 
@@ -88,7 +93,7 @@ function documentFileName(kind: 'Розпорядження' | 'Доповнен
 
 /**
  * «Заміни»: сьогодні, наступний день чи будь-яка дата. Під заголовком — лише дата й парність; над списком —
- * один рядок підсумку («4 заміни у 4 групах»); файли розпорядження — у «⋯»; номер і час публікації —
+ * один рядок підсумку («4 зміни у 4 групах»); файли розпорядження — у «⋯»; номер і час публікації —
  * у картці «Джерело» під списком, поруч зі спільною причиною. Гість бачить заміни лише з `publicHistoryFrom`
  * (давнішу дату календар не дає обрати, а посилання на неї пояснює, що архів — для персоналу).
  */
@@ -96,6 +101,7 @@ export default function ChangesPage() {
   const [params, setParams] = useSearchParams();
   const online = useOnline();
   const today = todayInKyiv();
+  const telegram = useTelegramEnabled();
   const home = nearestStudyDay(today);
   const following = shiftStudyDay(home, 1);
   const rawDate = params.get('date');
@@ -236,7 +242,7 @@ export default function ChangesPage() {
             ? `У розпорядженні №${order.number} змін для груп немає — заняття йдуть за розкладом.`
             : past
               ? 'Цього дня заняття йшли за розкладом.'
-              : 'Поки що діє звичайний розклад. Щойно диспетчер опублікує розпорядження, зміни зʼявляться тут і в Telegram-боті.'
+              : `Поки що діє звичайний розклад. Щойно диспетчер опублікує розпорядження, зміни зʼявляться тут${telegram ? ' і в Telegram-боті' : ''}.`
         }
         action={
           date !== home ? (
@@ -304,7 +310,7 @@ export default function ChangesPage() {
 
   const totalRows = groups.reduce((sum, g) => sum + g.items.length, 0);
   const updated = changes.dataUpdatedAt > 0 ? formatInstantTime(new Date(toClockMs(changes.dataUpdatedAt)).toISOString()) : null;
-  // один рядок підсумку над списком: скільки замін (і «наживо», коли це сьогодні); час оновлення — у «Джерелі»
+  // один рядок підсумку над списком: скільки змін (і «наживо», коли це сьогодні); час оновлення — у «Джерелі»
   const summary =
     groups.length > 0 ? (
       <h2 className="flex flex-wrap items-center gap-x-2 text-ui font-semibold text-primary" aria-live="polite">
@@ -423,14 +429,13 @@ export default function ChangesPage() {
                 iconStart={<Search aria-hidden="true" className="size-4" />}
                 endSlot={
                   query ? (
-                    <button
-                      type="button"
+                    <IconButton
+                      label="Очистити пошук групи"
+                      size="sm"
+                      icon={<X aria-hidden="true" className="size-4" />}
                       onClick={() => patch({ q: null })}
-                      aria-label="Очистити пошук групи"
-                      className="inline-flex size-7 items-center justify-center rounded-control text-muted hover:bg-hover hover:text-primary focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:size-11"
-                    >
-                      <X aria-hidden="true" className="size-4" />
-                    </button>
+                      className="size-7 text-muted hover:text-primary"
+                    />
                   ) : undefined
                 }
               />

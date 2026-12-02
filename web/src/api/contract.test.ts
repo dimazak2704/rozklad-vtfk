@@ -15,6 +15,8 @@ import type {
   ChatBindingDto,
   DashboardDto,
   DeliveryDto,
+  EmailDeliveryDto,
+  EmailPreferencesDto,
   GenerationJobCreated,
   ImportJobDto,
   MyBindingDto,
@@ -23,6 +25,7 @@ import type {
   ScheduleDto,
   TimetableVersionDto,
 } from '@/api/types';
+import { setMockTelegram } from '@/mocks/features';
 import { ACTIVE_SEMESTER, groupNamed } from '@/mocks/fixtures';
 import { resetMockStores } from '@/mocks/store';
 
@@ -206,8 +209,9 @@ describe('контракт мок-API ↔ core', () => {
 
   it('публічні: meta, дзвінки, довідники, розклад, зміни', async () => {
     const calendar = `${CORE}calendar/internal/CalendarDtos.java`;
-    const meta = await api.get<{ semester: unknown; nextStudyDay: unknown }>('/public/meta');
+    const meta = await api.get<{ semester: unknown; nextStudyDay: unknown; features: unknown }>('/public/meta');
     await expectShape(meta, calendar, 'PublicMetaDto');
+    await expectShape(meta.features, calendar, 'FeaturesDto');
     await expectShape(meta.semester, calendar, 'SemesterRefDto');
     await expectShape(meta.nextStudyDay, calendar, 'StudyDayDto');
     const bells = await api.get<{ slots: unknown[] }>('/public/bells', { date: DAY });
@@ -224,6 +228,39 @@ describe('контракт мок-API ↔ core', () => {
     await expectShape(schedule, view, 'ScheduleView');
     await expectShape(schedule.owner, view, 'Owner');
     await expectShape(first(schedule.days, 'дні'), view, 'Day');
+    const lesson = first(first(schedule.days, 'дні').lessons, 'заняття дня');
+    await expectShape(lesson, `${CORE}timetable/LessonView.java`, 'LessonView');
+    // парність рядка шаблону: позначка «лише по чисельниках/знаменниках» на картці
+    expect(['BOTH', 'NUMERATOR', 'DENOMINATOR']).toContain(lesson.parity);
+    // блок дня: НС 4КІ1 16.11 з видом і аудиторією (персонал, бо дата може бути давнішою за відкриту історію)
+    const ons = await api.get<ScheduleDto>(
+      `/public/schedule/group/${groupNamed('4КІ1').id}`,
+      { from: '2026-11-16', to: '2026-11-16' },
+      { headers: { Authorization: 'Bearer staff' } },
+    );
+    const block = first(first(ons.days, 'дні НС').practices, 'блок НС');
+    await expectShape(block, view, 'Practice');
+    await expectShape(block.kind, view, 'Kind');
+
+    // масове оновлення календаря з графіка (пробне)
+    const importPath = `${CORE}calendar/internal/CalendarPeriodImportDtos.java`;
+    const imported = await api.post<{ periods: unknown[]; outOfSemester: Array<{ kept: unknown[] }>; groupSemesters: unknown; lessons: unknown }>(
+      '/admin/import/calendar-periods',
+      {
+        academicYear: '2026/2027',
+        periods: [
+          { sourceKey: 'k1', kindCode: 'К', title: 'Зимові канікули', startsOn: '2026-12-28', endsOn: '2027-01-08', scope: 'ALL', groupCodes: null, courses: null, roomName: null, studyMode: null, orderNote: null },
+        ],
+        groupSemesters: [{ groupCode: '4КІ1', semesterNumber: 1, theoryWeeks: 20, exams: 4 }],
+      },
+      { query: { dryRun: true } },
+    );
+    await expectShape(imported, importPath, 'CalendarPeriodImportResult');
+    await expectShape(first(imported.periods, 'рядки імпорту'), importPath, 'PeriodRow');
+    const out = first(imported.outOfSemester, 'поза семестрами');
+    await expectShape(out, importPath, 'OutOfSemester');
+    await expectShape(first(out.kept, 'збережені частини'), importPath, 'KeptPart');
+    await expectShape(imported.groupSemesters, importPath, 'GroupSemesterCounts');
 
     const changesPath = `${CORE}order/internal/publicview/PublicChangesDto.java`;
     // №35 (19.10) давніше за тиждень від «зараз» тесту: архів бачить лише персонал (будь-який Bearer для мока)
@@ -241,10 +278,10 @@ describe('контракт мок-API ↔ core', () => {
     await expectShape(await api.get('/admin/settings'), `${CORE}settings/web/SettingsDto.java`, 'SettingsDto');
     const versions = await api.get<TimetableVersionDto[]>('/admin/timetable/versions', { semesterId: ACTIVE_SEMESTER.id });
     await expectShape(first(versions, 'версії'), `${CORE}timetable/internal/version/TimetableVersionDto.java`, 'TimetableVersionDto');
+    // без ліміту часу — автоматичний режим, як надсилає вебзастосунок
     const { jobId } = await api.post<GenerationJobCreated>('/admin/generation/jobs', {
       semesterId: ACTIVE_SEMESTER.id,
       scope: {},
-      timeLimitSeconds: 10,
     });
     await expectShape(await api.get(`/admin/generation/jobs/${jobId}`), `${CORE}timetable/internal/generation/GenerationJobDto.java`, 'GenerationJobDto');
     await expectShape(await api.get('/me'), `${CORE}identity/UserProfile.java`, 'UserProfile');
@@ -277,7 +314,23 @@ describe('контракт мок-API ↔ core: каталог, календар
     const profile = first(await api.get<Array<{ slots: unknown[] }>>('/admin/bell-profiles'), 'профілі');
     await expectShape(profile, calendar, 'BellProfileDto');
     await expectShape(first(profile.slots, 'слоти'), calendar, 'BellSlotDto');
-    await expectShape(first(await api.get<unknown[]>('/admin/calendar-periods', { semesterId: semester.id }), 'періоди'), calendar, 'CalendarPeriodDto');
+    const periods = await api.get<Array<{ periodKind?: unknown; room?: unknown }>>('/admin/calendar-periods', { semesterId: semester.id });
+    await expectShape(first(periods, 'періоди'), calendar, 'CalendarPeriodDto');
+    await expectShape(first(periods, 'періоди').periodKind, calendar, 'PeriodKindRef');
+    await expectShape(periods.find((p) => p.room)?.room, `${CORE}catalog/RoomRef.java`, 'RoomRef');
+
+    // довідник видів і пробне збереження зміни ефекту
+    const kindsPath = `${CORE}calendar/internal/PeriodKindDtos.java`;
+    const kinds = await api.get<Array<{ id: string; code: string; name: string; effect: string; version: number }>>('/admin/period-kinds');
+    await expectShape(first(kinds, 'види періодів'), kindsPath, 'PeriodKindDto');
+    const practice = kinds.find((k) => k.code === 'НП') as (typeof kinds)[number];
+    const impact = await api.put<{ lessons: unknown }>(
+      `/admin/period-kinds/${practice.id}`,
+      { code: practice.code, name: practice.name, effect: 'INFO', version: practice.version },
+      { query: { dryRun: true } },
+    );
+    await expectShape(impact, kindsPath, 'PeriodKindImpactDto');
+    await expectShape(impact.lessons, kindsPath, 'LessonCounts');
     await expectShape(first(await api.get<unknown[]>('/admin/shift-windows'), 'вікна змін'), calendar, 'ShiftWindowDto');
   });
 
@@ -290,6 +343,12 @@ describe('контракт мок-API ↔ core: каталог, календар
     if (suggested) await expectShape(suggested.suggestion, `${CORE}accounting/internal/web/AccountingRowDto.java`, 'SuggestionDto');
     const stats = await api.get<unknown[]>('/admin/accounting/teachers', { month: '2026-10' });
     if (stats.length > 0) await expectShape(stats[0], `${CORE}accounting/internal/web/TeacherStatsDto.java`, 'TeacherStatsDto');
+    const theoryPath = `${CORE}accounting/internal/web/GroupTheoryDto.java`;
+    const theory = await api.get<Array<{ offPeriods: Array<{ kind: unknown }> }>>('/admin/accounting/theory', { semesterId: ACTIVE_SEMESTER.id });
+    await expectShape(first(theory, 'тижні теорії'), theoryPath, 'GroupTheoryDto');
+    const off = theory.find((t) => t.offPeriods.length > 0)?.offPeriods[0];
+    await expectShape(off, theoryPath, 'OffPeriodDto');
+    await expectShape(off?.kind, theoryPath, 'KindDto');
   });
 });
 
@@ -301,6 +360,8 @@ describe('контракт мок-API ↔ notification', () => {
   });
 
   it('привʼязки, код привʼязки й стан бота', async () => {
+    // коди привʼязки є лише з ботом (без нього — 409 TELEGRAM_DISABLED)
+    setMockTelegram(true);
     const path = `${NOTIFY}binding/web/BindingController.java`;
     await expectShape(first(await api.get<ChatBindingDto[]>('/notify/bindings'), 'привʼязки'), path, 'BindingDto');
     const mine = await api.get<MyBindingDto>('/notify/bindings/me');
@@ -309,6 +370,20 @@ describe('контракт мок-API ↔ notification', () => {
     const code = await api.post<BindingCodeDto>('/notify/bindings/codes', { type: 'ADMIN_CHAT' });
     await expectShape(code, path, 'BindingCodeDto');
     await expectShape(await api.get('/notify/bot'), `${NOTIFY}telegram/BotStatus.java`, 'Status');
+  });
+
+  it('листи на пошту: мої налаштування, стан пошти й журнал листів', async () => {
+    const prefsPath = `${NOTIFY}email/web/EmailPreferencesController.java`;
+    const prefs = await api.get<EmailPreferencesDto>('/notify/email/me');
+    await expectShape(prefs, prefsPath, 'EmailSettingsDto');
+    await expectShape(prefs.channel, prefsPath, 'ChannelDto');
+    await expectShape(first(prefs.kinds, 'види листів'), prefsPath, 'KindDto');
+    await expectShape(await api.post('/notify/email/me/test'), prefsPath, 'TestLetterDto');
+    const adminPath = `${NOTIFY}email/web/EmailAdminController.java`;
+    await expectShape(await api.get('/notify/email/status'), adminPath, 'StatusDto');
+    const page = await api.get<Page<EmailDeliveryDto>>('/notify/email/deliveries');
+    await expectShape(page, `${NOTIFY}shared/PageResponse.java`, 'PageResponse');
+    await expectShape(first(page.items, 'листи'), adminPath, 'EmailDeliveryDto');
   });
 });
 

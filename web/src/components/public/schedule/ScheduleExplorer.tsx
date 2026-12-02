@@ -1,26 +1,38 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import { Archive, RotateCcw, WifiOff } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useRef, type RefObject } from 'react';
 import { buildUrl } from '@/api/client';
 import { isApiError } from '@/api/errors';
 import { useBells, usePublicHistoryFrom } from '@/api/meta';
-import { publicSchedulePath } from '@/api/public';
+import { publicSchedulePath, useBellProfiles } from '@/api/public';
 import { savedCopyTimeLabel, useSavedCopy } from '@/api/saved-copy';
-import type { ScheduleDto } from '@/api/types';
-import { DayList, GridNamesProvider, NowIndicator, useArrivedChanges, useNavTransition, WeekGrid } from '@/components/schedule';
+import type { PracticeDto, ScheduleDto } from '@/api/types';
+import {
+  blockTitle,
+  dayPractices,
+  DayList,
+  GridNamesProvider,
+  noteWithoutPractices,
+  NowIndicator,
+  supervisorsLine,
+  useArrivedChanges,
+  useNavTransition,
+  WeekGrid,
+} from '@/components/schedule';
 import { Button, EmptyState, ErrorState, SegmentedControl } from '@/components/ui';
 import { useHotkeys } from '@/hooks/useHotkeys';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { bellsByWeekday } from '@/lib/bells';
 import { cn } from '@/lib/cn';
-import { addDays, formatDateRange, startOfWeek } from '@/lib/date';
+import { addDays, compareIsoDates, formatDateRange, formatDayMonth, shiftStudyDay, startOfWeek } from '@/lib/date';
 import type { Perspective } from '@/lib/schedule';
 import { useEntrance } from '../entrance';
 import { historyBound, isHistoryClosed, SCHEDULE_HISTORY_HINT } from '../history';
 import { SavedCopyNote } from '../SavedCopyNote';
 import { useOnline } from '../useOnline';
 import { BellsCompact } from './BellsCompact';
-import { ChangesNote, WEEK_REGION_ID } from './ChangesNote';
-import type { ScheduleParams, ScheduleView } from './schedule-params';
+import { ChangesNote } from './ChangesNote';
+import { isHomeWeek, type ScheduleParams, type ScheduleView } from './schedule-params';
 import { activePairs, changedLessons, dayOf, filterBySubgroup } from './schedule-utils';
 import { ScheduleSkeleton } from './ScheduleSkeleton';
 import { WeekDayTabs } from './WeekDayTabs';
@@ -39,6 +51,11 @@ interface ScheduleExplorerProps {
   toolbar?: boolean;
   /** Перетворення розкладу лише для показу (аудиторія ховає саму себе з клітинок). */
   select?: (schedule: ScheduleDto) => ScheduleDto;
+  /**
+   * Обгортка тижневої сітки, коли рядок «2 заміни цього тижня» стоїть поза розкладом (у заголовку сторінки):
+   * за нею він знаходить першу змінену клітинку. Без неї розклад тримає власну.
+   */
+  weekRegion?: RefObject<HTMLDivElement | null>;
 }
 
 /** Телефон: тиждень і подання живуть в одному рядку над днями, а не трьома рядками керувань. */
@@ -115,14 +132,23 @@ const VIEW_OPTIONS = [
  * Розклад групи, викладача чи аудиторії: «День / Тиждень», навігація датами, фільтр підгрупи,
  * «зараз», зміни тижня. Стан — в адресі (useScheduleParams), дані — з переданого запиту.
  */
-export function ScheduleExplorer({ query, params, perspective, ownerLabel, toolbar = true, select }: ScheduleExplorerProps) {
+export function ScheduleExplorer({ query, params, perspective, ownerLabel, toolbar = true, select, weekRegion: outerRegion }: ScheduleExplorerProps) {
   const { date, today, homeDate, view, subgroup, week, setDate, setView } = params;
+  // обгортка тижневої сітки: за нею «2 заміни цього тижня» знаходить першу змінену клітинку
+  const ownRegion = useRef<HTMLDivElement>(null);
+  const weekRegion = outerRegion ?? ownRegion;
   const online = useOnline();
   const phone = useMediaQuery(PHONE_QUERY);
   const historyFrom = usePublicHistoryFrom();
   // сітка або дні списком — що одне видно, те й рендеримо: «тік» часу не перемальовує прихований варіант
   const wide = useMediaQuery(WIDE_QUERY);
   const bells = useBells(date);
+  // дзвінки профілю, що діє, за днями тижня: тиждень показує пʼятничний час пʼятниці (4 пара о 12:20, а не 12:10)
+  const profiles = useBellProfiles();
+  const weekBells = useMemo(
+    () => bellsByWeekday(bells.data?.profile.id, profiles.data?.profiles),
+    [bells.data?.profile.id, profiles.data?.profiles],
+  );
   const schedule = useMemo(() => {
     if (!query.data) return undefined;
     const filtered = filterBySubgroup(query.data, subgroup);
@@ -212,14 +238,29 @@ export function ScheduleExplorer({ query, params, perspective, ownerLabel, toolb
     }
   } else if (schedule.days.every((d) => d.lessons.length === 0) && !placeholder) {
     const noStudy = schedule.days.every((d) => !d.studyDay);
-    // причина з календаря (практика групи, канікули) важливіша за загальну здогадку
-    const notes = [...new Set(schedule.days.map((d) => d.note?.trim().replace(/\.$/, '')).filter((note): note is string => Boolean(note)))];
+    // причина з календаря важливіша за загальну здогадку: спершу блоки (практика, НС — «{Вид}: назва, ауд.» з
+    // керівниками), далі решта приміток дня без їхніх назв (канікули)
+    const blocks = new Map<string, PracticeDto>();
+    for (const d of schedule.days) for (const block of dayPractices(d, perspective)) blocks.set(block.periodId, block);
+    // до якого числа триває блок — студент має знати, коли пари повернуться
+    const blockLines = [...blocks.values()].map((block) => {
+      const supervisors = perspective === 'group' ? supervisorsLine(block) : null;
+      const title = `${blockTitle(block, perspective)}, до ${formatDayMonth(block.endsOn)}`;
+      return supervisors ? `${title}. ${supervisors}` : title;
+    });
+    const lastBlockDay = [...blocks.values()].map((block) => block.endsOn).sort(compareIsoDates).at(-1);
+    // наступний будній день після блоку — лише для групи (керівник має й інші пари): «Заняття з 30 листопада»
+    const backOn = perspective === 'group' && lastBlockDay ? shiftStudyDay(lastBlockDay, 1) : null;
+    const dayNotes = schedule.days.map((d) => noteWithoutPractices(d, dayPractices(d, perspective))?.trim().replace(/\.$/, ''));
+    const notes = [...new Set([...blockLines, ...dayNotes.filter((note): note is string => Boolean(note))])];
+    // у поданні «День» — про день, а не про тиждень
+    const when = view === 'day' ? (date === today ? 'Сьогодні' : 'Цього дня') : 'Цього тижня';
     content = (
       <EmptyState
-        title={noStudy ? 'Цього тижня занять немає' : `У ${ownerLabel} цього тижня пар немає`}
+        title={noStudy ? `${when} занять немає` : `У ${ownerLabel} ${when.toLocaleLowerCase('uk')} пар немає`}
         description={
           notes.length > 0
-            ? `${notes.join('; ')}. Розклад на інші тижні відкривається стрілками або календарем.`
+            ? `${notes.join('; ')}.${backOn ? ` Заняття з ${formatDayMonth(backOn)}.` : ''} Розклад на інші ${view === 'day' ? 'дні' : 'тижні'} відкривається стрілками або календарем.`
             : noStudy
               ? 'Це канікули або дні поза семестром. Розклад на інші тижні відкривається стрілками або календарем.'
               : 'Можливо, практика чи зміни в розкладі. Перевірте інший тиждень або сторінку замін.'
@@ -260,13 +301,27 @@ export function ScheduleExplorer({ query, params, perspective, ownerLabel, toolb
     );
   } else {
     content = (
-      <div id={WEEK_REGION_ID}>
+      <div ref={weekRegion}>
         {wide ? (
-          <WeekGrid schedule={schedule} perspective={perspective} today={today} stickyTop="var(--header-height)" arrived={arrived} />
+          <WeekGrid
+            schedule={schedule}
+            perspective={perspective}
+            today={today}
+            stickyTop="var(--header-height)"
+            arrived={arrived}
+            bells={weekBells}
+          />
         ) : (
           <div className="flex flex-col gap-8">
             {schedule.days.map((d) => (
-              <DayList key={d.date} day={d} perspective={perspective} today={today} arrived={arrived} />
+              <DayList
+                key={d.date}
+                day={d}
+                bells={weekBells?.get(d.weekday)}
+                perspective={perspective}
+                today={today}
+                arrived={arrived}
+              />
             ))}
           </div>
         )}
@@ -279,7 +334,7 @@ export function ScheduleExplorer({ query, params, perspective, ownerLabel, toolb
       {toolbar ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <ScheduleControls params={params} />
-          <ChangesNote items={changes} view={view} onOpenDay={openDay} className="lg:ms-auto" />
+          <ChangesNote items={changes} view={view} weekRegion={weekRegion} onOpenDay={openDay} currentWeek={isHomeWeek(params)} className="lg:ms-auto" />
         </div>
       ) : null}
 

@@ -2,8 +2,8 @@
  * Побажання до розкладу як сітка «день × пара»: небажано (мʼяке обмеження генератора) або неможливо
  * (жорстке, DOMAIN §5). Чиста логіка без React — для тестів.
  */
-import type { BellSlotDto, PreferenceDto, PreferenceKind, Weekday } from '@/api/types';
-import { countLabel, PAIR_FORMS, WEEKDAY_ACCUSATIVE } from '@/lib/labels';
+import type { BellSlotDto, PreferenceDto, PreferenceKind, TemplateLessonDto, Weekday } from '@/api/types';
+import { countLabel, PAIR_FORMS, PARITY_LABEL, WEEKDAY_ACCUSATIVE } from '@/lib/labels';
 
 export const WEEKDAYS: readonly Weekday[] = [1, 2, 3, 4, 5];
 
@@ -11,6 +11,57 @@ export type CellKey = `${number}:${number}`;
 export type PreferenceMap = ReadonlyMap<CellKey, PreferenceKind>;
 
 export const cellKey = (weekday: number, pair: number): CellKey => `${weekday}:${pair}`;
+
+/** Пара лише по чисельниках чи знаменниках — коротка позначка в клітинці сітки. */
+export const PARITY_MARK = { NUMERATOR: 'чис', DENOMINATOR: 'знам' } as const;
+
+/** Моя пара в клітинці сітки: група (з підгрупою), коротка назва дисципліни й тиждень, якщо лише один. */
+export interface CellLesson {
+  /** «4КІ1» або «4КІ1/2» (підгрупа). */
+  group: string;
+  /** Коротка назва дисципліни з каталогу: «СТП». */
+  discipline: string;
+  /** Лише чисельник чи лише знаменник; `null` — щотижня (або обидві половинки). */
+  parity: keyof typeof PARITY_MARK | null;
+  /** Повністю, для читача екрана: «4КІ1 · СТП (чисельник)». */
+  label: string;
+}
+
+/**
+ * «Мої пари» в сітці з базового розкладу семестру: клітинка → «4КІ1 · СТП», а пара лише по чисельниках чи знаменниках —
+ * з позначкою тижня («(чисельник)»). Обидві половинки в одній клітинці — без позначки.
+ */
+export function templateCells(
+  lessons: readonly Pick<TemplateLessonDto, 'weekday' | 'pair' | 'parity' | 'group' | 'subgroup' | 'discipline'>[],
+): Map<CellKey, CellLesson[]> {
+  const byCell = new Map<CellKey, Map<string, { group: string; discipline: string; parities: Set<string> }>>();
+  for (const lesson of lessons) {
+    const key = cellKey(lesson.weekday, lesson.pair);
+    const entries = byCell.get(key) ?? new Map<string, { group: string; discipline: string; parities: Set<string> }>();
+    const group = `${lesson.group.code}${lesson.subgroup > 0 ? `/${lesson.subgroup}` : ''}`;
+    // без короткої назви в каталозі — повна, щоб клітинка не лишилася з самою групою
+    const discipline = lesson.discipline.shortName || lesson.discipline.name;
+    const id = `${group} · ${discipline}`;
+    const entry = entries.get(id) ?? { group, discipline, parities: new Set<string>() };
+    if (lesson.parity === 'BOTH') {
+      entry.parities.add('NUMERATOR');
+      entry.parities.add('DENOMINATOR');
+    } else entry.parities.add(lesson.parity);
+    entries.set(id, entry);
+    byCell.set(key, entries);
+  }
+  const out = new Map<CellKey, CellLesson[]>();
+  for (const [key, entries] of byCell) {
+    out.set(
+      key,
+      [...entries].map(([id, { group, discipline, parities }]) => {
+        const parity = parities.size === 1 ? ([...parities][0] as keyof typeof PARITY_MARK) : null;
+        return { group, discipline, parity, label: parity ? `${id} (${PARITY_LABEL[parity]})` : id };
+      }),
+    );
+  }
+  return out;
+}
 
 /** Клік по клітинці: порожньо → небажано → неможливо → порожньо. */
 export function nextKind(kind: PreferenceKind | null | undefined): PreferenceKind | null {

@@ -35,7 +35,7 @@ class LoginPageIT {
                 .contains("Забули пароль? Зверніться до навчальної частини.")
                 .contains("href=\"http://localhost:8088\"")
                 .contains("<link rel=\"stylesheet\" href=\"/brand/auth.css\">")
-                .contains("src=\"/auth/ui/theme.js\"")
+                .containsPattern("src=\"/auth/ui/theme-[0-9a-f]{32}\\.js\"")
                 .contains("action=\"/auth/login\"")
                 .contains("name=\"_csrf\"");
         // Google вимкнено (немає client-id): кнопки немає, форма пароля відкрита
@@ -94,6 +94,29 @@ class LoginPageIT {
         assertThat(browser.get("/auth/ui/theme.js").statusCode()).isEqualTo(200);
         assertThat(browser.get("/auth/ui/login.js").statusCode()).isEqualTo(200);
         assertThat(browser.get("/auth/").headers().firstValue("Location")).hasValue("/auth/login");
+    }
+
+    /**
+     * The page links its scripts by a content hash, so the browser keeps them for a year instead of asking the
+     * service at every visit (theme.js in the head blocks the first paint); the page itself is never cached.
+     */
+    @Test
+    void scriptsAreLinkedByContentHashAndCachedForAYear() {
+        var browser = browsers.open();
+        HttpResponse<String> page = browser.get("/auth/login", "Accept", "text/html");
+        Matcher src = Pattern.compile("src=\"(/auth/ui/(?:theme|login)-[0-9a-f]{32}\\.js)\"").matcher(page.body());
+
+        int count = 0;
+        while (src.find()) {
+            HttpResponse<String> script = browser.get(src.group(1));
+            assertThat(script.statusCode()).as(src.group(1)).isEqualTo(200);
+            assertThat(script.headers().firstValue("Content-Type").orElseThrow()).contains("javascript");
+            assertThat(script.headers().firstValue("Cache-Control").orElseThrow())
+                    .contains("max-age=31536000").doesNotContain("no-store").doesNotContain("no-cache");
+            count++;
+        }
+        assertThat(count).as("theme.js and login.js by hash").isEqualTo(2);
+        assertThat(page.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
     }
 
     @Test

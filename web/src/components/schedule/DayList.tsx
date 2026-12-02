@@ -4,12 +4,12 @@ import type { BellSlotDto, DayDto, IsoDate } from '@/api/types';
 import { useNow } from '@/hooks/useNow';
 import { cn } from '@/lib/cn';
 import { formatWeekdayDate, relativeDayLabel, timeToMinutes, todayInKyiv } from '@/lib/date';
-import { daySlots, type DaySlot, type Perspective } from '@/lib/schedule';
+import { daySlots, type DaySlot, type Perspective, type ProvisionalState } from '@/lib/schedule';
 import { EmptyState } from '../ui/EmptyState';
 import { Skeleton } from '../ui/Skeleton';
 import { LessonCell } from './LessonCell';
 import { dayPractices, noteWithoutPractices } from './practice';
-import { PracticeBlock } from './PracticeBlock';
+import { PeriodBlock } from './PeriodBlock';
 import { VacatedSlot } from './VacatedSlot';
 
 export interface DayListProps {
@@ -25,6 +25,8 @@ export interface DayListProps {
   headingLevel?: 2 | 3;
   /** Заняття, зміна в яких щойно прийшла наживо (`useArrivedChanges`). */
   arrived?: ReadonlySet<string>;
+  /** Заняття із заміною, що ще не остаточна (кабінет викладача): id → стан. */
+  provisional?: ReadonlyMap<string, ProvisionalState>;
   className?: string;
 }
 
@@ -70,6 +72,7 @@ export function DayList({
   showHeader = true,
   headingLevel = 2,
   arrived,
+  provisional,
   className,
 }: DayListProps) {
   const slots = useMemo(() => daySlots(day, bells), [day, bells]);
@@ -103,7 +106,7 @@ export function DayList({
       ) : null}
 
       {/* практика групи стоїть замість «Не навчальний день»; керівник бачить її над своїми парами */}
-      {practices.length > 0 ? <PracticeBlock practices={practices} perspective={perspective} /> : null}
+      {practices.length > 0 ? <PeriodBlock practices={practices} perspective={perspective} /> : null}
 
       {!day.studyDay || slots.length === 0 ? (
         practices.length > 0 ? null : (
@@ -184,6 +187,7 @@ export function DayList({
                           now={current}
                           past={past}
                           arrived={arrived?.has(lesson.id)}
+                                  provisional={provisional?.get(lesson.id)}
                         />
                       ))
                     )}

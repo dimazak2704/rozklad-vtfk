@@ -123,6 +123,62 @@ describe('Доступи', () => {
     await waitFor(() => expect(url.value).toMatch(/\/password\/demo-password-\d+$/));
     expect(dialog).toHaveTextContent('для логіна krentsin');
     expect(dialog).toHaveTextContent(/Діє до/);
+    // «Копіювати» — поруч із полем, а не поверх нього: довге посилання обрізається й не ховає кнопку
+    const copy = within(dialog).getByRole('button', { name: 'Копіювати' });
+    expect(url.contains(copy)).toBe(false);
+    expect(url.parentElement?.contains(copy)).toBe(true);
+    expect(url.className).toMatch(/text-ellipsis/);
+    expect(url.className).toMatch(/min-w-0/);
+    expect(copy.className).toMatch(/shrink-0/);
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    await user.click(copy);
+    expect(writeText).toHaveBeenCalledWith(url.value);
+    expect(await within(dialog).findByRole('button', { name: 'Скопійовано' })).toBeInTheDocument();
+  });
+
+  it('змінити e-mail: нова адреса зберігається, зайнята — помилка біля поля, стерти не можна', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(within(await rowOf('М. В. Непийвода')).getByRole('button', { name: /Дії/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Змінити доступ' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Змінити доступ' });
+    const email = within(dialog).getByLabelText(/E-mail/);
+    expect(email).toHaveValue('nepyivoda@rozklad.local');
+    expect(email).toHaveAccessibleDescription(/Сюди приходять листи про заміни/);
+
+    await user.clear(email);
+    await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+    expect(await within(dialog).findByText('Адресу можна змінити, але не стерти')).toBeInTheDocument();
+
+    await user.type(email, 'admin@rozklad.local');
+    await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+    expect(await within(dialog).findByText('Ця адреса вже має доступ.')).toBeInTheDocument();
+    expect(email).toHaveAttribute('aria-invalid', 'true');
+
+    await user.clear(email);
+    await user.type(email, 'nepyivoda@vtc.vn.ua');
+    await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Змінити доступ' })).not.toBeInTheDocument());
+    // у списку видно логін, тож адресу перевіряємо, відкривши доступ знову
+    await user.click(within(await rowOf('М. В. Непийвода')).getByRole('button', { name: /Дії/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Змінити доступ' }));
+    const reopened = await screen.findByRole('dialog', { name: 'Змінити доступ' });
+    await waitFor(() => expect(within(reopened).getByLabelText(/E-mail/)).toHaveValue('nepyivoda@vtc.vn.ua'));
+  });
+
+  it('адресу, яку підтвердив Google, тут не змінити: поле лише для читання з поясненням', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(within(await rowOf('prokopchuk@vtc.vn.ua')).getByRole('button', { name: /Дії/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Змінити доступ' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Змінити доступ' });
+    const email = within(dialog).getByLabelText(/E-mail/);
+    expect(email).toHaveAttribute('readonly');
+    expect(email).toHaveAccessibleDescription(/спершу відвʼяжіть Google/);
   });
 
   it('фільтр без результатів пропонує показати всіх', async () => {

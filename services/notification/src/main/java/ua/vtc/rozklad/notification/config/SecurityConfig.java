@@ -10,7 +10,6 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
 
@@ -21,6 +20,7 @@ import org.springframework.security.web.SecurityFilterChain;
  *       only PUBLISHED orders;</li>
  *   <li>{@code POST /api/documents/orders/render} — ADMIN;</li>
  *   <li>{@code POST /api/notify/bindings/codes} — ADMIN or TEACHER (a teacher only for own code);</li>
+ *   <li>{@code /api/notify/email/me}, {@code …/me/test} — ADMIN or TEACHER (own settings only);</li>
  *   <li>{@code POST /api/notify/telegram/webhook} — open, the Telegram secret header is checked in
  *       the controller;</li>
  *   <li>other {@code /api/notify/**} — ADMIN; everything else is denied.</li>
@@ -56,6 +56,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/notify/bindings/codes").hasAnyRole(ADMIN, TEACHER)
                         .requestMatchers(HttpMethod.GET, "/api/notify/bindings/me").hasAnyRole(ADMIN, TEACHER)
                         .requestMatchers(HttpMethod.DELETE, "/api/notify/bindings/me").hasAnyRole(ADMIN, TEACHER)
+                        .requestMatchers("/api/notify/email/me", "/api/notify/email/me/test").hasAnyRole(ADMIN, TEACHER)
                         .requestMatchers("/api/notify/**").hasRole(ADMIN)
                         .requestMatchers("/actuator/**").hasRole(ADMIN)
                         .anyRequest().denyAll())
@@ -69,11 +70,10 @@ public class SecurityConfig {
         return http.build();
     }
 
+    /** JWKS from {@code AUTH_JWKS_URI} (cached; unknown key ids refetch it at most twice per 30 s). */
     @Bean
     JwtDecoder jwtDecoder(AuthProperties auth) {
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(auth.jwksUri().toString()).build();
-        decoder.setJwtValidator(auth.tokenValidator());
-        return decoder;
+        return JwksDecoder.create(auth.jwksUri(), auth.tokenValidator());
     }
 
     @Bean

@@ -12,6 +12,7 @@ import { useShiftWindows } from '@/api/calendar';
 import type { MetricsDto, Parity, TemplateLessonDto, TimetableVersionDto, Uuid, Weekday } from '@/api/types';
 import { Button, buttonClass, Drawer, DrawerContent, EmptyState, LoadingRegion, PageErrorBanner, type MoreMenuItem } from '@/components/ui';
 import { isModalOpen, useHotkeys, useShortcutHints } from '@/hooks/useHotkeys';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/lib/cn';
 import { isoWeekday, todayInKyiv } from '@/lib/date';
 import { useRegisterCommands } from '@/stores/commands';
@@ -20,7 +21,7 @@ import { TimetableBoard, type BoardFocus } from './board/TimetableBoard';
 import { LessonDialog } from './dialogs/LessonDialog';
 import { MoveDialog } from './dialogs/MoveDialog';
 import { EditorToolbar } from './EditorToolbar';
-import { buildEntities, EMPTY_FILTERS, entityIdOf, filterEntities, type BoardEntity, type BoardFilters, type BoardView } from './model/grid';
+import { buildEntities, conflictsOfVisible, EMPTY_FILTERS, entityIdOf, filterEntities, filtersActive, type BoardEntity, type BoardFilters, type BoardView } from './model/grid';
 import { toLessonRequest } from './model/history';
 import { EMPTY_LESSON_FORM, formValuesOf, type LessonFormValues } from './model/lessonForm';
 import { lessonTitle } from './model/text';
@@ -28,7 +29,7 @@ import { ConflictsPanel, type ConflictSeverityTab } from './panels/ConflictsPane
 import { LessonInspector } from './panels/LessonInspector';
 import { MetricsBar } from './panels/MetricsBar';
 import { useLessonEditing } from './useLessonEditing';
-import { useMediaQuery } from './useMediaQuery';
+import { useTeacherLabel } from '@/components/admin-daily/useTeacherLabel';
 
 interface TimetableEditorProps {
   version: TimetableVersionDto;
@@ -106,11 +107,17 @@ export function TimetableEditor({
   }, [conflictsQuery.data]);
   const hardLessonIds = useMemo(() => new Set((conflictsQuery.data?.hard ?? []).flatMap((c) => c.lessonIds)), [conflictsQuery.data]);
 
+  // викладач у рядку подання «Викладачі» — «Прізвище І. Б.» з іменами каталогу, як у клітинках
+  const teacherLabel = useTeacherLabel();
   const entities = useMemo(
-    () => (catalog.data ? buildEntities(view, lessons, catalog.data) : []),
-    [catalog.data, lessons, view],
+    () => (catalog.data ? buildEntities(view, lessons, catalog.data, teacherLabel) : []),
+    [catalog.data, lessons, view, teacherLabel],
   );
   const visible = useMemo(() => filterEntities(entities, filters, hardLessonIds), [entities, filters, hardLessonIds]);
+  // під пошуком чи фільтром панель конфліктів показує лише рядки, які видно в сітці
+  const narrowed = filtersActive(filters);
+  const visibleHard = useMemo(() => conflictsOfVisible(conflictsQuery.data?.hard, visible, narrowed), [conflictsQuery.data, visible, narrowed]);
+  const visibleSoft = useMemo(() => conflictsOfVisible(conflictsQuery.data?.soft, visible, narrowed), [conflictsQuery.data, visible, narrowed]);
   const departments = useMemo(
     () =>
       [...new Set((catalog.data?.groups ?? []).flatMap((g) => (g.department ? [g.department] : [])))].sort((a, b) => a.localeCompare(b, 'uk')),
@@ -251,8 +258,9 @@ export function TimetableEditor({
         onDelete={(lesson) => void removeLesson(lesson)}
       />
       <ConflictsPanel
-        hard={conflictsQuery.data?.hard}
-        soft={conflictsQuery.data?.soft}
+        hard={visibleHard}
+        soft={visibleSoft}
+        scoped={narrowed}
         loading={conflictsQuery.isPending}
         error={conflictsQuery.error}
         onRetry={() => void conflictsQuery.refetch()}

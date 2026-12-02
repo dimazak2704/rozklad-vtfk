@@ -1,12 +1,11 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import type { User } from 'oidc-client-ts';
 import { lazy, Suspense, useEffect } from 'react';
-import { AuthProvider } from 'react-oidc-context';
 import { RouterProvider } from 'react-router';
 import { queryClient } from '@/api/queryClient';
 import { postLoginPath, returnToFromState } from '@/auth/postLogin';
 import { rolesFromAccessToken } from '@/auth/roles';
-import { userManager } from '@/auth/userManager';
+import { AuthHost } from '@/auth/AuthHost';
 import { TooltipProvider } from '@/components/ui/Tooltip';
 import { installRoutePrefetch } from './prefetch';
 import { router } from './router';
@@ -27,11 +26,11 @@ export function App() {
   useEffect(() => installRoutePrefetch(), []);
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthProvider userManager={userManager} onSigninCallback={handleSigninCallback}>
+      <AuthHost onSigninCallback={handleSigninCallback}>
         <TooltipProvider>
           <RouterProvider router={router} />
         </TooltipProvider>
-      </AuthProvider>
+      </AuthHost>
       <Suspense fallback={null}>
         <QueryDevtools buttonPosition="bottom-left" />
       </Suspense>

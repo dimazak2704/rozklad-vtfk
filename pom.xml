@@ -7,13 +7,13 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.2</version>
+        <version>4.2.0</version>
         <relativePath/>
     </parent>
 
     <groupId>ua.vtc.rozklad</groupId>
     <artifactId>rozklad-parent</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>1.21.0</version>
     <packaging>pom</packaging>
     <name>rozklad-parent</name>
     <description>Розклад ВТФК: timetable, substitutions and orders for Vinnytsia Technical Professional College</description>
@@ -39,17 +39,18 @@
         <!-- Порожній за замовчуванням, щоб @{argLine} у surefire/failsafe завжди розкривався -->
         <argLine/>
 
-        <spring-cloud.version>2025.1.4</spring-cloud.version>
-        <spring-modulith.version>2.1.2</spring-modulith.version>
+        <spring-cloud.version>2026.0.0</spring-cloud.version>
+        <spring-modulith.version>2.2.0</spring-modulith.version>
         <timefold-solver.version>2.8.0</timefold-solver.version>
-        <springdoc.version>3.2.0</springdoc.version>
-        <anthropic-java.version>3.6.0</anthropic-java.version>
-        <telegrambots.version>10.3.0</telegrambots.version>
-        <apache-poi.version>5.5.1</apache-poi.version>
+        <springdoc.version>3.2.1</springdoc.version>
+        <anthropic-java.version>3.14.0</anthropic-java.version>
+        <telegrambots.version>10.4.0</telegrambots.version>
+        <apache-poi.version>6.0.0</apache-poi.version>
         <apache-pdfbox.version>3.0.8</apache-pdfbox.version>
         <commons-text.version>1.15.0</commons-text.version>
         <archunit.version>1.5.1</archunit.version>
-        <mock-oauth2-server.version>6.1.5</mock-oauth2-server.version>
+        <mock-oauth2-server.version>7.0.1</mock-oauth2-server.version>
+        <jacoco.version>0.8.16</jacoco.version>
     </properties>
 
     <dependencyManagement>
@@ -199,9 +200,36 @@
                         </execution>
                     </executions>
                 </plugin>
+                <plugin>
+                    <groupId>org.jacoco</groupId>
+                    <artifactId>jacoco-maven-plugin</artifactId>
+                    <version>${jacoco.version}</version>
+                </plugin>
             </plugins>
         </pluginManagement>
         <plugins>
+            <!-- Coverage of unit (surefire) and integration (failsafe) tests together: both forks get the
+                 agent through @{argLine} and append to one target/jacoco.exec; the report is written
+                 at verify, after the integration tests (target/site/jacoco/jacoco.xml, read by SonarCloud) -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>

@@ -53,7 +53,7 @@ How this covers the coursework requirements (level A):
 ## 2. Create the server
 
 Recommended: 4 vCPU, 8+ GB RAM, 40+ GB disk, Ubuntu 24.04, x86_64 or ARM64; for the defense take
-8 GB or the Oracle A1 VM below. The memory limits of the containers add up to about 6 GB (they are
+8 GB or the Oracle A1 VM below. The memory limits of the containers add up to about 5.6 GB (they are
 caps, not reservations). 2 vCPU / 4 GB with 2 GB of swap is best effort and has not been measured:
 on such a server let GitHub Actions build the images (section 13) instead of building on the VPS,
 and watch `docker stats --no-stream` while the solver runs.
@@ -61,7 +61,8 @@ and watch `docker stats --no-stream` while the solver runs.
 **Oracle Cloud Always Free (recommended, 2 OCPU / 12 GB ARM64, free).** In June 2026 Oracle halved the
 Always Free Ampere allowance to 1 500 OCPU-hours and 9 000 GB-hours a month, that is **2 OCPU / 12 GB for the
 whole account** (older guides still say 4 / 24), and since 18.08.2026 instances above it are removed. The
-stack uses about 3.4 GB, so 12 GB is plenty.
+stack used about 3 GB at rest on the local stand (measured 01.12.2026 with `docker stats`; not yet on a VPS),
+so 12 GB is plenty.
 
 1. Sign up at cloud.oracle.com. A card is checked but Always Free resources are not charged. The
    **home region cannot be changed later** and the free A1 capacity exists only there: pick one close
@@ -201,7 +202,7 @@ works the same way. Google sign-in on the server needs a redirect URI on this ho
 ## 5. Get the code and configure
 
 ```bash
-git clone https://github.com/<user>/<repo>.git ~/rozklad
+git clone -b main https://github.com/<user>/<repo>.git ~/rozklad   # the server deploys main only
 cd ~/rozklad
 infra/deploy/scripts/gen-secrets.sh     # creates infra/deploy/.env, fills every "change-me", makes the signing key
 nano infra/deploy/.env
@@ -209,7 +210,7 @@ nano infra/deploy/.env
 
 A private repository needs a read-only deploy key on the server: `ssh-keygen -t ed25519 -f
 ~/.ssh/rozklad_deploy -N ''`, add `~/.ssh/rozklad_deploy.pub` in GitHub → repository → Settings →
-Deploy keys, then clone with `GIT_SSH_COMMAND='ssh -i ~/.ssh/rozklad_deploy' git clone
+Deploy keys, then clone with `GIT_SSH_COMMAND='ssh -i ~/.ssh/rozklad_deploy' git clone -b main
 git@github.com:<user>/<repo>.git ~/rozklad` and run `git config core.sshCommand 'ssh -i
 ~/.ssh/rozklad_deploy'` inside the clone.
 
@@ -219,9 +220,12 @@ Set by hand in `infra/deploy/.env`:
 |---|---|
 | `DOMAIN` | host name only, e.g. `rozklad.example.org` or `203-0-113-10.sslip.io` |
 | `ACME_EMAIL` | your real e-mail (Let's Encrypt refuses example.com) |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`, `TELEGRAM_BOT_USERNAME` | from @BotFather / your chat (section 10) |
+| `TELEGRAM_ENABLED` | `false` for the coursework (no bot, e-mail is the channel); `true` only for the diploma (section 10) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`, `TELEGRAM_BOT_USERNAME` | only with `TELEGRAM_ENABLED=true`: from @BotFather / your chat (section 10) |
 | `ANTHROPIC_API_KEY` | from console.anthropic.com; empty disables AI import |
 | `AUTH_GOOGLE_*` | optional: Google sign-in (`docs/GOOGLE_SIGNIN.md`); empty = password sign-in only |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | letters to the corporate mailboxes (section 10a), the only push channel of the coursework; empty `MAIL_HOST` = no e-mail |
+| `MAIL_STARTTLS`, `MAIL_SSL`, `MAIL_REPLY_TO`, `MAIL_TRUSTED_DOMAINS` | defaults `true`, `false`, none, `vtc.vn.ua` (section 10a) |
 | memory block at the end | uncomment it on Oracle A1 (12 GB); keep the defaults on 4–8 GB |
 
 Everything else has a working default or was generated. The secrets never leave this file: compose
@@ -288,10 +292,15 @@ curl -N -H "Authorization: Bearer <token>" https://$D/api/events/stream    # "ev
 
 For the explanatory note, run Lighthouse (mobile) against `https://DOMAIN` here.
 
+E-mail (when `MAIL_HOST` is set): as the admin, «Сповіщення» shows the server card (`GET /api/notify/email/status`:
+mode `SMTP`, no `problem`); «Надіслати тестовий лист» must arrive in your own mailbox within a minute, and the
+«Журнал листів» shows it `SENT`.
+
 ## 8. Before the defense
 
 - Open the site from a phone on mobile data (not the server's network) and log in with both roles.
-- Check that the bot answers and no other instance polls the same token (section 10).
+- Send yourself a test letter (section 7). With `TELEGRAM_ENABLED=true` only: check that the bot answers and no
+  other instance polls the same token (section 10).
 - Make a backup (`infra/deploy/scripts/backup-db.sh`) and copy it to your PC.
 - Do not deploy in the last hours before the defense.
 
@@ -299,13 +308,16 @@ For the explanatory note, run Lighthouse (mobile) against `https://DOMAIN` here.
 
 **The first admin.** On the first start `auth` creates the account `AUTH_BOOTSTRAP_ADMIN_USERNAME`
 (default `admin`) with `AUTH_BOOTSTRAP_ADMIN_PASSWORD` (`gen-secrets.sh` generated it; read it in
-`.env`). It does this only while no admin can sign in, and `auth` does not become ready before that.
+`.env`) and the address `AUTH_BOOTSTRAP_ADMIN_EMAIL`; set the address before the first start, auth reads it only
+when it creates the account, and without it the admin gets no letters. It does this only while no admin can sign in, and `auth` does not become ready before that.
 After your first sign-in, empty the value (`AUTH_BOOTSTRAP_ADMIN_PASSWORD=`) and run `deploy.sh`.
 Forgotten admin password (break-glass): put a new password into `AUTH_BOOTSTRAP_ADMIN_PASSWORD`, set
 `AUTH_BOOTSTRAP_FORCE=true`, run `infra/deploy/scripts/compose.sh up -d auth`, sign in, then set
 `AUTH_BOOTSTRAP_FORCE=false`, empty the password and run the same command again.
 
-**Demo teachers.** Every start of `auth` brings these accounts in line with `.env`:
+**Demo teachers.** They are off by default (`.env.example` leaves `DEMO_TEACHER_PASSWORD` empty). For the
+defense set `DEMO_TEACHER_PASSWORD=change-me` and run `gen-secrets.sh`: it generates a password. Every start
+of `auth` brings these accounts in line with `.env`:
 
 | Login | Role | Password |
 |---|---|---|
@@ -327,6 +339,11 @@ and the e-mail and must not be a common password; five wrong passwords in a row 
 
 ## 10. Telegram bot
 
+The coursework runs **without** the bot: `TELEGRAM_ENABLED=false` (the default) keeps it off in notification and tells
+the web app (`features.telegram` of `/api/public/meta`) to hide every bot screen; a token left in `.env` is not used.
+The bot belongs to the diploma branch. To run it, set `TELEGRAM_ENABLED=true` and the token, then run `deploy.sh`.
+Turning it off later leaves the chat bindings in the database; nothing is sent to them while it is off.
+
 Long polling (the default `TELEGRAM_MODE=POLLING`) needs no inbound connection, but **one bot token
 can be polled by one process only**. A second poller makes Telegram answer `409 Conflict: terminated
 by other getUpdates request` and the two instances steal updates from each other. Before starting
@@ -339,6 +356,45 @@ create a second bot in @BotFather for development and keep its token in your loc
 `TELEGRAM_WEBHOOK_URL` from `DOMAIN`; set it in `.env` only to override) and checks the
 `TELEGRAM_WEBHOOK_SECRET` header; Caddy already provides the HTTPS endpoint. Without a URL the bot only sends,
 and `GET /api/notify/bot` reports it in `problem`.
+
+## 10a. E-mail
+
+notification sends letters to the corporate mailboxes; in the coursework they are the only push channel (the bot is
+off, section 10). A teacher gets his substitution (notice or request, changes, cancellation, the deadline reminder) and
+his rows of every published order (his lesson cancelled, moved, swapped or given to another); the dispatcher a new
+absence, a finished generation, a refusal, an objection after the order, an unanswered request, and a warning about a
+teacher whom no letter reaches (`TEACHER_NO_EMAIL`: no account, no verified address or letters switched off, so the
+dispatcher phones him). Each person switches kinds on the page «Сповіщення» (`/me/notifications`,
+`/admin/notifications`). Empty `MAIL_HOST` (the default) = no e-mail at all: set it for the coursework. The morning
+schedule stays a bot feature; without the bot teachers see «Мої пари» in the cabinet.
+
+**Who gets letters.** Only the address of the person's own account (the address he signs in with), and only when it
+is verified: the account has Google sign-in, or the address is on `MAIL_TRUSTED_DOMAINS` (default `vtc.vn.ua`,
+an empty value = Google sign-in only). The admin gives a teacher his address in the invite (`email` of the invite form)
+or later on «Доступи»; an account without an address gets no letters, and the page tells him so. Demo, disabled and
+revoked accounts get nothing.
+
+**Google Workspace, two ways** (check Google's current rules when you set it up):
+
+1. A service mailbox, e.g. `rozklad@vtc.vn.ua`, with 2-Step Verification and an **app password** (the Workspace
+   admin must allow app passwords): `MAIL_HOST=smtp.gmail.com`, `MAIL_PORT=587`, `MAIL_STARTTLS=true`,
+   `MAIL_USERNAME=rozklad@vtc.vn.ua`, `MAIL_PASSWORD=<the 16-letter app password>`,
+   `MAIL_FROM=Розклад ВТФК <rozklad@vtc.vn.ua>`. About 2 000 letters a day per mailbox; the college sends tens.
+2. The Workspace **SMTP relay** (Admin console → Gmail → Routing → SMTP relay service: only addresses of the
+   domain, require TLS, allow the server's IP or SMTP AUTH): `MAIL_HOST=smtp-relay.gmail.com`, `MAIL_PORT=587`.
+
+Port 25 is blocked by many VPS providers; 587 (STARTTLS) or 465 (`MAIL_SSL=true`, `MAIL_STARTTLS=false`) work.
+SPF and DKIM of `vtc.vn.ua` are Google's when the letters go through Google. `MAIL_REPLY_TO` may name the
+dispatcher office: a reply then lands there. The letters make no promise either way about replies; a substitution
+is answered in the cabinet (or in Telegram when the bot is on), as each letter says. Bounces (an unknown address) come back to the
+`MAIL_FROM` mailbox; nobody parses them, the letter log shows the server's refusal when it came at once. A relay
+that refuses the sender (`MAIL FROM`, e.g. an address outside the domain or the server's IP not allowed) is
+treated like a wrong password: the letters wait and are retried, and «Сповіщення» shows the problem.
+
+Apply: edit `infra/deploy/.env`, then `infra/deploy/scripts/compose.sh up -d notification`. notification stops
+at start when `MAIL_HOST` is set without a valid `MAIL_FROM`. An SMTP outage never makes the service unready:
+letters wait in the database and are retried (up to 6 attempts over about 15 minutes, a letter older than 12 hours
+is dropped). Letters, like the Telegram log, are deleted after 30 days.
 
 ## 11. Day-to-day operations
 
@@ -377,7 +433,8 @@ by GitHub Actions a manual `deploy.sh` pulls the scripts and compose files of `m
 same images again; new images come only from the Deploy workflow. `deploy.sh --build` builds on the
 server instead.
 
-`TELEGRAM_BOT_USERNAME` is baked into the SPA (the bot link) when the web image is built: with images
+`TELEGRAM_BOT_USERNAME` is baked into the SPA (the bot link, shown only while `features.telegram` is true) when the
+web image is built: with images
 built on the server change `.env` and run `deploy.sh`; with images from GitHub Actions change the
 repository variable too and run the Deploy workflow (Actions → Deploy → Run workflow on `main`).
 
@@ -595,6 +652,13 @@ later builds reuse the GitHub Actions cache.
 
 ## 14. Troubleshooting
 
+**No letters arrive.** As the admin: «Сповіщення» → server card (`GET /api/notify/email/status`). `problem`
+«…535…» = the login or app password is wrong; «…530…» or «STARTTLS» = the server wants TLS (`MAIL_STARTTLS=true`
+on 587); a timeout = port 587 is blocked (try 465 with `MAIL_SSL=true`, `MAIL_STARTTLS=false`). «Журнал листів»
+(`GET /api/notify/email/deliveries`) has every letter with its last error. No row at all for a person: his address
+is missing or not verified, or he switched the kind off — `compose.sh logs notification | grep 'skipped for account'`
+names the account and the reason, never the address.
+
 **`exec format error`, a container restarts at once.** The image was built for another CPU. Build on
 the server (`deploy.sh --build`) or include its platform in `IMAGE_PLATFORMS`. Check with
 `docker image inspect localhost/rozklad/core:prod --format '{{.Architecture}}'` (or the ghcr.io name) and `uname -m`
@@ -643,8 +707,8 @@ exhaust the limit of everyone. Other routes have their own per-IP buckets with g
 documents `DOCUMENTS_RATE_LIMIT_PER_SECOND=10` / `DOCUMENTS_RATE_LIMIT_BURST=30`, the rest of the API
 `API_RATE_LIMIT_PER_SECOND=50` / `API_RATE_LIMIT_BURST=150` (to change them, pass these variables to
 the gateway in `compose.prod.yml`). Caddy writes that header itself and removes the client's `Forwarded`,
-`X-Forwarded-Port` and `X-Forwarded-Prefix` (snippet `strip_client_forwarding`); otherwise a forged
-`Forwarded: for=...` would give every request a fresh bucket. Raise the values in `.env` if needed
+`X-Forwarded-Port` and `X-Forwarded-Prefix` (snippet `strip_client_forwarding`): with older Reactor Netty a forged
+`Forwarded: for=...` gave every request a fresh bucket (the current one ignores it, so this is defence in depth). Raise the values in `.env` if needed
 and run `compose.sh up -d`.
 
 **429 «Забагато запитів до входу» at sign-in.** Caddy sends `/auth/*` through the web nginx, which

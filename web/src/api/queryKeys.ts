@@ -40,6 +40,7 @@ export const qk = {
     absences: () => ['me', 'absences'] as const,
     changes: (status?: string) => ['me', 'changes', clean({ status })] as const,
     preferences: (semesterId?: Uuid) => ['me', 'preferences', clean({ semesterId })] as const,
+    template: (semesterId?: Uuid) => ['me', 'template', clean({ semesterId })] as const,
   },
   admin: {
     all: ['admin'] as const,
@@ -83,6 +84,7 @@ export const qk = {
       all: ['admin', 'accounting'] as const,
       rows: (params?: Params) => ['admin', 'accounting', 'rows', clean(params)] as const,
       teachers: (month: string) => ['admin', 'accounting', 'teachers', month] as const,
+      theory: (params?: Params) => ['admin', 'accounting', 'theory', clean(params)] as const,
     },
     catalog: {
       all: ['admin', 'catalog'] as const,
@@ -95,6 +97,7 @@ export const qk = {
       weeks: (semesterId: Uuid) => ['admin', 'calendar', 'weeks', semesterId] as const,
       bellProfiles: () => ['admin', 'calendar', 'bell-profiles'] as const,
       periods: (semesterId?: Uuid) => ['admin', 'calendar', 'periods', clean({ semesterId })] as const,
+      periodKinds: (params?: Params) => ['admin', 'calendar', 'period-kinds', clean(params)] as const,
       shiftWindows: () => ['admin', 'calendar', 'shift-windows'] as const,
     },
     settings: () => ['admin', 'settings'] as const,
@@ -112,5 +115,11 @@ export const qk = {
     bindings: () => ['notify', 'bindings'] as const,
     myBinding: () => ['notify', 'bindings', 'me'] as const,
     deliveries: (params?: Params) => ['notify', 'deliveries', clean(params)] as const,
+    email: {
+      all: ['notify', 'email'] as const,
+      me: () => ['notify', 'email', 'me'] as const,
+      status: () => ['notify', 'email', 'status'] as const,
+      deliveries: (params?: Params) => ['notify', 'email', 'deliveries', clean(params)] as const,
+    },
   },
 } as const;

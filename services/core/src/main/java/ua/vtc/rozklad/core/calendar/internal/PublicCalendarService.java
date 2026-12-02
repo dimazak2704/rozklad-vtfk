@@ -3,6 +3,7 @@ package ua.vtc.rozklad.core.calendar.internal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,10 +13,12 @@ import ua.vtc.rozklad.core.calendar.BellProfileRepository;
 import ua.vtc.rozklad.core.calendar.CalendarQueries;
 import ua.vtc.rozklad.core.calendar.CalendarQueries.BellProfileInfo;
 import ua.vtc.rozklad.core.calendar.DayInfo;
+import ua.vtc.rozklad.core.calendar.PairTime;
 import ua.vtc.rozklad.core.calendar.SemesterInfo;
 import ua.vtc.rozklad.core.calendar.StudyCalendar;
 import ua.vtc.rozklad.core.calendar.WeekInfo;
 import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.BellsDto;
+import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.FeaturesDto;
 import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.PairDto;
 import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.ProfileRefDto;
 import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.PublicMetaDto;
@@ -24,8 +27,10 @@ import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.SlotDto;
 import ua.vtc.rozklad.core.calendar.internal.CalendarDtos.StudyDayDto;
 import ua.vtc.rozklad.core.settings.PublicHistory;
 import ua.vtc.rozklad.core.settings.SettingsService;
+import ua.vtc.rozklad.core.shared.FeatureProperties;
 import ua.vtc.rozklad.core.shared.error.NotFoundException;
 import ua.vtc.rozklad.core.shared.time.StandClock;
+import ua.vtc.rozklad.core.shared.time.TimeConfig;
 
 /**
  * {@code /api/public/meta} (header of every public page: semester, week, parity, current pair)
@@ -43,14 +48,17 @@ public class PublicCalendarService {
     private final BellProfileRepository bellProfiles;
     private final SettingsService settings;
     private final PublicHistory history;
+    private final FeatureProperties features;
     private final Clock clock;
 
     public PublicCalendarService(CalendarQueries calendar, BellProfileRepository bellProfiles,
-                                 SettingsService settings, PublicHistory history, Clock clock) {
+                                 SettingsService settings, PublicHistory history, FeatureProperties features,
+                                 Clock clock) {
         this.calendar = calendar;
         this.bellProfiles = bellProfiles;
         this.settings = settings;
         this.history = history;
+        this.features = features;
         this.clock = clock;
     }
 
@@ -66,10 +74,16 @@ public class PublicCalendarService {
         Optional<SemesterInfo> semester = calendar.semesterOn(today).or(calendar::activeSemester);
         Optional<WeekInfo> week = semester.filter(found -> found.contains(today)).flatMap(found -> calendar.week(today));
         boolean studyDay = calendar.isStudyDay(today);
-        PairDto current = calendar.currentPair(now)
+        // поточна й наступна пара — з того самого навчального дня й тих самих дзвінків (як у currentPair/nextPair
+        // календаря, але без другого й третього читання їх із бази)
+        ZonedDateTime kyiv = now.atZone(TimeConfig.KYIV);
+        LocalDate pairDay = kyiv.toLocalDate();
+        boolean pairStudyDay = pairDay.equals(today) ? studyDay : calendar.isStudyDay(pairDay);
+        List<PairTime> slots = pairStudyDay ? calendar.bellSlots(pairDay) : List.of();
+        PairDto current = PairClock.current(slots, kyiv.toLocalTime())
                 .map(pair -> new PairDto(pair.pair(), pair.startsAt(), pair.endsAt(), pair.minutesLeft()))
                 .orElse(null);
-        PairDto next = calendar.nextPair(now)
+        PairDto next = PairClock.next(slots, kyiv.toLocalTime())
                 .map(pair -> new PairDto(pair.pair(), pair.startsAt(), pair.endsAt(), null))
                 .orElse(null);
         return new PublicMetaDto(
@@ -86,7 +100,8 @@ public class PublicCalendarService {
                 nextStudyDay(today),
                 history.from(),
                 now,
-                StandClock.isShifted(clock) ? Boolean.TRUE : null);
+                StandClock.isShifted(clock) ? Boolean.TRUE : null,
+                new FeaturesDto(features.telegram()));
     }
 
     /**

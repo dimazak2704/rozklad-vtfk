@@ -2,11 +2,11 @@ package ua.vtc.rozklad.notification.telegram;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.telegram.telegrambots.meta.api.objects.Update;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 import ua.vtc.rozklad.notification.bot.BotUpdate;
 import ua.vtc.rozklad.notification.bot.BotUpdate.CallbackAction;
 import ua.vtc.rozklad.notification.bot.BotUpdate.ChatKind;
@@ -20,8 +20,9 @@ class UpdateMapperTest {
 
     private static final String USER = "{\"id\":42,\"is_bot\":false,\"first_name\":\"Дмитро\"}";
 
-    private final ObjectMapper telegramJson = new ObjectMapper()
-            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    private final JsonMapper telegramJson = JsonMapper.builder()
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .build();
 
     @Test
     void privateTextMessage() throws Exception {

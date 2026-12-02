@@ -94,7 +94,7 @@ export function historyEntry(at: Date, actor: string, from: ChangeStatus | null,
 }
 
 export function createdComment(status: ChangeStatus, kind: ChangeKind, mode: ApprovalMode = 'AUTO', pairOver = false): string | null {
-  if (status === 'PENDING_CONFIRMATION') return 'Запит на підтвердження надіслано в Telegram';
+  if (status === 'PENDING_CONFIRMATION') return 'Створено, очікує підтвердження викладача';
   if (kind === 'CANCEL') return null;
   if (mode === 'NOTIFY') return 'Створено і підтверджено, викладачу надіслано повідомлення';
   if (pairOver) return 'Створено і підтверджено: пара вже минула, викладача не питали';
