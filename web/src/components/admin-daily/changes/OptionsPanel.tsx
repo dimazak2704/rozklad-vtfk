@@ -186,6 +186,7 @@ export function OptionsPanel(props: OptionsPanelProps) {
                                 date={entry.item.date}
                                 lesson={entry.item.lesson}
                                 teacher={option.teacher ?? null}
+                                ignoreLessonId={option.swapLesson?.id ?? null}
                               />
                             ) : null
                           }

@@ -1,12 +1,13 @@
 import { CalendarDays, ChevronDown } from 'lucide-react';
 import { useId } from 'react';
+import { useChanges } from '@/api/admin-daily';
 import { usePublicSchedule } from '@/api/public';
-import type { IsoDate, LessonView, TeacherRef } from '@/api/types';
+import type { IsoDate, LessonView, TeacherRef, Uuid } from '@/api/types';
 import { Button, Skeleton } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatWeekdayDate } from '@/lib/date';
 import { useTeacherLabel } from '../useTeacherLabel';
-import { dayCells, type DayCell } from './day-schedule';
+import { dayCells, isClash, type DayCell } from './day-schedule';
 
 /** Пара, яку вирішуємо: група (когорта), номер і дата. */
 export type DayLesson = Pick<LessonView, 'id' | 'pair' | 'group' | 'subgroup'>;
@@ -16,9 +17,23 @@ interface DayScheduleProps {
   lesson: DayLesson;
   /** Кандидат (null — варіант без викладача: перестановка, «Пари не буде»). */
   teacher: TeacherRef | null;
+  /**
+   * Пара, з якою варіант і так працює (обʼєднання підгруп: пара кандидата з іншою підгрупою), — не збіг, навіть
+   * якщо вона в кандидата саме на парі, яку заміняють.
+   */
+  ignoreLessonId?: Uuid | null;
 }
 
-function Row({ label, cells, lesson, owner, status }: { label: string; cells: DayCell[]; lesson: DayLesson; owner: 'teacher' | 'group'; status?: string }) {
+interface RowProps {
+  label: string;
+  cells: DayCell[];
+  lesson: DayLesson;
+  owner: 'teacher' | 'group';
+  status?: string;
+  ignoreLessonId?: Uuid | null;
+}
+
+function Row({ label, cells, lesson, owner, status, ignoreLessonId }: RowProps) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <p className="flex min-w-0 items-baseline gap-2 text-caption">
@@ -29,7 +44,7 @@ function Row({ label, cells, lesson, owner, status }: { label: string; cells: Da
         {cells.map((cell) => {
           const replaced = cell.pair === lesson.pair;
           // у кандидата на парі, яку заміняють, уже щось є: це видно бурштином
-          const clash = replaced && owner === 'teacher' && cell.text !== null;
+          const clash = replaced && owner === 'teacher' && isClash(cell, ignoreLessonId);
           return (
             <li
               key={cell.pair}
@@ -58,15 +73,17 @@ function Row({ label, cells, lesson, owner, status }: { label: string; cells: Da
 
 /**
  * Смужка пар 1–8 на дату: пари кандидата і пари групи, пара, яку заміняють, підсвічена. Дані — ті самі публічні
- * розклади, що й «Які пари зачепить» (кеш спільний). На телефоні вісім вузьких клітинок, назви обрізаються,
- * а повний текст є для читача екрана й у підказці миші.
+ * розклади, що й «Які пари зачепить» (кеш спільний), з накладеними рішеннями дня, які ще не опубліковано
+ * (зміни дати, той самий запит, що й екран «Заміни»; після рішення він оновлюється). На телефоні вісім вузьких
+ * клітинок, назви обрізаються, а повний текст є для читача екрана й у підказці миші.
  */
-export function DayScheduleStrip({ date, lesson, teacher }: DayScheduleProps) {
+export function DayScheduleStrip({ date, lesson, teacher, ignoreLessonId }: DayScheduleProps) {
   const name = useTeacherLabel();
   const groupSchedule = usePublicSchedule('GROUP', lesson.group.id, date, date);
   const teacherSchedule = usePublicSchedule('TEACHER', teacher?.id, date, date, { enabled: teacher !== null });
-  const loading = groupSchedule.isPending || (teacher !== null && teacherSchedule.isPending);
-  const failed = groupSchedule.isError || (teacher !== null && teacherSchedule.isError);
+  const changes = useChanges(date);
+  const loading = groupSchedule.isPending || changes.isPending || (teacher !== null && teacherSchedule.isPending);
+  const failed = groupSchedule.isError || changes.isError || (teacher !== null && teacherSchedule.isError);
   const groupLabel = `${lesson.group.code}${lesson.subgroup > 0 ? ` (${lesson.subgroup} п/г)` : ''}`;
 
   if (loading) {
@@ -88,6 +105,7 @@ export function DayScheduleStrip({ date, lesson, teacher }: DayScheduleProps) {
           onClick={() => {
             if (groupSchedule.isError) void groupSchedule.refetch();
             if (teacherSchedule.isError) void teacherSchedule.refetch();
+            if (changes.isError) void changes.refetch();
           }}
         >
           Спробувати ще
@@ -96,13 +114,20 @@ export function DayScheduleStrip({ date, lesson, teacher }: DayScheduleProps) {
     );
   }
 
-  const groupCells = dayCells(groupSchedule.data, 'group', { subgroup: lesson.subgroup });
-  const teacherCells = teacher ? dayCells(teacherSchedule.data, 'teacher') : null;
+  const groupCells = dayCells(groupSchedule.data, 'group', { ownerId: lesson.group.id, subgroup: lesson.subgroup, changes: changes.data });
+  const teacherCells = teacher ? dayCells(teacherSchedule.data, 'teacher', { ownerId: teacher.id, changes: changes.data }) : null;
   const teacherFree = teacherCells?.every((cell) => cell.text === null) ?? false;
 
   return (
     <div className="flex flex-col gap-2.5" aria-label={`Розклад дня: ${formatWeekdayDate(date)}`} role="group">
-      {teacher && teacherCells ? <Row label={name(teacher)} cells={teacherCells} lesson={lesson} owner="teacher" status={teacherFree ? 'цього дня пар немає' : undefined} /> : null}
+      {teacher && teacherCells ? <Row
+          label={name(teacher)}
+          cells={teacherCells}
+          lesson={lesson}
+          owner="teacher"
+          status={teacherFree ? 'цього дня пар немає' : undefined}
+          ignoreLessonId={ignoreLessonId}
+        /> : null}
       <Row label={groupLabel} cells={groupCells} lesson={lesson} owner="group" />
     </div>
   );
