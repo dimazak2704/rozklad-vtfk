@@ -57,6 +57,15 @@ test.describe('публічний розклад', () => {
     // публічна картка показує причину словами, не скороченням із розпорядження
     await expect(details).toContainText(/Причина\s*взаємна заміна/);
     await expect(details).toContainText('СТП · Кренцін');
+    if (!isMobile) {
+      // текст картки не лізе на її праве поле: вміст уміщається в рамку з відступами
+      const overflow = await details.evaluate((card) => {
+        const style = getComputedStyle(card);
+        const inner = card.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+        return Math.max(...[...card.children].map((child) => child.getBoundingClientRect().right)) - inner;
+      });
+      expect(overflow).toBeLessThanOrEqual(0.5);
+    }
   });
 
   test('гість: давній тиждень — в архіві, з переходом до найранішого відкритого', async ({ page }) => {

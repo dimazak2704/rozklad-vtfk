@@ -5,14 +5,14 @@ import type { EntityType, IsoDate, LessonView, WeekParity } from '@/api/types';
 import { paths } from '@/app/routes';
 import { useTeacherFullName } from '@/hooks/useTeacherNames';
 import { cn } from '@/lib/cn';
-import { formatWeekdayDate } from '@/lib/date';
+import { formatWeekdayDate, nearestStudyDay, todayInKyiv } from '@/lib/date';
 import { lineAttr } from '@/lib/discipline-color';
 import { capitalize, ENTITY_SCHEDULE, LESSON_VIEW_KIND_LABEL, openScheduleHint, reasonInWords, ROOM_TYPE_LABEL, subgroupLabel } from '@/lib/labels';
 import { pairOrdinalGenitive, pairOrdinalLabel } from '@/lib/ordinal';
 import { LESSON_TONE, lessonTime, roomLabel } from '@/lib/schedule';
 import { ParityMark } from '../ui/ParityBadge';
 import { Tooltip } from '../ui/Tooltip';
-import { useLessonLinks } from './lesson-links';
+import { lessonLinkTarget, useLessonLinks } from './lesson-links';
 
 const STATE_WORD = {
   change: 'text-change',
@@ -64,7 +64,7 @@ const PARITY_ONLY: Record<WeekParity, string> = {
 };
 
 /**
- * Значення, що веде на свій розклад (з тим самим поданням і днем), або простий текст, якщо це сутність сторінки.
+ * Значення, що веде на свій розклад (з тим самим поданням, на день заняття), або простий текст, якщо це сутність сторінки.
  * Риска каже, що його можна натиснути, а підказка при наведенні чи фокусі — куди: «Розклад викладача».
  * Підказка праворуч, у тому ж рядку: сусідні рядки картки лишаються видимими. Біля краю екрана Radix перекидає
  * її ліворуч, на підпис рядка, тож крізь неї проходить миша (`passThrough`): курсор, що йде до сусіднього
@@ -73,6 +73,7 @@ const PARITY_ONLY: Record<WeekParity, string> = {
  */
 function EntityValue({
   to,
+  search,
   own,
   type,
   onNavigate,
@@ -80,13 +81,14 @@ function EntityValue({
   children,
 }: {
   to: string;
+  /** Рядок запиту переходу: подання сторінки й день заняття (`lessonLinkTarget`). */
+  search: string;
   own: boolean;
   type: EntityType;
   onNavigate?: () => void;
   newTab?: boolean;
   children: ReactNode;
 }) {
-  const { search } = useLessonLinks();
   if (own) return <>{children}</>;
   return (
     <Tooltip content={openScheduleHint(type)} side="right" passThrough>
@@ -111,7 +113,9 @@ function EntityValue({
  */
 export function LessonDetails({ lesson, date, context = 'standalone', onNavigate, newTab = false }: LessonDetailsProps) {
   const teacherName = useTeacherFullName();
-  const { self } = useLessonLinks();
+  const { self, search: pageSearch } = useLessonLinks();
+  // розклад за посиланням відкривається на тижні цієї пари, а не на поточному
+  const search = lessonLinkTarget(pageSearch, date, nearestStudyDay(todayInKyiv()));
   const tone = LESSON_TONE[lesson.kind];
   const original = lesson.original;
   const subgroup = subgroupLabel(lesson.subgroup);
@@ -129,7 +133,9 @@ export function LessonDetails({ lesson, date, context = 'standalone', onNavigate
   const ownRoomLabel = !room && ownRoom ? ownRoom.label : null;
 
   return (
-    <div className="flex w-full flex-col gap-3 sm:w-[min(21rem,calc(100vw-3rem))]">
+    // 20rem: разом з полями картки (p-3.5 і рамка) — у межах її max-w 22rem, тож текст не лізе на праве поле;
+    // max-w-full — і у вужчому контейнері (шторка, вузьке вікно)
+    <div className="flex w-full max-w-full flex-col gap-3 sm:w-80">
       <div className="flex flex-col gap-1">
         {tone !== 'regular' && tone !== 'block' ? (
           <span className={cn('text-meta font-semibold', STATE_WORD[tone])}>{LESSON_VIEW_KIND_LABEL[lesson.kind]}</span>
@@ -147,6 +153,7 @@ export function LessonDetails({ lesson, date, context = 'standalone', onNavigate
           {lesson.teacher ? (
             <EntityValue
               to={paths.teacher(lesson.teacher.id)}
+              search={search}
               own={self?.kind === 'teacher' && self.id === lesson.teacher.id}
               type="TEACHER"
               onNavigate={onNavigate}
@@ -163,6 +170,7 @@ export function LessonDetails({ lesson, date, context = 'standalone', onNavigate
             <>
               <EntityValue
                 to={paths.room(room.id)}
+                search={search}
                 own={self?.kind === 'room' && self.id === room.id}
                 type="ROOM"
                 onNavigate={onNavigate}
@@ -202,6 +210,7 @@ export function LessonDetails({ lesson, date, context = 'standalone', onNavigate
         <Row label="Група">
           <EntityValue
             to={paths.group(lesson.group.code)}
+            search={search}
             own={self?.kind === 'group' && self.id === lesson.group.id}
             type="GROUP"
             onNavigate={onNavigate}
