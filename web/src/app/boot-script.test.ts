@@ -66,11 +66,24 @@ function clearHead() {
   document.head.querySelectorAll('link, script').forEach((node) => node.remove());
 }
 
+/**
+ * Запасні таймери скрипту (500 мс) переживають тест: без прибирання вони спрацьовують, коли середовище jsdom
+ * уже закрите («location is not defined» наприкінці прогону). Тож усі таймери тесту запам'ятовуємо й гасимо.
+ */
+const realSetTimeout = globalThis.setTimeout;
+const pendingTimers: ReturnType<typeof setTimeout>[] = [];
+
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('setTimeout', ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+    const id = realSetTimeout(handler, timeout, ...args);
+    pendingTimers.push(id);
+    return id;
+  }));
 });
 
 afterEach(() => {
+  pendingTimers.splice(0).forEach((id) => clearTimeout(id));
   fetchMock.mockReset();
   document.getElementById(BOOT_DATA_ID)?.remove();
   clearHead();
