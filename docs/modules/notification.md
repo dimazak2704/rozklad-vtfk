@@ -66,8 +66,8 @@ from `V1`). `V9`: `email_notice` (intents), `email_message` (letters = the lette
 | `GET /api/notify/email/me` | TEACHER, ADMIN | the caller's own e-mail settings (§4a): `{channel:{enabled, reason?}, address?, addressStatus: VERIFIED\|UNVERIFIED\|MISSING, verifiedBy?: GOOGLE\|TRUSTED_DOMAIN, enabled, version?, kinds:[{kind, audience, label, description, enabled, defaultEnabled, switchable}]}`; the account is the token's `sub`, teacher kinds for an account linked to a teacher, dispatcher kinds for ADMIN; a kind's `enabled` is the person's choice and stays as it is while the master `enabled` is off (the page shows it greyed out); 503 core down |
 | `PUT /api/notify/email/me` `{enabled, kinds?: {KIND: bool}, version?}` | TEACHER, ADMIN | 200 the same DTO; 400 `errors[enabled]`, `errors[kinds.X]` (unknown kind); 422 `email-kind-not-allowed` (another audience's kind, or one that cannot be switched); 409 outdated `version` |
 | `POST /api/notify/email/me/test` | TEACHER, ADMIN | 202 `{status: QUEUED}`: a test letter to the caller's own verified address (a dispatcher's links back to `/admin/notifications`); 422 `email-account-inactive` (disabled, revoked or demo account: the worker would drop it) / `email-missing` / `email-not-verified`; 503 `email-disabled`; 429 `email-test-limit` (3 per hour; Redis down → no limit, logged) |
-| `GET /api/notify/email/status` | ADMIN | `{enabled, mode: OFF\|DEV_CATCHER\|SMTP, host, port, from, replyTo, tls: STARTTLS\|SSL\|NONE, problem?}` — never the username or password; `problem`: why the channel is off, or the last SMTP failure of the past 15 minutes |
-| `GET /api/notify/email/deliveries?status&kind&page&size` | ADMIN | page `{items,page,size,total}` of `{id, kind, to (masked «k•••@vtc.vn.ua»), accountName, subject, status QUEUED/RETRYING/SENT/FAILED/SUPERSEDED, attempts, error, createdAt, sentAt, nextAttemptAt}`; newest first; size ≤ 200 |
+| `GET /api/notify/email/status` | ADMIN | `{enabled, mode: OFF\|DEV_CATCHER\|SMTP, host, port, from, replyTo, tls: STARTTLS\|SSL\|NONE, problem?}` — never the username or password; `problem`: why the channel is off; a refused login or sender (a configuration problem) until the next letter goes out; otherwise the last SMTP failure of the past 15 minutes |
+| `GET /api/notify/email/deliveries?status&kind&page&size` | ADMIN | page `{items,page,size,total}` of `{id, kind, to (masked «k•••@vtc.vn.ua»), accountName, subject, status QUEUED/RETRYING/SENT/FAILED/SUPERSEDED, attempts (failed tries that count towards max-attempts; waiting for an SMTP configuration fix does not), error, createdAt, sentAt, nextAttemptAt}`; newest first; size ≤ 200 |
 | `POST /api/notify/telegram/webhook` | open | WEBHOOK mode only (404 otherwise); `X-Telegram-Bot-Api-Secret-Token` must match `TELEGRAM_WEBHOOK_SECRET` (403). Both are checked before the body is read; at most 256 KB is read (400 `errors[body]` «Оновлення Telegram завелике.»), so an anonymous client cannot make the service buffer large bodies |
 
 PDF/PNG without LibreOffice: 503 ProblemDetail, title «Конвертер PDF недоступний» (DOCX still works).
@@ -370,13 +370,18 @@ facts right after it, dispatcher letters never assume the teacher's gender. No l
 read: with `MAIL_REPLY_TO` a reply reaches that mailbox, without it nobody; the answer itself goes through the
 cabinet or Telegram, as the hints say. The test letter has no `List-Unsubscribe` (nothing to unsubscribe from).
 
-**Retries** (`EmailRetryPolicy`): connection problems, timeouts, 4xx, a 5xx after `DATA`, a refused login or a
-refused sender (`MAIL FROM`, e.g. a relay that does not accept `MAIL_FROM`; both logged once a minute as a
-configuration problem) → 30 s · 2^(n-1) up to 30 min, FAILED after 6 attempts; a 5xx refusal of the recipient
-(`RCPT TO`) or a letter that cannot be built → FAILED at once; not sent within 12 h → FAILED as stale. **Limits** (`EmailRateGuard`,
-Redis, keys hold a SHA-256 prefix of the address): 2 letters/s overall, 20/hour per address with a burst of 5 (wait,
-no attempt spent), 60 per address and day (then FAILED «Перевищено денний ліміт листів…»); Redis down → letters go
-without limits (logged). Metrics: `notification.emails{outcome=sent|retry|failed|deferred|stale|obsolete|superseded|
+**Retries** (`EmailRetryPolicy`): connection problems, timeouts, 4xx, a 5xx after `DATA` → 30 s · 2^(n-1) up to
+30 min, FAILED after 6 attempts; a 5xx refusal of the recipient (`RCPT TO`) or a letter that cannot be built →
+FAILED at once; not sent within 12 h → FAILED as stale. A refused login or a refused sender (`MAIL FROM`, e.g. a
+relay that does not accept `MAIL_FROM`; logged once a minute as a configuration problem) is something an admin
+fixes: the letter waits for the fix with no attempt limit and without spending an attempt (so after the fix it
+still has all 6 for ordinary failures), until the 12 h max age. While such a problem stands, `MailChannel` lets one
+letter at a time try the server, after 30 s · 2^(n-1) up to 30 min (n = consecutive configuration failures of the
+channel); the other letters wait without an SMTP login, so a wrong password costs one failed login per interval,
+not one per letter. The first letter that goes out clears the problem. **Limits** (`EmailRateGuard`, Redis, keys
+hold a SHA-256 prefix of the address): 2 letters/s overall, 20/hour per address with a burst of 5 (wait, no attempt
+spent), 60 sent letters per address and day (only letters that went out count; then FAILED «Перевищено денний
+ліміт листів…»); Redis down → letters go without limits (logged). Metrics: `notification.emails{outcome=sent|retry|failed|deferred|stale|obsolete|superseded|
 not_needed|no_address|unverified|opted_out|recipients_unavailable}`, gauge `notification.emails.pending`. Retention:
 SENT/FAILED/SUPERSEDED letters and finished intents 30 days (nightly housekeeping).
 
