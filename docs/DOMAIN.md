@@ -324,7 +324,8 @@ the oldest (none in six weeks counts as oldest), then the title (Ukrainian colla
 
 Info chips without cost: «Сьогодні пар немає», «Сьогодні має 2-гу пару», «Сьогодні має 1 і 3 пари», «Буде 5-та пара
 за день»; «Сьогодні» only when the lesson is today, otherwise «Цього дня …». The manual list gives a free teacher the
-same words about his day. A swap costs the
+same words about his day, from the same lessons: one an open change takes away, or an open BLOCK covers, is not
+his. A swap costs the
 moved teacher's waiting/long-run cost and an unwanted slot; a merge and a cancel cost 0. **Room**: a cover suggests
 the substitute's own room — the room he has d′ with this group most often in the timetable — when it is free at the
 pair, else L's room (`suggestedRoom`); groups come to the teacher. A merge suggests P's room.

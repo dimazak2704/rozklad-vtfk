@@ -21,7 +21,6 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.contracts.ChangeStatus;
 import ua.vtc.rozklad.core.catalog.Discipline;
 import ua.vtc.rozklad.core.catalog.DisciplineRef;
@@ -141,11 +140,7 @@ public class TeacherAvailability {
                 .toList();
         List<Lesson> atPair = day.stream().filter(other -> other.getPairNumber() == pair).toList();
         List<Change> open = changes.findAllByDateAndStatusIn(lesson.getDate(), OPEN);
-        Set<UUID> freed = new HashSet<>();
-        open.stream().filter(change -> change.getKind() != ChangeKind.ROOM_CHANGE)
-                .flatMap(change -> Stream.of(change.getOriginalLessonId(), change.getSwapLessonId()))
-                .filter(Objects::nonNull)
-                .forEach(freed::add);
+        Set<UUID> freed = FreedLessons.of(open, day);
         Map<UUID, UUID> busyIn = new HashMap<>();
         atPair.stream().filter(other -> !freed.contains(other.getId()) && !other.getId().equals(lesson.getId()))
                 .forEach(other -> busyIn.putIfAbsent(other.getTeacherId(), other.getGroupId()));

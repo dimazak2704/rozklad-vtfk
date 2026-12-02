@@ -342,6 +342,33 @@ class OptionsGatheringIT {
     }
 
     /**
+     * An open BLOCK takes away every lesson of the group (cohort) at its pairs, as in the ranked options:
+     * their teachers are free there and those pairs are not named in their day.
+     */
+    @Test
+    void anOpenBlockFreesTheGroupsLessonsInTheManualList() {
+        Lesson target = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+        Room room31 = fixture.room("31");
+        fixture.lesson(semester, MONDAY, 2, ki12, 0, informatics, ostapiuk, room31);
+        fixture.lesson(semester, MONDAY, 3, ki12, 0, informatics, krysak, room31);
+        fixture.lesson(semester, MONDAY, 5, ki12, 0, informatics, hanza, room31);
+        beforeMonday(() -> changeCommands.create(new CreateChangeRequest(ChangeKind.BLOCK, MONDAY, 2, 3, ki12.getId(),
+                0, null, chemistry.getId(), vernyhora.getId(), room21.getId(), null, ReasonCode.OTHER,
+                "Навчальні збори", null), "admin"));
+
+        Map<String, TeacherAvailability.Item> byName = new HashMap<>();
+        availability.of(target.getId(), null).forEach(item -> byName.put(item.teacher().shortName(), item));
+
+        assertThat(byName.get("Остапюк В.В.")).extracting(TeacherAvailability.Item::status,
+                TeacherAvailability.Item::detail).containsExactly(TeacherAvailability.Status.FREE, "Цього дня пар немає");
+        assertThat(byName.get("Крисак Л.В.")).extracting(TeacherAvailability.Item::status,
+                TeacherAvailability.Item::detail).containsExactly(TeacherAvailability.Status.FREE, "Цього дня пар немає");
+        assertThat(byName.get("Ганза І.П.").detail()).isEqualTo("Цього дня має 5-ту пару");
+        assertThat(byName.get("Вернигора Н.М.")).extracting(TeacherAvailability.Item::status,
+                TeacherAvailability.Item::detail).containsExactly(TeacherAvailability.Status.BUSY, "2 пара, 1КІ2");
+    }
+
+    /**
      * The manual list follows the college rule (DOMAIN §7): the group's own teachers first (with what they
      * teach it), then teachers of the lesson's discipline in other groups, then everyone else; free first
      * inside each block, then alphabetical.
