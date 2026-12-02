@@ -389,6 +389,49 @@ class OptionsGatheringIT {
                 .extracting(item -> item.teacher().id()).containsExactlyInAnyOrderElementsOf(offered);
     }
 
+    /**
+     * {@code cohortDisciplineIds} names, per GROUP teacher, the disciplines that keep the cohort rule H2:
+     * the dialog defaults only to one of them, so a split discipline never silently covers a whole-group
+     * pair (and an unsplit one never covers one subgroup).
+     */
+    @Test
+    void manualTeacherListSaysWhichOwnDisciplinesFitTheCohort() {
+        Discipline algorithms = fixture.discipline("Алг.", "Алгоритми");
+        fixture.splitLoad(semester, ki11, algorithms, 40, hanza, vernyhora);
+        Lesson whole = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+
+        List<TeacherAvailability.Item> wholeItems = availability.of(whole.getId(), null);
+
+        assertThat(wholeItems).filteredOn(item -> item.teacher().id().equals(hanza.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.groupDisciplines()).extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::id)
+                            .containsExactly(algorithms.getId(), informatics.getId());
+                    assertThat(item.cohortDisciplineIds()).containsExactly(informatics.getId());
+                    assertThat(item.notOfferedReason()).isNull();
+                });
+        assertThat(wholeItems).filteredOn(item -> item.teacher().id().equals(krysak.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.cohortDisciplineIds()).isEmpty();
+                    assertThat(item.notOfferedReason()).isEqualTo(TeacherAvailability.NotOfferedReason.SUBGROUPS_ONLY);
+                });
+        assertThat(wholeItems).filteredOn(item -> item.relation() != TeacherAvailability.Relation.GROUP)
+                .allSatisfy(item -> assertThat(item.cohortDisciplineIds()).isEmpty());
+
+        Lesson subgroup = fixture.lesson(semester, MONDAY, 3, ki11, 1, english, krysak, room12);
+        List<TeacherAvailability.Item> subgroupItems = availability.of(subgroup.getId(), null);
+
+        assertThat(subgroupItems).filteredOn(item -> item.teacher().id().equals(hanza.getId())).singleElement()
+                .satisfies(item -> assertThat(item.cohortDisciplineIds()).containsExactly(algorithms.getId()));
+        assertThat(subgroupItems).filteredOn(item -> item.teacher().id().equals(vernyhora.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.groupDisciplines()).extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::id)
+                            .containsExactly(chemistry.getId());
+                    assertThat(item.cohortDisciplineIds()).isEmpty();
+                    assertThat(item.notOfferedReason())
+                            .isEqualTo(TeacherAvailability.NotOfferedReason.WHOLE_GROUP_ONLY);
+                });
+    }
+
     /** The day plan proposes and creates nothing; a past lesson gets no proposal. */
     @Test
     void dayPlanProposesWithoutCreatingAnything() {

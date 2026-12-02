@@ -118,10 +118,14 @@ public class TeacherAvailability {
     /**
      * {@code detail}: «3 пара, 4КІ2» for BUSY, «14:05» for DECLINED, otherwise {@code null};
      * {@code groupDisciplines}: what a GROUP teacher teaches the group (cohort), by short name, else empty;
-     * {@code notOfferedReason}: only for a FREE GROUP teacher, see {@link NotOfferedReason}.
+     * {@code notOfferedReason}: only for a FREE GROUP teacher, see {@link NotOfferedReason};
+     * {@code cohortDisciplineIds}: those of {@code groupDisciplines}, other than the lesson's own, that keep
+     * the cohort rule H2 for this lesson (a whole-group lesson: unsplit; a subgroup lesson: split), in the
+     * same order; the manual dialog defaults only to one of them.
      */
     public record Item(TeacherRef teacher, Status status, String detail, Relation relation,
-                       List<DisciplineRef> groupDisciplines, NotOfferedReason notOfferedReason) {
+                       List<DisciplineRef> groupDisciplines, NotOfferedReason notOfferedReason,
+                       List<UUID> cohortDisciplineIds) {
     }
 
     public List<Item> of(UUID lessonId, String query) {
@@ -198,7 +202,7 @@ public class TeacherAvailability {
         int cohort = lesson.getSubgroupNumber();
         UUID discipline = lesson.getDisciplineId();
         Map<UUID, Set<UUID>> taught = new HashMap<>();
-        Set<UUID> offerable = new HashSet<>();
+        Map<UUID, Set<UUID>> offerable = new HashMap<>();
         Set<UUID> sameDiscipline = new HashSet<>();
         for (LoadTeaching row : loadItems.findTeachingOfGroupOrDiscipline(lesson.getSemesterId(),
                 lesson.getGroupId(), discipline)) {
@@ -212,7 +216,7 @@ public class TeacherAvailability {
             taught.computeIfAbsent(row.teacherId(), teacher -> new HashSet<>()).add(row.disciplineId());
             boolean rankable = cohort == 0 ? !row.splitSubgroups() : row.splitSubgroups();
             if (rankable && !row.disciplineId().equals(discipline)) {
-                offerable.add(row.teacherId());
+                offerable.computeIfAbsent(row.teacherId(), teacher -> new HashSet<>()).add(row.disciplineId());
             }
         }
         Map<UUID, Discipline> disciplines = catalog.disciplines(taught.values().stream()
@@ -220,25 +224,27 @@ public class TeacherAvailability {
         return new Relations(cohort, discipline, taught, offerable, sameDiscipline, disciplines);
     }
 
-    private record Relations(int cohort, UUID discipline, Map<UUID, Set<UUID>> taught, Set<UUID> offerable,
+    private record Relations(int cohort, UUID discipline, Map<UUID, Set<UUID>> taught, Map<UUID, Set<UUID>> offerable,
                              Set<UUID> sameDiscipline, Map<UUID, Discipline> disciplines) {
 
         Item item(TeacherRef teacher, Status status, String detail) {
             Set<UUID> ofGroup = taught.get(teacher.id());
             if (ofGroup == null) {
                 Relation relation = sameDiscipline.contains(teacher.id()) ? Relation.SAME_DISCIPLINE : Relation.OTHER;
-                return new Item(teacher, status, detail, relation, List.of(), null);
+                return new Item(teacher, status, detail, relation, List.of(), null, List.of());
             }
             List<DisciplineRef> refs = ofGroup.stream().map(disciplines::get).filter(Objects::nonNull)
                     .map(DisciplineRef::of)
                     .sorted(Comparator.comparing(DisciplineRef::shortName, UkrainianText.collator()))
                     .toList();
+            Set<UUID> fits = offerable.getOrDefault(teacher.id(), Set.of());
             return new Item(teacher, status, detail, Relation.GROUP, refs,
-                    status == Status.FREE ? notOffered(teacher.id(), ofGroup) : null);
+                    status == Status.FREE ? notOffered(fits, ofGroup) : null,
+                    refs.stream().map(DisciplineRef::id).filter(fits::contains).toList());
         }
 
-        private NotOfferedReason notOffered(UUID teacherId, Set<UUID> ofGroup) {
-            if (offerable.contains(teacherId)) {
+        private NotOfferedReason notOffered(Set<UUID> fits, Set<UUID> ofGroup) {
+            if (!fits.isEmpty()) {
                 return null;
             }
             if (ofGroup.stream().allMatch(discipline::equals)) {

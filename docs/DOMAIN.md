@@ -349,6 +349,9 @@ gets `notOfferedReason`: `ONLY_THIS_DISCIPLINE` (he teaches the cohort only the 
 `SUBGROUPS_ONLY` (a whole-group lesson, his other disciplines of the group are split), `WHOLE_GROUP_ONLY` (a
 subgroup lesson, his other disciplines are taught to the whole group). Hours (H3) are not read here, so a FREE GROUP
 teacher without a reason may still be missing from the options because his discipline has no hours left.
+`cohortDisciplineIds` names which of his group disciplines keep H2 for this lesson: the dialog pre-selects only one of
+them (REPLACE_DISCIPLINE, «Зв.зам.»), otherwise the lesson's own discipline (REPLACE_TEACHER); a cohort-breaking one
+(a split discipline for a whole-group pair, an unsplit one for a subgroup pair) is the dispatcher's explicit choice.
 
 **Day plan** (`GET /api/admin/absences/{id}/plan?date=`, button «Запропонувати план дня»): every undecided lesson of
 the absent teacher that day, lessons with the fewest CLEAN options first (then by pair); each takes its #1; its

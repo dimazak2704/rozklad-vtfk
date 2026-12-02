@@ -369,6 +369,8 @@ export interface MockRelation {
   groupDisciplines: DisciplineRef[];
   /** Чому вільного викладача групи немає серед варіантів (як TeacherAvailability core, без годин). */
   notOffered: NotOfferedReason | null;
+  /** Ті з `groupDisciplines` (крім дисципліни пари), що тримають правило когорти. */
+  cohortDisciplineIds: Uuid[];
 }
 
 /**
@@ -379,7 +381,7 @@ export interface MockRelation {
 export function teacherRelations(lesson: LessonView): (teacherId: Uuid) => MockRelation {
   const cohort = lesson.subgroup;
   const taught = new Map<Uuid, Map<Uuid, DisciplineRef>>();
-  const offerable = new Set<Uuid>();
+  const offerable = new Map<Uuid, Set<Uuid>>();
   const sameDiscipline = new Set<Uuid>();
   for (const template of TEMPLATE_LESSONS) {
     const teacher = template.teacher?.id;
@@ -391,13 +393,19 @@ export function teacherRelations(lesson: LessonView): (teacherId: Uuid) => MockR
     own.set(template.discipline.id, template.discipline);
     taught.set(teacher, own);
     const rankable = cohort === 0 ? template.subgroup === 0 : template.subgroup > 0;
-    if (rankable && template.discipline.id !== lesson.discipline.id) offerable.add(teacher);
+    if (rankable && template.discipline.id !== lesson.discipline.id) {
+      offerable.set(teacher, (offerable.get(teacher) ?? new Set<Uuid>()).add(template.discipline.id));
+    }
   }
   return (teacherId) => {
     const own = taught.get(teacherId);
-    if (!own) return { relation: sameDiscipline.has(teacherId) ? 'SAME_DISCIPLINE' : 'OTHER', groupDisciplines: [], notOffered: null };
+    if (!own) {
+      return { relation: sameDiscipline.has(teacherId) ? 'SAME_DISCIPLINE' : 'OTHER', groupDisciplines: [], notOffered: null, cohortDisciplineIds: [] };
+    }
     const ids = [...own.keys()];
-    const notOffered: NotOfferedReason | null = offerable.has(teacherId)
+    const fits = offerable.get(teacherId) ?? new Set<Uuid>();
+    const groupDisciplines = [...own.values()].sort((a, b) => UK.compare(a.shortName, b.shortName));
+    const notOffered: NotOfferedReason | null = fits.size > 0
       ? null
       : ids.every((id) => id === lesson.discipline.id)
         ? 'ONLY_THIS_DISCIPLINE'
@@ -406,8 +414,9 @@ export function teacherRelations(lesson: LessonView): (teacherId: Uuid) => MockR
           : 'WHOLE_GROUP_ONLY';
     return {
       relation: 'GROUP',
-      groupDisciplines: [...own.values()].sort((a, b) => UK.compare(a.shortName, b.shortName)),
+      groupDisciplines,
       notOffered,
+      cohortDisciplineIds: groupDisciplines.filter((discipline) => fits.has(discipline.id)).map((discipline) => discipline.id),
     };
   };
 }

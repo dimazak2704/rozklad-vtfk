@@ -259,6 +259,13 @@ describe('варіанти й зміни', () => {
     expect(all.filter((i) => i.relation === 'GROUP').every((i) => (i.groupDisciplines ?? []).length > 0)).toBe(true);
     expect(all.filter((i) => i.relation !== 'GROUP').every((i) => i.groupDisciplines?.length === 0 && !i.notOfferedReason)).toBe(true);
     expect(all.filter((i) => i.status !== 'FREE').every((i) => !i.notOfferedReason)).toBe(true);
+    // свої дисципліни, що тримають когорту, — підмножина дисциплін групи; без них — і причина «поза когортою»
+    for (const item of all) {
+      const own = new Set((item.groupDisciplines ?? []).map((d) => d.id));
+      expect(item.cohortDisciplineIds?.every((id) => own.has(id) && id !== lesson.lesson.discipline.id)).toBe(true);
+      if (item.notOfferedReason === 'SUBGROUPS_ONLY' || item.notOfferedReason === 'WHOLE_GROUP_ONLY') expect(item.cohortDisciplineIds).toEqual([]);
+      if (item.status === 'FREE' && item.relation === 'GROUP' && !item.notOfferedReason) expect(item.cohortDisciplineIds?.length).toBeGreaterThan(0);
+    }
     // вільний викладач групи без причини — саме той, кого пропонують варіанти (мок годин не рахує)
     const options = await api.get<LessonOptions>(`/admin/lessons/${lesson.lesson.id}/options`);
     const offered = options.options.filter((o) => o.kind === 'REPLACE_DISCIPLINE').map((o) => o.teacher?.id);

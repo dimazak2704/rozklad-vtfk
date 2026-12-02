@@ -151,7 +151,7 @@ export const handlers = [
       .filter((t) => !q || [t.shortName, t.displayName, t.lastName].some((name) => name.toLocaleLowerCase('uk').includes(q)))
       .map((teacher) => {
         const ref = teacherRef(teacher);
-        const { relation, groupDisciplines, notOffered } = relationOf(teacher.id);
+        const { relation, groupDisciplines, notOffered, cohortDisciplineIds } = relationOf(teacher.id);
         const of = (status: TeacherAvailabilityStatus, detail: string | null): TeacherAvailabilityDto => ({
           teacher: ref,
           status,
@@ -159,6 +159,7 @@ export const handlers = [
           relation,
           groupDisciplines,
           notOfferedReason: status === 'FREE' && relation === 'GROUP' ? notOffered : null,
+          cohortDisciplineIds,
         });
         const declinedAt = declined.get(teacher.id);
         if (isAbsent(world(), teacher.id, date, lesson.pair)) return of('ABSENT', null);

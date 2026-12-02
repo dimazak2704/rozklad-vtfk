@@ -139,6 +139,11 @@ export interface TeacherAvailabilityDto {
   groupDisciplines?: DisciplineRef[];
   /** Лише для вільного викладача GROUP. */
   notOfferedReason?: Nullable<NotOfferedReason>;
+  /**
+   * Адитивно: ті з `groupDisciplines` (крім дисципліни пари), що тримають правило когорти H2 для цієї пари (пара всієї
+   * групи — неподілена дисципліна, пара підгрупи — поділена); решта зламала б когорту. Старіший core поля не має.
+   */
+  cohortDisciplineIds?: Uuid[];
 }
 
 /** Пара плану дня з її варіантами й запропонованим (`proposedIndex` у `options`). */
