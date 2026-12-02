@@ -71,6 +71,8 @@ export interface OptionRowProps {
   onAct: (option: ChangeOption) => void;
   /** Що показати в обраному рядку над кнопкою дії (причина в розпорядженні). */
   actionExtra?: ReactNode;
+  /** Довідка в обраному рядку під причинами (перемикач «Розклад дня»). */
+  details?: ReactNode;
 }
 
 /**
@@ -91,6 +93,7 @@ export function OptionRow({
   onSelect,
   onAct,
   actionExtra,
+  details,
 }: OptionRowProps) {
   const name = useTeacherLabel();
   const title = optionTitle(option, name);
@@ -164,7 +167,8 @@ export function OptionRow({
         </div>
       ) : null}
       {selected ? (
-        <div className="relative z-10 mt-1.5 flex flex-col gap-3">
+        <div className="relative z-10 mt-1.5 flex min-w-0 flex-col gap-3">
+          {details}
           {actionExtra}
           <Button variant="primary" className="self-start" loading={busy} disabled={disabled && !busy} onClick={() => onAct(option)}>
             {actionLabel}

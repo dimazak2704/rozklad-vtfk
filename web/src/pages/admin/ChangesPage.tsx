@@ -110,9 +110,9 @@ export default function ChangesPage() {
         onExpandedChange={selection.setExpanded}
         pickingKey={actions.pickingKey}
         onAct={act}
-        onAssignManual={(teacher) => {
+        onAssignManual={(choice) => {
           updateParams({ lesson: selected.item.lesson.id });
-          return actions.assignManual(teacher, selected, reason);
+          return actions.assignManual(choice, selected);
         }}
         planCount={selection.planCount}
         onApplyPlan={(choices) => actions.applyPlan(choices, selected.absence, selected.item.date)}
