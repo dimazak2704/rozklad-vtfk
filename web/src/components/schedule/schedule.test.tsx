@@ -14,7 +14,8 @@ import { DayList } from './DayList';
 import { GridNamesProvider } from './GridNames';
 import { LessonCell } from './LessonCell';
 import { LessonDetails } from './LessonDetails';
-import { LessonLinksContext, type LessonLinks } from './lesson-links';
+import { LessonLinksContext, lessonLinkTarget, type LessonLinks } from './lesson-links';
+import { nearestStudyDay, todayInKyiv } from '@/lib/date';
 import { NowIndicator } from './NowIndicator';
 import { pillShift } from './track-hint';
 import { VacatedSlot } from './VacatedSlot';
@@ -119,6 +120,30 @@ describe('картка заняття: значення-посилання', () 
     expect(screen.getByRole('link', { name: /розклад аудиторії/ })).toHaveAttribute('href', `/r/${lesson.room!.id}?view=week&date=2026-11-16`);
     const group = screen.getByRole('link', { name: '4КІ1, розклад групи' });
     expect(group).toHaveAttribute('href', `/g/${encodeURIComponent('4КІ1')}?view=week&date=2026-11-16`);
+  });
+
+  it('поза сторінкою розкладу (екран замін) посилання відкривають тиждень пари: з її датою', () => {
+    renderWithProviders(<LessonDetails lesson={lesson} date="2020-01-08" newTab />);
+    expect(screen.getByRole('link', { name: /розклад викладача/ })).toHaveAttribute('href', `/t/${lesson.teacher!.id}?date=2020-01-08`);
+    expect(screen.getByRole('link', { name: /розклад аудиторії/ })).toHaveAttribute('href', `/r/${lesson.room!.id}?date=2020-01-08`);
+    expect(screen.getByRole('link', { name: /розклад групи/ })).toHaveAttribute('href', `/g/${encodeURIComponent('4КІ1')}?date=2020-01-08`);
+  });
+
+  it('сьогоднішня пара — без дати в посиланні, як і сторінка розкладу', () => {
+    renderWithProviders(<LessonDetails lesson={lesson} date={nearestStudyDay(todayInKyiv())} />);
+    expect(screen.getByRole('link', { name: /розклад викладача/ })).toHaveAttribute('href', `/t/${lesson.teacher!.id}`);
+  });
+
+  it('зі сторінки розкладу на тижні пари — її подання й день; пара з іншого тижня — з датою пари', () => {
+    renderWithProviders(
+      <LessonLinksContext value={links(null, '?view=week&date=2026-11-16')}>
+        <LessonDetails lesson={lesson} date="2026-11-18" context="grid" />
+        <LessonDetails lesson={lesson} date="2026-11-25" context="grid" />
+      </LessonLinksContext>,
+    );
+    const [sameWeek, nextWeek] = screen.getAllByRole('link', { name: /розклад викладача/ });
+    expect(sameWeek).toHaveAttribute('href', `/t/${lesson.teacher!.id}?view=week&date=2026-11-16`);
+    expect(nextWeek).toHaveAttribute('href', `/t/${lesson.teacher!.id}?view=week&date=2026-11-25`);
   });
 
   it('сутність сторінки — простий текст: на сторінці групи її код не посилання', () => {
@@ -716,5 +741,21 @@ describe('«зараз» на сторінці дзвінків', () => {
   it('до першої пари смуги на телефоні немає — порожнього блоку теж', () => {
     const { container } = renderWithProviders(<NowIndicator bells={BELLS_MON_THU} at={8 * 60} variant="strip" />);
     expect(container.querySelector('[data-now-phone]')).toBeNull();
+  });
+});
+
+describe('рядок запиту переходу з картки', () => {
+  it('поза сторінкою розкладу — день заняття; домашній день не пишемо', () => {
+    expect(lessonLinkTarget('', '2026-12-03', '2026-12-02')).toBe('?date=2026-12-03');
+    expect(lessonLinkTarget('', '2026-12-02', '2026-12-02')).toBe('');
+  });
+
+  it('сторінка, що вже показує тиждень (день) пари, лишає свій рядок; інакше — день заняття з її поданням', () => {
+    expect(lessonLinkTarget('?view=week&date=2026-11-12', '2026-11-09', '2026-12-02')).toBe('?view=week&date=2026-11-12');
+    expect(lessonLinkTarget('?view=week', '2026-12-04', '2026-12-02')).toBe('?view=week');
+    expect(lessonLinkTarget('?view=day&date=2026-12-01', '2026-12-01', '2026-12-02')).toBe('?view=day&date=2026-12-01');
+    expect(lessonLinkTarget('?view=day&date=2026-12-01', '2026-12-03', '2026-12-02')).toBe('?view=day&date=2026-12-03');
+    expect(lessonLinkTarget('?view=week&date=2026-11-16', '2026-12-02', '2026-12-02')).toBe('?view=week');
+    expect(lessonLinkTarget('?view=week', undefined, '2026-12-02')).toBe('?view=week');
   });
 });

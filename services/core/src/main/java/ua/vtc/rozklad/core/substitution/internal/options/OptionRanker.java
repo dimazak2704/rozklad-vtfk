@@ -131,7 +131,8 @@ public final class OptionRanker {
             burden(item.teacherId(), input, draft, factors);
             dayChip(item.teacherId(), input, draft);
             if (factors.on(RankingFactor.DECLINED_TODAY) && input.declinedToday().contains(item.teacherId())) {
-                draft.add(DECLINED_TODAY, "Сьогодні вже відмовився(лась) від іншої пари");
+                draft.add(DECLINED_TODAY, TeacherDayText.when(target.date(), target.today())
+                        + " вже відмовився(лась) від іншої пари");
             }
             int planned = input.planPenalty().getOrDefault(item.teacherId(), 0);
             if (planned != 0) {
@@ -311,18 +312,18 @@ public final class OptionRanker {
         }
     }
 
-    /** Info chip about the teacher's day: none, the pairs, or «Буде 5-та пара за день». */
+    /**
+     * Info chip about the teacher's day: none, the pairs, or «Буде 5-та пара за день»; «Сьогодні …» only
+     * for today's lesson, «Цього дня …» for another date ({@link TeacherDayText}).
+     */
     private static void dayChip(UUID teacherId, RankingInput input, Draft draft) {
         int pair = input.target().pair();
         List<Integer> own = input.teacherPairsThatDay().getOrDefault(teacherId, List.of()).stream()
                 .filter(other -> other != pair).sorted().toList();
-        if (own.isEmpty()) {
-            draft.reason("Сьогодні пар немає");
-        } else if (own.size() + 1 >= 5) {
+        if (own.size() + 1 >= 5) {
             draft.reason("Буде " + ordinal(own.size() + 1) + " пара за день");
         } else {
-            draft.reason("Сьогодні має " + own.stream().map(String::valueOf).collect(Collectors.joining(", "))
-                    + (own.size() == 1 ? " пару" : " пари"));
+            draft.reason(TeacherDayText.pairs(own, input.target().date(), input.target().today()));
         }
     }
 

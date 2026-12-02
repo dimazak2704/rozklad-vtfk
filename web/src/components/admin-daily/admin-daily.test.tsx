@@ -295,14 +295,18 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     const group = within(dialog).getByRole('radiogroup', { name: 'Ведуть у 1М (1 п/г)' });
     expect(within(group).getAllByRole('radio').map((radio) => radio.id)).toHaveLength(4);
     expect(within(group).getByRole('radio', { name: 'Балунь — Укр.літ.' })).toBeEnabled();
+    // вільний — з його іншими парами цього дня (core надсилає їх у detail)
+    expect(within(group).getByRole('radio', { name: 'Балунь — Укр.літ.' })).toHaveAccessibleDescription('Вільний(а). Цього дня пар немає');
     expect(within(group).getByRole('radio', { name: 'Осадчук — Історія, Фіз.' })).toHaveAccessibleDescription(
-      /Вільний\(а\)\s*Не серед варіантів: веде лише всій групі, не підгрупі/,
+      /Вільний\(а\)\. Цього дня має 2 і 4 пари\s*Не серед варіантів: веде лише всій групі, не підгрупі/,
     );
     expect(within(group).getByRole('radio', { name: 'Стець — Хімія' })).toBeDisabled();
     expect(within(group).getByText('Зайнятий(а): 3 пара, 4КІ2')).toBeInTheDocument();
     expect(within(group).getByText('Відмовився(лась) о 14:05')).toBeInTheDocument();
     const same = within(dialog).getByRole('radiogroup', { name: 'Ведуть Ін.мова в інших групах і підгрупах' });
     expect(within(same).getByRole('radio', { name: 'Можаровська' })).toBeEnabled();
+    // старіший core без detail для вільного — просто «Вільний(а)»
+    expect(within(same).getByRole('radio', { name: 'Можаровська' })).toHaveAccessibleDescription('Вільний(а)');
 
     // «Інші викладачі» згорнуто: прізвищ не видно, доки не розгорнули
     const others = within(dialog).getByRole('button', { name: 'Інші викладачі (3)' });

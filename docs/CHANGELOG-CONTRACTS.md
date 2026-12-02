@@ -803,3 +803,14 @@ are additive.
 | `teacher-availability`: `cohortDisciplineIds: [Uuid]` | Each entry adds the ids of its `groupDisciplines`, other than the lesson's own, that keep the cohort rule H2 for this lesson (a whole-group lesson: unsplit items; a subgroup lesson: split ones), in the same order; `[]` for SAME_DISCIPLINE and OTHER. Same statements (the load query already reads `splitSubgroups`). | `notOfferedReason` is per teacher; a teacher can teach the cohort one fitting and one cohort-breaking discipline. The dialog defaults only to a fitting one, so a split discipline never silently covers a whole-group pair. |
 | `notOfferedReason` scope | Read from the load only: hours left (H3) are not checked, so `null` does not promise an option. No reason for non-FREE entries: `status`/`detail` already say why. | Hours would need the accounting queries of the options request; the endpoint now issues 10 statements (budget 15). |
 | DOMAIN §7 | The manual path is described as the code does it: every active teacher, grouped by relation, not «any free teacher of the same discipline». | Docs matched neither the code nor the college rule. |
+
+## Teacher's day in words (02.12.2026, branch fix/decision-polish)
+
+The manual list said only «Вільний(а)» while the options panel already knew the teacher's day, and the panel said
+«Сьогодні …» for any date. All changes are additive or change display text only.
+
+| Area | Decision | Why |
+|---|---|---|
+| `teacher-availability`: `detail` for FREE | Was `null`; now the teacher's other pairs that day, from the rows the endpoint already reads (scheduled lessons of the date and open changes; a lesson an open change takes away does not count, an open assignment does): «Цього дня пар немає», «Цього дня має 2-гу пару», «Цього дня має 2, 4 і 8 пари»; «Сьогодні …» when the lesson's date is today (the `Clock` bean, so the stand time too). BUSY and DECLINED are unchanged, other statuses stay `null`. Same 10 statements (budget 15). A client must treat it as display text; an older core sends `null`. | The dispatcher picks a free teacher by how his day looks, as the options panel shows it. |
+| `teacher-availability`: lessons under an open BLOCK | The lessons an open change takes away now include every lesson of the group (cohort) at the pairs an open BLOCK covers, as `OptionsGatherer` already counted them (one shared `FreedLessons`, from rows already read, same statements). Such a teacher is FREE at that pair (was BUSY) and the pair is not named in his day. | The manual list and the options panel must say the same words about one teacher's day (DOMAIN §7). |
+| Options reasons (`reasons[]`) | The day chip and the declined-today cost say «Цього дня …» unless the lesson is today («Сьогодні …»). One pair is an accusative ordinal («має 2-гу пару»), several are joined with «і» («має 2, 4 і 8 пари»; was «має 2 пару», «має 2, 4 пари»). | The text was wrong for any other date and read unnaturally. |

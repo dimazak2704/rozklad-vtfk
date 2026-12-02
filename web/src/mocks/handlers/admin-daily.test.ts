@@ -21,6 +21,7 @@ import type {
 import { resetMockStores } from '@/mocks/store';
 import { groupNamed, lessonsOn, teacherNamed } from '../fixtures';
 import { setMockTelegram } from '../features';
+import { teacherDayText } from './admin-daily/rules';
 
 /** Понеділок 09.11.2026, 07:40 за Києвом — демо-ранок припадає саме на цей день. */
 const NOW = new Date('2026-11-09T05:40:00Z');
@@ -52,6 +53,16 @@ async function absenceFor(shortName: string): Promise<AbsenceDto> {
     reasonCategory: 'SICK_LEAVE',
   });
 }
+
+describe('пари викладача словами', () => {
+  it('«Сьогодні» лише для сьогоднішньої дати; одна пара — порядковим числом, кілька — через «і»', () => {
+    expect(teacherDayText([], '2026-12-03', '2026-12-02')).toBe('Цього дня пар немає');
+    expect(teacherDayText([], '2026-12-02', '2026-12-02')).toBe('Сьогодні пар немає');
+    expect(teacherDayText([2], '2026-12-03', '2026-12-02')).toBe('Цього дня має 2-гу пару');
+    expect(teacherDayText([3], '2026-12-02', '2026-12-02')).toBe('Сьогодні має 3-тю пару');
+    expect(teacherDayText([2, 4, 8], '2026-12-03', '2026-12-02')).toBe('Цього дня має 2, 4 і 8 пари');
+  });
+});
 
 describe('демо-ранок', () => {
   it('панель рахує відсутніх, пари без рішення, очікування й відмови', async () => {
@@ -273,6 +284,8 @@ describe('варіанти й зміни', () => {
     expect(new Set(freeOfGroup)).toEqual(new Set(offered));
     expect(all.find((i) => i.teacher.id === teacherNamed('Крисак Л.В.').id)?.status).toBe('ABSENT');
     expect(all.filter((i) => i.status === 'BUSY').every((i) => i.detail?.startsWith(`${lesson.lesson.pair} пара, `))).toBe(true);
+    // як core: вільний — з його іншими парами цього дня
+    expect(all.filter((i) => i.status === 'FREE').every((i) => /^(Сьогодні|Цього дня) (пар немає|має .+ пар[уи])$/.test(i.detail ?? ''))).toBe(true);
     const found = await api.get<TeacherAvailabilityDto[]>(`/admin/lessons/${lesson.lesson.id}/teacher-availability`, { q: 'крис' });
     expect(found.map((i) => i.teacher.shortName)).toEqual(expect.arrayContaining(['Крисак Л.В.']));
     expect(found.every((i) => i.teacher.shortName.toLocaleLowerCase('uk').includes('крис'))).toBe(true);

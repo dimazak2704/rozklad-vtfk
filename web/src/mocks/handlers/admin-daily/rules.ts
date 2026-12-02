@@ -204,14 +204,31 @@ export function declinedFor(world: World, lessonId: Uuid): DeclinedDto[] {
   return declined.sort((a, b) => a.at.localeCompare(b.at));
 }
 
-/** «Сьогодні пар немає» / «Сьогодні має 2, 4 пари»; закрите вікно — окремою причиною. */
+/** Порядковий номер пари в знахідному відмінку, як у core (TeacherDayText): «1-шу», «2-гу», «3-тю», «7-му». */
+function pairAccusative(pair: number): string {
+  const ending: Record<number, string> = { 1: 'шу', 2: 'гу', 3: 'тю', 7: 'му', 8: 'му' };
+  return `${pair}-${ending[pair] ?? 'ту'}`;
+}
+
+/**
+ * Пари викладача в цей день словами, як core: «Сьогодні пар немає», «Цього дня має 2-гу пару»,
+ * «Сьогодні має 2, 4 і 8 пари»; «Сьогодні» — лише коли дата сьогоднішня.
+ */
+export function teacherDayText(pairs: readonly number[], date: IsoDate, today: IsoDate = todayInKyiv()): string {
+  const when = date === today ? 'Сьогодні' : 'Цього дня';
+  if (pairs.length === 0) return `${when} пар немає`;
+  if (pairs.length === 1) return `${when} має ${pairAccusative(pairs[0]!)} пару`;
+  return `${when} має ${pairs.slice(0, -1).join(', ')} і ${pairs.at(-1)} пари`;
+}
+
+/** Пари викладача цього дня (крім цієї) словами; закрите вікно — окремою причиною. */
 function dayShape(world: World, teacherId: Uuid, date: IsoDate, pair: number): string[] {
-  const pairs = [...teacherSlots(world, teacherId, date).keys()].sort((a, b) => a - b);
-  if (pairs.length === 0) return ['Сьогодні пар немає'];
+  const pairs = [...teacherSlots(world, teacherId, date).keys()].filter((p) => p !== pair).sort((a, b) => a - b);
+  if (pairs.length === 0) return [teacherDayText(pairs, date)];
   const before = pairs.filter((p) => p < pair).at(-1);
   const after = pairs.find((p) => p > pair);
   const reasons = before !== undefined && after !== undefined ? ['Закриває вікно в розкладі викладача'] : [];
-  reasons.push(`Сьогодні має ${pairs.join(', ')} ${pairs.length === 1 ? 'пару' : 'пари'}`);
+  reasons.push(teacherDayText(pairs, date));
   return reasons;
 }
 

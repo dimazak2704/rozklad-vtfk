@@ -131,7 +131,10 @@ export type NotOfferedReason = 'ONLY_THIS_DISCIPLINE' | 'SUBGROUPS_ONLY' | 'WHOL
 export interface TeacherAvailabilityDto {
   teacher: TeacherRef;
   status: TeacherAvailabilityStatus;
-  /** BUSY — «3 пара, 4КІ2»; DECLINED — «14:05» (Київ); інакше null. */
+  /**
+   * BUSY — «3 пара, 4КІ2»; DECLINED — «14:05» (Київ); FREE — його інші пари цього дня: «Цього дня пар немає»,
+   * «Сьогодні має 2-гу пару», «Цього дня має 2, 4 і 8 пари» (адитивно, 02.12.2026; старіший core — null); інакше null.
+   */
   detail: Nullable<string>;
   /** Адитивно (02.12.2026); старіший core поля не має — тоді список без розділів. */
   relation?: TeacherRelation;

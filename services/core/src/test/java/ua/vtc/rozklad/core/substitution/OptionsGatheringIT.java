@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assumptions.assumeThat;
 import jakarta.persistence.EntityManager;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
@@ -295,6 +297,75 @@ class OptionsGatheringIT {
                 .satisfies(item -> assertThat(item.detail()).matches("\\d{2}:\\d{2}"));
         assertThat(availability.of(target.getId(), "непий")).extracting(item -> item.teacher().id())
                 .containsExactly(nepyivoda.getId());
+        // Ганзина пара 2 скасована відкритим рішенням: цього дня (не сьогодні) інших пар у нього немає
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(hanza.getId())).singleElement()
+                .extracting(TeacherAvailability.Item::detail).isEqualTo("Цього дня пар немає");
+    }
+
+    /**
+     * A free teacher's {@code detail} names his other pairs that day: kept lessons and open assignments,
+     * without a lesson an open decision takes away; «Сьогодні» only when the lesson is today.
+     */
+    @Test
+    void aFreeTeachersDetailNamesHisOtherPairsThatDay() {
+        Lesson target = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+        fixture.lesson(semester, MONDAY, 1, ki21, 0, informatics, hanza, room21);
+        fixture.lesson(semester, MONDAY, 4, ki21, 0, informatics, hanza, room21);
+        fixture.lesson(semester, MONDAY, 6, ki21, 0, informatics, hanza, room21);
+        fixture.lesson(semester, MONDAY, 3, ki12, 0, informatics, krysak, fixture.room("31"));
+        Lesson ostapiuksOwn = fixture.lesson(semester, MONDAY, 5, ki12, 0, informatics, ostapiuk, fixture.room("32"));
+        Lesson ki21Seventh = fixture.lesson(semester, MONDAY, 7, ki21, 0, chemistry, mozharovska, room21);
+        beforeMonday(() -> {
+            changeCommands.create(new CreateChangeRequest(ChangeKind.CANCEL, MONDAY, 5, null, ki12.getId(), null,
+                    ostapiuksOwn.getId(), null, null, null, null, ReasonCode.ABSENT, null, null), "admin");
+            return changeCommands.create(new CreateChangeRequest(ChangeKind.REPLACE_TEACHER, MONDAY, 7, null,
+                    ki21.getId(), null, ki21Seventh.getId(), null, nepyivoda.getId(), null, null, ReasonCode.ABSENT,
+                    null, null), "admin");
+        });
+
+        Map<String, String> byName = new HashMap<>();
+        java.util.function.Consumer<List<TeacherAvailability.Item>> collect = list -> list.stream()
+                .filter(item -> item.status() == TeacherAvailability.Status.FREE)
+                .forEach(item -> byName.put(item.teacher().shortName(), item.detail()));
+
+        collect.accept(availability.of(target.getId(), null));
+        assertThat(byName).containsEntry("Ганза І.П.", "Цього дня має 1, 4 і 6 пари")
+                .containsEntry("Крисак Л.В.", "Цього дня має 3-тю пару")
+                .containsEntry("Непийвода М.В.", "Цього дня має 7-му пару")
+                .containsEntry("Остапюк В.В.", "Цього дня пар немає");
+
+        clock.stopAt(MONDAY.atTime(8, 0).atZone(ua.vtc.rozklad.core.shared.time.TimeConfig.KYIV).toInstant());
+        byName.clear();
+        collect.accept(availability.of(target.getId(), null));
+        assertThat(byName).containsEntry("Ганза І.П.", "Сьогодні має 1, 4 і 6 пари")
+                .containsEntry("Остапюк В.В.", "Сьогодні пар немає");
+    }
+
+    /**
+     * An open BLOCK takes away every lesson of the group (cohort) at its pairs, as in the ranked options:
+     * their teachers are free there and those pairs are not named in their day.
+     */
+    @Test
+    void anOpenBlockFreesTheGroupsLessonsInTheManualList() {
+        Lesson target = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+        Room room31 = fixture.room("31");
+        fixture.lesson(semester, MONDAY, 2, ki12, 0, informatics, ostapiuk, room31);
+        fixture.lesson(semester, MONDAY, 3, ki12, 0, informatics, krysak, room31);
+        fixture.lesson(semester, MONDAY, 5, ki12, 0, informatics, hanza, room31);
+        beforeMonday(() -> changeCommands.create(new CreateChangeRequest(ChangeKind.BLOCK, MONDAY, 2, 3, ki12.getId(),
+                0, null, chemistry.getId(), vernyhora.getId(), room21.getId(), null, ReasonCode.OTHER,
+                "Навчальні збори", null), "admin"));
+
+        Map<String, TeacherAvailability.Item> byName = new HashMap<>();
+        availability.of(target.getId(), null).forEach(item -> byName.put(item.teacher().shortName(), item));
+
+        assertThat(byName.get("Остапюк В.В.")).extracting(TeacherAvailability.Item::status,
+                TeacherAvailability.Item::detail).containsExactly(TeacherAvailability.Status.FREE, "Цього дня пар немає");
+        assertThat(byName.get("Крисак Л.В.")).extracting(TeacherAvailability.Item::status,
+                TeacherAvailability.Item::detail).containsExactly(TeacherAvailability.Status.FREE, "Цього дня пар немає");
+        assertThat(byName.get("Ганза І.П.").detail()).isEqualTo("Цього дня має 5-ту пару");
+        assertThat(byName.get("Вернигора Н.М.")).extracting(TeacherAvailability.Item::status,
+                TeacherAvailability.Item::detail).containsExactly(TeacherAvailability.Status.BUSY, "2 пара, 1КІ2");
     }
 
     /**

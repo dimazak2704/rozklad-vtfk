@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
-import type { RoomRef } from '@/api/types';
+import type { IsoDate, RoomRef } from '@/api/types';
+import { startOfWeek } from '@/lib/date';
 
 export type ScheduleEntityKind = 'group' | 'teacher' | 'room';
 
@@ -36,4 +37,22 @@ export function lessonLinkSearch({ view, date, homeDate }: { view: 'day' | 'week
   const params = new URLSearchParams({ view });
   if (date !== homeDate) params.set('date', date);
   return `?${params.toString()}`;
+}
+
+/**
+ * Рядок запиту переходу з картки заняття. Сторінка розкладу (`search` не порожній), що вже показує тиждень цієї пари
+ * (у поданні «день» — сам її день), лишає свій рядок: подання й обраний день. Інакше — день самого заняття: картка зі
+ * списку змін чи головної без нього відкрила б розклад на поточному тижні, а не на тижні пари. Домашній день
+ * (`homeDate`, сьогодні чи найближчий навчальний) не пишемо, як і сторінка.
+ */
+export function lessonLinkTarget(search: string, date: IsoDate | undefined, homeDate: IsoDate): string {
+  if (!date) return search;
+  const params = new URLSearchParams(search);
+  const shown = params.get('date') ?? homeDate;
+  const sameView = params.get('view') === 'day' ? shown === date : startOfWeek(shown) === startOfWeek(date);
+  if (search && sameView) return search;
+  if (date === homeDate) params.delete('date');
+  else params.set('date', date);
+  const query = params.toString();
+  return query ? `?${query}` : '';
 }
