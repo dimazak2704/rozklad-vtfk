@@ -25,17 +25,22 @@ export function manualSections(items: readonly TeacherAvailabilityDto[]): Manual
 
 type LessonContext = Pick<LessonView, 'group' | 'subgroup' | 'discipline'>;
 
-/** Заголовок розділу: «Ведуть у 4КІ3», «Ведуть НДЕКС в інших групах», «Інші викладачі». */
+/**
+ * Заголовок розділу: «Ведуть у 4КІ3», «Ведуть НДЕКС в інших групах». Для пари підгрупи сюди йде й той, хто веде цю
+ * дисципліну іншій підгрупі цієї ж групи (сервер: SAME_DISCIPLINE), тож «в інших групах і підгрупах».
+ */
 export function sectionTitle(relation: TeacherRelation, lesson: LessonContext): string {
   switch (relation) {
     case 'GROUP':
       return `Ведуть у ${lesson.group.code}${lesson.subgroup > 0 ? ` (${lesson.subgroup} п/г)` : ''}`;
     case 'SAME_DISCIPLINE':
-      return `Ведуть ${lesson.discipline.shortName} в інших групах`;
+      return `Ведуть ${lesson.discipline.shortName} в інших ${lesson.subgroup > 0 ? 'групах і підгрупах' : 'групах'}`;
     case 'OTHER':
       return 'Інші викладачі';
   }
 }
+
+type ChoiceItem = Pick<TeacherAvailabilityDto, 'relation' | 'groupDisciplines' | 'notOfferedReason' | 'cohortDisciplineIds'>;
 
 /** Свої дисципліни викладача групи, крім дисципліни пари (їх він може провести замість неї). */
 export function ownDisciplines(item: Pick<TeacherAvailabilityDto, 'relation' | 'groupDisciplines'>, lesson: Pick<LessonView, 'discipline'>): DisciplineRef[] {
@@ -43,23 +48,50 @@ export function ownDisciplines(item: Pick<TeacherAvailabilityDto, 'relation' | '
   return (item.groupDisciplines ?? []).filter((discipline) => discipline.id !== lesson.discipline.id);
 }
 
+/**
+ * Чи тримає своя дисципліна правило когорти H2 (пара всієї групи — неподілена, пара підгрупи — поділена). Сервер
+ * каже це в `cohortDisciplineIds`; старіший core — лише загалом через `notOfferedReason`: SUBGROUPS_ONLY чи
+ * WHOLE_GROUP_ONLY означають, що жодна своя не підходить, інакше вважаємо, що підходить.
+ */
+export function fitsCohort(item: ChoiceItem, disciplineId: Uuid): boolean {
+  if (item.cohortDisciplineIds) return item.cohortDisciplineIds.includes(disciplineId);
+  return item.notOfferedReason !== 'SUBGROUPS_ONLY' && item.notOfferedReason !== 'WHOLE_GROUP_ONLY';
+}
+
 export interface ManualDisciplineChoice {
   discipline: DisciplineRef;
   /** Своя дисципліна замінника (REPLACE_DISCIPLINE, «Зв.зам.»); false — та сама, що в пари. */
   own: boolean;
+  /** Своя, але ламає когорту (поділена на всю групу чи неподілена на підгрупу): лише явним вибором. */
+  cohortMismatch: boolean;
 }
 
-/** Що може провести обраний: свої дисципліни групи першими, далі та сама. Не з групи — лише та сама. */
-export function disciplineChoices(
-  item: Pick<TeacherAvailabilityDto, 'relation' | 'groupDisciplines'>,
-  lesson: Pick<LessonView, 'discipline'>,
-): ManualDisciplineChoice[] {
-  return [...ownDisciplines(item, lesson).map((discipline) => ({ discipline, own: true })), { discipline: lesson.discipline, own: false }];
+/**
+ * Що може провести обраний: свої дисципліни групи, що тримають когорту, далі та сама, далі свої, що когорту
+ * ламають (їх можна обрати лише свідомо). Не з групи — лише та сама.
+ */
+export function disciplineChoices(item: ChoiceItem, lesson: Pick<LessonView, 'discipline'>): ManualDisciplineChoice[] {
+  const own = ownDisciplines(item, lesson).map((discipline) => ({ discipline, own: true, cohortMismatch: !fitsCohort(item, discipline.id) }));
+  return [
+    ...own.filter((choice) => !choice.cohortMismatch),
+    { discipline: lesson.discipline, own: false, cohortMismatch: false },
+    ...own.filter((choice) => choice.cohortMismatch),
+  ];
 }
 
-/** Дисципліна за замовчуванням: перша своя (так розпорядження отримає «Зв.зам.»), інакше та сама. */
-export function defaultDiscipline(item: Pick<TeacherAvailabilityDto, 'relation' | 'groupDisciplines'>, lesson: Pick<LessonView, 'discipline'>): Uuid {
+/**
+ * Дисципліна за замовчуванням: перша своя, що тримає когорту (так розпорядження отримає «Зв.зам.»), інакше та сама
+ * (REPLACE_TEACHER): своя, що ламає когорту, ніколи не обирається мовчки.
+ */
+export function defaultDiscipline(item: ChoiceItem, lesson: Pick<LessonView, 'discipline'>): Uuid {
   return disciplineChoices(item, lesson)[0]?.discipline.id ?? lesson.discipline.id;
+}
+
+/** Підпис варіанта дисципліни: «Історія — своя дисципліна», «Англ. — веде лише підгрупі», «Ін.мова — та сама». */
+export function disciplineChoiceLabel(choice: ManualDisciplineChoice, lesson: Pick<LessonView, 'subgroup'>): string {
+  if (!choice.own) return `${choice.discipline.shortName} — та сама`;
+  if (!choice.cohortMismatch) return `${choice.discipline.shortName} — своя дисципліна`;
+  return `${choice.discipline.shortName} — ${lesson.subgroup > 0 ? 'веде всій групі, не підгрупі' : 'веде лише підгрупі'}`;
 }
 
 /** Вид зміни: своя дисципліна — REPLACE_DISCIPLINE, та сама — REPLACE_TEACHER. */

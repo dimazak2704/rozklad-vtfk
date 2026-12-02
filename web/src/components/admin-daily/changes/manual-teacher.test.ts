@@ -4,7 +4,9 @@ import { FIXTURE_LESSON, TEACHER_AVAILABILITY } from '@/mocks/fixtures/lesson-op
 import { manualTeacherRequest, type PickContext } from '../model';
 import {
   defaultDiscipline,
+  disciplineChoiceLabel,
   disciplineChoices,
+  fitsCohort,
   manualChangeKind,
   manualSections,
   notOfferedText,
@@ -38,22 +40,50 @@ describe('розділи ручного списку', () => {
   it('заголовки називають групу (з підгрупою) і дисципліну пари', () => {
     expect(sectionTitle('GROUP', lesson)).toBe('Ведуть у 1М (1 п/г)');
     expect(sectionTitle('GROUP', { ...lesson, subgroup: 0 })).toBe('Ведуть у 1М');
-    expect(sectionTitle('SAME_DISCIPLINE', lesson)).toBe('Ведуть Ін.мова в інших групах');
+    // пара підгрупи: сюди йде й той, хто веде цю дисципліну іншій підгрупі цієї ж групи
+    expect(sectionTitle('SAME_DISCIPLINE', lesson)).toBe('Ведуть Ін.мова в інших групах і підгрупах');
+    expect(sectionTitle('SAME_DISCIPLINE', { ...lesson, subgroup: 0 })).toBe('Ведуть Ін.мова в інших групах');
     expect(sectionTitle('OTHER', lesson)).toBe('Інші викладачі');
   });
 });
 
 describe('дисципліна обраного', () => {
-  it('викладач групи веде свою дисципліну («Зв.зам.»), за замовчуванням — першу', () => {
-    const osadchuk = byName('Осадчук');
-    expect(ownDisciplines(osadchuk, lesson).map((d) => d.shortName)).toEqual(['Історія', 'Фіз.']);
-    expect(disciplineChoices(osadchuk, lesson).map((c) => [c.discipline.shortName, c.own])).toEqual([
-      ['Історія', true],
-      ['Фіз.', true],
-      ['Ін.мова', false],
+  it('викладач групи веде свою дисципліну («Зв.зам.»), за замовчуванням — першу, що тримає когорту', () => {
+    const mixed: TeacherAvailabilityDto = { ...byName('Осадчук'), notOfferedReason: null, cohortDisciplineIds: ['d-phys'] };
+    expect(ownDisciplines(mixed, lesson).map((d) => d.shortName)).toEqual(['Історія', 'Фіз.']);
+    expect(disciplineChoices(mixed, lesson).map((c) => [c.discipline.shortName, c.own, c.cohortMismatch])).toEqual([
+      ['Фіз.', true, false],
+      ['Ін.мова', false, false],
+      ['Історія', true, true],
     ]);
-    expect(defaultDiscipline(osadchuk, lesson)).toBe('d-hist');
-    expect(manualChangeKind('d-hist', lesson)).toBe('REPLACE_DISCIPLINE');
+    expect(defaultDiscipline(mixed, lesson)).toBe('d-phys');
+    expect(manualChangeKind('d-phys', lesson)).toBe('REPLACE_DISCIPLINE');
+  });
+
+  it('своя дисципліна, що ламає когорту (H2), мовчки не обирається: за замовчуванням — та сама, підпис каже чому', () => {
+    // Осадчук веде групі лише для всієї групи, а пара — 1 п/г (WHOLE_GROUP_ONLY)
+    const osadchuk = byName('Осадчук');
+    expect(defaultDiscipline(osadchuk, lesson)).toBe(lesson.discipline.id);
+    expect(manualChangeKind(defaultDiscipline(osadchuk, lesson), lesson)).toBe('REPLACE_TEACHER');
+    const labels = disciplineChoices(osadchuk, lesson).map((choice) => disciplineChoiceLabel(choice, lesson));
+    expect(labels).toEqual(['Ін.мова — та сама', 'Історія — веде всій групі, не підгрупі', 'Фіз. — веде всій групі, не підгрупі']);
+    // пара всієї групи, а дисципліна поділена (SUBGROUPS_ONLY)
+    const wholeLesson = { ...lesson, subgroup: 0 };
+    const krysak: TeacherAvailabilityDto = { ...osadchuk, notOfferedReason: 'SUBGROUPS_ONLY' };
+    expect(disciplineChoices(krysak, wholeLesson).map((choice) => disciplineChoiceLabel(choice, wholeLesson))).toContain('Історія — веде лише підгрупі');
+    expect(defaultDiscipline(krysak, wholeLesson)).toBe(lesson.discipline.id);
+    expect(disciplineChoices(byName('Балунь'), lesson).map((choice) => disciplineChoiceLabel(choice, lesson))).toEqual([
+      'Укр.літ. — своя дисципліна',
+      'Ін.мова — та сама',
+    ]);
+  });
+
+  it('старіший core без cohortDisciplineIds: когорту видно лише з notOfferedReason', () => {
+    const legacy = (notOfferedReason: TeacherAvailabilityDto['notOfferedReason']) => ({ ...byName('Осадчук'), cohortDisciplineIds: undefined, notOfferedReason });
+    expect(fitsCohort(legacy('WHOLE_GROUP_ONLY'), 'd-hist')).toBe(false);
+    expect(fitsCohort(legacy('SUBGROUPS_ONLY'), 'd-hist')).toBe(false);
+    expect(fitsCohort(legacy(null), 'd-hist')).toBe(true);
+    expect(defaultDiscipline(legacy(null), lesson)).toBe('d-hist');
   });
 
   it('дисципліна пари серед його дисциплін групи — не «своя»; не з групи — лише та сама', () => {

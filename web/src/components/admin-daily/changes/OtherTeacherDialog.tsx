@@ -7,7 +7,16 @@ import { assignLabel, availabilityLabel, reasonForOption } from '../model';
 import type { TeacherLabel } from '../teacher-label';
 import { useTeacherLabel } from '../useTeacherLabel';
 import { DayScheduleToggle } from './DaySchedule';
-import { defaultDiscipline, disciplineChoices, manualChangeKind, manualSections, notOfferedText, ownDisciplines, sectionTitle } from './manual-teacher';
+import {
+  defaultDiscipline,
+  disciplineChoiceLabel,
+  disciplineChoices,
+  manualChangeKind,
+  manualSections,
+  notOfferedText,
+  ownDisciplines,
+  sectionTitle,
+} from './manual-teacher';
 import { ReasonPicker } from './ReasonPicker';
 import type { ManualChoice, ReasonInput } from './useDecisionActions';
 
@@ -64,10 +73,10 @@ export function OtherTeacherDialog({ open, onOpenChange, date, lesson, reasonCat
   const kind = manualChangeKind(discipline, lesson);
   const reasonNow: ReasonInput = reason ?? { code: reasonForOption(kind, reasonCategory), text: '' };
 
+  // причину, яку диспетчер змінив сам, тримаємо на весь діалог: стрілка в групі перемикачів не має її стирати
   const choose = (id: Uuid) => {
     setChosen(id);
     setDisciplineId(null);
-    setReason(null);
   };
 
   const reset = () => {
@@ -89,14 +98,8 @@ export function OtherTeacherDialog({ open, onOpenChange, date, lesson, reasonCat
             aria-label="Дисципліна"
             size="sm"
             value={discipline}
-            onValueChange={(next) => {
-              setDisciplineId(next);
-              setReason(null);
-            }}
-            options={choices.map((choice) => ({
-              value: choice.discipline.id,
-              label: `${choice.discipline.shortName} — ${choice.own ? 'своя дисципліна' : 'та сама'}`,
-            }))}
+            onValueChange={setDisciplineId}
+            options={choices.map((choice) => ({ value: choice.discipline.id, label: disciplineChoiceLabel(choice, lesson) }))}
             className="max-w-full sm:w-72"
           />
         ) : null}
@@ -123,8 +126,9 @@ export function OtherTeacherDialog({ open, onOpenChange, date, lesson, reasonCat
 
   // «Інші викладачі» розгорнуто, коли диспетчер шукає прізвище, коли лише вони й лишились або коли обраний серед них
   const others = sections?.find((section) => section.relation === 'OTHER');
-  const othersShown =
-    othersOpen || query.trim() !== '' || sections?.length === 1 || Boolean(others?.items.some((item) => item.teacher.id === chosenItem?.teacher.id));
+  // розгорнуто примусово (пошук, лише вони, обраний серед них): перемикач нічого б не змінив
+  const othersForced = query.trim() !== '' || sections?.length === 1 || Boolean(others?.items.some((item) => item.teacher.id === chosenItem?.teacher.id));
+  const othersShown = othersOpen || othersForced;
 
   let body: ReactNode;
   if (list.isPending) {
@@ -149,20 +153,30 @@ export function OtherTeacherDialog({ open, onOpenChange, date, lesson, reasonCat
         {sections.map((section) =>
           section.relation === 'OTHER' ? (
             <div key={section.relation} className="flex flex-col gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="self-start"
-                aria-expanded={othersShown}
-                aria-controls={othersShown ? othersId : undefined}
-                onClick={() => setOthersOpen(!othersShown)}
-                iconEnd={<ChevronDown aria-hidden="true" className={othersShown ? 'size-4 rotate-180' : 'size-4'} />}
-              >
-                {`${sectionTitle('OTHER', lesson)} (${section.items.length})`}
-              </Button>
+              {/* розгорнуто примусово — перемикач нічого б не змінив: звичайний заголовок; сам список не перемонтовується */}
+              {othersForced ? (
+                <p className="text-caption font-semibold text-secondary">{`${sectionTitle('OTHER', lesson)} (${section.items.length})`}</p>
+              ) : (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="self-start"
+                  aria-expanded={othersShown}
+                  aria-controls={othersShown ? othersId : undefined}
+                  onClick={() => setOthersOpen(!othersOpen)}
+                  iconEnd={<ChevronDown aria-hidden="true" className={othersShown ? 'size-4 rotate-180' : 'size-4'} />}
+                >
+                  {`${sectionTitle('OTHER', lesson)} (${section.items.length})`}
+                </Button>
+              )}
               {othersShown ? (
                 <div id={othersId}>
-                  <RadioGroup<Uuid> aria-label={sectionTitle('OTHER', lesson)} value={chosen} onValueChange={choose} options={options(section.items)} />
+                  <RadioGroup<Uuid>
+                    aria-label={`${sectionTitle('OTHER', lesson)} (${section.items.length})`}
+                    value={chosen}
+                    onValueChange={choose}
+                    options={options(section.items)}
+                  />
                 </div>
               ) : null}
             </div>

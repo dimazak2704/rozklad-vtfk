@@ -301,7 +301,7 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     expect(within(group).getByRole('radio', { name: 'Стець — Хімія' })).toBeDisabled();
     expect(within(group).getByText('Зайнятий(а): 3 пара, 4КІ2')).toBeInTheDocument();
     expect(within(group).getByText('Відмовився(лась) о 14:05')).toBeInTheDocument();
-    const same = within(dialog).getByRole('radiogroup', { name: 'Ведуть Ін.мова в інших групах' });
+    const same = within(dialog).getByRole('radiogroup', { name: 'Ведуть Ін.мова в інших групах і підгрупах' });
     expect(within(same).getByRole('radio', { name: 'Можаровська' })).toBeEnabled();
 
     // «Інші викладачі» згорнуто: прізвищ не видно, доки не розгорнули
@@ -312,6 +312,16 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     expect(others).toHaveAttribute('aria-expanded', 'true');
     expect(within(dialog).getByText('Недоступний(а) в цей час')).toBeInTheDocument();
     expect(within(dialog).getByRole('radio', { name: 'Прокопчук' })).toBeEnabled();
+    // згорнути можна, доки серед них нікого не обрано
+    await user.click(others);
+    expect(others).toHaveAttribute('aria-expanded', 'false');
+    expect(within(dialog).queryByRole('radio', { name: 'Прокопчук' })).not.toBeInTheDocument();
+    await user.click(others);
+    await user.click(within(dialog).getByRole('radio', { name: 'Прокопчук' }));
+    // перемикач став заголовком, а сам список не перемонтувався: фокус лишився на обраному
+    expect(within(dialog).getByRole('radio', { name: 'Прокопчук' })).toHaveFocus();
+    expect(within(dialog).queryByRole('button', { name: 'Інші викладачі (3)' })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('radiogroup', { name: 'Інші викладачі (3)' })).toBeInTheDocument();
   });
 
   it('«Інший викладач…»: викладач групи веде свою дисципліну («Зв.зам.»)', async () => {
@@ -331,22 +341,53 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
-  it('«Інший викладач…»: кілька своїх дисциплін — вибір, «та сама» повертає причину відсутності', async () => {
+  it('«Інший викладач…»: свої дисципліни, що ламають когорту, — лише явним вибором; за замовчуванням та сама', async () => {
+    // Осадчук веде 1М лише для всієї групи (WHOLE_GROUP_ONLY), а пара — 1 п/г
     const { user, dialog, onAssignManual } = await openManual();
     await user.click(within(dialog).getByRole('radio', { name: 'Осадчук — Історія, Фіз.' }));
     const discipline = within(dialog).getByRole('combobox', { name: 'Дисципліна' });
-    expect(discipline).toHaveTextContent('Історія — своя дисципліна');
-    await user.click(discipline);
-    await user.click(await screen.findByRole('option', { name: 'Ін.мова — та сама' }));
+    expect(discipline).toHaveTextContent('Ін.мова — та сама');
     expect(within(dialog).getByText(/^Причина:/)).toHaveTextContent('Причина: викладач відсутній');
+    await user.click(discipline);
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
+      'Ін.мова — та сама',
+      'Історія — веде всій групі, не підгрупі',
+      'Фіз. — веде всій групі, не підгрупі',
+    ]);
+    await user.keyboard('{Escape}');
     await user.click(within(dialog).getByRole('button', { name: 'Надіслати прохання' }));
     expect(onAssignManual).toHaveBeenLastCalledWith(expect.objectContaining({ disciplineId: null, reason: { code: 'ABSENT', text: '' } }));
+  });
+
+  it('«Інший викладач…»: свідомо обрана своя дисципліна поза когортою — REPLACE_DISCIPLINE із «Зв.зам.»', async () => {
+    const { user, dialog, onAssignManual } = await openManual(vi.fn((_choice: ManualChoice) => Promise.resolve(false)));
+    await user.click(within(dialog).getByRole('radio', { name: 'Осадчук — Історія, Фіз.' }));
+    await user.click(within(dialog).getByRole('combobox', { name: 'Дисципліна' }));
+    await user.click(await screen.findByRole('option', { name: 'Історія — веде всій групі, не підгрупі' }));
+    expect(within(dialog).getByText(/^Причина:/)).toHaveTextContent('Причина: взаємна заміна');
+    await user.click(within(dialog).getByRole('button', { name: 'Надіслати прохання' }));
+    expect(onAssignManual).toHaveBeenLastCalledWith(expect.objectContaining({ disciplineId: 'd-hist', reason: { code: 'MUTUAL', text: '' } }));
+  });
+
+  it('«Інший викладач…»: змінену причину не стирає перехід на іншого викладача', async () => {
+    const { user, dialog, onAssignManual } = await openManual();
+    await user.click(within(dialog).getByRole('radio', { name: 'Балунь — Укр.літ.' }));
+    await user.click(within(dialog).getByRole('button', { name: 'змінити' }));
+    await user.click(within(dialog).getByRole('radio', { name: /^Інше/ }));
+    await user.type(within(dialog).getByRole('textbox', { name: 'Текст причини (до 20 символів)' }), 'Конф.');
+    await user.click(within(dialog).getByRole('radio', { name: 'Осадчук — Історія, Фіз.' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Надіслати прохання' }));
+    expect(onAssignManual).toHaveBeenLastCalledWith(
+      expect.objectContaining({ teacher: expect.objectContaining({ shortName: 'Осадчук' }), reason: { code: 'OTHER', text: 'Конф.' } }),
+    );
   });
 
   it('«Інший викладач…»: пошук розгортає «Інших викладачів», не з групи — дисципліна пари', async () => {
     const { user, dialog, onAssignManual } = await openManual();
     await user.type(within(dialog).getByPlaceholderText('Прізвище'), 'про');
-    expect(within(dialog).getByRole('button', { name: 'Інші викладачі (3)' })).toHaveAttribute('aria-expanded', 'true');
+    // розгорнуто примусово: замість перемикача, що нічого б не змінив, — звичайний заголовок розділу
+    expect(await within(dialog).findByRole('radiogroup', { name: 'Інші викладачі (3)' })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Інші викладачі (3)' })).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('radio', { name: 'Прокопчук' }));
     expect(within(dialog).queryByRole('combobox', { name: 'Дисципліна' })).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Надіслати прохання' }));
