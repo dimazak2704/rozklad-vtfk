@@ -97,13 +97,13 @@ class EmailChannelRulesTest {
         assertThat(policy.backoff(10)).isEqualTo(Duration.ofMinutes(30));
 
         MailTransportException timeout = MailTransportException.transientFailure("SMTP недоступний");
-        assertThat(policy.onSendFailure(timeout, 1, NOW)).isEqualTo(new Decision.Retry(NOW.plusSeconds(30)));
-        assertThat(policy.onSendFailure(timeout, 4, NOW)).isInstanceOf(Decision.Fail.class);
+        assertThat(policy.onSendFailure(timeout, 1, 0, NOW)).isEqualTo(new Decision.Retry(NOW.plusSeconds(30)));
+        assertThat(policy.onSendFailure(timeout, 4, 0, NOW)).isInstanceOf(Decision.Fail.class);
         MailTransportException unknownUser = new MailTransportException("Сервер відхилив адресата: 550 User unknown",
                 true, false, 550, null);
-        assertThat(policy.onSendFailure(unknownUser, 1, NOW)).isInstanceOf(Decision.Fail.class);
+        assertThat(policy.onSendFailure(unknownUser, 1, 0, NOW)).isInstanceOf(Decision.Fail.class);
         MailTransportException login = new MailTransportException("логін", false, true, 535, null);
-        assertThat(policy.onSendFailure(login, 1, NOW)).isInstanceOf(Decision.Retry.class);
+        assertThat(policy.onSendFailure(login, 1, 1, NOW)).isInstanceOf(Decision.Retry.class);
     }
 
     @Test
@@ -113,14 +113,46 @@ class EmailChannelRulesTest {
         MailTransportException login = new MailTransportException("логін", false, true, 535, null);
         MailTransportException sender = new MailTransportException("MAIL_FROM", false, true, 553, null);
 
-        assertThat(policy.onSendFailure(timeout, 6, NOW)).isInstanceOf(Decision.Fail.class);
-        assertThat(policy.onSendFailure(login, 1, NOW)).isEqualTo(new Decision.Retry(NOW.plusSeconds(30)));
-        assertThat(policy.onSendFailure(login, 6, NOW)).isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(16))));
-        assertThat(policy.onSendFailure(login, 7, NOW)).isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(30))));
-        assertThat(policy.onSendFailure(sender, 40, NOW)).isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(30))));
+        assertThat(policy.onSendFailure(timeout, 6, 0, NOW)).isInstanceOf(Decision.Fail.class);
+        // waiting for the fix spends no attempt; the delay follows the channel's consecutive config failures
+        assertThat(policy.onSendFailure(login, 1, 1, NOW)).isEqualTo(new Decision.Retry(NOW.plusSeconds(30), false));
+        assertThat(policy.onSendFailure(login, 1, 6, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(16)), false));
+        assertThat(policy.onSendFailure(login, 1, 7, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(30)), false));
+        assertThat(policy.onSendFailure(sender, 40, 40, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(30)), false));
         // a refused recipient still fails at once
-        assertThat(policy.onSendFailure(new MailTransportException("550", true, false, 550, null), 1, NOW))
+        assertThat(policy.onSendFailure(new MailTransportException("550", true, false, 550, null), 1, 0, NOW))
                 .isInstanceOf(Decision.Fail.class);
+    }
+
+    @Test
+    void whileTheConfigurationIsWrongOneLetterAtATimeTriesTheServer() {
+        MutableClock time = new MutableClock();
+        MailChannel channel = new MailChannel(MailTestProperties.of("host", "mailpit", "from", "rozklad@vtc.vn.ua"),
+                MailTestProperties.urls("http://localhost:8088"), time);
+        Duration probeTime = Duration.ofMinutes(2);
+        assertThat(channel.awaitConfigFix(probeTime)).isEmpty();
+        assertThat(channel.recordFailure("SMTP недоступний: timeout", false)).isZero();
+        assertThat(channel.awaitConfigFix(probeTime)).as("a passing failure holds nobody").isEmpty();
+
+        assertThat(channel.recordFailure("логін", true)).isEqualTo(1);
+        assertThat(channel.recordFailure("логін", true)).isEqualTo(2);
+        Instant hold = time.instant().plus(Duration.ofMinutes(1));
+        channel.holdUntil(hold);
+        assertThat(channel.awaitConfigFix(probeTime)).contains(hold);
+
+        // after the hold the first letter is the probe and holds the others until its outcome
+        time.set(hold);
+        assertThat(channel.awaitConfigFix(probeTime)).isEmpty();
+        assertThat(channel.awaitConfigFix(probeTime)).contains(hold.plus(probeTime));
+
+        // the fix works: everybody goes again and the count starts over
+        channel.recordSuccess();
+        assertThat(channel.awaitConfigFix(probeTime)).isEmpty();
+        assertThat(channel.awaitConfigFix(probeTime)).isEmpty();
+        assertThat(channel.recordFailure("логін", true)).isEqualTo(1);
     }
 
     @Test

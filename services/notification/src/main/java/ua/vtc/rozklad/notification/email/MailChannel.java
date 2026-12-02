@@ -5,6 +5,8 @@ import jakarta.mail.internet.InternetAddress;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,6 +22,8 @@ import ua.vtc.rozklad.notification.config.StandClock;
  * Whether the e-mail channel is on, decided once at startup ({@link MailSafetyGuard}), plus the sender
  * addresses and the last SMTP problem for {@code GET /api/notify/email/status}. {@code MAIL_FROM} and
  * {@code MAIL_REPLY_TO} are checked here: a configured channel with an unusable sender stops the start.
+ * While a configuration problem stands it also lets only one letter at a time try the server
+ * ({@link #awaitConfigFix}), so a wrong password costs one failed login per retry interval, not one per letter.
  */
 @Component
 public class MailChannel {
@@ -39,6 +43,10 @@ public class MailChannel {
     private final String messageIdDomain;
     private final Clock clock;
     private final AtomicReference<Problem> lastProblem = new AtomicReference<>();
+    /** consecutive configuration failures since the last success */
+    private final AtomicInteger configFailures = new AtomicInteger();
+    /** while a configuration problem stands: when the next letter may try the server; null = no problem */
+    private final AtomicReference<Instant> configProbeAt = new AtomicReference<>();
 
     public MailChannel(MailChannelProperties properties, ServiceUrlsProperties urls, Clock clock) {
         this.properties = properties;
@@ -103,14 +111,49 @@ public class MailChannel {
         return problem.text();
     }
 
-    /** A passing failure does not replace a configuration problem: only a success proves that one fixed. */
-    void recordFailure(String text, boolean configProblem) {
+    /**
+     * A passing failure does not replace a configuration problem: only a success proves that one fixed.
+     *
+     * @return consecutive configuration failures since the last success, this one included; 0 for a passing one
+     */
+    int recordFailure(String text, boolean configProblem) {
         Problem next = new Problem(text, clock.instant(), configProblem);
         lastProblem.updateAndGet(current -> configProblem || current == null || !current.config() ? next : current);
+        return configProblem ? configFailures.incrementAndGet() : 0;
+    }
+
+    /** After a configuration failure: no letter tries the server before {@code at}. */
+    void holdUntil(Instant at) {
+        configProbeAt.set(at);
+    }
+
+    /**
+     * Whether a letter may try the server now. Without a configuration problem it always may. With one, the first
+     * letter due after the hold becomes the probe: it holds the others for {@code probeTime} (until its outcome is
+     * recorded), and they wait without an SMTP login or a spent attempt.
+     *
+     * @return empty = go ahead; otherwise when to look again
+     */
+    Optional<Instant> awaitConfigFix(Duration probeTime) {
+        Instant now = clock.instant();
+        while (true) {
+            Instant at = configProbeAt.get();
+            if (at == null) {
+                return Optional.empty();
+            }
+            if (now.isBefore(at)) {
+                return Optional.of(at);
+            }
+            if (configProbeAt.compareAndSet(at, now.plus(probeTime))) {
+                return Optional.empty();
+            }
+        }
     }
 
     void recordSuccess() {
         lastProblem.set(null);
+        configFailures.set(0);
+        configProbeAt.set(null);
     }
 
     private static InternetAddress sender(String value, String variable, boolean required) {

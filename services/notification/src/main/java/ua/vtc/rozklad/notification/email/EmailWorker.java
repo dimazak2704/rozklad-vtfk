@@ -114,6 +114,13 @@ public class EmailWorker implements SmartLifecycle {
             count("obsolete");
             return;
         }
+        // a refused login or sender: one letter at a time tries the server, the others wait for its outcome
+        Optional<Instant> fix = channel.awaitConfigFix(properties.lease());
+        if (fix.isPresent()) {
+            update(id, letter -> letter.defer(fix.get(), now));
+            count("deferred");
+            return;
+        }
         Duration wait = guard.tryAcquire(message.getToAddress());
         if (!wait.isZero()) {
             update(id, letter -> letter.defer(now.plus(wait), now));
@@ -184,15 +191,20 @@ public class EmailWorker implements SmartLifecycle {
             log.warn("E-mail {} ({}) to {} failed: {}", message.getId(), message.getKind(),
                     MailAddresses.mask(message.getToAddress()), failure.getMessage());
         }
-        channel.recordFailure(failure.getMessage(), failure.configProblem());
-        apply(message, retryPolicy.onSendFailure(failure, message.getAttempts() + 1, clock.instant()),
-                failure.getMessage());
+        int configFailures = channel.recordFailure(failure.getMessage(), failure.configProblem());
+        Decision decision = retryPolicy.onSendFailure(failure, message.getAttempts() + 1, configFailures,
+                clock.instant());
+        if (failure.configProblem() && decision instanceof Decision.Retry retry) {
+            channel.holdUntil(retry.at());
+        }
+        apply(message, decision, failure.getMessage());
     }
 
     private void apply(EmailMessage message, Decision decision, String error) {
         switch (decision) {
             case Decision.Retry retry -> {
-                update(message.getId(), letter -> letter.markRetry(error, retry.at(), clock.instant()));
+                update(message.getId(),
+                        letter -> letter.markRetry(error, retry.spendsAttempt(), retry.at(), clock.instant()));
                 count("retry");
             }
             case Decision.Fail ignored -> {

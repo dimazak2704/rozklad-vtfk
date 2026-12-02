@@ -322,9 +322,10 @@ class EmailFlowIT extends IntegrationTest {
             mailWorker.drain();
         }
         // past max-attempts (6): still waiting, the dispatcher sees why, no failed attempt counted against the cap
+        assertThat(mail.calls()).isEqualTo(9);
         assertThat(letters.findAll()).singleElement()
                 .returns(EmailMessageStatus.RETRYING, EmailMessage::getStatus)
-                .returns(9, EmailMessage::getAttempts);
+                .returns(0, EmailMessage::getAttempts);
         assertThat(channel.problem()).contains("логін або пароль");
         assertThat(redis.keys(EmailRateGuard.DAY_PREFIX + "*")).isEmpty();
 
@@ -334,6 +335,63 @@ class EmailFlowIT extends IntegrationTest {
         assertThat(mail.sentTo(DISPATCHER)).hasSize(1);
         assertThat(redis.keys(EmailRateGuard.DAY_PREFIX + "*")).singleElement()
                 .satisfies(key -> assertThat(redis.opsForValue().get(key)).isEqualTo("1"));
+        assertThat(channel.problem()).isNull();
+    }
+
+    @Test
+    void afterTheSmtpFixALetterStillHasAllItsRetries() {
+        for (int i = 0; i < 7; i++) {
+            mail.failNext(wrongPassword());
+        }
+        mail.failNext(MailTransportException.transientFailure("SMTP недоступний: timeout"));
+        handlers.handle(generationFinished());
+        mailWorker.drain();
+        for (int i = 0; i < 7; i++) {
+            clock.advance(Duration.ofMinutes(30));
+            mailWorker.drain();
+        }
+        // seven refused logins, then a timeout once the password is fixed: one attempt spent, not eight
+        assertThat(mail.calls()).isEqualTo(8);
+        assertThat(letters.findAll()).singleElement()
+                .returns(EmailMessageStatus.RETRYING, EmailMessage::getStatus)
+                .returns(1, EmailMessage::getAttempts);
+
+        clock.advance(Duration.ofMinutes(30));
+        mailWorker.drain();
+        assertThat(mail.sentTo(DISPATCHER)).hasSize(1);
+        assertThat(channel.problem()).isNull();
+    }
+
+    @Test
+    void aWrongSmtpPasswordCostsOneLoginPerIntervalNotOnePerLetter() {
+        for (int i = 0; i < 3; i++) {
+            mail.failNext(wrongPassword());
+        }
+        for (int i = 0; i < 5; i++) {
+            handlers.handle(generationFinished());
+        }
+        mailWorker.drain();
+        assertThat(mail.calls()).as("the first letter finds the problem, the others wait").isOne();
+        assertThat(letters.findAll()).hasSize(5).allSatisfy(letter -> assertThat(letter.getAttempts()).isZero());
+
+        // the backoff of the channel: 30 s, then 1 min; one letter tries each time
+        clock.advance(Duration.ofSeconds(30));
+        mailWorker.drain();
+        assertThat(mail.calls()).isEqualTo(2);
+        clock.advance(Duration.ofSeconds(45));
+        mailWorker.drain();
+        assertThat(mail.calls()).as("still within the interval").isEqualTo(2);
+        clock.advance(Duration.ofMinutes(2));
+        mailWorker.drain();
+        assertThat(mail.calls()).isEqualTo(3);
+
+        // fixed: the next probe succeeds and the rest follow, as fast as the rate limits allow
+        for (int i = 0; i < 10; i++) {
+            clock.advance(Duration.ofMinutes(1));
+            mailWorker.drain();
+        }
+        assertThat(mail.sentTo(DISPATCHER)).hasSize(5);
+        assertThat(mail.calls()).isEqualTo(8);
         assertThat(channel.problem()).isNull();
     }
 
