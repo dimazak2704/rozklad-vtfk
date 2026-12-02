@@ -96,7 +96,9 @@ class OptionRankerTest {
                     "Непийвода");
 
             assertThat(option.cost()).isEqualTo(OptionRanker.DECLINED_TODAY);
-            assertThat(option.reasons()).contains("Сьогодні вже відмовився(лась) від іншої пари");
+            assertThat(option.reasons()).contains("Цього дня вже відмовився(лась) від іншої пари");
+            assertThat(cover(rank(lesson(2).today(DATE).discipline("НДКС", "Непийвода").declinedToday("Непийвода")),
+                    "Непийвода").reasons()).contains("Сьогодні вже відмовився(лась) від іншої пари");
         }
 
         @Test
@@ -111,6 +113,41 @@ class OptionRankerTest {
             assertThat(option.disciplineId()).isEqualTo(id("КМ"));
             assertThat(option.title()).isEqualTo("КМ — Непийвода");
             assertThat(option.reasons()).contains("Також веде: НДКС");
+        }
+    }
+
+    /** The info chip about the teacher's day: «Сьогодні» only for today's lesson, natural Ukrainian numbers. */
+    @Nested
+    class DayChip {
+
+        private List<String> reasons(RankingInputs input) {
+            return cover(rank(input.discipline("НДКС", "Непийвода")), "Непийвода").reasons();
+        }
+
+        @Test
+        void anotherDateSaysThatDayNotToday() {
+            assertThat(reasons(lesson(2))).contains("Цього дня пар немає").noneMatch(reason -> reason.startsWith("Сьогодні"));
+            assertThat(reasons(lesson(2).teaches("Непийвода", 4))).contains("Цього дня має 4-ту пару");
+        }
+
+        @Test
+        void todaysLessonSaysToday() {
+            assertThat(reasons(lesson(2).today(DATE))).contains("Сьогодні пар немає");
+            assertThat(reasons(lesson(2).today(DATE).teaches("Непийвода", 1))).contains("Сьогодні має 1-шу пару");
+        }
+
+        @Test
+        void onePairIsAnOrdinalSeveralAreJoinedWithAnd() {
+            assertThat(reasons(lesson(5).teaches("Непийвода", 3))).contains("Цього дня має 3-тю пару");
+            assertThat(reasons(lesson(5).teaches("Непийвода", 7))).contains("Цього дня має 7-му пару");
+            assertThat(reasons(lesson(5).teaches("Непийвода", 2, 8))).contains("Цього дня має 2 і 8 пари");
+            assertThat(reasons(lesson(1).teaches("Непийвода", 2, 4, 8))).contains("Цього дня має 2, 4 і 8 пари");
+        }
+
+        @Test
+        void accusativeOrdinalsOfEveryPair() {
+            assertThat(java.util.stream.IntStream.rangeClosed(1, 8).mapToObj(TeacherDayText::accusative))
+                    .containsExactly("1-шу", "2-гу", "3-тю", "4-ту", "5-ту", "6-ту", "7-му", "8-му");
         }
     }
 

@@ -316,13 +316,15 @@ the oldest (none in six weeks counts as oldest), then the title (Ukrainian colla
 | Waiting | g = empty pairs between L and T's nearest pair; g ≥ 2 costs `2·(g−1)` up to 8; 0 online | 0..8 | «Чекатиме {g} пари між заняттями» |
 | Long run | L makes a run of ≥ 4 pairs in a row | +4 | «{N} пари поспіль» |
 | Bundle | T could also take the absent teacher's undecided adjacent pair of the same group and cohort | −4 | «Може взяти й {N} пару» |
-| Declined today | T declined another request that day (no penalty for declining as such) | +6 | «Сьогодні вже відмовився(лась) від іншої пари» |
+| Declined today | T declined another request that day (no penalty for declining as such) | +6 | «Сьогодні вже відмовився(лась) від іншої пари» («Цього дня …» for another date) |
 | Overrun | `forecast(d′) + hoursPerPair > plan(d′)` or WILL_OVERRUN | +10, ⚠ | ⚠ «{d′} піде понад план» |
 | Unwanted slot | T marked the weekday × pair UNWANTED | +8, ⚠ | ⚠ «Небажаний час (побажання викладача)» |
 | Room type | d′ needs another room type, L is not online and T has no own free room | +3, ⚠ | ⚠ «Потрібна аудиторія «{тип}»» |
 | With the group today | T already has a pair with this group that day | ⚠ only | ⚠ «Вже має пару з цією групою ({N} пара) — краще перестановка» |
 
-Info chips without cost: «Сьогодні пар немає», «Сьогодні має 1, 3 пари», «Буде 5-та пара за день». A swap costs the
+Info chips without cost: «Сьогодні пар немає», «Сьогодні має 2-гу пару», «Сьогодні має 1 і 3 пари», «Буде 5-та пара
+за день»; «Сьогодні» only when the lesson is today, otherwise «Цього дня …». The manual list gives a free teacher the
+same words about his day. A swap costs the
 moved teacher's waiting/long-run cost and an unwanted slot; a merge and a cancel cost 0. **Room**: a cover suggests
 the substitute's own room — the room he has d′ with this group most often in the timetable — when it is free at the
 pair, else L's room (`suggestedRoom`); groups come to the teacher. A merge suggests P's room.

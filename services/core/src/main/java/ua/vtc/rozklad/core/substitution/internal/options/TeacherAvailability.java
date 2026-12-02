@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.substitution.internal.options;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.Collection;
 import java.util.Comparator;
@@ -13,8 +14,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -116,7 +119,9 @@ public class TeacherAvailability {
     }
 
     /**
-     * {@code detail}: «3 пара, 4КІ2» for BUSY, «14:05» for DECLINED, otherwise {@code null};
+     * {@code detail}: «3 пара, 4КІ2» for BUSY, «14:05» for DECLINED, the teacher's other pairs that day
+     * for FREE («Цього дня пар немає», «Сьогодні має 2-гу пару», «Цього дня має 2, 4 і 8 пари», see
+     * {@link TeacherDayText}), otherwise {@code null};
      * {@code groupDisciplines}: what a GROUP teacher teaches the group (cohort), by short name, else empty;
      * {@code notOfferedReason}: only for a FREE GROUP teacher, see {@link NotOfferedReason};
      * {@code cohortDisciplineIds}: those of {@code groupDisciplines}, other than the lesson's own, that keep
@@ -131,9 +136,10 @@ public class TeacherAvailability {
     public List<Item> of(UUID lessonId, String query) {
         Lesson lesson = lessons.findById(lessonId).orElseThrow(() -> NotFoundException.of("Заняття", lessonId));
         int pair = lesson.getPairNumber();
-        List<Lesson> atPair = lessons.findAllByDateAndStatus(lesson.getDate(), LessonStatus.SCHEDULED).stream()
-                .filter(other -> other.getPairNumber() == pair && other.getTeacherId() != null)
+        List<Lesson> day = lessons.findAllByDateAndStatus(lesson.getDate(), LessonStatus.SCHEDULED).stream()
+                .filter(other -> other.getTeacherId() != null)
                 .toList();
+        List<Lesson> atPair = day.stream().filter(other -> other.getPairNumber() == pair).toList();
         List<Change> open = changes.findAllByDateAndStatusIn(lesson.getDate(), OPEN);
         Set<UUID> freed = new HashSet<>();
         open.stream().filter(change -> change.getKind() != ChangeKind.ROOM_CHANGE)
@@ -159,6 +165,8 @@ public class TeacherAvailability {
         Map<UUID, Instant> declined = new HashMap<>();
         declines.forLesson(lesson.getId()).forEach(decline -> declined.merge(decline.teacherId(), decline.at(),
                 (first, second) -> first.isAfter(second) ? first : second));
+        Map<UUID, Set<Integer>> dayPairs = dayPairs(day, open, freed);
+        LocalDate today = LocalDate.now(clock);
         Map<UUID, StudentGroup> groups = catalog.groups(busyIn.values());
         Relations relations = relations(lesson);
 
@@ -185,12 +193,30 @@ public class TeacherAvailability {
                     if (unavailable.contains(id)) {
                         return relations.item(ref, Status.UNAVAILABLE, null);
                     }
-                    return relations.item(ref, Status.FREE, null);
+                    List<Integer> own = dayPairs.getOrDefault(id, Set.of()).stream()
+                            .filter(other -> other != pair).toList();
+                    return relations.item(ref, Status.FREE, TeacherDayText.pairs(own, lesson.getDate(), today));
                 })
                 .sorted(Comparator.comparing(Item::relation)
                         .thenComparing(item -> item.status() != Status.FREE)
                         .thenComparing(item -> item.teacher().shortName(), alphabetical))
                 .toList();
+    }
+
+    /**
+     * Pairs every teacher has that day, read from the rows above (no query): kept lessons and open
+     * assignments, without lessons an open change takes away.
+     */
+    private static Map<UUID, Set<Integer>> dayPairs(List<Lesson> day, List<Change> open, Set<UUID> freed) {
+        Map<UUID, Set<Integer>> pairs = new HashMap<>();
+        day.stream().filter(other -> !freed.contains(other.getId()))
+                .forEach(other -> pairs.computeIfAbsent(other.getTeacherId(), id -> new TreeSet<>())
+                        .add(other.getPairNumber()));
+        open.stream().filter(change -> change.getNewTeacherId() != null)
+                .forEach(change -> IntStream.rangeClosed(change.getPairFrom(), change.getPairTo())
+                        .forEach(other -> pairs.computeIfAbsent(change.getNewTeacherId(), id -> new TreeSet<>())
+                                .add(other)));
+        return pairs;
     }
 
     /**
