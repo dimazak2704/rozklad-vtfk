@@ -82,6 +82,19 @@ test('варіанти: три видно, «Ще варіанти», вибір
     await expect(action).toBeVisible();
     await shot(page, `${device}-${theme}-2-selected`);
 
+    // «Розклад дня» в обраному рядку: смужка пар 1–8 групи (і кандидата), пара, яку заміняють, підсвічена
+    const day = list.getByRole('button', { name: 'Розклад дня' });
+    await expect(day).toHaveAttribute('aria-expanded', 'false');
+    await day.click();
+    const strip = list.getByRole('group', { name: /^Розклад дня:/ });
+    await expect(strip).toBeVisible({ timeout: 15_000 });
+    await expect(strip.getByRole('list').last().getByRole('listitem')).toHaveCount(8);
+    await expect(strip.getByText(/— пара, яку заміняють$/).first()).toBeAttached();
+    // вісім клітинок уміщаються в рядок варіанта навіть на телефоні
+    expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await shot(page, `${device}-${theme}-2b-day`);
+    await day.click();
+
     const more = region.getByRole('button', { name: /^Ще варіанти \(\d+\)$/ });
     if (await more.isVisible()) {
       await more.click();
@@ -94,7 +107,18 @@ test('варіанти: три видно, «Ще варіанти», вибір
     const manual = page.getByRole('dialog', { name: /^Інший викладач на \d пару$/ });
     await expect(manual.getByText('Ручне призначення — лише як виняток.')).toBeVisible();
     await expect(manual.getByRole('radio').first()).toBeVisible();
+    // спершу ті, хто веде цій групі; «Інші викладачі» згорнуто
+    const ofGroup = manual.getByRole('radiogroup', { name: /^Ведуть у / });
+    await expect(ofGroup).toBeVisible();
+    await expect(manual.getByRole('button', { name: /^Інші викладачі \(\d+\)$/ })).toHaveAttribute('aria-expanded', 'false');
     await shot(page, `${device}-${theme}-4-other-teacher`);
+    const free = ofGroup.getByRole('radio', { disabled: false }).first();
+    if ((await free.count()) > 0) {
+      await free.click();
+      await manual.getByRole('button', { name: 'Розклад дня' }).click();
+      await expect(manual.getByRole('group', { name: /^Розклад дня:/ })).toBeVisible({ timeout: 15_000 });
+      await shot(page, `${device}-${theme}-4b-other-teacher-day`);
+    }
     await manual.getByRole('button', { name: 'Закрити' }).first().click();
     await expect(manual).toBeHidden();
 
