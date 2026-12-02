@@ -49,7 +49,8 @@ function CourseGrid({ list, ownId }: { list: readonly PublicGroupDto[]; ownId: s
           return (
             <li key={group.id}>
               {/* мишею — куди веде код і, коли відома, назва спеціальності; на дотик вона є на сторінці групи */}
-              <Tooltip content={<GroupTooltipContent group={group} />} align="start">
+              {/* ціль 44 px, а код — пігулка 32 px посередині: −2 px ставить підказку за 4 px над кодом */}
+              <Tooltip content={<GroupTooltipContent group={group} />} align="start" sideOffset={-2}>
                 <Link
                   to={paths.group(group.code)}
                   aria-current={own ? 'true' : undefined}

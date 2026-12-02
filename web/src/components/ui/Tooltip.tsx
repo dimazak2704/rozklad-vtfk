@@ -24,6 +24,11 @@ interface TooltipProps {
   shortcut?: string;
   side?: 'top' | 'right' | 'bottom' | 'left';
   align?: 'start' | 'center' | 'end';
+  /**
+   * Відстань від тригера, px. Коли ціль більша за видимий текст (44 px заради дотику, а код групи — пігулка
+   * 32 px усередині), від'ємний відступ ставить підказку біля видимого тексту, а не біля краю цілі.
+   */
+  sideOffset?: number;
   children: ReactElement;
   /** Не показувати (наприклад, коли підпис уже видно поруч). */
   disabled?: boolean;
@@ -37,7 +42,7 @@ interface TooltipProps {
 }
 
 /** Підказка при наведенні та фокусі. Тригер має бути елементом, що приймає ref (кнопка, посилання). */
-export function Tooltip({ content, shortcut, side = 'top', align = 'center', children, disabled, passThrough = false, className }: TooltipProps) {
+export function Tooltip({ content, shortcut, side = 'top', align = 'center', sideOffset = 6, children, disabled, passThrough = false, className }: TooltipProps) {
   if (disabled || (!content && !shortcut)) return children;
   return (
     <RadixTooltip.Root disableHoverableContent={passThrough || undefined}>
@@ -46,7 +51,7 @@ export function Tooltip({ content, shortcut, side = 'top', align = 'center', chi
         <RadixTooltip.Content
           side={side}
           align={align}
-          sideOffset={6}
+          sideOffset={sideOffset}
           collisionPadding={8}
           data-pass-through={passThrough || undefined}
           className={cn(
