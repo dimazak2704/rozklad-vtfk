@@ -3,7 +3,19 @@
  * варіанти для пари у формі рекомендатора v2 (без балів). Чисті функції над станом (World) — їх
  * використовують і обробники, і демо-сід, і тести.
  */
-import type { AbsenceDto, ChangeKind, DeclinedDto, IsoDate, LessonView, OptionBand, OptionDto, Uuid } from '@/api/types';
+import type {
+  AbsenceDto,
+  ChangeKind,
+  DeclinedDto,
+  DisciplineRef,
+  IsoDate,
+  LessonView,
+  NotOfferedReason,
+  OptionBand,
+  OptionDto,
+  TeacherRelation,
+  Uuid,
+} from '@/api/types';
 import { compareIsoDates, todayInKyiv } from '@/lib/date';
 import { TEMPLATE_LESSONS } from '../../fixtures';
 import { studyDaysBetween, templateLessons } from './lessons';
@@ -348,4 +360,54 @@ export function optionsFor(world: World, date: IsoDate, lesson: LessonView, toda
     recommended: index === 0 && clearlyBest,
   }));
   return { options, declined, past };
+}
+
+// ───────────────────────── Ручне «Інший викладач…» ─────────────────────────
+
+export interface MockRelation {
+  relation: TeacherRelation;
+  groupDisciplines: DisciplineRef[];
+  /** Чому вільного викладача групи немає серед варіантів (як TeacherAvailability core, без годин). */
+  notOffered: NotOfferedReason | null;
+}
+
+/**
+ * Звʼязок кожного викладача з парою за шаблоном розкладу (у мока він замість навантаження), як
+ * `TeacherAvailability.relations` core: GROUP — веде цій групі (для пари підгрупи — цій підгрупі чи всій групі),
+ * SAME_DISCIPLINE — веде дисципліну пари деінде, OTHER — решта. Поділ на підгрупи — `subgroup > 0` у шаблоні.
+ */
+export function teacherRelations(lesson: LessonView): (teacherId: Uuid) => MockRelation {
+  const cohort = lesson.subgroup;
+  const taught = new Map<Uuid, Map<Uuid, DisciplineRef>>();
+  const offerable = new Set<Uuid>();
+  const sameDiscipline = new Set<Uuid>();
+  for (const template of TEMPLATE_LESSONS) {
+    const teacher = template.teacher?.id;
+    if (!teacher) continue;
+    if (template.discipline.id === lesson.discipline.id) sameDiscipline.add(teacher);
+    const ofCohort = cohort === 0 || template.subgroup === 0 || template.subgroup === cohort;
+    if (template.group.id !== lesson.group.id || !ofCohort) continue;
+    const own = taught.get(teacher) ?? new Map<Uuid, DisciplineRef>();
+    own.set(template.discipline.id, template.discipline);
+    taught.set(teacher, own);
+    const rankable = cohort === 0 ? template.subgroup === 0 : template.subgroup > 0;
+    if (rankable && template.discipline.id !== lesson.discipline.id) offerable.add(teacher);
+  }
+  return (teacherId) => {
+    const own = taught.get(teacherId);
+    if (!own) return { relation: sameDiscipline.has(teacherId) ? 'SAME_DISCIPLINE' : 'OTHER', groupDisciplines: [], notOffered: null };
+    const ids = [...own.keys()];
+    const notOffered: NotOfferedReason | null = offerable.has(teacherId)
+      ? null
+      : ids.every((id) => id === lesson.discipline.id)
+        ? 'ONLY_THIS_DISCIPLINE'
+        : cohort === 0
+          ? 'SUBGROUPS_ONLY'
+          : 'WHOLE_GROUP_ONLY';
+    return {
+      relation: 'GROUP',
+      groupDisciplines: [...own.values()].sort((a, b) => UK.compare(a.shortName, b.shortName)),
+      notOffered,
+    };
+  };
 }

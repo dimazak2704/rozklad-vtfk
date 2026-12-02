@@ -12,6 +12,8 @@ import type {
   CreateChangeRequest,
   InternalChangeReplyRequest,
   IsoDate,
+  TeacherAvailabilityDto,
+  TeacherAvailabilityStatus,
   UpdateChangeRequest,
   UpdateOrderNotesRequest,
 } from '@/api/types';
@@ -37,7 +39,7 @@ import { orderDocx, orderPdf, orderPng } from './admin-daily/documents';
 import { findTemplateLesson, templateLessons } from './admin-daily/lessons';
 import { draftFor, listOrders, publishOrder, updateNotes } from './admin-daily/order-commands';
 import { nextOrderNumber } from './admin-daily/orders';
-import { affectedLessons, declinedFor, isAbsent, isCovered, optionsFor, teacherSlots } from './admin-daily/rules';
+import { affectedLessons, declinedFor, isAbsent, isCovered, optionsFor, teacherRelations, teacherSlots } from './admin-daily/rules';
 import { getChange, getOrder, world } from './admin-daily/state';
 import { changesOn, toChangeDto, toOrderDto } from './admin-daily/world';
 
@@ -135,28 +137,45 @@ export const handlers = [
     return HttpResponse.json({ lesson: found.lesson, ...optionsFor(world(), found.date, found.lesson) });
   }),
 
-  // Ручне «Інший викладач…»: стан кожного активного викладача на парі, вільні першими, далі за абеткою
+  // Ручне «Інший викладач…»: стан кожного активного викладача на парі; за звʼязком з парою (група, та сама
+  // дисципліна, решта), далі вільні першими, далі за абеткою
   http.get(apiPath('/admin/lessons/:lessonId/teacher-availability'), ({ params, request }) => {
     const found = findTemplateLesson(String(params.lessonId));
     if (!found) return notFound(`Заняття з id ${String(params.lessonId)} не знайдено.`);
     const { date, lesson } = found;
     const q = (new URL(request.url).searchParams.get('q') ?? '').trim().toLocaleLowerCase('uk');
     const declined = new Map(declinedFor(world(), lesson.id).map((d) => [d.teacher.id, d.at]));
+    const relationOf = teacherRelations(lesson);
+    const RELATION_RANK = { GROUP: 0, SAME_DISCIPLINE: 1, OTHER: 2 } as const;
     const items = TEACHERS.filter((t) => t.active && t.id !== lesson.teacher?.id)
       .filter((t) => !q || [t.shortName, t.displayName, t.lastName].some((name) => name.toLocaleLowerCase('uk').includes(q)))
       .map((teacher) => {
         const ref = teacherRef(teacher);
+        const { relation, groupDisciplines, notOffered } = relationOf(teacher.id);
+        const of = (status: TeacherAvailabilityStatus, detail: string | null): TeacherAvailabilityDto => ({
+          teacher: ref,
+          status,
+          detail,
+          relation,
+          groupDisciplines,
+          notOfferedReason: status === 'FREE' && relation === 'GROUP' ? notOffered : null,
+        });
         const declinedAt = declined.get(teacher.id);
-        if (isAbsent(world(), teacher.id, date, lesson.pair)) return { teacher: ref, status: 'ABSENT' as const, detail: null };
-        if (declinedAt) return { teacher: ref, status: 'DECLINED' as const, detail: formatInstantTime(declinedAt) };
+        if (isAbsent(world(), teacher.id, date, lesson.pair)) return of('ABSENT', null);
+        if (declinedAt) return of('DECLINED', formatInstantTime(declinedAt));
         const busy = teacherSlots(world(), teacher.id, date).get(lesson.pair);
         if (busy) {
           const group = templateLessons(date).find((l) => l.id === busy.lessonId)?.group.code ?? busy.label;
-          return { teacher: ref, status: 'BUSY' as const, detail: `${lesson.pair} пара, ${group}` };
+          return of('BUSY', `${lesson.pair} пара, ${group}`);
         }
-        return { teacher: ref, status: 'FREE' as const, detail: null };
+        return of('FREE', null);
       })
-      .sort((a, b) => Number(b.status === 'FREE') - Number(a.status === 'FREE') || UK.compare(a.teacher.shortName, b.teacher.shortName));
+      .sort(
+        (a, b) =>
+          RELATION_RANK[a.relation ?? 'OTHER'] - RELATION_RANK[b.relation ?? 'OTHER'] ||
+          Number(b.status === 'FREE') - Number(a.status === 'FREE') ||
+          UK.compare(a.teacher.shortName, b.teacher.shortName),
+      );
     return HttpResponse.json(items);
   }),
 
