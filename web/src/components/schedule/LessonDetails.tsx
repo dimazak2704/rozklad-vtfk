@@ -42,6 +42,11 @@ interface LessonDetailsProps {
   context?: 'grid' | 'standalone';
   /** Перехід за посиланням у картці: закрити шторку, у якій вона стоїть. */
   onNavigate?: () => void;
+  /**
+   * Посилання відкривають розклад у новій вкладці: картка стоїть на робочому екрані (рішення диспетчера), який
+   * не можна загубити.
+   */
+  newTab?: boolean;
 }
 
 /**
@@ -71,22 +76,29 @@ function EntityValue({
   own,
   type,
   onNavigate,
+  newTab = false,
   children,
 }: {
   to: string;
   own: boolean;
   type: EntityType;
   onNavigate?: () => void;
+  newTab?: boolean;
   children: ReactNode;
 }) {
   const { search } = useLessonLinks();
   if (own) return <>{children}</>;
   return (
     <Tooltip content={openScheduleHint(type)} side="right" passThrough>
-      <Link to={{ pathname: to, search }} className={VALUE_LINK} onClick={onNavigate}>
+      <Link
+        to={{ pathname: to, search }}
+        className={VALUE_LINK}
+        onClick={onNavigate}
+        {...(newTab ? { target: '_blank', rel: 'noopener' } : {})}
+      >
         {children}
         {/* у режимі перегляду читач екрана підказки не відкриває: куди веде посилання — в самій назві */}
-        <span className="sr-only">{`, ${ENTITY_SCHEDULE[type]}`}</span>
+        <span className="sr-only">{`, ${ENTITY_SCHEDULE[type]}${newTab ? ' (нова вкладка)' : ''}`}</span>
       </Link>
     </Tooltip>
   );
@@ -97,7 +109,7 @@ function EntityValue({
  * дисципліни, «Веде / Де / Коли / Група», для зміни — «Було» й причина словами. Викладач, аудиторія й група —
  * посилання на їхні розклади (крім сутності самої сторінки), тож окремих переходів унизу картки немає.
  */
-export function LessonDetails({ lesson, date, context = 'standalone', onNavigate }: LessonDetailsProps) {
+export function LessonDetails({ lesson, date, context = 'standalone', onNavigate, newTab = false }: LessonDetailsProps) {
   const teacherName = useTeacherFullName();
   const { self } = useLessonLinks();
   const tone = LESSON_TONE[lesson.kind];
@@ -138,6 +150,7 @@ export function LessonDetails({ lesson, date, context = 'standalone', onNavigate
               own={self?.kind === 'teacher' && self.id === lesson.teacher.id}
               type="TEACHER"
               onNavigate={onNavigate}
+              newTab={newTab}
             >
               {teacherName(lesson.teacher)}
             </EntityValue>
@@ -153,6 +166,7 @@ export function LessonDetails({ lesson, date, context = 'standalone', onNavigate
                 own={self?.kind === 'room' && self.id === room.id}
                 type="ROOM"
                 onNavigate={onNavigate}
+                newTab={newTab}
               >
                 {roomLabel(room.name)}
               </EntityValue>
@@ -191,6 +205,7 @@ export function LessonDetails({ lesson, date, context = 'standalone', onNavigate
             own={self?.kind === 'group' && self.id === lesson.group.id}
             type="GROUP"
             onNavigate={onNavigate}
+            newTab={newTab}
           >
             {lesson.group.code}
           </EntityValue>

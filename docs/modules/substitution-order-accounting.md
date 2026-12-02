@@ -158,7 +158,9 @@ teacher gets 403 on `/api/me/*`.
   chips and the «recommended» rule are in DOMAIN §7; `RankingFactor` switches single factors off for the offline
   evaluation only.
 * **Day plan**: `DayPlanner` (pure) over the inputs of one `forDay` read.
-* **Manual list**: `TeacherAvailability` (8 statements).
+* **Manual list**: `TeacherAvailability` (10 statements, budget ≤ 15 in `OptionsGatheringIT`): the states at the
+  pair plus one load query (`LoadItemRepository.findTeachingOfGroupOrDiscipline`: teacher rows of the group's items
+  and of the lesson's discipline) and one discipline read give each teacher a `relation` (DOMAIN §7).
 * **Recommendation log**: `RecommendationLog` (change package) ranks the lesson before `POST /changes` and logs
   `substitution.recommendation …` after it succeeded.
 

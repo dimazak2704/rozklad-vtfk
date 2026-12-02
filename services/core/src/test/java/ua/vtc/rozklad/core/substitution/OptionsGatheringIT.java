@@ -297,6 +297,141 @@ class OptionsGatheringIT {
                 .containsExactly(nepyivoda.getId());
     }
 
+    /**
+     * The manual list follows the college rule (DOMAIN §7): the group's own teachers first (with what they
+     * teach it), then teachers of the lesson's discipline in other groups, then everyone else; free first
+     * inside each block, then alphabetical.
+     */
+    @Test
+    void manualTeacherListPutsTheGroupsTeachersFirstThenTheDisciplinesThenTheRest() {
+        Lesson target = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+        fixture.lesson(semester, MONDAY, 2, ki12, 0, informatics, ostapiuk, fixture.room("31"));
+        Teacher andrukh = fixture.teacher("Андрух А.А.", "Андрух");
+        fixture.load(semester, ki12, math, 60, andrukh);
+        Teacher abramov = fixture.teacher("Абрамов Б.Б.", "Абрамов");
+
+        List<TeacherAvailability.Item> items = availability.of(target.getId(), null);
+
+        assertThat(items).extracting(TeacherAvailability.Item::relation)
+                .isSortedAccordingTo(java.util.Comparator.naturalOrder());
+        assertThat(items).filteredOn(item -> item.relation() == TeacherAvailability.Relation.GROUP)
+                .extracting(item -> item.teacher().shortName(), TeacherAvailability.Item::status,
+                        TeacherAvailability.Item::notOfferedReason)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("Вернигора Н.М.", TeacherAvailability.Status.FREE, null),
+                        org.assertj.core.groups.Tuple.tuple("Ганза І.П.", TeacherAvailability.Status.FREE, null),
+                        org.assertj.core.groups.Tuple.tuple("Крисак Л.В.", TeacherAvailability.Status.FREE,
+                                TeacherAvailability.NotOfferedReason.SUBGROUPS_ONLY),
+                        org.assertj.core.groups.Tuple.tuple("Можаровська Т.П.", TeacherAvailability.Status.FREE,
+                                TeacherAvailability.NotOfferedReason.SUBGROUPS_ONLY),
+                        org.assertj.core.groups.Tuple.tuple("Непийвода М.В.", TeacherAvailability.Status.FREE, null),
+                        org.assertj.core.groups.Tuple.tuple("Остапюк В.В.", TeacherAvailability.Status.BUSY, null));
+        assertThat(items).filteredOn(item -> item.relation() == TeacherAvailability.Relation.SAME_DISCIPLINE)
+                .extracting(item -> item.teacher().id()).containsExactly(andrukh.getId());
+        assertThat(items).extracting(item -> item.teacher().id())
+                .containsSubsequence(hanza.getId(), ostapiuk.getId(), andrukh.getId(), abramov.getId());
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(abramov.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.relation()).isEqualTo(TeacherAvailability.Relation.OTHER);
+                    assertThat(item.groupDisciplines()).isEmpty();
+                });
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(nepyivoda.getId())).singleElement()
+                .satisfies(item -> assertThat(item.groupDisciplines())
+                        .extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::shortName)
+                        .containsExactly("ІКТ", "Фіз."));
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(andrukh.getId())).singleElement()
+                .satisfies(item -> assertThat(item.groupDisciplines()).isEmpty());
+
+        Lesson taughtByAnother = fixture.lesson(semester, MONDAY, 5, ki11, 0, math, andrukh, room12);
+        assertThat(availability.of(taughtByAnother.getId(), null))
+                .filteredOn(item -> item.teacher().id().equals(badun.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.relation()).isEqualTo(TeacherAvailability.Relation.GROUP);
+                    assertThat(item.groupDisciplines()).extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::id)
+                            .containsExactly(math.getId());
+                    assertThat(item.notOfferedReason())
+                            .isEqualTo(TeacherAvailability.NotOfferedReason.ONLY_THIS_DISCIPLINE);
+                });
+    }
+
+    /**
+     * A subgroup lesson: GROUP is its cohort (unsplit items and the same subgroup of split ones); a free
+     * GROUP teacher without a reason is exactly a teacher the ranking offers.
+     */
+    @Test
+    void manualTeacherListOfASubgroupLessonKnowsItsCohort() {
+        fixture.splitLoad(semester, ki11, informatics, 40, hanza, vernyhora);
+        Lesson target = fixture.lesson(semester, MONDAY, 3, ki11, 1, english, krysak, room12);
+
+        List<TeacherAvailability.Item> items = availability.of(target.getId(), null);
+
+        assertThat(items).extracting(TeacherAvailability.Item::relation)
+                .isSortedAccordingTo(java.util.Comparator.naturalOrder());
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(mozharovska.getId())).singleElement()
+                .extracting(TeacherAvailability.Item::relation).isEqualTo(TeacherAvailability.Relation.SAME_DISCIPLINE);
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(vernyhora.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.relation()).isEqualTo(TeacherAvailability.Relation.GROUP);
+                    assertThat(item.groupDisciplines()).extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::shortName)
+                            .containsExactly("Хімія");
+                    assertThat(item.notOfferedReason())
+                            .isEqualTo(TeacherAvailability.NotOfferedReason.WHOLE_GROUP_ONLY);
+                });
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(hanza.getId())).singleElement()
+                .satisfies(item -> assertThat(item.groupDisciplines())
+                        .extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::shortName).containsExactly("Інф."));
+        List<UUID> offered = lessonOptions.of(target.getId()).options().stream()
+                .filter(option -> option.kind() == ChangeKind.REPLACE_DISCIPLINE)
+                .map(option -> option.teacher().id())
+                .toList();
+        assertThat(items).filteredOn(item -> item.relation() == TeacherAvailability.Relation.GROUP
+                        && item.status() == TeacherAvailability.Status.FREE && item.notOfferedReason() == null)
+                .extracting(item -> item.teacher().id()).containsExactlyInAnyOrderElementsOf(offered);
+    }
+
+    /**
+     * {@code cohortDisciplineIds} names, per GROUP teacher, the disciplines that keep the cohort rule H2:
+     * the dialog defaults only to one of them, so a split discipline never silently covers a whole-group
+     * pair (and an unsplit one never covers one subgroup).
+     */
+    @Test
+    void manualTeacherListSaysWhichOwnDisciplinesFitTheCohort() {
+        Discipline algorithms = fixture.discipline("Алг.", "Алгоритми");
+        fixture.splitLoad(semester, ki11, algorithms, 40, hanza, vernyhora);
+        Lesson whole = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+
+        List<TeacherAvailability.Item> wholeItems = availability.of(whole.getId(), null);
+
+        assertThat(wholeItems).filteredOn(item -> item.teacher().id().equals(hanza.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.groupDisciplines()).extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::id)
+                            .containsExactly(algorithms.getId(), informatics.getId());
+                    assertThat(item.cohortDisciplineIds()).containsExactly(informatics.getId());
+                    assertThat(item.notOfferedReason()).isNull();
+                });
+        assertThat(wholeItems).filteredOn(item -> item.teacher().id().equals(krysak.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.cohortDisciplineIds()).isEmpty();
+                    assertThat(item.notOfferedReason()).isEqualTo(TeacherAvailability.NotOfferedReason.SUBGROUPS_ONLY);
+                });
+        assertThat(wholeItems).filteredOn(item -> item.relation() != TeacherAvailability.Relation.GROUP)
+                .allSatisfy(item -> assertThat(item.cohortDisciplineIds()).isEmpty());
+
+        Lesson subgroup = fixture.lesson(semester, MONDAY, 3, ki11, 1, english, krysak, room12);
+        List<TeacherAvailability.Item> subgroupItems = availability.of(subgroup.getId(), null);
+
+        assertThat(subgroupItems).filteredOn(item -> item.teacher().id().equals(hanza.getId())).singleElement()
+                .satisfies(item -> assertThat(item.cohortDisciplineIds()).containsExactly(algorithms.getId()));
+        assertThat(subgroupItems).filteredOn(item -> item.teacher().id().equals(vernyhora.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.groupDisciplines()).extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::id)
+                            .containsExactly(chemistry.getId());
+                    assertThat(item.cohortDisciplineIds()).isEmpty();
+                    assertThat(item.notOfferedReason())
+                            .isEqualTo(TeacherAvailability.NotOfferedReason.WHOLE_GROUP_ONLY);
+                });
+    }
+
     /** The day plan proposes and creates nothing; a past lesson gets no proposal. */
     @Test
     void dayPlanProposesWithoutCreatingAnything() {

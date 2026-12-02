@@ -80,6 +80,13 @@ export interface ReasonInput {
   text: string;
 }
 
+/** Вибір у «Інший викладач…»: хто, яку дисципліну проведе (null — ту саму) і причина в розпорядженні. */
+export interface ManualChoice {
+  teacher: TeacherRef;
+  disciplineId: Uuid | null;
+  reason: ReasonInput;
+}
+
 function contextOf(entry: LessonEntry, reason: ReasonInput): PickContext {
   return {
     date: entry.item.date,
@@ -180,10 +187,10 @@ export function useDecisionActions() {
     [submit],
   );
 
-  /** «Інший викладач…»: та сама дисципліна, інший викладач — ручний виняток. */
+  /** «Інший викладач…» (ручний виняток): та сама дисципліна чи своя дисципліна групи замінника («Зв.зам.»). */
   const assignManual = useCallback(
-    (teacher: TeacherRef, entry: LessonEntry, reason: ReasonInput) =>
-      submit(MANUAL_KEY, manualTeacherRequest(teacher.id, contextOf(entry, reason)), entry, reason),
+    (choice: ManualChoice, entry: LessonEntry) =>
+      submit(MANUAL_KEY, manualTeacherRequest(choice.teacher.id, contextOf(entry, choice.reason), choice.disciplineId), entry, choice.reason),
     [submit],
   );
 

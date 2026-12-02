@@ -143,7 +143,8 @@ function LessonRow({ entry, selected, pulsing, onSelect, name, buttonRef }: Less
           </button>
         </HoverCardTrigger>
         <HoverCardContent side="left" align="start" className="hidden lg:block">
-          <LessonDetails lesson={lesson} date={date} />
+          {/* розклади з картки — у новій вкладці: екран рішення не губиться */}
+          <LessonDetails lesson={lesson} date={date} newTab />
         </HoverCardContent>
       </HoverCard>
     </li>

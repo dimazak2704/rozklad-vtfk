@@ -343,8 +343,15 @@ export function requestForOption(option: ChangeOption, ctx: PickContext): Create
   }
 }
 
-/** Ручне призначення іншого викладача тієї самої дисципліни (виняток, «Інший викладач…»). */
-export function manualTeacherRequest(teacherId: Uuid, ctx: PickContext): CreateChangeRequest {
+/**
+ * Ручне призначення (виняток, «Інший викладач…»): та сама дисципліна — REPLACE_TEACHER; своя дисципліна групи
+ * (`disciplineId` інша, ніж у пари) — REPLACE_DISCIPLINE, «Зв.зам.». Аудиторію для своєї дисципліни обирає сервер
+ * (своя аудиторія замінника, якщо вільна).
+ */
+export function manualTeacherRequest(teacherId: Uuid, ctx: PickContext, disciplineId: Uuid | null = null): CreateChangeRequest {
+  if (disciplineId && disciplineId !== ctx.lesson.discipline.id) {
+    return { ...baseRequest('REPLACE_DISCIPLINE', ctx), newTeacherId: teacherId, newDisciplineId: disciplineId };
+  }
   return { ...baseRequest('REPLACE_TEACHER', ctx), newTeacherId: teacherId };
 }
 

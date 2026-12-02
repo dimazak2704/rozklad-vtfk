@@ -143,13 +143,39 @@ export const OPTIONS_EMPTY_POOL: LessonOptionsDto = {
 
 export const OPTIONS_PAST: LessonOptionsDto = { ...OPTIONS_EQUAL, past: true };
 
+const discipline = (id: string, shortName: string) => ({ id, shortName, name: shortName, color: null });
+const UKRLIT = discipline('d-ukrlit', 'Укр.літ.');
+
+/**
+ * Ручний список для пари 1М (1 п/г), Ін.мова, у порядку сервера: викладачі групи (вільні першими), та сама
+ * дисципліна в іншій підгрупі, решта.
+ */
 export const TEACHER_AVAILABILITY: TeacherAvailabilityDto[] = [
-  { teacher: FIXTURE_TEACHERS.balun, status: 'FREE', detail: null },
-  { teacher: teacher('t-prokopchuk', 'Прокопчук'), status: 'FREE', detail: null },
-  { teacher: FIXTURE_TEACHERS.hanza, status: 'DECLINED', detail: '14:05' },
-  { teacher: FIXTURE_TEACHERS.stets, status: 'BUSY', detail: '3 пара, 4КІ2' },
-  { teacher: teacher('t-ohota', 'Охота О.'), status: 'ABSENT', detail: null },
-  { teacher: teacher('t-yatsuba', 'Яцуба'), status: 'UNAVAILABLE', detail: null },
+  {
+    teacher: FIXTURE_TEACHERS.balun,
+    status: 'FREE',
+    detail: null,
+    relation: 'GROUP',
+    groupDisciplines: [UKRLIT],
+    notOfferedReason: null,
+    cohortDisciplineIds: [UKRLIT.id],
+  },
+  {
+    teacher: teacher('t-osadchuk', 'Осадчук'),
+    status: 'FREE',
+    detail: null,
+    relation: 'GROUP',
+    groupDisciplines: [discipline('d-hist', 'Історія'), discipline('d-phys', 'Фіз.')],
+    notOfferedReason: 'WHOLE_GROUP_ONLY',
+    // обидві його дисципліни — для всієї групи: підгрупі їх мовчки не ставимо
+    cohortDisciplineIds: [],
+  },
+  { teacher: FIXTURE_TEACHERS.hanza, status: 'DECLINED', detail: '14:05', relation: 'GROUP', groupDisciplines: [discipline('d-math', 'Матем.')], notOfferedReason: null, cohortDisciplineIds: ['d-math'] },
+  { teacher: FIXTURE_TEACHERS.stets, status: 'BUSY', detail: '3 пара, 4КІ2', relation: 'GROUP', groupDisciplines: [discipline('d-chem', 'Хімія')], notOfferedReason: null, cohortDisciplineIds: ['d-chem'] },
+  { teacher: FIXTURE_TEACHERS.mozharovska, status: 'FREE', detail: null, relation: 'SAME_DISCIPLINE', groupDisciplines: [], notOfferedReason: null },
+  { teacher: teacher('t-prokopchuk', 'Прокопчук'), status: 'FREE', detail: null, relation: 'OTHER', groupDisciplines: [], notOfferedReason: null },
+  { teacher: teacher('t-ohota', 'Охота О.'), status: 'ABSENT', detail: null, relation: 'OTHER', groupDisciplines: [], notOfferedReason: null },
+  { teacher: teacher('t-yatsuba', 'Яцуба'), status: 'UNAVAILABLE', detail: null, relation: 'OTHER', groupDisciplines: [], notOfferedReason: null },
 ];
 
 /** План дня Крисак Л.: дві пари, обидві з пропозицією. */
