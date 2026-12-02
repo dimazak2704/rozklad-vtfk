@@ -542,6 +542,10 @@ Vision extraction target: rows {discipline, semester, hoursPerWeek, hoursPerSeme
   timetable (`TIMETABLE_DERIVED`: BOTH = 1 pair/week, NUM/DEN = ½) — feeds generation and accounting.
 - Departments: Комп'ютерне (КІ), Фінансово-економічне (Ф, ОБ, М, ЕП, ОД), Радіотехнічне (РТ, ТК),
   Електроенергетики та електромеханіки (ЕА, ВЕ), Транспортних технологій (ОП).
+- Specialty names are the college's programme names («ОПП <letters>» on sites.google.com/vtc.vn.ua/yakist-osvitu and
+  vtc.vn.ua/article/show/?id=3371, checked 02.12.2026), e.g. ВЕ «Обслуговування та ремонт установок відновлюваної
+  енергетики», ОП «Організація перевезень і управління на автомобільному транспорті». `seed_demo.py` names a specialty
+  that still has only its letters and leaves a name edited by hand alone.
 - Calendar periods from order notes (3rd course online 01.09–31.10.2026 and 4КІ online 01.09–31.10.2026, kind ФН),
   autumn holidays 2026-10-26…2026-10-30 are NOT assumed (unknown) — leave none. Step 1в of the period kinds imports
   the real academic calendar 2026/27 on top and rebuilds the stand; the practice of 2КІ3 19.10–30.10.2026 (НП) comes

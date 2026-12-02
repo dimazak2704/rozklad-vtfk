@@ -155,19 +155,22 @@ DEPARTMENTS = [
     ("Відділення електроенергетики та електромеханіки", "Електроенергетики та електромеханіки"),
     ("Відділення транспортних технологій", "Транспортних технологій"),
 ]
-# Повна назва є лише для КІ (програми дисциплін); інші спеціальності мають назву = літери (DOMAIN §12)
+# Назви освітніх програм — як їх пише коледж (sites.google.com/vtc.vn.ua/yakist-osvitu, «ОПП <літери>»;
+# vtc.vn.ua/article/show/?id=3371, перевірено 02.12.2026). Код — старий тризначний; у М його немає (лише D3).
 SPECIALTIES = [
     ("123", "КІ", "Комп’ютерна інженерія", "Комп’ютерне відділення"),
-    (None, "Ф", "Ф", "Фінансово-економічне відділення"),
-    (None, "ОБ", "ОБ", "Фінансово-економічне відділення"),
-    (None, "М", "М", "Фінансово-економічне відділення"),
-    (None, "ЕП", "ЕП", "Фінансово-економічне відділення"),
-    (None, "ОД", "ОД", "Фінансово-економічне відділення"),
-    (None, "РТ", "РТ", "Радіотехнічне відділення"),
-    (None, "ТК", "ТК", "Радіотехнічне відділення"),
-    (None, "ЕА", "ЕА", "Відділення електроенергетики та електромеханіки"),
-    (None, "ВЕ", "ВЕ", "Відділення електроенергетики та електромеханіки"),
-    (None, "ОП", "ОП", "Відділення транспортних технологій"),
+    ("072", "Ф", "Фінанси, банківська справа, страхування та фондовий ринок", "Фінансово-економічне відділення"),
+    ("071", "ОБ", "Облік і оподаткування", "Фінансово-економічне відділення"),
+    (None, "М", "Менеджмент", "Фінансово-економічне відділення"),
+    ("076", "ЕП", "Економіка підприємства та електронна комерція", "Фінансово-економічне відділення"),
+    ("072", "ОД", "Фінанси та оціночна діяльність", "Фінансово-економічне відділення"),
+    ("172", "РТ", "Телекомунікації та радіотехніка", "Радіотехнічне відділення"),
+    ("172", "ТК", "Телекомунікації та комп’ютерні технології", "Радіотехнічне відділення"),
+    ("141", "ЕА", "Обслуговування та ремонт електроустаткування автомобілів і тракторів",
+     "Відділення електроенергетики та електромеханіки"),
+    ("141", "ВЕ", "Обслуговування та ремонт установок відновлюваної енергетики",
+     "Відділення електроенергетики та електромеханіки"),
+    ("275", "ОП", "Організація перевезень і управління на автомобільному транспорті", "Відділення транспортних технологій"),
 ]
 CYCLE_COMMISSIONS = ["Циклова комісія комп’ютерної інженерії", "Циклова комісія економіки і фінансів"]
 
@@ -178,12 +181,20 @@ def step_structure(admin: Client) -> None:
         if name not in departments:
             departments[name] = admin.post("/api/admin/departments", {"name": name, "shortName": short})["id"]
             log(f"  department created: {name}")
-    specialties = {s["letters"] for s in all_pages(admin, "/api/admin/specialties")}
+    specialties = {s["letters"]: s for s in all_pages(admin, "/api/admin/specialties")}
     for code, letters, name, department in SPECIALTIES:
-        if letters not in specialties:
+        existing = specialties.get(letters)
+        if existing is None:
             admin.post("/api/admin/specialties", {"code": code, "letters": letters, "name": name,
                                                    "departmentId": departments[department]})
             log(f"  specialty created: {letters}")
+        elif existing["name"] == letters and name != letters:
+            # стенд, засіяний до 02.12.2026: назва була лише літерами; назву, змінену вручну, не чіпаємо
+            admin.put(f"/api/admin/specialties/{existing['id']}",
+                      {"code": existing["code"] or code, "letters": letters, "name": name,
+                       "departmentId": existing["departmentId"] or departments[department],
+                       "version": existing["version"]})
+            log(f"  specialty named: {letters} — {name}")
     commissions = {c["name"] for c in all_pages(admin, "/api/admin/cycle-commissions")}
     for name in CYCLE_COMMISSIONS:
         if name not in commissions:

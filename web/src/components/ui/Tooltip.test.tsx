@@ -2,7 +2,7 @@ import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { groupHintText, groupTooltipText } from '@/components/public/group-hint';
 import { renderWithProviders } from '@/test/render';
-import { TruncatedText } from './Tooltip';
+import { Tooltip, TruncatedText } from './Tooltip';
 import { isTruncated } from './Tooltip.helpers';
 
 function sized(el: HTMLElement, { scroll, client }: { scroll: number; client: number }) {
@@ -48,5 +48,21 @@ describe('GroupHint', () => {
     // підказка «2 курс» до коду «2ЕА2» нічого не додає — її немає; з назвою спеціальності є
     expect(groupTooltipText(withDepartment)).toBeNull();
     expect(groupTooltipText({ course: 4, specialty: { letters: 'КІ', name: 'Компʼютерна інженерія' } })).toBe('Компʼютерна інженерія · 4 курс');
+  });
+});
+
+describe('Tooltip лише з клавішею', () => {
+  it('без тексту не лишає порожнього місця перед клавішею', async () => {
+    renderWithProviders(
+      <Tooltip content="" shortcut="n">
+        <button type="button">Додати відсутність</button>
+      </Tooltip>,
+    );
+    fireEvent.focus(screen.getByRole('button', { name: 'Додати відсутність' }));
+    await screen.findByRole('tooltip');
+    const content = document.querySelector('[data-radix-popper-content-wrapper] > *');
+    expect(content).not.toBeNull();
+    expect(content?.querySelector(':scope > span:empty')).toBeNull();
+    expect(content).toHaveTextContent(/^N$/i);
   });
 });

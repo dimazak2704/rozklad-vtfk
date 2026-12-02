@@ -23,7 +23,9 @@ describe('дії журналу з тостами', () => {
     const undo = vi.fn().mockResolvedValue(undefined);
     const redo = vi.fn().mockResolvedValue(undefined);
     const entry = track({ label: 'Додано аудиторію 305', undo, redo, note: 'Нотатка' });
-    expect(toast.undo).toHaveBeenCalledWith('Додано аудиторію 305', expect.objectContaining({ id: entry.id, description: 'Нотатка' }));
+    // тост — лише що зроблено; пояснення наслідків лишається в журналі
+    expect(toast.undo).toHaveBeenCalledWith('Додано аудиторію 305', expect.objectContaining({ id: entry.id, description: undefined }));
+    expect(entry.note).toBe('Нотатка');
 
     await undoLatest();
     expect(undo).toHaveBeenCalledOnce();
