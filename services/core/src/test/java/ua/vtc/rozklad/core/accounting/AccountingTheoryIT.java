@@ -9,12 +9,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static ua.vtc.rozklad.core.catalog.ApiTestSupport.id;
 
-import jakarta.persistence.EntityManagerFactory;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.function.Supplier;
-import org.hibernate.SessionFactory;
-import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,6 +25,7 @@ import ua.vtc.rozklad.contracts.Parity;
 import ua.vtc.rozklad.core.accounting.internal.AccountingTheory;
 import ua.vtc.rozklad.core.catalog.ApiTestSupport;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
+import ua.vtc.rozklad.core.support.StatementCounter;
 import ua.vtc.rozklad.core.support.TestClock;
 import ua.vtc.rozklad.core.support.TestJwts;
 import ua.vtc.rozklad.core.timetable.TemplateLesson;
@@ -61,9 +59,6 @@ class AccountingTheoryIT {
 
     @Autowired
     private AccountingTheory theory;
-
-    @Autowired
-    private EntityManagerFactory entityManagerFactory;
 
     @Autowired
     private TestClock clock;
@@ -180,17 +175,9 @@ class AccountingTheoryIT {
         templateLessons.save(lesson);
     }
 
+    /** Statements of this thread only: a scheduled job running meanwhile must not count (StatementCounter). */
     private long statements(Supplier<?> call) {
-        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-        boolean enabled = statistics.isStatisticsEnabled();
-        statistics.setStatisticsEnabled(true);
-        statistics.clear();
-        try {
-            call.get();
-            return statistics.getPrepareStatementCount();
-        } finally {
-            statistics.setStatisticsEnabled(enabled);
-        }
+        return StatementCounter.count(call);
     }
 
     private ResultActions create(String path, String json) throws Exception {
