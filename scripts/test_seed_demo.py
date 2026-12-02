@@ -222,3 +222,35 @@ class AcademicCalendarStepTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StructureStepTest(unittest.TestCase):
+    """step_structure names a specialty that still has only its letters and never overwrites a name set by hand."""
+
+    def run_step(self, specialties: list[dict]) -> mock.Mock:
+        departments = [{"id": f"d{i}", "name": name} for i, (name, _) in enumerate(seed_demo.DEPARTMENTS)]
+        pages = {"/api/admin/departments": departments, "/api/admin/specialties": specialties,
+                 "/api/admin/cycle-commissions": [{"name": name} for name in seed_demo.CYCLE_COMMISSIONS]}
+        admin = mock.Mock()
+        with mock.patch.object(seed_demo, "all_pages", side_effect=lambda _client, path: pages[path]), \
+                mock.patch.object(seed_demo, "log"):
+            seed_demo.step_structure(admin)
+        return admin
+
+    def test_every_specialty_has_a_real_name(self):
+        for code, letters, name, _ in seed_demo.SPECIALTIES:
+            self.assertNotEqual(letters, name)
+            self.assertTrue(code is None or (len(code) == 3 and code.isdigit()), code)
+
+    def test_names_a_specialty_that_has_only_its_letters(self):
+        existing = [{"id": f"s-{letters}", "code": None, "letters": letters, "name": letters, "departmentId": "d0",
+                     "version": 3} for _, letters, _, _ in seed_demo.SPECIALTIES]
+        existing[0]["name"] = "Назва від диспетчера"
+        admin = self.run_step(existing)
+        admin.post.assert_not_called()
+        named = {call.args[0]: call.args[1] for call in admin.put.call_args_list}
+        self.assertNotIn(f"/api/admin/specialties/s-{seed_demo.SPECIALTIES[0][1]}", named)
+        self.assertEqual(len(named), len(seed_demo.SPECIALTIES) - 1)
+        ve = named["/api/admin/specialties/s-ВЕ"]
+        self.assertEqual(ve["name"], "Обслуговування та ремонт установок відновлюваної енергетики")
+        self.assertEqual((ve["code"], ve["version"], ve["departmentId"]), ("141", 3, "d0"))
