@@ -51,9 +51,25 @@ class EmailRateGuardIT extends IntegrationTest {
         EmailRateGuard guard = guard();
         for (int i = 0; i < 60; i++) {
             assertThat(guard.withinDailyCap("k@vtc.vn.ua")).isTrue();
+            guard.countSent("k@vtc.vn.ua");
         }
         assertThat(guard.withinDailyCap("k@vtc.vn.ua")).isFalse();
         assertThat(guard.withinDailyCap("other@vtc.vn.ua")).isTrue();
+        // a new day (UTC) starts from zero
+        time.advance(Duration.ofDays(1));
+        assertThat(guard.withinDailyCap("k@vtc.vn.ua")).isTrue();
+    }
+
+    @Test
+    void onlySentLettersCountTowardsTheDailyCap() {
+        EmailRateGuard guard = guard();
+        // failed attempts (an SMTP outage) check the cap again and again but never count
+        for (int i = 0; i < 100; i++) {
+            assertThat(guard.withinDailyCap("k@vtc.vn.ua")).isTrue();
+        }
+        guard.countSent("k@vtc.vn.ua");
+        assertThat(redis.keys(EmailRateGuard.DAY_PREFIX + "*")).singleElement()
+                .satisfies(key -> assertThat(redis.opsForValue().get(key)).isEqualTo("1"));
     }
 
     @Test

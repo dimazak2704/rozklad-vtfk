@@ -130,6 +130,7 @@ public class EmailWorker implements SmartLifecycle {
         try {
             String messageId = transport.send(outgoing(message));
             update(id, letter -> letter.markSent(messageId, clock.instant()));
+            guard.countSent(message.getToAddress());
             channel.recordSuccess();
             count("sent");
         } catch (MailTransportException e) {
@@ -183,7 +184,7 @@ public class EmailWorker implements SmartLifecycle {
             log.warn("E-mail {} ({}) to {} failed: {}", message.getId(), message.getKind(),
                     MailAddresses.mask(message.getToAddress()), failure.getMessage());
         }
-        channel.recordFailure(failure.getMessage());
+        channel.recordFailure(failure.getMessage(), failure.configProblem());
         apply(message, retryPolicy.onSendFailure(failure, message.getAttempts() + 1, clock.instant()),
                 failure.getMessage());
     }

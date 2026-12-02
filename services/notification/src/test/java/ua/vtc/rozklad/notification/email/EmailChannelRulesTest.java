@@ -14,6 +14,7 @@ import ua.vtc.rozklad.notification.config.MailSafetyGuard;
 import ua.vtc.rozklad.notification.config.MailSafetyGuard.Mode;
 import ua.vtc.rozklad.notification.email.EmailRetryPolicy.Decision;
 import ua.vtc.rozklad.notification.support.MailTestProperties;
+import ua.vtc.rozklad.notification.support.MutableClock;
 
 /** Kinds and their defaults, preferences, the retry policy and the development-stand guard. */
 class EmailChannelRulesTest {
@@ -103,6 +104,48 @@ class EmailChannelRulesTest {
         assertThat(policy.onSendFailure(unknownUser, 1, NOW)).isInstanceOf(Decision.Fail.class);
         MailTransportException login = new MailTransportException("логін", false, true, 535, null);
         assertThat(policy.onSendFailure(login, 1, NOW)).isInstanceOf(Decision.Retry.class);
+    }
+
+    @Test
+    void aConfigurationProblemWaitsForTheFixInsteadOfFailing() {
+        EmailRetryPolicy policy = new EmailRetryPolicy(MailTestProperties.of()); // 6 attempts, at most 30 min apart
+        MailTransportException timeout = MailTransportException.transientFailure("SMTP недоступний");
+        MailTransportException login = new MailTransportException("логін", false, true, 535, null);
+        MailTransportException sender = new MailTransportException("MAIL_FROM", false, true, 553, null);
+
+        assertThat(policy.onSendFailure(timeout, 6, NOW)).isInstanceOf(Decision.Fail.class);
+        assertThat(policy.onSendFailure(login, 1, NOW)).isEqualTo(new Decision.Retry(NOW.plusSeconds(30)));
+        assertThat(policy.onSendFailure(login, 6, NOW)).isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(16))));
+        assertThat(policy.onSendFailure(login, 7, NOW)).isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(30))));
+        assertThat(policy.onSendFailure(sender, 40, NOW)).isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(30))));
+        // a refused recipient still fails at once
+        assertThat(policy.onSendFailure(new MailTransportException("550", true, false, 550, null), 1, NOW))
+                .isInstanceOf(Decision.Fail.class);
+    }
+
+    @Test
+    void theDispatcherSeesAConfigurationProblemUntilTheNextSuccess() {
+        MutableClock time = new MutableClock();
+        MailChannel channel = new MailChannel(MailTestProperties.of("host", "mailpit", "from", "rozklad@vtc.vn.ua"),
+                MailTestProperties.urls("http://localhost:8088"), time);
+        assertThat(channel.problem()).isNull();
+
+        // a passing failure is reported for 15 minutes
+        channel.recordFailure("SMTP недоступний: timeout", false);
+        time.advance(Duration.ofMinutes(14));
+        assertThat(channel.problem()).isEqualTo("SMTP недоступний: timeout");
+        time.advance(Duration.ofMinutes(2));
+        assertThat(channel.problem()).isNull();
+
+        // a wrong password stays while letters retry every 30 minutes; a timeout in between does not hide it
+        channel.recordFailure("SMTP-сервер не прийняв логін або пароль", true);
+        time.advance(Duration.ofMinutes(20));
+        channel.recordFailure("SMTP недоступний: timeout", false);
+        time.advance(Duration.ofHours(3));
+        assertThat(channel.problem()).isEqualTo("SMTP-сервер не прийняв логін або пароль");
+
+        channel.recordSuccess();
+        assertThat(channel.problem()).isNull();
     }
 
     @Test

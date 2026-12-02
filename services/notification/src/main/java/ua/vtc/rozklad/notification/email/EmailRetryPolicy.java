@@ -9,8 +9,10 @@ import ua.vtc.rozklad.notification.config.MailChannelProperties;
  * What to do after a failed attempt:
  * <ul>
  *   <li>the server refused the recipient (5xx), or the letter could not be built — FAILED at once;</li>
- *   <li>connection problems, timeouts, 4xx replies, a refused login (a configuration problem an admin fixes) —
- *       backoff {@code base·2^(n-1)} capped at {@code backoffMax}, FAILED after {@code maxAttempts};</li>
+ *   <li>connection problems, timeouts, 4xx replies — backoff {@code base·2^(n-1)} capped at {@code backoffMax},
+ *       FAILED after {@code maxAttempts};</li>
+ *   <li>a refused login or sender (a configuration problem an admin fixes) — the same backoff but no attempt
+ *       limit: the letters wait for the fix and end only by the worker's max-age and obsolete checks;</li>
  *   <li>core unreachable while the recipients of an intent are resolved — the same backoff.</li>
  * </ul>
  */
@@ -27,6 +29,9 @@ public class EmailRetryPolicy {
     public Decision onSendFailure(MailTransportException failure, int attempt, Instant now) {
         if (failure.permanent()) {
             return new Decision.Fail();
+        }
+        if (failure.configProblem()) {
+            return new Decision.Retry(now.plus(backoff(attempt)));
         }
         return transientFailure(attempt, now);
     }

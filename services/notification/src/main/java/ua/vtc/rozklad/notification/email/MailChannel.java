@@ -25,7 +25,11 @@ import ua.vtc.rozklad.notification.config.StandClock;
 public class MailChannel {
 
     private static final Logger log = LoggerFactory.getLogger(MailChannel.class);
-    /** A failure older than this, or followed by a success, is no longer reported as the channel's problem. */
+    /**
+     * A passing failure (timeout, 4xx) older than this, or followed by a success, is no longer reported as the
+     * channel's problem. A configuration problem (refused login or sender) stays until the next success: the
+     * letters behind it retry only every {@code backoffMax}, so a window would hide it while they pile up.
+     */
     private static final Duration PROBLEM_WINDOW = Duration.ofMinutes(15);
 
     private final MailChannelProperties properties;
@@ -92,14 +96,17 @@ public class MailChannel {
             return verdict.problem();
         }
         Problem problem = lastProblem.get();
-        if (problem == null || problem.at().isBefore(clock.instant().minus(PROBLEM_WINDOW))) {
+        if (problem == null
+                || !problem.config() && problem.at().isBefore(clock.instant().minus(PROBLEM_WINDOW))) {
             return null;
         }
         return problem.text();
     }
 
-    void recordFailure(String text) {
-        lastProblem.set(new Problem(text, clock.instant()));
+    /** A passing failure does not replace a configuration problem: only a success proves that one fixed. */
+    void recordFailure(String text, boolean configProblem) {
+        Problem next = new Problem(text, clock.instant(), configProblem);
+        lastProblem.updateAndGet(current -> configProblem || current == null || !current.config() ? next : current);
     }
 
     void recordSuccess() {
@@ -130,6 +137,6 @@ public class MailChannel {
         }
     }
 
-    private record Problem(String text, Instant at) {
+    private record Problem(String text, Instant at, boolean config) {
     }
 }

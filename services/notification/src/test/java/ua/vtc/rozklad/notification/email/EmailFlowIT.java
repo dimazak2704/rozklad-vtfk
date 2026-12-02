@@ -16,6 +16,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import ua.vtc.rozklad.contracts.AbsenceSource;
 import ua.vtc.rozklad.contracts.ChangeStatus;
 import ua.vtc.rozklad.contracts.GenerationStatus;
@@ -67,6 +68,10 @@ class EmailFlowIT extends IntegrationTest {
     private EmailNoticeRepository intents;
     @Autowired
     private EmailPreferences preferences;
+    @Autowired
+    private MailChannel channel;
+    @Autowired
+    private StringRedisTemplate redis;
 
     @BeforeEach
     void people() {
@@ -306,6 +311,57 @@ class EmailFlowIT extends IntegrationTest {
     }
 
     @Test
+    void aWrongSmtpPasswordKeepsLettersWaitingForTheFixAndNeverUsesUpTheDailyCap() {
+        for (int i = 0; i < 9; i++) {
+            mail.failNext(wrongPassword());
+        }
+        handlers.handle(generationFinished());
+        mailWorker.drain();
+        for (int i = 0; i < 8; i++) {
+            clock.advance(Duration.ofMinutes(30));
+            mailWorker.drain();
+        }
+        // past max-attempts (6): still waiting, the dispatcher sees why, no failed attempt counted against the cap
+        assertThat(letters.findAll()).singleElement()
+                .returns(EmailMessageStatus.RETRYING, EmailMessage::getStatus)
+                .returns(9, EmailMessage::getAttempts);
+        assertThat(channel.problem()).contains("логін або пароль");
+        assertThat(redis.keys(EmailRateGuard.DAY_PREFIX + "*")).isEmpty();
+
+        // the password is fixed: the letter goes out, is counted once and the problem is gone
+        clock.advance(Duration.ofMinutes(30));
+        mailWorker.drain();
+        assertThat(mail.sentTo(DISPATCHER)).hasSize(1);
+        assertThat(redis.keys(EmailRateGuard.DAY_PREFIX + "*")).singleElement()
+                .satisfies(key -> assertThat(redis.opsForValue().get(key)).isEqualTo("1"));
+        assertThat(channel.problem()).isNull();
+    }
+
+    @Test
+    void aLetterWaitingForTheSmtpFixExpiresAfterTheMaxAge() {
+        for (int i = 0; i < 40; i++) {
+            mail.failNext(wrongPassword());
+        }
+        handlers.handle(generationFinished());
+        mailWorker.drain();
+        for (int i = 0; i < 25; i++) { // 12 h 30 min
+            clock.advance(Duration.ofMinutes(30));
+            mailWorker.drain();
+        }
+        assertThat(letters.findAll()).singleElement()
+                .returns(EmailMessageStatus.FAILED, EmailMessage::getStatus)
+                .satisfies(letter -> assertThat(letter.getLastError()).startsWith("Застаріле"));
+        assertThat(mail.sent()).isEmpty();
+
+        // the next letter after the fix clears the channel's problem (the channel is shared by the tests)
+        mail.reset();
+        handlers.handle(generationFinished());
+        mailWorker.drain();
+        assertThat(mail.sentTo(DISPATCHER)).hasSize(1);
+        assertThat(channel.problem()).isNull();
+    }
+
+    @Test
     void aFinishedGenerationReachesEveryDispatcherWithAVerifiedAddress() {
         core.addMailRecipient(person(SECOND_ADMIN, null, "Без пошти", null, false, "ADMIN"));
         UUID job = UUID.randomUUID();
@@ -440,6 +496,16 @@ class EmailFlowIT extends IntegrationTest {
         assertThat(letter.subject()).isEqualTo("Розпорядження №35 на 19 жовтня: ваші зміни");
         assertThat(letter.text()).contains("4КІ1, 2 пара").contains("4КІ2, 4 пара")
                 .contains("/api/documents/orders/" + Order35.ORDER_ID + ".pdf").doesNotContain("<b>", "<s>");
+    }
+
+    private static MailTransportException wrongPassword() {
+        return new MailTransportException("SMTP-сервер не прийняв логін або пароль (MAIL_USERNAME, MAIL_PASSWORD)",
+                false, true, 535, null);
+    }
+
+    private static GenerationCompleted generationFinished() {
+        return new GenerationCompleted(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(),
+                GenerationStatus.SOLVED, 0, -35, List.of(), List.of(), null);
     }
 
     private void deliverMail() {
