@@ -289,8 +289,11 @@ class OrderPublicationIT {
                 .jsonPath("$.studyDay").isEqualTo(true)
                 .jsonPath("$.weekdayLabel").isEqualTo("Понеділок")
                 .jsonPath("$.order.number").isEqualTo(35)
-                .jsonPath("$.publishedFrom").isEqualTo("2026-10-19")
-                .jsonPath("$.publishedUntil").isEqualTo("2026-10-19")
+                // the calendar bounds cover №35's date (other published orders of the fixture may lie further out)
+                .jsonPath("$.publishedFrom").value(String.class,
+                        from -> assertThat(LocalDate.parse(from)).isBeforeOrEqualTo(MONDAY))
+                .jsonPath("$.publishedUntil").value(String.class,
+                        until -> assertThat(LocalDate.parse(until)).isAfterOrEqualTo(MONDAY))
                 .jsonPath("$.groups.length()").isEqualTo(7)
                 .jsonPath("$.groups[3].group.code").isEqualTo("1ТК1")
                 .jsonPath("$.groups[3].items[1].subgroupNote").isEqualTo("1 підгрупа")
