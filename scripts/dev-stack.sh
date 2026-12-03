@@ -3,7 +3,7 @@
 # the web container (nginx: SPA, /api, /auth) (docs/RUNNING.md).
 #
 #   scripts/dev-stack.sh up [--telegram] [--no-build] [--no-web] [--google-mock] [--time 2026-11-20T10:00]
-#                           [--lan[=192.168.1.20]]
+#                           [--lan[=192.168.1.20]] [--real-mail]
 #                                  build jars and images, start everything detached, wait until healthy;
 #                                  --time starts core, importer and notification at that Kyiv date-time ("stand
 #                                  time", development only) and lets it tick on; without it they run on real time
@@ -14,6 +14,8 @@
 #                                  --lan opens the stand to phones on the local network: https://<this PC's IP>
 #                                  through Caddy with a local CA (infra/docker-compose.lan.yml); the address is
 #                                  detected, or given as --lan=<ip>; sign-in then works only at that address
+#                                  --real-mail sends letters through the SMTP server of .env (MAIL_*, e.g. Gmail)
+#                                  instead of Mailpit, only to MAIL_RECIPIENT_ALLOWLIST (infra/docker-compose.real-mail.yml)
 #   scripts/dev-stack.sh down      stop the app services (infrastructure and data stay)
 #   scripts/dev-stack.sh down --all   stop everything incl. postgres/rabbitmq/redis (data kept in volumes)
 #   scripts/dev-stack.sh status    containers, health, memory, URLs
@@ -205,7 +207,7 @@ stop_google_mock() {
 }
 
 cmd_up() {
-  local build=1 web=1 telegram=${TELEGRAM:-off} google_mock=0 time_flag=0 stand_time="" lan=0 lan_ip=""
+  local build=1 web=1 telegram=${TELEGRAM:-off} google_mock=0 time_flag=0 stand_time="" lan=0 lan_ip="" real_mail=0
   while (($#)); do
     case $1 in
       --google-mock) google_mock=1 ;;
@@ -218,6 +220,7 @@ cmd_up() {
       --time=*) time_flag=1; stand_time=${1#--time=} ;;
       --lan) lan=1 ;;
       --lan=*) lan=1; lan_ip=${1#--lan=} ;;
+      --real-mail) real_mail=1 ;;
       *) echo "unknown option $1" >&2; exit 2 ;;
     esac
     shift
@@ -254,6 +257,11 @@ cmd_up() {
   fi
   ((google_mock)) && compose_files+=(-f infra/docker-compose.google-mock.yml)
   ((lan)) && compose_files+=(-f infra/docker-compose.lan.yml)
+  if ((real_mail)); then
+    compose_files+=(-f infra/docker-compose.real-mail.yml)
+    # fails here, before anything starts, when a MAIL_* value or the allowlist is missing in .env
+    compose config --quiet
+  fi
   local targets=("${services[@]}")
   ((web)) && targets+=(web)
   ((lan)) && targets+=(lan-edge)
@@ -283,7 +291,7 @@ cmd_up() {
   export ROZKLAD_STAND_TIME=$stand_time ROZKLAD_STAND_TIME_ANCHOR=""
   [[ -n $stand_time ]] && ROZKLAD_STAND_TIME_ANCHOR=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   echo "== services (telegram: $telegram, google mock: $( ((google_mock)) && echo on || echo off)," \
-    "time: ${stand_time:-real}, lan: ${lan_ip:-off})"
+    "time: ${stand_time:-real}, lan: ${lan_ip:-off}, mail: $( ((real_mail)) && echo "real SMTP, allowlist only" || echo Mailpit))"
   ((google_mock)) && compose up -d mock-oidc
   compose up -d --no-build "${targets[@]}"
   wait_healthy "${services[@]}"
@@ -357,9 +365,21 @@ Site            http://localhost:8088
 Sign-in         http://localhost:8088/auth/login   (service auth; host-run services: http://localhost:8085/auth)
 Token (scripts) python scripts/rozklad_auth.py token --user admin
 RabbitMQ UI     http://localhost:15672  (rozklad / rozklad)    PostgreSQL localhost:5433 (postgres / postgres)
-Mail (Mailpit)  http://127.0.0.1:8025   (every letter of the stand lands here; nothing reaches real mailboxes)
 Demo users      infra/dev/demo-users.env (admin = ADMIN, krentsin / nepyivoda = TEACHER)
 EOF
+  mail_status
+}
+
+# Where the stand's letters go: Mailpit, or (up --real-mail) a real SMTP server, to the allowlist only.
+mail_status() {
+  local host
+  host=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' rozklad-notification-1 2>/dev/null |
+    sed -n 's/^MAIL_HOST=//p')
+  if [[ -z $host || $host == mailpit ]]; then
+    echo "Mail (Mailpit)  http://127.0.0.1:8025   (every letter of the stand lands here; nothing reaches real mailboxes)"
+  else
+    echo "Mail            REAL SMTP $host: letters reach real mailboxes, only those of MAIL_RECIPIENT_ALLOWLIST;"       "'up' without --real-mail returns to Mailpit"
+  fi
 }
 
 cmd_reset_data() {

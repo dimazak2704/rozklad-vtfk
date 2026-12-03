@@ -287,6 +287,7 @@ Set by hand in `infra/deploy/.env`:
 | `AUTH_GOOGLE_*` | optional: Google sign-in (`docs/GOOGLE_SIGNIN.md`); empty = password sign-in only |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | letters to the corporate mailboxes (section 10a), the only push channel of the coursework; empty `MAIL_HOST` = no e-mail |
 | `MAIL_STARTTLS`, `MAIL_SSL`, `MAIL_REPLY_TO`, `MAIL_TRUSTED_DOMAINS` | defaults `true`, `false`, none, `vtc.vn.ua` (section 10a) |
+| `MAIL_RECIPIENT_ALLOWLIST` | empty; for a trial run, your own addresses: only they get letters, the rest FAIL unsent (section 10a) |
 | memory block at the end | uncomment it on Oracle A1 (12 GB); keep the defaults on 4–8 GB |
 
 Everything else has a working default or was generated. The secrets never leave this file: compose

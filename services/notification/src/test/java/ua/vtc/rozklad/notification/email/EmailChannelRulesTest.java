@@ -184,7 +184,9 @@ class EmailChannelRulesTest {
     void developmentStandSendsOnlyToALocalCatcher() {
         MailChannelProperties mailpit = MailTestProperties.of("host", "mailpit");
         MailChannelProperties gmail = MailTestProperties.of("host", "smtp.gmail.com");
-        MailChannelProperties gmailOnPurpose = MailTestProperties.of("host", "smtp.gmail.com", "allow-real-smtp", "true");
+        MailChannelProperties gmailOnPurpose = MailTestProperties.of("host", "smtp.gmail.com", "allow-real-smtp", "true",
+                "recipient-allowlist", "owner@gmail.com");
+        MailChannelProperties gmailToAnyone = MailTestProperties.of("host", "smtp.gmail.com", "allow-real-smtp", "true");
 
         assertThat(MailSafetyGuard.check(MailTestProperties.of(), uri("http://localhost:8088")).mode())
                 .isEqualTo(Mode.OFF);
@@ -193,10 +195,31 @@ class EmailChannelRulesTest {
         assertThat(refused.mode()).isEqualTo(Mode.OFF);
         assertThat(refused.problem()).contains("MAIL_ALLOW_REAL_SMTP");
         assertThat(MailSafetyGuard.check(gmailOnPurpose, uri("http://localhost:8088")).mode()).isEqualTo(Mode.SMTP);
+        MailSafetyGuard.Verdict toAnyone = MailSafetyGuard.check(gmailToAnyone, uri("http://localhost:8088"));
+        assertThat(toAnyone.mode()).isEqualTo(Mode.OFF);
+        assertThat(toAnyone.problem()).contains("MAIL_RECIPIENT_ALLOWLIST");
         assertThat(MailSafetyGuard.check(gmail, uri("https://rozklad.vtc.vn.ua")).mode()).isEqualTo(Mode.SMTP);
         MailSafetyGuard.Verdict catcherInProduction = MailSafetyGuard.check(mailpit, uri("https://rozklad.vtc.vn.ua"));
         assertThat(catcherInProduction.mode()).isEqualTo(Mode.DEV_CATCHER);
         assertThat(catcherInProduction.problem()).contains("перехоплювач");
+    }
+
+    @Test
+    void anAllowlistLetsOnlyItsAddressesThrough() {
+        MailChannelProperties open = MailTestProperties.of("host", "mailpit");
+        assertThat(open.restrictsRecipients()).isFalse();
+        assertThat(open.allowsRecipient("anyone@vtc.vn.ua")).isTrue();
+
+        MailChannelProperties listed = MailTestProperties.of("host", "mailpit",
+                "recipient-allowlist", " Owner@Gmail.com , owner+teacher@gmail.com,");
+        assertThat(listed.restrictsRecipients()).isTrue();
+        assertThat(listed.recipientAllowlist()).containsExactly("owner@gmail.com", "owner+teacher@gmail.com");
+        assertThat(listed.allowsRecipient("owner@gmail.com")).isTrue();
+        assertThat(listed.allowsRecipient(" OWNER+teacher@gmail.com")).isTrue();
+        assertThat(listed.allowsRecipient("owner+other@gmail.com")).isFalse();
+        assertThat(listed.allowsRecipient("teacher@vtc.vn.ua")).isFalse();
+        assertThat(listed.allowsRecipient(null)).isFalse();
+        assertThat(listed.toString()).doesNotContain("owner").contains("recipientAllowlist=2");
     }
 
     @Test

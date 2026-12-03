@@ -1,0 +1,20 @@
+# Накладка для локального стенду зі справжньою поштою (scripts/dev-stack.sh up --real-mail): листи йдуть через
+# SMTP з ../.env (наприклад Gmail, smtp.gmail.com:587 і пароль застосунку), але ЛИШЕ на адреси з
+# MAIL_RECIPIENT_ALLOWLIST. Дані стенду містять адреси справжніх людей, тому без списку сервіс не вмикає пошту
+# (MailSafetyGuard), а лист на будь-яку іншу адресу стає FAILED без надсилання.
+# gmail.com тут довірений, щоб адреси власника на кшталт name+teacher@gmail.com вважались підтвердженими й без
+# входу через Google; хто реально отримає лист, вирішує лише список.
+services:
+  notification:
+    environment:
+      MAIL_HOST: ${MAIL_HOST:?--real-mail needs MAIL_HOST in .env (smtp.gmail.com)}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:?--real-mail needs MAIL_USERNAME in .env}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:?--real-mail needs MAIL_PASSWORD in .env (an app password)}
+      MAIL_STARTTLS: ${MAIL_STARTTLS:-true}
+      MAIL_SSL: ${MAIL_SSL:-false}
+      MAIL_FROM: ${MAIL_FROM:?--real-mail needs MAIL_FROM in .env (the same mailbox as MAIL_USERNAME)}
+      MAIL_REPLY_TO: ${MAIL_REPLY_TO:-}
+      MAIL_TRUSTED_DOMAINS: ${STAND_MAIL_TRUSTED_DOMAINS:-vtc.vn.ua,gmail.com}
+      MAIL_ALLOW_REAL_SMTP: "true"
+      MAIL_RECIPIENT_ALLOWLIST: ${MAIL_RECIPIENT_ALLOWLIST:?--real-mail needs MAIL_RECIPIENT_ALLOWLIST in .env (comma-separated, your own addresses only)}
