@@ -137,16 +137,23 @@ public class EmailWorker implements SmartLifecycle {
         try {
             String messageId = transport.send(outgoing(message));
             update(id, letter -> letter.markSent(messageId, clock.instant()));
-            guard.countSent(message.getToAddress());
-            channel.recordSuccess();
-            count("sent");
         } catch (MailTransportException e) {
             onFailure(message, e);
+            return;
         } catch (RuntimeException e) {
             log.warn("E-mail {} to {} failed on our side: {}", id, MailAddresses.mask(message.getToAddress()),
                     e.toString());
             apply(message, retryPolicy.onTransientFailure(message.getAttempts() + 1, clock.instant()),
                     "Помилка підготовки листа: " + MailAddresses.maskAll(e.getMessage()));
+            return;
+        }
+        // the letter is SENT now: nothing below may turn it back into a retry (that would send it twice)
+        channel.recordSuccess();
+        count("sent");
+        try {
+            guard.countSent(message.getToAddress());
+        } catch (RuntimeException e) {
+            log.warn("E-mail {} sent, but the daily cap was not counted: {}", id, e.toString());
         }
     }
 
