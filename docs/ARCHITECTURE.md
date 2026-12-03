@@ -141,7 +141,7 @@ E-mail (own outbox `email_notice` → `email_message`, `EmailWorker`, SMTP; the 
 when `TELEGRAM_ENABLED=true` (the diploma), the Telegram bot (long polling by default, webhook optional), chat bindings (group chats, teacher private
 chats, admin chat), outbound queue with per-chat and global rate limiting, retries with backoff,
 delivery log; renders orders to DOCX (POI, college layout) → PDF (LibreOffice) → PNG (PDFBox).
-Consumes `order.published`, `substitution.confirmation-requested`, `substitution.details-changed`, `absence.reported`,
+Consumes `order.published`, `substitution.confirmation-requested`, `substitution.details-changed`, `absence.reported`, `absence.cancelled`,
 `schedule.changed`, `generation.completed`. Calls core internal REST for confirmations and absences,
 core public REST for schedule replies, importer for free-text absence parsing.
 

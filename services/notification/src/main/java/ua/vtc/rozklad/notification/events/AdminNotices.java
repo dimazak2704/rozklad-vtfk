@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.contracts.AbsenceSource;
 import ua.vtc.rozklad.contracts.GenerationStatus;
+import ua.vtc.rozklad.contracts.events.AbsenceCancelled;
 import ua.vtc.rozklad.contracts.events.AbsenceReported;
 import ua.vtc.rozklad.contracts.events.GenerationCompleted;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
@@ -33,8 +34,9 @@ import ua.vtc.rozklad.notification.text.UaDates;
 import ua.vtc.rozklad.notification.text.WebLinks;
 
 /**
- * Service messages for admin chats: new absences and finished timetable generations. The dispatchers' e-mail
- * intents of the same events are written here too (absences only once somebody switched them on).
+ * Service messages for admin chats: new absences, absences a teacher withdrew and finished timetable generations.
+ * The dispatchers' e-mail intents of the same events are written here too (absences only once somebody switched
+ * them on).
  */
 @Service
 public class AdminNotices {
@@ -67,6 +69,28 @@ public class AdminNotices {
         mail.toAdmins(EmailKind.ABSENCE_REPORTED, new AbsenceMail(event.absenceId(), teacher, event.dateFrom(),
                         event.dateTo(), pairs(event.pairs()), source(event.source())), event.absenceId(),
                 event.eventId(), EmailNotices.eventKey(event.eventId(), "absence"));
+    }
+
+    /**
+     * The teacher withdrew an absence (cabinet). Core has already cancelled its changes that are not in a published
+     * order; changes of a published order stay, so the dispatcher checks them. A dispatcher's own cancel is silent.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void onAbsenceCancelled(AbsenceCancelled event) {
+        if (event.cancelledBy() == AbsenceSource.ADMIN) {
+            return;
+        }
+        String teacher = event.teacherName() == null || event.teacherName().isBlank() ? "Викладач" : event.teacherName();
+        String text = "↩️ " + b("Відсутність скасовано") + "\n"
+                + escape(teacher) + " — " + escape(UaDates.range(event.dateFrom(), event.dateTo()))
+                + " (" + pairs(event.pairs()) + ")"
+                + "\nСкасовано через: " + source(event.cancelledBy())
+                + "\n" + MailTexts.ABSENCE_CANCELLED_CHANGES
+                + "\n" + MailTexts.ABSENCE_CANCELLED_CHECK + links.adminChanges(event.dateFrom());
+        send(text, DeliveryPurpose.ABSENCE_ADMIN, event.eventId(), "absence-cancelled");
+        mail.toAdmins(EmailKind.ABSENCE_CANCELLED, new AbsenceMail(event.absenceId(), teacher, event.dateFrom(),
+                        event.dateTo(), pairs(event.pairs()), source(event.cancelledBy())), event.absenceId(),
+                event.eventId(), EmailNotices.eventKey(event.eventId(), "absence-cancelled"));
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

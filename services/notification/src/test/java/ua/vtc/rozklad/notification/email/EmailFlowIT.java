@@ -23,6 +23,7 @@ import ua.vtc.rozklad.contracts.GenerationStatus;
 import ua.vtc.rozklad.contracts.GenerationStopReason;
 import ua.vtc.rozklad.contracts.Parity;
 import ua.vtc.rozklad.contracts.SubstitutionRequestMode;
+import ua.vtc.rozklad.contracts.events.AbsenceCancelled;
 import ua.vtc.rozklad.contracts.events.AbsenceReported;
 import ua.vtc.rozklad.contracts.events.EventEnvelope;
 import ua.vtc.rozklad.contracts.events.GenerationCompleted;
@@ -521,6 +522,25 @@ class EmailFlowIT extends IntegrationTest {
         mailWorker.drain();
         assertThat(single(DISPATCHER).subject()).isEqualTo("Відсутність: Кренцін М.Д., понеділок, 19 жовтня");
         assertThat(single(DISPATCHER).text()).contains("Пари: увесь день").contains("Джерело: кабінет викладача");
+    }
+
+    @Test
+    void aWithdrawnAbsenceIsALetterOnlyWhenTheTeacherDidIt() {
+        preferences.update(ADMIN_ACCOUNT, true, Map.of(EmailKind.ABSENCE_CANCELLED, true), null);
+        // the dispatcher cancelled it himself: nobody is told
+        handlers.handle(new AbsenceCancelled(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(),
+                CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.", Order35.DATE, Order35.DATE, null, AbsenceSource.ADMIN));
+        assertThat(intents.count()).isZero();
+
+        handlers.handle(new AbsenceCancelled(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(),
+                CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.", Order35.DATE, Order35.DATE, List.of(2),
+                AbsenceSource.WEB));
+        mailWorker.drain();
+        OutgoingMail letter = single(DISPATCHER);
+        assertThat(letter.subject()).isEqualTo("Відсутність скасовано: Кренцін М.Д., понеділок, 19 жовтня");
+        assertThat(letter.text()).contains("Пари: 2 пара").contains("Скасовано через: кабінет викладача")
+                .contains("яких ще немає в опублікованому розпорядженні, їх скасовано автоматично")
+                .contains("Якщо якісь зміни вже були в опублікованому розпорядженні, вони лишилися");
     }
 
     @Test

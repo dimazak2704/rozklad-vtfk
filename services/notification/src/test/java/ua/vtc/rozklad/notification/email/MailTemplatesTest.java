@@ -292,6 +292,22 @@ class MailTemplatesTest {
                         + "Пари: увесь день\nДжерело: Telegram-бот\n")
                 .doesNotContain("Причина", "відсутній");
 
+        Rendered withdrawn = render(EmailKind.ABSENCE_CANCELLED, new AbsenceMail(UUID.randomUUID(), "Кренцін М.Д.",
+                MONDAY, MONDAY.plusDays(2), "пари 1, 2", "кабінет викладача"));
+        assertThat(withdrawn.subject()).isEqualTo("Відсутність скасовано: Кренцін М.Д., 16–18 листопада");
+        assertThat(withdrawn.text()).contains("Викладач: Кренцін М.Д.\nДати: 16–18 листопада\n"
+                        + "Пари: пари 1, 2\nСкасовано через: кабінет викладача\n")
+                .contains("Якщо для цієї відсутності вже були зміни, яких ще немає в опублікованому розпорядженні, "
+                        + "їх скасовано автоматично.")
+                .contains("Якщо якісь зміни вже були в опублікованому розпорядженні, вони лишилися: перевірте їх "
+                        + "на сторінці змін і за потреби внесіть доповнення.")
+                .contains("Відкрити зміни: https://rozklad.vtc.vn.ua/admin/changes?date=2026-11-16")
+                .doesNotContain("Причина");
+        Rendered unnamed = render(EmailKind.ABSENCE_CANCELLED, new AbsenceMail(UUID.randomUUID(), null,
+                MONDAY, MONDAY, "увесь день", "кабінет викладача"));
+        assertThat(unnamed.subject()).isEqualTo("Відсутність скасовано: Викладач, понеділок, 16 листопада");
+        assertThat(unnamed.text()).contains("Викладач: Викладач\n").doesNotContain("null");
+
         Rendered unreachable = render(EmailKind.TEACHER_UNREACHABLE, new UnreachableMail(UUID.randomUUID(),
                 "Кренцін М.Д.", MONDAY, true, List.of("2 пара · 4КІ1 · КМ")));
         assertThat(unreachable.subject()).isEqualTo("Повідомте про заміну самі: Кренцін М.Д., пн, 16 листопада");

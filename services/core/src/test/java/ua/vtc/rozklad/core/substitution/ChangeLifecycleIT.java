@@ -38,6 +38,7 @@ import ua.vtc.rozklad.contracts.AbsenceSource;
 import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.contracts.ChangeStatus;
 import ua.vtc.rozklad.contracts.ConfirmationDecision;
+import ua.vtc.rozklad.contracts.events.AbsenceCancelled;
 import ua.vtc.rozklad.contracts.events.RozkladEvents;
 import ua.vtc.rozklad.contracts.events.SubstitutionConfirmationRequested;
 import ua.vtc.rozklad.contracts.events.SubstitutionStatusChanged;
@@ -628,6 +629,7 @@ class ChangeLifecycleIT {
         AbsenceDto absence = absences.report(krentsin.getId(), new AbsenceRequests.AbsenceData(day, day, null,
                 AbsenceReasonCategory.OTHER, null), AbsenceSource.WEB, "krentsin");
         ChangeDto change = commands.create(replaceOn(future, nepyivoda, absence.id()), "admin");
+        EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ABSENCE_CANCELLED);
 
         assertThatThrownBy(() -> absences.cancelOwn(absence.id(), nepyivoda.getId(), "nepyivoda"))
                 .isInstanceOf(AccessDeniedException.class);
@@ -635,6 +637,9 @@ class ChangeLifecycleIT {
         assertThat(absences.get(absence.id()).status()).isEqualTo(AbsenceStatus.ACTIVE);
         assertThat(changes.findById(change.id()).orElseThrow().getStatus())
                 .isEqualTo(ChangeStatus.PENDING_CONFIRMATION);
+        // відхилене скасування — жодного «Відсутність скасовано» диспетчерам
+        assertThat(probe.await(AbsenceCancelled.class, event -> event.absenceId().equals(absence.id()), 1,
+                Duration.ofSeconds(2))).isEmpty();
     }
 
     @Test
@@ -642,11 +647,14 @@ class ChangeLifecycleIT {
         LocalDate today = LocalDate.now(clock);
         AbsenceDto absence = absences.report(krentsin.getId(), new AbsenceRequests.AbsenceData(today,
                 today.plusDays(3), null, AbsenceReasonCategory.OTHER, null), AbsenceSource.WEB, "krentsin");
+        EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ABSENCE_CANCELLED);
 
         assertThatThrownBy(() -> absences.cancelOwn(absence.id(), krentsin.getId(), "krentsin"))
                 .isInstanceOfSatisfying(BusinessRuleException.class,
                         error -> assertThat(error.getCode()).isEqualTo("ABSENCE_STARTED"));
         assertThat(absences.get(absence.id()).status()).isEqualTo(AbsenceStatus.ACTIVE);
+        assertThat(probe.await(AbsenceCancelled.class, event -> event.absenceId().equals(absence.id()), 1,
+                Duration.ofSeconds(2))).isEmpty();
     }
 
     @Test
@@ -656,11 +664,20 @@ class ChangeLifecycleIT {
         AbsenceDto absence = absences.report(krentsin.getId(), new AbsenceRequests.AbsenceData(day, day, null,
                 AbsenceReasonCategory.OTHER, null), AbsenceSource.WEB, "krentsin");
         ChangeDto change = commands.create(replaceOn(future, nepyivoda, absence.id()), "admin");
+        EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ABSENCE_CANCELLED);
 
         absences.cancelOwn(absence.id(), krentsin.getId(), "krentsin");
 
         assertThat(absences.get(absence.id()).status()).isEqualTo(AbsenceStatus.CANCELLED);
         assertThat(changes.findById(change.id()).orElseThrow().getStatus()).isEqualTo(ChangeStatus.CANCELLED);
+        // диспетчер дізнається, що викладач сам скасував відсутність
+        assertThat(probe.await(AbsenceCancelled.class, event -> event.absenceId().equals(absence.id()), 1, WAIT))
+                .singleElement().satisfies(event -> {
+                    assertThat(event.cancelledBy()).isEqualTo(AbsenceSource.WEB);
+                    assertThat(event.teacherId()).isEqualTo(krentsin.getId());
+                    assertThat(event.dateFrom()).isEqualTo(day);
+                    assertThat(event.pairs()).isNull();
+                });
     }
 
     @Test

@@ -52,6 +52,15 @@ public class MailTexts {
             + "в розділі «Розклад».";
     static final String REVIEW_CONFLICTS = "Чернетку збережено — перегляньте конфлікти в редакторі перед публікацією.";
     static final String TOP_PENALTIES = "Найбільше порушень:";
+    /**
+     * What core did with the changes of a withdrawn absence ({@code ChangeCommands.cancelForAbsence}): open and
+     * declined ones are cancelled, APPLIED ones stay. The event does not say whether any APPLIED change exists,
+     * so the second sentence is conditional (usually there is none: a teacher withdraws only a future absence).
+     */
+    public static final String ABSENCE_CANCELLED_CHANGES = "Якщо для цієї відсутності вже були зміни, "
+            + "яких ще немає в опублікованому розпорядженні, їх скасовано автоматично.";
+    public static final String ABSENCE_CANCELLED_CHECK = "Якщо якісь зміни вже були в опублікованому "
+            + "розпорядженні, вони лишилися: перевірте їх на сторінці змін і за потреби внесіть доповнення.";
     private static final String MUTUAL = "MUTUAL";
     private static final String REPLACE_DISCIPLINE = "REPLACE_DISCIPLINE";
     private static final int MAX_ERROR = 300;
@@ -78,7 +87,8 @@ public class MailTexts {
             case SubstitutionMail mail -> substitution(kind, mail, settings);
             case GenerationMail mail -> generation(mail, settings);
             case AdminSubstitutionMail mail -> adminSubstitution(kind, mail, settings);
-            case AbsenceMail mail -> absence(mail, settings);
+            case AbsenceMail mail -> kind == EmailKind.ABSENCE_CANCELLED ? absenceCancelled(mail, settings)
+                    : absence(mail, settings);
             case UnreachableMail mail -> kind == EmailKind.TEACHER_NO_EMAIL ? noEmail(mail, settings)
                     : unreachable(mail, settings);
             case OrderMail mail -> order(mail, settings);
@@ -371,6 +381,18 @@ public class MailTexts {
                 "Відсутність викладача", GREETING, List.of(),
                 List.of(new Detail("Викладач", teacher), new Detail("Дати", dates), new Detail("Пари", mail.pairs()),
                         new Detail("Джерело", mail.source())), false, null, List.of(), List.of("Підберіть заміни."),
+                new Link("Відкрити зміни", links.adminChanges(mail.dateFrom())), List.of(), settings);
+    }
+
+    /** The teacher withdrew the absence: what happened to its changes and what is left to check. */
+    private MailContent absenceCancelled(AbsenceMail mail, String settings) {
+        String teacher = notBlank(mail.teacherName()) ? mail.teacherName() : "Викладач";
+        String dates = UaDates.range(mail.dateFrom(), mail.dateTo());
+        return new MailContent("Відсутність скасовано: " + teacher + ", " + dates,
+                teacher + ", " + dates + ". " + ABSENCE_CANCELLED_CHANGES, "Відсутність скасовано", GREETING,
+                List.of(), List.of(new Detail("Викладач", teacher), new Detail("Дати", dates),
+                        new Detail("Пари", mail.pairs()), new Detail("Скасовано через", mail.source())),
+                false, null, List.of(), List.of(ABSENCE_CANCELLED_CHANGES, ABSENCE_CANCELLED_CHECK),
                 new Link("Відкрити зміни", links.adminChanges(mail.dateFrom())), List.of(), settings);
     }
 

@@ -51,6 +51,13 @@ class RozkladEventsTest {
     }
 
     @Test
+    void absenceCancelledGoesToNotification() {
+        assertThat(RozkladEvents.routingKey(AbsenceCancelled.class)).isEqualTo("absence.cancelled");
+        assertThat(RozkladEvents.Queues.bindings(RozkladEvents.Queues.NOTIFICATION_EVENTS))
+                .contains(RozkladEvents.ABSENCE_CANCELLED);
+    }
+
+    @Test
     void unknownRoutingKeyIsRejected() {
         assertThatThrownBy(() -> RozkladEvents.eventType("order.deleted"))
                 .isInstanceOf(IllegalArgumentException.class);

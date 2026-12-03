@@ -27,6 +27,7 @@ describe('GET/PUT /api/notify/email/me', () => {
     expect(kind(prefs, 'SUBSTITUTION_NOTICE')).toMatchObject({ audience: 'TEACHER', enabled: true, defaultEnabled: true });
     expect(kind(prefs, 'ORDER_TEACHER')).toMatchObject({ enabled: true, defaultEnabled: true });
     expect(kind(prefs, 'ABSENCE_REPORTED')).toMatchObject({ audience: 'ADMIN', enabled: true, defaultEnabled: true });
+    expect(kind(prefs, 'ABSENCE_CANCELLED')).toMatchObject({ audience: 'ADMIN', enabled: true, defaultEnabled: true });
     expect(kind(prefs, 'TEACHER_NO_EMAIL')).toMatchObject({ audience: 'ADMIN', enabled: true, switchable: true });
     expect(kind(prefs, 'TEACHER_UNREACHABLE')).toBeUndefined();
     expect(kind(prefs, 'SECURITY_TELEGRAM_RELINKED')).toBeUndefined();
@@ -40,6 +41,7 @@ describe('GET/PUT /api/notify/email/me', () => {
     const prefs = await getPrefs();
     expect(kind(prefs, 'ORDER_TEACHER')).toMatchObject({ enabled: false, defaultEnabled: false });
     expect(kind(prefs, 'ABSENCE_REPORTED')).toMatchObject({ audience: 'ADMIN', enabled: false });
+    expect(kind(prefs, 'ABSENCE_CANCELLED')).toMatchObject({ audience: 'ADMIN', enabled: false, defaultEnabled: false });
     expect(kind(prefs, 'SECURITY_TELEGRAM_RELINKED')).toMatchObject({ switchable: false, enabled: true });
     expect(kind(prefs, 'TEACHER_UNREACHABLE')).toMatchObject({ audience: 'ADMIN', enabled: false });
     expect(kind(prefs, 'TEACHER_NO_EMAIL')).toBeUndefined();
@@ -60,7 +62,7 @@ describe('GET/PUT /api/notify/email/me', () => {
     setMockTelegram(true);
     const body = emailPreferencesRequest(await getPrefs());
     expect(body.kinds).not.toHaveProperty('SECURITY_TELEGRAM_RELINKED');
-    expect(Object.keys(body.kinds)).toHaveLength(12);
+    expect(Object.keys(body.kinds)).toHaveLength(13);
     expect(await putPrefs(body)).toMatchObject({ enabled: true });
   });
 
