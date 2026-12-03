@@ -136,6 +136,8 @@ app:
     # адреса на цих доменах вважається підтвердженою й без входу через Google; порожньо — лише Google
     trusted-domains: ${MAIL_TRUSTED_DOMAINS:vtc.vn.ua}
     allow-real-smtp: ${MAIL_ALLOW_REAL_SMTP:false}
+    # через кому; не порожньо — листи йдуть лише на ці адреси, решта FAILED без надсилання (стенд зі справжнім SMTP)
+    recipient-allowlist: ${MAIL_RECIPIENT_ALLOWLIST:}
     message-id-domain: ${MAIL_MESSAGE_ID_DOMAIN:}
     worker-enabled: ${MAIL_WORKER_ENABLED:true}
 

@@ -50,6 +50,7 @@ scripts/dev-stack.sh up --no-web        # without the nginx SPA on :8088 (then n
 scripts/dev-stack.sh up --google-mock   # automated tests only: a fake Google (mock-oauth2-server, :8090)
 scripts/dev-stack.sh up --no-build --time 2026-11-20T10:00   # the stand lives at that Kyiv time (below)
 scripts/dev-stack.sh up --no-build --lan                     # phones on the LAN: https://<this PC's IP> (below)
+scripts/dev-stack.sh up --no-build --real-mail               # letters through the SMTP of .env, allowlist only (below)
 scripts/dev-stack.sh status             # containers, health, memory, URLs (Mailpit UI: http://127.0.0.1:8025)
 scripts/dev-stack.sh logs core          # follow one service
 scripts/dev-stack.sh seed               # real data through the API (idempotent, ~3 min)
@@ -160,6 +161,15 @@ their letters arrive in Mailpit (`http://127.0.0.1:8025`). The compose file sets
 itself, so real SMTP settings in `.env` never reach the stand; the service also refuses a real SMTP server while
 `PUBLIC_WEB_URL` is plain http (`MAIL_ALLOW_REAL_SMTP=true` overrides that deliberately). A service run on the host
 has no letters unless `MAIL_HOST=localhost MAIL_PORT=1025 MAIL_STARTTLS=false MAIL_FROM=rozklad@rozklad.local`.
+
+**Real mail on the stand.** `scripts/dev-stack.sh up --real-mail` adds `infra/docker-compose.real-mail.yml`: letters go
+through the SMTP server of `.env` (`MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`; for Gmail
+`smtp.gmail.com`, 587, an app password of an account with two-step verification, and `MAIL_FROM` equal to that
+mailbox), but only to the addresses of `MAIL_RECIPIENT_ALLOWLIST` (comma-separated, your own). The stand's data holds
+addresses of real people, so without the list the service keeps the channel off, and a letter to any other address
+becomes FAILED unsent («Не надіслано: адреси немає в MAIL_RECIPIENT_ALLOWLIST.»). `gmail.com` counts as trusted in
+this mode, so the owner's `name+teacher@gmail.com` aliases work as teacher addresses without Google sign-in.
+`up` without the flag returns to Mailpit; `status` says which one is on.
 
 ## 5. What the seed creates (`scripts/seed_demo.py`)
 

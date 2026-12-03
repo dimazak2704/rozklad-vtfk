@@ -301,6 +301,7 @@ services:
       MAIL_REPLY_TO: ${MAIL_REPLY_TO:-}
       MAIL_TRUSTED_DOMAINS: ${MAIL_TRUSTED_DOMAINS:-vtc.vn.ua}
       MAIL_ALLOW_REAL_SMTP: "false"
+      MAIL_RECIPIENT_ALLOWLIST: ${MAIL_RECIPIENT_ALLOWLIST:-}
       # small heap on purpose: LibreOffice runs in the same container next to the JVM
       JAVA_TOOL_OPTIONS: -Xmx${NOTIFICATION_HEAP:-320m}
     healthcheck: *java-slow-start

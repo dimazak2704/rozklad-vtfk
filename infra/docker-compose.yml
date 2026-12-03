@@ -279,6 +279,8 @@ services:
       # демо-акаунти стенду мають адреси @rozklad.local (services/auth application.yml): на стенді вони підтверджені
       MAIL_TRUSTED_DOMAINS: "vtc.vn.ua,rozklad.local"
       MAIL_ALLOW_REAL_SMTP: "false"
+      # Mailpit ловить усе: список адрес з ../.env тут не діє (він для up --real-mail, infra/docker-compose.real-mail.yml)
+      MAIL_RECIPIENT_ALLOWLIST: ""
       # «машина часу» стенду (StandClock): scripts/dev-stack.sh up --time 2026-11-20T10:00; порожньо — реальний час
       ROZKLAD_STAND_TIME: ${ROZKLAD_STAND_TIME:-}
       ROZKLAD_STAND_TIME_ANCHOR: ${ROZKLAD_STAND_TIME_ANCHOR:-}

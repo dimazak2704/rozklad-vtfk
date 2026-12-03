@@ -28,7 +28,8 @@ import ua.vtc.rozklad.notification.email.EmailRetryPolicy.Decision;
 
 /**
  * The e-mail worker: every {@code app.mail.poll-interval} it expands due intents ({@link EmailExpander}) and sends
- * due letters: stale and obsolete letters are FAILED with the reason, the rate guard may defer a letter, then
+ * due letters: stale and obsolete letters, and letters to an address outside {@code MAIL_RECIPIENT_ALLOWLIST}, are
+ * FAILED with the reason, the rate guard may defer a letter, then
  * the transport sends it and the outcome is recorded. Runs on its own thread whenever the channel is on —
  * independent of the Telegram bot. Delivery is at-least-once: a crash between the SMTP call and the record resends
  * after the lease (longer than the SMTP timeouts) expires; several instances are safe ({@code SKIP LOCKED}).
@@ -112,6 +113,13 @@ public class EmailWorker implements SmartLifecycle {
             fail(id, obsolete.get(), false);
             log.debug("E-mail {} ({}) not sent: {}", id, message.getKind(), obsolete.get());
             count("obsolete");
+            return;
+        }
+        if (!properties.allowsRecipient(message.getToAddress())) {
+            fail(id, "Не надіслано: адреси немає в MAIL_RECIPIENT_ALLOWLIST.", false);
+            log.info("E-mail {} ({}) to {} not sent: the address is not in MAIL_RECIPIENT_ALLOWLIST", id,
+                    message.getKind(), MailAddresses.mask(message.getToAddress()));
+            count("not_allowed");
             return;
         }
         // a refused login or sender: one letter at a time tries the server, the others wait for its outcome

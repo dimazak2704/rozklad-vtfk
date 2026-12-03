@@ -381,7 +381,7 @@ channel); the other letters wait without an SMTP login, so a wrong password cost
 not one per letter. The first letter that goes out clears the problem. **Limits** (`EmailRateGuard`, Redis, keys
 hold a SHA-256 prefix of the address): 2 letters/s overall, 20/hour per address with a burst of 5 (wait, no attempt
 spent), 60 sent letters per address and day (only letters that went out count; then FAILED «Перевищено денний
-ліміт листів…»); Redis down → letters go without limits (logged). Metrics: `notification.emails{outcome=sent|retry|failed|deferred|stale|obsolete|superseded|
+ліміт листів…»); Redis down → letters go without limits (logged). Metrics: `notification.emails{outcome=sent|retry|failed|deferred|stale|obsolete|not_allowed|superseded|
 not_needed|no_address|unverified|opted_out|recipients_unavailable}`, gauge `notification.emails.pending`. Retention:
 SENT/FAILED/SUPERSEDED letters and finished intents 30 days (nightly housekeeping).
 
@@ -389,7 +389,9 @@ SENT/FAILED/SUPERSEDED letters and finished intents 30 days (nightly housekeepin
 `http://127.0.0.1:8025`) and sets every `MAIL_*` of notification itself (so a real `MAIL_*` of a developer's `.env`
 never reaches the stand; the demo domain `rozklad.local` is trusted there). `MailSafetyGuard`: with a plain-http
 `PUBLIC_WEB_URL` the channel works only with a local catcher (`mailpit`, `localhost`, loopback) unless
-`MAIL_ALLOW_REAL_SMTP=true`; https with a catcher logs a warning. Tests use `FakeMailTransport`;
+`MAIL_ALLOW_REAL_SMTP=true` and a non-empty `MAIL_RECIPIENT_ALLOWLIST` (`dev-stack.sh up --real-mail`,
+`infra/docker-compose.real-mail.yml`); https with a catcher logs a warning. With an allowlist the worker FAILs a
+letter to any other address unsent (no attempt spent, outcome `not_allowed`). Tests use `FakeMailTransport`;
 `SmtpMailTransportIT` runs Mailpit in Docker.
 
 **Addresses are personal data.** Logs and the admin log mask them (`k•••@vtc.vn.ua`); only the owner sees his own
@@ -482,6 +484,7 @@ is rendered once per order no matter how many chats receive it.
 | `MAIL_FROM`, `MAIL_REPLY_TO` | empty | `From` (required when `MAIL_HOST` is set: the service does not start otherwise), optional `Reply-To` |
 | `MAIL_TRUSTED_DOMAINS` | `vtc.vn.ua` | an account address on these domains counts as verified without Google sign-in; empty = Google only |
 | `MAIL_ALLOW_REAL_SMTP` | `false` | a development stand (http web URL) may use a real SMTP server only with `true` |
+| `MAIL_RECIPIENT_ALLOWLIST` | empty | comma-separated addresses; when set, letters go only to them, the rest FAIL unsent; a development stand needs it for a real SMTP server; empty in production |
 | `MAIL_MESSAGE_ID_DOMAIN`, `MAIL_WORKER_ENABLED` | the domain of `MAIL_FROM`, `true` | right part of `Message-ID`; the worker |
 | `app.mail.settle-delay`, `app.mail.max-attempts`, `app.mail.max-age`, `app.mail.recipient-per-day` (properties) | `2m`, `6`, `12h`, `60` | §4a |
 
