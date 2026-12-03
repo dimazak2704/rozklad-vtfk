@@ -46,7 +46,8 @@ export function validateForm(form: GenerationFormState): Partial<Record<'scope',
 /**
  * Запит несе всі 14 ваг (і ті, що не показані як пріоритети, — з типовими значеннями): core прийняв би й
  * частину, але так задача точно та, яку бачила людина. Ліміту часу немає: генерація зупиняється сама, коли розклад
- * перестає покращуватися (автоматичний режим).
+ * перестає покращуватися (автоматичний режим). «Без базової» — це явний `fromScratch`: без нього core бере
+ * за базову опубліковану версію.
  */
 export function toJobRequest(form: GenerationFormState, semesterId: Uuid): GenerationJobRequest {
   return {
@@ -56,6 +57,7 @@ export function toJobRequest(form: GenerationFormState, semesterId: Uuid): Gener
       ...(form.scope === 'groups' ? { groupIds: form.groupIds } : {}),
     },
     baseVersionId: form.baseVersionId,
+    ...(form.baseVersionId ? {} : { fromScratch: true }),
     weights: form.weights,
   };
 }
@@ -84,6 +86,14 @@ export function liveElapsedSeconds(job: GenerationJobDto, nowMs: number): number
   if (!job.startedAt) return lastPoint;
   const sinceStart = (nowMs - Date.parse(job.startedAt)) / 1000 + (job.progress[0]?.t ?? 0);
   return Math.max(lastPoint, sinceStart);
+}
+
+/**
+ * Час задачі для панелі й рядка історії — однаковий: поки задача розвʼязується, він тикає (`liveElapsedSeconds`),
+ * а не стоїть на моменті останнього покращення; завершена — від старту до кінця.
+ */
+export function shownElapsedSeconds(job: GenerationJobDto, nowMs: number): number {
+  return job.status === 'RUNNING' ? liveElapsedSeconds(job, nowMs) : elapsedSeconds(job);
 }
 
 /** Що бачить диспетчер, поки генерація йде без ліміту часу. */
@@ -376,14 +386,15 @@ const NEW_PAIR_FORMS = ['нова пара', 'нові пари', 'нових п
  * вибором (стоять, як у базовій) і нові з навантаження. «Ще 3 пари чернетки: 2 — закріплені чи поза вибором, 1 нова
  * пара — у базовій її не було.» null — нічого понад «з M» або стара задача.
  */
-export function outcomeDraftSentence(outcome: GenerationOutcomeDto | null | undefined): string | null {
+export function outcomeDraftSentence(outcome: GenerationOutcomeDto | null | undefined, hasBase = true): string | null {
   if (!outcome) return null;
   const kept = outcome.kept ?? 0;
   const added = outcome.added ?? 0;
   if (kept + added === 0) return null;
   const parts = [
-    kept > 0 ? `${kept} — закріплені чи поза вибором, стоять, як у базовій` : null,
-    added > 0 ? `${countLabel(added, NEW_PAIR_FORMS)} з навантаження — у базовій ${added === 1 ? 'її' : 'їх'} не було` : null,
+    // без базової (fromScratch) групи поза вибором стоять, як в опублікованій, а нові пари — уся чернетка вибору
+    kept > 0 ? `${kept} — ${hasBase ? 'закріплені чи поза вибором, стоять, як у базовій' : 'поза вибором, стоять, як в опублікованій'}` : null,
+    added > 0 ? `${countLabel(added, NEW_PAIR_FORMS)} з навантаження${hasBase ? ` — у базовій ${added === 1 ? 'її' : 'їх'} не було` : ''}` : null,
   ].filter(Boolean);
   return `Ще ${countLabel(kept + added, PAIR_FORMS)} чернетки: ${parts.join('; ')}.`;
 }

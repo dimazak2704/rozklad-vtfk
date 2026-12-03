@@ -92,6 +92,15 @@ describe('рішення щодо назв', () => {
     expect(decisionRows({ report: [typo, fresh, known, cell], mappings: [] }).map((r) => r.raw)).toEqual(['Граболінська', 'Ємельяненко']);
   });
 
+  it('зауваження розбору (mappable: false) — не рішення: «Вернигорв», «1ТК 1» лишаються у «Звіті»', () => {
+    // як у звіті schedule-2025-26.xlsx на стенді: описки, обʼєднані під час розбору, без matched і suggestions
+    const merged = row({ type: 'TEACHER', raw: 'Вернигорв', severity: 'WARN', suggestions: [], mappable: false });
+    const fixedCode = row({ type: 'GROUP', raw: '1ТК 1', severity: 'INFO', suggestions: [], mappable: false });
+    const ambiguous = row({ type: 'TEACHER', raw: 'Харченко', severity: 'WARN', suggestions: [{ id: 't2', label: 'Харченко О.А.', score: 0.9 }], mappable: false });
+    expect(decisionRows({ report: [merged, fixedCode, ambiguous, fresh], mappings: [] }).map((r) => r.raw)).toEqual(['Ємельяненко']);
+    expect(needsDecision(ambiguous)).toBe(false);
+  });
+
   it('уже вирішені рядки лишаються в списку, щоб рішення можна було змінити', () => {
     const decided = { ...typo, severity: 'OK' as const, matched: { id: 't1', label: 'Гарболінська', score: 1 } };
     const rows = decisionRows({ report: [decided], mappings: [{ type: 'TEACHER', raw: 'Граболінська', targetId: 't1', addAlias: true }] });
@@ -117,7 +126,7 @@ describe('рішення щодо назв', () => {
     expect(decisionRows({ report: [elective], mappings: [] }).map((r) => r.raw)).toEqual(['Вибірковий освітній компонент 1']);
     expect(initialDecision(elective as EntityReportRow, undefined)).toEqual({ action: null, targetId: null });
     expect(
-      initialDecision(elective as EntityReportRow, { type: 'DISCIPLINE', raw: elective.raw, targetId: null, createNew: {}, addAlias: false }),
+      initialDecision(elective as EntityReportRow, { type: 'DISCIPLINE', raw: 'Вибірковий освітній компонент 1', targetId: null, createNew: {}, addAlias: false }),
     ).toEqual({ action: 'create', targetId: null });
   });
 

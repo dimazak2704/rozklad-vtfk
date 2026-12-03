@@ -86,6 +86,26 @@ class VersionDiffCalculatorTest {
         assertThat(diff.removed()).isEmpty();
     }
 
+    /**
+     * Stand, 4РТ2 МтаМ: the base has two roomless lessons on Friday 1 and 3; the draft keeps Friday 3 (now with a
+     * room) and moves Friday 1 to Monday 1. Greedy pairing let Friday 1 take the kept Friday 3 and reported two
+     * moves; the shared rule pairs the kept slot first, as the generation outcome does.
+     */
+    @Test
+    void aKeptSlotIsNotTakenByAnEarlierTwin() {
+        TemplateLesson friday1 = lesson(VERSION_A, 5, 1, G_4KI2, D_KM, T_NEPYIVODA, null);
+        TemplateLesson friday3 = lesson(VERSION_A, 5, 3, G_4KI2, D_KM, T_NEPYIVODA, null);
+        TemplateLesson friday3InRoom = lesson(VERSION_B, 5, 3, G_4KI2, D_KM, T_NEPYIVODA, R_304);
+        TemplateLesson monday1 = lesson(VERSION_B, 1, 1, G_4KI2, D_KM, T_NEPYIVODA, R_LAB6);
+
+        VersionDiffCalculator.Diff diff = calculator.diff(List.of(friday1, friday3), List.of(friday3InRoom, monday1));
+
+        assertThat(diff.moved()).containsExactlyInAnyOrder(new VersionDiffCalculator.Moved(friday1, monday1),
+                new VersionDiffCalculator.Moved(friday3, friday3InRoom));
+        assertThat(diff.added()).isEmpty();
+        assertThat(diff.removed()).isEmpty();
+    }
+
     @Test
     void identicalVersionsHaveNoDifference() {
         TemplateLesson a = lesson(VERSION_A, 1, 1, G_4KI1, D_STP, T_KRENTSIN, R_304);

@@ -998,7 +998,7 @@ function finishApply(job: StoredJob): StoredJob {
   }
   let createdEntities = 0;
   for (const r of job.report) {
-    if ((r.type === 'TEACHER' || r.type === 'DISCIPLINE' || r.type === 'ROOM' || r.type === 'GROUP') && !r.matched) {
+    if ((r.type === 'TEACHER' || r.type === 'DISCIPLINE' || r.type === 'ROOM' || r.type === 'GROUP') && r.raw && r.mappable !== false && !r.matched) {
       if (createFromImport(r.type, r.raw)) createdEntities += 1;
     }
   }

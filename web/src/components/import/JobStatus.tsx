@@ -4,7 +4,7 @@ import type { ImportJobStatus } from '@/api/types';
 import { Spinner } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { countLabel } from '@/lib/labels';
-import { IMPORT_STATUS_LABEL, RECOGNIZED_FORMS, summarySentence, UNKNOWN_FORMS } from './labels';
+import { importStatusLabel, RECOGNIZED_FORMS, summarySentence, UNKNOWN_FORMS } from './labels';
 
 const STATUS_DOT: Record<ImportJobStatus, string> = {
   UPLOADED: 'bg-[var(--fill-muted)]',
@@ -20,11 +20,11 @@ const STATUS_DOT: Record<ImportJobStatus, string> = {
  * Стан завдання словом з крапкою (для тих, що в роботі, — спінер; читач екрана чує зміну через
  * aria-live списку). Без «табличок»: колір лише в крапці.
  */
-export function JobStatusBadge({ status }: { status: ImportJobStatus }) {
+export function JobStatusBadge({ status, nothingToApply = false }: { status: ImportJobStatus; nothingToApply?: boolean }) {
   return (
     <span className="inline-flex items-center gap-2 text-ui font-[550] text-primary">
       {isBusy(status) ? <Spinner size="sm" label="у роботі" /> : <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', STATUS_DOT[status])} />}
-      {IMPORT_STATUS_LABEL[status]}
+      {importStatusLabel(status, nothingToApply)}
     </span>
   );
 }
