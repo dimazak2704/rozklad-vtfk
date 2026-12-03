@@ -194,7 +194,7 @@ smoke_checks() {
 
   # the gateway puts X-Request-Id on every response: its presence proves Caddy -> gateway works
   headers=$(probe "$domain" /api/public/deploy-check -k -D - -o /dev/null 2>/dev/null || true)
-  status=$(awk 'NR == 1 {print $2}' <<<"$headers")
+  status=$(awk 'NR == 1 {sub(/\r$/, ""); print $2}' <<<"$headers")
   if grep -qi '^x-request-id:' <<<"$headers" && [[ ${status:-500} -lt 500 ]]; then
     ok "API          https://$domain/api/... reaches the gateway (HTTP $status)"
 
