@@ -117,6 +117,27 @@ test.describe('заміни', () => {
     await expect(group('1ТК1')).toBeHidden();
   });
 
+  test('рядок заміни відкриває ту саму картку пари, що й розклад', async ({ page, isMobile }) => {
+    await open(page, '/changes');
+    const row = page.getByRole('button', { name: /^\d+(-\d+)? пара/ }).first();
+    // на компʼютері — наведенням (як клітинка розкладу), на телефоні — дотиком (шторка знизу)
+    if (isMobile) await row.click();
+    else await row.hover();
+    const card = page.getByRole('dialog', { name: /^Деталі: / });
+    for (const label of ['Веде', 'Де', 'Коли', 'Група']) await expect(card.getByText(label, { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(card).toBeHidden();
+
+    // з клавіатури: фокус на рядку й Enter; «Група» веде на розклад групи цього дня
+    if (!isMobile) {
+      await row.focus();
+      await page.keyboard.press('Enter');
+      await expect(card).toBeVisible();
+      await card.getByRole('link', { name: /розклад групи/ }).click();
+      await expect(page).toHaveURL(/\/g\/[^?]+\?view=day/);
+    }
+  });
+
   test('дата без розпорядження — зрозумілий порожній стан', async ({ page }) => {
     await open(page, '/changes?date=2026-11-04');
     await expect(page.getByText('Змін не було')).toBeVisible();
