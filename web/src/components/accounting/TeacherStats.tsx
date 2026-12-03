@@ -92,7 +92,8 @@ export function TeacherStats({ month, onMonthChange, currentMonth }: TeacherStat
           onClick={() => onMonthChange(shiftMonth(month, 1))}
           disabled={month >= currentMonth}
         />
-        <p className="text-caption text-muted sm:ms-auto">За опублікованими розпорядженнями</p>
+        {/* як рахує core (DOMAIN §9): підтверджені й застосовані зміни місяця, тож і ті, що ще без розпорядження */}
+        <p className="text-caption text-muted sm:ms-auto">Усі підтверджені заміни місяця, зокрема ще без розпорядження</p>
       </div>
       <Panel flush>
         <DataTable

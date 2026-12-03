@@ -216,7 +216,7 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
         />
         {searching ? <Spinner size="sm" className="text-muted" label="Шукаємо" /> : null}
       </div>
-      <Command.List className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+      <Command.List label="Результати пошуку" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
         {nothing ? (
           <p className="px-3 py-8 text-center text-ui text-secondary">
             Нічого не знайшли за «{trimmed}». Спробуйте код групи (4КІ1), прізвище або номер аудиторії.

@@ -176,7 +176,7 @@ export const LessonChip = memo(function LessonChip({
             : null}
         </button>
       </HoverCardTrigger>
-      <HoverCardContent side="right" align="start" className="p-3" peek instant={hover.instant}>
+      <HoverCardContent side={cardSide()} align="start" className="p-3" peek instant={hover.instant}>
         <LessonDetailsCard lesson={lesson} conflicts={conflicts} />
       </HoverCardContent>
     </HoverCard>
@@ -227,6 +227,18 @@ function DetailText({
 const CARD_OPEN_DELAY_MS = 350;
 /** Курсор пішов з пари: картка зникає майже одразу — на неї саму миша не переходить. */
 const CARD_CLOSE_DELAY_MS = 80;
+
+/** Вужче — поруч з парою картці (до 22rem) місця немає ні праворуч, ні ліворуч. */
+const WIDE_BOARD = '(min-width: 48rem)';
+
+/**
+ * Збоку від пари на широкому екрані, під нею — на вузькому: збоку Radix зсуває картку лише вгору-вниз, і у вузькому
+ * вікні вона виходила за край екрана; під парою зсуває вбік і тримає в межах екрана. Читаємо під час рендеру,
+ * а не хуком: пар на дошці сотні, а картка відкривається з новим рендером пари — значення свіже.
+ */
+function cardSide(): 'right' | 'bottom' {
+  return typeof window === 'undefined' || !window.matchMedia || window.matchMedia(WIDE_BOARD).matches ? 'right' : 'bottom';
+}
 
 /** Плаваюча копія пари під курсором під час перетягування. */
 export function LessonChipOverlay({ lesson, view }: { lesson: TemplateLessonDto; view: BoardView }) {

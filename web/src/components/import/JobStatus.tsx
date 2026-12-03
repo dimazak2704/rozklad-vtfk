@@ -4,7 +4,7 @@ import type { ImportJobStatus } from '@/api/types';
 import { Spinner } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { countLabel } from '@/lib/labels';
-import { IMPORT_STATUS_LABEL, summarySentence, UNKNOWN_FORMS } from './labels';
+import { IMPORT_STATUS_LABEL, RECOGNIZED_FORMS, summarySentence, UNKNOWN_FORMS } from './labels';
 
 const STATUS_DOT: Record<ImportJobStatus, string> = {
   UPLOADED: 'bg-[var(--fill-muted)]',
@@ -30,7 +30,7 @@ export function JobStatusBadge({ status }: { status: ImportJobStatus }) {
 }
 
 /**
- * Що в звіті — одна найважливіша річ: що чекає рішення, інакше що нового, інакше скільки розпізнано.
+ * Що в звіті — одна найважливіша річ: що чекає рішення, інакше що нового, інакше скільки назв знайдено в каталозі.
  * Повний підсумок — у підказці та в самому завданні.
  */
 export function JobSummary({ job }: { job: Pick<ImportJob, 'status' | 'summary' | 'error'> }) {
@@ -54,7 +54,7 @@ export function JobSummary({ job }: { job: Pick<ImportJob, 'status' | 'summary' 
   }
   return (
     <span className="text-caption text-secondary" title={full}>
-      {unknown > 0 ? countLabel(unknown, UNKNOWN_FORMS) : countLabel(recognized, ['рядок', 'рядки', 'рядків'])}
+      {unknown > 0 ? countLabel(unknown, UNKNOWN_FORMS) : recognized > 0 ? countLabel(recognized, RECOGNIZED_FORMS) : full.slice(0, -1)}
     </span>
   );
 }

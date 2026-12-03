@@ -46,7 +46,7 @@ const LEGEND: ReadonlyArray<{ lesson: LessonView; text: string }> = [
       },
       reasonText: 'Зв.зам.',
     }),
-    text: 'Що було — закреслено, причина — як у розпорядженні («Відп.», «Зв.зам.»).',
+    text: 'Що було — закреслено, а причину («викладач відсутній», «взаємна заміна») видно в подробицях пари.',
   },
   { lesson: example('CANCELLED', { reasonText: 'Відп.' }), text: 'Група приходить пізніше чи йде раніше.' },
   { lesson: example('ADDITIONAL', { pair: 5 }), text: 'Відпрацювання чи перенесене заняття.' },

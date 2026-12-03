@@ -425,13 +425,16 @@ class EmailFlowIT extends IntegrationTest {
         UUID job = UUID.randomUUID();
         handlers.handle(new GenerationCompleted(EventEnvelope.create(Clock.systemUTC()), job, GenerationStatus.SOLVED,
                 0, -35, List.of(), List.of(new GenerationCompleted.ConstraintScore("Вікна в групи", 3, "0hard/-30soft"),
-                new GenerationCompleted.ConstraintScore("Бонус", 9, "0hard/+9soft", "bonus", true, null)), null));
+                new GenerationCompleted.ConstraintScore("Бонус", 9, "0hard/+9soft", "bonus", true, null),
+                new GenerationCompleted.ConstraintScore("4-та пара зміни", 212, "0hard/0soft", "Late pair", false, 212)),
+                null));
         mailWorker.drain();
 
         OutgoingMail letter = single(DISPATCHER);
         assertThat(mail.sent()).hasSize(1);
         assertThat(letter.subject()).isEqualTo("Розклад згенеровано без конфліктів, штраф 35");
-        assertThat(letter.text()).contains("Найбільше порушень:\n• Вікна в групи: 3 випадки\n").doesNotContain("Бонус")
+        assertThat(letter.text()).contains("Найбільше порушень:\n• Вікна в групи: 3 випадки\n")
+                .doesNotContain("Бонус", "4-та пара зміни")
                 .contains("http://localhost:5180/admin/generation?job=" + job);
         assertThat(letter.threadId()).isNull();
         assertThat(letter.unsubscribeUrl()).isEqualTo("http://localhost:5180/admin/notifications");

@@ -26,7 +26,8 @@ Entities and repositories stay in the base package (foundation rule).
 Admin (ADMIN): `/api/admin/departments`, `/specialties`, `/cycle-commissions`, `/buildings`, `/rooms`,
 `/teachers` (+ `/{id}/aliases`, `/{id}/disciplines`), `/disciplines` (+ `/{id}/aliases`), `/groups`
 (+ `/{id}/subgroups`). Lists: `?q=&page=0&size=20&sort=field,asc` → `{items,page,size,total}`;
-sortable fields are whitelisted per resource (an unknown one is a 400). `POST` → 201 + `Location`,
+sortable fields are whitelisted per resource (an unknown one is a 400); names sort in the Ukrainian alphabet with
+numbers by value (rooms 1, 2, 10; ICU collation `uk_ua_natural`, the same order as `UkrainianOrder.NATURAL`). `POST` → 201 + `Location`,
 `PUT` (optional `version` → 409 «Дані змінилися» when stale), `DELETE` → 204 or 409 when referenced.
 Competences: `GET`, `PUT {disciplineIds}` (replace), `POST {disciplineId}`, `DELETE /{disciplineId}`.
 

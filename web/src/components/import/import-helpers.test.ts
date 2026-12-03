@@ -60,9 +60,16 @@ describe('підсумок імпорту', () => {
   // назва без збігу — не завжди «новий запис»: розпорядження каталог не змінює, дублікат ще чекає рішення
   it('не обіцяє нових записів для назв без збігу', () => {
     const sentence = summarySentence({ recognized: 1, unknown: 1, conflicts: 1, warnings: 2 });
-    expect(sentence).toBe('1 рядок розпізнано, 1 назва не з каталогу, 1 чекає рішення, 2 попередження.');
+    expect(sentence).toBe('1 назва з каталогу, 1 назва не з каталогу, 1 чекає рішення, 2 попередження.');
     expect(summarySentence({ recognized: 74, unknown: 9, conflicts: 0, warnings: 0 })).toContain('9 назв не з каталогу');
     expect(sentence).not.toContain('нов');
+  });
+
+  it('`recognized` — збіги з каталогом, а не розібрані рядки: перший імпорт у порожній каталог не каже «0 рядків розпізнано»', () => {
+    const first = summarySentence({ recognized: 0, unknown: 337, conflicts: 0, warnings: 85 });
+    expect(first).toBe('337\u00a0назв не з каталогу, 85\u00a0попереджень.');
+    expect(first).not.toMatch(/розпізнано|рядк/);
+    expect(summarySentence({ recognized: 0, unknown: 0, conflicts: 0, warnings: 0 })).toBe('Зауважень немає.');
   });
 });
 

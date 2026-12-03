@@ -130,13 +130,19 @@ export default function TeachersPage() {
   const data = list.data;
   const visibleColumns = useMemo(
     () =>
-      informativeColumns(columns, data?.items, {
-        displayName: (t) => (t.displayName === t.lastName ? null : t.displayName),
-        commission: (t) => t.cycleCommission?.label,
-        employment: (t) => t.employment,
-        linked: (t) => t.linked,
-      }),
-    [columns, data?.items],
+      informativeColumns(
+        columns,
+        data?.items,
+        {
+          displayName: (t) => (t.displayName === t.lastName ? null : t.displayName),
+          commission: (t) => t.cycleCommission?.label,
+          employment: (t) => t.employment,
+          linked: (t) => t.linked,
+        },
+        // сторінка списку — не весь список: однакове на ній нічого не каже про решту
+        data?.total,
+      ),
+    [columns, data?.items, data?.total],
   );
   const commissionOptions = [{ value: ALL, label: 'Усі комісії' }, ...(commissions.items ?? []).map((c) => ({ value: c.id, label: c.name }))];
 

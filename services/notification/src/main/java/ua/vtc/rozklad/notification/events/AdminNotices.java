@@ -3,9 +3,12 @@ package ua.vtc.rozklad.notification.events;
 import static ua.vtc.rozklad.notification.text.Html.b;
 import static ua.vtc.rozklad.notification.text.Html.escape;
 
+import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -37,6 +40,8 @@ import ua.vtc.rozklad.notification.text.WebLinks;
 public class AdminNotices {
 
     private static final int MAX_ERROR = 300;
+    /** A number of a formatted solver score such as {@code 0hard/-35soft}. */
+    private static final Pattern SCORE_NUMBER = Pattern.compile("[-+]?\\d+(?:\\.\\d+)?");
 
     private final ChatBindings bindings;
     private final Outbox outbox;
@@ -71,7 +76,7 @@ public class AdminNotices {
                     + "\nЖорсткі порушення: " + Math.abs(event.hardScore())
                     + " · штраф м’яких обмежень: " + Math.abs(event.softScore())
                     + topPenalties(event.analysis())
-                    + "\nПерегляньте результат і застосуйте як чернетку." + links.adminGeneration();
+                    + "\nРезультат уже збережено як чернетку — відкрийте й перегляньте її." + links.adminGeneration();
             case FAILED -> "⚠️ " + b("Генерація розкладу не вдалася")
                     + (event.error() == null || event.error().isBlank() ? "" : "\n" + escape(truncate(event.error())))
                     + links.adminGeneration();
@@ -86,7 +91,7 @@ public class AdminNotices {
         if (text != null) {
             send(text, DeliveryPurpose.GENERATION_ADMIN, event.eventId(), "generation");
             List<Penalty> penalties = MailTexts.topPenalties(event.analysis().stream()
-                    .filter(score -> !Boolean.TRUE.equals(score.bonus()))
+                    .filter(AdminNotices::counted)
                     .map(score -> new Penalty(score.constraint(), score.matchCount()))
                     .toList());
             // зупинена задача з розкладом: core зберіг найкращий варіант, як і розв'язану
@@ -122,9 +127,33 @@ public class AdminNotices {
         };
     }
 
-    private static String topPenalties(List<GenerationCompleted.ConstraintScore> analysis) {
+    /**
+     * Whether a score row is a penalty the run counted: not a reward, and not a rule switched off by a zero weight
+     * («Не враховувати»), which the solver still lists with its matches but a zero score. A row without a score
+     * (older events) counts, as before.
+     */
+    static boolean counted(GenerationCompleted.ConstraintScore score) {
+        if (Boolean.TRUE.equals(score.bonus())) {
+            return false;
+        }
+        if (score.score() == null) {
+            return true;
+        }
+        Matcher numbers = SCORE_NUMBER.matcher(score.score());
+        boolean any = false;
+        while (numbers.find()) {
+            any = true;
+            if (new BigDecimal(numbers.group()).signum() != 0) {
+                return true;
+            }
+        }
+        return !any;
+    }
+
+    static String topPenalties(List<GenerationCompleted.ConstraintScore> analysis) {
         List<GenerationCompleted.ConstraintScore> top = analysis.stream()
                 .filter(score -> score.matchCount() > 0)
+                .filter(AdminNotices::counted)
                 .sorted(Comparator.comparingInt(GenerationCompleted.ConstraintScore::matchCount).reversed())
                 .limit(3)
                 .toList();

@@ -8,6 +8,7 @@ import static ua.vtc.rozklad.core.catalog.ApiTestSupport.id;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -115,6 +116,19 @@ class AccessServiceIT {
         assertThat(access.list("кренцін", null, null)).extracting(AccessDto::id).containsExactly(granted.id());
         assertThat(access.list(null, "ADMIN", null)).extracting(AccessDto::username).containsExactly("admin");
         assertThat(access.list(null, null, AccessStatus.REVOKED)).isEmpty();
+    }
+
+    /** «Є», «І», «Ї» and «Ґ» are after «Я» in code points; the list follows the Ukrainian alphabet. */
+    @Test
+    void theListFollowsTheUkrainianAlphabet() {
+        for (String name : List.of("Ярошенко Олена", "Єлісєєва Ірина", "Зубко Петро", "Іваненко Ігор",
+                "доступтест Анна", "Ґудзь Марта", "Їжакевич Ольга", "Закушняк Дмитро")) {
+            auth.setDisplayName(auth.grantedByEmail(name.split(" ")[0] + "@vtc.vn.ua", Set.of("TEACHER")), name);
+        }
+
+        assertThat(access.list(null, "TEACHER", null)).extracting(AccessDto::displayName).containsExactly(
+                "Ґудзь Марта", "доступтест Анна", "Єлісєєва Ірина", "Закушняк Дмитро", "Зубко Петро",
+                "Іваненко Ігор", "Їжакевич Ольга", "Ярошенко Олена");
     }
 
     @Test

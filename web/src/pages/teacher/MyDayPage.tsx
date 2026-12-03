@@ -144,7 +144,8 @@ export default function MyDayPage() {
         {nowReady ? <MyNow teacherId={teacher.id} today={params.today} days={current.data.days} bells={nowSlots} /> : null}
         <SubstitutionRequests teacherId={teacher.id} />
         <MyLessons query={schedule} params={params} weekNumber={weekNumber} />
-        <div className="grid gap-x-12 gap-y-8 border-t border-separator pt-8 md:grid-cols-2">
+        {/* обидва блоки можуть нічого не показати (запит чекає відповіді, бот вимкнено): тоді й лінії немає */}
+        <div data-my-footer className="grid gap-x-12 gap-y-8 border-t border-separator pt-8 empty:hidden md:grid-cols-2">
           <MyUpcomingChanges />
           {telegram ? <TelegramConnect teacherId={teacher.id} /> : null}
         </div>

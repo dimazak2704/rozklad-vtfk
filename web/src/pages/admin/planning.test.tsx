@@ -244,6 +244,10 @@ describe('Генератор розкладу', () => {
     expect(await screen.findByText(AUTO_STOP_SENTENCE, undefined, LONG)).toBeInTheDocument();
     expect(screen.getByText(/^Минуло /)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Зупинити' })).toBeInTheDocument();
+    // поки задача йде, хід розвʼязання і «Зупинити» — перед заблокованою формою (на телефоні інакше під нею)
+    const result = document.querySelector('[data-generation-result]');
+    const form = document.querySelector('[data-generation-form]');
+    expect(result && form && result.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('«Зупинити» — панель чекає найкращий варіант, а потім показує чернетку й причину', async () => {

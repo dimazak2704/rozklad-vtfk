@@ -52,10 +52,15 @@ export const STATUS_TEXT: Record<AccountingStatus, string> = {
 
 /**
  * Дія з пропозиції сервера одним коротким реченням: «Не вистачає 4 год: додати 2 пари» → «Додати 2 пари».
- * Стан уже сказано словом поруч, тому повторювати «не вистачає» не треба.
+ * Стан уже сказано словом поруч, тому повторювати «не вистачає» не треба. Дата зі стану лишається в дії:
+ * «Вичитано 3 грудня: зняти 2 пари після цієї дати» → «Зняти 2 пари після 3 грудня» (на телефоні й для читача
+ * екрана іншої дати в рядку немає).
  */
 export function suggestionAction(suggestion: { kind: 'DISCIPLINE_FINISHED' | 'ADDITIONAL'; text: string }): string {
-  const tail = suggestion.text.split(':').slice(1).join(':').trim();
+  const [head = '', ...rest] = suggestion.text.split(':');
+  let tail = rest.join(':').trim();
+  const date = /^Вичитано\s+(.+)$/.exec(head.trim())?.[1];
+  if (date) tail = tail.replace('цієї дати', date);
   if (tail) return tail.charAt(0).toLocaleUpperCase('uk') + tail.slice(1);
   return suggestion.kind === 'DISCIPLINE_FINISHED' ? 'Оформити «Вичит.»' : 'Додати пари';
 }

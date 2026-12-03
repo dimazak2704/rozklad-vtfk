@@ -25,7 +25,7 @@ export const STATUS_KIND: Readonly<Record<AccessStatus, StatusKind>> = {
   DISABLED: 'pending',
 };
 
-/** Як людина входить: «Google і пароль», «Google», «пароль» або ще ніяк (доступ є, входу ще не було). */
+/** Як людина входить: «Google і пароль», «Google», «пароль»; null — ні пароля, ні привʼязаного Google. */
 export function signInText(access: Pick<AccessDto, 'google' | 'hasPassword'>): string | null {
   if (access.google.linked && access.hasPassword) return 'Google і пароль';
   if (access.google.linked) return 'Google';

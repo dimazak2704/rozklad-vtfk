@@ -399,7 +399,7 @@ describe('імена з довідника в сітці', () => {
 describe('WeekGrid', () => {
   it('будує таблицю: дні — стовпці, пари — рядки з часом, сьогодні позначено', () => {
     renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-09" at={10 * 60} />);
-    const table = screen.getByRole('table', { name: /Розклад 4КІ1 на 9–13/ });
+    const table = screen.getByRole('table', { name: /Розклад: 4КІ1 на 9–13/ });
     const columnHeaders = within(table).getAllByRole('columnheader');
     expect(columnHeaders).toHaveLength(6);
     expect(columnHeaders[1]).toHaveAttribute('aria-current', 'date');
@@ -408,12 +408,19 @@ describe('WeekGrid', () => {
     expect(rowHeaders.map((h) => h.textContent?.slice(0, 14))).toEqual(['108:30до 09:30', '209:40до 10:40', '311:00до 12:00', '412:10до 13:10']);
   });
 
+  it('підпис таблиці не ставить прізвище після «Розклад» у називному: «Розклад: Кренцін на …»', () => {
+    const teacherWeek = { ...DEMO_WEEK, owner: { type: 'TEACHER' as const, id: 't-krentsin', label: 'Кренцін' } };
+    renderWithProviders(<WeekGrid schedule={teacherWeek} today="2026-11-09" at={10 * 60} />);
+    expect(screen.getByRole('table', { name: /^Розклад: Кренцін на 9–13/ })).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: /Розклад Кренцін/ })).not.toBeInTheDocument();
+  });
+
   it('пʼятниця з власними дзвінками: під часом рядка — «Пт 12:20», «зараз» у пʼятницю рахується за її часом', () => {
     const bells = new Map([1, 2, 3, 4].map((weekday) => [weekday, BELLS_MON_THU] as const));
     bells.set(5, BELLS_FRI);
     // 12:15 у пʼятницю — перерва перед 4 парою (12:20), хоча пн–чт 4 пара вже йде з 12:10
     renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-13" at={12 * 60 + 15} bells={bells} />);
-    const table = screen.getByRole('table', { name: /Розклад 4КІ1/ });
+    const table = screen.getByRole('table', { name: /Розклад: 4КІ1/ });
     const fourth = within(table).getAllByRole('rowheader')[3]!;
     expect(fourth).toHaveTextContent(/^412:10до 13:10/);
     const friday = fourth.querySelector('[data-weekday-time="5"]')!;
@@ -443,7 +450,7 @@ describe('WeekGrid', () => {
 
   it('лінія «зараз» має пігулку з часом у колонці часу, а не поверх заняття', () => {
     renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-09" at={10 * 60} />);
-    const table = screen.getByRole('table', { name: /Розклад 4КІ1/ });
+    const table = screen.getByRole('table', { name: /Розклад: 4КІ1/ });
     const secondRow = within(table).getAllByRole('rowheader')[1]!;
     expect(secondRow).toHaveTextContent('10:00');
   });
@@ -467,7 +474,7 @@ describe('WeekGrid', () => {
 
   it('час пари, на якій стоїть «зараз», не зникає', () => {
     renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-09" at={9 * 60 + 52} />);
-    const rowHeaders = within(screen.getByRole('table', { name: /Розклад 4КІ1/ })).getAllByRole('rowheader');
+    const rowHeaders = within(screen.getByRole('table', { name: /Розклад: 4КІ1/ })).getAllByRole('rowheader');
     expect(rowHeaders[1]).toHaveTextContent(/09:40до 10:40/);
     expect(rowHeaders[1]!.querySelector('.opacity-0')).toBeNull();
   });
@@ -475,7 +482,7 @@ describe('WeekGrid', () => {
   it('у останні хвилини пари пігулку «зараз» не накриває колонка часу наступного рядка', () => {
     // 10:39 — пігулка на межі 2 і 3 рядків: її рядок має стояти шаром вище за сусідні липкі клітинки
     renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-09" at={10 * 60 + 39.8} />);
-    const rowHeaders = within(screen.getByRole('table', { name: /Розклад 4КІ1/ })).getAllByRole('rowheader');
+    const rowHeaders = within(screen.getByRole('table', { name: /Розклад: 4КІ1/ })).getAllByRole('rowheader');
     expect(rowHeaders[1]).toHaveAttribute('data-now-row');
     expect(rowHeaders[1]!.className).toMatch(/(^|\s)z-\[6\]/);
     expect(rowHeaders[2]!.className).toMatch(/(^|\s)z-\[5\]/);
@@ -483,7 +490,7 @@ describe('WeekGrid', () => {
 
   it('«зараз» — лише в колонці сьогодні: у попередніх днях немає уривків над порожніми клітинками', () => {
     renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-11" at={10 * 60} />);
-    const table = screen.getByRole('table', { name: /Розклад 4КІ1/ });
+    const table = screen.getByRole('table', { name: /Розклад: 4КІ1/ });
     expect(table.querySelectorAll('[data-now-progress]')).toHaveLength(1);
     expect(table.querySelectorAll('[data-now-marker]')).toHaveLength(1);
     const todayColumn = within(table).getAllByRole('columnheader').findIndex((th) => th.getAttribute('aria-current') === 'date');
@@ -494,7 +501,7 @@ describe('WeekGrid', () => {
   it('під час пари «зараз» видно й над заняттям: смуга на краю клітинки росте до пройденої частки, лінії через текст немає', () => {
     // 10:10 — середина 2 пари; у понеділок у цей час є заняття
     renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-09" at={10 * 60 + 10} />);
-    const table = screen.getByRole('table', { name: /Розклад 4КІ1/ });
+    const table = screen.getByRole('table', { name: /Розклад: 4КІ1/ });
     // горизонтальна лінія лягала б під картку (лишалась «сирітська» крапка) або через текст (читалась би закресленням)
     expect(table.querySelector('[data-now-line]')).toBeNull();
     const progress = table.querySelector<HTMLElement>('[data-now-progress]')!;
@@ -516,7 +523,7 @@ describe('WeekGrid', () => {
   it('у перерві «зараз» — лінія 2 px на межі рядків, поверх клітинки, і без смуги прогресу', () => {
     // 09:35 — перерва між 1 і 2 парою
     renderWithProviders(<WeekGrid schedule={DEMO_WEEK} today="2026-11-09" at={9 * 60 + 35} />);
-    const table = screen.getByRole('table', { name: /Розклад 4КІ1/ });
+    const table = screen.getByRole('table', { name: /Розклад: 4КІ1/ });
     const line = table.querySelector<HTMLElement>('[data-now-line="strong"]')!;
     expect(line).not.toBeNull();
     expect(line.parentElement!.style.transform).toBe('translateY(0%)');

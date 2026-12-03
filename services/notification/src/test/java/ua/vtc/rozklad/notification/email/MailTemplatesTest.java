@@ -187,6 +187,8 @@ class MailTemplatesTest {
                         + MailTexts.REVIEW_RESULT + "\n")
                 .contains("Відкрити генератор: https://rozklad.vtc.vn.ua/admin/generation?job=" + JOB)
                 .endsWith("Налаштувати листи: https://rozklad.vtc.vn.ua/admin/notifications\n");
+        // core has already saved the result as a draft: there is no separate «apply» step
+        assertThat(MailTexts.REVIEW_RESULT).startsWith("Результат уже збережено як чернетку").doesNotContain("застос");
         // in HTML too the heading sits right above the list, after the score table
         String html = letter.html();
         int scores = html.indexOf("Штраф м’яких обмежень");
@@ -210,6 +212,9 @@ class MailTemplatesTest {
                 .contains("Жорсткі порушення — це накладки викладачів, груп чи аудиторій")
                 .contains(MailTexts.REVIEW_CONFLICTS)
                 .doesNotContain("Генератор склав розклад.", MailTexts.REVIEW_RESULT);
+        // the conflict letter names the same publish step as the panel, not a non-existent «apply»
+        assertThat(letter.text()).doesNotContain("застос");
+        assertThat(MailTexts.REVIEW_CONFLICTS).contains("перед публікацією");
         assertThat(render(EmailKind.GENERATION_FINISHED, solved(1, 0)).subject())
                 .isEqualTo("Розклад згенеровано з конфліктами: 1 жорстке порушення");
     }

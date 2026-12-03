@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type FocusEvent as ReactFocusEvent } from 'react';
 
 /**
  * Повернення фокуса після закриття модального вікна (WCAG 2.4.3).
@@ -99,26 +99,55 @@ export function keepFocusNear(opener: HTMLElement, chain: readonly HTMLElement[]
   document.addEventListener('focusin', onFocusIn, true);
 }
 
+/** Відкривач, з якого фокус перейшов у вікно: `relatedTarget` першого фокуса всередині (для пункту меню — його кнопка). */
+function originFrom(from: EventTarget | null, content: HTMLElement): HTMLElement | null {
+  if (!(from instanceof HTMLElement) || content.contains(from)) return null;
+  const menu = from.closest('[role="menu"]');
+  if (!menu) return from;
+  const triggerId = menu.getAttribute('aria-labelledby');
+  return (triggerId ? document.getElementById(triggerId) : null) ?? (lastFocused?.isConnected ? lastFocused : null);
+}
+
 /**
- * Обробники `onOpenAutoFocus` / `onCloseAutoFocus` для `Content` діалогів Radix. Власні обробники
+ * Обробники `onOpenAutoFocus` / `onCloseAutoFocus` / `onFocusCapture` для `Content` діалогів Radix. Власні обробники
  * викликаються першими; якщо вони скасували типову поведінку закриття, фокус не чіпаємо. Якщо
  * відкривача вже немає (або дія його прибере), фокус іде на найближчий контейнер, що лишився.
+ *
+ * Поле з `autoFocus` React фокусує ще до того, як Radix ставить фокус у вікно, і тоді Radix не викликає
+ * `onOpenAutoFocus` — відкривач не записувався, і після закриття фокус падав на `<body>`. Тому відкривач
+ * беремо ще й з першого фокуса всередині вікна: елемент, з якого фокус прийшов (`relatedTarget`).
  */
 export function useReturnFocus(
   onOpenAutoFocus?: (event: Event) => void,
   onCloseAutoFocus?: (event: Event) => void,
-): { onOpenAutoFocus: (event: Event) => void; onCloseAutoFocus: (event: Event) => void } {
+): {
+  onOpenAutoFocus: (event: Event) => void;
+  onCloseAutoFocus: (event: Event) => void;
+  onFocusCapture: (event: ReactFocusEvent<HTMLElement>) => void;
+} {
   const opener = useRef<{ element: HTMLElement; chain: HTMLElement[] } | null>(null);
+  // фокус уже заходив у вікно, відколи воно відкрилося: далі `relatedTarget` — це переходи всередині чи з підказок
+  const entered = useRef(false);
+  const remember = (origin: HTMLElement | null) => {
+    opener.current = origin ? { element: origin, chain: ancestorsOf(origin) } : null;
+  };
   return {
     onOpenAutoFocus: (event) => {
-      const origin = focusOrigin();
-      opener.current = origin ? { element: origin, chain: ancestorsOf(origin) } : null;
+      remember(focusOrigin());
       onOpenAutoFocus?.(event);
     },
+    onFocusCapture: (event) => {
+      if (entered.current) return;
+      entered.current = true;
+      if (!opener.current) remember(originFrom(event.relatedTarget, event.currentTarget));
+    },
     onCloseAutoFocus: (event) => {
+      const target = opener.current;
+      // наступне відкриття записує свого відкривача заново
+      opener.current = null;
+      entered.current = false;
       onCloseAutoFocus?.(event);
       if (event.defaultPrevented) return;
-      const target = opener.current;
       if (!target) return;
       event.preventDefault();
       if (!target.element.isConnected) {

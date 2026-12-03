@@ -101,6 +101,16 @@ function LessonRow({ entry, selected, pulsing, onSelect, name, buttonRef }: Less
   const { lesson, date } = entry.item;
   const subgroup = lesson.subgroup > 0 ? `${lesson.subgroup} п/г` : null;
   const audit = entry.state === 'declined' ? declinedLine(entry.change, name) : null;
+  // пару, яку вже замінили (інша дисципліна, викладач, обмін), розклад віддає скасованою — це звільнене місце.
+  // Картка ж описує пару, як вона стоїть у розкладі, а що вирішено — каже рядок стану, без «Пари не буде» поруч.
+  // Скасування і «вичитано» без нової дисципліни пару справді знімають — там «Пари не буде» правда
+  const decision = entry.item.decision;
+  const removed =
+    decision?.kind === 'CANCEL' || (decision?.kind === 'DISCIPLINE_FINISHED' && !entry.change?.new.discipline);
+  const cardLesson =
+    lesson.kind === 'CANCELLED' && decision && !removed
+      ? { ...lesson, kind: 'REGULAR' as const, reasonText: null, original: null }
+      : lesson;
   return (
     <li>
       <HoverCard openDelay={400} closeDelay={120}>
@@ -144,7 +154,7 @@ function LessonRow({ entry, selected, pulsing, onSelect, name, buttonRef }: Less
         </HoverCardTrigger>
         <HoverCardContent side="left" align="start" className="hidden lg:block">
           {/* розклади з картки — у новій вкладці: екран рішення не губиться */}
-          <LessonDetails lesson={lesson} date={date} newTab />
+          <LessonDetails lesson={cardLesson} date={date} newTab />
         </HoverCardContent>
       </HoverCard>
     </li>

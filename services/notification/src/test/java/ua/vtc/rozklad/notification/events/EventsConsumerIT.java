@@ -87,13 +87,17 @@ class EventsConsumerIT extends IntegrationTest {
         GenerationCompleted completed = new GenerationCompleted(EventEnvelope.create(Clock.systemUTC()),
                 UUID.randomUUID(), GenerationStatus.SOLVED, 0, -35, List.of(),
                 List.of(new GenerationCompleted.ConstraintScore("Вікна в групи", 3, "0hard/-30soft"),
-                        new GenerationCompleted.ConstraintScore("Пізні пари", 1, "0hard/-5soft")), null);
+                        new GenerationCompleted.ConstraintScore("Пізні пари", 1, "0hard/-5soft"),
+                        // «Не враховувати»: a zero-weight rule is listed with its matches and a zero score
+                        new GenerationCompleted.ConstraintScore("4-та пара зміни", 212, "0hard/0soft")), null);
         publish(completed);
         await(WAIT, () -> queuedFor(OWNER_CHAT) == 1);
         worker.drain();
         assertThat(telegram.lastSentTo(OWNER_CHAT).text()).startsWith("🧩 <b>Генерацію розкладу завершено</b>")
                 .contains("Жорсткі порушення: 0 · штраф м’яких обмежень: 35")
-                .contains("• Вікна в групи — 3\n• Пізні пари — 1");
+                .contains("Найбільше порушень:\n• Вікна в групи — 3\n• Пізні пари — 1")
+                .contains("Результат уже збережено як чернетку")
+                .doesNotContain("4-та пара зміни", "застосуйте");
     }
 
     @Test

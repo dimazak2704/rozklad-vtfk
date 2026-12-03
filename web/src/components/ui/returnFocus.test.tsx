@@ -8,12 +8,12 @@ import { Button } from './Button';
 import { Dialog, DialogClose, DialogContent } from './Dialog';
 
 /** Вікно, яке відкривають зі стану (як у застосунку), без DialogTrigger. */
-function OpenedFromState({ unmountOnClose = false }: { unmountOnClose?: boolean }) {
+function OpenedFromState({ unmountOnClose = false, autoFocus = false }: { unmountOnClose?: boolean; autoFocus?: boolean }) {
   const [open, setOpen] = useState(false);
   const dialog = (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent title="Новий викладач" footer={<DialogClose asChild><Button>Скасувати</Button></DialogClose>}>
-        <input aria-label="Прізвище" />
+        <input aria-label="Прізвище" autoFocus={autoFocus} />
       </DialogContent>
     </Dialog>
   );
@@ -75,6 +75,54 @@ describe('повернення фокуса після закриття вікн
     await user.click(await screen.findByRole('button', { name: 'Скасувати' }));
 
     await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it.each([
+    ['лишається змонтованим', false],
+    ['зникає разом зі станом', true],
+  ])('поле з autoFocus у вікні (вікно %s): після Esc фокус усе одно повертається на відкривач', async (_, unmountOnClose) => {
+    const user = userEvent.setup();
+    renderWithProviders(<OpenedFromState autoFocus unmountOnClose={unmountOnClose} />);
+    const opener = screen.getByRole('button', { name: 'Додати викладача' });
+    opener.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Прізвище' })).toHaveFocus());
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it('повторне відкриття з іншої кнопки повертає фокус на неї, а не на першу', async () => {
+    const user = userEvent.setup();
+    function TwoOpeners() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <Button onClick={() => setOpen(true)}>Перша</Button>
+          <Button onClick={() => setOpen(true)}>Друга</Button>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent title="Вікно">
+              <input aria-label="Поле" autoFocus />
+            </DialogContent>
+          </Dialog>
+        </>
+      );
+    }
+    renderWithProviders(<TwoOpeners />);
+    const first = screen.getByRole('button', { name: 'Перша' });
+    const second = screen.getByRole('button', { name: 'Друга' });
+    first.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Поле' })).toHaveFocus());
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(first).toHaveFocus());
+
+    second.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Поле' })).toHaveFocus());
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(second).toHaveFocus());
   });
 
   it('після вікна з пункту меню повертає фокус на кнопку меню рядка', async () => {

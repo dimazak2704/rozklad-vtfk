@@ -15,6 +15,7 @@ import { queryClient } from './api/queryClient';
 import { App } from './app/App';
 import { applyAppStyles } from './app/app-styles';
 import { whenRouterReady } from './app/router';
+import { forgetScrollOnFreshLoad } from './app/scroll-restoration';
 import { registerServiceWorkerLater } from './app/service-worker';
 
 /**
@@ -33,6 +34,9 @@ window.addEventListener('load', () => {
   // сторінка завантажилась нормально — наступне оновлення сайту знову може перезавантажити її раз
   window.setTimeout(() => sessionStorage.removeItem(RELOADED_KEY), 10_000);
 });
+
+// до першого рендеру: ScrollRestoration читає збережені відступи, коли монтується
+forgetScrollOnFreshLoad();
 
 // попередні збірки PWA зберігали в кеші запити персоналу разом із токеном — прибираємо їх (копії гостя лишаються)
 void dropAuthorizedCopies();

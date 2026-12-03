@@ -24,6 +24,13 @@ describe('FeatureGate: сторінка лише з ботом', () => {
     expect(screen.queryByText('Сторінка бота')).not.toBeInTheDocument();
   });
 
+  it('бота немає — і вкладка каже «Сторінку не знайдено», а не назву сторінки бота', async () => {
+    document.title = 'Telegram — Розклад ВТФК';
+    renderGate();
+    await screen.findByRole('heading', { name: 'Такої сторінки немає' });
+    expect(document.title).toBe('Сторінку не знайдено — Розклад ВТФК');
+  });
+
   it('бот працює — сторінка як є', async () => {
     setMockTelegram(true);
     renderGate();

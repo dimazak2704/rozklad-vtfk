@@ -397,9 +397,18 @@ export const GROUP_COLUMNS: ReadonlyArray<{ key: GroupColumnKey; label: string }
   { key: 'onePairDays', label: 'Дні з однією парою' },
 ];
 
+/** Яка вага керує колонкою «По групах» (як `METRIC_WEIGHT` для «Було / Стало»). */
+const GROUP_COLUMN_WEIGHT: Record<GroupColumnKey, keyof GenerationWeights> = {
+  latePairs: 'latePairs',
+  windows: 'windows',
+  brokenDays: 'brokenDays',
+  onePairDays: 'studentOnePairDay',
+};
+
 export interface GroupComparisonRow {
   group: GroupRef;
-  cells: Array<{ key: GroupColumnKey; before: number | null; after: number | null }>;
+  /** `ignored` — правило колонки задача не враховувала (вага 0): зміна не «краща» й не «гірша». */
+  cells: Array<{ key: GroupColumnKey; before: number | null; after: number | null; ignored?: boolean }>;
   /** Скільки пар групи переставлено; null — невідомо. */
   moved: { moved: number; total: number } | null;
 }
@@ -415,6 +424,7 @@ export function groupComparison(job: GenerationJobDto, base?: BaseVersionInfo | 
   const afterById = new Map(after.map((row) => [row.group.id, row]));
   const movedById = new Map((job.outcome?.perGroup ?? []).map((row) => [row.group.id, row]));
   const groups = job.groups && job.groups.length > 0 ? job.groups : after.map((row) => row.group);
+  const ignored = ignoredWeights(job);
   return groups.map((group) => {
     const a = afterById.get(group.id);
     const b = beforeById.get(group.id);
@@ -425,6 +435,7 @@ export function groupComparison(job: GenerationJobDto, base?: BaseVersionInfo | 
         key,
         before: b ? numberOrNull(b[key]) : null,
         after: a ? numberOrNull(a[key]) : null,
+        ignored: ignored.has(GROUP_COLUMN_WEIGHT[key]),
       })),
       moved: moved ? { moved: moved.moved, total: moved.total } : null,
     };
@@ -609,5 +620,11 @@ export function baselineSentence(version: TimetableVersionDto, solverHard: numbe
   const m = version.metrics;
   // «4-та пара зміни» — не вада (коледж вважає її звичайною), тож до «лишились вікна» не входить
   const soft = m ? m.teacherWindows + m.groupWindows + m.brokenDays : 0;
+  // до першого запуску базу за правилами генератора ніхто не оцінював: «конфліктів немає» було б обіцянкою,
+  // яку графік жорстких порушень одразу спростує (пʼятниця понад межу, вікна груп, підгрупи)
+  if (solverHard === null) {
+    const editor = soft > 0 ? 'Редактор конфліктів не бачить, лишились вікна чи рвані дні.' : 'Редактор конфліктів і вікон не бачить.';
+    return `${editor} Ліміт пар у пʼятницю, вікна груп і підгрупи генератор перевірить під час запуску.`;
+  }
   return soft > 0 ? 'Конфліктів немає, лишились вікна чи рвані дні.' : 'Конфліктів і вікон немає.';
 }

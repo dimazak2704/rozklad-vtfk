@@ -150,6 +150,20 @@ class CatalogApiIT {
                         "Актова зала", "Єва", "Їдальня")));
     }
 
+    /** Room names are mostly numbers: 2 comes before 10, not after it as in text order. */
+    @Test
+    void roomNumbersAreSortedByValue() throws Exception {
+        for (String name : new String[] {"10", "107", "2", "11", "1", "С.З.", "Б-12", "Б-6"}) {
+            create("/api/admin/rooms", "{\"name\":\"%s\",\"type\":\"CLASSROOM\"}".formatted(name));
+        }
+        mvc.perform(get("/api/admin/rooms").with(TestJwts.admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].name").value(org.hamcrest.Matchers.contains(
+                        "1", "2", "10", "11", "107", "Б-6", "Б-12", "С.З.")));
+        mvc.perform(get("/api/admin/rooms").param("sort", "name,desc").param("size", "3").with(TestJwts.admin()))
+                .andExpect(jsonPath("$.items[*].name").value(org.hamcrest.Matchers.contains("С.З.", "Б-12", "Б-6")));
+    }
+
     @Test
     void aliasesAndCompetencesOfTeachers() throws Exception {
         UUID garbolinska = id(create("/api/admin/teachers", "{\"lastName\":\"Гарболінська\",\"shortName\":\"Гарболінська О.\"}")
