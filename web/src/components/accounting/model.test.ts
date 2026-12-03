@@ -98,7 +98,9 @@ describe('облік годин у інтерфейсі', () => {
         text: 'Не вистачає 4 год: додати 2 пари',
       }),
     ).toBe('Додати 2 пари');
-    expect(suggestionAction(base.suggestion!)).toBe('Зняти 11 пар після цієї дати');
+    // дата зі стану переходить у дію: «після цієї дати» без дати ні на що не вказує
+    expect(suggestionAction(base.suggestion!)).toBe('Зняти 11 пар після 23 листопада');
+    expect(suggestionAction({ kind: 'DISCIPLINE_FINISHED', text: 'Години не заплановані: зняти 2 пари' })).toBe('Зняти 2 пари');
     expect(suggestionAction({ kind: 'ADDITIONAL', text: 'Додати 3 пари' })).toBe('Додати пари');
   });
 

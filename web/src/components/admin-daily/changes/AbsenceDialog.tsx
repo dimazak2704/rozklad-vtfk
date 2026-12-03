@@ -9,10 +9,11 @@ import { usePublicSchedule, usePublicTeachers } from '@/api/public';
 import { isApiError, STALE_DATA_MESSAGE } from '@/api/errors';
 import { useBells } from '@/api/meta';
 import type { AbsenceDto, AbsenceReasonCategory, AbsenceRequest, IsoDate } from '@/api/types';
-import { Button, Combobox, Dialog, DialogContent, Field, Input, SegmentedControl, Select, Textarea } from '@/components/ui';
+import { DateInput } from '@/components/calendar/DateInput';
+import { Button, Combobox, Dialog, DialogContent, Field, SegmentedControl, Select, Textarea } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { sameRequest } from '@/lib/undo/records';
-import { compareIsoDates, diffDays, formatNumericDate, formatShortWeekdayDate } from '@/lib/date';
+import { compareIsoDates, diffDays, formatNumericDate, formatShortWeekdayDate, isIsoDate } from '@/lib/date';
 import { ABSENCE_REASON_LABEL } from '@/lib/labels';
 import { pairsCountGenitive } from '../format';
 import { useTeacherLabel } from '../useTeacherLabel';
@@ -103,9 +104,11 @@ export function AbsenceDialog({ open, onOpenChange, date, semester, absence, onS
   const { control, handleSubmit, setError, formState } = form;
 
   const [teacherId, dateFrom, dateTo, wholeDay, pairs] = useWatch({ control, name: ['teacherId', 'dateFrom', 'dateTo', 'wholeDay', 'pairs'] });
-  const bells = useBells(dateFrom || null);
+  // поле дати віддає сирий текст, поки дату не набрано до кінця: запити й межі — лише з повною датою
+  const fromDate = isIsoDate(dateFrom) ? dateFrom : null;
+  const bells = useBells(fromDate);
   const previewRange =
-    teacherId && dateFrom && dateTo && compareIsoDates(dateTo, dateFrom) >= 0 && diffDays(dateFrom, dateTo) < MAX_PREVIEW_DAYS;
+    teacherId && fromDate && isIsoDate(dateTo) && compareIsoDates(dateTo, fromDate) >= 0 && diffDays(fromDate, dateTo) < MAX_PREVIEW_DAYS;
   const schedule = usePublicSchedule('TEACHER', teacherId ?? undefined, dateFrom ?? '', dateTo ?? '', {
     enabled: Boolean(previewRange),
   });
@@ -227,20 +230,20 @@ export function AbsenceDialog({ open, onOpenChange, date, semester, absence, onS
                   control={control}
                   name="dateFrom"
                   render={({ field }) => (
-                    <Input
-                      type="date"
+                    // «03.12.2026» за будь-якої мови браузера: рідне поле дати в англійському показувало «12/03/2026»
+                    <DateInput
+                      name={field.name}
                       value={field.value}
                       min={semester?.startsOn}
                       max={semester?.endsOn}
-                      onChange={(event) => {
-                        field.onChange(event.target.value);
+                      onChange={(value) => {
+                        field.onChange(value);
                         // одноденна відсутність — найчастіша: «по» тягнеться за «з», якщо стало раніше
-                        if (event.target.value && compareIsoDates(form.getValues('dateTo'), event.target.value) < 0) {
-                          form.setValue('dateTo', event.target.value);
+                        if (isIsoDate(value) && compareIsoDates(form.getValues('dateTo'), value) < 0) {
+                          form.setValue('dateTo', value);
                         }
                       }}
                       onBlur={field.onBlur}
-                      className="figures"
                     />
                   )}
                 />
@@ -250,14 +253,13 @@ export function AbsenceDialog({ open, onOpenChange, date, semester, absence, onS
                   control={control}
                   name="dateTo"
                   render={({ field }) => (
-                    <Input
-                      type="date"
+                    <DateInput
+                      name={field.name}
                       value={field.value}
-                      min={dateFrom || semester?.startsOn}
+                      min={fromDate ?? semester?.startsOn}
                       max={semester?.endsOn}
-                      onChange={(event) => field.onChange(event.target.value)}
+                      onChange={field.onChange}
                       onBlur={field.onBlur}
-                      className="figures"
                     />
                   )}
                 />

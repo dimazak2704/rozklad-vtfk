@@ -1,5 +1,5 @@
 /** Мій день як речення: що я веду і коли наступна пара. Чиста логіка без React — для тестів. */
-import type { BellSlotDto, ChangeDto, DayDto, IsoDate, LessonView } from '@/api/types';
+import type { AbsenceDto, BellSlotDto, ChangeDto, DayDto, IsoDate, LessonView } from '@/api/types';
 import type { ProvisionalState } from '@/lib/schedule';
 import {
   addDays,
@@ -21,6 +21,38 @@ export function lessonPhrase(lesson: Pick<LessonView, 'discipline' | 'group' | '
 
 export function ownLessons(day: DayDto | undefined, teacherId: string): LessonView[] {
   return (day?.lessons ?? []).filter((lesson) => lesson.teacher?.id === teacherId && lesson.kind !== 'CANCELLED').sort((a, b) => a.pair - b.pair);
+}
+
+type AbsenceSpan = Pick<AbsenceDto, 'dateFrom' | 'dateTo' | 'pairs'>;
+
+/** Чи покриває моя чинна відсутність цю пару цього дня (`pairs` null — увесь день). */
+export function isAbsentAt(absences: readonly AbsenceSpan[], date: IsoDate, pair: number): boolean {
+  return absences.some(
+    (absence) =>
+      compareIsoDates(absence.dateFrom, date) <= 0 &&
+      compareIsoDates(date, absence.dateTo) <= 0 &&
+      (absence.pairs === null || absence.pairs.includes(pair)),
+  );
+}
+
+/**
+ * Дні без моїх пар, на які я повідомив відсутність: у розкладі вони ще стоять (розпорядження не опубліковане), але
+ * вести їх буду не я — їх вирішує диспетчер. Тож «зараз» і «що далі» про них не кажуть. Чужі пари не чіпаємо.
+ */
+export function withoutAbsentLessons(days: readonly DayDto[], absences: readonly AbsenceSpan[], teacherId: string): DayDto[] {
+  if (absences.length === 0) return [...days];
+  return days.map((day) => ({
+    ...day,
+    lessons: day.lessons.filter((lesson) => lesson.teacher?.id !== teacherId || !isAbsentAt(absences, day.date, lesson.pair)),
+  }));
+}
+
+/** «На 3 парі ви відсутні — що з нею буде, вирішить диспетчер.» / «На 2 і 3 парах … що з ними буде, …» */
+export function absentPairsSentence(pairs: readonly number[]): string {
+  const sorted = [...new Set(pairs)].sort((a, b) => a - b);
+  if (sorted.length === 1) return `На ${sorted[0]}\u00a0парі ви відсутні — що з нею буде, вирішить диспетчер.`;
+  const list = `${sorted.slice(0, -1).join(', ')} і ${sorted.at(-1)}`;
+  return `На ${list}\u00a0парах ви відсутні — що з ними буде, вирішить диспетчер.`;
 }
 
 /** Крапка в кінці речення, якщо його не закінчує скорочення («с.з.»). */

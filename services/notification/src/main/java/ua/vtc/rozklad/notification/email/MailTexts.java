@@ -48,8 +48,9 @@ public class MailTexts {
             + "диспетчер обере інший варіант.";
     static final String REQUEST_HINT_CABINET = "Підтвердити або відмовитися можна в кабінеті.";
     static final String CONFIRMED_HINT = "Заміна вже підтверджена, відповідати не потрібно.";
-    static final String REVIEW_RESULT = "Перегляньте результат і застосуйте як чернетку.";
-    static final String REVIEW_CONFLICTS = "Перегляньте конфлікти перед застосуванням.";
+    static final String REVIEW_RESULT = "Результат уже збережено як чернетку — відкрийте її, перегляньте й опублікуйте "
+            + "в розділі «Розклад».";
+    static final String REVIEW_CONFLICTS = "Чернетку збережено — перегляньте конфлікти в редакторі перед публікацією.";
     static final String TOP_PENALTIES = "Найбільше порушень:";
     private static final String MUTUAL = "MUTUAL";
     private static final String REPLACE_DISCIPLINE = "REPLACE_DISCIPLINE";
@@ -258,7 +259,7 @@ public class MailTexts {
         }
         if (conflicts) {
             intro.add("Жорсткі порушення — це накладки викладачів, груп чи аудиторій та інші порушення обов’язкових "
-                    + "правил; такий розклад не застосовують як є.");
+                    + "правил; такий розклад не публікують як є.");
         }
         List<String> items = mail.penalties().stream()
                 .map(penalty -> penalty.constraint() + ": " + penalty.count() + " "
@@ -496,7 +497,10 @@ public class MailTexts {
         return local.toLocalDate().equals(lessonDate) ? time : UaDates.shortDate(local.toLocalDate()) + ", " + time;
     }
 
-    /** Top penalties of a generation: by match count, rewards excluded, at most five. */
+    /**
+     * Top penalties of a generation: by match count, at most five. The caller leaves out rewards and the rules the
+     * run did not count (weight 0), see {@code AdminNotices.counted}.
+     */
     public static List<Penalty> topPenalties(List<Penalty> all) {
         return all.stream()
                 .filter(penalty -> penalty.count() > 0)

@@ -90,3 +90,19 @@ describe('Рядок контексту в заголовку', () => {
     expect(reserve()).toHaveClass('min-h-8');
   });
 });
+
+describe('Підзаголовок викладача', () => {
+  it('стоїть біля імені одним блоком, щоб «Веде» не лишалось саме на рядку з імʼям', async () => {
+    const user = userEvent.setup();
+    const first = renderSchedule('/g/4КІ1?view=week&date=2026-11-12');
+    const groupCard = await openFirstCard(user);
+    const href = within(groupCard).getByRole('link', { name: /розклад викладача/ }).getAttribute('href')!;
+    first.unmount();
+
+    renderSchedule(href);
+    const heading = await screen.findByRole('heading', { level: 1 }, { timeout: 5000 });
+    const details = await within(heading).findByText(/Веде /, {}, { timeout: 5000 });
+    expect(details).toHaveClass('block', 'sm:inline-block');
+    expect(details).not.toHaveClass('sm:inline');
+  });
+});

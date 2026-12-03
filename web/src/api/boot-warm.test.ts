@@ -80,6 +80,30 @@ describe('запити зі старту → ключі кешу сторіно�
     void window.__rozkladPrefetch['/api/public/groups']?.response.catch(() => undefined);
     window.__rozkladPrefetchReady = Promise.reject(new Error('meta'));
     await expect(warmBootQueries(client)).resolves.toBeUndefined();
-    expect(client.getQueryState(qk.public.groups())?.status).toBe('error');
+    // збій не кладемо в кеш: його забере хук сторінки, і той самий запит не піде вдруге
+    expect(client.getQueryState(qk.public.groups())).toBeUndefined();
+    expect(window.__rozkladPrefetch['/api/public/groups']).toBeDefined();
+  });
+
+  it('404 зі старту (архів, невідомий id) не розігріває: її бере хук сторінки, і запит іде один раз', async () => {
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const url = '/api/public/schedule/group/g-1?from=2026-11-16&to=2026-11-20';
+    window.__rozkladPrefetch = {
+      [url]: {
+        response: Promise.resolve(Response.json({ status: 404, code: 'history-not-public' }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } })),
+        sentAt: Date.now(),
+      },
+    };
+
+    await warmBootQueries(client);
+    const key = qk.public.schedule('GROUP', 'g-1', '2026-11-16', '2026-11-20', 'guest');
+    expect(client.getQueryState(key)).toBeUndefined();
+
+    // хук сторінки: той самий запит забирає відповідь зі старту, а не йде на сервер
+    const query = queryForPrefetchedUrl(url, true)!;
+    await expect(client.fetchQuery(query)).rejects.toMatchObject({ status: 404 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(window.__rozkladPrefetch[url]).toBeUndefined();
   });
 });

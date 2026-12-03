@@ -57,7 +57,8 @@ export function roomItems(rooms: readonly PublicRoomDto[]): FinderItem[] {
     type: 'ROOM',
     id: room.id,
     label: roomLabel(room.name) ?? room.name,
-    sublabel: [capitalize(ROOM_TYPE_LABEL[room.type]), room.building].filter(Boolean).join(' · '),
+    // звичайна аудиторія — без типу: праворуч і так стоїть «аудиторія» (вид результату). Шукати за типом можна й далі
+    sublabel: [room.type === 'CLASSROOM' ? null : capitalize(ROOM_TYPE_LABEL[room.type]), room.building].filter(Boolean).join(' · ') || null,
     url: paths.room(room.id),
     texts: [room.name, `ауд. ${room.name}`, ROOM_TYPE_LABEL[room.type]],
   }));

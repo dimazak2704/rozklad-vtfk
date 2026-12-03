@@ -7,12 +7,15 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.ErrorResponseException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ua.vtc.rozklad.core.shared.security.CurrentUser;
 import ua.vtc.rozklad.core.shared.time.StandClock;
 
@@ -59,6 +62,30 @@ class SseBroadcasterTest {
 
         broadcaster.subscribe(teacher(2), IN_FIVE_MINUTES);
         assertThat(broadcaster.subscriberCount()).isEqualTo(11);
+    }
+
+    /** Reloads leave streams whose browser is gone; they are noticed only when a write to them fails. */
+    @Test
+    void streamsLeftByReloadsDoNotCountTowardsTheCap() {
+        CurrentUser teacher = teacher(1);
+        List<SseEmitter> closedTabs = new ArrayList<>();
+        for (int tab = 0; tab < SseBroadcaster.MAX_STREAMS_PER_USER; tab++) {
+            closedTabs.add(broadcaster.subscribe(teacher, IN_FIVE_MINUTES));
+        }
+        broadcaster.subscribe(teacher(2), IN_FIVE_MINUTES);
+        // the connection is gone but nothing has told the broadcaster yet: a write fails
+        closedTabs.subList(0, 3).forEach(SseEmitter::complete);
+
+        broadcaster.subscribe(teacher, IN_FIVE_MINUTES);
+        assertThat(broadcaster.subscriberCount()).as("3 dead dropped, the reload added").isEqualTo(9);
+
+        broadcaster.subscribe(teacher, IN_FIVE_MINUTES);
+        broadcaster.subscribe(teacher, IN_FIVE_MINUTES);
+        assertThatThrownBy(() -> broadcaster.subscribe(teacher, IN_FIVE_MINUTES))
+                .as("ten live tabs still hit the cap")
+                .isInstanceOfSatisfying(ErrorResponseException.class,
+                        error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
+        assertThat(broadcaster.subscriberCount()).as("ten tabs and the other account's stream").isEqualTo(11);
     }
 
     @Test

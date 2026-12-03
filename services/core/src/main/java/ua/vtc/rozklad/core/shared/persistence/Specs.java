@@ -20,8 +20,11 @@ public final class Specs {
 
     private static final char ESCAPE = '\\';
 
-    /** ICU collation with the Ukrainian alphabet (А Б В Г Ґ Д Е Є Ж З И І Ї Й …), created by V1_811. */
-    public static final String UKRAINIAN = "uk_ua";
+    /**
+     * ICU collation with the Ukrainian alphabet (А Б В Г Ґ Д Е Є Ж З И І Ї Й …) and numbers by value
+     * (ауд. 2 before ауд. 10), like {@code UkrainianOrder.NATURAL}; created by V1_812.
+     */
+    public static final String UKRAINIAN = "uk_ua_natural";
 
     private Specs() {
     }
@@ -50,7 +53,8 @@ public final class Specs {
 
     /**
      * A page of {@code filter} in the order of {@code pageable}, where the string properties in {@code collated}
-     * follow the Ukrainian alphabet instead of the database's byte order (which puts Є and І before А).
+     * follow the Ukrainian alphabet with numbers by value instead of the database's byte order (which puts Є and
+     * І before А and «10» before «2»).
      * Spring Data keeps a specification's order only when the pageable has none, and drops it from the count
      * query, so the order travels in the specification and the pageable goes without it.
      */

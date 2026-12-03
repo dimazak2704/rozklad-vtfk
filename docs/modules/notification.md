@@ -313,7 +313,7 @@ written, nothing is sent.
 | `SUBSTITUTION_REMINDER` | teacher | the deadline round (`remindOverdue` or core's re-sent request with the same passed deadline, one key `reminder:{change}:{deadline}:mail`); the dispatcher's «Нагадати» (core's new round: same teacher, still pending, a new deadline) is its own letter per event, so it never takes the key of the later deadline reminder | on |
 | `ORDER_TEACHER` | teacher | `order.published`: his rows (the Telegram matching by name) + PDF link. Every teacher of the applied changes is affected (the absent one, the substitute, a cancelled, moved or swapped pair, a new room), so this is how he learns that his own lesson changed | off; **on without bot** |
 | `SECURITY_TELEGRAM_RELINKED` | teacher | his Telegram chat was taken over by a newer code (`BindingFlow`); one letter per takeover, also when the same chat later takes over another teacher | always; **not listed without bot** |
-| `GENERATION_FINISHED` | dispatchers | `generation.completed`: SOLVED (scores, why it stopped, «Найбільше порушень:» with the top 5 penalties, rewards excluded); hard > 0 is «з конфліктами» with «Перегляньте конфлікти перед застосуванням», as the web panel's «Готово з конфліктами»; CANCELLED with assignments = stopped, best timetable kept (scores and penalties as above), without = nothing kept; FAILED (the reason without a Java class name); `/admin/generation?job=` | on |
+| `GENERATION_FINISHED` | dispatchers | `generation.completed`: SOLVED (scores, why it stopped, «Найбільше порушень:» with the top 5 penalties, rewards and rules the run did not count (weight 0, a zero score) excluded; the result is already a draft, so the letter says «Результат уже збережено як чернетку — відкрийте її, перегляньте й опублікуйте в розділі «Розклад»»); hard > 0 is «з конфліктами» with «Чернетку збережено — перегляньте конфлікти в редакторі перед публікацією», as the web panel's «Готово з конфліктами»; CANCELLED with assignments = stopped, best timetable kept (scores and penalties as above), without = nothing kept; FAILED (the reason without a Java class name); `/admin/generation?job=` | on |
 | `SUBSTITUTION_DECLINED` | dispatchers | `status-changed` DECLINED | on |
 | `SUBSTITUTION_OBJECTION` | dispatchers | `teacher-replied` «Не можу» after the order | on |
 | `REQUEST_OVERDUE` | dispatchers | `remindOverdue` (CONFIRM, deadline passed, lesson not over) | on |
@@ -430,7 +430,7 @@ this module.
 | `substitution.status-changed` | final states (CONFIRMED/DECLINED/CANCELLED/APPLIED) edit all request messages (an unanswered NOTIFY notice of an APPLIED change keeps its buttons); a late event that would move the copy back is ignored (§3); DECLINED → admin chats «Оберіть інший варіант на сторінці змін.» |
 | `substitution.teacher-replied` | NOTIFY answer that kept the status (from Telegram or the cabinet): the notice messages show it; an objection (DECLINE on APPLIED) → admin chats «Потрібне доповнення до розпорядження» |
 | `absence.reported` | admin chats: teacher, dates, pairs, source (reason is never in the event) |
-| `generation.completed` | admin chats: SOLVED (hard/soft, top penalties) / FAILED (error) / CANCELLED |
+| `generation.completed` | admin chats: SOLVED (hard/soft, top 3 penalties without rewards and zero-weight rules, «Результат уже збережено як чернетку») / FAILED (error) / CANCELLED |
 | `schedule.changed`, `timetable.version.published` | cache invalidation (generation counter in Redis) |
 
 ## 6. Order documents

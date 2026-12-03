@@ -24,4 +24,11 @@ describe('CommandPalette', () => {
     const groups = await screen.findByRole('group', { name: 'Групи' }, { timeout: 3000 });
     expect(within(groups).getAllByRole('option', { name: /4КІ1/ }).length).toBeGreaterThan(0);
   });
+
+  it('список результатів має українську назву, а не типову англійську «Suggestions»', async () => {
+    useCommandStore.getState().setOpen(true, 'Кренц');
+    renderWithProviders(<CommandPalette />);
+    expect(await screen.findByRole('listbox', { name: 'Результати пошуку' })).toBeInTheDocument();
+    expect(screen.queryByRole('listbox', { name: 'Suggestions' })).not.toBeInTheDocument();
+  });
 });

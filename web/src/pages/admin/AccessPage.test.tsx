@@ -181,6 +181,46 @@ describe('Доступи', () => {
     expect(email).toHaveAccessibleDescription(/спершу відвʼяжіть Google/);
   });
 
+  it('«Вхід» без пароля й Google: «ще не входили», «Google ще не привʼязано» або прочерк для відкликаних', async () => {
+    const person = (id: string, displayName: string, status: string, lastLoginAt: string | null) => ({
+      id,
+      username: null,
+      email: `${id}@vtc.vn.ua`,
+      displayName,
+      roles: ['ADMIN'],
+      status,
+      hasPassword: false,
+      google: { linked: false },
+      demo: false,
+      lastLoginAt,
+      teacher: null,
+    });
+    server.use(
+      http.get(apiPath('/admin/access'), () =>
+        Response.json([
+          person('unbound', 'Відвʼязаний диспетчер', 'ACTIVE', '2026-11-12T09:28:00Z'),
+          person('was', 'Колишній диспетчер', 'REVOKED', '2026-11-12T09:28:00Z'),
+          person('never', 'Новий диспетчер', 'ACTIVE', null),
+        ]),
+      ),
+    );
+    renderPage();
+    const table = await screen.findByRole('table', { name: 'Хто може увійти' });
+    await within(table).findByText('Відвʼязаний диспетчер');
+    const signInCell = (name: string) => {
+      const row = within(table).getByText(name).closest('tr') as HTMLElement;
+      const column = within(table)
+        .getAllByRole('columnheader')
+        .findIndex((header) => header.textContent === 'Вхід');
+      return row.querySelectorAll('th, td')[column];
+    };
+    // активний акаунт з e-mail: наступний вхід через Google привʼяже акаунт, тож «способу входу немає» було б неправдою
+    expect(signInCell('Відвʼязаний диспетчер')).toHaveTextContent(/^Google ще не привʼязано$/);
+    // відкликаний: чому входу немає, пояснює «Стан»
+    expect(signInCell('Колишній диспетчер')).toHaveTextContent(/^—$/);
+    expect(signInCell('Новий диспетчер')).toHaveTextContent(/^ще не входили$/);
+  });
+
   it('фільтр без результатів пропонує показати всіх', async () => {
     const user = userEvent.setup();
     renderPage();

@@ -129,10 +129,11 @@ export default function RoomsPage() {
   );
 
   const data = list.data;
-  // колонки, де в усіх рядках однаково або порожньо, нічого не кажуть: «Аудиторія» в кожному рядку, «—» скрізь
+  // колонки, де в усіх рядках однаково або порожньо, нічого не кажуть: «Аудиторія» в кожному рядку, «—» скрізь.
+  // Лише коли на екрані весь список: інакше колонки зʼявлялися б і зникали від сторінки до сторінки
   const visibleColumns = useMemo(() => {
     const items = data?.items ?? [];
-    if (items.length === 0) return columns;
+    if (items.length === 0 || (data?.total ?? 0) > items.length) return columns;
     const uniform = (pick: (room: CatalogRoom) => unknown) => new Set(items.map(pick)).size <= 1;
     return columns.filter((column) => {
       if (column.id === 'type') return Boolean(type) || !uniform((room) => room.type);
@@ -141,7 +142,7 @@ export default function RoomsPage() {
       if (column.id === 'maxParallel') return !uniform((room) => room.maxParallel);
       return true;
     });
-  }, [columns, data?.items, type]);
+  }, [columns, data?.items, data?.total, type]);
   const activeFilters = (type ? 1 : 0) + (table.get('building') ? 1 : 0) + (table.get('active') ? 1 : 0);
   const buildingOptions = [{ value: ALL, label: 'Усі корпуси' }, ...(buildings.items ?? []).map((b) => ({ value: b.id, label: b.name }))];
 

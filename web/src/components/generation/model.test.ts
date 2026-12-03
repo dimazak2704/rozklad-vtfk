@@ -314,10 +314,28 @@ describe('параметри і наслідки задачі (B8)', () => {
       }),
     );
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.cells.find((cell) => cell.key === 'latePairs')).toEqual({ key: 'latePairs', before: 4, after: 2 });
+    expect(rows[0]?.cells.find((cell) => cell.key === 'latePairs')).toEqual({ key: 'latePairs', before: 4, after: 2, ignored: false });
     // старі метрики без onePairDays: «Було» невідоме, а не 0
-    expect(rows[0]?.cells.find((cell) => cell.key === 'onePairDays')).toEqual({ key: 'onePairDays', before: null, after: 0 });
+    expect(rows[0]?.cells.find((cell) => cell.key === 'onePairDays')).toEqual({ key: 'onePairDays', before: null, after: 0, ignored: false });
     expect(rows[0]?.moved).toEqual({ moved: 3, total: 9 });
+  });
+
+  it('таблиця по групах: колонка правила з «Не враховувати» позначена — її зміну не фарбують', () => {
+    const row = (code: string, latePairs: number) => ({ group: g(code), windows: 0, brokenDays: 1, latePairs, onePairDays: 0, maxPairsPerDay: 4 });
+    const rows = groupComparison(
+      job({
+        groups: [g('4КІ2')],
+        weights: { ...DEFAULT_WEIGHTS, latePairs: 0, studentOnePairDay: 0 },
+        metricsBefore: metrics({ maxPairsPerDay: 4, perGroup: [row('4КІ2', 4)] }),
+        metricsAfter: metrics({ maxPairsPerDay: 4, perGroup: [row('4КІ2', 10)] }),
+      }),
+    );
+    expect(rows[0]?.cells.map((cell) => [cell.key, cell.ignored])).toEqual([
+      ['latePairs', true],
+      ['windows', false],
+      ['brokenDays', false],
+      ['onePairDays', true],
+    ]);
   });
 });
 
@@ -404,10 +422,17 @@ describe('стан базової версії', () => {
 
   it('одне число, що вирішує, — конфлікти; решта метрик не перелічується', () => {
     expect(baselineSentence(version(75, { teacherWindows: 180, brokenDays: 34 }))).toBe('75\u00a0жорстких конфліктів.');
-    expect(baselineSentence(version(0, { teacherWindows: 3 }))).toBe('Конфліктів немає, лишились вікна чи рвані дні.');
-    expect(baselineSentence(version(0, {}))).toBe('Конфліктів і вікон немає.');
+    expect(baselineSentence(version(0, { teacherWindows: 3 }), 0)).toBe('Конфліктів немає, лишились вікна чи рвані дні.');
+    expect(baselineSentence(version(0, {}), 0)).toBe('Конфліктів і вікон немає.');
     // 4-та пара зміни — не вада
-    expect(baselineSentence(version(0, { latePairs: 291 }))).toBe('Конфліктів і вікон немає.');
+    expect(baselineSentence(version(0, { latePairs: 291 }), 0)).toBe('Конфліктів і вікон немає.');
+  });
+
+  it('до першого запуску (оцінки генератора немає) не обіцяє «конфліктів немає»: графік почався б не з нуля', () => {
+    const rules = 'Ліміт пар у пʼятницю, вікна груп і підгрупи генератор перевірить під час запуску.';
+    expect(baselineSentence(version(0, {}))).toBe(`Редактор конфліктів і вікон не бачить. ${rules}`);
+    expect(baselineSentence(version(0, { teacherWindows: 3 }), null)).toBe(`Редактор конфліктів не бачить, лишились вікна чи рвані дні. ${rules}`);
+    expect(baselineSentence(version(0, {}))).not.toMatch(/Конфліктів .*немає/);
   });
 
   it('база з жорсткими порушеннями генератора — не «Конфліктів і вікон немає» (регресія: пʼятниця понад межу)', () => {
@@ -415,9 +440,8 @@ describe('стан базової версії', () => {
     expect(baselineSentence(version(0, { teacherWindows: 3 }), 1)).toBe('Редактор конфліктів не бачить, але за правилами генератора тут 1 жорстке порушення.');
     // конфлікти редактора важливіші: їх видно в редакторі й виправляють там
     expect(baselineSentence(version(3, {}), 2)).toBe('3 жорсткі конфлікти.');
-    // оцінка 0 або невідома — як раніше
+    // оцінка 0 — порушень справді немає
     expect(baselineSentence(version(0, {}), 0)).toBe('Конфліктів і вікон немає.');
-    expect(baselineSentence(version(0, {}), null)).toBe('Конфліктів і вікон немає.');
   });
 
   it('жорсткі порушення версії — з оцінки бази в найновішій задачі, що з неї стартувала', () => {

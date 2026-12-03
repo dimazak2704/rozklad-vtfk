@@ -159,7 +159,12 @@ export default function AccessPage() {
         className: 'max-md:hidden!',
         cell: (a) => {
           const text = signInText(a);
-          return text ? text : <Muted>ще не входили</Muted>;
+          if (text) return text;
+          // відкликаний чи вимкнений: чому входу немає, каже «Стан»
+          if (a.status !== 'ACTIVE') return <Muted>—</Muted>;
+          if (!a.lastLoginAt) return <Muted>ще не входили</Muted>;
+          // входила, але Google відвʼязали: доступ за e-mail прив’яже Google під час наступного входу
+          return <Muted>{a.email ? 'Google ще не привʼязано' : 'немає способу входу'}</Muted>;
         },
       },
       {

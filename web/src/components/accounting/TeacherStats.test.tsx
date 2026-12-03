@@ -37,4 +37,11 @@ describe('облік годин: заміни викладачів', () => {
     fireEvent.focus(link);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Розклад викладача');
   });
+
+  it('підпис каже, що рахуються й підтверджені заміни без розпорядження (як у core), а не лише опубліковані', () => {
+    server.use(http.get(apiPath('/admin/accounting/teachers'), () => HttpResponse.json([])));
+    renderWithProviders(<TeacherStats month="2026-11" currentMonth="2026-11" onMonthChange={() => undefined} />);
+    expect(screen.getByText('Усі підтверджені заміни місяця, зокрема ще без розпорядження')).toBeInTheDocument();
+    expect(screen.queryByText(/За опублікованими розпорядженнями/)).not.toBeInTheDocument();
+  });
 });

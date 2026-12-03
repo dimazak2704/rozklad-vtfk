@@ -47,4 +47,12 @@ describe('AboutPage: як читати розклад', () => {
     expect(legend).toHaveTextContent('Вичитано — години дисципліни закінчилися');
     expect(legend).toHaveTextContent('Обʼєднання підгруп — викладач однієї підгрупи');
   });
+
+  it('пояснює причину заміни так, як її показує сайт, — словами, без кодів розпорядження', () => {
+    renderWithProviders(<AboutPage />);
+    const legend = screen.getByRole('region', { name: 'Як читати розклад' });
+    expect(legend).toHaveTextContent('причину («викладач відсутній», «взаємна заміна») видно в подробицях пари');
+    const visible = { ignore: '.sr-only, script, style' };
+    expect(within(legend).queryAllByText(/Відп\.|Зв\.зам\./, visible)).toHaveLength(0);
+  });
 });

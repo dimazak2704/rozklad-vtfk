@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { isApiError, withConflicts } from '@/api/errors';
+import { useTelegramEnabled } from '@/api/meta';
 import { periodKindRequest, usePeriodKindImpact, useSavePeriodKind, useDeletePeriodKind } from '@/api/period-kinds';
 import { qk } from '@/api/queryKeys';
 import type { PeriodEffect, PeriodKindDto, PeriodKindImpactDto, PeriodKindRequest } from '@/api/types';
@@ -99,6 +100,8 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
   const form = useForm<KindValues>({ resolver: zodResolver(kindSchema), defaultValues: defaults });
   const { errors, isDirty } = form.formState;
   const values = useWatch({ control: form.control }) as KindValues;
+  // бот вимкнено (курсова) — про нього в підказках ані слова
+  const telegram = useTelegramEnabled();
   const effectChanged = kind !== null && values.effect !== kind.effect;
 
   const toBody = (data: KindValues): PeriodKindRequest => ({
@@ -222,7 +225,7 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
             >
               <Input {...form.register('code')} autoComplete="off" spellCheck={false} disabled={kind?.builtin} autoFocus={!kind} />
             </Field>
-            <Field label="Назва" required error={errors.name?.message} hint={`Її бачать сайт і бот: «${values.name?.trim() || 'Національний спротив'}: назва періоду»`}>
+            <Field label="Назва" required error={errors.name?.message} hint={`Її бачать ${telegram ? 'сайт і бот' : 'на сайті'}: «${values.name?.trim() || 'Національний спротив'}: назва періоду»`}>
               <Input {...form.register('name')} autoComplete="off" />
             </Field>
           </div>
