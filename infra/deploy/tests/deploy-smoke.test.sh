@@ -23,7 +23,7 @@ setup() {
   printf -- '-----BEGIN PRIVATE KEY-----\nstub\n-----END PRIVATE KEY-----\n' >"$sb/repo/infra/deploy/secrets/auth-signing-key.pem"
   # three requests for the rate-limit probe instead of hundreds
   printf '%s\n' DOMAIN=rozklad.example.org ACME_EMAIL=admin@rozklad.example.org \
-    IMAGE_PREFIX=$prefix IMAGE_TAG=$sha PUBLIC_RATE_LIMIT_PER_SECOND=1 PUBLIC_RATE_LIMIT_BURST=0 \
+    "IMAGE_PREFIX=$prefix" "IMAGE_TAG=$sha" PUBLIC_RATE_LIMIT_PER_SECOND=1 PUBLIC_RATE_LIMIT_BURST=0 \
     >"$sb/repo/infra/deploy/.env"
   stub "$sb" docker '
 printf "%s\n" "$*" >>"$STUB_LOG/docker"
