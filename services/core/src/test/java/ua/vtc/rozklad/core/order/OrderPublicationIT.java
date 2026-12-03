@@ -289,6 +289,8 @@ class OrderPublicationIT {
                 .jsonPath("$.studyDay").isEqualTo(true)
                 .jsonPath("$.weekdayLabel").isEqualTo("Понеділок")
                 .jsonPath("$.order.number").isEqualTo(35)
+                .jsonPath("$.publishedFrom").isEqualTo("2026-10-19")
+                .jsonPath("$.publishedUntil").isEqualTo("2026-10-19")
                 .jsonPath("$.groups.length()").isEqualTo(7)
                 .jsonPath("$.groups[3].group.code").isEqualTo("1ТК1")
                 .jsonPath("$.groups[3].items[1].subgroupNote").isEqualTo("1 підгрупа")
