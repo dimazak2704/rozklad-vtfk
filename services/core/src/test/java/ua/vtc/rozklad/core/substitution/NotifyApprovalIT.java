@@ -16,6 +16,8 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
+import ua.vtc.rozklad.contracts.AbsenceReasonCategory;
+import ua.vtc.rozklad.contracts.AbsenceSource;
 import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.contracts.ChangeStatus;
 import ua.vtc.rozklad.contracts.ConfirmationDecision;
@@ -39,6 +41,9 @@ import ua.vtc.rozklad.core.shared.security.CurrentUser;
 import ua.vtc.rozklad.core.substitution.fixture.EventProbe;
 import ua.vtc.rozklad.core.substitution.fixture.Parallel;
 import ua.vtc.rozklad.core.substitution.fixture.ScheduleFixture;
+import ua.vtc.rozklad.core.substitution.internal.absence.AbsenceDto;
+import ua.vtc.rozklad.core.substitution.internal.absence.AbsenceRequests;
+import ua.vtc.rozklad.core.substitution.internal.absence.AbsenceService;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeCommands;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeDto;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeReplies;
@@ -91,6 +96,9 @@ class NotifyApprovalIT {
 
     @Autowired
     private OrderPublication publication;
+
+    @Autowired
+    private AbsenceService absences;
 
     @Autowired
     private TransactionTemplate transaction;
@@ -510,6 +518,27 @@ class NotifyApprovalIT {
                 event -> event.changeId().equals(created.id()), 1, Duration.ofSeconds(2))).isEmpty();
     }
 
+    /**
+     * Cancelling an absence cancels only its changes that are not in a published order; an APPLIED change stays
+     * (ChangeCommands.cancelForAbsence). The notification text «Якщо якісь зміни вже були в опублікованому
+     * розпорядженні, вони лишилися…» relies on exactly this.
+     */
+    @Test
+    void cancelledAbsenceKeepsItsChangesFromAPublishedOrder() {
+        AbsenceDto absence = absences.report(krentsin.getId(), new AbsenceRequests.AbsenceData(MONDAY,
+                MONDAY.plusDays(1), null, AbsenceReasonCategory.SICK_LEAVE, null), AbsenceSource.ADMIN, "admin");
+        ChangeDto published = commands.create(forAbsence(stpLesson(MONDAY, 2), absence), "admin");
+        ChangeDto open = commands.create(forAbsence(stpLesson(MONDAY.plusDays(1), 2), absence), "admin");
+        publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        assertThat(changes.findById(published.id()).orElseThrow().getStatus()).isEqualTo(ChangeStatus.APPLIED);
+        assertThat(changes.findById(open.id()).orElseThrow().getStatus()).isEqualTo(ChangeStatus.CONFIRMED);
+
+        absences.cancel(absence.id(), "admin");
+
+        assertThat(changes.findById(published.id()).orElseThrow().getStatus()).isEqualTo(ChangeStatus.APPLIED);
+        assertThat(changes.findById(open.id()).orElseThrow().getStatus()).isEqualTo(ChangeStatus.CANCELLED);
+    }
+
     private Lesson stpLesson(LocalDate date, int pair) {
         return fixture.lesson(semester, date, pair, group, 0, stp, krentsin, room);
     }
@@ -518,6 +547,12 @@ class NotifyApprovalIT {
     private CreateChangeRequest otherDiscipline(Lesson lesson, ReasonCode reason) {
         return new CreateChangeRequest(ChangeKind.REPLACE_DISCIPLINE, lesson.getDate(), lesson.getPairNumber(), null,
                 group.getId(), null, lesson.getId(), ndks.getId(), nepyivoda.getId(), null, null, reason, null, null);
+    }
+
+    private CreateChangeRequest forAbsence(Lesson lesson, AbsenceDto absence) {
+        return new CreateChangeRequest(ChangeKind.REPLACE_DISCIPLINE, lesson.getDate(), lesson.getPairNumber(), null,
+                group.getId(), null, lesson.getId(), ndks.getId(), nepyivoda.getId(), null, null, ReasonCode.ABSENT,
+                null, absence.id());
     }
 
     private static CurrentUser user(Teacher teacher) {

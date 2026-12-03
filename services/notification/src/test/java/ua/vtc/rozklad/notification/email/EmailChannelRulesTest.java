@@ -27,15 +27,16 @@ class EmailChannelRulesTest {
     void defaultsFollowTheDesign() {
         assertThat(Arrays.stream(EmailKind.values()).filter(kind -> !kind.defaultOn()))
                 .containsExactlyInAnyOrder(EmailKind.ORDER_TEACHER, EmailKind.ABSENCE_REPORTED,
-                        EmailKind.TEACHER_UNREACHABLE);
+                        EmailKind.ABSENCE_CANCELLED, EmailKind.TEACHER_UNREACHABLE);
         assertThat(Arrays.stream(EmailKind.values()).filter(kind -> !kind.switchable()))
                 .containsExactlyInAnyOrder(EmailKind.SECURITY_TELEGRAM_RELINKED, EmailKind.TEST);
         assertThat(EmailKind.listedFor(EmailAudience.ADMIN)).containsExactly(EmailKind.GENERATION_FINISHED,
                 EmailKind.SUBSTITUTION_DECLINED, EmailKind.SUBSTITUTION_OBJECTION, EmailKind.REQUEST_OVERDUE,
-                EmailKind.ABSENCE_REPORTED, EmailKind.TEACHER_UNREACHABLE, EmailKind.TEACHER_NO_EMAIL);
+                EmailKind.ABSENCE_REPORTED, EmailKind.ABSENCE_CANCELLED, EmailKind.TEACHER_UNREACHABLE,
+                EmailKind.TEACHER_NO_EMAIL);
         assertThat(BOT.listedFor(EmailAudience.ADMIN)).containsExactly(EmailKind.GENERATION_FINISHED,
                 EmailKind.SUBSTITUTION_DECLINED, EmailKind.SUBSTITUTION_OBJECTION, EmailKind.REQUEST_OVERDUE,
-                EmailKind.ABSENCE_REPORTED, EmailKind.TEACHER_UNREACHABLE);
+                EmailKind.ABSENCE_REPORTED, EmailKind.ABSENCE_CANCELLED, EmailKind.TEACHER_UNREACHABLE);
         assertThat(EmailKind.TEST.listed()).isFalse();
         assertThat(EmailKind.SUBSTITUTION_NOTICE.followsChange()).isTrue();
         assertThat(EmailKind.GENERATION_FINISHED.followsChange()).isFalse();
@@ -46,7 +47,7 @@ class EmailChannelRulesTest {
         // the Telegram warning and the security notice about a re-linked chat do not exist without the bot
         assertThat(MAIL_ONLY.listedFor(EmailAudience.ADMIN)).containsExactly(EmailKind.GENERATION_FINISHED,
                 EmailKind.SUBSTITUTION_DECLINED, EmailKind.SUBSTITUTION_OBJECTION, EmailKind.REQUEST_OVERDUE,
-                EmailKind.ABSENCE_REPORTED, EmailKind.TEACHER_NO_EMAIL);
+                EmailKind.ABSENCE_REPORTED, EmailKind.ABSENCE_CANCELLED, EmailKind.TEACHER_NO_EMAIL);
         assertThat(MAIL_ONLY.listedFor(EmailAudience.TEACHER)).doesNotContain(EmailKind.SECURITY_TELEGRAM_RELINKED)
                 .contains(EmailKind.ORDER_TEACHER);
         assertThat(BOT.listedFor(EmailAudience.TEACHER)).contains(EmailKind.SECURITY_TELEGRAM_RELINKED);
@@ -55,6 +56,8 @@ class EmailChannelRulesTest {
                 .filter(kind -> MAIL_ONLY.listed(kind) && !MAIL_ONLY.defaultOn(kind))).isEmpty();
         assertThat(BOT.defaultOn(EmailKind.ORDER_TEACHER)).isFalse();
         assertThat(BOT.defaultOn(EmailKind.ABSENCE_REPORTED)).isFalse();
+        assertThat(BOT.defaultOn(EmailKind.ABSENCE_CANCELLED)).isFalse();
+        assertThat(MAIL_ONLY.defaultOn(EmailKind.ABSENCE_CANCELLED)).isTrue();
 
         EmailPreference preference = EmailPreference.defaults(UUID.randomUUID());
         assertThat(preference.allows(EmailKind.ORDER_TEACHER, MAIL_ONLY)).isTrue();

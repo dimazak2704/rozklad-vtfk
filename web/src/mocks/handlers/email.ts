@@ -54,6 +54,7 @@ const ALL_KINDS: readonly KindSpec[] = [
   { kind: 'SUBSTITUTION_OBJECTION', audience: 'ADMIN', defaultEnabled: true, switchable: true, label: 'Потрібне доповнення до розпорядження', description: 'Викладач не може взяти заміну з опублікованого розпорядження.' },
   { kind: 'REQUEST_OVERDUE', audience: 'ADMIN', defaultEnabled: true, switchable: true, label: 'Немає відповіді на запит заміни', description: 'Строк підтвердження минув, а викладач не відповів.' },
   { kind: 'ABSENCE_REPORTED', audience: 'ADMIN', defaultEnabled: false, defaultWithoutBot: true, switchable: true, label: 'Відсутність викладача', description: 'Викладач повідомив про відсутність (причина в листі не вказується).' },
+  { kind: 'ABSENCE_CANCELLED', audience: 'ADMIN', defaultEnabled: false, defaultWithoutBot: true, switchable: true, label: 'Відсутність скасовано', description: 'Викладач скасував свою відсутність.' },
   { kind: 'TEACHER_UNREACHABLE', audience: 'ADMIN', defaultEnabled: false, switchable: true, only: 'bot', label: 'Викладач без Telegram', description: 'Викладач не підключив Telegram, тож про заміну треба сказати самим.' },
   { kind: 'TEACHER_NO_EMAIL', audience: 'ADMIN', defaultEnabled: true, switchable: true, only: 'no-bot', label: 'Викладач не отримає листа', description: 'У викладача немає підтвердженої пошти або листи вимкнено, тож про заміну треба сказати самим.' },
 ];

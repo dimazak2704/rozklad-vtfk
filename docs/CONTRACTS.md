@@ -290,6 +290,7 @@ Records live in `libs/contracts` (`ua.vtc.rozklad.contracts.events`).
 | `substitution.teacher-replied` | core → notification | `changeId, teacherId, decision: CONFIRM|DECLINE, status, date, pair, groupCode` — a NOTIFY answer that kept the status: «Добре», or «Не можу» on an APPLIED change (objection, admin chats are told an amendment is needed) |
 | `substitution.status-changed` | core → notification | `changeId, status, teacherId, date, groupCode` (edit bot message / notify admins) |
 | `absence.reported` | core → notification | `absenceId, teacherId, teacherName, dateFrom, dateTo, pairs, source` |
+| `absence.cancelled` | core → notification | `absenceId, teacherId, teacherName, dateFrom, dateTo, pairs, cancelledBy: WEB\|ADMIN` (additive, 03.12.2026) — only on a real active → cancelled transition; no reason or comment |
 | `order.published` | core → notification | `OrderPayload` (all fields of `OrderDto` + `semesterName`, `affectedGroups:[{groupId, code}]`, `affectedTeachers:[{teacherId, name}]`) |
 
 Message properties (additive, optional): `message_id` = the event's `eventId`; header `X-Request-Id` = the

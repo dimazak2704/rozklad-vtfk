@@ -52,6 +52,8 @@ public enum EmailKind {
             "Немає відповіді на запит заміни", "Строк підтвердження минув, а викладач не відповів."),
     ABSENCE_REPORTED(EmailAudience.ADMIN, false, true, false, AbsenceMail.class,
             "Відсутність викладача", "Викладач повідомив про відсутність (причина в листі не вказується)."),
+    ABSENCE_CANCELLED(EmailAudience.ADMIN, false, true, false, AbsenceMail.class,
+            "Відсутність скасовано", "Викладач скасував свою відсутність."),
     TEACHER_UNREACHABLE(EmailAudience.ADMIN, false, true, false, UnreachableMail.class,
             "Викладач без Telegram", "Викладач не підключив Telegram, тож про заміну треба сказати самим."),
     TEACHER_NO_EMAIL(EmailAudience.ADMIN, true, true, false, UnreachableMail.class,
@@ -93,7 +95,8 @@ public enum EmailKind {
      * rows of an order and the dispatchers' absence letters are on too.
      */
     public boolean defaultOn(boolean telegram) {
-        return defaultOn || !telegram && (this == ORDER_TEACHER || this == ABSENCE_REPORTED);
+        return defaultOn
+                || !telegram && (this == ORDER_TEACHER || this == ABSENCE_REPORTED || this == ABSENCE_CANCELLED);
     }
 
     /** The kind exists with the bot on ({@code telegram}) or off: Telegram warnings only with it, e-mail ones only without. */

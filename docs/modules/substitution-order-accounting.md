@@ -138,7 +138,11 @@ teacher gets 403 on `/api/me/*`.
   shrinking it cancels its changes that are no longer needed (history «Пара більше не входить у відсутність»,
   `status-changed`), the others stay; a teacher cancels only his own absence (403) and only before it starts
   (422 `ABSENCE_STARTED`); `absence.reported` carries no reason or
-  comment; SSE `absence.created` / `absence.updated` carry `AbsenceDto.Summary` (no reason/comment).
+  comment; a real active → cancelled transition publishes `absence.cancelled` (`cancelledBy` ADMIN from
+  `DELETE /api/admin/absences/{id}`, WEB from `DELETE /api/me/absences/{id}`; cancelling an already cancelled
+  absence again is silent), and notification tells dispatchers only about the teacher's own cancel. Changes in
+  status DRAFT, PENDING_CONFIRMATION, CONFIRMED or DECLINED made for the absence are cancelled; APPLIED ones (in a
+  published order) stay; SSE `absence.created` / `absence.updated` carry `AbsenceDto.Summary` (no reason/comment).
 * **Decision of a lesson** (`LessonDecisions`: affected lessons, dashboard, day plan) — a live change (open or
   applied) wins over declined ones whatever their age, so a declined change asked again is the decision even
   when a newer change of the lesson was declined meanwhile; only a lesson whose changes are all declined needs a

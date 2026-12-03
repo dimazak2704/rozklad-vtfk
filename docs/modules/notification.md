@@ -17,7 +17,7 @@ is part of the diploma branch, where `TELEGRAM_ENABLED=true` brings everything b
   (`TEACHER_NO_EMAIL`, §4a);
 - `POST /bindings/codes` and `PATCH /bindings/{id}` answer 409 `TELEGRAM_DISABLED`; reads and unlinks still work;
   `GET /bot` says `enabled: false`;
-- e-mail defaults change (`EmailKinds`): `ORDER_TEACHER` and `ABSENCE_REPORTED` are on, the Telegram kinds are not
+- e-mail defaults change (`EmailKinds`): `ORDER_TEACHER`, `ABSENCE_REPORTED` and `ABSENCE_CANCELLED` are on, the Telegram kinds are not
   listed, and the letters' hints name only the cabinet;
 - the morning digest does not run: teachers see «Мої пари» in the cabinet, students the public site.
 core reads the same variable as `app.features.telegram` and shows it in `GET /api/public/meta` (`features.telegram`),
@@ -318,6 +318,7 @@ written, nothing is sent.
 | `SUBSTITUTION_OBJECTION` | dispatchers | `teacher-replied` «Не можу» after the order | on |
 | `REQUEST_OVERDUE` | dispatchers | `remindOverdue` (CONFIRM, deadline passed, lesson not over) | on |
 | `ABSENCE_REPORTED` | dispatchers | `absence.reported` (never the reason) | off; **on without bot** |
+| `ABSENCE_CANCELLED` | dispatchers | `absence.cancelled` by the teacher (`cancelledBy` WEB; the dispatcher's own cancel sends nothing): teacher, dates, pairs, «Скасовано через», then what core did — changes of the absence not yet in a published order were cancelled automatically; *if* any were already in a published order, they stay: check them on the changes page and add an amendment if needed (conditional: the event does not say whether an APPLIED change exists, and usually none does, since a teacher withdraws only a future absence) | off; **on without bot** |
 | `TEACHER_UNREACHABLE` | dispatchers | `reportTeachersWithoutTelegram` (one per teacher and date) | off; **not listed without bot** |
 | `TEACHER_NO_EMAIL` | dispatchers | **without bot only.** `reportTeachersUnreachableByMail`: a request or notice still waiting `app.bot.no-telegram-notice-delay` after it came or last changed, whose teacher no letter reaches (`MailReach`: no active account, no or an unverified address, or that kind switched off); one letter per teacher and lesson date «Викладач не отримає листа: …» with the reason, the pairs and advice that fits the reason (add an address, ask to switch letters on, invite); each request is checked once (`admin_warned_at`), one given to another teacher or sent as the other kind again after the same delay; core down → nothing marked, retried next minute | on; **listed without bot only** |
 
@@ -432,6 +433,7 @@ this module.
 | `substitution.status-changed` | final states (CONFIRMED/DECLINED/CANCELLED/APPLIED) edit all request messages (an unanswered NOTIFY notice of an APPLIED change keeps its buttons); a late event that would move the copy back is ignored (§3); DECLINED → admin chats «Оберіть інший варіант на сторінці змін.» |
 | `substitution.teacher-replied` | NOTIFY answer that kept the status (from Telegram or the cabinet): the notice messages show it; an objection (DECLINE on APPLIED) → admin chats «Потрібне доповнення до розпорядження» |
 | `absence.reported` | admin chats: teacher, dates, pairs, source (reason is never in the event) |
+| `absence.cancelled` | the teacher withdrew it (`cancelledBy` WEB): admin chats «↩️ Відсутність скасовано» with teacher, dates, pairs, «Скасовано через», what happened to its changes (the same two sentences as the letter) and the changes link; purpose `ABSENCE_ADMIN`, part `absence-cancelled`. `cancelledBy` ADMIN (the dispatcher did it) → nothing |
 | `generation.completed` | admin chats: SOLVED (hard/soft, top 3 penalties without rewards and zero-weight rules, «Результат уже збережено як чернетку») / FAILED (error) / CANCELLED |
 | `schedule.changed`, `timetable.version.published` | cache invalidation (generation counter in Redis) |
 

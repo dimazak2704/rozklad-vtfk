@@ -76,7 +76,7 @@ class EmailPreferencesApiIT extends IntegrationTest {
                 .andExpect(jsonPath("$.verifiedBy").value("GOOGLE"))
                 .andExpect(jsonPath("$.kinds[*].kind").value(containsInAnyOrder("GENERATION_FINISHED",
                         "SUBSTITUTION_DECLINED", "SUBSTITUTION_OBJECTION", "REQUEST_OVERDUE", "ABSENCE_REPORTED",
-                        "TEACHER_UNREACHABLE")));
+                        "ABSENCE_CANCELLED", "TEACHER_UNREACHABLE")));
     }
 
     @Test

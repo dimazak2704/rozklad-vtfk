@@ -26,7 +26,8 @@ export const DELIVERY_PURPOSE_LABEL: Record<DeliveryPurpose, string> = {
   SUBSTITUTION_REMINDER: 'Нагадування про заміну',
   SUBSTITUTION_STATUS: 'Зміна стану заміни',
   SUBSTITUTION_ADMIN: 'Заміна — диспетчерам',
-  ABSENCE_ADMIN: 'Нова відсутність',
+  // і нова відсутність, і та, яку викладач скасував сам
+  ABSENCE_ADMIN: 'Відсутність викладача',
   GENERATION_ADMIN: 'Генерація розкладу',
   DIGEST: 'Щоденний дайджест',
   TEST: 'Тестове повідомлення',
