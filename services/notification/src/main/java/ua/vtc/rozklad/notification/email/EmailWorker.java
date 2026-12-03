@@ -114,6 +114,13 @@ public class EmailWorker implements SmartLifecycle {
             count("obsolete");
             return;
         }
+        // a refused login or sender: one letter at a time tries the server, the others wait for its outcome
+        Optional<Instant> fix = channel.awaitConfigFix(properties.lease());
+        if (fix.isPresent()) {
+            update(id, letter -> letter.defer(fix.get(), now));
+            count("deferred");
+            return;
+        }
         Duration wait = guard.tryAcquire(message.getToAddress());
         if (!wait.isZero()) {
             update(id, letter -> letter.defer(now.plus(wait), now));
@@ -130,15 +137,23 @@ public class EmailWorker implements SmartLifecycle {
         try {
             String messageId = transport.send(outgoing(message));
             update(id, letter -> letter.markSent(messageId, clock.instant()));
-            channel.recordSuccess();
-            count("sent");
         } catch (MailTransportException e) {
             onFailure(message, e);
+            return;
         } catch (RuntimeException e) {
             log.warn("E-mail {} to {} failed on our side: {}", id, MailAddresses.mask(message.getToAddress()),
                     e.toString());
             apply(message, retryPolicy.onTransientFailure(message.getAttempts() + 1, clock.instant()),
                     "Помилка підготовки листа: " + MailAddresses.maskAll(e.getMessage()));
+            return;
+        }
+        // the letter is SENT now: nothing below may turn it back into a retry (that would send it twice)
+        channel.recordSuccess();
+        count("sent");
+        try {
+            guard.countSent(message.getToAddress());
+        } catch (RuntimeException e) {
+            log.warn("E-mail {} sent, but the daily cap was not counted: {}", id, e.toString());
         }
     }
 
@@ -183,15 +198,20 @@ public class EmailWorker implements SmartLifecycle {
             log.warn("E-mail {} ({}) to {} failed: {}", message.getId(), message.getKind(),
                     MailAddresses.mask(message.getToAddress()), failure.getMessage());
         }
-        channel.recordFailure(failure.getMessage());
-        apply(message, retryPolicy.onSendFailure(failure, message.getAttempts() + 1, clock.instant()),
-                failure.getMessage());
+        int configFailures = channel.recordFailure(failure.getMessage(), failure.configProblem());
+        Decision decision = retryPolicy.onSendFailure(failure, message.getAttempts() + 1, configFailures,
+                clock.instant());
+        if (failure.configProblem() && decision instanceof Decision.Retry retry) {
+            channel.holdUntil(retry.at());
+        }
+        apply(message, decision, failure.getMessage());
     }
 
     private void apply(EmailMessage message, Decision decision, String error) {
         switch (decision) {
             case Decision.Retry retry -> {
-                update(message.getId(), letter -> letter.markRetry(error, retry.at(), clock.instant()));
+                update(message.getId(),
+                        letter -> letter.markRetry(error, retry.spendsAttempt(), retry.at(), clock.instant()));
                 count("retry");
             }
             case Decision.Fail ignored -> {

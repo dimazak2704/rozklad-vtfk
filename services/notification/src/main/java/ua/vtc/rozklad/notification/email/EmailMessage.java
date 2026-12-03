@@ -136,9 +136,12 @@ public class EmailMessage extends IdentifiableEntity {
         this.updatedAt = now;
     }
 
-    void markRetry(String error, Instant nextAttempt, Instant now) {
+    /** @param countsAsAttempt false while the letter only waits for a fix of the SMTP configuration */
+    void markRetry(String error, boolean countsAsAttempt, Instant nextAttempt, Instant now) {
         this.status = EmailMessageStatus.RETRYING;
-        this.attempts++;
+        if (countsAsAttempt) {
+            this.attempts++;
+        }
         this.lastError = truncate(error);
         this.nextAttemptAt = nextAttempt;
         this.lockedUntil = null;

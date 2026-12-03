@@ -10,7 +10,8 @@
 #
 # Whoever holds the key chooses every stdin line, so the server decides what may run: images of its
 # own GHCR owner only (DEPLOY_IMAGE_PREFIX in .env, else ghcr.io/<GitHub owner of origin>/rozklad) and
-# only the commit at the tip of origin/main. Images of another owner or an older commit are refused.
+# only the commit at the tip of origin/main, and only while the clone itself is on main. Images of
+# another owner or an older commit are refused.
 # A rollback is done on the server by hand (docs/DEPLOY.md, section 11) or by a revert on main.
 set -Eeuo pipefail
 
@@ -56,6 +57,16 @@ main() {
     die "this server does not know which images it may run: set DEPLOY_IMAGE_PREFIX=ghcr.io/<owner-lowercase>/rozklad
        in $ROZKLAD_ENV_FILE (origin is not a GitHub repository)"
   [[ $prefix == "$allowed" ]] || die "images of '$prefix' are refused: this server runs '$allowed' only"
+
+  # deploy.sh runs `git pull` on the branch the clone is on: on another branch the images of main would
+  # start with that branch's compose files and scripts
+  local branch where
+  branch=$(git -C "$ROZKLAD_REPO_DIR" symbolic-ref --short -q HEAD || true)
+  where="branch '$branch'"
+  [[ -n $branch ]] || where='a detached HEAD'
+  [[ $branch == main ]] ||
+    die "the clone $ROZKLAD_REPO_DIR is on $where, not on main: the server deploys main only.
+       Switch it back (git -C $ROZKLAD_REPO_DIR checkout main), then run the Deploy workflow again."
 
   # only the commit main points to now; an older run whose commit is no longer the tip stops here and
   # the run of the newer commit deploys

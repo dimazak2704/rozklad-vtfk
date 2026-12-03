@@ -36,6 +36,8 @@ import ua.vtc.rozklad.notification.config.TokenRoles;
 import ua.vtc.rozklad.notification.delivery.DeliveryWorker;
 import ua.vtc.rozklad.notification.documents.DocumentPrerenderer;
 import ua.vtc.rozklad.notification.email.EmailWorker;
+import ua.vtc.rozklad.notification.email.MailChannel;
+import ua.vtc.rozklad.notification.email.MailChannelReset;
 
 /**
  * Base of integration tests: the whole service on PostgreSQL, RabbitMQ and Redis in Docker, with
@@ -100,6 +102,8 @@ public abstract class IntegrationTest {
     @Autowired
     protected FakeMailTransport mail;
     @Autowired
+    private MailChannel mailChannel;
+    @Autowired
     protected ChatBindings bindings;
     @Autowired
     protected BindingCodes codes;
@@ -132,6 +136,7 @@ public abstract class IntegrationTest {
         importer.reset();
         pdfConverter.reset();
         mail.reset();
+        MailChannelReset.reset(mailChannel);
         clock.reset();
     }
 
