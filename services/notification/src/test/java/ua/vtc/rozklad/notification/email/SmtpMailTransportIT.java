@@ -110,6 +110,26 @@ class SmtpMailTransportIT {
     }
 
     @Test
+    void theLogoTheHtmlRefersToTravelsInlineWithItsContentId() throws Exception {
+        String html = "<p><img src=\"cid:" + MailTemplates.LOGO_CID + "\" alt=\"ВТФК\"> Аудиторія 214</p>";
+        transport.send(new OutgoingMail("k.mykola@vtc.vn.ua", null, "Вам поставили заміну", html, "Аудиторія: 214\n",
+                "letter-5@rozklad.local", null, null));
+
+        // Mailpit sees one inline PNG with the Content-ID the HTML names, and no attachment
+        JsonNode summary = messages().get("messages").get(0);
+        HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(api("/api/v1/message/"
+                + summary.get("ID").asString())).build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        JsonNode message = JSON.readTree(response.body());
+        assertThat(message.path("Inline").size()).isOne();
+        assertThat(message.path("Inline").get(0).path("ContentID").asString()).isEqualTo(MailTemplates.LOGO_CID);
+        assertThat(message.path("Inline").get(0).path("ContentType").asString()).isEqualTo("image/png");
+        assertThat(message.path("Attachments").size()).isZero();
+        assertThat(message.path("Text").asString()).isEqualTo("Аудиторія: 214\n");
+        assertThat(message.path("HTML").asString()).contains("cid:" + MailTemplates.LOGO_CID);
+        assertThat(onlyMessage().getHeader("Message-ID")).containsExactly("<letter-5@rozklad.local>");
+    }
+
+    @Test
     void dataCannotAddHeadersOrRecipients() throws Exception {
         transport.send(new OutgoingMail("k.mykola@vtc.vn.ua", "Ім'я\r\nBcc: evil@vtc.vn.ua",
                 "Тема\r\nBcc: evil@vtc.vn.ua\r\nX-Evil: 1", "<p>html</p>", "text\n", "letter-2@rozklad.local", null,

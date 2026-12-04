@@ -152,6 +152,15 @@ export function formatLongDate(iso: IsoDate): string {
   return `${formatDayMonth(iso)} ${parseIsoDate(iso).year}`;
 }
 
+/**
+ * Рядок дати в шапці розпорядження, як у документах коледжу: «На 04 грудня 2026 рік»
+ * (день двома цифрами, повне слово «рік», без крапки; DOCX друкує той самий рядок).
+ */
+export function formatOrderDateLine(iso: IsoDate): string {
+  const { year, month, day } = parseIsoDate(iso);
+  return `На ${String(day).padStart(2, '0')} ${MONTHS_GENITIVE[month - 1] ?? ''} ${year} рік`;
+}
+
 /** «Понеділок, 19 жовтня» */
 export function formatWeekdayDate(iso: IsoDate): string {
   return `${capitalize(weekdayName(isoWeekday(iso)))}, ${formatDayMonth(iso)}`;

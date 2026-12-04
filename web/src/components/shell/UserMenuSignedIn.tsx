@@ -118,7 +118,8 @@ export function UserMenuSignedIn({ variant }: UserMenuSignedInProps) {
                 </span>
               </div>
             </div>
-            {(isTeacher || isAdmin) && !inCabinet ? (
+            {/* «Мій розклад» — лише тим, хто викладає: у диспетчера без ролі викладача свого розкладу немає */}
+            {isTeacher && !inCabinet ? (
               <>
                 <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" />
                 <DropdownMenu.Item asChild className={ITEM}>
@@ -131,7 +132,7 @@ export function UserMenuSignedIn({ variant }: UserMenuSignedInProps) {
             ) : null}
             {isAdmin && !inAdmin ? (
               <>
-                {inCabinet ? <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" /> : null}
+                {inCabinet || !isTeacher ? <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" /> : null}
                 <DropdownMenu.Item asChild className={ITEM}>
                   <Link to="/admin">
                     <LayoutDashboard aria-hidden="true" className="size-4 text-muted" />
