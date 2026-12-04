@@ -10,6 +10,7 @@ import { offlineShellPlugin } from './src/api/offline-shell-plugin.ts';
 import { isCachedPageNavigation } from './src/api/page-cache-route.ts';
 import { isCachedPublicApiRequest, PUBLIC_API_CACHE } from './src/api/public-api-cache.ts';
 import { savedCopyPlugin } from './src/api/saved-copy-plugin.ts';
+import { serverBusyFallbackPlugin } from './src/api/server-busy-plugin.ts';
 import { BOOT_PAGES, pathPattern } from './src/app/boot-routes.ts';
 import { deferBoot, type BootRoute } from './src/app/boot.ts';
 
@@ -112,9 +113,9 @@ function pwa(): Plugin[] {
             networkTimeoutSeconds: 5,
             expiration: { maxEntries: 120, maxAgeSeconds: 21 * DAY_SECONDS },
             cacheableResponse: { statuses: [200] },
-            // копія з кешу (сервер мовчить понад 5 с чи недоступний) отримує позначку з датою:
+            // копія з кешу (сервер мовчить понад 5 с, недоступний, відповів 429 чи 5xx) отримує позначку з датою:
             // розклад, «Заміни» й головна кажуть «показано збережене», навіть коли браузер вважає, що мережа є
-            plugins: [savedCopyPlugin],
+            plugins: [serverBusyFallbackPlugin, savedCopyPlugin],
           },
         },
       ],

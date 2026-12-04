@@ -51,10 +51,6 @@ spring:
           initial-interval: 1s
           multiplier: 2
           max-interval: 10s
-  data:
-    redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6379}
   modulith:
     events:
       republish-outstanding-events-on-restart: true

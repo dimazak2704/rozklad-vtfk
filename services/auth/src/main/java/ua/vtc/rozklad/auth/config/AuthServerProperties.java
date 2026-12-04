@@ -113,7 +113,15 @@ public record AuthServerProperties(
     public record Session(@NotNull Duration maxLifetime) {
     }
 
-    /** Thresholds of {@code LoginThrottleFilter} (DESIGN §4.3). */
+    /**
+     * Thresholds of {@code LoginThrottleFilter} (DESIGN §4.3).
+     *
+     * @param sharedNetworks CIDRs whose one public address is shared by many people (the college NAT): there the
+     *        network throttle is off and the lockout key is (identifier, network, browser session), so one student
+     *        cannot lock every password sign-in or one teacher out of the whole college
+     * @param concurrentPasswordChecks BCrypt checks of the sign-in form that may run at the same time; the rest wait
+     *        a few seconds and are then refused as throttled, so a burst cannot pin the CPU
+     */
     public record Lockout(
             @Min(1) int maxFailures,
             @NotNull Duration window,
@@ -123,7 +131,9 @@ public record AuthServerProperties(
             @NotNull Duration slowdownWindow,
             @NotNull Duration slowdownDelay,
             @Min(1) int networkDistinctIdentifiers,
-            @NotNull Duration networkWindow) {
+            @NotNull Duration networkWindow,
+            @DefaultValue List<String> sharedNetworks,
+            @DefaultValue("4") @Min(1) int concurrentPasswordChecks) {
     }
 
     public record Password(@Min(8) int minLength) {

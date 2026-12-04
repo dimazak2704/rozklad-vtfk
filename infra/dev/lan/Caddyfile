@@ -74,6 +74,6 @@ https://{$LAN_IP} {
 	handle {
 		# like Caddy in production: nginx web gets everything (the SPA, /api to the gateway, /auth/* to auth with its
 		# per-client limit); Caddy sets X-Forwarded-For/Proto/Host, and nginx trusts them from the compose ip_range
-		reverse_proxy web:80
+		reverse_proxy web:8080
 	}
 }
