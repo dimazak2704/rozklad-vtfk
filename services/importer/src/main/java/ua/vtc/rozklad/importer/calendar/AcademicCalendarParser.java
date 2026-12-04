@@ -85,8 +85,8 @@ public final class AcademicCalendarParser {
             }
             String academicYear = options.academicYear() != null ? options.academicYear() : academicYear(sheet, layout);
             if (academicYear == null) {
-                throw new ImportParseException("Не вдалося визначити навчальний рік графіка: у заголовку немає «2026 - 2027». "
-                        + "Завантажте файл ще раз із параметром academicYear, наприклад «2026/2027».");
+                throw new ImportParseException("Не вдалося визначити навчальний рік графіка: у заголовку чи назві аркуша "
+                        + "немає року на кшталт «2026 - 2027». Допишіть його в заголовок графіка й завантажте файл ще раз.");
             }
             List<LocalDate> mondays = mondays(sheet, layout, Integer.parseInt(academicYear.substring(0, 4)));
             Map<Long, CellRangeAddress> merges = merges(sheet);
@@ -323,9 +323,10 @@ public final class AcademicCalendarParser {
             }
         }
         if (first == null) {
-            throw new ImportParseException("Перший тиждень графіка (" + location(sheet, layout.startRow(), layout.firstWeek())
-                    + ": " + startDay + "–" + endDay + ") не припадає на понеділок–неділю біля 1 вересня " + year
-                    + " р. Перевірте навчальний рік (параметр academicYear).");
+            // клітинка — місцем на початку, а речення — простими словами, без назв параметрів API
+            throw new ImportParseException(location(sheet, layout.startRow(), layout.firstWeek()) + ": перший тиждень "
+                    + "графіка (" + startDay + "–" + endDay + ") не припадає на понеділок–неділю біля 1 вересня " + year
+                    + " р. Перевірте навчальний рік у заголовку графіка.");
         }
         List<LocalDate> mondays = new ArrayList<>();
         for (int c = layout.firstWeek(); c <= layout.lastWeek(); c++) {

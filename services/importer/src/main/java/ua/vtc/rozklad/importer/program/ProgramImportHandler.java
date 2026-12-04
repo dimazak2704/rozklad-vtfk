@@ -26,6 +26,7 @@ import ua.vtc.rozklad.importer.job.JobOptions;
 import ua.vtc.rozklad.importer.normalize.EntityCandidate;
 import ua.vtc.rozklad.importer.normalize.EntityType;
 import ua.vtc.rozklad.importer.normalize.NormalizationEngine.NormalizationResult;
+import ua.vtc.rozklad.importer.normalize.Resolution;
 import ua.vtc.rozklad.importer.program.ProgramDraft.Hours;
 import ua.vtc.rozklad.importer.report.Issues;
 import ua.vtc.rozklad.importer.report.ReportRow;
@@ -107,6 +108,10 @@ public class ProgramImportHandler implements ImportHandler {
                     issues.warn(RowType.DISCIPLINE, aiName, "титульна сторінка", "На титульній сторінці дисципліну "
                             + "названо «" + name + "», а ШІ прочитав «" + aiName + "». Перевірте зіставлення дисципліни.");
                 }
+                if (name == null && !aiName.isEmpty()) {
+                    issues.info(RowType.DISCIPLINE, aiName, "титульна сторінка", "Назви дисципліни на титульній "
+                            + "сторінці не знайдено — її прочитав ШІ з тексту програми. Перевірте зіставлення дисципліни.");
+                }
                 name = name != null ? name : aiName.isEmpty() ? null : aiName;
                 semester = semester != null ? semester : fallback.semester();
                 hoursPerWeek = hoursPerWeek != null ? hoursPerWeek : fallback.hoursPerWeek();
@@ -148,6 +153,13 @@ public class ProgramImportHandler implements ImportHandler {
     public List<ReportRow> readiness(JsonNode draftJson, JobOptions options, NormalizationResult normalization) {
         ProgramDraft draft = jsonMapper.treeToValue(draftJson, ProgramDraft.class);
         List<ReportRow> rows = new ArrayList<>(LoadApplier.readiness(options));
+        // назва з файлу, яку знайдено в каталозі: попереджаємо один раз; не знайдену вже пояснює ERROR зіставлення
+        if (draft.disciplineName() == null && normalization.find(EntityType.DISCIPLINE, draft.disciplineRaw())
+                .map(Resolution::existing).orElse(false)) {
+            rows.add(ReportRow.of(Severity.INFO, RowType.DISCIPLINE, draft.disciplineRaw(), "титульна сторінка",
+                    "Назви дисципліни на титульній сторінці не знайдено — дисципліну зіставлено за назвою файлу. "
+                            + "Перевірте, що це та сама дисципліна."));
+        }
         Hours hours = draft.hours();
         if (hours != null && hours.classroom() == null) {
             rows.add(ReportRow.of(Severity.ERROR, RowType.HOURS, null, draft.location(), CLASSROOM_REQUIRED));

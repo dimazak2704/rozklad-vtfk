@@ -10,6 +10,7 @@ import {
   generationToastId,
   ignoredWeights,
   formFromJob,
+  initialForm,
   groupComparison,
   hardAfter,
   hardBefore,
@@ -275,6 +276,10 @@ describe('параметри і наслідки задачі (B8)', () => {
     );
     // стара задача без нових полів — нічого не вигадуємо
     expect(outcomeDraftSentence({ moved: 2, roomChanged: 0, total: 35, perGroup: [] })).toBeNull();
+    // «без базової»: базової нема, групи поза вибором стоять, як в опублікованій
+    expect(outcomeDraftSentence({ moved: 0, roomChanged: 0, total: 0, perGroup: [], kept: 900, added: 168 }, false)).toBe(
+      'Ще 1068 пар чернетки: 900 — поза вибором, стоять, як в опублікованій; 168 нових пар з навантаження.',
+    );
   });
 
   it('область задачі словами', () => {
@@ -339,12 +344,20 @@ describe('параметри і наслідки задачі (B8)', () => {
   });
 });
 
+describe('«Без базової — з навантаження»', () => {
+  it('надсилає явний fromScratch: без нього core взяв би за базову опубліковану версію', () => {
+    const request = toJobRequest({ ...initialForm(null), scope: 'courses', courses: [4] }, 's');
+    expect(request).toEqual({ semesterId: 's', scope: { courses: [4] }, baseVersionId: null, fromScratch: true, weights: { ...DEFAULT_WEIGHTS } });
+  });
+});
+
 describe('генерація без ліміту часу', () => {
   it('запит не несе ліміту: генерація зупиняється сама; перевіряється лише область', () => {
     const form = formFromJob(job({ scope: { groupIds: [], courses: [4] }, weights: { ...DEFAULT_WEIGHTS } }));
     const request = toJobRequest(form, 's');
     expect(request).toEqual({ semesterId: 's', scope: { courses: [4] }, baseVersionId: 'v1', weights: { ...DEFAULT_WEIGHTS } });
     expect('timeLimitSeconds' in request).toBe(false);
+    expect('fromScratch' in request).toBe(false);
     expect(validateForm(form)).toEqual({});
     expect(validateForm({ ...form, courses: [] })).toEqual({ scope: 'Оберіть хоча б один курс' });
   });
