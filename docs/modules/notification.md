@@ -357,17 +357,36 @@ during the delay, cancelled, reassigned) and a changed letter of a change no lon
 
 **Sending** (`SmtpMailTransport` over Spring's `JavaMailSender`, built only when `MAIL_HOST` is set; no
 `spring.mail.*` auto-configuration and no mail health indicator, so an SMTP outage never makes the service
-unready): one `To`, `multipart/alternative` (plain text + HTML, UTF-8), `From` = `MAIL_FROM`, optional `Reply-To`,
+unready): one `To`, `multipart/alternative` (plain text + HTML, UTF-8; an HTML that shows the college logo is a
+`multipart/related` of the HTML and `mail/logo.png` as an inline part, `Content-ID: <logo@rozklad>`, so a plain-text
+reader sees no attachment and no remote image is ever loaded), `From` = `MAIL_FROM`, optional `Reply-To`,
 `Message-ID <{letter}@{domain}>`, `In-Reply-To`/`References <change-{id}@{domain}>` for the letters of one change,
 `Auto-Submitted: auto-generated`, `X-Auto-Response-Suppress: All`, `List-Unsubscribe: <…/me/notifications>` (the
 signed-in settings page; no one-click token). Every header value from data goes through `MailHeaders.clean` (no
 CR/LF), recipients are parsed strictly. Templates: Thymeleaf with SpEL, standalone (`MailConfig`), one
-`mail/letter.html` (every value through `th:text`, inline CSS, ≤ 600 px, no images or remote resources) and one
-`mail/letter.txt` for every kind; the wording is `MailTexts` (the Telegram details in plain text). Links come from
+`mail/letter.html` (every value through `th:text`/`th:href`, table layout and inline CSS, ≤ 600 px and full-bleed
+under 480 px, system fonts, light and dark palettes, an MSO wrapper for Outlook; the only image is the inline logo,
+the site's line mark, ring and spire of the college emblem in #4297D7 on a transparent ground, 128×128 PNG shown at 32 px like the site header; replace that one file to use the official college logo) and one
+`mail/letter.txt` for every kind; the wording is `MailTexts`. A letter is built from one `MailContent`: a status badge
+in a closed set of tones (`MailContent.Tone`, the site's change colours: amber change, red cancel, green added, teal
+room, blue info, grey neutral; colours never come from data), a headline, one lead sentence, then the lesson card
+(`Ticket`: the pair big, time and date, the day track of pairs 1–8 with this one marked, then group, room, discipline,
+whom it replaces, the same in every letter about the lesson; a changed letter draws the changed fact bold with a
+«змінено» mark; a dispatcher's card is headed by the date with «group · discipline» under it, since the teacher is in
+the headline; an unreachable teacher's lessons are facts of the card), a callout, stats (a
+generation's scores, five digits and more grouped by a narrow no-break space), rows (order rows without their Telegram
+emoji, which become the row's tone, a substitution row also says «заміна», «group, pair:» bold; the week's parity
+rides in the order's badge; penalties with their count), what to do,
+one button (none when nothing is left to do: a cancelled substitution links the cabinet as text) and a footer that
+says why the person gets the letter. Outlook for Windows gets Segoe UI through an MSO-only style block. Links come from
 `PUBLIC_WEB_URL` (`MailLinks`; local links are fine in e-mail). Wording: subjects read «what: which lesson»
-(«Вам поставили заміну: пн, 16 листопада, 3 пара, 4КІ1»; dispatcher letters put the teacher first), the greeting
-is a plain «Добрий день!» (an account name is a nominative full name or «Адміністратор»), teacher letters show the
-facts right after it, dispatcher letters never assume the teacher's gender. No letter says whether a reply is
+(«Вам поставили заміну: пн, 16 листопада, 3 пара, 4КІ1»; dispatcher letters put the teacher first), there is no
+greeting (an account name is a nominative full name or «Адміністратор»): the headline says what happened and the
+lead only what neither says (a teacher bringing their own discipline, a deadline that passed), so no fact is said
+twice; the headline and lead bind a surname to its initials and «не» to the next word with a no-break space; the footer says why the person gets the letter («Ви отримали цей лист, бо в розкладі ВТФК є ваші
+пари.» / «… як диспетчер розкладу ВТФК.» / for the Telegram security notice «… бо до вашого облікового запису
+в «Розклад ВТФК» підключено Telegram. Попередження безпеки не вимикаються.»), links the settings page and never says a robot sent it; no letter assumes
+the teacher's gender. No letter says whether a reply is
 read: with `MAIL_REPLY_TO` a reply reaches that mailbox, without it nobody; the answer itself goes through the
 cabinet or Telegram, as the hints say. The test letter has no `List-Unsubscribe` (nothing to unsubscribe from).
 
@@ -597,7 +616,10 @@ mvn -q -pl services/notification -am verify          # 83 unit tests + 108 Testc
   `FakeMailTransport`: settle and replacement, relevance, settings, unverified/missing address logged without it,
   core down → retry, duplicate event → one letter, SMTP retry and refusal, dispatcher letters, opt-in kinds, the
   security letter), `EmailPreferencesApiIT` (the REST API), `EmailRateGuardIT` (Redis limits), `SmtpMailTransportIT`
-  (Mailpit in Docker: multipart/alternative, UTF-8 subject, headers, no header injection, 5xx vs. unreachable).
+  (Mailpit in Docker: multipart/alternative, the inline logo, UTF-8 subject, headers, no header injection, 5xx vs.
+  unreachable), `SmtpMailStructureTest` (the MIME tree without a server), `MailTemplatesTest` (wording, tones, the
+  card, escaping), `MailPreviewTest` (every kind renders; `-Dmail.preview.dir=<dir>` writes them out for a look in a
+  browser).
   Every other IT runs with the channel on as well, so the Telegram path is checked with the e-mail hooks in place.
 * Integration (`*IT`, one shared context, Postgres/RabbitMQ/Redis in Docker, `FakeTelegramClient`, fake core/importer,
   PDFBox stand-in for LibreOffice, controllable clock): every private/group/inline flow with exact texts and

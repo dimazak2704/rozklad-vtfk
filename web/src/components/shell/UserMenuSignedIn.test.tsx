@@ -34,9 +34,9 @@ function LocationProbe() {
   return <output data-testid="location">{location.pathname + location.search}</output>;
 }
 
-async function openMenu() {
+async function openMenu(route = '/me') {
   const user = userEvent.setup();
-  renderWithProviders(<UserMenuSignedIn variant="avatar" />, { route: '/me' });
+  renderWithProviders(<UserMenuSignedIn variant="avatar" />, { route });
   await user.click(screen.getByRole('button', { name: 'Обліковий запис: Кренцін Максим Дмитрович' }));
   await screen.findByRole('menu');
   return user;
@@ -167,5 +167,40 @@ describe('меню облікового запису', () => {
     await openMenu();
     expect(screen.queryByRole('menuitem', { name: 'Змінити пароль' })).toBeNull();
     expect(screen.getByRole('menuitem', { name: 'Вийти' })).toBeInTheDocument();
+  });
+
+  describe('«Мій розклад» і «Панель диспетчера»', () => {
+    it('диспетчер без ролі викладача не бачить «Мій розклад»: свого розкладу в нього немає', async () => {
+      current.isTeacher = false;
+      current.isAdmin = true;
+      await openMenu('/');
+      expect(screen.queryByRole('menuitem', { name: 'Мій розклад' })).toBeNull();
+      const panel = screen.getByRole('menuitem', { name: 'Панель диспетчера' });
+      expect(panel).toHaveAttribute('href', '/admin');
+      // пункт відділено від шапки меню, хоч блоку викладача над ним немає
+      expect(panel.previousElementSibling).toHaveAttribute('role', 'separator');
+    });
+
+    it('викладач, який ще й диспетчер, бачить обидва пункти поза кабінетом і панеллю', async () => {
+      current.isTeacher = true;
+      current.isAdmin = true;
+      await openMenu('/');
+      expect(screen.getByRole('menuitem', { name: 'Мій розклад' })).toHaveAttribute('href', '/me');
+      expect(screen.getByRole('menuitem', { name: 'Панель диспетчера' })).toHaveAttribute('href', '/admin');
+    });
+
+    it('у кабінеті викладач без ролі диспетчера не бачить жодного з них', async () => {
+      await openMenu('/me');
+      expect(screen.queryByRole('menuitem', { name: 'Мій розклад' })).toBeNull();
+      expect(screen.queryByRole('menuitem', { name: 'Панель диспетчера' })).toBeNull();
+    });
+
+    it('у панелі диспетчера сам диспетчер не бачить жодного з них', async () => {
+      current.isTeacher = false;
+      current.isAdmin = true;
+      await openMenu('/admin');
+      expect(screen.queryByRole('menuitem', { name: 'Мій розклад' })).toBeNull();
+      expect(screen.queryByRole('menuitem', { name: 'Панель диспетчера' })).toBeNull();
+    });
   });
 });

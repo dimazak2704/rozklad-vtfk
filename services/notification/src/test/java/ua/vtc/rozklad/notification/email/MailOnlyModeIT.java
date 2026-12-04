@@ -178,7 +178,7 @@ class MailOnlyModeIT extends IntegrationTest {
 
         assertThat(mail.sentTo(DISPATCHER)).singleElement().satisfies(letter -> {
             assertThat(letter.subject()).isEqualTo("Викладач не отримає листа: Кренцін М.Д., пн, 19 жовтня");
-            assertThat(letter.text()).contains("Причина: немає e-mail").contains("2 пара · 4КІ1");
+            assertThat(letter.text()).contains("Причина: Немає e-mail").contains("2 пара: 4КІ1 · ");
         });
         assertThat(outbound.count()).isZero();
     }
@@ -224,7 +224,7 @@ class MailOnlyModeIT extends IntegrationTest {
         assertThat(jobs.reportTeachersUnreachableByMail()).isEqualTo(1);
         mailWorker.drain();
         assertThat(mail.sentTo(DISPATCHER)).singleElement()
-                .satisfies(letter -> assertThat(letter.text()).contains("Причина: немає облікового запису"));
+                .satisfies(letter -> assertThat(letter.text()).contains("Причина: Немає облікового запису"));
     }
 
     @Test
