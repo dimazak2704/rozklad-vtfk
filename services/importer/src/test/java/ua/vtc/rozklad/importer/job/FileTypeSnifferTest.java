@@ -93,4 +93,43 @@ class FileTypeSnifferTest {
         }
         throw new IllegalArgumentException("no central directory");
     }
+
+    @Test
+    void aPackageThatUnpacksBeyondTheLimitIsRefusedBeforeParsing() throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (var zip = new java.util.zip.ZipOutputStream(out)) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("[Content_Types].xml"));
+            zip.write("<Types/>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zip.putNextEntry(new java.util.zip.ZipEntry("xl/workbook.xml"));
+            zip.write(new byte[1024]);
+            zip.putNextEntry(new java.util.zip.ZipEntry("xl/worksheets/sheet1.xml"));
+            byte[] zeros = new byte[1024 * 1024];
+            for (int i = 0; i < 101; i++) {
+                zip.write(zeros);
+            }
+        }
+        byte[] bomb = out.toByteArray();
+
+        assertThat(bomb.length).isLessThan(1024 * 1024);
+        assertThat(FileTypeSniffer.unpacksTooLarge(bomb)).isTrue();
+        assertThat(FileTypeSniffer.unpacksTooLarge(ua.vtc.rozklad.importer.support.SeedFiles.read("schedule-2025-26.xlsx")))
+                .isFalse();
+        assertThat(FileTypeSniffer.unpacksTooLarge("%PDF-1.7 ....".getBytes(java.nio.charset.StandardCharsets.US_ASCII)))
+                .isFalse();
+    }
+
+    @Test
+    void aPackageWhoseEndRecordPointsToZip64IsRefused() throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (var zip = new java.util.zip.ZipOutputStream(out)) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("[Content_Types].xml"));
+            zip.write("<Types/>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        byte[] content = out.toByteArray();
+        // offset of the central directory in the end record (the last 22 bytes): 0xFFFFFFFF, as ZIP64 writes it
+        java.nio.ByteBuffer.wrap(content).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putInt(content.length - 22 + 16, 0xFFFFFFFF);
+
+        assertThat(FileTypeSniffer.unpacksTooLarge(content)).isTrue();
+    }
 }

@@ -36,6 +36,56 @@ describe('результат генерації: правило «Не врах�
     expect(remaining).not.toHaveTextContent('4-та пара зміни');
     expect(within(section).getByRole('list', { name: 'Не враховувалось' })).toHaveTextContent(/4-та пара зміни · не враховувалось\s*59\sразів/);
   });
+
+  it('«Що лишилось» пояснює, що рахує спрацювання правила, а не пари: числа не суперечать таблиці поруч', () => {
+    renderWithProviders(
+      <ConstraintAnalysis
+        scoped={false}
+        items={[{ constraint: 'Вікна у викладача', constraintId: 'Teacher windows', matchCount: 4, score: '0hard/-40soft' }]}
+      />,
+    );
+    const section = screen.getByRole('heading', { name: 'Що лишилось' }).closest('section') as HTMLElement;
+    expect(section).toHaveTextContent(
+      'Числа тут — скільки разів спрацювало правило (на день викладача чи групи або на пару), а не пари, тож вони можуть не збігатися з таблицею поруч.',
+    );
+    // таблиці «показників» на сторінці немає: підпис таблиці — «Було і стало» або «Що вийшло»
+    expect(section).not.toHaveTextContent('таблиці показників');
+  });
+
+  it('без порушень пояснення немає: нічого порівнювати', () => {
+    renderWithProviders(<ConstraintAnalysis scoped={false} items={[]} />);
+    expect(screen.queryByText(/спрацювало правило/)).not.toBeInTheDocument();
+  });
+
+  it('«По групах»: колонка правила, яке не враховувалось, без червоного й зеленого', () => {
+    renderWithProviders(
+      <GroupComparison
+        rows={[
+          {
+            group: { id: 'g', code: '4КІ2', course: 4 },
+            cells: [
+              { key: 'latePairs', before: 4, after: 10, ignored: true },
+              { key: 'windows', before: 2, after: 3, ignored: false },
+              { key: 'brokenDays', before: 1, after: 1, ignored: false },
+              { key: 'onePairDays', before: 1, after: 0, ignored: false },
+            ],
+            moved: null,
+          },
+        ]}
+      />,
+    );
+    const table = screen.getByRole('table', { hidden: true });
+    const late = within(table).getByRole('columnheader', { name: /4-та пара зміни/, hidden: true });
+    expect(late).toHaveTextContent('не враховувалось');
+    const cells = within(table).getAllByRole('cell', { hidden: true });
+    expect(cells[0]?.querySelector('[data-tone]')).toHaveAttribute('data-tone', 'neutral');
+    expect(cells[0]?.querySelector('.text-danger, .text-add')).toBeNull();
+    expect(cells[1]?.querySelector('[data-tone]')).toHaveAttribute('data-tone', 'worse');
+    const card = within(screen.getByRole('list', { name: 'По групах: картки' })).getByRole('listitem');
+    expect(within(card).getByText(/4-та пара зміни/)).toHaveTextContent('не враховувалось');
+    expect(card.querySelector('.text-danger')).not.toBeNull();
+    expect(within(card).getByText('10')).toHaveAttribute('data-tone', 'neutral');
+  });
 });
 
 describe('По групах на телефоні', () => {

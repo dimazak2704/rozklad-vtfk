@@ -37,7 +37,7 @@ importer ──(REST, client-credentials)──► core
 core ──(REST, client-credentials)──► auth /auth/internal/accounts (accounts of invites and «Доступи»)
 
 PostgreSQL 18 :5433(host)/5432 — databases: core, scheduler, importer, notification, auth
-RabbitMQ 4.4 :5672 (mgmt :15672)    Redis 8 :6379 (cache, bot dialog state, rate limits, idempotency)
+RabbitMQ 4.4 :5672 (mgmt :15672)    Redis 8 :6379 (gateway rate limits; notification: cache, bot dialog state, idempotency)
 ```
 
 Host port 5432 is taken by a local PostgreSQL service and 5173 by another dev server, therefore
@@ -54,7 +54,7 @@ Docker Postgres is published on **5433** and the Vite dev server runs on **5180*
 | Solver | Timefold Solver **2.8.0** (`timefold-solver-spring-boot-starter`, Boot 4 only) |
 | DB | PostgreSQL 18 + Flyway (via `spring-boot-starter-flyway`) |
 | Messaging | RabbitMQ 4.4 (`spring-boot-starter-rabbitmq`) |
-| Cache/state | Redis 8 (`spring-boot-starter-data-redis`) |
+| Cache/state | Redis 8 (`spring-boot-starter-data-redis`; gateway and notification only) |
 | Auth | own service `auth`: `spring-boot-starter-security-oauth2-authorization-server` (Spring Authorization Server in Spring Security 7), Spring Session JDBC, Thymeleaf; services: `spring-boot-starter-oauth2-resource-server` |
 | Docs/API | springdoc-openapi **3.2.0** |
 | Office | Apache POI **5.5.1**, PDFBox **3.0.8**, LibreOffice headless in containers (DOC→DOCX, DOCX→PDF) |
@@ -141,7 +141,7 @@ E-mail (own outbox `email_notice` → `email_message`, `EmailWorker`, SMTP; the 
 when `TELEGRAM_ENABLED=true` (the diploma), the Telegram bot (long polling by default, webhook optional), chat bindings (group chats, teacher private
 chats, admin chat), outbound queue with per-chat and global rate limiting, retries with backoff,
 delivery log; renders orders to DOCX (POI, college layout) → PDF (LibreOffice) → PNG (PDFBox).
-Consumes `order.published`, `substitution.confirmation-requested`, `substitution.details-changed`, `absence.reported`,
+Consumes `order.published`, `substitution.confirmation-requested`, `substitution.details-changed`, `absence.reported`, `absence.cancelled`,
 `schedule.changed`, `generation.completed`. Calls core internal REST for confirmations and absences,
 core public REST for schedule replies, importer for free-text absence parsing.
 
@@ -152,7 +152,8 @@ database `auth`; core manages accounts through its internal API. Not behind the 
 reaches it on the site's own origin under `/auth`.
 
 ### gateway
-Routes (see topology), CORS for the SPA origins, Redis rate limiting per client IP (`/api/public/**`,
+Routes (see topology), CORS for the SPA origins, Redis rate limiting per client (the subject of a valid
+access token, checked against auth's JWKS, otherwise the IP) (`/api/public/**`,
 the anonymous order documents, and a generous limit on every other route except SSE), 404 for the
 service-to-service paths (`/api/internal/**`, `/api/admin/import/**`, `/api/import/ai/parse-absence`),
 `X-Request-Id` generation/propagation, passes `Authorization` through. Services validate JWTs themselves.

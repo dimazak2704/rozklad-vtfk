@@ -26,6 +26,7 @@ import org.springframework.context.annotation.Import;
         "app.auth.lockout.slowdown-failures=8",
         "app.auth.lockout.slowdown-delay=600ms",
         "app.auth.lockout.network-distinct-identifiers=6",
+        "app.auth.lockout.shared-networks=198.51.110.0/24",
         "app.auth.demo-seed.enabled=false",
         "app.auth.bootstrap.username=root-admin",
         "app.auth.bootstrap.password=" + AuthIntegrationTest.BOOTSTRAP_PASSWORD})

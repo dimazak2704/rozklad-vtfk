@@ -44,7 +44,7 @@ export function JobList({ onOpen }: JobListProps) {
         width: '15rem',
         cell: (job) => (
           <span className="flex flex-col gap-0.5">
-            <JobStatusBadge status={job.status} />
+            <JobStatusBadge status={job.status} nothingToApply={job.summary.nothingToApply} />
             <JobSummary job={job} />
           </span>
         ),
@@ -97,14 +97,14 @@ export function JobList({ onOpen }: JobListProps) {
                 {job.fileName}
               </span>
               <span className="text-caption font-normal sm:hidden">
-                <JobStatusBadge status={job.status} />
+                <JobStatusBadge status={job.status} nothingToApply={job.summary.nothingToApply} />
               </span>
             </span>
           ),
           caption: `${IMPORT_KIND_LABEL[job.kind]} · ${when(job.createdAt)}`,
           status: (
             <span className="max-sm:hidden">
-              <JobStatusBadge status={job.status} />
+              <JobStatusBadge status={job.status} nothingToApply={job.summary.nothingToApply} />
             </span>
           ),
         })}

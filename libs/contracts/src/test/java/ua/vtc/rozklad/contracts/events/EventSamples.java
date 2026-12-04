@@ -58,7 +58,9 @@ final class EventSamples {
                 absenceReported(null),
                 orderPublished(),
                 substitutionDetailsChanged(),
-                autoModeGenerationRequested());
+                autoModeGenerationRequested(),
+                new AbsenceCancelled(envelope(), UUID.randomUUID(), TEACHER_KRENTSIN, "Кренцін М.Д.", DATE, DATE,
+                        null, AbsenceSource.WEB));
     }
 
     static EventEnvelope envelope() {

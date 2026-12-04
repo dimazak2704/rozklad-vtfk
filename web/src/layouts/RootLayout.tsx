@@ -3,6 +3,7 @@ import { Outlet, ScrollRestoration, useLocation, useMatches, useNavigate } from 
 import { onUnauthorized } from '@/api/client';
 import { dropAuthorizedCopies } from '@/api/public-api-cache';
 import { paths } from '@/app/routes';
+import { scrollKey } from '@/app/scroll-restoration';
 import { loginAfterRejection, noteRejectedToken } from '@/auth/rejectedToken';
 import { takeUnsavedChange } from '@/auth/unsavedChange';
 import { forgetUser } from '@/auth/session';
@@ -116,7 +117,7 @@ export function RootLayout() {
       <ShortcutsHost />
       <ConfirmDialogHost />
       <ToasterHost />
-      <ScrollRestoration />
+      <ScrollRestoration getKey={scrollKey} />
     </>
   );
 }

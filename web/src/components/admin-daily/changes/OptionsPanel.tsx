@@ -1,7 +1,7 @@
 import { CalendarRange, ChevronDown, UserRoundSearch } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useLessonOptions, type ChangeOption } from '@/api/admin-daily';
-import type { ReasonCode, TeacherRef } from '@/api/types';
+import type { ReasonCode, Uuid } from '@/api/types';
 import { Button, EmptyState, ErrorState, LoadingRegion, Skeleton, Tooltip } from '@/components/ui';
 import type { RegisterRef } from '@/hooks/useElementRegistry';
 import { useNow } from '@/hooks/useNow';
@@ -24,13 +24,14 @@ import {
   type PlanChoice,
 } from '../model';
 import { DayPlanDialog } from './DayPlanDialog';
+import { DayScheduleToggle } from './DaySchedule';
 import { DecisionCard } from './DecisionCard';
 import { OptionRow } from './OptionRow';
 import { OtherTeacherDialog } from './OtherTeacherDialog';
 import { ReasonPicker } from './ReasonPicker';
 import { momentText } from '../format';
 import { useTeacherLabel } from '../useTeacherLabel';
-import { MANUAL_KEY, PLAN_KEY } from './useDecisionActions';
+import { MANUAL_KEY, PLAN_KEY, type ManualChoice } from './useDecisionActions';
 
 const OPTION_FORMS = ['варіант', 'варіанти', 'варіантів'] as const;
 
@@ -69,7 +70,7 @@ interface OptionsPanelProps {
   onExpandedChange: (expanded: boolean) => void;
   pickingKey: string | null;
   onAct: (option: ChangeOption) => void;
-  onAssignManual: (teacher: TeacherRef) => Promise<boolean>;
+  onAssignManual: (choice: ManualChoice) => Promise<boolean>;
   /** Скільки пар цього відсутнього того ж дня ще без рішення (план дня — від двох). */
   planCount: number;
   onApplyPlan: (choices: PlanChoice[]) => Promise<boolean>;
@@ -95,6 +96,9 @@ export function OptionsPanel(props: OptionsPanelProps) {
   const options = useLessonOptions(open ? lessonId : null);
   const [teacherDialog, setTeacherDialog] = useState(false);
   const [planDialog, setPlanDialog] = useState(false);
+  // «Розклад дня» лишається розгорнутим, поки диспетчер перебирає варіанти цієї пари
+  const [dayFor, setDayFor] = useState<Uuid | null>(null);
+  const dayOpen = dayFor === lessonId;
   const listId = useId();
   const { now } = useNow();
   // минулу пару core підтверджує одразу, без прохання: тоді й кнопки кажуть «Призначити»
@@ -174,6 +178,18 @@ export function OptionsPanel(props: OptionsPanelProps) {
                           actionLabel={actionLabel(option, approvalMode)}
                           onSelect={onSelect}
                           onAct={props.onAct}
+                          details={
+                            selected ? (
+                              <DayScheduleToggle
+                                open={dayOpen}
+                                onOpenChange={(next) => setDayFor(next ? lessonId : null)}
+                                date={entry.item.date}
+                                lesson={entry.item.lesson}
+                                teacher={option.teacher ?? null}
+                                ignoreLessonId={option.swapLesson?.id ?? null}
+                              />
+                            ) : null
+                          }
                           actionExtra={
                             <ReasonPicker
                               collapsible
@@ -219,12 +235,13 @@ export function OptionsPanel(props: OptionsPanelProps) {
           <OtherTeacherDialog
             open={teacherDialog}
             onOpenChange={setTeacherDialog}
-            lessonId={lessonId}
-            pair={entry.item.lesson.pair}
+            date={entry.item.date}
+            lesson={entry.item.lesson}
+            reasonCategory={entry.absence.reasonCategory}
             approvalMode={approvalMode}
             busy={pickingKey === MANUAL_KEY}
-            onAssign={(teacher) => {
-              void props.onAssignManual(teacher).then((done) => done && setTeacherDialog(false));
+            onAssign={(choice) => {
+              void props.onAssignManual(choice).then((done) => done && setTeacherDialog(false));
             }}
           />
           {props.planCount >= 2 ? (

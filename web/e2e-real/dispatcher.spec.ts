@@ -63,8 +63,9 @@ async function freeLesson(): Promise<{ date: string; lesson: Lesson; option: Opt
   throw new Error('До кінця семестру немає вільного дня для сценарію заміни: перезаповніть стенд (reset-data, seed)');
 }
 
-// стенд працює в типовому режимі NOTIFY: диспетчер призначає, викладачка відповідає «Добре» в кабінеті
-test('відсутність → Непийводу призначено → вона відповідає «Добре» в кабінеті → розпорядження → заміна на сайті', async ({ page, browser, baseURL }) => {
+// стенд працює в типовому режимі NOTIFY: диспетчер призначає, викладачка відповідає «Підтверджую» в кабінеті
+// (диспетчер бачить цю відповідь як «Добре»)
+test('відсутність → Непийводу призначено → вона відповідає «Підтверджую» в кабінеті → розпорядження → заміна на сайті', async ({ page, browser, baseURL }) => {
   const { date, lesson, option } = await freeLesson();
   const group = lesson.group.code;
 
@@ -92,15 +93,21 @@ test('відсутність → Непийводу призначено → в�
   await options.getByRole('button', { name: 'Призначити', exact: true }).click();
   await expect(decision.getByText('Підтверджено', { exact: true }).first()).toBeVisible();
 
-  // 3. Непийвода у своєму кабінеті бачить нову заміну і відповідає «Добре»
+  // 3. Непийвода у своєму кабінеті бачить нову заміну і відповідає «Підтверджую»
   const teacher = await pageAs(browser, 'TEACHER2', baseURL ?? '', '/me');
   try {
     await expect(teacher.getByRole('heading', { level: 1 })).toHaveText('Мій розклад', { timeout: 30_000 });
     const notice = teacher.getByRole('article', { name: new RegExp(`^Нова заміна: ${group}, .*${lesson.pair} пара$`) });
     await expect(notice).toBeVisible();
-    await notice.getByRole('button', { name: 'Добре' }).click();
-    await expect(teacher.getByText('Дякуємо!')).toBeVisible();
+    // відповідь іде на сервер лише після вікна «Скасувати» (REPLY_UNDO_MS): вкладку не закриваємо, доки вона не пішла
+    const replied = teacher.waitForResponse(
+      (response) => response.request().method() === 'POST' && /\/api\/me\/changes\/[^/]+\/confirm$/.test(new URL(response.url()).pathname),
+      { timeout: 20_000 },
+    );
+    await notice.getByRole('button', { name: 'Підтверджую' }).click();
+    await expect(teacher.getByText(/^Підтверджено: /)).toBeVisible();
     await expect(notice).toHaveCount(0);
+    expect((await replied).ok()).toBe(true);
   } finally {
     await teacher.context().close();
   }

@@ -6,8 +6,6 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.apache.poi.xwpf.usermodel.IBodyElement;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
@@ -37,7 +35,8 @@ public class OrderDocxParser {
     /** Word allows at most 63 columns in a table. */
     static final int MAX_GRID_SPAN = 63;
 
-    private static final Pattern SIGNATURE = Pattern.compile("^(.*?(?:директора|директор)[^\\t]*?)(?:\\t+|\\s{2,})\\s*(\\S.*)$");
+    /** The position in a signature line names the director: «Директор», «Заступник директора з НР». */
+    private static final String DIRECTOR = "директор";
 
     public OrderDraft parse(byte[] content, Issues issues) {
         try (XWPFDocument document = new XWPFDocument(new ByteArrayInputStream(content))) {
@@ -258,18 +257,57 @@ public class OrderDocxParser {
         return value != null && value.equals(previous) ? null : value;
     }
 
-    private record Signature(String line, String position, String name) {
+    record Signature(String line, String position, String name) {
     }
 
     private static Signature signature(List<String> lines) {
         for (int i = lines.size() - 1; i >= 0; i--) {
             String raw = lines.get(i);
-            Matcher matcher = SIGNATURE.matcher(raw);
-            if (matcher.matches()) {
-                return new Signature(TextNormalizer.clean(raw), TextNormalizer.clean(matcher.group(1)),
-                        TextNormalizer.clean(matcher.group(2)));
+            Signature signature = signatureOf(raw);
+            if (signature != null) {
+                return signature;
             }
         }
         return null;
+    }
+
+    /**
+     * «position⇥name»: the position contains «директор» and is separated from the name by tabs or two or more
+     * spaces; the first separator after «директор» splits the line. One pass over the line: the regular
+     * expression this replaces backtracked in cubic time on a long run of spaces (a crafted order hung an import
+     * worker for good).
+     */
+    static Signature signatureOf(String raw) {
+        int director = raw.indexOf(DIRECTOR);
+        if (director < 0 || raw.chars().anyMatch(OrderDocxParser::isLineTerminator)) {
+            return null;
+        }
+        for (int i = director + DIRECTOR.length(); i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            boolean separator = c == '\t'
+                    || isAsciiWhitespace(c) && i + 1 < raw.length() && isAsciiWhitespace(raw.charAt(i + 1));
+            if (separator) {
+                int name = i;
+                while (name < raw.length() && isAsciiWhitespace(raw.charAt(name))) {
+                    name++;
+                }
+                if (name == raw.length()) {
+                    return null;
+                }
+                return new Signature(TextNormalizer.clean(raw), TextNormalizer.clean(raw.substring(0, i)),
+                        TextNormalizer.clean(raw.substring(name)));
+            }
+        }
+        return null;
+    }
+
+    /** {@code \s} of java.util.regex without UNICODE_CHARACTER_CLASS. */
+    private static boolean isAsciiWhitespace(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\f' || c == '\r';
+    }
+
+    /** What {@code .} of java.util.regex does not match. */
+    private static boolean isLineTerminator(int c) {
+        return c == '\n' || c == '\r' || c == '\u0085' || c == '\u2028' || c == '\u2029';
     }
 }

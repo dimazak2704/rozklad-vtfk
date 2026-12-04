@@ -222,8 +222,9 @@ export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(
   return (
     <div className={cn('overflow-x-auto overflow-y-hidden rounded-panel border border-default bg-surface lg:overflow-clip', className)}>
       <table className="w-full min-w-[46rem] table-fixed border-separate border-spacing-0">
+        {/* «Розклад: Кренцін», а не «Розклад Кренцін»: імені не відмінюємо, тож двокрапка, як у підписі розділу */}
         <caption className="sr-only">
-          Розклад {schedule.owner.label} на {formatDateRange(schedule.from, schedule.to)}
+          Розклад: {schedule.owner.label} на {formatDateRange(schedule.from, schedule.to)}
           {weekParity ? `, тиждень — ${PARITY_LABEL[weekParity]}` : ''}
         </caption>
         <colgroup>

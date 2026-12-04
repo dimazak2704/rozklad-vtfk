@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { hasStoredSession } from '@/auth/session';
 import { isIsoDate } from '@/lib/date';
-import { bootPrefetchReady, prefetchedUrls } from './boot-prefetch';
+import { bootPrefetchReady, peekPrefetched, prefetchedUrls } from './boot-prefetch';
 import { API_BASE } from './client';
 import { bellsQuery } from './meta';
 import {
@@ -56,13 +56,16 @@ export function queryForPrefetchedUrl(url: string, guest: boolean = !hasStoredSe
  * Кладе в кеш запитів відповіді, які вбудований скрипт старту вже запитав (довідники, дзвінки, розклад, заміни),
  * до першого рендеру. Тоді перша сторінка будується одразу з даними — частинами, не тримаючи потік, — а не
  * перебудовується цілком (синхронно, одним довгим завданням), коли відповіді приходять одна за одною.
- * Помилку запиту покаже сам хук сторінки; тут вона нічого не зупиняє.
+ * Кладемо лише успішні відповіді. Помилку (404 архіву чи невідомого id, збій мережі) лишаємо хуку сторінки: він
+ * забере її сам. Розігрітий запит з помилкою хук при монтуванні запитав би вдруге — і та сама 404 йшла б двічі.
  */
 export async function warmBootQueries(client: QueryClient): Promise<void> {
   await bootPrefetchReady();
-  const tasks = prefetchedUrls()
-    .map((url) => queryForPrefetchedUrl(url))
-    .filter((query): query is WarmQuery => query !== null)
-    .map((query) => client.prefetchQuery(query));
+  const tasks = prefetchedUrls().map(async (url) => {
+    const query = queryForPrefetchedUrl(url);
+    if (!query) return;
+    const response = await peekPrefetched(url)?.response.catch(() => undefined);
+    if (response?.ok) await client.prefetchQuery(query);
+  });
   await Promise.all(tasks);
 }

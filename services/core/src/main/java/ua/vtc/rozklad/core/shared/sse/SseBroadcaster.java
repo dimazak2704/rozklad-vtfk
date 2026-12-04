@@ -35,6 +35,8 @@ import ua.vtc.rozklad.core.shared.time.StandClock;
  * and the client reconnects with a fresh token. Every stream holds a connection through the proxies, so one
  * account may keep {@value #MAX_STREAMS_PER_USER} streams (429 above that) and all together
  * {@value #MAX_STREAMS} (503): one abused staff session cannot take the connections the public site needs.
+ * Streams that a reload or a closed tab left behind do not count: every subscribe probes the account's
+ * streams first, and a write that fails drops the stream.
  */
 @Component
 public class SseBroadcaster {
@@ -72,6 +74,7 @@ public class SseBroadcaster {
     public SseEmitter subscribe(CurrentUser user, Instant tokenExpiresAt) {
         SseEmitter emitter = new SseEmitter(timeout(tokenExpiresAt).toMillis());
         Subscriber subscriber = new Subscriber(UUID.randomUUID(), user.id(), user.roles(), emitter);
+        probeStreamsOf(user.id());
         synchronized (registration) {
             if (subscribers.size() >= MAX_STREAMS) {
                 log.warn("SSE refused for {}: {} streams are open", user.username(), subscribers.size());
@@ -120,6 +123,18 @@ public class SseBroadcaster {
     @Scheduled(fixedRate = HEARTBEAT_MILLIS, initialDelay = HEARTBEAT_MILLIS)
     void heartbeat() {
         broadcast(SseEventTypes.PING, pingPayload());
+    }
+
+    /**
+     * A closed tab is noticed only when a write to its stream fails, and the first write after the close
+     * may still succeed. Probing the account's streams with an SSE comment (clients ignore it) on every
+     * subscribe drops the streams that reloads and closed tabs left, so they do not count towards
+     * {@value #MAX_STREAMS_PER_USER}. Done outside {@link #registration}: a slow write blocks only this account.
+     */
+    private void probeStreamsOf(UUID userId) {
+        subscribers.values().stream()
+                .filter(other -> Objects.equals(other.userId(), userId))
+                .forEach(other -> send(other, SseEmitter.event().comment("")));
     }
 
     private void publish(Predicate<Subscriber> audience, String eventType, Object data) {

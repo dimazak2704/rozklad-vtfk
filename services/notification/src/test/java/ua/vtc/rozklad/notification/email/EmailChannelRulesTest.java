@@ -14,6 +14,7 @@ import ua.vtc.rozklad.notification.config.MailSafetyGuard;
 import ua.vtc.rozklad.notification.config.MailSafetyGuard.Mode;
 import ua.vtc.rozklad.notification.email.EmailRetryPolicy.Decision;
 import ua.vtc.rozklad.notification.support.MailTestProperties;
+import ua.vtc.rozklad.notification.support.MutableClock;
 
 /** Kinds and their defaults, preferences, the retry policy and the development-stand guard. */
 class EmailChannelRulesTest {
@@ -26,15 +27,16 @@ class EmailChannelRulesTest {
     void defaultsFollowTheDesign() {
         assertThat(Arrays.stream(EmailKind.values()).filter(kind -> !kind.defaultOn()))
                 .containsExactlyInAnyOrder(EmailKind.ORDER_TEACHER, EmailKind.ABSENCE_REPORTED,
-                        EmailKind.TEACHER_UNREACHABLE);
+                        EmailKind.ABSENCE_CANCELLED, EmailKind.TEACHER_UNREACHABLE);
         assertThat(Arrays.stream(EmailKind.values()).filter(kind -> !kind.switchable()))
                 .containsExactlyInAnyOrder(EmailKind.SECURITY_TELEGRAM_RELINKED, EmailKind.TEST);
         assertThat(EmailKind.listedFor(EmailAudience.ADMIN)).containsExactly(EmailKind.GENERATION_FINISHED,
                 EmailKind.SUBSTITUTION_DECLINED, EmailKind.SUBSTITUTION_OBJECTION, EmailKind.REQUEST_OVERDUE,
-                EmailKind.ABSENCE_REPORTED, EmailKind.TEACHER_UNREACHABLE, EmailKind.TEACHER_NO_EMAIL);
+                EmailKind.ABSENCE_REPORTED, EmailKind.ABSENCE_CANCELLED, EmailKind.TEACHER_UNREACHABLE,
+                EmailKind.TEACHER_NO_EMAIL);
         assertThat(BOT.listedFor(EmailAudience.ADMIN)).containsExactly(EmailKind.GENERATION_FINISHED,
                 EmailKind.SUBSTITUTION_DECLINED, EmailKind.SUBSTITUTION_OBJECTION, EmailKind.REQUEST_OVERDUE,
-                EmailKind.ABSENCE_REPORTED, EmailKind.TEACHER_UNREACHABLE);
+                EmailKind.ABSENCE_REPORTED, EmailKind.ABSENCE_CANCELLED, EmailKind.TEACHER_UNREACHABLE);
         assertThat(EmailKind.TEST.listed()).isFalse();
         assertThat(EmailKind.SUBSTITUTION_NOTICE.followsChange()).isTrue();
         assertThat(EmailKind.GENERATION_FINISHED.followsChange()).isFalse();
@@ -45,7 +47,7 @@ class EmailChannelRulesTest {
         // the Telegram warning and the security notice about a re-linked chat do not exist without the bot
         assertThat(MAIL_ONLY.listedFor(EmailAudience.ADMIN)).containsExactly(EmailKind.GENERATION_FINISHED,
                 EmailKind.SUBSTITUTION_DECLINED, EmailKind.SUBSTITUTION_OBJECTION, EmailKind.REQUEST_OVERDUE,
-                EmailKind.ABSENCE_REPORTED, EmailKind.TEACHER_NO_EMAIL);
+                EmailKind.ABSENCE_REPORTED, EmailKind.ABSENCE_CANCELLED, EmailKind.TEACHER_NO_EMAIL);
         assertThat(MAIL_ONLY.listedFor(EmailAudience.TEACHER)).doesNotContain(EmailKind.SECURITY_TELEGRAM_RELINKED)
                 .contains(EmailKind.ORDER_TEACHER);
         assertThat(BOT.listedFor(EmailAudience.TEACHER)).contains(EmailKind.SECURITY_TELEGRAM_RELINKED);
@@ -54,6 +56,8 @@ class EmailChannelRulesTest {
                 .filter(kind -> MAIL_ONLY.listed(kind) && !MAIL_ONLY.defaultOn(kind))).isEmpty();
         assertThat(BOT.defaultOn(EmailKind.ORDER_TEACHER)).isFalse();
         assertThat(BOT.defaultOn(EmailKind.ABSENCE_REPORTED)).isFalse();
+        assertThat(BOT.defaultOn(EmailKind.ABSENCE_CANCELLED)).isFalse();
+        assertThat(MAIL_ONLY.defaultOn(EmailKind.ABSENCE_CANCELLED)).isTrue();
 
         EmailPreference preference = EmailPreference.defaults(UUID.randomUUID());
         assertThat(preference.allows(EmailKind.ORDER_TEACHER, MAIL_ONLY)).isTrue();
@@ -96,20 +100,96 @@ class EmailChannelRulesTest {
         assertThat(policy.backoff(10)).isEqualTo(Duration.ofMinutes(30));
 
         MailTransportException timeout = MailTransportException.transientFailure("SMTP недоступний");
-        assertThat(policy.onSendFailure(timeout, 1, NOW)).isEqualTo(new Decision.Retry(NOW.plusSeconds(30)));
-        assertThat(policy.onSendFailure(timeout, 4, NOW)).isInstanceOf(Decision.Fail.class);
+        assertThat(policy.onSendFailure(timeout, 1, 0, NOW)).isEqualTo(new Decision.Retry(NOW.plusSeconds(30)));
+        assertThat(policy.onSendFailure(timeout, 4, 0, NOW)).isInstanceOf(Decision.Fail.class);
         MailTransportException unknownUser = new MailTransportException("Сервер відхилив адресата: 550 User unknown",
                 true, false, 550, null);
-        assertThat(policy.onSendFailure(unknownUser, 1, NOW)).isInstanceOf(Decision.Fail.class);
+        assertThat(policy.onSendFailure(unknownUser, 1, 0, NOW)).isInstanceOf(Decision.Fail.class);
         MailTransportException login = new MailTransportException("логін", false, true, 535, null);
-        assertThat(policy.onSendFailure(login, 1, NOW)).isInstanceOf(Decision.Retry.class);
+        assertThat(policy.onSendFailure(login, 1, 1, NOW)).isInstanceOf(Decision.Retry.class);
+    }
+
+    @Test
+    void aConfigurationProblemWaitsForTheFixInsteadOfFailing() {
+        EmailRetryPolicy policy = new EmailRetryPolicy(MailTestProperties.of()); // 6 attempts, at most 30 min apart
+        MailTransportException timeout = MailTransportException.transientFailure("SMTP недоступний");
+        MailTransportException login = new MailTransportException("логін", false, true, 535, null);
+        MailTransportException sender = new MailTransportException("MAIL_FROM", false, true, 553, null);
+
+        assertThat(policy.onSendFailure(timeout, 6, 0, NOW)).isInstanceOf(Decision.Fail.class);
+        // waiting for the fix spends no attempt; the delay follows the channel's consecutive config failures
+        assertThat(policy.onSendFailure(login, 1, 1, NOW)).isEqualTo(new Decision.Retry(NOW.plusSeconds(30), false));
+        assertThat(policy.onSendFailure(login, 1, 6, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(16)), false));
+        assertThat(policy.onSendFailure(login, 1, 7, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(30)), false));
+        assertThat(policy.onSendFailure(sender, 40, 40, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(30)), false));
+        // a refused recipient still fails at once
+        assertThat(policy.onSendFailure(new MailTransportException("550", true, false, 550, null), 1, 0, NOW))
+                .isInstanceOf(Decision.Fail.class);
+    }
+
+    @Test
+    void whileTheConfigurationIsWrongOneLetterAtATimeTriesTheServer() {
+        MutableClock time = new MutableClock();
+        MailChannel channel = new MailChannel(MailTestProperties.of("host", "mailpit", "from", "rozklad@vtc.vn.ua"),
+                MailTestProperties.urls("http://localhost:8088"), time);
+        Duration probeTime = Duration.ofMinutes(2);
+        assertThat(channel.awaitConfigFix(probeTime)).isEmpty();
+        assertThat(channel.recordFailure("SMTP недоступний: timeout", false)).isZero();
+        assertThat(channel.awaitConfigFix(probeTime)).as("a passing failure holds nobody").isEmpty();
+
+        assertThat(channel.recordFailure("логін", true)).isEqualTo(1);
+        assertThat(channel.recordFailure("логін", true)).isEqualTo(2);
+        Instant hold = time.instant().plus(Duration.ofMinutes(1));
+        channel.holdUntil(hold);
+        assertThat(channel.awaitConfigFix(probeTime)).contains(hold);
+
+        // after the hold the first letter is the probe and holds the others until its outcome
+        time.set(hold);
+        assertThat(channel.awaitConfigFix(probeTime)).isEmpty();
+        assertThat(channel.awaitConfigFix(probeTime)).contains(hold.plus(probeTime));
+
+        // the fix works: everybody goes again and the count starts over
+        channel.recordSuccess();
+        assertThat(channel.awaitConfigFix(probeTime)).isEmpty();
+        assertThat(channel.awaitConfigFix(probeTime)).isEmpty();
+        assertThat(channel.recordFailure("логін", true)).isEqualTo(1);
+    }
+
+    @Test
+    void theDispatcherSeesAConfigurationProblemUntilTheNextSuccess() {
+        MutableClock time = new MutableClock();
+        MailChannel channel = new MailChannel(MailTestProperties.of("host", "mailpit", "from", "rozklad@vtc.vn.ua"),
+                MailTestProperties.urls("http://localhost:8088"), time);
+        assertThat(channel.problem()).isNull();
+
+        // a passing failure is reported for 15 minutes
+        channel.recordFailure("SMTP недоступний: timeout", false);
+        time.advance(Duration.ofMinutes(14));
+        assertThat(channel.problem()).isEqualTo("SMTP недоступний: timeout");
+        time.advance(Duration.ofMinutes(2));
+        assertThat(channel.problem()).isNull();
+
+        // a wrong password stays while letters retry every 30 minutes; a timeout in between does not hide it
+        channel.recordFailure("SMTP-сервер не прийняв логін або пароль", true);
+        time.advance(Duration.ofMinutes(20));
+        channel.recordFailure("SMTP недоступний: timeout", false);
+        time.advance(Duration.ofHours(3));
+        assertThat(channel.problem()).isEqualTo("SMTP-сервер не прийняв логін або пароль");
+
+        channel.recordSuccess();
+        assertThat(channel.problem()).isNull();
     }
 
     @Test
     void developmentStandSendsOnlyToALocalCatcher() {
         MailChannelProperties mailpit = MailTestProperties.of("host", "mailpit");
         MailChannelProperties gmail = MailTestProperties.of("host", "smtp.gmail.com");
-        MailChannelProperties gmailOnPurpose = MailTestProperties.of("host", "smtp.gmail.com", "allow-real-smtp", "true");
+        MailChannelProperties gmailOnPurpose = MailTestProperties.of("host", "smtp.gmail.com", "allow-real-smtp", "true",
+                "recipient-allowlist", "owner@gmail.com");
+        MailChannelProperties gmailToAnyone = MailTestProperties.of("host", "smtp.gmail.com", "allow-real-smtp", "true");
 
         assertThat(MailSafetyGuard.check(MailTestProperties.of(), uri("http://localhost:8088")).mode())
                 .isEqualTo(Mode.OFF);
@@ -118,10 +198,31 @@ class EmailChannelRulesTest {
         assertThat(refused.mode()).isEqualTo(Mode.OFF);
         assertThat(refused.problem()).contains("MAIL_ALLOW_REAL_SMTP");
         assertThat(MailSafetyGuard.check(gmailOnPurpose, uri("http://localhost:8088")).mode()).isEqualTo(Mode.SMTP);
+        MailSafetyGuard.Verdict toAnyone = MailSafetyGuard.check(gmailToAnyone, uri("http://localhost:8088"));
+        assertThat(toAnyone.mode()).isEqualTo(Mode.OFF);
+        assertThat(toAnyone.problem()).contains("MAIL_RECIPIENT_ALLOWLIST");
         assertThat(MailSafetyGuard.check(gmail, uri("https://rozklad.vtc.vn.ua")).mode()).isEqualTo(Mode.SMTP);
         MailSafetyGuard.Verdict catcherInProduction = MailSafetyGuard.check(mailpit, uri("https://rozklad.vtc.vn.ua"));
         assertThat(catcherInProduction.mode()).isEqualTo(Mode.DEV_CATCHER);
         assertThat(catcherInProduction.problem()).contains("перехоплювач");
+    }
+
+    @Test
+    void anAllowlistLetsOnlyItsAddressesThrough() {
+        MailChannelProperties open = MailTestProperties.of("host", "mailpit");
+        assertThat(open.restrictsRecipients()).isFalse();
+        assertThat(open.allowsRecipient("anyone@vtc.vn.ua")).isTrue();
+
+        MailChannelProperties listed = MailTestProperties.of("host", "mailpit",
+                "recipient-allowlist", " Owner@Gmail.com , owner+teacher@gmail.com,");
+        assertThat(listed.restrictsRecipients()).isTrue();
+        assertThat(listed.recipientAllowlist()).containsExactly("owner@gmail.com", "owner+teacher@gmail.com");
+        assertThat(listed.allowsRecipient("owner@gmail.com")).isTrue();
+        assertThat(listed.allowsRecipient(" OWNER+teacher@gmail.com")).isTrue();
+        assertThat(listed.allowsRecipient("owner+other@gmail.com")).isFalse();
+        assertThat(listed.allowsRecipient("teacher@vtc.vn.ua")).isFalse();
+        assertThat(listed.allowsRecipient(null)).isFalse();
+        assertThat(listed.toString()).doesNotContain("owner").contains("recipientAllowlist=2");
     }
 
     @Test

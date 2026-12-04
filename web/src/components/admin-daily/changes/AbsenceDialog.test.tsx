@@ -92,3 +92,37 @@ describe('AbsenceDialog: відсутність щойно змінив хтос
     expect(await screen.findByRole('alert')).toHaveTextContent('Цю відсутність уже скасували');
   });
 });
+
+describe('AbsenceDialog: дати', () => {
+  function renderNew() {
+    renderWithProviders(<AbsenceDialog open onOpenChange={() => undefined} date="2026-12-03" semester={null} onSaved={vi.fn()} />);
+  }
+
+  it('показує дати як у розпорядженнях — «03.12.2026», за будь-якої мови браузера', () => {
+    renderNew();
+    expect(screen.getByRole('textbox', { name: /^Від/ })).toHaveValue('03.12.2026');
+    expect(screen.getByRole('textbox', { name: /^По/ })).toHaveValue('03.12.2026');
+  });
+
+  it('«По» тягнеться за «Від», якщо та стала пізніше', async () => {
+    const user = userEvent.setup();
+    renderNew();
+    const from = screen.getByRole('textbox', { name: /^Від/ });
+    await user.clear(from);
+    await user.type(from, '05.12.2026');
+    await user.tab();
+    expect(from).toHaveValue('05.12.2026');
+    expect(screen.getByRole('textbox', { name: /^По/ })).toHaveValue('05.12.2026');
+  });
+
+  it('недописана дата — помилка українською, а не запит з поламаною датою', async () => {
+    const user = userEvent.setup();
+    renderNew();
+    const to = screen.getByRole('textbox', { name: /^По/ });
+    await user.clear(to);
+    await user.type(to, '31.02');
+    await user.tab();
+    await user.click(screen.getByRole('button', { name: 'Додати відсутність' }));
+    expect(await screen.findByText('Вкажіть дату завершення')).toBeInTheDocument();
+  });
+});

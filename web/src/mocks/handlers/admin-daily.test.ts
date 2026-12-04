@@ -21,6 +21,7 @@ import type {
 import { resetMockStores } from '@/mocks/store';
 import { groupNamed, lessonsOn, teacherNamed } from '../fixtures';
 import { setMockTelegram } from '../features';
+import { teacherDayText } from './admin-daily/rules';
 
 /** Понеділок 09.11.2026, 07:40 за Києвом — демо-ранок припадає саме на цей день. */
 const NOW = new Date('2026-11-09T05:40:00Z');
@@ -52,6 +53,16 @@ async function absenceFor(shortName: string): Promise<AbsenceDto> {
     reasonCategory: 'SICK_LEAVE',
   });
 }
+
+describe('пари викладача словами', () => {
+  it('«Сьогодні» лише для сьогоднішньої дати; одна пара — порядковим числом, кілька — через «і»', () => {
+    expect(teacherDayText([], '2026-12-03', '2026-12-02')).toBe('Цього дня пар немає');
+    expect(teacherDayText([], '2026-12-02', '2026-12-02')).toBe('Сьогодні пар немає');
+    expect(teacherDayText([2], '2026-12-03', '2026-12-02')).toBe('Цього дня має 2-гу пару');
+    expect(teacherDayText([3], '2026-12-02', '2026-12-02')).toBe('Сьогодні має 3-тю пару');
+    expect(teacherDayText([2, 4, 8], '2026-12-03', '2026-12-02')).toBe('Цього дня має 2, 4 і 8 пари');
+  });
+});
 
 describe('демо-ранок', () => {
   it('панель рахує відсутніх, пари без рішення, очікування й відмови', async () => {
@@ -242,14 +253,39 @@ describe('варіанти й зміни', () => {
     expect(created.map((c) => [c.kind, c.status])).toEqual([['CANCEL', 'CONFIRMED']]);
   });
 
-  it('«Інший викладач…»: усі активні викладачі зі станом, вільні першими, пошук за прізвищем', async () => {
+  it('«Інший викладач…»: усі активні викладачі зі станом і звʼязком з парою, вільні першими, пошук за прізвищем', async () => {
     const { lesson } = await firstLessonOf('Погосян');
     const all = await api.get<TeacherAvailabilityDto[]>(`/admin/lessons/${lesson.lesson.id}/teacher-availability`);
     expect(all.map((i) => i.teacher.id)).not.toContain(teacherNamed('Погосян').id);
-    const firstBusy = all.findIndex((i) => i.status !== 'FREE');
-    expect(all.slice(firstBusy).some((i) => i.status === 'FREE')).toBe(false);
+    // за звʼязком (група, та сама дисципліна, решта), усередині — вільні першими
+    const rank = { GROUP: 0, SAME_DISCIPLINE: 1, OTHER: 2 } as const;
+    const ranks = all.map((i) => rank[i.relation ?? 'OTHER']);
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+    for (const relation of ['GROUP', 'SAME_DISCIPLINE', 'OTHER'] as const) {
+      const part = all.filter((i) => i.relation === relation);
+      const firstBusy = part.findIndex((i) => i.status !== 'FREE');
+      if (firstBusy >= 0) expect(part.slice(firstBusy).some((i) => i.status === 'FREE')).toBe(false);
+    }
+    expect(all.some((i) => i.relation === 'GROUP')).toBe(true);
+    expect(all.filter((i) => i.relation === 'GROUP').every((i) => (i.groupDisciplines ?? []).length > 0)).toBe(true);
+    expect(all.filter((i) => i.relation !== 'GROUP').every((i) => i.groupDisciplines?.length === 0 && !i.notOfferedReason)).toBe(true);
+    expect(all.filter((i) => i.status !== 'FREE').every((i) => !i.notOfferedReason)).toBe(true);
+    // свої дисципліни, що тримають когорту, — підмножина дисциплін групи; без них — і причина «поза когортою»
+    for (const item of all) {
+      const own = new Set((item.groupDisciplines ?? []).map((d) => d.id));
+      expect(item.cohortDisciplineIds?.every((id) => own.has(id) && id !== lesson.lesson.discipline.id)).toBe(true);
+      if (item.notOfferedReason === 'SUBGROUPS_ONLY' || item.notOfferedReason === 'WHOLE_GROUP_ONLY') expect(item.cohortDisciplineIds).toEqual([]);
+      if (item.status === 'FREE' && item.relation === 'GROUP' && !item.notOfferedReason) expect(item.cohortDisciplineIds?.length).toBeGreaterThan(0);
+    }
+    // вільний викладач групи без причини — саме той, кого пропонують варіанти (мок годин не рахує)
+    const options = await api.get<LessonOptions>(`/admin/lessons/${lesson.lesson.id}/options`);
+    const offered = options.options.filter((o) => o.kind === 'REPLACE_DISCIPLINE').map((o) => o.teacher?.id);
+    const freeOfGroup = all.filter((i) => i.relation === 'GROUP' && i.status === 'FREE' && !i.notOfferedReason).map((i) => i.teacher.id);
+    expect(new Set(freeOfGroup)).toEqual(new Set(offered));
     expect(all.find((i) => i.teacher.id === teacherNamed('Крисак Л.В.').id)?.status).toBe('ABSENT');
     expect(all.filter((i) => i.status === 'BUSY').every((i) => i.detail?.startsWith(`${lesson.lesson.pair} пара, `))).toBe(true);
+    // як core: вільний — з його іншими парами цього дня
+    expect(all.filter((i) => i.status === 'FREE').every((i) => /^(Сьогодні|Цього дня) (пар немає|має .+ пар[уи])$/.test(i.detail ?? ''))).toBe(true);
     const found = await api.get<TeacherAvailabilityDto[]>(`/admin/lessons/${lesson.lesson.id}/teacher-availability`, { q: 'крис' });
     expect(found.map((i) => i.teacher.shortName)).toEqual(expect.arrayContaining(['Крисак Л.В.']));
     expect(found.every((i) => i.teacher.shortName.toLocaleLowerCase('uk').includes('крис'))).toBe(true);

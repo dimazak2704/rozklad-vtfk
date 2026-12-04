@@ -15,11 +15,13 @@ import { AbsenceForm } from './AbsenceForm';
 import { AbsenceList } from './AbsenceList';
 import { awaitingAnswer, changePassed, changeReplaced, changeStatusBadge, changeWhen, deadlineDay, isUnansweredNotice, mostUrgent, REPLY_UNDO_MS } from './change-text';
 import {
+  absentPairsSentence,
   assignmentLessons,
   assignmentPairs,
   assignmentPhrase,
   confirmedAssignments,
   endSentence,
+  isAbsentAt,
   laterRequestSentence,
   lessonPhrase,
   nextDaySentence,
@@ -29,6 +31,7 @@ import {
   requestPhrase,
   withAssignments,
   withRequest,
+  withoutAbsentLessons,
 } from './my-day';
 import { MyNow } from './MyNow';
 import { MyUpcomingChanges } from './MyUpcomingChanges';
@@ -1007,6 +1010,101 @@ describe('MyNow: підтверджена заміна сьогодні', () => 
     expect(pendingRequests(list, today).map((c) => c.id)).toEqual(['old', 'now', 'later']);
     expect(laterRequestSentence(laterRequest()).replace(/\s+/g, ' ')).toBe('Ще чекає вашої відповіді запит на заміну — 3 пара: СТП, 4КІ2, ауд. 14.');
     expect(requestPhrase(laterRequest()).replace(/\s+/g, ' ')).toBe('запит на заміну: СТП, 4КІ2, ауд. 14 — чекає вашої відповіді');
+  });
+});
+
+describe('MyNow: моя відсутність сьогодні', () => {
+  const today = '2026-11-20';
+  const bells: BellSlotDto[] = [
+    { pair: 1, startsAt: '08:30', endsAt: '09:30' },
+    { pair: 2, startsAt: '09:40', endsAt: '10:40' },
+    { pair: 3, startsAt: '11:00', endsAt: '12:00' },
+  ];
+  const lesson = (pair: number, startsAt: string, endsAt: string): LessonView =>
+    ({
+      id: `l${pair}`,
+      pair,
+      startsAt,
+      endsAt,
+      kind: 'REGULAR',
+      subgroup: 0,
+      changeId: null,
+      original: null,
+      reasonText: null,
+      online: false,
+      discipline: { id: 'd', shortName: 'НДЕКС', name: 'НДЕКС' },
+      teacher: { id: krentsin.id, shortName: 'Кренцін', displayName: 'Кренцін' },
+      room: { id: 'r', name: '301' },
+      group: { id: 'g', code: '4КІ3', course: 4 },
+    }) as LessonView;
+  const friday = (lessons: LessonView[]) =>
+    ({ date: today, weekday: 5, weekdayLabel: 'ПЯТНИЦЯ', parity: 'DENOMINATOR', studyDay: true, note: null, lessons }) as unknown as DayDto;
+  const absence = (pairs: number[] | null, status: 'ACTIVE' | 'CANCELLED' = 'ACTIVE') => ({
+    id: 'a',
+    teacher: { id: krentsin.id, shortName: 'Кренцін', displayName: 'Кренцін' },
+    dateFrom: today,
+    dateTo: today,
+    pairs,
+    reasonCategory: 'SICK_LEAVE',
+    comment: null,
+    source: 'ADMIN',
+    status,
+    createdBy: 'admin',
+    createdAt: '2026-11-19T10:00:00Z',
+    version: 0,
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    // пʼятниця, 08:00 за Києвом — до першої пари
+    vi.setSystemTime(new Date('2026-11-20T06:00:00Z'));
+    server.use(http.get(apiPath('/me/changes'), () => Response.json([])));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('увесь день відсутній — не «Перша пара о 11:00», а «Сьогодні ви відсутні» і хто вирішує пару', async () => {
+    server.use(http.get(apiPath('/me/absences'), () => Response.json([absence(null)])));
+    renderWithProviders(<MyNow teacherId={krentsin.id} today={today} days={[friday([lesson(3, '11:00', '12:00')])]} bells={bells} />);
+    expect(await screen.findByText('Сьогодні ви відсутні')).toBeInTheDocument();
+    expect(screen.getByText(/^Що буде з вашою парою, вирішить диспетчер\./)).toBeInTheDocument();
+    expect(screen.queryByText(/У вас/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/11:00/)).not.toBeInTheDocument();
+  });
+
+  it('відсутній лише на 3 парі — відлік веде до 2-ї, а речення каже про 3-тю', async () => {
+    server.use(http.get(apiPath('/me/absences'), () => Response.json([absence([3])])));
+    const day = friday([lesson(2, '09:40', '10:40'), { ...lesson(3, '11:00', '12:00'), id: 'l3', group: { id: 'g2', code: '4КІ1', course: 4 } }]);
+    renderWithProviders(<MyNow teacherId={krentsin.id} today={today} days={[day]} bells={bells} />);
+    expect(
+      await screen.findByText((_, element) =>
+        element?.tagName === 'P' && (element.textContent ?? '').replace(/\s+/g, ' ') === 'У вас НДЕКС, 4КІ3, ауд. 301. На 3 парі ви відсутні — що з нею буде, вирішить диспетчер.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/4КІ1/)).not.toBeInTheDocument();
+  });
+
+  it('скасована відсутність не рахується — пара лишається моєю', async () => {
+    server.use(http.get(apiPath('/me/absences'), () => Response.json([absence(null, 'CANCELLED')])));
+    renderWithProviders(<MyNow teacherId={krentsin.id} today={today} days={[friday([lesson(3, '11:00', '12:00')])]} bells={bells} />);
+    expect(await screen.findByText('НДЕКС, 4КІ3, ауд. 301')).toBeInTheDocument();
+    expect(screen.queryByText('Сьогодні ви відсутні')).not.toBeInTheDocument();
+  });
+
+  it('відсутності не завантажились — «зараз» як раніше, без вигаданої відсутності', async () => {
+    server.use(http.get(apiPath('/me/absences'), () => problem({ status: 503, detail: 'Сервіс недоступний' })));
+    renderWithProviders(<MyNow teacherId={krentsin.id} today={today} days={[friday([lesson(3, '11:00', '12:00')])]} bells={bells} />);
+    expect(await screen.findByText('НДЕКС, 4КІ3, ауд. 301')).toBeInTheDocument();
+    expect(screen.queryByText(/відсутні/)).not.toBeInTheDocument();
+  });
+
+  it('речення про пари, долю яких вирішить диспетчер', () => {
+    expect(absentPairsSentence([3])).toBe('На 3\u00a0парі ви відсутні — що з нею буде, вирішить диспетчер.');
+    expect(absentPairsSentence([3, 1, 2, 3])).toBe('На 1, 2 і 3\u00a0парах ви відсутні — що з ними буде, вирішить диспетчер.');
+    const days = [friday([lesson(2, '09:40', '10:40'), { ...lesson(3, '11:00', '12:00'), teacher: { id: 'other' } } as LessonView])];
+    // чужу пару не чіпаємо, навіть коли номер збігається
+    expect(withoutAbsentLessons(days, [absence(null)], krentsin.id)[0]!.lessons.map((l) => l.pair)).toEqual([3]);
+    expect(isAbsentAt([absence([2])], today, 3)).toBe(false);
+    expect(isAbsentAt([absence([2])], '2026-11-21', 2)).toBe(false);
   });
 });
 

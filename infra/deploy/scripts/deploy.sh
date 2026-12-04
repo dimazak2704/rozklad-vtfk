@@ -11,7 +11,11 @@
 # the ones the last deploy recorded in infra/deploy/.env.images, else localhost/rozklad:prod (built
 # here). A registry prefix (ghcr.io/<user>/rozklad) means pulling. The images it starts are recorded
 # in .env.images, so compose.sh and restore-db.sh keep using them. After the stack is healthy (auth is
-# ready only once an admin can sign in) it reloads Caddy and runs smoke checks. docs/DEPLOY.md
+# ready only once an admin can sign in) it reloads Caddy and runs smoke checks. A failed check (or
+# reload) leaves the new stack running but makes the script exit non-zero after the summary, so the
+# GitHub deploy job fails; DEPLOY_SMOKE_STRICT=0 (environment or .env) makes them warnings again. A
+# certificate still pending (the HTTPS checks are then skipped) and the rate-limit probe only warn.
+# docs/DEPLOY.md
 set -Eeuo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,6 +41,14 @@ while (($#)); do
 done
 
 app_services=(auth core scheduler importer notification gateway web)
+# checks after the start that failed; the stack keeps running, the exit code reports them
+failed_checks=()
+
+# failed NAME MESSAGE: a warning now, a non-zero exit at the end
+failed() {
+  failed_checks+=("$1")
+  warn "$2"
+}
 
 version_ge() { [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" == "$2" ]]; }
 
@@ -148,7 +160,7 @@ reload_caddy() {
     ok "Caddy        configuration reloaded from infra/deploy/caddy/Caddyfile"
   else
     printf '%s\n' "$out" >&2
-    warn "caddy reload failed, Caddy keeps the previous configuration. Check the file with:
+    failed "caddy reload" "caddy reload failed, Caddy keeps the previous configuration. Check the file with:
      infra/deploy/scripts/compose.sh exec caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile"
   fi
 }
@@ -157,20 +169,32 @@ reload_caddy() {
 probe() { curl -sS --max-time 20 --resolve "$1:443:127.0.0.1" "${@:3}" "https://$1$2"; }
 
 smoke_checks() {
-  local domain status headers discovery location rate burst count limited
+  local domain status headers discovery location rate burst count limited handshake=0
   domain=$(env_get DOMAIN)
   log "Smoke checks through Caddy"
+
+  # Without a certificate Caddy fails the TLS handshake itself, even for -k (curl exit 35): nothing
+  # behind it can be checked yet, and that is not a broken stack. Caddy keeps retrying by itself.
+  probe "$domain" / -k -o /dev/null 2>/dev/null || handshake=$?
+  if ((handshake == 35)); then
+    warn "no TLS certificate for $domain yet (the TLS handshake fails), so the HTTPS checks are skipped.
+     DNS of $domain must point to this server and ports 80/443 must be open in the cloud firewall;
+     Caddy retries by itself. See: compose.sh logs caddy | grep -iE 'error|challenge'
+     Run deploy.sh again once the certificate is there to run the checks (docs/DEPLOY.md, section 14)."
+    acme_ca_warning
+    return 0
+  fi
 
   status=$(probe "$domain" / -k -o /dev/null -w '%{http_code}' 2>/dev/null || true)
   if [[ $status == 200 ]]; then
     ok "SPA          https://$domain/ -> 200"
   else
-    warn "SPA https://$domain/ -> ${status:-no answer}; see: compose.sh logs caddy web"
+    failed SPA "SPA https://$domain/ -> ${status:-no answer}; see: compose.sh logs caddy web"
   fi
 
   # the gateway puts X-Request-Id on every response: its presence proves Caddy -> gateway works
   headers=$(probe "$domain" /api/public/deploy-check -k -D - -o /dev/null 2>/dev/null || true)
-  status=$(awk 'NR == 1 {print $2}' <<<"$headers")
+  status=$(awk 'NR == 1 {sub(/\r$/, ""); print $2}' <<<"$headers")
   if grep -qi '^x-request-id:' <<<"$headers" && [[ ${status:-500} -lt 500 ]]; then
     ok "API          https://$domain/api/... reaches the gateway (HTTP $status)"
 
@@ -195,7 +219,7 @@ smoke_checks() {
       fi
     fi
   else
-    warn "API          https://$domain/api/... -> ${status:-no answer}; see: compose.sh logs gateway core"
+    failed API "API          https://$domain/api/... -> ${status:-no answer}; see: compose.sh logs gateway core"
   fi
 
   # the sign-in service: fixed issuer, sign-in redirect on this origin, internal API closed
@@ -203,27 +227,27 @@ smoke_checks() {
   if [[ $discovery == *"\"issuer\":\"https://$domain/auth\""* ]]; then
     ok "Sign-in      issuer https://$domain/auth"
   else
-    warn "discovery at https://$domain/auth does not show the issuer https://$domain/auth; see: compose.sh logs auth web caddy"
+    failed issuer "discovery at https://$domain/auth does not show the issuer https://$domain/auth; see: compose.sh logs auth web caddy"
   fi
   location=$(probe "$domain" "/auth/oauth2/authorize?response_type=code&client_id=rozklad-web&scope=openid&state=smoke&redirect_uri=https%3A%2F%2F$domain%2Flogin%2Fcallback&code_challenge=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU&code_challenge_method=S256" \
     -k -H 'Accept: text/html' -o /dev/null -w '%{redirect_url}' 2>/dev/null || true)
   if [[ $location == "https://$domain/auth/login" ]]; then
     ok "Sign-in      an authorize request without a session goes to https://$domain/auth/login"
   else
-    warn "an authorize request without a session redirects to '${location:-nothing}', expected
+    failed "sign-in redirect" "an authorize request without a session redirects to '${location:-nothing}', expected
      https://$domain/auth/login (forwarded headers of Caddy and the web nginx); see: compose.sh logs auth web"
   fi
   status=$(probe "$domain" /auth/internal/accounts -k -o /dev/null -w '%{http_code}' 2>/dev/null || true)
   if [[ $status == 404 ]]; then
     ok "Sign-in      /auth/internal is closed (404)"
   else
-    warn "https://$domain/auth/internal answered ${status:-nothing}, expected 404 (Caddyfile, auth_routes)"
+    failed "/auth/internal closed" "https://$domain/auth/internal answered ${status:-nothing}, expected 404 (Caddyfile, auth_routes)"
   fi
   status=$(probe "$domain" /api/internal/catalog/snapshot -k -o /dev/null -w '%{http_code}' 2>/dev/null || true)
   if [[ $status == 404 ]]; then
     ok "API          /api/internal is closed (404)"
   else
-    warn "https://$domain/api/internal answered ${status:-nothing}, expected 404 (Caddyfile, api_routes)"
+    failed "/api/internal closed" "https://$domain/api/internal answered ${status:-nothing}, expected 404 (Caddyfile, api_routes)"
   fi
 
   if probe "$domain" / -o /dev/null 2>/dev/null; then
@@ -232,6 +256,10 @@ smoke_checks() {
     warn "the TLS certificate is not trusted (yet). DNS of $domain must point to this server and ports
      80/443 must be open in the cloud firewall; Caddy retries by itself. See: compose.sh logs caddy"
   fi
+  acme_ca_warning
+}
+
+acme_ca_warning() {
   if [[ $(env_get ACME_CA) == *staging* ]]; then
     warn "ACME_CA is the Let's Encrypt staging CA: browsers will not trust the certificates"
   fi
@@ -243,6 +271,9 @@ prune_images() {
   local keep_previous='' old
   docker image prune -f >/dev/null 2>&1 || true
   [[ $mode == pull ]] || return 0
+  # the same commit again (the weekly rebuild): the previous deploy has this tag too, so the rollback
+  # image is the older tag, which must stay
+  [[ $previous_tag != "$tag" ]] || return 0
   if [[ $previous_prefix == "$prefix" ]]; then
     keep_previous=$previous_tag
   fi
@@ -332,3 +363,18 @@ smoke_checks
 compose ps --format 'table {{.Service}}\t{{.Status}}'
 prune_images
 summary
+
+if ((${#failed_checks[@]})); then
+  checks=$(printf '%s, ' "${failed_checks[@]}")
+  printf '\n' >&2
+  if [[ $(env_get DEPLOY_SMOKE_STRICT 1) == 0 ]]; then
+    warn "the new stack is running, but these checks failed: ${checks%, }.
+     DEPLOY_SMOKE_STRICT=0, so the run still succeeds. A failed check can also be a wrong check rather
+     than a broken stack; see the warnings above (docs/DEPLOY.md, section 6)."
+  else
+    die "the new stack is running, but these checks failed: ${checks%, }.
+       See the warnings above; roll back if needed (docs/DEPLOY.md, section 11). A failed check can also
+       be a wrong check rather than a broken stack: DEPLOY_SMOKE_STRICT=0 in .env makes the failed
+       checks warnings (docs/DEPLOY.md, section 6)."
+  fi
+fi

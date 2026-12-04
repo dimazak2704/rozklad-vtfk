@@ -223,6 +223,7 @@ describe('сторінка «Сповіщення» диспетчера', () =>
     // без бота: попередження про викладача, якого не досягне лист, замість «Викладач без Telegram»
     expect(screen.getByRole('switch', { name: 'Викладач не отримає листа' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Нова відсутність' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Відсутність скасовано' })).toBeChecked();
     expect(screen.queryByText('Викладач без Telegram')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: 'Журнал листів' }));

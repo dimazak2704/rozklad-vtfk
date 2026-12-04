@@ -57,6 +57,15 @@ test.describe('публічний розклад', () => {
     // публічна картка показує причину словами, не скороченням із розпорядження
     await expect(details).toContainText(/Причина\s*взаємна заміна/);
     await expect(details).toContainText('СТП · Кренцін');
+    if (!isMobile) {
+      // текст картки не лізе на її праве поле: вміст уміщається в рамку з відступами
+      const overflow = await details.evaluate((card) => {
+        const style = getComputedStyle(card);
+        const inner = card.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+        return Math.max(...[...card.children].map((child) => child.getBoundingClientRect().right)) - inner;
+      });
+      expect(overflow).toBeLessThanOrEqual(0.5);
+    }
   });
 
   test('гість: давній тиждень — в архіві, з переходом до найранішого відкритого', async ({ page }) => {
@@ -106,6 +115,27 @@ test.describe('заміни', () => {
     await expect(group('4КІ1')).toBeVisible();
     await expect(group('1КІ2')).toBeHidden();
     await expect(group('1ТК1')).toBeHidden();
+  });
+
+  test('рядок заміни відкриває ту саму картку пари, що й розклад', async ({ page, isMobile }) => {
+    await open(page, '/changes');
+    const row = page.getByRole('button', { name: /^\d+(-\d+)? пара/ }).first();
+    // на компʼютері — наведенням (як клітинка розкладу), на телефоні — дотиком (шторка знизу)
+    if (isMobile) await row.click();
+    else await row.hover();
+    const card = page.getByRole('dialog', { name: /^Деталі: / });
+    for (const label of ['Веде', 'Де', 'Коли', 'Група']) await expect(card.getByText(label, { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(card).toBeHidden();
+
+    // з клавіатури: фокус на рядку й Enter; «Група» веде на розклад групи цього дня
+    if (!isMobile) {
+      await row.focus();
+      await page.keyboard.press('Enter');
+      await expect(card).toBeVisible();
+      await card.getByRole('link', { name: /розклад групи/ }).click();
+      await expect(page).toHaveURL(/\/g\/[^?]+\?view=day/);
+    }
   });
 
   test('дата без розпорядження — зрозумілий порожній стан', async ({ page }) => {

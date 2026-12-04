@@ -3,15 +3,19 @@ package ua.vtc.rozklad.notification.events;
 import static ua.vtc.rozklad.notification.text.Html.b;
 import static ua.vtc.rozklad.notification.text.Html.escape;
 
+import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.contracts.AbsenceSource;
 import ua.vtc.rozklad.contracts.GenerationStatus;
+import ua.vtc.rozklad.contracts.events.AbsenceCancelled;
 import ua.vtc.rozklad.contracts.events.AbsenceReported;
 import ua.vtc.rozklad.contracts.events.GenerationCompleted;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
@@ -30,13 +34,16 @@ import ua.vtc.rozklad.notification.text.UaDates;
 import ua.vtc.rozklad.notification.text.WebLinks;
 
 /**
- * Service messages for admin chats: new absences and finished timetable generations. The dispatchers' e-mail
- * intents of the same events are written here too (absences only once somebody switched them on).
+ * Service messages for admin chats: new absences, absences a teacher withdrew and finished timetable generations.
+ * The dispatchers' e-mail intents of the same events are written here too (absences only once somebody switched
+ * them on).
  */
 @Service
 public class AdminNotices {
 
     private static final int MAX_ERROR = 300;
+    /** A number of a formatted solver score such as {@code 0hard/-35soft}. */
+    private static final Pattern SCORE_NUMBER = Pattern.compile("[-+]?\\d+(?:\\.\\d+)?");
 
     private final ChatBindings bindings;
     private final Outbox outbox;
@@ -64,6 +71,28 @@ public class AdminNotices {
                 event.eventId(), EmailNotices.eventKey(event.eventId(), "absence"));
     }
 
+    /**
+     * The teacher withdrew an absence (cabinet). Core has already cancelled its changes that are not in a published
+     * order; changes of a published order stay, so the dispatcher checks them. A dispatcher's own cancel is silent.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void onAbsenceCancelled(AbsenceCancelled event) {
+        if (event.cancelledBy() == AbsenceSource.ADMIN) {
+            return;
+        }
+        String teacher = event.teacherName() == null || event.teacherName().isBlank() ? "Викладач" : event.teacherName();
+        String text = "↩️ " + b("Відсутність скасовано") + "\n"
+                + escape(teacher) + " — " + escape(UaDates.range(event.dateFrom(), event.dateTo()))
+                + " (" + pairs(event.pairs()) + ")"
+                + "\nСкасовано через: " + source(event.cancelledBy())
+                + "\n" + MailTexts.ABSENCE_CANCELLED_CHANGES
+                + "\n" + MailTexts.ABSENCE_CANCELLED_CHECK + links.adminChanges(event.dateFrom());
+        send(text, DeliveryPurpose.ABSENCE_ADMIN, event.eventId(), "absence-cancelled");
+        mail.toAdmins(EmailKind.ABSENCE_CANCELLED, new AbsenceMail(event.absenceId(), teacher, event.dateFrom(),
+                        event.dateTo(), pairs(event.pairs()), source(event.cancelledBy())), event.absenceId(),
+                event.eventId(), EmailNotices.eventKey(event.eventId(), "absence-cancelled"));
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public void onGenerationCompleted(GenerationCompleted event) {
         String text = switch (event.status()) {
@@ -71,7 +100,7 @@ public class AdminNotices {
                     + "\nЖорсткі порушення: " + Math.abs(event.hardScore())
                     + " · штраф м’яких обмежень: " + Math.abs(event.softScore())
                     + topPenalties(event.analysis())
-                    + "\nПерегляньте результат і застосуйте як чернетку." + links.adminGeneration();
+                    + "\nРезультат уже збережено як чернетку — відкрийте й перегляньте її." + links.adminGeneration();
             case FAILED -> "⚠️ " + b("Генерація розкладу не вдалася")
                     + (event.error() == null || event.error().isBlank() ? "" : "\n" + escape(truncate(event.error())))
                     + links.adminGeneration();
@@ -86,7 +115,7 @@ public class AdminNotices {
         if (text != null) {
             send(text, DeliveryPurpose.GENERATION_ADMIN, event.eventId(), "generation");
             List<Penalty> penalties = MailTexts.topPenalties(event.analysis().stream()
-                    .filter(score -> !Boolean.TRUE.equals(score.bonus()))
+                    .filter(AdminNotices::counted)
                     .map(score -> new Penalty(score.constraint(), score.matchCount()))
                     .toList());
             // зупинена задача з розкладом: core зберіг найкращий варіант, як і розв'язану
@@ -122,9 +151,33 @@ public class AdminNotices {
         };
     }
 
-    private static String topPenalties(List<GenerationCompleted.ConstraintScore> analysis) {
+    /**
+     * Whether a score row is a penalty the run counted: not a reward, and not a rule switched off by a zero weight
+     * («Не враховувати»), which the solver still lists with its matches but a zero score. A row without a score
+     * (older events) counts, as before.
+     */
+    static boolean counted(GenerationCompleted.ConstraintScore score) {
+        if (Boolean.TRUE.equals(score.bonus())) {
+            return false;
+        }
+        if (score.score() == null) {
+            return true;
+        }
+        Matcher numbers = SCORE_NUMBER.matcher(score.score());
+        boolean any = false;
+        while (numbers.find()) {
+            any = true;
+            if (new BigDecimal(numbers.group()).signum() != 0) {
+                return true;
+            }
+        }
+        return !any;
+    }
+
+    static String topPenalties(List<GenerationCompleted.ConstraintScore> analysis) {
         List<GenerationCompleted.ConstraintScore> top = analysis.stream()
                 .filter(score -> score.matchCount() > 0)
+                .filter(AdminNotices::counted)
                 .sorted(Comparator.comparingInt(GenerationCompleted.ConstraintScore::matchCount).reversed())
                 .limit(3)
                 .toList();

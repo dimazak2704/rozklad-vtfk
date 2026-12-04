@@ -30,7 +30,7 @@ spring:
                 exposed-headers: Location,Content-Disposition,X-Request-Id,X-RateLimit-Remaining,X-RateLimit-Replenish-Rate,X-RateLimit-Burst-Capacity
                 allow-credentials: false
                 max-age: 3600
-          # Ліміти за IP (Redis token bucket, ключ — адреса клієнта, у кожного маршруту свій кошик):
+          # Ліміти (Redis token bucket, ключ — sub дійсного токена або адреса клієнта, у кожного маршруту свій кошик):
           # /api/public/** — PUBLIC_*, анонімні документи розпоряджень — DOCUMENTS_*, решта API — щедрий
           # API_* (людина в кабінеті так не клікає, але цикл з чужим або підробленим токеном зупиниться).
           # Лише SSE /api/events/stream без ліміту: одне довге з'єднання на вкладку.
@@ -43,7 +43,7 @@ spring:
               filters:
                 - name: RequestRateLimiter
                   args: &api-rate-limit
-                    key-resolver: "#{@clientAddressKeyResolver}"
+                    key-resolver: "#{@clientKeyResolver}"
                     redis-rate-limiter.replenishRate: ${API_RATE_LIMIT_PER_SECOND:50}
                     redis-rate-limiter.burstCapacity: ${API_RATE_LIMIT_BURST:150}
                     redis-rate-limiter.requestedTokens: 1
@@ -54,7 +54,7 @@ spring:
               filters:
                 - name: RequestRateLimiter
                   args:
-                    key-resolver: "#{@clientAddressKeyResolver}"
+                    key-resolver: "#{@clientKeyResolver}"
                     redis-rate-limiter.replenishRate: ${DOCUMENTS_RATE_LIMIT_PER_SECOND:10}
                     redis-rate-limiter.burstCapacity: ${DOCUMENTS_RATE_LIMIT_BURST:30}
                     redis-rate-limiter.requestedTokens: 1
@@ -86,7 +86,7 @@ spring:
               filters:
                 - name: RequestRateLimiter
                   args:
-                    key-resolver: "#{@clientAddressKeyResolver}"
+                    key-resolver: "#{@clientKeyResolver}"
                     redis-rate-limiter.replenishRate: ${PUBLIC_RATE_LIMIT_PER_SECOND:20}
                     redis-rate-limiter.burstCapacity: ${PUBLIC_RATE_LIMIT_BURST:40}
                     redis-rate-limiter.requestedTokens: 1
@@ -98,6 +98,16 @@ spring:
               filters:
                 - name: RequestRateLimiter
                   args: *api-rate-limit
+
+# Ключ лімітів: sub дійсного токена auth (власний кошик людини, яка ввійшла), інакше IP клієнта.
+# Шлюз нічого не авторизує (це роблять сервіси), лише перевіряє підпис, видавця й aud токена.
+app:
+  rate-limit:
+    jwks-uri: ${AUTH_JWKS_URI:http://localhost:8085/auth/oauth2/jwks}
+    issuer: ${AUTH_ISSUER:http://localhost:8088/auth}
+    audience: ${AUTH_AUDIENCE:rozklad-api}
+    # ключі не перечитуються на кожен невідомий kid: після ротації нові токени до 5 хв рахуються за IP
+    jwks-ttl: ${RATE_LIMIT_JWKS_TTL:5m}
 
 server:
   port: ${SERVER_PORT:8080}

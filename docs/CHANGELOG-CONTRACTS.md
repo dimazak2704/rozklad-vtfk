@@ -790,3 +790,73 @@ The coursework runs without the Telegram bot; the bot code stays for the diploma
 | Letters | Without the bot the hints say «у кабінеті» only (no «або в Telegram»). | The letters must not send people to a bot that is off. |
 | `POST /api/admin/invites` | Optional `email`; the answer adds `email`. The teacher's account gets the address at once: an existing account is updated, otherwise an account with the address, the role TEACHER and no password is created and linked (as a grant by e-mail), and the invite then sets its username and password. 409 `EMAIL_TAKEN` (another account has it), 409 `EMAIL_FROM_GOOGLE` (the account signs in with Google under another address), 422 `INVITE_NOT_FOR_ADMIN` (the teacher's account is an admin's), 400 `errors[email]`. | Accounts created by invite had no address, so they got no letters. Only an admin types the address: it also decides which Google account the first Google sign-in binds. |
 | `PATCH /api/admin/access/{accountId}` | Optional `email` (cannot be cleared); same 409 codes, 400 `errors[email]`. | Gives existing invited teachers an address. |
+
+## Manual teacher list knows the group (02.12.2026, branch feat/decision-context)
+
+«Інший викладач…» listed every active teacher alphabetically (free first) and knew nothing about the group;
+DOMAIN §7 described it as «any free teacher of the same discipline», which the code never filtered by. All changes
+are additive.
+
+| Area | Decision | Why |
+|---|---|---|
+| `GET /api/admin/lessons/{id}/teacher-availability?q=` | Each entry adds `relation: GROUP\|SAME_DISCIPLINE\|OTHER` (from the load of the lesson's semester: GROUP = teaches the lesson's group, for a subgroup lesson its cohort; SAME_DISCIPLINE = otherwise teaches the lesson's discipline; OTHER = the rest), `groupDisciplines: [DisciplineRef]` (what a GROUP teacher teaches the cohort, by short name; `[]` otherwise) and `notOfferedReason: ONLY_THIS_DISCIPLINE\|SUBGROUPS_ONLY\|WHOLE_GROUP_ONLY\|null` (only for a FREE GROUP teacher whom the cohort rule H2 keeps out of the options). Order: relation, then FREE first, then alphabetical (was: FREE first, then alphabetical). | The college covers a pair with the group's own teachers (DOMAIN §7); the dialog can show them first and say why a free one was not proposed. |
+| `teacher-availability`: `cohortDisciplineIds: [Uuid]` | Each entry adds the ids of its `groupDisciplines`, other than the lesson's own, that keep the cohort rule H2 for this lesson (a whole-group lesson: unsplit items; a subgroup lesson: split ones), in the same order; `[]` for SAME_DISCIPLINE and OTHER. Same statements (the load query already reads `splitSubgroups`). | `notOfferedReason` is per teacher; a teacher can teach the cohort one fitting and one cohort-breaking discipline. The dialog defaults only to a fitting one, so a split discipline never silently covers a whole-group pair. |
+| `notOfferedReason` scope | Read from the load only: hours left (H3) are not checked, so `null` does not promise an option. No reason for non-FREE entries: `status`/`detail` already say why. | Hours would need the accounting queries of the options request; the endpoint now issues 10 statements (budget 15). |
+| DOMAIN §7 | The manual path is described as the code does it: every active teacher, grouped by relation, not «any free teacher of the same discipline». | Docs matched neither the code nor the college rule. |
+
+## Teacher's day in words (02.12.2026, branch fix/decision-polish)
+
+The manual list said only «Вільний(а)» while the options panel already knew the teacher's day, and the panel said
+«Сьогодні …» for any date. All changes are additive or change display text only.
+
+| Area | Decision | Why |
+|---|---|---|
+| `teacher-availability`: `detail` for FREE | Was `null`; now the teacher's other pairs that day, from the rows the endpoint already reads (scheduled lessons of the date and open changes; a lesson an open change takes away does not count, an open assignment does): «Цього дня пар немає», «Цього дня має 2-гу пару», «Цього дня має 2, 4 і 8 пари»; «Сьогодні …» when the lesson's date is today (the `Clock` bean, so the stand time too). BUSY and DECLINED are unchanged, other statuses stay `null`. Same 10 statements (budget 15). A client must treat it as display text; an older core sends `null`. | The dispatcher picks a free teacher by how his day looks, as the options panel shows it. |
+| `teacher-availability`: lessons under an open BLOCK | The lessons an open change takes away now include every lesson of the group (cohort) at the pairs an open BLOCK covers, as `OptionsGatherer` already counted them (one shared `FreedLessons`, from rows already read, same statements). Such a teacher is FREE at that pair (was BUSY) and the pair is not named in his day. | The manual list and the options panel must say the same words about one teacher's day (DOMAIN §7). |
+| Options reasons (`reasons[]`) | The day chip and the declined-today cost say «Цього дня …» unless the lesson is today («Сьогодні …»). One pair is an accusative ordinal («має 2-гу пару»), several are joined with «і» («має 2, 4 і 8 пари»; was «має 2 пару», «має 2, 4 пари»). | The text was wrong for any other date and read unnaturally. |
+
+## Absence withdrawn by the teacher (03.12.2026, branch feat/absence-cancelled-letter)
+
+Cancelling an absence was silent outside the SSE `absence.updated`, so a dispatcher who had already planned
+substitutions did not learn that the teacher withdrew it. All changes are additive.
+
+| Area | Decision | Why |
+|---|---|---|
+| Event `absence.cancelled` (core → notification, `AbsenceCancelled`) | `absenceId, teacherId, teacherName, dateFrom, dateTo, pairs` (`null` = whole day), `cancelledBy: AbsenceSource` (WEB = the teacher in the cabinet, ADMIN = the dispatcher; there is no bot path to cancel). Published through the outbox (`EventExternalizationConfig.OUTBOUND`) only on a real active → cancelled transition; cancelling an already cancelled absence publishes nothing. No reason or comment. Bound to `notification.q.events`. | Same shape as `absence.reported`; reasons stay private (DOMAIN §7). |
+| Notification: admin chats | `cancelledBy` WEB → «↩️ Відсутність скасовано / {викладач} — {дати} ({пари}) / Скасовано через: кабінет викладача / Якщо для цієї відсутності вже були зміни, яких ще немає в опублікованому розпорядженні, їх скасовано автоматично. / Якщо якісь зміни вже були в опублікованому розпорядженні, вони лишилися: перевірте їх на сторінці змін і за потреби внесіть доповнення.» + link; purpose `ABSENCE_ADMIN` (no migration). ADMIN → nothing. | Core cancels the open and declined changes of the absence (`cancelForAbsence`); APPLIED changes stay in the published order. The event does not say whether any APPLIED change exists (usually none: a teacher withdraws only a future absence), so the second sentence is conditional. |
+| E-mail kind `ABSENCE_CANCELLED` | Dispatchers, model `AbsenceMail` (`source` = who cancelled), defaults like `ABSENCE_REPORTED`: off with the bot, **on without it**. Label «Відсутність скасовано». Dedup key `{eventId}:mail:absence-cancelled`. `GET /api/notify/email/me` lists it for ADMIN. | The coursework's push channel is e-mail. |
+| SPA | `EmailKind` adds `ABSENCE_CANCELLED` (settings label «Відсутність скасовано»); the Telegram delivery log calls `ABSENCE_ADMIN` «Відсутність викладача» (was «Нова відсутність»), since it now covers withdrawn absences too. | No raw enum name in the UI. |
+
+## Generator and import QA (04.12.2026, branch fix/generator-import-qa)
+
+All changes are additive.
+
+| Area | Decision | Why |
+|---|---|---|
+| `POST /api/admin/generation/jobs` `fromScratch?` | `true` = no base version: the scope's units come from the load alone (no warm start, no base pins or streams, no base teacher), groups outside the scope stay pinned as in the published version, the job's `baseVersionId` is null and `params.fromScratch = true`. With `baseVersionId` → 422 `GENERATION_BASE_VERSION_MISMATCH`. Absent/false keeps «absent `baseVersionId` = the published version». The web sends it for «Без базової — з навантаження». | The web used `baseVersionId: null` for «без базової», which core read as «the published one»: a from-scratch run could not be started while a version was published, and the history said «від «…»». |
+| Generation outcome vs version diff | One matching rule (`SlotMatching`) for interchangeable lessons (same group, subgroup, discipline, teacher): same slot first, then the minimal total distance (day 20, pair 2, week 1, room 1). `GenerationOutcome` pairs base places with draft places per identity instead of each unit with its own start; `VersionDiffCalculator` uses the same pairing instead of «nearest first». Field meanings are unchanged. | Stand: outcome 61/4/3 vs diff 61/5/2 for one draft (a swap of two identical СТП units, and a greedy diff pairing of two МтаМ lessons). |
+| Import `ReportRow.mappable?` | `false` on entity-typed rows of parse remarks (`issues`) and readiness (`review`): spellings merged or corrected while parsing, notes. They never `needsDecision`. Absent on matching rows. Old stored reports get it when the report is rebuilt. | The web offered 21 such rows as «Створимо нового…» and `PUT …/mappings` refused all of them with 400. |
+| Import `summary.nothingToApply?` | `true` when the academic calendar's last core dry-run (`draft.check`) creates, updates and deletes nothing and moves no lesson or group semester; absent otherwise and for other kinds. In the list too (no draft there). | The list said «Готово до застосування» while the job said «Змін немає». |
+| `ReportRow.raw` / `location` | Documented as optional (they were already omitted when null). | Contract and TS type said required. |
+| Program title | The «no title» remark is one row of type DISCIPLINE: INFO «…її прочитав ШІ…» when the AI found the name, INFO from readiness when the file name matched the catalog, none when the matching ERROR already explains it (was WARN HOURS plus the ERROR). | Wrong type and a duplicate. |
+
+## Calendar bounds of the public changes page (04.12.2026, branch feat/changes-date-bounds)
+
+| Area | Decision | Why |
+|---|---|---|
+| `GET /api/public/changes` (additive) | `publishedFrom`, `publishedUntil`: the earliest and the latest date that has a PUBLISHED order (main or amendment, any semester); both `null` when nothing is published. Same for visitors and staff; two `min`/`max` queries on `order_document`. An older core omits them. | The SPA calendar offered any date (weeks ahead, months back for staff), though no changes can exist outside the published orders. It now disables days before `publishedFrom` (for a visitor also before `publicHistoryFrom`) and after `publishedUntil`; today and the next study day stay open, and → stops at the last one. |
+
+## Security audit fixes (04.12.2026, branch fix/security-audit)
+
+| Area | Decision | Why |
+|---|---|---|
+| `POST /api/admin/invites` | New 422 `TEACHER_HAS_ACCOUNT` (the teacher's account is enabled and signs in with a password or Google; not for an ADMIN account, which keeps `INVITE_NOT_FOR_ADMIN`) and 422 `INVITE_NOT_FOR_DEMO` (a demo account). | Accepting an invite sets the password of the linked account; an invite lives a week and is easily forwarded. A forgotten password goes through the 24-hour password link of «Доступи». |
+| `POST /api/public/invites/{token}/accept` | The same two 422 codes when the account became usable (or is a demo account) after the invite was created; the 409 for a username that does not match the linked account no longer names that username. | An older invite must not reset the password of an account in use, and must not tell its holder the username. |
+| `password-rejected.reason` (auth `POST /auth/api/account/password`, core invite accept) | Values unchanged; `same-as-username` / `same-as-email` now mean "contains" (names of 4+ characters; the e-mail's local part), and `too-common` also covers passwords whose letters spell only a word of the college or the site. | Passwords such as `Krentsin2026!` or `Rozklad-2026!` passed the exact-match rules. |
+| `POST /api/import/jobs` | 413 `payload-too-large` also for a ZIP package (XLSX, DOCX) whose entries unpack to more than 100 MB, or with ZIP64 sizes; a single entry over 16 MB fails the parse (`ImportParseException`). | A small upload could expand to gigabytes in Apache POI (heap exhaustion). |
+| auth env (additive) | `AUTH_LOCKOUT_SHARED_NETWORKS` (CIDRs; default empty), `AUTH_PASSWORD_CHECK_CONCURRENCY` (4), `AUTH_DB_STATEMENT_TIMEOUT` (5s). Column `login_attempt.browser_hash` (V1_105). | Lockout per browser behind the college NAT; bounded BCrypt work; no query runs unbounded. |
+| gateway env (additive) | `AUTH_JWKS_URI`, `AUTH_ISSUER`, `AUTH_AUDIENCE`, `RATE_LIMIT_JWKS_TTL` (5m). The rate-limit key is `sub:<subject>` of a valid token, otherwise `ip:<address>`. | Signed-in staff are not locked out by an anonymous flood from the same address. |
+| Redis | core and importer no longer connect to Redis (nothing used it); in production only notification and the gateway get `REDIS_PASSWORD`. | Least privilege: a parser exploit in the importer cannot reach the gateway's buckets. |
+| web container | Listens on 8080 (image `nginxinc/nginx-unprivileged`, user nginx); `WEB_CONTAINER_PORT` defaults to 8080 and Caddy's `WEB_UPSTREAM` to `web:8080`. The dev stand still publishes 8088; an old `rozklad/web` image (port 80) needs a rebuild. | No root nginx master and no added capabilities in the container that faces the internet. |
+| Edge paths | Caddy also answers 404 to `/api/admin/import` and `/api/admin/import/*`; the web nginx answers 404 to `/auth/internal` without a slash and in any letter case. | Each internal path is closed by two layers, not one. |
+

@@ -88,7 +88,8 @@ class ProgramStructureExtractorTest {
         assertThat(hours.credit()).isTrue();
         assertThat(result.semester()).isNull();
         assertThat(result.disciplineName()).isNull();
-        assertThat(issues.rows()).extracting(ReportRow::message).anyMatch(message -> message.contains("назви дисципліни"));
+        // stand: the missing title came twice, as WARN HOURS here and as ERROR DISCIPLINE of matching
+        assertThat(issues.rows()).extracting(ReportRow::message).noneMatch(message -> message.contains("назви дисципліни"));
     }
 
     @Test

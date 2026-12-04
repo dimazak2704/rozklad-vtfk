@@ -57,6 +57,10 @@ export const EMAIL_KIND_TEXT: Record<EmailKind, EmailKindText> = {
     label: 'Нова відсутність',
     description: 'Про кожну відсутність, яку повідомив викладач чи диспетчер (причини в листі немає).',
   },
+  ABSENCE_CANCELLED: {
+    label: 'Відсутність скасовано',
+    description: 'Коли викладач сам скасував свою відсутність: що сталося з її замінами і що перевірити.',
+  },
   TEACHER_UNREACHABLE: {
     label: 'Викладач без Telegram',
     description: 'Коли викладачу із заміною бот не може написати і його треба повідомити самому.',

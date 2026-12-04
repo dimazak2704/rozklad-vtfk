@@ -1,10 +1,8 @@
 import { CircleCheck, CircleStop, CircleX, FileDiff, FolderOpen, Hourglass, LoaderCircle, RotateCcw, TriangleAlert } from 'lucide-react';
-import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { isJobActive, jobHardScore, normalizeWeights, parseScore, solvedWithConflicts } from '@/api/generation';
 import type { GenerationJobDto, Uuid } from '@/api/types';
 import { Button, buttonClass, Panel, StatusDot } from '@/components/ui';
-import { nowMs } from '@/lib/clock';
 import { formatInstant } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
 import { Disclosure } from './Disclosure';
@@ -12,14 +10,13 @@ import {
   AUTO_STOP_SENTENCE,
   comparisonRows,
   ignoredWeights,
-  elapsedSeconds,
   formatSeconds,
   groupComparison,
   jobHasParams,
   jobPrioritiesText,
   jobScopeText,
   jobStatusTitle,
-  liveElapsedSeconds,
+  shownElapsedSeconds,
   outcomeDraftSentence,
   outcomeSentence,
   stopReasonSentence,
@@ -29,6 +26,7 @@ import {
 import { changedPriorities } from './priorities';
 import { ConstraintAnalysis, GroupComparison, MetricsComparison } from './ResultSummary';
 import { ScoreCharts } from './ScoreCharts';
+import { useTickingNow } from './useTickingNow';
 
 interface JobPanelProps {
   job: GenerationJobDto;
@@ -45,17 +43,6 @@ interface JobPanelProps {
 }
 
 const HARD_FORMS = ['жорстке порушення', 'жорсткі порушення', 'жорстких порушень'] as const;
-
-/** Секундний такт, поки задача йде: «Минуло» рахує й тоді, коли нових точок прогресу немає. */
-function useTickingNow(enabled: boolean): number {
-  const [now, setNow] = useState(nowMs);
-  useEffect(() => {
-    if (!enabled) return undefined;
-    const timer = setInterval(() => setNow(nowMs()), 1000);
-    return () => clearInterval(timer);
-  }, [enabled]);
-  return now;
-}
 
 /** Підсумок одним реченням замість трьох плиток: скільки тривало і що вийшло. */
 function resultSentence(job: GenerationJobDto, elapsed: number): string {
@@ -78,13 +65,13 @@ export function JobPanel({ job, publishedId, base, cancelling, onCancel, onUsePa
   const active = isJobActive(job.status);
   const limit = job.timeLimitSeconds;
   const now = useTickingNow(job.status === 'RUNNING');
-  const elapsed = job.status === 'RUNNING' ? liveElapsedSeconds(job, now) : elapsedSeconds(job);
+  const elapsed = shownElapsedSeconds(job, now);
   const stopping = active && Boolean(job.stopRequested);
   const reason = stopReasonSentence(job);
   const rows = comparisonRows(job, base);
   const groups = groupComparison(job, base);
   const outcome = job.status === 'SOLVED' ? outcomeSentence(job.outcome) : null;
-  const draftRest = job.status === 'SOLVED' ? outcomeDraftSentence(job.outcome) : null;
+  const draftRest = job.status === 'SOLVED' ? outcomeDraftSentence(job.outcome, Boolean(job.baseVersionId)) : null;
   const withConflicts = solvedWithConflicts(job);
   // зупинена вручну — не зелена галочка «Готово»: чернетка є, але генерація не дійшла до кінця сама
   const stopped = stoppedManually(job);

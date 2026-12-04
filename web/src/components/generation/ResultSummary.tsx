@@ -10,6 +10,13 @@ const TIMES_FORMS = ['раз', 'рази', 'разів'] as const;
 const CONSTRAINT_FORMS = ['обмеження', 'обмеження', 'обмежень'] as const;
 
 /**
+ * Що рахує «Що лишилось» — не те саме, що таблиця «Було і стало» / «Що вийшло», хоч назви правил схожі. Таблиця
+ * стоїть поруч (на широкому екрані ліворуч, на вузькому вище), тож посилання нейтральне.
+ */
+const ANALYSIS_UNITS =
+  'Числа тут — скільки разів спрацювало правило (на день викладача чи групи або на пару), а не пари, тож вони можуть не збігатися з таблицею поруч.';
+
+/**
  * Різниця «Стало − Було»: менше — краще (зелене), більше — гірше (червоне). Правило, яке задача не враховувала,
  * не «погіршилось» — його різниця нейтральна.
  */
@@ -106,6 +113,11 @@ export function ConstraintAnalysis({
         <h3 id="analysis-title" className="text-heading font-bold text-primary">
           Що лишилось
         </h3>
+        {/* розвʼязувач рахує спрацювання правила (день викладача чи групи, пару), а «Було і стало» — пари й дні:
+            без пояснення ті самі назви з різними числами виглядають як суперечність */}
+        {remaining.length > 0 || notCounted.length > 0 ? (
+          <p className="text-caption text-muted">{ANALYSIS_UNITS}</p>
+        ) : null}
         {remaining.length === 0 ? (
           <p className="text-ui text-secondary">{scoped ? 'У вибраних групах жодне обмеження не порушене.' : 'Жодне обмеження не порушене.'}</p>
         ) : (
@@ -171,8 +183,8 @@ export function ConstraintAnalysis({
   );
 }
 
-/** «4 → 2» з кольором напрямку; невідоме «Було» — лише «Стало». */
-function BeforeAfter({ before, after }: { before: number | null; after: number | null }) {
+/** «4 → 2» з кольором напрямку; невідоме «Було» — лише «Стало». Правило, яке не враховувалось, — без кольору. */
+function BeforeAfter({ before, after, neutral = false }: { before: number | null; after: number | null; neutral?: boolean }) {
   if (after === null) return <span className="text-muted">—</span>;
   if (before === null || before === after) {
     return <span className={cn(before === null ? 'text-primary' : 'text-secondary')}>{after}</span>;
@@ -184,7 +196,9 @@ function BeforeAfter({ before, after }: { before: number | null; after: number |
         →
       </span>
       <span className="sr-only">стало</span>
-      <span className={cn('font-semibold', after < before ? 'text-add' : 'text-danger')}>{after}</span>
+      <span data-tone={neutral ? 'neutral' : after < before ? 'better' : 'worse'} className={cn('font-semibold', neutral ? 'text-secondary' : after < before ? 'text-add' : 'text-danger')}>
+        {after}
+      </span>
     </span>
   );
 }
@@ -196,6 +210,8 @@ const OPEN_GROUP_ROWS = 12;
 export function GroupComparison({ rows }: { rows: readonly GroupComparisonRow[] }) {
   if (rows.length === 0) return null;
   const hasMoved = rows.some((row) => row.moved !== null);
+  // правило задачі з «Не враховувати» — однакове для всіх груп
+  const ignoredKeys = new Set(rows[0]?.cells.filter((cell) => cell.ignored).map((cell) => cell.key));
   const table = (
     // relative: абсолютні sr-only підписи («стало», різниця) лишаються всередині прокрутки, інакше на 375 px
     // сторінка прокручується вбік
@@ -210,6 +226,7 @@ export function GroupComparison({ rows }: { rows: readonly GroupComparisonRow[] 
             {GROUP_COLUMNS.map((column) => (
               <th key={column.key} scope="col" className="border-b border-separator px-2 py-1.5 text-end font-[650]">
                 {column.label}
+                {ignoredKeys.has(column.key) ? <span className="block font-normal text-muted">не враховувалось</span> : null}
               </th>
             ))}
             {hasMoved ? (
@@ -227,7 +244,7 @@ export function GroupComparison({ rows }: { rows: readonly GroupComparisonRow[] 
               </th>
               {row.cells.map((cell) => (
                 <td key={cell.key} className="border-b border-separator px-2 py-2 text-end figures">
-                  <BeforeAfter before={cell.before} after={cell.after} />
+                  <BeforeAfter before={cell.before} after={cell.after} neutral={cell.ignored} />
                 </td>
               ))}
               {hasMoved ? (
@@ -251,9 +268,12 @@ export function GroupComparison({ rows }: { rows: readonly GroupComparisonRow[] 
           <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-ui">
             {row.cells.map((cell) => (
               <Fragment key={cell.key}>
-                <dt className="text-secondary">{GROUP_COLUMNS.find((column) => column.key === cell.key)?.label}</dt>
+                <dt className="text-secondary">
+                  {GROUP_COLUMNS.find((column) => column.key === cell.key)?.label}
+                  {cell.ignored ? <span className="text-muted"> · не враховувалось</span> : null}
+                </dt>
                 <dd className="text-end figures">
-                  <BeforeAfter before={cell.before} after={cell.after} />
+                  <BeforeAfter before={cell.before} after={cell.after} neutral={cell.ignored} />
                 </dd>
               </Fragment>
             ))}

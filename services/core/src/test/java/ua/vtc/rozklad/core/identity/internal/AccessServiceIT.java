@@ -8,6 +8,7 @@ import static ua.vtc.rozklad.core.catalog.ApiTestSupport.id;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -115,6 +116,19 @@ class AccessServiceIT {
         assertThat(access.list("кренцін", null, null)).extracting(AccessDto::id).containsExactly(granted.id());
         assertThat(access.list(null, "ADMIN", null)).extracting(AccessDto::username).containsExactly("admin");
         assertThat(access.list(null, null, AccessStatus.REVOKED)).isEmpty();
+    }
+
+    /** «Є», «І», «Ї» and «Ґ» are after «Я» in code points; the list follows the Ukrainian alphabet. */
+    @Test
+    void theListFollowsTheUkrainianAlphabet() {
+        for (String name : List.of("Ярошенко Олена", "Єлісєєва Ірина", "Зубко Петро", "Іваненко Ігор",
+                "доступтест Анна", "Ґудзь Марта", "Їжакевич Ольга", "Закушняк Дмитро")) {
+            auth.setDisplayName(auth.grantedByEmail(name.split(" ")[0] + "@vtc.vn.ua", Set.of("TEACHER")), name);
+        }
+
+        assertThat(access.list(null, "TEACHER", null)).extracting(AccessDto::displayName).containsExactly(
+                "Ґудзь Марта", "доступтест Анна", "Єлісєєва Ірина", "Закушняк Дмитро", "Зубко Петро",
+                "Іваненко Ігор", "Їжакевич Ольга", "Ярошенко Олена");
     }
 
     @Test
@@ -309,19 +323,25 @@ class AccessServiceIT {
     }
 
     @Test
-    void anInviteWithAnEmailUpdatesAnExistingAccountAndRefusesATakenAddress() {
-        tx(() -> invites.create(teacher, "admin"));
-        String invite = token(tx(() -> invites.create(teacher, "admin")).url());
-        tx(() -> invites.accept(invite, "krentsin", PASSWORD));
+    void anInviteWithAnEmailUpdatesAnAccountNotYetInUseAndRefusesATakenAddress() {
+        assertThat(tx(() -> invites.create(teacher, "first@vtc.vn.ua", "admin")).email()).isEqualTo("first@vtc.vn.ua");
         UUID accountId = teacherRepository.findById(teacher).orElseThrow().getAccountId();
-        assertThat(auth.user(accountId).orElseThrow().email()).as("an invite without an address").isNull();
+        assertThat(auth.user(accountId).orElseThrow().email()).isEqualTo("first@vtc.vn.ua");
 
+        // the account has no password yet: a new invite may still correct its address
         assertThat(tx(() -> invites.create(teacher, "krentsin@vtc.vn.ua", "admin")).email())
                 .isEqualTo("krentsin@vtc.vn.ua");
         assertThat(auth.user(accountId).orElseThrow().email()).isEqualTo("krentsin@vtc.vn.ua");
 
         auth.grantedByEmail("dispatcher@vtc.vn.ua", Set.of("ADMIN"));
         assertConflict(() -> tx(() -> invites.create(teacher, "dispatcher@vtc.vn.ua", "admin")), "EMAIL_TAKEN");
+
+        // once the teacher signs in with it, invites leave the account alone («Доступи» changes the address)
+        String invite = token(tx(() -> invites.create(teacher, "admin")).url());
+        tx(() -> invites.accept(invite, "krentsin", PASSWORD));
+        assertThatThrownBy(() -> tx(() -> invites.create(teacher, "other@vtc.vn.ua", "admin")))
+                .isInstanceOf(BusinessRuleException.class).extracting("code").isEqualTo("TEACHER_HAS_ACCOUNT");
+        assertThat(auth.user(accountId).orElseThrow().email()).isEqualTo("krentsin@vtc.vn.ua");
     }
 
     @Test

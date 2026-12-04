@@ -1,7 +1,9 @@
 # Deploy: on every push to main (or by hand) run CI, build the images for amd64 and arm64 with
 # buildx, push them to GHCR and roll them out on the VPS over SSH (infra/deploy/scripts/deploy.sh).
 # Once a week it does the same for the current main, so security fixes of the base images (JRE,
-# nginx, Ubuntu/Alpine packages) reach the server even when nobody pushes.
+# nginx, Ubuntu/Alpine packages) reach the server even when nobody pushes. GitHub runs a schedule on
+# the default branch (develop), which is never deployed: the scheduled run only starts this workflow
+# on main (job "weekly") and skips everything else.
 #
 # Inert until configured: without the repository variable DOMAIN only CI runs. Settings
 # (docs/DEPLOY.md, "GitHub Actions"):
@@ -28,8 +30,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The schedule fires on the default branch, not on main: start a run of this workflow on main, which
+  # then rebuilds and deploys like a manual run. A run started with GITHUB_TOKEN by workflow_dispatch
+  # does run (the one exception to "the job token triggers no workflows").
+  weekly:
+    name: Start the weekly rebuild on main
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy.yml --ref main -R "$GITHUB_REPOSITORY"
+
+  # the jobs below skip a scheduled run; jars, images and deploy need config, so they skip with it
   ci:
     name: CI
+    if: github.event_name != 'schedule'
     uses: ./.github/workflows/ci.yml
     # SonarCloud's branch analysis of main; nothing else of the caller's secrets
     secrets:
@@ -37,6 +56,7 @@ jobs:
 
   config:
     name: Deployment settings
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
@@ -69,15 +89,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "25"
           cache: maven
       # tests already ran in the CI job of this workflow
       - run: mvn -B -ntp -DskipTests package
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jars
           path: services/*/target/app.jar
@@ -105,12 +125,12 @@ jobs:
         VITE_OIDC_CLIENT_ID=rozklad-web
         VITE_TELEGRAM_BOT_URL=https://t.me/${{ vars.TELEGRAM_BOT_USERNAME || 'scheduler_vtfk_bot' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # the Java Dockerfiles copy target/app.jar from their directory
       - name: Jars
         if: matrix.service != 'web'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: jars
           path: services

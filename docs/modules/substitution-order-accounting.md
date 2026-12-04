@@ -138,7 +138,11 @@ teacher gets 403 on `/api/me/*`.
   shrinking it cancels its changes that are no longer needed (history «Пара більше не входить у відсутність»,
   `status-changed`), the others stay; a teacher cancels only his own absence (403) and only before it starts
   (422 `ABSENCE_STARTED`); `absence.reported` carries no reason or
-  comment; SSE `absence.created` / `absence.updated` carry `AbsenceDto.Summary` (no reason/comment).
+  comment; a real active → cancelled transition publishes `absence.cancelled` (`cancelledBy` ADMIN from
+  `DELETE /api/admin/absences/{id}`, WEB from `DELETE /api/me/absences/{id}`; cancelling an already cancelled
+  absence again is silent), and notification tells dispatchers only about the teacher's own cancel. Changes in
+  status DRAFT, PENDING_CONFIRMATION, CONFIRMED or DECLINED made for the absence are cancelled; APPLIED ones (in a
+  published order) stay; SSE `absence.created` / `absence.updated` carry `AbsenceDto.Summary` (no reason/comment).
 * **Decision of a lesson** (`LessonDecisions`: affected lessons, dashboard, day plan) — a live change (open or
   applied) wins over declined ones whatever their age, so a declined change asked again is the decision even
   when a newer change of the lesson was declined meanwhile; only a lesson whose changes are all declined needs a
@@ -158,7 +162,9 @@ teacher gets 403 on `/api/me/*`.
   chips and the «recommended» rule are in DOMAIN §7; `RankingFactor` switches single factors off for the offline
   evaluation only.
 * **Day plan**: `DayPlanner` (pure) over the inputs of one `forDay` read.
-* **Manual list**: `TeacherAvailability` (8 statements).
+* **Manual list**: `TeacherAvailability` (10 statements, budget ≤ 15 in `OptionsGatheringIT`): the states at the
+  pair plus one load query (`LoadItemRepository.findTeachingOfGroupOrDiscipline`: teacher rows of the group's items
+  and of the lesson's discipline) and one discipline read give each teacher a `relation` (DOMAIN §7).
 * **Recommendation log**: `RecommendationLog` (change package) ranks the lesson before `POST /changes` and logs
   `substitution.recommendation …` after it succeeded.
 

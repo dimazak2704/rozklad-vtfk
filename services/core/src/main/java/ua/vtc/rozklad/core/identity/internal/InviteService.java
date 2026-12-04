@@ -55,6 +55,8 @@ import ua.vtc.rozklad.core.shared.time.StandClock;
  * username; an account granted by e-mail without a username gets the chosen one. A revoked account
  * (DESIGN D11) is never re-enabled by an invite: the invite is revoked and the answer is 410. An account with
  * the role ADMIN is never changed by an invite (422 {@code INVITE_NOT_FOR_ADMIN}): only a password link does that.
+ * Nor is an account the teacher already signs in with (422 {@code TEACHER_HAS_ACCOUNT}, at creation and at
+ * acceptance) or a demo account (422 {@code INVITE_NOT_FOR_DEMO}).
  */
 @Service
 public class InviteService {
@@ -110,6 +112,7 @@ public class InviteService {
             throw new BusinessRuleException("TEACHER_INACTIVE",
                     "Викладач «%s» неактивний: спершу активуйте його в каталозі.".formatted(teacher.getShortName()));
         }
+        refuseUsableAccount(teacher);
         String accountEmail = email == null ? null : attachEmail(teacher, email, actor);
         Instant now = clock.instant();
         invites.findAllByTeacherIdAndUsedAtIsNullAndRevokedAtIsNull(teacherId).forEach(old -> old.revoke(now));
@@ -165,6 +168,40 @@ public class InviteService {
         teacher.setAccountId(id);
         log.info("Invite for teacher {}: account {} created with an e-mail by {}", teacher.getId(), id, actor);
         return email;
+    }
+
+    /**
+     * An invite lives a week and is easily forwarded, and accepting it sets the password of the linked account. For
+     * an account the teacher already uses (enabled, with a password or Google), that would be a week-long reset link:
+     * refused with 422 {@code TEACHER_HAS_ACCOUNT}; a forgotten password goes through the 24-hour password link of
+     * «Доступи». A demo account is never touched by an invite (422 {@code INVITE_NOT_FOR_DEMO}).
+     */
+    private void refuseUsableAccount(Teacher teacher) {
+        Optional<Account> existing;
+        try {
+            existing = existingAccount(teacher);
+        } catch (IdentityProviderException unavailable) {
+            throw IdentityProblems.identityLookupUnavailable(unavailable);
+        }
+        existing.ifPresent(account -> {
+            if (account.demo()) {
+                throw notForDemo();
+            }
+            if (usable(account) && !account.roles().contains(Roles.ADMIN)) {
+                throw new BusinessRuleException("TEACHER_HAS_ACCOUNT", "Викладач уже має робочий обліковий запис. "
+                        + "Якщо він забув пароль, створіть посилання для пароля в «Доступах»: воно діє добу.");
+            }
+        });
+    }
+
+    /** The teacher can sign in with it today: enabled, and with a password or a Google binding. */
+    private static boolean usable(Account account) {
+        return account.enabled() && (account.hasPassword() || account.googleLinked());
+    }
+
+    private static BusinessRuleException notForDemo() {
+        return new BusinessRuleException("INVITE_NOT_FOR_DEMO", "Це демонстраційний обліковий запис: запрошення "
+                + "його не змінює.");
     }
 
     /** Newest first; optionally of one teacher. */
@@ -392,12 +429,22 @@ public class InviteService {
             throw new BusinessRuleException("INVITE_NOT_FOR_ADMIN", "Це запрошення не може змінити пароль "
                     + "вашого облікового запису. Попросіть адміністратора надіслати посилання для пароля.");
         }
+        if (account.demo()) {
+            throw notForDemo();
+        }
+        if (usable(account)) {
+            // обліковим записом уже користуються (запрошення видали раніше чи доступ відновили іншим шляхом):
+            // запрошення не скидає його пароль. Ім'я облікового запису не називаємо
+            throw new BusinessRuleException("TEACHER_HAS_ACCOUNT", "Це запрошення не підходить до вашого облікового "
+                    + "запису: ним уже користуються. Якщо ви забули пароль, зверніться до адміністратора.");
+        }
         if (account.username() == null) {
             // доступ надали за e-mail у «Доступах»: викладач вибирає ім'я користувача тут
             identityProvider.setUsername(account.id(), username);
         } else if (!account.username().equalsIgnoreCase(username)) {
-            throw new ConflictException(("Для викладача вже є обліковий запис «%s». Вкажіть це ім'я користувача, "
-                    + "щоб відновити доступ.").formatted(account.username()));
+            // власник посилання не має дізнатися логін: його й так знає справжній викладач
+            throw new ConflictException("Це запрошення не підходить до вказаного імені користувача. Вкажіть ім'я "
+                    + "свого облікового запису або зверніться до адміністратора.");
         }
         identityProvider.restoreAccess(account.id(), password);
         identityProvider.grantRole(account.id(), Roles.TEACHER);
@@ -433,8 +480,8 @@ public class InviteService {
             case "too-short" -> "Пароль має містити щонайменше %d символів.".formatted(InviteDtos.MIN_PASSWORD);
             case "too-long" -> "Пароль задовгий: щонайбільше %d символів, а кирилицею — %d."
                     .formatted(InviteDtos.MAX_PASSWORD, InviteDtos.MAX_PASSWORD_CYRILLIC);
-            case "same-as-username" -> "Пароль не може збігатися з ім'ям користувача.";
-            case "same-as-email" -> "Пароль не може збігатися з адресою e-mail.";
+            case "same-as-username" -> "Пароль не може містити ім'я користувача.";
+            case "same-as-email" -> "Пароль не може містити адресу e-mail чи її частину до @.";
             case "too-common" -> "Цей пароль надто поширений. Виберіть інший.";
             default -> "Пароль не відповідає правилам безпеки сервера входу.";
         };

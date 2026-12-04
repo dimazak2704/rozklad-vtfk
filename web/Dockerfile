@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # SPA «Розклад ВТФК»: збірка Vite → статика в nginx (SPA-fallback, /api → gateway, gzip, кеш).
-# docker build -t rozklad-web web/   →   docker run -p 8088:80 rozklad-web
+# docker build -t rozklad-web web/   →   docker run -p 8088:8080 rozklad-web
 
 FROM node:24-alpine AS build
 WORKDIR /app
@@ -24,9 +24,10 @@ ENV VITE_API_BASE=$VITE_API_BASE \
 RUN npm run build
 
 # стабільна гілка nginx (парна мінорна версія) отримує виправлення безпеки; mainline-тег на кшталт 1.29
-# замерзає, щойно починається наступна mainline
-FROM nginx:1.30-alpine AS runtime
+# замерзає, щойно починається наступна mainline. Образ nginx-unprivileged: і master, і workers — користувач
+# nginx (uid 101) на порту 8080, без root і без додаткових capabilities у контейнері
+FROM nginxinc/nginx-unprivileged:1.30-alpine AS runtime
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
-EXPOSE 80
-HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1/healthz || exit 1
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1

@@ -1,5 +1,5 @@
 import { RadioGroup as RadixRadioGroup } from 'radix-ui';
-import { useId, type ReactNode } from 'react';
+import { Fragment, useId, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
 export interface RadioOption<V extends string = string> {
@@ -7,6 +7,10 @@ export interface RadioOption<V extends string = string> {
   label: ReactNode;
   description?: ReactNode;
   disabled?: boolean;
+  /**
+   * Що показати під рядком, поза <label> (кнопки, поля): клік по ньому не перемикає вибір. Відступ — під підписом.
+   */
+  after?: ReactNode;
 }
 
 export interface RadioGroupProps<V extends string = string> {
@@ -60,42 +64,44 @@ export function RadioGroup<V extends string = string>({
           const labelId = `${itemId}-label`;
           const descriptionId = option.description ? `${itemId}-description` : undefined;
           return (
-            // увесь рядок — <label>: на дотику ціль 44 px, а не 18-піксельний кружок із підписом
-            <label
-              key={option.value}
-              htmlFor={itemId}
-              className={cn(
-                'flex min-h-11 items-start gap-3 py-2.5 select-none sm:min-h-9 sm:py-1.5 pointer-coarse:min-h-11 pointer-coarse:py-2.5',
-                option.disabled || disabled ? 'cursor-not-allowed' : 'cursor-pointer',
-              )}
-            >
-              <RadixRadioGroup.Item
-                id={itemId}
-                value={option.value}
-                disabled={option.disabled}
-                aria-labelledby={labelId}
-                aria-describedby={descriptionId}
+            <Fragment key={option.value}>
+              {/* увесь рядок — <label>: на дотику ціль 44 px, а не 18-піксельний кружок із підписом */}
+              <label
+                htmlFor={itemId}
                 className={cn(
-                  'mt-px flex size-[1.125rem] shrink-0 items-center justify-center rounded-full border-[1.5px] border-control bg-surface',
-                  'transition-[border-color] duration-100 ease-out hover:border-strong',
-                  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-                  'data-[state=checked]:border-accent',
-                  'disabled:cursor-not-allowed disabled:border-separator disabled:bg-sunken',
+                  'flex min-h-11 items-start gap-3 py-2.5 select-none sm:min-h-9 sm:py-1.5 pointer-coarse:min-h-11 pointer-coarse:py-2.5',
+                  option.disabled || disabled ? 'cursor-not-allowed' : 'cursor-pointer',
                 )}
               >
-                <RadixRadioGroup.Indicator className="block size-2.5 rounded-full bg-accent" />
-              </RadixRadioGroup.Item>
-              <span className="flex flex-col gap-0.5">
-                <span id={labelId} className="text-ui text-primary">
-                  {option.label}
-                </span>
-                {option.description ? (
-                  <span id={descriptionId} className="text-caption text-muted">
-                    {option.description}
+                <RadixRadioGroup.Item
+                  id={itemId}
+                  value={option.value}
+                  disabled={option.disabled}
+                  aria-labelledby={labelId}
+                  aria-describedby={descriptionId}
+                  className={cn(
+                    'mt-px flex size-[1.125rem] shrink-0 items-center justify-center rounded-full border-[1.5px] border-control bg-surface',
+                    'transition-[border-color] duration-100 ease-out hover:border-strong',
+                    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+                    'data-[state=checked]:border-accent',
+                    'disabled:cursor-not-allowed disabled:border-separator disabled:bg-sunken',
+                  )}
+                >
+                  <RadixRadioGroup.Indicator className="block size-2.5 rounded-full bg-accent" />
+                </RadixRadioGroup.Item>
+                <span className="flex flex-col gap-0.5">
+                  <span id={labelId} className="text-ui text-primary">
+                    {option.label}
                   </span>
-                ) : null}
-              </span>
-            </label>
+                  {option.description ? (
+                    <span id={descriptionId} className="text-caption text-muted">
+                      {option.description}
+                    </span>
+                  ) : null}
+                </span>
+              </label>
+              {option.after ? <div className="flex min-w-0 flex-col gap-2 ps-[1.875rem] pb-2">{option.after}</div> : null}
+            </Fragment>
           );
         })}
       </RadixRadioGroup.Root>

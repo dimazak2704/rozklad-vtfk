@@ -1,6 +1,11 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import type { ChangeView, ScheduleDto } from '@/api/types';
+import type { ChangeGroup } from '@/components/public/changes/changes-filter';
+import { apiPath } from '@/mocks/kit';
+import { server } from '@/mocks/server';
 import { DEMO_WEEK } from '@/pages/dev/demo-data';
 import { renderWithProviders } from '@/test/render';
 
@@ -51,5 +56,60 @@ describe('LessonCell на телефоні: шторка деталей окре
     expect(notify.error).toHaveBeenCalledTimes(2);
     vi.doUnmock('./LessonSheet');
     vi.doUnmock('../ui/toast');
+  });
+});
+
+describe('LessonSheet: вміст-функція (рядок замін)', () => {
+  it('функція отримує закриття шторки: перехід з картки закриває шторку', async () => {
+    const { LessonSheet } = await import('./LessonSheet');
+    const onOpenChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithProviders(
+      <LessonSheet
+        open
+        onOpenChange={onOpenChange}
+        label="Деталі: тест"
+        content={(onNavigate) => (
+          <button type="button" onClick={onNavigate}>
+            Перейти
+          </button>
+        )}
+      />,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Перейти' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('рядок замін на телефоні: дотик відкриває шторку з карткою пари, посилання «Група» закриває її', async () => {
+    const substituted = { ...lesson, pair: 1, kind: 'SUBSTITUTED', changeId: 'c1', subgroup: 0 } as const;
+    const schedule = {
+      owner: { type: 'GROUP', id: lesson.group.id, label: lesson.group.code },
+      from: '2026-11-16',
+      to: '2026-11-20',
+      days: [{ date: '2026-11-19', weekday: 'THURSDAY', weekdayLabel: 'ЧЕТВЕР', parity: 'NUMERATOR', studyDay: true, note: null, lessons: [substituted] }],
+    } as unknown as ScheduleDto;
+    server.use(http.get(apiPath('/public/schedule/group/:id'), () => HttpResponse.json(schedule)));
+    const row: ChangeView = {
+      pairLabel: '1',
+      rowType: 'REPLACEMENT',
+      from: { discipline: 'ФК', teacher: 'Феліксов' },
+      to: { discipline: lesson.discipline.shortName, teacher: null },
+      reasonText: null,
+      room: null,
+      subgroupNote: null,
+      orderNumber: 63,
+    };
+    const groups = [{ group: lesson.group, items: [row] }] as unknown as ChangeGroup[];
+    const { ChangesList } = await import('@/components/public/changes/ChangesList');
+    const user = userEvent.setup();
+    renderWithProviders(<ChangesList groups={groups} date="2026-11-19" myGroupIds={new Set()} mainOrderNumber={63} />);
+
+    const trigger = screen.getByRole('button', { name: /1 пара/ });
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
+    await user.click(trigger);
+    const sheet = await screen.findByRole('dialog', { name: new RegExp(`^Деталі: .*1 пара, ${lesson.group.code}$`) });
+    const groupLink = await within(sheet).findByRole('link', { name: new RegExp(`^${lesson.group.code}`) });
+    await user.click(groupLink);
+    await vi.waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'));
   });
 });

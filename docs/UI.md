@@ -109,6 +109,9 @@ Positive direction — «Повітря» з живим часом (round 8; the
 - Every lesson cell has a hover card: full discipline name, teacher full name, room, time, change details
   (who replaced whom, reason), parity explanation. The kind line («Вид») is shown for a lecture, practice, lab
   or seminar only; `MIXED` (unknown or combined, e.g. load derived from the timetable) hides it.
+  Its teacher, room and group values link to their schedules in the same tab, except on a working screen that
+  must not be lost: on admin «Заміни» (`LessonDetails newTab`) they open a new tab (`rel="noopener"`, «(нова
+  вкладка)» in the accessible name).
 - Teacher names, one formatter (`web/src/lib/teacher-name.ts`): grid cells, change lists and chips write
   «Прізвище І. Б.» (initials from the college short form, completed by id from the name directory — public
   teachers with `showTeacherFullNames`, the admin catalog on the board — when the short form has fewer; two-letter

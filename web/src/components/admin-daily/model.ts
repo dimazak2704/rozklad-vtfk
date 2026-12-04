@@ -343,8 +343,15 @@ export function requestForOption(option: ChangeOption, ctx: PickContext): Create
   }
 }
 
-/** Ручне призначення іншого викладача тієї самої дисципліни (виняток, «Інший викладач…»). */
-export function manualTeacherRequest(teacherId: Uuid, ctx: PickContext): CreateChangeRequest {
+/**
+ * Ручне призначення (виняток, «Інший викладач…»): та сама дисципліна — REPLACE_TEACHER; своя дисципліна групи
+ * (`disciplineId` інша, ніж у пари) — REPLACE_DISCIPLINE, «Зв.зам.». Аудиторію для своєї дисципліни обирає сервер
+ * (своя аудиторія замінника, якщо вільна).
+ */
+export function manualTeacherRequest(teacherId: Uuid, ctx: PickContext, disciplineId: Uuid | null = null): CreateChangeRequest {
+  if (disciplineId && disciplineId !== ctx.lesson.discipline.id) {
+    return { ...baseRequest('REPLACE_DISCIPLINE', ctx), newTeacherId: teacherId, newDisciplineId: disciplineId };
+  }
   return { ...baseRequest('REPLACE_TEACHER', ctx), newTeacherId: teacherId };
 }
 
@@ -485,10 +492,13 @@ export function poolIsEmpty(options: readonly ChangeOption[]): boolean {
 
 export const EMPTY_POOL_TEXT = 'Вільних викладачів групи на цю пару немає. Можна переставити або скасувати пару.';
 
-/** Стан викладача на парі словами (рід невідомий — обидві форми, як у бланках коледжу). */
+/**
+ * Стан викладача на парі словами (рід невідомий — обидві форми, як у бланках коледжу). Вільний — з його іншими
+ * парами цього дня, якщо core їх надіслав: «Вільний(а). Цього дня має 2-гу пару».
+ */
 export function availabilityLabel(item: Pick<TeacherAvailabilityDto, 'status' | 'detail'>): string {
   const labels: Record<TeacherAvailabilityStatus, string> = {
-    FREE: 'Вільний(а)',
+    FREE: item.detail ? `Вільний(а). ${item.detail}` : 'Вільний(а)',
     BUSY: item.detail ? `Зайнятий(а): ${item.detail}` : 'Зайнятий(а)',
     ABSENT: 'Відсутній(я)',
     UNAVAILABLE: 'Недоступний(а) в цей час',

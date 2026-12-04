@@ -109,12 +109,44 @@ export interface LessonOptionsDto {
 
 export type TeacherAvailabilityStatus = 'FREE' | 'BUSY' | 'ABSENT' | 'UNAVAILABLE' | 'DECLINED';
 
-/** Елемент GET /api/admin/lessons/{lessonId}/teacher-availability?q= (ручне «Інший викладач…»). */
+/**
+ * Звʼязок викладача з парою за навантаженням семестру (порядок списку «Інший викладач…»):
+ * GROUP — веде цій групі (для пари підгрупи — цій підгрупі чи всій групі), SAME_DISCIPLINE — веде дисципліну пари
+ * в інших групах чи іншій підгрупі, OTHER — решта.
+ */
+export type TeacherRelation = 'GROUP' | 'SAME_DISCIPLINE' | 'OTHER';
+
+/**
+ * Чому вільного викладача групи немає серед варіантів (правило когорти, DOMAIN §7): ONLY_THIS_DISCIPLINE — веде групі
+ * лише дисципліну пари; SUBGROUPS_ONLY — пара для всієї групи, а його інші дисципліни діляться на підгрупи;
+ * WHOLE_GROUP_ONLY — пара підгрупи, а його інші дисципліни — для всієї групи. null не обіцяє варіанта: години
+ * сервер тут не перевіряє.
+ */
+export type NotOfferedReason = 'ONLY_THIS_DISCIPLINE' | 'SUBGROUPS_ONLY' | 'WHOLE_GROUP_ONLY';
+
+/**
+ * Елемент GET /api/admin/lessons/{lessonId}/teacher-availability?q= (ручне «Інший викладач…»). Порядок сервера:
+ * за звʼязком (GROUP, SAME_DISCIPLINE, OTHER), далі вільні першими, далі за абеткою.
+ */
 export interface TeacherAvailabilityDto {
   teacher: TeacherRef;
   status: TeacherAvailabilityStatus;
-  /** BUSY — «3 пара, 4КІ2»; DECLINED — «14:05» (Київ); інакше null. */
+  /**
+   * BUSY — «3 пара, 4КІ2»; DECLINED — «14:05» (Київ); FREE — його інші пари цього дня: «Цього дня пар немає»,
+   * «Сьогодні має 2-гу пару», «Цього дня має 2, 4 і 8 пари» (адитивно, 02.12.2026; старіший core — null); інакше null.
+   */
   detail: Nullable<string>;
+  /** Адитивно (02.12.2026); старіший core поля не має — тоді список без розділів. */
+  relation?: TeacherRelation;
+  /** Що викладач GROUP веде цій групі (підгрупі), за короткою назвою; для інших — []. */
+  groupDisciplines?: DisciplineRef[];
+  /** Лише для вільного викладача GROUP. */
+  notOfferedReason?: Nullable<NotOfferedReason>;
+  /**
+   * Адитивно: ті з `groupDisciplines` (крім дисципліни пари), що тримають правило когорти H2 для цієї пари (пара всієї
+   * групи — неподілена дисципліна, пара підгрупи — поділена); решта зламала б когорту. Старіший core поля не має.
+   */
+  cohortDisciplineIds?: Uuid[];
 }
 
 /** Пара плану дня з її варіантами й запропонованим (`proposedIndex` у `options`). */

@@ -37,6 +37,13 @@ x-java-hardening: &java-hardening
   <<: *hardening
   cap_drop: [ALL]
 
+# Merged into the healthcheck of the base file. A Java service on a small burstable VM (2 vCPU, CPU
+# credits used up, six JVMs starting at once) may need minutes before it is ready: failed checks do not
+# count during start_period, so `up --wait` waits for it instead of failing the deploy. A service that
+# becomes ready earlier is healthy at once.
+x-java-slow-start: &java-slow-start
+  start_period: 300s
+
 # Background work (the solver, imports, document conversion) gets half the CPU weight of the database,
 # the gateway, auth and Caddy when the CPU is busy; idle CPU is still used in full.
 x-background-cpu: &background-cpu
@@ -44,7 +51,8 @@ x-background-cpu: &background-cpu
 
 # Production values shared by the Java services (they override the dev values of x-java-env). The
 # broker and Redis credentials are separate: a service gets only those of a client it has (importer
-# has no AMQP client, scheduler no Redis client), so a compromised parser cannot publish bot events.
+# has no AMQP client; only notification and the gateway have a Redis client), so a compromised parser
+# can neither publish bot events nor reach the gateway's rate-limit buckets.
 x-prod-rabbit-env: &prod-rabbit-env
   RABBIT_USER: ${RABBIT_USER:-rozklad}
   RABBIT_PASSWORD: ${RABBIT_PASSWORD:?}
@@ -84,7 +92,7 @@ services:
       DOMAIN: ${DOMAIN:?}
       ACME_EMAIL: ${ACME_EMAIL:?}
       ACME_CA: ${ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
-      WEB_UPSTREAM: web:${WEB_CONTAINER_PORT:-80}
+      WEB_UPSTREAM: web:${WEB_CONTAINER_PORT:-8080}
     volumes:
       # the directory, not the file: a single-file bind mount keeps the old inode after git pull
       - ./deploy/caddy:/etc/caddy:ro
@@ -168,6 +176,9 @@ services:
       AUTH_SESSION_IDLE: ${AUTH_SESSION_IDLE:-1h}
       AUTH_SESSION_MAX: ${AUTH_SESSION_MAX:-10h}
       AUTH_LOCKOUT_MAX_FAILURES: ${AUTH_LOCKOUT_MAX_FAILURES:-5}
+      # CIDRs whose clients share one public address (the college NAT): there the lockout key is the browser,
+      # not the network, so one student's typos cannot lock a teacher out of the same building
+      AUTH_LOCKOUT_SHARED_NETWORKS: ${AUTH_LOCKOUT_SHARED_NETWORKS:-}
       # AUTH_TRUSTED_PROXIES stays as in the base file (the ip_range of the compose network, so Caddy and
       # not the network gateway): auth takes the client IP of its lockout from Caddy's X-Forwarded-For only
       AUTH_COOKIE_NAME: __Secure-RZ_AUTH
@@ -193,6 +204,7 @@ services:
     volumes:
       # one file, mode 644 inside the 700 directory infra/deploy/secrets (the container user reads it)
       - ./deploy/secrets/auth-signing-key.pem:/run/secrets/auth-signing-key.pem:ro
+    healthcheck: *java-slow-start
     stop_grace_period: 30s
     mem_limit: ${AUTH_MEM_LIMIT:-512m}
     # A flood of sign-ins (BCrypt checks, new sessions) takes at most one CPU; the edge limit of /auth/* is in
@@ -207,7 +219,7 @@ services:
     env_file: !reset []
     ports: !reset []
     environment:
-      <<: [*prod-java-env, *prod-rabbit-env, *prod-redis-env]
+      <<: [*prod-java-env, *prod-rabbit-env]
       DB_PASSWORD: ${CORE_DB_PASSWORD:?}
       PUBLIC_WEB_URL: https://${DOMAIN:?}
       # accounts live in the sign-in service auth (internal API on the container network only)
@@ -218,6 +230,7 @@ services:
       TELEGRAM_ENABLED: ${TELEGRAM_ENABLED:-false}
       # -Xmx in JAVA_TOOL_OPTIONS wins over -XX:MaxRAMPercentage=75 of the image entrypoint
       JAVA_TOOL_OPTIONS: -Xmx${CORE_HEAP:-384m}
+    healthcheck: *java-slow-start
     stop_grace_period: 30s
     mem_limit: ${CORE_MEM_LIMIT:-768m}
     logging: *logging
@@ -230,7 +243,9 @@ services:
     environment:
       <<: [*prod-java-env, *prod-rabbit-env]
       DB_PASSWORD: ${SCHEDULER_DB_PASSWORD:?}
-      JAVA_TOOL_OPTIONS: -Xmx${SCHEDULER_HEAP:-384m}
+      # real-size solves (a whole college week) went over 384m; the 768m cap leaves room outside the heap
+      JAVA_TOOL_OPTIONS: -Xmx${SCHEDULER_HEAP:-512m}
+    healthcheck: *java-slow-start
     stop_grace_period: 30s
     mem_limit: ${SCHEDULER_MEM_LIMIT:-768m}
     logging: *logging
@@ -241,7 +256,7 @@ services:
     env_file: !reset []
     ports: !reset []
     environment:
-      <<: [*prod-java-env, *prod-redis-env]
+      <<: [*prod-java-env]
       # no AMQP client: drop the broker account of the base file's x-java-env
       RABBIT_USER: !reset null
       RABBIT_PASSWORD: !reset null
@@ -251,8 +266,9 @@ services:
       AI_MODEL_TEXT: ${AI_MODEL_TEXT:-claude-haiku-5-5}
       AI_MODEL_VISION: ${AI_MODEL_VISION:-claude-sonnet-5-5}
       AI_DAILY_BUDGET_USD: ${AI_DAILY_BUDGET_USD:-2.00}
-      # heap below the limit: rendering PDF pages for the AI also uses native memory
+      # heap below the limit: the JVM also needs memory outside the heap (metaspace, threads, buffers)
       JAVA_TOOL_OPTIONS: -Xmx${IMPORTER_HEAP:-320m}
+    healthcheck: *java-slow-start
     stop_grace_period: 30s
     mem_limit: ${IMPORTER_MEM_LIMIT:-896m}
     logging: *logging
@@ -289,8 +305,10 @@ services:
       MAIL_REPLY_TO: ${MAIL_REPLY_TO:-}
       MAIL_TRUSTED_DOMAINS: ${MAIL_TRUSTED_DOMAINS:-vtc.vn.ua}
       MAIL_ALLOW_REAL_SMTP: "false"
+      MAIL_RECIPIENT_ALLOWLIST: ${MAIL_RECIPIENT_ALLOWLIST:-}
       # small heap on purpose: LibreOffice runs in the same container next to the JVM
       JAVA_TOOL_OPTIONS: -Xmx${NOTIFICATION_HEAP:-320m}
+    healthcheck: *java-slow-start
     stop_grace_period: 30s
     mem_limit: ${NOTIFICATION_MEM_LIMIT:-896m}
     logging: *logging
@@ -306,15 +324,20 @@ services:
     ports: !reset []
     environment:
       SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      # A valid access token gives its subject a rate-limit bucket of its own (an anonymous flood from the
+      # college NAT cannot lock signed-in staff out); the gateway checks signature, issuer and audience only.
+      # AUTH_JWKS_URI and AUTH_AUDIENCE stay as in the base file.
+      AUTH_ISSUER: https://${DOMAIN:?}/auth
       # the SPA is same-origin with /api and /auth
       CORS_ALLOWED_ORIGINS: https://${DOMAIN:?}
       PUBLIC_RATE_LIMIT_PER_SECOND: ${PUBLIC_RATE_LIMIT_PER_SECOND:-20}
       PUBLIC_RATE_LIMIT_BURST: ${PUBLIC_RATE_LIMIT_BURST:-40}
       # Only Caddy can reach the gateway. Caddy replaces X-Forwarded-For with the real client address
       # and removes the client's Forwarded / X-Forwarded-Port / -Prefix headers (Caddyfile,
-      # strip_client_forwarding), so the per-IP limit of /api/public/** is per browser, not per Caddy.
+      # strip_client_forwarding), so the per-IP limits are per browser, not per Caddy.
       SERVER_FORWARD_HEADERS_STRATEGY: native
       JAVA_TOOL_OPTIONS: -Xmx${GATEWAY_HEAP:-256m}
+    healthcheck: *java-slow-start
     stop_grace_period: 30s
     mem_limit: ${GATEWAY_MEM_LIMIT:-512m}
     logging: *logging
@@ -323,9 +346,8 @@ services:
   web:
     image: ${IMAGE_PREFIX:-localhost/rozklad}/web:${IMAGE_TAG:-prod}
     <<: *hardening
-    # the nginx master runs as root to bind :80 and starts the workers as the user nginx
+    # nginx-unprivileged: master and workers run as the user nginx on :8080, so no capability is needed
     cap_drop: [ALL]
-    cap_add: [CHOWN, SETGID, SETUID, NET_BIND_SERVICE]
     read_only: true
     tmpfs: [/var/cache/nginx, /run, /tmp]
     build:

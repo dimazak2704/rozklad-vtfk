@@ -14,9 +14,9 @@ The same command updates the server later. GitHub Actions can run it for you on 
 
 ```
 Internet ──► :80 / :443  Caddy (TLS, HTTP/2 + HTTP/3, security headers, compression)
-              ├─ https://DOMAIN/            → web:80        nginx + Vite build, SPA fallback
+              ├─ https://DOMAIN/            → web:8080      nginx + Vite build, SPA fallback
               ├─ https://DOMAIN/api/*       → gateway:8080  → core, scheduler, importer, notification
-              └─ https://DOMAIN/auth/*      → web:80 → auth:8085  sign-in page, OIDC, keys (/auth/internal/* → 404;
+              └─ https://DOMAIN/auth/*      → web:8080 → auth:8085  sign-in page, OIDC, keys (/auth/internal/* → 404;
                                             nginx limits /auth/* to 5 requests a second per client address)
               (/api/internal/* and /api/import/ai/parse-absence → 404: service-to-service only)
 
@@ -56,7 +56,10 @@ Recommended: 4 vCPU, 8+ GB RAM, 40+ GB disk, Ubuntu 24.04, x86_64 or ARM64; for 
 8 GB or the Oracle A1 VM below. The memory limits of the containers add up to about 5.6 GB (they are
 caps, not reservations). 2 vCPU / 4 GB with 2 GB of swap is best effort and has not been measured:
 on such a server let GitHub Actions build the images (section 13) instead of building on the VPS,
-and watch `docker stats --no-stream` while the solver runs.
+and watch `docker stats --no-stream` while the solver runs. **The first deploy of a 4 GB VM also goes
+through the Deploy workflow** (images from GHCR): set up section 13 before the first start and run
+the workflow instead of `deploy.sh` with a local build, which runs Maven and seven image builds next to
+the stack.
 
 **Oracle Cloud Always Free (recommended, 2 OCPU / 12 GB ARM64, free).** In June 2026 Oracle halved the
 Always Free Ampere allowance to 1 500 OCPU-hours and 9 000 GB-hours a month, that is **2 OCPU / 12 GB for the
@@ -82,10 +85,31 @@ so 12 GB is plenty.
 
 Log in: `ssh ubuntu@<public-ip>`.
 
-**Other options.** Azure for Students ($100 credit, no card): a `B2s` / `B2als v2` VM with 4 GB and
-Ubuntu 24.04 lasts a few months on the credit (a 4 GB size is best effort, see above; `B2ms` has
-8 GB). Any other VPS works the same way; the user name may be `root` or `azureuser` instead of
-`ubuntu`.
+**Azure for Students ($100 credit, no card).** Sign up with the college account at
+azure.microsoft.com/free/students. **Never add a payment card**: without one the subscription simply
+stops when the credit or the year runs out, nothing is billed.
+
+1. Virtual machines → Create. Image Ubuntu 24.04 LTS, size **`B2als_v2`** (2 vCPU, 4 GB, burstable;
+   best effort, see above, so the first deploy goes through GitHub Actions). Student subscriptions
+   allow only some regions: if the size or the region is refused ("not available for this
+   subscription" or a policy error), try another region close to Ukraine (Poland Central, Germany
+   West Central, Sweden Central, North Europe…).
+2. Administrator account: SSH public key, user name `azureuser` (the default). OS disk: 30–64 GB
+   Standard SSD.
+3. Networking: a new virtual network and a **Standard static** public IP. Inbound ports in the
+   network security group (NSG): 22, 80 and 443 (also in section 3). Limit 22 to your own IP if it
+   is stable.
+4. After creation: public IP → Configuration → DNS name label, e.g. `rozklad-vtfk`. The VM then has
+   the name `rozklad-vtfk.<region>.cloudapp.azure.com`, which can be `DOMAIN` (section 4).
+5. Save credit: **Stop** in the portal *deallocates* the VM, and compute is not billed while it is
+   deallocated (a shutdown inside the OS is not enough: the VM stays allocated and billed). The
+   static public IP and the disk are billed all the time, deallocated or not, a few dollars a month.
+   Cost Management → Budgets warns you before the credit is gone.
+
+Log in: `ssh azureuser@<public-ip>`. Use `azureuser` wherever this guide says `ubuntu`.
+
+**Other options.** Any other VPS works the same way; the user name may be `root` or something else
+instead of `ubuntu`.
 
 ## 3. Open ports 80 and 443, prepare the OS
 
@@ -128,31 +152,123 @@ sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapf
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
 
-Optional: `sudo timedatectl set-timezone Europe/Kyiv` (cron times of the backup).
-
-**Harden the server** before the first deploy. The site is public, and the `docker` group of your
-user is root-equivalent, so the SSH login is the key to everything.
-
-SSH with keys only and no root login (most cloud images already do this; the file makes it explicit).
-Keep the current session open and check that a second `ssh` login works before you close it:
+On a small VM (4–8 GB) also make the kernel swap only under real pressure, so idle JVM pages do not
+push the database out of RAM:
 
 ```bash
-sudo tee /etc/ssh/sshd_config.d/90-rozklad.conf >/dev/null <<'EOF'
+echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-rozklad.conf && sudo sysctl --system
+```
+
+Set the time zone (required): the cron times of the backups (section 12) and the reboot time of the
+updates below are local times, and cloud images start in UTC. Cron reads the zone only when it starts:
+
+```bash
+sudo timedatectl set-timezone Europe/Kyiv && sudo systemctl restart cron
+timedatectl                                # Time zone: Europe/Kyiv (EET/EEST)
+```
+
+### Server hardening
+
+Do this before the first deploy. The site is public, and the `docker` group of your user is
+root-equivalent, so the SSH login is the key to everything. The commands are for the Azure Ubuntu 24.04
+VM of section 2 (user `azureuser`); on Oracle replace the ufw part as noted.
+
+**SSH: keys only, no root, no passwords.** `sshd` takes the **first** value it reads for a setting, and it
+reads `/etc/ssh/sshd_config.d/*.conf` in name order. Azure's cloud-init writes `50-cloud-init.conf`, which says
+`PasswordAuthentication yes` when the VM was created with a password, so a file named `90-…` would lose.
+The `00-` prefix makes this file win. Keep the current session open and check that a second `ssh` login
+works before you close it:
+
+```bash
+sudo tee /etc/ssh/sshd_config.d/00-rozklad.conf >/dev/null <<'EOF'
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
+PubkeyAuthentication yes
 EOF
+sudo rm -f /etc/ssh/sshd_config.d/90-rozklad.conf   # the older guide's name, if you used it
 sudo sshd -t && sudo systemctl reload ssh
+sudo sshd -T | grep -Ei '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|pubkeyauthentication) '
+# passwordauthentication no / kbdinteractiveauthentication no / permitrootlogin no / pubkeyauthentication yes
 ```
 
-Limit password guessing on port 22: with ufw use `sudo ufw limit OpenSSH` instead of `allow`; on
-Oracle's iptables images `sudo apt-get install -y fail2ban` (its `sshd` jail is on by default). If your
-own IP is stable, allow port 22 only from it in the cloud firewall. Do not add other users to the
-`docker` group.
+`sshd -T` prints the settings `sshd` really uses; check it again after every OS upgrade. **Do not use
+"Reset password" in the Azure portal** (VM → Help → Reset password, or `az vm user update --password`): the
+VMAccess extension then turns password sign-in back on. If you had to use it, run the block above again.
+To regain access without a password use "Reset SSH public key" in the same blade, or the Serial console.
+
+**fail2ban for SSH** (bans an address for 1 hour after 5 failed logins in 10 minutes):
+
+```bash
+sudo apt-get install -y fail2ban
+sudo tee /etc/fail2ban/jail.d/rozklad.local >/dev/null <<'EOF'
+[sshd]
+enabled  = true
+backend  = systemd
+maxretry = 5
+findtime = 10m
+bantime  = 1h
+EOF
+sudo systemctl enable --now fail2ban && sudo systemctl restart fail2ban
+sudo fail2ban-client status sshd          # "Currently banned" and the journal it reads
+```
+
+**ufw: 22 limited, 80 and 443 open, nothing else** (Azure and most VPS; Oracle's images use the
+iptables rules above instead). `limit` refuses an address that opens 6 or more SSH connections in 30 seconds:
+
+```bash
+sudo ufw default deny incoming && sudo ufw default allow outgoing
+sudo ufw limit 22/tcp
+sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw allow 443/udp
+sudo ufw --force enable && sudo ufw status verbose
+```
+
+**Azure network security group (NSG)**, the same rules one level up. In the portal: VM → Networking →
+Inbound port rules. Or with the Azure CLI (Cloud Shell in the portal has it; put your own values in the
+variables; `MY_IP` is the address `curl -4 ifconfig.me` shows on your PC):
+
+```bash
+RG=<resource-group>; NSG=<vm-name>-nsg; MY_IP=<your-public-ip>
+az network nsg rule list -g "$RG" --nsg-name "$NSG" -o table      # the rules the VM wizard made
+az network nsg rule create -g "$RG" --nsg-name "$NSG" -n ssh-from-me --priority 300 \
+  --direction Inbound --access Allow --protocol Tcp --source-address-prefixes "$MY_IP/32" --destination-port-ranges 22
+az network nsg rule create -g "$RG" --nsg-name "$NSG" -n web --priority 310 \
+  --direction Inbound --access Allow --protocol '*' --source-address-prefixes Internet --destination-port-ranges 80 443
+# then delete the wizard's own SSH rule open to any source (its name is in the list, often "SSH"):
+az network nsg rule delete -g "$RG" --nsg-name "$NSG" -n SSH
+```
+
+Everything else is denied by the NSG's default rules. If your address changes (home internet, mobile data),
+update `ssh-from-me` in the portal before you connect.
+
+**Only Caddy listens on the internet.** `compose.prod.yml` drops the development port mappings of every other
+service (`ports: !reset []`); check it after the first start, both from inside and from outside:
+
+```bash
+docker ps --format '{{.Names}}\t{{.Ports}}'      # only rozklad-caddy-1 has 0.0.0.0:80 and 0.0.0.0:443
+sudo ss -tlnp | grep -v '127.0.0.' | grep -v '\[::1\]'   # sshd :22 and docker-proxy :80/:443, nothing else
+nc -zv -w 3 <public-ip> 5432 8080 8085 5672 6379   # from your PC: every port must time out or be refused
+```
+
+Docker publishes ports with its own iptables rules that bypass ufw, which is why no service but Caddy may have
+a `ports:` entry here. If you ever need one for debugging, bind it to `127.0.0.1:` and use an SSH tunnel
+(`ssh -L 5432:127.0.0.1:5432 azureuser@<public-ip>`).
+
+Do not add other users to the `docker` group.
 
 Security updates, Docker Engine included: `get.docker.com` installs Docker from Docker's own apt
 repository, which `unattended-upgrades` skips by default, so container-escape fixes in `containerd` and
-`runc` would never arrive by themselves:
+`runc` would never arrive by themselves. First turn on Docker's live restore, so an update of the
+daemon does not stop the containers (if `/etc/docker/daemon.json` already exists, add the key to it
+instead of overwriting it):
+
+```bash
+echo '{"live-restore": true}' | sudo tee /etc/docker/daemon.json
+sudo systemctl reload docker                 # applies live-restore without restarting containers
+docker info --format '{{.LiveRestoreEnabled}}'   # true
+```
+
+Then allow Docker's packages in the automatic updates:
 
 ```bash
 sudo apt-get install -y unattended-upgrades
@@ -164,9 +280,19 @@ EOF
 sudo unattended-upgrade --dry-run --debug 2>&1 | grep -i 'origin=Docker'   # Docker's packages are allowed now
 ```
 
-An update of Docker Engine restarts the daemon and with it the containers (they come back by
-themselves, `restart: unless-stopped`), and a kernel update reboots the server at 04:30: a minute of
-downtime at night.
+With live restore an update of Docker Engine restarts only the daemon and the containers keep
+running (an upgrade to a new major version may still restart them; they come back by themselves,
+`restart: unless-stopped`). A kernel update reboots the server at 04:30 Kyiv time: the site is down
+until the Java services are ready again, a few minutes on a small VM, at night.
+
+Ubuntu's own security updates are on by default in the cloud images. Check that both lines say `"1"`:
+`cat /etc/apt/apt.conf.d/20auto-upgrades` (`APT::Periodic::Update-Package-Lists` and
+`APT::Periodic::Unattended-Upgrade`); if the file is missing, run `sudo dpkg-reconfigure -plow unattended-upgrades`.
+`/var/log/unattended-upgrades/unattended-upgrades.log` shows what was installed.
+
+**Backups** are part of the hardening, not an extra: set up the daily dump and the encrypted off-site copy of
+section 12 before real accounts go in, and restore one dump into a scratch stack once (`restore-db.sh`), so you
+know the copy works.
 
 ## 4. Domain names
 
@@ -176,6 +302,7 @@ One host name points to the server: `DOMAIN`.
 |---|---|---|
 | sslip.io (free, nothing to register) | `203-0-113-10.sslip.io` for IP 203.0.113.10 | none |
 | DuckDNS (free) | `rozklad-vtfk.duckdns.org` | create the name at duckdns.org with the server IP |
+| Azure DNS name label (free, Azure only) | `<label>.<region>.cloudapp.azure.com` | the label on the public IP (section 2); see the rate limits below |
 | GitHub Student Developer Pack | a free domain for a year from a partner registrar (see education.github.com/pack for the current offer) | an A record |
 | Own domain | `rozklad.example.org` | an A record `rozklad` → server IP (no AAAA, see below) |
 
@@ -196,7 +323,19 @@ client controls. "DNS only" (grey cloud) needs no change.
 Check before deploying: `getent hosts rozklad.example.org` on the server (or `nslookup` on Windows).
 sslip.io depends on the IP never changing (reserve it) and on a public DNS service; Let's Encrypt raised
 its limits for sslip.io/nip.io, and if a certificate is still refused, `<ip>.nip.io` or a DuckDNS name
-works the same way. Google sign-in on the server needs a redirect URI on this host
+works the same way.
+
+`cloudapp.azure.com` is not on the Public Suffix List, so Let's Encrypt counts every Azure customer's
+name under it against one shared limit of new certificates per registered domain a week, and a first
+certificate may be refused with `rateLimited` for days. Caddy keeps retrying by itself. To get one at
+once from ZeroSSL instead (also free; Caddy registers the account with `ACME_EMAIL`), remove the
+`acme_ca` line from the global options of `infra/deploy/caddy/Caddyfile` (with no `acme_ca` Caddy tries
+Let's Encrypt and then ZeroSSL) and run `deploy.sh`, which reloads Caddy. The edit stays a local
+change of the server's clone: `git pull --ff-only` keeps it until `main` changes the Caddyfile, and
+then the pull (and the Deploy workflow) stops on it; `git stash`, update, `git stash pop`. Your own
+domain or a DuckDNS name avoids all this.
+
+Google sign-in on the server needs a redirect URI on this host
 (`docs/GOOGLE_SIGNIN.md`); whether Google accepts sslip.io names has not been checked.
 
 ## 5. Get the code and configure
@@ -226,6 +365,7 @@ Set by hand in `infra/deploy/.env`:
 | `AUTH_GOOGLE_*` | optional: Google sign-in (`docs/GOOGLE_SIGNIN.md`); empty = password sign-in only |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | letters to the corporate mailboxes (section 10a), the only push channel of the coursework; empty `MAIL_HOST` = no e-mail |
 | `MAIL_STARTTLS`, `MAIL_SSL`, `MAIL_REPLY_TO`, `MAIL_TRUSTED_DOMAINS` | defaults `true`, `false`, none, `vtc.vn.ua` (section 10a) |
+| `MAIL_RECIPIENT_ALLOWLIST` | empty; for a trial run, your own addresses: only they get letters, the rest FAIL unsent (section 10a) |
 | memory block at the end | uncomment it on Oracle A1 (12 GB); keep the defaults on 4–8 GB |
 
 Everything else has a working default or was generated. The secrets never leave this file: compose
@@ -261,7 +401,16 @@ What it does:
    issuer `https://DOMAIN/auth`, the sign-in redirect on this origin, `/auth/internal` and
    `/api/internal` closed, certificate) and a summary.
    In pull mode it then removes the images of older deploys, keeping the current and the previous
-   one.
+   one (a redeploy of the same commit removes nothing, so the rollback image stays).
+7. If the Caddy reload or a check of the SPA, the API, the issuer, the sign-in redirect or the closed
+   internal paths failed, the new stack keeps running, but the script ends with an error that names
+   them (and the GitHub deploy job turns red). A certificate that is not trusted yet and the
+   rate-limit probe only warn. While Caddy has no certificate at all (the first minutes, or days of
+   `rateLimited` on `cloudapp.azure.com`, section 4) every TLS handshake fails, so the script warns,
+   skips the HTTPS checks and succeeds; run it again once the certificate is there to run them.
+   These checks have not been run against a real Caddy yet (section 16), so a red job can also mean a
+   wrong check rather than a broken stack. `DEPLOY_SMOKE_STRICT=0` in `.env` makes the failed checks
+   warnings again (the summary still names them); remove the line once a deploy has passed them.
 
 The first run downloads a lot (Maven dependencies, LibreOffice packages for the notification image, npm
 packages) and takes roughly 15–30 minutes. Later runs take a few minutes. If a step fails, the script stops with the command to look at; it is
@@ -304,6 +453,54 @@ mode `SMTP`, no `problem`); «Надіслати тестовий лист» mus
 - Make a backup (`infra/deploy/scripts/backup-db.sh`) and copy it to your PC.
 - Do not deploy in the last hours before the defense.
 
+## 8a. Before going public: security checklist
+
+Work through this before the address is given to the college. The items marked *owner* need your accounts
+(Azure, GitHub, Telegram, Anthropic) and cannot be done from the repository.
+
+1. *Owner.* **Rotate the Telegram bot token.** The token in the local `.env` has been on developer machines
+   and in the dev stand: treat it as leaked. In Telegram, @BotFather → `/mybots` → the bot → API Token →
+   Revoke current token. Put the new token only into `infra/deploy/.env` on the server (and into your local
+   `.env` if you still run the bot there), then `infra/deploy/scripts/compose.sh up -d notification`.
+   With `TELEGRAM_ENABLED=false` do it anyway: the old token still controls the bot.
+2. *Owner.* **Rotate the Anthropic API key** the same way: console.anthropic.com → API keys → disable and
+   delete the old key, create a new one in a workspace of its own, put it into `infra/deploy/.env`
+   (`ANTHROPIC_API_KEY`), then `compose.sh up -d importer`. In that workspace set a **monthly spend limit**
+   (Console → Limits) a little above 30 × `AI_DAILY_BUDGET_USD`: the importer's own budget is the first
+   brake, the workspace limit the one that holds if the importer is ever wrong.
+3. Server hardening of section 3 done: `sshd -T` shows no passwords and no root, `fail2ban-client status sshd`
+   runs, `ufw status` lists only 22 (LIMIT), 80 and 443, and from your PC only 22, 80 and 443 answer.
+4. *Owner.* **Azure NSG**: SSH only from your address, 80/443 from the Internet, nothing else (section 3). Cost
+   Management → Budgets alert set (section 2).
+5. *Owner.* **GitHub**: branch protection on `main` (pull request and the CI checks required, no force push);
+   the `production` environment with yourself as required reviewer, so nobody else can start a deploy;
+   Actions → General → "Read repository contents" as the default token permission; the GHCR packages
+   private, or public only if you want the images public (they contain no secrets, but there is no need).
+6. `AUTH_LOCKOUT_SHARED_NETWORKS` in `infra/deploy/.env`: the college's public egress address (ask the
+   college admin, or open `https://ifconfig.me` from a college computer) as a CIDR, e.g. `203.0.113.7/32`. Without
+   it a student's wrong passwords lock that login for the whole building, and the per-network throttle counts
+   every login of the college as one network.
+7. **Demo teachers off** on the public site: `DEMO_TEACHER_PASSWORD` empty (section 9). The demo accounts are
+   linked to the records of real teachers («Кренцін», «Непийвода») and share one password, so whoever learns it
+   acts as both lecturers. On only for the defense window; after it, «Доступи» shows both as disabled.
+8. **Staff claim their accounts early.** Invite or grant access to dispatchers and teachers before the
+   address is public, and ask them to sign in once (and link Google if it is on). An invite is refused for an
+   account that already signs in, so a forwarded or older invite cannot take over an account in use.
+9. Backups (section 12): the daily dump runs, the off-site copy arrives, one restore has been tried.
+10. Rate limits match the college. Signed-in staff have their own buckets (the gateway keys them by the
+    account), but anonymous visitors behind the college NAT share one address: one public bucket
+    (`PUBLIC_RATE_LIMIT_*`, 20 requests a second) and one sign-in bucket of 5 requests a second
+    (`web/nginx.conf`). If people at the college see «Забагато запитів», raise `PUBLIC_RATE_LIMIT_*` in `.env`
+    and the `rozklad_auth` rate in `web/nginx.conf`. A separate bucket for the college's address range is
+    not built yet.
+
+Known gaps, accepted for now (fix before the site holds more than the coursework demo):
+
+- Every service that talks to RabbitMQ uses the one broker user `RABBIT_USER`; per-service users with
+  their own permissions need a change of the broker definitions and a migration of the running broker.
+- The deploy workflow pins images by tag (`<sha>` and `latest`), not by digest, and the images carry no
+  build attestation.
+
 ## 9. Accounts for the examiner
 
 **The first admin.** On the first start `auth` creates the account `AUTH_BOOTSTRAP_ADMIN_USERNAME`
@@ -326,7 +523,14 @@ of `auth` brings these accounts in line with `.env`:
 
 Give the logins in the explanatory note or on paper, never in the repository. They keep the ids of the
 development accounts, so demo data that links the teachers «Кренцін» and «Непийвода» to those ids works
-on the server too. To change the password, edit `.env` and run `infra/deploy/scripts/compose.sh up -d auth`.
+on the server too. That link makes a demo login act as a real lecturer on every `/api/me` page (absences,
+declining substitutions, preferences), and both logins share one password and are named in this repository.
+So turn them on only for the defense window, only on a server whose data is the demo data (no real
+teachers' accounts), give the password to nobody but the examiner, and sign in once on the presenting
+laptop beforehand (that browser then skips the network throttle). If real teachers already use the server,
+leave the demo accounts off and give the examiner an account on «Доступи» instead. An invite never changes a
+demo account (422 `INVITE_NOT_FOR_DEMO`).
+To change the password, edit `.env` and run `infra/deploy/scripts/compose.sh up -d auth`.
 After the defense empty `DEMO_TEACHER_PASSWORD` and run the same command: both accounts are disabled and
 signed out, and every later start (also the GitHub deploy and `restore-db.sh`) keeps them off. A demo
 account revoked on «Доступи» stays revoked. For an examiner who needs the admin pages, sign in as the
@@ -416,8 +620,9 @@ docker stats --no-stream                                     # memory per contai
 
 The broker user `RABBIT_USER` has no management tag (`infra/deploy/rabbitmq/20-rozklad.conf`): the
 services need AMQP only, and a leaked password must not open the management API. Use `rabbitmqctl` in
-the container as above. Only `core`, `scheduler` and `notification` get the broker password; `importer`
-has no AMQP client and `scheduler` no Redis client, so they do not get those passwords.
+the container as above. Only `core`, `scheduler` and `notification` get the broker password, and only
+`notification` and the gateway the Redis password: `importer` has no AMQP client, and `core`, `scheduler` and
+`importer` have no Redis client, so they do not get those passwords.
 
 The Java services log JSON (ECS). Readable view: `sudo apt-get install -y jq`, then
 `infra/deploy/scripts/compose.sh logs --no-log-prefix core | jq -r '"\(.["@timestamp"]) \(.["log.level"]) \(.message)"'`.
@@ -557,8 +762,10 @@ and `caddy_data` (certificates, re-issued automatically) can be lost without har
   `ghcr.io/<owner>/rozklad/<service>:<commit-sha>` and `:latest`, then connects to the server over
   SSH and runs `infra/deploy/scripts/ci-entry.sh`, which runs `deploy.sh --pull-images --fresh` with
   that tag. A manual run on any branch other than `main` runs CI only.
-- **Weekly rebuild.** Every Monday at 02:23 UTC Deploy runs for the current `main` without a push:
-  the images are built again on the current base images (JRE, nginx, Alpine and Ubuntu packages) and
+- **Weekly rebuild.** Every Monday at 02:23 UTC Deploy runs for the current `main` without a push.
+  GitHub starts a schedule on the default branch (`develop`), which is never deployed, so that run
+  only starts Deploy on `main` (job "Start the weekly rebuild on main", `gh workflow run` with the
+  job's token) and skips everything else. The run on `main` builds the images again on the current base images (JRE, nginx, Alpine and Ubuntu packages) and
   rolled out, so their security fixes reach the server; `--fresh` makes the server pull them although
   the commit tag is the same. The services restart once (a minute or two at night). GitHub pauses
   scheduled runs after 60 days without commits; Actions → Deploy shows it.
@@ -567,23 +774,25 @@ and `caddy_data` (certificates, re-issued automatically) can be lost without har
   to a commit SHA (Dependabot updates the SHA), because the image job can push packages. PostgreSQL
   majors are ignored (a new major cannot read the data volume).
 
-Deploy does nothing but CI until the variable `DOMAIN` is set. Create the environment `production`
-first (step 1 of "Repository settings" below) and put the secrets there (Settings → Environments →
-`production` → Environment secrets); the variables go to Settings → Secrets and variables → Actions →
-Variables. Only the deploy job, which names `production`, reads the secrets; repository secrets
-still work but any workflow on any branch could read those.
+Deploy does nothing but CI until the repository variable `DOMAIN` is set. Create the environment
+`production` first (step 1 of "Repository settings" below) and put the `VPS_*` secrets there as
+**environment secrets** (Settings → Environments → `production` → Environment secrets). `DOMAIN`,
+`IMAGE_PLATFORMS` and the other variables are **repository variables** (Settings → Secrets and
+variables → Actions → Variables → Repository variables): the config and image jobs read them, and they
+name no environment. Only the deploy job, which names `production`, reads the secrets; repository
+secrets still work but any workflow on any branch could read those.
 
 | Kind | Name | Value |
 |---|---|---|
 | environment secret | `VPS_HOST` | server IP or DOMAIN |
-| environment secret | `VPS_USER` | `ubuntu` (the user that owns `~/rozklad` and is in the `docker` group) |
+| environment secret | `VPS_USER` | the user that owns `~/rozklad` and is in the `docker` group: `azureuser` on Azure, `ubuntu` on Oracle and AWS |
 | environment secret | `VPS_SSH_KEY` | private key of a key pair made for GitHub (below) |
 | environment secret | `VPS_KNOWN_HOSTS` | the server's host key (below); the deploy job fails without it |
 | environment secret, optional | `VPS_PORT` | SSH port if not 22 |
-| variable | `DOMAIN` | switches deployment on; the same value as in `.env` (the deployment URL; `ci-entry.sh` compares them) |
-| variable, optional | `IMAGE_PLATFORMS` | `linux/arm64` for Oracle A1 only: about half the build time |
-| variable, optional | `VPS_APP_DIR` | clone directory on the server, default `rozklad` (= `~/rozklad`) |
-| variable, optional | `TELEGRAM_BOT_USERNAME` | bot link on the About page |
+| repository variable | `DOMAIN` | switches deployment on; the same value as in `.env` (the deployment URL; `ci-entry.sh` compares them) |
+| repository variable, optional | `IMAGE_PLATFORMS` | `linux/arm64` for Oracle A1 only, `linux/amd64` for Azure and most VPS: about half the build time |
+| repository variable, optional | `VPS_APP_DIR` | clone directory on the server, default `rozklad` (= `~/rozklad`) |
+| repository variable, optional | `TELEGRAM_BOT_USERNAME` | bot link on the About page |
 
 Deploy key for GitHub. The `docker` group is root-equivalent, so the key must not open a shell: it
 gets a forced command and may run `ci-entry.sh` only. On your PC:
@@ -593,11 +802,12 @@ ssh-keygen -t ed25519 -C github-deploy -f ~/.ssh/rozklad_github -N ''   # outsid
 cat ~/.ssh/rozklad_github.pub                  # one line: ssh-ed25519 AAAA... github-deploy
 ```
 
-On the server, append that line to `~/.ssh/authorized_keys` **with this prefix** (adjust the path if
-the clone is not `~/rozklad` of the user `ubuntu`):
+On the server, append that line to `~/.ssh/authorized_keys` **with this prefix**, with `<user>` the
+`VPS_USER` (`azureuser` on Azure, `ubuntu` on Oracle and AWS; `echo $HOME` shows the directory) and the
+path of the clone if it is not `~/rozklad`:
 
 ```
-restrict,command="bash /home/ubuntu/rozklad/infra/deploy/scripts/ci-entry.sh" ssh-ed25519 AAAA... github-deploy
+restrict,command="bash /home/<user>/rozklad/infra/deploy/scripts/ci-entry.sh" ssh-ed25519 AAAA... github-deploy
 ```
 
 `restrict` turns off port forwarding, agent forwarding and the terminal; `command` makes sshd run
@@ -612,7 +822,10 @@ chooses those lines:
 - the commit must be the tip of `main` on origin right now (`git fetch` on the server). An older
   commit is refused, so the key cannot roll production back. If two pushes come quickly, the run of
   the older one stops at this check and the run of the newer one deploys;
-- `DOMAIN` must equal the server's.
+- `DOMAIN` must equal the server's;
+- the clone must be on `main` (`git symbolic-ref --short HEAD`): `deploy.sh` pulls the branch the clone
+  is on, and the images of `main` must not start with the compose files of another branch. After a
+  manual rollback (section 11) run `git checkout main` before the next deploy.
 
 Then it runs `deploy.sh --pull-images`. A leaked key can therefore only redeploy the current `main`;
 still treat it like a password. Paste the private key into the `VPS_SSH_KEY` secret, then delete both
@@ -700,10 +913,13 @@ immediately and does not compress it; the gateway route has no response timeout;
 every 25 s, so idle proxies do not cut the stream, and the SPA reconnects. Test with `curl -N`
 (section 7). An extra proxy in front (Cloudflare and the like) has to be configured not to buffer.
 
-**429 Too Many Requests on public pages.** The gateway limits `/api/public/**` per client IP
-(`PUBLIC_RATE_LIMIT_PER_SECOND`, `PUBLIC_RATE_LIMIT_BURST`). Behind Caddy the gateway reads the real
-client IP from `X-Forwarded-For` (`SERVER_FORWARD_HEADERS_STRATEGY=native`), so one user cannot
-exhaust the limit of everyone. Other routes have their own per-IP buckets with gateway defaults: order
+**429 Too Many Requests on public pages.** The gateway limits `/api/public/**` per client
+(`PUBLIC_RATE_LIMIT_PER_SECOND`, `PUBLIC_RATE_LIMIT_BURST`). The key is the account of a valid access token
+(the gateway checks its signature, issuer and audience against auth's keys), otherwise the client IP. Behind
+Caddy the gateway reads the real client IP from `X-Forwarded-For` (`SERVER_FORWARD_HEADERS_STRATEGY=native`),
+so one user cannot exhaust the limit of everyone, but anonymous visitors behind one NAT (the college) share
+an address and a bucket. The installed app shows its saved copy of a page when the limit answers 429.
+Other routes have their own buckets with gateway defaults: order
 documents `DOCUMENTS_RATE_LIMIT_PER_SECOND=10` / `DOCUMENTS_RATE_LIMIT_BURST=30`, the rest of the API
 `API_RATE_LIMIT_PER_SECOND=50` / `API_RATE_LIMIT_BURST=150` (to change them, pass these variables to
 the gateway in `compose.prod.yml`). Caddy writes that header itself and removes the client's `Forwarded`,
@@ -712,7 +928,9 @@ the gateway in `compose.prod.yml`). Caddy writes that header itself and removes 
 and run `compose.sh up -d`.
 
 **429 «Забагато запитів до входу» at sign-in.** Caddy sends `/auth/*` through the web nginx, which
-allows 5 requests a second per client address, 20 more at once and 20 more after a short delay
+allows 5 requests a second per client address on the paths that create a sign-in session, 20 more at once
+and 20 more after a short delay; keys, tokens, discovery and the sign-in page's scripts have a separate
+bucket of 30 a second (burst 120)
 (`limit_req` in `web/nginx.conf`): every anonymous visit of the sign-in page creates a session row in
 auth's database, so one client must not be able to fill it. A sign-in takes about ten requests. Staff
 behind the college's one public address share the limit; if they hit it at the start of the day, raise
@@ -797,7 +1015,9 @@ nginx without Caddy (development) is not limited.
 Not verified yet: the full stack on a real VPS (the file permissions of the key on Linux included), the
 memory use of the whole stack (so 4 GB is only best effort), the GitHub workflows on GitHub (the weekly
 schedule, Dependabot, environment secrets), the forced-command SSH key, certificates from Let's Encrypt,
-the smoke checks of `deploy.sh` against a running Caddy, Google sign-in with a real Google client, the
+the smoke checks of `deploy.sh` against a running Caddy (a failed one fails the deploy unless
+`DEPLOY_SMOKE_STRICT=0`, section 6; that a handshake without a certificate ends with curl exit 35 is
+tested only with a stub), Google sign-in with a real Google client, the
 images built from the changed Dockerfiles (nginx 1.30, importer without LibreOffice), the Java services
 with all capabilities dropped under real load, real `age` and `rclone` runs, a restore drill on a
 server, the timings above (estimates).

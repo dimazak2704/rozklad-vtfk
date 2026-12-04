@@ -17,7 +17,7 @@ is part of the diploma branch, where `TELEGRAM_ENABLED=true` brings everything b
   (`TEACHER_NO_EMAIL`, §4a);
 - `POST /bindings/codes` and `PATCH /bindings/{id}` answer 409 `TELEGRAM_DISABLED`; reads and unlinks still work;
   `GET /bot` says `enabled: false`;
-- e-mail defaults change (`EmailKinds`): `ORDER_TEACHER` and `ABSENCE_REPORTED` are on, the Telegram kinds are not
+- e-mail defaults change (`EmailKinds`): `ORDER_TEACHER`, `ABSENCE_REPORTED` and `ABSENCE_CANCELLED` are on, the Telegram kinds are not
   listed, and the letters' hints name only the cabinet;
 - the morning digest does not run: teachers see «Мої пари» in the cabinet, students the public site.
 core reads the same variable as `app.features.telegram` and shows it in `GET /api/public/meta` (`features.telegram`),
@@ -66,8 +66,8 @@ from `V1`). `V9`: `email_notice` (intents), `email_message` (letters = the lette
 | `GET /api/notify/email/me` | TEACHER, ADMIN | the caller's own e-mail settings (§4a): `{channel:{enabled, reason?}, address?, addressStatus: VERIFIED\|UNVERIFIED\|MISSING, verifiedBy?: GOOGLE\|TRUSTED_DOMAIN, enabled, version?, kinds:[{kind, audience, label, description, enabled, defaultEnabled, switchable}]}`; the account is the token's `sub`, teacher kinds for an account linked to a teacher, dispatcher kinds for ADMIN; a kind's `enabled` is the person's choice and stays as it is while the master `enabled` is off (the page shows it greyed out); 503 core down |
 | `PUT /api/notify/email/me` `{enabled, kinds?: {KIND: bool}, version?}` | TEACHER, ADMIN | 200 the same DTO; 400 `errors[enabled]`, `errors[kinds.X]` (unknown kind); 422 `email-kind-not-allowed` (another audience's kind, or one that cannot be switched); 409 outdated `version` |
 | `POST /api/notify/email/me/test` | TEACHER, ADMIN | 202 `{status: QUEUED}`: a test letter to the caller's own verified address (a dispatcher's links back to `/admin/notifications`); 422 `email-account-inactive` (disabled, revoked or demo account: the worker would drop it) / `email-missing` / `email-not-verified`; 503 `email-disabled`; 429 `email-test-limit` (3 per hour; Redis down → no limit, logged) |
-| `GET /api/notify/email/status` | ADMIN | `{enabled, mode: OFF\|DEV_CATCHER\|SMTP, host, port, from, replyTo, tls: STARTTLS\|SSL\|NONE, problem?}` — never the username or password; `problem`: why the channel is off, or the last SMTP failure of the past 15 minutes |
-| `GET /api/notify/email/deliveries?status&kind&page&size` | ADMIN | page `{items,page,size,total}` of `{id, kind, to (masked «k•••@vtc.vn.ua»), accountName, subject, status QUEUED/RETRYING/SENT/FAILED/SUPERSEDED, attempts, error, createdAt, sentAt, nextAttemptAt}`; newest first; size ≤ 200 |
+| `GET /api/notify/email/status` | ADMIN | `{enabled, mode: OFF\|DEV_CATCHER\|SMTP, host, port, from, replyTo, tls: STARTTLS\|SSL\|NONE, problem?}` — never the username or password; `problem`: why the channel is off; a refused login or sender (a configuration problem) until the next letter goes out; otherwise the last SMTP failure of the past 15 minutes |
+| `GET /api/notify/email/deliveries?status&kind&page&size` | ADMIN | page `{items,page,size,total}` of `{id, kind, to (masked «k•••@vtc.vn.ua»), accountName, subject, status QUEUED/RETRYING/SENT/FAILED/SUPERSEDED, attempts (failed tries that count towards max-attempts; waiting for an SMTP configuration fix does not), error, createdAt, sentAt, nextAttemptAt}`; newest first; size ≤ 200 |
 | `POST /api/notify/telegram/webhook` | open | WEBHOOK mode only (404 otherwise); `X-Telegram-Bot-Api-Secret-Token` must match `TELEGRAM_WEBHOOK_SECRET` (403). Both are checked before the body is read; at most 256 KB is read (400 `errors[body]` «Оновлення Telegram завелике.»), so an anonymous client cannot make the service buffer large bodies |
 
 PDF/PNG without LibreOffice: 503 ProblemDetail, title «Конвертер PDF недоступний» (DOCX still works).
@@ -313,11 +313,12 @@ written, nothing is sent.
 | `SUBSTITUTION_REMINDER` | teacher | the deadline round (`remindOverdue` or core's re-sent request with the same passed deadline, one key `reminder:{change}:{deadline}:mail`); the dispatcher's «Нагадати» (core's new round: same teacher, still pending, a new deadline) is its own letter per event, so it never takes the key of the later deadline reminder | on |
 | `ORDER_TEACHER` | teacher | `order.published`: his rows (the Telegram matching by name) + PDF link. Every teacher of the applied changes is affected (the absent one, the substitute, a cancelled, moved or swapped pair, a new room), so this is how he learns that his own lesson changed | off; **on without bot** |
 | `SECURITY_TELEGRAM_RELINKED` | teacher | his Telegram chat was taken over by a newer code (`BindingFlow`); one letter per takeover, also when the same chat later takes over another teacher | always; **not listed without bot** |
-| `GENERATION_FINISHED` | dispatchers | `generation.completed`: SOLVED (scores, why it stopped, «Найбільше порушень:» with the top 5 penalties, rewards excluded); hard > 0 is «з конфліктами» with «Перегляньте конфлікти перед застосуванням», as the web panel's «Готово з конфліктами»; CANCELLED with assignments = stopped, best timetable kept (scores and penalties as above), without = nothing kept; FAILED (the reason without a Java class name); `/admin/generation?job=` | on |
+| `GENERATION_FINISHED` | dispatchers | `generation.completed`: SOLVED (scores, why it stopped, «Найбільше порушень:» with the top 5 penalties, rewards and rules the run did not count (weight 0, a zero score) excluded; the result is already a draft, so the letter says «Результат уже збережено як чернетку — відкрийте її, перегляньте й опублікуйте в розділі «Розклад»»); hard > 0 is «з конфліктами» with «Чернетку збережено — перегляньте конфлікти в редакторі перед публікацією», as the web panel's «Готово з конфліктами»; CANCELLED with assignments = stopped, best timetable kept (scores and penalties as above), without = nothing kept; FAILED (the reason without a Java class name); `/admin/generation?job=` | on |
 | `SUBSTITUTION_DECLINED` | dispatchers | `status-changed` DECLINED | on |
 | `SUBSTITUTION_OBJECTION` | dispatchers | `teacher-replied` «Не можу» after the order | on |
 | `REQUEST_OVERDUE` | dispatchers | `remindOverdue` (CONFIRM, deadline passed, lesson not over) | on |
 | `ABSENCE_REPORTED` | dispatchers | `absence.reported` (never the reason) | off; **on without bot** |
+| `ABSENCE_CANCELLED` | dispatchers | `absence.cancelled` by the teacher (`cancelledBy` WEB; the dispatcher's own cancel sends nothing): teacher, dates, pairs, «Скасовано через», then what core did — changes of the absence not yet in a published order were cancelled automatically; *if* any were already in a published order, they stay: check them on the changes page and add an amendment if needed (conditional: the event does not say whether an APPLIED change exists, and usually none does, since a teacher withdraws only a future absence) | off; **on without bot** |
 | `TEACHER_UNREACHABLE` | dispatchers | `reportTeachersWithoutTelegram` (one per teacher and date) | off; **not listed without bot** |
 | `TEACHER_NO_EMAIL` | dispatchers | **without bot only.** `reportTeachersUnreachableByMail`: a request or notice still waiting `app.bot.no-telegram-notice-delay` after it came or last changed, whose teacher no letter reaches (`MailReach`: no active account, no or an unverified address, or that kind switched off); one letter per teacher and lesson date «Викладач не отримає листа: …» with the reason, the pairs and advice that fits the reason (add an address, ask to switch letters on, invite); each request is checked once (`admin_warned_at`), one given to another teacher or sent as the other kind again after the same delay; core down → nothing marked, retried next minute | on; **listed without bot only** |
 
@@ -356,27 +357,51 @@ during the delay, cancelled, reassigned) and a changed letter of a change no lon
 
 **Sending** (`SmtpMailTransport` over Spring's `JavaMailSender`, built only when `MAIL_HOST` is set; no
 `spring.mail.*` auto-configuration and no mail health indicator, so an SMTP outage never makes the service
-unready): one `To`, `multipart/alternative` (plain text + HTML, UTF-8), `From` = `MAIL_FROM`, optional `Reply-To`,
+unready): one `To`, `multipart/alternative` (plain text + HTML, UTF-8; an HTML that shows the college logo is a
+`multipart/related` of the HTML and `mail/logo.png` as an inline part, `Content-ID: <logo@rozklad>`, so a plain-text
+reader sees no attachment and no remote image is ever loaded), `From` = `MAIL_FROM`, optional `Reply-To`,
 `Message-ID <{letter}@{domain}>`, `In-Reply-To`/`References <change-{id}@{domain}>` for the letters of one change,
 `Auto-Submitted: auto-generated`, `X-Auto-Response-Suppress: All`, `List-Unsubscribe: <…/me/notifications>` (the
 signed-in settings page; no one-click token). Every header value from data goes through `MailHeaders.clean` (no
 CR/LF), recipients are parsed strictly. Templates: Thymeleaf with SpEL, standalone (`MailConfig`), one
-`mail/letter.html` (every value through `th:text`, inline CSS, ≤ 600 px, no images or remote resources) and one
-`mail/letter.txt` for every kind; the wording is `MailTexts` (the Telegram details in plain text). Links come from
+`mail/letter.html` (every value through `th:text`/`th:href`, table layout and inline CSS, ≤ 600 px and full-bleed
+under 480 px, system fonts, light and dark palettes, an MSO wrapper for Outlook; the only image is the inline logo,
+the site's line mark, ring and spire of the college emblem in #4297D7 on a transparent ground, 128×128 PNG shown at 32 px like the site header; replace that one file to use the official college logo) and one
+`mail/letter.txt` for every kind; the wording is `MailTexts`. A letter is built from one `MailContent`: a status badge
+in a closed set of tones (`MailContent.Tone`, the site's change colours: amber change, red cancel, green added, teal
+room, blue info, grey neutral; colours never come from data), a headline, one lead sentence, then the lesson card
+(`Ticket`: the pair big, time and date, the day track of pairs 1–8 with this one marked, then group, room, discipline,
+whom it replaces, the same in every letter about the lesson; a changed letter draws the changed fact bold with a
+«змінено» mark; a dispatcher's card is headed by the date with «group · discipline» under it, since the teacher is in
+the headline; an unreachable teacher's lessons are facts of the card), a callout, stats (a
+generation's scores, five digits and more grouped by a narrow no-break space), rows (order rows without their Telegram
+emoji, which become the row's tone, a substitution row also says «заміна», «group, pair:» bold; the week's parity
+rides in the order's badge; penalties with their count), what to do,
+one button (none when nothing is left to do: a cancelled substitution links the cabinet as text) and a footer that
+says why the person gets the letter. Outlook for Windows gets Segoe UI through an MSO-only style block. Links come from
 `PUBLIC_WEB_URL` (`MailLinks`; local links are fine in e-mail). Wording: subjects read «what: which lesson»
-(«Вам поставили заміну: пн, 16 листопада, 3 пара, 4КІ1»; dispatcher letters put the teacher first), the greeting
-is a plain «Добрий день!» (an account name is a nominative full name or «Адміністратор»), teacher letters show the
-facts right after it, dispatcher letters never assume the teacher's gender. No letter says whether a reply is
+(«Вам поставили заміну: пн, 16 листопада, 3 пара, 4КІ1»; dispatcher letters put the teacher first), there is no
+greeting (an account name is a nominative full name or «Адміністратор»): the headline says what happened and the
+lead only what neither says (a teacher bringing their own discipline, a deadline that passed), so no fact is said
+twice; the headline and lead bind a surname to its initials and «не» to the next word with a no-break space; the footer says why the person gets the letter («Ви отримали цей лист, бо в розкладі ВТФК є ваші
+пари.» / «… як диспетчер розкладу ВТФК.» / for the Telegram security notice «… бо до вашого облікового запису
+в «Розклад ВТФК» підключено Telegram. Попередження безпеки не вимикаються.»), links the settings page and never says a robot sent it; no letter assumes
+the teacher's gender. No letter says whether a reply is
 read: with `MAIL_REPLY_TO` a reply reaches that mailbox, without it nobody; the answer itself goes through the
 cabinet or Telegram, as the hints say. The test letter has no `List-Unsubscribe` (nothing to unsubscribe from).
 
-**Retries** (`EmailRetryPolicy`): connection problems, timeouts, 4xx, a 5xx after `DATA`, a refused login or a
-refused sender (`MAIL FROM`, e.g. a relay that does not accept `MAIL_FROM`; both logged once a minute as a
-configuration problem) → 30 s · 2^(n-1) up to 30 min, FAILED after 6 attempts; a 5xx refusal of the recipient
-(`RCPT TO`) or a letter that cannot be built → FAILED at once; not sent within 12 h → FAILED as stale. **Limits** (`EmailRateGuard`,
-Redis, keys hold a SHA-256 prefix of the address): 2 letters/s overall, 20/hour per address with a burst of 5 (wait,
-no attempt spent), 60 per address and day (then FAILED «Перевищено денний ліміт листів…»); Redis down → letters go
-without limits (logged). Metrics: `notification.emails{outcome=sent|retry|failed|deferred|stale|obsolete|superseded|
+**Retries** (`EmailRetryPolicy`): connection problems, timeouts, 4xx, a 5xx after `DATA` → 30 s · 2^(n-1) up to
+30 min, FAILED after 6 attempts; a 5xx refusal of the recipient (`RCPT TO`) or a letter that cannot be built →
+FAILED at once; not sent within 12 h → FAILED as stale. A refused login or a refused sender (`MAIL FROM`, e.g. a
+relay that does not accept `MAIL_FROM`; logged once a minute as a configuration problem) is something an admin
+fixes: the letter waits for the fix with no attempt limit and without spending an attempt (so after the fix it
+still has all 6 for ordinary failures), until the 12 h max age. While such a problem stands, `MailChannel` lets one
+letter at a time try the server, after 30 s · 2^(n-1) up to 30 min (n = consecutive configuration failures of the
+channel); the other letters wait without an SMTP login, so a wrong password costs one failed login per interval,
+not one per letter. The first letter that goes out clears the problem. **Limits** (`EmailRateGuard`, Redis, keys
+hold a SHA-256 prefix of the address): 2 letters/s overall, 20/hour per address with a burst of 5 (wait, no attempt
+spent), 60 sent letters per address and day (only letters that went out count; then FAILED «Перевищено денний
+ліміт листів…»); Redis down → letters go without limits (logged). Metrics: `notification.emails{outcome=sent|retry|failed|deferred|stale|obsolete|not_allowed|superseded|
 not_needed|no_address|unverified|opted_out|recipients_unavailable}`, gauge `notification.emails.pending`. Retention:
 SENT/FAILED/SUPERSEDED letters and finished intents 30 days (nightly housekeeping).
 
@@ -384,7 +409,9 @@ SENT/FAILED/SUPERSEDED letters and finished intents 30 days (nightly housekeepin
 `http://127.0.0.1:8025`) and sets every `MAIL_*` of notification itself (so a real `MAIL_*` of a developer's `.env`
 never reaches the stand; the demo domain `rozklad.local` is trusted there). `MailSafetyGuard`: with a plain-http
 `PUBLIC_WEB_URL` the channel works only with a local catcher (`mailpit`, `localhost`, loopback) unless
-`MAIL_ALLOW_REAL_SMTP=true`; https with a catcher logs a warning. Tests use `FakeMailTransport`;
+`MAIL_ALLOW_REAL_SMTP=true` and a non-empty `MAIL_RECIPIENT_ALLOWLIST` (`dev-stack.sh up --real-mail`,
+`infra/docker-compose.real-mail.yml`); https with a catcher logs a warning. With an allowlist the worker FAILs a
+letter to any other address unsent (no attempt spent, outcome `not_allowed`). Tests use `FakeMailTransport`;
 `SmtpMailTransportIT` runs Mailpit in Docker.
 
 **Addresses are personal data.** Logs and the admin log mask them (`k•••@vtc.vn.ua`); only the owner sees his own
@@ -425,7 +452,8 @@ this module.
 | `substitution.status-changed` | final states (CONFIRMED/DECLINED/CANCELLED/APPLIED) edit all request messages (an unanswered NOTIFY notice of an APPLIED change keeps its buttons); a late event that would move the copy back is ignored (§3); DECLINED → admin chats «Оберіть інший варіант на сторінці змін.» |
 | `substitution.teacher-replied` | NOTIFY answer that kept the status (from Telegram or the cabinet): the notice messages show it; an objection (DECLINE on APPLIED) → admin chats «Потрібне доповнення до розпорядження» |
 | `absence.reported` | admin chats: teacher, dates, pairs, source (reason is never in the event) |
-| `generation.completed` | admin chats: SOLVED (hard/soft, top penalties) / FAILED (error) / CANCELLED |
+| `absence.cancelled` | the teacher withdrew it (`cancelledBy` WEB): admin chats «↩️ Відсутність скасовано» with teacher, dates, pairs, «Скасовано через», what happened to its changes (the same two sentences as the letter) and the changes link; purpose `ABSENCE_ADMIN`, part `absence-cancelled`. `cancelledBy` ADMIN (the dispatcher did it) → nothing |
+| `generation.completed` | admin chats: SOLVED (hard/soft, top 3 penalties without rewards and zero-weight rules, «Результат уже збережено як чернетку») / FAILED (error) / CANCELLED |
 | `schedule.changed`, `timetable.version.published` | cache invalidation (generation counter in Redis) |
 
 ## 6. Order documents
@@ -477,6 +505,7 @@ is rendered once per order no matter how many chats receive it.
 | `MAIL_FROM`, `MAIL_REPLY_TO` | empty | `From` (required when `MAIL_HOST` is set: the service does not start otherwise), optional `Reply-To` |
 | `MAIL_TRUSTED_DOMAINS` | `vtc.vn.ua` | an account address on these domains counts as verified without Google sign-in; empty = Google only |
 | `MAIL_ALLOW_REAL_SMTP` | `false` | a development stand (http web URL) may use a real SMTP server only with `true` |
+| `MAIL_RECIPIENT_ALLOWLIST` | empty | comma-separated addresses; when set, letters go only to them, the rest FAIL unsent; a development stand needs it for a real SMTP server; empty in production |
 | `MAIL_MESSAGE_ID_DOMAIN`, `MAIL_WORKER_ENABLED` | the domain of `MAIL_FROM`, `true` | right part of `Message-ID`; the worker |
 | `app.mail.settle-delay`, `app.mail.max-attempts`, `app.mail.max-age`, `app.mail.recipient-per-day` (properties) | `2m`, `6`, `12h`, `60` | §4a |
 
@@ -587,7 +616,10 @@ mvn -q -pl services/notification -am verify          # 83 unit tests + 108 Testc
   `FakeMailTransport`: settle and replacement, relevance, settings, unverified/missing address logged without it,
   core down → retry, duplicate event → one letter, SMTP retry and refusal, dispatcher letters, opt-in kinds, the
   security letter), `EmailPreferencesApiIT` (the REST API), `EmailRateGuardIT` (Redis limits), `SmtpMailTransportIT`
-  (Mailpit in Docker: multipart/alternative, UTF-8 subject, headers, no header injection, 5xx vs. unreachable).
+  (Mailpit in Docker: multipart/alternative, the inline logo, UTF-8 subject, headers, no header injection, 5xx vs.
+  unreachable), `SmtpMailStructureTest` (the MIME tree without a server), `MailTemplatesTest` (wording, tones, the
+  card, escaping), `MailPreviewTest` (every kind renders; `-Dmail.preview.dir=<dir>` writes them out for a look in a
+  browser).
   Every other IT runs with the channel on as well, so the Telegram path is checked with the e-mail hooks in place.
 * Integration (`*IT`, one shared context, Postgres/RabbitMQ/Redis in Docker, `FakeTelegramClient`, fake core/importer,
   PDFBox stand-in for LibreOffice, controllable clock): every private/group/inline flow with exact texts and

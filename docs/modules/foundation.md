@@ -75,7 +75,7 @@ Spring Boot does not read `.env`. On the host use `scripts/run-local.sh <service
 |---|---|---|
 | gateway | 8080 | gateway:8080 |
 | core / scheduler / importer / notification | 8081 / 8082 / 8083 / 8084 | core:8081 … |
-| web (nginx, written by the web agent) | 8088 → container `${WEB_CONTAINER_PORT:-80}` | web |
+| web (nginx, written by the web agent) | 8088 → container `${WEB_CONTAINER_PORT:-8080}` | web |
 | Vite dev server | 5180 | — |
 | PostgreSQL 18 | **5433** (5432 is a local PostgreSQL) | postgres:5432 |
 | RabbitMQ / management UI | 5672 / 15672 (rozklad / rozklad) | rabbitmq:5672 |
@@ -253,7 +253,7 @@ Modules (Spring Modulith, `ModularityTests` verifies them and writes PlantUML do
 * **core publishes** with `ApplicationEventPublisher.publishEvent(event)` **inside a transaction**;
   Spring Modulith stores it in `event_publication` and sends it after commit (`EventExternalizationConfig.OUTBOUND`:
   timetable.version.published, schedule.changed, generation.requested, generation.cancel,
-  substitution.confirmation-requested, substitution.status-changed, absence.reported,
+  substitution.confirmation-requested, substitution.status-changed, absence.reported, absence.cancelled,
   order.published). Rolled-back transactions send nothing. `generation.progress/completed` received from
   the scheduler are never re-sent.
 * **Delivery is confirmed.** Modulith's own `RabbitEventExternalizerConfiguration` is excluded in
@@ -297,7 +297,8 @@ Roles, TokenRoles, AuthProperties `app.auth.{issuer,jwks-uri,audience}`) ·
 · `sse.*` (`SseBroadcaster.sendToUser(uuid, type, data)`, `sendToRole("ADMIN", …)`, `broadcast(…)`,
 `SseEventTypes`, `GET /api/events/stream`, 25 s `ping`; a stream ends when its access token expires
 (at most 30 min, measured in real time) and the client reconnects with a fresh token; at most 10 streams per
-account (429) and 1000 in all (503), both with `Retry-After: 30`) · `messaging.*` (topology, outbox config, ProcessedEvents) · `AppProperties`
+account (429) and 1000 in all (503), both with `Retry-After: 30`; every subscribe first probes the account's
+streams with an SSE comment, so streams left by reloads and closed tabs are dropped and do not count) · `messaging.*` (topology, outbox config, ProcessedEvents) · `AppProperties`
 (`app.public-web-url`) · `SchedulingConfig` (`@EnableScheduling`, off with `app.scheduling.enabled=false`).
 
 ## 10. Tests
@@ -323,8 +324,12 @@ account (429) and 1000 in all (503), both with `Retry-After: 30`) · `messaging.
 
 Routes (ARCHITECTURE §1): `/api/import/**` → importer, `/api/notify/**` and `/api/documents/**` →
 notification, `/api/scheduler/**` → scheduler, `/api/events/stream` → core without response timeout
-(SSE), `/api/public/**` → core with Redis `RequestRateLimiter` (per client IP, 20 req/s, burst 40;
-`PUBLIC_RATE_LIMIT_*`), `/api/**` → core. Every route except SSE has a per-IP limiter with its own bucket
+(SSE), `/api/public/**` → core with Redis `RequestRateLimiter` (per client, 20 req/s, burst 40;
+`PUBLIC_RATE_LIMIT_*`), `/api/**` → core. The bucket key (`ClientKeyResolver`) is `sub:<subject>` of a valid
+access token of auth (signature against auth's JWKS, fetched once and kept 5 min without a refetch on an unknown
+`kid`; issuer `AUTH_ISSUER`, audience `AUTH_AUDIENCE`, expiry), otherwise `ip:<client address>`, so an anonymous
+flood from the college NAT does not lock out signed-in staff (`TokenRateLimitIT`). The gateway authorizes
+nothing: the services validate the token again. Every route except SSE has a limiter with its own bucket
 (the key includes the route id): `/api/documents/**` (anonymous order PDF/PNG/DOCX) 10 req/s, burst 30
 (`DOCUMENTS_RATE_LIMIT_*`); importer, notification, scheduler and core `/api/**` 50 req/s, burst 150
 (`API_RATE_LIMIT_*`), far above what a person in the cabinet does, but a loop over documents or with
@@ -340,7 +345,8 @@ absolute URLs with the client's host), `DedupeResponseHeader` for CORS headers. 
 starts with `[<requestId>]`, WebFlux has no MDC). Gateway's own errors (no
 route 404, service down 503, timeout 504) are ProblemDetail in Ukrainian. Response timeout 120 s
 (`GATEWAY_RESPONSE_TIMEOUT`), connect 5 s. X-Forwarded headers are stripped (no trusted proxies),
-the rate-limit key ignores `X-Forwarded-For` (forgeable).
+the rate-limit key ignores `X-Forwarded-For` (forgeable) unless `SERVER_FORWARD_HEADERS_STRATEGY=native`
+(production, behind Caddy only).
 
 ## 12. Gotchas met (Boot 4.1 / Jackson 3 / Modulith 2.1 / SCG 5)
 

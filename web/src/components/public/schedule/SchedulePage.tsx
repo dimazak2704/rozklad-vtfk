@@ -145,7 +145,7 @@ export function SchedulePage({
   const more = useScheduleMenuItems({
     target,
     share: {
-      title: `Розклад ${target.label}`,
+      title: `Розклад: ${target.label}`,
       text: () => dayShareText(target.label, dayOf(visible, params.date), perspective, { names: teacherNames }),
       url,
     },
@@ -198,15 +198,20 @@ export function SchedulePage({
 
   return (
     // «архів недоступний» гостю — не помилка сторінки: пояснення стоїть на місці розкладу
-    <PageErrorScope queries={[isHistoryClosed(query.error) ? null : query]} title={`Розклад ${target.label} не завантажився`}>
+    <PageErrorScope queries={[isHistoryClosed(query.error) ? null : query]} title={`Розклад не завантажився: ${target.label}`}>
       <PageHeader
         size="display"
         title={
           <>
             <span className="figures">{heading ?? target.label}</span>
             <span className="sr-only">{` — ${kindLabel.toLocaleLowerCase('uk')}. `}</span>
+            {/* поруч з іменем — одним блоком (inline-block): h1 вирівнює рядки (text-wrap: balance), і звичайний
+                рядковий span лишав «Веде» самотньо біля імені, а решту переносив. Не вміщається — весь іде під імʼя */}
             {details ? (
-              <span className="mt-1 block font-sans text-body font-normal tracking-normal text-secondary sm:ms-4 sm:mt-0 sm:inline">{details}</span>
+              <>
+                {' '}
+                <span className="mt-1 block font-sans text-body font-normal tracking-normal text-secondary sm:mt-0 sm:inline-block">{details}</span>
+              </>
             ) : null}
           </>
         }

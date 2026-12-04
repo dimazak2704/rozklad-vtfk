@@ -191,7 +191,9 @@ export function DataTable<T>({
                   <span className="text-cell font-[650] text-primary">{item.title}</span>
                   {item.caption ? <span className="line-clamp-2 text-caption text-secondary">{item.caption}</span> : null}
                 </span>
-                {item.status ? <span className="shrink-0 text-caption">{item.status}</span> : null}
+                {/* довгий стан (дія «Зняти 2 пари після 3 грудня →») переноситься, а не забирає рядок у підпису,
+                    який обрізається на двох рядках */}
+                {item.status ? <span className="max-w-[45%] shrink-0 text-end text-caption">{item.status}</span> : null}
               </>
             );
             return (

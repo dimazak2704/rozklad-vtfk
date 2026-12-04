@@ -5,6 +5,7 @@ import type { AbsenceDto, ChangeDto, OrderSummaryDto } from '@/api/types';
 import { pairsText } from './format';
 import {
   actionLabel,
+  availabilityLabel,
   bandHeading,
   buildFeed,
   defaultReason,
@@ -428,5 +429,13 @@ describe('підписи', () => {
     expect(pairsText([5])).toBe('5 пара');
     expect(pairsText([8, 7])).toBe('7–8 пари');
     expect(pairsText([1, 3, 4])).toBe('1, 3–4 пари');
+  });
+});
+
+describe('стан викладача в ручному виборі', () => {
+  it('вільний — з його іншими парами цього дня, якщо core їх надіслав; старіший core — просто «Вільний(а)»', () => {
+    expect(availabilityLabel({ status: 'FREE', detail: 'Цього дня має 2-гу пару' })).toBe('Вільний(а). Цього дня має 2-гу пару');
+    expect(availabilityLabel({ status: 'FREE', detail: null })).toBe('Вільний(а)');
+    expect(availabilityLabel({ status: 'BUSY', detail: '3 пара, 4КІ2' })).toBe('Зайнятий(а): 3 пара, 4КІ2');
   });
 });

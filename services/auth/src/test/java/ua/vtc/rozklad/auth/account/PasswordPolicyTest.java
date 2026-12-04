@@ -42,6 +42,27 @@ class PasswordPolicyTest {
     }
 
     @Test
+    void aPasswordBuiltAroundTheUsernameOrEmailIsRejected() {
+        assertThat(policy.check("Krentsin2025!", "krentsin", null)).hasValue(PasswordPolicy.Reason.SAME_AS_USERNAME);
+        assertThat(policy.check("my-krentsin-12", "Krentsin", null)).hasValue(PasswordPolicy.Reason.SAME_AS_USERNAME);
+        assertThat(policy.check("Ivanenko.2026!", null, "ivanenko@vtc.vn.ua"))
+                .hasValue(PasswordPolicy.Reason.SAME_AS_EMAIL);
+        // короткі імена трапляються у випадкових паролях: лише точний збіг
+        assertThat(policy.check("Kvitucha-Sliva-42", "kvi", null)).isEmpty();
+        assertThat(policy.check("kvi", "kvi", null)).hasValue(PasswordPolicy.Reason.TOO_SHORT);
+    }
+
+    @Test
+    void aCollegeOrServiceWordWithDigitsAndPunctuationIsRejected() {
+        for (String password : new String[] {"Rozklad2026!!", "Vtc.vn.ua2025", "ВТФК_2025_2026", "Kolledzh-12345",
+                "Розклад!2026", "Password-2026"}) {
+            assertThat(policy.check(password, null, null)).as(password).hasValue(PasswordPolicy.Reason.TOO_COMMON);
+        }
+        // слово серед інших слів — звичайний пароль-фраза
+        assertThat(policy.check("Rozklad-Na-Zavtra-7", null, null)).isEmpty();
+    }
+
+    @Test
     void commonAndRepeatedPasswordsAreRejected() {
         assertThat(policy.check("Password12345", null, null)).hasValue(PasswordPolicy.Reason.TOO_COMMON);
         assertThat(policy.check("aaaaaaaaaaaaaa", null, null)).hasValue(PasswordPolicy.Reason.TOO_COMMON);

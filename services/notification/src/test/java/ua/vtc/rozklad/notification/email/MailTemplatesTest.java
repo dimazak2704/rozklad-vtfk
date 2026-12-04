@@ -44,22 +44,72 @@ class MailTemplatesTest {
         Rendered letter = render(EmailKind.SUBSTITUTION_NOTICE, substitution("NOTIFY", "214", null));
 
         assertThat(letter.subject()).isEqualTo("Вам поставили заміну: пн, 16 листопада, 3 пара, 4КІ1");
-        // the facts come right after the greeting: the title already says what happened
-        assertThat(letter.text()).startsWith("Вам поставили заміну\n\nДобрий день!\n\nДата: Понеділок, 16 листопада\n"
-                        + "Пара: 3 пара · 11:00–12:00\n"
+        // no greeting and no lead that repeats the card: the title says what happened, the card the facts (group
+        // and room first: that is what a teacher looks for; «Замість» last, in every letter about the lesson)
+        assertThat(letter.text()).startsWith("Вам поставили заміну\n\n"
+                        + "3 пара · 11:00–12:00\n"
+                        + "Понеділок, 16 листопада\n"
                         + "Група: 4КІ1 (1 підгрупа)\n"
-                        + "Дисципліна: Комп’ютерні мережі\n"
                         + "Аудиторія: 214\n"
-                        + "Замість: Кренцін М.Д.\n")
-                .contains("Якщо не можете — натисніть «Не можу» у кабінеті або в Telegram")
-                .contains("Відкрити кабінет: https://rozklad.vtc.vn.ua/me?change=" + CHANGE)
-                .endsWith("Налаштувати листи: https://rozklad.vtc.vn.ua/me/notifications\n");
+                        + "Дисципліна: Комп’ютерні мережі\n"
+                        + "Замість: Кренцін\u00A0М.Д.\n\n")
+                .contains(MailTexts.NOTICE_HINT)
+                .contains("Переглянути заміну: https://rozklad.vtc.vn.ua/me?change=" + CHANGE)
+                .doesNotContain("Добрий день", "автоматично")
+                .endsWith("--\n" + MailTexts.FOOTER_TEACHER + "\n"
+                        + "Які листи приходять, можна змінити в налаштуваннях: https://rozklad.vtc.vn.ua/me/notifications\n"
+                        + "Розклад ВТФК, Вінницький технічний фаховий коледж\n");
         assertThat(letter.html())
                 .contains("<html lang=\"uk\"")
                 .contains("href=\"https://rozklad.vtc.vn.ua/me?change=" + CHANGE + "\"")
-                .contains(">Відкрити кабінет</a>")
-                .contains("Цей лист надіслала система «Розклад ВТФК» автоматично")
-                .doesNotContain("<img", "http://", "src=");
+                .contains(">Переглянути заміну</a>")
+                .contains(">Нова заміна</span>")
+                .contains(MailTexts.FOOTER_TEACHER)
+                .contains("href=\"https://rozklad.vtc.vn.ua/me/notifications\"")
+                // the one image is the college logo, sent inline; nothing is loaded from the web
+                .contains("src=\"cid:" + MailTemplates.LOGO_CID + "\"").contains("alt=\"ВТФК\"")
+                .doesNotContainPattern("src=\"https?:")
+                .doesNotContain("http://", "Добрий день")
+                // the MSO wrapper that keeps the card 600 px wide in Outlook survives Thymeleaf
+                .contains("<!--[if mso]><table role=\"presentation\" width=\"600\"")
+                .contains("<!--[if mso]></td></tr></table><![endif]-->")
+                // Outlook for Windows takes only the first font of a stack: it gets Segoe UI instead of Times
+                .contains("<!--[if mso]>\n<style>\n  body, table, td, th, div, p, h1, span, a { font-family: 'Segoe UI'");
+        // without the original teacher the card has no «Замість»
+        SubstitutionMail nobody = new SubstitutionMail(CHANGE, "NOTIFY", MONDAY, 3, null, null, "4КІ1", 0, "КМ", null,
+                null, null, null, "214", null, null, false, false);
+        assertThat(render(EmailKind.SUBSTITUTION_NOTICE, nobody).text())
+                .startsWith("Вам поставили заміну\n\n3 пара · Понеділок, 16 листопада\n");
+    }
+
+    @Test
+    void theLessonCardCarriesThePairTheToneAndTheDayTrack() {
+        String html = render(EmailKind.SUBSTITUTION_NOTICE, substitution("NOTIFY", "214", null)).html();
+        // amber is the site's «заміна»: the card's rule and the marked pair; dark text on amber (white is 3.5:1)
+        assertThat(html).contains("border-left:4px solid #c4780b;")
+                .containsPattern("background-color:#c4780b;border-radius:5px;font-family:[^\"]*?sans-serif;font-size:12px;"
+                        + "line-height:22px;font-weight:700;color:#181e28;\">3</td>")
+                .contains(">11:00–12:00</div>").contains(">Понеділок, 16 листопада</div>");
+        // eight pairs a day, one of them marked
+        assertThat(html.split("width=\"26\" height=\"22\"", -1)).hasSize(9);
+
+        // a pair beyond the eighth has no track, the card still shows it
+        SubstitutionMail late = new SubstitutionMail(CHANGE, "NOTIFY", MONDAY, 9, null, null, "4КІ1", 0, "КМ", null,
+                null, null, null, "214", null, null, false, false);
+        Rendered lateLetter = render(EmailKind.SUBSTITUTION_NOTICE, late);
+        assertThat(lateLetter.html()).doesNotContain("width=\"26\" height=\"22\"");
+        // no time: the date is the card's headline
+        assertThat(lateLetter.text()).contains("9 пара · Понеділок, 16 листопада\nГрупа: 4КІ1\n");
+
+        // a request waits for an answer (amber), a reminder is past its deadline (red), a change informs (blue)
+        assertThat(render(EmailKind.SUBSTITUTION_REQUEST, substitution("CONFIRM", "214", null)).html())
+                .contains(">Відповісти до 14:30</span>").contains("border-left:4px solid #c4780b;");
+        assertThat(render(EmailKind.SUBSTITUTION_REMINDER, substitution("CONFIRM", "214", null)).html())
+                .contains(">Строк минув</span>").contains("border-left:4px solid #d33b36;")
+                .contains("color:#ffffff;\">3</td>")
+                .contains(">Диспетчер чекає відповіді, щоб знати, чи шукати іншого викладача.</p>");
+        assertThat(render(EmailKind.SUBSTITUTION_CHANGED, substitution("NOTIFY", "214", "Нова аудиторія: 214")).html())
+                .contains(">Заміну змінено</span>").contains("border-left:4px solid #0a6bb0;");
     }
 
     @Test
@@ -73,7 +123,7 @@ class MailTemplatesTest {
                 render(EmailKind.GENERATION_FINISHED, solved(0, 35)));
         assertThat(letters).allSatisfy(letter -> {
             assertThat(letter.text()).doesNotContain("ніхто не прочитає", "Відповідати на нього не потрібно")
-                    .contains("Цей лист надіслала система «Розклад ВТФК» автоматично.\n");
+                    .contains("Розклад ВТФК, Вінницький технічний фаховий коледж\n");
             assertThat(letter.html()).doesNotContain("ніхто не прочитає", "Відповідати на нього не потрібно");
         });
     }
@@ -83,9 +133,12 @@ class MailTemplatesTest {
         Rendered letter = render(EmailKind.SUBSTITUTION_REQUEST, substitution("CONFIRM", "214", null));
 
         assertThat(letter.subject()).isEqualTo("Підтвердіть заміну до 14:30 — пн, 16 листопада, 3 пара, 4КІ1");
-        assertThat(letter.text()).startsWith("Прохання про заміну\n\nДобрий день!\n\nДата:")
-                .contains("Відповісти до: пн, 16 листопада, 14:30\n")
-                .contains("Підтвердити або відмовитися можна в кабінеті (або в Telegram).");
+        assertThat(letter.text()).startsWith("Чи зможете взяти заміну?\n\n3 пара · 11:00–12:00\n")
+                .contains("Дисципліна: Комп’ютерні мережі\nЗамість: Кренцін\u00A0М.Д.\n"
+                        + "Відповісти до: пн, 16 листопада, 14:30\n")
+                .contains("Підтвердити чи відмовитися можна в кабінеті або в Telegram.")
+                .contains("Відповісти в кабінеті: https://rozklad.vtc.vn.ua/me?change=" + CHANGE);
+        assertThat(letter.html()).contains("<span>Відповісти треба до пн, 16 листопада, 14:30</span>");
         assertThat(render(EmailKind.SUBSTITUTION_REMINDER, substitution("CONFIRM", "214", null)).subject())
                 .isEqualTo("Нагадування про заміну: пн, 16 листопада, 3 пара, 4КІ1");
     }
@@ -95,13 +148,23 @@ class MailTemplatesTest {
         Rendered notice = render(EmailKind.SUBSTITUTION_CHANGED,
                 substitution("NOTIFY", "214", "Нова аудиторія: 214 (була 6)"));
         assertThat(notice.subject()).isEqualTo("Заміну змінено: пн, 16 листопада, 3 пара, 4КІ1");
-        assertThat(notice.text()).contains("Нова аудиторія: 214 (була 6).\n\nДата:");
+        // what changed is the headline, straight above the card; the card marks the changed fact bold with a word,
+        // not in link blue: it is not a link
+        assertThat(notice.text()).startsWith("Нова аудиторія: 214 (була 6)\n\n3 пара · 11:00–12:00\n")
+                .contains("Аудиторія: 214 (змінено)\n");
+        assertThat(notice.html()).contains("<span>Нова аудиторія: 214 (була 6)</span>")
+                .containsPattern("class=\"t1\" valign=\"top\" style=\"[^\"]*font-weight:700;color:#181e28;\"><span>214</span>"
+                        + "&#160;&#160;<span class=\"pill tone-info\" style=\"[^\"]*color:#0a6bb0;[^\"]*\">змінено</span></td>")
+                .doesNotContain("class=\"lnk\" valign")
+                .containsPattern("class=\"t1\" valign=\"top\" style=\"[^\"]*\">4КІ1 \\(1 підгрупа\\)</td>");
+        assertThat(render(EmailKind.SUBSTITUTION_CHANGED, substitution("NOTIFY", "214", " ")).text())
+                .startsWith("Змінилися деталі заміни\n");
 
         SubstitutionMail confirmed = new SubstitutionMail(CHANGE, "CONFIRM", MONDAY, 3, LocalTime.of(11, 0),
                 LocalTime.of(12, 0), "4КІ1", 0, "КМ", null, null, null, null, "214", DEADLINE, "Змінено: пару", true,
                 false);
         assertThat(render(EmailKind.SUBSTITUTION_CHANGED, confirmed).text())
-                .contains("Заміна вже підтверджена, відповідати не потрібно.")
+                .contains("Заміна вже підтверджена, відповідати ще раз не треба.")
                 .doesNotContain("Відповісти до");
     }
 
@@ -109,56 +172,101 @@ class MailTemplatesTest {
     void cancellationMutesTheDetailsAndReassignmentSaysSo() {
         Rendered cancelled = render(EmailKind.SUBSTITUTION_CANCELLED, substitution("NOTIFY", "214", null));
         assertThat(cancelled.subject()).startsWith("Заміну скасовано: пн, 16 листопада");
-        assertThat(cancelled.text()).contains("Диспетчер скасував цю заміну. Нічого робити не потрібно.")
-                .contains("(більше не актуально)");
-        // grey struck text is hard to read on a phone: muted values, the title says it is cancelled
-        assertThat(cancelled.html()).doesNotContain("line-through").contains("color:#4b5563;");
+        assertThat(cancelled.text()).contains("Диспетчер скасував заміну, цю пару вести не\u00A0потрібно.")
+                .contains("Замість: Кренцін\u00A0М.Д.\n(більше не актуально)\n")
+                .contains("Відкрити кабінет: https://rozklad.vtc.vn.ua/me\n");
+        // grey struck text is hard to read on a phone: a grey card with plain-weight values and a muted time, the
+        // badge says why; nothing is left to do, so the cabinet is a quiet link, not a button
+        assertThat(cancelled.html()).doesNotContain("line-through", "bgcolor=\"#0a6bb0\"").contains(">Скасовано</span>")
+                .contains("border-left:4px solid #9aa3ad;")
+                .containsPattern("padding:12px 0 0;font-family:[^\"]*?sans-serif;font-size:15px;line-height:22px;color:#656b73;")
+                .contains("font-size:22px;line-height:28px;font-weight:600;color:#656b73;")
+                .contains(">Відкрити кабінет</a>");
 
         Rendered reassigned = render(EmailKind.SUBSTITUTION_CANCELLED,
                 substitution("NOTIFY", "214", null).asReassigned());
         assertThat(reassigned.subject()).startsWith("Заміну передано іншому викладачу: ");
+        assertThat(reassigned.text()).contains("Цю пару поведе інший викладач, вам її вести не\u00A0потрібно.");
+        assertThat(reassigned.html()).contains(">Передано</span>");
     }
 
     @Test
     void replacingAnotherDisciplineKeepsTheUsualRowOrder() {
         SubstitutionMail mail = new SubstitutionMail(CHANGE, "NOTIFY", MONDAY, 3, null, null, "4КІ1", 0, "КМ",
                 "REPLACE_DISCIPLINE", "СТП", "Кренцін М.Д.", "MUTUAL", "214", null, null, false, false);
+        // the lead says only what the card does not: the teacher brings their own discipline
         assertThat(render(EmailKind.SUBSTITUTION_NOTICE, mail).text())
-                .contains("Пара: 3 пара\nГрупа: 4КІ1\nДисципліна: КМ\nАудиторія: 214\n"
-                        + "Замість: «СТП» (Кренцін М.Д.) — взаємна заміна\n");
+                .contains("На цій парі ви ведете свою дисципліну.\n")
+                .contains("3 пара · Понеділок, 16 листопада\nГрупа: 4КІ1\nАудиторія: 214\nДисципліна: КМ\n"
+                        + "Замість: «СТП» (Кренцін\u00A0М.Д.) — взаємна заміна\n\n");
+        assertThat(render(EmailKind.SUBSTITUTION_CHANGED, mail).text())
+                .contains("Аудиторія: 214\nДисципліна: КМ\nЗамість: «СТП» (Кренцін\u00A0М.Д.) — взаємна заміна\n");
         SubstitutionMail noRoom = new SubstitutionMail(CHANGE, "NOTIFY", MONDAY, 3, null, null, "4КІ1", 0, "КМ",
                 "REPLACE_DISCIPLINE", "СТП", null, null, null, null, null, false, false);
-        assertThat(render(EmailKind.SUBSTITUTION_NOTICE, noRoom).text())
+        assertThat(render(EmailKind.SUBSTITUTION_CHANGED, noRoom).text())
                 .contains("Дисципліна: КМ\nЗамість: «СТП»\n")
                 .doesNotContain("Аудиторія");
+        assertThat(render(EmailKind.SUBSTITUTION_REQUEST, noRoom).text())
+                .contains("На цій парі потрібна ваша дисципліна.\n").contains("Замість: «СТП»\n");
     }
 
     @Test
     void everyValueIsEscapedInHtmlAndLeftAsIsInText() {
         SubstitutionMail hostile = new SubstitutionMail(CHANGE, "NOTIFY", MONDAY, 3, null, null,
                 "4КІ1", 0, "<script>alert(1)</script> & \"Q\"", null, null, "O'Neil <b>", null, "<img src=x>", null,
-                null, false, false);
+                "<i>змінено</i>", false, false);
         Rendered letter = render(EmailKind.SUBSTITUTION_NOTICE, hostile);
 
         assertThat(letter.html()).doesNotContain("<script>", "<img src=x>", "<b>")
                 .contains("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;Q&quot;")
-                .contains("&lt;img src=x&gt;");
+                .contains("&lt;img src=x&gt;")
+                // the card carries the original teacher's name too
+                .contains(">O&#39;Neil &lt;b&gt;</td>");
+        assertThat(render(EmailKind.SUBSTITUTION_CHANGED, hostile).text()).contains("Замість: O'Neil <b>");
+        // the headline of a changed letter and the dispatcher's card headline are data as well
+        assertThat(render(EmailKind.SUBSTITUTION_CHANGED, hostile).html()).doesNotContain("<i>")
+                .contains("&lt;i&gt;змінено&lt;/i&gt;</h1>");
+        assertThat(render(EmailKind.SUBSTITUTION_DECLINED, new AdminSubstitutionMail(CHANGE, "<b>Ткач</b>", MONDAY,
+                3, "4КІ1", "<script>x</script>", null)).html()).doesNotContain("<b>Ткач", "<script>x")
+                .contains("&lt;b&gt;Ткач&lt;/b&gt; не\u00A0може взяти заміну</h1>");
+        // order rows and lessons are rows of their own
+        assertThat(render(EmailKind.ORDER_TEACHER, new OrderMail(UUID.randomUUID(), 1, false, MONDAY, null,
+                List.of("🔁 <script>y</script>"))).html()).doesNotContain("<script>y").contains("&lt;script&gt;y");
         assertThat(letter.text()).contains("Дисципліна: <script>alert(1)</script> & \"Q\"")
-                .contains("Замість: O'Neil <b>")
+                .contains("Замість: O'Neil <b>\n")
                 .doesNotContain("&lt;", "&amp;");
     }
 
     @Test
-    void theGreetingNamesNobody() {
-        // an account name is «Прізвище Ім’я По батькові» in the nominative, or «Адміністратор»: no use in a greeting
+    void noLetterGreetsOrSaysItWasSentByARobot() {
+        // an account name is «Прізвище Ім’я По батькові» in the nominative, or «Адміністратор»: no use in a greeting;
+        // the footer says why the person gets the letter instead
+        assertThat(List.of(render(EmailKind.SUBSTITUTION_NOTICE, substitution("NOTIFY", "214", null)),
+                render(EmailKind.GENERATION_FINISHED, solved(0, 1)), render(EmailKind.TEST, new TestMail(Instant.now(),
+                        false)))).allSatisfy(letter -> assertThat(letter.text() + letter.html())
+                .doesNotContain("Добрий день", "надіслала система", "автоматично."));
+    }
+
+    @Test
+    void theFooterSaysWhyThePersonGetsTheLetter() {
         assertThat(render(EmailKind.SUBSTITUTION_NOTICE, substitution("NOTIFY", "214", null)).text())
-                .contains("\nДобрий день!\n");
+                .contains("\n--\nВи отримали цей лист, бо в розкладі ВТФК є ваші пари.\n");
+        assertThat(render(EmailKind.GENERATION_FINISHED, solved(0, 1)).text())
+                .contains("\n--\nВи отримали цей лист як диспетчер розкладу ВТФК.\n");
+        assertThat(render(EmailKind.TEST, new TestMail(Instant.now(), true)).text())
+                .contains("\n--\nВи надіслали цей тестовий лист собі з налаштувань.\n");
+        // a security notice is about the account's Telegram, not about lessons, and cannot be switched off
+        assertThat(render(EmailKind.SECURITY_TELEGRAM_RELINKED, new RelinkedMail("Т", null, null)).text())
+                .contains("\n--\nВи отримали цей лист, бо до вашого облікового запису в «Розклад ВТФК» підключено "
+                        + "Telegram. Попередження безпеки не вимикаються.\n")
+                .doesNotContain("є ваші пари");
     }
 
     @Test
     void thePreheaderIsPaddedSoThePreviewStopsThere() {
         String html = render(EmailKind.SUBSTITUTION_NOTICE, substitution("NOTIFY", "214", null)).html();
-        assertThat(html).contains("<span>Комп’ютерні мережі, ауд. 214</span>&#8204;&#160;&#8204;&#160;");
+        // the preheader adds what the subject does not say: the time, the discipline, the room
+        assertThat(html).contains("<span>11:00–12:00, Комп’ютерні мережі, ауд. 214</span>&#8204;&#160;&#8204;&#160;");
         int preheader = html.indexOf("Комп’ютерні мережі, ауд. 214");
         assertThat(html.indexOf("Вам поставили заміну</h1>")).isGreaterThan(html.indexOf("</div>", preheader));
     }
@@ -178,23 +286,28 @@ class MailTemplatesTest {
                 null, false, "NO_IMPROVEMENT"));
 
         assertThat(letter.subject()).isEqualTo("Розклад згенеровано без конфліктів, штраф 35");
-        assertThat(letter.text()).contains("Генерацію розкладу завершено\n\nДобрий день!\n\n"
-                        + "Генератор склав розклад без конфліктів.\n"
-                        + "Генерація зупинилась сама: розклад перестав покращуватися.\n\n"
+        // the numbers come straight under the title; why the run stopped is a side note under them
+        assertThat(letter.text()).startsWith("Розклад згенеровано без конфліктів\n\n"
                         + "Жорсткі порушення: 0\nШтраф м’яких обмежень: 35\n\n"
-                        + "Найбільше порушень:\n"
-                        + "• Вікна в групі: 12 випадків\n• Пари в суботу: 3 випадки\n• Одна пара: 1 випадок\n\n"
+                        + "Найчастіші порушення:\n"
+                        + "• Вікна в групі — 12 випадків\n• Пари в суботу — 3 випадки\n• Одна пара — 1 випадок\n\n"
+                        + "Генерація зупинилась сама: розклад перестав покращуватися.\n"
                         + MailTexts.REVIEW_RESULT + "\n")
-                .contains("Відкрити генератор: https://rozklad.vtc.vn.ua/admin/generation?job=" + JOB)
-                .endsWith("Налаштувати листи: https://rozklad.vtc.vn.ua/admin/notifications\n");
-        // in HTML too the heading sits right above the list, after the score table
+                .contains("Відкрити результат: https://rozklad.vtc.vn.ua/admin/generation?job=" + JOB)
+                .endsWith("Які листи приходять, можна змінити в налаштуваннях: "
+                        + "https://rozklad.vtc.vn.ua/admin/notifications\nРозклад ВТФК, Вінницький технічний фаховий коледж\n");
+        // core has already saved the result as a draft: there is no separate «apply» step
+        assertThat(MailTexts.REVIEW_RESULT).startsWith("Результат збережено як чернетку").doesNotContain("застос");
+        // in HTML the scores come first (no hard violations: green), then the heading, then the counted rows
         String html = letter.html();
         int scores = html.indexOf("Штраф м’яких обмежень");
         int heading = html.indexOf(MailTexts.TOP_PENALTIES);
-        int list = html.indexOf("<ul");
+        int rows = html.indexOf("Вікна в групі");
         assertThat(scores).isPositive().isLessThan(heading);
-        assertThat(heading).isLessThan(list);
-        assertThat(html.substring(heading, list)).doesNotContain("Жорсткі порушення", "<table");
+        assertThat(heading).isLessThan(rows);
+        assertThat(html).contains(">Без конфліктів</span>")
+                .contains("color:#1d7339;font-variant-numeric:tabular-nums;\">0</div>")
+                .contains(">12 випадків</td>");
 
         assertThat(render(EmailKind.GENERATION_FINISHED, solved(0, 0)).text()).doesNotContain(MailTexts.TOP_PENALTIES);
     }
@@ -205,13 +318,26 @@ class MailTemplatesTest {
                 List.of(new Penalty("Накладка викладача", 2)), null, false, "SAFETY_CAP"));
 
         assertThat(letter.subject()).isEqualTo("Розклад згенеровано з конфліктами: 2 жорсткі порушення");
-        assertThat(letter.text()).startsWith("Розклад згенеровано з конфліктами\n")
-                .contains("Генератор склав розклад, але в ньому лишилися конфлікти.")
-                .contains("Жорсткі порушення — це накладки викладачів, груп чи аудиторій")
-                .contains(MailTexts.REVIEW_CONFLICTS)
+        // one short sentence above the numbers; why the run stopped goes under them
+        assertThat(letter.text()).startsWith("Розклад згенеровано з конфліктами\n\n"
+                        + "Лишилося 2 жорсткі порушення, тому публікувати розклад як є не\u00A0можна.\n\n"
+                        + "Жорсткі порушення: 2\nШтраф м’яких обмежень: 1240\n")
+                .contains("Генерація дійшла до ліміту часу сервера, розклад ще міг покращитися.\n"
+                        + MailTexts.REVIEW_CONFLICTS)
                 .doesNotContain("Генератор склав розклад.", MailTexts.REVIEW_RESULT);
+        // the conflict letter names the same publish step as the panel, not a non-existent «apply»
+        assertThat(letter.text()).doesNotContain("застос");
+        // hard violations are red, and the badge says so
+        assertThat(letter.html()).contains(">Є конфлікти</span>")
+                .contains("color:#ba2b28;font-variant-numeric:tabular-nums;\">2</div>");
+        assertThat(MailTexts.REVIEW_CONFLICTS).contains("перед публікацією");
         assertThat(render(EmailKind.GENERATION_FINISHED, solved(1, 0)).subject())
                 .isEqualTo("Розклад згенеровано з конфліктами: 1 жорстке порушення");
+        // five digits and more are grouped by a narrow no-break space; four stay as they are
+        assertThat(render(EmailKind.GENERATION_FINISHED, solved(0, 12480)).subject())
+                .isEqualTo("Розклад згенеровано без конфліктів, штраф 12\u202F480");
+        assertThat(MailTexts.number(1240)).isEqualTo("1240");
+        assertThat(MailTexts.number(1_234_567)).isEqualTo("1\u202F234\u202F567");
     }
 
     @Test
@@ -219,9 +345,9 @@ class MailTemplatesTest {
         Rendered kept = render(EmailKind.GENERATION_FINISHED, new GenerationMail(JOB, "CANCELLED", 0, 80,
                 List.of(new Penalty("Вікна в групі", 4)), null, true, "STOPPED"));
         assertThat(kept.subject()).isEqualTo("Генерацію зупинено: найкращий розклад збережено, штраф 80");
-        assertThat(kept.text()).contains("Генерацію зупинили вручну; найкращий знайдений розклад збережено.")
+        assertThat(kept.text()).contains("Генерацію зупинили вручну. Найкращий знайдений розклад збережено.")
                 .contains("Жорсткі порушення: 0\nШтраф м’яких обмежень: 80\n")
-                .contains("Найбільше порушень:\n• Вікна в групі: 4 випадки\n")
+                .contains("Найчастіші порушення:\n• Вікна в групі — 4 випадки\n")
                 .contains(MailTexts.REVIEW_RESULT);
 
         Rendered keptWithConflicts = render(EmailKind.GENERATION_FINISHED,
@@ -232,7 +358,8 @@ class MailTemplatesTest {
         Rendered nothing = render(EmailKind.GENERATION_FINISHED,
                 new GenerationMail(JOB, "CANCELLED", 0, 0, List.of(), null, false, null));
         assertThat(nothing.subject()).isEqualTo("Генерацію розкладу скасовано");
-        assertThat(nothing.text()).contains("нічого не збережено").doesNotContain("Жорсткі порушення");
+        assertThat(nothing.text()).startsWith("Генерацію зупинено, розклад не\u00A0збережено\n")
+                .contains("тож зберігати нічого").doesNotContain("Жорсткі порушення");
     }
 
     @Test
@@ -240,7 +367,9 @@ class MailTemplatesTest {
         Rendered failed = render(EmailKind.GENERATION_FINISHED, new GenerationMail(JOB, "FAILED", 0, 0, List.of(),
                 "java.lang.IllegalStateException: No room of type LAB for 4КІ1", false, null));
         assertThat(failed.subject()).isEqualTo("Генерація розкладу не вдалася");
-        assertThat(failed.text()).contains("Причина: No room of type LAB for 4КІ1\n").doesNotContain("java.lang");
+        assertThat(failed.text()).contains("Причина: No room of type LAB for 4КІ1\n").doesNotContain("java.lang")
+                .contains("Відкрити генератор: ");
+        assertThat(failed.html()).contains(">Помилка</span>").contains(">Причина: No room of type LAB for 4КІ1</td>");
 
         assertThat(MailTexts.failureReason("x".repeat(400))).isEqualTo("x".repeat(299) + "…");
         assertThat(MailTexts.failureReason("Розміщено 10 з 12 занять")).isEqualTo("Розміщено 10 з 12 занять");
@@ -262,20 +391,40 @@ class MailTemplatesTest {
                 DEADLINE);
         assertThat(render(EmailKind.SUBSTITUTION_DECLINED, mail).subject())
                 .isEqualTo("Відмова від заміни: Непийвода М.В., пн, 16 листопада, 3 пара, 4КІ1");
-        assertThat(render(EmailKind.SUBSTITUTION_DECLINED, mail).text())
-                .contains("Непийвода М.В. не може взяти 3 пару 4КІ1 у понеділок, 16 листопада.")
-                .contains("Відкрити зміни: https://rozklad.vtc.vn.ua/admin/changes?date=2026-11-16");
-        assertThat(render(EmailKind.SUBSTITUTION_OBJECTION, mail).text())
-                .contains("а заміна вже в опублікованому розпорядженні")
+        Rendered declined = render(EmailKind.SUBSTITUTION_DECLINED, mail);
+        // the name is in the title, so the card does not repeat it: the pair, the date and the lesson head it; the
+        // surname keeps its initials and «не» its verb on one line (no-break spaces)
+        assertThat(declined.text()).startsWith("Непийвода\u00A0М.В. не\u00A0може взяти заміну\n\n"
+                        + "3 пара · Понеділок, 16 листопада\n4КІ1 · КМ\n\n")
+                .doesNotContain("Група:", "Дисципліна:")
+                .contains("Обрати інший варіант: https://rozklad.vtc.vn.ua/admin/changes?date=2026-11-16");
+        assertThat(declined.html())
+                .contains("<span>Непийвода М.В. не може взяти 3 пару 4КІ1 у понеділок, 16 листопада.</span>")
+                .contains(">Відмова</span>")
+                .contains("<td valign=\"top\" style=\"font-family");
+        // a head of one line sits on the numeral's middle, so the card does not look unfinished
+        assertThat(render(EmailKind.SUBSTITUTION_DECLINED, new AdminSubstitutionMail(CHANGE, "Т", MONDAY, 3, null,
+                null, null)).html()).contains("<td valign=\"middle\" style=\"font-family");
+        Rendered objection = render(EmailKind.SUBSTITUTION_OBJECTION, mail);
+        assertThat(objection.text()).contains("Заміна вже в опублікованому розпорядженні, тому потрібне доповнення.")
                 .contains("Позначте викладача відсутнім на цій парі");
+        assertThat(objection.html()).contains("а заміна вже в опублікованому розпорядженні.</span>");
         // many teachers are women: nothing in a dispatcher letter assumes the gender
         Rendered overdue = render(EmailKind.REQUEST_OVERDUE, mail);
         assertThat(overdue.subject()).isEqualTo("Немає відповіді на запит заміни: Непийвода М.В., пн, 16 листопада, "
                 + "3 пара, 4КІ1");
-        assertThat(overdue.text()).contains("Немає відповіді від Непийвода М.В. до пн, 16 листопада, 14:30.")
+        assertThat(overdue.text()).startsWith("Непийвода\u00A0М.В. не\u00A0відповідає про заміну\n\n"
+                        + "Строк відповіді минув пн, 16 листопада, 14:30.\n")
+                .contains("Підтвердіть заміну за викладача або оберіть інший варіант.")
                 .doesNotContain("відповів");
+        assertThat(overdue.html())
+                .contains("<span>Немає відповіді від Непийвода М.В. до пн, 16 листопада, 14:30.</span>");
         assertThat(render(EmailKind.SUBSTITUTION_DECLINED, new AdminSubstitutionMail(CHANGE, null, null, null, null,
                 null, null)).subject()).isEqualTo("Відмова від заміни: Викладач");
+        assertThat(render(EmailKind.SUBSTITUTION_DECLINED, new AdminSubstitutionMail(CHANGE, null, null, null, null,
+                null, null)).text())
+                .startsWith("Викладач не\u00A0може взяти заміну\n\nДата невідома\n")
+                .doesNotContain("null");
     }
 
     @Test
@@ -283,19 +432,52 @@ class MailTemplatesTest {
         Rendered absence = render(EmailKind.ABSENCE_REPORTED, new AbsenceMail(UUID.randomUUID(), "Кренцін М.Д.",
                 MONDAY, MONDAY.plusDays(2), "увесь день", "Telegram-бот"));
         assertThat(absence.subject()).isEqualTo("Відсутність: Кренцін М.Д., 16–18 листопада");
-        assertThat(absence.text()).contains("Викладач: Кренцін М.Д.\nДати: 16–18 листопада\n"
-                        + "Пари: увесь день\nДжерело: Telegram-бот\n")
+        // the name is in the title and the dates head the card: nothing is said twice; values read as written text
+        assertThat(absence.text()).startsWith("Потрібні заміни: Кренцін\u00A0М.Д.\n\n"
+                        + "16–18 листопада\nПари: Увесь день\nДжерело: Telegram-бот\n")
+                .contains("Підібрати заміни: https://rozklad.vtc.vn.ua/admin/changes?date=2026-11-16")
                 .doesNotContain("Причина", "відсутній");
+        assertThat(absence.html()).contains("<span>Увесь день, 16–18 листопада. Потрібні заміни.</span>");
+        assertThat(render(EmailKind.ABSENCE_REPORTED, new AbsenceMail(UUID.randomUUID(), "Кренцін М.Д.", MONDAY,
+                MONDAY, "пари 1, 2", "кабінет викладача")).text())
+                .contains("Потрібні заміни: Кренцін\u00A0М.Д.\n\nПонеділок, 16 листопада\nПари: 1, 2\n");
+
+        Rendered withdrawn = render(EmailKind.ABSENCE_CANCELLED, new AbsenceMail(UUID.randomUUID(), "Кренцін М.Д.",
+                MONDAY, MONDAY.plusDays(2), "пари 1, 2", "кабінет викладача"));
+        assertThat(withdrawn.subject()).isEqualTo("Відсутність скасовано: Кренцін М.Д., 16–18 листопада");
+        // the lead says what happened; what it means for the changes (a conditional) comes after the card
+        assertThat(withdrawn.text()).startsWith("Відсутність скасовано: Кренцін\u00A0М.Д.\n\n"
+                        + "Викладач буде на своїх парах.\n\n"
+                        + "16–18 листопада\nПари: 1, 2\nДжерело: Кабінет викладача\n\n"
+                        + MailTexts.MAIL_ABSENCE_CHANGES + "\n" + MailTexts.MAIL_ABSENCE_CHECK + "\n")
+                .contains("Перевірити зміни: https://rozklad.vtc.vn.ua/admin/changes?date=2026-11-16")
+                .doesNotContain("Причина");
+        // the published changes stay: the letter keeps that conditional, as the cabinet notice does
+        assertThat(MailTexts.MAIL_ABSENCE_CHANGES).contains("неопубліковані скасовано");
+        assertThat(MailTexts.MAIL_ABSENCE_CHECK).startsWith("Якщо якісь із них уже є в опублікованому розпорядженні");
+        Rendered unnamed = render(EmailKind.ABSENCE_CANCELLED, new AbsenceMail(UUID.randomUUID(), null,
+                MONDAY, MONDAY, "увесь день", "кабінет викладача"));
+        assertThat(unnamed.subject()).isEqualTo("Відсутність скасовано: Викладач, понеділок, 16 листопада");
+        assertThat(unnamed.text()).startsWith("Відсутність скасовано: Викладач\n").doesNotContain("null");
 
         Rendered unreachable = render(EmailKind.TEACHER_UNREACHABLE, new UnreachableMail(UUID.randomUUID(),
                 "Кренцін М.Д.", MONDAY, true, List.of("2 пара · 4КІ1 · КМ")));
         assertThat(unreachable.subject()).isEqualTo("Повідомте про заміну самі: Кренцін М.Д., пн, 16 листопада");
-        assertThat(unreachable.text()).contains("Викладач: Кренцін М.Д.\nДата: Понеділок, 16 листопада\n")
-                .contains("Пари:\n• 2 пара · 4КІ1 · КМ\n")
+        // the title names the teacher, so the dispatcher sees whom to call without the subject; the lessons sit
+        // inside the card, under the date: «2 пара» on the left, the rest on the right
+        assertThat(unreachable.text()).startsWith("Кренцін\u00A0М.Д. не\u00A0отримає повідомлення про заміну\n\n"
+                        + "Telegram у викладача не\u00A0підключено, тож повідомлення про заміну не\u00A0надіслано.\n\n"
+                        + "Понеділок, 16 листопада\n2 пара: 4КІ1 · КМ\n\n"
+                        + "Повідомте викладача самі, наприклад телефоном.\n")
+                .doesNotContain("Пари:", "• ")
                 .doesNotContain("підключив");
-        assertThat(render(EmailKind.TEACHER_UNREACHABLE, new UnreachableMail(UUID.randomUUID(), "Кренцін М.Д.",
-                MONDAY, false, List.of())).subject())
-                .isEqualTo("Запит на заміну не надіслано: Кренцін М.Д., пн, 16 листопада");
+        assertThat(unreachable.html()).contains("Кренцін\u00A0М.Д. не\u00A0отримає повідомлення про заміну</h1>");
+        Rendered unsent = render(EmailKind.TEACHER_UNREACHABLE, new UnreachableMail(UUID.randomUUID(), "Кренцін М.Д.",
+                MONDAY, false, List.of()));
+        assertThat(unsent.subject()).isEqualTo("Запит на заміну не надіслано: Кренцін М.Д., пн, 16 листопада");
+        assertThat(unsent.text()).startsWith("Кренцін\u00A0М.Д. не\u00A0отримає запиту на заміну\n\n")
+                .contains("Підтвердьте заміну в панелі або зв’яжіться з викладачем.");
+        assertThat(unsent.html()).contains("Кренцін\u00A0М.Д. не\u00A0отримає запиту на заміну</h1>");
     }
 
     @Test
@@ -309,11 +491,13 @@ class MailTemplatesTest {
         }
         Rendered notice = templates.render(mailOnly.compose(EmailKind.SUBSTITUTION_NOTICE,
                 substitution("NOTIFY", "214", null)));
-        assertThat(notice.text()).contains("Якщо не можете — натисніть «Не можу» в кабінеті, диспетчер обере інший "
-                + "варіант.");
+        assertThat(notice.text()).contains("Якщо не зможете, натисніть «Не можу» в кабінеті: диспетчер шукатиме "
+                + "інший варіант.");
         Rendered request = templates.render(mailOnly.compose(EmailKind.SUBSTITUTION_REQUEST,
                 substitution("CONFIRM", "214", null)));
-        assertThat(request.text()).contains("Підтвердити або відмовитися можна в кабінеті.");
+        assertThat(request.text()).contains("Підтвердити чи відмовитися можна в кабінеті.");
+        assertThat(templates.render(mailOnly.compose(EmailKind.SUBSTITUTION_REMINDER,
+                substitution("CONFIRM", "214", null))).text()).contains("Підтвердьте або відмовтеся в кабінеті.\n");
     }
 
     @Test
@@ -321,24 +505,30 @@ class MailTemplatesTest {
         Rendered notice = templates.render(mailOnly.compose(EmailKind.TEACHER_NO_EMAIL, new UnreachableMail(
                 UUID.randomUUID(), "Кренцін М.Д.", MONDAY, true, List.of("2 пара · 4КІ1 · КМ"), "немає e-mail")));
         assertThat(notice.subject()).isEqualTo("Викладач не отримає листа: Кренцін М.Д., пн, 16 листопада");
-        assertThat(notice.text()).contains("Лист про заміну до викладача не дійде")
-                .contains("Викладач: Кренцін М.Д.\nДата: Понеділок, 16 листопада\nПричина: немає e-mail\n")
-                .contains("Пари:\n• 2 пара · 4КІ1 · КМ\n")
-                .contains("Повідомте викладача самі.")
+        assertThat(notice.text()).startsWith("Кренцін\u00A0М.Д. не\u00A0дізнається про заміну з листа\n\n"
+                        + "Повідомте викладача самі, наприклад телефоном.\n\n"
+                        + "Понеділок, 16 листопада\nПричина: Немає e-mail\n2 пара: 4КІ1 · КМ\n")
                 .contains("додайте викладачеві корпоративну адресу в «Доступах»")
                 .contains("https://rozklad.vtc.vn.ua/admin/notifications")
-                .doesNotContain("Telegram");
+                .doesNotContain("Telegram", " він ");
+        assertThat(notice.html()).contains(">Лист не дійде</span>");
         Rendered request = templates.render(mailOnly.compose(EmailKind.TEACHER_NO_EMAIL, new UnreachableMail(
                 UUID.randomUUID(), "Кренцін М.Д.", MONDAY, false, List.of(), null)));
-        assertThat(request.text()).contains("Лист із запитом на заміну до викладача не дійде")
-                .doesNotContain("Причина");
+        assertThat(request.text()).startsWith("Кренцін\u00A0М.Д. не\u00A0отримає запиту на заміну\n\n"
+                        + "Підтвердьте заміну в панелі або зв’яжіться з викладачем.\n")
+                .doesNotContain("Причина", "пара:");
 
         // the advice follows the reason: an address is not what is missing when letters are off or there is no account
-        assertThat(noEmailText(MailReach.OPTED_OUT)).contains("попросіть його ввімкнути їх знову")
+        assertThat(noEmailText(MailReach.OPTED_OUT)).contains("попросіть увімкнути їх знову")
                 .doesNotContain("додайте викладачеві корпоративну адресу");
         assertThat(noEmailText(MailReach.NO_ACCOUNT)).contains("надішліть викладачеві запрошення")
                 .doesNotContain("додайте викладачеві корпоративну адресу");
         assertThat(noEmailText(MailReach.UNVERIFIED)).contains("увійти через Google");
+        // the advice never assumes the teacher's gender
+        for (String reason : List.of(MailReach.OPTED_OUT, MailReach.NO_ACCOUNT, MailReach.UNVERIFIED,
+                MailReach.NO_ADDRESS)) {
+            assertThat(noEmailText(reason)).as(reason).doesNotContain(" його ", " він ", " йому ");
+        }
     }
 
     private String noEmailText(String reason) {
@@ -350,24 +540,41 @@ class MailTemplatesTest {
     void orderRowsSecurityAndTestLetters() {
         UUID order = UUID.randomUUID();
         Rendered rows = render(EmailKind.ORDER_TEACHER, new OrderMail(order, 35, false, MONDAY, "ЗНАМЕННИК",
-                List.of("🔁 4КІ1, 2 пара: КМ · Непийвода М.В., ауд. 6")));
+                List.of("🔁 4КІ1, 2 пара: КМ · Непийвода М.В., ауд. 6", "🚪 4КІ2, 4 пара: аудиторія 214")));
         assertThat(rows.subject()).isEqualTo("Розпорядження №35 на 16 листопада: ваші зміни");
-        assertThat(rows.text()).contains("Опубліковано розпорядження №35 на понеділок, 16 листопада (знаменник).")
-                .contains("Рядки, що стосуються вас:\n• 🔁 4КІ1, 2 пара")
-                .contains("PDF розпорядження: https://rozklad.vtc.vn.ua/api/documents/orders/" + order + ".pdf");
+        // the badge names the order and the week; a substitution row says «заміна» in words, not only by its colour
+        assertThat(rows.text()).startsWith("Ваші зміни на понеділок, 16 листопада\n\n"
+                        + "• 4КІ1, 2 пара: заміна — КМ · Непийвода М.В., ауд. 6\n"
+                        + "• 4КІ2, 4 пара: аудиторія 214\n")
+                .doesNotContain("🔁")
+                .contains("Усі заміни на 16 листопада: https://rozklad.vtc.vn.ua/changes?date=2026-11-16")
+                .contains("Розпорядження у PDF: https://rozklad.vtc.vn.ua/api/documents/orders/" + order + ".pdf");
+        assertThat(rows.html()).contains("<span>2 рядки для вас, знаменник</span>")
+                .contains(">Розпорядження №35 · знаменник</span>")
+                .contains("border-left:3px solid #c4780b;").doesNotContain("🔁", "Тиждень")
+                // the group and the pair, what a teacher scans for, are bold; the rest of the row is regular
+                .contains("<strong style=\"font-weight:600;\">4КІ1, 2 пара:</strong> <span>заміна — КМ · Непийвода М.В., ауд. 6</span>");
+        assertThat(render(EmailKind.ORDER_TEACHER, new OrderMail(order, 36, true, MONDAY, null, List.of("📌 x"))).html())
+                .contains(">Доповнення №36</span>").doesNotContain("<strong");
 
         Rendered relinked = render(EmailKind.SECURITY_TELEGRAM_RELINKED, new RelinkedMail("Непийвода М.В.",
                 "Марія (@maria)", Instant.parse("2026-11-16T08:05:00Z")));
         assertThat(relinked.subject()).isEqualTo("Ваш Telegram у «Розклад ВТФК» підключено в іншому чаті");
-        assertThat(relinked.text()).contains("16.11.2026 10:05 ваш Telegram у «Розклад ВТФК» підключили в іншому чаті "
-                + "(обліковий запис Telegram: Марія (@maria))");
+        // the title says what happened; the lead adds when and by whom, not the same sentence again
+        assertThat(relinked.text()).contains("Ваш Telegram підключили в іншому чаті\n\n"
+                + "Це сталося 16.11.2026 о 10:05, обліковий запис Telegram: Марія (@maria). "
+                + "Прохання про заміни тепер надходять туди.\n")
+                .contains("Якщо це були не ви, підключіть Telegram знову в кабінеті");
 
         Rendered test = render(EmailKind.TEST, new TestMail(Instant.now(), false));
         assertThat(test.subject()).isEqualTo("Тестовий лист від «Розклад ВТФК»");
-        assertThat(test.text()).endsWith("Налаштувати листи: https://rozklad.vtc.vn.ua/me/notifications\n");
+        assertThat(test.text()).startsWith("Листи доходять\n\n")
+                .contains("можна змінити в налаштуваннях: https://rozklad.vtc.vn.ua/me/notifications\n");
+        // nothing to open: no button
+        assertThat(test.html()).doesNotContain("bgcolor=\"#0a6bb0\"");
         // sent from the dispatcher's settings page: the footer leads back there
         assertThat(render(EmailKind.TEST, new TestMail(Instant.now(), true)).text())
-                .endsWith("Налаштувати листи: https://rozklad.vtc.vn.ua/admin/notifications\n");
+                .contains("можна змінити в налаштуваннях: https://rozklad.vtc.vn.ua/admin/notifications\n");
     }
 
     @Test
@@ -376,9 +583,70 @@ class MailTemplatesTest {
                 render(EmailKind.SUBSTITUTION_NOTICE, substitution("NOTIFY", null, null)).text(),
                 render(EmailKind.GENERATION_FINISHED, solved(2, 40)).text(),
                 render(EmailKind.TEACHER_UNREACHABLE, new UnreachableMail(UUID.randomUUID(), "Кренцін М.Д.", MONDAY,
-                        true, List.of("2 пара · 4КІ1 · КМ"))).text());
+                        true, List.of("2 пара · 4КІ1 · КМ"))).text(),
+                render(EmailKind.SUBSTITUTION_CANCELLED, substitution("NOTIFY", "214", null)).text(),
+                render(EmailKind.GENERATION_FINISHED, new GenerationMail(JOB, "FAILED", 0, 0, List.of(), "x", false,
+                        null)).text());
         assertThat(letters).allSatisfy(text ->
                 assertThat(text).doesNotContain("\n\n\n", " \n", "[(", "th:").endsWith("\n"));
+    }
+
+    @Test
+    void orderRowsLoseTheirEmojiAndKeepItsMeaningAsATone() {
+        assertThat(MailTexts.orderRow("🔁 4КІ1, 2 пара: КМ")).isEqualTo(new MailContent.Row(
+                "4КІ1, 2 пара: заміна — КМ", null, MailContent.Tone.CHANGE));
+        // the other rows already say what they are («обидві підгрупи разом», «пари не буде», «аудиторія 214»)
+        assertThat(MailTexts.orderRow("👥 4КІ1, 2 пара: обидві підгрупи разом — КМ").text())
+                .isEqualTo("4КІ1, 2 пара: обидві підгрупи разом — КМ");
+        assertThat(MailTexts.orderRow("👥 4КІ1, 2 пара").tone()).isEqualTo(MailContent.Tone.CHANGE);
+        assertThat(MailTexts.orderRow("❌ 4КІ1, 1 пара: пари не буде").tone()).isEqualTo(MailContent.Tone.CANCEL);
+        assertThat(MailTexts.orderRow("🏁 4КІ1, 1 пара: пари не буде (вичитано)").tone())
+                .isEqualTo(MailContent.Tone.CANCEL);
+        assertThat(MailTexts.orderRow("➕ 4КІ1, 5 пара").tone()).isEqualTo(MailContent.Tone.ADD);
+        assertThat(MailTexts.orderRow("🚪 4КІ1, 3 пара: аудиторія 214").tone()).isEqualTo(MailContent.Tone.ROOM);
+        assertThat(MailTexts.orderRow("📌 4КІ1, 3 пара").tone()).isEqualTo(MailContent.Tone.NEUTRAL);
+        // «↩️» is two code points (the arrow and the emoji variation selector): both go
+        assertThat(MailTexts.orderRow("↩️ 4КІ1, 3 пара: за розкладом"))
+                .isEqualTo(new MailContent.Row("4КІ1, 3 пара: за розкладом", null, MailContent.Tone.INFO));
+        assertThat(MailTexts.orderRow("4КІ1 без позначки").text()).isEqualTo("4КІ1 без позначки");
+    }
+
+    @Test
+    void absencePairsAndLessonsReadAsWrittenFacts() {
+        assertThat(MailTexts.pairsValue("пари 1, 2")).isEqualTo("1, 2");
+        // one pair keeps its word: «Пари: 3» would read as «three pairs»
+        assertThat(MailTexts.pairsValue("3 пара")).isEqualTo("3 пара");
+        assertThat(MailTexts.pairsValue("увесь день")).isEqualTo("Увесь день");
+        assertThat(MailTexts.lessonFact("1 пара · 4ВЕ · Електротехніка"))
+                .isEqualTo(new MailContent.Detail("1 пара", "4ВЕ · Електротехніка"));
+        assertThat(MailTexts.lessonFact("без крапки")).isEqualTo(new MailContent.Detail("Пара", "без крапки"));
+    }
+
+    @Test
+    void aChangedLetterMarksTheFactThatChanged() {
+        List<MailContent.Detail> facts = List.of(new MailContent.Detail("Група", "4КІ1"),
+                new MailContent.Detail("Аудиторія", "214"), new MailContent.Detail("Дисципліна", "КМ"));
+        assertThat(MailTexts.markChanged(facts, "Нова аудиторія: 214 (була 6)"))
+                .extracting(MailContent.Detail::changed).containsExactly(false, true, false);
+        assertThat(MailTexts.markChanged(facts, "Змінено: групу, дисципліну"))
+                .extracting(MailContent.Detail::changed).containsExactly(true, false, true);
+        assertThat(MailTexts.markChanged(facts, "Змінено: дату, пару"))
+                .extracting(MailContent.Detail::changed).containsOnly(false);
+        assertThat(MailTexts.markChanged(facts, null)).isEqualTo(facts);
+    }
+
+    @Test
+    void titlesKeepInitialsAndNotOnOneLine() {
+        assertThat(MailContent.keepTogether("Непийвода М.В. не відповідає про заміну"))
+                .isEqualTo("Непийвода\u00A0М.В. не\u00A0відповідає про заміну");
+        assertThat(MailContent.keepTogether("Ткач Ж. М. не може")).isEqualTo("Ткач\u00A0Ж.\u00A0М. не\u00A0може");
+        // only the particle: «нема», «Генерація не вдалася» at the start, a word ending in «не» are left alone
+        assertThat(MailContent.keepTogether("Не можу, дане нема")).isEqualTo("Не\u00A0можу, дане нема");
+        assertThat(MailContent.keepTogether("Розклад згенеровано без конфліктів")).doesNotContain("\u00A0");
+        assertThat(MailContent.keepTogether(null)).isNull();
+        // subjects keep plain spaces: they are headers, not typeset text
+        assertThat(render(EmailKind.REQUEST_OVERDUE, new AdminSubstitutionMail(CHANGE, "Непийвода М.В.", MONDAY, 3,
+                "4КІ1", "КМ", DEADLINE)).subject()).doesNotContain("\u00A0");
     }
 
     private Rendered render(EmailKind kind, MailModels.MailModel model) {

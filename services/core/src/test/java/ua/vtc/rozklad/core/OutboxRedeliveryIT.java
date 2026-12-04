@@ -6,7 +6,6 @@ import static org.awaitility.Awaitility.await;
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.PortBinding;
 import com.github.dockerjava.api.model.Ports;
-import com.redis.testcontainers.RedisContainer;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.ServerSocket;
@@ -140,12 +139,6 @@ class OutboxRedeliveryIT {
         @ServiceConnection
         PostgreSQLContainer postgresContainer() {
             return new PostgreSQLContainer(TestcontainersConfiguration.POSTGRES);
-        }
-
-        @Bean
-        @ServiceConnection
-        RedisContainer redisContainer() {
-            return new RedisContainer(TestcontainersConfiguration.REDIS);
         }
 
         @Bean

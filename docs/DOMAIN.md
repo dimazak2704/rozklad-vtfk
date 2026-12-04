@@ -271,11 +271,12 @@ absent at (date, pair): checked when the change is created, confirmed and publis
 group has exactly one teacher (one per subgroup for a split discipline). A missed pair is covered by **another
 discipline of the same group and cohort taught by that discipline's own teacher** (`REPLACE_DISCIPLINE`, printed
 with «Зв.зам.» in most real orders), by a **swap** of the group's pairs, by **merging subgroups**, or it is
-**cancelled**. Another teacher of the same discipline or a cycle-commission colleague (`REPLACE_TEACHER`) is a
-manual exception (dialog «Інший викладач…», `GET /lessons/{id}/teacher-availability`), never recommended. A make-up
-pair is a manual action («Додати пару» = `ADDITIONAL`), never proposed. One dispatcher picks every decision; the
-substitute is assigned first and informed afterwards. A substitution may go to any pair 1–8 whatever the group's
-shift (shift windows only shape the regular timetable); there is no daily pair cap.
+**cancelled**. Handing the pair to another teacher (`REPLACE_TEACHER`: one of the same discipline, a
+cycle-commission colleague or anyone free) is a manual exception (dialog «Інший викладач…»,
+`GET /lessons/{id}/teacher-availability`), never recommended. A make-up pair is a manual action («Додати пару» =
+`ADDITIONAL`), never proposed. One dispatcher picks every decision; the substitute is assigned first and informed
+afterwards. A substitution may go to any pair 1–8 whatever the group's shift (shift windows only shape the regular
+timetable); there is no daily pair cap.
 
 **Options per affected lesson** (`GET /api/admin/lessons/{id}/options`, `OptionsGatherer` reads, `OptionRanker`
 ranks — a pure deterministic function). Hard constraints for a cover by teacher T with discipline d′ of lesson L
@@ -315,13 +316,16 @@ the oldest (none in six weeks counts as oldest), then the title (Ukrainian colla
 | Waiting | g = empty pairs between L and T's nearest pair; g ≥ 2 costs `2·(g−1)` up to 8; 0 online | 0..8 | «Чекатиме {g} пари між заняттями» |
 | Long run | L makes a run of ≥ 4 pairs in a row | +4 | «{N} пари поспіль» |
 | Bundle | T could also take the absent teacher's undecided adjacent pair of the same group and cohort | −4 | «Може взяти й {N} пару» |
-| Declined today | T declined another request that day (no penalty for declining as such) | +6 | «Сьогодні вже відмовився(лась) від іншої пари» |
+| Declined today | T declined another request that day (no penalty for declining as such) | +6 | «Сьогодні вже відмовився(лась) від іншої пари» («Цього дня …» for another date) |
 | Overrun | `forecast(d′) + hoursPerPair > plan(d′)` or WILL_OVERRUN | +10, ⚠ | ⚠ «{d′} піде понад план» |
 | Unwanted slot | T marked the weekday × pair UNWANTED | +8, ⚠ | ⚠ «Небажаний час (побажання викладача)» |
 | Room type | d′ needs another room type, L is not online and T has no own free room | +3, ⚠ | ⚠ «Потрібна аудиторія «{тип}»» |
 | With the group today | T already has a pair with this group that day | ⚠ only | ⚠ «Вже має пару з цією групою ({N} пара) — краще перестановка» |
 
-Info chips without cost: «Сьогодні пар немає», «Сьогодні має 1, 3 пари», «Буде 5-та пара за день». A swap costs the
+Info chips without cost: «Сьогодні пар немає», «Сьогодні має 2-гу пару», «Сьогодні має 1 і 3 пари», «Буде 5-та пара
+за день»; «Сьогодні» only when the lesson is today, otherwise «Цього дня …». The manual list gives a free teacher the
+same words about his day, from the same lessons: one an open change takes away, or an open BLOCK covers, is not
+his. A swap costs the
 moved teacher's waiting/long-run cost and an unwanted slot; a merge and a cancel cost 0. **Room**: a cover suggests
 the substitute's own room — the room he has d′ with this group most often in the timetable — when it is free at the
 pair, else L's room (`suggestedRoom`); groups come to the teacher. A merge suggests P's room.
@@ -334,8 +338,23 @@ the past. `score = max(0, 100 − 10·index)` reflects the position only (deprec
 row or `Enter` — «Надіслати прохання» in CONFIRM mode (the request goes to the teacher at once: his cabinet and a letter, and
 Telegram when the bot is on), «Призначити» otherwise.
 Until the dispatcher changes it, the reason follows the kind: another discipline of the group → «Зв.зам.»,
-«Пари не буде» → «Відп.». The suggested room is sent with the change. «Інший викладач…» (any free teacher of the
-same discipline, REPLACE_TEACHER) is a manual exception, never ranked.
+«Пари не буде» → «Відп.». The suggested room is sent with the change.
+
+**«Інший викладач…»** (manual exception, never ranked; `TeacherAvailability`) lists every active teacher except
+the lesson's own, with his state at the pair (precedence ABSENT > DECLINED > BUSY > UNAVAILABLE > FREE; only FREE
+can be picked). It does not filter by discipline; it groups by the teacher's relation to the lesson, read from the
+load of the lesson's semester, so the college rule stays visible: **GROUP** — he teaches the lesson's group (a
+whole-group lesson: any of its load items; a subgroup-k lesson: an unsplit item or subgroup k of a split one), with
+the disciplines he teaches it (`groupDisciplines`); **SAME_DISCIPLINE** — not GROUP, but teaches the lesson's
+discipline to another group or subgroup; **OTHER** — the rest. Order: relation (GROUP → SAME_DISCIPLINE → OTHER),
+then FREE first, then the short name (Ukrainian collation). A FREE GROUP teacher whom H2 keeps out of the options
+gets `notOfferedReason`: `ONLY_THIS_DISCIPLINE` (he teaches the cohort only the lesson's discipline),
+`SUBGROUPS_ONLY` (a whole-group lesson, his other disciplines of the group are split), `WHOLE_GROUP_ONLY` (a
+subgroup lesson, his other disciplines are taught to the whole group). Hours (H3) are not read here, so a FREE GROUP
+teacher without a reason may still be missing from the options because his discipline has no hours left.
+`cohortDisciplineIds` names which of his group disciplines keep H2 for this lesson: the dialog pre-selects only one of
+them (REPLACE_DISCIPLINE, «Зв.зам.»), otherwise the lesson's own discipline (REPLACE_TEACHER); a cohort-breaking one
+(a split discipline for a whole-group pair, an unsplit one for a subgroup pair) is the dispatcher's explicit choice.
 
 **Day plan** (`GET /api/admin/absences/{id}/plan?date=`, button «Запропонувати план дня»): every undecided lesson of
 the absent teacher that day, lessons with the fewest CLEAN options first (then by pair); each takes its #1; its
@@ -542,6 +561,10 @@ Vision extraction target: rows {discipline, semester, hoursPerWeek, hoursPerSeme
   timetable (`TIMETABLE_DERIVED`: BOTH = 1 pair/week, NUM/DEN = ½) — feeds generation and accounting.
 - Departments: Комп'ютерне (КІ), Фінансово-економічне (Ф, ОБ, М, ЕП, ОД), Радіотехнічне (РТ, ТК),
   Електроенергетики та електромеханіки (ЕА, ВЕ), Транспортних технологій (ОП).
+- Specialty names are the college's programme names («ОПП <letters>» on sites.google.com/vtc.vn.ua/yakist-osvitu and
+  vtc.vn.ua/article/show/?id=3371, checked 02.12.2026), e.g. ВЕ «Обслуговування та ремонт установок відновлюваної
+  енергетики», ОП «Організація перевезень і управління на автомобільному транспорті». `seed_demo.py` names a specialty
+  that still has only its letters and leaves a name edited by hand alone.
 - Calendar periods from order notes (3rd course online 01.09–31.10.2026 and 4КІ online 01.09–31.10.2026, kind ФН),
   autumn holidays 2026-10-26…2026-10-30 are NOT assumed (unknown) — leave none. Step 1в of the period kinds imports
   the real academic calendar 2026/27 on top and rebuilds the stand; the practice of 2КІ3 19.10–30.10.2026 (НП) comes

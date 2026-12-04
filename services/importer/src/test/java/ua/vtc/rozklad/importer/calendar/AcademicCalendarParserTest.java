@@ -97,7 +97,9 @@ class AcademicCalendarParserTest {
         assertThatThrownBy(() -> AcademicCalendarParser.parse(SeedFiles.read(REAL_FILE), options(Map.of(
                 "academicYear", "2027/2028"))))
                 .isInstanceOf(ImportParseException.class)
-                .hasMessageContaining("не припадає на понеділок");
+                .hasMessageStartingWith("2026-2027!")
+                .hasMessageContaining("не припадає на понеділок")
+                .hasMessageEndingWith("Перевірте навчальний рік у заголовку графіка.");
     }
 
     @Test
@@ -178,7 +180,9 @@ class AcademicCalendarParserTest {
         byte[] file = sheet("Аркуш", "Графік", new String[][] {{"4КІ1", "НС"}}, WEEKS);
         assertThatThrownBy(() -> AcademicCalendarParser.parse(file, JobOptions.none()))
                 .isInstanceOf(ImportParseException.class)
-                .hasMessageContaining("academicYear");
+                .hasMessageContaining("Допишіть його в заголовок графіка")
+                .as("the upload form has no such field: no API option names in the message")
+                .message().doesNotContain("academicYear");
         assertThat(AcademicCalendarParser.parse(file, options(Map.of("academicYear", "2026/2027"))).draft().runs())
                 .hasSize(1);
     }

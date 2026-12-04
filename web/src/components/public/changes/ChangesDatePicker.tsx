@@ -3,22 +3,25 @@ import { useState } from 'react';
 import type { IsoDate } from '@/api/types';
 import { IconButton, LazyDayPicker, Popover, PopoverContent, PopoverTrigger, preloadDayPicker } from '@/components/ui';
 import { compareIsoDates, isoFromLocalDate, isWeekend, localDateFromIso, nearestStudyDay } from '@/lib/date';
-import { CHANGES_HISTORY_HINT } from '../history';
 import { DAY_PICKER_CLASSES } from '../schedule/day-picker-classes';
 
 interface ChangesDatePickerProps {
   value: IsoDate;
   today: IsoDate;
   onChange: (date: IsoDate) => void;
-  /** Найраніша дата, яку можна обрати (гість бачить заміни лише з неї); null — без межі (персонал). */
+  /** Найраніша дата, яку можна обрати (перше розпорядження чи межа архіву гостя); null — без межі. */
   minDate?: IsoDate | null;
+  /** Найпізніша дата, яку можна обрати (останнє опубліковане розпорядження); null — без межі. */
+  maxDate?: IsoDate | null;
+  /** Підказка під календарем, напр. що старіші заміни бачить лише персонал; null — без неї. */
+  hint?: string | null;
 }
 
 /**
  * Інша дата для «Замін» — значок календаря поруч із «Сьогодні / Завтра». Сама дата написана один раз,
  * повністю, у рядку під заголовком; другого перемикача з тією самою датою немає.
  */
-export function ChangesDatePicker({ value, today, onChange, minDate = null }: ChangesDatePickerProps) {
+export function ChangesDatePicker({ value, today, onChange, minDate = null, maxDate = null, hint = null }: ChangesDatePickerProps) {
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -40,6 +43,7 @@ export function ChangesDatePicker({ value, today, onChange, minDate = null }: Ch
           selected={localDateFromIso(value)}
           defaultMonth={localDateFromIso(value)}
           startMonth={minDate ? localDateFromIso(minDate) : undefined}
+          endMonth={maxDate ? localDateFromIso(maxDate) : undefined}
           onSelect={(date: Date | undefined) => {
             if (!date) return;
             onChange(nearestStudyDay(isoFromLocalDate(date)));
@@ -47,7 +51,11 @@ export function ChangesDatePicker({ value, today, onChange, minDate = null }: Ch
           }}
           disabled={(date: Date) => {
             const iso = isoFromLocalDate(date);
-            return isWeekend(iso) || (minDate !== null && compareIsoDates(iso, minDate) < 0);
+            return (
+              isWeekend(iso) ||
+              (minDate !== null && compareIsoDates(iso, minDate) < 0) ||
+              (maxDate !== null && compareIsoDates(iso, maxDate) > 0)
+            );
           }}
           modifiers={{ college_today: localDateFromIso(today) }}
           modifiersClassNames={{
@@ -57,7 +65,7 @@ export function ChangesDatePicker({ value, today, onChange, minDate = null }: Ch
           classNames={DAY_PICKER_CLASSES}
         />
         {/* ширина — як у календаря: текст переноситься, а не розтягує спливне вікно */}
-        {minDate ? <p className="w-0 min-w-full border-t border-separator px-1 pt-2 text-caption text-muted">{CHANGES_HISTORY_HINT}</p> : null}
+        {hint ? <p className="w-0 min-w-full border-t border-separator px-1 pt-2 text-caption text-muted">{hint}</p> : null}
       </PopoverContent>
     </Popover>
   );

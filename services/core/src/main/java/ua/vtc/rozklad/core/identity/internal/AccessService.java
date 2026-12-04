@@ -22,6 +22,7 @@ import org.springframework.util.StringUtils;
 import ua.vtc.rozklad.core.catalog.Teacher;
 import ua.vtc.rozklad.core.catalog.TeacherNames;
 import ua.vtc.rozklad.core.catalog.TeacherRepository;
+import ua.vtc.rozklad.core.catalog.UkrainianOrder;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.AccessDto;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.AccessStatus;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.GrantRequest;
@@ -73,7 +74,10 @@ public class AccessService {
         this.clock = StandClock.real(clock); // expiry follows real time, not the stand time
     }
 
-    /** Everyone with an account, filtered by text (name, e-mail, username, teacher), role and status. */
+    /**
+     * Everyone with an account, filtered by text (name, e-mail, username, teacher), role and status, in the
+     * Ukrainian alphabet order of the names («Єлісєєва» right after «Дорош», not after «Я»).
+     */
     @Transactional(readOnly = true)
     public List<AccessDto> list(String query, String role, AccessStatus status) {
         List<Account> accounts = call(identityProvider::listUsers);
@@ -85,7 +89,7 @@ public class AccessService {
                 .filter(access -> role == null || access.roles().contains(role))
                 .filter(access -> status == null || access.status() == status)
                 .filter(access -> needle == null || matches(access, needle))
-                .sorted(Comparator.comparing((AccessDto access) -> access.displayName().toLowerCase(Locale.ROOT))
+                .sorted(Comparator.comparing(AccessDto::displayName, UkrainianOrder.NATURAL)
                         .thenComparing(AccessDto::id))
                 .toList();
     }

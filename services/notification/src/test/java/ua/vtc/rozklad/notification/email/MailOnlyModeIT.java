@@ -23,6 +23,7 @@ import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequ
 import org.springframework.test.context.TestPropertySource;
 import ua.vtc.rozklad.contracts.AbsenceSource;
 import ua.vtc.rozklad.contracts.SubstitutionRequestMode;
+import ua.vtc.rozklad.contracts.events.AbsenceCancelled;
 import ua.vtc.rozklad.contracts.events.AbsenceReported;
 import ua.vtc.rozklad.contracts.events.EventEnvelope;
 import ua.vtc.rozklad.contracts.events.OrderPublished;
@@ -177,7 +178,7 @@ class MailOnlyModeIT extends IntegrationTest {
 
         assertThat(mail.sentTo(DISPATCHER)).singleElement().satisfies(letter -> {
             assertThat(letter.subject()).isEqualTo("Викладач не отримає листа: Кренцін М.Д., пн, 19 жовтня");
-            assertThat(letter.text()).contains("Причина: немає e-mail").contains("2 пара · 4КІ1");
+            assertThat(letter.text()).contains("Причина: Немає e-mail").contains("2 пара: 4КІ1 · ");
         });
         assertThat(outbound.count()).isZero();
     }
@@ -223,7 +224,7 @@ class MailOnlyModeIT extends IntegrationTest {
         assertThat(jobs.reportTeachersUnreachableByMail()).isEqualTo(1);
         mailWorker.drain();
         assertThat(mail.sentTo(DISPATCHER)).singleElement()
-                .satisfies(letter -> assertThat(letter.text()).contains("Причина: немає облікового запису"));
+                .satisfies(letter -> assertThat(letter.text()).contains("Причина: Немає облікового запису"));
     }
 
     @Test
@@ -247,6 +248,15 @@ class MailOnlyModeIT extends IntegrationTest {
         assertThat(mail.sentTo(DISPATCHER)).singleElement()
                 .satisfies(letter -> assertThat(letter.subject()).startsWith("Відсутність: Кренцін М.Д."));
         assertThat(outbound.count()).isZero();
+
+        // a withdrawn absence reaches them the same way
+        handlers.handle(new AbsenceCancelled(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(),
+                CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.", Order35.DATE, Order35.DATE, null, AbsenceSource.WEB));
+        mailWorker.drain();
+
+        assertThat(mail.sentTo(DISPATCHER)).extracting(OutgoingMail::subject)
+                .contains("Відсутність скасовано: Кренцін М.Д., понеділок, 19 жовтня");
+        assertThat(outbound.count()).isZero();
     }
 
     @Test
@@ -255,7 +265,7 @@ class MailOnlyModeIT extends IntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.kinds[*].kind").value(containsInAnyOrder("GENERATION_FINISHED",
                         "SUBSTITUTION_DECLINED", "SUBSTITUTION_OBJECTION", "REQUEST_OVERDUE", "ABSENCE_REPORTED",
-                        "TEACHER_NO_EMAIL")))
+                        "ABSENCE_CANCELLED", "TEACHER_NO_EMAIL")))
                 .andExpect(jsonPath("$.kinds[?(@.kind == 'ABSENCE_REPORTED')].enabled").value(hasItem(true)))
                 .andExpect(jsonPath("$.kinds[?(@.kind == 'ABSENCE_REPORTED')].defaultEnabled").value(hasItem(true)));
         mockMvc.perform(get("/api/notify/email/me").with(as(NEPYIVODA_ACCOUNT, "TEACHER")))

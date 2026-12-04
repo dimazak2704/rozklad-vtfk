@@ -12,7 +12,9 @@ import { countLabel } from '@/lib/labels';
 /** Скільки рядків періодів показувати одразу: у графіку коледжу їх сотні, решту видно після «Показати всі». */
 const FIRST_ROWS = 60;
 
-const ACTION_LABEL: Record<CoreCalendarImportResult['periods'][number]['action'], string> = {
+type PeriodAction = CoreCalendarImportResult['periods'][number]['action'];
+
+const ACTION_LABEL: Record<PeriodAction, string> = {
   CREATE: 'новий',
   UPDATE: 'оновиться',
   UNCHANGED: 'без змін',
@@ -20,12 +22,32 @@ const ACTION_LABEL: Record<CoreCalendarImportResult['periods'][number]['action']
   SKIP_MANUAL: 'змінено вручну',
 };
 
-/** «Буде створено 3, оновлено 1, видалено 0, без змін 12.» — з останньої перевірки core. */
-function checkSentence(check: CoreCalendarImportResult): string {
+/** Те саме після застосування: перевірка була перед ним, тож дія вже сталася. */
+const DONE_LABEL: Record<PeriodAction, string> = {
+  CREATE: 'створено',
+  UPDATE: 'оновлено',
+  UNCHANGED: 'без змін',
+  DELETE: 'видалено',
+  SKIP_MANUAL: 'змінено вручну, не чіпали',
+};
+
+/**
+ * «Буде створено 3, оновлено 1, видалено 0, без змін 12.» — з останньої перевірки core; після застосування —
+ * у минулому часі («Створено 3…»), бо перевірка й описує те, що зроблено.
+ */
+function checkSentence(check: CoreCalendarImportResult, applied: boolean): string {
   const lessons = check.lessons.removed > 0 || check.lessons.added > 0
-    ? ` Пари від сьогодні: зникне ${check.lessons.removed}, повернеться ${check.lessons.added}.`
+    ? applied
+      ? ` Пари від того дня: зникло ${check.lessons.removed}, повернулося ${check.lessons.added}.`
+      : ` Пари від сьогодні: зникне ${check.lessons.removed}, повернеться ${check.lessons.added}.`
     : '';
-  return `Буде створено ${check.created}, оновлено ${check.updated}, видалено ${check.deleted}, без змін ${check.unchanged}.${lessons}`;
+  const counts = `${check.created}, оновлено ${check.updated}, видалено ${check.deleted}, без змін ${check.unchanged}.`;
+  return `${applied ? 'Створено' : 'Буде створено'} ${counts}${lessons}`;
+}
+
+/** Частина періоду, яку core зберігає в межах семестрів: «обрізано до 28.12–30.12» (кілька частин — через кому). */
+function keptText(kept: ReadonlyArray<{ startsOn: string; endsOn: string }>): string {
+  return `обрізано до ${kept.map((part) => `${formatNumericDate(part.startsOn)}–${formatNumericDate(part.endsOn)}`).join(', ')}`;
 }
 
 /** «4 курс», «1, 2 курси». */
@@ -45,9 +67,13 @@ function groupsText(codes: readonly string[] | null): string {
  */
 export function AcademicCalendarPreview({ job, draft }: { job: ImportJob; draft: AcademicCalendarDraft }) {
   const [all, setAll] = useState(false);
+  const applied = job.status === 'APPLIED';
   const actions = new Map((draft.check?.periods ?? []).map((p) => [p.sourceKey, p.action]));
   // період цілком поза семестрами системи core не зберігає: у «Що буде» так і пишемо, а не «—»
   const outside = new Set((draft.check?.outOfSemester ?? []).filter((o) => o.kept.length === 0).map((o) => o.sourceKey));
+  // частково поза семестрами: core зберігає лише частину, а в «Дати» — дати з файлу; кажемо, до чого обрізано
+  const trimmed = new Map((draft.check?.outOfSemester ?? []).filter((o) => o.kept.length > 0).map((o) => [o.sourceKey, keptText(o.kept)]));
+  const labels = applied ? DONE_LABEL : ACTION_LABEL;
   const rows = all ? draft.periods : draft.periods.slice(0, FIRST_ROWS);
   return (
     <div className="flex flex-col gap-4">
@@ -56,7 +82,7 @@ export function AcademicCalendarPreview({ job, draft }: { job: ImportJob; draft:
         {countLabel(draft.periods.length, ['період', 'періоди', 'періодів'])}
       </p>
       {draft.check ? (
-        <p className="text-ui font-semibold text-primary">{checkSentence(draft.check)}</p>
+        <p className="text-ui font-semibold text-primary">{checkSentence(draft.check, applied)}</p>
       ) : (
         <p className="text-ui text-change">Календар ще не перевірив цей графік: core був недоступний. Перевірте знову трохи згодом.</p>
       )}
@@ -66,7 +92,7 @@ export function AcademicCalendarPreview({ job, draft }: { job: ImportJob; draft:
           <caption className="sr-only">Періоди з графіка освітнього процесу</caption>
           <thead>
             <tr className="bg-sunken text-caption text-secondary">
-              {['Код', 'Назва', 'Дати', 'Кого', 'Що буде'].map((title) => (
+              {['Код', 'Назва', 'Дати', 'Кого', applied ? 'Що змінено' : 'Що буде'].map((title) => (
                 <th key={title} scope="col" className="border-b border-default px-3 py-2 text-start font-semibold">
                   {title}
                 </th>
@@ -76,6 +102,7 @@ export function AcademicCalendarPreview({ job, draft }: { job: ImportJob; draft:
           <tbody>
             {rows.map((period) => {
               const action = actions.get(period.sourceKey);
+              const trim = trimmed.get(period.sourceKey);
               return (
                 <tr key={period.sourceKey}>
                   <td className="border-b border-separator px-3 py-2 font-semibold">{period.kindCode}</td>
@@ -90,7 +117,13 @@ export function AcademicCalendarPreview({ job, draft }: { job: ImportJob; draft:
                     {period.scope === 'ALL' ? 'Усі групи' : period.scope === 'COURSES' ? coursesText(period.courses) : groupsText(period.groupCodes)}
                   </td>
                   <td className="border-b border-separator px-3 py-2 text-secondary">
-                    {action ? ACTION_LABEL[action] : outside.has(period.sourceKey) ? 'поза семестром, не імпортується' : '—'}
+                    {action
+                      ? trim
+                        ? `${labels[action]}, ${trim}`
+                        : labels[action]
+                      : outside.has(period.sourceKey)
+                        ? 'поза семестром, не імпортується'
+                        : (trim ?? '—')}
                   </td>
                 </tr>
               );
@@ -143,8 +176,11 @@ function CalendarCodesPanel({ job, draft }: { job: ImportJob; draft: AcademicCal
               </Link>{' '}
               або пропустіть код (натисніть його нижче), потім перевірте знову.
             </>
-          ) : (
+          ) : editable ? (
             'Усі коди розпізнано. Щоб пропустити код, натисніть його: його клітинки не імпортуються.'
+          ) : (
+            // застосований (чи інший незмінний) імпорт: коди лише для довідки, натиснути їх не можна
+            'Усі коди розпізнано.'
           )}
         </p>
       </div>

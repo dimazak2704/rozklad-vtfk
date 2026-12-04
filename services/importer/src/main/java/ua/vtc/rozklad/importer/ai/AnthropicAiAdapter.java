@@ -39,6 +39,7 @@ public class AnthropicAiAdapter implements AiExtractionPort {
 
     private final AnthropicClient client;
     private final AnthropicClient interactiveClient;
+    private final AnthropicClient documentClient;
 
     public AnthropicAiAdapter(AnthropicClient client) {
         this(client, ua.vtc.rozklad.importer.config.AiProperties.DEFAULT_INTERACTIVE_TIMEOUT);
@@ -48,6 +49,9 @@ public class AnthropicAiAdapter implements AiExtractionPort {
         this.client = client;
         // той самий пул з'єднань, інші тайм-аут і кількість повторів
         this.interactiveClient = client.withOptions(options -> options.timeout(interactiveTimeout).maxRetries(0));
+        // документ без повторів: повтор після тайм-ауту — ще один оплачений прогін до max_tokens, якого бюджет
+        // не бачить (кожна втрачена спроба записується як FAILED з оцінкою, див. AiCallLostException)
+        this.documentClient = client.withOptions(options -> options.maxRetries(0));
     }
 
     @Override
@@ -59,15 +63,21 @@ public class AnthropicAiAdapter implements AiExtractionPort {
     public AiResponse complete(AiRequest request) {
         Message message;
         try {
-            AnthropicClient target = request.purpose() == AiPurpose.ABSENCE_TEXT ? interactiveClient : client;
-            message = target.messages().create(params(request));
+            message = clientFor(request).messages().create(params(request));
         } catch (AnthropicServiceException e) {
             throw translate(request, e);
         } catch (AnthropicIoException e) {
             log.warn("AI call {} failed with a network error: {}", request.purpose(), e.toString());
-            throw new AiUnavailableException("Сервіс ШІ недоступний (мережева помилка). Спробуйте пізніше.", e);
+            throw new AiCallLostException("Сервіс ШІ недоступний (мережева помилка). Спробуйте пізніше.", e);
         }
         return response(message);
+    }
+
+    private AnthropicClient clientFor(AiRequest request) {
+        if (request.purpose() == AiPurpose.ABSENCE_TEXT) {
+            return interactiveClient;
+        }
+        return request.documents().isEmpty() ? client : documentClient;
     }
 
     static MessageCreateParams params(AiRequest request) {

@@ -180,9 +180,10 @@ export default function GenerationPage() {
     );
   }
 
-  // задача скінчилася — на вузькому екрані її результат іде першим, над усією формою параметрів (і в порядку
-  // фокуса теж); на широкому колонки лишаються на своїх місцях
-  const resultFirst = Boolean(job.data && !isJobActive(job.data.status));
+  // вибрано задачу — на вузькому екрані її хід чи результат іде першим, над усією формою параметрів (і в порядку
+  // фокуса теж): поки вона йде, форма однаково заблокована, а «Зупинити» й графіки мають бути під рукою.
+  // На широкому колонки лишаються на своїх місцях
+  const resultFirst = Boolean(job.data);
   const formColumn = (
     <div data-generation-form className={cn('min-w-0', resultFirst && 'lg:col-start-1 lg:row-start-1')}>
       {!formReady ? (

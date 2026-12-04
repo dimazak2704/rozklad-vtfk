@@ -5,7 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeOption } from '@/api/admin-daily';
-import type { AbsenceDto, LessonOptionsDto, OrderDto, SettingsDto, TeacherRef } from '@/api/types';
+import type { AbsenceDto, LessonOptionsDto, OrderDto, SettingsDto } from '@/api/types';
 import {
   DAY_PLAN,
   FIXTURE_LESSON,
@@ -25,6 +25,7 @@ import DashboardPage from '@/pages/admin/DashboardPage';
 import OrdersPage from '@/pages/admin/OrdersPage';
 import { renderWithProviders } from '@/test/render';
 import { OptionsPanel } from './changes/OptionsPanel';
+import type { ManualChoice } from './changes/useDecisionActions';
 import { optionKey, type LessonEntry, type PlanChoice } from './model';
 import { OrderSheet } from './orders/OrderSheet';
 import { SettingsForm } from './settings/SettingsForm';
@@ -75,14 +76,23 @@ describe('аркуш розпорядження', () => {
     // між числом і місяцем — нерозривний пробіл (formatLongDate), тому \s
     const sheet = screen.getByRole('article', { name: /Розпорядження №35 на 19\sжовтня 2026/ });
     expect(within(sheet).getByText('ПОНЕДІЛОК - ЗНАМЕННИК')).toBeInTheDocument();
-    expect(within(sheet).getByText('На 19 жовтня 2026 р.')).toBeInTheDocument();
+    // дата — як у документах коледжу (день двома цифрами, «рік»), незалежно від dateLabel core
+    expect(within(sheet).getByText('На 19 жовтня 2026 рік')).toBeInTheDocument();
+    expect(within(sheet).getByRole('columnheader', { name: 'Ауд.' })).toBeInTheDocument();
     expect(within(sheet).getByRole('columnheader', { name: 'За розкладом' })).toHaveAttribute('colspan', '2');
     expect(within(sheet).getByRole('columnheader', { name: 'По заміні' })).toHaveAttribute('colspan', '2');
     expect(within(sheet).getByText('Пари не буде')).toHaveAttribute('colspan', '2');
     expect(within(sheet).getByText('ДОДАТКОВО')).toHaveAttribute('colspan', '2');
     expect(within(sheet).getByText('1-4')).toBeInTheDocument();
-    expect(within(sheet).getByText('304/309')).toBeInTheDocument();
-    expect(within(sheet).getByRole('rowheader', { name: /ЗАМІНА\s+АУДИТОРІЙ/ })).toHaveAttribute('colspan', '8');
+    expect(within(sheet).getByRole('rowheader', { name: 'ЗАМІНА АУДИТОРІЙ' })).toHaveAttribute('colspan', '8');
+    // заміна аудиторії — вісім окремих комірок з лініями колонок; дві аудиторії одна під одною, як у DOCX
+    const roomRow = within(sheet).getAllByRole('row').find((row) => row.textContent?.includes('2КІ1'));
+    expect(roomRow?.querySelectorAll('td')).toHaveLength(8);
+    expect(within(roomRow!).getByText((_, node) => node?.textContent === '304\n309' && node.tagName === 'SPAN')).toBeInTheDocument();
+    // порожній роздільник перед «ЗАМІНА АУДИТОРІЙ» теж має всі вісім колонок
+    const section = within(sheet).getByRole('rowheader', { name: 'ЗАМІНА АУДИТОРІЙ' }).closest('tr');
+    expect(section?.previousElementSibling?.querySelectorAll('td')).toHaveLength(8);
+    expect(within(sheet).getByRole('table')).toHaveAttribute('data-density', 'normal');
     expect(within(sheet).getByText('Микола ПОЛІЩУК')).toBeInTheDocument();
     expect(within(sheet).queryByText('ЧЕРНЕТКА')).not.toBeInTheDocument();
   });
@@ -92,6 +102,40 @@ describe('аркуш розпорядження', () => {
     expect(screen.getByRole('article', { name: /№ ____.*\(чернетка\)/ })).toBeInTheDocument();
     expect(screen.getByText('ЧЕРНЕТКА')).toBeInTheDocument();
     expect(screen.getByText('Підтверджених змін на цю дату ще немає')).toBeInTheDocument();
+  });
+
+  it('без парності друкує лише день тижня, без висячого дефіса', () => {
+    renderWithProviders(<OrderSheet order={{ ...ORDER, parityLabel: '' }} />);
+    const sheet = screen.getByRole('article');
+    expect(within(sheet).getByText('ПОНЕДІЛОК')).toBeInTheDocument();
+    expect(within(sheet).queryByText(/ПОНЕДІЛОК -/)).not.toBeInTheDocument();
+  });
+
+  it('друкує той самий текст, що DOCX: «Вичит.» без причини й «Об’єднання підгруп» з типографським апострофом', () => {
+    const base = ORDER.items[3]!;
+    renderWithProviders(
+      <OrderSheet
+        order={{
+          ...ORDER,
+          items: [
+            { ...base, id: 'f1', rowType: 'FINISHED', reasonText: null },
+            { ...base, id: 'f2', groupCode: '3ЕА2', rowType: 'FINISHED', reasonText: 'Хвороба' },
+            { ...base, id: 'm1', groupCode: '2ВЕ', rowType: 'MERGE_SUBGROUPS', reasonText: 'Відп.', toDiscipline: 'Ін.мова', toTeacher: 'Можаровська' },
+            { ...base, id: 'm2', groupCode: '2ТК', rowType: 'MERGE_SUBGROUPS', reasonText: 'Відп.', toDiscipline: null, toTeacher: 'Крисак Л.' },
+          ],
+          notes: ['  '],
+        }}
+      />,
+    );
+    const sheet = screen.getByRole('article');
+    expect(within(sheet).getByText('Вичит.')).toBeInTheDocument();
+    expect(within(sheet).getByText('Хвороба')).toBeInTheDocument();
+    expect(within(sheet).getByText('Об’єднання підгруп: Ін.мова (Можаровська) — обидві підгрупи')).toHaveAttribute('colspan', '2');
+    // без дисципліни — лише викладач, без «—» на її місці (як OrderDocxRenderer.merged)
+    expect(within(sheet).getByText('Об’єднання підгруп: Крисак Л. — обидві підгрупи')).toBeInTheDocument();
+    // порожня примітка не друкується
+    expect(sheet.querySelectorAll('footer')).toHaveLength(1);
+    expect(sheet.querySelector('footer')?.previousElementSibling?.tagName).toBe('TABLE');
   });
 
   it('доповнення називає основне розпорядження', () => {
@@ -133,7 +177,7 @@ describe('варіанти рішення (рекомендатор v2)', () => 
   /** Стан вибору, як у ChangesPage: панель лише повідомляє, що обрано. */
   function Harness(props: {
     onAct: (option: ChangeOption) => void;
-    onAssignManual?: (teacher: TeacherRef) => Promise<boolean>;
+    onAssignManual?: (choice: ManualChoice) => Promise<boolean>;
     onApplyPlan?: (choices: PlanChoice[]) => Promise<boolean>;
     approvalMode?: string;
     planCount?: number;
@@ -277,25 +321,165 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     expect(within(list).getByRole('button', { name: 'Застосувати' })).toBeInTheDocument();
   });
 
-  it('«Інший викладач…»: стани словами, обрати можна лише вільного, примітка про виняток', async () => {
+  async function openManual(onAssignManual = vi.fn((_choice: ManualChoice) => Promise.resolve(true))) {
     serve(OPTIONS_RECOMMENDED);
     const user = userEvent.setup();
-    const onAssignManual = vi.fn(() => Promise.resolve(true));
     renderWithProviders(<Harness onAct={vi.fn()} onAssignManual={onAssignManual} />);
     await user.click(await screen.findByRole('button', { name: 'Інший викладач…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Інший викладач на 3 пару' });
+    await within(dialog).findByRole('radiogroup', { name: 'Ведуть у 1М (1 п/г)' });
+    return { user, dialog, onAssignManual };
+  }
+
+  it('«Інший викладач…»: спершу викладачі групи зі своїми дисциплінами, далі та сама дисципліна, решта згорнута', async () => {
+    const { user, dialog } = await openManual();
     expect(within(dialog).getByText('Ручне призначення — лише як виняток.')).toBeInTheDocument();
     expect(within(dialog).getByPlaceholderText('Прізвище')).toBeInTheDocument();
-    expect(within(dialog).getByText('Зайнятий(а): 3 пара, 4КІ2')).toBeInTheDocument();
-    expect(within(dialog).getByText('Відмовився(лась) о 14:05')).toBeInTheDocument();
+    const group = within(dialog).getByRole('radiogroup', { name: 'Ведуть у 1М (1 п/г)' });
+    expect(within(group).getAllByRole('radio').map((radio) => radio.id)).toHaveLength(4);
+    expect(within(group).getByRole('radio', { name: 'Балунь — Укр.літ.' })).toBeEnabled();
+    // вільний — з його іншими парами цього дня (core надсилає їх у detail)
+    expect(within(group).getByRole('radio', { name: 'Балунь — Укр.літ.' })).toHaveAccessibleDescription('Вільний(а). Цього дня пар немає');
+    expect(within(group).getByRole('radio', { name: 'Осадчук — Історія, Фіз.' })).toHaveAccessibleDescription(
+      /Вільний\(а\)\. Цього дня має 2 і 4 пари\s*Не серед варіантів: веде лише всій групі, не підгрупі/,
+    );
+    expect(within(group).getByRole('radio', { name: 'Стець — Хімія' })).toBeDisabled();
+    expect(within(group).getByText('Зайнятий(а): 3 пара, 4КІ2')).toBeInTheDocument();
+    expect(within(group).getByText('Відмовився(лась) о 14:05')).toBeInTheDocument();
+    const same = within(dialog).getByRole('radiogroup', { name: 'Ведуть Ін.мова в інших групах і підгрупах' });
+    expect(within(same).getByRole('radio', { name: 'Можаровська' })).toBeEnabled();
+    // старіший core без detail для вільного — просто «Вільний(а)»
+    expect(within(same).getByRole('radio', { name: 'Можаровська' })).toHaveAccessibleDescription('Вільний(а)');
+
+    // «Інші викладачі» згорнуто: прізвищ не видно, доки не розгорнули
+    const others = within(dialog).getByRole('button', { name: 'Інші викладачі (3)' });
+    expect(others).toHaveAttribute('aria-expanded', 'false');
+    expect(within(dialog).queryByRole('radio', { name: 'Прокопчук' })).not.toBeInTheDocument();
+    await user.click(others);
+    expect(others).toHaveAttribute('aria-expanded', 'true');
     expect(within(dialog).getByText('Недоступний(а) в цей час')).toBeInTheDocument();
-    expect(within(dialog).getByRole('radio', { name: 'Стець' })).toBeDisabled();
+    expect(within(dialog).getByRole('radio', { name: 'Прокопчук' })).toBeEnabled();
+    // згорнути можна, доки серед них нікого не обрано
+    await user.click(others);
+    expect(others).toHaveAttribute('aria-expanded', 'false');
+    expect(within(dialog).queryByRole('radio', { name: 'Прокопчук' })).not.toBeInTheDocument();
+    await user.click(others);
+    await user.click(within(dialog).getByRole('radio', { name: 'Прокопчук' }));
+    // перемикач став заголовком, а сам список не перемонтувався: фокус лишився на обраному
+    expect(within(dialog).getByRole('radio', { name: 'Прокопчук' })).toHaveFocus();
+    expect(within(dialog).queryByRole('button', { name: 'Інші викладачі (3)' })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('radiogroup', { name: 'Інші викладачі (3)' })).toBeInTheDocument();
+  });
+
+  it('«Інший викладач…»: викладач групи веде свою дисципліну («Зв.зам.»)', async () => {
+    const { user, dialog, onAssignManual } = await openManual();
     const send = within(dialog).getByRole('button', { name: 'Надіслати прохання' });
     expect(send).toBeDisabled();
-    await user.click(within(dialog).getByRole('radio', { name: 'Прокопчук' }));
+
+    await user.click(within(dialog).getByRole('radio', { name: 'Балунь — Укр.літ.' }));
+    expect(within(dialog).getByText(/^Причина:/)).toHaveTextContent('Причина: взаємна заміна');
+    expect(within(dialog).getByRole('button', { name: 'Розклад дня' })).toHaveAttribute('aria-expanded', 'false');
     await user.click(send);
-    expect(onAssignManual).toHaveBeenCalledWith(expect.objectContaining({ shortName: 'Прокопчук' }));
+    expect(onAssignManual).toHaveBeenLastCalledWith({
+      teacher: FIXTURE_TEACHERS.balun,
+      disciplineId: 'd-ukrlit',
+      reason: { code: 'MUTUAL', text: '' },
+    });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('«Інший викладач…»: свої дисципліни, що ламають когорту, — лише явним вибором; за замовчуванням та сама', async () => {
+    // Осадчук веде 1М лише для всієї групи (WHOLE_GROUP_ONLY), а пара — 1 п/г
+    const { user, dialog, onAssignManual } = await openManual();
+    await user.click(within(dialog).getByRole('radio', { name: 'Осадчук — Історія, Фіз.' }));
+    const discipline = within(dialog).getByRole('combobox', { name: 'Дисципліна' });
+    expect(discipline).toHaveTextContent('Ін.мова — та сама');
+    expect(within(dialog).getByText(/^Причина:/)).toHaveTextContent('Причина: викладач відсутній');
+    await user.click(discipline);
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
+      'Ін.мова — та сама',
+      'Історія — веде всій групі, не підгрупі',
+      'Фіз. — веде всій групі, не підгрупі',
+    ]);
+    await user.keyboard('{Escape}');
+    await user.click(within(dialog).getByRole('button', { name: 'Надіслати прохання' }));
+    expect(onAssignManual).toHaveBeenLastCalledWith(expect.objectContaining({ disciplineId: null, reason: { code: 'ABSENT', text: '' } }));
+  });
+
+  it('«Інший викладач…»: свідомо обрана своя дисципліна поза когортою — REPLACE_DISCIPLINE із «Зв.зам.»', async () => {
+    const { user, dialog, onAssignManual } = await openManual(vi.fn((_choice: ManualChoice) => Promise.resolve(false)));
+    await user.click(within(dialog).getByRole('radio', { name: 'Осадчук — Історія, Фіз.' }));
+    await user.click(within(dialog).getByRole('combobox', { name: 'Дисципліна' }));
+    await user.click(await screen.findByRole('option', { name: 'Історія — веде всій групі, не підгрупі' }));
+    expect(within(dialog).getByText(/^Причина:/)).toHaveTextContent('Причина: взаємна заміна');
+    await user.click(within(dialog).getByRole('button', { name: 'Надіслати прохання' }));
+    expect(onAssignManual).toHaveBeenLastCalledWith(expect.objectContaining({ disciplineId: 'd-hist', reason: { code: 'MUTUAL', text: '' } }));
+  });
+
+  it('«Інший викладач…»: змінену причину не стирає перехід на іншого викладача', async () => {
+    const { user, dialog, onAssignManual } = await openManual();
+    await user.click(within(dialog).getByRole('radio', { name: 'Балунь — Укр.літ.' }));
+    await user.click(within(dialog).getByRole('button', { name: 'змінити' }));
+    await user.click(within(dialog).getByRole('radio', { name: /^Інше/ }));
+    await user.type(within(dialog).getByRole('textbox', { name: 'Текст причини (до 20 символів)' }), 'Конф.');
+    await user.click(within(dialog).getByRole('radio', { name: 'Осадчук — Історія, Фіз.' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Надіслати прохання' }));
+    expect(onAssignManual).toHaveBeenLastCalledWith(
+      expect.objectContaining({ teacher: expect.objectContaining({ shortName: 'Осадчук' }), reason: { code: 'OTHER', text: 'Конф.' } }),
+    );
+  });
+
+  it('«Інший викладач…»: пошук розгортає «Інших викладачів», не з групи — дисципліна пари', async () => {
+    const { user, dialog, onAssignManual } = await openManual();
+    await user.type(within(dialog).getByPlaceholderText('Прізвище'), 'про');
+    // розгорнуто примусово: замість перемикача, що нічого б не змінив, — звичайний заголовок розділу
+    expect(await within(dialog).findByRole('radiogroup', { name: 'Інші викладачі (3)' })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Інші викладачі (3)' })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole('radio', { name: 'Прокопчук' }));
+    expect(within(dialog).queryByRole('combobox', { name: 'Дисципліна' })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Надіслати прохання' }));
+    expect(onAssignManual).toHaveBeenLastCalledWith(
+      expect.objectContaining({ teacher: expect.objectContaining({ shortName: 'Прокопчук' }), disciplineId: null }),
+    );
+  });
+
+  it('обраний варіант має «Розклад дня»: смужка кандидата й групи, пара, яку заміняють, підсвічена', async () => {
+    serve(OPTIONS_RECOMMENDED);
+    server.use(
+      http.get(apiPath('/public/schedule/:type/:id'), ({ params }) =>
+        HttpResponse.json({
+          owner: { type: params.type === 'group' ? 'GROUP' : 'TEACHER', id: String(params.id), label: '' },
+          from: '2026-11-09',
+          to: '2026-11-09',
+          days: [
+            {
+              date: '2026-11-09',
+              weekday: 1,
+              weekdayLabel: 'ПОНЕДІЛОК',
+              parity: 'NUMERATOR',
+              studyDay: true,
+              note: null,
+              lessons: params.type === 'group' ? [FIXTURE_LESSON] : [],
+            },
+          ],
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<Harness onAct={vi.fn()} />);
+    const list = await screen.findByRole('list', { name: 'Варіанти' });
+    // лише в обраному рядку
+    expect(within(list).getAllByRole('button', { name: 'Розклад дня' })).toHaveLength(1);
+    await user.click(within(list).getByRole('button', { name: 'Розклад дня' }));
+    const candidate = await within(list).findByRole('list', { name: 'Непийвода' });
+    expect(within(candidate).getByText('3 пара: вільний(а) — пара, яку заміняють')).toBeInTheDocument();
+    expect(within(list).getByRole('list', { name: '1М (1 п/г)' })).toHaveTextContent('Ін.мова');
+    // інший варіант — смужка лишається розгорнутою, але вже без кандидата
+    await user.click(screen.getByRole('button', { name: 'Ще 2 варіанти' }));
+    await user.click(within(list).getByRole('button', { name: /Пари не буде/, pressed: false }));
+    expect(within(list).getByRole('button', { name: 'Розклад дня' })).toHaveAttribute('aria-expanded', 'true');
+    expect(await within(list).findByRole('list', { name: '1М (1 п/г)' })).toBeInTheDocument();
+    expect(within(list).queryByRole('list', { name: 'Непийвода' })).not.toBeInTheDocument();
   });
 
   it('план дня: пропозиція не надсилається сама, підсумок прізвищами, «Надіслати всі (n)»', async () => {
