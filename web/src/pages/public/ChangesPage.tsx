@@ -1,5 +1,5 @@
 import { Archive, FileImage, FileText, Info, Search, WifiOff, X } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { buildUrl } from '@/api/client';
 import { usePublicHistoryFrom, useTelegramEnabled } from '@/api/meta';
@@ -7,6 +7,7 @@ import { openOrderDocument, orderDocumentUrl, usePublicChanges } from '@/api/pub
 import { savedCopyTimeLabel, useSavedCopy } from '@/api/saved-copy';
 import type { DocumentFormat, IsoDate, Uuid } from '@/api/types';
 import { usePublicViewer } from '@/auth/usePublicViewer';
+import { CHANGES_AHEAD_HINT, changesBounds } from '@/components/public/changes/changes-bounds';
 import { ChangesDatePicker } from '@/components/public/changes/ChangesDatePicker';
 import { ChangesList } from '@/components/public/changes/ChangesList';
 import { HeaderParity } from '@/components/public/HeaderParity';
@@ -115,7 +116,15 @@ export default function ChangesPage() {
   // з якої дати гість бачить заміни (null — без меж); сервер давнішу дату гостю не віддає
   const historyFrom = usePublicHistoryFrom();
   const historyClosed = isHistoryClosed(changes.error);
-  const openFrom = (iso: IsoDate) => historyFrom === null || compareIsoDates(iso, historyFrom) >= 0;
+  // перше й останнє опубліковане розпорядження: поки грузиться інша дата, лишаємо відомі межі
+  const [span, setSpan] = useState<{ publishedFrom?: IsoDate | null; publishedUntil?: IsoDate | null }>({});
+  const fresh = changes.data;
+  if (fresh && (fresh.publishedFrom !== span.publishedFrom || fresh.publishedUntil !== span.publishedUntil)) {
+    setSpan({ publishedFrom: fresh.publishedFrom, publishedUntil: fresh.publishedUntil });
+  }
+  const bounds = changesBounds({ home, following, historyFrom, ...span });
+  const openFrom = (iso: IsoDate) => bounds.min === null || compareIsoDates(iso, bounds.min) >= 0;
+  const openUntil = (iso: IsoDate) => bounds.max === null || compareIsoDates(iso, bounds.max) <= 0;
 
   // сервер не відповів за 5 с чи недоступний, а Service Worker віддав збережену копію: це не «наживо»
   const savedCopy = useSavedCopy(buildUrl('/public/changes', { date }));
@@ -139,12 +148,18 @@ export default function ChangesPage() {
   const previousDay = () => {
     const previous = shiftStudyDay(date, -1);
     if (openFrom(previous)) setDate(previous);
-    else notify.info(CHANGES_HISTORY_HINT);
+    else if (bounds.guestLimited) notify.info(CHANGES_HISTORY_HINT);
+    else notify.info('Раніших розпоряджень немає.');
+  };
+  const nextDay = () => {
+    const next = shiftStudyDay(date, 1);
+    if (openUntil(next)) setDate(next);
+    else notify.info(CHANGES_AHEAD_HINT);
   };
   // ←/→ — попередній і наступний навчальний день; окремих кнопок для цього на екрані немає
   useHotkeys([
     { keys: 'arrowleft', handler: previousDay, description: 'Попередній день', group: 'Заміни' },
-    { keys: 'arrowright', handler: () => setDate(shiftStudyDay(date, 1)), description: 'Наступний день', group: 'Заміни' },
+    { keys: 'arrowright', handler: nextDay, description: 'Наступний день', group: 'Заміни' },
   ]);
 
   const groups = useMemo(() => changes.data?.groups ?? [], [changes.data]);
@@ -411,7 +426,14 @@ export default function ChangesPage() {
                 { value: 'next', label: quickDay(following) },
               ]}
             />
-            <ChangesDatePicker value={date} today={today} onChange={setDate} minDate={historyFrom} />
+            <ChangesDatePicker
+              value={date}
+              today={today}
+              onChange={setDate}
+              minDate={bounds.min}
+              maxDate={bounds.max}
+              hint={bounds.guestLimited ? CHANGES_HISTORY_HINT : null}
+            />
           </>
         }
         more={more}

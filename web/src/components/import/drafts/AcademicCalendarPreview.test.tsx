@@ -121,4 +121,51 @@ describe('чернетка графіка освітнього процесу', 
     expect(screen.getByText(/Пари груп перебудуються від сьогодні/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Застосувати' })).toBeEnabled();
   });
+
+  it('період, який core обрізав до меж семестру: «без змін, обрізано до …», а не дати з файлу й «без змін»', () => {
+    const { draft } = academicCalendarDraft(null);
+    const check = draft.check as NonNullable<typeof draft.check>;
+    const january = draft.periods.find((p) => p.groupCodes?.includes('4ЕА1'))!;
+    const trimmed = {
+      ...check,
+      outOfSemester: [
+        {
+          sourceKey: january.sourceKey,
+          kindCode: 'НС',
+          startsOn: january.startsOn,
+          endsOn: january.endsOn,
+          groupCodes: ['4ЕА1'],
+          kept: [{ storedKey: 'k1', semesterId: 's2', startsOn: '2027-01-19', endsOn: '2027-01-22' }],
+        },
+      ],
+    };
+    renderWithProviders(<AcademicCalendarPreview job={calendarJob()} draft={{ ...draft, check: trimmed }} />);
+    expect(screen.getByText('4ЕА1').closest('tr')).toHaveTextContent(/обрізано до 19\.01\.2027–22\.01\.2027/);
+  });
+
+  it('застосований графік — у минулому часі, «Що змінено», без підказки про натискання кодів', () => {
+    const job = calendarJob({ status: 'APPLIED', canApply: false });
+    const { draft } = academicCalendarDraft({ skipCodes: ['Ф'] });
+    renderWithProviders(<AcademicCalendarPreview job={job} draft={draft} />);
+    expect(screen.getByText('Створено 3, оновлено 0, видалено 0, без змін 1.')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Що змінено' })).toBeInTheDocument();
+    expect(screen.queryByText(/Щоб пропустити код/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Буде створено/)).not.toBeInTheDocument();
+  });
+
+  it('позначений як перевірений графік без змін — «Позначено як перевірене», а не «Імпорт застосовано»', () => {
+    const { draft } = academicCalendarDraft({ skipCodes: ['Ф'] });
+    const check = draft.check as NonNullable<typeof draft.check>;
+    const same = {
+      ...check,
+      created: 0,
+      updated: 0,
+      deleted: 0,
+      lessons: { added: 0, removed: 0, updated: 0 },
+      groupSemesters: { ...check.groupSemesters, created: 0, updated: 0 },
+    };
+    renderWithProviders(<ApplyPanel job={calendarJob({ status: 'APPLIED', draft: { ...draft, check: same } })} onShowTab={() => undefined} />);
+    expect(screen.getByText('Позначено як перевірене: календар уже такий')).toBeInTheDocument();
+    expect(screen.queryByText('Імпорт застосовано')).not.toBeInTheDocument();
+  });
 });

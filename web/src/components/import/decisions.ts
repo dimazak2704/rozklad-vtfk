@@ -13,14 +13,21 @@ export interface Decision {
   targetId: string | null;
 }
 
-export type EntityReportRow = ImportReportRow & { type: MappingType };
+export type EntityReportRow = ImportReportRow & { type: MappingType; raw: string };
 
 export const decisionKey = (row: Pick<ImportReportRow, 'type' | 'raw'>): string => `${row.type}|${row.raw}`;
 
-/** Рядки, де рішення потрібне чи можливе: можливі дублікати, нові записи, уже вирішені раніше. */
+/**
+ * Рядки, де рішення потрібне чи можливе: можливі дублікати, нові записи, уже вирішені раніше. Зауваження розбору
+ * (`mappable: false` — описку об'єднано чи виправлено, такої назви в чернетці немає) лишаються у «Звіті»: рішення
+ * щодо них сервер відхилив би, і «Зберегти рішення» падало б з 400 для всіх рядків.
+ */
 export function decisionRows(job: Pick<ImportJob, 'report' | 'mappings'>): EntityReportRow[] {
   const decided = new Set((job.mappings ?? []).map(decisionKey));
-  return job.report.filter(isEntityRow).filter((row) => needsDecision(row) || !row.matched || decided.has(decisionKey(row)));
+  return job.report
+    .filter(isEntityRow)
+    .filter((row) => row.mappable !== false)
+    .filter((row) => needsDecision(row) || !row.matched || decided.has(decisionKey(row)));
 }
 
 /**
@@ -92,9 +99,10 @@ export function blockingReason(job: Pick<ImportJob, 'kind' | 'report'>): { decis
  * Остання перевірка core каже, що файл нічого не змінить (графік уже в календарі): тоді не обіцяємо перебудувати
  * пари й не кличемо головною кнопкою «Застосувати».
  */
-export function nothingToApply(job: Pick<ImportJob, 'kind' | 'draft'>): boolean {
+export function nothingToApply(job: Pick<ImportJob, 'kind' | 'draft'> & Partial<Pick<ImportJob, 'summary'>>): boolean {
   const typed = typedDraft(job);
-  if (typed?.kind !== 'ACADEMIC_CALENDAR_XLSX' || !typed.draft.check) return false;
+  // у списку чернетки немає: тоді — вердикт importer у підсумку
+  if (typed?.kind !== 'ACADEMIC_CALENDAR_XLSX' || !typed.draft.check) return job.summary?.nothingToApply === true;
   const check = typed.draft.check;
   const groups = check.groupSemesters;
   return (

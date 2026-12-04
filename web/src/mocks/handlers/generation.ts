@@ -743,7 +743,8 @@ interface JobRecord {
   id: Uuid;
   semesterId: Uuid;
   /** База: задана версія або опублікована (як у core). */
-  baseVersionId: Uuid;
+  /** null — «без базової» (fromScratch): у демо одиниці все одно виведені з опублікованого розкладу. */
+  baseVersionId: Uuid | null;
   /** Області: null — усі групи. */
   scopeGroupIds: ReadonlySet<Uuid> | null;
   params: GenerationJobRequest;
@@ -753,7 +754,7 @@ interface JobRecord {
   /** Скільки з них розклад покращується: в автоматичному режимі решта — плато, після якого задача зупиняється сама. */
   improvingMs: number;
   /** Розвʼязок рахується поза запитом запуску (≈0,2 с), поки задача «в черзі». */
-  solution: (SolveResult & { metricsBefore: MetricsDto; baseLessons: readonly TemplateLessonDto[] }) | null;
+  solution: (SolveResult & { metricsBefore: MetricsDto | null; baseLessons: readonly TemplateLessonDto[] }) | null;
   /** Коли задача почала «розвʼязуватись» (після черги й підготовки). */
   startedAtMs: number | null;
   /** «Скасувати» в черзі: без чернетки. */
@@ -997,7 +998,11 @@ export const handlers = [
     );
     if (active) return conflict('Для цього семестру вже виконується генерація: дочекайтеся її або зупиніть.');
 
-    // без базової версії одиниці беруться з навантаження, а в демо воно виведене з опублікованого розкладу (DOMAIN §12)
+    // без базової версії одиниці беруться з навантаження, а в демо воно виведене з опублікованого розкладу (DOMAIN §12);
+    // як core: без baseVersionId база — опублікована, а «без базової» — лише з явним fromScratch
+    if (request_.fromScratch && request_.baseVersionId) {
+      return badRequest('Перевірте параметри генерації.', [{ field: 'fromScratch', message: 'Генерація з навантаження не має базової версії' }]);
+    }
     const baseVersion = request_.baseVersionId ? timetableMock.find(request_.baseVersionId) : timetableMock.published(request_.semesterId);
     if (!baseVersion) return notFound('Для семестру немає ні базової, ні опублікованої версії розкладу.');
     // як core: навантаження, що не вміщується в сітку, — 422 до створення задачі
@@ -1016,7 +1021,7 @@ export const handlers = [
     const job: JobRecord = {
       id,
       semesterId: request_.semesterId,
-      baseVersionId: baseVersion.id,
+      baseVersionId: request_.fromScratch ? null : baseVersion.id,
       scopeGroupIds: scopeOf(request_),
       params: { ...request_, weights },
       weights,
@@ -1039,7 +1044,7 @@ export const handlers = [
       const lessons = baseVersion.lessons;
       job.solution = {
         ...solveTimetable({ lessons, scopeGroupIds: job.scopeGroupIds, weights }),
-        metricsBefore: analyzeLessons(lessons).metrics,
+        metricsBefore: job.baseVersionId ? analyzeLessons(lessons).metrics : null,
         baseLessons: lessons,
       };
       job.startedAtMs = Math.max(Date.now(), job.createdAt + QUEUE_MS);

@@ -14,6 +14,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.contracts.Parity;
 import ua.vtc.rozklad.contracts.RoomType;
@@ -116,6 +117,16 @@ class ProblemSnapshotBuilder {
     }
 
     Built build(UUID semesterId, Collection<StudentGroup> scope, TimetableVersion base) {
+        return build(semesterId, scope, base, base);
+    }
+
+    /**
+     * @param base    version the scope is matched against (warm start, pins, streams, teachers); {@code null} = the
+     *                scope comes from the load alone
+     * @param context version whose lessons of groups outside the scope stay pinned; usually {@code base}, the
+     *                published version for a run from scratch
+     */
+    Built build(UUID semesterId, Collection<StudentGroup> scope, TimetableVersion base, TimetableVersion context) {
         SystemSettings current = settings.current();
         Map<UUID, StudentGroup> groupsById = new HashMap<>(scope.stream()
                 .collect(Collectors.toMap(StudentGroup::getId, Function.identity())));
@@ -129,7 +140,11 @@ class ProblemSnapshotBuilder {
                     "Для вибраних груп немає навантаження в цьому семестрі: заповніть навантаження перед генерацією.");
         }
         List<TemplateLesson> baseLessons = base == null ? List.of() : templateLessons.findAllByVersionId(base.getId());
-        Map<UUID, RoomType> requiredTypes = loads.requiredRoomTypes(baseLessons.stream()
+        boolean contextIsBase = context != null && base != null && context.getId().equals(base.getId());
+        List<TemplateLesson> contextLessons = context == null ? List.of()
+                : contextIsBase ? baseLessons : templateLessons.findAllByVersionId(context.getId());
+        Map<UUID, RoomType> requiredTypes = loads.requiredRoomTypes(Stream.concat(
+                        baseLessons.stream(), contextLessons.stream())
                 .map(TemplateLesson::getLoadItemId).filter(Objects::nonNull).collect(Collectors.toSet()));
         List<Room> catalogRooms = rooms.findAll();
 
@@ -145,7 +160,7 @@ class ProblemSnapshotBuilder {
                 .sorted(LESSON_ORDER)
                 .toList();
         List<PlanUnit> units = new ArrayList<>(applyBase(loadUnits, pinnedInScope, freeInScope, requiredTypes));
-        baseLessons.stream()
+        contextLessons.stream()
                 .filter(lesson -> !scopeIds.contains(lesson.getGroupId()))
                 .sorted(LESSON_ORDER)
                 .map(lesson -> pinnedUnit(lesson, requiredTypeOf(lesson, requiredTypes)))
@@ -156,8 +171,9 @@ class ProblemSnapshotBuilder {
         groups.findAllById(outsideGroupIds).forEach(group -> groupsById.put(group.getId(), group));
         storedSubgroups.putAll(storedSubgroups(outsideGroupIds));
         ShiftWindows windows = calendar.shiftWindowTable();
+        TimetableVersion roomsFallback = base != null ? base : context;
         TeacherRooms usualRooms = teacherRooms.ofVersion(versions.findPublished(semesterId)
-                .map(TimetableVersion::getId).orElse(base == null ? null : base.getId()));
+                .map(TimetableVersion::getId).orElse(roomsFallback == null ? null : roomsFallback.getId()));
         List<ProblemSnapshot.Room> snapshotRooms = snapshotRooms(catalogRooms, units);
         // неактивна аудиторія не потрапляє в знімок: на неї не посилаємося
         Set<UUID> sentRooms = snapshotRooms.stream().map(ProblemSnapshot.Room::id).collect(Collectors.toSet());

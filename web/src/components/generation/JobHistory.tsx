@@ -4,8 +4,9 @@ import type { GenerationJobDto, Uuid } from '@/api/types';
 import { Button, Panel } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatInstant } from '@/lib/date';
-import { elapsedSeconds, formatSeconds, jobScopeText, stopReasonLabel, stoppedManually } from './model';
+import { formatSeconds, jobScopeText, shownElapsedSeconds, stopReasonLabel, stoppedManually } from './model';
 import { changedPriorities } from './priorities';
+import { useTickingNow } from './useTickingNow';
 
 const STATUS: Record<GenerationJobDto['status'], { label: string; dot: string }> = {
   QUEUED: { label: 'У черзі', dot: 'bg-[var(--fill-muted)]' },
@@ -58,6 +59,8 @@ interface JobHistoryProps {
  */
 export function JobHistory({ jobs, selectedId, onSelect, versionNames = new Map() }: JobHistoryProps) {
   const [all, setAll] = useState(false);
+  // той самий годинник, що й «Минуло» в панелі задачі: рядок задачі, що йде, не стоїть на останньому покращенні
+  const now = useTickingNow(jobs.some((job) => job.status === 'RUNNING'));
   const selectedIndex = jobs.findIndex((job) => job.id === selectedId);
   const shown = all || selectedIndex >= VISIBLE ? jobs : jobs.slice(0, VISIBLE);
   return (
@@ -87,7 +90,7 @@ export function JobHistory({ jobs, selectedId, onSelect, versionNames = new Map(
                 </span>
                 <span className="text-ui text-secondary">{job.startedAt ? formatInstant(job.startedAt) : 'ще не почався'}</span>
                 <span className="ms-auto text-caption text-muted">
-                  {formatSeconds(elapsedSeconds(job))}
+                  {formatSeconds(shownElapsedSeconds(job, now))}
                   {reason ? ` · ${reason}` : null}
                   {hard > 0 ? <span className="text-cancel"> · {hard} жорстк.</span> : null}
                 </span>

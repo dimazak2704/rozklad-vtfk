@@ -15,6 +15,9 @@ import ua.vtc.rozklad.contracts.Parity;
  * {@code ChangeView.orderNumber} (the order or amendment the row is printed in) and {@code studyDay}
  * ({@code false} on weekends, holidays of the whole college and outside every semester — the regular
  * timetable does not run that day, so «no order yet» does not mean «classes as usual»).
+ * {@code publishedFrom}/{@code publishedUntil} (additive): the earliest and the latest date that has a
+ * published order (any semester), {@code null} when nothing is published; the site's calendar offers
+ * no day outside them, since no changes can be shown there.
  */
 public record PublicChangesDto(
         LocalDate date,
@@ -23,7 +26,9 @@ public record PublicChangesDto(
         String weekdayLabel,
         PublishedOrder order,
         List<PublishedOrder> amendments,
-        List<GroupChanges> groups) {
+        List<GroupChanges> groups,
+        LocalDate publishedFrom,
+        LocalDate publishedUntil) {
 
     /**
      * {@code imported} (additive): a paper order imported as text; it has no DOCX/PDF/PNG and
