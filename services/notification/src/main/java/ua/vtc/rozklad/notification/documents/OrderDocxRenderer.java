@@ -453,7 +453,10 @@ public class OrderDocxRenderer {
      * without it: otherwise the gap before «№70» would look like two spaces and the line would sit off centre.
      */
     private static void letterSpaced(XWPFParagraph paragraph, String word) {
-        int last = word.offsetByCodePoints(word.length(), -1);
+        if (word.isEmpty()) {
+            return;
+        }
+        int last = word.length() - Character.charCount(word.codePointBefore(word.length()));
         run(paragraph, word.substring(0, last), TITLE_FONT, true).setCharacterSpacing(80);
         run(paragraph, word.substring(last), TITLE_FONT, true);
     }
