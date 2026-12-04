@@ -699,7 +699,16 @@ export function publicChanges(date: IsoDate, now: Date): PublicChangesDto {
       visible.length > 0 ? { id: orderIdFor(date), number: orderNumberFor(date), publishedAt: publishedAtFor(date), imported: false } : null,
     amendments: [],
     groups,
+    ...publishedSpan(now),
   };
+}
+
+/** Як core: перша й остання дата з опублікованим розпорядженням (у демо — №35 і дні навколо сьогодні). */
+function publishedSpan(now: Date): { publishedFrom: IsoDate | null; publishedUntil: IsoDate | null } {
+  const dates = [ORDER_35_DATE, ...demoDates(now).map((entry) => entry.date)]
+    .filter((day) => changesOn(day, now).some(isVisible))
+    .sort(compareIsoDates);
+  return { publishedFrom: dates[0] ?? null, publishedUntil: dates.at(-1) ?? null };
 }
 
 // ───────────────────────── ICS ─────────────────────────
