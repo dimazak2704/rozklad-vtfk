@@ -6,6 +6,7 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -77,15 +78,7 @@ public class LoginAttempts {
      * @return whether a row was written
      */
     public boolean recordRefusal(Key key, ClientAddress address, Outcome outcome, Instant at) {
-        String network = address.prefix() == null ? "ip_prefix IS NULL" : "ip_prefix = :prefix::cidr";
-        return jdbc.sql("""
-                INSERT INTO login_attempt (occurred_at, method, identifier_hash, account_id, ip, ip_prefix, device_hash,
-                                           browser_hash, outcome)
-                SELECT :at, 'PASSWORD', :hash, NULL, :ip::inet, :prefix::cidr, :device::bytea, :browser::bytea, :outcome
-                 WHERE NOT EXISTS (SELECT 1 FROM login_attempt
-                                    WHERE identifier_hash = :hash AND %s AND outcome = :outcome
-                                      AND occurred_at > :since)
-                """.formatted(network))
+        return jdbc.sql(address.prefix() == null ? REFUSAL_WITHOUT_NETWORK : REFUSAL_FROM_NETWORK)
                 .param("at", Timestamp.from(at))
                 .param("hash", key.identifier())
                 .param("ip", address.ip())
@@ -96,6 +89,26 @@ public class LoginAttempts {
                 .param("since", Timestamp.from(at.minus(REFUSAL_JOURNAL_INTERVAL)))
                 .update() > 0;
     }
+
+    /** {@link #recordRefusal}: a refused attempt from a known network, unless one was journalled recently. */
+    private static final String REFUSAL_FROM_NETWORK = """
+            INSERT INTO login_attempt (occurred_at, method, identifier_hash, account_id, ip, ip_prefix, device_hash,
+                                       browser_hash, outcome)
+            SELECT :at, 'PASSWORD', :hash, NULL, :ip::inet, :prefix::cidr, :device::bytea, :browser::bytea, :outcome
+             WHERE NOT EXISTS (SELECT 1 FROM login_attempt
+                                WHERE identifier_hash = :hash AND ip_prefix = :prefix::cidr AND outcome = :outcome
+                                  AND occurred_at > :since)
+            """;
+
+    /** {@link #recordRefusal} without a client address: the same, over refusals that had none either. */
+    private static final String REFUSAL_WITHOUT_NETWORK = """
+            INSERT INTO login_attempt (occurred_at, method, identifier_hash, account_id, ip, ip_prefix, device_hash,
+                                       browser_hash, outcome)
+            SELECT :at, 'PASSWORD', :hash, NULL, :ip::inet, :prefix::cidr, :device::bytea, :browser::bytea, :outcome
+             WHERE NOT EXISTS (SELECT 1 FROM login_attempt
+                                WHERE identifier_hash = :hash AND ip_prefix IS NULL AND outcome = :outcome
+                                  AND occurred_at > :since)
+            """;
 
     /** {@link #stats(Key, Instant, AuthServerProperties.Lockout)} of an attempt not tied to a known account. */
     public LockoutPolicy.Stats stats(byte[] identifierHash, String prefix, byte[] deviceHash, Instant now,
@@ -246,6 +259,27 @@ public class LoginAttempts {
      */
     public record Key(byte[] identifier, UUID account, String prefix, byte[] device, byte[] browser,
             boolean sharedNetwork) {
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Key that && Arrays.equals(identifier, that.identifier)
+                    && Objects.equals(account, that.account) && Objects.equals(prefix, that.prefix)
+                    && Arrays.equals(device, that.device) && Arrays.equals(browser, that.browser)
+                    && sharedNetwork == that.sharedNetwork;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(Arrays.hashCode(identifier), account, prefix, Arrays.hashCode(device),
+                    Arrays.hashCode(browser), sharedNetwork);
+        }
+
+        /** Hashes are not printed: they identify a person's identifier, device or browser. */
+        @Override
+        public String toString() {
+            return "Key[account=" + account + ", prefix=" + prefix + ", device=" + (device != null)
+                    + ", browser=" + (browser != null) + ", sharedNetwork=" + sharedNetwork + "]";
+        }
     }
 
     /** SQL text and named parameters of {@link #stats}; package-private for the plan test. */
