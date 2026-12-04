@@ -15,7 +15,7 @@ class LockoutPolicyTest {
 
     private final LockoutPolicy policy = new LockoutPolicy(new AuthServerProperties.Lockout(5, Duration.ofHours(12),
             Duration.ofSeconds(60), Duration.ofMinutes(15), 50, Duration.ofHours(24), Duration.ofSeconds(2), 20,
-            Duration.ofMinutes(15)));
+            Duration.ofMinutes(15), java.util.List.of(), 4));
 
     @Test
     void belowTheThresholdEverythingIsAllowed() {

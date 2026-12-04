@@ -89,4 +89,32 @@ class SheetGridLimitsTest {
         workbook.write(out);
         return out.toByteArray();
     }
+
+    /** The curator regex backtracks quadratically: an over-long curator cell is not a curator and is not matched. */
+    @Test
+    @Timeout(value = 10, threadMode = ThreadMode.SEPARATE_THREAD)
+    void anOverLongCuratorCellIsSkippedWithoutTheRegex() throws IOException {
+        byte[] file;
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new java.io.ByteArrayInputStream(
+                ua.vtc.rozklad.importer.support.SeedFiles.read("schedule-2025-26.xlsx")))) {
+            Sheet sheet = workbook.getSheet(TimetableWorkbookParser.DEFAULT_SHEET);
+            org.apache.poi.ss.usermodel.Cell curator = null;
+            for (var row : sheet) {
+                for (var cell : row) {
+                    if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING
+                            && "Голєва Т.В.".equals(cell.getStringCellValue().strip())) {
+                        curator = cell;
+                    }
+                }
+            }
+            assertThat(curator).as("the curator cell of 4КІ1 in the seed workbook").isNotNull();
+            curator.setCellValue("(".repeat(32_000) + "x");
+            file = bytes(workbook);
+        }
+
+        var draft = new TimetableWorkbookParser().parse(file, null).draft();
+
+        assertThat(draft.groups()).filteredOn(group -> group.code().equals("4КІ1"))
+                .singleElement().satisfies(group -> assertThat(group.curator()).isNull());
+    }
 }

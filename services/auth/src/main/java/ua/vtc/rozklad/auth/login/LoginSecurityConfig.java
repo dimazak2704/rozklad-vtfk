@@ -16,6 +16,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
+import ua.vtc.rozklad.auth.account.AccountRepository;
 import ua.vtc.rozklad.auth.account.AccountUserDetailsService;
 import ua.vtc.rozklad.auth.config.AuthServerProperties;
 import ua.vtc.rozklad.auth.google.GoogleLogin;
@@ -32,21 +33,23 @@ public class LoginSecurityConfig {
     @Bean
     @Order(3)
     SecurityFilterChain loginChain(HttpSecurity http, AccountUserDetailsService users, PasswordEncoder passwordEncoder,
-            LoginOutcomeHandlers outcomes, LoginAttempts attempts, LoginDevices devices, AuthServerProperties properties,
-            Clock clock, GoogleLogin google) throws Exception {
+            LoginOutcomeHandlers outcomes, LoginAttempts attempts, LoginDevices devices, AccountRepository accounts,
+            AuthServerProperties properties, Clock clock, GoogleLogin google) throws Exception {
         // Google (якщо налаштовано): /oauth2/authorization/google → Google → /login/oauth2/code/google
         google.configure(http);
         http
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/", "/login", "/ui/**", "/error", "/favicon.ico").permitAll()
                         .anyRequest().authenticated())
-                .authenticationManager(new ProviderManager(providers(passwordProvider(users, passwordEncoder), google)))
+                .authenticationManager(new ProviderManager(providers(passwordProvider(users,
+                        new BoundedPasswordEncoder(passwordEncoder, properties.lockout().concurrentPasswordChecks(),
+                                BoundedPasswordEncoder.MAX_WAIT)), google)))
                 .formLogin(form -> form
                         .loginPage("/login")
                         .successHandler(outcomes.successHandler())
                         .failureHandler(outcomes.failureHandler())
                         .permitAll())
-                .addFilterBefore(new LoginThrottleFilter(attempts, devices, properties.lockout(), clock),
+                .addFilterBefore(new LoginThrottleFilter(attempts, devices, accounts, properties.lockout(), clock),
                         UsernamePasswordAuthenticationFilter.class)
                 // вихід — лише через OIDC /connect/logout (з id_token_hint), щоб видалялась і авторизація клієнта
                 .logout(AbstractHttpConfigurer::disable)

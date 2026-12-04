@@ -21,7 +21,7 @@ repo="$(cd "$here/../../.." && pwd)"
 read -r subnet range gateway <<<"${EDGE_TEST_NET:-10.231.0.0/16 10.231.1.0/24 10.231.0.1}"
 compose_range=$(sed -n 's/^ *ip_range: *\([0-9./]*\).*$/\1/p' "$repo/infra/docker-compose.yml" | head -n 1)
 caddy_image=$(sed -n 's/^ *image: \(caddy:.*\)$/\1/p' "$here/../compose.prod.yml" | head -n 1)
-nginx_image=${NGINX_IMAGE:-$(sed -n 's/^FROM \(nginx:[^ ]*\) AS runtime$/\1/p' "$repo/web/Dockerfile" | head -n 1)}
+nginx_image=${NGINX_IMAGE:-$(sed -n 's/^FROM \(nginx[^ :]*:[^ ]*\) AS runtime$/\1/p' "$repo/web/Dockerfile" | head -n 1)}
 name="rozklad-edge-test-$$"
 work=$(mktemp -d "${TMPDIR:-/tmp}/rozklad-edge-test.XXXXXX")
 cleanup() {
@@ -55,12 +55,12 @@ docker network create --subnet "$subnet" --ip-range "$range" --gateway "$gateway
 MSYS_NO_PATHCONV=1 docker run -d --rm --name "$name-auth" --network "$name" --network-alias auth \
   -v "$auth_dir:/etc/caddy:ro" "$caddy_image" >/dev/null || { echo "cannot start the stub auth"; exit 1; }
 MSYS_NO_PATHCONV=1 docker run -d --rm --name "$name-web" --network "$name" --network-alias web \
-  -p 127.0.0.1::80 -v "$web_conf:/etc/nginx/conf.d/default.conf:ro" "$nginx_image" >/dev/null ||
+  -p 127.0.0.1::8080 -v "$web_conf:/etc/nginx/conf.d/default.conf:ro" "$nginx_image" >/dev/null ||
   { echo "cannot start $nginx_image"; exit 1; }
 MSYS_NO_PATHCONV=1 docker run -d --rm --name "$name-caddy" --network "$name" \
-  -e DOMAIN=caddy.localhost -e ACME_EMAIL=ci@example.org -e WEB_UPSTREAM=web:80 \
+  -e DOMAIN=caddy.localhost -e ACME_EMAIL=ci@example.org -e WEB_UPSTREAM=web:8080 \
   -p 127.0.0.1::443 -v "$caddy_dir:/etc/caddy:ro" "$caddy_image" >/dev/null || { echo "cannot start $caddy_image"; exit 1; }
-web_port=$(docker port "$name-web" 80/tcp | head -n 1 | sed 's/.*://')
+web_port=$(docker port "$name-web" 8080/tcp | head -n 1 | sed 's/.*://')
 edge_port=$(docker port "$name-caddy" 443/tcp | head -n 1 | sed 's/.*://')
 
 # Through Caddy as a browser reaches it (https, Host without a port), and directly as in development
@@ -107,6 +107,21 @@ flood() { # flood DIR URL CURL_ARGS...: the responses in DIR/<n>.head and DIR/<n
     "$url/auth/login/oauth2/code/google?code=sekret-code-{}&state=s{}" >/dev/null 2>&1
 }
 answered() { grep -l "^HTTP/1.1 $2" "$1"/*.head 2>/dev/null | wc -l | tr -d ' '; }
+
+# Paths that never create a session (keys, tokens, discovery, the sign-in page's scripts) are outside the strict
+# bucket: a whole college behind one NAT fetches them often. 100 at once would get 429 in the strict bucket.
+mkdir -p "$work/keys"
+seq 1 100 | xargs -P 40 -I{} curl -s --http1.1 --max-time 15 "${edge_args[@]}" -D "$work/keys/{}.head" \
+  -o /dev/null "$edge_url/auth/oauth2/jwks" >/dev/null 2>&1
+limited=$(grep -l '^HTTP/1.1 429' "$work/keys"/*.head 2>/dev/null | wc -l | tr -d ' ')
+detail="$limited of 100 requests of the keys got 429"
+check "through Caddy: the keys of auth are not in the strict sign-in bucket" test "$limited" -eq 0
+sleep 5 # the generous bucket refills before the flood below
+
+for path in /auth/internal /auth/internal/ /auth/Internal/accounts /auth//internal/accounts; do
+  detail="answered $(direct "$path" -o /dev/null -w '%{http_code}')"
+  check "the web nginx closes $path" test "$(direct "$path" -o /dev/null -w '%{http_code}')" = 404
+done
 
 flood "$work/edge" "$edge_url" "${edge_args[@]}"
 limited=$(answered "$work/edge" 429)

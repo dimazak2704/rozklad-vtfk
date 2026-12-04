@@ -845,3 +845,18 @@ All changes are additive.
 | Area | Decision | Why |
 |---|---|---|
 | `GET /api/public/changes` (additive) | `publishedFrom`, `publishedUntil`: the earliest and the latest date that has a PUBLISHED order (main or amendment, any semester); both `null` when nothing is published. Same for visitors and staff; two `min`/`max` queries on `order_document`. An older core omits them. | The SPA calendar offered any date (weeks ahead, months back for staff), though no changes can exist outside the published orders. It now disables days before `publishedFrom` (for a visitor also before `publicHistoryFrom`) and after `publishedUntil`; today and the next study day stay open, and → stops at the last one. |
+
+## Security audit fixes (04.12.2026, branch fix/security-audit)
+
+| Area | Decision | Why |
+|---|---|---|
+| `POST /api/admin/invites` | New 422 `TEACHER_HAS_ACCOUNT` (the teacher's account is enabled and signs in with a password or Google; not for an ADMIN account, which keeps `INVITE_NOT_FOR_ADMIN`) and 422 `INVITE_NOT_FOR_DEMO` (a demo account). | Accepting an invite sets the password of the linked account; an invite lives a week and is easily forwarded. A forgotten password goes through the 24-hour password link of «Доступи». |
+| `POST /api/public/invites/{token}/accept` | The same two 422 codes when the account became usable (or is a demo account) after the invite was created; the 409 for a username that does not match the linked account no longer names that username. | An older invite must not reset the password of an account in use, and must not tell its holder the username. |
+| `password-rejected.reason` (auth `POST /auth/api/account/password`, core invite accept) | Values unchanged; `same-as-username` / `same-as-email` now mean "contains" (names of 4+ characters; the e-mail's local part), and `too-common` also covers passwords whose letters spell only a word of the college or the site. | Passwords such as `Krentsin2026!` or `Rozklad-2026!` passed the exact-match rules. |
+| `POST /api/import/jobs` | 413 `payload-too-large` also for a ZIP package (XLSX, DOCX) whose entries unpack to more than 100 MB, or with ZIP64 sizes; a single entry over 16 MB fails the parse (`ImportParseException`). | A small upload could expand to gigabytes in Apache POI (heap exhaustion). |
+| auth env (additive) | `AUTH_LOCKOUT_SHARED_NETWORKS` (CIDRs; default empty), `AUTH_PASSWORD_CHECK_CONCURRENCY` (4), `AUTH_DB_STATEMENT_TIMEOUT` (5s). Column `login_attempt.browser_hash` (V1_105). | Lockout per browser behind the college NAT; bounded BCrypt work; no query runs unbounded. |
+| gateway env (additive) | `AUTH_JWKS_URI`, `AUTH_ISSUER`, `AUTH_AUDIENCE`, `RATE_LIMIT_JWKS_TTL` (5m). The rate-limit key is `sub:<subject>` of a valid token, otherwise `ip:<address>`. | Signed-in staff are not locked out by an anonymous flood from the same address. |
+| Redis | core and importer no longer connect to Redis (nothing used it); in production only notification and the gateway get `REDIS_PASSWORD`. | Least privilege: a parser exploit in the importer cannot reach the gateway's buckets. |
+| web container | Listens on 8080 (image `nginxinc/nginx-unprivileged`, user nginx); `WEB_CONTAINER_PORT` defaults to 8080 and Caddy's `WEB_UPSTREAM` to `web:8080`. The dev stand still publishes 8088; an old `rozklad/web` image (port 80) needs a rebuild. | No root nginx master and no added capabilities in the container that faces the internet. |
+| Edge paths | Caddy also answers 404 to `/api/admin/import` and `/api/admin/import/*`; the web nginx answers 404 to `/auth/internal` without a slash and in any letter case. | Each internal path is closed by two layers, not one. |
+

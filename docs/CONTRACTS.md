@@ -46,7 +46,7 @@ session to keep. CORS only for `AUTH_CORS_ORIGINS` (development), with credentia
 | Endpoint | Answer |
 |---|---|
 | `GET /auth/api/account/password` | `{status: CHANGEABLE\|NO_PASSWORD\|DEMO, minLength, maxLength, reauthRequired}`: `NO_PASSWORD` = Google sign-in only (the SPA offers «Встановити пароль»), `DEMO` = a shared demo account of the server (kept); `reauthRequired` (added 17.11.2026; `false` unless `NO_PASSWORD`) = this browser's sign-in session does not prove a fresh Google sign-in of this account, so a first password needs the Google re-authentication below; 403 `account-inactive` |
-| `POST /auth/api/account/password` `{currentPassword, newPassword}` | 204: the new password is stored and every **other** sign-in session of the account ends (this browser's stays; access tokens live until `exp`). 400 `validation` (a field missing or over 1024 characters), 400 `password-rejected` + `reason` (`too-short`, `too-long`, `same-as-username`, `same-as-email`, `too-common`, `same-as-current`), 403 `account-inactive` \| `demo-account`, 409 `password-not-set` (use the next endpoint), 422 `current-password-wrong`, 429 `too-many-attempts` |
+| `POST /auth/api/account/password` `{currentPassword, newPassword}` | 204: the new password is stored and every **other** sign-in session of the account ends (this browser's stays; access tokens live until `exp`). 400 `validation` (a field missing or over 1024 characters), 400 `password-rejected` + `reason` (`too-short`, `too-long`, `same-as-username` / `same-as-email` = contains the username or the e-mail's local part, `too-common` = a common password or only a word of the college or the site, `same-as-current`), 403 `account-inactive` \| `demo-account`, 409 `password-not-set` (use the next endpoint), 422 `current-password-wrong`, 429 `too-many-attempts` |
 | `POST /auth/api/account/initial-password` `{newPassword}` (17.11.2026) | The first password of a Google-only account. Besides the token, the request must carry this browser's sign-in cookie (`credentials: 'include'`), whose session is still signed in as the token's account and finished a Google sign-in of that account at most 10 minutes ago (server-side session attributes written by the Google success handler; nothing from the client counts). 204: the password is stored (the account then signs in with Google **and** the password, login = username or e-mail), the proof is used up, every **other** sign-in session ends. 400 `validation` (missing or over 1024 characters), 400 `password-rejected` + `reason`, 403 `reauth-required` (no cookie, a session of another account, no or a stale Google sign-in), 403 `account-inactive` \| `demo-account`, 409 `password-already-set` (use the change endpoint), 429 `too-many-attempts` |
 
 Problems: `type` `urn:rozklad:auth:<code>`, the same `code` as a property, Ukrainian `detail`. A current-password
@@ -74,7 +74,7 @@ session a new id, and an ID token issued before it has a stale `sid` that RP-ini
 | `GET /api/public/changes?date=` | `{date, parity, studyDay, weekdayLabel, order:{id,number,publishedAt}?, amendments:[{id,number,publishedAt}], groups:[{group:GroupRef, items:[ChangeView]}], publishedFrom?, publishedUntil?}`; visitors: `date` ≥ `publicHistoryFrom`, else 404 `history-not-public` |
 | `GET /api/public/ics/{group\|teacher}/{id}.ics` | `text/calendar` for the semester (published lessons); visitors get it from the Monday of the week of `publicHistoryFrom` |
 | `GET /api/public/invites/{token}` | `{valid, status, teacherName, expiresAt, kind: INVITE\|PASSWORD, username?}` (also password links, page `/password/:token`) |
-| `POST /api/public/invites/{token}/accept` `{username, password}` | 201 `{username}`; 409 username taken; 410 expired/used/revoked or access revoked (`inviteStatus`) |
+| `POST /api/public/invites/{token}/accept` `{username, password}` | 201 `{username}`; 409 username taken (or not the username of the linked account, which is not named); 410 expired/used/revoked or access revoked (`inviteStatus`); 422 `TEACHER_HAS_ACCOUNT` (an invite, not a password link, for an account that already signs in) \| `INVITE_NOT_FOR_DEMO`; 400 `password-rejected` + `reason` as below |
 
 **Public history window** (owner decision 14.11.2026). Visitors see substitutions and orders from
 `publicHistoryFrom` (meta) on, every future date included; schedules and ICS, which carry substitutions, by whole
@@ -190,7 +190,8 @@ Accounting: `GET /api/admin/accounting?semesterId&groupId` → `[{group, discipl
 
 Identity & settings: `POST /api/admin/invites {teacherId, email?}` → `{token, url, expiresAt, email?}` (`email`: the teacher's
 address, set on his account at once, an account without a password is created if he has none; 409 `EMAIL_TAKEN` |
-`EMAIL_FROM_GOOGLE`, 422 `INVITE_NOT_FOR_ADMIN`, 400 `errors[email]`); `GET /api/admin/invites`;
+`EMAIL_FROM_GOOGLE`, 422 `INVITE_NOT_FOR_ADMIN` | `TEACHER_HAS_ACCOUNT` (the account already signs in: use a password link
+of «Доступи») | `INVITE_NOT_FOR_DEMO`, 400 `errors[email]`); `GET /api/admin/invites`;
 Access («Доступи», CHANGELOG-CONTRACTS «step 4»): `GET /api/admin/access?q&role&status` → `[AccessDto]`, `POST {email,
 displayName?, roles, teacherId?}` → 201, `PATCH /{accountId} {roles?, displayName?, teacherId?, email?}` (`email` sets the
 address letters go to; 409 `EMAIL_TAKEN` | `EMAIL_FROM_GOOGLE`, 400 `errors[email]`), `POST /{accountId}/revoke|restore|password-link`,
@@ -237,7 +238,7 @@ Per service account: `changes/{id}/reply`, `absences`, `teachers/{id}` and `mail
 
 ## 5. Importer (role ADMIN; `ai/parse-absence` also SERVICE)
 
-| `POST /api/import/jobs` multipart `file`, `kind` (TIMETABLE_XLSX\|DISCIPLINE_PROGRAM\|CURRICULUM\|ORDER_DOCUMENT\|ACADEMIC_CALENDAR_XLSX), `semesterId?`, `options?` (json) | 202 `ImportJobDto` |
+| `POST /api/import/jobs` multipart `file`, `kind` (TIMETABLE_XLSX\|DISCIPLINE_PROGRAM\|CURRICULUM\|ORDER_DOCUMENT\|ACADEMIC_CALENDAR_XLSX), `semesterId?`, `options?` (json) | 202 `ImportJobDto`; 413 `payload-too-large` also when a ZIP package (XLSX, DOCX) unpacks to more than 100 MB or uses ZIP64 sizes |
 | `GET /api/import/jobs?kind&status` · `GET /api/import/jobs/{id}` | `ImportJobDto {id, kind, fileName, status: UPLOADED|PARSING|NEEDS_REVIEW|READY|APPLYING|APPLIED|FAILED, createdAt, summary:{recognized, unknown, conflicts, warnings, nothingToApply?}, report:[ReportRow], draft:json, ai:{model, inputTokens, outputTokens, costUsd}?, error?}` |
 | `PUT /api/import/jobs/{id}/mappings` `{mappings:[{type: TEACHER|DISCIPLINE|GROUP|ROOM, raw, targetId? , createNew?:{...}, addAlias:bool}]}` | re-normalizes, returns job |
 | `PUT /api/import/jobs/{id}/draft` (ORDER_DOCUMENT) `{version, number, kind, date, …, rows:[…], notes, …}` | reviewed rows replace the draft; AI-read orders cannot be applied before this |

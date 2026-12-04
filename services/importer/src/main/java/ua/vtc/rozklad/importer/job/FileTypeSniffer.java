@@ -34,6 +34,8 @@ public final class FileTypeSniffer {
     private static final byte[] OLE2 = {(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1};
     private static final int MAX_ZIP_ENTRIES = 2_000;
     static final int MAX_INFLATED_BYTES = 32 * 1024 * 1024;
+    public static final long MAX_UNPACKED_BYTES = 100L * 1024 * 1024;
+    private static final long ZIP64_MARKER = 0xFFFFFFFFL;
     private static final int END_OF_CENTRAL_DIRECTORY = 0x06054b50;
     private static final int CENTRAL_DIRECTORY_ENTRY = 0x02014b50;
     private static final int END_RECORD_SIZE = 22;
@@ -70,6 +72,22 @@ public final class FileTypeSniffer {
         return Optional.empty();
     }
 
+    /**
+     * Whether a zip package unpacks to more than {@value #MAX_UNPACKED_BYTES} bytes by its central directory, or
+     * declares ZIP64 sizes. No timetable, order or program comes near this (the real ones unpack to under 10 MB),
+     * while a zip bomb of a few megabytes does: refused before the job is queued. A package without a central
+     * directory is left to POI's own limits ({@link PoiLimits}).
+     */
+    public static boolean unpacksTooLarge(byte[] content) {
+        if (content == null || !startsWith(content, ZIP)) {
+            return false;
+        }
+        PackageNames names = new PackageNames();
+        boolean read = readCentralDirectory(content, names);
+        // ZIP64 in the end record (offset 0xFFFFFFFF) leaves the directory unread, but is refused all the same
+        return names.zip64 || read && names.unpacked > MAX_UNPACKED_BYTES;
+    }
+
     private static Optional<FileType> detectOoxml(byte[] content) {
         PackageNames names = new PackageNames();
         if (!readCentralDirectory(content, names)) {
@@ -94,6 +112,9 @@ public final class FileTypeSniffer {
         }
         long offset = Integer.toUnsignedLong(zip.getInt(end + 16));
         int entries = Short.toUnsignedInt(zip.getShort(end + 10));
+        if (offset == ZIP64_MARKER) {
+            names.zip64 = true;
+        }
         if (offset >= content.length) {
             return false; // ZIP64 (0xFFFFFFFF) or a damaged record: read the entries one by one instead
         }
@@ -109,6 +130,9 @@ public final class FileTypeSniffer {
                 break;
             }
             names.add(new String(content, at + 46, nameLength, StandardCharsets.ISO_8859_1));
+            long unpacked = Integer.toUnsignedLong(zip.getInt(at + 24));
+            names.zip64 |= unpacked == ZIP64_MARKER || Integer.toUnsignedLong(zip.getInt(at + 20)) == ZIP64_MARKER;
+            names.unpacked += unpacked;
             at += 46 + nameLength + extraLength + commentLength;
         }
         return true;
@@ -143,6 +167,9 @@ public final class FileTypeSniffer {
     /** Which OOXML package the entry names describe. */
     static final class PackageNames {
 
+        /** Uncompressed sizes of the central directory, added up. */
+        private long unpacked;
+        private boolean zip64;
         private boolean contentTypes;
         private boolean word;
         private boolean excel;
