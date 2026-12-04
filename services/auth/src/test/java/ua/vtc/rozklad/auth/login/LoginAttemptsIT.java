@@ -40,16 +40,17 @@ class LoginAttemptsIT {
     @Test
     void theStatisticsOfAnAttemptDoNotReadTheRefusalsOfItsKey() {
         byte[] hash = LoginAttempts.hash("flooded-" + System.nanoTime());
-        // 90 днів відмов скрипта з однієї мережі (LOCKED/THROTTLED) і жодного успіху
+        // 90 днів відмов скрипта з однієї мережі (LOCKED/THROTTLED) і жодного успіху;
+        // мережа своя, бо інші тести пишуть невдачі з 203.0.113.x
         jdbc.sql("""
                 INSERT INTO login_attempt (occurred_at, method, identifier_hash, ip, ip_prefix, outcome)
-                SELECT now() - (n || ' minutes')::interval, 'PASSWORD', ?, '203.0.113.9'::inet, '203.0.113.0/24'::cidr,
+                SELECT now() - (n || ' minutes')::interval, 'PASSWORD', ?, '203.0.120.9'::inet, '203.0.120.0/24'::cidr,
                        CASE WHEN n % 2 = 0 THEN 'LOCKED' ELSE 'THROTTLED' END
                   FROM generate_series(1, 60000) AS n
                 """).param(hash).update();
         jdbc.sql("ANALYZE login_attempt").update();
         try {
-            var key = new LoginAttempts.Key(hash, null, "203.0.113.0/24", null, null, false);
+            var key = new LoginAttempts.Key(hash, null, "203.0.120.0/24", null, null, false);
             LoginAttempts.StatsQuery query = attempts.statsQuery(key, Instant.now(), properties.lockout());
 
             String plan = jdbc.sql("EXPLAIN (ANALYZE, FORMAT JSON) " + query.sql()).params(query.params())
