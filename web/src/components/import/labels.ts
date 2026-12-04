@@ -34,6 +34,16 @@ export const IMPORT_STATUS_LABEL: Record<ImportJobStatus, string> = {
   FAILED: 'Помилка',
 };
 
+/**
+ * Стан словом з урахуванням «змін немає»: такий файл не «готовий до застосування», а лише чекає позначки
+ * «перевірено»; після неї — «Перевірено», а не «Застосовано».
+ */
+export function importStatusLabel(status: ImportJobStatus, nothingToApply = false): string {
+  if (nothingToApply && status === 'READY') return 'Змін немає';
+  if (nothingToApply && status === 'APPLIED') return 'Перевірено';
+  return IMPORT_STATUS_LABEL[status];
+}
+
 /** «$0.04», «<$0.01» — витрати ШІ без зайвих знаків після коми. */
 export function usdShort(value: number): string {
   if (value === 0) return '$0';

@@ -219,6 +219,7 @@ public class ImportJob implements Persistable<UUID> {
     public void derivedDraft(JsonNode refreshed) {
         if (refreshed != null && draft != null && parsedAt != null && !refreshed.equals(draft)) {
             this.draft = refreshed;
+            this.summary = summary.withNothingToApply(nothingToApply());
         }
     }
 
@@ -340,10 +341,28 @@ public class ImportJob implements Persistable<UUID> {
 
     private void updateReport(List<ReportRow> entityRows) {
         List<ReportRow> rows = new ArrayList<>(entityRows);
-        rows.addAll(issues);
+        // замітки розбору не є сутностями чернетки: рішення щодо них не приймають (і старі задачі теж)
+        issues().stream().map(ReportRow::asRemark).forEach(rows::add);
         rows.sort(Comparator.comparingInt(ImportJob::rank));
         this.report = List.copyOf(rows);
-        this.summary = ImportSummary.of(entityRows, rows);
+        this.summary = ImportSummary.of(entityRows, rows).withNothingToApply(nothingToApply());
+    }
+
+    /**
+     * Core's last dry-run of an academic calendar ({@code draft.check}) finds nothing to create, update or delete:
+     * applying only marks the job as reviewed. {@code null} for other kinds and without a check.
+     */
+    private Boolean nothingToApply() {
+        if (kind != ImportKind.ACADEMIC_CALENDAR_XLSX || draft == null || !draft.path("check").isObject()) {
+            return null;
+        }
+        JsonNode check = draft.path("check");
+        JsonNode lessons = check.path("lessons");
+        JsonNode groups = check.path("groupSemesters");
+        int changes = check.path("created").asInt(0) + check.path("updated").asInt(0) + check.path("deleted").asInt(0)
+                + lessons.path("added").asInt(0) + lessons.path("removed").asInt(0) + lessons.path("updated").asInt(0)
+                + groups.path("created").asInt(0) + groups.path("updated").asInt(0);
+        return changes == 0;
     }
 
     /** Rows that need the admin first: errors, undecided duplicates, warnings, info, matched. */

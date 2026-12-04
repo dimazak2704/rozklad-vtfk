@@ -100,10 +100,12 @@ class EmailFlowIT extends IntegrationTest {
         OutgoingMail letter = single(NEPYIVODA);
         assertThat(letter.subject()).isEqualTo("Вам поставили заміну: пн, 19 жовтня, 2 пара, 4КІ1");
         assertThat(letter.toName()).isEqualTo("Непийвода Марія Василівна");
-        assertThat(letter.text()).contains("Добрий день!\n")
-                .contains("Пара: 2 пара · 09:40–10:40\nГрупа: 4КІ1\nДисципліна: " + DISCIPLINE + "\nАудиторія: 6\n"
-                        + "Замість: Кренцін М.Д.\n")
-                .contains("Відкрити кабінет: http://localhost:5180/me?change=" + CHANGE);
+        assertThat(letter.text()).startsWith("Вам поставили заміну\n\n"
+                        + "2 пара · 09:40–10:40\nПонеділок, 19 жовтня\nГрупа: 4КІ1\nАудиторія: 6\nДисципліна: "
+                        + DISCIPLINE + "\nЗамість: Кренцін\u00A0М.Д.\n\n")
+                .contains("Переглянути заміну: http://localhost:5180/me?change=" + CHANGE)
+                .doesNotContain("Добрий день");
+        assertThat(letter.html()).contains("src=\"cid:" + MailTemplates.LOGO_CID + "\"");
         assertThat(letter.threadId()).isEqualTo("change-" + CHANGE + "@rozklad.local");
         assertThat(letter.messageId()).endsWith("@rozklad.local");
         assertThat(letter.unsubscribeUrl()).isEqualTo("http://localhost:5180/me/notifications");
@@ -162,7 +164,7 @@ class EmailFlowIT extends IntegrationTest {
                 "Вам поставили заміну: пн, 19 жовтня, 2 пара, 4КІ1",
                 "Заміну змінено: пн, 19 жовтня, 2 пара, 4КІ1",
                 "Заміну скасовано: пн, 19 жовтня, 2 пара, 4КІ1");
-        assertThat(mail.sentTo(NEPYIVODA).get(1).text()).contains("Нова аудиторія: 214 (була 6).")
+        assertThat(mail.sentTo(NEPYIVODA).get(1).text()).startsWith("Нова аудиторія: 214 (була 6)\n")
                 .contains(MailTexts.NOTICE_HINT);
         assertThat(mail.sentTo(NEPYIVODA).get(2).text()).contains("(більше не актуально)");
         // a pure repeat of the notice writes nothing new
@@ -434,7 +436,7 @@ class EmailFlowIT extends IntegrationTest {
         OutgoingMail letter = single(DISPATCHER);
         assertThat(mail.sent()).hasSize(1);
         assertThat(letter.subject()).isEqualTo("Розклад згенеровано без конфліктів, штраф 35");
-        assertThat(letter.text()).contains("Найбільше порушень:\n• Вікна в групи: 3 випадки\n")
+        assertThat(letter.text()).contains("Найчастіші порушення:\n• Вікна в групи — 3 випадки\n")
                 .doesNotContain("Бонус", "4-та пара зміни")
                 .contains("http://localhost:5180/admin/generation?job=" + job);
         assertThat(letter.threadId()).isNull();
@@ -458,7 +460,7 @@ class EmailFlowIT extends IntegrationTest {
                 "Генерацію розкладу скасовано");
         assertThat(mail.sentTo(DISPATCHER)).filteredOn(letter -> letter.text().contains("job=" + kept)).singleElement()
                 .satisfies(letter -> assertThat(letter.text())
-                        .contains("Генерацію зупинили вручну; найкращий знайдений розклад збережено.")
+                        .contains("Генерацію зупинили вручну. Найкращий знайдений розклад збережено.")
                         .contains(MailTexts.REVIEW_CONFLICTS));
     }
 
@@ -521,7 +523,7 @@ class EmailFlowIT extends IntegrationTest {
                 CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.", Order35.DATE, Order35.DATE, null, AbsenceSource.WEB));
         mailWorker.drain();
         assertThat(single(DISPATCHER).subject()).isEqualTo("Відсутність: Кренцін М.Д., понеділок, 19 жовтня");
-        assertThat(single(DISPATCHER).text()).contains("Пари: увесь день").contains("Джерело: кабінет викладача");
+        assertThat(single(DISPATCHER).text()).contains("Пари: Увесь день").contains("Джерело: Кабінет викладача");
     }
 
     @Test
@@ -538,9 +540,9 @@ class EmailFlowIT extends IntegrationTest {
         mailWorker.drain();
         OutgoingMail letter = single(DISPATCHER);
         assertThat(letter.subject()).isEqualTo("Відсутність скасовано: Кренцін М.Д., понеділок, 19 жовтня");
-        assertThat(letter.text()).contains("Пари: 2 пара").contains("Скасовано через: кабінет викладача")
-                .contains("яких ще немає в опублікованому розпорядженні, їх скасовано автоматично")
-                .contains("Якщо якісь зміни вже були в опублікованому розпорядженні, вони лишилися");
+        assertThat(letter.text()).contains("Пари: 2 пара").contains("Джерело: Кабінет викладача")
+                .contains(MailTexts.MAIL_ABSENCE_CHANGES)
+                .contains(MailTexts.MAIL_ABSENCE_CHECK);
     }
 
     @Test
@@ -551,7 +553,7 @@ class EmailFlowIT extends IntegrationTest {
 
         OutgoingMail letter = single(NEPYIVODA);
         assertThat(letter.subject()).isEqualTo("Ваш Telegram у «Розклад ВТФК» підключено в іншому чаті");
-        assertThat(letter.text()).contains("Якщо це зробили не ви");
+        assertThat(letter.text()).contains("Якщо це були не ви");
     }
 
     @Test

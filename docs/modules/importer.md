@@ -23,7 +23,10 @@ Specs: CONTRACTS §5 (endpoints), DOMAIN §10 (normalization), DOMAIN §11 (sour
 
 `ImportJobDto` = CONTRACTS shape `{id, kind, fileName, status, createdAt, summary, report, draft, ai?, error?}`
 plus additive `fileType, fileSize, updatedAt, createdBy, semesterId, options, mappings, result, canApply`.
-`ReportRow` = `{severity, type, raw, matched?, suggestions, location}` plus an additive Ukrainian `message`.
+`ReportRow` = `{severity, type, raw?, matched?, suggestions, location?}` plus an additive Ukrainian `message` and
+an additive `mappable: false` on entity-typed parse remarks and readiness rows (not draft entities: no decision;
+`PUT …/mappings` would refuse their `raw`). `raw` and `location` are left out when null (`NON_NULL`).
+`summary.nothingToApply: true` (additive) when core's last dry-run of an academic calendar changes nothing.
 `type` is one of `TEACHER, DISCIPLINE, GROUP, ROOM` (catalog matching, mappable) or `LESSON, CELL, BELLS,
 HOURS, ORDER, CURRICULUM, CATALOG, FILE, OPTIONS, PERIOD_KIND, PERIOD` (parse remarks, readiness; the last two
 belong to the academic calendar).
