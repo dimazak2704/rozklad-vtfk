@@ -85,7 +85,8 @@ class PublicChanges {
                 .flatMap(order -> order.getItems().stream().map(item -> new PrintedRow(item, order.getNumber())))
                 .toList();
         return new PublicChangesDto(date, parity, calendar.isStudyDay(date), UkrainianText.weekday(date.getDayOfWeek()),
-                main, amendments, grouped(rows));
+                main, amendments, grouped(rows), orders.findFirstDate(OrderStatus.PUBLISHED),
+                orders.findLastDate(OrderStatus.PUBLISHED));
     }
 
     private static PublicChangesDto.PublishedOrder summary(OrderDocument order) {

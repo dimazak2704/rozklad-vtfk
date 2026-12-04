@@ -839,3 +839,9 @@ All changes are additive.
 | Import `summary.nothingToApply?` | `true` when the academic calendar's last core dry-run (`draft.check`) creates, updates and deletes nothing and moves no lesson or group semester; absent otherwise and for other kinds. In the list too (no draft there). | The list said «Готово до застосування» while the job said «Змін немає». |
 | `ReportRow.raw` / `location` | Documented as optional (they were already omitted when null). | Contract and TS type said required. |
 | Program title | The «no title» remark is one row of type DISCIPLINE: INFO «…її прочитав ШІ…» when the AI found the name, INFO from readiness when the file name matched the catalog, none when the matching ERROR already explains it (was WARN HOURS plus the ERROR). | Wrong type and a duplicate. |
+
+## Calendar bounds of the public changes page (04.12.2026, branch feat/changes-date-bounds)
+
+| Area | Decision | Why |
+|---|---|---|
+| `GET /api/public/changes` (additive) | `publishedFrom`, `publishedUntil`: the earliest and the latest date that has a PUBLISHED order (main or amendment, any semester); both `null` when nothing is published. Same for visitors and staff; two `min`/`max` queries on `order_document`. An older core omits them. | The SPA calendar offered any date (weeks ahead, months back for staff), though no changes can exist outside the published orders. It now disables days before `publishedFrom` (for a visitor also before `publicHistoryFrom`) and after `publishedUntil`; today and the next study day stay open, and → stops at the last one. |

@@ -71,7 +71,7 @@ session a new id, and an ID token issued before it has a stale `sid` that RP-ini
 | `GET /api/public/rooms` | `[{id, name, type, capacity, building, maxParallel}]` |
 | `GET /api/public/bells?date=` | `{profile:{id,name}, weekday, slots:[{pair, startsAt, endsAt}]}` (+ `profiles` list when no date) |
 | `GET /api/public/schedule/{group\|teacher\|room}/{id}?from=&to=` | `ScheduleDto` below (max 31 days); visitors: `from` ≥ the Monday of the week of `publicHistoryFrom`, else 404 `history-not-public` |
-| `GET /api/public/changes?date=` | `{date, parity, studyDay, weekdayLabel, order:{id,number,publishedAt}?, amendments:[{id,number,publishedAt}], groups:[{group:GroupRef, items:[ChangeView]}]}`; visitors: `date` ≥ `publicHistoryFrom`, else 404 `history-not-public` |
+| `GET /api/public/changes?date=` | `{date, parity, studyDay, weekdayLabel, order:{id,number,publishedAt}?, amendments:[{id,number,publishedAt}], groups:[{group:GroupRef, items:[ChangeView]}], publishedFrom?, publishedUntil?}`; visitors: `date` ≥ `publicHistoryFrom`, else 404 `history-not-public` |
 | `GET /api/public/ics/{group\|teacher}/{id}.ics` | `text/calendar` for the semester (published lessons); visitors get it from the Monday of the week of `publicHistoryFrom` |
 | `GET /api/public/invites/{token}` | `{valid, status, teacherName, expiresAt, kind: INVITE\|PASSWORD, username?}` (also password links, page `/password/:token`) |
 | `POST /api/public/invites/{token}/accept` `{username, password}` | 201 `{username}`; 409 username taken; 410 expired/used/revoked or access revoked (`inviteStatus`) |

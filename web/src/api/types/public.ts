@@ -269,6 +269,12 @@ export interface PublicChangesDto {
   amendments?: PublishedOrderRef[];
   /** Рядок групи, якої немає в каталозі, має `group.id = null`. */
   groups: Array<{ group: Omit<GroupRef, 'id'> & { id: Nullable<Uuid> }; items: ChangeView[] }>;
+  /**
+   * Адитивно: перша й остання дата з опублікованим розпорядженням (будь-який семестр); null — нічого не
+   * опубліковано. Поза ними замін бути не може, тож календар таких днів не пропонує. Старіший core полів не віддає.
+   */
+  publishedFrom?: Nullable<IsoDate>;
+  publishedUntil?: Nullable<IsoDate>;
 }
 
 /** GET /api/public/invites/{token} — і запрошення викладача, і посилання для пароля (`kind`). */
