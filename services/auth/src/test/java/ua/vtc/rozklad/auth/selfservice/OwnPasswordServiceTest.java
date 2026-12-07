@@ -138,13 +138,20 @@ class OwnPasswordServiceTest {
         assertThat(tooShort.getMessage()).contains("щонайменше " + properties.password().minLength());
 
         // адреса містить логін krentsin: першим спрацьовує правило логіна
-        assertThat(refusal(() -> service.change(ID, CURRENT, "Krentsin@VTC.vn.ua", ADDRESS, null)).reason())
+        assertThat(refusal(() -> service.change(ID, CURRENT, "Krentsin1@VTC.vn.ua", ADDRESS, null)).reason())
                 .isEqualTo("same-as-username");
         OwnPasswordRefusal withName = refusal(() -> service.change(ID, CURRENT, "Krentsin-2026!", ADDRESS, null));
         assertThat(withName.reason()).isEqualTo("same-as-username");
         assertThat(withName.getMessage()).isEqualTo("Пароль не може містити логін.");
-        assertThat(refusal(() -> service.change(ID, CURRENT, "a".repeat(20), ADDRESS, null)).reason())
+        assertThat(refusal(() -> service.change(ID, CURRENT, "P@ssw0rd", ADDRESS, null)).reason())
                 .isEqualTo("too-common");
+        OwnPasswordRefusal noSymbol = refusal(() -> service.change(ID, CURRENT, "Kvitucha2026", ADDRESS, null));
+        assertThat(noSymbol.reason()).isEqualTo("missing-symbol");
+        assertThat(noSymbol.getMessage()).isEqualTo("Додайте в пароль хоча б один символ, наприклад - ! _ або №.");
+        assertThat(refusal(() -> service.change(ID, CURRENT, "Квітуча-слива", ADDRESS, null)).getMessage())
+                .isEqualTo("Додайте в пароль хоча б одну цифру.");
+        assertThat(refusal(() -> service.change(ID, CURRENT, "2026-11-19", ADDRESS, null)).getMessage())
+                .isEqualTo("Додайте в пароль хоча б одну літеру.");
         OwnPasswordRefusal same = refusal(() -> service.change(ID, CURRENT, CURRENT, ADDRESS, null));
         assertThat(same.reason()).isEqualTo("same-as-current");
         assertThat(same.getMessage()).isEqualTo("Новий пароль збігається з поточним.");
@@ -279,8 +286,10 @@ class OwnPasswordServiceTest {
                 mark(ID, ID, NOW), null));
         assertThat(tooShort.problem()).isEqualTo(Problem.PASSWORD_REJECTED);
         assertThat(tooShort.reason()).isEqualTo("too-short");
-        assertThat(refusal(() -> service.setInitial(ID, "a".repeat(20), ADDRESS, mark(ID, ID, NOW), null)).reason())
+        assertThat(refusal(() -> service.setInitial(ID, "Qwerty1!", ADDRESS, mark(ID, ID, NOW), null)).reason())
                 .isEqualTo("too-common");
+        assertThat(refusal(() -> service.setInitial(ID, "Kvitucha2026", ADDRESS, mark(ID, ID, NOW), null)).reason())
+                .isEqualTo("missing-symbol");
 
         int max = properties.lockout().maxFailures();
         when(attempts.stats(any(), any(), isNull(), eq(NOW), any()))

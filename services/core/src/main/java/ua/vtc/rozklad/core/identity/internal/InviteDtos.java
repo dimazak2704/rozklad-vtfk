@@ -13,8 +13,11 @@ import ua.vtc.rozklad.core.identity.InviteStatus;
 /** DTOs of invites (admin and public) and of the internal teacher endpoint. */
 public final class InviteDtos {
 
-    /** Password rules of the sign-in service (OWASP ASVS 2.1.1); {@code auth} enforces them, core checks early. */
-    public static final int MIN_PASSWORD = 12;
+    /**
+     * Password length of the sign-in service (OWASP ASVS 2.1.1); core checks it early, {@code auth} enforces it
+     * together with a letter, a digit and a symbol.
+     */
+    public static final int MIN_PASSWORD = 8;
     public static final int MAX_PASSWORD = 64;
     /** BCrypt reads 72 bytes; a Cyrillic letter takes two in UTF-8. */
     public static final int MAX_PASSWORD_CYRILLIC = 36;
