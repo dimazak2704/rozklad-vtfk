@@ -137,8 +137,12 @@ class OwnPasswordServiceTest {
         assertThat(tooShort.reason()).isEqualTo("too-short");
         assertThat(tooShort.getMessage()).contains("щонайменше " + properties.password().minLength());
 
+        // адреса містить логін krentsin: першим спрацьовує правило логіна
         assertThat(refusal(() -> service.change(ID, CURRENT, "Krentsin@VTC.vn.ua", ADDRESS, null)).reason())
-                .isEqualTo("same-as-email");
+                .isEqualTo("same-as-username");
+        OwnPasswordRefusal withName = refusal(() -> service.change(ID, CURRENT, "Krentsin-2026!", ADDRESS, null));
+        assertThat(withName.reason()).isEqualTo("same-as-username");
+        assertThat(withName.getMessage()).isEqualTo("Пароль не може містити логін.");
         assertThat(refusal(() -> service.change(ID, CURRENT, "a".repeat(20), ADDRESS, null)).reason())
                 .isEqualTo("too-common");
         OwnPasswordRefusal same = refusal(() -> service.change(ID, CURRENT, CURRENT, ADDRESS, null));

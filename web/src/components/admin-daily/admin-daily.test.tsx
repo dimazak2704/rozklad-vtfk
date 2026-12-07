@@ -76,14 +76,23 @@ describe('аркуш розпорядження', () => {
     // між числом і місяцем — нерозривний пробіл (formatLongDate), тому \s
     const sheet = screen.getByRole('article', { name: /Розпорядження №35 на 19\sжовтня 2026/ });
     expect(within(sheet).getByText('ПОНЕДІЛОК - ЗНАМЕННИК')).toBeInTheDocument();
-    expect(within(sheet).getByText('На 19 жовтня 2026 р.')).toBeInTheDocument();
+    // дата — як у документах коледжу (день двома цифрами, «рік»), незалежно від dateLabel core
+    expect(within(sheet).getByText('На 19 жовтня 2026 рік')).toBeInTheDocument();
+    expect(within(sheet).getByRole('columnheader', { name: 'Ауд.' })).toBeInTheDocument();
     expect(within(sheet).getByRole('columnheader', { name: 'За розкладом' })).toHaveAttribute('colspan', '2');
     expect(within(sheet).getByRole('columnheader', { name: 'По заміні' })).toHaveAttribute('colspan', '2');
     expect(within(sheet).getByText('Пари не буде')).toHaveAttribute('colspan', '2');
     expect(within(sheet).getByText('ДОДАТКОВО')).toHaveAttribute('colspan', '2');
     expect(within(sheet).getByText('1-4')).toBeInTheDocument();
-    expect(within(sheet).getByText('304/309')).toBeInTheDocument();
-    expect(within(sheet).getByRole('rowheader', { name: /ЗАМІНА\s+АУДИТОРІЙ/ })).toHaveAttribute('colspan', '8');
+    expect(within(sheet).getByRole('rowheader', { name: 'ЗАМІНА АУДИТОРІЙ' })).toHaveAttribute('colspan', '8');
+    // заміна аудиторії — вісім окремих комірок з лініями колонок; дві аудиторії одна під одною, як у DOCX
+    const roomRow = within(sheet).getAllByRole('row').find((row) => row.textContent?.includes('2КІ1'));
+    expect(roomRow?.querySelectorAll('td')).toHaveLength(8);
+    expect(within(roomRow!).getByText((_, node) => node?.textContent === '304\n309' && node.tagName === 'SPAN')).toBeInTheDocument();
+    // порожній роздільник перед «ЗАМІНА АУДИТОРІЙ» теж має всі вісім колонок
+    const section = within(sheet).getByRole('rowheader', { name: 'ЗАМІНА АУДИТОРІЙ' }).closest('tr');
+    expect(section?.previousElementSibling?.querySelectorAll('td')).toHaveLength(8);
+    expect(within(sheet).getByRole('table')).toHaveAttribute('data-density', 'normal');
     expect(within(sheet).getByText('Микола ПОЛІЩУК')).toBeInTheDocument();
     expect(within(sheet).queryByText('ЧЕРНЕТКА')).not.toBeInTheDocument();
   });
@@ -93,6 +102,40 @@ describe('аркуш розпорядження', () => {
     expect(screen.getByRole('article', { name: /№ ____.*\(чернетка\)/ })).toBeInTheDocument();
     expect(screen.getByText('ЧЕРНЕТКА')).toBeInTheDocument();
     expect(screen.getByText('Підтверджених змін на цю дату ще немає')).toBeInTheDocument();
+  });
+
+  it('без парності друкує лише день тижня, без висячого дефіса', () => {
+    renderWithProviders(<OrderSheet order={{ ...ORDER, parityLabel: '' }} />);
+    const sheet = screen.getByRole('article');
+    expect(within(sheet).getByText('ПОНЕДІЛОК')).toBeInTheDocument();
+    expect(within(sheet).queryByText(/ПОНЕДІЛОК -/)).not.toBeInTheDocument();
+  });
+
+  it('друкує той самий текст, що DOCX: «Вичит.» без причини й «Об’єднання підгруп» з типографським апострофом', () => {
+    const base = ORDER.items[3]!;
+    renderWithProviders(
+      <OrderSheet
+        order={{
+          ...ORDER,
+          items: [
+            { ...base, id: 'f1', rowType: 'FINISHED', reasonText: null },
+            { ...base, id: 'f2', groupCode: '3ЕА2', rowType: 'FINISHED', reasonText: 'Хвороба' },
+            { ...base, id: 'm1', groupCode: '2ВЕ', rowType: 'MERGE_SUBGROUPS', reasonText: 'Відп.', toDiscipline: 'Ін.мова', toTeacher: 'Можаровська' },
+            { ...base, id: 'm2', groupCode: '2ТК', rowType: 'MERGE_SUBGROUPS', reasonText: 'Відп.', toDiscipline: null, toTeacher: 'Крисак Л.' },
+          ],
+          notes: ['  '],
+        }}
+      />,
+    );
+    const sheet = screen.getByRole('article');
+    expect(within(sheet).getByText('Вичит.')).toBeInTheDocument();
+    expect(within(sheet).getByText('Хвороба')).toBeInTheDocument();
+    expect(within(sheet).getByText('Об’єднання підгруп: Ін.мова (Можаровська) — обидві підгрупи')).toHaveAttribute('colspan', '2');
+    // без дисципліни — лише викладач, без «—» на її місці (як OrderDocxRenderer.merged)
+    expect(within(sheet).getByText('Об’єднання підгруп: Крисак Л. — обидві підгрупи')).toBeInTheDocument();
+    // порожня примітка не друкується
+    expect(sheet.querySelectorAll('footer')).toHaveLength(1);
+    expect(sheet.querySelector('footer')?.previousElementSibling?.tagName).toBe('TABLE');
   });
 
   it('доповнення називає основне розпорядження', () => {

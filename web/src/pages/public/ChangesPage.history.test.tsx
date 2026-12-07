@@ -69,7 +69,7 @@ describe('«Заміни»: гість бачить лише останні дн
     expect(await screen.findByText('Змін не було')).toBeInTheDocument();
   });
 
-  it('у календарі межа — сама дата відкрита, день перед нею вимкнено, майбутнє відкрите; поруч підказка', async () => {
+  it('у календарі межа — сама дата відкрита, день перед нею вимкнено, уперед — до завтра; поруч підказка', async () => {
     const user = userEvent.setup();
     renderWithProviders(<ChangesPage />, { route: '/changes' });
     await screen.findByText(/Четвер, 12\s+листопада/);
@@ -78,7 +78,9 @@ describe('«Заміни»: гість бачить лише останні дн
     const grid = await screen.findByRole('grid');
     expect(dayButton(grid, '2026-11-05')).toBeEnabled();
     expect(dayButton(grid, '2026-11-04')).toBeDisabled();
-    expect(dayButton(grid, '2026-11-26')).toBeEnabled();
+    // розпорядження на 16.11 ще не вийшло: далі завтрашнього дня замін бути не може
+    expect(dayButton(grid, '2026-11-13')).toBeEnabled();
+    expect(dayButton(grid, '2026-11-26')).toBeDisabled();
     expect(screen.getByText('Старіші заміни бачить лише персонал коледжу.')).toBeInTheDocument();
 
     await user.click(dayButton(grid, '2026-11-05'));
@@ -95,6 +97,16 @@ describe('«Заміни»: гість бачить лише останні дн
     // 4 листопада гостю закрите: дата лишається тією самою
     expect(screen.getByText(/Четвер, 5\s+листопада/)).toBeInTheDocument();
     expect(screen.queryByText(/Середа, 4\s+листопада/)).not.toBeInTheDocument();
+  });
+
+  it('стрілка → не веде далі завтрашнього дня', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ChangesPage />, { route: '/changes?date=2026-11-13' });
+    await screen.findByText(/Пʼятниця, 13\s+листопада/);
+    await user.keyboard('{ArrowRight}');
+    // 16 листопада розпорядження ще немає: дата лишається тією самою
+    expect(screen.getByText(/Пʼятниця, 13\s+листопада/)).toBeInTheDocument();
+    expect(screen.queryByText(/Понеділок, 16\s+листопада/)).not.toBeInTheDocument();
   });
 
   it('файли розпорядження — звичайні посилання (без входу токена немає)', async () => {
@@ -135,8 +147,10 @@ describe('«Заміни»: персонал бачить увесь архів'
     expect(screen.queryByText('Цей день уже в архіві')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Інша дата' }));
-    // календар відкривається на жовтні: давні дні доступні
-    expect(dayButton(await screen.findByRole('grid'), '2026-10-05')).toBeEnabled();
+    // календар відкривається на жовтні: давні дні доступні від першого розпорядження (№35, 19.10)
+    const grid = await screen.findByRole('grid');
+    expect(dayButton(grid, '2026-10-19')).toBeEnabled();
+    expect(dayButton(grid, '2026-10-16')).toBeDisabled();
     expect(screen.queryByText('Старіші заміни бачить лише персонал коледжу.')).not.toBeInTheDocument();
   });
 

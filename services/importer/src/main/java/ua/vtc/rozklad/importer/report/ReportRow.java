@@ -9,22 +9,40 @@ import java.util.List;
  *
  * @param raw      the value as found in the file (or the canonical in-file label for entities)
  * @param location where it was found, e.g. «Розклад друк!C10» or «таблиця 2, рядок 4»
+ * @param mappable (additive) {@code false} on a remark about a teacher, discipline or group that is not a draft
+ *                 entity (a spelling merged or corrected while parsing, a note): it takes no mapping decision;
+ *                 absent ({@code null}) on the matching rows of draft entities and on other rows
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record ReportRow(Severity severity, RowType type, String raw, ScoredRef matched, List<ScoredRef> suggestions,
-                        String location, String message) {
+                        String location, String message, Boolean mappable) {
 
     public ReportRow {
         suggestions = suggestions == null ? List.of() : List.copyOf(suggestions);
+    }
+
+    public ReportRow(Severity severity, RowType type, String raw, ScoredRef matched, List<ScoredRef> suggestions,
+                     String location, String message) {
+        this(severity, type, raw, matched, suggestions, location, message, null);
     }
 
     public static ReportRow of(Severity severity, RowType type, String raw, String location, String message) {
         return new ReportRow(severity, type, raw, null, List.of(), location, message);
     }
 
+    /**
+     * The same row as a remark: parse notes and readiness rows are not draft entities, so an entity-typed one is
+     * marked {@code mappable: false} and the web does not offer a decision for it (PUT …/mappings would refuse it).
+     */
+    public ReportRow asRemark() {
+        return type.isEntity() && mappable == null
+                ? new ReportRow(severity, type, raw, matched, suggestions, location, message, false) : this;
+    }
+
     /** An entity row that still waits for the admin: no match but similar catalog entries exist. */
     public boolean needsDecision() {
-        return type.isEntity() && severity == Severity.WARN && matched == null && !suggestions.isEmpty();
+        return type.isEntity() && !Boolean.FALSE.equals(mappable) && severity == Severity.WARN && matched == null
+                && !suggestions.isEmpty();
     }
 
     /** Blocks applying the import: an error or an undecided possible duplicate. */

@@ -4,6 +4,8 @@
  * PNG малюється на canvas, PDF — сторінка A4 з цим зображенням, DOCX — таблиця WordprocessingML у ZIP.
  */
 import type { OrderDto, OrderItemDto } from '@/api/types';
+import { mergedText, orderReasonText } from '@/components/admin-daily/orders/density';
+import { formatOrderDateLine } from '@/lib/date';
 
 const IN_TESTS = import.meta.env.MODE === 'test';
 const encoder = new TextEncoder();
@@ -16,7 +18,9 @@ export function documentHeading(order: OrderDto, parentNumber: number | null): s
     order.kind === 'AMENDMENT'
       ? `ДОПОВНЕННЯ ${number} до розпорядження №${parentNumber ?? '—'}`
       : `РОЗПОРЯДЖЕННЯ ${number}`;
-  return [first, order.subtitle, order.dateLabel, `${order.weekdayLabel} - ${order.parityLabel}`];
+  // дата й день тижня — як друкує notification: «На 04 грудня 2026 рік», без висячого « - »
+  const weekday = [order.weekdayLabel, order.parityLabel].map((part) => part?.trim()).filter(Boolean).join(' - ');
+  return [first, order.subtitle, formatOrderDateLine(order.date), weekday];
 }
 
 /** Клітинки рядка: група, пара, дисципліна й викладач за розкладом, причина, дисципліна й викладач заміни, ауд. */
@@ -26,13 +30,14 @@ export function rowCells(item: OrderItemDto): { cells: string[]; mergeLeft: stri
     item.pairLabel,
     item.fromDiscipline ?? '',
     item.fromTeacher ?? '',
-    item.reasonText ?? '',
+    orderReasonText(item) ?? '',
     item.toDiscipline ?? '',
     item.toTeacher ?? '',
     item.roomText ?? '',
   ];
   const mergeLeft = item.rowType === 'ADDITIONAL' ? 'ДОДАТКОВО' : item.rowType === 'AS_SCHEDULED' ? 'За розкладом' : null;
-  const mergeRight = item.rowType === 'CANCELLATION' ? 'Пари не буде' : null;
+  const mergeRight =
+    item.rowType === 'CANCELLATION' ? 'Пари не буде' : item.rowType === 'MERGE_SUBGROUPS' ? mergedText(item) : null;
   return { cells, mergeLeft, mergeRight };
 }
 
@@ -118,7 +123,7 @@ function drawOrder(order: OrderDto, parentNumber: number | null): HTMLCanvasElem
     { text: 'За розкладом', from: 2, to: 4, bold: true, center: true },
     { text: 'Причина заміни', from: 4, to: 5, bold: true, center: true },
     { text: 'По заміні', from: 5, to: 7, bold: true, center: true },
-    { text: 'Ауд', from: 7, to: 8, bold: true, center: true },
+    { text: 'Ауд.', from: 7, to: 8, bold: true, center: true },
   ]);
   for (const item of order.items) {
     const { cells, mergeLeft, mergeRight } = rowCells(item);
@@ -141,7 +146,7 @@ function drawOrder(order: OrderDto, parentNumber: number | null): HTMLCanvasElem
       { text: cells[7] ?? '', from: 7, to: 8 },
     ]);
   }
-  drawRow([{ text: 'ЗАМІНА  АУДИТОРІЙ', from: 0, to: 8, center: true }]);
+  drawRow([{ text: 'ЗАМІНА АУДИТОРІЙ', from: 0, to: 8, center: true }]);
   for (const item of order.roomChanges) {
     drawRow([
       { text: item.groupCode, from: 0, to: 1 },
@@ -326,7 +331,7 @@ function documentXml(order: OrderDto, parentNumber: number | null): string {
   const heading = documentHeading(order, parentNumber)
     .map((line, index) => paragraph(line, { bold: index === 0 || index === 3, center: true, size: index === 0 ? 28 : 24 }))
     .join('');
-  const header = `<w:tr>${cell('Група', 1, { bold: true, center: true })}${cell('Пара', 1, { bold: true, center: true })}${cell('За розкладом', 2, { bold: true, center: true })}${cell('Причина заміни', 1, { bold: true, center: true })}${cell('По заміні', 2, { bold: true, center: true })}${cell('Ауд', 1, { bold: true, center: true })}</w:tr>`;
+  const header = `<w:tr>${cell('Група', 1, { bold: true, center: true })}${cell('Пара', 1, { bold: true, center: true })}${cell('За розкладом', 2, { bold: true, center: true })}${cell('Причина заміни', 1, { bold: true, center: true })}${cell('По заміні', 2, { bold: true, center: true })}${cell('Ауд.', 1, { bold: true, center: true })}</w:tr>`;
   const rows = order.items
     .map((item) => {
       const { cells, mergeLeft, mergeRight } = rowCells(item);
@@ -335,7 +340,7 @@ function documentXml(order: OrderDto, parentNumber: number | null): string {
       return `<w:tr>${cell(cells[0] ?? '')}${cell(cells[1] ?? '')}${left}${cell(cells[4] ?? '')}${right}${cell(cells[7] ?? '')}</w:tr>`;
     })
     .join('');
-  const roomSection = `<w:tr>${cell('ЗАМІНА  АУДИТОРІЙ', 8, { center: true })}</w:tr>${order.roomChanges
+  const roomSection = `<w:tr>${cell('ЗАМІНА АУДИТОРІЙ', 8, { center: true })}</w:tr>${order.roomChanges
     .map((item) => `<w:tr>${cell(item.groupCode)}${cell(item.pairLabel)}${cell('', 5)}${cell(item.roomText ?? '')}</w:tr>`)
     .join('')}`;
   const border = '<w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/>';

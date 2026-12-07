@@ -15,7 +15,7 @@ import {
 import { cn } from '@/lib/cn';
 import { formatInstant } from '@/lib/date';
 import { ApplyPanel } from './ApplyPanel';
-import { blockingReason, decisionRows, type ReviewTab } from './decisions';
+import { blockingReason, decisionRows, nothingToApply, type ReviewTab } from './decisions';
 import { CurriculumPreview } from './drafts/CurriculumPreview';
 import { AcademicCalendarPreview } from './drafts/AcademicCalendarPreview';
 import { OrderDraftEditor } from './drafts/OrderDraftEditor';
@@ -118,7 +118,7 @@ export function JobReview({ jobId }: { jobId: Uuid }) {
         </div>
         {/* на телефоні стан — окремим рядком під назвою, щоб назва файлу не ламалась на три рядки */}
         <span className="max-sm:order-last max-sm:basis-full max-sm:ps-10">
-          <JobStatusBadge status={data.status} />
+          <JobStatusBadge status={data.status} nothingToApply={nothingToApply(data)} />
         </span>
       </header>
 
@@ -126,8 +126,9 @@ export function JobReview({ jobId }: { jobId: Uuid }) {
         <ParsingProgress job={data} />
       ) : (
         <>
-          {/* підсумок одним реченням замість чотирьох плиток з числами */}
-          <p className="text-body text-secondary">{summarySentence(data.summary)}</p>
+          {/* підсумок одним реченням замість чотирьох плиток з числами; файл не розібрано — нічого підсумовувати:
+              «Зауважень немає.» над помилкою суперечило б їй, причина — у панелі нижче */}
+          {nothingParsed ? null : <p className="text-body text-secondary">{summarySentence(data.summary)}</p>}
 
           <ApplyPanel job={data} onShowTab={setTab} activeTab={active} />
 

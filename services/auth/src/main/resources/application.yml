@@ -15,6 +15,8 @@ spring:
       data-source-properties:
         # повідомлення помилок PostgreSQL без значень рядків і параметрів запиту (як у core)
         logServerErrorDetail: false
+        # дорогий запит падає за 5 с, а не стоїть у черзі пулу й не тримає спільний PostgreSQL
+        options: "-c statement_timeout=${AUTH_DB_STATEMENT_TIMEOUT:5s}"
   flyway:
     locations: classpath:db/migration
   session:
@@ -124,6 +126,12 @@ app:
       slowdown-delay: 2s
       network-distinct-identifiers: 20
       network-window: 15m
+      # CIDR через кому: публічні адреси, за якими сидить багато людей (NAT коледжу). Там мережеве обмеження
+      # вимкнене, а блокування рахується для пари (логін, сесія браузера), тож студент з тієї ж адреси не
+      # зачинить вхід викладачам. Порожньо — таких мереж немає
+      shared-networks: ${AUTH_LOCKOUT_SHARED_NETWORKS:}
+      # одночасні перевірки BCrypt форми входу; решта чекає до 5 с, потім «Забагато спроб»
+      concurrent-password-checks: ${AUTH_PASSWORD_CHECK_CONCURRENCY:4}
     password:
       min-length: ${AUTH_PASSWORD_MIN_LENGTH:12}
     # вхід через Google (docs/GOOGLE_SIGNIN.md); порожній client-id = кнопки Google немає

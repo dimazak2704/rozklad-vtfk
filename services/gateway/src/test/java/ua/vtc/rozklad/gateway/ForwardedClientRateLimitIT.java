@@ -65,7 +65,12 @@ class ForwardedClientRateLimitIT {
                     .header("Forwarded", "for=198.51.100.7")
                     .exchange().returnResult(String.class).getStatus().value());
         }
-        assertThat(spoofed).containsOnly(429);
+        // The bucket refills at 1 request/s while the test runs, so a slow runner may see one 200 among them
+        // ([429, 200, 429] on CI). The invariant is that the spoofed header buys no fresh bucket, which would
+        // answer the first three requests 200, 200, 200. One second of refill gives at most one token.
+        assertThat(spoofed).isSubsetOf(200, 429);
+        assertThat(spoofed).as("a fresh bucket would answer 200 three times").filteredOn(status -> status == 200)
+                .hasSizeLessThanOrEqualTo(1);
     }
 
     /**

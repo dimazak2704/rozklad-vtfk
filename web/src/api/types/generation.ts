@@ -44,7 +44,10 @@ export type GenerationWeightsWire = Pick<GenerationWeights, FirstWeightKey> & {
 export interface GenerationJobRequest {
   semesterId: Uuid;
   scope: { groupIds?: Uuid[]; courses?: number[] };
+  /** Без неї core бере за базову опубліковану версію; без базової взагалі — лише з `fromScratch`. */
   baseVersionId?: Nullable<Uuid>;
+  /** «Без базової — з навантаження»: вибрані групи — лише з навантаження, решта стоїть, як в опублікованій. */
+  fromScratch?: boolean;
   /**
    * Старий фіксований ліміт, 10..600 с. Без нього — автоматичний режим: генерація зупиняється сама, коли розклад
    * перестає покращуватися. Вебзастосунок його більше не надсилає; поле лишається для скриптів.

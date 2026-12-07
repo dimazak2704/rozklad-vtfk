@@ -63,7 +63,9 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
   cached for a year; the page itself is `no-store`. BCrypt cost 12; one generic error for every failure; the account state is checked
   after the password, so a disabled account is revealed only to someone who knows its password.
 - **Policy** (`PasswordPolicy`): at least `AUTH_PASSWORD_MIN_LENGTH` (12) characters, at most 64 characters
-  and 72 UTF-8 bytes, not the username or e-mail, not in the bundled list of common passwords.
+  and 72 UTF-8 bytes; it must not contain the username or the local part of the e-mail (names of 4 or more
+  characters; a shorter one only as the whole password), must not be in the bundled list of common passwords, and
+  its letters must not spell only a word of the college or the site (rozklad, vtfk, коледж, Вінниця, пароль…).
 - **Lockout** (`LoginThrottleFilter`, `LockoutPolicy`): per identifier and network (default 10 failures in
   12 h, 5 on the server); a throttle for a network that tries many identifiers (20 in 15 min); after 50
   failures of one identifier in 24 h from all networks a global gate (`login_gate`) lets one password check
@@ -78,6 +80,15 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
   characters, a control character inside) fails as `BAD_CREDENTIALS` without BCrypt, and e-mails with control
   characters are refused when an account is saved. The client IP comes from `X-Forwarded-For` only from
   `AUTH_TRUSTED_PROXIES` (loopback by default; the compose network's container range in compose).
+  The username and the e-mail of one account share one budget (the per-identifier counts and the gate are
+  per account once the identifier names one). On a network of `AUTH_LOCKOUT_SHARED_NETWORKS` (the college NAT)
+  the key is the pre-login browser session instead of the network (column `browser_hash`), and the
+  per-network throttle does not count there. Refusals (LOCKED, THROTTLED) of one key are journalled at most once
+  a minute, and the statistics read partial indexes of failures and successes only (V1_105), so a flood of
+  refusals costs neither rows nor slower checks. At most `AUTH_PASSWORD_CHECK_CONCURRENCY` (4) BCrypt checks run
+  at once (`BoundedPasswordEncoder`); a request that waits more than 5 s is sent back to the form with
+  «спробуйте пізніше» and is not counted as a failure. Every SQL statement of auth stops after
+  `AUTH_DB_STATEMENT_TIMEOUT` (5 s).
 - **Google** (`docs/GOOGLE_SIGNIN.md`): only verified addresses that have access in «Доступи»; an address on
   the college domain must come with the matching `hd`; a binding is kept by Google's `sub`. A refusal shows
   «Цієї адреси немає у списку доступу. Зверніться до навчальної частини.» Development uses a mock provider
@@ -153,11 +164,11 @@ logs a warning at every start: it is for a one-off run only, and both go back to
 
 ## Tests
 
-Unit: `PasswordPolicyTest`, `LockoutPolicyTest`, `TokenClaimsCustomizerTest`, `SigningKeyLoaderTest`,
+Unit: `PasswordPolicyTest`, `LockoutPolicyTest`, `BoundedPasswordEncoderTest`, `LoginOutcomeHandlersTest`, `TokenClaimsCustomizerTest`, `SigningKeyLoaderTest`,
 `CspHeaderTest`, `ProdGuardTest`, `ClientRegistrationsTest`, `ClientSecretsTest`, `SilentAuthorizeRequestTest`,
 `GoogleUnitsTest`, `LoginUnitsTest`, `LoginThrottleFilterTest`, `OwnPasswordServiceTest`, `OwnAccountControllerTest` (web slice).
 ITs (Testcontainers PostgreSQL, real HTTP): `DiscoveryIT`, `AuthorizationCodeFlowIT`, `PasswordLoginIT`,
-`LockoutIT`, `ClientCredentialsIT`, `JdbcAuthorizationRoundTripIT`, `LogoutIT`, `SessionIT`, `LoginPageIT`,
+`LockoutIT`, `LoginAttemptsIT` (query plans, refusal journal, statement timeout), `ClientCredentialsIT`, `JdbcAuthorizationRoundTripIT`, `LogoutIT`, `SessionIT`, `LoginPageIT`,
 `GoogleLoginIT` (in-process mock provider), `InternalAccountsApiIT`, `LastAdminIT`, `AccountSchemaIT`,
 `ServerDemoAccountsIT`, `OwnPasswordIT`, `OwnInitialPasswordIT` (Google mock: fresh, stale and foreign sessions). The resource servers have `TokenIssuerTest` (unknown `kid`, wrong issuer, missing
 audience). `web/e2e-real/auth.spec.ts` and `google.spec.ts` drive the real page.

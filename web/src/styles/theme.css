@@ -73,6 +73,8 @@
   --color-*: initial;
   --color-transparent: transparent;
   --color-current: currentColor;
+  /* чорнило паперового документа (аркуш розпорядження): як у PDF, не залежить від теми */
+  --color-black: #000;
 
   /* Manrope — інтерфейс і текст; Geologica — заголовки й цифри (обидві OFL, через Fontsource) */
   --font-*: initial;

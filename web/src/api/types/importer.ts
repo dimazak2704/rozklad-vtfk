@@ -24,12 +24,19 @@ export interface ScoredRef {
 export interface ReportRow {
   severity: ReportSeverity;
   type: string;
-  raw: string;
+  /** Значення з файлу; немає в рядках без значення (параметри імпорту, підсумок перевірки, назва програми). */
+  raw?: string;
   matched?: ScoredRef;
   suggestions: ScoredRef[];
-  location: string;
+  /** Де знайдено; немає в підсумкових рядках (наприклад, «Буде створено…» графіка). */
+  location?: string;
   /** Пояснення українською (адитивне поле importer). */
   message?: string;
+  /**
+   * Адитивне: `false` — зауваження розбору про викладача, дисципліну чи групу, якої в чернетці немає (описку
+   * об'єднано чи виправлено): рішення щодо неї не приймають. Немає — звичайний рядок.
+   */
+  mappable?: boolean;
 }
 
 /** Формат файлу за вмістом (магічні байти), а не за назвою. */
@@ -51,7 +58,11 @@ export interface ImportJobDto {
   updatedAt: IsoInstant;
   createdBy?: string;
   semesterId?: Uuid;
-  summary: { recognized: number; unknown: number; conflicts: number; warnings: number };
+  /**
+   * `nothingToApply` (адитивне): остання перевірка core каже, що застосування нічого не змінить (графік уже в
+   * календарі). Є й у списку, де чернетки немає.
+   */
+  summary: { recognized: number; unknown: number; conflicts: number; warnings: number; nothingToApply?: boolean };
   report: ReportRow[];
   draft?: unknown;
   options?: unknown;

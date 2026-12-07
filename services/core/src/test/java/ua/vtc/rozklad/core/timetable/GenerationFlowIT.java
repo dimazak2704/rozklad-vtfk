@@ -246,6 +246,44 @@ class GenerationFlowIT {
     }
 
     /**
+     * «Без базової — з навантаження» while a version is published: the scope gets no base (no warm start, no base
+     * pin), the job records no base version, and the groups outside the scope still stay as published. A request
+     * without the flag keeps the published version as its base (CONTRACTS §2).
+     */
+    @Test
+    void fromScratchIgnoresThePublishedBaseButKeepsTheGroupsOutsideTheScope() {
+        jdbc.update("UPDATE timetable_version SET status = 'PUBLISHED', effective_from = current_date, "
+                + "published_at = now() WHERE id = ?", baseVersionId);
+        Queue requests = probe(RozkladEvents.GENERATION_REQUESTED);
+
+        GenerationJobDto job = generation.start(new GenerationRequestCommand(data.semester.getId(),
+                List.of(data.group4ki1.getId()), null, null, 30, null, true), "admin");
+
+        assertThat(job.baseVersionId()).as("no base: the history must not say «від «База»»").isNull();
+        GenerationRequested request = (GenerationRequested) rabbitTemplate.receiveAndConvert(requests.getName(),
+                15_000);
+        assertThat(request).isNotNull();
+        List<ProblemSnapshot.Unit> units = request.problem().units();
+        assertThat(units).filteredOn(unit -> unit.groupId().equals(data.group4ki1.getId()))
+                .isNotEmpty()
+                .allSatisfy(unit -> {
+                    assertThat(unit.pinned()).as("the base pin of КМ is not used").isNull();
+                    assertThat(unit.initial()).as("no warm start").isNull();
+                });
+        assertThat(units).filteredOn(unit -> unit.groupId().equals(data.group4ki2.getId())).singleElement()
+                .satisfies(unit -> assertThat(unit.pinned()).as("outside the scope: as published")
+                        .isEqualTo(new ProblemSnapshot.PinnedSlot(2, 1, Parity.BOTH, data.room304.getId())));
+        assertThatThrownBy(() -> generation.start(new GenerationRequestCommand(data.semester.getId(),
+                List.of(data.group4ki1.getId()), null, baseVersionId, 30, null, true), "admin"))
+                .isInstanceOf(BusinessRuleException.class);
+
+        generation.cancel(job.id());
+        GenerationJobDto withPublishedBase = generation.start(new GenerationRequestCommand(data.semester.getId(),
+                List.of(data.group4ki1.getId()), null, null, 30, null), "admin");
+        assertThat(withPublishedBase.baseVersionId()).isEqualTo(baseVersionId);
+    }
+
+    /**
      * Round 7: the room belongs to the teacher. A free unit names its teacher's usual room for the
      * discipline (Непийвода teaches НДЕКСМ in 304 in the base, so 4КІ1's НДЕКСМ goes there, although
      * her room over all lessons is 6 by the lower number); a teacher without lessons has none; the

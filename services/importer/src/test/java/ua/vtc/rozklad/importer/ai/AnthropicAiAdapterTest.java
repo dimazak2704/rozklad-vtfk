@@ -172,6 +172,32 @@ class AnthropicAiAdapterTest {
         }
     }
 
+    /**
+     * A document call is not retried after a timeout: the lost run may already be billed, and a hidden retry
+     * would be billed again without the budget seeing it. The adapter reports it as a lost call.
+     */
+    @Test
+    void aDocumentCallIsNotRetriedAfterATimeoutAndIsReportedAsLost() {
+        AnthropicClient retrying = AnthropicOkHttpClient.builder()
+                .apiKey("sk-ant-api03-test-only")
+                .baseUrl("http://127.0.0.1:" + server.getAddress().getPort())
+                .maxRetries(2)
+                .timeout(Duration.ofMillis(800))
+                .build();
+        try {
+            AnthropicAiAdapter documents = new AnthropicAiAdapter(retrying, Duration.ofMillis(800));
+            responseBody = message("end_turn", "{}");
+            documents.complete(request());
+            calls.set(0);
+            delayMillis = 2000;
+
+            assertThatThrownBy(() -> documents.complete(request())).isInstanceOf(AiCallLostException.class);
+            assertThat(calls.get()).as("no hidden retry of a document call").isEqualTo(1);
+        } finally {
+            retrying.close();
+        }
+    }
+
     private static AiRequest absenceRequest() {
         return new AiRequest(AiPurpose.ABSENCE_TEXT, "claude-haiku-5-5", "система", List.of(), "мене не буде",
                 AiSchemas.order(), 1000, "low");

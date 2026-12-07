@@ -16,7 +16,8 @@ import ua.vtc.rozklad.auth.config.AuthServerProperties;
 
 /**
  * Password rules (OWASP ASVS 2.1): at least {@code min-length} characters, at most 64 characters and
- * 72 UTF-8 bytes (BCrypt ignores the rest), not the username or e-mail, not a common password. The
+ * 72 UTF-8 bytes (BCrypt ignores the rest), without the username or the e-mail's local part in it, not a common
+ * password and not a word of this college or service with digits and punctuation around it. The
  * internal API, the bootstrap and the prod demo seed use it; core maps the reason to Ukrainian text.
  */
 @Component
@@ -24,6 +25,16 @@ public class PasswordPolicy {
 
     public static final int MAX_LENGTH = 64;
     public static final int MAX_BYTES = 72;
+
+    /** Shorter names are too likely to occur in an unrelated password by chance. */
+    static final int MIN_CONTAINED = 4;
+    /**
+     * Words of this service and college: a password made of one of them plus digits and punctuation is refused
+     * ({@code Rozklad2026!}, {@code ВТФК_2025}, {@code vtc.vn.ua2025}).
+     */
+    private static final Set<String> CONTEXT_WORDS = Set.of("rozklad", "розклад", "vtc", "vtcvnua", "vtfk", "втфк",
+            "vtfc", "rozkladvtfk", "розкладвтфк", "koledzh", "kolledzh", "college", "коледж", "vinnytsia", "vinnitsa",
+            "вінниця", "password", "parol", "пароль", "admin", "адмін", "teacher", "викладач");
 
     private final int minLength;
     private final Set<String> common;
@@ -48,17 +59,33 @@ public class PasswordPolicy {
             return Optional.of(Reason.TOO_LONG);
         }
         String lower = password.toLowerCase(Locale.ROOT);
-        if (username != null && lower.equals(username.trim().toLowerCase(Locale.ROOT))) {
+        if (username != null && contains(lower, username.trim().toLowerCase(Locale.ROOT))) {
             return Optional.of(Reason.SAME_AS_USERNAME);
         }
         if (email != null && (lower.equals(email.trim().toLowerCase(Locale.ROOT))
-                || lower.equals(localPart(email)))) {
+                || contains(lower, localPart(email)))) {
             return Optional.of(Reason.SAME_AS_EMAIL);
         }
-        if (common.contains(lower) || oneRepeatedCharacter(password)) {
+        if (common.contains(lower) || CONTEXT_WORDS.contains(letters(lower)) || oneRepeatedCharacter(password)) {
             return Optional.of(Reason.TOO_COMMON);
         }
         return Optional.empty();
+    }
+
+    /**
+     * The password equals the name, or contains a name of {@link #MIN_CONTAINED} characters or more
+     * ({@code Krentsin2025!} for {@code krentsin}): such a password falls to a targeted list within the guessing
+     * budget of the lockout (NIST SP 800-63B, context-specific words).
+     */
+    private static boolean contains(String password, String name) {
+        return !name.isEmpty() && (password.equals(name) || name.length() >= MIN_CONTAINED && password.contains(name));
+    }
+
+    /** The letters of a password: {@code Vtc.vn.ua2025} → {@code vtcvnua}. */
+    private static String letters(String lower) {
+        StringBuilder result = new StringBuilder();
+        lower.codePoints().filter(Character::isLetter).forEach(result::appendCodePoint);
+        return result.toString();
     }
 
     public int minLength() {
