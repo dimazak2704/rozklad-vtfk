@@ -29,7 +29,15 @@ describe('PrivacyPage', () => {
     expect(screen.getByRole('region', { name: 'Журнал входів' })).toHaveTextContent('старші за 90 днів');
     expect(screen.getByRole('region', { name: 'Листи' })).toHaveTextContent('30 днів');
     expect(screen.getByRole('region', { name: 'Де зберігаються дані' })).toHaveTextContent('Sweden Central');
-    expect(screen.getByRole('region', { name: 'Де зберігаються дані' })).toHaveTextContent('14 днів');
+    expect(screen.getByRole('region', { name: 'Де зберігаються дані' })).toHaveTextContent('На самому сервері копії зберігаються 14 днів');
+    // email_message зберігає тему й текст листа, а не лише адресу
+    expect(screen.getByRole('region', { name: 'Листи' })).toHaveTextContent('тема, текст');
+    // nginx за Caddy не пише адрес відвідувачів
+    expect(screen.getByRole('region', { name: 'Якщо ви просто дивитеся розклад' })).toHaveTextContent('не IP-адреси відвідувачів');
+    // видалення облікового запису в продукті немає: лише вимкнення, повне видалення — вручну
+    const rights = screen.getByRole('region', { name: 'Ваші права' });
+    expect(rights).toHaveTextContent('Кнопки видалення облікового запису в сервісі немає');
+    expect(rights).not.toHaveTextContent('через 14 днів');
     // жодної особистої адреси: звертатися через навчальну частину чи відповіддю на лист
     expect(document.body.textContent).not.toMatch(/@[\w-]+\.\w+/);
   });
@@ -45,6 +53,9 @@ describe('PrivacyPage', () => {
     renderWithProviders(<PrivacyPage />);
     const bot = screen.getByRole('region', { name: 'Telegram-бот' });
     await waitFor(() => expect(bot).toHaveTextContent('@username акаунта Telegram'));
+    // особисті підписки «Моя група» без облікового запису
+    expect(bot).toHaveTextContent('Моя група');
+    expect(bot).toHaveTextContent('заблокуйте бота');
     expect(bot).not.toHaveTextContent('Зараз бот вимкнений');
   });
 });
