@@ -1,27 +1,54 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { http } from 'msw';
+import { http, HttpResponse } from 'msw';
+import { useLocation } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfirmDialogHost } from '@/components/ui';
 import { apiPath, problem } from '@/mocks/kit';
 import { server } from '@/mocks/server';
 import { renderWithProviders } from '@/test/render';
+import type { AccessDto } from '@/api/access';
 import AccessPage from './AccessPage';
 
 vi.setConfig({ testTimeout: 20_000 });
 
-function renderPage() {
+function LocationProbe() {
+  return <output data-testid="location">{useLocation().search}</output>;
+}
+
+function renderPage(route = '/admin/access') {
   return renderWithProviders(
     <>
       <AccessPage />
       <ConfirmDialogHost />
+      <LocationProbe />
     </>,
-    { route: '/admin/access' },
+    { route },
   );
 }
 
+function account(patch: Partial<AccessDto> & Pick<AccessDto, 'id' | 'displayName'>): AccessDto {
+  return {
+    username: null,
+    email: `${patch.id}@vtc.vn.ua`,
+    roles: ['TEACHER'],
+    status: 'ACTIVE',
+    hasPassword: false,
+    google: { linked: true },
+    demo: false,
+    lastLoginAt: null,
+    teacher: null,
+    ...patch,
+  };
+}
+
+/** Таблиця доступів (поруч у DOM є ще список для телефона з тими самими іменами — його ховає CSS). */
+async function inTable() {
+  return within(await screen.findByRole('table', { name: 'Хто може увійти' }));
+}
+
 async function rowOf(name: string): Promise<HTMLElement> {
-  const cell = await screen.findByText(name);
+  const cell = await (await inTable()).findByText(name);
   const row = cell.closest<HTMLElement>('tr') ?? cell.closest<HTMLElement>('li') ?? cell.parentElement;
   if (!row) throw new Error(`немає рядка ${name}`);
   return row;
@@ -30,7 +57,7 @@ async function rowOf(name: string): Promise<HTMLElement> {
 describe('Доступи', () => {
   it('показує людей з ролями, станом і способом входу', async () => {
     renderPage();
-    await screen.findByText('Диспетчер Розкладу');
+    await (await inTable()).findByText('Диспетчер Розкладу');
     const table = screen.getByRole('table', { name: 'Хто може увійти' });
     expect(within(table).getByText('former.dispatcher@vtc.vn.ua')).toBeInTheDocument();
     expect(within(table).getAllByText('Відкликано')).toHaveLength(1);
@@ -66,7 +93,42 @@ describe('Доступи', () => {
     await user.type(within(dialog).getByLabelText(/Ім’я/), 'Заступник директора');
     await user.click(within(dialog).getByRole('button', { name: 'Надати доступ' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Надати доступ' })).not.toBeInTheDocument());
-    expect(await screen.findByText('Заступник директора')).toBeInTheDocument();
+
+    // одразу після надання — посилання для пароля, щоб не шукати його в меню рядка
+    const granted = await screen.findByRole('dialog', { name: 'Доступ надано' });
+    const url = await within(granted).findByRole<HTMLInputElement>('textbox', { name: 'Посилання для пароля' });
+    await waitFor(() => expect(url.value).toMatch(/\/password\/demo-password-\d+$/));
+    expect(granted).toHaveTextContent('deputy@vtc.vn.ua');
+    expect(granted).toHaveTextContent(/спрацює один раз/);
+    expect(within(granted).getByRole('button', { name: 'Копіювати' })).toBeInTheDocument();
+    // лист надсилає сам адміністратор зі своєї пошти: посилання веде в mailto з адресою й посиланням
+    const letter = within(granted).getByRole('link', { name: 'Написати листа' });
+    const href = letter.getAttribute('href') ?? '';
+    expect(href.startsWith('mailto:deputy@vtc.vn.ua?')).toBe(true);
+    expect(decodeURIComponent(href)).toContain(url.value);
+    expect(granted).toHaveTextContent('сайт сам листа не шле');
+    await user.click(within(granted).getByRole('button', { name: 'Готово' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Доступ надано' })).not.toBeInTheDocument());
+    expect(await (await inTable()).findByText('Заступник директора')).toBeInTheDocument();
+  });
+
+  it('без e-mail кнопки «Написати листа» немає', async () => {
+    server.use(
+      http.get(apiPath('/admin/access'), () =>
+        HttpResponse.json([account({ id: 'no-mail', displayName: 'Без Пошти', email: null, username: 'nomail' })]),
+      ),
+      http.post(apiPath('/admin/access/:id/password-link'), () =>
+        HttpResponse.json({ url: 'https://rozklad.test/password/abc', expiresAt: '2026-12-08T10:00:00Z' }, { status: 201 }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    const row = await rowOf('Без Пошти');
+    await user.click(within(row).getByRole('button', { name: /Дії/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Посилання для пароля' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Посилання для пароля' });
+    await within(dialog).findByRole('textbox', { name: 'Посилання для пароля' });
+    expect(within(dialog).queryByRole('link', { name: 'Написати листа' })).not.toBeInTheDocument();
   });
 
   it('відкликати доступ — після підтвердження з поясненням; повернути — з меню рядка', async () => {
@@ -228,6 +290,60 @@ describe('Доступи', () => {
     await user.type(screen.getByRole('textbox', { name: /Пошук/ }), 'немає-такої-людини');
     expect(await screen.findByText('За цим фільтром нікого немає.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Показати всіх' }));
-    expect(await screen.findByText('Диспетчер Розкладу')).toBeInTheDocument();
+    expect(await (await inTable()).findByText('Диспетчер Розкладу')).toBeInTheDocument();
+  });
+
+  it('активні — нагорі, відкликані — внизу; під фільтрами — скільки всього й скільки активних', async () => {
+    renderPage();
+    const table = await screen.findByRole('table', { name: 'Хто може увійти' });
+    await within(table).findByText('Колишній диспетчер');
+    const names = within(table)
+      .getAllByRole('rowheader')
+      .map((cell) => cell.querySelector('.font-\\[650\\]')?.textContent);
+    // за абеткою «Колишній диспетчер» стояв би перед «М. Д. Кренцін»
+    expect(names.at(-1)).toBe('Колишній диспетчер');
+    expect(names.indexOf('М. Д. Кренцін')).toBeLessThan(names.indexOf('Колишній диспетчер'));
+    expect(screen.getByText(/^\d+\sоблікових записів · \d+\sактивн/)).toBeInTheDocument();
+  });
+
+  it('роль «Викладач» без запису викладача — попередження в колонці «Викладач» і в рядку на телефоні', async () => {
+    server.use(
+      http.get(apiPath('/admin/access'), () =>
+        HttpResponse.json([
+          account({ id: 'yelisieieva', displayName: 'І. О. Єлісєєва' }),
+          account({ id: 'old', displayName: 'Стара викладачка', status: 'REVOKED' }),
+          account({ id: 'krentsin', displayName: 'М. Д. Кренцін', teacher: { id: 't-k', shortName: 'Кренцін М.Д.', displayName: 'Кренцін' } }),
+        ]),
+      ),
+    );
+    renderPage();
+    const table = await screen.findByRole('table', { name: 'Хто може увійти' });
+    const row = (await within(table).findByText('І. О. Єлісєєва')).closest('tr') as HTMLElement;
+    expect(within(row).getByText('Не повʼязано з викладачем')).toBeInTheDocument();
+    // відкликаному попередження ні до чого
+    const revoked = within(table).getByText('Стара викладачка').closest('tr') as HTMLElement;
+    expect(revoked).not.toHaveTextContent('Не повʼязано');
+
+    const list = screen.getByRole('list', { name: 'Хто може увійти' });
+    const item = within(list).getByText('І. О. Єлісєєва').closest('li') as HTMLElement;
+    expect(item).toHaveTextContent('yelisieieva@vtc.vn.ua · Викладач');
+    expect(within(item).getByText('Без викладача')).toBeInTheDocument();
+    expect(item).not.toHaveTextContent(/Стан:/);
+  });
+
+  it('пошук і фільтри — в адресі: відкриваються з неї й пишуться в неї', async () => {
+    const user = userEvent.setup();
+    renderPage('/admin/access?status=REVOKED&role=ADMIN');
+    const table = await screen.findByRole('table', { name: 'Хто може увійти' });
+    expect(await within(table).findByText('Колишній диспетчер')).toBeInTheDocument();
+    await waitFor(() => expect(within(table).queryByText('Диспетчер Розкладу')).not.toBeInTheDocument());
+    expect(screen.getByRole('combobox', { name: 'Стан' })).toHaveTextContent('Відкликані');
+    expect(screen.getByRole('combobox', { name: 'Роль' })).toHaveTextContent('Адміністратори');
+
+    await user.click(screen.getByRole('combobox', { name: 'Стан' }));
+    await user.click(await screen.findByRole('option', { name: 'Усі стани' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\?role=ADMIN$/));
+    await user.type(screen.getByRole('textbox', { name: /Пошук/ }), 'розкладу');
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('q=%D1%80%D0%BE%D0%B7%D0%BA%D0%BB%D0%B0%D0%B4%D1%83'));
   });
 });

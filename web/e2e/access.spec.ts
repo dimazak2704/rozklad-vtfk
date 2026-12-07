@@ -18,7 +18,7 @@ test.describe('Доступи (моки)', () => {
     await expect(page.getByRole('table', { name: 'Хто може увійти' }).getByText('Відкликано')).toBeVisible();
   });
 
-  test('надати доступ викладачеві з клавіатури, потім посилання для пароля', async ({ page }) => {
+  test('надати доступ викладачеві: посилання для пароля одразу після надання', async ({ page }) => {
     await page.getByRole('button', { name: 'Надати доступ' }).click();
     const dialog = page.getByRole('dialog', { name: 'Надати доступ' });
     await dialog.getByRole('combobox', { name: /Викладач/ }).click();
@@ -28,15 +28,13 @@ test.describe('Доступи (моки)', () => {
     await dialog.getByRole('button', { name: 'Надати доступ' }).click();
     await expect(dialog).toBeHidden();
 
-    const row = page.getByRole('row', { name: /kolesnyk@vtc\.vn\.ua/ });
-    await expect(row).toBeVisible();
-    await row.hover();
-    await row.getByRole('button', { name: /Дії/ }).click();
-    await page.getByRole('menuitem', { name: 'Посилання для пароля' }).click();
-    const link = page.getByRole('dialog', { name: 'Посилання для пароля' });
+    // посилання для пароля зʼявляється одразу: шукати його в меню рядка не треба
+    const link = page.getByRole('dialog', { name: 'Доступ надано' });
     await expect(link.getByRole('textbox', { name: 'Посилання для пароля' })).toHaveValue(/\/password\/demo-password-\d+$/);
+    await expect(link.getByRole('link', { name: 'Написати листа' })).toHaveAttribute('href', /^mailto:kolesnyk@vtc\.vn\.ua\?/);
     const url = await link.getByRole('textbox', { name: 'Посилання для пароля' }).inputValue();
     await link.getByRole('button', { name: 'Готово' }).click();
+    await expect(page.getByRole('row', { name: /kolesnyk@vtc\.vn\.ua/ })).toBeVisible();
 
     // людина відкриває посилання: вибирає логін і пароль. Перехід усередині SPA — моки живуть у пам'яті сторінки
     await page.evaluate((path) => {
