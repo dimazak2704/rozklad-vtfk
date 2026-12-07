@@ -65,7 +65,9 @@ class AbsenceControllersTest {
 
     @Test
     void dispatcherReportsAnAbsence() throws Exception {
-        given(absences.report(eq(TEACHER_ID), any(), eq(AbsenceSource.ADMIN), eq("admin"))).willReturn(sample());
+        // діяч — обліковий запис диспетчера: лист диспетчерам його оминає
+        given(absences.report(eq(TEACHER_ID), any(), eq(AbsenceSource.ADMIN), eq("admin"), eq(TestJwts.ADMIN_ID)))
+                .willReturn(sample());
 
         mockMvc.perform(post("/api/admin/absences").with(TestJwts.admin()).contentType(MediaType.APPLICATION_JSON)
                         .content(body("2026-10-19", "2026-10-21", "[2,3]")))
@@ -73,6 +75,14 @@ class AbsenceControllersTest {
                 .andExpect(header().string("Location", endsWith("/api/admin/absences/" + ABSENCE_ID)))
                 .andExpect(jsonPath("$.reasonCategory").value("SICK_LEAVE"))
                 .andExpect(jsonPath("$.pairs").value(nullValue()));
+    }
+
+    @Test
+    void dispatcherCancelsAnAbsenceAsHisOwnAccount() throws Exception {
+        mockMvc.perform(delete("/api/admin/absences/" + ABSENCE_ID).with(TestJwts.admin()))
+                .andExpect(status().isNoContent());
+
+        verify(absences).cancel(ABSENCE_ID, "admin", TestJwts.ADMIN_ID);
     }
 
     @Test

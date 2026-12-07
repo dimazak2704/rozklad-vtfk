@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerEvent } from './types';
-import { useEventStream } from './useEventStream';
+import { TAB_ID_KEY, useEventStream } from './useEventStream';
 
 vi.mock('@/auth/session', () => ({ getAccessToken: () => Promise.resolve('token') }));
 
@@ -181,5 +181,42 @@ describe('useEventStream', () => {
     await flush(10 * 60_000);
     expect(second.result.current.status).toBe('closed');
     expect(forbidden.fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('кожне підключення вкладки надсилає той самий X-Tab-Id, і він переживає перезавантаження', async () => {
+    sessionStorage.removeItem(TAB_ID_KEY);
+    const server = installFakeServer();
+    const first = renderHook(() => useEventStream({ onEvent: () => undefined, stallTimeoutMs: NO_STALL }));
+    await flush();
+    const headerOf = (call: number) =>
+      (server.fetchMock.mock.calls[call]?.[1]?.headers as Record<string, string> | undefined)?.['X-Tab-Id'];
+    const tab = headerOf(0);
+    expect(tab).toMatch(/^[0-9a-f-]{36}$/);
+
+    // «перезавантаження»: старий хук зник, новий читає той самий номер із sessionStorage
+    first.unmount();
+    renderHook(() => useEventStream({ onEvent: () => undefined, stallTimeoutMs: NO_STALL }));
+    await flush();
+    expect(headerOf(1)).toBe(tab);
+  });
+
+  it('після «stream.replaced» (продубльована вкладка) бере новий номер і підключається знову', async () => {
+    sessionStorage.removeItem(TAB_ID_KEY);
+    const server = installFakeServer();
+    const events: ServerEvent[] = [];
+    const { result } = renderHook(() => useEventStream({ onEvent: (e) => events.push(e), stallTimeoutMs: NO_STALL }));
+    await flush();
+    const before = sessionStorage.getItem(TAB_ID_KEY);
+
+    server.streams[0]!.push('event: stream.replaced\ndata: {}\n\n');
+    server.streams[0]!.end();
+    await flush(60_000);
+
+    expect(events).toHaveLength(0);
+    const after = sessionStorage.getItem(TAB_ID_KEY);
+    expect(after).not.toBe(before);
+    const sent = server.fetchMock.mock.calls[1]?.[1]?.headers as Record<string, string>;
+    expect(sent['X-Tab-Id']).toBe(after);
+    expect(result.current.status).toBe('open');
   });
 });

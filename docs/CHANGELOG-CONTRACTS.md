@@ -860,3 +860,10 @@ All changes are additive.
 | web container | Listens on 8080 (image `nginxinc/nginx-unprivileged`, user nginx); `WEB_CONTAINER_PORT` defaults to 8080 and Caddy's `WEB_UPSTREAM` to `web:8080`. The dev stand still publishes 8088; an old `rozklad/web` image (port 80) needs a rebuild. | No root nginx master and no added capabilities in the container that faces the internet. |
 | Edge paths | Caddy also answers 404 to `/api/admin/import` and `/api/admin/import/*`; the web nginx answers 404 to `/auth/internal` without a slash and in any letter case. | Each internal path is closed by two layers, not one. |
 
+## Live-check leftovers (07.12.2026, branch fix/live-check-bugs)
+
+| Area | Decision | Why |
+|---|---|---|
+| `GET /api/events/stream` (additive) | Optional request header `X-Tab-Id` (a UUID the client keeps in the tab's `sessionStorage`). A new stream of the same account and tab id replaces the open one: the old stream gets the event `stream.replaced` (`{}`) and ends, and it does not count towards the 10 streams of the account. A missing or malformed id keeps the old behaviour. On `stream.replaced` the web takes a new tab id (a tab the browser duplicated copies `sessionStorage`). | A fast reload opens the new stream before the old one is noticed as gone, so a few reloads ended in 429 «Забагато вкладок». The cap still holds for distinct tabs, so it is no new way to hold connections. |
+| `absence.reported`, `absence.cancelled` (additive) | `actorAccountId?`: the account that registered or withdrew the absence (the teacher's own account for WEB and BOT, the dispatcher's for ADMIN); `null` when unknown and in older events. | The dispatchers' letter skips that account: a dispatcher who reports his own absence is not told about it, the other dispatchers are, and so is he when someone else registers it. |
+| notification `email_notice.except_account_id` (V10) | An ADMINS intent may name one account that gets no letter; `NULL` writes to every dispatcher as before. | Stores the skipped actor of the intent until the worker expands it. |

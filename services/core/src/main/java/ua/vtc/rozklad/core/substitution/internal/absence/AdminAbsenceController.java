@@ -61,7 +61,7 @@ class AdminAbsenceController {
     @PostMapping
     ResponseEntity<AbsenceDto> create(@Valid @RequestBody AbsenceRequests.Admin request, CurrentUser user) {
         AbsenceDto created = absences.report(request.teacherId(), request.data(), AbsenceSource.ADMIN,
-                user.username());
+                user.username(), user.id());
         URI location = ServletUriComponentsBuilder.fromCurrentRequest().path("/{id}")
                 .buildAndExpand(created.id()).toUri();
         return ResponseEntity.created(location).body(created);
@@ -75,7 +75,7 @@ class AdminAbsenceController {
 
     @DeleteMapping("/{id}")
     ResponseEntity<Void> cancel(@PathVariable UUID id, CurrentUser user) {
-        absences.cancel(id, user.username());
+        absences.cancel(id, user.username(), user.id());
         return ResponseEntity.noContent().build();
     }
 

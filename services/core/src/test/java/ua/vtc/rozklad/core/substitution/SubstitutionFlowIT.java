@@ -280,6 +280,23 @@ class SubstitutionFlowIT {
                 Duration.ofSeconds(2))).isEmpty();
     }
 
+    /** The dispatchers' letter skips the one who acted, so the events name the dispatcher's account. */
+    @Test
+    void absenceEventsNameTheDispatcherWhoActed() {
+        UUID dispatcher = UUID.randomUUID();
+        EventProbe reported = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ABSENCE_REPORTED);
+        EventProbe cancelled = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ABSENCE_CANCELLED);
+
+        AbsenceDto absence = absences.report(krentsin.getId(), new AbsenceRequests.AbsenceData(MONDAY, MONDAY,
+                List.of(2), AbsenceReasonCategory.SICK_LEAVE, null), AbsenceSource.ADMIN, "admin", dispatcher);
+        absences.cancel(absence.id(), "admin", dispatcher);
+
+        assertThat(reported.await(AbsenceReported.class, event -> event.absenceId().equals(absence.id()), 1, WAIT))
+                .singleElement().satisfies(event -> assertThat(event.actorAccountId()).isEqualTo(dispatcher));
+        assertThat(cancelled.await(AbsenceCancelled.class, event -> event.absenceId().equals(absence.id()), 1, WAIT))
+                .singleElement().satisfies(event -> assertThat(event.actorAccountId()).isEqualTo(dispatcher));
+    }
+
     @Test
     void overlappingAbsenceOfTheSameTeacherIsRejected() {
         reportAbsence();

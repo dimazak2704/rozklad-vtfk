@@ -95,8 +95,11 @@ public final class AiSchemas {
     // ───────────────────────── мінімальний DSL схем ─────────────────────────
 
     private static Map<String, Object> props(Object... keysAndValues) {
+        if (keysAndValues.length % 2 != 0) {
+            throw new IllegalArgumentException("props() needs key/value pairs");
+        }
         Map<String, Object> result = new LinkedHashMap<>();
-        for (int i = 0; i < keysAndValues.length; i += 2) {
+        for (int i = 0; i + 1 < keysAndValues.length; i += 2) {
             result.put((String) keysAndValues[i], keysAndValues[i + 1]);
         }
         return result;

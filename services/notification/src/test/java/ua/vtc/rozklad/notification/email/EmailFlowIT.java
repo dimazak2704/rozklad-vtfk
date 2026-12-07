@@ -545,6 +545,38 @@ class EmailFlowIT extends IntegrationTest {
                 .contains(MailTexts.MAIL_ABSENCE_CHECK);
     }
 
+    /** A dispatcher who is also a teacher: no letter about the absence he registered or withdrew himself. */
+    @Test
+    void theDispatcherWhoReportedHisOwnAbsenceGetsNoLetterAboutIt() {
+        UUID selfAccount = UUID.fromString("55555555-5555-4555-8555-555555555555");
+        UUID selfTeacher = UUID.fromString("66666666-6666-4666-8666-666666666666");
+        String self = "zavuch@vtc.vn.ua";
+        core.addMailRecipient(person(selfAccount, selfTeacher, "Завуч", self, false, "ADMIN", "TEACHER"));
+        Map<EmailKind, Boolean> on = Map.of(EmailKind.ABSENCE_REPORTED, true, EmailKind.ABSENCE_CANCELLED, true);
+        preferences.update(ADMIN_ACCOUNT, true, on, null);
+        preferences.update(selfAccount, true, on, null);
+
+        // власна відсутність у кабінеті: лист лише іншому диспетчеру
+        handlers.handle(new AbsenceReported(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(), selfTeacher,
+                "Завуч З.З.", Order35.DATE, Order35.DATE, null, AbsenceSource.WEB, selfAccount));
+        handlers.handle(new AbsenceCancelled(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(), selfTeacher,
+                "Завуч З.З.", Order35.DATE, Order35.DATE, null, AbsenceSource.WEB, selfAccount));
+        mailWorker.drain();
+        assertThat(mail.sentTo(self)).isEmpty();
+        assertThat(mail.sentTo(DISPATCHER)).extracting(OutgoingMail::subject).containsExactlyInAnyOrder(
+                "Відсутність: Завуч З.З., понеділок, 19 жовтня",
+                "Відсутність скасовано: Завуч З.З., понеділок, 19 жовтня");
+
+        // відсутність завуча вніс інший диспетчер: завуч лист отримує, а той, хто вносив, — ні
+        handlers.handle(new AbsenceReported(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(), selfTeacher,
+                "Завуч З.З.", Order35.DATE.plusDays(1), Order35.DATE.plusDays(1), List.of(3), AbsenceSource.ADMIN,
+                ADMIN_ACCOUNT));
+        mailWorker.drain();
+        assertThat(mail.sentTo(self)).extracting(OutgoingMail::subject)
+                .containsExactly("Відсутність: Завуч З.З., вівторок, 20 жовтня");
+        assertThat(mail.sentTo(DISPATCHER)).hasSize(2);
+    }
+
     @Test
     void aTakenOverTelegramChatIsReportedByMail() {
         String code = issue(BindingTarget.teacher(CoreFixtures.TEACHER_NEPYIVODA, "Непийвода М.В."));
@@ -604,8 +636,8 @@ class EmailFlowIT extends IntegrationTest {
     }
 
     private static MailRecipient person(UUID account, UUID teacher, String name, String email, boolean google,
-                                        String role) {
-        return new MailRecipient(account, teacher, name, null, email, google, List.of(role), true, false, false);
+                                        String... roles) {
+        return new MailRecipient(account, teacher, name, null, email, google, List.of(roles), true, false, false);
     }
 
     private static SubstitutionConfirmationRequested notice(UUID changeId, UUID teacherId, String room) {
