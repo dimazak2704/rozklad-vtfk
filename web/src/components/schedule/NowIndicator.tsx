@@ -67,10 +67,14 @@ function inlineText(status: PairStatus): string {
   }
 }
 
-/** Одна смуга поточної пари (телефон): два підписи — початок ліворуч, кінець праворуч, окремим рядком. */
+/**
+ * Одна смуга поточної пари (телефон): початок ліворуч, кінець праворуч, окремим рядком.
+ * У перерві смуга — сама перерва, тож праворуч сказано, що нею закінчується: «4 пара о 12:10».
+ */
 function PairBar({ status }: { status: PairStatus }) {
   if (status.kind !== 'in-pair' && status.kind !== 'break') return null;
   const from = status.kind === 'in-pair' ? status.current.startsAt : status.previous.endsAt;
+  // у перерві смуга — сама перерва: праворуч лише час дзвінка, номер пари вже сказав заголовок
   const to = status.kind === 'in-pair' ? status.current.endsAt : status.next.startsAt;
   return (
     <div aria-hidden="true" className="flex flex-col gap-1.5">
@@ -144,6 +148,8 @@ export function NowIndicator({
 
   const sentence = <NextSentence status={shown} />;
   const hasSentence = shown.kind === 'in-pair' || shown.kind === 'break';
+  // на доріжці (від md) у перерві підпис наступної пари вже має її час — речення там лише повторило б його
+  const desktopSentence = shown.kind === 'in-pair';
   const label = `Стан навчального дня: ${describePairStatus(shown)}`;
 
   if (variant === 'compact') {
@@ -174,7 +180,7 @@ export function NowIndicator({
         {/* як у герої: речення «що далі» — одразу під відліком, а не на іншому краї рядка */}
         <div className="flex min-w-0 flex-col gap-1.5">
           <Headline status={shown} afterDay={afterDay} compact={false} />
-          {hasSentence ? <p className="hidden text-body text-secondary md:block">{sentence}</p> : null}
+          {desktopSentence ? <p className="hidden text-body text-secondary md:block">{sentence}</p> : null}
         </div>
         {track ? <div className="hidden md:block">{track}</div> : null}
         {hasSentence ? (
@@ -200,7 +206,7 @@ export function NowIndicator({
         <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-4">
           <div className="flex min-w-0 flex-col gap-1.5">
             <Headline status={shown} afterDay={afterDay} compact={false} />
-            {hasSentence ? <p className="hidden text-body text-secondary md:block">{sentence}</p> : null}
+            {desktopSentence ? <p className="hidden text-body text-secondary md:block">{sentence}</p> : null}
           </div>
           {focus ? <div className="min-w-0 lg:max-w-[22rem]">{focus}</div> : null}
         </div>

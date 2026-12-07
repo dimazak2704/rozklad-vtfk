@@ -2,7 +2,7 @@ import { Fragment } from 'react';
 import type { PairStatus, TimedSlot } from '@/lib/bells';
 import { cn } from '@/lib/cn';
 import { Tooltip } from '../ui/Tooltip';
-import { pillShift, segmentHint, type SegmentState } from './track-hint';
+import { NOW_PILL_WIDTH, nowPosition, pillOffset, segmentHint, trackGap, trackMoment, type SegmentState } from './track-hint';
 
 /**
  * Ширина доріжки, вужче за яку підпис часу вже не вміщається у свою колонку (≈ 3.25rem на пару).
@@ -27,10 +27,16 @@ function segmentState(slot: TimedSlot, minutes: number): SegmentState {
   return 'future';
 }
 
+const clockLabel = (minutes: number) =>
+  `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(Math.floor(minutes % 60)).padStart(2, '0')}`;
+
 /**
- * Доріжка дня на одній сітці з однаковими колонками для трьох рядків: пігулка «зараз», смуги пар,
- * підписи. Пари однакової ширини, проміжок 8 px (довга перерва ≥ 20 хв — 20 px): ритм без осі часу.
- * Підписів щонайбільше два, кожен у своїй колонці й обрізається в її межах — накластися вони не можуть.
+ * Доріжка дня на одній сітці з однаковими колонками: шар «зараз», смуги пар, підписи. Пари однакової ширини,
+ * проміжок 8 px (довга перерва ≥ 20 хв — 20 px): ритм без осі часу.
+ * Під кожною смугою — номер пари; біля пари, на якій зосереджено увагу (поточна, а в перерві й до занять —
+ * наступна), стоїть «N пара» і її час, біля наступної під час пари — час початку. Підписи в колонках, тож не
+ * накладаються. «Зараз» — пігулка з годинником і риска до точної хвилини; пігулка лежить на шарі на всю
+ * ширину доріжки й притискається до її країв, тому в перерві (вузький проміжок) не обрізається.
  */
 export function DayTrack({
   slots,
@@ -49,54 +55,52 @@ export function DayTrack({
   const template = slots
     .map((slot, index) => {
       const next = slots[index + 1];
-      if (!next) return 'minmax(0,1fr)';
-      return `minmax(0,1fr) ${next.start - slot.end >= 20 ? '20px' : '8px'}`;
+      return next ? `minmax(0,1fr) ${trackGap(slot, next)}px` : 'minmax(0,1fr)';
     })
     .join(' ');
   const column = (index: number) => index * 2 + 1;
+  const indexOf = (pair: number | undefined) => (pair === undefined ? -1 : slots.findIndex((slot) => slot.pair === pair));
 
-  const currentIndex = status.kind === 'in-pair' ? slots.findIndex((slot) => slot.pair === status.current.pair) : -1;
-  const breakIndex = status.kind === 'break' ? slots.findIndex((slot) => slot.pair === status.previous.pair) : -1;
-  const nextIndex =
-    status.kind === 'in-pair' && status.next
-      ? slots.findIndex((slot) => slot.pair === status.next?.pair)
-      : status.kind === 'break' || status.kind === 'before-day'
-        ? slots.findIndex((slot) => slot.pair === status.next.pair)
-        : -1;
+  const currentIndex = status.kind === 'in-pair' ? indexOf(status.current.pair) : -1;
+  // пара, на якій увага: поточна; у перерві й до занять — та, що почнеться
+  const focusIndex =
+    currentIndex >= 0 ? currentIndex : status.kind === 'break' || status.kind === 'before-day' ? indexOf(status.next.pair) : -1;
+  // наступна під час пари — тихо, лише час початку
+  const laterIndex = status.kind === 'in-pair' ? indexOf(status.next?.pair) : -1;
   const progress = status.kind === 'in-pair' ? status.progress : 0;
-  const clock = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(Math.floor(minutes % 60)).padStart(2, '0')}`;
-  const showPill = currentIndex >= 0 || breakIndex >= 0;
+
+  const position = status.kind === 'in-pair' || status.kind === 'break' ? nowPosition(slots, minutes) : null;
+  const moment = position ? trackMoment(slots, minutes) : null;
   const narrow = NARROW[slots.length] ?? NARROW_MAX;
-  const nextLabelTone = status.kind === 'break' || status.kind === 'before-day' ? 'font-semibold text-accent' : 'text-muted';
+  const focus = focusIndex >= 0 ? slots[focusIndex] : undefined;
+  const later = laterIndex >= 0 ? slots[laterIndex] : undefined;
 
   return (
     <div aria-hidden="true" className={cn('@container/track flex flex-col gap-1.5', className)}>
-      <div className="grid grid-rows-[1.25rem_0.5rem_1rem] gap-y-1.5" style={{ gridTemplateColumns: template }}>
-        {/* рядок пігулки: лише «зараз», усередині колонки поточної пари або проміжку перерви */}
-        {showPill ? (
+      <div className="grid grid-rows-[1.25rem_0.5rem_auto] gap-y-1.5" style={{ gridTemplateColumns: template }}>
+        {/*
+          шар «зараз» на всю ширину доріжки (рядки пігулки й смуг). Рухаються лише transform-обгортки завширшки
+          з доріжку: їхні 100% — ширина доріжки. overflow-x-clip — щоб зсунуті обгортки не розширювали сторінку;
+          по вертикалі не обрізає (clip, на відміну від hidden, не вмикає прокрутку другої осі)
+        */}
+        {position ? (
           <span
-            data-now-pill-cell=""
-            // колонка — контейнер для 100cqw; overflow-x-clip — запобіжник: ніщо з пігулки не розширює сторінку,
-            // а по вертикалі не обрізає (clip, на відміну від hidden, не вмикає прокрутку другої осі)
-            className="@container relative row-start-1 min-w-0 overflow-x-clip"
-            style={{ gridColumn: currentIndex >= 0 ? column(currentIndex) : column(breakIndex) + 1 }}
+            data-now-layer=""
+            className="pointer-events-none relative z-10 col-span-full row-span-2 row-start-1 min-w-0 overflow-x-clip"
           >
-            {currentIndex >= 0 ? (
-              // рухається сама пігулка (56 px), а не невидима доріжка завширшки з колонку: зсув — частка
-              // «колонка мінус пігулка», тож при progress = 1 правий край пігулки рівно на краю колонки.
-              // Ковзає лише transform (1 с лінійно), без перерахунку макета.
+            <span className="absolute inset-x-0 top-0 h-full transition-transform duration-1000 ease-linear" style={{ transform: `translateX(${position})` }}>
+              <span data-now-stem="" className="absolute start-0 top-5 -ms-px h-[0.875rem] w-0.5 rounded-full bg-accent" />
+            </span>
+            <span className="absolute inset-x-0 top-0 h-5 transition-transform duration-1000 ease-linear" style={{ transform: pillOffset(position) }}>
               <span
                 data-now-pill=""
-                className="absolute start-0 top-0 flex h-5 w-14 items-center justify-center rounded-full bg-accent text-meta font-semibold text-on-accent figures transition-transform duration-1000 ease-linear"
-                style={{ transform: pillShift(progress) }}
+                className="absolute start-0 top-0 flex h-5 items-center justify-center gap-1 rounded-full bg-accent text-meta font-semibold whitespace-nowrap text-on-accent figures"
+                style={{ width: NOW_PILL_WIDTH }}
               >
-                {clock}
+                <span className="font-medium">зараз</span>
+                {clockLabel(minutes)}
               </span>
-            ) : (
-              <span className="absolute top-0 left-1/2 flex h-5 w-14 -translate-x-1/2 items-center justify-center rounded-full bg-accent text-meta font-semibold text-on-accent figures">
-                {clock}
-              </span>
-            )}
+            </span>
           </span>
         ) : null}
 
@@ -104,6 +108,22 @@ export function DayTrack({
           const state = segmentState(slot, minutes);
           const isWindow = ownPairs ? !ownPairs.has(slot.pair) : false;
           const next = slots[index + 1];
+          const tone =
+            index === currentIndex || (index === focusIndex && status.kind !== 'in-pair')
+              ? 'font-semibold text-accent'
+              : index === laterIndex
+                ? 'text-secondary'
+                : 'text-muted';
+          const named = index === focusIndex || index === laterIndex;
+          const time =
+            index === focusIndex ? (
+              <>
+                {slot.startsAt}
+                <span className="hidden @[5.25rem]:inline">–{slot.endsAt}</span>
+              </>
+            ) : index === laterIndex ? (
+              slot.startsAt
+            ) : null;
           return (
             <Fragment key={slot.pair}>
               {/* наведення мишею на смугу називає пару й час (ціль вища за саму смугу: 8 px зверху й знизу) */}
@@ -120,7 +140,7 @@ export function DayTrack({
                       !isWindow && state === 'future' && 'bg-[var(--fill-track-future)]',
                     )}
                   >
-                    {state === 'current' ? (
+                    {state === 'current' && index === currentIndex ? (
                       <span
                         className="block h-full origin-left rounded-full bg-accent transition-transform duration-1000 ease-linear rtl:origin-right"
                         style={{ transform: `scaleX(${Math.max(0.04, progress)})` }}
@@ -130,46 +150,40 @@ export function DayTrack({
                 </span>
               </Tooltip>
               {/* перерва зараз: проміжок між смугами світиться акцентом */}
-              {next && index === breakIndex ? (
-                <span className="row-start-2 h-2 rounded-full bg-accent" style={{ gridColumn: column(index) + 1 }} />
+              {next && moment?.at === 'gap' && moment.index === index ? (
+                <span data-now-gap="" className="row-start-2 h-2 rounded-full bg-accent" style={{ gridColumn: column(index) + 1 }} />
               ) : null}
+              {/* номер пари під смугою; «N пара» і час — лише біля поточної (наступної) */}
+              <span
+                data-track-label={slot.pair}
+                className="@container row-start-3 flex min-w-0 flex-col overflow-clip text-caption leading-4 whitespace-nowrap figures"
+                style={{ gridColumn: column(index) }}
+              >
+                <span className={tone}>
+                  {slot.pair}
+                  {named ? <span className="hidden @[2.75rem]:inline">{'\u00a0'}пара</span> : null}
+                </span>
+                {time ? (
+                  <span data-track-time="" className={cn('mt-0.5', tone, narrow.columns)}>
+                    {time}
+                  </span>
+                ) : null}
+              </span>
             </Fragment>
           );
         })}
-
-        {/* підписи: поточна пара (акцентом) і наступна (тихо), кожна — у своїй колонці */}
-        {currentIndex >= 0 ? (
-          <span
-            className={cn(
-              '@container row-start-3 min-w-0 overflow-clip text-caption leading-4 font-semibold whitespace-nowrap text-accent figures',
-              narrow.columns,
-            )}
-            style={{ gridColumn: column(currentIndex) }}
-          >
-            {slots[currentIndex]?.startsAt}
-            <span className="hidden @[5.25rem]:inline">–{slots[currentIndex]?.endsAt}</span>
-          </span>
-        ) : null}
-        {nextIndex >= 0 ? (
-          <span
-            className={cn('row-start-3 min-w-0 overflow-clip text-caption leading-4 whitespace-nowrap figures', nextLabelTone, narrow.columns)}
-            style={{ gridColumn: column(nextIndex) }}
-          >
-            {slots[nextIndex]?.startsAt}
-          </span>
-        ) : null}
       </div>
-      {/* вузька доріжка: ті самі два підписи одним рядком — поточна пара ліворуч, наступна праворуч */}
-      {currentIndex >= 0 || nextIndex >= 0 ? (
-        <div className={cn('-mt-[1.375rem] hidden justify-between gap-3 text-caption leading-4 whitespace-nowrap figures', narrow.row)}>
-          {currentIndex >= 0 ? (
-            <span className="font-semibold text-accent">
-              {slots[currentIndex]?.startsAt}–{slots[currentIndex]?.endsAt}
+      {/* вузька доріжка: час не вміщається в колонку — ті самі підписи одним рядком, увага ліворуч, далі праворуч */}
+      {focus ? (
+        <div data-track-narrow="" className={cn('hidden justify-between gap-3 text-caption leading-4 whitespace-nowrap figures', narrow.row)}>
+          <span className="font-semibold text-accent">
+            {focus.pair}{'\u00a0'}пара · {focus.startsAt}–{focus.endsAt}
+          </span>
+          {later ? (
+            <span className="text-secondary">
+              далі {later.pair}{'\u00a0'}пара о{'\u00a0'}{later.startsAt}
             </span>
-          ) : (
-            <span />
-          )}
-          {nextIndex >= 0 ? <span className={nextLabelTone}>далі {slots[nextIndex]?.startsAt}</span> : null}
+          ) : null}
         </div>
       ) : null}
     </div>
