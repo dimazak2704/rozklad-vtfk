@@ -4,12 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import ua.vtc.rozklad.contracts.AbsenceSource;
 import ua.vtc.rozklad.contracts.GenerationStatus;
 
 class RozkladEventsTest {
@@ -48,6 +50,32 @@ class RozkladEventsTest {
                 .isEqualTo("notification.q.events.dlq");
         assertThat(RozkladEvents.Queues.bindings(RozkladEvents.Queues.SCHEDULER_GENERATION))
                 .containsExactly(RozkladEvents.GENERATION_REQUESTED, RozkladEvents.GENERATION_CANCEL);
+    }
+
+    @Test
+    void absenceEventsWithoutActorKeepTheOldConstructors() {
+        UUID eventId = UUID.randomUUID();
+        Instant at = Instant.parse("2026-12-07T08:00:00Z");
+        EventEnvelope envelope = new EventEnvelope(eventId, at, 1);
+        UUID absence = UUID.randomUUID();
+        UUID teacher = UUID.randomUUID();
+        LocalDate day = LocalDate.of(2026, 12, 8);
+
+        AbsenceReported reported = new AbsenceReported(eventId, at, 1, absence, teacher, "Зоріна Ю. В.", day, day,
+                List.of(2, 3), AbsenceSource.ADMIN);
+        AbsenceReported reportedFromEnvelope = new AbsenceReported(envelope, absence, teacher, "Зоріна Ю. В.", day,
+                day, null, AbsenceSource.WEB);
+        AbsenceCancelled cancelled = new AbsenceCancelled(eventId, at, 1, absence, teacher, "Зоріна Ю. В.", day, day,
+                null, AbsenceSource.ADMIN);
+        AbsenceCancelled cancelledFromEnvelope = new AbsenceCancelled(envelope, absence, teacher, "Зоріна Ю. В.", day,
+                day, List.of(1), AbsenceSource.WEB);
+
+        assertThat(List.of(reported.actorAccountId() == null, reportedFromEnvelope.actorAccountId() == null,
+                cancelled.actorAccountId() == null, cancelledFromEnvelope.actorAccountId() == null))
+                .containsOnly(true);
+        assertThat(reported.pairs()).containsExactly(2, 3);
+        assertThat(reportedFromEnvelope.eventId()).isEqualTo(eventId);
+        assertThat(cancelledFromEnvelope.cancelledBy()).isEqualTo(AbsenceSource.WEB);
     }
 
     @Test
