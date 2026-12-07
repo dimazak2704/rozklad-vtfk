@@ -69,6 +69,11 @@ export function PublicFooter({ className }: { className?: string }) {
                 </Link>
               </li>
               <li>
+                <Link to="/privacy" className={LINK}>
+                  <span className="u-line">Конфіденційність</span>
+                </Link>
+              </li>
+              <li>
                 <a href={COLLEGE_URL} target="_blank" rel="noreferrer" className={LINK}>
                   <span className="u-line">Сайт коледжу</span>
                   <ArrowUpRight aria-hidden="true" className="size-3.5" />

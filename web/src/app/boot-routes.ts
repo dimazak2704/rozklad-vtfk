@@ -12,6 +12,7 @@ export const BOOT_PAGES: ReadonlyArray<{ path: string; page: string }> = [
   { path: '/changes', page: 'src/pages/public/ChangesPage.tsx' },
   { path: '/bells', page: 'src/pages/public/BellsPage.tsx' },
   { path: '/about', page: 'src/pages/public/AboutPage.tsx' },
+  { path: '/privacy', page: 'src/pages/public/PrivacyPage.tsx' },
 ];
 
 /** Шаблон шляху React Router → регулярний вираз для `location.pathname` (рядком, для JSON). */
