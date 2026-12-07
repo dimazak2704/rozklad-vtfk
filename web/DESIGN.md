@@ -45,7 +45,7 @@ colors:
   focus: "oklch(56% 0.14 248)"
   focus-dark: "oklch(76% 0.12 244)"
   track-past: "oklch(78% 0.012 250)"
-  track-past-dark: "oklch(40% 0.014 256)"
+  track-past-dark: "oklch(50% 0.014 256)"
   track-future: "oklch(90% 0.01 247)"
   track-future-dark: "oklch(30% 0.014 256)"
   change-text: "oklch(51% 0.11 62)"
@@ -337,7 +337,8 @@ and dark mode as blue-black, not grey. Hex values are given for `<meta name="the
 | `stroke-now` / `fill-now` | `63.5% 0.125 244` | `74% 0.12 243` | now-line in the week grid, live dot |
 | `fill-brand` | `65.3% 0.126 244` (= VTC `#4297D7`) | `74% 0.12 243` | logo mark only, never text |
 | `outline-focus` | `56% 0.14 248` | `76% 0.12 244` | 2 px focus ring |
-| `fill-track-past` / `fill-track-future` | `78% 0.012 250` / `90% 0.01 247` | `40% 0.014 256` / `30% 0.014 256` | day-track segments |
+| `fill-track-past` / `fill-track-future` | `78% 0.012 250` / `90% 0.01 247` | `50% 0.014 256` / `30% 0.014 256` | day-track and hours-bar segments (dark: ≥ 2:1 between them) |
+| `fill-week-alt` | `96.7% 0.006 247` | `27% 0.014 256` | denominator week columns on the semester chart (dark: lighter than the surface) |
 | `bg-danger` | `55% 0.2 27` | `55% 0.2 27` | destructive confirm only |
 | scrim | `23.5% 0.02 258 / 0.40` | `8% 0.01 258 / 0.62` | behind dialogs and sheets |
 
@@ -675,21 +676,29 @@ gets an equivalent `focus-visible` state.
 3. **Optional one line** if a remembered group (`favorites.lastViewed`) has a lesson now:
    «У 4КІ1 зараз Прогр., ауд. 301, Стець» (caption, secondary, with the group code as a link).
 4. **Day track:** three stacked rows on one CSS grid with **identical column definitions**:
-   - **Pill row (20 px):** only the now pill («12:32», `meta` 600, accent fill and on-accent text,
-     `rounded-full`).
-     - It is positioned *inside the current pair's column* at `left: clamp(0, x − w/2, colWidth − w)`,
-       so it can never leave its column.
-     - During a break it sits in the gap column.
+   - **Now layer (pill row + bar row, full track width):** the now pill «зараз 12:32» (`meta` 600,
+     accent fill and on-accent text, `rounded-full`, 92 px) and a 2 px accent stem down through the bar.
+     - x is the exact minute along the track: columns are equal `1fr` and gaps fixed, so
+       `x = (100% − all gaps) × (i + elapsed) / n + gaps before` (`nowPosition`). In a break x lies
+       inside the gap at the elapsed fraction of the break.
+     - The stem sits at x. The pill sits at `clamp(0, x − w/2, 100% − w)` of the *whole track*, so it is
+       never clipped (an 8 px gap column cannot hold it) and never leaves the track.
+     - Only transforms move (1 s linear, off with reduced motion). No pill before the first pair.
    - **Bar row (8 px):** one rounded-full segment per pair.
      - Past: `fill-track-past`.
      - Current: a `bg-selected` track with an accent fill growing to the elapsed fraction.
      - Future: `fill-track-future`.
      - All pairs are equal width. The gaps are 8 px, and a long break (≥ 20 min) gets a 20 px gap.
        That keeps rhythm without a time axis.
-   - **Label row (16 px):** **at most two labels**, both start-aligned in their *own* column: the
-     current pair («12:10–13:10», accent, `figures`) and the next pair («13:30», muted).
+   - **Label rows:** every bar has its pair number under it (muted `figures`), so no hover is needed to
+     know which bar is which. Start-aligned in the bar's *own* column:
+     - the focus pair — the current one, or in a break and before the day the one about to start —
+       reads «4 пара» and «12:10–13:10» under it, accent 600;
+     - during a pair, the next one reads «5 пара» and «13:30», secondary.
      - A label never spans into a neighbouring column (`min-width: 0; overflow: clip`).
      - No end-aligned labels.
+     - When a column is too narrow for the time, the times go into one row under the track:
+       «4 пара · 12:10–13:10» left, «далі 5 пара о 13:30» right.
 
    This makes a collision impossible: one label per column, and columns are at least
    (1216 − 80) / 8 ≈ 140 px at 1440 and at least 80 px at 768.
@@ -701,7 +710,7 @@ gets an equivalent `focus-visible` state.
 | State | Headline | Sentence |
 |---|---|---|
 | before the day | «Перша пара о 08:30» + «за 25 хв» | — |
-| break | «Перерва» + «9» «хв до 5 пари»; the gap between segments lights in accent | — |
+| break | «Перерва» + «9» «хв до 5 пари»; the gap between segments lights in accent | «Далі 5 пара, 13:30–14:30» |
 | after the day | «На сьогодні все» (display) | «Завтра перша о 09:40» + (group known) «ЕУ, ауд. 22»; the track is all past |
 | no classes | «Сьогодні пар немає» | next school day and its first time |
 | weekend or holiday | the period's name from the calendar («Канікули до 2 січня») | — |
@@ -710,7 +719,8 @@ gets an equivalent `focus-visible` state.
 - The hero comes **first**, before search.
 - The headline wraps: «4 пара» then «38 хв».
 - The track becomes **one progress bar for the current pair** with exactly two labels, start
-  (left) and end (right), in their own row.
+  (left) and end (right), in their own row. In a break the bar is the break: «12:00» left and
+  «4 пара о 12:10» right.
 - The sentence goes underneath.
 
 Component: rewrite `NowIndicator` variants `compact` and `inline` and the new `hero`. `strip` stays
@@ -936,6 +946,14 @@ These rules come from the admin audit:
   about the data («Оновлено о 08:12»), never a description of the feature.
 - **Tool hierarchy:** daily tools (Сьогодні, Заміни, Розпорядження, Розклад) get the full header. Rare
   tools (Довідники, Налаштування) use `headline` with no hero and dense tables.
+- **Calendar semester graph** (`SemesterGantt`): rows «Увесь коледж», then courses (a disclosure
+  expands a course into its groups), columns are working days Mon–Fri. Bars sit by day, are lane-packed
+  per row, keep the effect tone (wash + 1 px border + word) and show the kind colour only as the
+  `KindSwatch` dot. A label shows only when it fits whole (full → kind name → code → dot); the full text
+  is in the hover card and the button name. Denominator weeks get the `bg-sunken` column wash (parity
+  stays readable under bars), college-wide days off a cancel `hatch`, a manual week a dashed outline,
+  and only today is blue: a 1.5 px `stroke-now` line and the «Сьогодні» pill. Past bars settle (lighter
+  wash, ink text). Below `lg` the same data is a week list starting at the current week.
 
 ### 10.5 Sign-in (`/login` and the page of the sign-in service, `/auth/login`)
 
