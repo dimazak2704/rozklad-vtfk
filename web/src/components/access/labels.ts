@@ -37,3 +37,22 @@ export function signInText(access: Pick<AccessDto, 'google' | 'hasPassword'>): s
 export function loginName(access: Pick<AccessDto, 'username' | 'email'>): string {
   return access.username ?? access.email ?? '';
 }
+
+const STATUS_ORDER: Readonly<Record<AccessStatus, number>> = { ACTIVE: 0, DISABLED: 1, REVOKED: 2 };
+
+/**
+ * Спершу ті, хто може увійти, потім вимкнені, наприкінці відкликані; всередині — порядок сервера (за іменем).
+ * Інакше справжні облікові записи тонули між відкликаними тестовими. Список — увесь, без сторінок, тож
+ * сортувати на клієнті можна.
+ */
+export function sortAccess<T extends Pick<AccessDto, 'status'>>(list: readonly T[]): T[] {
+  return list
+    .map((access, index) => ({ access, index }))
+    .sort((a, b) => STATUS_ORDER[a.access.status] - STATUS_ORDER[b.access.status] || a.index - b.index)
+    .map(({ access }) => access);
+}
+
+/** Активний викладач без привʼязаного запису викладача: ні «мого розкладу», ні замін у нього не буде. */
+export function needsTeacherLink(access: Pick<AccessDto, 'status' | 'roles' | 'teacher'>): boolean {
+  return access.status === 'ACTIVE' && access.roles.includes('TEACHER') && !access.teacher;
+}

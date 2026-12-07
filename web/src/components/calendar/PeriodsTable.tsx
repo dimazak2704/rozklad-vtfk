@@ -6,9 +6,27 @@ import { DeleteDialog } from '@/components/catalog/DeleteDialog';
 import { EmptyValue } from '@/components/catalog/FormParts';
 import { Button, buttonClass, DataTable, EmptyState, RowActions, Section, Tooltip, type DataTableColumn } from '@/components/ui';
 import { formatNumericDate } from '@/lib/date';
+import { dayMonthText } from './dateText';
 import { KindSwatch } from './KindSwatch';
 import { PeriodFormDialog } from './PeriodForm';
 import { periodAudience, periodKindLabel, periodKindOf, supervisorsLabel } from './periods';
+
+/**
+ * Рядок періоду на телефоні — як у «Доступах» і журналі листів: назва, під нею одним рядком «● вид · дати · кого»
+ * замість стосу «Вид: / Дати: / Кого стосується:».
+ */
+function periodMobileRow(p: CalendarPeriod) {
+  const kind = periodKindOf(p);
+  return {
+    title: p.title,
+    caption: (
+      <>
+        <KindSwatch color={kind.color} effect={kind.effect} className="me-1.5 align-[-1px]" />
+        {periodKindLabel(p)} · <span className="whitespace-nowrap figures">{`${dayMonthText(p.startsOn)}–${dayMonthText(p.endsOn)}`}</span> · {periodAudience(p)}
+      </>
+    ),
+  };
+}
 
 interface PeriodsTableProps {
   semester: CalendarSemester;
@@ -124,6 +142,7 @@ export function PeriodsTable({ semester, opened, onOpen }: PeriodsTableProps) {
         onRetry={() => void periods.refetch()}
         defaultSort={{ columnId: 'dates', direction: 'asc' }}
         onRowClick={(p) => onOpen(p)}
+        mobileRow={periodMobileRow}
         rowActions={(p) => (
           <RowActions
             rowLabel={p.title}

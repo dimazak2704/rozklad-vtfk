@@ -280,6 +280,36 @@ class SubstitutionFlowIT {
                 Duration.ofSeconds(2))).isEmpty();
     }
 
+    /**
+     * The dispatchers' letter skips the actor only for his own absence: a dispatcher who enters someone else's
+     * absence is not named, one who enters his own is.
+     */
+    @Test
+    void absenceEventsNameTheDispatcherOnlyForHisOwnAbsence() {
+        UUID dispatcher = UUID.randomUUID();
+        Teacher zavuch = fixture.teacher("Завуч З.З.", "Завуч", dispatcher, null);
+        EventProbe reported = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ABSENCE_REPORTED);
+        EventProbe cancelled = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ABSENCE_CANCELLED);
+
+        // чужа відсутність: диспетчер у подіях не названий, тож лист отримає і він
+        AbsenceDto other = absences.report(krentsin.getId(), new AbsenceRequests.AbsenceData(MONDAY, MONDAY,
+                List.of(2), AbsenceReasonCategory.SICK_LEAVE, null), AbsenceSource.ADMIN, "admin", dispatcher);
+        absences.cancel(other.id(), "admin", dispatcher);
+        // власна відсутність диспетчера-викладача: названий його обліковий запис
+        AbsenceDto own = absences.report(zavuch.getId(), new AbsenceRequests.AbsenceData(MONDAY, MONDAY,
+                null, AbsenceReasonCategory.SICK_LEAVE, null), AbsenceSource.ADMIN, "admin", dispatcher);
+        absences.cancel(own.id(), "admin", dispatcher);
+
+        assertThat(reported.await(AbsenceReported.class, event -> event.absenceId().equals(other.id()), 1, WAIT))
+                .singleElement().satisfies(event -> assertThat(event.actorAccountId()).isNull());
+        assertThat(cancelled.await(AbsenceCancelled.class, event -> event.absenceId().equals(other.id()), 1, WAIT))
+                .singleElement().satisfies(event -> assertThat(event.actorAccountId()).isNull());
+        assertThat(reported.await(AbsenceReported.class, event -> event.absenceId().equals(own.id()), 1, WAIT))
+                .singleElement().satisfies(event -> assertThat(event.actorAccountId()).isEqualTo(dispatcher));
+        assertThat(cancelled.await(AbsenceCancelled.class, event -> event.absenceId().equals(own.id()), 1, WAIT))
+                .singleElement().satisfies(event -> assertThat(event.actorAccountId()).isEqualTo(dispatcher));
+    }
+
     @Test
     void overlappingAbsenceOfTheSameTeacherIsRejected() {
         reportAbsence();

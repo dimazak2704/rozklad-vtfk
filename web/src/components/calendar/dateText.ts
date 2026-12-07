@@ -13,6 +13,11 @@ export function isoToText(value: string): string {
   return `${day}.${month}.${year}`;
 }
 
+/** «2026-12-14» → «14.12»: у списках семестру рік зайвий. */
+export function dayMonthText(iso: IsoDate): string {
+  return isoToText(iso).slice(0, 5);
+}
+
 /**
  * Набране → ISO: «11.11.2026», «11.11.26», «11/11/2026», «1.9.2026», «2026-11-11».
  * Порядок завжди день, місяць, рік. Не дата (31.02, літери) — null.

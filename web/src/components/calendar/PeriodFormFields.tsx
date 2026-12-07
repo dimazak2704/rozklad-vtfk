@@ -1,5 +1,5 @@
 import { FileText, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Controller, type UseFormReturn } from 'react-hook-form';
 import type { PeriodScope } from '@/api/types';
 import { Button, Chip, Combobox, Field, IconButton, Plate, RadioGroup, Textarea, Tooltip } from '@/components/ui';
@@ -47,13 +47,15 @@ interface ScopeFieldsProps {
   groupOptions: readonly Option[];
   chosenGroups: ReadonlyArray<{ id: string; code: string }>;
   groupsLoading: boolean;
+  /** На що розгортається вибір: «3 курс — 15 груп» (див. `audienceSummary`). */
+  summary?: string | null;
 }
 
 /** Кого стосується період: усіх, окремих курсів чи вибраних груп. */
-export function ScopeFields({ form, scope, groupOptions, chosenGroups, groupsLoading }: ScopeFieldsProps) {
+export function ScopeFields({ form, scope, groupOptions, chosenGroups, groupsLoading, summary }: ScopeFieldsProps) {
   const { errors } = form.formState;
   return (
-    <>
+    <div className="flex flex-col gap-2">
       <Controller
         control={form.control}
         name="scope"
@@ -121,7 +123,12 @@ export function ScopeFields({ form, scope, groupOptions, chosenGroups, groupsLoa
           )}
         />
       ) : null}
-    </>
+      {summary ? (
+        <p aria-live="polite" className="text-caption text-secondary">
+          {summary}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -190,7 +197,19 @@ export function SuspendFields({ form, kindName, roomOptions, roomsLoading, super
 }
 
 /** Примітка в розпорядження: поле, «Скласти з полів» за шаблоном виду і вигляд під таблицею розпорядження. */
-export function OrderNotePanel({ form, draftNote, note }: { form: PeriodForm; draftNote: string; note: string | undefined }) {
+export function OrderNotePanel({
+  form,
+  draftNote,
+  note,
+  missing = [],
+}: {
+  form: PeriodForm;
+  draftNote: string;
+  note: string | undefined;
+  /** Чого бракує для «Скласти з полів» (див. `composeOrderNoteMissing`). */
+  missing?: readonly string[];
+}) {
+  const hintId = useId();
   return (
     <div className="flex min-w-0 flex-col gap-3 lg:border-s lg:border-separator lg:ps-5">
       <Field label="Примітка в розпорядженні" error={form.formState.errors.orderNote?.message} hint="Друкується жирним унизу розпоряджень на дати періоду.">
@@ -204,17 +223,24 @@ export function OrderNotePanel({ form, draftNote, note }: { form: PeriodForm; dr
           className="self-start"
           iconStart={<FileText aria-hidden="true" className="size-4" />}
           disabled={!draftNote}
+          aria-describedby={!draftNote && missing.length > 0 ? hintId : undefined}
           onClick={() => form.setValue('orderNote', draftNote, { shouldDirty: true, shouldValidate: true })}
         >
           Скласти з полів
         </Button>
       </Tooltip>
+      {/* неактивна кнопка без пояснення — загадка: кажемо, чого бракує */}
+      {!draftNote && missing.length > 0 ? (
+        <p id={hintId} className="-mt-1.5 text-caption text-muted">
+          Щоб скласти, вкажіть: {missing.join(', ')}.
+        </p>
+      ) : null}
       <figure className="flex flex-col gap-1.5">
         <figcaption className="text-caption text-muted">Так виглядатиме під таблицею розпорядження</figcaption>
         <div data-theme="light" className="rounded-tag border border-default bg-surface px-4 py-3 text-primary">
           {/* нижній край таблиці розпорядження, під яким друкується примітка */}
           <div aria-hidden="true" className="mb-2.5 h-px bg-[var(--border-color-strong)]" />
-          <p className="text-ui font-bold">{note?.trim() || <span className="font-normal text-muted">Примітки не буде.</span>}</p>
+          <p className="text-ui font-bold [overflow-wrap:anywhere]">{note?.trim() || <span className="font-normal text-muted">Примітки не буде.</span>}</p>
         </div>
       </figure>
     </div>

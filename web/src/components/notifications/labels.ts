@@ -124,3 +124,6 @@ export function addressNote(prefs: Pick<EmailPreferencesDto, 'addressStatus' | '
       };
   }
 }
+
+/** Параметри адреси, якими живе журнал листів (`?tab=log&status=FAILED&kind=…&page=2`). */
+export const EMAIL_LOG_PARAMS = ['status', 'kind', 'page'] as const;

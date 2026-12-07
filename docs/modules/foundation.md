@@ -7,20 +7,20 @@ What exists after the foundation step and the rules every module agent builds on
 ## 1. Layout
 
 ```
-pom.xml                         rozklad-parent: Boot 4.1.2 parent, BOMs, plugin management, modules
+pom.xml                         rozklad-parent: Boot parent (version in pom.xml), BOMs, plugin management, modules
 .mvn/maven.config               named file locks (safe parallel Maven runs on one ~/.m2)
 .mvn/jvm.config                 -Dfile.encoding=UTF-8
 libs/contracts                  rozklad-contracts: event records + shared enums (plain Java, no Spring)
 services/core                   rozklad-core      :8081  Spring Modulith, full schema, entities, shared kernel
-services/scheduler              rozklad-scheduler :8082  skeleton (Timefold starter, queue, security)
-services/importer               rozklad-importer  :8083  skeleton (POI, PDFBox, Anthropic SDK, RestClient→core)
-services/notification           rozklad-notification :8084 skeleton (Telegram libs, POI/PDFBox, queue, RestClients)
+services/scheduler              rozklad-scheduler :8082  Timefold solver (docs/modules/scheduler.md)
+services/importer               rozklad-importer  :8083  file and AI import (docs/modules/importer.md)
+services/notification           rozklad-notification :8084 e-mail, documents, optional Telegram (docs/modules/notification.md)
 services/gateway                rozklad-gateway   :8080  complete (routes, CORS, rate limit, request id, errors)
 services/auth                   rozklad-auth      :8085  sign-in service (added later, docs/modules/auth.md)
 infra/docker-compose.yml        profiles infra / app
 infra/postgres/init.sql         databases + users per service
 infra/dev/demo-users.env        demo passwords of the local stand (development only)
-scripts/env.sh                  JDK 25 + Maven 3.9.11 (source it in every shell)
+scripts/env.sh                  JDK 25 (ROZKLAD_JAVA_HOME or ~/.jdks) + Maven 3.9+ on PATH / ROZKLAD_MAVEN_BIN (source it in every shell)
 scripts/run-local.sh            run one service jar on the host with secrets from .env
 .env.example                    every non-secret dev default, empty secrets
 ```
@@ -122,7 +122,7 @@ curl -s -u rozklad-notification:dev-notification-secret -d grant_type=client_cre
 * Deny by default (`anyRequest().denyAll()`); `ASYNC`/`ERROR` dispatches are permitted (SSE, error
   pages). Health/info and OpenAPI are open (`API_DOCS_ENABLED=false` hides the docs).
 * core: `/api/public/**` open; `/api/admin/import/**` ADMIN or SERVICE_IMPORTER; `/api/admin/**` ADMIN;
-  `/api/me`, `/api/me/**` TEACHER or ADMIN; `/api/internal/changes|absences|teachers` SERVICE_NOTIFICATION,
+  `/api/me`, `/api/me/**` TEACHER or ADMIN; `/api/internal/changes|absences|teachers|mail-recipients` SERVICE_NOTIFICATION,
   `/api/internal/catalog/**` SERVICE_IMPORTER, other `/api/internal/**` denied; `/api/events/stream` ADMIN or
   TEACHER; other actuator endpoints ADMIN.
 * importer: `POST /api/import/ai/parse-absence` ADMIN or SERVICE, other `/api/import/**` ADMIN.
@@ -231,17 +231,13 @@ Modules (Spring Modulith, `ModularityTests` verifies them and writes PlantUML do
 * core: `services/core/src/main/resources/db/migration`, **3-digit version ranges per module**:
   shared `V1_0xx`, catalog `V1_1xx`, calendar `V1_2xx`, load `V1_3xx`, timetable `V1_4xx`,
   substitution `V1_5xx`, order `V1_6xx`, accounting `V1_7xx`, identity/settings `V1_8xx`, demo seed
-  `V9_xxx`. Foundation used `V1_001, V1_002, V1_100, V1_200, V1_300, V1_400, V1_500, V1_600, V1_800`;
-  next free numbers: `V1_003`, `V1_101`, `V1_201`, `V1_301`, `V1_401`, `V1_501`, `V1_601`, `V1_700`,
-  `V1_801`. Name: `V1_4NN__short_description.sql`; always three digits after `1_`.
+  `V9_xxx`. Name: `V1_4NN__short_description.sql`; always three digits after `1_`.
 * `spring.flyway.out-of-order=true` (env `FLYWAY_OUT_OF_ORDER`) because modules add migrations in
   parallel. Never edit an applied migration (checksum!) — add a new one. A FK into another module's
   table is fine at DB level; keep the Java side as a UUID field.
-* Reference data (bell profiles, shift windows, settings defaults) is **not** in the schema
-  migrations: the seed (`V9_xxx` with profile `demo`, or an idempotent `ApplicationRunner` under
-  `app.seed.enabled`) creates it.
-* scheduler / notification: `V1__processed_event.sql`; continue with `V2__…`. importer has no
-  migrations yet (Flyway logs "No migrations found" until the first one).
+* Reference data is inserted by idempotent migrations (`V1_201` bells and shift windows, `V1_802` setting
+  defaults); demo data lives in `db/demo/V9_xxx` (profile `demo`).
+* scheduler / importer / notification use plain `V<n>__…`; continue after the highest existing number.
 
 ## 8. Events and messaging
 
@@ -307,7 +303,7 @@ streams with an SSE comment, so streams left by reloads and closed tabs are drop
 * core test support (`src/test/java/ua/vtc/rozklad/core/support`):
   `@CoreIntegrationTest` (full app on a random port + `RestTestClient`, shared context and
   containers), `@CoreJpaTest` (JPA slice on real PostgreSQL with Flyway, auditing, Jackson),
-  `TestcontainersConfiguration` (postgres:18-alpine, rabbitmq:4.4-management-alpine, redis:8.8-alpine
+  `TestcontainersConfiguration` (postgres:18-alpine, rabbitmq:4.4-management-alpine
   via `@ServiceConnection`), `WebSliceTestConfiguration` for `@WebMvcTest` (+ `@MockitoBean JwtDecoder`),
   `TestJwts.admin()/teacher()/service()/importerService()` (MockMvc tokens with the demo user ids; `service()` is the bot),
   `ConsumerQueuesConfiguration` (part of `@CoreIntegrationTest`: a one-message queue bound to `#` stands in for
@@ -380,19 +376,6 @@ the rate-limit key ignores `X-Forwarded-For` (forgeable) unless `SERVER_FORWARD_
   `SOFFICE_PATH=/usr/bin/soffice`, user `app` (uid 10001) with a home for the LibreOffice profile.
 * Windows/Git Bash: paths contain Cyrillic and spaces — quote them; `-Dbuild.dir='${…}'` in single quotes.
 
-## 13. Known gaps (for the next agents)
+## 13. Known gaps
 
-* No domain services/controllers: catalog CRUD, calendar, load, timetable, substitution, orders,
-  accounting, identity (invites + account management), settings — all to be implemented on top of
-  the entities and repositories.
-* Demo seed (DOMAIN §12) and reference data (bell profiles, shift windows, default settings) are not created.
-* scheduler: no Timefold model, no `generation_job` table, no listeners. importer: no tables, parsers,
-  AI port. notification: no bot, bindings, delivery queue, renderers.
-* Redis is wired (connection + health) in core, importer, notification, but nothing uses it yet.
-* `web/Dockerfile` is the web agent's; `docker compose --profile app up --build` fails until it exists.
-* Verified images: `rozklad/core:dev` (ran healthy in the compose network, validated real tokens
-  of the identity provider of that time through its JWKS) and `rozklad/notification:dev` (LibreOffice 24.2 converts a seed DOCX
-  to PDF as user `app`). scheduler, importer and gateway images use the same Dockerfiles but were not built.
 * No metric for FAILED outbox publications yet: only the warning of `OutboxResubmitter`.
-* The client-credentials `RestClient`s are unit-tested against a fake token endpoint
-  (`ServiceClientsConfigTest` in notification), not yet end-to-end against `auth` + core.

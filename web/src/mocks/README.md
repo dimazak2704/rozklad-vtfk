@@ -22,6 +22,9 @@ SPA працює без бекенду й сервісу входу: Mock Servic
   `headers: { Authorization: 'Bearer …' }`.
 - Запит, для якого ще немає обробника, у браузері йде далі як є (`onUnhandledRequest: 'bypass'`) — на проксі,
   тобто до справжнього gateway, якщо той запущений, або отримає помилку проксі.
+- Бот вимкнений, як у курсовій: `sessionStorage.setItem('rozklad.mockBot', 'on')` і перезавантаження вмикає його
+  (`features.ts`), `sessionStorage.setItem('rozklad.mockTelegram', 'manual')` зупиняє автоматичні відповіді
+  викладача (`handlers/admin-daily/telegram-sim.ts`; подробиці — `docs/modules/web-mocks.md`).
 - Консоль браузера: `window.__rozkladMocks.emit('change.updated', dto)` шле подію SSE усім відкритим вкладкам
   адмінки чи кабінету, `window.__rozkladMocks.reset()` повертає сховища до початкових даних.
 
@@ -38,8 +41,9 @@ src/mocks/
 ├── events.ts      потік SSE і emitServerEvent
 ├── ids.ts         mockId(kind, key) — детермінований UUID
 ├── plan.ts        план годин за тижнями теорії групи (як core LoadPlan) і тижні теорії для обліку
-├── handlers/      одна область — один файл: meta.ts (meta, search), events.ts (SSE)
-└── fixtures/      базові дані: catalog, calendar, timetable, schedule (генератор)
+├── features.ts    Telegram типово вимкнений (setMockTelegram, sessionStorage rozklad.mockBot=on)
+├── handlers/      одна область — один файл (meta, public, me, admin-daily/, timetable, generation, …)
+└── fixtures/      базові дані: catalog, calendar, timetable, schedule (генератор), lesson-options, open-change
 ```
 
 ## Як додати обробники своєї області
@@ -69,6 +73,9 @@ const seed = (): AbsenceDto[] => [
     comment: null,
     source: 'ADMIN',
     status: 'ACTIVE',
+    createdBy: null,
+    createdAt: '2026-11-11T08:00:00Z',
+    version: 0,
   },
 ];
 const absences = createMockCollection<AbsenceDto>('Відсутність', seed);
@@ -93,7 +100,9 @@ export const handlers = [
       comment: body.comment ?? null,
       source: 'ADMIN',
       status: 'ACTIVE',
+      createdBy: null,
       createdAt: new Date().toISOString(),
+      version: 0,
     });
     emitServerEvent('absence.created', absence);
     return HttpResponse.json(absence, { status: 201 });
@@ -163,10 +172,6 @@ export const handlers = [
 
 ## Що вже змоковано
 
-| Ендпоінт | Файл |
-|---|---|
-| `GET /api/public/meta` | `handlers/meta.ts` (київський час, поточна й наступна пара, `publicHistoryFrom`) |
-| `GET /api/public/search?q=&limit=` | `handlers/meta.ts` (нечіткий пошук з `lib/search`, `limit` 1–50) |
-| `GET /api/events/stream` | `handlers/events.ts` (відкритий потік, `ping` кожні 25 с) |
-
-Решта ендпоінтів — справа агентів сторінок: кожен додає свій `handlers/<область>.ts`.
+Кожна область `docs/CONTRACTS.md` має свій `handlers/<область>.ts` (див. теку): `meta.ts` — meta й пошук,
+`events.ts` — потік SSE (`ping` кожні 25 с), `public.ts`, `me.ts`, `admin-daily/`, `timetable.ts`, `generation.ts`,
+`import.ts`, `calendar.ts`, `access.ts`, `email.ts`, `settings.ts`, `telegram.ts` тощо.

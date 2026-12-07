@@ -79,6 +79,7 @@ public final class OrderRowComposer {
                         change.toDiscipline(), change.toTeacher(), change.room()));
                 case ROOM_CHANGE -> rooms.add(Draft.of(change, change.pairFrom(), change.pairTo(),
                         OrderRowType.ROOM_CHANGE, null, null, null, null, null, change.room()));
+                default -> throw new IllegalStateException("No order row for " + change.kind());
             }
         }
         return new Rows(finish(main), finish(rooms));

@@ -79,7 +79,7 @@ export function DepartmentFormDialog({ item, open, onOpenChange }: DialogProps<C
         <Field label="Назва" required error={errors.name?.message}>
           <Input {...form.register('name')} autoComplete="off" autoFocus={!item} placeholder="Компʼютерне відділення" />
         </Field>
-        <Field label="Скорочення" error={errors.shortName?.message} hint="Необовʼязково">
+        <Field label="Коротка назва" error={errors.shortName?.message} hint="Необовʼязково">
           <Input {...form.register('shortName')} autoComplete="off" />
         </Field>
       </form>

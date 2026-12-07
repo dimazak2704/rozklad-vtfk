@@ -54,6 +54,10 @@ describe('тижні семестру', () => {
     // друга кнопка тижня — у сітці для широкого екрана (перша — у списку для телефона, без підказки)
     const gridWeek = screen.getAllByRole('button', { name: /^2 тиждень.*Меню тижня/ })[1] as HTMLElement;
     act(() => gridWeek.focus());
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('2 тиждень, 7–11 вересня: знаменник.');
+    const tip = await screen.findByRole('tooltip');
+    expect(tip).toHaveTextContent('2 тиждень, 7–11 вересня: знаменник.');
+    // кнопка відкриває меню, а не міняє парність одразу — підказка так і каже
+    expect(tip).toHaveTextContent('Парність за чергуванням');
+    expect(tip).toHaveTextContent('Меню тижня: змінити парність');
   });
 });

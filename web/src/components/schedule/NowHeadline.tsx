@@ -100,7 +100,10 @@ export function Headline({ status, afterDay, compact }: { status: PairStatus; af
   }
 }
 
-/** Що далі — реченням, а не вісьмома часами: «Далі перерва 20 хв, 5 пара о 13:30». */
+/**
+ * Що далі — реченням, а не вісьмома часами: «Далі перерва 20 хв, 5 пара о 13:30». У перерві заголовок уже каже
+ * «до 4-ї пари», а смуга — о котрій вона почнеться, тож речення додає лише нове: «Пара триватиме до 13:10».
+ */
 export function NextSentence({ status }: { status: PairStatus }) {
   if (status.kind === 'in-pair') {
     if (!status.next) return <>Це остання пара сьогодні</>;
@@ -117,9 +120,7 @@ export function NextSentence({ status }: { status: PairStatus }) {
   if (status.kind === 'break') {
     return (
       <>
-        Почнеться о{'\u00a0'}
-        <span className="font-[650] text-primary figures">{status.next.startsAt}</span>, до{'\u00a0'}
-        <span className="figures">{status.next.endsAt}</span>
+        Пара триватиме до <span className="font-[650] whitespace-nowrap text-primary figures">{status.next.endsAt}</span>
       </>
     );
   }

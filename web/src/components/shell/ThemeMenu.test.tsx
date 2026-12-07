@@ -9,7 +9,7 @@ afterEach(() => {
 });
 
 describe('ThemeMenu у підвалі: меню вантажиться на першу взаємодію', () => {
-  it('до натискання — звичайна кнопка; Enter відкриває меню, вибір теми запамʼятовується', async () => {
+  it('до натискання — звичайна кнопка; Enter відкриває меню, вибір теми запамʼятовується', { timeout: 10_000 }, async () => {
     const user = userEvent.setup();
     render(<ThemeMenu />);
     const button = screen.getByRole('button', { name: 'Тема: як у системі' });
@@ -18,7 +18,8 @@ describe('ThemeMenu у підвалі: меню вантажиться на пе
 
     button.focus();
     await user.keyboard('{Enter}');
-    expect(await screen.findByRole('menu')).toBeInTheDocument();
+    // частина коду вантажиться ліниво: під паралельним прогоном усього набору 1 с (типове) буває замало
+    expect(await screen.findByRole('menu', {}, { timeout: 5000 })).toBeInTheDocument();
     await user.click(screen.getByRole('menuitemradio', { name: 'Темна' }));
 
     expect(useThemeStore.getState().preference).toBe('dark');

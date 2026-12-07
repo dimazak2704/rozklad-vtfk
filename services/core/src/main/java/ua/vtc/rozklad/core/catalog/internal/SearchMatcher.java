@@ -28,7 +28,7 @@ final class SearchMatcher {
 
     private static final Pattern SEPARATORS = Pattern.compile("[\\s.\\-_,()/]+");
     private static final Pattern DIGITS = Pattern.compile("\\d+");
-    private static final Pattern LAYOUT_CHARS = Pattern.compile(".*[a-z;'\\[\\],.`].*");
+    private static final Pattern LAYOUT_CHARS = Pattern.compile("[a-z;'\\[\\],.`]");
 
     private SearchMatcher() {
     }
@@ -43,7 +43,7 @@ final class SearchMatcher {
         List<String> groupCodes = GroupCodes.variants(query);
         groupCodes.forEach(code -> variants.add(CatalogText.normalize(code)));
         if (!normalized.isEmpty() && !CatalogText.containsCyrillic(normalized)
-                && LAYOUT_CHARS.matcher(normalized).matches() && groupCodes.isEmpty()) {
+                && LAYOUT_CHARS.matcher(normalized).find() && groupCodes.isEmpty()) {
             variants.add(CatalogText.normalize(CatalogText.fromEnglishLayout(query)));
         }
         return List.copyOf(variants);

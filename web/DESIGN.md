@@ -45,7 +45,7 @@ colors:
   focus: "oklch(56% 0.14 248)"
   focus-dark: "oklch(76% 0.12 244)"
   track-past: "oklch(78% 0.012 250)"
-  track-past-dark: "oklch(40% 0.014 256)"
+  track-past-dark: "oklch(50% 0.014 256)"
   track-future: "oklch(90% 0.01 247)"
   track-future-dark: "oklch(30% 0.014 256)"
   change-text: "oklch(51% 0.11 62)"
@@ -337,7 +337,8 @@ and dark mode as blue-black, not grey. Hex values are given for `<meta name="the
 | `stroke-now` / `fill-now` | `63.5% 0.125 244` | `74% 0.12 243` | now-line in the week grid, live dot |
 | `fill-brand` | `65.3% 0.126 244` (= VTC `#4297D7`) | `74% 0.12 243` | logo mark only, never text |
 | `outline-focus` | `56% 0.14 248` | `76% 0.12 244` | 2 px focus ring |
-| `fill-track-past` / `fill-track-future` | `78% 0.012 250` / `90% 0.01 247` | `40% 0.014 256` / `30% 0.014 256` | day-track segments |
+| `fill-track-past` / `fill-track-future` | `78% 0.012 250` / `90% 0.01 247` | `50% 0.014 256` / `30% 0.014 256` | day-track and hours-bar segments (dark: ≥ 2:1 between them) |
+| `fill-week-alt` | `96.7% 0.006 247` | `27% 0.014 256` | denominator week columns on the semester chart (dark: lighter than the surface) |
 | `bg-danger` | `55% 0.2 27` | `55% 0.2 27` | destructive confirm only |
 | scrim | `23.5% 0.02 258 / 0.40` | `8% 0.01 258 / 0.62` | behind dialogs and sheets |
 
@@ -675,21 +676,29 @@ gets an equivalent `focus-visible` state.
 3. **Optional one line** if a remembered group (`favorites.lastViewed`) has a lesson now:
    «У 4КІ1 зараз Прогр., ауд. 301, Стець» (caption, secondary, with the group code as a link).
 4. **Day track:** three stacked rows on one CSS grid with **identical column definitions**:
-   - **Pill row (20 px):** only the now pill («12:32», `meta` 600, accent fill and on-accent text,
-     `rounded-full`).
-     - It is positioned *inside the current pair's column* at `left: clamp(0, x − w/2, colWidth − w)`,
-       so it can never leave its column.
-     - During a break it sits in the gap column.
+   - **Now layer (pill row + bar row, full track width):** the now pill «зараз 12:32» (`meta` 600,
+     accent fill and on-accent text, `rounded-full`, 92 px) and a 2 px accent stem down through the bar.
+     - x is the exact minute along the track: columns are equal `1fr` and gaps fixed, so
+       `x = (100% − all gaps) × (i + elapsed) / n + gaps before` (`nowPosition`). In a break x lies
+       inside the gap at the elapsed fraction of the break.
+     - The stem sits at x. The pill sits at `clamp(0, x − w/2, 100% − w)` of the *whole track*, so it is
+       never clipped (an 8 px gap column cannot hold it) and never leaves the track.
+     - Only transforms move (1 s linear, off with reduced motion). No pill before the first pair.
    - **Bar row (8 px):** one rounded-full segment per pair.
      - Past: `fill-track-past`.
      - Current: a `bg-selected` track with an accent fill growing to the elapsed fraction.
      - Future: `fill-track-future`.
      - All pairs are equal width. The gaps are 8 px, and a long break (≥ 20 min) gets a 20 px gap.
        That keeps rhythm without a time axis.
-   - **Label row (16 px):** **at most two labels**, both start-aligned in their *own* column: the
-     current pair («12:10–13:10», accent, `figures`) and the next pair («13:30», muted).
+   - **Label rows:** every bar has its pair number under it (muted `figures`), so no hover is needed to
+     know which bar is which. Start-aligned in the bar's *own* column:
+     - the focus pair — the current one, or in a break and before the day the one about to start —
+       reads «4 пара» and «12:10–13:10» under it, accent 600;
+     - during a pair, the next one reads «5 пара» and «13:30», secondary.
      - A label never spans into a neighbouring column (`min-width: 0; overflow: clip`).
      - No end-aligned labels.
+     - When a column is too narrow for the time, the times go into one row under the track:
+       «4 пара · 12:10–13:10» left, «далі 5 пара о 13:30» right.
 
    This makes a collision impossible: one label per column, and columns are at least
    (1216 − 80) / 8 ≈ 140 px at 1440 and at least 80 px at 768.
@@ -701,7 +710,7 @@ gets an equivalent `focus-visible` state.
 | State | Headline | Sentence |
 |---|---|---|
 | before the day | «Перша пара о 08:30» + «за 25 хв» | — |
-| break | «Перерва» + «9» «хв до 5 пари»; the gap between segments lights in accent | — |
+| break | «Перерва» + «9» «хв до 5 пари»; the gap between segments lights in accent | «Далі 5 пара, 13:30–14:30» |
 | after the day | «На сьогодні все» (display) | «Завтра перша о 09:40» + (group known) «ЕУ, ауд. 22»; the track is all past |
 | no classes | «Сьогодні пар немає» | next school day and its first time |
 | weekend or holiday | the period's name from the calendar («Канікули до 2 січня») | — |
@@ -710,7 +719,8 @@ gets an equivalent `focus-visible` state.
 - The hero comes **first**, before search.
 - The headline wraps: «4 пара» then «38 хв».
 - The track becomes **one progress bar for the current pair** with exactly two labels, start
-  (left) and end (right), in their own row.
+  (left) and end (right), in their own row. In a break the bar is the break: «12:00» left and
+  «4 пара о 12:10» right.
 - The sentence goes underneath.
 
 Component: rewrite `NowIndicator` variants `compact` and `inline` and the new `hero`. `strip` stays
@@ -808,8 +818,8 @@ groups changes by group and states each one in one sentence (for example «1 п�
 **Public header (≥ 1024):**
 - `bg-canvas` with a bottom hairline that appears only after the page scrolls (`border-separator`).
   **No navy band.**
-- Left: the monoline mark (ring plus spire, from `brand/vtc-logo-zoom.png`, redrawn at 1.5 px stroke
-  in `fill-brand`) and «Розклад ВТФК» (`ui` 700).
+- Left: the monoline mark (ring plus spire, redrawn from the college logo at 1.5 px stroke in
+  `fill-brand`; the source image is kept outside the repo) and «Розклад ВТФК» (`ui` 700).
 - Text links «Розклад · Заміни · Дзвінки». The active link uses primary ink with a 2 px accent
   underline 6 px below; the others are secondary.
 - Right:
@@ -844,14 +854,16 @@ groups changes by group and states each one in one sentence (for example «1 п�
   2. «Заміни»
   3. «Розпорядження»
   4. «Розклад»
-  5. A collapsible group «Планування»: Навантаження, Облік годин, Генерація, Імпорт, Календар, Довідники, Налаштування, Telegram (only with the bot). Its open state is remembered.
+  5. A collapsible group «Планування»: Навантаження, Облік годин, Генерація, Імпорт, Календар, Довідники.
+  6. A collapsible group «Система»: Налаштування, Сповіщення, Доступи, and Telegram only with the bot.
+  The open state of both groups is remembered.
 - Items are 36 px rows with a 16 px Lucide icon and `ui` text. The active item uses `bg-selected`
   and primary ink. No count badges, except one dot on «Заміни» when something needs a decision.
 - At 1024–1279 the sidebar collapses to a 64 px icon rail with tooltips.
 - The user block sits at the bottom.
 - The `AdminTopBar` keeps only the working-date switcher and the live status as a dot plus a word
   ("Онлайн" is not shown; only «Немає звʼязку» appears).
-- **Teacher cabinet:** the same shell, with Мій день and Мої відсутності.
+- **Teacher cabinet:** the same shell, with tabs Мій розклад · Відсутності · Побажання · Сповіщення.
 
 ---
 
@@ -908,14 +920,14 @@ busy pair, with the count as text only in the hover card.
    - **The recommended option is expanded** in a `bg-selected` block (`rounded-popover`, no side bar):
      - «Найкращий варіант» (meta, accent);
      - the title «СТП — Кренцін» (`title`);
-     - a 3-row `dl`: Аудиторія «14 залишається», У четвер веде «2 і 4 пари», Повідомлення «Telegram»;
+     - a 3-row `dl`: Аудиторія «14 залишається», У четвер веде «2 і 4 пари», Повідомлення «листом»;
      - **the only primary button** «Призначити».
    - Then sentence-case group headings «Теж підходить», «З нюансами» and «Крайній випадок» (`ui` 650,
      secondary, **no uppercase, no rank numbers**). These map to `OptionDto.band`.
    - Each other option is a title, one reason sentence (the backend's `OptionRanker` strings) and, if
      present, one warning line (a change-mark dot and change text). «Призначити» (secondary, compact)
      appears on hover, focus or selection, and always on touch.
-   - «Пари не буде» is a normal option with a cancel-text title: **no green bar and no tick** (a bug in).
+   - «Пари не буде» is a normal option with a cancel-text title: **no green bar and no tick**.
    - The column ends with the ghost link «Інший викладач…» and `⋯` (edit the absence, mark manually).
 
 **Calm day:** the whole workspace is replaced by one sentence, «На четвер ніхто не відсутній.»,
@@ -936,6 +948,14 @@ These rules come from the admin audit:
   about the data («Оновлено о 08:12»), never a description of the feature.
 - **Tool hierarchy:** daily tools (Сьогодні, Заміни, Розпорядження, Розклад) get the full header. Rare
   tools (Довідники, Налаштування) use `headline` with no hero and dense tables.
+- **Calendar semester graph** (`SemesterGantt`): rows «Увесь коледж», then courses (a disclosure
+  expands a course into its groups), columns are working days Mon–Fri. Bars sit by day, are lane-packed
+  per row, keep the effect tone (wash + 1 px border + word) and show the kind colour only as the
+  `KindSwatch` dot. A label shows only when it fits whole (full → kind name → code → dot); the full text
+  is in the hover card and the button name. Denominator weeks get the `bg-sunken` column wash (parity
+  stays readable under bars), college-wide days off a cancel `hatch`, a manual week a dashed outline,
+  and only today is blue: a 1.5 px `stroke-now` line and the «Сьогодні» pill. Past bars settle (lighter
+  wash, ink text). Below `lg` the same data is a week list starting at the current week.
 
 ### 10.5 Sign-in (`/login` and the page of the sign-in service, `/auth/login`)
 
@@ -944,10 +964,10 @@ These rules come from the admin audit:
 2. «Вхід до розкладу» (`headline`).
 3. «Для викладачів і диспетчерів. Студентам вхід не потрібен — розклад відкритий для всіх.» (body, secondary).
 4. **The primary button «Увійти через Google»**: full width, 48 px, accent fill in *both* themes
-   (one colour; this fixes the black/blue inconsistency in), with the Google G in a 20 px white
+   (one colour in both themes), with the Google G in a 20 px white
    circle on the left.
 5. The hint «Використовуйте корпоративну пошту коледжу.» (caption, muted). **No domain** until it is
-   confirmed; the «…@vtc.vn.ua» in was an assumption.
+   confirmed.
 6. A divider «або» and, right under it, the password form, always visible (no extra «Увійти з паролем»
    click; without Google the form stands alone):
    - Логін (label above), Пароль with a show/hide icon button;
@@ -968,23 +988,10 @@ Nothing else: no blue panel, no photo.
   (`color-mix(in oklab, text 22%, brand 12%)` light, `text 22%, brand 14%` dark).
 - It draws itself in once, each figure from its hidden start; the inner ring starts growing only when
   the spire's line reaches the point where it crosses it, so it branches off instead of appearing.
-- From 1.6 s, a light in `--color-now` runs in a 6.4 s linear cycle at constant speed. It is one
-  continuous stroke whose brightness fades smoothly from the head to the end of a tail of 3/4 of the
-  figure (`(1 − u)^1.5`), with a slightly wider head that tapers into it over 3.5 units: a true gradient
-  along the line, no separate dashes or steps. A dash only bounds the lit stretch; a CSS mask that moves
-  with the head sets the brightness (a conic gradient round each ring's centre; a linear gradient along
-  the chord of each of the spire's three curves, each curve on its own mask region split at the apex
-  bisector). The three copies sit in an isolated group and add up (`mix-blend-mode: plus-lighter`), and
-  each region is "the whole mark minus its neighbours", so the partial pixels on a region edge sum to
-  exactly one stroke: the light turns the apex without a seam at any zoom. Browsers without standard CSS
-  masks or `plus-lighter` show the static outline. It runs on the very paths the outline draws
-  (the same `<use>` targets), so it lies exactly on the lines. The ring and the spire start and end
-  off-screen: the light enters the ring from below, climbs the left side, goes over the top and leaves
-  past the right edge; when its head is back under the screen, it rises up the spire's left leg from the
-  hidden base, over the apex, down the right leg and back along the base. Where the left leg crosses the
-  inner ring (a true circle, centre and radius as in the small mark) the light forks: a second head runs
-  a full clockwise turn around the inner ring, the arc inside the spire included, back to the fork.
-  Then a pause of about 0.9 s.
+- From 1.6 s, a light in `--color-now` runs along the outline in one 6.4 s loop (a fading tail, a fork round
+  the inner ring, then a short pause). It lies exactly on the drawn lines; browsers without CSS masks or
+  `plus-lighter` show the static outline. The mechanics (masks, regions, timing) live in
+  `src/styles/auth-page.css`.
   This is the only decorative loop in the product.
 - The form column enters with a short stagger while the mark draws (§6, item 9).
 - The light fades to 40 % while the form has focus. With `prefers-reduced-motion` or forced colours it
@@ -1164,8 +1171,7 @@ their column, not the viewport.
 - Fade finished pairs today, and say what is next in a sentence.
 - Use hairlines and tone steps for structure; use shadows only for floating layers.
 - Follow the system theme, and test every screen in both themes and at 360 and 1440.
-- Keep the slop-check passing. Update its messages and comments from "трамвайний" to this
-  direction, and keep the `backdrop-blur` and gradient bans.
+- Keep the slop-check passing, including the `backdrop-blur` and gradient bans.
 
 **Don't:**
 - Use the navy header band, condensed type, route plates, departure-board rows or the tram vocabulary.
@@ -1216,7 +1222,7 @@ their column, not the viewport.
 | Undo instead of confirm | `notify.undo(message, { onUndo })` — 8 s with «Скасувати» |
 
 **Routes.** `parent` (route id) on every page that is not the top of its section; `nav.section` is
-`'Щодня' | 'Планування'`; `nav.sidebar: false` hides a page from the sidebar but keeps it in the palette;
+`'Щодня' | 'Планування' | 'Система'`; `nav.sidebar: false` hides a page from the sidebar but keeps it in the palette;
 `nav.sidebarLabel` and `nav.activePrefix` merge the five catalog pages into one «Довідники» item.
 
 ## 16. Open points

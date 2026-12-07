@@ -27,7 +27,7 @@ which the web app uses to hide the Telegram page, chat binding and bot links.
 
 | Package | What is there |
 |---|---|
-| `telegram` | `TelegramApi` port (the only Bot API surface the code uses), `OkHttpTelegramApi` adapter over telegrambots-client 10.3 (Jackson 2 lives only here), `UpdateMapper` (library `Update` → `BotUpdate`), `TelegramBotRunner` (start/stop, long polling or webhook, command menus), `PerChatExecutor`, `TelegramWebhookController`, `BotStatus`, `web/BotController` |
+| `telegram` | `TelegramApi` port (the only Bot API surface the code uses), `OkHttpTelegramApi` adapter over telegrambots-client (Jackson 2 lives only here), `UpdateMapper` (library `Update` → `BotUpdate`), `TelegramBotRunner` (start/stop, long polling or webhook, command menus), `PerChatExecutor`, `TelegramWebhookController`, `BotStatus`, `web/BotController` |
 | `bot` | conversation: `UpdateDispatcher` → `PrivateChats` / `GroupChats` / `CallbackRouter` / `InlineQueries`; flows `ScheduleViews`, `MyGroupFlow`, `SearchFlow`, `AbsenceFlow`, `SubstitutionReplyFlow`, `BindingFlow`; `BotReplies` (immediate answers), `DialogStore` (Redis), `ScheduleCards` (day card HTML), `ChatAccess` (who the bot talks to), `ChatAdmins` (is the author a chat admin, `getChatMember` cached 1 min in Redis) |
 | `binding` | `ChatBinding`, `BindingCode` (one-time codes, SHA-256 only), `ChatBindings`, `BindingCodes`, `BindingAttempts` (limit on wrong codes, Redis), `BindingCodeRequests`, `InactiveTeacherChats` (nightly offboarding), `web/BindingController` |
 | `delivery` | persistent queue `OutboundMessage` (= delivery log), `Outbox` (enqueue, idempotent), `DeliveryWorker` (claim → limit → send → record), `RetryPolicy`, `RedisRateLimiter` (Lua token buckets), `MessageSender`, `TestMessages`, `web/DeliveryController` |
@@ -41,7 +41,7 @@ which the web app uses to hide the Telegram page, chat binding and bot links.
 | `email` | the e-mail channel (§4a): `EmailKind` (kinds and defaults), `EmailNotices` (the only API other packages call: writes an intent), `EmailExpander` (intent → letters: recipients from core, settings, verified address, render, settle), `EmailWorker` (expand, then send: stale/obsolete, rate guard, transport, retry), `EmailRetryPolicy`, `EmailRateGuard` (Redis buckets + daily cap), `EmailRelevance` (port; `substitution.SubstitutionMailRelevance`), `MailTransport` → `SmtpMailTransport` / `DisabledMailTransport`, `MailTexts` + `MailTemplates` (`resources/mail/letter.html`, `letter.txt`), `MailLinks`, `MailHeaders`, `MailAddresses` (mask, parse, verification policy), `EmailRecipients` (core + Redis cache), `EmailPreferences`, `EmailSettings`, `EmailHousekeeping`, `MailChannel`; `web/EmailPreferencesController`, `web/EmailAdminController`; config `MailChannelProperties`, `MailConfig`, `MailSafetyGuard` |
 | `shared` | `ChatIds`, `Ids`, `PageResponse`, `TokenBuckets` (the Lua token-bucket script of Telegram and e-mail) |
 
-Tables (Flyway `V2`–`V7`): `chat_binding`, `binding_code`, `outbound_message`, `published_order`,
+Tables (Flyway `V1`–`V9`): `chat_binding` (`V8`: `telegram_account`), `binding_code`, `outbound_message`, `published_order`,
 `substitution_request` (`V6`: `no_telegram_at`, `admin_warned_at`; `V7`: `mode`, `teacher_answer`, `change_kind`,
 `original_discipline_name`, `reason_code`, purpose `SUBSTITUTION_NOTICE`), `substitution_message` (+ `processed_event`
 from `V1`). `V9`: `email_notice` (intents), `email_message` (letters = the letter log), `email_preference`.
@@ -54,7 +54,7 @@ from `V1`). `V9`: `email_notice` (intents), `email_message` (letters = the lette
 | `GET /api/notify/bindings` | ADMIN | `[{id, type, chatId (masked «-•••7890»), title, groupId, teacherId, createdAt}]` **+ `groupCode`, `digestEnabled`, `telegramAccount`** (TEACHER: «Ім’я (@nick)» of the account that redeemed the code; `null` for other types and for chats linked before 14.11.2026) |
 | `DELETE /api/notify/bindings/{id}` | ADMIN | 204 / 404 |
 | `PATCH /api/notify/bindings/{id}` `{digestEnabled}` | ADMIN | **round 7.** 200 `BindingDto`; morning schedule of a GROUP_CHAT or SUBSCRIBER; 422 `digest-not-supported` (TEACHER, ADMIN_CHAT), 404, 400 `errors[digestEnabled]`, 409 `TELEGRAM_DISABLED` (bot off). The web Telegram page shows it as the switch «Ранковий розклад о 7:30». |
-| `POST /api/notify/bindings/codes` `{type, groupId?, teacherId?}` | ADMIN; TEACHER only `TEACHER` for himself | 200 `{code, deepLink, expiresAt}` **+ `type`, `label`, `groupLink`, `command`**. Code `K7QX-M2PA` (8 chars, no 0/O/1/I), deep link `https://t.me/scheduler_vtfk_bot?start=K7QXM2PA`; for GROUP_CHAT/ADMIN_CHAT also `?startgroup=` and `/bind K7QX-M2PA`. Errors: 400 `errors[groupId|teacherId|type]`, 404 unknown group/teacher, 403 teacher for someone else, 422 `teacher-not-linked`, 503 core down, 409 `TELEGRAM_DISABLED` while the bot is off (checked first). A teacher is resolved from his own token (`GET /api/me` on core), never from the body. |
+| `POST /api/notify/bindings/codes` `{type, groupId?, teacherId?}` | ADMIN; TEACHER only `TEACHER` for himself | 200 `{code, deepLink, expiresAt}` **+ `type`, `label`, `groupLink`, `command`**. Code `K7QX-M2PA` (8 chars, no 0/O/1/I), deep link `https://t.me/scheduler_vtfk_bot?start=K7QXM2PA`; for GROUP_CHAT/ADMIN_CHAT also `?startgroup=` and `/bind K7QX-M2PA`. Errors: 400 `errors[groupId\|teacherId\|type]`, 404 unknown group/teacher, 403 teacher for someone else, 422 `teacher-not-linked`, 503 core down, 409 `TELEGRAM_DISABLED` while the bot is off (checked first). A teacher is resolved from his own token (`GET /api/me` on core), never from the body. |
 | `GET /api/notify/bindings/me` | TEACHER, ADMIN with a linked teacher | `{teacherId, teacherName, bound, binding?, botUsername, botLink}`: the caller's own TEACHER binding (with `telegramAccount`); teacher from `GET /api/me` on core; 422 `teacher-not-linked` |
 | `DELETE /api/notify/bindings/me` | TEACHER, ADMIN with a linked teacher | 204 (also when nothing is bound): the caller unlinks his own TEACHER chat, for example an account he does not recognise; 422 `teacher-not-linked` |
 | `GET /api/notify/deliveries?orderId&status&page&size` | ADMIN | page `{items,page,size,total}` of `{id, orderId, chatId (masked), chatTitle, bindingType, purpose, kind, status QUEUED/RETRYING/SENT/FAILED, attempts, error, createdAt, sentAt, nextAttemptAt}`; newest first; size ≤ 200 |
@@ -486,6 +486,7 @@ is rendered once per order no matter how many chats receive it.
 | `TELEGRAM_ENABLED` | `false` | the bot is switched on (property `app.telegram.enabled`); off ⇒ no bot, nothing queued for Telegram, binding writes 409 (coursework). core reads the same variable (`app.features.telegram`) |
 | `TELEGRAM_BOT_TOKEN` | empty | needed when `TELEGRAM_ENABLED=true`: switched on without it the service does not start (core would show the bot to the web from the switch alone); off, the token is ignored |
 | `TELEGRAM_OWNER_CHAT_ID` | empty | test messages; registered as ADMIN_CHAT |
+| `TELEGRAM_BOT_USERNAME` | `scheduler_vtfk_bot` | bot username for links |
 | `TELEGRAM_MODE` | `POLLING` | `WEBHOOK` + `TELEGRAM_WEBHOOK_URL` + `TELEGRAM_WEBHOOK_SECRET`; WEBHOOK without URL = send-only |
 | `TELEGRAM_ACCESS` | `BOUND_ONLY` | `OPEN` for a public bot |
 | `SOFFICE_PATH` | empty (host) / `/usr/bin/soffice` (image) | LibreOffice |
@@ -579,30 +580,15 @@ Only ONE instance may long-poll a token (Telegram answers 409 to a second one); 
 * `GET /api/notify/bot.connected` is true only if `getMe` works **and** updates are received.
 * Links to the SPA are added only for public hosts (Telegram does not accept `localhost` links).
 
-## 10. Contract clarifications (to copy into docs/CHANGELOG-CONTRACTS.md)
+## 10. Contract clarifications
 
-| Area | Decision | Why |
-|---|---|---|
-| `POST /api/notify/bindings/codes` | 200 (not 201): codes are not addressable resources. Adds `type`, `label`, `groupLink` (`?startgroup=`), `command` (`/bind …`). TEACHER role: teacher taken from `GET /api/me` with the caller's token; 422 `teacher-not-linked`. | Admins need the group-chat way to bind; ownership must not trust the body. |
-| `GET /api/notify/bindings` | adds `groupCode`, `digestEnabled`; `chatId` masked `-•••7890` | Readable list without exposing chat ids. |
-| `GET /api/notify/bot` | adds `problem` (Ukrainian reason when `connected=false`) | Admin sees why the bot is down. |
-| `GET /api/notify/deliveries` | paged `{items,page,size,total}`; item `{id, orderId, chatId, chatTitle, bindingType, purpose, kind, status, attempts, error, createdAt, sentAt, nextAttemptAt}`; statuses `QUEUED/RETRYING/SENT/FAILED` | The contract only says «delivery log»; matches the SPA's inferred `DeliveryDto` plus extras. |
-| `POST /api/notify/test` | 200 with the delivery; 503/422/502 | Synchronous: the admin wants to see the result. |
-| `GET /api/documents/orders/{id}.{fmt}` | only orders received via `order.published`; ETag + 5 min cache; unknown format → 404; visitors only within core's public history window (14.11.2026, see CHANGELOG-CONTRACTS) | Drafts are never public; core offers no public order payload. |
-| `order.published` to group chats (14.11.2026) | an order dated before core's `publicHistoryFrom` skips group chats (teacher and admin chats keep theirs); core unreachable → sent as before | Group chats are visitors (owner rule): a push must not show what the same chat cannot open in the bot or on the site. |
-| `POST …/render` | `format` default `pdf`; invalid → 400 `errors[format]` | — |
-| Webhook | `POST /api/notify/telegram/webhook` 404 unless WEBHOOK mode | Reserved path from the foundation. |
-| `GET …/{id}.png` | cropped to the content, not an A4 page (08.11.2026) | Readable on a phone; PDF/DOCX stay A4. |
-| core `GET /api/public/meta` | reads the additive `nextStudyDay` (08.11.2026); an older core without it only loses the «Завтра — …» line | Parity of the next study day comes from core. |
-| `PATCH /api/notify/bindings/{id}` (round 7) | `{digestEnabled}` → 200 `BindingDto`; 422 `digest-not-supported` for TEACHER/ADMIN_CHAT | The dispatcher switches the morning schedule of a chat without Telegram rights. |
-| `substitution.details-changed` (12.11.2026) | consumed: info-only update of a confirmed CONFIRM request; a `confirmation-requested` (CONFIRM) for a request held as CONFIRMED/APPLIED never reopens it (see CHANGELOG «Info-only update of a confirmed request») | The teacher learns the new room without being asked to confirm twice. |
-| Group chats (round 7) | new GROUP_CHAT bindings start with `digestEnabled = false`; `/rozklad_on`, `/rozklad_off` (chat admins), `/status`; the digest includes GROUP_CHAT | Owner: changes after publication always, the morning schedule only if the group wants it. |
+Recorded in `docs/CHANGELOG-CONTRACTS.md` («Notification», and the dated sections after it).
 
 ## 11. How to run and test
 
 ```bash
 source scripts/env.sh
-mvn -q -pl services/notification -am verify          # 83 unit tests + 108 Testcontainers ITs (all green, 08.11.2026)
+mvn -q -pl services/notification -am verify          # unit + Testcontainers ITs
 ```
 
 * Unit (`*Test`): DOCX of order №35 (header, merged cells, every row type, subgroups, notes, signature —
@@ -610,15 +596,15 @@ mvn -q -pl services/notification -am verify          # 83 unit tests + 108 Testc
   row selection/teacher matching, texts, command/menu parsing, AI validation and the calendar, the OkHttp
   adapter against a fake Bot API (429, migration, not modified, network, token never in messages),
   `Update` JSON mapping.
-* E-mail: `MailTemplatesTest` (every kind: subject, HTML and text, escaping, links, footer), `MailAddressesTest`
+* E-mail: `MailTemplatesTest` (every kind: subject, HTML and text, wording and tones, the card, escaping, links,
+  footer), `MailAddressesTest`
   (mask, strict parsing, header cleaning, verification policy), `EmailChannelRulesTest` (defaults, preferences,
   retry policy, the development-stand guard, sender checks); `EmailFlowIT` (every hook end to end with
   `FakeMailTransport`: settle and replacement, relevance, settings, unverified/missing address logged without it,
   core down → retry, duplicate event → one letter, SMTP retry and refusal, dispatcher letters, opt-in kinds, the
   security letter), `EmailPreferencesApiIT` (the REST API), `EmailRateGuardIT` (Redis limits), `SmtpMailTransportIT`
   (Mailpit in Docker: multipart/alternative, the inline logo, UTF-8 subject, headers, no header injection, 5xx vs.
-  unreachable), `SmtpMailStructureTest` (the MIME tree without a server), `MailTemplatesTest` (wording, tones, the
-  card, escaping), `MailPreviewTest` (every kind renders; `-Dmail.preview.dir=<dir>` writes them out for a look in a
+  unreachable), `SmtpMailStructureTest` (the MIME tree without a server), `MailPreviewTest` (every kind renders; `-Dmail.preview.dir=<dir>` writes them out for a look in a
   browser).
   Every other IT runs with the channel on as well, so the Telegram path is checked with the e-mail hooks in place.
 * Integration (`*IT`, one shared context, Postgres/RabbitMQ/Redis in Docker, `FakeTelegramClient`, fake core/importer,
@@ -650,9 +636,8 @@ image and rasterized by `PdfPngRenderer`; the PNG matches the layout of `seed/or
 
 ## 12. Known gaps
 
-* Not tested end-to-end against a running core/importer (their endpoints were being built in parallel);
-  DTOs follow CONTRACTS §1/§3/§4/§5 and ignore unknown fields. `LessonView.original` members are read both
-  as refs and as text.
+* DTOs of core/importer follow CONTRACTS §1/§3/§4/§5 and ignore unknown fields; `LessonView.original` members
+  are read both as refs and as text.
 * Teacher rows of an order are matched by name; a row with a surname only and two teachers of that surname
   would go to both.
 * Orders longer than 5 pages have no PNG (PDF/DOCX only); such orders are distributed without the picture
@@ -662,16 +647,15 @@ image and rasterized by `PdfPngRenderer`; the PNG matches the layout of `seed/or
 * Inline mode must be enabled in @BotFather; the bot cannot do it itself.
 * docker compose passes `../.env` to the container: an empty `SOFFICE_PATH=` copied from `.env.example`
   overrides the image's `/usr/bin/soffice` and disables PDF/PNG. Leave the key out of `.env` for compose.
-* With the real token in `.env`, `docker compose --profile app up` starts long polling — stop any other
-  polling instance (host run, another clone) first.
+* With `TELEGRAM_ENABLED=true` (`dev-stack.sh up --telegram`) and the real token, the stand starts long
+  polling — stop any other polling instance (host run, another clone) first.
 * The bells footer is the bell profile name stored in core. The repository's reference data says «2 зміни,
   60 хв»; the live bot showed «2 змін», so that profile was renamed in the running database. The bot now agrees
   «N зміна/зміни/змін» when it displays the name; the stored name itself is fixed in the web panel (calendar →
   bell profiles), not by notification.
 * «One warning per teacher and date» means a second change of the same teacher on the same date, created after
   the warning, is not announced in Telegram again; the dispatcher sees it as pending in the web panel.
-* E-mail: accounts created by an invite have no address, so they get no letters until «Доступи» can add one
-  (core + auth, later). «Generation finished» goes to every dispatcher who keeps it on, not only to whoever
+* E-mail: «Generation finished» goes to every dispatcher who keeps it on, not only to whoever
   started the job (the requester is not in `generation.completed`). A job failed by core's watchdog publishes no
   `generation.completed`: no Telegram message and no letter. Import results have no event yet, so there is no
   «import finished» letter. Bounces are not parsed (they reach the `MAIL_FROM` mailbox). A letter is sent at least

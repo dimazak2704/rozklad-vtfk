@@ -1,7 +1,7 @@
 import { ChevronDown, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation, useMatch } from 'react-router';
-import { navFor, routeAvailable, type AppRoute, type NavMeta } from '@/app/routes';
+import { navFor, routeAvailable, type AppRoute, type NavMeta, type NavSection } from '@/app/routes';
 import { useRouteFeatures } from '@/app/useRouteFeatures';
 import { cn } from '@/lib/cn';
 import { IconButton } from '../ui/IconButton';
@@ -27,11 +27,15 @@ interface AdminSidebarProps {
   className?: string;
 }
 
-const PLANNING_KEY = 'rozklad.sidebar.planning';
+/** Групи, що згортаються: стан кожної запамʼятовується окремо. */
+const GROUPS: ReadonlyArray<{ section: Exclude<NavSection, 'Щодня'>; id: string; storageKey: string }> = [
+  { section: 'Планування', id: 'sidebar-planning', storageKey: 'rozklad.sidebar.planning' },
+  { section: 'Система', id: 'sidebar-system', storageKey: 'rozklad.sidebar.system' },
+];
 
-function readPlanningOpen(): boolean {
+function readOpen(storageKey: string): boolean {
   try {
-    return localStorage.getItem(PLANNING_KEY) !== 'closed';
+    return localStorage.getItem(storageKey) !== 'closed';
   } catch {
     return true;
   }
@@ -100,32 +104,98 @@ function NavItem({
 }
 
 /**
- * Бічна панель диспетчера на полотні, відділена тонкою лінією: щоденні інструменти («Сьогодні, Заміни,
- * Розпорядження, Розклад») і група «Планування», що згортається (стан запамʼятовується). Вибраний пункт —
- * тонування й вага, без лічильників; лише крапка біля «Замін», коли щось чекає рішення. Унизу — користувач.
+ * Група пунктів, що згортається («Планування», «Система»). Поточна сторінка всередині — група відкрита завжди,
+ * щоб людина бачила, де вона. У згорнутій рейці замість заголовка — тонка лінія.
  */
-export function AdminSidebar({ collapsed, onToggleCollapsed, onNavigate, counts, showUser = false, className }: AdminSidebarProps) {
-  const features = useRouteFeatures();
-  const items = navFor('admin').filter((item) => item.nav.sidebar !== false && routeAvailable(item, features));
-  const daily = items.filter((item) => item.nav.section !== 'Планування');
-  const planning = items.filter((item) => item.nav.section === 'Планування');
+function SidebarGroup({
+  title,
+  id,
+  storageKey,
+  items,
+  collapsed,
+  counts,
+  onNavigate,
+}: {
+  title: string;
+  id: string;
+  storageKey: string;
+  items: readonly Item[];
+  collapsed: boolean;
+  counts?: Readonly<Record<string, SidebarCount | undefined>>;
+  onNavigate?: () => void;
+}) {
   const { pathname } = useLocation();
-  const [planningOpen, setPlanningOpen] = useState(readPlanningOpen);
-  // поточна сторінка всередині групи — групу видно завжди, щоб людина бачила, де вона
-  const planningActive = planning.some((item) =>
+  const [open, setOpen] = useState(() => readOpen(storageKey));
+  const active = items.some((item) =>
     item.nav.activePrefix ? pathname.startsWith(item.nav.activePrefix) : pathname.startsWith(item.path),
   );
-  const showPlanning = collapsed || planningOpen || planningActive;
+  const shown = collapsed || open || active;
 
-  const togglePlanning = () => {
-    const next = !planningOpen;
-    setPlanningOpen(next);
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
     try {
-      localStorage.setItem(PLANNING_KEY, next ? 'open' : 'closed');
+      localStorage.setItem(storageKey, next ? 'open' : 'closed');
     } catch {
       /* приватний режим: просто не запамʼятовуємо */
     }
   };
+
+  if (items.length === 0) return null;
+  return (
+    <div className="mt-5">
+      {collapsed ? (
+        <div aria-hidden="true" className="mx-2 mb-3 h-px bg-[var(--border-color-separator)]" />
+      ) : (
+        <button
+          type="button"
+          aria-expanded={shown}
+          aria-controls={id}
+          // не `disabled`: кнопка лишається в порядку Tab, а читач екрана чує, чому групу не згорнути
+          aria-disabled={active || undefined}
+          aria-describedby={active ? `${id}-why` : undefined}
+          onClick={active ? undefined : toggle}
+          className={cn(
+            'flex h-8 w-full items-center gap-2 rounded-control px-3 text-caption font-[650] text-muted transition-colors duration-150',
+            'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus',
+            'pointer-coarse:h-11',
+            active ? 'cursor-default' : 'hover:text-primary',
+          )}
+        >
+          {title}
+          {!active ? (
+            <ChevronDown aria-hidden="true" className={cn('ms-auto size-4 transition-transform duration-200', !shown && '-rotate-90 rtl:rotate-90')} />
+          ) : null}
+        </button>
+      )}
+      {/* опис для aria-describedby: прихований, але читач екрана його бере; у назву кнопки не входить */}
+      {!collapsed && active ? (
+        <span id={`${id}-why`} hidden>
+          містить відкриту сторінку
+        </span>
+      ) : null}
+      {shown ? (
+        <ul id={id} className="mt-0.5 flex flex-col gap-0.5">
+          {items.map((item) => (
+            <NavItem key={item.id} item={item} collapsed={collapsed} count={counts?.[item.id]} onNavigate={onNavigate} />
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Бічна панель диспетчера на полотні, відділена тонкою лінією: щоденні інструменти («Сьогодні, Заміни,
+ * Розпорядження, Розклад»), далі групи, що згортаються (стан запамʼятовується): «Планування» (навантаження,
+ * календар, довідники) і «Система» (налаштування, сповіщення, доступи). Вибраний пункт — тонування й вага,
+ * без лічильників; лише крапка біля «Замін», коли щось чекає рішення. Унизу — користувач.
+ */
+export function AdminSidebar({ collapsed, onToggleCollapsed, onNavigate, counts, showUser = false, className }: AdminSidebarProps) {
+  const features = useRouteFeatures();
+  const items = navFor('admin').filter((item) => item.nav.sidebar !== false && routeAvailable(item, features));
+  const grouped = new Set<NavSection | undefined>(GROUPS.map((group) => group.section));
+  const daily = items.filter((item) => !grouped.has(item.nav.section));
 
   return (
     <div className={cn('flex h-full flex-col border-e border-separator bg-canvas text-primary', className)}>
@@ -147,41 +217,18 @@ export function AdminSidebar({ collapsed, onToggleCollapsed, onNavigate, counts,
             <NavItem key={item.id} item={item} collapsed={collapsed} count={counts?.[item.id]} onNavigate={onNavigate} />
           ))}
         </ul>
-        {planning.length > 0 ? (
-          <div className="mt-5">
-            {collapsed ? (
-              <div aria-hidden="true" className="mx-2 mb-3 h-px bg-[var(--border-color-separator)]" />
-            ) : (
-              <button
-                type="button"
-                aria-expanded={showPlanning}
-                aria-controls="sidebar-planning"
-                disabled={planningActive}
-                onClick={togglePlanning}
-                className={cn(
-                  'flex h-8 w-full items-center gap-2 rounded-control px-3 text-caption font-[650] text-muted transition-colors duration-150',
-                  'enabled:hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus',
-                  'pointer-coarse:h-11 disabled:cursor-default',
-                )}
-              >
-                Планування
-                {!planningActive ? (
-                  <ChevronDown
-                    aria-hidden="true"
-                    className={cn('ms-auto size-4 transition-transform duration-200', !showPlanning && '-rotate-90 rtl:rotate-90')}
-                  />
-                ) : null}
-              </button>
-            )}
-            {showPlanning ? (
-              <ul id="sidebar-planning" className="mt-0.5 flex flex-col gap-0.5">
-                {planning.map((item) => (
-                  <NavItem key={item.id} item={item} collapsed={collapsed} count={counts?.[item.id]} onNavigate={onNavigate} />
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        ) : null}
+        {GROUPS.map((group) => (
+          <SidebarGroup
+            key={group.section}
+            title={group.section}
+            id={group.id}
+            storageKey={group.storageKey}
+            items={items.filter((item) => item.nav.section === group.section)}
+            collapsed={collapsed}
+            counts={counts}
+            onNavigate={onNavigate}
+          />
+        ))}
       </nav>
       {showUser || (collapsed && onToggleCollapsed) ? (
         <div className={cn('flex shrink-0 items-center gap-2 border-t border-separator py-3', collapsed ? 'flex-col px-2' : 'px-3')}>

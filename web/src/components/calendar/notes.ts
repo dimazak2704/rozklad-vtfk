@@ -140,3 +140,42 @@ export function composeOrderNote(input: NoteInput): string {
   const rendered = renderNoteTemplate(input.template ?? T_SUSPEND, input);
   return rendered.incomplete ? '' : rendered.text;
 }
+
+/** Як назвати порожнє обовʼязкове поле шаблону в підказці «Щоб скласти, вкажіть: …». */
+function missingWord(name: string, input: NoteInput): string | null {
+  switch (name) {
+    case 'хто':
+      return input.scope === 'COURSES' ? 'курси' : 'групи';
+    case 'назва':
+    case 'назва_мала':
+      return 'назву';
+    case 'вид':
+      return 'вид';
+    case 'від':
+    case 'до':
+      return 'дати';
+    case 'ауд':
+      return 'аудиторію';
+    case 'режим':
+      return 'форму навчання';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Чого бракує, щоб скласти примітку за шаблоном: «назву», «дати», «групи», «форму навчання». Порожньо — можна
+ * складати. Так неактивна кнопка «Скласти з полів» каже, чому вона неактивна.
+ */
+export function composeOrderNoteMissing(input: NoteInput): string[] {
+  const values = placeholderValues(input);
+  const names: string[] = [];
+  if (!input.startsOn || !input.endsOn) names.push('від');
+  // обовʼязкові поля — поза `[...]`
+  const required = (input.template ?? T_SUSPEND).replace(/\[[^\]]*\]/g, '');
+  for (const match of required.matchAll(PLACEHOLDER)) {
+    const name = match[1] ?? '';
+    if (name in values && !values[name]) names.push(name);
+  }
+  return [...new Set(names.map((name) => missingWord(name, input)).filter((word): word is string => word !== null))];
+}

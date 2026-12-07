@@ -38,10 +38,14 @@ core ──(REST, client-credentials)──► auth /auth/internal/accounts (acc
 
 PostgreSQL 18 :5433(host)/5432 — databases: core, scheduler, importer, notification, auth
 RabbitMQ 4.4 :5672 (mgmt :15672)    Redis 8 :6379 (gateway rate limits; notification: cache, bot dialog state, idempotency)
+Mailpit :8025 (dev SMTP sink; the stand's e-mail goes there)
 ```
 
 Host port 5432 is taken by a local PostgreSQL service and 5173 by another dev server, therefore
 Docker Postgres is published on **5433** and the Vite dev server runs on **5180** (`strictPort`).
+
+Production: one Azure VM (https://rozklad-vtfk.swedencentral.cloudapp.azure.com), Caddy (TLS, `/auth` and `/api`
+proxy) + `infra/deploy/compose.prod.yml`, deployed by `.github/workflows/deploy.yml`; details in `docs/DEPLOY.md`.
 
 ## 2. Stack (pinned)
 
@@ -56,10 +60,10 @@ Docker Postgres is published on **5433** and the Vite dev server runs on **5180*
 | Messaging | RabbitMQ 4.4 (`spring-boot-starter-rabbitmq`) |
 | Cache/state | Redis 8 (`spring-boot-starter-data-redis`; gateway and notification only) |
 | Auth | own service `auth`: `spring-boot-starter-security-oauth2-authorization-server` (Spring Authorization Server in Spring Security 7), Spring Session JDBC, Thymeleaf; services: `spring-boot-starter-oauth2-resource-server` |
-| Docs/API | springdoc-openapi **3.2.0** |
-| Office | Apache POI **5.5.1**, PDFBox **3.0.8**, LibreOffice headless in containers (DOC→DOCX, DOCX→PDF) |
-| AI | `com.anthropic:anthropic-java` **3.6.0**; default model `claude-haiku-5-5`, vision fallback `claude-sonnet-5-5` (configurable) |
-| Telegram | `org.telegram:telegrambots-longpolling` + `telegrambots-client` **10.3.0** |
+| Docs/API | springdoc-openapi **3.2.1** |
+| Office | Apache POI **6.0.0**, PDFBox **3.0.8**, LibreOffice headless in containers (DOC→DOCX, DOCX→PDF) |
+| AI | `com.anthropic:anthropic-java` **3.16.0**; default model `claude-haiku-5-5`, vision fallback `claude-sonnet-5-5` (configurable) |
+| Telegram | `org.telegram:telegrambots-longpolling` + `telegrambots-client` **10.4.0** |
 | Tests | JUnit 5, AssertJ, Mockito, Testcontainers 2.x (Boot-managed), Spring Modulith test, ArchUnit |
 | Frontend | React 19.3, TypeScript 6.0 (strict), Vite 8, React Router 8, TanStack Query 5, Zustand 5, Tailwind CSS 4.3, Radix (`radix-ui`), Motion 14, dnd-kit, cmdk, sonner, react-hook-form 7 + zod 4, oidc-client-ts + react-oidc-context, recharts 3, Vitest 5 + Testing Library, Playwright 1.65, ESLint 10 + typescript-eslint 8 |
 
@@ -85,11 +89,14 @@ rozklad/
 ├── web/                         React SPA (Vite)
 ├── infra/
 │   ├── docker-compose.yml       full stack (profiles: infra, app)
+│   ├── docker-compose.*.yml     overlays: no-telegram (the coursework default), real-mail, lan, google-mock
 │   ├── postgres/init.sql        databases + users per service
 │   ├── dev/                     demo passwords, Google mock config (development only)
 │   └── deploy/                  production overlay, Caddy, deploy scripts (docs/DEPLOY.md)
 ├── seed/                        demo data inputs (copied Excel, sample programs, sample order photos)
-├── docs/                        specs (this file, DOMAIN, CONTRACTS, UI) + ADRs
+├── docs/                        specs (this file, DOMAIN, CONTRACTS, UI), RUNNING, DEPLOY, GOOGLE_SIGNIN,
+│                                CHANGELOG-CONTRACTS, modules/
+├── .github/workflows/           CI, CodeQL, deploy to production
 └── scripts/                     env.sh, helper scripts
 ```
 
@@ -141,8 +148,9 @@ E-mail (own outbox `email_notice` → `email_message`, `EmailWorker`, SMTP; the 
 when `TELEGRAM_ENABLED=true` (the diploma), the Telegram bot (long polling by default, webhook optional), chat bindings (group chats, teacher private
 chats, admin chat), outbound queue with per-chat and global rate limiting, retries with backoff,
 delivery log; renders orders to DOCX (POI, college layout) → PDF (LibreOffice) → PNG (PDFBox).
-Consumes `order.published`, `substitution.confirmation-requested`, `substitution.details-changed`, `absence.reported`, `absence.cancelled`,
-`schedule.changed`, `generation.completed`. Calls core internal REST for confirmations and absences,
+Consumes `order.published`, `substitution.confirmation-requested`, `substitution.status-changed`,
+`substitution.teacher-replied`, `substitution.details-changed`, `absence.reported`, `absence.cancelled`,
+`schedule.changed`, `timetable.version.published`, `generation.completed` (CONTRACTS §7). Calls core internal REST for confirmations and absences,
 core public REST for schedule replies, importer for free-text absence parsing.
 
 ### auth
@@ -207,8 +215,8 @@ Sign-in service `auth` (`services/auth`, details in `docs/modules/auth.md`):
 |---|---|---|
 | `DB_HOST`/`DB_PORT` | all JVM services | `localhost`/`5433` (host), `postgres`/`5432` (compose) |
 | `DB_NAME`,`DB_USER`,`DB_PASSWORD` | per service | `core`/`core`/`core`, … |
-| `RABBIT_HOST`,`RABBIT_PORT`,`RABBIT_USER`,`RABBIT_PASSWORD` | all | `localhost`,`5672`,`rozklad`,`rozklad` |
-| `REDIS_HOST`,`REDIS_PORT` | gateway, notification, importer, core | `localhost`,`6379` |
+| `RABBIT_HOST`,`RABBIT_PORT`,`RABBIT_USER`,`RABBIT_PASSWORD` | core, scheduler, notification | `localhost`,`5672`,`rozklad`,`rozklad` |
+| `REDIS_HOST`,`REDIS_PORT` | gateway, notification | `localhost`,`6379` |
 | `AUTH_ISSUER` | resource servers, auth | `http://localhost:8088/auth` |
 | `AUTH_JWKS_URI` | resource servers | `http://localhost:8085/auth/oauth2/jwks` (host), `http://auth:8085/auth/oauth2/jwks` (compose) |
 | `AUTH_AUDIENCE` | resource servers | `rozklad-api` |
@@ -219,7 +227,8 @@ Sign-in service `auth` (`services/auth`, details in `docs/modules/auth.md`):
 | `CORE_URL`,`IMPORTER_URL` | notification, importer | `http://localhost:8081`, `http://localhost:8083` |
 | `PUBLIC_WEB_URL` | core, notification | `http://localhost:5180` |
 | `TELEGRAM_ENABLED` | notification, core | `false` (the coursework); `true` switches the bot on (the diploma) |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID` | notification | from `.env`; used only with `TELEGRAM_ENABLED=true` |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`, `TELEGRAM_MODE` (`POLLING`\|`WEBHOOK`), `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_WEBHOOK_URL` | notification | from `.env`; used only with `TELEGRAM_ENABLED=true`; mode `POLLING` |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`, `MAIL_ALLOW_REAL_SMTP`, `MAIL_RECIPIENT_ALLOWLIST` | notification | empty `MAIL_HOST` = e-mail off; Mailpit in compose; details in `docs/modules/notification.md` «E-mail» |
 | `ANTHROPIC_API_KEY`, `AI_MODEL_TEXT`, `AI_MODEL_VISION`, `AI_DAILY_BUDGET_USD` | importer | key from `.env`, `claude-haiku-5-5`, `claude-sonnet-5-5`, `2.00` |
 | `SOFFICE_PATH` | importer, notification | `soffice` (container), empty on host ⇒ conversion disabled gracefully |
 | `ROZKLAD_STAND_TIME`, `ROZKLAD_STAND_TIME_ANCHOR` | core, importer, notification | empty = real time; development stand only, see §7.1 |
@@ -256,8 +265,9 @@ seconds. It exists to click through live states (current pair, today's substitut
 - One DB per service; Flyway migrations in `src/main/resources/db/migration`.
   Core uses version ranges per module to avoid collisions: shared `V1_0xx`, catalog `V1_1xx`,
   calendar `V1_2xx`, load `V1_3xx`, timetable `V1_4xx`, substitution `V1_5xx`, order `V1_6xx`,
-  accounting `V1_7xx`, identity/settings `V1_8xx`, demo seed `V9_xxx` (only with profile `demo`,
-  or idempotent seed via Java `ApplicationRunner` when `app.seed.enabled=true`).
+  accounting `V1_7xx`, identity/settings `V1_8xx`, demo seed `V9_xxx` in `db/demo`, added only with profile
+  `demo` (`DemoSeedConfig`); the rest of the demo data comes from `scripts/seed_demo.py`. Exception: timetable's
+  `generation_job` migrations `V1_808`–`V1_810` sit in the `V1_8xx` range, so out-of-order stays on.
 - PK `uuid` generated in Java; `created_at`, `updated_at` (`timestamptz`), `version` (optimistic lock) on
   mutable aggregates. snake_case tables/columns. FKs + indexes on FK columns. JSONB for drafts/reports.
 - `ddl-auto=validate`. No business logic in triggers.
@@ -296,7 +306,7 @@ put into MDC: forwarded on service-to-service calls, carried by event messages a
 source scripts/env.sh                            # JDK 25 + Maven
 mvn -q -pl services/core -am verify              # one module with deps
 mvn -q verify                                    # everything
-docker compose -f infra/docker-compose.yml --profile infra up -d     # postgres, rabbit, redis
+docker compose -f infra/docker-compose.yml --profile infra up -d     # postgres, rabbit, redis, mailpit
 docker compose -f infra/docker-compose.yml --profile app up -d --build # all services, auth + web
 scripts/dev-stack.sh up                          # the same, with jars, health waits and checks
 cd web && npm run dev                            # SPA on http://localhost:5180

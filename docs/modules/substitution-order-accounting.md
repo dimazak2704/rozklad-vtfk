@@ -2,8 +2,8 @@
 
 Daily work of the dispatcher: a teacher is absent → the affected lessons get ranked options →
 changes are confirmed by the substitute teachers → the confirmed changes of a date become the
-order (розпорядження) → publication applies them to the dated lessons and sends the order to
-Telegram → accounting compares the plan with the lessons. Rules: DOMAIN §7–§9; contracts:
+order (розпорядження) → publication applies them to the dated lessons and hands the order to
+notification (e-mail to the affected teachers; Telegram only with the bot on, diploma) → accounting compares the plan with the lessons. Rules: DOMAIN §7–§9; contracts:
 CONTRACTS §1–§4, §7; deviations: `docs/CHANGELOG-CONTRACTS.md` («Substitutions, orders, accounting»).
 
 ## 1. Modules and dependencies
@@ -46,6 +46,7 @@ accounting  ← substitution ← order
 | `GET /api/admin/absences/{id}/plan?date=` | ADMIN | day plan: a proposal per undecided lesson, nothing created |
 | `GET/POST /api/admin/changes`, `POST /batch`, `GET/PUT/DELETE /{id}`, `POST /{id}/request-confirmation`, `POST /{id}/confirm` | ADMIN | changes and their workflow; `batch` = several changes in one transaction |
 | `GET /api/admin/orders`, `GET /draft?date=`, `GET /{id}`, `PUT /{id}/notes`, `POST /{id}/publish` | ADMIN | orders |
+| `POST /api/admin/import/changes` | ADMIN, SERVICE_IMPORTER | a paper order becomes a published order of record (text only, nothing applied or sent); a repeat → the stored one, `created:false` |
 | `GET /api/admin/dashboard?date` | ADMIN | daily figures and alerts |
 | `GET /api/admin/accounting?semesterId&groupId`, `GET /api/admin/accounting/theory?semesterId&groupId`, `GET /api/admin/accounting/teachers?month=2026-10` | ADMIN | accounting |
 | `GET /api/public/changes?date` | anyone | published changes of a date; a visitor's date before `publicHistoryFrom` (today − `changesHistoryDays`) → 404 `history-not-public`, staff tokens see every date; `Vary: Authorization`; staff answers `Cache-Control: no-cache, private` (as schedules), a visitor's sets none of its own (Spring Security's `no-cache, no-store, max-age=0, must-revalidate`) |
@@ -53,6 +54,9 @@ accounting  ← substitution ← order
 | `GET/POST /api/me/absences`, `DELETE /api/me/absences/{id}` | same | own absences (cancel only before they start); a report starts today to 90 days ahead (422 `ABSENCE_IN_PAST` / `ABSENCE_TOO_FAR`) and one teacher reports at most 10 absences in 24 hours, cancelled ones included (422 `ABSENCE_LIMIT`); a teacher marked inactive reports nothing himself (422 `TEACHER_INACTIVE`); the bot (`POST /api/internal/absences`) has the same limits, the dispatcher none |
 | `GET/PUT /api/me/preferences?semesterId` | same | unwanted/unavailable grid (PUT replaces it) |
 | `POST /api/internal/changes/{id}/reply`, `POST /api/internal/absences` | SERVICE | Telegram bot |
+
+The bot (`/api/internal/changes|absences`) is off in the coursework (`TELEGRAM_ENABLED`); teachers answer in the
+cabinet and get letters.
 
 The account of a teacher is found by `teacher.account_id = sub`; an account without a
 teacher gets 403 on `/api/me/*`.
@@ -255,7 +259,7 @@ becomes NOTIFY; a value an administrator chose stays).
 
 ```bash
 # unit + web slices of the area
-mvn -q -pl services/core -am test -Dtest='OptionRankerTest,DayPlannerTest,ChangeStatusMachineTest,ChangeKindRulesTest,ChangeTest,HoursLedgerTest,OrderRowComposerTest,OrderTextsTest,StudyWeeksTest,UkrainianTextTest,*ControllerTest,*ControllersTest' -Dsurefire.failIfNoSpecifiedTests=false
+mvn -q -pl services/core -am test -Dtest='OptionRankerTest,DayPlannerTest,ChangeStatusMachineTest,ChangeKindRulesTest,ChangeTest,HoursLedgerTest,OrderRowComposerTest,OrderTextsTest,UkrainianTextTest,*ControllerTest,*ControllersTest' -Dsurefire.failIfNoSpecifiedTests=false
 # integration (Docker): lifecycle, order №35, numbering, absences → options → accounting
 mvn -q -pl services/core -am verify -Dit.test='ChangeLifecycleIT,OrderPublicationIT,OrderNumberingIT,SubstitutionFlowIT,OptionsGatheringIT,ManualDecisionsIT' -Dtest='None*' -Dsurefire.failIfNoSpecifiedTests=false -Dfailsafe.failIfNoSpecifiedTests=false
 # offline evaluation of the ranking on order №35 (excluded from the normal build, report in target/replay-order35.txt)
@@ -278,9 +282,6 @@ Manual run: own database on the shared PostgreSQL, port 38081.
   groups of the stream are exempt from the teacher check only through their original lesson.
 * Recommender v2: the fairness factors (cover burden) have no real history yet; on order №35 v2 reaches RD
   hit@3 5/9 and hit@1 2/9 (v1: 2/9 and 1/9), see CHANGELOG round 7. Weights are frozen until ≥ 30 new decisions.
-* `POST /api/admin/import/changes` (historic orders) is not implemented.
 * Orders always print teacher display names; `showTeacherFullNames` is not applied here.
-* Reminders reach the dispatchers through SSE; the admin Telegram chat depends on the notification
+* Reminders reach the dispatchers through SSE and letters; with the bot on (diploma), the admin Telegram chat depends on the notification
   service recognising a reminder (same change id, deadline before `occurredAt`).
-* Calendar helpers, `LessonView` mapping and settings keys duplicate what the calendar, timetable and
-  settings modules are building in parallel; reconcile at merge.

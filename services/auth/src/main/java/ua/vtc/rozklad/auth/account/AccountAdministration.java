@@ -275,7 +275,8 @@ public class AccountAdministration {
         if (!StringUtils.hasText(actor)) {
             return "rozklad-core";
         }
-        String value = actor.strip();
+        // діяч потрапляє в журнал і в колонки *_by: без переносів рядка й інших керівних символів
+        String value = actor.strip().replaceAll("[\\r\\n\\p{Cntrl}]", "_");
         return value.length() > MAX_ACTOR ? value.substring(0, MAX_ACTOR) : value;
     }
 

@@ -19,6 +19,8 @@ export interface EmailPreferencesProps {
   emptyNote?: ReactNode;
   /** Рядок під списком: де налаштувати інші листи. */
   footer?: ReactNode;
+  /** Хто змінює адресу. Типово — «Змінити адресу може лише навчальна частина.» (кабінет викладача). */
+  addressHint?: ReactNode;
 }
 
 /**
@@ -26,7 +28,7 @@ export interface EmailPreferencesProps {
  * перемикач; по перемикачу на кожен вид листів з одним реченням, коли він приходить. Перемикачі діють
  * одразу — кнопки «Зберегти» немає. Telegram (коли бот працює) ці налаштування не змінюють.
  */
-export function EmailPreferences({ audiences, emptyNote, footer }: EmailPreferencesProps) {
+export function EmailPreferences({ audiences, emptyNote, footer, addressHint }: EmailPreferencesProps) {
   const prefs = useEmailPreferences();
 
   if (prefs.isPending) {
@@ -50,10 +52,10 @@ export function EmailPreferences({ audiences, emptyNote, footer }: EmailPreferen
       />
     );
   }
-  return <EmailPreferencesForm prefs={prefs.data} audiences={audiences} emptyNote={emptyNote} footer={footer} />;
+  return <EmailPreferencesForm prefs={prefs.data} audiences={audiences} emptyNote={emptyNote} footer={footer} addressHint={addressHint} />;
 }
 
-function EmailPreferencesForm({ prefs, audiences, emptyNote, footer }: EmailPreferencesProps & { prefs: EmailPreferencesDto }) {
+function EmailPreferencesForm({ prefs, audiences, emptyNote, footer, addressHint }: EmailPreferencesProps & { prefs: EmailPreferencesDto }) {
   const update = useUpdateEmailPreferences();
   const telegram = useTelegramEnabled();
   const channelOff = !prefs.channel.enabled;
@@ -66,7 +68,7 @@ function EmailPreferencesForm({ prefs, audiences, emptyNote, footer }: EmailPref
 
   return (
     <div className="flex flex-col gap-6">
-      <AddressBlock prefs={prefs} />
+      <AddressBlock prefs={prefs} hint={addressHint} />
 
       {channelOff ? (
         <p role="status" className="flex items-start gap-2 rounded-control bg-sunken px-3 py-2.5 text-ui text-secondary">
@@ -149,7 +151,7 @@ function EmailPreferencesForm({ prefs, audiences, emptyNote, footer }: EmailPref
 }
 
 /** Адреса — лише для читання: її бере сервер з облікового запису, змінити може навчальна частина. */
-function AddressBlock({ prefs }: { prefs: EmailPreferencesDto }) {
+function AddressBlock({ prefs, hint }: { prefs: EmailPreferencesDto; hint?: ReactNode }) {
   const note = addressNote(prefs);
   const test = useSendTestEmail();
   const canTest = note.ok && prefs.channel.enabled && Boolean(prefs.address);
@@ -186,7 +188,7 @@ function AddressBlock({ prefs }: { prefs: EmailPreferencesDto }) {
         )}
         <span>{note.text}</span>
       </p>
-      {prefs.address ? <p className="text-caption text-muted">Змінити адресу може лише навчальна частина.</p> : null}
+      {prefs.address ? <p className="text-caption text-muted">{hint ?? 'Змінити адресу може лише навчальна частина.'}</p> : null}
       {canTest ? (
         <div className="pt-1">
           <Button

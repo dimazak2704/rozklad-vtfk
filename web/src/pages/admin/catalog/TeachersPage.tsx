@@ -8,6 +8,7 @@ import { ActiveFilterControl, CatalogToolbar, FilterField } from '@/components/c
 import { DeleteDialog } from '@/components/catalog/DeleteDialog';
 import { informativeColumns } from '@/components/catalog/columns';
 import { EmptyValue } from '@/components/catalog/FormParts';
+import { teacherCaption } from '@/components/catalog/names';
 import { activeParam, CATALOG_PAGE_SIZE, EMPLOYMENT_LABEL, toActiveFilter } from '@/components/catalog/labels';
 import { teacherRequest } from '@/components/catalog/requests';
 import { TeacherFormDialog } from '@/components/catalog/TeacherForm';
@@ -36,14 +37,6 @@ import { useRegisterCommands } from '@/stores/commands';
 
 const NOUN = ['викладач', 'викладачі', 'викладачів'] as const;
 const ALL = 'all';
-
-/**
- * Підпис під іменем: як викладача написано в розкладі («Кренцін М.Д.»), коли рядок уже називає його
- * «Прізвище Імʼя»; без імені назва рядка й так з ініціалами — підпису немає. По батькові — у формі.
- */
-function scheduleName(t: CatalogTeacher): string | null {
-  return t.firstName ? t.shortName : null;
-}
 
 /** Довідник викладачів: імена для розкладу й сайту, комісії, псевдоніми з таблиць, дисципліни для замін. */
 export default function TeachersPage() {
@@ -96,18 +89,9 @@ export default function TeachersPage() {
               {t.active ? null : <span className="text-caption font-normal text-muted">неактивний</span>}
               {t.needsReview ? <span className="text-caption font-normal text-change">перевірити дані</span> : null}
             </span>
-            {scheduleName(t) ? <span className="text-caption font-normal text-muted">{scheduleName(t)}</span> : null}
+            {teacherCaption(t) ? <span className="text-caption font-normal text-muted">{teacherCaption(t)}</span> : null}
           </span>
         ),
-      },
-      {
-        id: 'displayName',
-        header: 'На сайті',
-        sortable: true,
-        hideBelow: 'md',
-        className: 'max-md:hidden!',
-        // типово на сайті — прізвище, і воно вже є в назві рядка; показуємо лише інше написання
-        cell: (t) => (t.displayName === t.lastName ? null : t.displayName),
       },
       {
         id: 'commission',
@@ -134,7 +118,6 @@ export default function TeachersPage() {
         columns,
         data?.items,
         {
-          displayName: (t) => (t.displayName === t.lastName ? null : t.displayName),
           commission: (t) => t.cycleCommission?.label,
           employment: (t) => t.employment,
           linked: (t) => t.linked,
@@ -212,7 +195,7 @@ export default function TeachersPage() {
         // на телефоні — рядок списку: «⋯» по центру поруч з іменем, без порожніх рядків сітки стосу
         mobileRow={(t) => ({
           title: formatTeacherName(t, 'full'),
-          caption: scheduleName(t) ?? t.cycleCommission?.label ?? null,
+          caption: teacherCaption(t) ?? t.cycleCommission?.label ?? null,
           status: t.needsReview ? (
             <span className="text-change">перевірити дані</span>
           ) : t.active ? null : (

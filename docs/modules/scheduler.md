@@ -288,7 +288,7 @@ problems of the run.
 | `timefold.solver-manager.parallel-solver-count` (`SCHEDULER_PARALLEL_SOLVERS`) | 1 | jobs solved at once |
 | `app.scheduler.progress-interval` (`SCHEDULER_PROGRESS_INTERVAL`) | 2s | throttle of `generation.progress` |
 | `app.scheduler.max-time-limit` (`SCHEDULER_MAX_TIME_LIMIT`) | 15m | fixed-limit requests above it fail |
-| `app.scheduler.min-unimproved-limit` / `unimproved-ratio` | 15s / 0.25 | plateau termination of fixed-limit jobs |
+| `app.scheduler.min-unimproved-limit` / `unimproved-ratio` (`SCHEDULER_MIN_UNIMPROVED_LIMIT`, `SCHEDULER_UNIMPROVED_RATIO`) | 15s / 0.25 | plateau termination of fixed-limit jobs |
 | `app.scheduler.auto.time-cap` (`SCHEDULER_AUTO_TIME_CAP`) | 30m | auto mode: safety cap; core's `app.timetable.generation.auto-time-cap` must not be shorter |
 | `app.scheduler.auto.window` / `min-improvement` (`SCHEDULER_AUTO_WINDOW`, `SCHEDULER_AUTO_MIN_IMPROVEMENT`) | 60s / 20 | auto mode with 0 hard: stop when the last window gained fewer soft points |
 | `app.scheduler.auto.stuck-limit` (`SCHEDULER_AUTO_STUCK_LIMIT`) | 3m | auto mode: stop after this long without any better score; keep it below core's watchdog grace (10m) |
@@ -390,7 +390,7 @@ mvn -q -pl services/scheduler -am test -Dtest=SnapshotReplayTest -Dsurefire.fail
   **probes**: where the same run would have stopped with a window of W seconds without a better score after 0 hard
   (`feasible W`), whatever the hard score (`any W`), and its best timetable at fixed times (`at T`), with the metrics of
   each; `termination=spent` runs give the evidence for the auto mode (§11). Datasets: the four real requests of 15.11.2026 (gzipped in
-  `src/test/resources/replay`, completed the way this branch's core sends them), a JSON file, or
+  `src/test/resources/replay`, completed the way core sends them), a JSON file, or
   `synthetic:<shape>[@warm]` (`ShapedCollege`). Batches: `SnapshotReplay.main` on the test classpath
   (`datasets=… weights=name=v,… label=… out=results.jsonl seed=…`).
 * `ReplayMetricsTest` — the harness's metric definitions on a hand-made week (hand-counted values), including
@@ -403,7 +403,7 @@ mvn -q -pl services/scheduler -am test -Dtest=SnapshotReplayTest -Dsurefire.fail
   (pairs a week, a full second shift, parallel and crossed subgroups with sibling keys, UNAVAILABLE/unwanted
   slots and part-time teachers, pinned streams with followers without teacher and room).
 * `TimetableProblemFactoryTest` — value ranges, warm start (room-less base lessons start in a free room),
-  base kept out of range, sibling keys, teacher limits and baselines, pins, all 13 weights and the old
+  base kept out of range, sibling keys, teacher limits and baselines, pins, all 14 weights and the old
   five, an old snapshot JSON without the new fields, Ukrainian validation errors, unknown desired rooms
   ignored, online pins occupying no room and keeping it in the result.
 * `TimetableSolverTest` — a synthetic college (24 groups × 16 units, two shifts, subgroups, sports
@@ -462,7 +462,7 @@ halves, 152 subgroup units), 121 teachers, 62 rooms, 0 hard after 7.4 s, 0hard/�
 shift), 16 units each = **896 units** (112 halves, 52–60 subgroup units), 96–106 teachers (≤ 18
 lessons each), 55–62 rooms incl. the sports hall (`GYM`, 3 groups at once) and computer labs. The
 generator plants a feasible timetable first (its soft score −7310…−7816 is the reference). Weights:
-`GenerationWeights.DEFAULT` (windows 10, brokenDays 10, latePairs 3, preferences 5, homeRoom 1) +
+the then-default weights (windows 10, brokenDays 10, latePairs 3, preferences 5, homeRoom 1) +
 discipline repeat 5. 90 s per run, surefire JVM (`-Xmx768m -XX:+UseSerialGC`), through the slot
 wrapper on the shared laptop (16 threads) while other agents were building — the move evaluation
 speed therefore varied between 16k and 47k moves/s, so compare runs with similar speed.
@@ -495,7 +495,7 @@ variant).
 ### Real college snapshots (generator review, 15.11.2026)
 
 `RealSnapshotGateTest` on the `GenerationRequested` events core sent on the stand (56 groups, 1077 units,
-45 rooms, 101 teachers), completed the way this branch's core sends them (sibling keys, a daily limit of 4;
+45 rooms, 101 teachers), completed the way core sends them (sibling keys, a daily limit of 4;
 the runs below predate the repair and also had PE items with a derived GYM/SPORTS_GROUND type, which core no
 longer sends). Production `solverConfig.xml`, request weights + the new
 defaults, surefire JVM, laptop shared with other builds (moves/s are indicative).
@@ -565,7 +565,7 @@ published 291; teacherShiftWait 3 — at 0 the solver turned in-shift teacher wi
 — at 5 and 1 lone subgroup slots (2 → 4–6) and a discipline twice a day (12 → 49) grew past the published values,
 and parallel subgroups are what makes a full second shift feasible. Known cost: teaching days 380 → 380–385 and
 one-pair teacher day-weeks 99 → 98–109 on the whole-college run (stronger teacher-day weights broke the tight
-shift). Full runs: `scratchpad/genfix/evaluation.md` of the genfix session.
+shift). Full runs: raw runs are not kept in the repo; reproduce with `SnapshotReplayTest -Dreplay=…`.
 
 **Repair (PE in the hall is soft).** The runs above kept PE in the hall with a hard derived room type (core B11)
 and a range narrowed to the hall. After the repair (`specialRooms` 30, ordinary rooms back in the range, no derived
@@ -613,7 +613,7 @@ days grow (86 vs 75). This is the open follow-up of DOMAIN §13 Q1, for the owne
 (teaching days 380 → 374, one-pair teacher days 100 → 89, waits 191 → 139). The synthetic colleges reach 0 hard in every run, with up to 3 group windows (`teacher-limits`; before 0–1) and 14–24
 week occurrences of one teacher's copies not on neighbouring pairs (soft); real data has no such copies.
 
-How the parts were chosen (single runs unless noted; all in `scratchpad/owner-rules/candidates.md` of the session):
+How the parts were chosen (single runs unless noted; raw runs are not kept in the repo; reproduce with `SnapshotReplayTest -Dreplay=…`):
 - the hard rule for one teacher's copies too (neighbouring pairs) left `tight-shift2` at −1 hard in 3 of 3 seeds; soft at
   30 reached 0 hard in all 13 synthetic runs (8 candidate runs over 4 shapes and 2 seeds, and the final 5);
 - the old construction order never brought `real-shaped` to 0 hard in 180 s (5 runs, −2…−6); placing the copies of a
@@ -669,15 +669,15 @@ changed 53): the auto run of the whole college is as good or better on every stu
 (36), and is within the run-to-run spread on teacher days, one-pair and 5+-pair teacher days (5+ pairs 32 vs 27–29 at
 150–180 s of the same run). From scratch a 150–180 s limit still ends with −2 hard; the auto mode reaches 0 hard and
 ends with the metrics the evaluation's 600 s runs had (twice 58, lone 20). Scopes stop by themselves in under two minutes
-with the same result as 10–15 min runs. Raw lines: `scratchpad/autostop/{trajectories,results}.jsonl` of the autostop
-session; reproduce with `-Dreplay.termination=spent|auto`.
+with the same result as 10–15 min runs. Raw lines are not kept in the repo;
+reproduce with `-Dreplay.termination=spent|auto`.
 
 ### Owner's rules, round 2 (15.11.2026)
 
 Hard group windows and at most 3 Friday pairs (§3). `SnapshotReplayTest` batches, production solver config; the real
 requests in the production **auto mode** (cap 30 min), the synthetic shapes with the fixed limits of the earlier studies;
 3–5 JVMs on the laptop at once, so times are indicative. «no swap» = the two rules without the group slot swap (§4);
-«final» = this branch. New harness columns: `grpWinH` the hard rule's windows (`grpWin` stays the core metric), `fri4`
+«final» = the rules as merged. New harness columns: `grpWinH` the hard rule's windows (`grpWin` stays the core metric), `fri4`
 group-weeks above the Friday limit (all groups), `friOver` Friday pairs above it in the run's group-days (the hard rule).
 The solver's own counts equal the metrics in every run (`grpWinH`, `friOver` included).
 
@@ -720,14 +720,14 @@ opening a window, and a two-teacher sibling pair apart can only be joined by mov
 the other subgroup already has a lesson. The column swap fixed the clash of `real-shaped`; swapping one subgroup's own
 lessons fixed the siblings. The tight second shift (18–19 pairs in 19 slots) is feasible in every run, so the load
 pre-check gains the Friday limit (19 slots in the first shift; no real group is near it: 17 pairs at most) but not a
-«gap-free day», which needs no extra slot. Raw lines: `scratchpad/owner-rules2/results.jsonl` of the session.
+«gap-free day», which needs no extra slot. Raw lines are not kept in the repo.
 
 After the review the edge exemption was narrowed (a subgroup that waits between two of its own lessons has a window).
 The same batches end at 0 hard again with no group window: the whole college from the published version after 12.0 s,
 `ki4` and `course4` as before, from scratch, and every synthetic shape with both seeds (`tight-shift2` 25.3 / 15.8 s).
 On the same seed `real-shaped` ends at the same score under the old and the new definition, so the search never used
-such a day; `teacher-limits` reaches 0 hard after about the same number of steps. Raw lines:
-`scratchpad/owner-rules2/results-r3.jsonl` of the session (genfix evaluation §13).
+such a day; `teacher-limits` reaches 0 hard after about the same number of steps. Raw lines are not
+kept in the repo.
 
 ## 12. Decisions (short)
 
@@ -758,7 +758,7 @@ such a day; `teacher-limits` reaches 0 hard after about the same number of steps
 12. **CANCELLED keeps the best timetable** found so far, so «stop and apply» is possible.
 13. **New rules are soft and weighted** (generator review, Nov 2026): every default comes from the real
     timetable's statistics and `0` switches a rule off — except what the owner made a college rule on
-    15.11.2026 (decision 22).
+    15.11.2026 (decisions 22, 24, 25).
 14. **One grouping per day shape**: the group-day rules (windows, broken day, one-pair day, lone
     subgroup), the teacher-day rules (windows, shift wait, one-pair day, overload) and the discipline
     rules (twice, three times) each read one shared incremental collector, so the solver did not get a
@@ -766,7 +766,7 @@ such a day; `teacher-limits` reaches 0 hard after about the same number of steps
 15. **Group windows take the worst cohort** per kind of week (B10, like the core metric): a whole-group
     gap of a split group is one window, not one per subgroup.
 16. **A wait between shifts is not a teacher window**: a gap whose neighbouring lessons are with groups
-    of different shifts gets its own weight (default 0), the same definition as core's metric.
+    of different shifts gets its own weight (`teacherShiftWait`, default 3), the same definition as core's metric.
 17. **Stability is measured against `initial`**: a move costs per week occurrence, a room change only
     when the slot was kept and the base had a room.
 18. **Teacher-day baseline** = the base days, at least the days the load needs at the daily limit, so a

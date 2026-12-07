@@ -1,5 +1,7 @@
 # importer — live AI samples (07–08.11.2026)
 
+Historical record of the 07–08.11.2026 runs; figures are not updated.
+
 One live run per sample through the real importer (jar on port 18083, own database, multipart upload with an
 admin token, core unreachable on purpose) with the Anthropic key from `.env`. Models: vision
 `claude-sonnet-5-5` (effort `medium`), text `claude-haiku-5-5` (effort `low`); structured outputs with the
@@ -75,8 +77,8 @@ Errors (✘):
   ambiguous; the model explained its choice in a warning).
 
 **31 of 40 rows exact (78 %).** The group-code errors are the dangerous kind: «1РТ1» exists, so matching cannot
-catch them. This is why AI-recognized orders always get the INFO row «звірте рядки з оригіналом» and are only
-imported after review.
+catch them. This is why AI-recognized orders always get a blocking ERROR row («…звірте кожен рядок з оригіналом…») and can be
+applied only after the admin saves the reviewed rows (`PUT …/draft`).
 
 ## 4. Curriculum КІ 2023 (ред. 2025), semester 7 — compared with DOMAIN §4
 
@@ -121,7 +123,7 @@ the rules too (the date is still unknown, so the model is still asked for the cl
 
 ## Conclusions
 
-* Order photos: 69 of 83 rows exact (83 %), headers and notes almost perfect; errors are single cells (a letter,
+* Order photos: 70 of 83 rows exact (84 %), headers and notes almost perfect; errors are single cells (a letter,
   a pair number, a group digit). The draft is a strong starting point, never a final document — review before
   apply is required by design.
 * The curriculum scan was read correctly for semester 7; the remaining differences are inconsistencies of the plan

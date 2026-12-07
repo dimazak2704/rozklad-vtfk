@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.core.shared.sse;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Clock;
@@ -9,6 +10,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -86,6 +88,59 @@ class SseBroadcasterTest {
                 .isInstanceOfSatisfying(ErrorResponseException.class,
                         error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
         assertThat(broadcaster.subscriberCount()).as("ten tabs and the other account's stream").isEqualTo(11);
+    }
+
+    /** A fast reload opens the new stream before the old one is noticed as gone: the tab id replaces it. */
+    @Test
+    void aReloadOfTheSameTabReplacesItsStreamInsteadOfCountingIt() {
+        CurrentUser teacher = teacher(1);
+        UUID tab = UUID.randomUUID();
+        SseEmitter otherTab = broadcaster.subscribe(teacher, IN_FIVE_MINUTES, UUID.randomUUID());
+        SseEmitter previous = broadcaster.subscribe(teacher, IN_FIVE_MINUTES, tab);
+
+        for (int reload = 0; reload < 3 * SseBroadcaster.MAX_STREAMS_PER_USER; reload++) {
+            SseEmitter current = broadcaster.subscribe(teacher, IN_FIVE_MINUTES, tab);
+            SseEmitter old = previous;
+            assertThatThrownBy(() -> old.send(SseEmitter.event().comment("")))
+                    .as("the replaced stream is ended").isInstanceOf(IllegalStateException.class);
+            previous = current;
+        }
+
+        assertThat(broadcaster.subscriberCount()).as("the reloaded tab and the other tab").isEqualTo(2);
+        broadcaster.sendToUser(teacher.id(), SseEventTypes.CHANGE_UPDATED, Map.of("id", "c"));
+        assertThat(broadcaster.subscriberCount()).as("both streams are alive").isEqualTo(2);
+        SseEmitter stillOpen = otherTab;
+        assertThatCode(() -> stillOpen.send(SseEmitter.event().comment("")))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void theSameTabIdOfAnotherAccountReplacesNothing() {
+        UUID tab = UUID.randomUUID();
+        SseEmitter first = broadcaster.subscribe(teacher(1), IN_FIVE_MINUTES, tab);
+        broadcaster.subscribe(teacher(2), IN_FIVE_MINUTES, tab);
+
+        assertThat(broadcaster.subscriberCount()).isEqualTo(2);
+        assertThatCode(() -> first.send(SseEmitter.event().comment("")))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void tenOtherTabsStillHitTheCapAndTheRefusedReloadEndsItsOldStream() {
+        CurrentUser teacher = teacher(1);
+        UUID tab = UUID.randomUUID();
+        SseEmitter old = broadcaster.subscribe(teacher, IN_FIVE_MINUTES, tab);
+        for (int other = 1; other < SseBroadcaster.MAX_STREAMS_PER_USER; other++) {
+            broadcaster.subscribe(teacher, IN_FIVE_MINUTES, UUID.randomUUID());
+        }
+
+        assertThat(broadcaster.subscribe(teacher, IN_FIVE_MINUTES, tab)).as("a reload fits").isNotNull();
+        assertThatThrownBy(() -> old.send(SseEmitter.event().comment(""))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> broadcaster.subscribe(teacher, IN_FIVE_MINUTES, UUID.randomUUID()))
+                .as("an eleventh tab does not")
+                .isInstanceOfSatisfying(ErrorResponseException.class,
+                        error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
+        assertThat(broadcaster.subscriberCount()).isEqualTo(SseBroadcaster.MAX_STREAMS_PER_USER);
     }
 
     @Test

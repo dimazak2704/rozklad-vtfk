@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { CalendarPeriod } from '@/api/calendar';
-import type { PeriodKindDto } from '@/api/types';
-import { isIsoDate } from '@/lib/date';
+import type { IsoDate, PeriodKindDto } from '@/api/types';
+import { formatNumericDate, isIsoDate } from '@/lib/date';
 import { LEGACY_KIND } from './labels';
 
 export const periodSchema = z
@@ -31,6 +31,22 @@ export const periodSchema = z
   });
 
 export type PeriodValues = z.infer<typeof periodSchema>;
+
+/**
+ * Схема форми для семестру: ще й межі семестру — тими самими словами, що й сервер
+ * (CalendarPeriodService.validate), щоб дату поза семестром було видно одразу, а не після збереження.
+ */
+export function periodSchemaFor(semester: { startsOn: IsoDate; endsOn: IsoDate }) {
+  const message = `Період має бути в межах семестру (${formatNumericDate(semester.startsOn)}–${formatNumericDate(semester.endsOn)})`;
+  return periodSchema.superRefine((value, ctx) => {
+    if (isIsoDate(value.startsOn) && (value.startsOn < semester.startsOn || value.startsOn > semester.endsOn)) {
+      ctx.addIssue({ code: 'custom', path: ['startsOn'], message });
+    }
+    if (isIsoDate(value.endsOn) && (value.endsOn > semester.endsOn || value.endsOn < semester.startsOn)) {
+      ctx.addIssue({ code: 'custom', path: ['endsOn'], message });
+    }
+  });
+}
 export const PERIOD_FIELDS = ['kindId', 'title', 'startsOn', 'endsOn', 'studyMode', 'scope', 'courses', 'groupIds', 'roomId', 'supervisorIds', 'orderNote'] as const;
 /** Вид нового періоду за замовчуванням — практика, як було до довідника видів. */
 const DEFAULT_KIND_CODE = 'НП';

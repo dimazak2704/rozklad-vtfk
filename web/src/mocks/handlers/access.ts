@@ -8,7 +8,7 @@ import type { AccessDto, AccessRole, AccessStatus, AccessTeacher, GrantAccessReq
 import type { AcceptInviteRequest, InviteInfoDto, IsoInstant, Uuid } from '@/api/types';
 import { TEACHERS } from '../fixtures';
 import { mockId } from '../ids';
-import { apiPath, badRequest, businessRule, notFound, problem, readJson } from '../kit';
+import { apiPath, badRequest, businessRule, notFound, passwordProblem, problem, readJson } from '../kit';
 import { createMockStore } from '../store';
 
 /** Фіксовані id демо-акаунтів (ті самі, що в сервісі входу й handlers/me.ts). */
@@ -298,7 +298,7 @@ export const handlers = [
     for (const link of state.links.values()) if (link.accountId === current.id && !link.usedAt) link.revoked = true;
     const token = `demo-password-${state.nextLink}`;
     state.nextLink += 1;
-    const expiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString(); // як PASSWORD_LINK_TTL: доба
     state.links.set(token, { accountId: current.id, expiresAt, usedAt: null, revoked: false });
     const origin = new URL(request.url).origin;
     return HttpResponse.json({ url: `${origin}/password/${token}`, expiresAt }, { status: 201 });
@@ -326,9 +326,10 @@ export const handlers = [
     const body = await readJson<Partial<AcceptInviteRequest>>(request);
     const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
     const password = typeof body.password === 'string' ? body.password : '';
+    const passwordError = passwordProblem(password);
     const errors = [
       ...(USERNAME_RE.test(username) ? [] : [{ field: 'username', message: 'Від 3 до 50 латинських літер, цифр або «.», «_», «-»' }]),
-      ...(password.length >= 12 && password.length <= 64 ? [] : [{ field: 'password', message: 'Пароль — від 12 до 64 символів' }]),
+      ...(passwordError ? [{ field: 'password', message: passwordError }] : []),
     ];
     if (errors.length > 0) return badRequest('Перевірте логін і пароль.', errors);
     if (owner.username && owner.username !== username) {

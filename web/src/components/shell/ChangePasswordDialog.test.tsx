@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -24,7 +24,7 @@ const PATH = '*/auth/api/account/password';
 const INITIAL_PATH = '*/auth/api/account/initial-password';
 
 function googleOnly(reauthRequired: boolean) {
-  return { status: 'NO_PASSWORD', minLength: 12, maxLength: 64, reauthRequired };
+  return { status: 'NO_PASSWORD', minLength: 8, maxLength: 64, reauthRequired };
 }
 const NEW = 'Novyi-parol-2026';
 
@@ -66,7 +66,7 @@ describe('зміна власного пароля', () => {
       }),
     );
     const { user, onOpenChange } = renderDialog();
-    expect(await screen.findByText('Щонайменше 12 символів')).toBeInTheDocument();
+    expect(await screen.findByRole('list', { name: 'Вимоги до пароля' })).toHaveTextContent('щонайменше 8 символів');
     await fill(user, MOCK_CURRENT_PASSWORD, NEW);
 
     await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
@@ -91,7 +91,7 @@ describe('зміна власного пароля', () => {
 
   it('пароль, який відхилили правила сервісу входу, — пояснення сервера під новим паролем', async () => {
     const { user } = renderDialog();
-    await fill(user, MOCK_CURRENT_PASSWORD, 'password1234');
+    await fill(user, MOCK_CURRENT_PASSWORD, 'Password1!');
     expect(await screen.findByText('Цей пароль надто поширений. Придумайте інший.')).toBeInTheDocument();
     expect(screen.getByLabelText(/^Новий пароль/)).toHaveAttribute('aria-invalid', 'true');
   });
@@ -106,9 +106,14 @@ describe('зміна власного пароля', () => {
     );
     const { user } = renderDialog();
     await fill(user, MOCK_CURRENT_PASSWORD, 'short-1');
-    // підказка під полем і та сама помилка
-    expect(await screen.findAllByText('Щонайменше 12 символів')).toHaveLength(2);
+    expect(await screen.findByText('Щонайменше 8 символів')).toBeInTheDocument();
     expect(screen.getByLabelText(/^Новий пароль/)).toHaveAttribute('aria-invalid', 'true');
+
+    // 8 символів, але без символу: форма просить його й не надсилає
+    await user.clear(screen.getByLabelText(/^Новий пароль/));
+    await user.type(screen.getByLabelText(/^Новий пароль/), 'Kvitucha2026');
+    await user.click(screen.getByRole('button', { name: 'Змінити пароль' }));
+    expect(await screen.findByText('Додайте хоча б один символ, наприклад - ! _ або №')).toBeInTheDocument();
 
     await user.clear(screen.getByLabelText(/^Новий пароль/));
     await user.type(screen.getByLabelText(/^Новий пароль/), NEW);
@@ -126,6 +131,21 @@ describe('зміна власного пароля', () => {
     expect(posted).not.toHaveBeenCalled();
   });
 
+  it('список вимог під полем позначає виконані умови, кирилиця — теж літери', async () => {
+    const { user } = renderDialog();
+    await user.type(await screen.findByLabelText(/^Новий пароль/), 'Їжак7');
+    const list = screen.getByRole('list', { name: 'Вимоги до пароля' });
+    const items = within(list).getAllByRole('listitem');
+    expect(items.map((item) => item.textContent)).toEqual([
+      'щонайменше 8 символів — ще ні',
+      'хоча б одна літера — виконано',
+      'хоча б одна цифра — виконано',
+      'хоча б один символ, наприклад - ! _ або № — ще ні',
+    ]);
+    await user.type(screen.getByLabelText(/^Новий пароль/), '-лис');
+    expect(within(list).getAllByRole('listitem').every((item) => item.textContent?.endsWith('виконано'))).toBe(true);
+  });
+
   it('забагато невдалих спроб — пояснення над кнопками', async () => {
     server.use(http.post(PATH, () => authProblem(429, 'too-many-attempts', 'Забагато невдалих спроб.')));
     const { user } = renderDialog();
@@ -135,7 +155,7 @@ describe('зміна власного пароля', () => {
 
   it('без токена (сесія входу скінчилася) запит не йде, людина бачить, що треба увійти', async () => {
     token.value = null;
-    server.use(http.get(PATH, () => HttpResponse.json({ status: 'CHANGEABLE', minLength: 12, maxLength: 64 })));
+    server.use(http.get(PATH, () => HttpResponse.json({ status: 'CHANGEABLE', minLength: 8, maxLength: 64 })));
     renderDialog();
     // стан теж читається з токеном: без нього — помилка завантаження, форми немає
     expect(await screen.findByText('Потрібно увійти в систему.')).toBeInTheDocument();
@@ -228,15 +248,15 @@ describe('зміна власного пароля', () => {
       ),
     );
     const { user } = renderDialog();
-    await user.type(await screen.findByLabelText(/^Новий пароль/), 'password1234');
-    await user.type(screen.getByLabelText(/^Повторіть пароль/), 'password1234');
+    await user.type(await screen.findByLabelText(/^Новий пароль/), 'Password1!');
+    await user.type(screen.getByLabelText(/^Повторіть пароль/), 'Password1!');
     await user.click(screen.getByRole('button', { name: 'Встановити пароль' }));
     expect(await screen.findByText('Цей пароль надто поширений. Придумайте інший.')).toBeInTheDocument();
     expect(screen.getByLabelText(/^Новий пароль/)).toHaveAttribute('aria-invalid', 'true');
   });
 
   it('спільний демо-доступ — пароль не змінюється', async () => {
-    server.use(http.get(PATH, () => HttpResponse.json({ status: 'DEMO', minLength: 12, maxLength: 64 })));
+    server.use(http.get(PATH, () => HttpResponse.json({ status: 'DEMO', minLength: 8, maxLength: 64 })));
     renderDialog();
     expect(await screen.findByText(/спільний демонстраційний доступ/)).toBeInTheDocument();
     expect(screen.queryByLabelText(/^Поточний пароль/)).toBeNull();

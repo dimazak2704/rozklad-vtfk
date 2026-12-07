@@ -7,7 +7,8 @@ proves who the person is; whether they may enter is decided by our access list, 
 sign in unless an admin added that address.
 
 This page is for the owner, who creates the Google client. Nobody else handles its secret. How the sign-in
-works inside `auth` is in `docs/modules/identity.md` and the design notes (DESIGN §4.4).
+works inside `auth` is in `docs/modules/auth.md` (core's side, «Доступи», in `docs/modules/identity.md`); the
+sign-in screen is in `web/DESIGN.md` §10.
 
 ## What you need
 
@@ -26,6 +27,8 @@ works inside `auth` is in `docs/modules/identity.md` and the design notes (DESIG
    - User type: **Internal**. Only accounts of the college Workspace can then sign in at all; this is a
      second barrier besides our domain check.
    - App name «Розклад ВТФК», support e-mail: yours; developer contact: yours.
+   - App domain: home page `https://<DOMAIN>/`, privacy policy `https://<DOMAIN>/privacy` (the public page
+     `web/src/pages/public/PrivacyPage.tsx`; keep its text true when data handling changes).
    - Scopes: nothing to add. We use only `openid`, `email` and `profile`, which need no review.
 4. **Create the client.** «Clients» (or «Credentials» → «Create credentials» → «OAuth client ID»):
    - Application type: **Web application**, name `rozklad-auth`.
@@ -52,7 +55,7 @@ works inside `auth` is in `docs/modules/identity.md` and the design notes (DESIG
    ```
 
    Redeploy (or restart the `auth` container). `auth` refuses to start in production when Google is on without
-   `AUTH_GOOGLE_HOSTED_DOMAIN`, or when the mock settings below are set.
+   `AUTH_GOOGLE_HOSTED_DOMAIN` (unless `AUTH_GOOGLE_ALLOW_CONSUMER_ACCOUNTS=true`), or when the mock settings below are set.
 6. **Check.** Open `https://<DOMAIN>/login`: the sign-in page shows «Увійти через Google». Add your address in
    «Доступи» first if it is not there, then sign in with Google.
 
@@ -95,8 +98,7 @@ what you test. To test the domain rule, start with `GOOGLE_MOCK_HOSTED_DOMAIN=vt
 --google-mock` and type `{"email": "x@vtc.vn.ua", "hd": "vtc.vn.ua"}` (and without `hd` to see the refusal).
 The mock always sends `email_verified: true` (`infra/dev/mock-oidc.json`).
 
-## Not verified yet
+## Production domain
 
-- Whether Google accepts a `sslip.io` host (for example `1-2-3-4.sslip.io`) as a redirect URI. Google requires
-  a public top-level domain and rejects raw IP addresses; if the console refuses the address, use a real
-  domain for `DOMAIN`.
+Production uses `rozklad-vtfk.swedencentral.cloudapp.azure.com` as `<DOMAIN>`, so the redirect URI is
+`https://rozklad-vtfk.swedencentral.cloudapp.azure.com/auth/login/oauth2/code/google`.
