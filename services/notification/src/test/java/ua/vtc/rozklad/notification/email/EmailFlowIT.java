@@ -567,14 +567,14 @@ class EmailFlowIT extends IntegrationTest {
                 "Відсутність: Завуч З.З., понеділок, 19 жовтня",
                 "Відсутність скасовано: Завуч З.З., понеділок, 19 жовтня");
 
-        // відсутність завуча вніс інший диспетчер: завуч лист отримує, а той, хто вносив, — ні
+        // відсутність завуча вніс інший диспетчер: core нікого не називає, тож лист отримують обидва
         handlers.handle(new AbsenceReported(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(), selfTeacher,
                 "Завуч З.З.", Order35.DATE.plusDays(1), Order35.DATE.plusDays(1), List.of(3), AbsenceSource.ADMIN,
-                ADMIN_ACCOUNT));
+                null));
         mailWorker.drain();
         assertThat(mail.sentTo(self)).extracting(OutgoingMail::subject)
                 .containsExactly("Відсутність: Завуч З.З., вівторок, 20 жовтня");
-        assertThat(mail.sentTo(DISPATCHER)).hasSize(2);
+        assertThat(mail.sentTo(DISPATCHER)).hasSize(3);
     }
 
     @Test

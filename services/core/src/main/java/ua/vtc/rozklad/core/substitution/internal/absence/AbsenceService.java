@@ -100,8 +100,8 @@ public class AbsenceService {
     }
 
     /**
-     * {@code actorAccountId}: the dispatcher's account for ADMIN (the dispatchers' letter skips the one who
-     * registered it); for WEB and BOT the teacher reports himself, so it is the teacher's own account.
+     * {@code actorAccountId}: the account of the dispatcher who registered it (ADMIN). The event names it only
+     * when that dispatcher is the absent teacher himself; for WEB and BOT it is the teacher's own account.
      */
     public AbsenceDto report(UUID teacherId, AbsenceData data, AbsenceSource source, String actor,
                              UUID actorAccountId) {
@@ -217,9 +217,15 @@ public class AbsenceService {
         announceUpdate(absence);
     }
 
-    /** Who did it: the teacher himself (cabinet, bot) or the dispatcher's account; {@code null} if unknown. */
+    /**
+     * The teacher's own account when he acted on his own absence (cabinet, bot, or the admin panel if he is also a
+     * dispatcher); {@code null} otherwise. The dispatchers' letter skips only this account, so a dispatcher still
+     * gets the letter about other teachers' absences he entered himself.
+     */
     private static UUID actorAccount(AbsenceSource source, UUID dispatcherAccountId, Teacher teacher) {
-        return source == AbsenceSource.ADMIN ? dispatcherAccountId : teacher.getAccountId();
+        if (source != AbsenceSource.ADMIN) return teacher.getAccountId();
+        UUID own = teacher.getAccountId();
+        return own != null && own.equals(dispatcherAccountId) ? own : null;
     }
 
     private AbsenceDto announceUpdate(Absence absence) {

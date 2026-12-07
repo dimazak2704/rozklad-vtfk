@@ -11,8 +11,9 @@ import ua.vtc.rozklad.contracts.AbsenceSource;
  * {@code absence.cancelled}: core → notification, on a real active → cancelled transition of an absence.
  * {@code pairs == null} means the whole day. {@code cancelledBy}: WEB — the teacher in the cabinet,
  * ADMIN — a dispatcher. The reason category and comment are private and intentionally not part of the event.
- * {@code actorAccountId}: the account that cancelled it, {@code null} when unknown; the dispatchers' letter skips
- * that account (additive, 07.12.2026).
+ * {@code actorAccountId}: the absent teacher's own account when he cancelled it himself (in the cabinet or, as a
+ * dispatcher, in the admin panel), otherwise {@code null}; the dispatchers' letter skips that account
+ * (additive, 07.12.2026).
  */
 public record AbsenceCancelled(
         UUID eventId,

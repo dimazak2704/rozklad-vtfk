@@ -10,8 +10,9 @@ import ua.vtc.rozklad.contracts.AbsenceSource;
 /**
  * {@code absence.reported}: core → notification. {@code pairs == null} means the whole day.
  * The reason category and comment are private and intentionally not part of the event.
- * {@code actorAccountId}: the account that registered it (the teacher himself for WEB and BOT, the dispatcher for
- * ADMIN), {@code null} when unknown; the dispatchers' letter skips that account (additive, 07.12.2026).
+ * {@code actorAccountId}: the absent teacher's own account when he registered it himself (always for WEB and BOT;
+ * for ADMIN only when the dispatcher is that teacher), otherwise {@code null}; the dispatchers' letter skips that
+ * account (additive, 07.12.2026).
  */
 public record AbsenceReported(
         UUID eventId,

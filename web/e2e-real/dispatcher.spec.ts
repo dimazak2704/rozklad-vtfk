@@ -73,7 +73,7 @@ test('відсутність → Непийводу призначено → в�
   // 1. Диспетчер: нова відсутність Кренціна лише на цю пару
   await login(page, 'ADMIN', `/admin/changes?date=${date}`);
   await expect(page.getByRole('heading', { level: 1, name: 'Заміни' })).toBeVisible({ timeout: 30_000 });
-  // «Додати відсутність» — у смузі відсутніх (на широкому екрані «Нова відсутність» у «⋯» немає)
+  // «Додати відсутність» — під списком відсутніх (на широкому екрані «Нова відсутність» у «⋯» немає)
   await page.getByRole('button', { name: 'Додати відсутність' }).first().click();
   const form = page.getByRole('dialog', { name: 'Нова відсутність' });
   await form.getByRole('combobox', { name: 'Викладач' }).click();
@@ -167,7 +167,7 @@ test('відсутність на два дні: пари обох днів ок
 
   await login(page, 'ADMIN', `/admin/changes?date=${from}`);
   await expect(page.getByRole('heading', { level: 1, name: 'Заміни' })).toBeVisible({ timeout: 30_000 });
-  // «Додати відсутність» — у смузі відсутніх (на широкому екрані «Нова відсутність» у «⋯» немає)
+  // «Додати відсутність» — під списком відсутніх (на широкому екрані «Нова відсутність» у «⋯» немає)
   await page.getByRole('button', { name: 'Додати відсутність' }).first().click();
   const form = page.getByRole('dialog', { name: 'Нова відсутність' });
   await form.getByRole('combobox', { name: 'Викладач' }).click();
@@ -183,9 +183,10 @@ test('відсутність на два дні: пари обох днів ок
     expect(new Set(affected.map((item) => item.date))).toEqual(new Set([from, to]));
 
     await page.getByRole('radio', { name: 'Тиждень' }).click();
-    // смуга відсутніх називає, скільки пар ще без рішення; пари обох днів — під заголовками своїх дат
-    await expect(page.getByRole('group', { name: 'Відсутні викладачі' }).getByRole('button', { name: /^Стець/ }))
-      .toHaveAccessibleName(new RegExp(`без рішення: ${affected.length}$`));
+    // на 1440 px — три колонки: у списку відсутніх видно, що жодну пару ще не вирішено;
+    // пари обох днів — під заголовками своїх дат
+    await expect(page.getByRole('list', { name: 'Відсутні викладачі' }).getByRole('button', { name: /^Стець/ }))
+      .toContainText(`вирішено 0 з ${affected.length}`);
     const section = page.getByRole('region', { name: /Стець/ });
     await expect(section.getByRole('heading', { level: 4 })).toHaveCount(2);
   } finally {
