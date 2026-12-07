@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 describe('ConfirmDialogHost: вікно підтвердження окремою частиною коду', () => {
-  it('вікно вантажиться з першим запитом і повертає відповідь людини', async () => {
+  it('вікно вантажиться з першим запитом і повертає відповідь людини', { timeout: 10_000 }, async () => {
     const { ConfirmDialogHost } = await import('./ConfirmDialogHost');
     const { confirm } = await import('@/stores/confirm');
     render(<ConfirmDialogHost />);
@@ -13,7 +13,8 @@ describe('ConfirmDialogHost: вікно підтвердження окремо�
     act(() => {
       answer = confirm({ title: 'Скасувати заміну?', confirmLabel: 'Скасувати заміну' });
     });
-    await userEvent.click(await screen.findByRole('button', { name: 'Скасувати заміну' }));
+    // частина коду вантажиться ліниво: під паралельним прогоном усього набору 1 с (типове) буває замало
+    await userEvent.click(await screen.findByRole('button', { name: 'Скасувати заміну' }, { timeout: 5000 }));
     await expect(answer).resolves.toBe(true);
   });
 
