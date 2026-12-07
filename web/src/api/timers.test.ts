@@ -74,12 +74,11 @@ describe('createSharedTimeoutProvider', () => {
     expect(retry).not.toHaveBeenCalled();
   });
 
-  it('інтервали з тим самим періодом, поставлені майже разом, ділять один інтервал; знятий зупиняється', () => {
+  it('інтервали з тим самим періодом, поставлені разом, ділять один інтервал; знятий зупиняється', () => {
     const provider = createSharedTimeoutProvider();
     const a = vi.fn();
     const b = vi.fn();
     const idA = provider.setInterval(a, 120_000);
-    vi.advanceTimersByTime(10);
     const idB = provider.setInterval(b, 120_000);
     expect(vi.getTimerCount()).toBe(1);
 
@@ -96,13 +95,32 @@ describe('createSharedTimeoutProvider', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('інтервал, поставлений пізніше, ніж дозволяє запас, отримує свій', () => {
+  it('інтервал, поставлений хоч трохи пізніше, отримує свій і не спрацьовує раніше за свій період', () => {
     const provider = createSharedTimeoutProvider();
     provider.setInterval(vi.fn(), 60_000);
-    vi.advanceTimersByTime(SHARED_SLACK_MS + 1);
-    provider.setInterval(vi.fn(), 60_000);
+    vi.advanceTimersByTime(1);
+    const late = vi.fn();
+    provider.setInterval(late, 60_000);
     provider.setInterval(vi.fn(), 30_000);
     expect(vi.getTimerCount()).toBe(3);
+
+    vi.advanceTimersByTime(60_000 - 1);
+    expect(late).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(late).toHaveBeenCalledTimes(1);
+  });
+
+  it('довга пауза повтору ділить таймер і спрацьовує не раніше, ніж просили', () => {
+    const provider = createSharedTimeoutProvider();
+    const retry = vi.fn();
+    provider.setTimeout(vi.fn(), 2_000 + SHARED_SLACK_MS);
+    provider.setTimeout(retry, 2_000);
+    expect(vi.getTimerCount()).toBe(1);
+
+    vi.advanceTimersByTime(2_000 + SHARED_SLACK_MS - 1);
+    expect(retry).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it('помилка одного виклику не зупиняє решту', () => {

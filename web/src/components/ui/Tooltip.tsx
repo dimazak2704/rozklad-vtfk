@@ -1,5 +1,15 @@
-import { Tooltip as RadixTooltip } from 'radix-ui';
-import { createContext, useContext, useEffect, useRef, useState, type ElementType, type ReactElement, type ReactNode } from 'react';
+import { Tooltip as RadixTooltip, Slot } from 'radix-ui';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ElementType,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { cn } from '@/lib/cn';
 import { KbdCombo } from './Kbd';
 import { HOVER_DELAY_MS, isTruncated } from './Tooltip.helpers';
@@ -35,8 +45,10 @@ const TooltipsReady = createContext(true);
  * Підказки першої сторінки (знак у шапці, пошук) вмикаються після першого кадру. Тригер Radix під час
  * коміту записує себе в стан підказки, і цей синхронний перерендер змушує React виконати всі ефекти
  * сторінки (підписки на запити, таймери) у тій самій задачі, ще до малювання: на слабкому телефоні це
- * десятки мілісекунд, на які відкладається перша сторінка. До першого кадру тригер — звичайний елемент
- * без підказки; навести мишу чи дійти Tab-ом так швидко людина не встигає.
+ * десятки мілісекунд, на які відкладається перша сторінка. До першого кадру {@link DeferredTrigger} не віддає
+ * елементу ні ref, ні обробники Radix: тригер поводиться як звичайний елемент без підказки (навести мишу чи
+ * дійти Tab-ом так швидко людина не встигає). Дерево елементів при цьому те саме, тож після першого кадру
+ * React лише додає атрибути й обробники тому самому вузлу, а не створює його наново.
  */
 function DeferredTooltips({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
@@ -52,6 +64,22 @@ function DeferredTooltips({ children }: { children: ReactNode }) {
     };
   }, []);
   return <TooltipsReady value={ready}>{children}</TooltipsReady>;
+}
+
+/**
+ * Проміжна ланка між тригером Radix і елементом. Radix передає сюди ref (через нього тригер і якір
+ * записують вузол у свій стан) та обробники; до першого кадру (див. {@link DeferredTooltips}) елемент
+ * отримує лише власні props і ref. В обох випадках тут той самий Slot, тож вузол лишається тим самим.
+ */
+function DeferredTrigger({ ref, children, ...triggerProps }: { ref?: Ref<HTMLElement>; children: ReactElement }) {
+  const ready = useContext(TooltipsReady);
+  return ready ? (
+    <Slot.Root ref={ref} {...triggerProps}>
+      {children}
+    </Slot.Root>
+  ) : (
+    <Slot.Root>{children}</Slot.Root>
+  );
 }
 
 interface TooltipProps {
@@ -79,11 +107,12 @@ interface TooltipProps {
 
 /** Підказка при наведенні та фокусі. Тригер має бути елементом, що приймає ref (кнопка, посилання). */
 export function Tooltip({ content, shortcut, side = 'top', align = 'center', sideOffset = 6, children, disabled, passThrough = false, className }: TooltipProps) {
-  const ready = useContext(TooltipsReady);
-  if (!ready || disabled || (!content && !shortcut)) return children;
+  if (disabled || (!content && !shortcut)) return children;
   return (
     <RadixTooltip.Root disableHoverableContent={passThrough || undefined}>
-      <RadixTooltip.Trigger asChild>{children}</RadixTooltip.Trigger>
+      <RadixTooltip.Trigger asChild>
+        <DeferredTrigger>{children}</DeferredTrigger>
+      </RadixTooltip.Trigger>
       <RadixTooltip.Portal>
         <RadixTooltip.Content
           side={side}

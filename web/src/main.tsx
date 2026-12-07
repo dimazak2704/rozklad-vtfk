@@ -14,6 +14,7 @@ import { dropAuthorizedCopies } from './api/public-api-cache';
 import { queryClient } from './api/queryClient';
 import { App } from './app/App';
 import { applyAppStyles } from './app/app-styles';
+import { nextTask } from './app/next-task';
 import { getRouter, whenRouterReady } from './app/router';
 import { forgetScrollOnFreshLoad } from './app/scroll-restoration';
 import { registerServiceWorkerLater } from './app/service-worker';
@@ -62,15 +63,6 @@ const DATA_WAIT_MS = 1000;
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
-/**
- * Віддає потік браузеру до наступної задачі. Старт — кілька кроків по кілька мілісекунд (запити наперед,
- * tailwind-merge, роутер), і кожен іде окремою задачею: на слабкому телефоні одна задача з усіх них тримала б
- * сторінку без відгуку сотні мілісекунд.
- */
-function nextTask(): Promise<void> {
-  return delay(0);
 }
 
 /**

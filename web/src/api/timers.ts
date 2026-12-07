@@ -1,12 +1,15 @@
 import type { TimeoutCallback, TimeoutProvider } from '@tanstack/react-query';
 
-/** Коротші таймери (повтори запиту, паузи) йдуть у браузер як є: їхній час не зсуваємо. */
+/**
+ * Коротші таймери (паузи між повторами запиту до 1 с) йдуть у браузер як є: їхній час не зсуваємо. Довші паузи
+ * повторів ділять таймер, як і решта довгих.
+ */
 export const MIN_SHARED_DELAY_MS = 1000;
 /** На скільки пізніше може спрацювати довгий таймер, щоб ділити таймер браузера із сусідом. */
 export const SHARED_SLACK_MS = 250;
 
 interface Slot {
-  /** Коли спрацює таймер браузера (для інтервалу — коли його запустили). */
+  /** Коли спрацює таймер браузера (для інтервалу — коли його запустили: з ним ділять лише інтервали, запущені тієї ж мілісекунди). */
   at: number;
   /** Період інтервалу; `null` — одноразовий таймер. */
   period: number | null;
@@ -31,7 +34,8 @@ function report(error: unknown): void {
  * телефоні вони помітно подовжують задачу перед першим малюванням. Довгі таймери з майже однаковим часом
  * (до {@link SHARED_SLACK_MS} мс пізніше) ділять один таймер браузера, а зняття таймера лише прибирає
  * виклик зі списку. Таймер ніколи не спрацьовує раніше, ніж просили, лише трохи пізніше — як і таймер
- * браузера, що теж не обіцяє точного часу.
+ * браузера, що теж не обіцяє точного часу. Інтервал ділить таймер лише з інтервалом того самого періоду,
+ * запущеним тієї ж мілісекунди (одна задача коміту): пізніший приєднався б до чужих тактів і спрацьовував би раніше.
  */
 export function createSharedTimeoutProvider(now: () => number = () => Date.now()): TimeoutProvider<number> {
   const timers = new Map<number, Timer>();
@@ -67,7 +71,7 @@ export function createSharedTimeoutProvider(now: () => number = () => Date.now()
     let slot: Slot | undefined;
     for (const candidate of slots) {
       const fits = interval
-        ? candidate.period === wait && at - candidate.at <= SHARED_SLACK_MS
+        ? candidate.period === wait && candidate.at === at
         : candidate.period === null && candidate.at >= due && candidate.at - due <= SHARED_SLACK_MS;
       if (fits) {
         slot = candidate;
