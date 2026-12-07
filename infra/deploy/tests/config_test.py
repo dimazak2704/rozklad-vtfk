@@ -4,6 +4,7 @@ The files are rendered with `docker compose config`, so the checks see what Dock
 development render inlines the developer's ../.env into the environment of the services: the checks
 never print environment values.
 """
+import ipaddress
 import json
 import os
 import pathlib
@@ -154,6 +155,11 @@ class ProductionEdge(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIsNone(re.match("(?:" + sessionless + ")", path))
 
+    def test_hsts_covers_subdomains_without_preload(self):
+        caddyfile = (ROOT / "infra/deploy/caddy/Caddyfile").read_text(encoding="utf-8")
+        hsts = re.findall(r'^\s*>Strict-Transport-Security "([^"]+)"$', caddyfile, re.MULTILINE)
+        self.assertEqual(["max-age=31536000; includeSubDomains"], hsts)
+
     def test_nginx_trusts_forwarding_headers_from_the_containers_only(self):
         # Caddy is a container of the compose network; the network gateway, through which published
         # ports are reached in development, must not be trusted (a browser would pick its own address)
@@ -163,6 +169,20 @@ class ProductionEdge(unittest.TestCase):
         geo = nginx[nginx.index("geo $realip_remote_addr $rozklad_via_edge {"):]
         self.assertEqual({ipam["ip_range"]}, set(re.findall(r"^\s+([0-9./]+) 1;$", geo[:geo.index("}")], re.MULTILINE)))
 
+
+    def test_auth_trusts_forwarding_headers_from_the_web_container_only(self):
+        # The web nginx is the only proxy in front of auth (Caddy sends /auth/* to it). Its fixed address lies
+        # outside the ip_range the other containers get, so none of them (nor the network gateway) can pick
+        # the client IP of auth's sign-in lockout with a forged X-Forwarded-For.
+        for files, env_file in ((DEV, None), (PROD, PROD_ENV)):
+            with self.subTest(files=files):
+                config = render(files, env_file)
+                ipam = config["networks"]["default"]["ipam"]["config"][0]
+                web = ipaddress.ip_address(config["services"]["web"]["networks"]["default"]["ipv4_address"])
+                self.assertIn(web, ipaddress.ip_network(ipam["subnet"]))
+                self.assertNotIn(web, ipaddress.ip_network(ipam["ip_range"]))
+                self.assertNotEqual(ipaddress.ip_address(ipam["gateway"]), web)
+                self.assertEqual(f"{web}/32", config["services"]["auth"]["environment"]["AUTH_TRUSTED_PROXIES"])
 
 class ProductionSecrets(unittest.TestCase):
     """Each container gets only the credentials it uses (rendered with .env.example, where every
@@ -199,6 +219,12 @@ class ProductionSecrets(unittest.TestCase):
         env = self.env("auth")
         self.assertEqual("false", env.get("AUTH_CLI_ENABLED"))
         self.assertEqual("false", env.get("AUTH_CLI_ALLOW_PROD"))
+
+    def test_auth_runs_in_production_mode(self):
+        # with AUTH_PRODUCTION an issuer that is not https stops auth at startup instead of skipping ProdGuard
+        self.assertEqual("true", self.env("auth").get("AUTH_PRODUCTION"))
+        self.assertTrue(self.env("auth").get("AUTH_ISSUER", "").startswith("https://"))
+        self.assertNotIn("AUTH_PRODUCTION", render(DEV)["services"]["auth"].get("environment") or {})
 
     def test_edge_containers_hold_no_secrets(self):
         for name in ("caddy", "web"):

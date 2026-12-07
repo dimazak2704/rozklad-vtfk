@@ -163,6 +163,8 @@ services:
       DB_PASSWORD: ${AUTH_DB_PASSWORD:?}
       # one fixed issuer; with https the service refuses development settings at startup (ProdGuard)
       AUTH_ISSUER: https://${DOMAIN:?}/auth
+      # production mode: an issuer that is not a public https address stops the start (ProdGuard would skip its checks)
+      AUTH_PRODUCTION: "true"
       PUBLIC_WEB_URL: https://${DOMAIN:?}
       AUTH_WEB_ORIGINS: https://${DOMAIN:?}
       # the SPA is on the same origin: no CORS
@@ -179,8 +181,9 @@ services:
       # CIDRs whose clients share one public address (the college NAT): there the lockout key is the browser,
       # not the network, so one student's typos cannot lock a teacher out of the same building
       AUTH_LOCKOUT_SHARED_NETWORKS: ${AUTH_LOCKOUT_SHARED_NETWORKS:-}
-      # AUTH_TRUSTED_PROXIES stays as in the base file (the ip_range of the compose network, so Caddy and
-      # not the network gateway): auth takes the client IP of its lockout from Caddy's X-Forwarded-For only
+      # AUTH_TRUSTED_PROXIES stays as in the base file: the fixed address of the web container (172.29.2.2), the
+      # only proxy in front of auth. Its nginx passes on the client address it took from Caddy, so auth takes
+      # the client IP of its lockout from that header only, never from another container or the network gateway
       AUTH_COOKIE_NAME: __Secure-RZ_AUTH
       AUTH_COOKIE_SECURE: "true"
       AUTH_TEMPLATE_CACHE: "true"

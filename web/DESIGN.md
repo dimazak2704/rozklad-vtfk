@@ -855,7 +855,8 @@ groups changes by group and states each one in one sentence (for example «1 п�
   3. «Розпорядження»
   4. «Розклад»
   5. A collapsible group «Планування»: Навантаження, Облік годин, Генерація, Імпорт, Календар, Довідники.
-  6. A collapsible group «Система»: Налаштування, Сповіщення, Доступи, and Telegram only with the bot.
+  6. A collapsible group «Система»: Налаштування, Telegram (only with the bot), Сповіщення, Доступи, in the order of
+     `nav.order` in `src/app/routes.ts`.
   The open state of both groups is remembered.
 - Items are 36 px rows with a 16 px Lucide icon and `ui` text. The active item uses `bg-selected`
   and primary ink. No count badges, except one dot on «Заміни» when something needs a decision.
