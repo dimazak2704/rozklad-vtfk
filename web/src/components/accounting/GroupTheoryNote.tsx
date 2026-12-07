@@ -13,16 +13,21 @@ export function GroupTheoryLine({ theory, className }: { theory: GroupTheoryDto;
     <span className={className}>
       <span className="figures font-[650] text-primary">{theory.group.code}</span>: <span className="figures">{theoryWeeksLabel(theory)}</span>
       {theory.offPeriods.length > 0 ? ' — ' : null}
-      {theory.offPeriods.map((period, index) => (
-        <Fragment key={period.id ?? `${period.kind.code}-${period.startsOn}`}>
-          {index > 0 ? ', ' : null}
-          <abbr title={offPeriodTitle(period)} className="figures no-underline">
-            {offPeriodLabel(period)}
-          </abbr>
-        </Fragment>
-      ))}
+      <OffPeriods theory={theory} />
     </span>
   );
+}
+
+/** «НС 30.11–11.12, К 28.12–30.12»: кожен період не розривається між рядками, повна назва — у підказці. */
+function OffPeriods({ theory }: { theory: GroupTheoryDto }) {
+  return theory.offPeriods.map((period, index) => (
+    <Fragment key={period.id ?? `${period.kind.code}-${period.startsOn}`}>
+      {index > 0 ? ', ' : null}
+      <abbr title={offPeriodTitle(period)} className="figures whitespace-nowrap no-underline">
+        {offPeriodLabel(period)}
+      </abbr>
+    </Fragment>
+  ));
 }
 
 /** Рядок групи над таблицею: тижні теорії й, якщо графік каже інше, тиха примітка. */
@@ -45,20 +50,48 @@ export function GroupTheoryList({ items, className }: { items: readonly GroupThe
     <Disclosure
       className={className}
       summary={
-        <>
-          Тижні теорії груп
-          {differing > 0 ? <span className="font-normal text-muted"> · {graphMismatchCount(differing)}</span> : null}
-        </>
+        // один елемент, що переноситься цілими частинами: на телефоні примітка стає під назвою, а не двома вузькими стовпцями
+        <span data-summary-text="" className="flex flex-wrap items-baseline gap-x-1.5">
+          <span className="whitespace-nowrap">Тижні теорії груп</span>
+          {differing > 0 ? (
+            <span className="font-normal whitespace-nowrap text-muted">
+              <span className="max-sm:sr-only">· </span>
+              {graphMismatchCount(differing)}
+            </span>
+          ) : null}
+        </span>
       }
     >
-      <ul className="grid gap-x-8 gap-y-1 text-caption text-secondary sm:grid-cols-2 xl:grid-cols-3">
-        {items.map((theory) => (
-          <li key={theory.group.id}>
-            <GroupTheoryLine theory={theory} />
-            {graphDiffers(theory) ? <span className="figures text-muted"> · у графіку {theory.graphTheoryWeeks}</span> : null}
-          </li>
-        ))}
-      </ul>
+      {/* таблиця, а не потік тексту: групи, числа й періоди читаються стовпцями */}
+      <table aria-label="Тижні теорії груп" className="w-full max-w-3xl text-caption text-secondary">
+        <thead>
+          <tr className="text-start text-muted">
+            <th scope="col" className="w-20 py-1 pe-4 text-start font-[650]">
+              Група
+            </th>
+            <th scope="col" className="w-44 py-1 pe-4 text-start font-[650]">
+              Тижнів теорії
+            </th>
+            <th scope="col" className="py-1 text-start font-[650]">
+              Не на теорії
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((theory) => (
+            <tr key={theory.group.id} className="border-t border-separator align-baseline">
+              <th scope="row" className="py-1 pe-4 text-start font-[650] text-primary figures">
+                {theory.group.code}
+              </th>
+              <td className="py-1 pe-4 whitespace-nowrap figures">
+                {theory.theoryWeeks} з {theory.semesterWeeks}
+                {graphDiffers(theory) ? <span className="text-muted"> · у графіку {theory.graphTheoryWeeks}</span> : null}
+              </td>
+              <td className="py-1">{theory.offPeriods.length > 0 ? <OffPeriods theory={theory} /> : <span className="text-muted">—</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
       {differing > 0 ? (
         <p className="mt-2 max-w-3xl text-caption text-muted">
           «У графіку» — тижні теорії з графіка освітнього процесу. Числа розходяться, коли семестр там довший (4 курс вчиться до
