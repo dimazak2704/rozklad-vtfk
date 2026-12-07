@@ -71,8 +71,10 @@ public class AbsenceTextParser {
     private static final Pattern PAIR_LIST = Pattern.compile(
             "(?<![\\d.])((?:\\d{1,2}\\s*" + PAIR_SUFFIX + AND + ")+\\d{1,2})\\s*" + PAIR_SUFFIX + "\\s*пар");
     private static final Pattern PAIR_SINGLE = Pattern.compile("(?<![\\d.])(\\d{1,2})\\s*" + PAIR_SUFFIX + "\\s*пар");
+    // закінчення й пробіли присвійні (*+), а сполучник забирає свої пробіли: інакше «перш друг друг …» без «пар»
+    // перебирав би експоненційно багато розбиттів (CodeQL java/redos)
     private static final Pattern PAIR_ORDINALS = Pattern.compile(
-            "((?:(?:перш|друг|трет|четверт|п'ят|шост|сьом|восьм)[а-яіїєґ']*\\s*(?:,|і|та|й)?\\s*)+)пар");
+            "((?:(?:перш|друг|трет|четверт|п'ят|шост|сьом|восьм)[а-яіїєґ']*+\\s*+(?:(?:,|і|та|й)\\s*+)?)+)пар");
     private static final Pattern DIGITS = Pattern.compile("\\d{1,2}");
     private static final Map<String, Integer> ORDINALS = Map.of(
             "перш", 1, "друг", 2, "трет", 3, "четверт", 4, "п'ят", 5, "шост", 6, "сьом", 7, "восьм", 8);

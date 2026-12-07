@@ -868,3 +868,11 @@ All changes are additive.
 | `GET /auth/api/account/password` `minLength`, core `AcceptInviteRequest.password` | `AUTH_PASSWORD_MIN_LENGTH` defaults to 8 (was 12); core's early check is 8–64. | Same rule everywhere. |
 | auth start | The policy applies only when a password is actually set: the bootstrap admin only when it is applied (no usable admin, or force), a demo teacher only when created or given another value. Stored passwords keep working at sign-in. | A server whose `.env` keeps a value from before the new rules must still start. |
 | `gen-secrets.sh` | Generated admin and demo passwords always hold a letter and a digit (the dashes are the symbol). | About 2% of the old demo passwords had no digit and would now be refused. |
+
+## Live-check leftovers (07.12.2026, branch fix/live-check-bugs)
+
+| Area | Decision | Why |
+|---|---|---|
+| `GET /api/events/stream` (additive) | Optional request header `X-Tab-Id` (a UUID the client keeps in the tab's `sessionStorage`). A new stream of the same account and tab id replaces the open one: the old stream gets the event `stream.replaced` (`{}`) and ends, and it does not count towards the 10 streams of the account. A missing or malformed id keeps the old behaviour. On `stream.replaced` the web takes a new tab id (a tab the browser duplicated copies `sessionStorage`). | A fast reload opens the new stream before the old one is noticed as gone, so a few reloads ended in 429 «Забагато вкладок». The cap still holds for distinct tabs, so it is no new way to hold connections. |
+| `absence.reported`, `absence.cancelled` (additive) | `actorAccountId?`: the absent teacher's own account when he registered or withdrew the absence himself (always for WEB and BOT; for ADMIN only when the dispatcher is that teacher); `null` otherwise and in older events. | The dispatchers' letter skips that account: a dispatcher who reports his own absence is not told about it, the other dispatchers are, and so is he when someone else registers it. |
+| notification `email_notice.except_account_id` (V10) | An ADMINS intent may name one account that gets no letter; `NULL` writes to every dispatcher as before. | Stores the skipped actor of the intent until the worker expands it. |

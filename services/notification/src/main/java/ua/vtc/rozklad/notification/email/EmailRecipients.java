@@ -38,8 +38,11 @@ public class EmailRecipients {
     public List<MailRecipient> of(EmailNotice notice) {
         List<MailRecipient> found = switch (notice.getTarget()) {
             case TEACHER -> cached(MailRecipientQuery.teacher(notice.getTeacherId()));
+            // хто сам зробив дію (власна відсутність диспетчера), листа про неї не отримує
             case ADMINS -> cached(MailRecipientQuery.role(ADMIN)).stream()
                     .filter(recipient -> recipient.hasRole(ADMIN))
+                    .filter(recipient -> notice.getExceptAccountId() == null
+                            || !notice.getExceptAccountId().equals(recipient.accountId()))
                     .toList();
             case ACCOUNT -> cached(MailRecipientQuery.account(notice.getAccountId()));
         };

@@ -132,4 +132,31 @@ class EventStreamControllerTest {
                         .expiresAt(expiresAt))
                 .authorities(TokenRoles::authorities);
     }
+
+    @Test
+    void onlyAWellFormedTabIdIsUsed() {
+        UUID tab = UUID.randomUUID();
+        assertThat(EventStreamController.tabId(tab.toString())).isEqualTo(tab);
+        assertThat(EventStreamController.tabId(null)).isNull();
+        assertThat(EventStreamController.tabId("")).isNull();
+        assertThat(EventStreamController.tabId("not-a-uuid")).isNull();
+        assertThat(EventStreamController.tabId("1-1-1-1-1")).as("UUID.fromString accepts it, we do not").isNull();
+        assertThat(EventStreamController.tabId("x".repeat(36))).isNull();
+    }
+
+    @Test
+    void aReloadWithTheSameTabIdReplacesTheOldStream() throws Exception {
+        String tab = UUID.randomUUID().toString();
+        int before = broadcaster.subscriberCount();
+        MvcResult first = mockMvc.perform(get("/api/events/stream").with(TestJwts.admin())
+                        .header("X-Tab-Id", tab).accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        mockMvc.perform(get("/api/events/stream").with(TestJwts.admin())
+                        .header("X-Tab-Id", tab).accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(request().asyncStarted());
+
+        assertThat(broadcaster.subscriberCount()).isEqualTo(before + 1);
+        assertThat(first.getResponse().getContentAsString()).contains("event:stream.replaced");
+    }
 }

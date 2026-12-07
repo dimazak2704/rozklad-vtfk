@@ -675,6 +675,8 @@ class ChangeLifecycleIT {
                 .singleElement().satisfies(event -> {
                     assertThat(event.cancelledBy()).isEqualTo(AbsenceSource.WEB);
                     assertThat(event.teacherId()).isEqualTo(krentsin.getId());
+                    // скасував сам викладач: діяч — його обліковий запис
+                    assertThat(event.actorAccountId()).isEqualTo(krentsin.getAccountId());
                     assertThat(event.dateFrom()).isEqualTo(day);
                     assertThat(event.pairs()).isNull();
                 });

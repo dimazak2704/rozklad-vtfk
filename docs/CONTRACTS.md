@@ -214,6 +214,9 @@ SSE: `GET /api/events/stream` (ADMIN, TEACHER) → events `change.updated`, `abs
 The server ends a stream when the access token it was opened with expires (at most 30 min); the client
 reconnects with a fresh token. 429 (`too-many-requests`) above 10 streams of one account, 503
 (`service-unavailable`) above 1000 in all, both with `Retry-After: 30`.
+Optional header `X-Tab-Id` (UUID, kept in the tab's `sessionStorage`): a new stream of the same account and tab
+replaces the open one, which gets `stream.replaced` (`{}`) and ends; the replaced stream does not count towards
+the 10. On `stream.replaced` the client takes a new tab id (a duplicated tab copies `sessionStorage`).
 
 ## 3. Core — teacher (role TEACHER)
 
@@ -294,8 +297,8 @@ Records live in `libs/contracts` (`ua.vtc.rozklad.contracts.events`).
 | `substitution.details-changed` | core → notification | `changeId, teacherId, date, pair, startsAt?, endsAt?, groupCode, subgroup, disciplineName, originalTeacherName?, roomName?, kind, originalDisciplineName?, reasonCode?` (the fields mean the same as in `confirmation-requested`; no `mode`, no `deadline`) — information only: what the teacher reads about a CONFIRM request already CONFIRMED changed (the dispatcher gave it a new room); nothing to answer, the change stays CONFIRMED with its answer |
 | `substitution.teacher-replied` | core → notification | `changeId, teacherId, decision: CONFIRM|DECLINE, status, date, pair, groupCode` — a NOTIFY answer that kept the status: «Добре», or «Не можу» on an APPLIED change (objection, admin chats are told an amendment is needed) |
 | `substitution.status-changed` | core → notification | `changeId, status, teacherId, date, groupCode` (edit bot message / notify admins) |
-| `absence.reported` | core → notification | `absenceId, teacherId, teacherName, dateFrom, dateTo, pairs, source` |
-| `absence.cancelled` | core → notification | `absenceId, teacherId, teacherName, dateFrom, dateTo, pairs, cancelledBy: WEB\|ADMIN` (additive, 03.12.2026) — only on a real active → cancelled transition; no reason or comment |
+| `absence.reported` | core → notification | `absenceId, teacherId, teacherName, dateFrom, dateTo, pairs, source, actorAccountId?` (additive, 07.12.2026: the absent teacher's own account when he registered it himself, otherwise `null`; the dispatchers' letter skips it) |
+| `absence.cancelled` | core → notification | `absenceId, teacherId, teacherName, dateFrom, dateTo, pairs, cancelledBy: WEB\|ADMIN` (additive, 03.12.2026), `actorAccountId?` (additive, 07.12.2026) — only on a real active → cancelled transition; no reason or comment |
 | `order.published` | core → notification | `OrderPayload` (all fields of `OrderDto` + `semesterName`, `affectedGroups:[{groupId, code}]`, `affectedTeachers:[{teacherId, name}]`) |
 
 Message properties (additive, optional): `message_id` = the event's `eventId`; header `X-Request-Id` = the

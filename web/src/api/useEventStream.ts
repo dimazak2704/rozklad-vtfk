@@ -40,6 +40,35 @@ const KNOWN_EVENTS: ReadonlySet<string> = new Set<ServerEventType>([
   'ping',
 ]);
 
+/** Ключ у sessionStorage: він переживає перезавантаження вкладки, але не переходить в інші вкладки. */
+export const TAB_ID_KEY = 'rozklad.sse-tab';
+/** Подія сервера: цей потік замінено новішим потоком тієї самої вкладки, далі він закриється. */
+const STREAM_REPLACED = 'stream.replaced';
+
+function newTabId(): string | null {
+  const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : null;
+  try {
+    if (id) sessionStorage.setItem(TAB_ID_KEY, id);
+  } catch {
+    // без sessionStorage вкладка просто не матиме сталого номера
+  }
+  return id;
+}
+
+/**
+ * Номер вкладки для заголовка X-Tab-Id. Сервер за ним замінює старий потік цієї вкладки новим, тож часті
+ * перезавантаження не впираються в ліміт потоків (раніше — 429 «Забагато вкладок»).
+ */
+export function tabId(): string | null {
+  try {
+    const stored = sessionStorage.getItem(TAB_ID_KEY);
+    if (stored) return stored;
+  } catch {
+    return null;
+  }
+  return newTabId();
+}
+
 function toServerEvent(message: SseMessage): ServerEvent | null {
   if (!KNOWN_EVENTS.has(message.event)) return null;
   let data: unknown = message.data;
@@ -128,6 +157,8 @@ export function useEventStream({
       if (!isCurrent()) return;
       if (token) headers.Authorization = `Bearer ${token}`;
       if (lastEventId) headers['Last-Event-ID'] = lastEventId;
+      const tab = tabId();
+      if (tab) headers['X-Tab-Id'] = tab;
 
       const armStall = () => {
         if (stallTimer) clearTimeout(stallTimer);
@@ -161,6 +192,12 @@ export function useEventStream({
           onMessage: (message) => {
             if (!isCurrent()) return;
             if (message.id) lastEventId = message.id;
+            if (message.event === STREAM_REPLACED) {
+              // браузер продублював вкладку разом із sessionStorage: беремо свій номер, і сервер далі
+              // не замінятиме потоки двох вкладок одна одною; потік закриється, і ми підключимося знову
+              newTabId();
+              return;
+            }
             const event = toServerEvent(message);
             if (!event) return;
             if (event.type !== 'ping') update({ lastEventAt: Date.now() });

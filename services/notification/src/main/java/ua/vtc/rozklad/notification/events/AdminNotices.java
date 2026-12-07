@@ -36,7 +36,8 @@ import ua.vtc.rozklad.notification.text.WebLinks;
 /**
  * Service messages for admin chats: new absences, absences a teacher withdrew and finished timetable generations.
  * The dispatchers' e-mail intents of the same events are written here too (absences only once somebody switched
- * them on).
+ * them on). The one who registered or withdrew an absence (a dispatcher who is the absent teacher himself) gets no
+ * letter about it; the other dispatchers do.
  */
 @Service
 public class AdminNotices {
@@ -68,7 +69,7 @@ public class AdminNotices {
         send(text, DeliveryPurpose.ABSENCE_ADMIN, event.eventId(), "absence");
         mail.toAdmins(EmailKind.ABSENCE_REPORTED, new AbsenceMail(event.absenceId(), teacher, event.dateFrom(),
                         event.dateTo(), pairs(event.pairs()), source(event.source())), event.absenceId(),
-                event.eventId(), EmailNotices.eventKey(event.eventId(), "absence"));
+                event.eventId(), EmailNotices.eventKey(event.eventId(), "absence"), event.actorAccountId());
     }
 
     /**
@@ -90,7 +91,7 @@ public class AdminNotices {
         send(text, DeliveryPurpose.ABSENCE_ADMIN, event.eventId(), "absence-cancelled");
         mail.toAdmins(EmailKind.ABSENCE_CANCELLED, new AbsenceMail(event.absenceId(), teacher, event.dateFrom(),
                         event.dateTo(), pairs(event.pairs()), source(event.cancelledBy())), event.absenceId(),
-                event.eventId(), EmailNotices.eventKey(event.eventId(), "absence-cancelled"));
+                event.eventId(), EmailNotices.eventKey(event.eventId(), "absence-cancelled"), event.actorAccountId());
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
