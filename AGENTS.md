@@ -3,8 +3,9 @@
 Rozklad VTFK: timetable, substitutions and orders of a Ukrainian college. Notifications go by e-mail and to the
 web cabinet; the Telegram bot stays in the code but is off in the coursework (`TELEGRAM_ENABLED=false`, it belongs
 to the diploma branch). Monorepo:
-a Maven reactor (`libs/contracts`, `services/{core,scheduler,importer,notification,gateway}`) and a separate
-React app in `web/`. Start with `README.md`, then `docs/ARCHITECTURE.md`, `docs/DOMAIN.md` and the module
+a Maven reactor (`libs/contracts`, `services/{core,scheduler,importer,notification,gateway,auth}`) and a separate
+React app in `web/`. `auth` is the sign-in service (Spring Authorization Server, own database); see
+`docs/modules/auth.md`. Start with `README.md`, then `docs/ARCHITECTURE.md`, `docs/DOMAIN.md` and the module
 doc in `docs/modules/` for the area you touch.
 
 ## Commands
@@ -15,14 +16,15 @@ mvn -pl services/core -am verify              # one service with its dependencie
 mvn -pl services/core verify -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test='SomeIT#method'
 mvn verify                                    # everything (Testcontainers: Docker must run)
 cd web && npm run lint && npm test && npm run build && npm run e2e
-scripts/dev-stack.sh up --web [--telegram]  # the whole stack in Docker (bot off unless --telegram); status | logs <svc> | down [--all]
+scripts/dev-stack.sh up [--telegram] [--no-build]  # the whole stack in Docker (bot off unless --telegram); status | logs <svc> | down [--all]
 ```
 
 On Windows use `http://127.0.0.1:8080` for the gateway: `localhost` may resolve to `::1`, where WSL can hold the port.
 
 ## Rules that matter here
 
-- **Language.** Code, identifiers, commit messages and docs are in English. UI text, bot messages and
+- **Language.** Code, identifiers, commit messages and docs are in English, except `README.md` and `CHANGELOG.md`,
+  which are in Ukrainian for users. UI text, bot messages and
   user-facing errors are in Ukrainian.
 - **Contracts.** Cross-service events live in `libs/contracts`, carry `eventId`, `occurredAt` and `version`,
   and change only backward-compatibly. Record every change in `docs/CHANGELOG-CONTRACTS.md` and `docs/CONTRACTS.md`.

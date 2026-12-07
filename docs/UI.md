@@ -50,6 +50,7 @@ The main audience is students, parents and teachers who just want *the schedule 
 /admin/import             Upload Excel/DOCX/PDF/photos, review drafts, resolve mappings, apply
 /admin/catalog/*          Groups, teachers, rooms, disciplines (+aliases): list with search/filter/sort, forms
 /admin/calendar           Semesters, parity overrides, bell profiles, periods (holidays, practice, study modes)
+/admin/period-kinds       Period kinds (code, colour, effect, note template)
 /admin/telegram           Bot status, chat bindings, binding codes/deep links, delivery log *(bot; route `feature`)*
 /admin/notifications      «Сповіщення»: mail server status line (SMTP / Mailpit / off), my dispatcher e-mails
                           (+ substitution e-mails if the account has a teacher), «Журнал листів» (masked addresses,
@@ -59,10 +60,10 @@ The main audience is students, parents and teachers who just want *the schedule 
                           address Google confirmed is read-only there: unlink Google first)
 ```
 
-Public header: logo/wordmark «Розклад ВТФК», global search, parity badge, theme toggle, «Увійти».
+Public header: mark + «Розклад ВТФК», links Розклад · Заміни · Дзвінки, search (`Ctrl K`), «Увійти» or the avatar.
 Admin layout: compact left sidebar (icons + labels, collapsible), top bar with date switcher
 («Сьогодні / Завтра / дата»), command palette, user menu. Mobile: public bottom tab bar
-(Розклад · Заміни · Дзвінки · Пошук); admin works on tablet+, phone gets read-only friendly views.
+(Розклад · Заміни · Дзвінки; search is an icon in the header); admin works on tablet+, phone gets read-only friendly views.
 
 ## 2. Visual direction — anti «AI slop» rules
 
@@ -124,7 +125,7 @@ Positive direction — «Повітря» з живим часом (round 8; the
 - Forms: react-hook-form + zod, inline Ukrainian messages, keep input on server errors, disable submit while pending.
 - Optimistic updates for small edits with undo toast; destructive actions confirm with the object name.
 - Keyboard: full keyboard nav, visible focus, `Ctrl/Cmd+K` command palette, `?` shortcut sheet,
-  `←/→` previous/next day, `T` today, `G` go-to group.
+  `←/→` previous/next day, `T` today, `/` search.
 - URLs are shareable (selected date/view in query params). Responsive 360–1920 px.
 - Accessibility: WCAG 2.2 AA contrast, semantic landmarks, labels, `aria-live` for realtime changes.
 - Performance: route-level code splitting, Lighthouse mobile ≥ 85 Performance/Accessibility, ≥ 90 Best Practices
@@ -133,10 +134,11 @@ Positive direction — «Повітря» з живим часом (round 8; the
 ## 4. «Wow» micro-features (pick and polish, don't overdo)
 
 1. **Live "now"**: current pair highlighted with a thin progress bar and «до кінця пари 23 хв» / «перерва до 11:00».
-2. **Parity badge** «Зараз ЧИСЕЛЬНИК · 8 тиждень» with tooltip explaining the rule.
+2. **Parity** in the working-date switcher and on schedule pages («Зараз ЧИСЕЛЬНИК · 8 тиждень»).
 3. **Instant fuzzy search** tolerant to Latin/Cyrillic and typos: `4ki1` → 4КІ1, `кренц` → Кренцін, `6` → ауд. 6.
 4. **Diff-style changes**: original struck through, replacement highlighted, reason chip; filter «лише мої зміни».
-5. **Ranked candidates** with score bars and «Чому?» popovers listing reasons; keyboard 1–9 to pick.
+5. **Ranked candidates in bands** (Найкращий / Теж підходить / З нюансами / Крайній випадок) with the backend's reason
+   sentence; keyboard 1–9 to pick.
 6. **Realtime** (SSE): a teacher confirms in the cabinet (or in Telegram, with the bot) → the admin card flips to
    «Підтверджено» with a pulse + toast.
 7. **Generator live chart** of score while solving + «Було / Стало» metrics (вікна 42 → 7, рвані дні 15 → 0).

@@ -3,8 +3,8 @@
 Service `services/importer` (port 8083, own database `importer`). It accepts files, parses them into a
 **draft** with a **report**, matches the draft against the core catalog, lets the admin fix the matching
 and **applies** the result through core's import endpoints. It never writes core data directly
-(ARCHITECTURE §4). It also serves `POST /api/import/ai/parse-absence` for the Telegram bot and AI usage
-accounting.
+(ARCHITECTURE §4). It also serves `POST /api/import/ai/parse-absence` for the Telegram bot (used only by the bot, which is
+part of the diploma branch and off in the coursework) and AI usage accounting.
 
 Specs: CONTRACTS §5 (endpoints), DOMAIN §10 (normalization), DOMAIN §11 (source formats).
 
@@ -16,6 +16,7 @@ Specs: CONTRACTS §5 (endpoints), DOMAIN §10 (normalization), DOMAIN §11 (sour
 | `GET /api/import/jobs?kind&status&page=0&size=20` | ADMIN | page `{items,page,size,total}`, newest first; items without `draft`/`report` |
 | `GET /api/import/jobs/{id}` | ADMIN | full `ImportJobDto` |
 | `PUT /api/import/jobs/{id}/mappings` `{mappings:[{type,raw,targetId?,createNew?,addAlias}]}` | ADMIN | merges decisions, re-matches against a fresh catalog, returns the job; `createNew` for a value the kind cannot create (an order; a group of a program/plan; a program discipline named only by its file) → 400 `errors[mappings[i].createNew]` |
+| `PUT /api/import/jobs/{id}/draft` (ORDER_DOCUMENT) `{version, …rows, notes}` | ADMIN | the reviewed rows replace the draft; AI-read orders cannot be applied before this; stale `version` → 409 |
 | `PUT /api/import/jobs/{id}/options` `{version, options}` | ADMIN | replaces the application parameters (groups, weekly hours, version name, calendar codes/groups/titles/rooms; `sheet`/`semesterNumber`/`academicYear` → 400, they decide how the file was read), rebuilds the report; stale `version` → 409 |
 | `POST /api/import/jobs/{id}/apply` optional body `{semesterId?}` | ADMIN | 202, job in `APPLYING` (or unchanged when already `APPLYING`/`APPLIED`); the semester is not needed for `ORDER_DOCUMENT` and `ACADEMIC_CALENDAR_XLSX` |
 | `POST /api/import/ai/parse-absence` `{text, teacherId?, today}` | ADMIN, SERVICE | rules first, AI only when unsure |
@@ -215,8 +216,8 @@ rows should instead be merged by summing their hours is an owner question; until
 
 ### ACADEMIC_CALENDAR_XLSX («робочий графік освітнього процесу»)
 
-Option Б step 1б of `Docs/Нотатки/Періоди навчального процесу — проєкт.md`; the request and response of core's
-endpoint are in CONTRACTS («Calendar periods import»). Code: `calendar/AcademicCalendarParser` (file),
+The request and response of core's endpoint are in CONTRACTS §2 (`POST /api/admin/import/calendar-periods`)
+and §5. Code: `calendar/AcademicCalendarParser` (file),
 `CalendarPlan` (request, pure), `NoteTemplate` (order notes), `AcademicCalendarImportHandler`.
 
 * **Parser** (POI, structure by content): the header cell «ГРУПА» gives the group column; of the next 8 rows the
@@ -279,7 +280,7 @@ The text is never logged (absence reasons are private).
 ## 4. AI
 
 * **Port** `AiExtractionPort.complete(AiRequest) → AiResponse` (JSON text, model, tokens, stop = COMPLETE |
-  REFUSED | TRUNCATED). Adapters: `AnthropicAiAdapter` (official SDK `com.anthropic:anthropic-java` 3.6.0,
+  REFUSED | TRUNCATED). Adapters: `AnthropicAiAdapter` (official SDK `com.anthropic:anthropic-java` 3.16.0,
   Messages API with structured outputs `output_config.format` = JSON schema, explicit `output_config.effort`,
   thinking left at the model default, base64 image/PDF blocks before the instruction, content read by block type,
   refusal and `max_tokens` checked), `FakeAiAdapter` (`app.ai.provider=fake`: scripted answers per purpose, fails
@@ -405,9 +406,7 @@ run the jar with `SERVER_PORT=18083 DB_NAME=importer_<name>` and a key from `.en
 
 ## 10. Known gaps
 
-* Core's import endpoints and `GET /api/internal/catalog/snapshot` were not available on this branch: applying was
-  verified only against a stubbed core (ITs). The catalog snapshot `semesters` shape is read leniently
-  (`id, name, number?, startsOn, endsOn, active?`).
+* The catalog snapshot `semesters` shape is read leniently (`id, name, number?, startsOn, endsOn, active?`).
 * Bell profiles are not applied (no endpoint); `departments` are not sent (nothing reliable in the files).
 * PDF programs: the text heuristic covers only unambiguous data lines; tested with synthetic logic only (no real
   PDF program in `seed/`).
@@ -419,7 +418,6 @@ run the jar with `SERVER_PORT=18083 DB_NAME=importer_<name>` and a key from `.en
 * A catalog entry created by an apply attempt that core then rejected stays in core when the admin later maps
   that value to an existing record instead (core has no undo for an import; it is marked `needsReview` there).
 * `FILESYSTEM` storage: a file written for a rolled-back upload stays in the directory (harmless orphan).
-* Academic calendar: core's `calendar-periods` endpoint and `periodKinds` in the snapshot were built in parallel;
-  the importer was verified against a stubbed core only. `outOfSemester[].kept` is read leniently (objects with
+* Academic calendar: `outOfSemester[].kept` is read leniently (objects with
   `startsOn`/`endsOn` give «обрізано до …», anything else «імпортується лише частина»). `summary.recognized` still
   counts matched catalog entities (groups, rooms), not periods.

@@ -818,8 +818,8 @@ groups changes by group and states each one in one sentence (for example «1 п�
 **Public header (≥ 1024):**
 - `bg-canvas` with a bottom hairline that appears only after the page scrolls (`border-separator`).
   **No navy band.**
-- Left: the monoline mark (ring plus spire, from `brand/vtc-logo-zoom.png`, redrawn at 1.5 px stroke
-  in `fill-brand`) and «Розклад ВТФК» (`ui` 700).
+- Left: the monoline mark (ring plus spire, redrawn from the college logo at 1.5 px stroke in
+  `fill-brand`; the source image is kept outside the repo) and «Розклад ВТФК» (`ui` 700).
 - Text links «Розклад · Заміни · Дзвінки». The active link uses primary ink with a 2 px accent
   underline 6 px below; the others are secondary.
 - Right:
@@ -854,14 +854,16 @@ groups changes by group and states each one in one sentence (for example «1 п�
   2. «Заміни»
   3. «Розпорядження»
   4. «Розклад»
-  5. A collapsible group «Планування»: Навантаження, Облік годин, Генерація, Імпорт, Календар, Довідники, Налаштування, Telegram (only with the bot). Its open state is remembered.
+  5. A collapsible group «Планування»: Навантаження, Облік годин, Генерація, Імпорт, Календар, Довідники.
+  6. A collapsible group «Система»: Налаштування, Сповіщення, Доступи, and Telegram only with the bot.
+  The open state of both groups is remembered.
 - Items are 36 px rows with a 16 px Lucide icon and `ui` text. The active item uses `bg-selected`
   and primary ink. No count badges, except one dot on «Заміни» when something needs a decision.
 - At 1024–1279 the sidebar collapses to a 64 px icon rail with tooltips.
 - The user block sits at the bottom.
 - The `AdminTopBar` keeps only the working-date switcher and the live status as a dot plus a word
   ("Онлайн" is not shown; only «Немає звʼязку» appears).
-- **Teacher cabinet:** the same shell, with Мій день and Мої відсутності.
+- **Teacher cabinet:** the same shell, with tabs Мій розклад · Відсутності · Побажання · Сповіщення.
 
 ---
 
@@ -918,14 +920,14 @@ busy pair, with the count as text only in the hover card.
    - **The recommended option is expanded** in a `bg-selected` block (`rounded-popover`, no side bar):
      - «Найкращий варіант» (meta, accent);
      - the title «СТП — Кренцін» (`title`);
-     - a 3-row `dl`: Аудиторія «14 залишається», У четвер веде «2 і 4 пари», Повідомлення «Telegram»;
+     - a 3-row `dl`: Аудиторія «14 залишається», У четвер веде «2 і 4 пари», Повідомлення «листом»;
      - **the only primary button** «Призначити».
    - Then sentence-case group headings «Теж підходить», «З нюансами» and «Крайній випадок» (`ui` 650,
      secondary, **no uppercase, no rank numbers**). These map to `OptionDto.band`.
    - Each other option is a title, one reason sentence (the backend's `OptionRanker` strings) and, if
      present, one warning line (a change-mark dot and change text). «Призначити» (secondary, compact)
      appears on hover, focus or selection, and always on touch.
-   - «Пари не буде» is a normal option with a cancel-text title: **no green bar and no tick** (a bug in).
+   - «Пари не буде» is a normal option with a cancel-text title: **no green bar and no tick**.
    - The column ends with the ghost link «Інший викладач…» and `⋯` (edit the absence, mark manually).
 
 **Calm day:** the whole workspace is replaced by one sentence, «На четвер ніхто не відсутній.»,
@@ -962,10 +964,10 @@ These rules come from the admin audit:
 2. «Вхід до розкладу» (`headline`).
 3. «Для викладачів і диспетчерів. Студентам вхід не потрібен — розклад відкритий для всіх.» (body, secondary).
 4. **The primary button «Увійти через Google»**: full width, 48 px, accent fill in *both* themes
-   (one colour; this fixes the black/blue inconsistency in), with the Google G in a 20 px white
+   (one colour in both themes), with the Google G in a 20 px white
    circle on the left.
 5. The hint «Використовуйте корпоративну пошту коледжу.» (caption, muted). **No domain** until it is
-   confirmed; the «…@vtc.vn.ua» in was an assumption.
+   confirmed.
 6. A divider «або» and, right under it, the password form, always visible (no extra «Увійти з паролем»
    click; without Google the form stands alone):
    - Логін (label above), Пароль with a show/hide icon button;
@@ -986,23 +988,10 @@ Nothing else: no blue panel, no photo.
   (`color-mix(in oklab, text 22%, brand 12%)` light, `text 22%, brand 14%` dark).
 - It draws itself in once, each figure from its hidden start; the inner ring starts growing only when
   the spire's line reaches the point where it crosses it, so it branches off instead of appearing.
-- From 1.6 s, a light in `--color-now` runs in a 6.4 s linear cycle at constant speed. It is one
-  continuous stroke whose brightness fades smoothly from the head to the end of a tail of 3/4 of the
-  figure (`(1 − u)^1.5`), with a slightly wider head that tapers into it over 3.5 units: a true gradient
-  along the line, no separate dashes or steps. A dash only bounds the lit stretch; a CSS mask that moves
-  with the head sets the brightness (a conic gradient round each ring's centre; a linear gradient along
-  the chord of each of the spire's three curves, each curve on its own mask region split at the apex
-  bisector). The three copies sit in an isolated group and add up (`mix-blend-mode: plus-lighter`), and
-  each region is "the whole mark minus its neighbours", so the partial pixels on a region edge sum to
-  exactly one stroke: the light turns the apex without a seam at any zoom. Browsers without standard CSS
-  masks or `plus-lighter` show the static outline. It runs on the very paths the outline draws
-  (the same `<use>` targets), so it lies exactly on the lines. The ring and the spire start and end
-  off-screen: the light enters the ring from below, climbs the left side, goes over the top and leaves
-  past the right edge; when its head is back under the screen, it rises up the spire's left leg from the
-  hidden base, over the apex, down the right leg and back along the base. Where the left leg crosses the
-  inner ring (a true circle, centre and radius as in the small mark) the light forks: a second head runs
-  a full clockwise turn around the inner ring, the arc inside the spire included, back to the fork.
-  Then a pause of about 0.9 s.
+- From 1.6 s, a light in `--color-now` runs along the outline in one 6.4 s loop (a fading tail, a fork round
+  the inner ring, then a short pause). It lies exactly on the drawn lines; browsers without CSS masks or
+  `plus-lighter` show the static outline. The mechanics (masks, regions, timing) live in
+  `src/styles/auth-page.css`.
   This is the only decorative loop in the product.
 - The form column enters with a short stagger while the mark draws (§6, item 9).
 - The light fades to 40 % while the form has focus. With `prefers-reduced-motion` or forced colours it
@@ -1182,8 +1171,7 @@ their column, not the viewport.
 - Fade finished pairs today, and say what is next in a sentence.
 - Use hairlines and tone steps for structure; use shadows only for floating layers.
 - Follow the system theme, and test every screen in both themes and at 360 and 1440.
-- Keep the slop-check passing. Update its messages and comments from "трамвайний" to this
-  direction, and keep the `backdrop-blur` and gradient bans.
+- Keep the slop-check passing, including the `backdrop-blur` and gradient bans.
 
 **Don't:**
 - Use the navy header band, condensed type, route plates, departure-board rows or the tram vocabulary.
@@ -1234,7 +1222,7 @@ their column, not the viewport.
 | Undo instead of confirm | `notify.undo(message, { onUndo })` — 8 s with «Скасувати» |
 
 **Routes.** `parent` (route id) on every page that is not the top of its section; `nav.section` is
-`'Щодня' | 'Планування'`; `nav.sidebar: false` hides a page from the sidebar but keeps it in the palette;
+`'Щодня' | 'Планування' | 'Система'`; `nav.sidebar: false` hides a page from the sidebar but keeps it in the palette;
 `nav.sidebarLabel` and `nav.activePrefix` merge the five catalog pages into one «Довідники» item.
 
 ## 16. Open points
