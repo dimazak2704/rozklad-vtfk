@@ -24,6 +24,7 @@ import {
   Layers,
   Send,
   Settings,
+  ShieldCheck,
   Table2,
   Tags,
   Upload,
@@ -170,6 +171,16 @@ export const ROUTES: readonly AppRoute[] = [
     page: () => import('@/pages/public/AboutPage'),
     // у шапці лише три розділи; «Про систему» — у підвалі й палітрі команд
     nav: { label: 'Про систему', icon: Info, order: 4, keywords: ['довідка', 'як читати'] },
+  },
+  {
+    id: 'privacy',
+    parent: 'home',
+    path: '/privacy',
+    title: 'Політика конфіденційності',
+    description: 'Які дані збирає система, навіщо, де вони зберігаються і як їх видалити.',
+    layout: 'public',
+    page: () => import('@/pages/public/PrivacyPage'),
+    nav: { label: 'Конфіденційність', icon: ShieldCheck, order: 5, keywords: ['дані', 'cookies', 'приватність'] },
   },
   {
     id: 'invite',

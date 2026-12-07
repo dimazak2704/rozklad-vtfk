@@ -34,6 +34,7 @@ class LoginPageIT {
                 .contains(">Увійти</button>")
                 .contains("Забули пароль? Зверніться до навчальної частини.")
                 .contains("href=\"http://localhost:8088\"")
+                .contains("href=\"http://localhost:8088/privacy\">політиці конфіденційності</a>")
                 .contains("<link rel=\"stylesheet\" href=\"/brand/auth.css\">")
                 .containsPattern("src=\"/auth/ui/theme-[0-9a-f]{32}\\.js\"")
                 .contains("action=\"/auth/login\"")

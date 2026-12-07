@@ -26,6 +26,7 @@ The main audience is students, parents and teachers who just want *the schedule 
                           date. /g, /t, /r follow the same window by whole weeks (CONTRACTS §1 «Public history window»)
 /bells                    Bell schedule (profile in effect, today's highlighted)
 /about                    About the system (methodology requires an «about» page) + Telegram bot link *(bot)*
+/privacy                  Privacy policy (linked from the footer, the sign-in page and Google's consent screen)
 /invite/:token            Teacher registration by invite
 /login                    → sign-in service /auth/login (code + PKCE). After login: ADMIN → /admin, TEACHER → /me
 /login/callback           OIDC callback (the code is exchanged here, then the role decides where to go)

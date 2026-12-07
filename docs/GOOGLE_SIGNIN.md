@@ -26,6 +26,8 @@ works inside `auth` is in `docs/modules/identity.md` and the design notes (DESIG
    - User type: **Internal**. Only accounts of the college Workspace can then sign in at all; this is a
      second barrier besides our domain check.
    - App name «Розклад ВТФК», support e-mail: yours; developer contact: yours.
+   - App domain: home page `https://<DOMAIN>/`, privacy policy `https://<DOMAIN>/privacy` (the public page
+     `web/src/pages/public/PrivacyPage.tsx`; keep its text true when data handling changes).
    - Scopes: nothing to add. We use only `openid`, `email` and `profile`, which need no review.
 4. **Create the client.** «Clients» (or «Credentials» → «Create credentials» → «OAuth client ID»):
    - Application type: **Web application**, name `rozklad-auth`.
