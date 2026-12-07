@@ -15,10 +15,12 @@ import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.auth.config.AuthServerProperties;
 
 /**
- * Password rules (OWASP ASVS 2.1): at least {@code min-length} characters, at most 64 characters and
- * 72 UTF-8 bytes (BCrypt ignores the rest), without the username or the e-mail's local part in it, not a common
- * password and not a word of this college or service with digits and punctuation around it. The
- * internal API, the bootstrap and the prod demo seed use it; core maps the reason to Ukrainian text.
+ * Password rules (OWASP ASVS 2.1): at least {@code min-length} (8) characters, at most 64 characters and
+ * 72 UTF-8 bytes (BCrypt ignores the rest), at least one letter (any script, Cyrillic too), one digit and one
+ * symbol (neither a letter, a digit nor a space), without the username or the e-mail's local part in it, not a
+ * common password and not a word of this college or service with digits and punctuation around it. It applies
+ * only when a password is set: stored passwords keep working at sign-in. The internal API, self-service, the
+ * bootstrap and the prod demo seed use it; core maps the reason to Ukrainian text.
  */
 @Component
 public class PasswordPolicy {
@@ -58,6 +60,15 @@ public class PasswordPolicy {
                 || password.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
             return Optional.of(Reason.TOO_LONG);
         }
+        if (password.codePoints().noneMatch(Character::isLetter)) {
+            return Optional.of(Reason.MISSING_LETTER);
+        }
+        if (password.codePoints().noneMatch(Character::isDigit)) {
+            return Optional.of(Reason.MISSING_DIGIT);
+        }
+        if (password.codePoints().noneMatch(PasswordPolicy::isSymbol)) {
+            return Optional.of(Reason.MISSING_SYMBOL);
+        }
         String lower = password.toLowerCase(Locale.ROOT);
         if (username != null && contains(lower, username.trim().toLowerCase(Locale.ROOT))) {
             return Optional.of(Reason.SAME_AS_USERNAME);
@@ -66,7 +77,7 @@ public class PasswordPolicy {
                 || contains(lower, localPart(email)))) {
             return Optional.of(Reason.SAME_AS_EMAIL);
         }
-        if (common.contains(lower) || CONTEXT_WORDS.contains(letters(lower)) || oneRepeatedCharacter(password)) {
+        if (common.contains(lower) || CONTEXT_WORDS.contains(letters(lower))) {
             return Optional.of(Reason.TOO_COMMON);
         }
         return Optional.empty();
@@ -79,6 +90,15 @@ public class PasswordPolicy {
      */
     private static boolean contains(String password, String name) {
         return !name.isEmpty() && (password.equals(name) || name.length() >= MIN_CONTAINED && password.contains(name));
+    }
+
+    /**
+     * Neither a letter, a digit, a space nor a control character: {@code -}, {@code !}, {@code №}, {@code _}, an
+     * emoji. The web form checks the same with {@code [^\p{L}\p{Nd}\s\p{Cc}]}.
+     */
+    static boolean isSymbol(int codePoint) {
+        return !Character.isLetter(codePoint) && !Character.isDigit(codePoint) && !Character.isWhitespace(codePoint)
+                && !Character.isSpaceChar(codePoint) && !Character.isISOControl(codePoint);
     }
 
     /** The letters of a password: {@code Vtc.vn.ua2025} → {@code vtcvnua}. */
@@ -95,10 +115,6 @@ public class PasswordPolicy {
     private static String localPart(String email) {
         int at = email.indexOf('@');
         return (at > 0 ? email.substring(0, at) : email).trim().toLowerCase(Locale.ROOT);
-    }
-
-    private static boolean oneRepeatedCharacter(String password) {
-        return password.codePoints().distinct().count() == 1;
     }
 
     private static Set<String> loadCommon() {
@@ -122,6 +138,9 @@ public class PasswordPolicy {
     public enum Reason {
         TOO_SHORT("too-short"),
         TOO_LONG("too-long"),
+        MISSING_LETTER("missing-letter"),
+        MISSING_DIGIT("missing-digit"),
+        MISSING_SYMBOL("missing-symbol"),
         SAME_AS_USERNAME("same-as-username"),
         SAME_AS_EMAIL("same-as-email"),
         TOO_COMMON("too-common");

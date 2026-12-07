@@ -98,7 +98,7 @@ describe('меню облікового запису', () => {
   it('без пароля (вхід лише через Google) пункт — «Встановити пароль»', async () => {
     server.use(
       http.get('*/auth/api/account/password', () =>
-        HttpResponse.json({ status: 'NO_PASSWORD', minLength: 12, maxLength: 64, reauthRequired: true }),
+        HttpResponse.json({ status: 'NO_PASSWORD', minLength: 8, maxLength: 64, reauthRequired: true }),
       ),
     );
     const user = userEvent.setup();
@@ -113,7 +113,7 @@ describe('меню облікового запису', () => {
   it('повернення з Google (?password=set) знову відкриває вікно й прибирає позначку з адреси', async () => {
     server.use(
       http.get('*/auth/api/account/password', () =>
-        HttpResponse.json({ status: 'NO_PASSWORD', minLength: 12, maxLength: 64, reauthRequired: false }),
+        HttpResponse.json({ status: 'NO_PASSWORD', minLength: 8, maxLength: 64, reauthRequired: false }),
       ),
     );
     renderWithProviders(
@@ -141,7 +141,7 @@ describe('меню облікового запису', () => {
     server.use(
       http.get('*/auth/api/account/password', () => {
         statusReads += 1;
-        return HttpResponse.json({ status: 'NO_PASSWORD', minLength: 12, maxLength: 64, reauthRequired: false });
+        return HttpResponse.json({ status: 'NO_PASSWORD', minLength: 8, maxLength: 64, reauthRequired: false });
       }),
     );
     renderWithProviders(<UserMenuSignedIn variant="avatar" />, { route: '/me?password=set' });

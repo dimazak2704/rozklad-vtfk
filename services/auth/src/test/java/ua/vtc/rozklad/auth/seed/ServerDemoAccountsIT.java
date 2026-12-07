@@ -131,5 +131,32 @@ class ServerDemoAccountsIT {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("DEMO_TEACHER_PASSWORD");
         assertThat(accounts.findById(teacher.id())).isEmpty();
+        assertThatThrownBy(() -> seed.apply("demopass2026"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("missing-symbol");
+        assertThat(accounts.findById(teacher.id())).isEmpty();
+    }
+
+    @Test
+    void aPasswordTheDemoAccountAlreadyHasStillWorksAfterTheRulesGotStricter() {
+        // прод: демо-пароль із gen-secrets старого формату (без цифри) уже стоїть у демо-акаунта
+        String old = "abcd-efgh-ijkl";
+        assertThat(policy.check(old, teacher.username(), teacher.email())).isPresent();
+        accounts.insert(new AccountRepository.NewAccount(teacher.id(), teacher.username(), teacher.email(),
+                teacher.displayName(), Set.of("TEACHER"), passwordEncoder.encode(old), true), Instant.now(), "test");
+        accounts.disable(teacher.id(), "DEMO_OFF", Instant.now(), "test");
+
+        seed.apply(old);
+
+        Account on = accounts.findById(teacher.id()).orElseThrow();
+        assertThat(on.enabled()).isTrue();
+        assertThat(passwordEncoder.matches(old, on.passwordHash())).isTrue();
+
+        // а новий слабкий пароль уже не ставиться, і старий лишається
+        assertThatThrownBy(() -> seed.apply("abcd-efgh-mnop"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("missing-digit");
+        assertThat(passwordEncoder.matches(old, accounts.findById(teacher.id()).orElseThrow().passwordHash()))
+                .isTrue();
     }
 }

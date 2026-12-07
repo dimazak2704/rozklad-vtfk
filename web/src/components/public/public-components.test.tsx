@@ -2,7 +2,7 @@ import { renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http } from 'msw';
 import { Route, Routes, useLocation } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { apiPath, problem } from '@/mocks/kit';
 import { server } from '@/mocks/server';
 import { renderWithProviders } from '@/test/render';
@@ -82,12 +82,36 @@ describe('InviteForm', () => {
     const user = userEvent.setup();
     renderWithProviders(<InviteForm token="demo" onAccepted={() => {}} onGone={() => {}} />);
     await user.type(screen.getByLabelText(/^Логін/), 'Ab');
-    await user.type(screen.getByLabelText(/^Пароль/), 'password');
-    await user.type(screen.getByLabelText(/Повторіть пароль/), 'password1');
+    await user.type(screen.getByLabelText(/^Пароль/), 'parol-1');
+    await user.type(screen.getByLabelText(/Повторіть пароль/), 'parol-12');
     await user.click(screen.getByRole('button', { name: 'Створити обліковий запис' }));
     expect(await screen.findByText('Щонайменше 3 символи')).toBeInTheDocument();
-    expect(screen.getByText('Щонайменше 12 символів')).toBeInTheDocument();
+    expect(screen.getByText('Щонайменше 8 символів')).toBeInTheDocument();
     expect(screen.getByText('Паролі не збігаються')).toBeInTheDocument();
+  });
+
+  it('пароль із 8 символів має мати літеру, цифру й символ; кирилиця — теж літери', async () => {
+    const user = userEvent.setup();
+    const onAccepted = vi.fn();
+    renderWithProviders(<InviteForm token="demo" onAccepted={onAccepted} onGone={() => {}} />);
+    await user.type(screen.getByLabelText(/^Логін/), 'kolesnyk.a');
+    const password = screen.getByLabelText(/^Пароль/);
+    await user.type(password, 'Kvitucha');
+    await user.type(screen.getByLabelText(/Повторіть пароль/), 'Kvitucha');
+    await user.click(screen.getByRole('button', { name: 'Створити обліковий запис' }));
+    expect(await screen.findByText('Додайте хоча б одну цифру')).toBeInTheDocument();
+
+    await user.clear(password);
+    await user.type(password, 'Kvitucha2026');
+    await user.click(screen.getByRole('button', { name: 'Створити обліковий запис' }));
+    expect(await screen.findByText('Додайте хоча б один символ, наприклад - ! _ або №')).toBeInTheDocument();
+
+    await user.clear(password);
+    await user.type(password, '2026-11-19');
+    await user.click(screen.getByRole('button', { name: 'Створити обліковий запис' }));
+    expect(await screen.findByText('Додайте хоча б одну літеру')).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Вимоги до пароля' })).toHaveTextContent('щонайменше 8 символів — виконано');
+    expect(onAccepted).not.toHaveBeenCalled();
   });
 
   it('зайнятий логін (409) показує під полем і лишає введене', async () => {

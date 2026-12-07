@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.auth.seed;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.http.HttpResponse;
 import java.time.Clock;
@@ -19,7 +20,10 @@ import ua.vtc.rozklad.auth.support.OidcClient;
 import ua.vtc.rozklad.auth.support.PropertiesFixture;
 import ua.vtc.rozklad.auth.support.TestAccounts;
 
-/** The break-glass repair of an existing account (DESIGN §4.10) also ends the sign-ins of the old password. */
+/**
+ * The break-glass repair of an existing account (DESIGN §4.10) also ends the sign-ins of the old password; the
+ * password policy applies only when the bootstrap password is actually set.
+ */
 @AuthIntegrationTest
 class BootstrapAdminIT {
 
@@ -64,6 +68,41 @@ class BootstrapAdminIT {
         assertThat(Browser.location(silent)).contains("error=login_required");
         assertThat(OidcClient.signIn(browsers.open(), teacher.username(), NEW_PASSWORD).accessClaims().path("roles")
                 .toString()).contains("ADMIN");
+    }
+
+    @Test
+    void aWeakEnvPasswordIsIgnoredWhileAnAdminExistsAndNothingIsForced() {
+        // прод: адміністратор уже є, а в .env лишився старий пароль без символу — auth мусить стартувати
+        TestAccounts.Created admin = testAccounts.admin();
+        String weak = "oldbootstrappassword";
+        assertThat(policy.check(weak, admin.username(), null)).isPresent();
+        BootstrapAdmin bootstrap = new BootstrapAdmin(PropertiesFixture.builder()
+                .bootstrap(new Bootstrap(admin.username(), null, weak, false)).build(), accounts, policy,
+                passwordEncoder, transactions, Clock.systemUTC());
+
+        bootstrap.run(null);
+
+        String hash = accounts.findById(admin.id()).orElseThrow().passwordHash();
+        assertThat(passwordEncoder.matches(TestAccounts.PASSWORD, hash)).isTrue();
+        assertThat(passwordEncoder.matches(weak, hash)).isFalse();
+        // і збережений пароль далі працює для входу
+        assertThat(OidcClient.signIn(browsers.open(), admin.username(), TestAccounts.PASSWORD).accessClaims()
+                .path("roles").toString()).contains("ADMIN");
+    }
+
+    @Test
+    void aWeakPasswordIsRefusedWhenItWouldBeSet() {
+        TestAccounts.Created teacher = testAccounts.teacher();
+        BootstrapAdmin repair = new BootstrapAdmin(PropertiesFixture.builder()
+                .bootstrap(new Bootstrap(teacher.username(), null, "NoSymbol2026", true)).build(), accounts, policy,
+                passwordEncoder, transactions, Clock.systemUTC());
+
+        assertThatThrownBy(() -> repair.run(null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("missing-symbol");
+        assertThat(passwordEncoder.matches(TestAccounts.PASSWORD,
+                accounts.findById(teacher.id()).orElseThrow().passwordHash())).isTrue();
+        assertThat(accounts.findById(teacher.id()).orElseThrow().roles()).doesNotContain("ADMIN");
     }
 
     private long signIns(TestAccounts.Created account) {

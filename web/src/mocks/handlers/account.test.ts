@@ -50,7 +50,24 @@ describe('мок власного пароля', () => {
     expect(change.status).toBe(204);
   });
 
-  it('підтвердження через Google діє 10 хвилин', async () => {
+  it('новий пароль — як у сервісі входу: 8 символів, літера, цифра, символ, не поширений', async () => {
+    async function reason(newPassword: string) {
+      const response = await fetch(`${BASE}/api/account/password`, {
+        method: 'POST',
+        headers: json,
+        body: JSON.stringify({ currentPassword: MOCK_CURRENT_PASSWORD, newPassword }),
+      });
+      return response.status === 204 ? null : ((await response.json()) as { reason: string }).reason;
+    }
+    expect(await reason('Kvit-42')).toBe('too-short');
+    expect(await reason('2026-11-19')).toBe('missing-letter');
+    expect(await reason('Квітуча-слива')).toBe('missing-digit');
+    expect(await reason('Kvitucha2026')).toBe('missing-symbol');
+    expect(await reason('P@ssw0rd')).toBe('too-common');
+    expect(await reason('Їжак-7ук')).toBeNull();
+  });
+
+    it('підтвердження через Google діє 10 хвилин', async () => {
     window.sessionStorage.setItem(MOCK_PASSWORD_STORAGE_KEY, 'google');
     resetMockStores();
     vi.useFakeTimers({ toFake: ['Date'] });

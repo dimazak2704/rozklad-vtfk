@@ -65,7 +65,7 @@ import {
   weekdayLabel,
 } from '../fixtures';
 import { mockId } from '../ids';
-import { apiPath, badRequest, notFound, problem, readJson } from '../kit';
+import { apiPath, badRequest, notFound, passwordProblem, problem, readJson } from '../kit';
 import { createMockStore } from '../store';
 import { periods } from './calendar';
 import { ORDER_35_ID } from './admin-daily/orders';
@@ -975,11 +975,12 @@ export const handlers = [
     const body = await readJson<Partial<AcceptInviteRequest>>(request);
     const username = typeof body.username === 'string' ? body.username.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
+    const passwordError = passwordProblem(password);
     const errors = [
       ...(USERNAME_RE.test(username)
         ? []
         : [{ field: 'username', message: 'Від 3 до 32 символів: латинські малі літери, цифри, крапка, дефіс, підкреслення; першою — літера' }]),
-      ...(password.length >= 12 && password.length <= 64 ? [] : [{ field: 'password', message: 'Пароль — від 12 до 64 символів' }]),
+      ...(passwordError ? [{ field: 'password', message: passwordError }] : []),
     ];
     if (errors.length > 0) return badRequest('Перевірте логін і пароль.', errors);
     if (state.usernames.has(username)) {
