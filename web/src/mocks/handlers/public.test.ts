@@ -273,6 +273,9 @@ describe('запрошення', () => {
     expect(invalid?.status).toBe(400);
     expect(Object.keys(invalid?.fieldErrors() ?? {})).toEqual(['password', 'username']);
 
+    const noSymbol = await failure(api.post('/public/invites/demo/accept', { username: 'kolesnyk', password: 'Kvitucha2026' }, { auth: false }));
+    expect(noSymbol?.fieldErrors()).toEqual({ password: 'Додайте в пароль хоча б один символ, наприклад - ! _ або №.' });
+
     const taken = await failure(api.post('/public/invites/demo/accept', { username: 'krentsin', password: 'very-secret-1' }, { auth: false }));
     expect(taken?.status).toBe(409);
     expect(taken?.fieldErrors()).toEqual({ username: 'Цей логін уже зайнятий — оберіть інший' });

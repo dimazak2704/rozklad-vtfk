@@ -1,8 +1,8 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useEffect, useId, useState } from 'react';
+import { ExternalLink, TriangleAlert } from 'lucide-react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
-import { Link } from 'react-router';
-import { useDeleteCalendarPeriod, useSaveCalendarPeriod, type CalendarPeriod, type CalendarPeriodRequest, type CalendarSemester } from '@/api/calendar';
+import { useCalendarPeriods, useDeleteCalendarPeriod, useSaveCalendarPeriod, type CalendarPeriod, type CalendarPeriodRequest, type CalendarSemester } from '@/api/calendar';
 import { useCatalogOptions } from '@/api/catalog';
 import { usePeriodKinds } from '@/api/period-kinds';
 import { qk } from '@/api/queryKeys';
@@ -13,12 +13,12 @@ import { Field, Input, RadioGroup, Select } from '@/components/ui';
 import { formatNumericDate, isIsoDate } from '@/lib/date';
 import { skipUnchanged, trackSavedRecord } from '@/lib/undo/records';
 import { DateInput } from './DateInput';
-import { initialKindId, PERIOD_FIELDS, periodDefaults, periodSchema, type PeriodValues } from './period-form';
+import { initialKindId, PERIOD_FIELDS, periodDefaults, periodSchemaFor, type PeriodValues } from './period-form';
 import { OrderNotePanel, ScopeFields, SuspendFields } from './PeriodFormFields';
 import { KindSwatch } from './KindSwatch';
 import { EFFECT_HINT, EFFECT_LABEL, LEGACY_KIND, STUDY_MODE_LABEL } from './labels';
-import { composeOrderNote } from './notes';
-import { periodRequest } from './periods';
+import { composeOrderNote, composeOrderNoteMissing, type NoteInput } from './notes';
+import { audienceSummary, overlapMessage, periodOverlaps, periodRequest } from './periods';
 
 interface PeriodFormDialogProps {
   semester: CalendarSemester;
@@ -40,9 +40,12 @@ export function PeriodFormDialog({ semester, period, open, onOpenChange }: Perio
   const groups = useCatalogOptions('groups', { active: true });
   const teachers = useCatalogOptions('teachers', { active: true });
   const rooms = useCatalogOptions('rooms', { active: true });
+  const periods = useCalendarPeriods(semester.id);
   const [formError, setFormError] = useState<string | null>(null);
+  // межі семестру — у схемі: дата поза семестром видно одразу, а не після відмови сервера
+  const schema = useMemo(() => periodSchemaFor(semester), [semester]);
   const form = useForm<PeriodValues>({
-    resolver: zodResolver(periodSchema),
+    resolver: zodResolver(schema),
     defaultValues: periodDefaults(period, kinds.data),
   });
   const { errors, isDirty } = form.formState;
@@ -73,8 +76,8 @@ export function PeriodFormDialog({ semester, period, open, onOpenChange }: Perio
     ...(rooms.items ?? []).map((r) => ({ value: r.id, label: r.name })),
   ];
   const roomName = roomOptions.find((r) => r.value === values.roomId)?.label ?? null;
-  const draftNote = kind
-    ? composeOrderNote({
+  const noteInput: NoteInput | null = kind
+    ? {
         template: kind.noteTemplate,
         kindName: kind.name,
         title: values.title ?? '',
@@ -85,8 +88,14 @@ export function PeriodFormDialog({ semester, period, open, onOpenChange }: Perio
         groupCodes: chosenGroups.map((g) => g.code),
         studyMode: effect === 'ONLINE' ? values.studyMode : null,
         roomName: effect === 'SUSPEND' ? roomName : null,
-      })
-    : '';
+      }
+    : null;
+  const draftNote = noteInput ? composeOrderNote(noteInput) : '';
+  const noteMissing = noteInput ? composeOrderNoteMissing(noteInput) : [];
+  const allGroups = groups.items ?? [];
+  const summary = audienceSummary(values, allGroups);
+  // той самий ефект у тих самих групах на ті самі дні — попереджаємо, але не забороняємо
+  const overlaps = periodOverlaps({ ...values, id: period?.id, effect }, periods.data ?? [], allGroups);
 
   /** Період — у журнал дій: доданий скасовує видалення, змінений — попередні значення з новою версією. */
   const journalPeriod = (before: CalendarPeriod | null, after: CalendarPeriodRequest, saved: CalendarPeriod) => {
@@ -184,9 +193,17 @@ export function PeriodFormDialog({ semester, period, open, onOpenChange }: Perio
                 effect ? (
                   <>
                     {EFFECT_HINT[effect]}{' '}
-                    <Link to="/admin/period-kinds" className="font-semibold text-accent underline-offset-2 hover-fine:underline">
+                    {/* у новій вкладці: перехід у цій закрив би форму разом із незбереженими змінами */}
+                    <a
+                      href="/admin/period-kinds"
+                      target="_blank"
+                      rel="noopener"
+                      className="inline-flex items-center gap-0.5 font-semibold text-accent underline-offset-2 hover-fine:underline"
+                    >
                       Види періодів
-                    </Link>
+                      <ExternalLink aria-hidden="true" className="size-3" />
+                      <span className="sr-only">{' (відкриється в новій вкладці)'}</span>
+                    </a>
                   </>
                 ) : undefined
               }
@@ -239,6 +256,17 @@ export function PeriodFormDialog({ semester, period, open, onOpenChange }: Perio
               />
             </Field>
           </div>
+          {overlaps.length > 0 ? (
+            <div aria-live="polite" className="-mt-2 flex items-start gap-1.5 text-caption text-change">
+              <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+              <ul className="flex flex-col">
+                {overlaps.slice(0, 3).map((overlap) => (
+                  <li key={overlap.period.id}>{overlapMessage(overlap)}</li>
+                ))}
+                {overlaps.length > 3 ? <li>і ще {overlaps.length - 3}</li> : null}
+              </ul>
+            </div>
+          ) : null}
           {effect === 'ONLINE' ? (
             <Controller
               control={form.control}
@@ -257,7 +285,7 @@ export function PeriodFormDialog({ semester, period, open, onOpenChange }: Perio
               )}
             />
           ) : null}
-          <ScopeFields form={form} scope={values.scope} groupOptions={groupOptions} chosenGroups={chosenGroups} groupsLoading={groups.isPending} />
+          <ScopeFields form={form} scope={values.scope} groupOptions={groupOptions} chosenGroups={chosenGroups} groupsLoading={groups.isPending} summary={summary} />
           {effect === 'SUSPEND' ? (
             <SuspendFields
               form={form}
@@ -271,7 +299,7 @@ export function PeriodFormDialog({ semester, period, open, onOpenChange }: Perio
           ) : null}
         </div>
 
-        <OrderNotePanel form={form} draftNote={draftNote} note={values.orderNote} />
+        <OrderNotePanel form={form} draftNote={draftNote} note={values.orderNote} missing={noteMissing} />
       </form>
     </FormDialog>
   );

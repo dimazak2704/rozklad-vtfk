@@ -17,7 +17,7 @@ import { LessonDetails } from './LessonDetails';
 import { LessonLinksContext, lessonLinkTarget, type LessonLinks } from './lesson-links';
 import { nearestStudyDay, todayInKyiv } from '@/lib/date';
 import { NowIndicator } from './NowIndicator';
-import { pillShift } from './track-hint';
+import { nowPosition, pillOffset, trackMoment } from './track-hint';
 import { VacatedSlot } from './VacatedSlot';
 import { nowPillShift } from './now-pill';
 import { WeekGrid } from './WeekGrid';
@@ -557,13 +557,54 @@ describe('DayList і NowIndicator', () => {
     expect(within(current!).getByText('Надійність, діагностика та експлуатація компʼютерних систем і мереж')).toBeInTheDocument();
   });
 
-  it('доріжка дня підписує щонайбільше дві пари — поточну й наступну, кожну у своїй колонці', () => {
+  it('доріжка дня: номер під кожною смугою, «N пара» й час — лише біля поточної й наступної, кожна у своїй колонці', () => {
     renderWithProviders(<NowIndicator bells={BELLS_MON_THU} lessonPairs={[1, 2, 3, 4]} at={10 * 60 + 17} />);
     const track = screen.getByRole('img', { name: /Стан навчального дня/ });
-    const labels = [...track.querySelectorAll('.row-start-3')].map((node) => node.textContent);
-    expect(labels).toEqual(['09:40–10:40', '11:00']);
+    const labels = [...track.querySelectorAll<HTMLElement>('[data-track-label]')];
+    // кожна смуга підписана своїм номером — не треба наводити мишу, щоб знати, яка це пара
+    expect(labels.map((node) => node.dataset.trackLabel)).toEqual(['1', '2', '3', '4']);
+    expect(labels.map((node) => node.firstElementChild?.textContent)).toEqual(['1', '2\u00a0пара', '3\u00a0пара', '4']);
+    // поточна — час від і до, акцентом; наступна — час початку, тихо
+    const times = [...track.querySelectorAll<HTMLElement>('[data-track-time]')];
+    expect(times.map((node) => node.textContent)).toEqual(['09:40–10:40', '11:00']);
+    expect(times[0]!.className).toMatch(/text-accent/);
+    expect(times[1]!.className).not.toMatch(/text-accent/);
     // підписи — у потоці сітки, а не абсолютно за часом (саме це давало «08:3Ø9:40»)
-    track.querySelectorAll('.row-start-3').forEach((node) => expect(node.className).not.toMatch(/absolute/));
+    labels.forEach((node) => expect(node.className).not.toMatch(/absolute/));
+  });
+
+  it('у перерві підписано пару, що почнеться: «2 пара» і її час акцентом; до занять — «1 пара» о 08:30', () => {
+    renderWithProviders(<NowIndicator bells={BELLS_MON_THU} lessonPairs={[1, 2, 3, 4]} at={9 * 60 + 35} />);
+    let track = screen.getByRole('img', { name: /Стан навчального дня/ });
+    const second = track.querySelector<HTMLElement>('[data-track-label="2"]')!;
+    expect(second.firstElementChild!.textContent).toBe('2\u00a0пара');
+    expect(second.querySelector('[data-track-time]')).toHaveTextContent('09:40–10:40');
+    expect(second.querySelector('[data-track-time]')!.className).toMatch(/text-accent/);
+    expect(track.querySelectorAll('[data-track-time]')).toHaveLength(1);
+    cleanup();
+
+    renderWithProviders(<NowIndicator bells={BELLS_MON_THU} lessonPairs={[1, 2, 3, 4]} at={8 * 60} />);
+    track = screen.getByRole('img', { name: /Стан навчального дня/ });
+    const first = track.querySelector<HTMLElement>('[data-track-label="1"]')!;
+    expect(first.firstElementChild!.textContent).toBe('1\u00a0пара');
+    expect(first.querySelector('[data-track-time]')).toHaveTextContent('08:30–09:30');
+    // до занять «зараз» на доріжці немає: годинник стоїть поза нею
+    expect(track.querySelector('[data-now-pill]')).toBeNull();
+  });
+
+  it('у перерві речення не повторює заголовок і смугу: на телефоні — лише кінець пари, на десктопі його немає', () => {
+    const { container } = renderWithProviders(<NowIndicator bells={BELLS_MON_THU} lessonPairs={[1, 2, 3, 4]} at={9 * 60 + 35} variant="strip" />);
+    const sentences = screen.getAllByText((_, node) => node?.tagName === 'P' && /^Пара триватиме/.test(node.textContent ?? ''));
+    // лише одне речення — на телефоні; на доріжці (md+) час наступної пари вже підписано під нею
+    expect(sentences.map((node) => node.textContent)).toEqual(['Пара триватиме до 10:40']);
+    expect(container.querySelector('[data-now-phone]')).toContainElement(sentences[0] as HTMLElement);
+    expect(screen.queryByText(/^Далі/)).not.toBeInTheDocument();
+  });
+
+  it('під час пари речення «що далі» є і на десктопі, і на телефоні', () => {
+    renderWithProviders(<NowIndicator bells={BELLS_MON_THU} lessonPairs={[1, 2, 3, 4]} at={10 * 60 + 17} variant="strip" />);
+    const sentences = screen.getAllByText((_, node) => node?.tagName === 'P' && /^Далі перерва/.test(node.textContent ?? ''));
+    expect(sentences).toHaveLength(2);
   });
 
   it('у денному списку «зараз» не перетинає заняття: під час пари заповнюється лінія між часом і заняттям', () => {
@@ -646,7 +687,7 @@ describe('пара, звільнена перенесенням, і зміна �
   });
 });
 
-describe('NowIndicator: одна форма пари й пігулка в межах колонки', () => {
+describe('NowIndicator: одна форма пари й пігулка «зараз» у межах доріжки', () => {
   it('рядок у заголовку сторінки пише «2 пара», як герой, а не «2-га пара»', () => {
     renderWithProviders(<NowIndicator bells={BELLS_MON_THU} lessonPairs={[1, 2, 3, 4]} at={10 * 60 + 17} variant="inline" />);
     expect(visibleText(/^Зараз/).textContent).toBe('Зараз 2\u00a0пара · ще 23\u00a0хв');
@@ -655,32 +696,86 @@ describe('NowIndicator: одна форма пари й пігулка в меж
     expect(visibleText(/^Перерва/).textContent).toBe('Перерва · 2\u00a0пара о\u00a009:40');
   });
 
-  it('пігулка «зараз» рухається сама й ніколи не виходить за колонку пари (сторінка не гортається вбік)', () => {
-    // кінець пари: раніше невидима доріжка завширшки з колонку зсувалася на всю свою ширину й розширювала сторінку
+  it('пігулка «зараз 10:39» лежить на шарі на всю ширину доріжки, а риска — на точній хвилині', () => {
+    // кінець пари: пігулка притиснута до краю доріжки, а не виходить за неї (сторінка не гортається вбік)
     const { container } = renderWithProviders(
       <NowIndicator bells={BELLS_MON_THU} lessonPairs={[1, 2, 3, 4]} at={10 * 60 + 39.9} variant="strip" />,
     );
-    expect(container.querySelector('[data-now-pill-track]')).toBeNull();
     const pill = container.querySelector<HTMLElement>('[data-now-pill]')!;
-    expect(pill).not.toBeNull();
-    // зсув — частка «колонка мінус пігулка» (56 px): при progress → 1 правий край пігулки на краю колонки
-    expect(pill.style.transform).toMatch(/^translateX\(calc\(.*cqw.*rem\)\)$/);
-    expect(pill.className).toMatch(/(^|\s)w-14(\s|$)/);
-    const cell = pill.parentElement!;
-    expect(cell).toHaveAttribute('data-now-pill-cell');
-    expect(cell.className).toMatch(/(^|\s)@container(\s|$)/);
-    expect(cell.className).toMatch(/(^|\s)overflow-x-clip(\s|$)/);
+    expect(pill).toHaveTextContent('зараз10:39');
+    const layer = pill.closest<HTMLElement>('[data-now-layer]')!;
+    expect(layer.className.split(/\s+/)).toEqual(expect.arrayContaining(['col-span-full', 'overflow-x-clip', 'pointer-events-none']));
+    // рухаються лише transform-обгортки: риска — на x, пігулка — на x, притиснутому до країв доріжки
+    const position = nowPosition([
+      { start: 510, end: 570 },
+      { start: 580, end: 640 },
+      { start: 660, end: 720 },
+      { start: 730, end: 790 },
+    ], 10 * 60 + 39.9)!;
+    // jsdom спрощує calc(), тож порівнюємо з тим самим значенням, пропущеним через стиль
+    const probe = document.createElement('span');
+    probe.style.transform = pillOffset(position);
+    expect(pill.parentElement!.style.transform).toBe(probe.style.transform);
+    expect(probe.style.transform).toMatch(/^translateX\(clamp\(0px, .*, 100% - 5\.75rem\)\)$/);
+    const stem = container.querySelector<HTMLElement>('[data-now-stem]')!;
+    probe.style.transform = `translateX(${position})`;
+    expect(stem.parentElement!.style.transform).toBe(probe.style.transform);
+  });
+
+  it('у перерві пігулка не в клітинці вузького проміжку (8 px її обрізали), а проміжок світиться', () => {
+    const { container } = renderWithProviders(
+      <NowIndicator bells={BELLS_MON_THU} lessonPairs={[1, 2, 3, 4]} at={9 * 60 + 35} variant="strip" />,
+    );
+    const pill = container.querySelector<HTMLElement>('[data-now-pill]')!;
+    expect(pill).toHaveTextContent('зараз09:35');
+    expect(container.querySelector('[data-now-pill-cell]')).toBeNull();
+    const layer = pill.closest<HTMLElement>('[data-now-layer]')!;
+    expect(layer.className).toMatch(/(^|\s)col-span-full(\s|$)/);
+    // світиться саме проміжок між 1 і 2 парою (колонка 2 сітки)
+    const gap = container.querySelector<HTMLElement>('[data-now-gap]')!;
+    expect(gap.style.gridColumn).toBe('2');
+  });
+
+  it('вузька доріжка: один рядок «2 пара · 09:40–10:40» ліворуч і «далі 3 пара о 11:00» праворуч', () => {
+    renderWithProviders(<NowIndicator bells={BELLS_MON_THU} lessonPairs={[1, 2, 3, 4]} at={10 * 60 + 17} />);
+    const track = screen.getByRole('img', { name: /Стан навчального дня/ });
+    const row = track.querySelector<HTMLElement>('[data-track-narrow]')!;
+    expect(row.className).toMatch(/@max-\[14rem\]\/track:flex/);
+    expect([...row.children].map((node) => node.textContent)).toEqual(['2\u00a0пара · 09:40–10:40', 'далі 3\u00a0пара о\u00a011:00']);
   });
 });
 
-describe('pillShift', () => {
-  it('зсуває пігулку на частку «колонка мінус пігулка» й тримає її в колонці', () => {
-    expect(pillShift(0)).toBe('translateX(calc((100cqw - 3.5rem) * 0))');
-    expect(pillShift(0.5)).toBe('translateX(calc((100cqw - 3.5rem) * 0.5))');
-    expect(pillShift(1)).toBe('translateX(calc((100cqw - 3.5rem) * 1))');
-    // поза межами (годинник трохи випередив дзвінок) — не далі краю
-    expect(pillShift(1.2)).toBe('translateX(calc((100cqw - 3.5rem) * 1))');
-    expect(pillShift(-0.1)).toBe('translateX(calc((100cqw - 3.5rem) * 0))');
+describe('nowPosition', () => {
+  // 1–4 пари понеділка: проміжки 8, 20, 8 px
+  const slots = [
+    { start: 510, end: 570 },
+    { start: 580, end: 640 },
+    { start: 660, end: 720 },
+    { start: 730, end: 790 },
+  ];
+
+  it('у парі — частка колонок до хвилини плюс проміжки ліворуч', () => {
+    expect(nowPosition(slots, 510)).toBe('calc((100% - 36px) * 0 + 0px)');
+    // 10:17 — 37 хв з 60 у 2 парі: (1 + 0.61667) / 4 колонки, ліворуч один проміжок 8 px
+    expect(nowPosition(slots, 617)).toBe('calc((100% - 36px) * 0.40417 + 8px)');
+  });
+
+  it('у перерві — усередині проміжку, на частці перерви, що минула', () => {
+    // 09:35: половина перерви між 1 і 2 парою — колонка 1 скінчилась, 4 з 8 px проміжку
+    expect(nowPosition(slots, 575)).toBe('calc((100% - 36px) * 0.25 + 4px)');
+    // 10:50: половина довгої перерви (20 px) між 2 і 3 парою
+    expect(nowPosition(slots, 650)).toBe('calc((100% - 36px) * 0.5 + 18px)');
+    expect(trackMoment(slots, 650)).toEqual({ at: 'gap', index: 1, fraction: 0.5 });
+  });
+
+  it('до першої пари й після останньої — нічого', () => {
+    expect(nowPosition(slots, 480)).toBeNull();
+    expect(nowPosition(slots, 790)).toBeNull();
+    expect(nowPosition([], 600)).toBeNull();
+  });
+
+  it('пігулку притиснуто до доріжки з обох боків', () => {
+    expect(pillOffset('X')).toBe('translateX(clamp(0px, X - 5.75rem / 2, 100% - 5.75rem))');
   });
 });
 
@@ -743,6 +838,16 @@ describe('«зараз» на сторінці дзвінків', () => {
     expect(within(phone).getByText('10:40')).toBeInTheDocument();
     const track = screen.getByRole('img', { name: /Стан навчального дня/ });
     expect(track.parentElement!.className.split(/\s+/)).toEqual(expect.arrayContaining(['hidden', 'md:block']));
+  });
+
+  it('у перерві на телефоні смуга — сама перерва: праворуч лише час дзвінка', () => {
+    const { container } = renderWithProviders(<NowIndicator bells={BELLS_MON_THU} at={12 * 60 + 3} variant="strip" />);
+    const phone = container.querySelector<HTMLElement>('[data-now-phone]')!;
+    expect(within(phone).getByText('12:00')).toBeInTheDocument();
+    // праворуч — лише час дзвінка: «до 4-ї пари» вже сказав заголовок
+    expect(within(phone).getByText('12:10')).toBeInTheDocument();
+    expect(within(phone).queryByText(/4\u00a0пара/)).not.toBeInTheDocument();
+    expect(phone.querySelector('p')!.textContent).toBe('Пара триватиме до 13:10');
   });
 
   it('до першої пари смуги на телефоні немає — порожнього блоку теж', () => {

@@ -24,6 +24,7 @@ import {
   Layers,
   Send,
   Settings,
+  ShieldCheck,
   Table2,
   Tags,
   Upload,
@@ -42,15 +43,18 @@ export type LayoutKind = 'public' | 'teacher' | 'admin' | 'bare';
 export type RouteFeature = 'telegram';
 export type RouteFeatures = Readonly<Record<RouteFeature, boolean>>;
 
+/** Розділи бічної панелі адмінки. */
+export type NavSection = 'Щодня' | 'Планування' | 'Система';
+
 export interface NavMeta {
   /** Підпис у меню (може бути коротшим за заголовок сторінки). */
   label: string;
   icon: LucideIcon;
   /**
-   * Розділ бічної панелі адмінки: щоденні інструменти вгорі, рідкісні — у групі «Планування»,
-   * що згортається (стан запамʼятовується).
+   * Розділ бічної панелі адмінки: щоденні інструменти вгорі, далі групи, що згортаються (стан запамʼятовується):
+   * «Планування» — навантаження, календар, довідники; «Система» — налаштування, сповіщення, доступи.
    */
-  section?: 'Щодня' | 'Планування';
+  section?: NavSection;
   /** Показувати в бічній панелі адмінки (за замовчуванням так). Палітра команд бачить усі пункти. */
   sidebar?: boolean;
   /** Інший підпис у бічній панелі: кілька сторінок довідників — один пункт «Довідники». */
@@ -170,6 +174,16 @@ export const ROUTES: readonly AppRoute[] = [
     page: () => import('@/pages/public/AboutPage'),
     // у шапці лише три розділи; «Про систему» — у підвалі й палітрі команд
     nav: { label: 'Про систему', icon: Info, order: 4, keywords: ['довідка', 'як читати'] },
+  },
+  {
+    id: 'privacy',
+    parent: 'home',
+    path: '/privacy',
+    title: 'Політика конфіденційності',
+    description: 'Які дані збирає система, навіщо, де вони зберігаються і як їх видалити.',
+    layout: 'public',
+    page: () => import('@/pages/public/PrivacyPage'),
+    nav: { label: 'Конфіденційність', icon: ShieldCheck, order: 5, keywords: ['дані', 'cookies', 'приватність'] },
   },
   {
     id: 'invite',
@@ -369,7 +383,7 @@ export const ROUTES: readonly AppRoute[] = [
     parent: 'admin',
     path: '/admin/catalog/teachers',
     title: 'Викладачі',
-    description: 'Викладачі, псевдоніми, дисципліни, запрошення до системи.',
+    description: 'Викладачі, псевдоніми, дисципліни, пошта для доступу.',
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/catalog/TeachersPage'),
@@ -454,7 +468,7 @@ export const ROUTES: readonly AppRoute[] = [
     page: () => import('@/pages/admin/TelegramPage'),
     // бот вимкнений (курсова) — сторінки немає: ні в меню й палітрі, ні за прямою адресою
     feature: 'telegram',
-    nav: { label: 'Telegram', icon: Send, section: 'Планування', order: 16, keywords: ['бот', 'розсилка'] },
+    nav: { label: 'Telegram', icon: Send, section: 'Система', order: 16, keywords: ['бот', 'розсилка'] },
   },
   {
     id: 'admin-notifications',
@@ -465,7 +479,7 @@ export const ROUTES: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/NotificationsPage'),
-    nav: { label: 'Сповіщення', icon: Bell, section: 'Планування', order: 16.5, keywords: ['пошта', 'e-mail', 'листи', 'mailpit'] },
+    nav: { label: 'Сповіщення', icon: Bell, section: 'Система', order: 16.5, keywords: ['пошта', 'e-mail', 'листи', 'mailpit'] },
   },
   {
     id: 'admin-settings',
@@ -476,7 +490,7 @@ export const ROUTES: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/SettingsPage'),
-    nav: { label: 'Налаштування', icon: Settings, section: 'Планування', order: 15 },
+    nav: { label: 'Налаштування', icon: Settings, section: 'Система', order: 15 },
   },
   {
     id: 'admin-access',
@@ -487,7 +501,7 @@ export const ROUTES: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/AccessPage'),
-    nav: { label: 'Доступи', icon: KeyRound, section: 'Планування', order: 17, keywords: ['доступ', 'облікові записи', 'google', 'пароль'] },
+    nav: { label: 'Доступи', icon: KeyRound, section: 'Система', order: 17, keywords: ['доступ', 'облікові записи', 'google', 'пароль'] },
   },
 
 ];

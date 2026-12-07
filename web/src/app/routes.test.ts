@@ -8,7 +8,7 @@ describe('макети маршрутів', () => {
     expect(routesFor('public').map((route) => route.path)).not.toContain('/login');
   });
 
-  it('«Сповіщення»: вкладка кабінету після «Побажань» і пункт панелі диспетчера поруч із Telegram', () => {
+  it('«Сповіщення»: вкладка кабінету після «Побажань» і пункт панелі диспетчера поруч із Telegram у групі «Система»', () => {
     const cabinet = routeById('me-notifications');
     expect(cabinet).toMatchObject({ path: '/me/notifications', layout: 'teacher', parent: 'me', roles: ['TEACHER', 'ADMIN'] });
     expect(navFor('teacher').filter((route) => route.nav.tab).map((route) => route.id)).toEqual([
@@ -19,9 +19,18 @@ describe('макети маршрутів', () => {
     ]);
 
     const admin = routeById('admin-notifications');
-    expect(admin).toMatchObject({ path: '/admin/notifications', layout: 'admin', roles: ['ADMIN'], nav: { section: 'Планування' } });
+    expect(admin).toMatchObject({ path: '/admin/notifications', layout: 'admin', roles: ['ADMIN'], nav: { section: 'Система' } });
     const planning = navFor('admin').map((route) => route.id);
     expect(planning.indexOf('admin-notifications')).toBe(planning.indexOf('admin-telegram') + 1);
+  });
+
+  it('бічна панель: планування окремо від системного адміністрування', () => {
+    const section = (name: string) =>
+      navFor('admin')
+        .filter((route) => route.nav.section === name && route.nav.sidebar !== false)
+        .map((route) => route.nav.sidebarLabel ?? route.nav.label);
+    expect(section('Планування')).toEqual(['Навантаження', 'Облік годин', 'Генерація', 'Імпорт', 'Календар', 'Види періодів', 'Довідники']);
+    expect(section('Система')).toEqual(['Налаштування', 'Telegram', 'Сповіщення', 'Доступи']);
   });
 
   it('сторінка Telegram — лише з ботом; решта маршрутів від можливостей сервера не залежить', () => {

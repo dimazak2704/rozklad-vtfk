@@ -860,6 +860,15 @@ All changes are additive.
 | web container | Listens on 8080 (image `nginxinc/nginx-unprivileged`, user nginx); `WEB_CONTAINER_PORT` defaults to 8080 and Caddy's `WEB_UPSTREAM` to `web:8080`. The dev stand still publishes 8088; an old `rozklad/web` image (port 80) needs a rebuild. | No root nginx master and no added capabilities in the container that faces the internet. |
 | Edge paths | Caddy also answers 404 to `/api/admin/import` and `/api/admin/import/*`; the web nginx answers 404 to `/auth/internal` without a slash and in any letter case. | Each internal path is closed by two layers, not one. |
 
+## Shorter passwords with a letter, a digit and a symbol (07.12.2026, branch feat/password-rules)
+
+| Area | Decision | Why |
+|---|---|---|
+| `password-rejected.reason` (auth internal API, `POST /auth/api/account/password`, `.../initial-password`, core invite accept) | New values `missing-letter`, `missing-digit`, `missing-symbol` (checked after `too-short` / `too-long`, before the name and common-password rules). A letter is any script (Cyrillic counts), a digit is a decimal digit, a symbol is a character that is neither a letter, a digit, a space nor a control character. `too-common` now also covers a password whose letters are only the letters of a common password (`Qwerty2026!`). Unknown values still map to the generic Ukrainian text in core, so older clients keep working. | The owner found 12 characters too long; 8 characters with three kinds of characters are easier to type and still not a dictionary word. |
+| `GET /auth/api/account/password` `minLength`, core `AcceptInviteRequest.password` | `AUTH_PASSWORD_MIN_LENGTH` defaults to 8 (was 12); core's early check is 8–64. | Same rule everywhere. |
+| auth start | The policy applies only when a password is actually set: the bootstrap admin only when it is applied (no usable admin, or force), a demo teacher only when created or given another value. Stored passwords keep working at sign-in. | A server whose `.env` keeps a value from before the new rules must still start. |
+| `gen-secrets.sh` | Generated admin and demo passwords always hold a letter and a digit (the dashes are the symbol). | About 2% of the old demo passwords had no digit and would now be refused. |
+
 ## Live-check leftovers (07.12.2026, branch fix/live-check-bugs)
 
 | Area | Decision | Why |

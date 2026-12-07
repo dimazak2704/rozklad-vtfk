@@ -3,12 +3,13 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 describe('ShortcutsHost: довідка зі скорочень окремою частиною коду', () => {
-  it('«?» відкриває довідку, хоча код вікна на старті не вантажився', async () => {
+  it('«?» відкриває довідку, хоча код вікна на старті не вантажився', { timeout: 10_000 }, async () => {
     const { ShortcutsHost } = await import('./ShortcutsHost');
     render(<ShortcutsHost />);
     expect(screen.queryByRole('dialog')).toBeNull();
     await userEvent.keyboard('?');
-    expect(await screen.findByRole('dialog', { name: 'Клавіатурні скорочення' })).toBeInTheDocument();
+    // частина коду вантажиться ліниво: під паралельним прогоном усього набору 1 с (типове) буває замало
+    expect(await screen.findByRole('dialog', { name: 'Клавіатурні скорочення' }, { timeout: 5000 })).toBeInTheDocument();
   });
 
   it('вікно не завантажилось — довідка закривається і людина бачить пояснення', async () => {

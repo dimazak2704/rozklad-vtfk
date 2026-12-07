@@ -19,6 +19,7 @@ import { confirm } from '@/stores/confirm';
 import { EFFECT_LABEL, EFFECT_OPTIONS } from './labels';
 import { NOTE_PLACEHOLDERS, renderNoteTemplate, T_SUSPEND } from './notes';
 import { KindImpactSummary } from './KindImpact';
+import { PeriodBarSample } from './SemesterGantt';
 import { impactProblems } from './kind-impact';
 
 const CODE_RE = /^[\p{L}\p{N}]{1,10}$/u;
@@ -347,6 +348,18 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
             </dl>
             <p className="mt-1.5">У квадратних дужках — необовʼязкове: «[, ауд. {'{ауд}'}]» зникає, якщо аудиторії немає.</p>
           </details>
+          {/* як смуга виду виглядатиме на графіку семестру: тон ефекту й крапка кольору виду */}
+          <figure className="flex flex-col gap-1.5">
+            <figcaption className="text-caption text-muted">На графіку семестру</figcaption>
+            <div className="flex rounded-tag border border-default bg-surface px-3 py-2.5">
+              <PeriodBarSample
+                code={values.code ?? ''}
+                name={values.name ?? ''}
+                color={values.color && HEX_RE.test(values.color) ? values.color : null}
+                effect={values.effect ?? 'SUSPEND'}
+              />
+            </div>
+          </figure>
           <figure className="flex flex-col gap-1.5">
             <figcaption className="text-caption text-muted">Приклад для 4КІ1, 16–27 листопада</figcaption>
             <div data-theme="light" className="rounded-tag border border-default bg-surface px-4 py-3 text-primary">

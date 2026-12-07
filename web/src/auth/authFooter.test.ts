@@ -37,6 +37,14 @@ describe('підвал сторінок входу', () => {
     },
   );
 
+  it('сторінка входу веде на політику конфіденційності сайту окремим рядком підвалу', () => {
+    const login = footerTemplates.find(([name]) => name === 'login.html')?.[1] ?? '';
+    const footer = /<footer class="auth-footer">([\s\S]*?)<\/footer>/.exec(login)?.[1] ?? '';
+    expect(footer).toContain(`th:href="\${publicWebUrl + '/privacy'}"`);
+    expect(footer).toMatch(/<p class="auth-footer-legal">[^<]*<a [^>]*>політиці конфіденційності<\/a>/);
+    expect(authCss).toMatch(/\n\.auth-footer-legal \{[^}]*width: 100%;/);
+  });
+
   it('«← До розкладу» має ціль дотику щонайменше 44 px, а підвал не зсувається', () => {
     const rule = /\n\.auth-footer a \{([^}]*)\}/.exec(authCss)?.[1] ?? '';
     const footerLine = Number(/\n\.auth-footer \{[^}]*line-height: ([\d.]+)rem;/.exec(authCss)?.[1] ?? NaN);

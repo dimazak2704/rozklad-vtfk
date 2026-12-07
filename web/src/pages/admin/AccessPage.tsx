@@ -13,7 +13,8 @@ import { useMe } from '@/api/me';
 import { EditAccessDialog } from '@/components/access/EditAccessDialog';
 import { GrantAccessDialog } from '@/components/access/GrantAccessDialog';
 import { PasswordLinkDialog } from '@/components/access/PasswordLinkDialog';
-import { loginName, rolesText, signInText, STATUS_KIND, STATUS_LABEL } from '@/components/access/labels';
+import { loginName, needsTeacherLink, rolesText, signInText, sortAccess, STATUS_KIND, STATUS_LABEL } from '@/components/access/labels';
+import { useTableUrlState } from '@/components/catalog/useTableUrlState';
 import {
   Button,
   DataTable,
@@ -30,6 +31,7 @@ import {
 } from '@/components/ui';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { formatInstant } from '@/lib/date';
+import { countLabel } from '@/lib/labels';
 import { confirm } from '@/stores/confirm';
 import { handleSearchEscape, useHotkeys } from '@/hooks/useHotkeys';
 import { useTeacherLabel } from '@/components/admin-daily/useTeacherLabel';
@@ -45,7 +47,7 @@ const ROLE_FILTERS: ReadonlyArray<{ value: RoleFilter; label: string }> = [
 ];
 
 const STATUS_FILTERS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
-  { value: ALL, label: 'Усі' },
+  { value: ALL, label: 'Усі стани' },
   { value: 'ACTIVE', label: 'Активні' },
   { value: 'REVOKED', label: 'Відкликані' },
 ];
@@ -53,8 +55,20 @@ const STATUS_FILTERS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
 type Dialog =
   | { kind: 'grant' }
   | { kind: 'edit'; access: AccessDto }
-  | { kind: 'password'; access: AccessDto }
+  | { kind: 'password'; access: AccessDto; granted?: boolean }
   | null;
+
+const ACCOUNTS = ['обліковий запис', 'облікові записи', 'облікових записів'] as const;
+const ACTIVE = ['активний', 'активні', 'активних'] as const;
+const UNLINKED = 'Не повʼязано з викладачем';
+
+function parseRole(raw: string | undefined): RoleFilter {
+  return ROLE_FILTERS.find((option) => option.value === raw)?.value ?? ALL;
+}
+
+function parseStatus(raw: string | undefined): StatusFilter {
+  return STATUS_FILTERS.find((option) => option.value === raw)?.value ?? ALL;
+}
 
 function Muted({ children }: { children: string }) {
   return <span className="text-muted">{children}</span>;
@@ -66,13 +80,17 @@ function Muted({ children }: { children: string }) {
  */
 export default function AccessPage() {
   const name = useTeacherLabel();
-  const [search, setSearch] = useState('');
+  // пошук і фільтри — в адресі, як у довідниках: «Назад» з картки чи оновлення сторінки їх не скидає
+  const table = useTableUrlState(null, ['role', 'status']);
+  const search = table.q;
   const searchRef = useRef<HTMLInputElement>(null);
   useHotkeys([{ keys: '/', handler: () => searchRef.current?.focus(), description: 'Пошук користувача', group: 'Доступ' }]);
-  const [role, setRole] = useState<RoleFilter>(ALL);
-  const [status, setStatus] = useState<StatusFilter>(ALL);
+  const role = parseRole(table.get('role'));
+  const status = parseStatus(table.get('status'));
   const q = useDebouncedValue(search.trim(), 250);
   const list = useAccessList({ q: q || undefined, role: role === ALL ? undefined : role, status: status === ALL ? undefined : status });
+  const rows = useMemo(() => (list.data ? sortAccess(list.data) : undefined), [list.data]);
+  const activeCount = rows?.filter((a) => a.status === 'ACTIVE').length ?? 0;
   const revoke = useRevokeAccess();
   const restore = useRestoreAccess();
   const unbind = useUnbindGoogle();
@@ -150,7 +168,15 @@ export default function AccessPage() {
         header: 'Викладач',
         hideBelow: 'md',
         className: 'max-md:hidden!',
-        cell: (a) => (a.teacher ? name(a.teacher) : <Muted>—</Muted>),
+        cell: (a) =>
+          a.teacher ? (
+            name(a.teacher)
+          ) : needsTeacherLink(a) ? (
+            // роль «Викладач» без запису викладача: ні «мого розкладу», ні замін — виправляють у «Змінити доступ»
+            <StatusText kind="pending">{UNLINKED}</StatusText>
+          ) : (
+            <Muted>—</Muted>
+          ),
       },
       {
         id: 'signIn',
@@ -207,11 +233,7 @@ export default function AccessPage() {
     return actions;
   };
 
-  const reset = () => {
-    setSearch('');
-    setRole(ALL);
-    setStatus(ALL);
-  };
+  const reset = table.reset;
 
   return (
     <div className="flex flex-col gap-5">
@@ -226,29 +248,58 @@ export default function AccessPage() {
       <div className="flex flex-wrap items-end gap-3">
         <Input
           ref={searchRef}
-          onKeyDown={(event) => handleSearchEscape(event, search, () => setSearch(''))}
+          onKeyDown={(event) => handleSearchEscape(event, search, () => table.set({ q: '' }))}
           aria-label="Пошук за ім’ям, e-mail або логіном"
           placeholder="Ім’я, e-mail або логін"
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => table.set({ q: event.target.value })}
           // з іконкою, як пошук довідників: тоді й обгортка має ширину, і фільтри стають у той самий рядок
           iconStart={<Search aria-hidden="true" className="size-4" />}
           wrapperClassName="w-full sm:w-72"
         />
-        <Select<RoleFilter> aria-label="Роль" value={role} onValueChange={setRole} options={ROLE_FILTERS} className="w-44" />
-        <Select<StatusFilter> aria-label="Стан" value={status} onValueChange={setStatus} options={STATUS_FILTERS} className="w-40" />
+        <Select<RoleFilter>
+          aria-label="Роль"
+          value={role}
+          onValueChange={(value) => table.set({ role: value === ALL ? null : value })}
+          options={ROLE_FILTERS}
+          className="w-44"
+        />
+        <Select<StatusFilter>
+          aria-label="Стан"
+          value={status}
+          onValueChange={(value) => table.set({ status: value === ALL ? null : value })}
+          options={STATUS_FILTERS}
+          className="w-40"
+        />
       </div>
+      {rows ? (
+        <p className="-mt-2 text-caption text-muted figures" aria-live="polite">
+          {countLabel(rows.length, ACCOUNTS)}
+          {status === ALL && activeCount < rows.length ? ` · ${countLabel(activeCount, ACTIVE)}` : null}
+        </p>
+      ) : null}
       <Panel flush>
         <DataTable
           caption="Хто може увійти"
           columns={columns}
-          rows={list.data}
+          rows={rows}
           getRowId={(a) => a.id}
           loading={list.isPending}
           error={list.error}
           onRetry={() => void list.refetch()}
           onRowClick={(a) => setDialog({ kind: 'edit', access: a })}
           rowClassName={(a) => (a.status === 'ACTIVE' ? undefined : 'text-muted')}
+          // на телефоні — рядок списку: імʼя, логін і ролі, стан праворуч (без стосу «Стан: Активний»)
+          mobileRow={(a) => ({
+            title: a.displayName,
+            // довга адреса без пробілів переноситься, а не обрізається краєм рядка
+            caption: <span className="[overflow-wrap:anywhere]">{[loginName(a), rolesText(a.roles)].filter(Boolean).join(' · ')}</span>,
+            status: needsTeacherLink(a) ? (
+              <StatusText kind="pending">Без викладача</StatusText>
+            ) : (
+              <StatusText kind={STATUS_KIND[a.status]}>{STATUS_LABEL[a.status]}</StatusText>
+            ),
+          })}
           rowActions={(a) => <RowActions rowLabel={a.displayName} actions={actionsFor(a)} />}
           empty={
             filtered ? (
@@ -268,12 +319,25 @@ export default function AccessPage() {
         />
       </Panel>
 
-      {dialog?.kind === 'grant' ? <GrantAccessDialog open onOpenChange={(open) => (open ? undefined : setDialog(null))} /> : null}
+      {dialog?.kind === 'grant' ? (
+        <GrantAccessDialog
+          open
+          // закриття форми після успіху не має закрити вікно з посиланням, яке відкрив onGranted
+          onOpenChange={(open) => (open ? undefined : setDialog((current) => (current?.kind === 'grant' ? null : current)))}
+          onGranted={(granted) => setDialog({ kind: 'password', access: granted, granted: true })}
+        />
+      ) : null}
       {dialog?.kind === 'edit' ? (
         <EditAccessDialog key={dialog.access.id} access={dialog.access} open onOpenChange={(open) => (open ? undefined : setDialog(null))} />
       ) : null}
       {dialog?.kind === 'password' ? (
-        <PasswordLinkDialog key={dialog.access.id} access={dialog.access} open onOpenChange={(open) => (open ? undefined : setDialog(null))} />
+        <PasswordLinkDialog
+          key={dialog.access.id}
+          access={dialog.access}
+          granted={dialog.granted}
+          open
+          onOpenChange={(open) => (open ? undefined : setDialog(null))}
+        />
       ) : null}
     </div>
   );

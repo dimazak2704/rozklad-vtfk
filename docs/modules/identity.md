@@ -86,6 +86,11 @@ sets the password of any account, an admin's too, so it lives `app.identity.pass
 (`PASSWORD_LINK_TTL`, default 24 hours), shorter than an invite. A newer link revokes the older ones; a revoked
 account gets none.
 
+The web creates one right after «Надати доступ» and shows it with a copy button. No service e-mails the
+link: the letter would keep a live bearer token in `email_notice.model` and in the rendered body stored in
+`email_message`, and the event outbox would carry it too. «Написати листа» opens the admin's own mail client (`mailto:`) with the link
+instead, so the token passes only through the admin's mailbox.
+
 ## Logs
 
 The tokens are bearer credentials. `ApiExceptionHandler` writes `/api/public/invites/***/…` instead of the

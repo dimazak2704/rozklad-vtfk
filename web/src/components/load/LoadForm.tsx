@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useId, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
+import { Link } from 'react-router';
 import { z } from 'zod';
 import type { CalendarSemester } from '@/api/calendar';
 import { useGroupTheory } from '@/api/accounting';
@@ -13,8 +14,10 @@ import { applyServerErrors, blankToNull } from '@/components/catalog/forms';
 import { FormAlert, FormDialog } from '@/components/catalog/FormParts';
 import { ROOM_TYPE_OPTIONS } from '@/components/catalog/labels';
 import { Checkbox, Combobox, Field, NumberInput, Select, Textarea } from '@/components/ui';
+import { cn } from '@/lib/cn';
 import { formatTeacherName } from '@/lib/teacher-name';
 import { skipUnchanged, trackSavedRecord } from '@/lib/undo/records';
+import { hiddenErrorMessage, TEACHER_ERROR_ALIASES } from './form-errors';
 import { loadRequest } from './request';
 import { CONTROL_FORM_LABEL, LESSON_KIND_OPTIONS } from './labels';
 import { DEFAULT_HOURS_PER_PAIR, formatHours, loadPattern, patternDescription } from './pattern';
@@ -31,8 +34,8 @@ const loadSchema = z
       .refine((value) => Math.round(value * 10) === value * 10, 'Один знак після коми, наприклад 1,5'),
     plannedHours: z.number().int('Ціле число').min(0, 'Не менше 0').max(2000, 'Не більше 2000').nullable(),
     splitSubgroups: z.boolean(),
-    /** підгрупа → викладач (0 — уся група) */
-    teachers: z.record(z.string(), z.string().nullable()),
+    /** підгрупа → викладач (0 — уся група); незаповнене поле — undefined, очищене — null */
+    teachers: z.record(z.string(), z.string().nullish()),
     requiredRoomType: z.string().nullable(),
     preferredRoomId: z.string().nullable(),
     controlForm: z.enum(['EXAM', 'CREDIT', 'NONE']),
@@ -59,7 +62,6 @@ const FIELDS = [
   'note',
 ] as const;
 const ANY = 'any';
-
 interface LoadFormDialogProps {
   semester: CalendarSemester;
   item: LoadItem | null;
@@ -102,13 +104,26 @@ export function LoadFormDialog({ semester, item, defaultGroupId, open, onOpenCha
     name: ['groupId', 'hoursPerWeek', 'splitSubgroups', 'plannedHours'],
   });
   const group = groups.items?.find((g) => g.id === groupId);
-  const subgroupNumbers = (group?.subgroups ?? []).map((s) => s.number);
+  const catalogSubgroups = (group?.subgroups ?? []).map((s) => s.number);
+  // запис уже поділено (імпорт розкладу), а в довіднику група без підгруп: підгрупи — з самого запису, щоб його
+  // викладачі були видні й не зникли при збереженні
+  const itemSubgroups = [...new Set((item?.teachers ?? []).map((t) => t.subgroup).filter((n) => n > 0))].sort((a, b) => a - b);
+  const subgroupNumbers = catalogSubgroups.length > 0 ? catalogSubgroups : split && item?.group.id === groupId ? itemSubgroups : [];
+  // підгруп, на які поділено запис, у довіднику немає — сервер такий запис не прийме
+  const missingSubgroups = split && group ? subgroupNumbers.filter((n) => !catalogSubgroups.includes(n)) : [];
+  const missingMessage =
+    missingSubgroups.length > 0 && group
+      ? `У довіднику група ${group.code} не поділена на ${catalogSubgroups.length === 0 ? 'підгрупи' : `підгрупу ${missingSubgroups.join(', ')}`}, тому запис за підгрупами не збережеться.`
+      : null;
   const pattern = loadPattern(hoursPerWeek ?? 0);
   // помилка всього словника «підгрупа → викладач» (не окремої підгрупи)
   const teachersError = typeof errors.teachers?.message === 'string' ? errors.teachers.message : undefined;
+  // помилка поділу (з довідника чи від сервера) — під прапорцем, разом із виходом: додати підгрупи або зняти поділ
+  const splitProblem = errors.splitSubgroups?.message ?? missingMessage;
   const theory = useGroupTheory(groupId ? semester.id : null, groupId || null).data?.find((t) => t.group.id === groupId);
   const plannedHint = autoPlanHint({
     empty: plannedHours == null,
+    hasGroup: Boolean(groupId),
     hoursPerWeek,
     theory,
     current: item?.planSource === 'AUTO' && item.hoursPerWeek === hoursPerWeek ? item.plannedHours : null,
@@ -135,6 +150,10 @@ export function LoadFormDialog({ semester, item, defaultGroupId, open, onOpenCha
 
   const submit = form.handleSubmit(async (values) => {
     setFormError(null);
+    if (values.splitSubgroups && missingMessage) {
+      form.setError('splitSubgroups', { type: 'catalog', message: missingMessage }, { shouldFocus: true });
+      return;
+    }
     const assigned = Object.entries(values.teachers)
       .filter(([subgroup, teacher]) => teacher && (values.splitSubgroups ? subgroup !== '0' && subgroupNumbers.includes(Number(subgroup)) : subgroup === '0'))
       .map(([subgroup, teacher]) => ({ subgroup: Number(subgroup), teacherId: teacher as string }));
@@ -151,6 +170,8 @@ export function LoadFormDialog({ semester, item, defaultGroupId, open, onOpenCha
         requiredRoomType: values.requiredRoomType as RoomType | null,
         preferredRoomId: values.preferredRoomId,
         controlForm: values.controlForm,
+        // потік форма не редагує, але й не губить: без поля сервер відвʼязав би запис від потоку
+        streamId: item?.streamId ?? null,
         note: blankToNull(values.note),
         version: item?.version,
       };
@@ -159,9 +180,9 @@ export function LoadFormDialog({ semester, item, defaultGroupId, open, onOpenCha
       journalLoad(item, body, saved);
       onOpenChange(false);
     } catch (error) {
-      setFormError(applyServerErrors(error, form.setError, FIELDS, { 'teachers[0].teacherId': 'teachers', 'teachers[0].subgroup': 'teachers' }));
+      setFormError(applyServerErrors(error, form.setError, FIELDS, TEACHER_ERROR_ALIASES));
     }
-  });
+  }, (invalid) => setFormError(hiddenErrorMessage(invalid)));
 
   // «Стахова О. А.», як у таблиці навантаження; шукати можна й за короткою формою коледжу
   const teacherOptions = (teachers.items ?? []).map((t) => ({ value: t.id, label: formatTeacherName(t, 'grid'), keywords: [t.displayName, t.shortName] }));
@@ -202,7 +223,7 @@ export function LoadFormDialog({ semester, item, defaultGroupId, open, onOpenCha
       <form id={formId} noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
         <FormAlert message={formError} />
         <div className="grid gap-4 sm:grid-cols-[10rem_minmax(0,1fr)]">
-          <Field label="Група" required error={errors.groupId?.message} hint={item ? 'Групу не змінюють: створіть новий запис' : undefined}>
+          <Field label="Група" required error={errors.groupId?.message} hint={item ? 'Не змінюється' : undefined}>
             <Controller
               control={form.control}
               name="groupId"
@@ -211,7 +232,7 @@ export function LoadFormDialog({ semester, item, defaultGroupId, open, onOpenCha
                   value={field.value || null}
                   onValueChange={(value) => field.onChange(value ?? '')}
                   options={(groups.items ?? []).map((g) => ({ value: g.id, label: g.code, description: `${g.course} курс` }))}
-                  placeholder="Група"
+                  placeholder="Оберіть групу"
                   searchPlaceholder="Код групи"
                   loading={groups.isPending}
                   disabled={Boolean(item)}
@@ -243,7 +264,8 @@ export function LoadFormDialog({ semester, item, defaultGroupId, open, onOpenCha
               control={form.control}
               name="hoursPerWeek"
               render={({ field }) => (
-                <NumberInput value={field.value} onValueChange={(value) => field.onChange(value ?? 0)} min={0} max={40} step={0.5} precision={1} />
+                // порожнє поле — null: «Вкажіть години на тиждень», а не «Більше 0»
+                <NumberInput value={field.value} onValueChange={(value) => field.onChange(value ?? null)} min={0} max={40} step={0.5} precision={1} />
               )}
             />
           </Field>
@@ -259,9 +281,12 @@ export function LoadFormDialog({ semester, item, defaultGroupId, open, onOpenCha
             />
           </Field>
           {/* як години лягають у тиждень — одним реченням під полями, без схеми з квадратиків */}
-          <p className="text-caption text-secondary sm:col-span-2" aria-live="polite" title={`Розраховано для ${DEFAULT_HOURS_PER_PAIR} академічних годин на пару`}>
-            У розкладі: {patternDescription(pattern).toLocaleLowerCase('uk')}
-          </p>
+          {/* до вибору групи казати, скільки пар буде в її розкладі, ще рано */}
+          {groupId ? (
+            <p className="text-caption text-secondary sm:col-span-2" aria-live="polite" title={`Розраховано для ${DEFAULT_HOURS_PER_PAIR} академічних годин на пару`}>
+              {pattern.whole + pattern.half > 0 ? `У розкладі: ${patternDescription(pattern).toLocaleLowerCase('uk')}` : 'Пар у розкладі не буде.'}
+            </p>
+          ) : null}
         </div>
 
         <div className="flex flex-col gap-3">
@@ -270,20 +295,48 @@ export function LoadFormDialog({ semester, item, defaultGroupId, open, onOpenCha
             name="splitSubgroups"
             render={({ field }) => (
               <Checkbox
+                id={`${formId}-split`}
+                ref={field.ref}
                 checked={field.value}
-                onCheckedChange={(checked) => field.onChange(checked === true)}
-                disabled={subgroupNumbers.length === 0}
+                onCheckedChange={(checked) => {
+                  field.onChange(checked === true);
+                  form.clearErrors('splitSubgroups');
+                }}
+                // поділ, якого довідник не знає, можна зняти; поставити — лише коли підгрупи є
+                disabled={catalogSubgroups.length === 0 && !field.value}
                 label="Ділити групу на підгрупи"
                 description={
-                  subgroupNumbers.length === 0
+                  catalogSubgroups.length === 0 && !field.value
                     ? group
                       ? `Група ${group.code} не поділена — підгрупи додають у довіднику груп.`
                       : 'Спершу оберіть групу.'
                     : 'Кожна підгрупа має своїх викладачів і свої пари.'
                 }
+                aria-describedby={
+                  [`${formId}-split-description`, splitProblem ? `${formId}-split-problem` : null].filter(Boolean).join(' ') || undefined
+                }
+                aria-invalid={errors.splitSubgroups ? true : undefined}
               />
             )}
           />
+          {splitProblem && group ? (
+            <p id={`${formId}-split-problem`} className={cn('-mt-2 ps-[1.875rem] text-caption', errors.splitSubgroups ? 'font-medium text-danger' : 'text-secondary')}>
+              {splitProblem}{' '}
+              {missingSubgroups.length > 0 ? (
+                <>
+                  <Link
+                    to={`/admin/catalog/groups?q=${encodeURIComponent(group.code)}`}
+                    target="_blank"
+                    className="rounded-tag font-[650] text-accent underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                  >
+                    Додайте {missingSubgroups.length === 1 ? 'підгрупу' : 'підгрупи'} {missingSubgroups.join(' і ')} в довіднику груп
+                    <span className="sr-only"> (відкриється в новій вкладці)</span>
+                  </Link>{' '}
+                  або зніміть поділ.
+                </>
+              ) : null}
+            </p>
+          ) : null}
           <div className={split && subgroupNumbers.length > 0 ? 'grid gap-4 sm:grid-cols-2' : 'grid gap-4'}>
             {split && subgroupNumbers.length > 0
               ? subgroupNumbers.map((number) => teacherField(number, `Викладач ${number} підгрупи`))
@@ -360,17 +413,23 @@ export function LoadFormDialog({ semester, item, defaultGroupId, open, onOpenCha
  */
 function autoPlanHint({
   empty,
+  hasGroup,
   hoursPerWeek,
   theory,
   current,
 }: {
   empty: boolean;
-  hoursPerWeek: number | undefined;
+  hasGroup: boolean;
+  hoursPerWeek: number | null | undefined;
   theory: Parameters<typeof theoryWeeksLabel>[0] | undefined;
   current: number | null;
 }): string {
   if (!empty) return 'Задане число система не змінює. Очистіть поле, щоб план рахувався за тижнями теорії групи.';
+  // тижні теорії — у кожної групи свої: без групи рахувати нема з чого
+  if (!hasGroup) return 'Оберіть групу, щоб порахувати години за семестр.';
   const weeks = theory ? ` за ${theoryWeeksLabel(theory)}` : ' за тижні теорії групи';
   const now = current !== null ? `: зараз ${current} год` : '';
-  return `Порожньо — рахує система: ${formatHours(hoursPerWeek ?? 0)} год на тиждень${weeks}${now}.`;
+  // без годин на тиждень рахувати нічого: «0 год на тиждень» лише плутає
+  if (!hoursPerWeek) return `Порожньо — рахує система з годин на тиждень${weeks}.`;
+  return `Порожньо — рахує система: ${formatHours(hoursPerWeek)} год на тиждень${weeks}${now}.`;
 }
