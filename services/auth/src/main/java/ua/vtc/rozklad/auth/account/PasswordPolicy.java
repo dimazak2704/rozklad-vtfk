@@ -18,7 +18,9 @@ import ua.vtc.rozklad.auth.config.AuthServerProperties;
  * Password rules (OWASP ASVS 2.1): at least {@code min-length} (8) characters, at most 64 characters and
  * 72 UTF-8 bytes (BCrypt ignores the rest), at least one letter (any script, Cyrillic too), one digit and one
  * symbol (neither a letter, a digit nor a space), without the username or the e-mail's local part in it, not a
- * common password and not a word of this college or service with digits and punctuation around it. It applies
+ * common password, and its letters must not spell only a word of this college or service or the letters of a
+ * common password ({@code Qwerty2026!}, {@code Sunshine-1}): digits and punctuation around a guessable word do
+ * not make it strong. It applies
  * only when a password is set: stored passwords keep working at sign-in. The internal API, self-service, the
  * bootstrap and the prod demo seed use it; core maps the reason to Ukrainian text.
  */
@@ -40,6 +42,8 @@ public class PasswordPolicy {
 
     private final int minLength;
     private final Set<String> common;
+    /** The letters of the common passwords ({@code qwerty}, {@code sunshine}, {@code qazwsx}) of {@link #MIN_CONTAINED}+ letters. */
+    private final Set<String> commonWords;
 
     @Autowired
     public PasswordPolicy(AuthServerProperties properties) {
@@ -49,6 +53,14 @@ public class PasswordPolicy {
     PasswordPolicy(int minLength, Set<String> common) {
         this.minLength = minLength;
         this.common = common;
+        Set<String> words = new HashSet<>();
+        for (String value : common) {
+            String word = letters(value);
+            if (word.codePointCount(0, word.length()) >= MIN_CONTAINED) {
+                words.add(word);
+            }
+        }
+        this.commonWords = Set.copyOf(words);
     }
 
     /** The reason the password is rejected, or empty when it is acceptable. */
@@ -77,7 +89,8 @@ public class PasswordPolicy {
                 || contains(lower, localPart(email)))) {
             return Optional.of(Reason.SAME_AS_EMAIL);
         }
-        if (common.contains(lower) || CONTEXT_WORDS.contains(letters(lower))) {
+        String letters = letters(lower);
+        if (common.contains(lower) || CONTEXT_WORDS.contains(letters) || commonWords.contains(letters)) {
             return Optional.of(Reason.TOO_COMMON);
         }
         return Optional.empty();

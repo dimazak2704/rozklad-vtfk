@@ -110,6 +110,16 @@ class PasswordPolicyTest {
     }
 
     @Test
+    void aCommonWordWithOtherDigitsAndSymbolsIsRejected() {
+        for (String password : new String[] {"Qwerty2026!", "qwerty#123", "Pass-word-77", "_QWERTY_2"}) {
+            assertThat(policy.check(password, null, null)).as(password).hasValue(PasswordPolicy.Reason.TOO_COMMON);
+        }
+        // слово з іншими словами або коротке слово зі списку — звичайний пароль
+        assertThat(policy.check("Qwerty-Sliva-7", null, null)).isEmpty();
+        assertThat(new PasswordPolicy(8, Set.of("abc123")).check("Abc-2026!", null, null)).isEmpty();
+    }
+
+    @Test
     void theBundledListIsLoadedWithShortEntriesToo() {
         var bundled = new PasswordPolicy(PropertiesFixture.dev());
 
@@ -118,6 +128,10 @@ class PasswordPolicyTest {
         for (String password : new String[] {"P@ssw0rd", "Qwerty1!", "admin@123", "Password1!", "qwerty@123",
                 "1q2w3e4r!", "zaq12wsx!", "пароль1!", "україна@123", "Passw0rd!", "P@ssw0rd1", "1qaz@WSX",
                 "Qwerty123!"}) {
+            assertThat(bundled.check(password, null, null)).as(password).hasValue(PasswordPolicy.Reason.TOO_COMMON);
+        }
+        // базове слово зі списку з будь-якими цифрами й символами
+        for (String password : new String[] {"Qwerty2026!", "Sunshine2026!", "Qwerty123#", "Iloveyou1!", "Йцукен-2026"}) {
             assertThat(bundled.check(password, null, null)).as(password).hasValue(PasswordPolicy.Reason.TOO_COMMON);
         }
         assertThat(bundled.check("Vinnytsia-Dzvinok-7", null, null)).isEmpty();

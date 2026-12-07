@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleExclamationPoint, Eye, EyeOff } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import {
@@ -186,6 +186,7 @@ interface PasswordFormProps {
 }
 
 function PasswordForm({ info, username, change, onDone }: PasswordFormProps) {
+  const rulesId = useId();
   const [show, setShow] = useState(false);
   const form = useForm<FormValues>({
     resolver: zodResolver(schemaFor(info)),
@@ -230,12 +231,13 @@ function PasswordForm({ info, username, change, onDone }: PasswordFormProps) {
       <Field label="Новий пароль" required error={errors.newPassword?.message}>
         <Input
           {...form.register('newPassword')}
+          aria-describedby={rulesId}
           type={show ? 'text' : 'password'}
           autoComplete="new-password"
           endSlot={<ShowToggle show={show} onToggle={() => setShow((value) => !value)} />}
         />
       </Field>
-      <PasswordChecklist value={newPassword} rules={passwordRules(info.minLength)} />
+      <PasswordChecklist id={rulesId} value={newPassword} rules={passwordRules(info.minLength)} />
       <Field label="Повторіть новий пароль" required error={errors.confirm?.message}>
         <Input {...form.register('confirm')} type={show ? 'text' : 'password'} autoComplete="new-password" />
       </Field>
@@ -266,6 +268,7 @@ interface InitialPasswordFormProps {
 
 /** Перший пароль після свіжого підтвердження через Google: без поточного пароля, бо його немає. */
 function InitialPasswordForm({ info, username, setInitial, onReauthRequired, onDone }: InitialPasswordFormProps) {
+  const rulesId = useId();
   const queryClient = useQueryClient();
   const [show, setShow] = useState(false);
   const form = useForm<InitialValues>({
@@ -318,12 +321,13 @@ function InitialPasswordForm({ info, username, setInitial, onReauthRequired, onD
       <Field label="Новий пароль" required error={errors.newPassword?.message}>
         <Input
           {...form.register('newPassword')}
+          aria-describedby={rulesId}
           type={show ? 'text' : 'password'}
           autoComplete="new-password"
           endSlot={<ShowToggle show={show} onToggle={() => setShow((value) => !value)} />}
         />
       </Field>
-      <PasswordChecklist value={newPassword} rules={passwordRules(info.minLength)} />
+      <PasswordChecklist id={rulesId} value={newPassword} rules={passwordRules(info.minLength)} />
       <Field label="Повторіть пароль" required error={errors.confirm?.message}>
         <Input {...form.register('confirm')} type={show ? 'text' : 'password'} autoComplete="new-password" />
       </Field>

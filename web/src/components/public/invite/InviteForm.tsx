@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CircleExclamationPoint, Eye, EyeOff } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { isApiError } from '@/api/errors';
 import { useAcceptInvite } from '@/api/public';
@@ -23,6 +23,7 @@ interface InviteFormProps {
  * зайнятий логін (409) і помилки полів (400) показуються під полями, введене не губиться.
  */
 export function InviteForm({ token, onAccepted, onGone }: InviteFormProps) {
+  const rulesId = useId();
   const accept = useAcceptInvite(token);
   const [showPassword, setShowPassword] = useState(false);
   const form = useForm<InviteFormValues>({
@@ -71,6 +72,7 @@ export function InviteForm({ token, onAccepted, onGone }: InviteFormProps) {
       <Field label="Пароль" required error={errors.password?.message}>
         <Input
           {...form.register('password')}
+          aria-describedby={rulesId}
           type={showPassword ? 'text' : 'password'}
           autoComplete="new-password"
           endSlot={
@@ -84,7 +86,7 @@ export function InviteForm({ token, onAccepted, onGone }: InviteFormProps) {
           }
         />
       </Field>
-      <PasswordChecklist value={password} />
+      <PasswordChecklist id={rulesId} value={password} />
       <Field label="Повторіть пароль" required error={errors.confirm?.message}>
         <Input {...form.register('confirm')} type={showPassword ? 'text' : 'password'} autoComplete="new-password" />
       </Field>

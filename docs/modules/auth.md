@@ -66,7 +66,8 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
   and 72 UTF-8 bytes; at least one letter (any script, Cyrillic too), one digit and one symbol (a character that
   is neither a letter, a digit, a space nor a control character: `-`, `!`, `_`, `№`, an emoji); it must not contain the username or the local part of the e-mail (names of 4 or more
   characters; a shorter one only as the whole password), must not be in the bundled list of common passwords, and
-  its letters must not spell only a word of the college or the site (rozklad, vtfk, коледж, Вінниця, пароль…).
+  its letters must not spell only a word of the college or the site (rozklad, vtfk, коледж, Вінниця, пароль…)
+  or the letters of a common password of 4+ letters (`Qwerty2026!`, `Sunshine-1`, `Йцукен_7` are `too-common`).
   Refusal reasons: `too-short`, `too-long`, `missing-letter`, `missing-digit`, `missing-symbol`,
   `same-as-username`, `same-as-email`, `too-common` (checked in this order). The policy applies only when a
   password is set (internal API, self-service, the bootstrap admin when it is applied, a demo teacher created or

@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CircleCheck, CircleExclamationPoint, Eye, EyeOff, LogIn } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { Link, useParams } from 'react-router';
 import { isApiError } from '@/api/errors';
@@ -128,6 +128,7 @@ interface PasswordFormProps {
 }
 
 function PasswordForm({ token, username, onDone, onGone }: PasswordFormProps) {
+  const rulesId = useId();
   const accept = useAcceptInvite(token);
   const [showPassword, setShowPassword] = useState(false);
   const form = useForm<InviteFormValues>({
@@ -181,6 +182,7 @@ function PasswordForm({ token, username, onDone, onGone }: PasswordFormProps) {
       <Field label="Пароль" required error={errors.password?.message}>
         <Input
           {...form.register('password')}
+          aria-describedby={rulesId}
           type={showPassword ? 'text' : 'password'}
           autoComplete="new-password"
           endSlot={
@@ -194,7 +196,7 @@ function PasswordForm({ token, username, onDone, onGone }: PasswordFormProps) {
           }
         />
       </Field>
-      <PasswordChecklist value={password} />
+      <PasswordChecklist id={rulesId} value={password} />
       <Field label="Повторіть пароль" required error={errors.confirm?.message}>
         <Input {...form.register('confirm')} type={showPassword ? 'text' : 'password'} autoComplete="new-password" />
       </Field>

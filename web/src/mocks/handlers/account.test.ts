@@ -67,7 +67,7 @@ describe('мок власного пароля', () => {
     expect(await reason('Їжак-7ук')).toBeNull();
   });
 
-    it('підтвердження через Google діє 10 хвилин', async () => {
+  it('підтвердження через Google діє 10 хвилин', async () => {
     window.sessionStorage.setItem(MOCK_PASSWORD_STORAGE_KEY, 'google');
     resetMockStores();
     vi.useFakeTimers({ toFake: ['Date'] });
