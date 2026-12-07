@@ -86,7 +86,7 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
   reaches an account with fresh counters; an identifier no account can have (blank, longer than 254
   characters, a control character inside) fails as `BAD_CREDENTIALS` without BCrypt, and e-mails with control
   characters are refused when an account is saved. The client IP comes from `X-Forwarded-For` only from
-  `AUTH_TRUSTED_PROXIES` (loopback by default; the compose network's container range in compose).
+  `AUTH_TRUSTED_PROXIES` (loopback by default; in compose the fixed address 172.29.2.2 of the web container, whose nginx is the only proxy in front of auth).
   The username and the e-mail of one account share one budget (the per-identifier counts and the gate are
   per account once the identifier names one). On a network of `AUTH_LOCKOUT_SHARED_NETWORKS` (the college NAT)
   the key is the pre-login browser session instead of the network (column `browser_hash`), and the
@@ -168,6 +168,10 @@ the Google mock is on; Google endpoints are overridden; Google is on without a h
 is a known development value; a service client secret is shorter than 32 characters; `rozklad-cli` is on
 (`AUTH_CLI_ENABLED=true`) without the explicit `AUTH_CLI_ALLOW_PROD=true`. With both set, `auth` starts and
 logs a warning at every start: it is for a one-off run only, and both go back to `false` afterwards.
+
+The guards key on the issuer, so an http issuer would switch them all off. The production compose file
+therefore also sets `AUTH_PRODUCTION=true` (`app.auth.production`): with it, an issuer that is not a public
+https address (http, or the development LAN mode) stops the start. Development and the tests leave it unset.
 
 ## Tests
 

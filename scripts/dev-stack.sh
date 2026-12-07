@@ -43,7 +43,8 @@ compose() {
   docker compose "${env_args[@]}" "${compose_files[@]}" --profile app "$@"
 }
 
-# The compose network has a fixed ip_range (auth trusts X-Forwarded-For only from it). A network created
+# The compose network has a fixed ip_range: nginx trusts Caddy from it, and it keeps web's static 172.29.2.2
+# (the only proxy auth trusts) out of the addresses Docker hands out. A network created
 # before that cannot be changed in place, and compose cannot remove it while containers use it: stop the
 # stack once (data stays in volumes) so the next `up` creates the network anew.
 recreate_old_network() {

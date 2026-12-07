@@ -21,8 +21,9 @@
 
 (security_headers) {
 	header {
-		# one year; no includeSubDomains, so other hosts of the domain are not affected
-		>Strict-Transport-Security "max-age=31536000"
+		# one year, for the site and its subdomains (only names below DOMAIN, never the parent domain);
+		# no preload: leaving the browsers' preload list takes months (docs/DEPLOY.md, "Security headers")
+		>Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		>X-Content-Type-Options "nosniff"
 		# only if the upstream did not set its own
 		?Referrer-Policy "strict-origin-when-cross-origin"

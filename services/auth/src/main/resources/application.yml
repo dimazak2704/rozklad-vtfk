@@ -53,8 +53,8 @@ server:
   shutdown: graceful
   # схема, хост, порт і IP клієнта — з X-Forwarded-* від nginx/Caddy (RemoteIpValve), але лише від
   # довірених проксі: AUTH_TRUSTED_PROXIES (CIDR через кому). Типово — тільки loopback; compose ставить
-  # діапазон адрес контейнерів (без шлюзу мережі, через який приходять з'єднання на опубліковані порти),
-  # інакше будь-хто з приватної мережі підставив би собі IP і обійшов блокування входу (DESIGN §4.3)
+  # фіксовану адресу контейнера web (його nginx — єдиний проксі перед auth), інакше будь-хто з приватної
+  # мережі чи інший контейнер підставив би собі IP і обійшов блокування входу (DESIGN §4.3)
   forward-headers-strategy: native
   tomcat:
     remoteip:
@@ -88,6 +88,8 @@ app:
     cli-enabled: ${AUTH_CLI_ENABLED:false}
     # з https-видавцем rozklad-cli потребує ще й явної згоди (ProdGuard), лише для разового запуску
     cli-allow-prod: ${AUTH_CLI_ALLOW_PROD:false}
+    # production-режим (ставить compose.prod.yml): тоді видавець не https (без перевірок ProdGuard) — відмова старту
+    production: ${AUTH_PRODUCTION:false}
     # dev-стенд для телефонів у локальній мережі (scripts/dev-stack.sh up --lan): https-видавець на приватній
     # IPv4-адресі лишається розробкою; з доменом чи публічною адресою ProdGuard відмовить стартувати
     lan-dev: ${ROZKLAD_LAN_DEV:false}

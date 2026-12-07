@@ -97,6 +97,40 @@ class ProdGuardTest {
     }
 
     @Test
+    void productionModeRefusesAnIssuerThatIsNotHttps() {
+        var production = new MockEnvironment().withProperty("app.auth.production", "true");
+
+        assertThatThrownBy(new ProdGuard(PropertiesFixture.builder().build(), GoogleProperties.disabled(),
+                production)::afterPropertiesSet).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("AUTH_PRODUCTION").hasMessageContaining("http://");
+    }
+
+    @Test
+    void productionModeRefusesTheLanDevelopmentMode() {
+        var lan = PropertiesFixture.builder().issuer("https://192.168.1.20/auth").lanDev(true).build();
+        assertThat(lan.lanDevelopment()).isTrue();
+
+        assertThatThrownBy(new ProdGuard(lan, GoogleProperties.disabled(),
+                new MockEnvironment().withProperty("app.auth.production", "true"))::afterPropertiesSet)
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("AUTH_PRODUCTION");
+    }
+
+    @Test
+    void productionModeWithACorrectConfigurationStarts() {
+        var production = new MockEnvironment().withProperty("app.auth.production", "true")
+                .withProperty("server.servlet.session.cookie.secure", "true");
+
+        assertThatCode(new ProdGuard(PropertiesFixture.prod().build(), GoogleProperties.disabled(),
+                production)::afterPropertiesSet).doesNotThrowAnyException();
+    }
+
+    @Test
+    void developmentWithoutTheProductionSwitchStartsOnHttp() {
+        assertThatCode(new ProdGuard(PropertiesFixture.builder().demoSeed(true).build(), GoogleProperties.disabled(),
+                new MockEnvironment())::afterPropertiesSet).doesNotThrowAnyException();
+    }
+
+    @Test
     void startupFailsWithEveryViolationListed() {
         var guard = new ProdGuard(PropertiesFixture.prod().demoSeed(true)
                 .signingKey(new AuthServerProperties.SigningKey(null, "k", null, null)).build(),

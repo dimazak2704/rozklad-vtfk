@@ -427,7 +427,7 @@ curl -si https://$D/api/public/does-not-exist | grep -iE '^(HTTP|x-request-id)' 
 curl -sI http://$D/ | grep -i '^location'                                    # redirect to https
 ```
 
-Expected: `HTTP/2 200` with HSTS and a CSP with `connect-src 'self'`; issuer `https://DOMAIN/auth`;
+Expected: `HTTP/2 200` with HSTS (`max-age=31536000; includeSubDomains`) and a CSP with `connect-src 'self'`; issuer `https://DOMAIN/auth`;
 `404`; a 404 with an `X-Request-Id` header; `location:
 https://…`.
 
@@ -500,6 +500,23 @@ Known gaps, accepted for now (fix before the site holds more than the coursework
   their own permissions need a change of the broker definitions and a migration of the running broker.
 - The deploy workflow pins images by tag (`<sha>` and `latest`), not by digest, and the images carry no
   build attestation.
+
+### Security headers
+
+Caddy adds HSTS to every response: `Strict-Transport-Security: max-age=31536000; includeSubDomains`, one year,
+for `DOMAIN` and its subdomains. No `preload`: getting off the browsers' preload list takes months, and the
+domain may change. The web nginx sets the CSP of the SPA (`web/nginx.conf`); the sign-in pages of `auth` have
+their own, stricter one without inline styles.
+
+The SPA's CSP keeps `style-src 'self' 'unsafe-inline'` on purpose. Scripts stay strict (`'self'` and the
+hashes of the two inline scripts of `index.html`), but three libraries the app uses put `<style>` elements
+into the page at runtime, and a CSP without `'unsafe-inline'` would block them: sonner (the toasts),
+vaul (the mobile drawers) and react-remove-scroll through react-style-singleton (Radix dialogs and menus
+lock page scrolling with an injected rule). A built `dist/` shows them: grep `dist/assets/*.js` for
+`styleSheet.cssText`. Their styles carry no nonce we could set (nginx serves static files), and a hash
+does not fit text that the libraries build at runtime. Inline styles cannot run code, so the risk left is
+CSS injection, which also needs an HTML injection that React's escaping prevents. React's own `style`
+props are set through the CSSOM and would not need `'unsafe-inline'`.
 
 ## 9. Accounts for the examiner
 
@@ -895,6 +912,8 @@ always warn.
 
 **`auth` stays unhealthy, `deploy.sh` waits.** `compose.sh logs auth`. «auth refuses to start with an
 https issuer» lists what is wrong (no signing key, a development secret, http origins, the Google mock).
+«AUTH_PRODUCTION is on, but the issuer … is not a public https address» means `AUTH_ISSUER` was overridden:
+production always runs with `https://DOMAIN/auth`.
 A started service that never becomes ready has no admin who can sign in: set
 `AUTH_BOOTSTRAP_ADMIN_PASSWORD` (8 to 64 characters with a letter, a digit and a symbol; the log names the
 reason of a rejected one) and run
@@ -904,8 +923,9 @@ reason of a rejected one) and run
 address than `https://DOMAIN` (the IP, `www.`): `auth` knows only the redirect URIs of `DOMAIN`.
 
 **After sign-in the browser lands on `http://…` or on a port.** `auth` builds its redirects from Caddy's
-`X-Forwarded-Proto` and `Host`; it trusts them only from the containers of the compose network
-(`AUTH_TRUSTED_PROXIES` = its `ip_range` 172.29.1.0/24; the network gateway is outside it). The
+`X-Forwarded-Proto` and `Host`, passed on by the web nginx; it trusts them only from the web container
+(`AUTH_TRUSTED_PROXIES` = its fixed address 172.29.2.2, outside the `ip_range` 172.29.1.0/24 the other
+containers get, so no other container and not the network gateway can forge them). The
 smoke check «an authorize request without a session goes to https://DOMAIN/auth/login» covers it.
 
 **Every API call returns 401 after a successful login (issuer mismatch).** Services accept only tokens

@@ -15,7 +15,8 @@ import org.springframework.util.StringUtils;
 /**
  * Startup guards for production (DESIGN §5.8), active when the issuer is {@code https://…}: the service
  * refuses to start with development shortcuts, so one forgotten env value cannot ship them. Every
- * violation is listed in one message.
+ * violation is listed in one message. The production compose file also sets {@code AUTH_PRODUCTION=true}: then
+ * an issuer that is not a public https address (which would switch every check off) stops the start as well.
  */
 @Component
 public class ProdGuard implements InitializingBean {
@@ -30,6 +31,9 @@ public class ProdGuard implements InitializingBean {
 
     /** {@code AUTH_CLI_ALLOW_PROD}: the explicit consent to {@code rozklad-cli} with an https issuer. */
     static final String CLI_ALLOW_PROD = "app.auth.cli-allow-prod";
+
+    /** {@code AUTH_PRODUCTION}: set by the production compose file; the guards must not be skipped there. */
+    static final String PRODUCTION = "app.auth.production";
 
     /** Development values from {@code .env.example} and the dev compose file. */
     static final Set<String> DEV_SECRETS = Set.of(
@@ -49,6 +53,12 @@ public class ProdGuard implements InitializingBean {
 
     @Override
     public void afterPropertiesSet() {
+        boolean production = environment.getProperty(PRODUCTION, Boolean.class, false);
+        if (production && !properties.secure()) {
+            throw new IllegalStateException("auth refuses to start: AUTH_PRODUCTION is on, but the issuer "
+                    + properties.issuerValue() + " is not a public https address (with it every production guard "
+                    + "would be skipped); set AUTH_ISSUER=https://<domain>/auth");
+        }
         boolean cliAllowed = environment.getProperty(CLI_ALLOW_PROD, Boolean.class, false);
         List<String> violations = violations(properties,
                 environment.getProperty("server.servlet.session.cookie.secure", Boolean.class, false), google,
