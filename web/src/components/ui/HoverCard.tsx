@@ -53,6 +53,11 @@ export interface HoverDetailsProps {
   /** Підпис діалогу для читача екрана. */
   label?: string;
   contentClassName?: string;
+  /**
+   * Клік по тригеру «закріплює» картку, відкриту наведенням (за замовчуванням). false — для тригера, чий клік
+   * робить щось своє (відкриває форму): тоді картка закривається, а не висить над діалогом.
+   */
+  pinOnClick?: boolean;
 }
 
 /**
@@ -70,6 +75,7 @@ export function HoverDetails({
   closeDelay = HOVER_CARD_CLOSE_DELAY_MS,
   label,
   contentClassName,
+  pinOnClick = true,
 }: HoverDetailsProps) {
   const card = useRef<HTMLDivElement>(null);
   // у картці є посилання: курсор має дійти до неї, навіть якщо дорогою перетне сусідній тригер
@@ -111,6 +117,10 @@ export function HoverDetails({
         asChild
         {...triggerHover}
         onClick={(event: MouseEvent<HTMLElement>) => {
+          if (!pinOnClick) {
+            if (intent.open) intent.close(true);
+            return;
+          }
           // картку вже відкрило наведення (з «розігрітої» сітки — одразу): клік по кнопці означає «відкрий»,
           // а не «закрий», тож лишаємо її відкритою, тепер як діалог (фокус потім повернеться на тригер).
           // Посилання не чіпаємо: клік по ньому — перехід.

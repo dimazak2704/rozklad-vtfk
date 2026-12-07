@@ -225,6 +225,7 @@
   --c-fill-brand: oklch(65.3% 0.126 244); /* лише знак (#4297D7) */
   --c-fill-track-past: oklch(78% 0.012 250); /* минулі пари на доріжці дня */
   --c-fill-track-future: oklch(90% 0.01 247); /* майбутні пари на доріжці дня */
+  --c-fill-week-alt: oklch(96.7% 0.006 247); /* стовпці тижнів-знаменників на графіку семестру (= sunken) */
   --c-fill-change: oklch(64% 0.14 66);
   --c-fill-cancel: oklch(58% 0.19 27);
   --c-fill-add: oklch(60% 0.14 150);
@@ -312,8 +313,10 @@
   --c-fill-accent: oklch(74% 0.12 244);
   --c-fill-now: oklch(74% 0.12 243);
   --c-fill-brand: oklch(74% 0.12 243);
-  --c-fill-track-past: oklch(40% 0.014 256);
+  /* минуле й майбутнє на доріжці дня і смузі годин — не менше 2:1 між собою, інакше смуга читається одним кольором */
+  --c-fill-track-past: oklch(50% 0.014 256);
   --c-fill-track-future: oklch(30% 0.014 256);
+  --c-fill-week-alt: oklch(27% 0.014 256); /* знаменник на графіку: світліше за панель, бо темніше за 21% майже не видно */
   --c-fill-change: oklch(78% 0.14 76);
   --c-fill-cancel: oklch(68% 0.17 27);
   --c-fill-add: oklch(72% 0.14 152);
@@ -405,6 +408,7 @@
   --fill-brand: var(--c-fill-brand);
   --fill-track-past: var(--c-fill-track-past);
   --fill-track-future: var(--c-fill-track-future);
+  --fill-week-alt: var(--c-fill-week-alt);
   --fill-change: var(--c-fill-change);
   --fill-cancel: var(--c-fill-cancel);
   --fill-add: var(--c-fill-add);
@@ -493,6 +497,7 @@
   --fill-brand: var(--c-fill-brand);
   --fill-track-past: var(--c-fill-track-past);
   --fill-track-future: var(--c-fill-track-future);
+  --fill-week-alt: var(--c-fill-week-alt);
   --fill-change: var(--c-fill-change);
   --fill-cancel: var(--c-fill-cancel);
   --fill-add: var(--c-fill-add);
