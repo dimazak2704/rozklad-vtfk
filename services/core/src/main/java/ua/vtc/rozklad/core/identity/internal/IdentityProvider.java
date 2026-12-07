@@ -166,7 +166,8 @@ public interface IdentityProvider {
 
     /**
      * The password policy of {@code auth} refused the password. {@code reason} is one of {@code too-short},
-     * {@code too-long}, {@code same-as-username}, {@code same-as-email}, {@code too-common} (or unknown).
+     * {@code too-long}, {@code missing-letter}, {@code missing-digit}, {@code missing-symbol},
+     * {@code same-as-username}, {@code same-as-email}, {@code too-common} (or unknown).
      */
     class PasswordRejectedException extends RuntimeException {
 

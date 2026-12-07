@@ -403,13 +403,17 @@ class InviteServiceTest {
         auth.rejectPasswords("too-common");
         String token = activeInvite();
 
-        assertThatThrownBy(() -> service.accept(token, "krentsin", "password1234"))
+        assertThatThrownBy(() -> service.accept(token, "krentsin", "Password1!"))
                 .isInstanceOfSatisfying(FieldValidationException.class, error -> assertThat(error.getErrors())
                         .singleElement().satisfies(field -> assertThat(field.toString())
                                 .contains("Цей пароль надто поширений. Виберіть інший.")));
         assertThat(stored(token).status(NOW)).isEqualTo(InviteStatus.ACTIVE);
         assertThat(auth.count()).isZero();
-        assertThat(InviteService.passwordRejected("too-short")).isEqualTo("Пароль має містити щонайменше 12 символів.");
+        assertThat(InviteService.passwordRejected("too-short")).isEqualTo("Пароль має містити щонайменше 8 символів.");
+        assertThat(InviteService.passwordRejected("missing-letter")).isEqualTo("Додайте в пароль хоча б одну літеру.");
+        assertThat(InviteService.passwordRejected("missing-digit")).isEqualTo("Додайте в пароль хоча б одну цифру.");
+        assertThat(InviteService.passwordRejected("missing-symbol"))
+                .isEqualTo("Додайте в пароль хоча б один символ, наприклад - ! _ або №.");
         assertThat(InviteService.passwordRejected("too-long")).contains("64").contains("36");
         assertThat(InviteService.passwordRejected("same-as-username"))
                 .isEqualTo("Пароль не може містити ім'я користувача.");

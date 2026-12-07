@@ -480,6 +480,9 @@ public class InviteService {
             case "too-short" -> "Пароль має містити щонайменше %d символів.".formatted(InviteDtos.MIN_PASSWORD);
             case "too-long" -> "Пароль задовгий: щонайбільше %d символів, а кирилицею — %d."
                     .formatted(InviteDtos.MAX_PASSWORD, InviteDtos.MAX_PASSWORD_CYRILLIC);
+            case "missing-letter" -> "Додайте в пароль хоча б одну літеру.";
+            case "missing-digit" -> "Додайте в пароль хоча б одну цифру.";
+            case "missing-symbol" -> "Додайте в пароль хоча б один символ, наприклад - ! _ або №.";
             case "same-as-username" -> "Пароль не може містити ім'я користувача.";
             case "same-as-email" -> "Пароль не може містити адресу e-mail чи її частину до @.";
             case "too-common" -> "Цей пароль надто поширений. Виберіть інший.";

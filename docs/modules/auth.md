@@ -62,10 +62,17 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
   the redirect origins). Its scripts (`static/ui`) are linked by a content hash (`/auth/ui/theme-<md5>.js`) and
   cached for a year; the page itself is `no-store`. BCrypt cost 12; one generic error for every failure; the account state is checked
   after the password, so a disabled account is revealed only to someone who knows its password.
-- **Policy** (`PasswordPolicy`): at least `AUTH_PASSWORD_MIN_LENGTH` (12) characters, at most 64 characters
-  and 72 UTF-8 bytes; it must not contain the username or the local part of the e-mail (names of 4 or more
+- **Policy** (`PasswordPolicy`): at least `AUTH_PASSWORD_MIN_LENGTH` (8) characters, at most 64 characters
+  and 72 UTF-8 bytes; at least one letter (any script, Cyrillic too), one digit and one symbol (a character that
+  is neither a letter, a digit, a space nor a control character: `-`, `!`, `_`, `№`, an emoji); it must not contain the username or the local part of the e-mail (names of 4 or more
   characters; a shorter one only as the whole password), must not be in the bundled list of common passwords, and
-  its letters must not spell only a word of the college or the site (rozklad, vtfk, коледж, Вінниця, пароль…).
+  its letters must not spell only a word of the college or the site (rozklad, vtfk, коледж, Вінниця, пароль…)
+  or the letters of a common password of 4+ letters (`Qwerty2026!`, `Sunshine-1`, `Йцукен_7` are `too-common`).
+  Refusal reasons: `too-short`, `too-long`, `missing-letter`, `missing-digit`, `missing-symbol`,
+  `same-as-username`, `same-as-email`, `too-common` (checked in this order). The policy applies only when a
+  password is set (internal API, self-service, the bootstrap admin when it is applied, a demo teacher created or
+  given a new value): stored passwords keep working at sign-in, and an `.env` value the account already has (a
+  demo teacher) or that is not applied (the bootstrap with a usable admin and no force) does not stop the start.
 - **Lockout** (`LoginThrottleFilter`, `LockoutPolicy`): per identifier and network (default 10 failures in
   12 h, 5 on the server); a throttle for a network that tries many identifiers (20 in 15 min); after 50
   failures of one identifier in 24 h from all networks a global gate (`login_gate`) lets one password check

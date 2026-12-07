@@ -5,6 +5,8 @@ import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -36,7 +38,10 @@ import ua.vtc.rozklad.core.shared.time.StandClock;
  * account may keep {@value #MAX_STREAMS_PER_USER} streams (429 above that) and all together
  * {@value #MAX_STREAMS} (503): one abused staff session cannot take the connections the public site needs.
  * Streams that a reload or a closed tab left behind do not count: every subscribe probes the account's
- * streams first, and a write that fails drops the stream.
+ * streams first, and a write that fails drops the stream. A reload is caught for sure through the tab id the
+ * client sends ({@code X-Tab-Id}, kept in the tab's session storage): a new stream of the same account and tab
+ * replaces the old one, which gets {@value SseEventTypes#STREAM_REPLACED} and ends. A tab duplicated by the
+ * browser copies the id; it takes a new one on that event, so two tabs do not keep replacing each other.
  */
 @Component
 public class SseBroadcaster {
@@ -72,26 +77,48 @@ public class SseBroadcaster {
      *                                503 when the server holds {@value #MAX_STREAMS}
      */
     public SseEmitter subscribe(CurrentUser user, Instant tokenExpiresAt) {
+        return subscribe(user, tokenExpiresAt, null);
+    }
+
+    /**
+     * Like {@link #subscribe(CurrentUser, Instant)}, but an open stream of the same account and {@code tabId} (a
+     * reload of the tab) is replaced instead of counted: it gets {@value SseEventTypes#STREAM_REPLACED} and ends.
+     *
+     * @param tabId the tab's id from the client, {@code null} when it sent none
+     */
+    public SseEmitter subscribe(CurrentUser user, Instant tokenExpiresAt, UUID tabId) {
         SseEmitter emitter = new SseEmitter(timeout(tokenExpiresAt).toMillis());
-        Subscriber subscriber = new Subscriber(UUID.randomUUID(), user.id(), user.roles(), emitter);
+        Subscriber subscriber = new Subscriber(UUID.randomUUID(), user.id(), tabId, user.roles(), emitter);
         probeStreamsOf(user.id());
-        synchronized (registration) {
-            if (subscribers.size() >= MAX_STREAMS) {
-                log.warn("SSE refused for {}: {} streams are open", user.username(), subscribers.size());
-                throw refused(HttpStatus.SERVICE_UNAVAILABLE, ProblemTypes.SERVICE_UNAVAILABLE,
-                        "Живі оновлення тимчасово недоступні",
-                        "Сервер зараз тримає забагато з'єднань живих оновлень. Сторінка підключиться сама.");
+        List<Subscriber> replaced = new ArrayList<>();
+        try {
+            synchronized (registration) {
+                if (tabId != null) {
+                    subscribers.values().stream()
+                            .filter(other -> Objects.equals(other.userId(), user.id()) && tabId.equals(other.tabId()))
+                            .forEach(replaced::add);
+                    replaced.forEach(old -> subscribers.remove(old.id()));
+                }
+                if (subscribers.size() >= MAX_STREAMS) {
+                    log.warn("SSE refused for {}: {} streams are open", user.username(), subscribers.size());
+                    throw refused(HttpStatus.SERVICE_UNAVAILABLE, ProblemTypes.SERVICE_UNAVAILABLE,
+                            "Живі оновлення тимчасово недоступні",
+                            "Сервер зараз тримає забагато з'єднань живих оновлень. Сторінка підключиться сама.");
+                }
+                long own = subscribers.values().stream()
+                        .filter(other -> Objects.equals(other.userId(), user.id()))
+                        .count();
+                if (own >= MAX_STREAMS_PER_USER) {
+                    log.info("SSE refused for {}: {} streams of the account are open", user.username(), own);
+                    throw refused(HttpStatus.TOO_MANY_REQUESTS, ProblemTypes.TOO_MANY_REQUESTS, "Забагато вкладок",
+                            ("Живі оновлення працюють щонайбільше в %d вкладках одночасно. "
+                                    + "Закрийте зайві вкладки, і ця підключиться сама.").formatted(MAX_STREAMS_PER_USER));
+                }
+                subscribers.put(subscriber.id(), subscriber);
             }
-            long own = subscribers.values().stream()
-                    .filter(other -> Objects.equals(other.userId(), user.id()))
-                    .count();
-            if (own >= MAX_STREAMS_PER_USER) {
-                log.info("SSE refused for {}: {} streams of the account are open", user.username(), own);
-                throw refused(HttpStatus.TOO_MANY_REQUESTS, ProblemTypes.TOO_MANY_REQUESTS, "Забагато вкладок",
-                        ("Живі оновлення працюють щонайбільше в %d вкладках одночасно. "
-                                + "Закрийте зайві вкладки, і ця підключиться сама.").formatted(MAX_STREAMS_PER_USER));
-            }
-            subscribers.put(subscriber.id(), subscriber);
+        } finally {
+            // старий потік вкладки закриваємо й тоді, коли новий не пустили: він уже нікому не потрібен
+            replaced.forEach(SseBroadcaster::endReplaced);
         }
         emitter.onCompletion(() -> subscribers.remove(subscriber.id()));
         emitter.onTimeout(() -> {
@@ -159,6 +186,23 @@ public class SseBroadcaster {
         }
     }
 
+    /** Tells the old stream of a reloaded (or duplicated) tab that it is replaced and ends it. */
+    private static void endReplaced(Subscriber old) {
+        try {
+            old.emitter().send(SseEmitter.event().name(SseEventTypes.STREAM_REPLACED)
+                    .data("{}", MediaType.APPLICATION_JSON));
+            old.emitter().complete();
+        } catch (IOException | IllegalStateException gone) {
+            // вкладку вже перезавантажено: старе з'єднання мертве, досить його закрити
+            log.debug("Replaced SSE subscriber {} is already gone: {}", old.id(), gone.getMessage());
+            try {
+                old.emitter().completeWithError(gone);
+            } catch (IllegalStateException alreadyCompleted) {
+                log.trace("SSE emitter {} was already completed", old.id());
+            }
+        }
+    }
+
     /** Until the token expires, measured in real time (the stand time may be shifted by days). */
     private Duration timeout(Instant tokenExpiresAt) {
         if (tokenExpiresAt == null) {
@@ -184,6 +228,6 @@ public class SseBroadcaster {
         return Map.of("at", clock.instant().toString());
     }
 
-    record Subscriber(UUID id, UUID userId, Set<String> roles, SseEmitter emitter) {
+    record Subscriber(UUID id, UUID userId, UUID tabId, Set<String> roles, SseEmitter emitter) {
     }
 }

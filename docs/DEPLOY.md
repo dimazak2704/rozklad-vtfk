@@ -896,7 +896,8 @@ always warn.
 **`auth` stays unhealthy, `deploy.sh` waits.** `compose.sh logs auth`. «auth refuses to start with an
 https issuer» lists what is wrong (no signing key, a development secret, http origins, the Google mock).
 A started service that never becomes ready has no admin who can sign in: set
-`AUTH_BOOTSTRAP_ADMIN_PASSWORD` (12 characters at least; the log names a rejected one) and run
+`AUTH_BOOTSTRAP_ADMIN_PASSWORD` (8 to 64 characters with a letter, a digit and a symbol; the log names the
+reason of a rejected one) and run
 `compose.sh up -d auth`.
 
 **The sign-in page answers 400 «invalid_request» / redirect_uri.** The site was opened on another

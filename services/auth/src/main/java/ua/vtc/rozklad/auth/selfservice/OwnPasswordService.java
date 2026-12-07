@@ -242,6 +242,9 @@ public class OwnPasswordService {
         return switch (reason) {
             case TOO_SHORT -> "Новий пароль має містити щонайменше " + policy.minLength() + " символів.";
             case TOO_LONG -> "Новий пароль задовгий: не більше " + PasswordPolicy.MAX_LENGTH + " символів.";
+            case MISSING_LETTER -> "Додайте в пароль хоча б одну літеру.";
+            case MISSING_DIGIT -> "Додайте в пароль хоча б одну цифру.";
+            case MISSING_SYMBOL -> "Додайте в пароль хоча б один символ, наприклад - ! _ або №.";
             case SAME_AS_USERNAME -> "Пароль не може містити логін.";
             case SAME_AS_EMAIL -> "Пароль не може містити адресу e-mail чи її частину до @.";
             case TOO_COMMON -> "Цей пароль надто поширений. Придумайте інший.";

@@ -74,10 +74,6 @@ public class ServerDemoAccounts implements ApplicationRunner, Ordered {
             if (!Roles.TEACHER.equals(demo.role())) {
                 continue;
             }
-            policy.check(password, demo.username(), demo.email()).ifPresent(reason -> {
-                throw new IllegalStateException("DEMO_TEACHER_PASSWORD is rejected by the password policy: "
-                        + reason.code() + " (at least " + policy.minLength() + " characters)");
-            });
             transactions.executeWithoutResult(status -> turnOn(demo, password));
         }
     }
@@ -92,6 +88,7 @@ public class ServerDemoAccounts implements ApplicationRunner, Ordered {
                         demo.username());
                 return;
             }
+            requireAllowed(demo, password);
             accounts.insert(new AccountRepository.NewAccount(demo.id(), demo.username(), demo.email(),
                     demo.displayName(), Set.of(Roles.TEACHER), passwordEncoder.encode(password), true), now, ACTOR);
             log.info("demo account {} created", demo.username());
@@ -108,12 +105,25 @@ public class ServerDemoAccounts implements ApplicationRunner, Ordered {
             return;
         }
         if (!account.hasPassword() || !passwordEncoder.matches(password, account.passwordHash())) {
+            requireAllowed(demo, password);
             accounts.setPassword(account.id(), passwordEncoder.encode(password), now, ACTOR);
         }
         if (!account.enabled() && DEMO_OFF.equals(account.disabledReason())) {
             accounts.enableClearingReason(account.id(), now, ACTOR);
             log.info("demo account {} turned on again", demo.username());
         }
+    }
+
+    /**
+     * The policy applies only when the password is actually set (a new account or a changed value): a value the
+     * account already has keeps working after the rules get stricter, so auth still starts.
+     */
+    private void requireAllowed(AuthServerProperties.DemoAccount demo, String password) {
+        policy.check(password, demo.username(), demo.email()).ifPresent(reason -> {
+            throw new IllegalStateException("DEMO_TEACHER_PASSWORD is rejected by the password policy: "
+                    + reason.code() + " (" + policy.minLength() + "-" + PasswordPolicy.MAX_LENGTH
+                    + " characters with a letter, a digit and a symbol)");
+        });
     }
 
     private void turnOff() {
