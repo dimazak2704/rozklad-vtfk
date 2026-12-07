@@ -1,7 +1,6 @@
 import { Check, Moon, Sun, SunMoon } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { useResolvedTheme } from '@/hooks/useResolvedTheme';
-import { cn } from '@/lib/cn';
 import { useThemeStore, type ThemePreference } from '@/stores/theme';
 import { IconButton } from '../ui/IconButton';
 import { SegmentedControl } from '../ui/SegmentedControl';
@@ -10,10 +9,10 @@ import { THEME_OPTIONS as OPTIONS, useThemeLabel } from './theme-options';
 export const MENU =
   'anim-pop z-50 min-w-48 rounded-popover border border-default bg-raised p-1.5 text-primary shadow-popover';
 
-const RADIO_ITEM = cn(
+const RADIO_ITEM = [
   'flex min-h-9 cursor-default items-center gap-2.5 rounded-control px-2.5 text-ui outline-none select-none pointer-coarse:min-h-11',
   'data-highlighted:bg-hover data-[state=checked]:font-[650]',
-);
+].join(' ');
 
 /** Пункти вибору теми для будь-якого меню Radix (меню користувача, підвал). Вибір запамʼятовується. */
 export function ThemeRadioItems() {

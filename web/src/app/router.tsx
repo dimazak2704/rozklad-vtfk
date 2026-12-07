@@ -105,14 +105,25 @@ export const routeTree: RouteObject[] = [
   },
 ];
 
-export const router = createBrowserRouter(routeTree);
+type AppRouter = ReturnType<typeof createBrowserRouter>;
+let appRouter: AppRouter | undefined;
+
+/**
+ * Роутер застосунку створюється при першому зверненні, а не під час завантаження модуля: розбір дерева
+ * маршрутів і перша навігація (вона ж починає вантажити код сторінки) — окрема коротка задача старту
+ * (main.tsx), а не ще кілька мілісекунд у довгій задачі, де браузер виконує весь код застосунку.
+ */
+export function getRouter(): AppRouter {
+  appRouter ??= createBrowserRouter(routeTree);
+  return appRouter;
+}
 
 /**
  * Чекає, доки роутер завантажить код першої сторінки (ліниві маршрути) і буде готовий її показати. До того
  * на екрані лишається статична оболонка з index.html: якби React почав рендер раніше, він замінив би її
  * порожнім силуетом (hydrateFallbackElement), і людина бачила б мигання «шапка — порожньо — сторінка».
  */
-export function whenRouterReady(target: Pick<typeof router, 'state' | 'subscribe'> = router): Promise<void> {
+export function whenRouterReady(target: Pick<AppRouter, 'state' | 'subscribe'> = getRouter()): Promise<void> {
   if (target.state.initialized) return Promise.resolve();
   return new Promise((resolve) => {
     const unsubscribe = target.subscribe((state) => {

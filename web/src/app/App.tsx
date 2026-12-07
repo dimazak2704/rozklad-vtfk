@@ -8,7 +8,7 @@ import { rolesFromAccessToken } from '@/auth/roles';
 import { AuthHost } from '@/auth/AuthHost';
 import { TooltipProvider } from '@/components/ui/Tooltip';
 import { installRoutePrefetch } from './prefetch';
-import { router } from './router';
+import { getRouter } from './router';
 
 // Панель TanStack Query — лише в dev і лише за бажанням (VITE_QUERY_DEVTOOLS=1), щоб не заважала на скриншотах
 const QueryDevtools = import.meta.env.DEV && import.meta.env.VITE_QUERY_DEVTOOLS === '1'
@@ -19,7 +19,7 @@ const QueryDevtools = import.meta.env.DEV && import.meta.env.VITE_QUERY_DEVTOOLS
 function handleSigninCallback(user: User | undefined): void {
   const roles = rolesFromAccessToken(user?.access_token);
   const target = postLoginPath(roles, returnToFromState(user?.state));
-  void router.navigate(target, { replace: true });
+  void getRouter().navigate(target, { replace: true });
 }
 
 export function App() {
@@ -27,8 +27,8 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthHost onSigninCallback={handleSigninCallback}>
-        <TooltipProvider>
-          <RouterProvider router={router} />
+        <TooltipProvider deferUntilPainted>
+          <RouterProvider router={getRouter()} />
         </TooltipProvider>
       </AuthHost>
       <Suspense fallback={null}>

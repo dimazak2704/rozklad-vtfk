@@ -14,9 +14,10 @@ import { dropAuthorizedCopies } from './api/public-api-cache';
 import { queryClient } from './api/queryClient';
 import { App } from './app/App';
 import { applyAppStyles } from './app/app-styles';
-import { whenRouterReady } from './app/router';
+import { getRouter, whenRouterReady } from './app/router';
 import { forgetScrollOnFreshLoad } from './app/scroll-restoration';
 import { registerServiceWorkerLater } from './app/service-worker';
+import { cn } from './lib/cn';
 
 /**
  * Сайт оновили, поки вкладка була відкрита: частини коду з новими хешами є, старих уже немає, і перехід на
@@ -64,6 +65,15 @@ function delay(ms: number): Promise<void> {
 }
 
 /**
+ * Віддає потік браузеру до наступної задачі. Старт — кілька кроків по кілька мілісекунд (запити наперед,
+ * tailwind-merge, роутер), і кожен іде окремою задачею: на слабкому телефоні одна задача з усіх них тримала б
+ * сторінку без відгуку сотні мілісекунд.
+ */
+function nextTask(): Promise<void> {
+  return delay(0);
+}
+
+/**
  * Старт: мок-API (лише dev), запит meta паралельно з кодом сторінки (meta потрібна кожній сторінці; після
  * мок-API, щоб у dev запит не пішов повз нього), далі рендер, щойно роутер має код першої сторінки, а стилі
  * застосунку завантажені. Доти видно статичну оболонку з index.html, і React замінює її одразу готовою сторінкою.
@@ -77,8 +87,15 @@ async function start(): Promise<void> {
     root.textContent = 'Не вдалося запустити мок-API (MSW). Подробиці — у консолі браузера.';
     return;
   }
+  // перший крок — у задачі, що виконала код застосунку: запити наперед (meta і дані першої сторінки)
   const meta = prefetchPublicMeta(queryClient);
   const data = warmBootQueries(queryClient);
+  await nextTask();
+  // перший виклик cn будує таблиці tailwind-merge (кілька мілісекунд): окремою задачею, а не в першому рендері
+  cn('p-0');
+  await nextTask();
+  // роутер розбирає маршрути й починає першу навігацію (код сторінки вже вантажиться з index.html)
+  getRouter();
   // meta й дані першої сторінки (вбудований скрипт старту запитав їх разом з кодом) зазвичай уже тут: з ними
   // перша сторінка одразу будується за днем і годинником сервера й з даними, а не перебудовується, коли
   // відповіді приходять. Повільний сервер рендер не тримає

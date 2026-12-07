@@ -3,13 +3,12 @@ import type { ReactNode } from 'react';
 import { downloadIcs, icsUrls } from '@/api/public';
 import { usePublicViewer } from '@/auth/usePublicViewer';
 import { Dialog, DialogContent, notify } from '@/components/ui';
-import { cn } from '@/lib/cn';
 import type { IcsTarget } from './ScheduleActions';
 
-const ROW = cn(
+const ROW = [
   'flex min-h-14 w-full items-center gap-3 rounded-control px-3 py-2.5 text-start transition-colors duration-100',
   'hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-);
+].join(' ');
 
 function RowBody({ icon: Icon, title, caption }: { icon: LucideIcon; title: string; caption: ReactNode }) {
   return (

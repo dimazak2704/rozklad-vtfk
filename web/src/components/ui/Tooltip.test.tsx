@@ -1,8 +1,8 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { groupHintText, groupTooltipText } from '@/components/public/group-hint';
 import { renderWithProviders } from '@/test/render';
-import { Tooltip, TruncatedText } from './Tooltip';
+import { Tooltip, TooltipProvider, TruncatedText } from './Tooltip';
 import { isTruncated } from './Tooltip.helpers';
 
 function sized(el: HTMLElement, { scroll, client }: { scroll: number; client: number }) {
@@ -64,5 +64,24 @@ describe('Tooltip лише з клавішею', () => {
     expect(content).not.toBeNull();
     expect(content?.querySelector(':scope > span:empty')).toBeNull();
     expect(content).toHaveTextContent(/^N$/i);
+  });
+});
+
+describe('TooltipProvider deferUntilPainted', () => {
+  it('до першого кадру тригер — звичайний елемент, після нього підказка працює', async () => {
+    render(
+      <TooltipProvider deferUntilPainted>
+        <Tooltip content="На головну">
+          <button type="button">Знак</button>
+        </Tooltip>
+      </TooltipProvider>,
+    );
+    const before = screen.getByRole('button', { name: 'Знак' });
+    // Radix ставить data-state на тригер; до першого кадру його ще немає
+    expect(before).not.toHaveAttribute('data-state');
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Знак' })).toHaveAttribute('data-state', 'closed'));
+    fireEvent.focus(screen.getByRole('button', { name: 'Знак' }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('На головну');
   });
 });
