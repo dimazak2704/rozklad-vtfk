@@ -1,4 +1,5 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { qk } from '@/api/queryKeys';
 import { setMockTelegram } from '@/mocks/features';
@@ -41,6 +42,46 @@ describe('бічна панель диспетчера', () => {
     await waitFor(() => expect(queryClient.getQueryData(qk.public.meta())).toBeDefined());
     expect(screen.getByRole('link', { name: 'Сповіщення' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Telegram' })).not.toBeInTheDocument();
+  });
+
+  it('«Система» — окрема група після «Планування», що згортається незалежно й запамʼятовує стан', async () => {
+    const user = userEvent.setup();
+    localStorage.removeItem('rozklad.sidebar.system');
+    localStorage.removeItem('rozklad.sidebar.planning');
+    renderWithProviders(<AdminSidebar collapsed={false} />, { route: '/admin/load' });
+    const system = screen.getByRole('button', { name: 'Система' });
+    expect(system).toHaveAttribute('aria-expanded', 'true');
+    const list = document.getElementById(system.getAttribute('aria-controls')!)!;
+    expect(within(list).getAllByRole('link').map((link) => link.textContent)).toEqual(['Налаштування', 'Сповіщення', 'Доступи']);
+    // у «Плануванні» системних пунктів немає
+    const planning = document.getElementById('sidebar-planning')!;
+    expect(within(planning).queryByRole('link', { name: 'Налаштування' })).not.toBeInTheDocument();
+
+    await user.click(system);
+    expect(system).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('link', { name: 'Доступи' })).not.toBeInTheDocument();
+    expect(localStorage.getItem('rozklad.sidebar.system')).toBe('closed');
+    // «Планування» з поточною сторінкою лишається відкритим
+    expect(screen.getByRole('link', { name: 'Навантаження' })).toBeInTheDocument();
+    expect(localStorage.getItem('rozklad.sidebar.planning')).toBeNull();
+    localStorage.removeItem('rozklad.sidebar.system');
+  });
+
+  it('поточна сторінка в «Системі» — групу не згорнути, але кнопка в порядку Tab і каже чому', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('rozklad.sidebar.system', 'closed');
+    renderWithProviders(<AdminSidebar collapsed={false} />, { route: '/admin/access' });
+    const system = screen.getByRole('button', { name: 'Система' });
+    expect(system).not.toBeDisabled();
+    expect(system).toHaveAttribute('aria-disabled', 'true');
+    expect(system).toHaveAccessibleDescription('містить відкриту сторінку');
+    system.focus();
+    expect(system).toHaveFocus();
+    await user.click(system);
+    expect(system).toHaveAttribute('aria-expanded', 'true');
+    expect(localStorage.getItem('rozklad.sidebar.system')).toBe('closed');
+    expect(screen.getByRole('link', { name: 'Доступи' })).toHaveAttribute('aria-current', 'page');
+    localStorage.removeItem('rozklad.sidebar.system');
   });
 
   it('з ботом пункт «Telegram» є', async () => {

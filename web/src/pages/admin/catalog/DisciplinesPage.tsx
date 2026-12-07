@@ -130,7 +130,7 @@ export default function DisciplinesPage() {
       <CatalogToolbar
         search={table.q}
         onSearch={(value) => table.set({ q: value })}
-        placeholder="Пошук"
+        placeholder="Скорочення або назва"
         searchLabel="Пошук дисципліни"
         total={data?.total}
         noun={NOUN}

@@ -3,6 +3,7 @@ import { usePublicMeta } from '@/api/meta';
 import { useSettings } from '@/api/settings';
 import { AiInfo, NumberingInfo } from '@/components/admin-daily/settings/ReadOnlyBlocks';
 import { SettingsForm } from '@/components/admin-daily/settings/SettingsForm';
+import { SettingsNav } from '@/components/admin-daily/settings/SettingsNav';
 import { LoadingRegion, PageErrorBanner, PageHeader, Panel, Skeleton, SkeletonText } from '@/components/ui';
 import { cn } from '@/lib/cn';
 
@@ -53,6 +54,12 @@ export default function SettingsPage() {
         - опис розділу над полями до 1024 px, а не вузькою колонкою поруч (інакше поля по 160 px і «Заступник директор|»);
         - у перемикачах пояснення лише під вибраним варіантом — решта читається з назви, без стіни тексту.
       */}
+      {/*
+        Зміст ліворуч від форми з 1280 px (як профілі дзвінків у «Календарі»), вужче — липкий рядок над нею.
+        Ширину сітки обмежено: на 1920 px поля не розтягуються, а підписи розділів не відриваються від полів.
+      */}
+      <div className="grid max-w-[80rem] items-start gap-4 xl:grid-cols-[12rem_minmax(0,1fr)] xl:gap-8">
+        <SettingsNav />
       <Panel
         className={cn(
           'max-lg:[&_section]:grid-cols-1',
@@ -67,6 +74,7 @@ export default function SettingsPage() {
           <SettingsForm settings={settings.data} numbering={<NumberingInfo semester={semester} />} ai={<AiInfo />} />
         )}
       </Panel>
+      </div>
     </div>
   );
 }

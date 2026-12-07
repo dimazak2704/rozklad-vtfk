@@ -146,3 +146,32 @@ describe('сторінка «Види періодів»', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 });
+
+describe('порядок, лічильник і вигляд видів', () => {
+  it('види згруповано за ефектом; «Періодів» підписано — за всі семестри', async () => {
+    renderPage();
+    await rowOf('НС');
+    const effects = screen
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => within(row).queryAllByText(/^(Вихідний|Група не на парах|Форма навчання|Лише позначка)$/)[0]?.textContent ?? '');
+    const order = ['Вихідний', 'Група не на парах', 'Форма навчання', 'Лише позначка'];
+    expect(effects.map((effect) => order.indexOf(effect))).toEqual([...effects.map((effect) => order.indexOf(effect))].sort((a, b) => a - b));
+    expect(screen.getByRole('columnheader', { name: /Періодів\s*у всіх семестрах/ })).toBeInTheDocument();
+  });
+
+  it('світлий колір виду має темнішу рамку; форма виду показує, як він виглядатиме на графіку', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const row = await rowOf('К');
+    // канікули в графіку коледжу — #FFFFCC: на білому без темнішої рамки крапка читається як порожнє коло
+    expect(row.querySelector('[data-color]')).toHaveAttribute('data-light', 'true');
+    expect((await rowOf('ВП')).querySelector('[data-color]')).not.toHaveAttribute('data-light');
+    await user.click(screen.getByRole('button', { name: 'Додати вид' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Новий вид періоду' });
+    await user.type(within(dialog).getByRole('textbox', { name: /^Код/ }), 'ОП');
+    await user.type(within(dialog).getByRole('textbox', { name: /^Назва/ }), 'Оборонна підготовка');
+    const sample = within(dialog).getByText('На графіку семестру').closest('figure') as HTMLElement;
+    expect(sample).toHaveTextContent('ОП · Оборонна підготовка');
+  });
+});

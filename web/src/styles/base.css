@@ -10,6 +10,16 @@
     text-size-adjust: 100%;
   }
 
+  /*
+   * Модальні меню, списки, вікна й шторки (Radix, vaul) блокують прокрутку через react-remove-scroll-bar:
+   * він міряє смугу прокрутки й додає body таку саму margin-right. Але місце під смугу вже тримає
+   * scrollbar-gutter: stable, тож компенсація подвоюється і сторінка зсувається вліво на ширину смуги.
+   * Важливе правило в шарі перемагає неперешарований !important бібліотеки незалежно від специфічності.
+   */
+  :root body[data-scroll-locked] {
+    margin-right: 0 !important;
+  }
+
   html {
     font-family: var(--font-sans);
     font-size: 100%;

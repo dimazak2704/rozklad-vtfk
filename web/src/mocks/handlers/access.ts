@@ -298,7 +298,7 @@ export const handlers = [
     for (const link of state.links.values()) if (link.accountId === current.id && !link.usedAt) link.revoked = true;
     const token = `demo-password-${state.nextLink}`;
     state.nextLink += 1;
-    const expiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString(); // як PASSWORD_LINK_TTL: доба
     state.links.set(token, { accountId: current.id, expiresAt, usedAt: null, revoked: false });
     const origin = new URL(request.url).origin;
     return HttpResponse.json({ url: `${origin}/password/${token}`, expiresAt }, { status: 201 });

@@ -44,7 +44,7 @@ describe('керівники практики в календарі', () => {
   it('у таблиці практика без керівника позначена «керівника не призначено», з керівником — його імʼя', async () => {
     const { semester, practice } = await demoPeriods();
     const { unmount } = renderWithProviders(<PeriodsTable semester={semester} opened={null} onOpen={() => undefined} />);
-    const row = (await screen.findByText(practice.title)).closest('tr') as HTMLElement;
+    const row = (await within(await screen.findByRole('table')).findByText(practice.title)).closest('tr') as HTMLElement;
     expect(within(row).getByText('керівника не призначено')).toHaveClass('sr-only');
     // під назвою немає видимого рядка з самим «—»
     expect(within(row).queryByText('—')).not.toBeInTheDocument();
@@ -56,7 +56,7 @@ describe('керівники практики в календарі', () => {
       ),
     );
     renderWithProviders(<PeriodsTable semester={semester} opened={null} onOpen={() => undefined} />);
-    expect(await screen.findByText(`Керівник: ${KRENTSIN.shortName}`)).toBeInTheDocument();
+    expect(await within(await screen.findByRole('table')).findByText(`Керівник: ${KRENTSIN.shortName}`)).toBeInTheDocument();
   });
 
   it('форма показує призначених керівників, дає прибрати й зберігає supervisorIds з kindId', async () => {
@@ -86,10 +86,20 @@ describe('керівники практики в календарі', () => {
 });
 
 describe('види періодів у формі', () => {
+  it('на телефоні період — рядок списку: назва й одним рядком «вид · дати · кого», без підписів «Вид:»', async () => {
+    const { semester, ons } = await demoPeriods();
+    renderWithProviders(<PeriodsTable semester={semester} opened={null} onOpen={() => undefined} />);
+    const list = await screen.findByRole('list', { name: `Календарні періоди: ${semester.name}` });
+    const item = within(list).getByText(ons.title).closest('li') as HTMLElement;
+    const day = (iso: string) => iso.slice(8, 10) + '.' + iso.slice(5, 7);
+    expect(item).toHaveTextContent(`Національний спротив · ${day(ons.startsOn)}–${day(ons.endsOn)} · `);
+    expect(within(item).queryByText(/^Вид:|^Дати:/)).not.toBeInTheDocument();
+  });
+
   it('у таблиці НС — вид з довідника й аудиторія під назвою', async () => {
     const { semester, ons } = await demoPeriods();
     renderWithProviders(<PeriodsTable semester={semester} opened={null} onOpen={() => undefined} />);
-    const row = (await screen.findByText(ons.title)).closest('tr') as HTMLElement;
+    const row = (await within(await screen.findByRole('table')).findByText(ons.title)).closest('tr') as HTMLElement;
     expect(within(row).getByText('Національний спротив')).toBeInTheDocument();
     expect(within(row).getByText(', ауд. 401')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Види періодів' })).toHaveAttribute('href', '/admin/period-kinds');
@@ -162,5 +172,57 @@ describe('види періодів у формі', () => {
     await user.type(screen.getByRole('textbox', { name: /^Назва/ }), 'Інша назва');
     await user.click(screen.getByRole('button', { name: 'Зберегти' }));
     expect(await screen.findByText('Вид «Збори» вимкнено: увімкніть його в «Видах періодів» або виберіть інший.')).toBeInTheDocument();
+  });
+});
+
+describe('перевірки й підказки форми періоду', () => {
+  it('«Скласти з полів» неактивна — і каже чому; довга примітка в попередньому перегляді переноситься', async () => {
+    const { semester } = await demoPeriods();
+    const user = userEvent.setup();
+    renderWithProviders(<PeriodFormDialog semester={semester} period={null} open onOpenChange={() => undefined} />);
+    const compose = await screen.findByRole('button', { name: 'Скласти з полів' });
+    expect(compose).toBeDisabled();
+    const why = await screen.findByText(/^Щоб скласти, вкажіть: .*дати/);
+    expect(compose).toHaveAttribute('aria-describedby', why.id);
+    await user.click(screen.getByRole('textbox', { name: 'Примітка в розпорядженні' }));
+    await user.paste('3Ф,3ОД,3ЕП,3ОБ,3РТ,3ТК,3ЕА,3ВЕ,3ОП');
+    expect(screen.getByText('3Ф,3ОД,3ЕП,3ОБ,3РТ,3ТК,3ЕА,3ВЕ,3ОП', { selector: 'p' })).toHaveClass('[overflow-wrap:anywhere]');
+  });
+
+  it('дата поза семестром — помилка одразу, без запиту на сервер', async () => {
+    const { semester, ons } = await demoPeriods();
+    const box = capturePut(ons);
+    const user = userEvent.setup();
+    renderWithProviders(<PeriodFormDialog semester={semester} period={ons} open onOpenChange={() => undefined} />);
+    await screen.findByRole('combobox', { name: 'Аудиторія' });
+    const end = screen.getByLabelText(/^По/);
+    await user.clear(end);
+    await user.type(end, '08.01.2027');
+    await user.tab();
+    await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+    const fmt = (iso: string) => iso.split('-').reverse().join('.');
+    const bounds = `Період має бути в межах семестру (${fmt(semester.startsOn)}–${fmt(semester.endsOn)})`;
+    expect(await screen.findByText(bounds, {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(box.sent).toBeNull();
+  });
+
+  it('той самий вид ефекту в тих самих групах на ті самі дні — попередження, але зберегти можна', async () => {
+    const { semester, practice } = await demoPeriods();
+    renderWithProviders(<PeriodFormDialog semester={semester} period={{ ...practice, id: 'copy' }} open onOpenChange={() => undefined} />);
+    const code = practice.groups[0]?.code ?? '';
+    expect(await screen.findByText(new RegExp(`^${code} у ці дати вже має НП «${practice.title}»`))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Зберегти' })).toBeEnabled();
+  });
+
+  it('«Кого стосується» каже, скільки груп у вибраних курсах; «Види періодів» відкриваються в новій вкладці', async () => {
+    const { semester } = await demoPeriods();
+    const user = userEvent.setup();
+    renderWithProviders(<PeriodFormDialog semester={semester} period={null} open onOpenChange={() => undefined} />);
+    await user.click(await screen.findByRole('radio', { name: 'Курси' }));
+    await user.click(screen.getByRole('button', { name: '3 курс' }));
+    expect(await screen.findByText(/^3 курс — (\d+ груп\S*|активних груп немає)$/)).toBeInTheDocument();
+    const link = await screen.findByRole('link', { name: /Види періодів/ });
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link.textContent).toBe('Види періодів (відкриється в новій вкладці)');
   });
 });

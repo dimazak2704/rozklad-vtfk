@@ -3,9 +3,10 @@ import type { CalendarSemester } from '@/api/calendar';
 import { errorMessage } from '@/api/errors';
 import { useDeriveLoad, type DerivedLoadResult } from '@/api/load';
 import { useTimetableVersions } from '@/api/timetable';
-import { Button, Dialog, DialogContent, EmptyState, ErrorState, Plate, Select, Skeleton, notify } from '@/components/ui';
+import { Button, Dialog, DialogContent, EmptyState, ErrorState, Plate, Select, Skeleton, TruncatedText, notify } from '@/components/ui';
 import { formatNumericDate } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
+import { hasFullName } from './discipline-name';
 
 interface DeriveDialogProps {
   semester: CalendarSemester;
@@ -14,6 +15,7 @@ interface DeriveDialogProps {
 }
 
 const STATUS_LABEL = { DRAFT: 'чернетка', PUBLISHED: 'опублікована', ARCHIVED: 'архів' } as const;
+const LESSON_FORMS = ['заняття', 'заняття', 'занять'] as const;
 
 /**
  * «Вивести з розкладу»: навантаження з тижневого шаблону версії (пара щотижня — 1, лише чисельник чи
@@ -44,7 +46,7 @@ export function DeriveDialog({ semester, open, onOpenChange }: DeriveDialogProps
     <Dialog open={open} onOpenChange={(next) => !derive.isPending && onOpenChange(next)}>
       <DialogContent
         title="Вивести навантаження з розкладу"
-        description="Пара щотижня — 1 пара на тиждень, лише чисельник чи знаменник — ½. Плановий обсяг: години × навчальні тижні."
+        description="Пара щотижня — 1 пара на тиждень, лише чисельник чи знаменник — ½. План рахується лише за тижні теорії групи."
         size="lg"
         footer={
           result ? (
@@ -88,7 +90,9 @@ export function DeriveDialog({ semester, open, onOpenChange }: DeriveDialogProps
                     <li key={`${skip.group.id}-${skip.discipline.id}`} className="flex items-center gap-2 text-ui">
                       <Plate size="sm">{skip.group.code}</Plate>
                       <span className="font-semibold">{skip.discipline.shortName}</span>
-                      <span className="truncate text-caption text-muted" title={skip.discipline.name}>{skip.discipline.name}</span>
+                      {hasFullName(skip.discipline) ? (
+                        <TruncatedText className="min-w-0 truncate text-caption text-muted">{skip.discipline.name}</TruncatedText>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
@@ -117,10 +121,15 @@ export function DeriveDialog({ semester, open, onOpenChange }: DeriveDialogProps
                 options={list.map((v) => ({
                   value: v.id,
                   label: v.name,
-                  description: `${STATUS_LABEL[v.status]} · ${v.lessonCount} занять${v.effectiveFrom ? ` · діє з ${formatNumericDate(v.effectiveFrom)}` : ''}`,
+                  description: `${STATUS_LABEL[v.status]} · ${countLabel(v.lessonCount, LESSON_FORMS)}${v.effectiveFrom ? ` · діє з ${formatNumericDate(v.effectiveFrom)}` : ''}`,
                 }))}
               />
             </label>
+            {/* що саме зміниться: інакше «Прибрано» в підсумку стає несподіванкою */}
+            <p className="text-caption text-secondary">
+              Оновлюються лише записи з джерелом «З розкладу»: нові з’являться, змінені оновляться, а яких у версії немає — буде
+              прибрано. Записи, внесені чи змінені вручну або взяті з навчального плану, лишаються як є.
+            </p>
             {problem ? (
               <p role="alert" className="text-caption font-medium text-danger">
                 {problem}
