@@ -113,7 +113,9 @@ describe('форма навантаження', () => {
     const split = screen.getByRole('checkbox', { name: 'Ділити групу на підгрупи' });
     expect(split).toBeEnabled();
     await screen.findByRole('link', { name: /довіднику груп/ });
-    expect(split).toHaveAccessibleDescription(expect.stringContaining(`У довіднику група ${unsplit.code} не поділена на підгрупи`));
+    expect(split).toHaveAccessibleDescription(
+      expect.stringContaining(`У довіднику група ${unsplit.code} не поділена на підгрупи`) as string,
+    );
     const link = screen.getByRole('link', { name: /Додайте підгрупи 1 і 2 в довіднику груп/ });
     expect(link).toHaveAttribute('href', `/admin/catalog/groups?q=${encodeURIComponent(unsplit.code)}`);
 
