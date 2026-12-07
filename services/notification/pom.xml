@@ -7,7 +7,7 @@
     <parent>
         <groupId>ua.vtc.rozklad</groupId>
         <artifactId>rozklad-parent</artifactId>
-        <version>1.22.0</version>
+        <version>1.22.1</version>
         <relativePath>../../pom.xml</relativePath>
     </parent>
 
