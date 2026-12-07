@@ -4,22 +4,21 @@ import type { GroupTheoryDto, LoadSource } from '@/api/types';
 import { planHint } from '@/components/accounting/theory';
 import { useTeacherLabel } from '@/components/admin-daily/useTeacherLabel';
 import { Tooltip, type DataTableColumn } from '@/components/ui';
-import { disciplineLine } from '@/lib/discipline-color';
 import { LESSON_KIND_LABEL } from '@/lib/labels';
+import { DisciplineLabel } from './DisciplineLabel';
 import { CONTROL_FORM_LABEL, LOAD_SOURCE_HINT, LOAD_SOURCE_LABEL } from './labels';
 import { formatHours, pairsPerWeek, patternDescription, patternShort } from './pattern';
 
 /** Звичайне джерело годин: у колонці «Джерело» його не повторюємо — лише винятки. */
 export const DEFAULT_LOAD_SOURCE: LoadSource = 'TIMETABLE_DERIVED';
 
-/** Другий рядок дисципліни: повна назва, вид занять, форма контролю, поділ на підгрупи. */
-function disciplineNote(item: LoadItem): string {
+/** Особливості запису після повної назви: вид занять, форма контролю, поділ на підгрупи. */
+function disciplineExtras(item: LoadItem): string[] {
   const parts: string[] = [];
-  if (item.discipline.name !== item.discipline.shortName) parts.push(item.discipline.name);
   if (item.lessonKind !== 'MIXED') parts.push(LESSON_KIND_LABEL[item.lessonKind]);
   if (item.controlForm !== 'NONE') parts.push(CONTROL_FORM_LABEL[item.controlForm].toLocaleLowerCase('uk'));
   if (item.splitSubgroups) parts.push('за підгрупами');
-  return parts.join(' · ');
+  return parts;
 }
 
 interface LoadColumnsInput {
@@ -58,20 +57,8 @@ export function useLoadColumns({ groupId, groupStarts, groupTheory }: LoadColumn
         rowHeader: true,
         width: '34%',
         sortValue: (item) => item.discipline.shortName,
-        cell: (item) => (
-          <span className="flex min-w-0 flex-col">
-            <span className="flex items-center gap-2">
-              <span data-line={disciplineLine(item.discipline)} aria-hidden="true" className="size-2 shrink-0 rounded-full bg-[var(--line-dot)]" />
-              <span className="text-cell font-[650]">{item.discipline.shortName}</span>
-            </span>
-            {/* повна назва й особливості одним тихим рядком, а не трьома «табличками» */}
-            {disciplineNote(item) ? (
-              <span className="line-clamp-1 ps-4 text-caption font-normal text-muted" title={disciplineNote(item)}>
-                {disciplineNote(item)}
-              </span>
-            ) : null}
-          </span>
-        ),
+        // повна назва (коли вона є в довіднику) й особливості одним тихим рядком, а не трьома «табличками»
+        cell: (item) => <DisciplineLabel discipline={item.discipline} extras={disciplineExtras(item)} />,
       },
       {
         id: 'hours',
