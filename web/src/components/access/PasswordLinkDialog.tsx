@@ -113,7 +113,7 @@ export function PasswordLinkDialog({ access, open, onOpenChange, granted = false
               </div>
             ) : null}
             <p className="text-caption text-muted">
-              Діє до <span className="figures">{formatInstant(link.data.expiresAt)}</span>, спрацює один раз. Попереднє посилання вже не працює.
+              Діє до <span className="figures">{formatInstant(link.data.expiresAt)}</span>, спрацює один раз.{granted ? null : ' Попереднє посилання вже не працює.'}
             </p>
           </div>
         ) : (

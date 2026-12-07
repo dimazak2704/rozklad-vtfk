@@ -100,6 +100,8 @@ describe('Доступи', () => {
     await waitFor(() => expect(url.value).toMatch(/\/password\/demo-password-\d+$/));
     expect(granted).toHaveTextContent('deputy@vtc.vn.ua');
     expect(granted).toHaveTextContent(/спрацює один раз/);
+    // акаунт щойно створено, тож «попереднього» посилання в нього не було
+    expect(granted).not.toHaveTextContent('Попереднє посилання');
     expect(within(granted).getByRole('button', { name: 'Копіювати' })).toBeInTheDocument();
     // лист надсилає сам адміністратор зі своєї пошти: посилання веде в mailto з адресою й посиланням
     const letter = within(granted).getByRole('link', { name: 'Написати листа' });
@@ -129,6 +131,8 @@ describe('Доступи', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Посилання для пароля' });
     await within(dialog).findByRole('textbox', { name: 'Посилання для пароля' });
     expect(within(dialog).queryByRole('link', { name: 'Написати листа' })).not.toBeInTheDocument();
+    // нове посилання з меню скасовує попереднє — про це варто сказати
+    expect(dialog).toHaveTextContent('Попереднє посилання вже не працює.');
   });
 
   it('відкликати доступ — після підтвердження з поясненням; повернути — з меню рядка', async () => {
