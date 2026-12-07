@@ -18,7 +18,7 @@ Internet ──► :80 / :443  Caddy (TLS, HTTP/2 + HTTP/3, security headers, co
               ├─ https://DOMAIN/api/*       → gateway:8080  → core, scheduler, importer, notification
               └─ https://DOMAIN/auth/*      → web:8080 → auth:8085  sign-in page, OIDC, keys (/auth/internal/* → 404;
                                             nginx limits /auth/* to 5 requests a second per client address)
-              (/api/internal/* and /api/import/ai/parse-absence → 404: service-to-service only)
+              (/api/internal/*, /api/admin/import/* and /api/import/ai/parse-absence → 404: service-to-service only)
 
 Internal network only (no published ports): postgres, rabbitmq, redis, the services, auth's actuator.
 ```
@@ -34,7 +34,7 @@ domain (the SPA signs in at `<its origin>/auth`).
 | `infra/deploy/secrets/auth-signing-key.pem` | Token signing key of `auth` (RSA, created by `gen-secrets.sh`; gitignored) |
 | `infra/deploy/postgres/20-prod-passwords.sh` | Replaces the dev passwords of `init.sql` on the first start, and every password again after a restore |
 | `infra/deploy/rabbitmq/20-rozklad.conf` | The broker user gets no management tag |
-| `infra/deploy/scripts/` | `deploy.sh`, `gen-secrets.sh`, `compose.sh`, `backup-db.sh`, `restore-db.sh`, `ci-entry.sh` (what the GitHub key may run) |
+| `infra/deploy/scripts/` | `deploy.sh`, `gen-secrets.sh`, `compose.sh`, `backup-db.sh`, `restore-db.sh`, `ci-entry.sh` (what the GitHub key may run), `lib.sh` (shared helpers) |
 | `infra/deploy/.env.images` | Written by `deploy.sh`: which images run now (gitignored, do not edit) |
 | `.github/workflows/ci.yml`, `deploy.yml` | CI and auto-deploy |
 
@@ -54,17 +54,18 @@ How this covers the coursework requirements (level A):
 
 Recommended: 4 vCPU, 8+ GB RAM, 40+ GB disk, Ubuntu 24.04, x86_64 or ARM64; for the defense take
 8 GB or the Oracle A1 VM below. The memory limits of the containers add up to about 5.6 GB (they are
-caps, not reservations). 2 vCPU / 4 GB with 2 GB of swap is best effort and has not been measured:
+caps, not reservations). Production runs on 2 vCPU / 4 GB (Azure `B2als_v2`, below; add 2 GB of swap); its
+memory use there has not been measured yet, so treat 4 GB as best effort:
 on such a server let GitHub Actions build the images (section 13) instead of building on the VPS,
 and watch `docker stats --no-stream` while the solver runs. **The first deploy of a 4 GB VM also goes
 through the Deploy workflow** (images from GHCR): set up section 13 before the first start and run
 the workflow instead of `deploy.sh` with a local build, which runs Maven and seven image builds next to
 the stack.
 
-**Oracle Cloud Always Free (recommended, 2 OCPU / 12 GB ARM64, free).** In June 2026 Oracle halved the
+**Oracle Cloud Always Free (an alternative to Azure, 2 OCPU / 12 GB ARM64, free).** In June 2026 Oracle halved the
 Always Free Ampere allowance to 1 500 OCPU-hours and 9 000 GB-hours a month, that is **2 OCPU / 12 GB for the
 whole account** (older guides still say 4 / 24), and since 18.08.2026 instances above it are removed. The
-stack used about 3 GB at rest on the local stand (measured 01.12.2026 with `docker stats`; not yet on a VPS),
+stack used about 3 GB at rest on the local stand (measured 01.12.2026 with `docker stats` on the development PC),
 so 12 GB is plenty.
 
 1. Sign up at cloud.oracle.com. A card is checked but Always Free resources are not charged. The
@@ -85,7 +86,7 @@ so 12 GB is plenty.
 
 Log in: `ssh ubuntu@<public-ip>`.
 
-**Azure for Students ($100 credit, no card).** Sign up with the college account at
+**Azure for Students ($100 credit, no card; what production uses since 04.12.2026).** Sign up with the college account at
 azure.microsoft.com/free/students. **Never add a payment card**: without one the subscription simply
 stops when the credit or the year runs out, nothing is billed.
 
@@ -408,9 +409,8 @@ What it does:
    rate-limit probe only warn. While Caddy has no certificate at all (the first minutes, or days of
    `rateLimited` on `cloudapp.azure.com`, section 4) every TLS handshake fails, so the script warns,
    skips the HTTPS checks and succeeds; run it again once the certificate is there to run them.
-   These checks have not been run against a real Caddy yet (section 16), so a red job can also mean a
-   wrong check rather than a broken stack. `DEPLOY_SMOKE_STRICT=0` in `.env` makes the failed checks
-   warnings again (the summary still names them); remove the line once a deploy has passed them.
+   `DEPLOY_SMOKE_STRICT=0` in `.env` makes the failed checks warnings again (the summary still names
+   them): a short escape hatch, not a setting to keep.
 
 The first run downloads a lot (Maven dependencies, LibreOffice packages for the notification image, npm
 packages) and takes roughly 15–30 minutes. Later runs take a few minutes. If a step fails, the script stops with the command to look at; it is
@@ -751,12 +751,16 @@ and `caddy_data` (certificates, re-issued automatically) can be lost without har
 
 ## 13. GitHub Actions
 
-- **CI** (`.github/workflows/ci.yml`) runs on pull requests and on pushes to other branches: Maven
+- **CI** (`.github/workflows/ci.yml`) runs on pull requests, pushes to `develop`, by hand, and is called
+  by Deploy for `main`: Maven
   `verify` on JDK 25 (unit tests and Testcontainers integration tests with the runner's Docker),
   web `npm ci`, lint, tests, build, and checks of this deployment setup (compose overlay, Caddyfile,
   shell scripts, and `infra/deploy/tests/run.sh`: the deploy-key checks of `ci-entry.sh`, the
   backups, Caddy routing and the broker and database users in throwaway containers, and the
   rendered compose files: ports, credentials per service, container hardening, pinned actions).
+  Its `SonarCloud` job analyses backend and web together and needs the `SONAR_TOKEN` secret (skipped
+  without it).
+- **CodeQL** (`.github/workflows/codeql.yml`) scans the code for security issues.
 - **Deploy** (`.github/workflows/deploy.yml`) runs on every push to `main` and by hand: it calls CI,
   and only if CI passes builds the images for `linux/amd64` and `linux/arm64`, pushes them to
   `ghcr.io/<owner>/rozklad/<service>:<commit-sha>` and `:latest`, then connects to the server over
@@ -827,7 +831,7 @@ chooses those lines:
   is on, and the images of `main` must not start with the compose files of another branch. After a
   manual rollback (section 11) run `git checkout main` before the next deploy.
 
-Then it runs `deploy.sh --pull-images`. A leaked key can therefore only redeploy the current `main`;
+Then it runs `deploy.sh --pull-images --fresh`. A leaked key can therefore only redeploy the current `main`;
 still treat it like a password. Paste the private key into the `VPS_SSH_KEY` secret, then delete both
 files.
 
@@ -846,7 +850,8 @@ deploys):
    yourself as a required reviewer, so every deploy waits for your click (the weekly rebuild too).
 2. Settings → Rules → Rulesets → New branch ruleset for `main`: block force pushes and deletion,
    require a pull request (you can allow yourself to bypass it) and the status checks of CI
-   (Backend, Web, Deployment config).
+   («Backend (Maven verify)», «Web (lint, test, build)», «Deployment config», plus «SonarCloud» if you
+   want the quality gate required).
 3. Settings → Code security: Dependabot alerts and Dependabot security updates on; secret scanning
    and push protection stay on.
 4. Settings → Actions → General: allow GitHub's actions and actions of verified creators only (the
@@ -958,7 +963,8 @@ touched: `docker image ls` and `docker image rm` them by hand.
 
 ## 15. For the explanatory note (section 4.7.9)
 
-- Platform: one VPS (Oracle Cloud Always Free, Ampere A1, Ubuntu 24.04, Docker Compose). Client,
+- Platform: one VM (Azure for Students, `B2als_v2`, 2 vCPU / 4 GB, Ubuntu 24.04, Sweden Central, Docker
+  Compose). Client,
   server, sign-in service and database run in separate containers behind one public origin.
 - Build: Maven (JDK 25) builds the jars, Docker builds an image per service; the SPA is built by Vite
   (`VITE_API_BASE=/api`; it signs in at its own origin, so the image fits every domain) and served by
@@ -979,45 +985,17 @@ touched: `docker image ls` and `docker image rm` them by hand.
 
 ## 16. What has been verified
 
-On the development PC, without a VPS (12.11.2026, after the switch to `auth`): the overlay renders with
-`.env.example` and publishes only Caddy's ports; the Caddyfile validates with Caddy 2.11; the scripts pass
-`bash -n` and ShellCheck; `gen-secrets.sh` ran in a Linux container on a copy of `infra/deploy`
-(every secret, the signing key with mode 644 in a 700 directory, a new `kid`, a second run changes
-nothing); `postgres` and `auth` started from this overlay in an isolated compose project with the
-generated `.env`: the production guards passed, the first admin and both demo teachers were created,
-discovery behind forwarded `https` headers names `https://<DOMAIN>/auth`, an authorize request without a
-session goes to `/auth/login` with the `__Secure-RZ_AUTH` cookie (`Secure`, `HttpOnly`, path `/auth`), the
-sign-in page sends its CSP, and `rozklad-cli` does not exist. Earlier, before the switch: Caddy (2.11)
-drops client `Forwarded`, `X-Forwarded-Port`, `X-Forwarded-Prefix` and `X-Real-IP` and replaces
-`X-Forwarded-For`; the overlay renders with `.env.images` taking precedence over `.env`;
-`docker compose config --images` lists the images `restore-db.sh` checks; the default `localhost/rozklad`
-prefix cannot be resolved on Docker Hub; `backup-db.sh` and the database part of `restore-db.sh` worked.
+- **Production since 04.12.2026** on Azure (`B2als_v2`, Sweden Central,
+  `rozklad-vtfk.swedencentral.cloudapp.azure.com`) through the Deploy workflow. That proved the full stack on a
+  real VPS (the key file permissions on Linux included), the GitHub workflows with environment secrets, the
+  forced-command SSH key, a certificate from the ACME issuer and the smoke checks of `deploy.sh` against a
+  running Caddy.
+- `infra/deploy/tests/run.sh` runs in CI and covers `ci-entry.sh` (only the tip of `main`, the server's own
+  image prefix), Caddy routing (404 for the internal paths, also encoded or in upper case), the broker and
+  database users, the backups (stubbed `age`, `rclone`, `curl`), the sign-in rate limit behind Caddy and the
+  hardening of the rendered overlay.
 
-Security pass (14.11.2026), on the development PC with `infra/deploy/tests/run.sh` (also in CI):
-`ci-entry.sh` deploys only the tip of `main` with the server's own image prefix and refuses another
-GHCR owner, an older commit, a branch commit and an unknown sha (stubbed `deploy.sh` and `docker`, a
-local git origin); Caddy 2.11 answers 404 for `/api/internal/**`, `/api/import/ai/parse-absence` and
-`/auth/internal/**` in upper case, percent-encoded and with double slashes, and still proxies the
-rest; the broker user of the overlay has no tag and the management API refuses it; after a restore
-`20-prod-passwords.sh` resets the superuser's password too; `backup-db.sh` writes only
-`.sql.gz.age` with a recipient, refuses an off-site copy without one, fails without pinging when the
-copy fails (stubbed `age`, `rclone`, `curl`); the rendered overlay gives broker and Redis passwords
-only to the services with a client for them, publishes Caddy on IPv4 only, and hardens every
-container. Caddy (read-only, only `NET_BIND_SERVICE`) and the web nginx (read-only, four
-capabilities) started hardened and served requests; PostgreSQL, Redis, RabbitMQ and LibreOffice
-started under `no-new-privileges`. The development compose publishes every port on `127.0.0.1`.
-Sign-in through Caddy (production Caddyfile, https) and the web nginx 1.30 to a stub `auth`
-(`auth-edge-limit.docker.test.sh`): `auth` gets the client address Caddy saw, `https` and port 443, never
-the client's own forwarding headers; one client sending 120 requests at once gets 429 for most of them
-whatever `X-Forwarded-For`/`Forwarded` it forges; the query strings of those requests reach no log;
-nginx without Caddy (development) is not limited.
-
-Not verified yet: the full stack on a real VPS (the file permissions of the key on Linux included), the
-memory use of the whole stack (so 4 GB is only best effort), the GitHub workflows on GitHub (the weekly
-schedule, Dependabot, environment secrets), the forced-command SSH key, certificates from Let's Encrypt,
-the smoke checks of `deploy.sh` against a running Caddy (a failed one fails the deploy unless
-`DEPLOY_SMOKE_STRICT=0`, section 6; that a handshake without a certificate ends with curl exit 35 is
-tested only with a stub), Google sign-in with a real Google client, the
-images built from the changed Dockerfiles (nginx 1.30, importer without LibreOffice), the Java services
-with all capabilities dropped under real load, real `age` and `rclone` runs, a restore drill on a
-server, the timings above (estimates).
+Not verified yet: the memory use of the whole stack on the VM (so 4 GB is only best effort), the weekly
+schedule and Dependabot, Google sign-in with a real Google client, the Java services with all capabilities
+dropped under real load, real `age` and `rclone` runs, a restore drill on the server, the timings above
+(estimates).

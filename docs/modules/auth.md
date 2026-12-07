@@ -12,7 +12,7 @@ API (`docs/modules/identity.md`).
 |---|---|---|
 | Issuer (`AUTH_ISSUER`) | `http://localhost:8088/auth` (nginx of the `web` container) | `https://<DOMAIN>/auth` (Caddy) |
 | Process | port 8085, context path `/auth`; actuator on 8086 (health only, never proxied) | same, not published |
-| Database | `auth` in the shared PostgreSQL (Flyway `V1_0xx` accounts, `V1_1xx` OAuth, sessions and later changes: the next is `V1_105`) | same |
+| Database | `auth` in the shared PostgreSQL (Flyway `V1_0xx` accounts, `V1_1xx` OAuth, sessions and later changes) | same |
 | JWKS / token URI for the services | `http://auth:8085/auth/oauth2/jwks`, `…/oauth2/token` | same |
 
 The proxies pass `/auth/**` unchanged and close `/auth/internal/**` (404). `auth` builds its redirects from
@@ -166,9 +166,9 @@ logs a warning at every start: it is for a one-off run only, and both go back to
 
 Unit: `PasswordPolicyTest`, `LockoutPolicyTest`, `BoundedPasswordEncoderTest`, `LoginOutcomeHandlersTest`, `TokenClaimsCustomizerTest`, `SigningKeyLoaderTest`,
 `CspHeaderTest`, `ProdGuardTest`, `ClientRegistrationsTest`, `ClientSecretsTest`, `SilentAuthorizeRequestTest`,
-`GoogleUnitsTest`, `LoginUnitsTest`, `LoginThrottleFilterTest`, `OwnPasswordServiceTest`, `OwnAccountControllerTest` (web slice).
+`GoogleUnitsTest`, `LoginUnitsTest`, `LoginThrottleFilterTest`, `OwnPasswordServiceTest`, `OwnAccountControllerTest` (web slice), `RequestIdFilterTest`, `ArchitectureTest`.
 ITs (Testcontainers PostgreSQL, real HTTP): `DiscoveryIT`, `AuthorizationCodeFlowIT`, `PasswordLoginIT`,
 `LockoutIT`, `LoginAttemptsIT` (query plans, refusal journal, statement timeout), `ClientCredentialsIT`, `JdbcAuthorizationRoundTripIT`, `LogoutIT`, `SessionIT`, `LoginPageIT`,
 `GoogleLoginIT` (in-process mock provider), `InternalAccountsApiIT`, `LastAdminIT`, `AccountSchemaIT`,
-`ServerDemoAccountsIT`, `OwnPasswordIT`, `OwnInitialPasswordIT` (Google mock: fresh, stale and foreign sessions). The resource servers have `TokenIssuerTest` (unknown `kid`, wrong issuer, missing
+`ServerDemoAccountsIT`, `BootstrapAdminIT`, `ForwardedForIT`, `OwnPasswordIT`, `OwnInitialPasswordIT` (Google mock: fresh, stale and foreign sessions). The resource servers have `TokenIssuerTest` (unknown `kid`, wrong issuer, missing
 audience). `web/e2e-real/auth.spec.ts` and `google.spec.ts` drive the real page.

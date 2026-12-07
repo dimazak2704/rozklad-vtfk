@@ -8,7 +8,7 @@
 | `orders/order-096-2026-05-22.jpg` | Розпорядження №96, 22.05.2026, П'ЯТНИЦЯ - ЗНАМЕННИК |
 | `orders/order-105-2026-06-04.jpg` | Розпорядження №105, 04.06.2026, ЧЕТВЕР - ЗНАМЕННИК |
 | `programs/*.docx, *.doc` | Discipline programs (economics, cybersecurity, НДЕКСМ, a business-communications fragment) |
-| `teacher-names.csv` | Full names of 89 teachers, matched to the schedule's short names, with the public source of each row (seed step `names`; checked by `python -m unittest discover -s scripts`) |
+| `teacher-names.csv` | Full names of 108 teachers (3 without a public patronymic), matched to the schedule's short names, with the public source of each row (seed step `names`; checked by `python -m unittest discover -s scripts`) |
 
 Known mismatch in the demo, kept as the college's files have it: order №35 (19.10.2026) carries the note «4ОП2 -
 Основи національного спротиву з 05.10.26р. по 16.10.26р.», while the academic calendar (the version of 29 September)

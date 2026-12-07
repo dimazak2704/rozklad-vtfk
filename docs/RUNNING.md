@@ -20,7 +20,7 @@ PC (Windows 11 + Git Bash + Docker Desktop); the server setup is in `docs/DEPLOY
 | gateway | **8080** | 256 / 512 MB | the only entry point for clients: `http://localhost:8080/api/...` |
 | web | 8088 | — | nginx with the SPA, `/api` → gateway, `/auth` → auth; every sign-in goes through it (also from `npm run dev` on 5180) |
 
-Every port is published on `127.0.0.1` only. With `--telegram` the stand runs the real bot token from `.env`; it has public
+Every port is published on `127.0.0.1` only. The stand has public
 development credentials (`rozklad`/`rozklad`, `postgres`/`postgres`, Redis without a password), so on a
 shared network (college or café Wi-Fi) nobody else may reach it. To use the stand from a phone, sign-in
 included, start it with `--lan` (below, «Phone on the LAN»): only Caddy's https port 443 is opened, behind a key. For a demo
@@ -71,8 +71,8 @@ switch the running stack later: `scripts/dev-stack.sh up --no-build [--telegram]
 
 **Stand time («машина часу»).** `up --time 2026-11-20T10:00` starts core, importer and notification as if it
 were Friday 20.11.2026 10:00 in Kyiv, and the time ticks on from there: the site shows the second pair as
-current, «сьогодні» is that Friday, the bot's «сьогодні», deadlines and reminders follow it, and the morning
-digest comes at 07:30 of the next stand weekday. `status` prints the stand time, and `GET /api/public/meta`
+current, «сьогодні» is that Friday, the bot's «сьогодні», deadlines and reminders follow it, and, with `--telegram`, the
+bot's morning digest comes at 07:30 of the next stand weekday. `status` prints the stand time, and `GET /api/public/meta`
 adds `"now"` (the stand instant) and `"standTime": true`. `up` without `--time` returns to real time (the
 three containers are recreated, data stays). Sign-in, tokens, the delivery queue and the outbox keep real
 time; auth and scheduler are never shifted. Rows created under the stand time keep its dates, so after a
@@ -206,7 +206,7 @@ Every step is a call to the running system (no SQL); a repeated run skips what e
    approval mode NOTIFY they are confirmed at once — in mode CONFIRM Непийвода confirms hers in the cabinet and the
    dispatcher confirms the rest), the 5 notes of the original, publication →
    №35. Printed sheet: `GET /api/documents/orders/{id}.pdf|png|docx`.
-9. **names** — first names and patronymics of 89 of the 109 real teachers from `seed/teacher-names.csv`
+9. **names** — first names (and patronymics where public) of 108 of the 109 real teachers from `seed/teacher-names.csv`
    (`PUT /api/admin/teachers/{id}` with the version; short and display names stay). Sources are public: the
    cycle commission pages of vtc.vn.ua (Wayback snapshots 2025-2026; the site itself does not answer from
    here) and the «Кадрове забезпечення» PDFs of the OPPs on the college's Google Site. A row is used when the
@@ -219,14 +219,14 @@ A living stand (by name, not in the default run; the stand time `--time 2026-11-
   another discipline of the group by its own teacher «Зв.зам.», merged subgroups, a cancelled pair), and the
   order of the day published (№36…). Deterministic (seeded by the date) and resumable. Groups in a period of the
   academic calendar (4ОП2, 4ВЕ, 4КІ1 from 16.11) have no pairs then, so no absence reaches them.
-- **`python scripts/demo_day.py --publish --allow-chat='<masked id>'`** — then Thursday 19.11 (published) and
+- **`python scripts/demo_day.py --publish`** — then Thursday 19.11 (published) and
   Friday 20.11 with every kind of decision and four lessons left «Потрібне рішення» (the docstring lists them).
   4КІ1 is on national resistance those days, so the scenario uses 4КІ2, 4КІ3 and other groups.
 
 With the bot on (`--telegram`), the owner's chat (`TELEGRAM_OWNER_CHAT_ID`) is bound as the dispatchers' chat at
 start-up, so it gets a message for every absence and every order the seed creates; for a quiet seed run the three
-commands without the bot, then `up --telegram` again. Without the bot (the default) the letters land in Mailpit, and
-`demo_day.py --publish` needs no `--allow-chat`.
+commands without the bot, then `up --telegram` again; with the bot on, `demo_day.py` also needs `--allow-chat='<masked id>'`. Without
+the bot (the default) the letters land in Mailpit.
 
 Differences from the paper original that the data does not allow to avoid: rows are sorted by course and
 group (the original is unsorted), «Ін. мова Крисак Л.» of a subgroup prints «Крисак Л. (п.)», ADDITIONAL rows

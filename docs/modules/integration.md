@@ -86,37 +86,11 @@ in which one transaction published `order.published` and `schedule.changed`.
 
 Paths of every SPA call exist in the backend. Shapes and codes that differ:
 
-1. `GET /api/notify/deliveries` — notification returns a page `{items,page,size,total}`; web (`api/telegram.ts`,
-   mock) expects `DeliveryDto[]`. Item fields also differ (`purpose`, `kind`, masked `chatId`, `nextAttemptAt`).
-2. `GET /api/import/jobs` — importer returns a page; web (`useImportJobs`) expects `ImportJob[]`.
-3. `POST /api/import/jobs` `options` — web sends `{groupIds}`; importer accepts only `sheet`, `versionName`,
-   `semesterNumber`, `groupCodes`, `hoursPerWeek` and answers 400 on `options.groupIds`.
-4. `POST /api/notify/bindings/codes` — 200 (mock 201); response adds `type`, `label`, `groupLink`, `command`
-   (web type has only `code`, `deepLink`, `expiresAt`); a teacher without a linked account gets 422
-   `teacher-not-linked`.
-5. `ChangeDto` for SWAP — web reads `pairTo` as the pair the lesson came from; core sends `swapFromPair`
-   (plus additive `approvalMode`, `originalLessonId`, `swapLessonId`, `printedReason`, `responseComment`,
-   `remindedAt`, `createdBy`, `createdAt`, `version`; `PUT` needs `version`).
-6. `OrderDto.title` — core: «РОЗПОРЯДЖЕННЯ №N»; the line under it is `subtitle` (handled), `dateLabel` is unused.
-   The mock still puts the subtitle into `title`.
-7. Dashboard alerts — core kinds `NO_SEMESTER`, `DECLINED`, `UNCOVERED_LESSONS`, `PENDING_OVERDUE`,
-   `ORDER_NOT_PUBLISHED`; web/mock use `UNCOVERED_SOON`, `UNCOVERED`, `DISCIPLINE_FINISHED`, `WILL_UNDERRUN`,
-   `WILL_OVERRUN` too (unknown kinds render by severity, so nothing breaks). `aiSpendToday` is always null.
-8. `PublicMetaDto` — core may send `semester`, `weekNumber`, `parity`, `bellProfile` = null (no semester) and
-   `nextPair` without `minutesLeft`; web types them as non-null.
-9. `PublicGroupDto.department` may be null in core; web types it as `string` and prints it
-   (`BindingCodeDialog`: «N курс, null»). `PublicTeacherDto` adds `fullName`.
-10. Absences — deleting a started absence of a teacher: core 422 `ABSENCE_STARTED`; web expects
-    `ABSENCE_NOT_FUTURE`. Core also has `ABSENCE_IN_PAST`, `ABSENCE_TEACHER_FIXED`, `ABSENCE_CANCELLED`,
-    `ABSENCE_MISMATCH`, and 409 for overlaps.
-11. Settings — core limits `confirmTimeoutMinutes` 5..1440 (default 120), signatory position ≤ 200 and name
-    ≤ 100 characters; the web form and mock use 5..240 (default 15), 120 and 80.
-12. Generation job — core adds `timeLimitSeconds` (null = auto mode since 15.11.2026), `semesterId`, `baseVersionId`,
-    `requestedBy`, `createdAt`, `stopRequested`, `stopReason`; the web sends no time limit and reads the old one from
-    `timeLimitSeconds`.
-13. `LessonView.reasonText` is now null for ADDITIONAL/BLOCK/ROOM_CHANGE lessons (same as the order).
-    `startsAt/endsAt` are null without a bell profile; `weekdayLabel` is upper case («ПОНЕДІЛОК»).
-14. SSE — core also sends `absence.updated` (substitution); web listens to `absence.created` only (web side).
+Items 1–14, shapes, codes and SSE events that differed (deliveries and import jobs as pages, import options, binding
+    codes, SWAP `ChangeDto`, `OrderDto` header fields, dashboard alerts, nullable meta fields, absence codes,
+    settings limits, generation job fields, `LessonView` texts, `absence.updated`): all closed, see the status
+    below and CHANGELOG-CONTRACTS «Web: wiring to the backend contracts».
+
 15. Not available in the backend for web features: `maxParallel` in `/public/rooms`, deleting invites,
     `POST /api/admin/import/changes` (historic orders). Added on 08.11: own Telegram binding status
     `GET /api/notify/bindings/me`, linking/unlinking a teacher account `PUT/DELETE /api/admin/teachers/{id}/account`,
@@ -140,13 +114,12 @@ gateway with real sign-ins of the demo users. Closed in this pass (CHANGELOG-CON
 
 Still open:
 - Item 15: deleting invites in core (historic order import `POST /api/admin/import/changes` exists since
-  round 1 of the verified failures, CHANGELOG-CONTRACTS);
-  `PUT/DELETE /api/admin/teachers/{id}/account` and `GET/PUT /api/admin/orders/numbering` have no SPA screens
-  and no mock handlers yet (the seed uses them through the API).
+  round 1 of the verified failures, CHANGELOG-CONTRACTS); `PUT/DELETE /api/admin/teachers/{id}/account` has no
+  SPA screen (the seed uses it through the API). Order numbering is read by the publish dialog and shown
+  read-only in the settings (no edit screen; set through the API or the seed).
 - Item 16 (streams in the solver) is unchanged.
-- With the bot switched off the changes screen still says «Чекаємо відповіді в Telegram»; the teacher can answer
-  in the cabinet, but the text does not say so. Since 01.12.2026 the bot is off by default (`TELEGRAM_ENABLED`) and
-  `GET /api/public/meta` says so in `features.telegram`; the web lane hides the bot UI from that value.
+- Since 01.12.2026 the bot is off by default (`TELEGRAM_ENABLED`) and `GET /api/public/meta` says so in
+  `features.telegram`; the web hides the bot UI from that value (the changes screen then waits «в кабінеті»).
 
 ## 6. How to verify
 

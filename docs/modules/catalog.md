@@ -40,6 +40,8 @@ Public: `GET /api/public/groups`, `/teachers`, `/rooms`, `/search?q=&limit=10` (
 - **Natural keys are compared normalized** (`CatalogText.key`): «Кренцін М. Д.» = «Кренцін М.Д.»,
   «С.З.» = «с.з.», «Укр.мова.» = «Укр.мова». A second spelling is a 409; it should become an alias.
   An alias may not equal another record's main short name (matching would be ambiguous).
+- **Teacher edit**: an empty short or public name is derived from the new full name; the short name stays unique
+  among teachers and their aliases.
 - **Group codes**: course, specialty letters and number are derived from the canonical code and may
   not contradict it; the specialty must exist (the import creates a missing one, see below).
   Shift defaults to 2 for the 2nd course, 1 otherwise (DOMAIN §2 observation); send `shift` to override.
@@ -83,7 +85,7 @@ Public: `GET /api/public/groups`, `/teachers`, `/rooms`, `/search?q=&limit=10` (
 
 ## How to test
 
-`CatalogTextTest`, `GroupCodesTest`, `TeacherNamesTest`, `SearchMatcherTest`, `PublicCatalogSearchTest`
+`CatalogTextTest`, `GroupCodesTest`, `TeacherNamesTest`, `TeacherRenameTest`, `SearchMatcherTest`, `PublicCatalogSearchTest`
 (ranking), `AdminGroupControllerTest`, `PublicCatalogControllerTest` (slices), `CatalogApiIT`
 (PostgreSQL: CRUD, 409 on references and stale versions, aliases, import, search).
 

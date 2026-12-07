@@ -43,9 +43,9 @@ Telegram bot is off in the coursework and returns in the diploma branch).
   two rows per pair for numerator/denominator) — `seed/schedule-2025-26.xlsx`.
 - Daily orders in the college Word layout, numbered per semester — `seed/orders/*.jpg`.
 - Bell profile «2 зміни, 60 хв»: Mon–Thu 8 pairs from 08:30, Friday 6 pairs with different breaks.
-- Corporate e-mail (`vtc.vn.ua`) is the push channel of the coursework; students rely on the public site and the
+- Corporate e-mail (domain not confirmed; `vtc.vn.ua` is the college site) is the push channel of the coursework; students rely on the public site and the
   installable PWA. Telegram group chats per study group (bot `@scheduler_vtfk_bot`) exist only with the bot on
-  (`features.telegram`, diploma). QR codes on classroom doors *(planned, UI §4)*.
+  (`features.telegram`, diploma). QR codes for classroom doors (schedule page `⋯` menu).
 - The system is a 4th-year coursework project (курсова робота) that must look and work like a real college
   website, not a template.
 
