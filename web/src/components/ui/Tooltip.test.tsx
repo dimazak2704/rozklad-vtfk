@@ -1,8 +1,9 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createRef, type ComponentProps } from 'react';
 import { describe, expect, it } from 'vitest';
 import { groupHintText, groupTooltipText } from '@/components/public/group-hint';
 import { renderWithProviders } from '@/test/render';
-import { Tooltip, TruncatedText } from './Tooltip';
+import { Tooltip, TooltipProvider, TruncatedText } from './Tooltip';
 import { isTruncated } from './Tooltip.helpers';
 
 function sized(el: HTMLElement, { scroll, client }: { scroll: number; client: number }) {
@@ -64,5 +65,49 @@ describe('Tooltip лише з клавішею', () => {
     expect(content).not.toBeNull();
     expect(content?.querySelector(':scope > span:empty')).toBeNull();
     expect(content).toHaveTextContent(/^N$/i);
+  });
+});
+
+describe('TooltipProvider deferUntilPainted', () => {
+  it('до першого кадру тригер — звичайний елемент, після нього підказка працює на тому самому вузлі', async () => {
+    const ref = createRef<HTMLButtonElement>();
+    render(
+      <TooltipProvider deferUntilPainted>
+        <Tooltip content="На головну">
+          <button ref={ref} type="button">
+            Знак
+          </button>
+        </Tooltip>
+      </TooltipProvider>,
+    );
+    const before = screen.getByRole('button', { name: 'Знак' });
+    // власний ref елемента працює й до першого кадру; Radix ставить data-state, а його ще немає
+    expect(ref.current).toBe(before);
+    expect(before).not.toHaveAttribute('data-state');
+
+    await waitFor(() => expect(before).toHaveAttribute('data-state', 'closed'));
+    // React не перестворив вузол: фокус, стан і анімації елемента лишаються
+    expect(screen.getByRole('button', { name: 'Знак' })).toBe(before);
+    expect(ref.current).toBe(before);
+    fireEvent.focus(before);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('На головну');
+  });
+
+  it('до першого кадру тригер не перерендерює сторінку під час коміту', async () => {
+    let renders = 0;
+    function Probe({ ref, ...props }: ComponentProps<'button'>) {
+      renders += 1;
+      return <button ref={ref} type="button" {...props}>Знак</button>;
+    }
+    render(
+      <TooltipProvider deferUntilPainted>
+        <Tooltip content="На головну">
+          <Probe />
+        </Tooltip>
+      </TooltipProvider>,
+    );
+    // без відкладення тригер записав би себе в стан Radix під час коміту — і одразу другий рендер
+    expect(renders).toBe(1);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Знак' })).toHaveAttribute('data-state', 'closed'));
   });
 });

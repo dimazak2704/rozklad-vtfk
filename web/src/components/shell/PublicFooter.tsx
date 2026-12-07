@@ -9,11 +9,11 @@ const TELEGRAM_BOT_URL = import.meta.env.VITE_TELEGRAM_BOT_URL || 'https://t.me/
 const COLLEGE_URL = 'https://vtc.vn.ua';
 
 /** Тихе посилання підвалу; під текстом проїжджає риска (interaction.css, `.u-line`). */
-const LINK = cn(
+const LINK = [
   'inline-flex min-h-11 items-center gap-1 rounded-control text-ui text-secondary transition-colors duration-150',
   'hover-fine:text-primary sm:min-h-8 pointer-coarse:min-h-11',
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-);
+].join(' ');
 
 /**
  * Увійшовши, людина бачить шлях у свій кабінет. Гостям посилання на вхід тут немає: «Увійти» вже є в шапці.

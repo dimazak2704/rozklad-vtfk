@@ -14,9 +14,11 @@ import { dropAuthorizedCopies } from './api/public-api-cache';
 import { queryClient } from './api/queryClient';
 import { App } from './app/App';
 import { applyAppStyles } from './app/app-styles';
-import { whenRouterReady } from './app/router';
+import { nextTask } from './app/next-task';
+import { getRouter, whenRouterReady } from './app/router';
 import { forgetScrollOnFreshLoad } from './app/scroll-restoration';
 import { registerServiceWorkerLater } from './app/service-worker';
+import { cn } from './lib/cn';
 
 /**
  * Сайт оновили, поки вкладка була відкрита: частини коду з новими хешами є, старих уже немає, і перехід на
@@ -77,8 +79,15 @@ async function start(): Promise<void> {
     root.textContent = 'Не вдалося запустити мок-API (MSW). Подробиці — у консолі браузера.';
     return;
   }
+  // перший крок — у задачі, що виконала код застосунку: запити наперед (meta і дані першої сторінки)
   const meta = prefetchPublicMeta(queryClient);
   const data = warmBootQueries(queryClient);
+  await nextTask();
+  // перший виклик cn будує таблиці tailwind-merge (кілька мілісекунд): окремою задачею, а не в першому рендері
+  cn('p-0');
+  await nextTask();
+  // роутер розбирає маршрути й починає першу навігацію (код сторінки вже вантажиться з index.html)
+  getRouter();
   // meta й дані першої сторінки (вбудований скрипт старту запитав їх разом з кодом) зазвичай уже тут: з ними
   // перша сторінка одразу будується за днем і годинником сервера й з даними, а не перебудовується, коли
   // відповіді приходять. Повільний сервер рендер не тримає
