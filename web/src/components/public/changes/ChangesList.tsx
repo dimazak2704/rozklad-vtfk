@@ -46,12 +46,12 @@ const ROW = 'grid w-full grid-cols-[minmax(0,1fr)] gap-x-4 text-start sm:grid-co
  * Рядок — кнопка деталей, як клітинка розкладу: під мишею тло підсвічується (на 8 px ширше за текст, тож розкладка
  * не зсувається), фокус — кільцем.
  */
-const ROW_TRIGGER = cn(
+const ROW_TRIGGER = [
   ROW,
   'relative isolate rounded-control before:absolute before:-inset-x-2 before:-inset-y-1.5 before:-z-10 before:rounded-control',
   'before:transition-[background-color] before:duration-150 hover-fine:before:bg-hover',
   'focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus',
-);
+].join(' ');
 
 /** Один рядок розпорядження реченням: що тепер (головне), що було (закреслено), де. */
 function ChangeRow({

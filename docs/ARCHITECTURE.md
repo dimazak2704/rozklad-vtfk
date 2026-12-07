@@ -267,7 +267,9 @@ seconds. It exists to click through live states (current pair, today's substitut
   calendar `V1_2xx`, load `V1_3xx`, timetable `V1_4xx`, substitution `V1_5xx`, order `V1_6xx`,
   accounting `V1_7xx`, identity/settings `V1_8xx`, demo seed `V9_xxx` in `db/demo`, added only with profile
   `demo` (`DemoSeedConfig`); the rest of the demo data comes from `scripts/seed_demo.py`. Exception: timetable's
-  `generation_job` migrations `V1_808`–`V1_810` sit in the `V1_8xx` range, so out-of-order stays on.
+  `generation_job` migrations `V1_808`–`V1_810` sit in the `V1_8xx` range. Flyway runs with out-of-order on
+  (`FLYWAY_OUT_OF_ORDER`) because modules add migrations in parallel: a lower version that lands after a higher
+  one is still applied (`docs/modules/foundation.md` §7).
 - PK `uuid` generated in Java; `created_at`, `updated_at` (`timestamptz`), `version` (optimistic lock) on
   mutable aggregates. snake_case tables/columns. FKs + indexes on FK columns. JSONB for drafts/reports.
 - `ddl-auto=validate`. No business logic in triggers.

@@ -102,3 +102,8 @@ The mock always sends `email_verified: true` (`infra/dev/mock-oidc.json`).
 
 Production uses `rozklad-vtfk.swedencentral.cloudapp.azure.com` as `<DOMAIN>`, so the redirect URI is
 `https://rozklad-vtfk.swedencentral.cloudapp.azure.com/auth/login/oauth2/code/google`.
+
+On another host (for example the Oracle alternative of `docs/DEPLOY.md`), keep in mind that Google requires a
+redirect URI on a public top-level domain and rejects raw IP addresses. Whether it accepts a `sslip.io`-style
+name (for example `1-2-3-4.sslip.io`) has not been checked and it may be refused; if the console refuses the
+address, use a real domain (your own or a DuckDNS name) for `DOMAIN`.

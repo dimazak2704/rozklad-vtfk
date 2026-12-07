@@ -138,10 +138,11 @@ services:
       IMPORTER_CLIENT_SECRET: ${IMPORTER_CLIENT_SECRET:-dev-importer-secret}
       CORE_AUTH_CLIENT_SECRET: ${CORE_AUTH_CLIENT_SECRET:-dev-core-auth-secret}
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
-      # X-Forwarded-* приймаються лише від контейнерів (nginx web; у prod за ним Caddy): діапазон ip_range мережі
-      # default нижче. Шлюз мережі (172.29.0.1), через який приходять з'єднання на опубліковані порти, у нього
-      # не входить, тож клієнт з хоста не підставить собі IP для блокування входу
-      AUTH_TRUSTED_PROXIES: 172.29.1.0/24
+      # X-Forwarded-* приймаються лише від nginx контейнера web (єдиний проксі перед auth; у prod і на стенді
+      # --lan перед ним Caddy): його фіксована адреса нижче (web.networks), поза ip_range інших контейнерів.
+      # Ні інший контейнер, ні шлюз мережі (172.29.0.1, з'єднання на опубліковані порти) не підставлять собі IP
+      # для блокування входу
+      AUTH_TRUSTED_PROXIES: 172.29.2.2/32
       JAVA_TOOL_OPTIONS: -Xmx${AUTH_HEAP:-256m}
     mem_limit: ${AUTH_MEM_LIMIT:-512m}
     ports:
@@ -338,14 +339,19 @@ services:
     # видавець — http://localhost:8088/auth). Телефон із входом: scripts/dev-stack.sh up --lan (docker-compose.lan.yml)
     ports:
       - "${WEB_BIND_ADDRESS:-127.0.0.1}:8088:${WEB_CONTAINER_PORT:-8080}"
+    # фіксована адреса поза ip_range: лише їй auth вірить X-Forwarded-* (AUTH_TRUSTED_PROXIES)
+    networks:
+      default:
+        ipv4_address: 172.29.2.2
     depends_on:
       gateway:
         condition: service_started
       auth:
         condition: service_started
 
-# Фіксована мережа: контейнери отримують адреси лише з ip_range, а шлюз лишається поза ним
-# (AUTH_TRUSTED_PROXIES сервісу auth довіряє саме ip_range)
+# Фіксована мережа: контейнери отримують адреси лише з ip_range, а шлюз лишається поза ним (nginx web вірить
+# X-Forwarded-For від ip_range, тобто від Caddy). Сам web має фіксовану адресу 172.29.2.2 поза ip_range: її
+# не займе інший контейнер, і лише їй вірить auth (AUTH_TRUSTED_PROXIES)
 networks:
   default:
     ipam:

@@ -120,7 +120,7 @@ jobs:
           print("published ports:", published)
           sys.exit(0 if set(published) == {"caddy"} else 1)'
 
-      - name: Auth trusts forwarding headers only from containers, never from the network gateway
+      - name: Auth trusts forwarding headers only from the web container, never from the network gateway
         run: |
           check() {
             docker compose "$@" --profile app config --format json | python3 -c '
@@ -131,10 +131,13 @@ jobs:
                      config["services"]["auth"]["environment"]["AUTH_TRUSTED_PROXIES"].split(",")]
           gateway = ipaddress.ip_address(ipam["gateway"])
           containers = ipaddress.ip_network(ipam["ip_range"])
+          web = ipaddress.ip_address(config["services"]["web"]["networks"]["default"]["ipv4_address"])
           ports = config["services"]["auth"].get("ports", [])
-          print("trusted:", trusted, "gateway:", gateway, "containers:", containers, "auth ports:", ports)
-          ok = (not any(gateway in n for n in trusted)
-                and all(n.subnet_of(containers) for n in trusted)
+          print("trusted:", trusted, "web:", web, "gateway:", gateway, "containers:", containers, "auth ports:", ports)
+          ok = (trusted == [ipaddress.ip_network(f"{web}/32")]
+                and web not in containers
+                and web in ipaddress.ip_network(ipam["subnet"])
+                and web != gateway
                 and all(p.get("host_ip") == "127.0.0.1" for p in ports))
           sys.exit(0 if ok else 1)'
           }

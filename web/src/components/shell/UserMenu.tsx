@@ -15,12 +15,12 @@ interface UserMenuProps {
 
 const loadSignedIn = () => import('./UserMenuSignedIn');
 
-const LINK = cn(
+const LINK = [
   // та сама нейтральна риска наведення, що й у розділів шапки (interaction.css, `.nav-link`)
   'nav-link relative inline-flex h-10 items-center rounded-control px-3 text-ui font-[650] whitespace-nowrap text-primary',
   'active:bg-active pointer-coarse:h-11',
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-);
+].join(' ');
 
 /** Меню користувача (Radix, тема, пароль) — окремою частиною коду: гостю воно не потрібне зовсім. */
 function SignedInMenu({ variant }: UserMenuSignedInProps) {

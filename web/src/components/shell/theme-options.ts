@@ -1,5 +1,4 @@
 import { Moon, Sun, SunMoon } from 'lucide-react';
-import { cn } from '@/lib/cn';
 import { useThemeStore, type ThemePreference } from '@/stores/theme';
 
 /** Три варіанти теми: для меню, перемикача й підпису поточного вибору. */
@@ -16,8 +15,8 @@ export function useThemeLabel(): string {
 }
 
 /** Кнопка «Тема: … ▾» підвалу: однакова до й після завантаження меню (ThemeMenu, ThemeMenuDropdown). */
-export const THEME_MENU_TRIGGER = cn(
+export const THEME_MENU_TRIGGER = [
   'inline-flex min-h-8 items-center gap-1 rounded-control px-1.5 text-ui text-secondary transition-colors duration-150',
   'hover:text-primary data-[state=open]:text-primary pointer-coarse:min-h-11',
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-);
+].join(' ');
