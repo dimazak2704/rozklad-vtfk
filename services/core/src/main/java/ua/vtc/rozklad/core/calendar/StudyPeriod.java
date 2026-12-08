@@ -115,6 +115,11 @@ public record StudyPeriod(
         };
     }
 
+    /** The period shows in day notes and order notes (every kind but the control period, КП). */
+    public boolean publicNote() {
+        return kind.publicNote();
+    }
+
     /** DAY_OFF or SUSPEND: nobody in scope has lessons. */
     public boolean closesLessons() {
         return effect().closesLessons();

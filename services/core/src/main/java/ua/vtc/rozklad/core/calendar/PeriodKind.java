@@ -10,6 +10,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import ua.vtc.rozklad.core.shared.domain.BaseEntity;
@@ -23,6 +24,12 @@ import ua.vtc.rozklad.core.shared.domain.BaseEntity;
 @Entity
 @Table(name = "period_kind")
 public class PeriodKind extends BaseEntity {
+
+    /**
+     * The builtin kind «Контрольний період» (КП, migration V1_290): effect INFO, no public or order note. The
+     * journal turns its periods into control period columns (PHASE-1-JOURNAL §11.7).
+     */
+    public static final UUID CONTROL_PERIOD_ID = UUID.fromString("a1000000-0000-4000-8000-000000000016");
 
     @Column(name = "code", nullable = false, length = 10)
     private String code;
@@ -52,6 +59,10 @@ public class PeriodKind extends BaseEntity {
 
     @Column(name = "position", nullable = false)
     private int position;
+
+    /** Whether periods of the kind show in day notes and order notes; the control period (КП) does not. */
+    @Column(name = "public_note", nullable = false)
+    private boolean publicNote = true;
 
     protected PeriodKind() {
     }
@@ -113,8 +124,22 @@ public class PeriodKind extends BaseEntity {
         return noteTemplate;
     }
 
+    /** @throws IllegalArgumentException for a template of a kind without notes */
     public void setNoteTemplate(String noteTemplate) {
+        if (noteTemplate != null && !publicNote) {
+            throw new IllegalArgumentException("a kind without notes has no note template");
+        }
         this.noteTemplate = noteTemplate;
+    }
+
+    /** Periods of the kind show in day notes (site, bot) and order notes; {@code false} for the control period. */
+    public boolean isPublicNote() {
+        return publicNote;
+    }
+
+    /** The builtin control period kind (КП). */
+    public boolean isControlPeriod() {
+        return CONTROL_PERIOD_ID.equals(getId());
     }
 
     public boolean isBuiltin() {

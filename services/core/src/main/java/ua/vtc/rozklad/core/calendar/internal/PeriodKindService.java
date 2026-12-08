@@ -52,6 +52,10 @@ public class PeriodKindService {
 
     static final String BUILTIN_CODE = "Код вбудованого виду не змінюється.";
     static final String CODE_TAKEN = "Код «%s» уже має вид «%s».";
+    static final String CONTROL_PERIOD_EFFECT = "Контрольний період лише позначає проміжок для журналу: його "
+            + "ефект — «інформація», пар він не змінює.";
+    static final String CONTROL_PERIOD_NOTE = "Контрольний період не потрапляє ні на сайт, ні в розпорядження: "
+            + "шаблону примітки він не має.";
     static final String BUILTIN_DELETE = "Вбудований вид не видаляють: його можна вимкнути.";
     static final String ONLINE_SWITCH = "Ефект «онлайн» можна ввімкнути чи вимкнути лише для виду без періодів: "
             + "спершу видаліть періоди цього виду.";
@@ -140,6 +144,12 @@ public class PeriodKindService {
         String code = request.code().strip();
         if (kind.isBuiltin() && !kind.getCode().equals(code)) {
             throw FieldValidationException.of("code", BUILTIN_CODE);
+        }
+        if (kind.isControlPeriod() && request.effect() != PeriodEffect.INFO) {
+            throw FieldValidationException.of("effect", CONTROL_PERIOD_EFFECT);
+        }
+        if (!kind.isPublicNote() && request.noteTemplate() != null && !request.noteTemplate().isBlank()) {
+            throw FieldValidationException.of("noteTemplate", CONTROL_PERIOD_NOTE);
         }
         List<String> aliases = aliases(request);
         checkClashes(kind, code, aliases);

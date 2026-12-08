@@ -33,7 +33,7 @@ import ua.vtc.rozklad.core.shared.domain.Ids;
  * advisory lock of the group's journal, then the gradebook rows {@code FOR UPDATE} in id order. A discipline with
  * lessons in the range (or asked for by the caller) and no gradebook gets one, so no lesson is ever left without a
  * column. Statements: the locks, the lessons, the columns (and the entries of columns that may lose their pair),
- * then the writes.
+ * the control periods of the group with their stored configurations (one statement), then the writes.
  */
 @Service
 public class ColumnSync {
@@ -44,19 +44,22 @@ public class ColumnSync {
     private final ColumnEntries entries;
     private final Clock clock;
     private final JournalEvents events;
+    private final ControlPeriodSync controlPeriods;
 
     ColumnSync(GradebookRepository gradebooks, JournalColumnRepository columns, JournalLessons lessons,
-               ColumnEntries entries, Clock clock, JournalEvents events) {
+               ColumnEntries entries, Clock clock, JournalEvents events, ControlPeriodSync controlPeriods) {
         this.gradebooks = gradebooks;
         this.columns = columns;
         this.lessons = lessons;
         this.entries = entries;
         this.clock = clock;
         this.events = events;
+        this.controlPeriods = controlPeriods;
     }
 
     /**
-     * Syncs the group's columns with a slot in {@code [from, to]}; columns outside the range are not touched.
+     * Syncs the group's LESSON columns with a slot in {@code [from, to]} (columns outside the range are not touched)
+     * and its control period (КП) columns over the whole semester ({@link ControlPeriodSync}).
      *
      * @param extraDisciplines disciplines that get a gradebook even without lessons in the range (from the load)
      */
@@ -94,9 +97,11 @@ public class ColumnSync {
 
         Plan plan = ColumnDiff.diff(found, gradebookByDiscipline, existing, withEntries);
         apply(plan, columnById);
-        if (!plan.isEmpty()) {
+        Set<UUID> changed = new TreeSet<>(plan.changedGradebooks());
+        // КП ідуть за календарем, а не за датами правки: одним запитом на весь семестр групи
+        changed.addAll(controlPeriods.sync(semesterId, groupId, books));
+        if (!changed.isEmpty()) {
             Instant now = clock.instant();
-            Set<UUID> changed = plan.changedGradebooks();
             books.stream().filter(book -> changed.contains(book.getId())).forEach(book -> book.columnsSynced(now));
             events.structureChanged(changed, JournalStructureChanged.Reason.COLUMN_SYNC);
         }

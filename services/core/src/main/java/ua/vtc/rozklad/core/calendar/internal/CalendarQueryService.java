@@ -148,6 +148,7 @@ class CalendarQueryService implements CalendarQueries {
         GroupInfo group = group(groupId);
         return semesters.findContaining(date)
                 .map(semester -> periodsOf(semester, date).stream()
+                        .filter(period -> period.getKind().isPublicNote())
                         .filter(period -> PeriodRules.appliesTo(period, group.id(), group.course()))
                         .sorted(Comparator.comparing(CalendarPeriod::getStartsOn))
                         .map(PeriodInfo::of)
@@ -159,6 +160,7 @@ class CalendarQueryService implements CalendarQueries {
     public List<String> orderNotes(LocalDate date) {
         return semesters.findContaining(date)
                 .map(semester -> periodsOf(semester, date).stream()
+                        .filter(period -> period.getKind().isPublicNote())
                         .sorted(Comparator.comparing(CalendarPeriod::getStartsOn))
                         .map(CalendarPeriod::getOrderNote)
                         .filter(Objects::nonNull)

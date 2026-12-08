@@ -44,10 +44,16 @@ public interface CalendarQueries {
     /** Study mode of an ONLINE period for the group (groups scope wins over courses over all); OFFLINE by default. */
     StudyMode studyModeFor(LocalDate date, UUID groupId);
 
-    /** Periods covering {@code date} that apply to the group, ordered by start. */
+    /**
+     * Periods covering {@code date} that apply to the group, ordered by start. Kinds without notes (the control
+     * period, КП, {@link PeriodKind#CONTROL_PERIOD_ID}) are left out: they are the journal's, not the public's.
+     */
     List<PeriodInfo> periodsOn(LocalDate date, UUID groupId);
 
-    /** Order notes of all periods active on {@code date} (DOMAIN §8), ordered by start. */
+    /**
+     * Order notes of all periods active on {@code date} (DOMAIN §8), ordered by start; never of a kind without notes
+     * (the control period, КП).
+     */
     List<String> orderNotes(LocalDate date);
 
     /** Bell profile in effect: the semester's profile, otherwise the default from settings. */
