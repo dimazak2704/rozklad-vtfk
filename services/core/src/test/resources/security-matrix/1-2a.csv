@@ -1,0 +1,5 @@
+# Security matrix rows of lane 1-2a (journal roll call reads; ROADMAP §5.3, SecurityMatrixIT).
+# Cells: 401 | 403 | pass (the security chain lets the request through).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/me/journal/now,401,403,pass,pass,403,403
+GET,/api/me/journal/today,401,403,pass,pass,403,403
