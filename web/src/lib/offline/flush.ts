@@ -28,6 +28,8 @@ export interface FlushDeps {
   /** Відповідь пакета прийшла: оновити кеш екрана й журналу. */
   onResults?: (gradebookId: Uuid, response: GradebookEntryBatchResponse, ops: readonly GradebookEntryOp[]) => void;
   isOnline?: () => boolean;
+  /** Надіслати й ті дії, що ще чекають паузи після збою: звʼязок щойно повернувся або викладач натиснув «Надіслати». */
+  force?: boolean;
   now?: () => number;
   newId?: () => Uuid;
   random?: () => number;
@@ -170,7 +172,7 @@ async function flushNow(deps: FlushDeps): Promise<FlushReport> {
   const now = deps.now ?? Date.now;
   const ctx = (): Ctx => ({ now: now(), newId: deps.newId ?? (() => crypto.randomUUID()) });
   const report = emptyReport();
-  const due = (await listOps(deps.owner)).filter((op) => isDue(op, now()));
+  const due = (await listOps(deps.owner)).filter((op) => (deps.force ? op.state === 'queued' : isDue(op, now())));
   for (const batch of batchesOf(due)) {
     if (!(deps.isOnline?.() ?? true)) {
       report.skipped = 'offline';
@@ -182,7 +184,8 @@ async function flushNow(deps: FlushDeps): Promise<FlushReport> {
 }
 
 let running: Promise<FlushReport> | null = null;
-let again = false;
+/** Запит на ще один прохід, поки триває поточний (з найновішими залежностями: `force` не губиться). */
+let again: FlushDeps | null = null;
 
 /**
  * Надсилає все, що чекає. Поки триває попереднє надсилання, новий виклик не починає другого: дочекається
@@ -191,20 +194,22 @@ let again = false;
 export function flushQueue(deps: FlushDeps): Promise<FlushReport> {
   if (!(deps.isOnline?.() ?? true)) return Promise.resolve(emptyReport('offline'));
   if (running) {
-    again = true;
+    again = again ? { ...deps, force: Boolean(deps.force || again.force) } : deps;
     return running;
   }
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
-  const once = (): Promise<FlushReport> =>
+  const once = (current: FlushDeps): Promise<FlushReport> =>
     locks
-      ? locks.request(FLUSH_LOCK, { ifAvailable: true }, (lock) => (lock ? flushNow(deps) : emptyReport('busy')))
-      : flushNow(deps);
+      ? locks.request(FLUSH_LOCK, { ifAvailable: true }, (lock) => (lock ? flushNow(current) : emptyReport('busy')))
+      : flushNow(current);
   running = (async () => {
     try {
-      let report = await once();
+      let report = await once(deps);
       while (again) {
-        again = false;
-        const next = await once();
+        const current: FlushDeps = again;
+        again = null;
+        if (!(current.isOnline?.() ?? true)) break;
+        const next = await once(current);
         report = {
           ...next,
           sent: report.sent + next.sent,
@@ -217,7 +222,7 @@ export function flushQueue(deps: FlushDeps): Promise<FlushReport> {
       return report;
     } finally {
       running = null;
-      again = false;
+      again = null;
     }
   })();
   return running;
