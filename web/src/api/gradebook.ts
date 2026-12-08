@@ -6,11 +6,15 @@
  * Типи — блок «Диплом» у types.ts, як у core (docs/modules/journal.md). Запис від ADMIN (`writeNeedsReason`) скрізь
  * потребує `reason` — у тілі чи в `?reason` для DELETE, інакше 400 на `reason`.
  */
-import { replaceEqualDeep, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { queryOptions, replaceEqualDeep, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useCallback } from 'react';
 import { api } from './client';
+import { useServerEvent } from './live';
 import { qk } from './queryKeys';
 import { saveBlob } from './public';
 import type {
+  ControlPeriodComputationDto,
+  ControlPeriodComputationRequest,
   GradebookAuditDto,
   GradebookColumnColourRequest,
   GradebookColumnDto,
@@ -28,6 +32,8 @@ import type {
   GradebookMarkDto,
   GradebookMarkRequest,
   GradebookRestoreRequest,
+  GradebookScaleDto,
+  GradebookScaleRequest,
   GradebookStudentLabelDto,
   GradebookStudentLabelRequest,
   GradebookSubgroupsRequest,
@@ -86,13 +92,65 @@ export function keepNewerGradebook(previous: unknown, next: unknown): unknown {
   return replaceEqualDeep(previous, next);
 }
 
+/**
+ * Запит журналу цілком (ключ і функція) — спільний для сторінки й попереднього завантаження: сторінка бере
+ * готову відповідь з кешу, якщо читання почалося ще під час наведення на посилання.
+ */
+export function gradebookQuery(id: Uuid) {
+  return queryOptions({
+    queryKey: qk.gradebook.detail(id),
+    queryFn: ({ signal }) => api.get<GradebookDto>(base(id), undefined, { signal }),
+    structuralSharing: keepNewerGradebook,
+  });
+}
+
 /** Журнал цілком: студенти, стовпці, розріджені клітинки, довідники, ревізія. */
 export function useGradebook(id: Uuid | null | undefined) {
-  return useQuery({
-    queryKey: qk.gradebook.detail(id ?? ''),
-    queryFn: ({ signal }) => api.get<GradebookDto>(base(id as Uuid), undefined, { signal }),
-    enabled: Boolean(id),
-    structuralSharing: keepNewerGradebook,
+  return useQuery({ ...gradebookQuery(id ?? ''), enabled: Boolean(id) });
+}
+
+/** Скільки свіжим вважати журнал, прочитаний наперед: перехід за мить по тому бере його без нового запиту. */
+export const GRADEBOOK_PREFETCH_STALE_MS = 30_000;
+
+/**
+ * Читання журналу наперед — разом із кодом сторінки (його вантажить `installRoutePrefetch` на ті самі події):
+ * наведення, фокус чи дотик до посилання на журнал. Повторні виклики не дублюють запит (TanStack Query
+ * обʼєднує їх, а свіжий кеш не перечитується). Помилку покаже сама сторінка.
+ */
+export function usePrefetchGradebook(): (id: Uuid) => void {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (id: Uuid) => {
+      void queryClient.prefetchQuery({ ...gradebookQuery(id), staleTime: GRADEBOOK_PREFETCH_STALE_MS });
+    },
+    [queryClient],
+  );
+}
+
+/** Обробники посилання на журнал, що читають його наперед (наведення, фокус, дотик). */
+export function useGradebookLinkPrefetch(): (id: Uuid) => { onPointerEnter: () => void; onFocus: () => void; onTouchStart: () => void } {
+  const prefetch = usePrefetchGradebook();
+  return useCallback(
+    (id: Uuid) => {
+      const run = () => prefetch(id);
+      return { onPointerEnter: run, onFocus: run, onTouchStart: run };
+    },
+    [prefetch],
+  );
+}
+
+/**
+ * Живе оновлення журналу (ROADMAP §5.9): подія `journal.changed` з новішою ревізією, ніж у кеші, перечитує
+ * журнал. Власні записи вже підняли ревізію в кеші, тож їхня подія (з іншої вкладки) нічого не робить.
+ */
+export function useGradebookLive(gradebookId: Uuid | null | undefined): void {
+  const queryClient = useQueryClient();
+  useServerEvent('journal.changed', (event) => {
+    if (!gradebookId || event.gradebookId !== gradebookId) return;
+    const cached = queryClient.getQueryData<GradebookDto>(qk.gradebook.detail(gradebookId));
+    if (cached && event.revision <= cached.revision) return;
+    void queryClient.invalidateQueries({ queryKey: qk.gradebook.detail(gradebookId) });
+    void queryClient.invalidateQueries({ queryKey: ['gradebook', 'computation'] });
   });
 }
 
@@ -218,6 +276,58 @@ export function useSaveLessonTopic(gradebookId: Uuid) {
       invalidateGradebook(queryClient, gradebookId);
     },
     onError: () => invalidateGradebook(queryClient, gradebookId),
+  });
+}
+
+// ───────────────────────── Шкала оцінок (D-F1) ─────────────────────────
+
+/**
+ * Шкала журналу: PUT …/grade-scale з версією журналу. Відповідь (шкала з межами) стає в кеш одразу; журнал і
+ * список перечитуються (ревізія й підказки редактора). 409 — журнал змінився: перечитати перед новою спробою.
+ */
+export function useSetGradeScale(gradebookId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: GradebookScaleRequest) => api.put<GradebookScaleDto>(`${base(gradebookId)}/grade-scale`, body),
+    onSuccess: (scale) => {
+      queryClient.setQueryData<GradebookDto>(qk.gradebook.detail(gradebookId), (current) =>
+        current ? { ...current, scale, gradebook: { ...current.gradebook, gradeScale: scale.scale } } : current,
+      );
+      invalidateGradebook(queryClient, gradebookId);
+    },
+    onError: () => invalidateGradebook(queryClient, gradebookId),
+  });
+}
+
+// ───────────────────────── Контрольні періоди (КП) ─────────────────────────
+
+const computationPath = (columnId: Uuid) => `/me/journal/columns/${columnId}/computation`;
+
+/** Налаштування КП і розклад кожного студента («з чого вийшло»). */
+export function useControlPeriodComputation(columnId: Uuid | null | undefined, enabled = true) {
+  return useQuery({
+    queryKey: qk.gradebook.computation(columnId ?? ''),
+    queryFn: ({ signal }) => api.get<ControlPeriodComputationDto>(computationPath(columnId as Uuid), undefined, { signal }),
+    enabled: Boolean(columnId) && enabled,
+  });
+}
+
+/**
+ * Нові налаштування КП (джерела, округлення, мінімум оцінок). Відповідь — новий розрахунок; журнал перечитується
+ * (значення КП у сітці). 409 — налаштування щойно змінив хтось інший: розрахунок і журнал перечитуються.
+ */
+export function useSaveControlPeriod(gradebookId: Uuid, columnId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ControlPeriodComputationRequest) => api.put<ControlPeriodComputationDto>(computationPath(columnId), body),
+    onSuccess: (computation) => {
+      queryClient.setQueryData(qk.gradebook.computation(columnId), computation);
+      invalidateGradebook(queryClient, gradebookId);
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.gradebook.computation(columnId) });
+      invalidateGradebook(queryClient, gradebookId);
+    },
   });
 }
 

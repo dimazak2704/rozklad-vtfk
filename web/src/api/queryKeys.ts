@@ -117,6 +117,8 @@ export const qk = {
     marks: () => ['gradebook', 'marks'] as const,
     labels: () => ['gradebook', 'labels'] as const,
     studentLabels: (id: Uuid) => ['gradebook', 'student-labels', id] as const,
+    /** Розрахунок стовпця КП (налаштування й розклад кожного студента). */
+    computation: (columnId: Uuid) => ['gradebook', 'computation', columnId] as const,
   },
   /** Контингент: студенти, членство в групах, поділ на підгрупи. */
   contingent: {
