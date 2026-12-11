@@ -65,6 +65,16 @@ export const GRADE_SCALES: Readonly<Record<GradeScale, GradeScaleRange>> = {
   HUNDRED: { scale: 'HUNDRED', min: 0, max: 100 },
 };
 
+/** Шкали в порядку вибору, з назвою для людини. */
+export const GRADE_SCALE_LABEL: Readonly<Record<GradeScale, string>> = {
+  FIVE: '5 балів (1–5)',
+  TWELVE: '12 балів (1–12)',
+  HUNDRED: '100 балів (0–100)',
+};
+
+/** Найвища незадовільна оцінка шкали (як `GradeScale.unsatisfactoryMax` у core): 2 з 5, 3 з 12, 59 зі 100. */
+export const UNSATISFACTORY_MAX: Readonly<Record<GradeScale, number>> = { FIVE: 2, TWELVE: 3, HUNDRED: 59 };
+
 /**
  * Шкала журналу: з журналу, інакше з рядка списку. null — сервер шкали не віддав (старіший бекенд): тоді межі
  * перевіряє лише сервер, а клієнт не вигадує їх.
@@ -150,8 +160,18 @@ export function lessonTopic(log: Pick<GradebookLessonLogDto, 'topic'> | undefine
   return topic ? topic : null;
 }
 
-/** Тему має лише пара (LESSON), і змінює її той, хто може писати в стовпець, поки пара в розкладі. */
-export const topicEditable = (column: GradebookColumnDto): boolean => column.kind === 'LESSON' && column.writable && column.state === 'ACTIVE';
+/**
+ * Причини «лише читання» клітинок, які тему не зупиняють (як `LessonLogService.TOPIC_ALLOWED` у core): тему
+ * планують наперед, ще до початку пари, і вона лишається в прихованому стовпці.
+ */
+const TOPIC_DESPITE: readonly string[] = ['PAIR_NOT_STARTED', 'COLUMN_HIDDEN'];
+
+/**
+ * Тему має лише пара (LESSON); змінює її той, хто пише в стовпець, — і до початку пари, — поки пара в розкладі.
+ * Куратор, викладач-глядач, заміна поза своєю парою чи після строку теми не змінюють.
+ */
+export const topicEditable = (column: GradebookColumnDto): boolean =>
+  column.kind === 'LESSON' && column.state !== 'ORPHANED' && (column.writable || TOPIC_DESPITE.includes(column.readOnlyReason ?? ''));
 
 export const COLUMN_KIND_LABEL: Record<GradebookColumnKind, string> = {
   LESSON: 'Пара',
@@ -389,6 +409,103 @@ export function studentLabelIds(gradebook: GradebookDto, studentId: Uuid, date: 
     )
     .map((label) => label.labelId);
 }
+
+// ───────────────────────── Середній бал рядка ─────────────────────────
+
+/** Вбудована позначка «на» (не атестований): у середньому — 0 (`JournalMark.NOT_CERTIFIED` у core). */
+export const NOT_CERTIFIED_MARK_ID = 'b1000000-0000-4000-8000-000000000003';
+
+export type MeanRounding = 'HALF_UP' | 'FLOOR' | 'CEIL';
+
+/** Тисячні частки: позначка VALUE має не більше трьох знаків (3,5), оцінки — цілі. */
+const MILLI = 1000;
+
+/**
+ * Середнє чисел, округлене за `rounding` до `decimals` знаків; null — чисел немає. Рахується цілими (сума в
+ * тисячних), тож 4,45 «до найближчого» з одним знаком — 4,5, як `BigDecimal.HALF_UP` у core, а не 4,4.
+ */
+export function roundedMean(values: readonly number[], rounding: MeanRounding, decimals: number): number | null {
+  if (values.length === 0) return null;
+  const sum = values.reduce((total, value) => total + Math.round(value * MILLI), 0);
+  const q = values.length * MILLI;
+  const factor = 10 ** decimals;
+  const scaled = sum * factor;
+  const units = rounding === 'FLOOR' ? Math.floor(scaled / q) : rounding === 'CEIL' ? Math.ceil(scaled / q) : Math.floor((2 * scaled + q) / (2 * q));
+  return units / factor;
+}
+
+/** Число, яким клітинка рахується в середньому й КП: оцінка, «на» — 0, позначка VALUE — її значення; null — ні. */
+export function cellNumber(
+  entry: Pick<GradebookEntryDto, 'grade' | 'markId'> | undefined,
+  marks: ReadonlyMap<Uuid, Pick<GradebookMarkDto, 'averageMode' | 'numericValue'>>,
+): number | null {
+  if (!entry) return null;
+  if (entry.grade !== null) return entry.grade;
+  const mark = entry.markId ? marks.get(entry.markId) : undefined;
+  if (!mark) return null;
+  if (mark.averageMode === 'ZERO') return 0;
+  if (mark.averageMode === 'VALUE' && mark.numericValue !== null && mark.numericValue !== undefined) return Number(mark.numericValue);
+  return null;
+}
+
+/** Клітинка студента з тим, що її стовпець каже про середнє. */
+export interface SummaryCell {
+  column: Pick<GradebookColumnDto, 'kind' | 'state' | 'countsInAverage' | 'date' | 'position'>;
+  entry: Pick<GradebookEntryDto, 'grade' | 'markId'> | undefined;
+}
+
+export interface RowSummary {
+  /** Середнє, два знаки HALF_UP; null — нічого не рахується. */
+  average: number | null;
+  /** Скільки клітинок увійшло в середнє. */
+  gradedCount: number;
+  /** Оцінка КП з найпізнішою датою (потім місцем у дні); null — немає. */
+  lastControlPeriod: number | null;
+  /** Незадовільні оцінки в стовпцях, що рахуються. */
+  twos: number;
+  /** Клітинки «на» в стовпцях, що рахуються. */
+  notCertified: number;
+}
+
+/** Стовпець рахується в середньому: так позначено, не прихований і не КП (`GradeAverages.counts` у core). */
+export const countsInRowAverage = (column: SummaryCell['column']): boolean =>
+  column.countsInAverage && column.state !== 'HIDDEN' && column.kind !== 'CONTROL_PERIOD';
+
+/**
+ * Підсумок рядка студента в журналі — ті самі правила, що `GradeAverages.summarize` у core (спільний фікстур
+ * `testdata/journal-averages.json`): оцінка — сама, позначка без оцінки — за `averageMode`, «на» — 0.
+ */
+export function rowSummary(
+  cells: readonly SummaryCell[],
+  marks: ReadonlyMap<Uuid, Pick<GradebookMarkDto, 'averageMode' | 'numericValue'>>,
+  unsatisfactoryMax: number = UNSATISFACTORY_MAX.FIVE,
+): RowSummary {
+  const values: number[] = [];
+  let twos = 0;
+  let notCertified = 0;
+  let last: SummaryCell | null = null;
+  for (const cell of cells) {
+    const { column, entry } = cell;
+    if (column.kind === 'CONTROL_PERIOD' && column.state !== 'HIDDEN' && entry?.grade !== null && entry?.grade !== undefined) {
+      if (!last || compareIsoDates(column.date, last.column.date) > 0 || (column.date === last.column.date && column.position > last.column.position)) last = cell;
+    }
+    if (!countsInRowAverage(column)) continue;
+    const value = cellNumber(entry, marks);
+    if (value !== null) values.push(value);
+    if (entry?.grade !== null && entry?.grade !== undefined && entry.grade <= unsatisfactoryMax) twos += 1;
+    if (entry?.markId === NOT_CERTIFIED_MARK_ID) notCertified += 1;
+  }
+  return {
+    average: roundedMean(values, 'HALF_UP', 2),
+    gradedCount: values.length,
+    lastControlPeriod: last?.entry?.grade ?? null,
+    twos,
+    notCertified,
+  };
+}
+
+/** «4,38» — середній бал з двома знаками. */
+export const averageText = (average: number): string => average.toFixed(2).replace('.', ',');
 
 // ───────────────────────── Клавіатура ─────────────────────────
 

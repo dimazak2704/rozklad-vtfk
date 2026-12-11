@@ -2304,6 +2304,8 @@ export interface GradebookColumnDto {
   colour?: Nullable<ColumnColour>;
   /** Що означає колір — для легенди (≤ 100 символів); null — колір без пояснення в легенді. */
   colourMeaning?: Nullable<string>;
+  /** Лише CONTROL_PERIOD: період календаря, у кінці якого стоїть стовпець (ROADMAP 1-1a). */
+  controlPeriod?: Nullable<GradebookControlPeriodRef>;
 }
 
 /** Клітинка (розріджено: лише заповнені). Оцінка й позначка можуть стояти разом («5 в»). */
@@ -2425,6 +2427,136 @@ export interface GradebookDto {
   scale?: GradebookScaleDto;
   /** Підгрупи, студентам яких я можу ставити оцінки (D-F2); порожньо — без обмеження. */
   writeSubgroups?: number[];
+  /**
+   * Значення стовпців КП (ROADMAP 1-1a): на студента й стовпець CONTROL_PERIOD, рахуються під час читання.
+   * Відсутнє — сервер ще не рахує КП: сітка показує лише клітинки стовпця (ручні значення).
+   */
+  derived?: GradebookDerivedDto[];
+}
+
+/** Як вийшло значення КП студента (`ControlPeriodStatus` у core, lane 1-1a). */
+export type ControlPeriodStatus = 'COMPUTED' | 'TOO_FEW_GRADES' | 'NO_GRADES' | 'OVERRIDDEN';
+
+/**
+ * Значення стовпця КП для студента (`GradebookDto.derived`, lane 1-1a): `value` — що показує КП (ручне значення,
+ * інакше розрахунок; null — «н/а» чи нічого рахувати), `status` — як воно вийшло, `overridden` і `reason` — ручне
+ * значення викладача з причиною (сама оцінка лежить і в клітинці стовпця з `overrideReason`). `computed` — що дав
+ * би розрахунок під ручним значенням (може бути відсутнім). Студента, якому нічого рахувати, сервер може пропустити.
+ */
+export interface GradebookDerivedDto {
+  columnId: Uuid;
+  studentId: Uuid;
+  value: Nullable<number>;
+  status?: ControlPeriodStatus;
+  overridden: boolean;
+  reason: Nullable<string>;
+  computed?: Nullable<number>;
+}
+
+/**
+ * Період стовпця КП (`control_period_config`, lane 1-1a): номер КП у семестрі групи (КП1, КП2…), назва періоду
+ * календаря й межі. `detached` — період у календарі видалили чи звузили: стовпець лишається лише для читання з
+ * останніми межами. Відсутній — клієнт ділить семестр датами стовпців КП.
+ */
+export interface GradebookControlPeriodRef {
+  number: number;
+  title: string;
+  startsOn: IsoDate;
+  endsOn: IsoDate;
+  detached: boolean;
+}
+
+/** Які стовпці бере КП: усі оцінки періоду (з поправками викладача) чи лише позначені викладачем. */
+export type ControlPeriodSourceMode = 'PERIOD_AUTO' | 'EXPLICIT';
+/** Округлення КП: до найближчого (половина — вгору), вниз, вгору. */
+export type ControlPeriodRounding = 'HALF_UP' | 'FLOOR' | 'CEIL';
+/** Чому клітинка стовпця-джерела нічого не додала: позначка без числа («н») чи лише коментар або мітка. */
+export type ControlPeriodSkipReason = 'MARK_IGNORED' | 'NO_VALUE';
+/** Види стовпців, які КП може брати (сам КП — ні). */
+export type ControlPeriodSourceKind = Exclude<GradebookColumnKind, 'CONTROL_PERIOD'>;
+
+/** Стовпець, який викладач позначив сам: `included` true — додати, false — прибрати з «усіх оцінок періоду». */
+export interface ControlPeriodMarkedColumn {
+  columnId: Uuid;
+  included: boolean;
+}
+
+/**
+ * Налаштування КП (`control_period_config` + `control_period_source`): `marked` — поправки викладача до
+ * PERIOD_AUTO або весь перелік EXPLICIT; `minGrades` 1..50 — менше оцінок дає «н/а — замало оцінок»; `decimals`
+ * 0 або 1. `version` — для оптимістичного блокування PUT.
+ */
+export interface ControlPeriodConfigDto {
+  sourceMode: ControlPeriodSourceMode;
+  includeKinds: ControlPeriodSourceKind[];
+  rounding: ControlPeriodRounding;
+  decimals: number;
+  minGrades: number;
+  marked: ControlPeriodMarkedColumn[];
+  version: number;
+}
+
+/** Оцінка, що увійшла в КП: стовпець і число, яким вона рахується (оцінка, «на» — 0, позначка VALUE — її значення). */
+export interface ControlPeriodUsedDto {
+  columnId: Uuid;
+  value: number;
+}
+
+/** Розклад КП одного студента («4 = (5+4+3+4)/4 = 4,0 → 4»), як `ControlPeriodCalculator.Result` у core. */
+export interface ControlPeriodBreakdownDto {
+  studentId: Uuid;
+  status: ControlPeriodStatus;
+  /** Що показує КП: ручне значення, інакше розрахунок; null — «н/а» чи нічого рахувати. */
+  value: Nullable<number>;
+  /** Округлене середнє за налаштуванням (і під ручним значенням); null — замало чи жодної оцінки. */
+  computed: Nullable<number>;
+  /** Середнє з двома знаками (HALF_UP) для розкладу; null — оцінок немає. */
+  average: Nullable<number>;
+  used: ControlPeriodUsedDto[];
+  skipped: Array<{ columnId: Uuid; reason: ControlPeriodSkipReason }>;
+  overrideReason: Nullable<string>;
+}
+
+/**
+ * GET /api/me/journal/columns/{columnId}/computation: період, налаштування й розклад кожного студента. Читає той,
+ * хто бачить журнал; `editable` — чи може читач змінити налаштування (власник, ADMIN з причиною). PUT з
+ * `ControlPeriodComputationRequest` повертає те саме з новими значеннями.
+ */
+export interface ControlPeriodComputationDto {
+  columnId: Uuid;
+  period: GradebookControlPeriodRef;
+  config: ControlPeriodConfigDto;
+  editable: boolean;
+  students: ControlPeriodBreakdownDto[];
+}
+
+/**
+ * PUT /api/me/journal/columns/{columnId}/computation: нові налаштування. Застаріла `version` → 409; `reason` —
+ * для ADMIN; від'єднаний від календаря КП — 422. Ручне значення студента ставиться не тут, а пакетом клітинок
+ * стовпця КП з оцінкою й `overrideReason` (без причини — 422 `OVERRIDE_REASON_REQUIRED`).
+ */
+export interface ControlPeriodComputationRequest {
+  sourceMode: ControlPeriodSourceMode;
+  includeKinds: ControlPeriodSourceKind[];
+  rounding: ControlPeriodRounding;
+  decimals: number;
+  minGrades: number;
+  marked: ControlPeriodMarkedColumn[];
+  version: number;
+  reason?: Nullable<string>;
+}
+
+/**
+ * PUT /api/me/journal/gradebooks/{id}/grade-scale (D-F1): `gradeScale` null — знову як типова (дисципліни чи
+ * коледжу). `version` — `GradebookScaleDto.version` (застаріла → 409). Власник — лише поки в журналі немає
+ * оцінок (інакше 422 `GRADE_SCALE_LOCKED`); ADMIN — з причиною, і всі оцінки мають уміститися в нову шкалу (422
+ * `GRADES_OUT_OF_NEW_SCALE` з `outside`). Шкала понад системну межу — 422 `GRADE_SCALE_NOT_ALLOWED`. Відповідь —
+ * `GradebookScaleDto`.
+ */
+export interface GradebookScaleRequest {
+  gradeScale: Nullable<GradeScale>;
+  version: number;
+  reason?: Nullable<string>;
 }
 
 /**
