@@ -6,6 +6,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -24,6 +25,7 @@ import ua.vtc.rozklad.core.contingent.StudentStatus;
 import ua.vtc.rozklad.core.journal.AuditOp;
 import ua.vtc.rozklad.core.journal.ColumnKind;
 import ua.vtc.rozklad.core.journal.ColumnState;
+import ua.vtc.rozklad.core.journal.ControlPeriodStatus;
 import ua.vtc.rozklad.core.journal.EntrySource;
 import ua.vtc.rozklad.core.journal.GradeScale;
 import ua.vtc.rozklad.core.journal.GradeScaleSource;
@@ -164,13 +166,41 @@ public final class GradebookDtos {
      * without their own hours, as {@code JournalQueries} does. {@code log}: the topics of the LESSON columns
      * (D-F3). {@code scale}: the grade scale (D-F1). {@code writeSubgroups}: the subgroups whose students the caller
      * may write, empty = no limit (an owner of some subgroups only, D-F2); a pair the caller substitutes in has no
-     * limit, which its column's {@code writable} already says.
+     * limit, which its column's {@code writable} already says. {@code derived}: the computed values of the control
+     * period (КП) columns in the read (J-01), sparse like {@code entries}. {@code controlPeriods}: every КП of the
+     * gradebook, for the range filter, whatever the range. {@code range}: the range read ({@code all} or
+     * {@code kp<N>}): columns, entries, logs and derived values are only those of the range.
      */
     public record GradebookDto(GradebookSummaryDto gradebook, List<GradebookStudentDto> students,
                                List<GradebookColumnDto> columns, List<GradebookEntryDto> entries,
                                List<LessonLogDto> log, List<MarkDto> marks, List<LabelDto> labels,
                                List<StudentLabelDto> studentLabels, boolean writeNeedsReason, long revision,
-                               int hoursPerPair, GradeScaleDto scale, List<Integer> writeSubgroups) {
+                               int hoursPerPair, GradeScaleDto scale, List<Integer> writeSubgroups,
+                               List<DerivedValueDto> derived, List<ControlPeriodRefDto> controlPeriods,
+                               String range) {
+    }
+
+    /**
+     * A computed value of a control period (КП) column for one student (J-01): computed on read from the period's
+     * grades, or the teacher's override. Students with nothing to count are left out.
+     *
+     * @param value      the value in the gradebook's scale ({@code null}: {@code TOO_FEW_GRADES}, «н/а — замало
+     *                   оцінок»); one decimal when the КП is set to one
+     * @param overridden the teacher set the value by hand
+     * @param reason     why ({@code overridden} only; {@code null} for an override written before reasons were
+     *                   required)
+     */
+    public record DerivedValueDto(UUID columnId, UUID studentId, BigDecimal value, ControlPeriodStatus status,
+                                  boolean overridden, String reason) {
+    }
+
+    /**
+     * A control period (КП) of the gradebook: its column, its order («КП1»), its bounds and whether the calendar
+     * period is gone ({@code detached}: the column is kept read-only with its last bounds). {@code range}: the value
+     * of {@code ?range=} that reads only this КП.
+     */
+    public record ControlPeriodRefDto(UUID columnId, int number, String title, String periodTitle,
+                                      LocalDate startsOn, LocalDate endsOn, boolean detached, String range) {
     }
 
     /**
