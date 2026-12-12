@@ -1,13 +1,20 @@
 import { useMemo, useState } from 'react';
 import type { TimetableDraft, TimetableDraftLesson } from '@/api/import';
 import type { Weekday } from '@/api/types';
-import { HoverDetails, ParityMark, Plate, Select } from '@/components/ui';
+import { HoverDetails, ParityMark, Plate, SegmentedControl, Select } from '@/components/ui';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/lib/cn';
 import { disciplineLine } from '@/lib/discipline-color';
-import { capitalize, countLabel, PARITY_LABEL, weekdayName } from '@/lib/labels';
+import { capitalize, countLabel, PARITY_LABEL, weekdayName, weekdayShort } from '@/lib/labels';
 
 const WEEKDAYS: readonly Weekday[] = [1, 2, 3, 4, 5];
 const SAMPLE_GROUP = '4КІ1';
+const DAY_OPTIONS = WEEKDAYS.map((day) => ({ value: String(day), label: capitalize(weekdayShort(day)), ariaLabel: capitalize(weekdayName(day)) }));
+
+/** Перший день тижня, у який група має заняття: з нього починається подання одного дня на телефоні. */
+export function firstBusyDay(lessons: readonly Pick<TimetableDraftLesson, 'weekday'>[]): Weekday {
+  return WEEKDAYS.find((day) => lessons.some((l) => l.weekday === day)) ?? 1;
+}
 
 /**
  * Чернетка таблиці розкладу: скільки всього розпізнано і тижневий шаблон однієї групи — так, як
@@ -21,6 +28,11 @@ export function TimetablePreview({ draft }: { draft: TimetableDraft }) {
   const bells = draft.bellProfiles[0]?.slots ?? [];
   const pairs = lessons.length > 0 ? range(Math.min(...lessons.map((l) => l.pair)), Math.max(...lessons.map((l) => l.pair))) : [];
   const group = draft.groups.find((g) => g.code === code);
+  // на телефоні пʼять колонок по 70 px нечитабельні: там один день з перемикачем, як у редакторі розкладу
+  const phone = useMediaQuery('(max-width: 639.98px)');
+  const [pickedDay, setPickedDay] = useState<Weekday | null>(null);
+  const day = pickedDay ?? firstBusyDay(lessons);
+  const days = phone ? [day] : WEEKDAYS;
 
   const stats = [
     { label: 'груп', value: draft.groups.length },
@@ -33,8 +45,12 @@ export function TimetablePreview({ draft }: { draft: TimetableDraft }) {
   return (
     <div className="flex flex-col gap-4">
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        {stats.map((stat) => (
-          <div key={stat.label} className="flex flex-col-reverse rounded-panel border border-default bg-surface px-3 py-2">
+        {stats.map((stat, index) => (
+          <div
+            key={stat.label}
+            // пʼять плиток у дві колонки: остання на всю ширину, щоб не висіла сиротою
+            className={cn('flex flex-col-reverse rounded-panel border border-default bg-surface px-3 py-2', index === stats.length - 1 && 'col-span-2 sm:col-span-1')}
+          >
             <dt className="text-caption text-muted">{stat.label}</dt>
             <dd className="text-headline font-bold figures text-primary">{stat.value}</dd>
           </div>
@@ -55,19 +71,31 @@ export function TimetablePreview({ draft }: { draft: TimetableDraft }) {
         </div>
         <label className="flex items-center gap-2 text-caption font-semibold text-secondary">
           Група
-          <Select<string> size="sm" className="w-32" value={code} onValueChange={setCode} options={codes.map((c) => ({ value: c, label: c }))} />
+          <Select<string>
+            size="sm"
+            className="w-32"
+            value={code}
+            onValueChange={(next) => {
+              setCode(next);
+              setPickedDay(null);
+            }}
+            options={codes.map((c) => ({ value: c, label: c }))}
+          />
         </label>
       </div>
+      {phone && lessons.length > 0 ? (
+        <SegmentedControl aria-label="День тижня" stretch value={String(day)} onValueChange={(value) => setPickedDay(Number(value) as Weekday)} options={DAY_OPTIONS} />
+      ) : null}
       {lessons.length === 0 ? (
         <p className="rounded-panel border border-default bg-surface px-4 py-6 text-center text-ui text-secondary">У групи {code} занять у файлі немає.</p>
       ) : (
         <div className="overflow-x-auto rounded-panel border border-default bg-surface">
-          <table className="w-full min-w-[46rem] table-fixed border-separate border-spacing-0">
+          <table className={cn('w-full table-fixed border-separate border-spacing-0', !phone && 'min-w-[46rem]')}>
             <caption className="sr-only">Тижневий шаблон групи {code} з чернетки імпорту</caption>
             <colgroup>
-              <col className="w-20" />
-              {WEEKDAYS.map((day) => (
-                <col key={day} />
+              <col className={phone ? 'w-16' : 'w-20'} />
+              {days.map((d) => (
+                <col key={d} />
               ))}
             </colgroup>
             <thead>
@@ -75,9 +103,9 @@ export function TimetablePreview({ draft }: { draft: TimetableDraft }) {
                 <th scope="col" className="border-e border-b border-default bg-sunken px-2 py-2 text-start">
                   <span className="sr-only">Пара</span>
                 </th>
-                {WEEKDAYS.map((day) => (
-                  <th key={day} scope="col" className="border-b border-default bg-sunken px-3 py-2 text-start text-ui font-semibold text-primary">
-                    {capitalize(weekdayName(day))}
+                {days.map((d) => (
+                  <th key={d} scope="col" className="border-b border-default bg-sunken px-3 py-2 text-start text-ui font-semibold text-primary">
+                    {capitalize(weekdayName(d))}
                   </th>
                 ))}
               </tr>
@@ -91,9 +119,9 @@ export function TimetablePreview({ draft }: { draft: TimetableDraft }) {
                       <span className="block text-headline leading-none font-bold figures text-primary">{pair}</span>
                       {time ? <span className="text-meta font-normal text-muted figures">{time.startsAt}</span> : null}
                     </th>
-                    {WEEKDAYS.map((day) => (
-                      <td key={day} className="border-b border-separator p-1 align-top">
-                        <Cell lessons={lessons.filter((l) => l.weekday === day && l.pair === pair)} names={names} />
+                    {days.map((d) => (
+                      <td key={d} className="border-b border-separator p-1 align-top">
+                        <Cell lessons={lessons.filter((l) => l.weekday === d && l.pair === pair)} names={names} />
                       </td>
                     ))}
                   </tr>
@@ -104,7 +132,8 @@ export function TimetablePreview({ draft }: { draft: TimetableDraft }) {
         </div>
       )}
       <p className="text-caption text-muted">
-        {countLabel(lessons.length, ['заняття', 'заняття', 'занять'])} групи {code}. Наведіть на пару, щоб побачити, де вона у файлі.
+        {countLabel(lessons.length, ['заняття', 'заняття', 'занять'])} групи {code}.{' '}
+        {phone ? 'Торкніться пари, щоб побачити, де вона у файлі.' : 'Наведіть на пару, щоб побачити, де вона у файлі.'}
       </p>
     </div>
   );

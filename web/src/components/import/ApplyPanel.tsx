@@ -194,7 +194,8 @@ export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
         failed || rejected ? 'border-cancel bg-danger-subtle' : 'border-default bg-surface',
       )}
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      {/* основа 16rem: поруч із кнопками текст не стискається до слова в рядку — на телефоні кнопки переходять нижче */}
+      <div className="flex min-w-0 flex-[1_1_16rem] flex-col gap-0.5">
         {failed || rejected ? (
           <p className="flex items-center gap-2 text-ui font-semibold text-danger">
             <CircleX aria-hidden="true" className="size-4 shrink-0" />

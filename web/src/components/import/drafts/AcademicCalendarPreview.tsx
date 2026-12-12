@@ -6,6 +6,7 @@ import { errorMessage } from '@/api/errors';
 import { FormAlert } from '@/components/catalog/FormParts';
 import { EFFECT_LABEL } from '@/components/calendar/labels';
 import { Button, Chip, notify } from '@/components/ui';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { formatNumericDate } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
 
@@ -75,6 +76,16 @@ export function AcademicCalendarPreview({ job, draft }: { job: ImportJob; draft:
   const trimmed = new Map((draft.check?.outOfSemester ?? []).filter((o) => o.kept.length > 0).map((o) => [o.sourceKey, keptText(o.kept)]));
   const labels = applied ? DONE_LABEL : ACTION_LABEL;
   const rows = all ? draft.periods : draft.periods.slice(0, FIRST_ROWS);
+  // пʼять колонок на телефоні — прокрутка вбік у кожному рядку; там кожен період — рядком списку
+  const phone = useMediaQuery('(max-width: 639.98px)');
+  const outcome = (sourceKey: string): string => {
+    const action = actions.get(sourceKey);
+    const trim = trimmed.get(sourceKey);
+    if (action) return trim ? `${labels[action]}, ${trim}` : labels[action];
+    return outside.has(sourceKey) ? 'поза семестром, не імпортується' : (trim ?? '—');
+  };
+  const whom = (period: AcademicCalendarDraft['periods'][number]): string =>
+    period.scope === 'ALL' ? 'Усі групи' : period.scope === 'COURSES' ? coursesText(period.courses) : groupsText(period.groupCodes);
   return (
     <div className="flex flex-col gap-4">
       <p className="text-ui text-secondary">
@@ -87,23 +98,41 @@ export function AcademicCalendarPreview({ job, draft }: { job: ImportJob; draft:
         <p className="text-ui text-change">Календар ще не перевірив цей графік: core був недоступний. Перевірте знову трохи згодом.</p>
       )}
       <CalendarCodesPanel job={job} draft={draft} />
-      <div className="overflow-x-auto rounded-panel border border-default bg-surface">
-        <table className="w-full min-w-[40rem] border-separate border-spacing-0 text-ui">
-          <caption className="sr-only">Періоди з графіка освітнього процесу</caption>
-          <thead>
-            <tr className="bg-sunken text-caption text-secondary">
-              {['Код', 'Назва', 'Дати', 'Кого', applied ? 'Що змінено' : 'Що буде'].map((title) => (
-                <th key={title} scope="col" className="border-b border-default px-3 py-2 text-start font-semibold">
-                  {title}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((period) => {
-              const action = actions.get(period.sourceKey);
-              const trim = trimmed.get(period.sourceKey);
-              return (
+      {phone ? (
+        <ul aria-label="Періоди з графіка освітнього процесу" className="flex flex-col rounded-panel border border-default bg-surface">
+          {rows.map((period) => (
+            <li key={period.sourceKey} className="flex flex-col gap-0.5 border-b border-separator px-3 py-2.5 text-ui last:border-b-0">
+              <p className="text-primary">
+                <span className="font-semibold">{period.kindCode}</span> · {period.title}
+                {period.roomName ? <span className="text-secondary">, ауд. {period.roomName}</span> : null}
+              </p>
+              <p className="text-caption text-secondary">
+                <span className="whitespace-nowrap figures">
+                  {formatNumericDate(period.startsOn)} – {formatNumericDate(period.endsOn)}
+                </span>{' '}
+                · {whom(period)}
+              </p>
+              <p className="text-caption text-secondary">
+                {applied ? 'Що змінено' : 'Що буде'}: {outcome(period.sourceKey)}
+              </p>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="overflow-x-auto rounded-panel border border-default bg-surface">
+          <table className="w-full min-w-[40rem] border-separate border-spacing-0 text-ui">
+            <caption className="sr-only">Періоди з графіка освітнього процесу</caption>
+            <thead>
+              <tr className="bg-sunken text-caption text-secondary">
+                {['Код', 'Назва', 'Дати', 'Кого', applied ? 'Що змінено' : 'Що буде'].map((title) => (
+                  <th key={title} scope="col" className="border-b border-default px-3 py-2 text-start font-semibold">
+                    {title}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((period) => (
                 <tr key={period.sourceKey}>
                   <td className="border-b border-separator px-3 py-2 font-semibold">{period.kindCode}</td>
                   <td className="border-b border-separator px-3 py-2">
@@ -113,24 +142,14 @@ export function AcademicCalendarPreview({ job, draft }: { job: ImportJob; draft:
                   <td className="border-b border-separator px-3 py-2 whitespace-nowrap figures">
                     {formatNumericDate(period.startsOn)} – {formatNumericDate(period.endsOn)}
                   </td>
-                  <td className="border-b border-separator px-3 py-2">
-                    {period.scope === 'ALL' ? 'Усі групи' : period.scope === 'COURSES' ? coursesText(period.courses) : groupsText(period.groupCodes)}
-                  </td>
-                  <td className="border-b border-separator px-3 py-2 text-secondary">
-                    {action
-                      ? trim
-                        ? `${labels[action]}, ${trim}`
-                        : labels[action]
-                      : outside.has(period.sourceKey)
-                        ? 'поза семестром, не імпортується'
-                        : (trim ?? '—')}
-                  </td>
+                  <td className="border-b border-separator px-3 py-2">{whom(period)}</td>
+                  <td className="border-b border-separator px-3 py-2 text-secondary">{outcome(period.sourceKey)}</td>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {draft.periods.length > FIRST_ROWS && !all ? (
         <Button variant="ghost" size="sm" className="self-start" onClick={() => setAll(true)}>
           Показати всі {draft.periods.length}
