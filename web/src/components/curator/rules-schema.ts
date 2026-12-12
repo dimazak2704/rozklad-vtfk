@@ -25,6 +25,12 @@ export const rulesSchema = z
       .int({ error: 'Лише ціле число' })
       .min(RULE_LIMITS.failing.min, { error: `Не менше ${RULE_LIMITS.failing.min}` })
       .max(RULE_LIMITS.failing.max, { error: `Не більше ${RULE_LIMITS.failing.max}` }),
+    notCertifiedMin: z
+      .number({ error: 'Вкажіть кількість' })
+      .int({ error: 'Лише ціле число' })
+      .min(RULE_LIMITS.failing.min, { error: `Не менше ${RULE_LIMITS.failing.min}` })
+      .max(RULE_LIMITS.failing.max, { error: `Не більше ${RULE_LIMITS.failing.max}` }),
+    absenceLevel: z.enum(['WARN', 'CRITICAL'], { error: 'Оберіть поріг' }),
   })
   .refine((v) => v.criticalHours > v.warnHours, { path: ['criticalHours'], message: 'Має бути більшим за перший поріг' });
 
@@ -37,16 +43,18 @@ export function rulesDefaults(rules: CuratorRuleSetDto): RulesFormValues {
     scope: rules.scope,
     averageBelow: rules.risk.averageBelow,
     twosMin: rules.risk.twosMin,
+    notCertifiedMin: rules.risk.notCertifiedMin,
+    absenceLevel: rules.risk.absenceLevel,
   };
 }
 
-/** Решту параметрів ризику (їх ще не редагують на сторінці) беремо з прочитаних правил без змін. */
+/** Борги (`debtsMin`) ще не рахуються (4-2a): їх беремо з прочитаних правил без змін. */
 export function rulesRequest(values: RulesFormValues, rules: Pick<CuratorRuleSetDto, 'version' | 'risk'>): CuratorRuleSetRequest {
   return {
     version: rules.version,
     warnHours: values.warnHours,
     criticalHours: values.criticalHours,
     scope: values.scope,
-    risk: { ...rules.risk, averageBelow: values.averageBelow, twosMin: values.twosMin },
+    risk: { ...rules.risk, averageBelow: values.averageBelow, twosMin: values.twosMin, notCertifiedMin: values.notCertifiedMin, absenceLevel: values.absenceLevel },
   };
 }
