@@ -4,7 +4,8 @@ It keeps the rules the seed relies on, as core implements them: paged student se
 and e-mail; status on a date derived from membership spans (EXPEL/LEAVE end the span the day before); the default
 subgroup assignment only for members; group PUT with optimistic ``version``; the account link with ``version`` and
 the 409/422 cases of lane 0b-2b; gradebook columns writable only from their date on; batch ops with ``opId``
-dedup, ``baseVersion: null`` conflicts and the reason required for ADMIN; wave 1f: the pair topic PUT with the row
+dedup, ``baseVersion: null`` conflicts and the reason required for ADMIN; lane 1-5a: curator excuses that refuse
+overlapping dates and students outside the group; wave 1f: the pair topic PUT with the row
 ``version``, the colour-only column PUT with the column ``version`` and the discipline default scale (stored rows
 only, pinning counted for gradebooks with grades); lane 1-1a: calendar periods of the control period (КП) kind, the
 gradebook sync that makes «КП<n>» columns for the groups of the period's courses, the read's ``controlPeriods`` and
@@ -121,6 +122,8 @@ class FakeCore:
         # hand-set КП values: (gradebook, КП column, student) -> {"grade", "overrideReason", "version"}; core keeps
         # them as cells of the КП column, the fake apart so the journal step's cell checks stay about pairs
         self.control_overrides: dict[tuple[str, str, str], dict] = {}
+        # lane 1-5a: curator excuses (довідки) by id
+        self.excuses: dict[str, dict] = {}
 
     # ------------------------------------------------------------------ the client interface
     def account(self, key: str) -> "AccountClient":
@@ -197,6 +200,8 @@ class FakeCore:
             (("PUT", f"/api/me/journal/columns/{uid}/computation"), self._update_computation),
             (("GET", "/api/admin/assist/purposes"), self._assist_purposes),
             (("PUT", "/api/admin/assist/purposes"), self._update_assist_purposes),
+            (("GET", f"/api/me/curator/groups/{uid}/excuses"), self._list_excuses),
+            (("POST", f"/api/me/curator/groups/{uid}/excuses"), self._create_excuse),
         )
 
     # ------------------------------------------------------------------ assist
@@ -217,6 +222,32 @@ class FakeCore:
                 row["enabled"] = item["enabled"]
                 row["version"] += 1
         return self._assist_purposes(query, None)
+
+    # ------------------------------------------------------------------ curator excuses (lane 1-5a)
+    def _list_excuses(self, group_id, query, body):
+        self._group_by_id(group_id)
+        members = {s.id for s in self.students.values() if any(span.group_id == group_id for span in s.spans)}
+        return {"group": {"id": group_id}, "semester": {"id": self.semester["id"]},
+                "items": [e for e in self.excuses.values() if e["student"]["id"] in members]}
+
+    def _create_excuse(self, group_id, query, body):
+        self._group_by_id(group_id)
+        student = self._student(body["studentId"])
+        first, last = date.fromisoformat(body["from"]), date.fromisoformat(body["to"])
+        if last < first:
+            self._fail(400)
+        if not any(span.group_id == group_id and span.valid_from <= last
+                   and (span.valid_to is None or span.valid_to >= first) for span in student.spans):
+            self._fail(422, "EXCUSE_STUDENT_NOT_IN_GROUP")
+        for other in self.excuses.values():
+            if other["student"]["id"] == student.id and date.fromisoformat(other["from"]) <= last \
+                    and date.fromisoformat(other["to"]) >= first:
+                self._fail(422, "EXCUSE_OVERLAP")
+        excuse = {"id": _id(), "student": {"id": student.id}, "groupId": group_id, "from": body["from"],
+                  "to": body["to"], "reason": body["reason"], "note": body.get("note"), "editable": True,
+                  "version": 0}
+        self.excuses[excuse["id"]] = excuse
+        return excuse
 
     @staticmethod
     def _fail(status: int, code: str = ""):
