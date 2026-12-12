@@ -183,7 +183,7 @@ public class ExcuseService {
         try {
             return Long.parseLong(tag);
         } catch (NumberFormatException notAVersion) {
-            throw FieldValidationException.of("If-Match", "Заголовок If-Match має містити версію довідки.");
+            throw FieldValidationException.of("If-Match", "Заголовок If-Match має містити версію запису.");
         }
     }
 
