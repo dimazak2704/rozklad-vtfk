@@ -132,6 +132,12 @@ app:
     cache-dir: ${DOCUMENTS_CACHE_DIR:${java.io.tmpdir}/rozklad-notification}
   bot:
     digest-enabled: ${BOT_DIGEST_ENABLED:true}
+  # дайджести «Нові оцінки» студентам і заміни в їхньому розкладі (диплом, лейн 2-4a): 30 хв тиші після
+  # останньої правки або 19:00 (DAILY); стенд розробки скорочує паузу (STUDENT_DIGEST_DEBOUNCE=PT1M)
+  student-digest:
+    debounce: ${STUDENT_DIGEST_DEBOUNCE:PT30M}
+    evening: ${STUDENT_DIGEST_EVENING:19:00}
+    poll-interval: ${STUDENT_DIGEST_POLL:PT1M}
   # листи на пошту (docs/modules/notification.md «E-mail»). Порожній MAIL_HOST — канал вимкнено (типово на хості
   # й у тестах). У docker compose стенду — Mailpit (усе лишається на машині), справжній SMTP — лише env сервера.
   # Стенд розробки (http PUBLIC_WEB_URL) не надсилає на справжній сервер без MAIL_ALLOW_REAL_SMTP=true

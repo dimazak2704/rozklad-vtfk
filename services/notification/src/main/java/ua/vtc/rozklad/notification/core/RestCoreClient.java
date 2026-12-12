@@ -1,5 +1,6 @@
 package ua.vtc.rozklad.notification.core;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,9 @@ import ua.vtc.rozklad.notification.core.CoreDtos.PublicMeta;
 import ua.vtc.rozklad.notification.core.CoreDtos.PublicTeacher;
 import ua.vtc.rozklad.notification.core.CoreDtos.Schedule;
 import ua.vtc.rozklad.notification.core.CoreDtos.SearchHit;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentBotSummary;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentDigest;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SubstitutionStudents;
 
 /** {@link CoreClient} over HTTP (CONTRACTS §1, §3, §4). */
 @Component
@@ -141,6 +145,40 @@ public class RestCoreClient implements CoreClient {
             return Optional.ofNullable(UpstreamCalls.call(CORE, "student by account", () -> serviceClient.get()
                     .uri("/api/internal/notify/students/by-account/{accountId}", accountId)
                     .retrieve().body(LinkedStudent.class)));
+        } catch (UpstreamRejectedException e) {
+            if (e.status() == 404) {
+                return Optional.empty();
+            }
+            throw e;
+        }
+    }
+
+    @Override
+    public Optional<StudentDigest> studentDigest(UUID studentId, Instant since) {
+        return orEmptyOn404(() -> UpstreamCalls.call(CORE, "student digest", () -> serviceClient.get()
+                .uri(uri -> uri.path("/api/internal/notify/students/{studentId}/digest")
+                        .queryParam("since", since.toString()).build(studentId))
+                .retrieve().body(StudentDigest.class)));
+    }
+
+    @Override
+    public Optional<SubstitutionStudents> substitutionStudents(UUID changeId) {
+        return orEmptyOn404(() -> UpstreamCalls.call(CORE, "substitution students", () -> serviceClient.get()
+                .uri("/api/internal/notify/substitutions/{changeId}/students", changeId)
+                .retrieve().body(SubstitutionStudents.class)));
+    }
+
+    @Override
+    public Optional<StudentBotSummary> studentBotSummary(UUID studentId) {
+        return orEmptyOn404(() -> UpstreamCalls.call(CORE, "student bot summary", () -> serviceClient.get()
+                .uri("/api/internal/notify/students/{studentId}/bot-summary", studentId)
+                .retrieve().body(StudentBotSummary.class)));
+    }
+
+    /** A 404 of an internal read means «no such student or change»; other refusals stay errors. */
+    private static <T> Optional<T> orEmptyOn404(java.util.function.Supplier<T> call) {
+        try {
+            return Optional.ofNullable(call.get());
         } catch (UpstreamRejectedException e) {
             if (e.status() == 404) {
                 return Optional.empty();

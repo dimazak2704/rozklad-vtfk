@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import ua.vtc.rozklad.notification.studentdigest.StudentSubstitutions;
 import ua.vtc.rozklad.contracts.events.AbsenceCancelled;
 import ua.vtc.rozklad.contracts.events.AbsenceReported;
 import ua.vtc.rozklad.contracts.events.GenerationCancelRequested;
@@ -38,11 +39,13 @@ public class EventHandlers {
     private final SubstitutionRequests substitutions;
     private final AdminNotices adminNotices;
     private final CoreQueries queries;
+    private final StudentSubstitutions studentSubstitutions;
     private final TransactionTemplate transactions;
 
     public EventHandlers(ProcessedEvents processedEvents, OrderDistribution orders,
                          SubstitutionRequests substitutions, AdminNotices adminNotices, CoreQueries queries,
-                         TransactionTemplate transactions) {
+                         StudentSubstitutions studentSubstitutions, TransactionTemplate transactions) {
+        this.studentSubstitutions = studentSubstitutions;
         this.processedEvents = processedEvents;
         this.orders = orders;
         this.substitutions = substitutions;
@@ -63,7 +66,10 @@ public class EventHandlers {
             return;
         }
         switch (event) {
-            case OrderPublished published -> orders.onPublished(published, orderBeforePublicWindow);
+            case OrderPublished published -> {
+                orders.onPublished(published, orderBeforePublicWindow);
+                studentSubstitutions.onOrderPublished(published);
+            }
             case SubstitutionConfirmationRequested requested -> substitutions.onConfirmationRequested(requested);
             case SubstitutionStatusChanged changed -> substitutions.onStatusChanged(changed, teacherName);
             case SubstitutionTeacherReplied replied -> substitutions.onTeacherReplied(replied, teacherName);

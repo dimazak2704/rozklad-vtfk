@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.notification.core;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -17,6 +18,9 @@ import ua.vtc.rozklad.notification.core.CoreDtos.PublicMeta;
 import ua.vtc.rozklad.notification.core.CoreDtos.PublicTeacher;
 import ua.vtc.rozklad.notification.core.CoreDtos.Schedule;
 import ua.vtc.rozklad.notification.core.CoreDtos.SearchHit;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentBotSummary;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentDigest;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SubstitutionStudents;
 
 /**
  * Calls to core. Public reads go without a token, internal commands with the client-credentials
@@ -70,6 +74,21 @@ public interface CoreClient {
      * contingent student linked to a sign-in account. Empty when no student is linked (404).
      */
     Optional<LinkedStudent> studentByAccount(UUID accountId);
+
+    /**
+     * {@code GET /api/internal/notify/students/{studentId}/digest?since=} (diploma lane 2-3b): the student's values
+     * changed since {@code since}, in their current state. Empty when core knows no such student (404).
+     */
+    Optional<StudentDigest> studentDigest(UUID studentId, Instant since);
+
+    /**
+     * {@code GET /api/internal/notify/substitutions/{changeId}/students} (lane 2-3b): the students a change reaches.
+     * Empty when core knows no such change (404).
+     */
+    Optional<SubstitutionStudents> substitutionStudents(UUID changeId);
+
+    /** {@code GET /api/internal/notify/students/{studentId}/bot-summary} (lane 2-3b); empty on 404. */
+    Optional<StudentBotSummary> studentBotSummary(UUID studentId);
 
     /**
      * The student behind an account, as core reports it today. {@code enrolled}: a membership span covers today

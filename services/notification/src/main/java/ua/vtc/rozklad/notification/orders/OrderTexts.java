@@ -90,7 +90,7 @@ public final class OrderTexts {
     }
 
     /** One row as one or two lines; {@code withGroup} prefixes the group code (teacher messages). */
-    static String describe(Item row, boolean withGroup) {
+    public static String describe(Item row, boolean withGroup) {
         String pair = pairTitle(row.pairLabel());
         String head = withGroup && notBlank(row.groupCode()) ? b(row.groupCode() + ", " + pair) : b(pair);
         String from = lesson(row.fromDiscipline(), row.fromTeacher());

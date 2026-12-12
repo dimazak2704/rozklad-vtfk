@@ -19,6 +19,7 @@ import org.springframework.boot.rabbitmq.autoconfigure.SimpleRabbitListenerConta
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.json.JsonMapper;
+import ua.vtc.rozklad.contracts.events.PlatformEvents;
 import ua.vtc.rozklad.contracts.events.RozkladEvents;
 
 /**
@@ -50,6 +51,26 @@ public class MessagingConfig {
         List<Declarable> declarables = new ArrayList<>(List.of(queue, deadLetterQueue,
                 BindingBuilder.bind(deadLetterQueue).to(rozkladDeadLetterExchange).with(name)));
         RozkladEvents.Queues.bindings(name).forEach(routingKey ->
+                declarables.add(BindingBuilder.bind(queue).to(rozkladEventsExchange).with(routingKey)));
+        return new Declarables(declarables);
+    }
+
+    /**
+     * {@code notification.q.platform}: the diploma's platform events (student digests), with its own DLQ, so the
+     * coursework queue and its consumer stay as they are.
+     */
+    @Bean
+    Declarables notificationPlatformQueue(TopicExchange rozkladEventsExchange,
+                                          DirectExchange rozkladDeadLetterExchange) {
+        String name = PlatformEvents.Queues.NOTIFICATION_PLATFORM;
+        Queue queue = QueueBuilder.durable(name)
+                .deadLetterExchange(rozkladDeadLetterExchange.getName())
+                .deadLetterRoutingKey(name)
+                .build();
+        Queue deadLetterQueue = QueueBuilder.durable(RozkladEvents.Queues.deadLetterQueue(name)).build();
+        List<Declarable> declarables = new ArrayList<>(List.of(queue, deadLetterQueue,
+                BindingBuilder.bind(deadLetterQueue).to(rozkladDeadLetterExchange).with(name)));
+        PlatformEvents.Queues.bindings(name).forEach(routingKey ->
                 declarables.add(BindingBuilder.bind(queue).to(rozkladEventsExchange).with(routingKey)));
         return new Declarables(declarables);
     }
