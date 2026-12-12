@@ -1,0 +1,7 @@
+{
+  "type": "urn:rozklad:auth:classroom-not-connected",
+  "title": "Conflict",
+  "status": 409,
+  "detail": "Підключіть Google Classroom у своєму профілі.",
+  "code": "classroom-not-connected"
+}
