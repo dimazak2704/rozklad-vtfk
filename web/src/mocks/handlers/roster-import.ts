@@ -239,12 +239,16 @@ async function runBulk(origin: string, body: BulkStudentsRequest, dryRun: boolea
 /** Перевірка (або запис) по групах. Без ролей імені — нічого не перевіряємо, лише кажемо, чого бракує. */
 async function check(origin: string, s: Suggestion, columns: RosterColumnDto[], params: Params, dryRun: boolean): Promise<RosterImportPreviewDto> {
   const { layout } = s;
-  const data = s.table.slice(layout.firstDataRow - 1, layout.lastDataRow ?? undefined).filter((row) => row.some((c) => c.trim() !== ''));
+  // номер рядка таблиці (з 1) іде разом з рядком: у відповіді `line` — рядок файлу, а не TSV
+  const data = s.table
+    .map((cells, i) => ({ cells, line: i + 1 }))
+    .slice(layout.firstDataRow - 1, layout.lastDataRow ?? undefined)
+    .filter(({ cells }) => cells.some((c) => c.trim() !== ''));
   const missing = missingRoles(columns);
-  const byGroup = new Map<string, string[][]>();
+  const byGroup = new Map<string, { cells: string[]; line: number }[]>();
   const chosen = params.groupId ? findGroup(params.groupId) : undefined;
   for (const row of data) {
-    const code = has(columns, 'GROUP') ? cell(row, columns, 'GROUP') || (chosen?.code ?? '') : (chosen?.code ?? '');
+    const code = has(columns, 'GROUP') ? cell(row.cells, columns, 'GROUP') || (chosen?.code ?? '') : (chosen?.code ?? '');
     byGroup.set(code, [...(byGroup.get(code) ?? []), row]);
   }
   const bulk: RosterGroupBulkDto[] = [];
@@ -255,15 +259,20 @@ async function check(origin: string, s: Suggestion, columns: RosterColumnDto[], 
     else if (!group) entry.problem = `Групи «${code}» немає в довіднику. Виправте код у файлі або додайте групу.`;
     else if (missing.length > 0) entry.problem = 'Позначте стовпець з ПІБ — тоді перевіримо рядки.';
     else {
-      const outcome = await runBulk(origin, { groupId: group.id, enrolledOn: params.enrolledOn, orderRef: params.orderRef, text: toTsv(rows, columns) }, dryRun);
+      const tsv = toTsv(
+        rows.map((r) => r.cells),
+        columns,
+      );
+      const outcome = await runBulk(origin, { groupId: group.id, enrolledOn: params.enrolledOn, orderRef: params.orderRef, text: tsv }, dryRun);
       if (typeof outcome === 'string') entry.problem = outcome;
-      else entry.result = outcome;
+      // рядок TSV n (1 — заголовок) → рядок файлу
+      else entry.result = { ...outcome, rows: outcome.rows.map((r) => ({ ...r, line: rows[r.line - 2]?.line ?? r.line })) };
     }
     bulk.push(entry);
   }
   const warnings: string[] = [];
   const skipped = columns.filter((c) => c.role === 'PHONE' || c.role === 'BIRTH_DATE').map((c) => c.header ?? `стовпець ${c.index + 1}`);
-  if (skipped.length > 0) warnings.push(`Не зберігаються: ${skipped.join(', ')}.`);
+  if (skipped.length > 0) warnings.push(`Не зберігаються: ${skipped.join(', ').replace(/\.$/, '')}.`);
   return {
     suggestionId: s.id,
     version: s.version,

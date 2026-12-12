@@ -92,6 +92,9 @@ describe('POST /admin/students/import/preview', () => {
     expect(bulk?.created).toBe(3);
     // одна з адрес у файлі зламана
     expect(bulk?.errors).toBe(1);
+    // номер рядка — як у файлі (заголовок у 4-му рядку, перший студент — 5-й)
+    expect(bulk?.rows.map((r) => r.line)).toEqual([5, 6, 7, 8, 9, 10, 11]);
+    expect(result.warnings).toEqual(['Не зберігаються: Тел.']);
     expect(result.canApply).toBe(false);
     expect((await roster()).length).toBe(before);
   });

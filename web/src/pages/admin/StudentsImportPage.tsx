@@ -1,7 +1,8 @@
 import { FileDown, ScanSearch, UserPlus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { useAssistMode } from '@/api/assist';
+import { useQueryClient } from '@tanstack/react-query';
+import { assistKeys, useAssistMode } from '@/api/assist';
 import { useCatalogOptions } from '@/api/catalog';
 import { isApiError } from '@/api/errors';
 import {
@@ -65,6 +66,7 @@ export default function StudentsImportPage() {
   const aiMode = useAssistMode('STUDENT_LIST_LAYOUT');
   const preview = useRosterPreview();
   const apply = useRosterApply();
+  const queryClient = useQueryClient();
 
   const [enrolledOn, setEnrolledOn] = useState<IsoDate>(todayInKyiv());
   const [orderRef, setOrderRef] = useState('');
@@ -144,6 +146,8 @@ export default function StudentsImportPage() {
         groupId,
         orderRef: orderRef.trim() || null,
       });
+      // режим ШІ міг змінитися, поки сторінка відкрита: речення «ШІ вимкнено» має бути правдою
+      if (result.mappingSource === 'RULES') void queryClient.invalidateQueries({ queryKey: assistKeys.capabilities() });
       const cols = result.mapping.columns;
       setCheck({ preview: result, baseline: cols, columns: cols, checked: signature(cols, groupId, enrolledOn, orderRef) });
     } catch (error) {

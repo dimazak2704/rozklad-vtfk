@@ -75,7 +75,8 @@ export interface RosterMappingDto {
 }
 
 /**
- * Перевірка однієї групи. `groupCode` — з файлу (стовпець `GROUP`) або вибрана група. `group` null — такої групи в
+ * Перевірка однієї групи. `result.rows[].line` — номер рядка у файлі (з 1), щоб людина знайшла його в таблиці.
+ * `groupCode` — з файлу (стовпець `GROUP`) або вибрана група. `group` null — такої групи в
  * довіднику немає; тоді `result` null, а `problem` пояснює українською.
  */
 export interface RosterGroupBulkDto {
