@@ -26,9 +26,9 @@ line (never renumber); an item that moves to another lane keeps its id.
 | SP-14 | Cell comments | 2-1b | `parity/comments.spec.ts` | [x] 2 |
 | SP-15 | «Вивантажити у Sheets» read-only (group XLSX) | 2-7a, 2-1b | `parity/export-sheets.spec.ts` | [x] 2 |
 | SP-16 | Grade from the phone | 2-2 | `parity/phone-grading.spec.ts` | [x] 2 |
-| SP-17 | Semester final formula | 3-1b | `parity/finals.spec.ts` | [ ] |
-| SP-18 | Lock the sheet after the session | 3-1b | `parity/lock.spec.ts` | [ ] |
-| SP-19 | Bring an old Sheets journal in | 3-5b (Later) | `parity/sheets-import.spec.ts` | [ ] |
+| SP-17 | Semester final formula | 3-1b | `parity/finals.spec.ts` | [x] 3 |
+| SP-18 | Lock the sheet after the session | 3-1b | `parity/lock.spec.ts` | [x] 3 |
+| SP-19 | Bring an old Sheets journal in | 3-5b (Later) | `parity/sheets-import.spec.ts` | [x] 3 |
 | SP-20 | The active cell is obvious (frame, row and column lit), double-click edits, the sheet's grade scale guides typing | 1f-2 | `parity/active-cell.spec.ts` | [x] 1f |
 | SP-21 | A cell comment reads like a note: corner mark, shown on hover, focus or long press, with author and time | 1f-2 | `parity/cell-notes.spec.ts` | [x] 1f |
 | SP-22 | Fill a whole column with a colour; the legend says what the colour means | 1f-2 | `parity/column-colour.spec.ts` | [x] 1f |
@@ -41,6 +41,8 @@ Notes:
 - SP-15 is read-only: the per-group XLSX (J-07) opens in Google Sheets with a frozen header, a legend and real
   numbers; there is no live two-way sync.
 - SP-19 is a Later lane (3-5b); in MVP-only mode it stays unticked.
+- Integration 3 (2026-12-13): SP-17…SP-19 green on `desktop` and `phone-390`. SP-02's out-of-scale case types 13:
+  «55» or «99» on a scale where the digit fits is read as a typo and the editor offers 5 or 9 instead (3-1b).
 - SP-20…SP-24 come from the owner's feedback of 2026-11-20 (`OWNER-FEEDBACK-2026-11-20.md`, wave 1f). SP-02's
   out-of-scale case now stops in the editor (the sheet's scale is known to the client) instead of a server refusal.
   SP-14 (editing comments, 2-1b) stays separate from SP-21 (reading them as notes).
