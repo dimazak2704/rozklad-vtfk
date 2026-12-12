@@ -6,6 +6,7 @@ import { useMarkCabinetSeen, useStudentSchedule } from '@/api/student';
 import { paths } from '@/app/routes';
 import { useCurrentProfile } from '@/auth/useCurrentProfile';
 import { useDocumentTitle } from '@/components/public/useDocumentTitle';
+import { StudentHomeSummary } from '@/components/home/StudentHomeSummary';
 import { DayList, DayListSkeleton } from '@/components/schedule/DayList';
 import { EmptyState, PageErrorBanner, PageErrorScope, PageHeader, Skeleton, buttonClass } from '@/components/ui';
 import { isWeekend } from '@/lib/date';
@@ -19,7 +20,7 @@ const TITLE = 'Сьогодні';
  * «Сьогодні» студента: пари своєї групи й підгрупи на сьогодні (у вихідний — на найближчий навчальний день,
  * і сторінка прямо каже, що сьогодні пар немає), з живою лінією «зараз». Дані — з кабінетного розкладу
  * (`/student/me/schedule`, лейн 2-3b): сервер сам лишає пари моєї підгрупи на цю дату й позначає заміни; ті, яких
- * студент ще не бачив, підсвічено. Внизу — підписка на розклад у календарі телефону (ICS).
+ * студент ще не бачив, підсвічено. Під заголовком — підсумок одним реченням (3-6b): пари, пропуски проти порогу. Внизу — підписка на розклад у календарі телефону (ICS).
  */
 export default function TodayPage() {
   const profile = useCurrentProfile();
@@ -95,6 +96,7 @@ export default function TodayPage() {
     <div className="flex flex-col gap-6 lg:gap-8">
       <PageErrorScope queries={[meta, schedule, bells]} className="gap-6 lg:gap-8">
         <PageHeader title={TITLE} size="headline" back={false} meta={studentContext(student)} />
+        <StudentHomeSummary />
         {meta.data && date === null ? (
           <EmptyState align="start" title="Навчальних днів у цьому семестрі більше немає." />
         ) : day ? (

@@ -36,8 +36,8 @@ import ua.vtc.rozklad.core.shared.error.FieldValidationException;
 import ua.vtc.rozklad.core.shared.time.TimeConfig;
 
 /**
- * The admin «Журнали» widget (ROADMAP 3-6b, D-08): how full the college's journals are on a date and over the week
- * ending at it, and which pairs nobody has marked. A pair of today counts as unmarked only once it is over (a pair
+ * The admin «Журнали» widget (ROADMAP 3-6b, D-08): how full the college's journals are on a date and over the seven
+ * days before it, and which pairs nobody has marked. A pair of today counts as unmarked only once it is over (a pair
  * in progress is still being marked); a pair of an earlier date always; a later date has none. Statements: the fill
  * of the day and of the week, the unmarked columns, the bells of the date, and the names of the groups, disciplines
  * and teachers (only when something is listed).
@@ -75,10 +75,12 @@ public class JournalOverviewService {
         if (day.isBefore(today.minusYears(MAX_YEARS)) || day.isAfter(today.plusYears(MAX_YEARS))) {
             throw FieldValidationException.of("date", "Дата має бути не далі як за рік від сьогодні");
         }
-        LocalDate weekFrom = day.minusDays(WEEK_DAYS - 1L);
+        // тиждень — сім днів до дати: пари, що сьогодні ще попереду, не тягнуть відсоток униз
+        LocalDate weekFrom = day.minusDays(WEEK_DAYS);
+        LocalDate weekTo = day.minusDays(1);
         FillDto dayFill = fill(day, day, journal.fillStats(FillScope.college(), day, day));
-        List<FillStats> week = journal.fillStats(FillScope.college(), weekFrom, day);
-        FillDto weekFill = fill(weekFrom, day, week);
+        List<FillStats> week = journal.fillStats(FillScope.college(), weekFrom, weekTo);
+        FillDto weekFill = fill(weekFrom, weekTo, week);
 
         List<PendingAttendance> pending = day.isAfter(today) ? List.of() : journal.pendingAttendanceOn(day);
         Map<Integer, PairTime> bells = new HashMap<>();

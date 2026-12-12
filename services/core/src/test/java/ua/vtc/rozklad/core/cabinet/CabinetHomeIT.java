@@ -226,9 +226,11 @@ class CabinetHomeIT {
         // сьогодні: 1 пара (порожня), 2 пара (порожня, ще йде), 3 пара з пропусками
         assertThat(overview.path("day").path("pairs").asInt()).isEqualTo(3);
         assertThat(overview.path("day").path("filledPairs").asInt()).isEqualTo(1);
-        assertThat(overview.path("week").path("from").asString()).isEqualTo("2026-11-14");
-        assertThat(overview.path("week").path("pairs").asInt()).isEqualTo(6);
-        assertThat(overview.path("week").path("filledPairs").asInt()).isEqualTo(3);
+        // тиждень — 13–19 листопада: четвер 4КІ1 (заповнено) і середа 4КІ2 (одна з двох)
+        assertThat(overview.path("week").path("from").asString()).isEqualTo("2026-11-13");
+        assertThat(overview.path("week").path("to").asString()).isEqualTo("2026-11-19");
+        assertThat(overview.path("week").path("pairs").asInt()).isEqualTo(3);
+        assertThat(overview.path("week").path("filledPairs").asInt()).isEqualTo(2);
         assertThat(overview.path("unmarkedTotal").asInt()).isEqualTo(1);
         JsonNode unmarked = overview.path("unmarked").get(0);
         assertThat(unmarked.path("pair").asInt()).isEqualTo(1);
@@ -236,10 +238,11 @@ class CabinetHomeIT {
         assertThat(unmarked.path("group").path("label").asString()).isEqualTo("4КІ1");
         assertThat(unmarked.path("discipline").path("label").asString()).isEqualTo("СТП");
         assertThat(unmarked.path("teacher").path("label").asString()).isEqualTo("Кренцін М.Д.");
+        // 4КІ1 за тиждень заповнена повністю — її в списку немає
         JsonNode lowest = overview.path("lowestGroups");
-        assertThat(lowest).hasSize(2);
-        assertThat(lowest.get(0).path("group").path("label").asString()).isEqualTo("4КІ1");
-        assertThat(lowest.get(1).path("group").path("label").asString()).isEqualTo("4КІ2");
+        assertThat(lowest).hasSize(1);
+        assertThat(lowest.get(0).path("group").path("label").asString()).isEqualTo("4КІ2");
+        assertThat(lowest.get(0).path("filledPairs").asInt()).isEqualTo(1);
 
         // учора все, що не позначено, — без відмітки; завтра — нічого
         mvc.perform(get("/api/admin/journal/overview").param("date", "2026-11-18").with(TestJwts.admin()))

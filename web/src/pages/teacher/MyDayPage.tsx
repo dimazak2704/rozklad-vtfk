@@ -13,6 +13,7 @@ import { studyWeek, useScheduleParams } from '@/components/public/schedule/sched
 import { semesterWeekOf } from '@/components/public/schedule/schedule-utils';
 import { useDocumentTitle } from '@/components/public/useDocumentTitle';
 import { RollCallEntry } from '@/components/attendance/RollCallEntry';
+import { TeacherHomeSummary } from '@/components/home/TeacherHomeSummary';
 import { MyLessons } from '@/components/teacher/MyLessons';
 import { MyNow } from '@/components/teacher/MyNow';
 import { MyUpcomingChanges } from '@/components/teacher/MyUpcomingChanges';
@@ -37,7 +38,7 @@ const ICS_FILE = 'rozklad-mii.ics';
 const TITLE = <span className="whitespace-nowrap">Мій розклад</span>;
 
 /**
- * Кабінет викладача. Угорі — «зараз» (відлік до дзвінка і що я веду), далі заміни, що чекають відповіді,
+ * Кабінет викладача — його домашня сторінка «Сьогодні». Під заголовком — підсумок дня одним реченням, далі «зараз» (відлік до дзвінка і що я веду), далі заміни, що чекають відповіді,
  * мій день чи тиждень з урахуванням замін, а внизу — мої майбутні заміни й Telegram (коли бот працює).
  * Усе другорядне (календар, друк, публічна сторінка) — у меню «⋯»; одна помилка на сторінку.
  */
@@ -140,6 +141,9 @@ export default function MyDayPage() {
         }
         more={more}
       />
+
+      {/* підсумок дня одним реченням (3-6b): пари, заміни, відмітки, журнал за останній день; для куратора — групи */}
+      <TeacherHomeSummary />
 
       <PageErrorScope queries={[schedule, current, bells, changes, { ...binding, isError: bindingFailed }]} className="gap-8 lg:gap-12">
         {nowReady ? <MyNow teacherId={teacher.id} today={params.today} days={current.data.days} bells={nowSlots} /> : null}

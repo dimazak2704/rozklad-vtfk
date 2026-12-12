@@ -99,7 +99,7 @@ public final class HomeDtos {
      * {@code GET /api/admin/journal/overview?date}: how full the college's journals are (D-08).
      *
      * @param day           the date itself
-     * @param week          the seven days ending at the date
+     * @param week          the seven days before the date (the date's pairs still ahead never lower it)
      * @param unmarkedTotal journal columns of the date's pairs that are over and hold no cell
      * @param unmarked      the first {@value JournalOverviewService#UNMARKED_LIMIT} of them, by pair and group
      * @param lowestGroups  up to {@value JournalOverviewService#GROUP_LIMIT} groups with the lowest fill over the week
