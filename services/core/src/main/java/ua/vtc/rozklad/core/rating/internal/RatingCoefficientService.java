@@ -174,11 +174,12 @@ public class RatingCoefficientService {
             journal.gradebooksOfGroup(group.id(), semesterId).stream().map(GradebookRef::disciplineId)
                     .forEach(taught::add);
         }
-        Optional<Semester> previous = previous(cohort);
-        Map<UUID, BigDecimal> previousValues = previous.map(semester -> coefficients
-                        .findBySemesterIdAndSpecialtyIdAndCourse(semester.getId(), cohort.specialty().getId(),
-                                cohort.course())
-                        .stream().collect(Collectors.toMap(RatingCoefficient::getDisciplineId,
+        Map<UUID, List<RatingCoefficient>> bySemester = coefficients.otherSemesters(semesterId,
+                cohort.specialty().getId(), cohort.course()).stream()
+                .collect(Collectors.groupingBy(RatingCoefficient::getSemesterId));
+        Optional<Semester> previous = previous(cohort, bySemester.keySet());
+        Map<UUID, BigDecimal> previousValues = previous.map(semester -> bySemester.get(semester.getId()).stream()
+                        .collect(Collectors.toMap(RatingCoefficient::getDisciplineId,
                                 RatingCoefficient::getCoefficient)))
                 .orElse(Map.of());
         Map<UUID, RatingCoefficient> byDiscipline = stored.stream()
@@ -199,9 +200,7 @@ public class RatingCoefficientService {
     }
 
     /** The latest semester before the cohort's with any stored coefficient of the same specialty and course. */
-    private Optional<Semester> previous(Cohort cohort) {
-        List<UUID> others = coefficients.otherSemesters(cohort.semester().getId(), cohort.specialty().getId(),
-                cohort.course());
+    private Optional<Semester> previous(Cohort cohort, Set<UUID> others) {
         if (others.isEmpty()) {
             return Optional.empty();
         }

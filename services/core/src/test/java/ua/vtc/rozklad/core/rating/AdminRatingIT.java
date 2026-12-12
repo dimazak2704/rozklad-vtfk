@@ -363,8 +363,8 @@ class AdminRatingIT {
         assertThat(StatementCounter.count(() -> ratingQueries.scheme())).isEqualTo(1);
         assertThat(StatementCounter.count(() -> ratingQueries.coefficient(semester.getId(), specialty, 4)))
                 .isEqualTo(1);
-        // semester, specialty, groups, stored rows, one gradebook list per group (2), other semesters, their
-        // semesters, previous values, discipline names
+        // semester, specialty, groups with their subgroups (2), stored rows, one gradebook list per group (2), the
+        // rows of other semesters, those semesters, discipline names
         assertThat(StatementCounter.count(() -> coefficientService.list(semester.getId(), specialty, 4)))
                 .isLessThanOrEqualTo(10);
     }

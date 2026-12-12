@@ -19,9 +19,9 @@ public interface RatingCoefficientRepository extends JpaRepository<RatingCoeffic
             order by c.id""")
     List<RatingCoefficient> findCohortForUpdate(UUID semesterId, UUID specialtyId, int course);
 
-    /** Other semesters that have coefficients for the specialty and course («copy previous»). */
+    /** The coefficients of the specialty and course in every other semester («copy previous»). */
     @Query("""
-            select distinct c.semesterId from RatingCoefficient c
+            select c from RatingCoefficient c
             where c.specialtyId = :specialtyId and c.course = :course and c.semesterId <> :semesterId""")
-    List<UUID> otherSemesters(UUID semesterId, UUID specialtyId, int course);
+    List<RatingCoefficient> otherSemesters(UUID semesterId, UUID specialtyId, int course);
 }
