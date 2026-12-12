@@ -50,8 +50,8 @@ import ua.vtc.rozklad.notification.text.WebLinks;
 @Service
 public class StudentSubstitutions {
 
-    static final String INBOX_LINK = "/s/today";
-    static final String TELEGRAM_LINK = "/s/today?from=tg";
+    static final String INBOX_LINK = "/s";
+    static final String TELEGRAM_LINK = "/s?from=tg";
 
     private static final Logger log = LoggerFactory.getLogger(StudentSubstitutions.class);
     private static final NotificationKind KIND = NotificationKind.STUDENT_SUBSTITUTION;
