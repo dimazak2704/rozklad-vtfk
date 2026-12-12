@@ -113,10 +113,18 @@ final class StudentControlPeriodView {
                 skipped, excluded);
     }
 
-    /** The latest of the values (by end date and number) that has a value; {@code null} without one. */
-    static BigDecimal latestValue(Collection<StudentControlPeriod> values) {
-        return values.stream().filter(value -> value.value() != null)
-                .max(ORDER).map(StudentControlPeriod::value).orElse(null);
+    /**
+     * The value of the latest КП that has one: {@code ordered} is sorted by {@link #ORDER} and, among КП ending the
+     * same day with the same number, in grid order, so the last one with a value wins (as {@link GradeAverages}
+     * takes the КП cell with the latest date, then position). {@code null} without one.
+     */
+    static BigDecimal latestValue(List<StudentControlPeriod> ordered) {
+        for (int i = ordered.size() - 1; i >= 0; i--) {
+            if (ordered.get(i).value() != null) {
+                return ordered.get(i).value();
+            }
+        }
+        return null;
     }
 
     /** КП order: by the period's end, then the number. */
