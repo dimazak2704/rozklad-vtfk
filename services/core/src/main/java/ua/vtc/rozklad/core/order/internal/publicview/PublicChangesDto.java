@@ -15,6 +15,9 @@ import ua.vtc.rozklad.contracts.Parity;
  * {@code ChangeView.orderNumber} (the order or amendment the row is printed in) and {@code studyDay}
  * ({@code false} on weekends, holidays of the whole college and outside every semester — the regular
  * timetable does not run that day, so «no order yet» does not mean «classes as usual»).
+ * {@code publishedFrom}/{@code publishedUntil} (additive): the earliest and the latest date that has a
+ * published order (any semester), {@code null} when nothing is published; the site's calendar offers
+ * no day outside them, since no changes can be shown there.
  */
 public record PublicChangesDto(
         LocalDate date,
@@ -23,7 +26,9 @@ public record PublicChangesDto(
         String weekdayLabel,
         PublishedOrder order,
         List<PublishedOrder> amendments,
-        List<GroupChanges> groups) {
+        List<GroupChanges> groups,
+        LocalDate publishedFrom,
+        LocalDate publishedUntil) {
 
     /**
      * {@code imported} (additive): a paper order imported as text; it has no DOCX/PDF/PNG and
@@ -42,9 +47,13 @@ public record PublicChangesDto(
     public record ChangeGroup(UUID id, String code, int course) {
     }
 
-    /** {@code ChangeView} of CONTRACTS.md §1. */
+    /**
+     * {@code ChangeView} of CONTRACTS.md §1. For a {@code ROOM_CHANGE} row of one change (additive)
+     * {@code from} names the scheduled lesson, which the order does not print, and
+     * {@code previousRoom} is the room it had; both stay {@code null} on imported paper rows.
+     */
     public record ChangeView(String pairLabel, OrderRowType rowType, Side from, String reasonText, Side to,
-                             String room, String subgroupNote, Integer orderNumber) {
+                             String room, String subgroupNote, Integer orderNumber, String previousRoom) {
     }
 
     public record Side(String discipline, String teacher) {

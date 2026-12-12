@@ -11,7 +11,8 @@ import { buildTabs, profilePath, type TabItem, type TabLayout } from './tab-mode
 const TAB = cn(
   'group/tab flex min-w-0 flex-1 flex-col items-center justify-center gap-1 pt-1 pb-1.5 outline-none',
   'transition-colors duration-150 active:bg-active',
-  'focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-focus',
+  // outline-none у Tailwind v4 обнуляє і стиль рамки: без outline-solid кільце фокуса не видно
+  'focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[-4px] focus-visible:outline-focus',
 );
 
 function TabFace({ item, active }: { item: Pick<TabItem, 'icon' | 'label'>; active: boolean }) {

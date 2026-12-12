@@ -206,4 +206,33 @@ class OrderDocxParserTest {
             return out.toByteArray();
         }
     }
+
+    @Test
+    void theSignatureLineIsSplitAtTheFirstSeparatorAfterTheDirector() {
+        var tabs = OrderDocxParser.signatureOf("Заступник директора з НР\t\t\tМикола ПОЛІЩУК");
+        assertThat(tabs.position()).isEqualTo("Заступник директора з НР");
+        assertThat(tabs.name()).isEqualTo("Микола ПОЛІЩУК");
+
+        var spaces = OrderDocxParser.signatureOf("В.о. директора коледжу    Іван ПЕТРЕНКО");
+        assertThat(spaces.position()).isEqualTo("В.о. директора коледжу");
+        assertThat(spaces.name()).isEqualTo("Іван ПЕТРЕНКО");
+
+        assertThat(OrderDocxParser.signatureOf("В.о. директора коледжу Іван ПЕТРЕНКО")).as("one space only").isNull();
+        // as the regular expression it replaced: the word is matched in lower case only
+        assertThat(OrderDocxParser.signatureOf("Директор коледжу    Іван ПЕТРЕНКО")).as("capitalised").isNull();
+        assertThat(OrderDocxParser.signatureOf("Голова комісії\t\tІван ПЕТРЕНКО")).as("no director").isNull();
+        assertThat(OrderDocxParser.signatureOf("заступник директора    ")).as("no name").isNull();
+        assertThat(OrderDocxParser.signatureOf("заступник директора\t\tІван\u2028ПЕТРЕНКО")).as("a line break").isNull();
+    }
+
+    /** The regular expression this replaced spun for days on such a line and hung an import worker. */
+    @Test
+    @org.junit.jupiter.api.Timeout(5)
+    void aCraftedSignatureLineIsRejectedInLinearTime() {
+        String crafted = "директор" + " ".repeat(200_000) + "a\u2028b";
+
+        assertThat(OrderDocxParser.signatureOf(crafted)).isNull();
+        assertThat(OrderDocxParser.signatureOf("директор" + " ".repeat(200_000) + "Іван ПЕТРЕНКО").name())
+                .isEqualTo("Іван ПЕТРЕНКО");
+    }
 }

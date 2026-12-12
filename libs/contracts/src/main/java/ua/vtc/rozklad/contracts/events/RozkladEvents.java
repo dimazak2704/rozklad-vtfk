@@ -30,6 +30,7 @@ public final class RozkladEvents {
     public static final String SUBSTITUTION_TEACHER_REPLIED = "substitution.teacher-replied";
     public static final String SUBSTITUTION_DETAILS_CHANGED = "substitution.details-changed";
     public static final String ABSENCE_REPORTED = "absence.reported";
+    public static final String ABSENCE_CANCELLED = "absence.cancelled";
     public static final String ORDER_PUBLISHED = "order.published";
 
     private static final Map<Class<? extends RozkladEvent>, String> ROUTING_KEYS = Map.ofEntries(
@@ -44,6 +45,7 @@ public final class RozkladEvents {
             Map.entry(SubstitutionTeacherReplied.class, SUBSTITUTION_TEACHER_REPLIED),
             Map.entry(SubstitutionDetailsChanged.class, SUBSTITUTION_DETAILS_CHANGED),
             Map.entry(AbsenceReported.class, ABSENCE_REPORTED),
+            Map.entry(AbsenceCancelled.class, ABSENCE_CANCELLED),
             Map.entry(OrderPublished.class, ORDER_PUBLISHED));
 
     private static final Map<String, Class<? extends RozkladEvent>> TYPES = ROUTING_KEYS.entrySet().stream()
@@ -87,7 +89,8 @@ public final class RozkladEvents {
                 CORE_SCHEDULER_RESULTS, List.of(GENERATION_PROGRESS, GENERATION_COMPLETED),
                 NOTIFICATION_EVENTS, List.of(TIMETABLE_VERSION_PUBLISHED, SCHEDULE_CHANGED,
                         SUBSTITUTION_CONFIRMATION_REQUESTED, SUBSTITUTION_STATUS_CHANGED, SUBSTITUTION_TEACHER_REPLIED,
-                        SUBSTITUTION_DETAILS_CHANGED, ABSENCE_REPORTED, ORDER_PUBLISHED, GENERATION_COMPLETED));
+                        SUBSTITUTION_DETAILS_CHANGED, ABSENCE_REPORTED, ABSENCE_CANCELLED, ORDER_PUBLISHED,
+                        GENERATION_COMPLETED));
 
         private Queues() {
         }

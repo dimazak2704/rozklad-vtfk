@@ -28,9 +28,13 @@ public class BotStatus {
     }
 
     public Status status() {
+        if (!telegram.switchedOn()) {
+            return new Status(telegram.botUsername(), telegram.botLink(), telegram.mode(), false,
+                    "Бот вимкнено (TELEGRAM_ENABLED): сповіщення надходять листами й у кабінет.", false);
+        }
         if (!telegram.enabled()) {
             return new Status(telegram.botUsername(), telegram.botLink(), telegram.mode(), false,
-                    "Бот вимкнено: не задано TELEGRAM_BOT_TOKEN.");
+                    "Бот вимкнено: не задано TELEGRAM_BOT_TOKEN.", false);
         }
         Check check = check();
         String username = check.identity() != null && check.identity().username() != null
@@ -44,7 +48,7 @@ public class BotStatus {
                     ? "Бот не отримує повідомлень: long polling не запущено."
                     : "Бот не отримує повідомлень: вебхук не зареєстровано (TELEGRAM_WEBHOOK_URL/SECRET).";
         }
-        return new Status(username, "https://t.me/" + username, telegram.mode(), problem == null, problem);
+        return new Status(username, "https://t.me/" + username, telegram.mode(), problem == null, problem, true);
     }
 
     private Check check() {
@@ -63,9 +67,13 @@ public class BotStatus {
         return fresh;
     }
 
-    /** {@code {username, link, mode, connected}} of the contract plus {@code problem} when not connected. */
+    /**
+     * {@code {username, link, mode, connected}} of the contract plus {@code problem} when not connected and
+     * {@code enabled}: the bot is switched on and has a token (false in the coursework: then nobody should be
+     * alarmed that it is not connected).
+     */
     public record Status(String username, String link, TelegramProperties.Mode mode, boolean connected,
-                         String problem) {
+                         String problem, boolean enabled) {
     }
 
     private record Check(BotIdentity identity, String error, Instant at) {

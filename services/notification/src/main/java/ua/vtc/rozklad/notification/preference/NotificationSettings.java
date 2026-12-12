@@ -64,7 +64,7 @@ public class NotificationSettings {
         }
         Set<NotificationAudience> audiences = NotificationAudience.forRoles(tokenRoles);
         Change change = new Change(update.telegramEnabled(), update.emailEnabled(), quietHours(update.quietHours()),
-                kinds(update.kinds(), audiences));
+                kinds(update.kinds(), audiences, preferences.telegram()));
         NotificationPreference saved;
         try {
             saved = preferences.updateRevision(accountId, change, update.version());
@@ -77,7 +77,7 @@ public class NotificationSettings {
     }
 
     private static Map<NotificationKind, KindChange> kinds(Map<String, KindUpdate> requested,
-                                                           Set<NotificationAudience> audiences) {
+                                                           Set<NotificationAudience> audiences, boolean telegram) {
         Map<NotificationKind, KindChange> changes = new LinkedHashMap<>();
         if (requested == null) {
             return changes;
@@ -86,7 +86,7 @@ public class NotificationSettings {
             String field = "kinds." + entry.getKey();
             NotificationKind kind = NotificationKind.parse(entry.getKey())
                     .orElseThrow(() -> new FieldValidationException(field, "Невідомий вид сповіщень."));
-            if (!kind.listed() || !audiences.contains(kind.audience())) {
+            if (!kind.listed(telegram) || !audiences.contains(kind.audience())) {
                 throw new BusinessRuleException(KIND_NOT_ALLOWED,
                         "Цей вид сповіщень не можна змінити для вашого облікового запису: " + kind.label() + ".");
             }
@@ -167,8 +167,9 @@ public class NotificationSettings {
     }
 
     private View view(NotificationPreference preference, Set<NotificationAudience> audiences) {
+        boolean telegramInstance = preferences.telegram();
         List<NotificationKind> kinds = Arrays.stream(NotificationKind.values())
-                .filter(kind -> kind.listed() && audiences.contains(kind.audience()))
+                .filter(kind -> kind.listed(telegramInstance) && audiences.contains(kind.audience()))
                 .toList();
         List<ChannelSetting> channels = Arrays.stream(Channel.values())
                 .filter(channel -> kinds.stream().anyMatch(kind -> kind.rule(channel).used()))
@@ -179,7 +180,7 @@ public class NotificationSettings {
                 .map(kind -> new KindSetting(kind, Arrays.stream(Channel.values())
                         .filter(channel -> kind.rule(channel).used())
                         .map(channel -> new KindChannel(channel, preference.chosen(kind, channel),
-                                kind.rule(channel).defaultOn(), kind.rule(channel).switchable()))
+                                kind.rule(channel, telegramInstance).defaultOn(), kind.rule(channel).switchable()))
                         .toList(), preference.digestMode(kind)))
                 .toList());
     }

@@ -7,6 +7,7 @@ import { apiPath } from '@/mocks/kit';
 import { server } from '@/mocks/server';
 import { renderWithProviders } from '@/test/render';
 import { ApplyPanel } from './ApplyPanel';
+import { JobReview } from './JobReview';
 import { blockingReason, creates } from './decisions';
 import { LoadOptionsPanel } from './LoadOptionsPanel';
 import { MappingPanel } from './MappingPanel';
@@ -178,6 +179,26 @@ describe('панель застосування після невдалого р
     expect(screen.getByText(/Файл зображення пошкоджений/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Завантажити файл ще раз' })).toHaveAttribute('href', '/admin/import');
     expect(screen.queryByRole('button', { name: 'Спробувати ще раз' })).not.toBeInTheDocument();
+  });
+});
+
+describe('сторінка невдало розібраного файлу', () => {
+  it('не каже «Зауважень немає.» над помилкою: причина — лише в панелі', async () => {
+    const failed = job({
+      id: 'job-failed',
+      kind: 'ACADEMIC_CALENDAR_XLSX',
+      fileName: 'calendar.xlsx',
+      fileType: 'XLSX',
+      status: 'FAILED',
+      summary: { recognized: 0, unknown: 0, conflicts: 0, warnings: 0 },
+      error: '2026-2027!I6: перший тиждень графіка (31–6) не припадає на понеділок–неділю біля 1 вересня 2026 р.',
+      canApply: false,
+    });
+    server.use(http.get(apiPath('/import/jobs/:id'), () => HttpResponse.json(failed)));
+    renderWithProviders(<JobReview jobId="job-failed" />);
+
+    expect(await screen.findByText(/перший тиждень графіка/)).toBeInTheDocument();
+    expect(screen.queryByText('Зауважень немає.')).not.toBeInTheDocument();
   });
 });
 

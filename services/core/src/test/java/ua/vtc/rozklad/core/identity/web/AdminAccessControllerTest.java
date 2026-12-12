@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.core.identity.web;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
@@ -142,6 +143,26 @@ class AdminAccessControllerTest {
                 .andExpect(jsonPath("$.url").value("http://localhost:5180/password/abc"))
                 .andExpect(jsonPath("$.expiresAt").value("2026-11-19T10:00:00Z"));
         verify(access).unbindGoogle(ACCOUNT, "admin");
+    }
+
+    @Test
+    void updateValidatesTheEmailAndPassesItOn() throws Exception {
+        String tooLong = "a".repeat(64) + "@" + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(63)
+                + ".vtc.vn.ua";
+        for (String email : new String[] {"not-an-address", tooLong}) {
+            mockMvc.perform(patch("/api/admin/access/{id}", ACCOUNT).with(TestJwts.admin())
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"" + email + "\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[?(@.field == 'email')]").exists());
+        }
+        verifyNoInteractions(access);
+
+        given(access.update(eq(ACCOUNT), any(), eq("admin"))).willReturn(GRANTED);
+        mockMvc.perform(patch("/api/admin/access/{id}", ACCOUNT).with(TestJwts.admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"krentsin@vtc.vn.ua\"}"))
+                .andExpect(status().isOk());
+        verify(access).update(eq(ACCOUNT), argThat(request -> "krentsin@vtc.vn.ua".equals(request.email())
+                && request.roles() == null), eq("admin"));
     }
 
     @Test

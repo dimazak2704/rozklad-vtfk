@@ -45,6 +45,23 @@ export function forgetEndedSession(error: unknown, manager: Pick<UserManager, 'r
 
 userManager.events.addSilentRenewError((error) => forgetEndedSession(error));
 
+const discoveries = new WeakMap<object, Promise<void>>();
+
+/**
+ * Опис сервісу входу (`/auth/.well-known/openid-configuration`) наперед. Перед переходом на вхід UserManager
+ * читає його з мережі, а вже прочитаний бере з памʼяті, тож запит наперед (людина навела на «Увійти») знімає
+ * одне коло до сервера з кліку. Паралельні виклики чекають той самий запит; збій не запамʼятовуємо.
+ */
+export function warmSignIn(manager: Pick<UserManager, 'metadataService'> = userManager): Promise<void> {
+  let pending = discoveries.get(manager);
+  if (!pending) {
+    pending = manager.metadataService.getMetadata().then(() => undefined);
+    discoveries.set(manager, pending);
+    pending.catch(() => discoveries.delete(manager));
+  }
+  return pending;
+}
+
 /** Скільки секунд до кінця дії токена вже варто оновити його заздалегідь. */
 export const RENEW_BEFORE_SECONDS = 30;
 

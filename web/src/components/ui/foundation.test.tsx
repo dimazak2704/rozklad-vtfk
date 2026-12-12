@@ -1,5 +1,6 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import { renderWithProviders } from '@/test/render';
@@ -179,6 +180,20 @@ describe('DataTable на телефоні', () => {
     expect(open).toHaveBeenCalledWith({ id: '1', name: 'КМ', hours: 4 });
   });
 
+  it('стан праворуч не ширший за половину рядка: довга дія переноситься, а підпис лишається читабельним', () => {
+    renderWithProviders(
+      <DataTable
+        caption="Навантаження"
+        columns={columns}
+        rows={[{ id: '1', name: 'КМ', hours: 4 }]}
+        getRowId={(row) => row.id}
+        mobileRow={(row) => ({ title: row.name, caption: '58 з 64 год · перевищить на 4 год', status: 'Зняти 2 пари після 3 грудня' })}
+      />,
+    );
+    const list = screen.getByRole('list', { name: 'Навантаження' });
+    expect(within(list).getByText('Зняти 2 пари після 3 грудня')).toHaveClass('max-w-[45%]', 'shrink-0', 'text-end');
+  });
+
   it('без стосу підписів немає (сітки, де важливі стовпці)', () => {
     renderWithProviders(
       <DataTable
@@ -212,6 +227,53 @@ describe('Drawer', () => {
     );
     await user.click(await screen.findByRole('button', { name: 'Закрити' }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  function LessonWithSheet({ onOpenAutoFocus }: { onOpenAutoFocus?: (event: Event) => void }) {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          Заміна СПЗ
+        </button>
+        <button type="button">ЕДБЖ</button>
+        <Drawer open={open} onOpenChange={setOpen}>
+          <DrawerContent title="Подробиці пари" onOpenAutoFocus={onOpenAutoFocus}>
+            <button type="button" data-target>
+              Відкрити розклад
+            </button>
+          </DrawerContent>
+        </Drawer>
+      </>
+    );
+  }
+
+  it('забирає фокус у шторку й тримає його там: Tab не йде на сторінку під затемненням', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LessonWithSheet />);
+    const trigger = screen.getByRole('button', { name: 'Заміна СПЗ' });
+    trigger.focus();
+    await user.keyboard('{Enter}');
+
+    const sheet = await screen.findByRole('dialog', { name: 'Подробиці пари' });
+    await waitFor(() => expect(sheet).toContainElement(document.activeElement as HTMLElement));
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    expect(sheet).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('лишає фокус там, куди його поставив власний обробник відкриття', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <LessonWithSheet
+        onOpenAutoFocus={(event) => {
+          (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-target]')?.focus();
+        }}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Заміна СПЗ' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Відкрити розклад' })).toHaveFocus());
   });
 
   it('на телефоні бічна шторка виїжджає знизу з «ручкою»', async () => {

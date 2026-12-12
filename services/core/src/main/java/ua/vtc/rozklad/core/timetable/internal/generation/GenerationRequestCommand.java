@@ -13,13 +13,22 @@ import ua.vtc.rozklad.contracts.events.GenerationWeights;
  * @param timeLimitSeconds the old fixed limit; {@code null} = auto mode (the scheduler stops when the timetable stops
  *                         getting better)
  * @param weights          soft constraint weights, {@code null} = defaults
+ * @param fromScratch      the scope is built from the load alone: no base version, no warm start, no base pins; groups
+ *                         outside the scope still stay as in the published version. Requires {@code baseVersionId == null}
  */
 public record GenerationRequestCommand(UUID semesterId, List<UUID> groupIds, List<Integer> courses,
-                                       UUID baseVersionId, Integer timeLimitSeconds, GenerationWeights weights) {
+                                       UUID baseVersionId, Integer timeLimitSeconds, GenerationWeights weights,
+                                       boolean fromScratch) {
 
     public GenerationRequestCommand {
         Objects.requireNonNull(semesterId, "semesterId");
         groupIds = groupIds == null ? List.of() : List.copyOf(groupIds);
         courses = courses == null ? List.of() : List.copyOf(courses);
+    }
+
+    /** A request with a base version (given or the published one). */
+    public GenerationRequestCommand(UUID semesterId, List<UUID> groupIds, List<Integer> courses,
+                                    UUID baseVersionId, Integer timeLimitSeconds, GenerationWeights weights) {
+        this(semesterId, groupIds, courses, baseVersionId, timeLimitSeconds, weights, false);
     }
 }

@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.notification.config.StandClock;
 import ua.vtc.rozklad.notification.email.EmailKind;
+import ua.vtc.rozklad.notification.email.EmailKinds;
 import ua.vtc.rozklad.notification.preference.NotificationPreference.Change;
 
 /** Per-account notification settings: only deviations from {@link NotificationKind}'s defaults are stored. */
@@ -19,17 +20,25 @@ import ua.vtc.rozklad.notification.preference.NotificationPreference.Change;
 public class NotificationPreferences {
 
     private final NotificationPreferenceRepository repository;
+    private final EmailKinds kinds;
     private final Clock clock;
 
-    public NotificationPreferences(NotificationPreferenceRepository repository, Clock clock) {
+    public NotificationPreferences(NotificationPreferenceRepository repository, EmailKinds kinds, Clock clock) {
         this.repository = repository;
+        this.kinds = kinds;
         this.clock = StandClock.real(clock);
+    }
+
+    /** Whether the bot runs on this instance: the e-mail defaults and listed kinds depend on it. */
+    public boolean telegram() {
+        return kinds.telegram();
     }
 
     /** The account's settings (one statement), the defaults when it never saved any. */
     @Transactional(readOnly = true)
     public NotificationPreference of(UUID accountId) {
-        return repository.findById(accountId).orElseGet(() -> NotificationPreference.defaults(accountId));
+        return repository.findById(accountId).orElseGet(() -> NotificationPreference.defaults(accountId))
+                .forTelegram(kinds.telegram());
     }
 
     @Transactional(readOnly = true)
@@ -37,7 +46,7 @@ public class NotificationPreferences {
         Map<UUID, NotificationPreference> stored = repository.findByAccountIdIn(accountIds).stream()
                 .collect(Collectors.toMap(NotificationPreference::getAccountId, Function.identity()));
         return accountIds.stream().distinct().collect(Collectors.toMap(Function.identity(),
-                id -> stored.getOrDefault(id, NotificationPreference.defaults(id))));
+                id -> stored.getOrDefault(id, NotificationPreference.defaults(id)).forTelegram(kinds.telegram())));
     }
 
     /**
@@ -46,7 +55,7 @@ public class NotificationPreferences {
      */
     @Transactional(readOnly = true)
     public boolean mightWantEmail(EmailKind kind) {
-        return kind.defaultOn() || !kind.switchable() || repository.anyoneWantsEmail(kind.name());
+        return kinds.defaultOn(kind) || !kind.switchable() || repository.anyoneWantsEmail(kind.name());
     }
 
     /**
@@ -73,7 +82,8 @@ public class NotificationPreferences {
 
     private NotificationPreference save(UUID accountId, Change change, Predicate<NotificationPreference> current) {
         NotificationPreference preference = repository.findById(accountId)
-                .orElseGet(() -> new NotificationPreference(accountId, clock.instant()));
+                .orElseGet(() -> new NotificationPreference(accountId, clock.instant()))
+                .forTelegram(kinds.telegram());
         if (!current.test(preference)) {
             throw new OptimisticLockingFailureException("Notification settings of " + accountId + " changed");
         }

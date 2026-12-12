@@ -449,6 +449,11 @@ takes the next free number of **its module's** range and states it in the handof
 Same-module, same-wave pairs are disjoint (for example 1-1a V2_205 and 1-9 V2_207 in wave 1; 3-1a V2_208–V2_209
 alone in wave 3).
 
+Develop merged into `diploma` on 12.12.2026 (releases 1.21–1.22.1) brought core `V1_811__ukrainian_collation`,
+`V1_812__ukrainian_natural_collation` (identity/settings range; `V1_810` was already shared), auth
+`V1_105__login_attempt_lookup` and notification `V10__email_notice_except_account`: all in develop's own ranges, none
+in a diploma range above. On an existing diploma stand they apply out of order.
+
 ## 7. Feature catalogue (stable ids)
 
 Tier: core = must for the defence, strong = should, nice = if time remains. MVP = in the defence cut (§8).

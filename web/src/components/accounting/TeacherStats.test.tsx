@@ -37,4 +37,25 @@ describe('облік годин: заміни викладачів', () => {
     fireEvent.focus(link);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Розклад викладача');
   });
+
+  it('підпис каже, що рахуються й підтверджені заміни без розпорядження (як у core), а не лише опубліковані', () => {
+    server.use(http.get(apiPath('/admin/accounting/teachers'), () => HttpResponse.json([])));
+    renderWithProviders(<TeacherStats month="2026-11" currentMonth="2026-11" onMonthChange={() => undefined} />);
+    expect(screen.getByText('Усі підтверджені заміни місяця, зокрема ще без розпорядження')).toBeInTheDocument();
+    expect(screen.queryByText(/За опублікованими розпорядженнями/)).not.toBeInTheDocument();
+  });
+
+  it('на телефоні — рядок списку: імʼя й одне речення без смуги', async () => {
+    const row = {
+      teacher: { id: 't-stats', shortName: 'Стахова О.А.', displayName: 'Стахова' },
+      substitutionsCount: 2,
+      substitutionsHours: 4,
+      missedCount: 1,
+    };
+    server.use(http.get(apiPath('/admin/accounting/teachers'), () => HttpResponse.json([row])));
+    renderWithProviders(<TeacherStats month="2026-11" currentMonth="2026-11" onMonthChange={() => undefined} />);
+    const list = await screen.findByRole('list', { name: /Заміни викладачів/ });
+    expect(within(list).getByRole('link', { name: `Стахова О.${NB}А.` })).toHaveAttribute('href', '/t/t-stats');
+    expect(list).toHaveTextContent('2 заміни · 4 год · пропустив 1 пару');
+  });
 });

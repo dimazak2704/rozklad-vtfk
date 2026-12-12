@@ -21,6 +21,7 @@ import ua.vtc.rozklad.contracts.AbsenceSource;
 import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.contracts.ChangeStatus;
 import ua.vtc.rozklad.contracts.ConfirmationDecision;
+import ua.vtc.rozklad.contracts.events.AbsenceCancelled;
 import ua.vtc.rozklad.contracts.events.AbsenceReported;
 import ua.vtc.rozklad.contracts.events.RozkladEvents;
 import ua.vtc.rozklad.core.accounting.AccountingStatus;
@@ -259,11 +260,54 @@ class SubstitutionFlowIT {
         ChangeDto change = changeCommands.create(new CreateChangeRequest(ChangeKind.CANCEL, MONDAY, 2, null,
                 ki41.getId(), null, stpLesson.getId(), null, null, null, null, ReasonCode.ABSENT, null, absence.id()),
                 "admin");
+        EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ABSENCE_CANCELLED);
 
         absences.cancel(absence.id(), "admin");
 
         assertThat(changes.findById(change.id()).orElseThrow().getStatus()).isEqualTo(ChangeStatus.CANCELLED);
         assertThat(overview.summarize(MONDAY).absences()).isZero();
+        assertThat(probe.await(AbsenceCancelled.class, event -> event.absenceId().equals(absence.id()), 1, WAIT))
+                .singleElement().satisfies(event -> {
+                    assertThat(event.cancelledBy()).isEqualTo(AbsenceSource.ADMIN);
+                    assertThat(event.teacherName()).isEqualTo("Кренцін М.Д.");
+                    assertThat(event.pairs()).containsExactly(2);
+                });
+
+        // повторне скасування нічого не змінює і нікого не сповіщає
+        absences.cancel(absence.id(), "admin");
+
+        assertThat(probe.await(AbsenceCancelled.class, event -> event.absenceId().equals(absence.id()), 1,
+                Duration.ofSeconds(2))).isEmpty();
+    }
+
+    /**
+     * The dispatchers' letter skips the actor only for his own absence: a dispatcher who enters someone else's
+     * absence is not named, one who enters his own is.
+     */
+    @Test
+    void absenceEventsNameTheDispatcherOnlyForHisOwnAbsence() {
+        UUID dispatcher = UUID.randomUUID();
+        Teacher zavuch = fixture.teacher("Завуч З.З.", "Завуч", dispatcher, null);
+        EventProbe reported = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ABSENCE_REPORTED);
+        EventProbe cancelled = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ABSENCE_CANCELLED);
+
+        // чужа відсутність: диспетчер у подіях не названий, тож лист отримає і він
+        AbsenceDto other = absences.report(krentsin.getId(), new AbsenceRequests.AbsenceData(MONDAY, MONDAY,
+                List.of(2), AbsenceReasonCategory.SICK_LEAVE, null), AbsenceSource.ADMIN, "admin", dispatcher);
+        absences.cancel(other.id(), "admin", dispatcher);
+        // власна відсутність диспетчера-викладача: названий його обліковий запис
+        AbsenceDto own = absences.report(zavuch.getId(), new AbsenceRequests.AbsenceData(MONDAY, MONDAY,
+                null, AbsenceReasonCategory.SICK_LEAVE, null), AbsenceSource.ADMIN, "admin", dispatcher);
+        absences.cancel(own.id(), "admin", dispatcher);
+
+        assertThat(reported.await(AbsenceReported.class, event -> event.absenceId().equals(other.id()), 1, WAIT))
+                .singleElement().satisfies(event -> assertThat(event.actorAccountId()).isNull());
+        assertThat(cancelled.await(AbsenceCancelled.class, event -> event.absenceId().equals(other.id()), 1, WAIT))
+                .singleElement().satisfies(event -> assertThat(event.actorAccountId()).isNull());
+        assertThat(reported.await(AbsenceReported.class, event -> event.absenceId().equals(own.id()), 1, WAIT))
+                .singleElement().satisfies(event -> assertThat(event.actorAccountId()).isEqualTo(dispatcher));
+        assertThat(cancelled.await(AbsenceCancelled.class, event -> event.absenceId().equals(own.id()), 1, WAIT))
+                .singleElement().satisfies(event -> assertThat(event.actorAccountId()).isEqualTo(dispatcher));
     }
 
     @Test

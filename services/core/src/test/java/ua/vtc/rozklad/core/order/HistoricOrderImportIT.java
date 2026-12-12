@@ -264,6 +264,24 @@ class HistoricOrderImportIT {
                 .andExpect(status().isOk());
     }
 
+    /** The archive search finds an order by a group code typed in Latin, by a discipline and by a teacher. */
+    @Test
+    void archiveSearchFindsTheOrderByGroupDisciplineAndTeacher() throws Exception {
+        importOrder(ORDER_35).andExpect(status().isOk());
+
+        for (String q : new String[] {"35", "1КІ2", "1ki2", "ІКІ2", "1ki", "Ін. мова", "ін.мова", "прокоп"}) {
+            mvc.perform(get("/api/admin/orders").param("q", q).with(TestJwts.admin()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.total").value(1))
+                    .andExpect(jsonPath("$.items[0].number").value(35));
+        }
+        for (String q : new String[] {"36", "Шевченко", "1ki3", "Матем.", "Ів", "Ік", "Іоп"}) {
+            mvc.perform(get("/api/admin/orders").param("q", q).with(TestJwts.admin()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.total").value(0));
+        }
+    }
+
     private ResultActions importOrder(String body) throws Exception {
         return mvc.perform(post("/api/admin/import/changes").with(TestJwts.importerService())
                 .contentType(MediaType.APPLICATION_JSON).content(body));

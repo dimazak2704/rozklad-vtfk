@@ -16,15 +16,15 @@ PC (Windows 11 + Git Bash + Docker Desktop); the server setup is in `docs/DEPLOY
 | core | 8081 | heap 512 MB, limit 900 MB | domain, SSE `/api/events/stream`, Swagger `/swagger-ui.html` |
 | scheduler | 8082 | 512 / 900 MB | Timefold |
 | importer | 8083 | 384 / 900 MB | parsers (Apache POI, PDFBox), AI with `ANTHROPIC_API_KEY` |
-| notification | 8084 | 384 / 900 MB | Telegram bot, e-mail (to Mailpit), documents (LibreOffice) |
+| notification | 8084 | 384 / 900 MB | e-mail (to Mailpit), documents (LibreOffice), Telegram bot only with `--telegram` |
 | gateway | **8080** | 256 / 512 MB | the only entry point for clients: `http://localhost:8080/api/...` |
 | web | 8088 | — | nginx with the SPA, `/api` → gateway, `/auth` → auth; every sign-in goes through it (also from `npm run dev` on 5180) |
 
-Every port is published on `127.0.0.1` only. The stand runs the real bot token from `.env` with public
+Every port is published on `127.0.0.1` only. The stand has public
 development credentials (`rozklad`/`rozklad`, `postgres`/`postgres`, Redis without a password), so on a
 shared network (college or café Wi-Fi) nobody else may reach it. To use the stand from a phone, sign-in
 included, start it with `--lan` (below, «Phone on the LAN»): only Caddy's https port 443 is opened, behind a key. For a demo
-away from home prefer the deployed site, or at least `--no-telegram`.
+away from home prefer the deployed site, and leave the bot off (the default).
 
 Heaps are set with `JAVA_TOOL_OPTIONS=-Xmx…` (wins over `-XX:MaxRAMPercentage=75` of the images) and
 can be changed with `CORE_HEAP`, `CORE_MEM_LIMIT`, … in the shell or `.env`. The whole stack takes about
@@ -36,7 +36,7 @@ can be changed with `CORE_HEAP`, `CORE_MEM_LIMIT`, … in the shell or `.env`. T
 * JDK 25 and Maven 3.9 (`source scripts/env.sh` sets them on this PC) — only to build the jars.
 * Python 3.10+ (standard library only) for the seed and smoke scripts.
 * `.env` in the repository root (gitignored, never committed). Only secrets live there:
-  `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`, `ANTHROPIC_API_KEY`. Everything else has dev defaults in
+  `ANTHROPIC_API_KEY`, and for the bot (diploma only) `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`. Everything else has dev defaults in
   `infra/docker-compose.yml` (the client secrets are dev values shared by `auth` and the services). `.env.example` lists all
   variables.
 
@@ -44,12 +44,13 @@ can be changed with `CORE_HEAP`, `CORE_MEM_LIMIT`, … in the shell or `.env`. T
 
 ```bash
 scripts/dev-stack.sh up                 # infra + build jars and images + 6 services + web, waits until healthy
-scripts/dev-stack.sh up --no-telegram   # the same, the bot stays off (empty token for notification)
+scripts/dev-stack.sh up --telegram      # the same with the Telegram bot (the diploma); default: off, as in the coursework
 scripts/dev-stack.sh up --no-build      # start from the images already built
 scripts/dev-stack.sh up --no-web        # without the nginx SPA on :8088 (then nobody can sign in)
 scripts/dev-stack.sh up --google-mock   # automated tests only: a fake Google (mock-oauth2-server, :8090)
 scripts/dev-stack.sh up --no-build --time 2026-11-20T10:00   # the stand lives at that Kyiv time (below)
 scripts/dev-stack.sh up --no-build --lan                     # phones on the LAN: https://<this PC's IP> (below)
+scripts/dev-stack.sh up --no-build --real-mail               # letters through the SMTP of .env, allowlist only (below)
 scripts/dev-stack.sh status             # containers, health, memory, URLs (Mailpit UI: http://127.0.0.1:8025)
 scripts/dev-stack.sh logs core          # follow one service
 scripts/dev-stack.sh seed               # real data through the API (idempotent, ~3 min)
@@ -64,15 +65,17 @@ scripts/dev-stack.sh seed-diploma       # synthetic diploma demo data (scripts/s
 
 A fresh demo database: `reset-data --yes`, `up --no-build`, `seed` (a living one: §5, «A living stand»).
 
-**Telegram.** One bot token can be polled by one process only. `up` without `--no-telegram` starts the bot
-with the token from `.env`; stop any other copy (server, IDE run) first. `--no-telegram` (or `TELEGRAM=off`)
-adds `infra/docker-compose.no-telegram.yml`, which empties the token: the bot and the delivery worker stay off,
-everything else works. To switch the running stack later: `scripts/dev-stack.sh up --no-build`.
+**Telegram.** Off by default, as in the coursework: `up` adds `infra/docker-compose.no-telegram.yml`
+(`TELEGRAM_ENABLED=false` and an empty token for notification and core), notifications go by e-mail to Mailpit
+(http://127.0.0.1:8025) and to the cabinet, and the web app hides the bot. `up --telegram` (or `TELEGRAM=on`) sets
+`TELEGRAM_ENABLED=true` and starts the bot with the token from `.env` (the diploma). One bot token can be polled by one
+process only: stop any other copy (server, IDE run) first. `--no-telegram` is still accepted and changes nothing. To
+switch the running stack later: `scripts/dev-stack.sh up --no-build [--telegram]`.
 
 **Stand time («машина часу»).** `up --time 2026-11-20T10:00` starts core, importer and notification as if it
 were Friday 20.11.2026 10:00 in Kyiv, and the time ticks on from there: the site shows the second pair as
-current, «сьогодні» is that Friday, the bot's «сьогодні», deadlines and reminders follow it, and the morning
-digest comes at 07:30 of the next stand weekday. `status` prints the stand time, and `GET /api/public/meta`
+current, «сьогодні» is that Friday, the bot's «сьогодні», deadlines and reminders follow it, and, with `--telegram`, the
+bot's morning digest comes at 07:30 of the next stand weekday. `status` prints the stand time, and `GET /api/public/meta`
 adds `"now"` (the stand instant) and `"standTime": true`. `up` without `--time` returns to real time (the
 three containers are recreated, data stays). Sign-in, tokens, the delivery queue and the outbox keep real
 time; auth and scheduler are never shifted. Rows created under the stand time keep its dates, so after a
@@ -129,10 +132,10 @@ coursework stand, so the diploma never writes into the coursework databases or r
 |---|---|---|
 | Compose project | `rozklad` (the default) | `rozklad-diploma` |
 | Containers | `rozklad-<service>-1` | `rozklad-diploma-<service>-1` |
-| Network | `rozklad_default`, 172.29.0.0/16, ip_range 172.29.1.0/24 | `rozklad-diploma_default`, 172.30.0.0/16, ip_range 172.30.1.0/24 |
+| Network | `rozklad_default`, 172.29.0.0/16, ip_range 172.29.1.0/24, web 172.29.2.2 | `rozklad-diploma_default`, 172.30.0.0/16, ip_range 172.30.1.0/24, web 172.30.2.2 |
 | Volumes | `rozklad_pgdata`, `rozklad_rabbitdata`, `rozklad_redisdata`, `rozklad_caddy_lan_*` | `rozklad-diploma_*` |
 | Images | `rozklad/<service>:dev` | `rozklad/<service>:diploma` |
-| Ports | 8088, 8080, 8081–8086, 5433, … | the same: only one stand runs at a time |
+| Ports | 8088, 8080 (gateway), 8081–8086, 5433, … | the same, except the gateway on 18080 (`ROZKLAD_GATEWAY_HOST_PORT`): only one stand runs at a time |
 
 Why a second subnet and image tag: `docker compose stop` keeps the network of a stopped stand, and Docker refuses
 a second network whose pool overlaps it; with one image tag a diploma build would replace the images the
@@ -149,6 +152,8 @@ ROZKLAD_IMAGE_TAG=diploma
 ROZKLAD_SUBNET=172.30.0.0/16
 ROZKLAD_IP_RANGE=172.30.1.0/24
 ROZKLAD_GATEWAY=172.30.0.1
+ROZKLAD_WEB_IP=172.30.2.2           # static web address inside the subnet; auth trusts X-Forwarded-For only from it
+ROZKLAD_GATEWAY_HOST_PORT=18080     # host port 8080 is taken by another app on this PC
 APP_JOURNAL_GRADE_MAX=100           # upper bound only; each gradebook has its scale (5, 12 or 100, D-F1)
 AI_DAILY_BUDGET_USD=5.00            # real key on the stand: daily AI budget (D-F4)
 APP_AI_DEMO_FALLBACK=true           # no API key: labelled demo AI answers
@@ -161,7 +166,8 @@ Docker has it now). Guards in the script:
 * On branch `diploma` or `lane/*` with the project `rozklad` every command except `config` and `prune` refuses
   («курсові томи належать курсовому стенду»): a diploma checkout without its `.env` never touches the
   coursework data.
-* A project other than `rozklad` must also set its own image tag (not `dev`) and subnet (not 172.29.0.0/16).
+* A project other than `rozklad` must also set its own image tag (not `dev`), subnet (not 172.29.0.0/16) and
+  web address (`ROZKLAD_WEB_IP`, not 172.29.*).
 * `up` refuses while another `rozklad*` project has running containers and prints the command that stops it,
   for example `docker compose -p rozklad stop` (containers stop, volumes and data stay).
 * `reset-data` and `reset-auth` print the project first.
@@ -174,7 +180,7 @@ Switching stands:
 
 ```bash
 docker compose -p rozklad stop                      # the coursework stand; never `down -v`, never `volume prune`
-scripts/dev-stack.sh up --no-telegram               # in rozklad-diploma: build, start, wait, then `prune`
+scripts/dev-stack.sh up                             # in rozklad-diploma: build, start, wait, then `prune` (Telegram off)
 scripts/dev-stack.sh seed                           # coursework reference data (groups, teachers, timetable)
 scripts/dev-stack.sh seed-diploma                   # synthetic diploma data: students, journals, student1..3 links
 scripts/dev-stack.sh down --all                     # stop the diploma stand, data stays
@@ -232,6 +238,15 @@ itself, so real SMTP settings in `.env` never reach the stand; the service also 
 `PUBLIC_WEB_URL` is plain http (`MAIL_ALLOW_REAL_SMTP=true` overrides that deliberately). A service run on the host
 has no letters unless `MAIL_HOST=localhost MAIL_PORT=1025 MAIL_STARTTLS=false MAIL_FROM=rozklad@rozklad.local`.
 
+**Real mail on the stand.** `scripts/dev-stack.sh up --real-mail` adds `infra/docker-compose.real-mail.yml`: letters go
+through the SMTP server of `.env` (`MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`; for Gmail
+`smtp.gmail.com`, 587, an app password of an account with two-step verification, and `MAIL_FROM` equal to that
+mailbox), but only to the addresses of `MAIL_RECIPIENT_ALLOWLIST` (comma-separated, your own). The stand's data holds
+addresses of real people, so without the list the service keeps the channel off, and a letter to any other address
+becomes FAILED unsent («Не надіслано: адреси немає в MAIL_RECIPIENT_ALLOWLIST.»). `gmail.com` counts as trusted in
+this mode, so the owner's `name+teacher@gmail.com` aliases work as teacher addresses without Google sign-in.
+`up` without the flag returns to Mailpit; `status` says which one is on.
+
 ## 5. What the seed creates (`scripts/seed_demo.py`)
 
 Every step is a call to the running system (no SQL); a repeated run skips what exists.
@@ -267,7 +282,7 @@ Every step is a call to the running system (no SQL); a repeated run skips what e
    approval mode NOTIFY they are confirmed at once — in mode CONFIRM Непийвода confirms hers in the cabinet and the
    dispatcher confirms the rest), the 5 notes of the original, publication →
    №35. Printed sheet: `GET /api/documents/orders/{id}.pdf|png|docx`.
-9. **names** — first names and patronymics of 89 of the 109 real teachers from `seed/teacher-names.csv`
+9. **names** — first names (and patronymics where public) of 108 of the 109 real teachers from `seed/teacher-names.csv`
    (`PUT /api/admin/teachers/{id}` with the version; short and display names stay). Sources are public: the
    cycle commission pages of vtc.vn.ua (Wayback snapshots 2025-2026; the site itself does not answer from
    here) and the «Кадрове забезпечення» PDFs of the OPPs on the college's Google Site. A row is used when the
@@ -280,13 +295,14 @@ A living stand (by name, not in the default run; the stand time `--time 2026-11-
   another discipline of the group by its own teacher «Зв.зам.», merged subgroups, a cancelled pair), and the
   order of the day published (№36…). Deterministic (seeded by the date) and resumable. Groups in a period of the
   academic calendar (4ОП2, 4ВЕ, 4КІ1 from 16.11) have no pairs then, so no absence reaches them.
-- **`python scripts/demo_day.py --publish --allow-chat='<masked id>'`** — then Thursday 19.11 (published) and
+- **`python scripts/demo_day.py --publish`** — then Thursday 19.11 (published) and
   Friday 20.11 with every kind of decision and four lessons left «Потрібне рішення» (the docstring lists them).
   4КІ1 is on national resistance those days, so the scenario uses 4КІ2, 4КІ3 and other groups.
 
-The owner's chat (`TELEGRAM_OWNER_CHAT_ID`) is bound as the dispatchers' chat at start-up, so it gets a message
-for every absence and every order the seed creates. For a quiet seed run the three commands on a stand started
-with `--no-telegram`, then `up` again with the bot.
+With the bot on (`--telegram`), the owner's chat (`TELEGRAM_OWNER_CHAT_ID`) is bound as the dispatchers' chat at
+start-up, so it gets a message for every absence and every order the seed creates; for a quiet seed run the three
+commands without the bot, then `up --telegram` again; with the bot on, `demo_day.py` also needs `--allow-chat='<masked id>'`. Without
+the bot (the default) the letters land in Mailpit.
 
 Differences from the paper original that the data does not allow to avoid: rows are sorted by course and
 group (the original is unsorted), «Ін. мова Крисак Л.» of a subgroup prints «Крисак Л. (п.)», ADDITIONAL rows

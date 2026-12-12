@@ -77,7 +77,7 @@ const FIVE: OptionDto[] = [
     kind: 'REPLACE_DISCIPLINE',
     score: 100,
     title: 'НДКС — Непийвода',
-    reasons: ['НДКС відстає від плану', 'Закриває вікно в розкладі викладача', 'Сьогодні має 2, 4 пари'],
+    reasons: ['НДКС відстає від плану', 'Закриває вікно в розкладі викладача', 'Сьогодні має 2 і 4 пари'],
     teacher: FIXTURE_TEACHERS.nepyivoda,
     discipline: { id: 'd-ndks', shortName: 'НДКС', name: 'НДКС', color: null },
     room: ROOMS.r110,
@@ -99,7 +99,7 @@ const FIVE: OptionDto[] = [
     kind: 'REPLACE_DISCIPLINE',
     score: 80,
     title: 'Прогр. — Стець',
-    reasons: ['Сьогодні має 1 пару'],
+    reasons: ['Сьогодні має 1-шу пару'],
     warnings: ['Вже має пару з цією групою (1 пара) — краще перестановка', 'Прогр. піде понад план'],
     teacher: FIXTURE_TEACHERS.stets,
     discipline: { id: 'd-prog', shortName: 'Прогр.', name: 'Програмування', color: null },
@@ -143,13 +143,40 @@ export const OPTIONS_EMPTY_POOL: LessonOptionsDto = {
 
 export const OPTIONS_PAST: LessonOptionsDto = { ...OPTIONS_EQUAL, past: true };
 
+const discipline = (id: string, shortName: string) => ({ id, shortName, name: shortName, color: null });
+const UKRLIT = discipline('d-ukrlit', 'Укр.літ.');
+
+/**
+ * Ручний список для пари 1М (1 п/г), Ін.мова, у порядку сервера: викладачі групи (вільні першими), та сама
+ * дисципліна в іншій підгрупі, решта.
+ */
 export const TEACHER_AVAILABILITY: TeacherAvailabilityDto[] = [
-  { teacher: FIXTURE_TEACHERS.balun, status: 'FREE', detail: null },
-  { teacher: teacher('t-prokopchuk', 'Прокопчук'), status: 'FREE', detail: null },
-  { teacher: FIXTURE_TEACHERS.hanza, status: 'DECLINED', detail: '14:05' },
-  { teacher: FIXTURE_TEACHERS.stets, status: 'BUSY', detail: '3 пара, 4КІ2' },
-  { teacher: teacher('t-ohota', 'Охота О.'), status: 'ABSENT', detail: null },
-  { teacher: teacher('t-yatsuba', 'Яцуба'), status: 'UNAVAILABLE', detail: null },
+  {
+    teacher: FIXTURE_TEACHERS.balun,
+    status: 'FREE',
+    detail: 'Цього дня пар немає',
+    relation: 'GROUP',
+    groupDisciplines: [UKRLIT],
+    notOfferedReason: null,
+    cohortDisciplineIds: [UKRLIT.id],
+  },
+  {
+    teacher: teacher('t-osadchuk', 'Осадчук'),
+    status: 'FREE',
+    detail: 'Цього дня має 2 і 4 пари',
+    relation: 'GROUP',
+    groupDisciplines: [discipline('d-hist', 'Історія'), discipline('d-phys', 'Фіз.')],
+    notOfferedReason: 'WHOLE_GROUP_ONLY',
+    // обидві його дисципліни — для всієї групи: підгрупі їх мовчки не ставимо
+    cohortDisciplineIds: [],
+  },
+  { teacher: FIXTURE_TEACHERS.hanza, status: 'DECLINED', detail: '14:05', relation: 'GROUP', groupDisciplines: [discipline('d-math', 'Матем.')], notOfferedReason: null, cohortDisciplineIds: ['d-math'] },
+  { teacher: FIXTURE_TEACHERS.stets, status: 'BUSY', detail: '3 пара, 4КІ2', relation: 'GROUP', groupDisciplines: [discipline('d-chem', 'Хімія')], notOfferedReason: null, cohortDisciplineIds: ['d-chem'] },
+  // старіший core: вільному без його пар цього дня
+  { teacher: FIXTURE_TEACHERS.mozharovska, status: 'FREE', detail: null, relation: 'SAME_DISCIPLINE', groupDisciplines: [], notOfferedReason: null },
+  { teacher: teacher('t-prokopchuk', 'Прокопчук'), status: 'FREE', detail: null, relation: 'OTHER', groupDisciplines: [], notOfferedReason: null },
+  { teacher: teacher('t-ohota', 'Охота О.'), status: 'ABSENT', detail: null, relation: 'OTHER', groupDisciplines: [], notOfferedReason: null },
+  { teacher: teacher('t-yatsuba', 'Яцуба'), status: 'UNAVAILABLE', detail: null, relation: 'OTHER', groupDisciplines: [], notOfferedReason: null },
 ];
 
 /** План дня Крисак Л.: дві пари, обидві з пропозицією. */
@@ -164,7 +191,7 @@ export const DAY_PLAN: DayPlanDto = {
           kind: 'REPLACE_DISCIPLINE',
           score: 100,
           title: 'Укр.літ. — Балунь',
-          reasons: ['Сьогодні має 5 пару'],
+          reasons: ['Сьогодні має 5-ту пару'],
           teacher: FIXTURE_TEACHERS.balun,
           discipline: later.discipline,
           suggestedRoom: ROOMS.r309,

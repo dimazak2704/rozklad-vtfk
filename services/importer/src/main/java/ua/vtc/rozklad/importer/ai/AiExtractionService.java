@@ -28,6 +28,8 @@ import ua.vtc.rozklad.importer.config.AiProperties;
 @Service
 public class AiExtractionService {
 
+    static final long TOKENS_PER_DOCUMENT = 3_000;
+
     private static final Logger log = LoggerFactory.getLogger(AiExtractionService.class);
 
     private final AiExtractionPort port;
@@ -163,7 +165,16 @@ public class AiExtractionService {
     private <T> AiResult<T> send(AiRequest request, String model, Class<T> type, UUID jobId, boolean checkSchema) {
         AiPurpose purpose = request.purpose();
         AiProvider provider = port.provider();
-        AiResponse response = port.complete(request);
+        AiResponse response;
+        try {
+            response = port.complete(request);
+        } catch (AiCallLostException lost) {
+            // відповіді немає, але модель могла відпрацювати до кінця: у бюджет — увесь max_tokens
+            usage.recordLost(purpose, provider, model,
+                    lostInputEstimate(request.documents(), request.instruction(), request.system()),
+                    request.maxTokens(), jobId);
+            throw lost;
+        }
         String answeredBy = response.model() == null || response.model().isBlank() ? model : response.model();
         switch (response.stop()) {
             case REFUSED -> {
@@ -210,5 +221,15 @@ public class AiExtractionService {
     private AiCallInfo record(AiPurpose purpose, AiProvider provider, String model, AiResponse response,
                               AiUsageRecord.Outcome outcome, UUID jobId) {
         return usage.record(purpose, provider, model, response, outcome, jobId);
+    }
+
+    /**
+     * Input tokens of a call that got no answer: about four characters of the instruction per token and
+     * {@value #TOKENS_PER_DOCUMENT} per image or PDF (a page of a scan is 1–3 thousand). A rough estimate: the
+     * output, {@code max_tokens}, is most of the price.
+     */
+    static long lostInputEstimate(List<AiDocument> documents, String instruction, String system) {
+        return documents.size() * TOKENS_PER_DOCUMENT + (instruction == null ? 0 : instruction.length() / 4)
+                + (system == null ? 0 : system.length() / 4);
     }
 }

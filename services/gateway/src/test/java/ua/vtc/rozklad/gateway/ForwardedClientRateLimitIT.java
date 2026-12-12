@@ -50,12 +50,12 @@ class ForwardedClientRateLimitIT {
     }
 
     /**
-     * Reactor Netty prefers RFC 7239 {@code Forwarded} over {@code X-Forwarded-For}: a client's own
-     * {@code Forwarded} would choose its bucket. This is why the Caddyfile strips it (strip_client_forwarding);
-     * if an upgrade changes the precedence, this test tells.
+     * Reactor Netty 1.4 (Spring Boot 4.2) takes the client address from {@code X-Forwarded-For} when it is
+     * present, so behind Caddy a client's own RFC 7239 {@code Forwarded} no longer picks its bucket (1.3 preferred
+     * {@code Forwarded}). If an upgrade changes the precedence back, this test tells.
      */
     @Test
-    void forwardedHeaderWinsOverXForwardedForSoCaddyMustStripIt() {
+    void xForwardedForWinsOverAClientsForwardedHeader() {
         assertThat(burst("X-Forwarded-For", "203.0.113.20")).contains(429);
 
         List<Integer> spoofed = new ArrayList<>();
@@ -65,7 +65,24 @@ class ForwardedClientRateLimitIT {
                     .header("Forwarded", "for=198.51.100.7")
                     .exchange().returnResult(String.class).getStatus().value());
         }
-        assertThat(spoofed).containsOnly(200);
+        // The bucket refills at 1 request/s while the test runs, so a slow runner may see one 200 among them
+        // ([429, 200, 429] on CI). The invariant is that the spoofed header buys no fresh bucket, which would
+        // answer the first three requests 200, 200, 200. One second of refill gives at most one token.
+        assertThat(spoofed).isSubsetOf(200, 429);
+        assertThat(spoofed).as("a fresh bucket would answer 200 three times").filteredOn(status -> status == 200)
+                .hasSizeLessThanOrEqualTo(1);
+    }
+
+    /**
+     * Reactor Netty 1.4 does not take the client address from {@code Forwarded} at all: requests with different
+     * forged {@code for=} values share one bucket (here the test client's socket). The Caddyfile still strips the
+     * client's {@code Forwarded} (strip_client_forwarding) in case a later version reads it again.
+     */
+    @Test
+    void forgedForwardedAloneGetsNoFreshBucket() {
+        assertThat(burst("Forwarded", "for=198.51.100.8")).contains(429);
+
+        assertThat(burst("Forwarded", "for=198.51.100.9")).contains(429);
     }
 
     private List<Integer> burst(String header, String value) {

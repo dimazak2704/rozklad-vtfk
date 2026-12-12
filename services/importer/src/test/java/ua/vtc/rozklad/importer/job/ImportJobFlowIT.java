@@ -184,6 +184,51 @@ class ImportJobFlowIT {
         verify(core, times(1)).importTimetable(any(), anyString());
     }
 
+    /**
+     * Stand, schedule-2025-26.xlsx: spellings merged while parsing («Граболінська», «Герасменко») came back as
+     * TEACHER/DISCIPLINE rows without {@code matched}; the web offered them as «Створимо нового…» and the server
+     * refused the whole PUT …/mappings with 400. Remarks are now {@code mappable: false}, and every other entity
+     * row without a match is a draft entity the server accepts a decision for.
+     */
+    @Test
+    void parseRemarksAreNotMappableAndEveryOtherOpenRowTakesADecision() throws Exception {
+        UUID id = UUID.fromString(upload("schedule-2025-26.xlsx", "TIMETABLE_XLSX", TestCatalogs.SEMESTER, null)
+                .get("id").asString());
+        JsonNode parsed = job(id);
+
+        List<JsonNode> remarks = new ArrayList<>();
+        List<String> mappings = new ArrayList<>();
+        for (JsonNode row : parsed.get("report")) {
+            String type = row.get("type").asString();
+            if (!List.of("TEACHER", "DISCIPLINE", "GROUP", "ROOM").contains(type) || row.has("matched")) {
+                continue;
+            }
+            if (row.has("mappable")) {
+                assertThat(row.get("mappable").asBoolean()).isFalse();
+                remarks.add(row);
+                continue;
+            }
+            String raw = jsonMapper.writeValueAsString(row.get("raw").asString());
+            mappings.add(row.path("suggestions").isEmpty()
+                    ? "{\"type\":\"%s\",\"raw\":%s,\"createNew\":{},\"addAlias\":false}".formatted(type, raw)
+                    : "{\"type\":\"%s\",\"raw\":%s,\"targetId\":\"%s\",\"addAlias\":false}".formatted(type, raw,
+                            row.at("/suggestions/0/id").asString()));
+        }
+        assertThat(remarks).extracting(row -> row.get("raw").asString())
+                .as("in-file merges are remarks, not new records").isNotEmpty();
+        assertThat(parsed.at("/summary/conflicts").asInt()).as("remarks never block").isEqualTo(1);
+
+        // по 200: сервер приймає не більше 500 за раз, а рішення зливаються з попередніми
+        for (int from = 0; from < mappings.size(); from += 200) {
+            List<String> chunk = mappings.subList(from, Math.min(mappings.size(), from + 200));
+            mockMvc.perform(put("/api/import/jobs/{id}/mappings", id).with(TestTokens.admin())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"mappings\":[" + String.join(",", chunk) + "]}"))
+                    .andExpect(status().isOk());
+        }
+        assertThat(job(id).get("status").asString()).isEqualTo("READY");
+    }
+
     @Test
     void failedApplyStepIsResumedWithoutRepeatingDoneSteps() throws Exception {
         when(catalog.snapshot()).thenReturn(ua.vtc.rozklad.importer.catalog.CatalogSnapshot.empty());

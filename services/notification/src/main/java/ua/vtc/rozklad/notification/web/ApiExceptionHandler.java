@@ -238,9 +238,16 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(body);
     }
 
+    /**
+     * 409 with a {@code code}: {@code TELEGRAM_DISABLED} is a state of the service («Конфлікт стану»), every other code
+     * (for example {@code PREFERENCES_CHANGED}) means the data changed since the client read it.
+     */
     @ExceptionHandler(ConflictException.class)
     ResponseEntity<Object> handleConflict(ConflictException ex, HttpServletRequest request) {
-        ProblemDetail body = body(HttpStatus.CONFLICT, "stale-data", "Дані змінилися", ex.getMessage(), request);
+        boolean state = "TELEGRAM_DISABLED".equals(ex.getCode());
+        ProblemDetail body = state
+                ? body(HttpStatus.CONFLICT, "conflict", "Конфлікт стану", ex.getMessage(), request)
+                : body(HttpStatus.CONFLICT, "stale-data", "Дані змінилися", ex.getMessage(), request);
         body.setProperty("code", ex.getCode());
         return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
     }

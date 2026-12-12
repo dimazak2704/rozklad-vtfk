@@ -1,16 +1,18 @@
 import { useMemo } from 'react';
 import { useBells } from '@/api/meta';
-import { useMyChanges, useMySchedule } from '@/api/me';
-import type { BellSlotDto, DayDto, IsoDate } from '@/api/types';
+import { useMyAbsences, useMyChanges, useMySchedule } from '@/api/me';
+import type { AbsenceDto, BellSlotDto, DayDto, IsoDate } from '@/api/types';
 import { studyWeek } from '@/components/public/schedule/schedule-params';
 import { activePairs } from '@/components/public/schedule/schedule-utils';
 import { NowIndicator } from '@/components/schedule';
 import { useNow } from '@/hooks/useNow';
 import { addDays, formatWeekdayDate, isWeekend } from '@/lib/date';
 import {
+  absentPairsSentence,
   assignmentPairs,
   assignmentPhrase,
   confirmedAssignments,
+  isAbsentAt,
   laterRequestSentence,
   lessonPhrase,
   nextDaySentence,
@@ -20,8 +22,11 @@ import {
   pendingRequests,
   requestPhrase,
   withRequest,
+  withoutAbsentLessons,
 } from './my-day';
 import { useAssignedScheduleState } from './useAssignedSchedule';
+
+const NO_ABSENCES: readonly AbsenceDto[] = [];
 
 interface MyNowProps {
   teacherId: string;
@@ -58,8 +63,18 @@ function focusLead(kind: 'in-pair' | 'break' | 'before-day'): string {
  * ще немає в опублікованому розкладі) і одне речення про те, що він веде зараз або далі. Єдине, що рухається на сторінці. Після останньої пари й у дні без пар — що буде далі:
  * перша пара наступного дня з парами (за потреби дивимося й наступний тиждень) і запит на заміну, якщо він
  * чекає відповіді раніше: його пари ще немає в розкладі, а «Завтра пар немає» поруч із ним заплутує.
+ * Пари, на які я повідомив відсутність, — не мої: відлік до них не веде, а речення каже, що їх вирішує диспетчер.
  */
-export function MyNow({ teacherId, today, days, bells }: MyNowProps) {
+export function MyNow({ teacherId, today, days: published, bells }: MyNowProps) {
+  // мої чинні відсутності (той самий кеш, що й на сторінці відсутностей)
+  const absences = useMyAbsences();
+  const absent = absences.data ?? NO_ABSENCES;
+  const days = useMemo(() => withoutAbsentLessons(published, absent, teacherId), [published, absent, teacherId]);
+  // мої пари сьогодні, які за мене вирішує диспетчер
+  const absentPairs = useMemo(
+    () => ownLessons(published.find((d) => d.date === today), teacherId).filter((lesson) => isAbsentAt(absent, today, lesson.pair)).map((lesson) => lesson.pair),
+    [published, absent, today, teacherId],
+  );
   const day = days.find((d) => d.date === today);
   const lessons = useMemo(() => ownLessons(day, teacherId), [day, teacherId]);
   // той самий кеш, що й у списку запитів нижче: окремого запиту до сервера немає
@@ -98,19 +113,27 @@ export function MyNow({ teacherId, today, days, bells }: MyNowProps) {
   const requestBells = useBells(request?.date);
   const requestStart = requestBells.data?.slots.find((slot) => slot.pair === request?.pairFrom)?.startsAt;
 
+  // доки не знаємо моїх відсутностей, нічого не кажемо: відлік до пари, якої я не веду, потім зник би
+  if (absences.isPending) return null;
   // доки не знаємо моїх замін (і дзвінків до них), не кажемо «пар немає»: підтверджена заміна це речення спростувала б
   if (done && (changes.isPending || merged.pending)) return null;
+  const absentNote = absentPairs.length > 0 ? absentPairsSentence(absentPairs) : null;
 
   if (done) {
-    const laterData = laterMerged.data && !laterMerged.pending ? laterMerged.data : null;
+    // відсутність може тривати й наступного тижня: його пари теж без тих, що за мене вирішує диспетчер
+    const laterDays = laterMerged.data && !laterMerged.pending ? withoutAbsentLessons(laterMerged.data.days, absent, teacherId) : null;
     const own =
-      thisWeek ??
-      (laterData ? (nextDaySentence(laterData.days, today, teacherId) ?? 'Наступного тижня пар у вас немає.') : null);
-    const ownDay = nextOwnDay(weekDays, today, teacherId) ?? (laterData ? nextOwnDay(laterData.days, today, teacherId) : null);
+      thisWeek ?? (laterDays ? (nextDaySentence(laterDays, today, teacherId) ?? 'Наступного тижня пар у вас немає.') : null);
+    const ownDay = nextOwnDay(weekDays, today, teacherId) ?? (laterDays ? nextOwnDay(laterDays, today, teacherId) : null);
     // поки наступний тиждень вантажиться, речення немає зовсім: запит до нього не чіпляємо, щоб текст не «стрибав»
     const next = own === null ? null : withRequest(own, request, today, ownDay?.day.date ?? null, requestStart);
+    if (absentNote && status?.kind !== 'after-day') {
+      // усі мої сьогоднішні пари припали на відсутність
+      const covered = absentPairs.length === 1 ? 'Що буде з вашою парою, вирішить диспетчер.' : 'Що буде з вашими парами, вирішить диспетчер.';
+      return <DayDone title="Сьогодні ви відсутні" dateLine={formatWeekdayDate(today)} next={next ? `${covered} ${next}` : covered} />;
+    }
     const title = status?.kind === 'after-day' ? 'На сьогодні все' : isWeekend(today) ? 'Сьогодні вихідний' : 'Сьогодні пар немає';
-    return <DayDone title={title} dateLine={formatWeekdayDate(today)} next={next} />;
+    return <DayDone title={title} dateLine={formatWeekdayDate(today)} next={absentNote && next ? `${absentNote} ${next}` : (absentNote ?? next)} />;
   }
 
   // що саме веду зараз або веду наступним: без цього відлік не каже, куди йти
@@ -124,16 +147,18 @@ export function MyNow({ teacherId, today, days, bells }: MyNowProps) {
   const laterRequest = requests.find((c) => c.pairFrom > focusPair);
   const lead = focusLead(status.kind);
   const aside =
-    focus.length > 0 || laterRequest ? (
+    focus.length > 0 || laterRequest || absentNote ? (
       <>
         {focus.length > 0 ? (
           <>
             {lead}
             <span className="font-[650] text-primary">{focus.join('; ')}</span>
-            {laterRequest ? '. ' : null}
+            {laterRequest || absentNote ? '. ' : null}
           </>
         ) : null}
         {laterRequest ? laterRequestSentence(laterRequest) : null}
+        {laterRequest && absentNote ? ' ' : null}
+        {absentNote}
       </>
     ) : null;
 

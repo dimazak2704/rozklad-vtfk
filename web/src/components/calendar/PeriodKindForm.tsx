@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { isApiError, withConflicts } from '@/api/errors';
+import { useTelegramEnabled } from '@/api/meta';
 import { periodKindRequest, usePeriodKindImpact, useSavePeriodKind, useDeletePeriodKind } from '@/api/period-kinds';
 import { qk } from '@/api/queryKeys';
 import type { PeriodEffect, PeriodKindDto, PeriodKindImpactDto, PeriodKindRequest } from '@/api/types';
@@ -18,6 +19,7 @@ import { confirm } from '@/stores/confirm';
 import { EFFECT_LABEL, EFFECT_OPTIONS } from './labels';
 import { NOTE_PLACEHOLDERS, renderNoteTemplate, T_SUSPEND } from './notes';
 import { KindImpactSummary } from './KindImpact';
+import { PeriodBarSample } from './SemesterGantt';
 import { impactProblems } from './kind-impact';
 
 const CODE_RE = /^[\p{L}\p{N}]{1,10}$/u;
@@ -99,6 +101,8 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
   const form = useForm<KindValues>({ resolver: zodResolver(kindSchema), defaultValues: defaults });
   const { errors, isDirty } = form.formState;
   const values = useWatch({ control: form.control }) as KindValues;
+  // бот вимкнено (курсова) — про нього в підказках ані слова
+  const telegram = useTelegramEnabled();
   const effectChanged = kind !== null && values.effect !== kind.effect;
 
   const toBody = (data: KindValues): PeriodKindRequest => ({
@@ -222,7 +226,7 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
             >
               <Input {...form.register('code')} autoComplete="off" spellCheck={false} disabled={kind?.builtin} autoFocus={!kind} />
             </Field>
-            <Field label="Назва" required error={errors.name?.message} hint={`Її бачать сайт і бот: «${values.name?.trim() || 'Національний спротив'}: назва періоду»`}>
+            <Field label="Назва" required error={errors.name?.message} hint={`Її бачать ${telegram ? 'сайт і бот' : 'на сайті'}: «${values.name?.trim() || 'Національний спротив'}: назва періоду»`}>
               <Input {...form.register('name')} autoComplete="off" />
             </Field>
           </div>
@@ -344,6 +348,18 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
             </dl>
             <p className="mt-1.5">У квадратних дужках — необовʼязкове: «[, ауд. {'{ауд}'}]» зникає, якщо аудиторії немає.</p>
           </details>
+          {/* як смуга виду виглядатиме на графіку семестру: тон ефекту й крапка кольору виду */}
+          <figure className="flex flex-col gap-1.5">
+            <figcaption className="text-caption text-muted">На графіку семестру</figcaption>
+            <div className="flex rounded-tag border border-default bg-surface px-3 py-2.5">
+              <PeriodBarSample
+                code={values.code ?? ''}
+                name={values.name ?? ''}
+                color={values.color && HEX_RE.test(values.color) ? values.color : null}
+                effect={values.effect ?? 'SUSPEND'}
+              />
+            </div>
+          </figure>
           <figure className="flex flex-col gap-1.5">
             <figcaption className="text-caption text-muted">Приклад для 4КІ1, 16–27 листопада</figcaption>
             <div data-theme="light" className="rounded-tag border border-default bg-surface px-4 py-3 text-primary">

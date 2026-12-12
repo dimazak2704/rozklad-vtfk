@@ -3,25 +3,36 @@ import { useId, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useUpdateAccess, type AccessDto, type AccessRole } from '@/api/access';
+import { isApiError } from '@/api/errors';
 import { Checkbox, Combobox, Field, Input, notify } from '@/components/ui';
 import { serverError, useTeacherChoices } from './access-form';
 import { AccessDialog, AccessFormAlert } from './AccessFormParts';
 import { ROLE_LABEL } from './labels';
 
-const schema = z
-  .object({
-    admin: z.boolean(),
-    teacher: z.boolean(),
-    teacherId: z.string().nullable(),
-    displayName: z.string().trim().min(1, 'Вкажіть ім’я').max(200, 'Не довше за 200 символів'),
-  })
-  .superRefine((values, ctx) => {
-    if (!values.admin && !values.teacher) ctx.addIssue({ code: 'custom', path: ['teacher'], message: 'Виберіть хоча б одну роль' });
-    if (values.teacher && !values.teacherId) ctx.addIssue({ code: 'custom', path: ['teacherId'], message: 'Виберіть викладача' });
-  });
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-type Values = z.infer<typeof schema>;
-const FIELDS = ['roles', 'teacherId', 'displayName'] as const;
+/** Адресу можна вказати чи змінити, але не стерти (core: 400 `errors[email]`). */
+function schemaFor(hadEmail: boolean) {
+  return z
+    .object({
+      admin: z.boolean(),
+      teacher: z.boolean(),
+      teacherId: z.string().nullable(),
+      displayName: z.string().trim().min(1, 'Вкажіть ім’я').max(200, 'Не довше за 200 символів'),
+      email: z.string().trim().max(254, 'Не довше за 254 символи'),
+    })
+    .superRefine((values, ctx) => {
+      if (!values.admin && !values.teacher) ctx.addIssue({ code: 'custom', path: ['teacher'], message: 'Виберіть хоча б одну роль' });
+      if (values.teacher && !values.teacherId) ctx.addIssue({ code: 'custom', path: ['teacherId'], message: 'Виберіть викладача' });
+      if (!values.email && hadEmail) ctx.addIssue({ code: 'custom', path: ['email'], message: 'Адресу можна змінити, але не стерти' });
+      else if (values.email && !EMAIL_RE.test(values.email)) ctx.addIssue({ code: 'custom', path: ['email'], message: 'Перевірте адресу e-mail' });
+    });
+}
+
+type Values = z.infer<ReturnType<typeof schemaFor>>;
+const FIELDS = ['roles', 'teacherId', 'displayName', 'email'] as const;
+/** Відмови сервера про адресу — під полем, а не загальним текстом над кнопками. */
+const EMAIL_CONFLICTS: ReadonlySet<string> = new Set(['EMAIL_TAKEN', 'EMAIL_FROM_GOOGLE']);
 
 interface EditAccessDialogProps {
   access: AccessDto;
@@ -29,19 +40,24 @@ interface EditAccessDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-/** «Змінити доступ»: ролі, викладач з довідника (для ролі «Викладач») і ім'я, яке бачать у списку. */
+/**
+ * «Змінити доступ»: ролі, викладач з довідника (для ролі «Викладач»), ім'я, яке бачать у списку, і e-mail, на який
+ * ідуть листи. Адресу, яку підтвердив Google, тут не змінити: спершу відвʼязати Google.
+ */
 export function EditAccessDialog({ access, open, onOpenChange }: EditAccessDialogProps) {
   const formId = useId();
   const update = useUpdateAccess();
   const teachers = useTeacherChoices(access.teacher);
   const [formError, setFormError] = useState<string | null>(null);
+  const emailFromGoogle = access.google.linked && Boolean(access.email);
   const form = useForm<Values>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(schemaFor(Boolean(access.email))),
     defaultValues: {
       admin: access.roles.includes('ADMIN'),
       teacher: access.roles.includes('TEACHER'),
       teacherId: access.teacher?.id ?? null,
       displayName: access.displayName,
+      email: access.email ?? '',
     },
     mode: 'onTouched',
   });
@@ -51,6 +67,8 @@ export function EditAccessDialog({ access, open, onOpenChange }: EditAccessDialo
   const submit = form.handleSubmit(async (values) => {
     setFormError(null);
     const roles: AccessRole[] = [...(values.admin ? (['ADMIN'] as const) : []), ...(values.teacher ? (['TEACHER'] as const) : [])];
+    // лише нову адресу: та сама нічого не змінює, а Google-адресу сервер і так не замінить
+    const email = values.email && values.email.toLowerCase() !== access.email?.toLowerCase() ? values.email : undefined;
     try {
       await update.mutateAsync({
         id: access.id,
@@ -58,11 +76,16 @@ export function EditAccessDialog({ access, open, onOpenChange }: EditAccessDialo
           roles,
           displayName: values.displayName,
           teacherId: values.teacher && values.teacherId ? values.teacherId : undefined,
+          email,
         },
       });
       notify.success(`Доступ змінено: ${values.displayName}`);
       onOpenChange(false);
     } catch (error) {
+      if (isApiError(error) && error.code && EMAIL_CONFLICTS.has(error.code)) {
+        form.setError('email', { message: error.message });
+        return;
+      }
       setFormError(
         serverError(error, FIELDS, (field, message) =>
           form.setError(field === 'roles' ? 'teacher' : (field as keyof Values), { message }),
@@ -113,6 +136,18 @@ export function EditAccessDialog({ access, open, onOpenChange }: EditAccessDialo
         ) : null}
         <Field label="Ім’я" required error={errors.displayName?.message}>
           <Input {...form.register('displayName')} autoComplete="off" />
+        </Field>
+        <Field
+          label="E-mail"
+          required={Boolean(access.email)}
+          error={errors.email?.message}
+          hint={
+            emailFromGoogle
+              ? 'Адресу підтвердив Google. Щоб змінити її, спершу відвʼяжіть Google.'
+              : 'Сюди приходять листи про заміни. Адреса коледжу підходить одразу.'
+          }
+        >
+          <Input {...form.register('email')} type="email" inputMode="email" autoComplete="off" spellCheck={false} readOnly={emailFromGoogle} />
         </Field>
         <AccessFormAlert message={formError} />
       </form>

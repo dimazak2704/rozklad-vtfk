@@ -28,7 +28,7 @@ import ua.vtc.rozklad.importer.config.AiProperties;
 import ua.vtc.rozklad.importer.config.TokenRoles;
 import ua.vtc.rozklad.importer.support.TestcontainersConfiguration;
 
-/** Smoke test: the importer boots against real PostgreSQL and Redis with its security rules. */
+/** Smoke test: the importer boots against real PostgreSQL with its security rules. */
 @SpringBootTest(properties = "app.ai.api-key=")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)

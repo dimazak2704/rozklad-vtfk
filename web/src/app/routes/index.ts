@@ -6,7 +6,15 @@
  * модуль збирає сам: новий розділ — новий файл, без правок тут. Сторінка = файл у src/pages/... з
  * `export default function …Page()`.
  */
-import { isNavVisible, type AppRoute, type LayoutKind, type NavContext, type NavRoute, type RouteModule } from './model';
+import {
+  isNavVisible,
+  type AppRoute,
+  type LayoutKind,
+  type NavContext,
+  type NavRoute,
+  type RouteFeatures,
+  type RouteModule,
+} from './model';
 
 export {
   ADMIN_ROLES,
@@ -19,6 +27,9 @@ export {
   type NavContext,
   type NavMeta,
   type NavRoute,
+  type NavSection,
+  type RouteFeature,
+  type RouteFeatures,
   type RouteModule,
 } from './model';
 
@@ -79,6 +90,11 @@ export function navFor(layout: LayoutKind, ctx?: NavContext): NavRoute[] {
   return ACTIVE_ROUTES.filter(
     (route): route is NavRoute => route.layout === layout && route.nav !== undefined && (!ctx || isNavVisible(route, ctx)),
   ).sort((a, b) => a.nav.order - b.nav.order);
+}
+
+/** Чи є маршрут на цьому сервері: без `feature` — завжди. */
+export function routeAvailable(route: AppRoute, features: RouteFeatures): boolean {
+  return !route.feature || features[route.feature];
 }
 
 export function routeById(id: string): AppRoute | undefined {

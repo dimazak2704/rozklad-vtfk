@@ -5,8 +5,9 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { usePublicSearch } from '@/api/meta';
 import type { EntityType } from '@/api/types';
-import { ACTIVE_ROUTES, isNavVisible, paths, type AppRoute, type LayoutKind } from '@/app/routes';
+import { ACTIVE_ROUTES, isNavVisible, paths, routeAvailable, type AppRoute, type LayoutKind } from '@/app/routes';
 import { useNavContext } from '@/app/useNavContext';
+import { useRouteFeatures } from '@/app/useRouteFeatures';
 import { routeForPath } from '@/hooks/useBackLink';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { cn } from '@/lib/cn';
@@ -135,6 +136,7 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
     action();
   };
 
+  const features = useRouteFeatures();
   const trimmed = query.trim();
   const codes = useMemo(() => groupCodeVariants(trimmed), [trimmed]);
   const results = search.data ?? [];
@@ -143,7 +145,7 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
   const directCodes = codes.filter((code) => !resultCodes.has(code) && (isFullGroupCode(code) || search.isError));
 
   const pages = useMemo(() => {
-    const available = ACTIVE_ROUTES.filter((route) => route.nav && isNavVisible(route, navContext));
+    const available = ACTIVE_ROUTES.filter((route) => route.nav && isNavVisible(route, navContext) && routeAvailable(route, features));
     const rank = LAYOUT_RANK[layout];
     const ordered = [...available].sort((a, b) => rank[a.layout] - rank[b.layout] || (a.nav?.order ?? 0) - (b.nav?.order ?? 0));
     if (trimmed) {
@@ -151,7 +153,7 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
     }
     // без запиту — спершу розділ, у якому людина: у панелі диспетчера це всі її розділи, далі решта
     return ordered.slice(0, layout === 'admin' ? 20 : 8);
-  }, [trimmed, navContext, layout]);
+  }, [trimmed, navContext, layout, features]);
   const actions = useMemo(
     () => fuzzyFilter(Object.values(commands), trimmed, (c) => [c.label, c.group, ...(c.keywords ?? [])]),
     [commands, trimmed],
@@ -214,7 +216,7 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
         />
         {searching ? <Spinner size="sm" className="text-muted" label="Шукаємо" /> : null}
       </div>
-      <Command.List className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+      <Command.List label="Результати пошуку" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
         {nothing ? (
           <p className="px-3 py-8 text-center text-ui text-secondary">
             Нічого не знайшли за «{trimmed}». Спробуйте код групи (4КІ1), прізвище або номер аудиторії.

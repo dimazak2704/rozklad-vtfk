@@ -30,14 +30,17 @@ export function lowerFirst(text: string): string {
   return first.toLowerCase() + text.slice(1);
 }
 
-/** Записує дію в журнал; якщо її можна скасувати — показує тост «Скасувати» (8 с). */
+/**
+ * Записує дію в журнал; якщо її можна скасувати — показує тост «Скасувати» (8 с). Тост короткий: лише що
+ * зроблено. Пояснення наслідків (`note`) — у журналі дій, а не в тості, який людина бачить кілька секунд.
+ */
 export function track({ invalidate, silent, description, ...input }: TrackInput): JournalEntry {
   const entry = useJournal.getState().record(input);
   if (invalidate) invalidations.set(entry.id, invalidate);
   if (!silent && entry.canUndo) {
     notify.undo(entry.label, {
       id: entry.id,
-      description: [description, entry.note].filter(Boolean).join(' ') || undefined,
+      description,
       onUndo: () => void undoEntry(entry.id),
     });
   }

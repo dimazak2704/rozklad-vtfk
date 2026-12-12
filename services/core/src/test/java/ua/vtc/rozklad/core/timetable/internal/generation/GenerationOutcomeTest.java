@@ -69,6 +69,52 @@ class GenerationOutcomeTest {
         assertThat(outcome.roomAssigned()).isZero();
     }
 
+    /**
+     * Stand, 4КІ2 СТП: two units of one load item (Пн4 r301, Ср1 r304) came back swapped (Ср4, Пн4), both in r208.
+     * Lesson by lesson Пн4 only changed its room and one lesson moved, as the version diff says; comparing each
+     * unit with its own start counted two moves and no room change.
+     */
+    @Test
+    void swappedIdenticalUnitsCountAsTheLessonsTheDiffShows() {
+        UUID stp = UUID.randomUUID();
+        UUID teacher = UUID.randomUUID();
+        PlanUnit monday = twin(stp, teacher, new PinnedSlot(1, 4, Parity.BOTH, ROOM));
+        PlanUnit wednesday = twin(stp, teacher, new PinnedSlot(3, 1, Parity.BOTH, OTHER_ROOM));
+        UUID room208 = UUID.randomUUID();
+        GeneratedLessonsBuilder.Result result = new GeneratedLessonsBuilder.Result(List.of(
+                placed(monday, 3, 4, Parity.BOTH, room208), placed(wednesday, 1, 4, Parity.BOTH, room208)), List.of());
+
+        GenerationOutcome outcome = GenerationOutcome.of(result, GeneratedLessonsBuilder.Placement::roomId,
+                Map.of(KI1.id(), KI1));
+
+        assertThat(outcome.total()).isEqualTo(2);
+        assertThat(outcome.moved()).isEqualTo(1);
+        assertThat(outcome.roomChanged()).isEqualTo(1);
+        assertThat(outcome.perGroup()).containsExactly(new GenerationOutcome.GroupOutcome(KI1, 1, 2));
+    }
+
+    /**
+     * Stand, 4РТ2 МтаМ: two roomless lessons on Friday 1 and 3; the solver put the Friday-3 unit on Monday 1 and the
+     * Friday-1 unit on Friday 3 with a room. One lesson kept its slot and got a room, one moved.
+     */
+    @Test
+    void aKeptSlotCountsAsKeptWhicheverTwinHoldsIt() {
+        UUID discipline = UUID.randomUUID();
+        UUID teacher = UUID.randomUUID();
+        PlanUnit friday1 = twin(discipline, teacher, new PinnedSlot(5, 1, Parity.BOTH, null));
+        PlanUnit friday3 = twin(discipline, teacher, new PinnedSlot(5, 3, Parity.BOTH, null));
+        GeneratedLessonsBuilder.Result result = new GeneratedLessonsBuilder.Result(List.of(
+                placed(friday1, 5, 3, Parity.BOTH, ROOM), placed(friday3, 1, 1, Parity.BOTH, OTHER_ROOM)), List.of());
+
+        GenerationOutcome outcome = GenerationOutcome.of(result, GeneratedLessonsBuilder.Placement::roomId,
+                Map.of(KI1.id(), KI1));
+
+        assertThat(outcome.moved()).isEqualTo(1);
+        assertThat(outcome.roomAssigned()).isEqualTo(1);
+        assertThat(outcome.roomChanged()).isZero();
+        assertThat(outcome.added()).isZero();
+    }
+
     @Test
     void aRunWithoutABaseHasNothingToCompare() {
         GeneratedLessonsBuilder.Result result = new GeneratedLessonsBuilder.Result(
@@ -80,6 +126,12 @@ class GenerationOutcomeTest {
 
     private static PlanUnit unit(GroupRef group, PinnedSlot initial, UnitWeight weight) {
         return new PlanUnit(UUID.randomUUID().toString(), null, group.id(), 0, UUID.randomUUID(), null, weight,
+                LessonKind.MIXED, null, null, null, false, null, null, initial, null);
+    }
+
+    /** A unit of the same load item: same group, subgroup, discipline and teacher. */
+    private static PlanUnit twin(UUID discipline, UUID teacher, PinnedSlot initial) {
+        return new PlanUnit(UUID.randomUUID().toString(), null, KI1.id(), 0, discipline, teacher, UnitWeight.WHOLE,
                 LessonKind.MIXED, null, null, null, false, null, null, initial, null);
     }
 
