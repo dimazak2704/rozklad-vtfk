@@ -255,8 +255,13 @@ export interface ChangePlan {
   problems: CellProblem[];
 }
 
+/** Чому в клітинку КП не пишуть з клавіатури. */
+export const CONTROL_PERIOD_BLOCKER = 'КП рахується сам: Enter покаже, як вийшло, і дасть поставити своє значення з причиною.';
+
 /** Чому в клітинку не можна писати (null — можна). */
 export function cellBlocker(row: GradebookStudentDto, column: GradebookColumnDto): string | null {
+  // КП рахується сам; своє значення з причиною ставлять у розрахунку КП (ROADMAP 1-1a, `overrides`)
+  if (column.kind === 'CONTROL_PERIOD') return CONTROL_PERIOD_BLOCKER;
   if (!column.writable) return READ_ONLY_REASON_TEXT[column.readOnlyReason ?? ''] ?? 'Цей стовпець лише для перегляду.';
   const scope = cellScope(row, column);
   if (scope !== 'ok') return `Клітинка ${SCOPE_TEXT[scope]}.`;

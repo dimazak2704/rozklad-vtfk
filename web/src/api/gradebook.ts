@@ -6,11 +6,16 @@
  * Типи — блок «Диплом» у types.ts, як у core (docs/modules/journal.md). Запис від ADMIN (`writeNeedsReason`) скрізь
  * потребує `reason` — у тілі чи в `?reason` для DELETE, інакше 400 на `reason`.
  */
-import { replaceEqualDeep, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './client';
+import { gradebookQuery, prefetchGradebook } from './gradebook-query';
+import { useServerEvent } from './live';
 import { qk } from './queryKeys';
 import { saveBlob } from '@/lib/download';
 import type {
+  ControlPeriodComputationDto,
+  ControlPeriodComputationRequest,
   GradebookAuditDto,
   GradebookColumnColourRequest,
   GradebookColumnDto,
@@ -28,6 +33,8 @@ import type {
   GradebookMarkDto,
   GradebookMarkRequest,
   GradebookRestoreRequest,
+  GradebookScaleDto,
+  GradebookScaleRequest,
   GradebookStudentLabelDto,
   GradebookStudentLabelRequest,
   GradebookSubgroupsRequest,
@@ -75,25 +82,103 @@ export function useGroupGradebooks(groupId: Uuid | null | undefined, semesterId?
   });
 }
 
-/**
- * Знімок зі старішою ревізією, ніж у кеші, не замінює кеш: читання, що почалося до запису клітинки, не має
- * повернути на екран старі оцінки й версії (§11.4: ревізія лише росте).
- */
-export function keepNewerGradebook(previous: unknown, next: unknown): unknown {
-  const older = (previous as GradebookDto | undefined)?.revision;
-  const incoming = (next as GradebookDto | undefined)?.revision;
-  if (typeof older === 'number' && typeof incoming === 'number' && incoming < older) return previous;
-  return replaceEqualDeep(previous, next);
-}
+export { GRADEBOOK_PREFETCH_STALE_MS, gradebookIdFromPath, gradebookQuery, keepNewerGradebook } from './gradebook-query';
 
 /** Журнал цілком: студенти, стовпці, розріджені клітинки, довідники, ревізія. */
 export function useGradebook(id: Uuid | null | undefined) {
-  return useQuery({
-    queryKey: qk.gradebook.detail(id ?? ''),
-    queryFn: ({ signal }) => api.get<GradebookDto>(base(id as Uuid), undefined, { signal }),
-    enabled: Boolean(id),
-    structuralSharing: keepNewerGradebook,
+  return useQuery({ ...gradebookQuery(id ?? ''), enabled: Boolean(id) });
+}
+
+/**
+ * Читання журналу наперед — разом із кодом сторінки (його вантажить `installRoutePrefetch` на ті самі події):
+ * наведення, фокус чи дотик до посилання на журнал. Повторні виклики не дублюють запит (TanStack Query
+ * обʼєднує їх, а свіжий кеш не перечитується). Помилку покаже сама сторінка.
+ */
+export function usePrefetchGradebook(): (id: Uuid) => void {
+  const queryClient = useQueryClient();
+  return useCallback((id: Uuid) => void prefetchGradebook(queryClient, id), [queryClient]);
+}
+
+/** Обробники посилання на журнал, що читають його наперед (наведення, фокус, дотик). */
+export function useGradebookLinkPrefetch(): (id: Uuid) => { onPointerEnter: () => void; onFocus: () => void; onTouchStart: () => void } {
+  const prefetch = usePrefetchGradebook();
+  return useCallback(
+    (id: Uuid) => {
+      const run = () => prefetch(id);
+      return { onPointerEnter: run, onFocus: run, onTouchStart: run };
+    },
+    [prefetch],
+  );
+}
+
+/** Зміна журналу, яку зробив хтось інший (подія `journal.changed`): які клітинки змінились і коли. */
+export interface RemoteGradebookChange {
+  /** Ключі клітинок (`columnId:studentId`), зокрема значення КП, що змінилися. */
+  keys: ReadonlySet<string>;
+  /** Мітка часу: нова зміна з тими самими ключами знову блимає. */
+  at: number;
+}
+
+/** Ознаки клітинки, зміну яких видно в сітці (версія — ні: її бачить лише запис). */
+const cellFace = (entry: GradebookEntryDto | undefined): string =>
+  entry ? `${entry.grade ?? ''}|${entry.markId ?? ''}|${entry.comment ?? ''}|${entry.labelId ?? ''}|${entry.overrideReason ?? ''}` : '';
+
+/** Які клітинки змінились між двома знімками журналу (значення, позначка, коментар, мітка, значення КП). */
+export function changedCells(before: Pick<GradebookDto, 'entries' | 'derived'>, after: Pick<GradebookDto, 'entries' | 'derived'>): Set<string> {
+  const changed = new Set<string>();
+  const was = entriesByKey(before.entries);
+  const now = entriesByKey(after.entries);
+  for (const key of new Set([...was.keys(), ...now.keys()])) {
+    if (cellFace(was.get(key)) !== cellFace(now.get(key))) changed.add(key);
+  }
+  const derivedFace = (items: GradebookDto['derived']) =>
+    new Map((items ?? []).map((item) => [entryKey(item.columnId, item.studentId), `${item.value ?? ''}|${item.status}|${item.reason ?? ''}`]));
+  const wasDerived = derivedFace(before.derived);
+  const nowDerived = derivedFace(after.derived);
+  for (const key of new Set([...wasDerived.keys(), ...nowDerived.keys()])) {
+    if (wasDerived.get(key) !== nowDerived.get(key)) changed.add(key);
+  }
+  return changed;
+}
+
+/** Скільки клітинка лишається позначеною після чужої зміни (підсвітка сходить за 1,6 с; без руху — рамка). */
+export const REMOTE_FLASH_MS = 4000;
+
+/** Що повертає живе оновлення: `flash` — щойно змінені клітинки (зникає за REMOTE_FLASH_MS), `last` — остання зміна. */
+export interface GradebookLive {
+  flash: RemoteGradebookChange | null;
+  last: RemoteGradebookChange | null;
+}
+
+/**
+ * Живе оновлення журналу (ROADMAP §5.9, J-06): подія `journal.changed` з новішою ревізією, ніж у кеші, перечитує
+ * журнал і каже, які клітинки змінились (сітка їх підсвічує, а відкритий редактор попереджає про чужу зміну).
+ * Власні записи вже підняли ревізію в кеші, тож їхня подія нічого не робить; сервер автору її й не шле.
+ */
+export function useGradebookLive(gradebookId: Uuid | null | undefined): GradebookLive {
+  const queryClient = useQueryClient();
+  const [live, setLive] = useState<GradebookLive>({ flash: null, last: null });
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useServerEvent('journal.changed', (event) => {
+    if (!gradebookId || event.gradebookId !== gradebookId) return;
+    const key = qk.gradebook.detail(gradebookId);
+    const before = queryClient.getQueryData<GradebookDto>(key);
+    if (before && event.revision <= before.revision) return;
+    void queryClient.invalidateQueries({ queryKey: ['gradebook', 'computation'] });
+    void queryClient.invalidateQueries({ queryKey: ['gradebook', 'history', gradebookId] });
+    void queryClient.refetchQueries({ queryKey: key, exact: true }).then(() => {
+      const after = queryClient.getQueryData<GradebookDto>(key);
+      if (!before || !after || after === before) return;
+      const keys = changedCells(before, after);
+      if (keys.size === 0) return;
+      const change = { keys, at: Date.now() };
+      setLive({ flash: change, last: change });
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setLive((current) => (current.flash === change ? { ...current, flash: null } : current)), REMOTE_FLASH_MS);
+    });
   });
+  return live;
 }
 
 export interface GradebookHistoryQuery {
@@ -218,6 +303,58 @@ export function useSaveLessonTopic(gradebookId: Uuid) {
       invalidateGradebook(queryClient, gradebookId);
     },
     onError: () => invalidateGradebook(queryClient, gradebookId),
+  });
+}
+
+// ───────────────────────── Шкала оцінок (D-F1) ─────────────────────────
+
+/**
+ * Шкала журналу: PUT …/grade-scale з версією журналу. Відповідь (шкала з межами) стає в кеш одразу; журнал і
+ * список перечитуються (ревізія й підказки редактора). 409 — журнал змінився: перечитати перед новою спробою.
+ */
+export function useSetGradeScale(gradebookId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: GradebookScaleRequest) => api.put<GradebookScaleDto>(`${base(gradebookId)}/grade-scale`, body),
+    onSuccess: (scale) => {
+      queryClient.setQueryData<GradebookDto>(qk.gradebook.detail(gradebookId), (current) =>
+        current ? { ...current, scale, gradebook: { ...current.gradebook, gradeScale: scale.scale } } : current,
+      );
+      invalidateGradebook(queryClient, gradebookId);
+    },
+    onError: () => invalidateGradebook(queryClient, gradebookId),
+  });
+}
+
+// ───────────────────────── Контрольні періоди (КП) ─────────────────────────
+
+const computationPath = (columnId: Uuid) => `/me/journal/columns/${columnId}/computation`;
+
+/** Розрахунок стовпця КП: період, налаштування, джерела й КП кожного студента з розкладом («з чого вийшло»). */
+export function useControlPeriodComputation(columnId: Uuid | null | undefined, enabled = true) {
+  return useQuery({
+    queryKey: qk.gradebook.computation(columnId ?? ''),
+    queryFn: ({ signal }) => api.get<ControlPeriodComputationDto>(computationPath(columnId as Uuid), undefined, { signal }),
+    enabled: Boolean(columnId) && enabled,
+  });
+}
+
+/**
+ * Нові налаштування КП і свої значення студентів. Відповідь — новий розрахунок; журнал перечитується (значення КП у
+ * сітці). 409 — налаштування чи клітинку КП щойно змінив хтось інший: розрахунок і журнал перечитуються.
+ */
+export function useSaveControlPeriod(gradebookId: Uuid, columnId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ControlPeriodComputationRequest) => api.put<ControlPeriodComputationDto>(computationPath(columnId), body),
+    onSuccess: (computation) => {
+      queryClient.setQueryData(qk.gradebook.computation(columnId), computation);
+      invalidateGradebook(queryClient, gradebookId);
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.gradebook.computation(columnId) });
+      invalidateGradebook(queryClient, gradebookId);
+    },
   });
 }
 

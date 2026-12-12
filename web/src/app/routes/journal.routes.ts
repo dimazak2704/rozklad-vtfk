@@ -4,6 +4,16 @@
 import { NotebookTabs } from 'lucide-react';
 import { type AppRoute, TEACHER_ROLES } from './model';
 
+/**
+ * Код сторінки журналу, а з ним — читання самого журналу з адреси (відкрили посилання чи оновили сторінку): запит
+ * іде паралельно з кодом сторінки, а не після нього (docs/diploma/PERFORMANCE.md §5). Перехід зі списку журнали
+ * читає наперед сам список (наведення, фокус, дотик).
+ */
+export function gradebookPage() {
+  void import('@/api/gradebook-warm').then((module) => module.warmCurrentGradebook()).catch(() => undefined);
+  return import('@/pages/teacher/GradebookPage');
+}
+
 /** Порядок файлу в реєстрі (менший — раніше). */
 export const rank = 30;
 
@@ -48,6 +58,6 @@ export const routes: readonly AppRoute[] = [
     description: 'Студенти й пари дисципліни: оцінки, позначки, мітки й коментарі.',
     layout: 'teacher',
     roles: TEACHER_ROLES,
-    page: () => import('@/pages/teacher/GradebookPage'),
+    page: gradebookPage,
   },
 ];

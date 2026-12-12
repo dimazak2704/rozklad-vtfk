@@ -488,6 +488,179 @@ export interface GradebookDto {
   scale?: GradebookScaleDto;
   /** Підгрупи, студентам яких я можу ставити оцінки (D-F2); порожньо — без обмеження. */
   writeSubgroups?: number[];
+  /**
+   * Значення стовпців КП (`GradebookDtos.DerivedValueDto`, lane 1-1a): розріджено, як `entries`, рахуються під час
+   * читання. Відсутнє — сервер ще не рахує КП: сітка показує лише клітинки стовпця.
+   */
+  derived?: GradebookDerivedDto[];
+  /** Усі КП журналу (для фільтра «КП1 / КП2 / увесь семестр»), хоч би який діапазон прочитано. */
+  controlPeriods?: GradebookControlPeriodRef[];
+  /** Прочитаний діапазон (`?range=`): `all` або `kp<N>`. */
+  range?: string;
+}
+
+/** Як вийшло значення КП студента (`ControlPeriodStatus` у core, lane 1-1a). */
+export type ControlPeriodStatus = 'COMPUTED' | 'TOO_FEW_GRADES' | 'NO_GRADES' | 'OVERRIDDEN';
+
+/**
+ * Значення стовпця КП для студента (`DerivedValueDto`): `value` у шкалі журналу (null — «н/а — замало оцінок»; з
+ * одним знаком, якщо так налаштовано КП), `overridden` і `reason` — своє значення викладача з причиною. Студента,
+ * якому нічого рахувати, сервер пропускає.
+ */
+export interface GradebookDerivedDto {
+  columnId: Uuid;
+  studentId: Uuid;
+  value: Nullable<number>;
+  status: ControlPeriodStatus;
+  overridden: boolean;
+  reason: Nullable<string>;
+}
+
+/**
+ * КП журналу (`ControlPeriodRefDto`): стовпець, номер у семестрі групи («КП1»), межі періоду календаря.
+ * `detached` — період у календарі видалили чи звузили: стовпець лишається лише для читання з останніми межами.
+ * `range` — значення `?range=`, що читає лише цей КП.
+ */
+export interface GradebookControlPeriodRef {
+  columnId: Uuid;
+  number: number;
+  title: string;
+  periodTitle: string;
+  startsOn: IsoDate;
+  endsOn: IsoDate;
+  detached: boolean;
+  range: string;
+}
+
+/** Які стовпці бере КП: усі оцінки періоду (з поправками викладача) чи лише позначені викладачем. */
+export type ControlPeriodSourceMode = 'PERIOD_AUTO' | 'EXPLICIT';
+/** Округлення КП: до найближчого (половина — вгору), вниз, вгору. */
+export type ControlPeriodRounding = 'HALF_UP' | 'FLOOR' | 'CEIL';
+/** Чому клітинка стовпця-джерела нічого не додала: позначка без числа («н») чи лише коментар або мітка. */
+export type ControlPeriodSkipReason = 'MARK_IGNORED' | 'NO_VALUE';
+/** Чому стовпець не береться в КП (`ControlPeriodCalculator.Exclusion` у core). */
+export type ControlPeriodExclusion = 'CONTROL_PERIOD' | 'HIDDEN' | 'OUTSIDE_PERIOD' | 'KIND_EXCLUDED' | 'NOT_COUNTED' | 'UNTICKED' | 'NOT_TICKED';
+/** Види стовпців, які КП може брати (сам КП — ні). */
+export type ControlPeriodSourceKind = Exclude<GradebookColumnKind, 'CONTROL_PERIOD'>;
+
+/** Стовпець, який викладач позначив сам: `included` true — додати, false — прибрати з «усіх оцінок періоду». */
+export interface ControlPeriodMarkedColumn {
+  columnId: Uuid;
+  included: boolean;
+}
+
+/**
+ * Стовпець журналу як джерело КП (`SourceColumnDto`): `included` — рахується; інакше `exclusion` каже чому.
+ * `ticked` — вибір викладача (true — позначив, false — зняв, null — вирішує спосіб вибору).
+ */
+export interface ControlPeriodSourceColumnDto {
+  id: Uuid;
+  kind: GradebookColumnKind;
+  state: GradebookColumnState;
+  date: IsoDate;
+  pair: Nullable<number>;
+  title: Nullable<string>;
+  shortTitle: Nullable<string>;
+  countsInAverage: boolean;
+  included: boolean;
+  exclusion: Nullable<ControlPeriodExclusion>;
+  ticked: Nullable<boolean>;
+}
+
+/** Оцінка, що увійшла в КП: стовпець і число, яким вона рахується (оцінка, «на» — 0, позначка VALUE — її значення). */
+export interface ControlPeriodUsedDto {
+  columnId: Uuid;
+  value: number;
+}
+
+/** Своє значення КП студента: оцінка й причина (null — значення, записане ще до обовʼязкових причин). */
+export interface ControlPeriodOverrideDto {
+  grade: number;
+  reason: Nullable<string>;
+}
+
+/**
+ * КП одного студента з розкладом («4 = (5+4+3+4)/4 = 4,00 → 4», `StudentComputationDto`): `value` — що показує КП
+ * (своє значення, інакше розрахунок; null — «н/а» чи нічого рахувати), `computed` — округлене середнє (і під своїм
+ * значенням), `average` — точне середнє з двома знаками; `entryVersion` — версія клітинки КП для зміни свого
+ * значення (null — клітинки ще немає).
+ */
+export interface ControlPeriodStudentDto {
+  studentId: Uuid;
+  status: ControlPeriodStatus;
+  value: Nullable<number>;
+  computed: Nullable<number>;
+  average: Nullable<number>;
+  used: ControlPeriodUsedDto[];
+  skipped: Array<{ columnId: Uuid; reason: ControlPeriodSkipReason }>;
+  override: Nullable<ControlPeriodOverrideDto>;
+  entryId: Nullable<Uuid>;
+  entryVersion: Nullable<number>;
+}
+
+/**
+ * GET /api/me/journal/columns/{columnId}/computation (`ComputationDto`, lane 1-1a): період, налаштування, джерела й
+ * КП кожного студента. `editable` — читач може змінити налаштування й свої значення (власник, ADMIN з причиною;
+ * не відʼєднаний КП); `overridable` — студенти, яким читач може поставити своє значення (власник частини підгруп —
+ * лише своїм, D-F2). `version` — для PUT (застаріла → 409).
+ */
+export interface ControlPeriodComputationDto {
+  columnId: Uuid;
+  gradebookId: Uuid;
+  number: number;
+  title: string;
+  periodTitle: string;
+  startsOn: IsoDate;
+  endsOn: IsoDate;
+  detached: boolean;
+  mode: ControlPeriodSourceMode;
+  includeKinds: ControlPeriodSourceKind[];
+  rounding: ControlPeriodRounding;
+  decimals: number;
+  minGrades: number;
+  scale: GradeScale;
+  editable: boolean;
+  writeNeedsReason: boolean;
+  overridable: Uuid[];
+  version: number;
+  columns: ControlPeriodSourceColumnDto[];
+  students: ControlPeriodStudentDto[];
+}
+
+/**
+ * Зміна свого значення КП одного студента: `grade` з `reason` ставить його, `grade` null прибирає (знову видно
+ * розрахунок). `baseVersion` — версія клітинки КП з GET (null — клітинки ще немає); інша → 409. Оцінка без причини →
+ * 422 `OVERRIDE_REASON_REQUIRED`.
+ */
+export interface ControlPeriodOverrideChange {
+  studentId: Uuid;
+  grade: Nullable<number>;
+  reason: Nullable<string>;
+  baseVersion: Nullable<number>;
+}
+
+/**
+ * PUT /api/me/journal/columns/{columnId}/computation (`ComputationRequest`): налаштування цілком (з версією GET),
+ * `marked` замінює збережені позначки цілком, `overrides` — зміни своїх значень окремих студентів (інші лишаються).
+ * `reason` — для ADMIN. Відповідь — новий `ControlPeriodComputationDto`.
+ */
+export interface ControlPeriodComputationRequest {
+  version: number;
+  mode: ControlPeriodSourceMode;
+  includeKinds: ControlPeriodSourceKind[];
+  rounding: ControlPeriodRounding;
+  decimals: number;
+  minGrades: number;
+  marked: Nullable<ControlPeriodMarkedColumn[]>;
+  overrides: Nullable<ControlPeriodOverrideChange[]>;
+  reason?: Nullable<string>;
+}
+
+/** PUT /api/me/journal/gradebooks/{id}/grade-scale (D-F1): null — знову типова шкала дисципліни чи коледжу. */
+export interface GradebookScaleRequest {
+  gradeScale: Nullable<GradeScale>;
+  version: number;
+  reason?: Nullable<string>;
 }
 
 /**

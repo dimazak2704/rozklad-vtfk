@@ -6,7 +6,7 @@ import './column-colours.css';
 interface GradebookLegendProps {
   legend: Legend;
   /** Чи є на екрані стовпці без пари, майбутні пари, пари за розпорядженням і клітинки поза підгрупою. */
-  shows: { orphaned: boolean; future: boolean; changed: boolean; outside: boolean; comments: boolean };
+  shows: { orphaned: boolean; future: boolean; changed: boolean; outside: boolean; comments: boolean; controlPeriods?: boolean };
   className?: string;
 }
 
@@ -20,6 +20,14 @@ export function GradebookLegend({ legend, shows, className }: GradebookLegendPro
   if (shows.orphaned) states.push({ key: 'orphaned', swatch: 'hatch bg-surface', text: 'пари вже немає, а оцінки лишилися — лише перегляд' });
   if (shows.future) states.push({ key: 'future', swatch: 'bg-surface text-muted', sample: '3', text: 'сірий номер — пара ще попереду' });
   if (shows.outside) states.push({ key: 'outside', swatch: 'bg-sunken', text: 'сіра клітинка — студент не в цій підгрупі або не в групі на цю дату' });
+  if (shows.controlPeriods) {
+    states.push({
+      key: 'control-period',
+      swatch: 'bg-sunken border-s-2 border-s-[var(--border-color-strong)]',
+      sample: 'КП',
+      text: 'КП — середнє оцінок періоду, рахується саме; крапка в куті — своє значення викладача з причиною',
+    });
+  }
   const colours = legend.colours ?? [];
   const empty = legend.marks.length === 0 && legend.labels.length === 0 && colours.length === 0 && states.length === 0 && !shows.comments;
   if (empty) return null;

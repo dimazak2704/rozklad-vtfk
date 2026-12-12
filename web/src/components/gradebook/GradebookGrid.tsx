@@ -15,6 +15,8 @@ import {
 import type {
   ColumnColour,
   GradebookColumnDto,
+  GradebookControlPeriodRef,
+  GradebookDerivedDto,
   GradebookDto,
   GradebookEntryDto,
   GradebookLabelDto,
@@ -24,7 +26,8 @@ import type {
   Uuid,
 } from '@/api/types';
 import { entriesByKey, entryKey } from '@/api/gradebook';
-import { HoverDetails } from '@/components/ui';
+import { Calculator } from 'lucide-react';
+import { Button, HoverDetails } from '@/components/ui';
 import { STATUS_LABEL } from '@/components/contingent/labels';
 import { cn } from '@/lib/cn';
 import { isoWeekday, type KyivClock } from '@/lib/date';
@@ -32,6 +35,7 @@ import { weekdayShort } from '@/lib/labels';
 import { CellEditor } from './CellEditor';
 import { CellNote } from './CellNote';
 import { ColumnDetails } from './ColumnDetails';
+import { controlCell, controlCellText, controlPeriodLabel, derivedByKey, periodText, type ControlCell } from './control-period';
 import {
   cellBlocker,
   completeInput,
@@ -81,6 +85,7 @@ import {
 } from './grid-model';
 import { enforceScale } from './scale-plan';
 import './column-colours.css';
+import './gradebook-live.css';
 
 /** Ширина стовпця й рядка в пікселях: віртуалізатор рахує точно, без вимірювання DOM. */
 export const COLUMN_WIDTH = 56;
@@ -102,6 +107,7 @@ const LONG_PRESS_SLOP_PX = 10;
 const posAttr = (position: GridPosition) => `${position.row}:${position.col}`;
 const NO_LABELS: readonly Uuid[] = [];
 const NO_KEYS: ReadonlySet<string> = new Set();
+const NO_DERIVED: ReadonlyMap<string, GradebookDerivedDto> = new Map();
 
 /** Прокрутка, за якої стовпець `col` видно біля правого краю (з одним стовпцем запасу). */
 const startOffset = (clientWidth: number, col: number) => (clientWidth > 0 ? Math.max(0, NAME_WIDTH + (col + 2) * COLUMN_WIDTH - clientWidth) : 0);
@@ -152,6 +158,14 @@ export interface GridEditing {
 export interface GridColumnActions {
   onTopic?: (column: GradebookColumnDto) => void;
   onColour?: (column: GradebookColumnDto) => void;
+  /** Розрахунок КП (J-01): зі шапки — studentId null, з клітинки (Enter, подвійний клік) — студент клітинки. */
+  onControlPeriod?: (column: GradebookColumnDto, studentId: Uuid | null) => void;
+}
+
+/** Клітинки, які щойно змінив хтось інший (жива зміна, J-06): блимають один раз; `at` — коли прийшла зміна. */
+export interface GridFlash {
+  keys: ReadonlySet<string>;
+  at: number;
 }
 
 export interface GradebookGridProps {
@@ -165,6 +179,10 @@ export interface GradebookGridProps {
   editing?: GridEditing;
   columnActions?: GridColumnActions;
   onSelectionChange?: (selection: GridSelection) => void;
+  /** Щойно змінені кимось іншим клітинки: блимають (`useGradebookLive().flash`). */
+  flash?: GridFlash | null;
+  /** Остання чужа зміна (`useGradebookLive().last`): відкритий редактор її клітинки попереджає. */
+  remote?: GridFlash | null;
 }
 
 interface EditorState {
@@ -177,6 +195,8 @@ interface EditorState {
   error: string | null;
   /** Виділення, з якого почали редагувати: Ctrl+Enter заповнює його. */
   fill: CellRect | null;
+  /** Коли відкрили: чужа зміна цієї клітинки пізніше — попередження в редакторі. */
+  since: number;
 }
 
 const EDITOR_WIDTH = 120;
@@ -188,7 +208,7 @@ const isPrintable = (event: KeyboardEvent) => event.key.length === 1 && !event.c
  * Рядок 0 — шапка пар: Enter відкриває картку пари. Понад 60 стовпців у DOM лише видимі (`@tanstack/react-virtual`),
  * клітинка у фокусі — завжди. Під сіткою — рядок про вибрану клітинку: хто, що, коментар, хто змінив.
  */
-export function GradebookGrid({ gradebook, columns, students, clock, label, editing, columnActions, onSelectionChange }: GradebookGridProps) {
+export function GradebookGrid({ gradebook, columns, students, clock, label, editing, columnActions, onSelectionChange, flash = null, remote = null }: GradebookGridProps) {
   // useVirtualizer повертає функції, які компілятор React не може безпечно мемоізувати: компонент без нього
   'use no memo';
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -205,6 +225,9 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
   );
   const entries = useMemo(() => entriesByKey(gradebook.entries), [gradebook.entries]);
   const logs = useMemo(() => new Map(gradebook.log.map((log) => [log.columnId, log])), [gradebook.log]);
+  const derived = useMemo(() => (gradebook.derived ? derivedByKey(gradebook.derived) : NO_DERIVED), [gradebook.derived]);
+  const periodRefs = useMemo(() => new Map((gradebook.controlPeriods ?? []).map((ref) => [ref.columnId, ref])), [gradebook.controlPeriods]);
+  const onControlPeriod = columnActions?.onControlPeriod;
   const placed = useMemo<PlacedColumn[]>(
     () =>
       columns.map((column, index) => ({
@@ -387,7 +410,7 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
     }
     setNotice(null);
     // виділення лишається: Ctrl+Enter запише набране в усі його клітинки
-    setEditor({ row: at.row, col: at.col, text, mode, highlighted: 0, error: null, fill: rect && rectSize(rect) > 1 ? rect : null });
+    setEditor({ row: at.row, col: at.col, text, mode, highlighted: 0, error: null, fill: rect && rectSize(rect) > 1 ? rect : null, since: Date.now() });
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -402,6 +425,14 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
       return;
     }
     const onCell = current.row > 0;
+    // клітинка КП: Enter чи F2 відкриває розрахунок студента (і для перегляду), а не редактор
+    const kpColumn = onCell ? columns[current.col] : undefined;
+    const kpRow = onCell ? students[current.row - 1] : undefined;
+    if (kpColumn?.kind === 'CONTROL_PERIOD' && kpRow && onControlPeriod && !event.ctrlKey && !event.altKey && (event.key === 'Enter' || (event.key === 'F2' && !event.shiftKey))) {
+      event.preventDefault();
+      onControlPeriod(kpColumn, kpRow.student.id);
+      return;
+    }
     if (editing && onCell && !event.altKey) {
       const mod = event.ctrlKey;
       if (isPrintable(event)) {
@@ -625,9 +656,17 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
 
   // подвійний клік — редагувати клітинку, як у таблицях (курсор у кінці тексту)
   const onDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (!editing || editor) return;
+    if (editor) return;
     const position = positionOf(event.target);
     if (!position || position.row === 0) return;
+    const column = columns[position.col];
+    const row = students[position.row - 1];
+    if (column?.kind === 'CONTROL_PERIOD' && row && onControlPeriod) {
+      event.preventDefault();
+      onControlPeriod(column, row.student.id);
+      return;
+    }
+    if (!editing) return;
     event.preventDefault();
     setAnchor(null);
     setActive(position);
@@ -695,6 +734,12 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
   const multi = rect !== null && rectSize(rect) > 1;
   const editorRow = editor ? students[editor.row - 1] : undefined;
   const editorColumn = editor ? columns[editor.col] : undefined;
+  // клітинку, поки редактор відкритий, змінив хтось інший: сказати, що там тепер (Enter — записати своє)
+  const editorKey = editorRow && editorColumn ? entryKey(editorColumn.id, editorRow.student.id) : '';
+  const editorConflict =
+    editor && remote && remote.at >= editor.since && remote.keys.has(editorKey)
+      ? `${entries.get(editorKey)?.updatedBy ? `${entries.get(editorKey)?.updatedBy as string} щойно змінив` : 'Щойно змінено'}: тепер «${textAt(snapshot, editor.row, editor.col) || 'порожньо'}». Enter — записати своє, Esc — лишити.`
+      : null;
   const totalWidth = NAME_WIDTH + columns.length * COLUMN_WIDTH;
 
   // нотатка: закріплена дотиком, під мишею, або на клітинці у фокусі (клавіатура), поки редактор закрито
@@ -765,6 +810,8 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
                 <PairHeader
                   key={item.column.id}
                   item={item}
+                  periodRef={periodRefs.get(item.column.id)}
+                  onControlPeriod={onControlPeriod}
                   log={logs.get(item.column.id)}
                   labels={dictionaries.labels}
                   active={current.row === 0 && current.col === item.index}
@@ -784,6 +831,8 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
                 rowNumber={index + 1}
                 visible={visible}
                 entries={entries}
+                derived={derived}
+                flash={flash}
                 dictionaries={dictionaries}
                 studentLabels={labelsByStudent.get(row.student.id) ?? NO_LABELS}
                 activeCol={current.row === index + 1 ? current.col : -1}
@@ -839,6 +888,7 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
               onPick={(mark) => setEditor({ ...editor, text: completeInput(editor.text, mark), highlighted: 0, error: null })}
               error={editor.error}
               hint={scale ? `Оцінка ${scaleText(scale)} або позначка` : null}
+              conflict={editorConflict}
               style={{
                 left: NAME_WIDTH + editor.col * COLUMN_WIDTH,
                 top: HEADER_HEIGHT + (editor.row - 1) * ROW_HEIGHT,
@@ -853,6 +903,8 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
         row={activeRow}
         column={activeColumn}
         entries={entries}
+        derived={derived}
+        periodRef={activeColumn ? periodRefs.get(activeColumn.id) : undefined}
         dictionaries={dictionaries}
         log={activeColumn ? logs.get(activeColumn.id) : undefined}
         editable={Boolean(editing)}
@@ -912,6 +964,9 @@ const DateHeader = memo(function DateHeader({ item, labelled }: { item: PlacedCo
 
 interface PairHeaderProps {
   item: PlacedColumn;
+  /** КП з календаря (номер, межі); лише для CONTROL_PERIOD. */
+  periodRef?: GradebookControlPeriodRef | undefined;
+  onControlPeriod?: ((column: GradebookColumnDto, studentId: Uuid | null) => void) | undefined;
   log: GradebookLessonLogDto | undefined;
   labels: ReadonlyMap<Uuid, GradebookLabelDto>;
   active: boolean;
@@ -922,8 +977,10 @@ interface PairHeaderProps {
 }
 
 /** Шапка стовпця: номер пари (чи назва власного стовпця); картка з деталями — наведенням або Enter. */
-const PairHeader = memo(function PairHeader({ item, log, labels, active, highlighted, onFocus, onTopic, onColour }: PairHeaderProps) {
+const PairHeader = memo(function PairHeader({ item, periodRef, onControlPeriod, log, labels, active, highlighted, onFocus, onTopic, onColour }: PairHeaderProps) {
   const { column, future, colour } = item;
+  const kp = column.kind === 'CONTROL_PERIOD';
+  const kpLabel = kp ? controlPeriodLabel(column, periodRef) : null;
   const topic = lessonTopic(log);
   const orphaned = column.state === 'ORPHANED';
   const changed = fromOrder(column) && !orphaned;
@@ -938,12 +995,16 @@ const PairHeader = memo(function PairHeader({ item, log, labels, active, highlig
       role="columnheader"
       aria-colindex={item.index + 2}
       data-colour={colour ?? undefined}
-      className={cn('absolute top-0 bottom-0 p-0.5', item.dayStart && 'border-s border-separator', colour && 'gb-tint-head')}
+      data-kind={kp ? 'control-period' : undefined}
+      className={cn('absolute top-0 bottom-0 p-0.5', kp ? 'border-s-2 border-strong' : item.dayStart && 'border-s border-separator', colour ? 'gb-tint-head' : kp && 'bg-sunken')}
       style={{ left: item.left, width: COLUMN_WIDTH }}
     >
       <HoverDetails
-        label={columnTitle(column)}
+        label={kpLabel ?? columnTitle(column)}
         content={
+          kp ? (
+            <ControlPeriodHeaderDetails column={column} periodRef={periodRef} onOpen={onControlPeriod ? () => onControlPeriod(column, null) : undefined} />
+          ) : (
           <ColumnDetails
             column={column}
             future={future}
@@ -952,6 +1013,7 @@ const PairHeader = memo(function PairHeader({ item, log, labels, active, highlig
             onEditTopic={onTopic ? () => onTopic(column) : undefined}
             onEditColour={onColour ? () => onColour(column) : undefined}
           />
+          )
         }
       >
         <button
@@ -959,7 +1021,11 @@ const PairHeader = memo(function PairHeader({ item, log, labels, active, highlig
           data-pos={posAttr(position)}
           data-topic={topic ? 'true' : undefined}
           tabIndex={active ? 0 : -1}
-          aria-label={`${columnLabel(column)}${states ? `: ${states}` : ''}${topic ? `; тема: ${topic}` : ''}`}
+          aria-label={
+            kpLabel
+              ? `${kpLabel}${periodRef ? `, ${periodText(periodRef.startsOn, periodRef.endsOn)}` : ''}: середнє оцінок періоду`
+              : `${columnLabel(column)}${states ? `: ${states}` : ''}${topic ? `; тема: ${topic}` : ''}`
+          }
           onFocus={() => onFocus(position)}
           className={cn(
             'relative flex size-full flex-col items-center justify-center rounded-[6px] leading-none outline-none',
@@ -976,7 +1042,11 @@ const PairHeader = memo(function PairHeader({ item, log, labels, active, highlig
             <span aria-hidden="true" className={cn('absolute inset-x-2 top-1 h-0.5 rounded-full bg-current', tokenText(label.colorToken))} />
           ) : null}
           {highlighted ? <span aria-hidden="true" data-testid="column-highlight" className="absolute inset-x-1 bottom-0 h-[3px] rounded-full bg-accent" /> : null}
-          {column.kind === 'LESSON' ? (
+          {kpLabel ? (
+            <>
+              <span className="text-ui font-[750]">{kpLabel}</span>
+            </>
+          ) : column.kind === 'LESSON' ? (
             <>
               <span className="text-ui font-[650] figures">{column.pair}</span>
               {column.subgroupNumber > 0 ? <span className="mt-0.5 text-meta">пг{column.subgroupNumber}</span> : null}
@@ -995,6 +1065,8 @@ interface StudentRowProps {
   rowNumber: number;
   visible: readonly PlacedColumn[];
   entries: ReadonlyMap<string, GradebookEntryDto>;
+  derived: ReadonlyMap<string, GradebookDerivedDto>;
+  flash: GridFlash | null;
   dictionaries: Dictionaries;
   studentLabels: readonly Uuid[];
   /** Стовпець клітинки у фокусі, якщо вона в цьому рядку; інакше -1 (рядок не перемальовується). */
@@ -1013,6 +1085,8 @@ const StudentRow = memo(function StudentRow({
   rowNumber,
   visible,
   entries,
+  derived,
+  flash,
   dictionaries,
   studentLabels,
   activeCol,
@@ -1050,13 +1124,16 @@ const StudentRow = memo(function StudentRow({
       </div>
       {visible.map((item) => {
         const key = entryKey(item.column.id, student.id);
+        const entry = entries.get(key);
         return (
           <GridCell
             key={item.column.id}
             item={item}
             row={row}
             rowNumber={rowNumber}
-            entry={entries.get(key)}
+            entry={entry}
+            kp={item.column.kind === 'CONTROL_PERIOD' ? controlCell(entry, derived.get(key)) : undefined}
+            flashAt={flash?.keys.has(key) ? flash.at : 0}
             dictionaries={dictionaries}
             active={activeCol === item.index}
             selected={selectedFrom >= 0 && item.index >= selectedFrom && item.index <= selectedTo}
@@ -1076,6 +1153,10 @@ interface GridCellProps {
   row: GradebookStudentDto;
   rowNumber: number;
   entry: GradebookEntryDto | undefined;
+  /** Клітинка стовпця КП: значення розрахунку чи своє (лише CONTROL_PERIOD). */
+  kp?: ControlCell | undefined;
+  /** Мітка часу чужої зміни цієї клітинки (0 — не блимати). */
+  flashAt: number;
   dictionaries: Dictionaries;
   active: boolean;
   selected: boolean;
@@ -1085,7 +1166,7 @@ interface GridCellProps {
   onFocus: (position: GridPosition) => void;
 }
 
-function GridCell({ item, row, rowNumber, entry, dictionaries, active, selected, pending, failed, editable, onFocus }: GridCellProps) {
+function GridCell({ item, row, rowNumber, entry, kp, flashAt, dictionaries, active, selected, pending, failed, editable, onFocus }: GridCellProps) {
   const { column, future } = item;
   const scope = cellScope(row, column);
   const position = { row: rowNumber, col: item.index };
@@ -1104,11 +1185,13 @@ function GridCell({ item, row, rowNumber, entry, dictionaries, active, selected,
       aria-selected={editable ? selected || active : undefined}
       aria-readonly={editable && (outside || !column.writable) ? true : undefined}
       aria-invalid={failed || undefined}
-      aria-label={cellAriaLabel({ student: row.student, column, entry, scope, future, marks: dictionaries.marks, labels: dictionaries.labels })}
+      aria-label={kp ? kpAriaLabel(row, column, kp, scope) : cellAriaLabel({ student: row.student, column, entry, scope, future, marks: dictionaries.marks, labels: dictionaries.labels })}
+      data-kind={kp ? 'control-period' : undefined}
+      data-flash={flashAt > 0 || undefined}
       onFocus={() => onFocus(position)}
       className={cn(
         'absolute top-0 bottom-0 flex items-center justify-center gap-1 border-b border-separator text-ui outline-none',
-        item.dayStart && 'border-s',
+        kp ? 'border-s-2 border-s-[var(--border-color-strong)]' : item.dayStart && 'border-s',
         // заливка стовпця — лише на звичайній клітинці: вибране, сіре й штрихування важливіші (column-colours.css)
         outside ? 'bg-sunken' : column.state === 'ORPHANED' ? 'hatch' : selected ? 'bg-selected' : item.colour ? 'gb-tint-cell' : 'hover-fine:bg-hover',
         // рамку активної клітинки малює сітка поверх (видно завжди, не лише з клавіатури); тут — лише відмова
@@ -1117,7 +1200,13 @@ function GridCell({ item, row, rowNumber, entry, dictionaries, active, selected,
       title={label ? `${label.name} — ${label.meaning}` : undefined}
       style={{ left: item.left, width: COLUMN_WIDTH }}
     >
-      {!outside && entry ? (
+      {flashAt > 0 ? <span key={flashAt} aria-hidden="true" data-testid="cell-flash" className="gb-flash" /> : null}
+      {!outside && kp ? (
+        <>
+          <span className={cn('font-[700] figures', kp.tooFew ? 'text-muted' : 'text-primary')}>{controlCellText(kp)}</span>
+          {kp.overridden ? <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-[var(--border-color-change)]" /> : null}
+        </>
+      ) : !outside && entry ? (
         <>
           {entry.grade !== null ? <span className={cn('font-[600] figures', pending ? 'text-secondary' : 'text-primary')}>{entry.grade}</span> : null}
           {mark ? <span className={cn('font-[700]', tokenText(mark.colorToken))}>{mark.code}</span> : null}
@@ -1141,6 +1230,8 @@ interface ActiveCellLineProps {
   row: GradebookStudentDto | undefined;
   column: GradebookColumnDto | undefined;
   entries: ReadonlyMap<string, GradebookEntryDto>;
+  derived: ReadonlyMap<string, GradebookDerivedDto>;
+  periodRef: GradebookControlPeriodRef | undefined;
   dictionaries: Dictionaries;
   log: GradebookLessonLogDto | undefined;
   /** Сітка дає писати: рядок підказує, що набране піде у вибрану клітинку. */
@@ -1154,7 +1245,7 @@ interface ActiveCellLineProps {
  * Рядок під сіткою: вибрана клітинка словами — що стоїть, мітка, коментар, хто змінив; чому не редагується;
  * тема пари стовпця (D-F3) і що зробить набір з клавіатури.
  */
-function ActiveCellLine({ row, column, entries, dictionaries, log, editable, selected, notice }: ActiveCellLineProps) {
+function ActiveCellLine({ row, column, entries, derived, periodRef, dictionaries, log, editable, selected, notice }: ActiveCellLineProps) {
   if (!column) return null;
   if (notice) {
     return (
@@ -1167,6 +1258,33 @@ function ActiveCellLine({ row, column, entries, dictionaries, log, editable, sel
     return (
       <p className="min-h-5 text-caption text-secondary">
         {planLabel('Виділено', selected)} · Ctrl+C копіює, Ctrl+V вставляє, Ctrl+D заповнює вниз, Delete очищує
+      </p>
+    );
+  }
+  if (column.kind === 'CONTROL_PERIOD') {
+    const label = controlPeriodLabel(column, periodRef);
+    if (!row) {
+      return (
+        <p className="min-h-5 text-caption text-secondary">
+          <span className="font-[650] text-primary">{label}</span>
+          {periodRef ? ` · ${periodText(periodRef.startsOn, periodRef.endsOn)}` : null} · середнє оцінок періоду · Enter — деталі
+        </p>
+      );
+    }
+    const key = entryKey(column.id, row.student.id);
+    const kp = controlCell(entries.get(key), derived.get(key));
+    const text = controlCellText(kp);
+    const what = kp.overridden
+      ? `своє значення ${text}${kp.reason ? `: ${kp.reason}` : ''}`
+      : kp.tooFew
+        ? 'н/а — замало оцінок'
+        : text
+          ? `${text} за розрахунком`
+          : 'оцінок у періоді немає';
+    return (
+      <p className="min-h-5 text-caption text-secondary">
+        <span className="font-[650] text-primary">{row.student.shortName}</span> · {label} — {what}
+        <span className="text-muted"> · Enter чи подвійний клік — як вийшло</span>
       </p>
     );
   }
@@ -1201,5 +1319,44 @@ function ActiveCellLine({ row, column, entries, dictionaries, log, editable, sel
       <span className="font-[650] text-primary">{row.student.shortName}</span> · {columnLabel(column)} — {parts.join(' · ')}
       {typing ? <span className="text-muted"> · друкуйте, щоб записати сюди; Enter, F2 чи подвійний клік — змінити</span> : null}
     </p>
+  );
+}
+
+/** Підпис клітинки КП для читача екрана: «Студент01 І., КП1: 4 за розрахунком». */
+function kpAriaLabel(row: GradebookStudentDto, column: GradebookColumnDto, kp: ControlCell, scope: string): string {
+  const who = studentShort(row.student);
+  const label = column.shortTitle ?? 'КП';
+  if (scope !== 'ok') return `${who}, ${label}: ${SCOPE_TEXT[scope as keyof typeof SCOPE_TEXT]}`;
+  const text = controlCellText(kp);
+  const value = kp.overridden ? `своє значення ${text}` : kp.tooFew ? 'н/а, замало оцінок' : text ? `${text} за розрахунком` : 'порожньо';
+  return `${who}, ${label}: ${value}`;
+}
+
+interface ControlPeriodHeaderDetailsProps {
+  column: GradebookColumnDto;
+  periodRef: GradebookControlPeriodRef | undefined;
+  onOpen?: (() => void) | undefined;
+}
+
+/** Картка шапки стовпця КП: період, що це за значення і вхід до розрахунку. */
+function ControlPeriodHeaderDetails({ column, periodRef, onOpen }: ControlPeriodHeaderDetailsProps) {
+  return (
+    <div className="flex flex-col gap-1.5 text-caption">
+      <p className="text-ui font-[650] text-primary">
+        {controlPeriodLabel(column, periodRef)}
+        {periodRef ? `: ${periodRef.periodTitle}` : ''}
+      </p>
+      {periodRef ? <p className="text-secondary figures">{periodText(periodRef.startsOn, periodRef.endsOn)}</p> : null}
+      <p className="text-secondary">Середнє оцінок періоду, рахується саме. Своє значення ставлять з причиною.</p>
+      {periodRef?.detached ? <p className="text-primary">Періоду вже немає в календарі: стовпець лише для перегляду.</p> : null}
+      {onOpen ? (
+        <div className="mt-1">
+          <Button size="sm" variant="secondary" onClick={onOpen}>
+            <Calculator aria-hidden="true" className="size-4" />
+            Як рахується
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }

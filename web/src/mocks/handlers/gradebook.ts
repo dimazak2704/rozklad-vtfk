@@ -14,11 +14,23 @@
  * Хвиля 1f (OWNER-FEEDBACK 2026-11-20): шкала журналу (D-F1; журнали з демо-оцінками — 12-бальні, решта — 5),
  * колір стовпця з поясненням («Модуль 1» СТП — фіолетовий), тема пари (`lesson_log.topic`, PUT …/columns/{id}/log),
  * перегляд журналів групи викладачем іншої дисципліни (D-F2, роль VIEWER, лише читання).
+ *
+ * Хвиля 1 (lane 1-1b): стовпці КП (КП1 до 31.10 з оцінками й одним ручним значенням, КП2 до кінця семестру) у СТП і
+ * ОПЦЗ з розрахунком `derived` і GET/PUT …/columns/{id}/computation, PUT …/grade-scale (D-F1), і мок «інша вкладка»:
+ * POST /api/__mock/journal/gradebooks/{id}/remote-edit змінює клітинку від імені іншого викладача й шле `journal.changed`.
  */
 import { http, HttpResponse } from 'msw';
 import type {
   ChangeKind,
   ColumnColour,
+  ControlPeriodComputationDto,
+  ControlPeriodComputationRequest,
+  ControlPeriodOverrideChange,
+  ControlPeriodStudentDto,
+  GradebookControlPeriodRef,
+  GradebookDerivedDto,
+  GradebookScaleRequest,
+  GradeScaleSource,
   DisciplineRef,
   FieldErrorDto,
   GradebookAuditDto,
@@ -55,6 +67,17 @@ import type {
   Uuid,
 } from '@/api/types';
 import { DEV_ROLES } from '@/auth/devUser';
+import {
+  computeControlPeriod,
+  defaultRules,
+  exclusionOf,
+  MIN_GRADES_MAX,
+  overrideOf as cellOverride,
+  sourceColumns,
+  SOURCE_KINDS,
+  type ControlPeriodRules,
+} from '@/components/gradebook/control-period';
+import { emitServerEvent } from '../events';
 import { addDays, compareIsoDates, isIsoDate, kyivClock, timeToMinutes } from '@/lib/date';
 import { ACTIVE_SEMESTER, bellSlots, findGroup, groupNamed, lessonsOn, teacherNamed, teacherRef, TEMPLATE_LESSONS } from '../fixtures';
 import { mockId } from '../ids';
@@ -132,6 +155,18 @@ export function setMockGradebookViewer(viewer: MockGradebookViewer): void {
 type StoredColumn = Omit<GradebookColumnDto, 'writable' | 'readOnlyReason' | 'entryCount'>;
 type StoredEntry = GradebookEntryDto;
 
+/** КП журналу (`control_period_config`): період календаря, правила й версія налаштувань. */
+interface StoredControlPeriod {
+  number: number;
+  title: string;
+  periodTitle: string;
+  startsOn: IsoDate;
+  endsOn: IsoDate;
+  detached: boolean;
+  rules: ControlPeriodRules;
+  version: number;
+}
+
 interface StoredGradebook {
   id: Uuid;
   semesterId: Uuid;
@@ -147,6 +182,10 @@ interface StoredGradebook {
   revision: number;
   lastEntryAt: string | null;
   gradeScale: GradeScale;
+  /** Звідки шкала: свій вибір журналу чи типова коледжу (дисциплін мок не веде). */
+  scaleSource: GradeScaleSource;
+  /** Налаштування стовпців КП за id стовпця (`control_period_config`). */
+  controlPeriods: Map<Uuid, StoredControlPeriod>;
 }
 
 interface GradebookState {
@@ -382,9 +421,11 @@ function buildTemplates(): GradebookTemplate[] {
           colour: 'violet',
           colourMeaning: 'модульний контроль',
         });
+        columns.push(...controlPeriodColumns(id));
       } else if (discipline.shortName === 'ОПЦЗ') {
         demo = 'swap';
         applyChange(findColumn(columns, DEMO.swapDate, 4), { kind: 'SWAP', from: { date: DEMO.swapDate, pair: 4 }, toPair: 3 });
+        columns.push(...controlPeriodColumns(id));
       } else if (discipline.shortName === 'КМ') {
         demo = 'substitute';
         applyChange(findColumn(columns, DEMO.substitute.date, DEMO.substitute.pair), { kind: 'REPLACE_TEACHER', from: DEMO.substitute, teacher: KRENTSIN });
@@ -407,10 +448,53 @@ function buildTemplates(): GradebookTemplate[] {
         lastEntryAt: null,
         // демо-оцінки 4..12, тож ці журнали 12-бальні; журнали без оцінок — у типовій шкалі коледжу (5)
         gradeScale: demo === null ? 'FIVE' : 'TWELVE',
+        scaleSource: demo === null ? 'COLLEGE' : 'GRADEBOOK',
+        controlPeriods: new Map(
+          DEMO_CONTROL_PERIODS.map((period, index) => [
+            mockId('gradebook-column', `${id}|${period.name}`),
+            { number: index + 1, title: period.name, periodTitle: period.title, startsOn: period.startsOn, endsOn: period.endsOn, detached: false, rules: defaultControlPeriodRules(), version: 0 },
+          ]),
+        ),
       };
       return { gradebook, demo };
     });
 }
+
+/** Контрольні періоди демо-семестру (календар коледжу): КП1 — до 31.10, КП2 — до кінця семестру. */
+export const DEMO_CONTROL_PERIODS = [
+  { name: 'КП1', title: 'Контрольний період 1', startsOn: ACTIVE_SEMESTER.startsOn, endsOn: '2026-10-31' },
+  { name: 'КП2', title: 'Контрольний період 2', startsOn: '2026-11-01', endsOn: ACTIVE_SEMESTER.endsOn },
+] as const;
+
+/** Стовпці КП журналу: стоять у кінці свого періоду (`ColumnSync` у core створює їх так само). */
+function controlPeriodColumns(gradebookId: Uuid): StoredColumn[] {
+  return DEMO_CONTROL_PERIODS.map((period) => ({
+    id: mockId('gradebook-column', `${gradebookId}|${period.name}`),
+    kind: 'CONTROL_PERIOD',
+    state: 'ACTIVE',
+    subgroupNumber: 0,
+    date: period.endsOn,
+    pair: null,
+    startsAt: null,
+    endsAt: null,
+    title: period.title,
+    shortTitle: period.name,
+    position: CUSTOM_POSITION_BASE + 100,
+    lesson: null,
+    movedFrom: null,
+    labelId: null,
+    countsInAverage: false,
+    version: 0,
+  }));
+}
+
+/** Типові правила КП мока: усі оцінки періоду, до найближчого цілого, хоча б дві оцінки (так видно «н/а»). */
+export function defaultControlPeriodRules(): ControlPeriodRules {
+  return { ...defaultRules(), minGrades: 2 };
+}
+
+/** Причина демо-ручного значення КП (синтетична). */
+export const DEMO_OVERRIDE_REASON = 'Перездав модуль після хвороби';
 
 const DEMO_TOPICS = [
   'Вступ. Мета й зміст курсу',
@@ -432,6 +516,8 @@ function seedEntries(gradebook: StoredGradebook, demo: GradebookTemplate['demo']
   for (const column of columns) {
     // у КМ демо заповнено лише пару заміни: решта — справа Колесника
     if (demo === 'substitute' && column.lesson?.changeKind !== 'REPLACE_TEACHER') continue;
+    // КП рахується сам; ручне значення — окремо нижче
+    if (column.kind === 'CONTROL_PERIOD') continue;
     for (const { student } of members) {
       if (!isMemberOn(student.id, gradebook.group.id, column.date)) continue;
       if (spans && column.subgroupNumber > 0 && subgroupOn(spans.get(student.id), column.date) !== column.subgroupNumber) continue;
@@ -484,6 +570,23 @@ function seedEntries(gradebook: StoredGradebook, demo: GradebookTemplate['demo']
       updatedBy: teacherName,
     });
   }
+  const kp1 = [...gradebook.columns.values()].find((c) => c.kind === 'CONTROL_PERIOD' && c.shortTitle === 'КП1');
+  const firstMember = members[0];
+  if (demo === 'main' && kp1 && firstMember) {
+    gradebook.entries.set(key(kp1.id, firstMember.student.id), {
+      id: mockId('gradebook-entry', key(kp1.id, firstMember.student.id)),
+      columnId: kp1.id,
+      studentId: firstMember.student.id,
+      grade: 10,
+      markId: null,
+      comment: null,
+      labelId: null,
+      overrideReason: DEMO_OVERRIDE_REASON,
+      version: 0,
+      updatedAt: at(kp1.date),
+      updatedBy: teacherName,
+    });
+  }
   if (demo === 'main') {
     const held = [...gradebook.columns.values()]
       .filter((c) => c.kind === 'LESSON' && c.state === 'ACTIVE')
@@ -505,6 +608,9 @@ function cloneGradebook(source: StoredGradebook): StoredGradebook {
     columns: new Map([...source.columns].map(([id, c]) => [id, { ...c, lesson: c.lesson ? { ...c.lesson } : null }])),
     entries: new Map(),
     log: new Map(),
+    controlPeriods: new Map(
+      [...source.controlPeriods].map(([id, kp]) => [id, { ...kp, rules: { ...kp.rules, includeKinds: [...kp.rules.includeKinds], marked: kp.rules.marked.map((m) => ({ ...m })) } }]),
+    ),
   };
 }
 
@@ -707,14 +813,19 @@ function detail(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGra
   const counts = new Map<Uuid, number>();
   for (const entry of entries) counts.set(entry.columnId, (counts.get(entry.columnId) ?? 0) + 1);
   const studentIds = new Set(groupMembers(gradebook.group.id, ACTIVE_SEMESTER.startsOn, ACTIVE_SEMESTER.endsOn).map((m) => m.student.id));
+  const columnDtos: GradebookColumnDto[] = columns.map((column) => {
+    const reason = readOnlyReason(column, role, viewer, now, own);
+    return { ...column, writable: reason === null, readOnlyReason: reason, entryCount: counts.get(column.id) ?? 0 };
+  });
+  const students = gradebookStudents(gradebook);
   return {
     gradebook: summary(gradebook, role, viewer),
-    students: gradebookStudents(gradebook),
-    columns: columns.map((column) => {
-      const reason = readOnlyReason(column, role, viewer, now, own);
-      return { ...column, writable: reason === null, readOnlyReason: reason, entryCount: counts.get(column.id) ?? 0 };
-    }),
+    students,
+    columns: columnDtos,
     entries,
+    derived: derivedOf(gradebook, columnDtos, students),
+    controlPeriods: controlPeriodRefs(gradebook),
+    range: 'all',
     log: [...gradebook.log.values()].filter((l) => columnIds.has(l.columnId)),
     marks: visibleMarks(viewer),
     labels: visibleLabels(viewer),
@@ -731,7 +842,343 @@ function detail(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGra
 function scaleDto(gradebook: StoredGradebook, role: GradebookRole): GradebookScaleDto {
   const hasGrades = [...gradebook.entries.values()].some((entry) => entry.grade !== null);
   const { min, max } = GRADE_SCALE_BOUNDS[gradebook.gradeScale];
-  return { scale: gradebook.gradeScale, min, max, source: 'COLLEGE', hasGrades, changeable: role === 'ADMIN' || (role === 'OWNER' && !hasGrades), version: gradebook.revision };
+  return {
+    scale: gradebook.gradeScale,
+    min,
+    max,
+    source: gradebook.scaleSource,
+    hasGrades,
+    changeable: role === 'ADMIN' || (role === 'OWNER' && !hasGrades),
+    version: gradebook.revision,
+  };
+}
+
+/** Типова шкала коледжу мока (D-F1): дисциплін з власною шкалою мок не веде. */
+const COLLEGE_SCALE: GradeScale = 'FIVE';
+
+/**
+ * PUT …/grade-scale (`GradeScaleService.updateGradebookScale` у core): власник — поки немає оцінок, ADMIN — з
+ * причиною й лише якщо всі оцінки вміщаються; null — знову типова коледжу. Застаріла версія — 409.
+ */
+function saveGradeScale(id: Uuid, body: GradebookScaleRequest): Response {
+  const { gradebook, role, viewer } = access(id);
+  if (role !== 'OWNER' && role !== 'ADMIN') return notOwner('Шкалу журналу обирає його власник.');
+  const reason = requireReason(role, body.reason);
+  if (typeof body.version !== 'number') throw badRequest('Перевірте запит.', [{ field: 'version', message: 'Вкажіть версію журналу.' }]);
+  if (body.gradeScale !== null && !(body.gradeScale in GRADE_SCALE_BOUNDS)) {
+    throw badRequest('Перевірте запит.', [{ field: 'gradeScale', message: 'Невідома шкала.' }]);
+  }
+  if (body.version !== gradebook.revision) return staleData();
+  const next = body.gradeScale ?? COLLEGE_SCALE;
+  const grades = [...gradebook.entries.values()].filter((entry) => entry.grade !== null);
+  if (grades.length > 0 && next !== gradebook.gradeScale) {
+    if (role !== 'ADMIN') {
+      return problem({
+        status: 422,
+        slug: 'business-rule',
+        code: 'SCALE_LOCKED',
+        detail: 'У журналі вже є оцінки: шкалу змінює адміністратор із зазначенням причини.',
+      });
+    }
+    const { min, max } = GRADE_SCALE_BOUNDS[next];
+    const outside = grades.filter((entry) => (entry.grade as number) < min || (entry.grade as number) > max).length;
+    if (outside > 0) {
+      return problem({
+        status: 422,
+        slug: 'business-rule',
+        code: 'GRADES_OUT_OF_NEW_SCALE',
+        detail: `Оцінок поза шкалою ${min}–${max}: ${outside}. Спершу виправте їх.`,
+        extensions: { outside },
+      });
+    }
+  }
+  const before = { scale: gradebook.gradeScale, source: gradebook.scaleSource };
+  gradebook.gradeScale = next;
+  gradebook.scaleSource = body.gradeScale === null ? 'COLLEGE' : 'GRADEBOOK';
+  bump(gradebook);
+  configAudit(gradebook, viewer, null, before, { scale: gradebook.gradeScale, source: gradebook.scaleSource }, reason);
+  return HttpResponse.json(scaleDto(gradebook, role));
+}
+
+// ───────────────────────── Контрольні періоди ─────────────────────────
+
+const markMap = () => new Map(state().marks.map((m) => [m.id, m]));
+
+/** Стовпці журналу за датою й місцем (як сітка й `ControlPeriodGrid` у core). */
+const gridOrder = (gradebook: StoredGradebook) =>
+  [...gradebook.columns.values()].sort((a, b) => compareIsoDates(a.date, b.date) || a.position - b.position || a.subgroupNumber - b.subgroupNumber);
+
+/** КП журналу для фільтра сітки (`GradebookDto.controlPeriods`). */
+function controlPeriodRefs(gradebook: StoredGradebook): GradebookControlPeriodRef[] {
+  return [...gradebook.controlPeriods.entries()]
+    .filter(([columnId]) => gradebook.columns.has(columnId))
+    .map(([columnId, kp]) => ({
+      columnId,
+      number: kp.number,
+      title: kp.title,
+      periodTitle: kp.periodTitle,
+      startsOn: kp.startsOn,
+      endsOn: kp.endsOn,
+      detached: kp.detached,
+      range: `kp${kp.number}`,
+    }))
+    .sort((a, b) => a.number - b.number);
+}
+
+/** КП одного студента за правилами стовпця: розрахунок і своє значення (клітинка КП з оцінкою й причиною). */
+function studentControlPeriod(gradebook: StoredGradebook, kpId: Uuid, kp: StoredControlPeriod, studentId: Uuid) {
+  const sources = sourceColumns(kp.rules, { startsOn: kp.startsOn, endsOn: kp.endsOn }, gridOrder(gradebook));
+  const entry = gradebook.entries.get(key(kpId, studentId));
+  return { entry, result: computeControlPeriod({ rules: kp.rules, sources, studentId, entries: gradebook.entries, marks: markMap(), override: cellOverride(entry) }) };
+}
+
+/** Значення КП у читанні журналу (`GradebookDto.derived`): студентів, яким нічого рахувати, сервер пропускає. */
+function derivedOf(gradebook: StoredGradebook, columns: readonly GradebookColumnDto[], students: readonly GradebookStudentDto[]): GradebookDerivedDto[] {
+  const result: GradebookDerivedDto[] = [];
+  for (const column of columns) {
+    const kp = column.kind === 'CONTROL_PERIOD' ? gradebook.controlPeriods.get(column.id) : undefined;
+    if (!kp) continue;
+    for (const row of students) {
+      const { result: value } = studentControlPeriod(gradebook, column.id, kp, row.student.id);
+      if (value.status === 'NO_GRADES') continue;
+      result.push({
+        columnId: column.id,
+        studentId: row.student.id,
+        value: value.value,
+        status: value.status,
+        overridden: value.status === 'OVERRIDDEN',
+        reason: value.overrideReason,
+      });
+    }
+  }
+  return result;
+}
+
+/** Стовпець КП з доступом читача (не КП — 404; чужий журнал без перегляду — як читання журналу). */
+function controlPeriodOf(columnId: string): { gradebook: StoredGradebook; column: StoredColumn; kp: StoredControlPeriod; role: GradebookRole; viewer: MockGradebookViewer } {
+  const { gradebook: found, column } = findColumnAnywhere(columnId);
+  const kp = found.controlPeriods.get(column.id);
+  if (column.kind !== 'CONTROL_PERIOD' || !kp) throw notFound(`Стовпця КП з id ${columnId} немає.`);
+  const { gradebook, role, viewer } = access(found.id);
+  return { gradebook, column, kp, role, viewer };
+}
+
+/** Студенти, яким читач може поставити своє значення: власник частини підгруп — лише своїм (D-F2). */
+function overridableStudents(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGradebookViewer, endsOn: IsoDate): Uuid[] {
+  const own = ownSubgroups(gradebook, role, viewer);
+  const spans = gradebook.split ? effectiveSubgroups(gradebook.semesterId, gradebook.group.id, gradebook.discipline.id) : null;
+  return gradebookStudents(gradebook)
+    .filter((row) => {
+      if (!own) return true;
+      const subgroup = spans ? subgroupOn(spans.get(row.student.id), endsOn) : null;
+      return subgroup !== null && own.has(subgroup);
+    })
+    .map((row) => row.student.id);
+}
+
+function computationOf(gradebook: StoredGradebook, column: StoredColumn, kp: StoredControlPeriod, role: GradebookRole, viewer: MockGradebookViewer): ControlPeriodComputationDto {
+  const bounds = { startsOn: kp.startsOn, endsOn: kp.endsOn };
+  const editable = (role === 'OWNER' || role === 'ADMIN') && !kp.detached;
+  const students: ControlPeriodStudentDto[] = gradebookStudents(gradebook).map((row) => {
+    const { entry, result } = studentControlPeriod(gradebook, column.id, kp, row.student.id);
+    const own = cellOverride(entry);
+    return {
+      studentId: row.student.id,
+      status: result.status,
+      value: result.value,
+      computed: result.computed,
+      average: result.average,
+      used: result.used,
+      skipped: result.skipped,
+      override: own,
+      entryId: entry?.id ?? null,
+      entryVersion: entry?.version ?? null,
+    };
+  });
+  return {
+    columnId: column.id,
+    gradebookId: gradebook.id,
+    number: kp.number,
+    title: kp.title,
+    periodTitle: kp.periodTitle,
+    startsOn: kp.startsOn,
+    endsOn: kp.endsOn,
+    detached: kp.detached,
+    mode: kp.rules.mode,
+    includeKinds: [...kp.rules.includeKinds],
+    rounding: kp.rules.rounding,
+    decimals: kp.rules.decimals,
+    minGrades: kp.rules.minGrades,
+    scale: gradebook.gradeScale,
+    editable,
+    writeNeedsReason: role === 'ADMIN',
+    overridable: editable ? overridableStudents(gradebook, role, viewer, kp.endsOn) : [],
+    version: kp.version,
+    columns: gridOrder(gradebook)
+      .filter((c) => c.id !== column.id)
+      .map((c) => {
+        const exclusion = exclusionOf(kp.rules, bounds, c);
+        const ticked = kp.rules.marked.find((m) => m.columnId === c.id)?.included ?? null;
+        return {
+          id: c.id,
+          kind: c.kind,
+          state: c.state,
+          date: c.date,
+          pair: c.pair,
+          title: c.title,
+          shortTitle: c.shortTitle,
+          countsInAverage: c.countsInAverage,
+          included: exclusion === null,
+          exclusion,
+          ticked,
+        };
+      }),
+    students,
+  };
+}
+
+const ROUNDINGS: readonly string[] = ['HALF_UP', 'FLOOR', 'CEIL'];
+const OVERRIDE_REASON_MAX = 300;
+
+/**
+ * PUT …/computation (`ComputationRequest` у core, lane 1-1a): налаштування цілком з версією (застаріла — 409) і
+ * зміни своїх значень окремих студентів з `baseVersion` клітинки КП. Змінює власник (своїм студентам) або ADMIN з
+ * причиною; відʼєднаний від календаря КП — 422.
+ */
+function saveComputation(columnId: string, body: ControlPeriodComputationRequest): Response {
+  const { gradebook, column, kp, role, viewer } = controlPeriodOf(columnId);
+  if (role !== 'OWNER' && role !== 'ADMIN') return notOwner('Налаштування КП змінює власник журналу.');
+  if (kp.detached) {
+    return problem({ status: 422, slug: 'business-rule', code: 'COLUMN_ORPHANED', detail: 'Періоду цього КП уже немає в календарі: стовпець лише для перегляду.' });
+  }
+  const reason = requireReason(role, body.reason);
+  const errors: FieldErrorDto[] = [];
+  if (typeof body.version !== 'number') errors.push({ field: 'version', message: 'Вкажіть версію налаштувань.' });
+  if (body.mode !== 'PERIOD_AUTO' && body.mode !== 'EXPLICIT') errors.push({ field: 'mode', message: 'Вкажіть, які стовпці рахувати.' });
+  if (!ROUNDINGS.includes(body.rounding)) errors.push({ field: 'rounding', message: 'Вкажіть округлення.' });
+  if (body.decimals !== 0 && body.decimals !== 1) errors.push({ field: 'decimals', message: 'Знаків після коми — 0 або 1.' });
+  if (!Number.isInteger(body.minGrades) || body.minGrades < 1 || body.minGrades > MIN_GRADES_MAX) {
+    errors.push({ field: 'minGrades', message: `Найменша кількість оцінок — від 1 до ${MIN_GRADES_MAX}.` });
+  }
+  if (!Array.isArray(body.includeKinds) || body.includeKinds.some((kind) => !(SOURCE_KINDS as readonly string[]).includes(kind))) {
+    errors.push({ field: 'includeKinds', message: 'Вкажіть види стовпців.' });
+  }
+  const known = new Set([...gradebook.columns.values()].filter((c) => c.kind !== 'CONTROL_PERIOD').map((c) => c.id));
+  const marked = body.marked ?? [];
+  if (marked.some((m) => !known.has(m.columnId))) errors.push({ field: 'marked', message: 'Такого стовпця в журналі немає.' });
+  if (new Set(marked.map((m) => m.columnId)).size !== marked.length) errors.push({ field: 'marked', message: 'Стовпець позначено двічі.' });
+  if (body.mode === 'EXPLICIT' && !marked.some((m) => m.included)) errors.push({ field: 'marked', message: 'Позначте хоча б один стовпець.' });
+  if (body.mode === 'PERIOD_AUTO' && Array.isArray(body.includeKinds) && body.includeKinds.length === 0) {
+    errors.push({ field: 'includeKinds', message: 'Оберіть хоча б один вид стовпців.' });
+  }
+  const changes = body.overrides ?? [];
+  if (new Set(changes.map((c) => c.studentId)).size !== changes.length) errors.push({ field: 'overrides', message: 'Студента вказано двічі.' });
+  if (errors.length > 0) throw badRequest('Перевірте налаштування КП.', errors);
+  if (body.version !== kp.version) return staleData();
+
+  const overrides: ControlPeriodOverrideChange[] = body.overrides ?? [];
+  const allowed = new Set(overridableStudents(gradebook, role, viewer, kp.endsOn));
+  const members = new Set(gradebookStudents(gradebook).map((row) => row.student.id));
+  const { max, min } = GRADE_SCALE_BOUNDS[gradebook.gradeScale];
+  for (const change of overrides) {
+    if (!members.has(change.studentId)) {
+      return problem({ status: 422, slug: 'business-rule', code: 'STUDENT_NOT_IN_GRADEBOOK', detail: 'Цього студента немає в журналі.' });
+    }
+    if (!allowed.has(change.studentId)) {
+      return problem({ status: 403, slug: 'forbidden', code: 'OTHER_SUBGROUP', detail: 'Цей студент в іншій підгрупі: його КП змінює викладач тієї підгрупи.' });
+    }
+    if (change.grade !== null && !change.reason?.trim()) {
+      return problem({ status: 422, slug: 'business-rule', code: 'OVERRIDE_REASON_REQUIRED', detail: 'Своє значення КП ставлять лише з причиною.' });
+    }
+    if (change.grade !== null && (!Number.isInteger(change.grade) || change.grade < min || change.grade > max)) {
+      return problem({ status: 422, slug: 'business-rule', code: 'GRADE_OUT_OF_SCALE', detail: `Оцінка в цьому журналі — ціле число від ${min} до ${max}.` });
+    }
+    if ((change.reason?.trim().length ?? 0) > OVERRIDE_REASON_MAX) {
+      throw badRequest('Перевірте налаштування КП.', [{ field: 'overrides', message: 'Причина — не більше 300 символів.' }]);
+    }
+    const current = gradebook.entries.get(key(column.id, change.studentId));
+    if ((change.baseVersion ?? null) !== (current?.version ?? null)) return staleData();
+  }
+
+  const before = { ...kp.rules, version: kp.version };
+  kp.rules = {
+    mode: body.mode,
+    includeKinds: [...body.includeKinds],
+    rounding: body.rounding,
+    decimals: body.decimals,
+    minGrades: body.minGrades,
+    marked: marked.map((m) => ({ columnId: m.columnId, included: m.included })),
+  };
+  kp.version += 1;
+  const now = mockNow().toISOString();
+  for (const change of overrides) {
+    const cell = key(column.id, change.studentId);
+    const current = gradebook.entries.get(cell);
+    if (change.grade === null) {
+      if (current) gradebook.entries.delete(cell);
+      continue;
+    }
+    gradebook.entries.set(cell, {
+      id: current?.id ?? mockId('gradebook-entry', `${cell}-override`),
+      columnId: column.id,
+      studentId: change.studentId,
+      grade: change.grade,
+      markId: null,
+      comment: current?.comment ?? null,
+      labelId: current?.labelId ?? null,
+      overrideReason: change.reason?.trim() ?? null,
+      version: current ? current.version + 1 : 0,
+      updatedAt: now,
+      updatedBy: actorOf(viewer),
+    });
+  }
+  bump(gradebook);
+  configAudit(gradebook, viewer, column.id, before, { ...kp.rules, version: kp.version }, reason);
+  return HttpResponse.json(computationOf(gradebook, column, kp, role, viewer));
+}
+
+/** Хто «в іншій вкладці» змінює клітинку в моку живого оновлення (синтетичний викладач). */
+export const REMOTE_EDITOR = 'Колега Т. В.';
+
+/**
+ * Мок «інша вкладка»: інший викладач змінює клітинку (типово — першому студентові в останній пари всієї групи, що
+ * почалася), ревізія росте, і всі відкриті потоки подій отримують `journal.changed` — як від `JournalSseRelay`.
+ */
+export function simulateRemoteEdit(
+  id: Uuid,
+  change: { columnId?: Uuid; studentId?: Uuid; grade?: number } = {},
+): { columnId: Uuid; studentId: Uuid; grade: number; revision: number } {
+  const gradebook = state().gradebooks.get(id);
+  if (!gradebook) throw notFound(`Журнал з id ${id} не знайдено.`);
+  const now = mockNow();
+  const started = [...gradebook.columns.values()]
+    .filter((c) => c.kind === 'LESSON' && c.state === 'ACTIVE' && c.subgroupNumber === 0 && pairStarted(c, now))
+    .sort((a, b) => compareIsoDates(a.date, b.date) || a.position - b.position);
+  const column = change.columnId ? gradebook.columns.get(change.columnId) : started.at(-1);
+  const studentId =
+    change.studentId ?? gradebookStudents(gradebook).find((row) => column && isMemberOn(row.student.id, gradebook.group.id, column.date))?.student.id;
+  if (!column || !studentId) throw notFound('Немає клітинки для зміни.');
+  const cell = key(column.id, studentId);
+  const current = gradebook.entries.get(cell);
+  const { max } = GRADE_SCALE_BOUNDS[gradebook.gradeScale];
+  const grade = change.grade ?? (current?.grade === max ? max - 1 : max);
+  gradebook.entries.set(cell, {
+    id: current?.id ?? mockId('gradebook-entry', `${cell}-remote`),
+    columnId: column.id,
+    studentId,
+    grade,
+    markId: current?.markId ?? null,
+    comment: current?.comment ?? null,
+    labelId: current?.labelId ?? null,
+    overrideReason: null,
+    version: current ? current.version + 1 : 0,
+    updatedAt: now.toISOString(),
+    updatedBy: REMOTE_EDITOR,
+  });
+  gradebook.revision += 1;
+  gradebook.lastEntryAt = now.toISOString();
+  emitServerEvent('journal.changed', { gradebookId: gradebook.id, revision: gradebook.revision });
+  return { columnId: column.id, studentId, grade, revision: gradebook.revision };
 }
 
 /** ETag: ревізія, зміни контингенту й роль (§11.4) — інша роль бачить інше тіло. */
@@ -843,6 +1290,11 @@ function applyOp(ctx: BatchContext, op: GradebookEntryOp): { result: GradebookEn
         return { result: rejected(op.opId, 'OVERRIDE_NOT_ALLOWED', 'Причину ручного значення вказують лише для КП.') };
       }
       overrideReason = op.overrideReason?.trim() || null;
+    }
+    // ручне значення КП — лише з причиною; без оцінки причина не тримається
+    if (column.kind === 'CONTROL_PERIOD') {
+      if (grade === null) overrideReason = null;
+      else if (!overrideReason) return { result: rejected(op.opId, 'OVERRIDE_REASON_REQUIRED', 'Своє значення КП ставлять лише з причиною.') };
     }
     const empty = grade === null && markId === null && comment === null && labelId === null;
     next = empty
@@ -971,7 +1423,12 @@ function requireReason(role: GradebookRole, reason: string | null | undefined): 
 function customKindProblem(kind: string): Response | null {
   if (kind === 'LESSON') return notCustom();
   if (kind === 'CONTROL_PERIOD') {
-    return problem({ status: 422, slug: 'business-rule', code: 'COLUMN_KIND_NOT_SUPPORTED', detail: 'Стовпці контрольного періоду зʼявляться у фазі 1b.' });
+    return problem({
+      status: 422,
+      slug: 'business-rule',
+      code: 'COLUMN_KIND_NOT_SUPPORTED',
+      detail: 'Стовпці контрольного періоду додає календар коледжу: вони зʼявляються в кінці кожного КП самі.',
+    });
   }
   return null;
 }
@@ -1106,7 +1563,8 @@ function saveLessonTopic(columnId: string, body: GradebookLessonLogRequest): Res
   const blocked = readOnlyReason(column, role, viewer, mockNow(), ownSubgroups(gradebook, role, viewer));
   if (column.kind !== 'LESSON') return problem({ status: 422, slug: 'business-rule', code: 'TOPIC_NOT_LESSON', detail: 'Тему має лише пара розкладу.' });
   if (blocked === 'READ_ONLY_ROLE') return notOwner(OP_PROBLEMS.READ_ONLY_ROLE as string);
-  if (blocked) return problem({ status: 422, slug: 'business-rule', code: blocked, detail: OP_PROBLEMS[blocked] ?? 'Запис неможливий.' });
+  // тему планують наперед і тримають у прихованому стовпці (`LessonLogService.TOPIC_ALLOWED` у core)
+  if (blocked && blocked !== 'PAIR_NOT_STARTED' && blocked !== 'COLUMN_HIDDEN') return problem({ status: 422, slug: 'business-rule', code: blocked, detail: OP_PROBLEMS[blocked] ?? 'Запис неможливий.' });
   const reason = requireReason(role, body.reason);
   const current = gradebook.log.get(columnId) ?? null;
   if ((body.version ?? null) !== (current?.version ?? null)) return staleData();
@@ -1328,6 +1786,26 @@ export const handlers = [
   http.put(apiPath('/me/journal/columns/:columnId/log'), async ({ params, request }) =>
     saveLessonTopic(String(params.columnId), await readJson<GradebookLessonLogRequest>(request)),
   ),
+
+  http.get(apiPath('/me/journal/columns/:columnId/computation'), ({ params }) => {
+    const { gradebook, column, kp, role, viewer } = controlPeriodOf(String(params.columnId));
+    return HttpResponse.json(computationOf(gradebook, column, kp, role, viewer));
+  }),
+
+  http.put(apiPath('/me/journal/columns/:columnId/computation'), async ({ params, request }) =>
+    saveComputation(String(params.columnId), await readJson<ControlPeriodComputationRequest>(request)),
+  ),
+
+  http.put(apiPath('/me/journal/gradebooks/:id/grade-scale'), async ({ params, request }) =>
+    saveGradeScale(String(params.id), await readJson<GradebookScaleRequest>(request)),
+  ),
+
+  // лише мок: «інша вкладка» змінює клітинку й шле journal.changed (e2e живого оновлення)
+  http.post(apiPath('/__mock/journal/gradebooks/:id/remote-edit'), async ({ params, request }) => {
+    const text = await request.text();
+    const change = text ? (JSON.parse(text) as Parameters<typeof simulateRemoteEdit>[1]) : {};
+    return HttpResponse.json(simulateRemoteEdit(String(params.id), change));
+  }),
 
   http.get(apiPath('/me/journal/gradebooks/:id'), ({ params, request }) => {
     const { gradebook, role, viewer } = access(String(params.id));

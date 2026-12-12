@@ -1,7 +1,7 @@
 import { ChevronRight } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link } from 'react-router';
-import { useGradebooks } from '@/api/gradebook';
+import { useGradebookLinkPrefetch, useGradebooks } from '@/api/gradebook';
 import { usePublicMeta } from '@/api/meta';
 import type { GradebookSummaryDto } from '@/api/types';
 import { groupGradebooks, ROLE_LABEL, ROLE_TONE } from '@/components/gradebook/grid-model';
@@ -65,6 +65,8 @@ export default function MyGradebooksPage() {
 }
 
 function GradebookRow({ gradebook }: { gradebook: GradebookSummaryDto }) {
+  // журнал читається ще до кліку: наведення, фокус чи дотик (хвиля 1f-3, PERFORMANCE §6)
+  const prefetch = useGradebookLinkPrefetch();
   const teachers = gradebook.teachers.map((teacher) => formatTeacherName(teacher, 'grid')).join(', ');
   const facts = [countLabel(gradebook.studentCount, STUDENT_FORMS), countLabel(gradebook.columnCount, COLUMN_FORMS)];
   if (gradebook.split) facts.push(`підгрупи ${gradebook.subgroups.join(', ')}`);
@@ -72,6 +74,7 @@ function GradebookRow({ gradebook }: { gradebook: GradebookSummaryDto }) {
     <li className="border-b border-separator">
       <Link
         to={`/me/journal/${gradebook.id}`}
+        {...prefetch(gradebook.id)}
         className="group/row flex items-center gap-3 rounded-control px-2 py-3 outline-none hover-fine:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
       >
         <span {...lineAttr(gradebook.discipline)} aria-hidden="true" className="size-2 shrink-0 rounded-full bg-[var(--line-dot)]" />
