@@ -4,6 +4,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.Tuple;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.core.cabinet.internal.grades.GradesDtos.SemesterDto;
@@ -14,7 +15,7 @@ import ua.vtc.rozklad.core.cabinet.internal.grades.GradesDtos.SemesterDto;
  * academic year, which a student read does not need, and every statement counts in the read budgets.
  */
 @Component
-class CabinetSemesters {
+public class CabinetSemesters {
 
     private static final String COLUMNS = "SELECT s.id AS id, s.name AS name, s.starts_on AS starts_on, "
             + "s.ends_on AS ends_on, s.active AS active FROM semester s ";
@@ -30,7 +31,7 @@ class CabinetSemesters {
      * @throws ua.vtc.rozklad.core.shared.error.BusinessRuleException 422 {@code CABINET_NO_SEMESTER}: none asked for
      *         and none active
      */
-    SemesterDto resolve(UUID semesterId) {
+    public SemesterDto resolve(UUID semesterId) {
         var query = semesterId == null
                 ? entityManager.createNativeQuery(COLUMNS + "WHERE s.active ORDER BY s.starts_on DESC LIMIT 1",
                 Tuple.class)
@@ -41,7 +42,18 @@ class CabinetSemesters {
         if (rows.isEmpty()) {
             throw semesterId == null ? CabinetProblems.noSemester() : CabinetProblems.semesterNotFound();
         }
-        Tuple row = rows.getFirst();
+        return semester(rows.getFirst());
+    }
+
+    /** The active semester (the latest by start when several are active); empty when none is active. */
+    public Optional<SemesterDto> active() {
+        @SuppressWarnings("unchecked")
+        List<Tuple> rows = entityManager.createNativeQuery(COLUMNS + "WHERE s.active ORDER BY s.starts_on DESC LIMIT 1",
+                Tuple.class).getResultList();
+        return rows.stream().findFirst().map(CabinetSemesters::semester);
+    }
+
+    private static SemesterDto semester(Tuple row) {
         return new SemesterDto(uuid(row.get("id")), (String) row.get("name"), date(row.get("starts_on")),
                 date(row.get("ends_on")), Boolean.TRUE.equals(row.get("active")));
     }
