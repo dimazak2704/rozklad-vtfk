@@ -67,8 +67,8 @@ btree_gist in the repo for an exclusion constraint.
 run per group, then one save.
 
 - `RosterWorkbookReader`: xlsx/xls (POI; very hidden sheets skipped, formulas read as cached values, at most
-  20 sheets × 2 000 rows × 40 columns) and csv (UTF-8 or windows-1251, delimiter guessed). Limits: 20 MB file, a pre-check unzip (entry ≤ 8 MB, total ≤ 32 MB,
-  ≤ 500 entries) before POI, POI's inflate ratio 0.01, 60 000 cells, 2 000 000 characters, 500 characters a cell.
+  20 sheets × 2 000 rows × 40 columns) and csv (UTF-8 or windows-1251, delimiter guessed). Limits: 20 MB file, a
+  pre-check unzip (entry ≤ 8 MB, total ≤ 32 MB, ≤ 500 entries) before POI, POI's inflate ratio 0.01, 60 000 cells, 2 000 000 characters, 500 characters a cell.
   ODS and other packages are 422 `ROSTER_FORMAT_UNSUPPORTED` with «save as .xlsx» (DEC-38); password-protected,
   damaged or zip-bomb files are 422 `ROSTER_FILE_UNREADABLE`; empty is 422 `ROSTER_EMPTY`; too large 413.
 - `LayoutDetector`: header synonyms first (confidence 0.95 a column), cell shapes otherwise (0.8; split name parts
