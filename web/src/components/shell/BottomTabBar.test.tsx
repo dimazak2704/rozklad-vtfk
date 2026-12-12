@@ -131,6 +131,15 @@ describe('нижні вкладки', () => {
     expect(within(sheet).getByRole('link', { name: 'Відсутності' })).toHaveAttribute('aria-current', 'page');
   });
 
+  it('довга назва сторінки з «Ще» — на вкладці короткий підпис, у шторці повний', async () => {
+    const user = userEvent.setup();
+    state.ctx = { roles: ['ADMIN'] };
+    renderWithProviders(<BottomTabBar layout="admin" />, { route: '/admin/curator-rules' });
+    const more = screen.getByRole('button', { name: 'Пороги, ще розділи' });
+    await user.click(more);
+    expect(within(await screen.findByRole('dialog')).getByRole('link', { name: 'Пороги пропусків' })).toHaveAttribute('aria-current', 'page');
+  });
+
   it('панель диспетчера (DEC-17): «Сьогодні · Заміни · Журнали · Ще»; «Довідники» світиться на будь-якому довіднику', async () => {
     const user = userEvent.setup();
     state.ctx = { roles: ['ADMIN'] };

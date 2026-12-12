@@ -76,7 +76,7 @@ public class ExcuseService {
                 .sorted(Comparator.comparing(CuratorExcuse::getDateFrom).reversed()
                         .thenComparing(e -> roster.get(e.getStudentId()), StudentRef.ROSTER_ORDER))
                 .map(e -> ExcuseMapper.dto(e, roster.get(e.getStudentId()), groupId,
-                        covered.getOrDefault(e.getId(), 0)))
+                        covered.getOrDefault(e.getId(), 0), user.isAdmin()))
                 .toList();
         return new ExcusesDto(CuratorReadService.group(context.group()),
                 CuratorReadService.semester(context.semester()), items);
@@ -206,7 +206,7 @@ public class ExcuseService {
             covered = CuratorReadService.coveredHours(AttendanceTally.classify(absences, own))
                     .getOrDefault(excuse.getId(), 0);
         }
-        return new Saved(ExcuseMapper.etag(excuse), ExcuseMapper.dto(excuse, student, groupId, covered));
+        return new Saved(ExcuseMapper.etag(excuse), ExcuseMapper.dto(excuse, student, groupId, covered, true));
     }
 
     /** A written excuse with its ETag. */

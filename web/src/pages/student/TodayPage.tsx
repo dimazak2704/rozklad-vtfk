@@ -91,7 +91,7 @@ export default function TodayPage() {
               </p>
             ) : null}
             <DayList
-            day={mySubgroupDay(day, student.subgroups)}
+            day={mySubgroupDay(day, student.subgroupAssignments)}
             bells={bells.data?.slots}
             perspective="group"
             today={meta.data?.today}

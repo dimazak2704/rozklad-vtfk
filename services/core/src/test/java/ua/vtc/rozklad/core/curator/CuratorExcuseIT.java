@@ -38,7 +38,8 @@ import ua.vtc.rozklad.core.support.TestJwts;
 /**
  * Excuses (довідки) over HTTP: covered hours, overlap (adjacent days are fine), the student must be in the group,
  * dates and note validation, {@code If-Match} (428 / 409 / 400), an excuse follows the student into another group but
- * is changed only from the group it was entered in, and the note never reaches the log.
+ * is changed only from the group it was entered in (and its personal note is shown only there and to the admin), and
+ * the note never reaches the log.
  */
 @CoreIntegrationTest
 @ExtendWith(OutputCaptureExtension.class)
@@ -241,14 +242,28 @@ class CuratorExcuseIT {
                 VALUES (gen_random_uuid(), ?, ?, ?, 'TRANSFER', now(), now(), 0)""", outsider, fixture.group.getId(),
                 day(10, 16));
         create(fixture.otherCuratorJwt(), fixture.otherGroup.getId(), outsider, "2026-10-12", "2026-10-14", "MEDICAL",
-                null).andExpect(status().isCreated());
+                NOTE).andExpect(status().isCreated());
         UUID foreign = excuseId();
 
+        // the new curator sees the dates and the reason, not the old group's personal note; the admin sees it
         mvc.perform(get("/api/me/curator/groups/" + fixture.group.getId() + "/excuses").with(fixture.curatorJwt()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items", hasSize(1)))
                 .andExpect(jsonPath("$.items[0].id").value(foreign.toString()))
+                .andExpect(jsonPath("$.items[0].reason").value("MEDICAL"))
+                .andExpect(jsonPath("$.items[0].note").doesNotExist())
                 .andExpect(jsonPath("$.items[0].editable").value(false));
+        mvc.perform(get("/api/me/curator/students/" + outsider + "/absences").with(fixture.curatorJwt()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.excuses[0].id").value(foreign.toString()))
+                .andExpect(jsonPath("$.excuses[0].note").doesNotExist());
+        mvc.perform(get("/api/me/curator/groups/" + fixture.otherGroup.getId() + "/excuses")
+                        .with(fixture.otherCuratorJwt()))
+                .andExpect(jsonPath("$.items[0].note").value(NOTE));
+        mvc.perform(get("/api/me/curator/groups/" + fixture.group.getId() + "/excuses").with(TestJwts.admin()))
+                .andExpect(jsonPath("$.items[0].note").value(NOTE));
+        mvc.perform(get("/api/me/curator/students/" + outsider + "/absences").with(TestJwts.admin()))
+                .andExpect(jsonPath("$.excuses[0].note").value(NOTE));
         mvc.perform(put(path(foreign)).with(fixture.curatorJwt()).header(HttpHeaders.IF_MATCH, "\"0\"")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"from\": \"2026-10-12\", \"to\": \"2026-10-20\", \"reason\": \"MEDICAL\"}"))

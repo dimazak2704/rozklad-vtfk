@@ -39,6 +39,22 @@ export interface CurrentUserState {
   isDevBypass: boolean;
 }
 
+/** Скільки вихід чекає на IndexedDB: завислий запит (заблокована база) не має тримати людину на сторінці. */
+const OFFLINE_WIPE_TIMEOUT_MS = 2000;
+
+/**
+ * Явний вихід стирає офлайн-дані відмітки (DEC-19): знімки з іменами студентів, чергу і власника. Модуль офлайн-черги
+ * довантажується лише тут, щоб IndexedDB-код не потрапив у стартову частину застосунку.
+ */
+function wipeOfflineOnSignOut(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wipe = import('@/lib/offline/session').then((offline) => offline.wipeOfflineData()).catch(() => undefined);
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, OFFLINE_WIPE_TIMEOUT_MS);
+  });
+  return Promise.race([wipe, timeout]).finally(() => clearTimeout(timer));
+}
+
 function displayName(profile: Record<string, unknown>, fallback: string): string {
   const name = typeof profile.name === 'string' ? profile.name.trim() : '';
   if (name) return name;
@@ -63,7 +79,7 @@ export function useCurrentUser(): CurrentUserState {
     };
     const signOut = async () => {
       // до переходу на сервіс входу: відповіді з токеном, які зберегли попередні збірки PWA, не лишаються на пристрої
-      await dropAuthorizedCopies();
+      await Promise.all([dropAuthorizedCopies(), wipeOfflineOnSignOut()]);
       await auth?.signoutRedirect();
     };
 
@@ -86,9 +102,9 @@ export function useCurrentUser(): CurrentUserState {
         isStudent: DEV_ROLES.includes('STUDENT'),
         hasRole: (...roles) => roles.some((r) => DEV_ROLES.includes(r)),
         signIn: () => Promise.resolve(),
-        signOut: () => {
+        signOut: async () => {
+          await wipeOfflineOnSignOut();
           window.location.assign('/');
-          return Promise.resolve();
         },
         error: null,
         isDevBypass: true,

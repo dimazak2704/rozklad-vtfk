@@ -103,6 +103,10 @@ public class GoogleAllowlist {
             if (!account.enabled()) {
                 return Decision.refused(account.revoked() ? Outcome.REVOKED : Outcome.DISABLED, accountId);
             }
+            if (accounts.findByEmail(identity.email()).filter(other -> !other.id().equals(accountId)).isPresent()) {
+                // адреса належить іншому запису: чужий бланк не прив'язує до студента Google-акаунт працівника
+                return Decision.refused(Outcome.CLAIM_CONFLICT, accountId);
+            }
         } else {
             if (accounts.findByEmail(identity.email()).isPresent()) {
                 // адреса вже має інший обліковий запис (працівника чи іншого студента)

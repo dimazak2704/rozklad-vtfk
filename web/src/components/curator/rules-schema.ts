@@ -19,7 +19,7 @@ export const rulesSchema = z
     averageBelow: z
       .number({ error: 'Вкажіть середній бал' })
       .min(RULE_LIMITS.average.min, { error: `Не менше ${RULE_LIMITS.average.min}` })
-      .max(RULE_LIMITS.average.max, { error: `Не більше ${RULE_LIMITS.average.max}` }),
+      .max(RULE_LIMITS.average.max, { error: `Не більше ${RULE_LIMITS.average.max}: шкала 5-бальна` }),
     twosMin: z
       .number({ error: 'Вкажіть кількість' })
       .int({ error: 'Лише ціле число' })

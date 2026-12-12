@@ -63,6 +63,8 @@ export const routes: readonly AppRoute[] = [
     page: () => import('@/pages/curator/CuratorRulesPage'),
     nav: {
       label: 'Пороги пропусків',
+      // на вкладці нижньої панелі (360 px) повна назва обрізається
+      tabLabel: 'Пороги',
       icon: ShieldAlert,
       section: 'Система',
       order: 15.7,

@@ -51,6 +51,8 @@ export interface NavMeta {
   sidebar?: boolean;
   /** Інший підпис у бічній панелі: кілька сторінок довідників — один пункт «Довідники». */
   sidebarLabel?: string;
+  /** Коротший підпис на самій нижній вкладці (≈ 90 px на 360 px), коли `label` туди не вміщається. */
+  tabLabel?: string;
   /** Пункт активний для всіх адрес з цим префіксом (`/admin/catalog`). */
   activePrefix?: string;
   order: number;

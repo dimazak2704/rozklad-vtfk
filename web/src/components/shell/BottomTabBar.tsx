@@ -15,11 +15,11 @@ const TAB = cn(
   'focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[-4px] focus-visible:outline-focus',
 );
 
-function TabFace({ item, active }: { item: Pick<TabItem, 'icon' | 'label'>; active: boolean }) {
+function TabFace({ item, active }: { item: Pick<TabItem, 'icon' | 'label' | 'tabLabel'>; active: boolean }) {
   return (
     <>
       <item.icon aria-hidden="true" className="size-[1.375rem]" />
-      <span className={cn('max-w-full truncate text-meta', active ? 'font-[700]' : 'font-[600]')}>{item.label}</span>
+      <span className={cn('max-w-full truncate text-meta', active ? 'font-[700]' : 'font-[600]')}>{item.tabLabel ?? item.label}</span>
     </>
   );
 }

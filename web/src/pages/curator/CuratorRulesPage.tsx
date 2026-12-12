@@ -115,7 +115,11 @@ function RulesForm({ rules }: { rules: CuratorRuleSetDto }) {
       </Panel>
       <Panel title="Ризики успішності" description="Їх використає огляд оцінок групи.">
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-          <Field label="Середній бал нижче" error={errors.averageBelow?.message}>
+          <Field
+            label="Середній бал нижче"
+            hint="За 5-бальною шкалою: оцінки 12-бальних журналів спершу перераховуються за таблицею рейтингу."
+            error={errors.averageBelow?.message}
+          >
             {numberField('averageBelow', RULE_LIMITS.average, 0.1, 1)}
           </Field>
           <Field label="Незадовільних оцінок від" error={errors.twosMin?.message}>

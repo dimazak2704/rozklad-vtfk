@@ -167,6 +167,40 @@ class GoogleAllowlistTest {
     }
 
     @Test
+    void aClaimOfAnExistingAccountWithAnAddressOfAnotherAccountIsAConflict() {
+        given(tickets.lockById(TICKET)).willReturn(Optional.of(ticket(null, null, null)));
+        given(bindings.accountOf("g-t")).willReturn(Optional.empty());
+        given(accounts.findById(PREPARED)).willReturn(Optional.of(account(PREPARED, "old@vtc.vn.ua", "STUDENT")));
+        given(bindings.subjectOf(PREPARED)).willReturn(Optional.empty());
+        given(accounts.findByEmail("t@vtc.vn.ua")).willReturn(Optional.of(account(TEACHER_ID, "t@vtc.vn.ua",
+                "TEACHER")));
+        given(accounts.findByEmail("s.other@vtc.vn.ua")).willReturn(Optional.of(account(STUDENT_ID,
+                "s.other@vtc.vn.ua", "STUDENT")));
+
+        assertThat(allowlist(false).decide(new GoogleIdentity("g-t", "t@vtc.vn.ua", true, DOMAIN), NOW,
+                Optional.of(TICKET)).outcome()).isEqualTo(Outcome.CLAIM_CONFLICT);
+        assertThat(allowlist(false).decide(new GoogleIdentity("g-t", "s.other@vtc.vn.ua", true, DOMAIN), NOW,
+                Optional.of(TICKET)).outcome()).isEqualTo(Outcome.CLAIM_CONFLICT);
+        verify(bindings, never()).bind(any(), anyString(), anyString(), any(), any());
+        verify(tickets, never()).markUsed(any(), any());
+    }
+
+    @Test
+    void aClaimOfAnExistingAccountWithItsOwnAddressSucceeds() {
+        given(tickets.lockById(TICKET)).willReturn(Optional.of(ticket(null, null, null)));
+        given(bindings.accountOf("g-own")).willReturn(Optional.empty());
+        Account prepared = account(PREPARED, "own@vtc.vn.ua", "STUDENT");
+        given(accounts.findById(PREPARED)).willReturn(Optional.of(prepared));
+        given(bindings.subjectOf(PREPARED)).willReturn(Optional.empty());
+        given(accounts.findByEmail("own@vtc.vn.ua")).willReturn(Optional.of(prepared));
+        given(bindings.bind(PREPARED, "g-own", "own@vtc.vn.ua", DOMAIN, NOW)).willReturn(true);
+
+        assertThat(allowlist(false).decide(new GoogleIdentity("g-own", "own@vtc.vn.ua", true, DOMAIN), NOW,
+                Optional.of(TICKET)).outcome()).isEqualTo(Outcome.SUCCESS);
+        verify(tickets).markUsed(TICKET, NOW);
+    }
+
+    @Test
     void aUsedRevokedExpiredOrMissingTicketIsRefusedAndNothingIsWritten() {
         GoogleIdentity identity = new GoogleIdentity("g-c3", "x@vtc.vn.ua", true, DOMAIN);
         for (ClaimTicket ticket : new ClaimTicket[] {ticket(NOW.minusSeconds(5), null, null),

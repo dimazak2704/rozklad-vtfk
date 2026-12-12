@@ -74,7 +74,7 @@ describe('кільце заповненості', () => {
 
 describe('ролі', () => {
   it('студент із групою й підгрупою, викладач-куратор-диспетчер', () => {
-    expect(roleLabels({ roles: ['STUDENT'], student: { id: 's', groupId: 'g', groupCode: '4КІ1', subgroups: [1] } })).toEqual(['Студент 4КІ1, 1 підгрупа']);
+    expect(roleLabels({ roles: ['STUDENT'], student: { id: 's', groupId: 'g', groupCode: '4КІ1', subgroups: [1], subgroupAssignments: [{ disciplineId: null, number: 1 }] } })).toEqual(['Студент 4КІ1, 1 підгрупа']);
     expect(roleLabels({ roles: ['STUDENT'] })).toEqual(['Студент']);
     expect(roleLabels({ roles: ['ADMIN', 'TEACHER'], curatedGroups: [{ id: 'g', code: '4КІ1' }] })).toEqual(['Викладач', 'Куратор 4КІ1', 'Диспетчер']);
   });

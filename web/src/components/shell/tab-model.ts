@@ -12,6 +12,8 @@ export interface TabItem {
   id: string;
   path: string;
   label: string;
+  /** Підпис на вкладці нижньої панелі, якщо `label` задовгий; у шторці «Ще» — повний `label`. */
+  tabLabel?: string;
   icon: LucideIcon;
   /** Розділ адмінки: «Ще» групує пункти так само, як бічна панель. */
   section?: NavMeta['section'];
@@ -42,6 +44,7 @@ function toItem(route: NavRoute): TabItem {
     path: route.path,
     // «Довідники» в «Ще» — один пункт, як у бічній панелі
     label: route.nav.sidebarLabel ?? route.nav.label,
+    tabLabel: route.nav.tabLabel,
     icon: route.nav.icon,
     section: route.nav.section,
     activePrefix: route.nav.activePrefix,

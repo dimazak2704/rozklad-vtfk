@@ -118,7 +118,8 @@ public final class CuratorDtos {
     /**
      * An excuse (довідка). {@code editable}: entered in the group of the request (only that group's curator and the
      * admin change it); {@code coveredHours}: hours of the student's absences in the group that only this excuse
-     * makes excused.
+     * makes excused; {@code note}: personal, {@code null} for a curator when the excuse was entered in another group
+     * of the student (before or after a transfer), the admin sees it always.
      */
     public record ExcuseDto(UUID id, StudentDto student, UUID groupId, LocalDate from, LocalDate to,
                             ExcuseReason reason, String note, boolean editable, int coveredHours,

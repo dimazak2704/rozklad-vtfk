@@ -46,7 +46,12 @@ describe('«Рейтинг»: формула', () => {
   it('зберігає зміну з версією і показує, хто зберіг', async () => {
     const user = userEvent.setup();
     renderPage();
+    await screen.findByRole('spinbutton', { name: 'Додаткові, до' });
+    // без змін — лише рядок стану з меню дій, без липкої панелі з вимкненою кнопкою
+    expect(screen.queryByRole('region', { name: 'Збереження формули' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ще дії з формулою' })).toBeInTheDocument();
     await setNumber('Додаткові, до', '8');
+    expect(screen.getByRole('region', { name: 'Збереження формули' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Зберегти формулу' }));
     expect(await screen.findByText('Формулу рейтингу збережено')).toBeInTheDocument();
     const saved = await api.get<RatingSchemeDto>('/admin/rating/scheme');
@@ -102,12 +107,17 @@ describe('«Рейтинг»: коефіцієнти', () => {
     const list = await screen.findByRole('list', { name: 'Коефіцієнти дисциплін' });
     const first = within(list).getAllByRole('listitem')[0]!;
     expect(within(first).getByRole('spinbutton')).toHaveValue('0,6');
+    // без змін липкої панелі немає: на телефоні вона б накривала список вимкненими кнопками
+    expect(screen.queryByRole('region', { name: 'Збереження коефіцієнтів' })).not.toBeInTheDocument();
+    expect(screen.getByText('Усе збережено.')).toBeInTheDocument();
     await user.click(within(first).getByRole('button', { name: /^Збільшити коефіцієнт/ }));
+    expect(screen.getByRole('region', { name: 'Збереження коефіцієнтів' })).toBeInTheDocument();
     expect(within(first).getByRole('spinbutton')).toHaveValue('0,7');
     expect(screen.getByText('Змінено 1 коефіцієнт.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Зберегти' }));
     expect(await screen.findByText('Збережено 1 коефіцієнт')).toBeInTheDocument();
     expect(sent).toMatchObject({ rows: [{ coefficient: 0.7, version: 0 }] });
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Збереження коефіцієнтів' })).not.toBeInTheDocument());
     server.events.removeAllListeners();
   });
 

@@ -203,4 +203,10 @@ describe('пороги пропусків (адміністратор)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
     expect(await screen.findByText('Має бути більшим за перший поріг', {}, WAIT)).toBeInTheDocument();
   });
+
+  it('середній бал — за 5-бальною шкалою: це сказано під полем', async () => {
+    renderWithProviders(<CuratorRulesPage />);
+    const average = await screen.findByRole('spinbutton', { name: 'Середній бал нижче' }, WAIT);
+    expect(average).toHaveAccessibleDescription(/5-бальною шкалою/);
+  });
 });

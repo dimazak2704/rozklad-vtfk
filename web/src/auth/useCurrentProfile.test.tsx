@@ -68,7 +68,19 @@ describe('useCurrentProfile', () => {
     const { result } = renderProfile('authenticated', ['STUDENT'], STUDENT);
     expect(result.current.profilePending).toBe(true);
     await waitFor(() => expect(result.current.student).not.toBeNull());
-    expect(result.current.student).toEqual({ id: 's-1', groupId: GROUP, groupCode: '4КІ1', subgroups: [1, 2] });
+    expect(result.current.student).toEqual({
+      id: 's-1',
+      groupId: GROUP,
+      groupCode: '4КІ1',
+      subgroups: [1, 2],
+      // для фільтра пар лишаються й поділи дисциплін: англійська своя (mySubgroupDay)
+      subgroupAssignments: [
+        { disciplineId: null, number: 2 },
+        { disciplineId: null, number: 1 },
+        { disciplineId: null, number: 1 },
+        { disciplineId: 'd-english', number: 3 },
+      ],
+    });
     expect(result.current.isStudent).toBe(true);
     expect(result.current.isCurator).toBe(false);
     expect(result.current.curatedGroups).toEqual([]);

@@ -29,10 +29,18 @@ interface HeatmapProps {
  * відкриває його пропуски за днями.
  */
 export function AttendanceHeatmap({ data, onOpenStudent }: HeatmapProps) {
+  // «·» без пояснення незрозуміла: легенда зʼявляється, щойно в матриці є клітинка лише з поважними годинами
+  const excusedOnly = data.rows.some((row) => row.cells.some((cell) => cell.unexcused === 0 && cell.total > 0));
   return (
-    <div className="min-w-0">
+    <div className="flex min-w-0 flex-col gap-2">
       <HeatmapTable data={data} onOpenStudent={onOpenStudent} />
       <StudentCards data={data} onOpenStudent={onOpenStudent} />
+      {excusedOnly ? (
+        <p className="text-caption text-secondary" data-testid="attendance-legend">
+          Числа — години без поважної причини; <span aria-hidden="true">«·»</span>
+          <span className="sr-only">крапка</span> — пропуски лише з поважної причини.
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -94,6 +102,7 @@ function HeatmapTable({ data, onOpenStudent }: HeatmapProps) {
                   <td key={column?.key ?? index} className="border-b border-separator px-1 py-1 text-center group-hover/row:bg-hover">
                     <span
                       data-heat={step}
+                      title={cell.total > 0 ? cellLabel(column?.title ?? '', cell) : undefined}
                       className={cn('figures inline-flex h-8 min-w-10 items-center justify-center rounded-cell px-1.5', HEAT_BG[step], step === 0 ? 'text-muted' : 'text-primary')}
                     >
                       <span aria-hidden="true">{cell.unexcused > 0 ? cell.unexcused : cell.total > 0 ? '·' : ''}</span>

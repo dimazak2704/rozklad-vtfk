@@ -95,7 +95,7 @@ export function CoefficientsEditor({ selection, onSelect }: CoefficientsEditorPr
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,14rem)_minmax(0,22rem)_auto] lg:items-end">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,14rem)_minmax(0,22rem)_auto] lg:items-end">
         <Field label="Семестр">
           <Select
             // Radix Select cannot switch from uncontrolled (no value yet) to controlled: remount once the value is known
@@ -302,14 +302,19 @@ function CohortList({
         </ul>
       )}
 
-      <BottomActionBar label="Збереження коефіцієнтів" status={<span className={invalid ? 'text-danger' : undefined}>{status}</span>}>
-        <Button disabled={drafts.size === 0 || save.isPending} onClick={() => setDrafts(new Map())}>
-          Скасувати
-        </Button>
-        <Button variant="primary" disabled={changes.length === 0 || invalid} loading={save.isPending} onClick={submit}>
-          Зберегти
-        </Button>
-      </BottomActionBar>
+      {/* липка панель — лише з незбереженими змінами: порожня з вимкненими кнопками накривала б список на телефоні */}
+      {drafts.size > 0 || invalid || save.isPending ? (
+        <BottomActionBar label="Збереження коефіцієнтів" status={<span className={invalid ? 'text-danger' : undefined}>{status}</span>}>
+          <Button disabled={drafts.size === 0 || save.isPending} onClick={() => setDrafts(new Map())}>
+            Скасувати
+          </Button>
+          <Button variant="primary" disabled={changes.length === 0 || invalid} loading={save.isPending} onClick={submit}>
+            Зберегти
+          </Button>
+        </BottomActionBar>
+      ) : dto.rows.length > 0 ? (
+        <p className="text-ui text-secondary">{status}</p>
+      ) : null}
     </div>
   );
 }

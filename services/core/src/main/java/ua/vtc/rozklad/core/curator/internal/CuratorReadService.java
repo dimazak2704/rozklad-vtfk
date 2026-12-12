@@ -207,7 +207,11 @@ public class CuratorReadService {
         return Etagged.of(body);
     }
 
-    /** One student's absences and excuses in the semester (in every group they were in); see the DTO. */
+    /**
+     * One student's absences and excuses in the semester (in every group they were in: the thresholds count the
+     * student's whole semester); see the DTO. The personal note of an excuse entered in another group is hidden
+     * from a curator (admins see it).
+     */
     @Transactional(readOnly = true)
     public StudentAbsencesDto studentAbsences(UUID studentId, UUID semesterId, CurrentUser user) {
         CuratorAccess.Context context = access.context(semesterId);
@@ -239,7 +243,8 @@ public class CuratorReadService {
         }).toList();
         Map<UUID, Integer> covered = coveredHours(counted);
         List<ExcuseDto> excuseRows = own.stream()
-                .map(excuse -> ExcuseMapper.dto(excuse, student, group.id(), covered.getOrDefault(excuse.getId(), 0)))
+                .map(excuse -> ExcuseMapper.dto(excuse, student, group.id(), covered.getOrDefault(excuse.getId(), 0),
+                        user.isAdmin()))
                 .toList();
         return new StudentAbsencesDto(student(student), group(group), semester(semester), asOf, thresholds(rules),
                 HoursDto.of(whole), AttendanceTally.measured(rules, whole, months),

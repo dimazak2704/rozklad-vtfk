@@ -83,6 +83,16 @@ function FormulaForm({ saved, onReload, reloading }: { saved: RatingSchemeDto; o
           ? `Збережено ${formatInstant(saved.updatedAt)}${saved.updatedBy ? `, ${saved.updatedBy}` : ''}.`
           : 'Типова формула коледжу.';
 
+  const moreMenu = (
+    <MoreMenu
+      label="Ще дії з формулою"
+      items={[
+        { label: 'Скасувати зміни', disabled: !dirty, onSelect: () => change(base.scheme) },
+        { label: 'Повернути типову формулу', disabled: sameScheme(draft, DEFAULT_SCHEME), onSelect: () => change(structuredClone(DEFAULT_SCHEME)) },
+      ]}
+    />
+  );
+
   return (
     <div className="flex flex-col gap-6">
       <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
@@ -91,26 +101,28 @@ function FormulaForm({ saved, onReload, reloading }: { saved: RatingSchemeDto; o
           <LiveSample scheme={draft} conversion={saved.conversion} invalid={invalid} />
         </div>
       </div>
-      <BottomActionBar label="Збереження формули" status={<span className={stale || invalid ? 'text-danger' : undefined}>{status}</span>}>
-        {stale ? (
-          <Button variant="primary" loading={reloading} onClick={onReload}>
-            Оновити формулу
-          </Button>
-        ) : (
-          <>
-            <MoreMenu
-              label="Ще дії з формулою"
-              items={[
-                { label: 'Скасувати зміни', disabled: !dirty, onSelect: () => change(base.scheme) },
-                { label: 'Повернути типову формулу', disabled: sameScheme(draft, DEFAULT_SCHEME), onSelect: () => change(structuredClone(DEFAULT_SCHEME)) },
-              ]}
-            />
-            <Button variant="primary" disabled={!dirty || invalid} loading={save.isPending} onClick={submit}>
-              Зберегти формулу
+      {/* липка панель — лише коли є що зберігати чи пояснювати; без змін вона б накривала приклад на телефоні */}
+      {dirty || invalid || stale || save.isPending ? (
+        <BottomActionBar label="Збереження формули" status={<span className={stale || invalid ? 'text-danger' : undefined}>{status}</span>}>
+          {stale ? (
+            <Button variant="primary" loading={reloading} onClick={onReload}>
+              Оновити формулу
             </Button>
-          </>
-        )}
-      </BottomActionBar>
+          ) : (
+            <>
+              {moreMenu}
+              <Button variant="primary" disabled={!dirty || invalid} loading={save.isPending} onClick={submit}>
+                Зберегти формулу
+              </Button>
+            </>
+          )}
+        </BottomActionBar>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="min-w-0 text-ui text-secondary">{status}</p>
+          {moreMenu}
+        </div>
+      )}
     </div>
   );
 }

@@ -11,11 +11,18 @@ final class ExcuseMapper {
     private ExcuseMapper() {
     }
 
-    /** @param requestGroupId the group of the request: the excuse is editable there only if entered there */
-    static ExcuseDto dto(CuratorExcuse excuse, StudentRef student, UUID requestGroupId, int coveredHours) {
+    /**
+     * @param requestGroupId the group of the request: the excuse is editable there only if entered there
+     * @param admin          the caller is an admin: sees the personal note of an excuse of any group
+     */
+    static ExcuseDto dto(CuratorExcuse excuse, StudentRef student, UUID requestGroupId, int coveredHours,
+                         boolean admin) {
+        boolean ownGroup = excuse.getGroupId().equals(requestGroupId);
+        // примітка особиста: куратор іншої групи студента (до чи після переведення) бачить лише дати й причину
+        String note = ownGroup || admin ? excuse.getNote() : null;
         return new ExcuseDto(excuse.getId(), CuratorReadService.student(student), excuse.getGroupId(),
-                excuse.getDateFrom(), excuse.getDateTo(), excuse.getReason(), excuse.getNote(),
-                excuse.getGroupId().equals(requestGroupId), coveredHours, excuse.getCreatedBy(),
+                excuse.getDateFrom(), excuse.getDateTo(), excuse.getReason(), note,
+                ownGroup, coveredHours, excuse.getCreatedBy(),
                 excuse.getCreatedAt(), excuse.getUpdatedBy(), excuse.getUpdatedAt(), excuse.getVersion());
     }
 

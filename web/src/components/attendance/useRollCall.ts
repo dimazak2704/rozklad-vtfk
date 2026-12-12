@@ -15,7 +15,6 @@ import {
 import { applyBatchResults } from '@/api/gradebook';
 import { qk } from '@/api/queryKeys';
 import type { GradebookDto, GradebookEntryBatchResponse, GradebookEntryDto, GradebookEntryOp, GradebookMarkDto, Uuid } from '@/api/types';
-import { hasStoredSession, loadAuth } from '@/auth/session';
 import {
   bindOfflineOwner,
   dropOp,
@@ -26,7 +25,6 @@ import {
   purgeExpired,
   purgeSnapshots,
   subscribeQueue,
-  watchSessionEnd,
   type FlushDeps,
   type QueuedOp,
 } from '@/lib/offline';
@@ -135,14 +133,6 @@ export function useRollCall({ owner, marks, post = postRollCallBatch }: UseRollC
       unsubscribe();
     };
   }, [owner]);
-
-  // вихід із системи стирає збережені імена студентів (DEC-19)
-  useEffect(() => {
-    if (!hasStoredSession()) return;
-    loadAuth()
-      .then((auth) => watchSessionEnd(auth.userManager))
-      .catch(() => undefined);
-  }, []);
 
   const flush = useCallback(
     (force: boolean) => {

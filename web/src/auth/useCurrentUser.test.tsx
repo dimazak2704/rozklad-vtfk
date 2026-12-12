@@ -1,7 +1,9 @@
 import { renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import type { AuthContextProps } from 'react-oidc-context';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setOfflineDbForTests } from '@/lib/offline/db';
+import { freshOfflineDb } from '@/lib/offline/test-support';
 import { AuthStateContext } from './auth-state';
 import { useCurrentUser } from './useCurrentUser';
 
@@ -18,7 +20,33 @@ vi.mock('@/api/public-api-cache', () => ({
   },
 }));
 
+afterEach(() => {
+  setOfflineDbForTests(null);
+  steps.length = 0;
+});
+
 describe('useCurrentUser', () => {
+  it('явний вихід стирає офлайн-дані відмітки: знімки з іменами, чергу й власника (DEC-19)', async () => {
+    const { db } = freshOfflineDb();
+    await db.put('snapshots', { key: 'teacher-a:gb-1', owner: 'teacher-a', names: ['Зразкова Ніна'] });
+    await db.put('ops', { key: 'op-1', owner: 'teacher-a', studentId: 'st-1', markCode: 'н' });
+    await db.put('meta', { key: 'owner', owner: 'teacher-a' });
+    const signoutRedirect = vi.fn(async () => {
+      // до переходу на сервіс входу на пристрої вже нічого не лишилось
+      expect(await db.getAll('snapshots')).toEqual([]);
+      expect(await db.getAll('ops')).toEqual([]);
+      expect(await db.getAll('meta')).toEqual([]);
+    });
+    const auth = { isLoading: false, isAuthenticated: false, user: null, signoutRedirect } as unknown as AuthContextProps;
+    const { result } = renderHook(() => useCurrentUser(), {
+      wrapper: ({ children }: { children: ReactNode }) => <AuthStateContext.Provider value={{ auth, loading: false, error: null }}>{children}</AuthStateContext.Provider>,
+    });
+
+    await result.current.signOut();
+
+    expect(signoutRedirect).toHaveBeenCalledOnce();
+  });
+
   it('вихід спершу прибирає з кешу PWA відповіді на запити з токеном, а тоді веде на сервіс входу', async () => {
     const signoutRedirect = vi.fn(() => {
       steps.push('сервіс входу');
