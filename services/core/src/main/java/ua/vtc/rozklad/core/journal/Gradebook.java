@@ -32,6 +32,13 @@ public class Gradebook extends BaseEntity {
     @Column(name = "synced_at")
     private Instant syncedAt;
 
+    /**
+     * When the statement was closed ({@code null}: open; lane 3-1a). Written only by the finals service with a native
+     * update under the row lock, never through the entity.
+     */
+    @Column(name = "closed_at", insertable = false, updatable = false)
+    private Instant closedAt;
+
     protected Gradebook() {
     }
 
@@ -59,6 +66,15 @@ public class Gradebook extends BaseEntity {
 
     public Instant getSyncedAt() {
         return syncedAt;
+    }
+
+    public Instant getClosedAt() {
+        return closedAt;
+    }
+
+    /** The statement is closed: its cells, columns and formula are locked (J-03). */
+    public boolean isClosed() {
+        return closedAt != null;
     }
 
     /** The column sync changed the columns: clients refetch (new revision). */
