@@ -74,13 +74,31 @@ The main audience is students, parents and teachers who just want *the schedule 
                           with day strips (a table from 768 px), semester progress, ?month=, XLSX/DOCX/PDF
 /me/inbox                 «Вхідні» (diploma, P-04; /s/inbox for students): every notification by day; the bell in the
                           header and the admin top bar shows the unread count and the latest items
-/me/journal/settings      «Мої позначки й мітки»: own marks (code, meaning, absence and hours, effect on the
-                          average, colour) and labels (target, name, meaning, colour); the college ones read-only
+/me/journal/settings      «Налаштування журналу»: own marks (code, meaning, absence and hours, effect on the
+                          average, colour) and labels (target, name, meaning, colour); the college ones read-only;
+                          wave 3: the final formula of a gradebook with a live «у кого зміниться» preview
+/me/journal/:id/migrate   «Перенести з Google Sheets» (diploma wave 3, J-08; owner or ADMIN): file → a strip of
+                          columns with confidence chips and a target per column → students to confirm → a coloured
+                          preview (new, overwrite, refused) → apply in one step; the latest imports with «Скасувати»
+/me/journal/health        «Стан журналів» (wave 3, D-03; teacher «Ще» 4.6, dispatcher /admin/journal-health under
+                          «Щодня»): a sentence, an hours track per gradebook, one sentence and one action per issue
+/me/reports/absences      «Звіт про пропуски» (wave 3, C-03; curator and ADMIN): a sentence, a student × discipline
+                          table (a list below 768 px, worst first), month arrows, ?group&month, XLSX/DOCX/PDF
+/me/curator/:groupId/access «Доступи» (wave 3, S-02): a ring «N/M підключено», a sentence about the rest, Telegram,
+                          per row «Видати код» (print slip with QR or copy link), «Нагадати» text without names
+/me/curator/claims        «Заявки на бали» (wave 3, R-05): the curated groups' claims, approve or reject with a note;
+                          on phones a card swipes right or left
+/me/ask                   «Питання» (wave 3, A-03; «Ще» 4.7): a question, its reading as chips that can be changed in
+                          place, the table and Excel/CSV
+/me/classroom             «Класруми» (wave 3, I-01): gradebooks of the group with their Google Classroom class, code
+                          copy, «Створити відсутні» with a plan first, link an existing class, the curator's list as
+                          XLSX/PDF; ADMIN /admin/classroom with the name template and a live example
 /me/journal/:id/print     The gradebook on A4 landscape sheets (25 columns per sheet, names on each), no site chrome
 
 /admin                    Dispatcher dashboard for today/tomorrow
 /admin/journals           «Журнали» (diploma): every gradebook of the semester by group, a group filter and search
                           («Фільтри» sheet on phones); a primary phone tab of the dispatcher
+/admin/rating             «Рейтинг»; wave 3 adds the «Додаткові бали» tab (catalogue of achievements, claim window)
 /admin/documents          «Документи» (diploma): the report catalog, parameters (a bottom sheet on phones), the live
                           PNG preview of the first page with paging, DOCX/XLSX/PDF download (Web Share on phones)
 /admin/ai                 «ШІ» (diploma): the AI mode in one sentence (real, «Демо-ШІ», off), the purpose switches
@@ -124,7 +142,10 @@ The main audience is students, parents and teachers who just want *the schedule 
                           cabinet schedule (own subgroup by date, unseen changes highlighted) and the calendar
                           subscription card. /s/grades «Оцінки» (disciplines with average and КП), /s/grades/:id
                           (every entry with public comments; ?column= highlights one, the target of digest links;
-                          each entry opens «Як вийшла оцінка»), /s/absences «Пропуски» (hours, excused apart)
+                          each entry opens «Як вийшла оцінка»), /s/absences «Пропуски» (hours, excused apart).
+                          Wave 3: /s/rating «Мій рейтинг» (forecast ring with the target mark, «Що, як…» steppers,
+                          the shortest path to the scholarship, extra-point claims in three steps with a photo or
+                          PDF); the «Сьогодні» sentence counts the student's pairs and unexcused hours
 ```
 
 Public header: mark + «Розклад ВТФК», links Розклад · Заміни · Дзвінки, search (`Ctrl K`), «Увійти» or the avatar.

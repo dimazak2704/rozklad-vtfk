@@ -250,3 +250,30 @@ photos, sessions and sign-ins are open to every person (ADMIN, TEACHER, STUDENT)
 `DemoAvatars` gives `krentsin`, `nepyivoda`, `student1` and `student2` generated synthetic photos when the demo seed is
 on and the issuer is http (only if the account never had a photo row). Tests: `AvatarFetcherTest`, `AvatarImagesTest`,
 `AvatarSignerTest`, `AvatarGuardTest`, `AvatarFlowIT` (mock Google plus a local picture server), `OwnSessionsIT`.
+
+## Wave 3: Google Classroom grant (I-02)
+
+`google/classroom/` keeps one grant per staff account (`V1_204__google_classroom_grant`: Google `sub`, e-mail,
+hosted domain, scopes, key id, sealed refresh token, `broken_at`, `version`). `GrantCipher` seals the refresh token with
+AES-256-GCM, a random nonce and the account id as associated data (a token copied to another row does not open); key
+`app.auth.google.classroom.token-key` (`GOOGLE_CLASSROOM_TOKEN_KEY`, base64 of 32 bytes) with a previous key for
+rotation. With no key a development key is used under an http issuer, and the feature is off under an https issuer;
+the development key or a malformed key with https stops the start.
+
+`ClassroomGrants` asks an incremental consent for `openid email classroom.courses classroom.rosters` (offline,
+`include_granted_scopes`, `prompt=consent`, PKCE S256, nonce, `hd` = the college domain, `login_hint`). The callback
+`GET /auth/google/classroom/callback` checks the state bound to the browser's own sign-in session (one use, 10 min), the
+ID token (signature, issuer, audience, expiry, nonce), a hosted domain equal to the configured one (personal Gmail →
+`consumer`), a verified e-mail, both Classroom scopes and a refresh token, then redirects to the SPA with
+`?classroom=connected|denied|consumer|domain|scopes|expired|unavailable|failed`. Refused tokens are revoked unless the
+same Google account already holds a working grant. `GoogleOAuthClient` is plain REST (exchange, refresh, revocation);
+`invalid_grant` marks the grant broken (`RECONNECT`). Tokens never reach logs, messages or `toString()`.
+
+Own endpoints (TEACHER, ADMIN): `GET|DELETE /api/account/google-classroom`, `POST /api/account/google-classroom/start`.
+For core only: `POST /internal/google/classroom-token {accountId}` → `{accessToken, expiresAt}` (own chain: `sub =
+rozklad-core` and `SERVICE_CORE`; shared fixtures `testdata/contracts/auth/classroom-token*.json`). Access tokens are
+cached per account until 60 s before expiry. `SignOutEverywhereRevocation` deletes and revokes the caller's grant after
+a successful `POST /api/account/sessions/revoke-others`. The mock OIDC server answers the consent with its login page
+and always issues refresh tokens. Setup of the real Google: `docs/GOOGLE_SIGNIN.md` «Google Classroom». Tests:
+`GrantCipherTest`, `ClassroomGrantIT`.
+

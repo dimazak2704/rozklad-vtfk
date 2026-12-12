@@ -121,13 +121,14 @@ Spring Modulith application modules = direct sub-packages of `ua.vtc.rozklad.cor
 | `identity` | current user resolution, invites and password links, access grants («Доступи»), teacher↔account link; accounts live in `auth`; diploma: `AvatarUrls` signs account photo URLs (versions read from auth, cached 5 min) |
 | `settings` | key/value system settings with typed accessors |
 | `contingent` | diploma: students, group membership history, dated funding, subgroup assignments per semester and discipline, bulk paste from Sheets, the student-account link and `CurrentStudent` (`docs/modules/contingent.md`) |
-| `journal` | diploma: gradebooks per semester × group × discipline, LESSON columns synced with the dated lessons on `ScheduleChanged`, marks and labels dictionaries, cells with an append-only audit and idempotent batches, per-request access (owner, substitute, curator, ADMIN), the gradebook read with ETag, own columns, student labels, CSV export; the read API `JournalQueries` and the in-process events `JournalEntriesChanged` / `JournalStructureChanged`; wave 1: control periods (`internal/controlperiod/`: a pure calculator and a native-SQL store, columns that follow the calendar's КП periods, API `ControlPeriods`), the now/today roll call (`internal/now/`), the SSE relay `journal.changed`, the student read `StudentJournalQueries` (`docs/modules/journal.md`); wave 2: the topic plan and lesson log (`internal/topics/`, API `JournalTopicQueries`), XLSX/DOCX/PDF exports (`internal/export/`, PDF through notification's converter), the public label facade `JournalStudentLabels`, the outbox publisher of `journal.entries.changed` |
-| `curator` | diploma: the curator's group (overview, excuses, rule set, notes, alerts); API `CuratorQueries`. Wave 1 tables `curator_excuse` (V2_400) and `curator_rule_set` (one row, V2_401); hours come from `JournalQueries`, excused = the mark flag or an excuse; adds `extensions.curatedGroups` to `/api/me` through `UserProfileContributor`. Wave 2: group grades, pure `RiskRules` with a live preview, the student card, notes (`curator_note`, V2_402, `If-Match`, curator and admin only) and group-wide labels through `journal.JournalStudentLabels` |
-| `cabinet` | diploma: the student cabinet: own grades with «як вийшла оцінка», absences, schedule by date and subgroup, «нові» marks (`cabinet_seen`) and the personal ICS feed (`cabinet_feed_token`, V2_500, SHA-256 of the token only); the notify internals for notification (digest, bot summary, substitution audience) are built from `StudentJournalQueries`, so the journal's visibility rules hold; API `CabinetQueries` |
-| `rating` | diploma: rating schemes, coefficients, extra points, snapshots; API `RatingQueries`. Wave 1: the scheme as a setting (V2_300) and coefficients per semester × specialty × course (V2_301); a pure `RatingCalculator` over `RatingCandidate`s (12/100 → 5 through `JournalGradeScales`), shared cases in `testdata/rating-cases.json` |
-| `reports` | diploma: cross-module documents (DOCX/XLSX via `libs/office-docs`, PDF and page PNG via notification), report jobs kept 7 days, signatories; API `ReportCatalog`, SPI `ReportBuilder` (`docs/modules/reports.md`) |
-| `assist` | diploma: AI help through the importer with masking of personal data before anything leaves core, per-purpose switches, stored suggestions; API `AssistFacade` (`docs/modules/assist.md`) |
-| `search` | diploma: search across students, groups and gradebooks; API `SearchQueries` |
+| `journal` | diploma: gradebooks per semester × group × discipline, LESSON columns synced with the dated lessons on `ScheduleChanged`, marks and labels dictionaries, cells with an append-only audit and idempotent batches, per-request access (owner, substitute, curator, ADMIN), the gradebook read with ETag, own columns, student labels, CSV export; the read API `JournalQueries` and the in-process events `JournalEntriesChanged` / `JournalStructureChanged`; wave 1: control periods (`internal/controlperiod/`: a pure calculator and a native-SQL store, columns that follow the calendar's КП periods, API `ControlPeriods`), the now/today roll call (`internal/now/`), the SSE relay `journal.changed`, the student read `StudentJournalQueries` (`docs/modules/journal.md`); wave 2: the topic plan and lesson log (`internal/topics/`, API `JournalTopicQueries`), XLSX/DOCX/PDF exports (`internal/export/`, PDF through notification's converter), the public label facade `JournalStudentLabels`, the outbox publisher of `journal.entries.changed`; wave 3: semester finals, the closing lock and academic debts (`internal/finals/`, V2_208–V2_209, APIs `JournalFinals` and `JournalDebts`, event `JournalSemesterClosed`; while a statement is closed every grade write answers 409 `FINALS_LOCKED`), the Google Sheets migration (`internal/sheets/`, V2_218, SPI `SheetsColumnAdvisor` implemented in `assist`), the reminder feed for notification (`internal/notify/`, API `JournalDayActivity`) and the LESSON-column read `JournalLessonColumns` |
+| `curator` | diploma: the curator's group (overview, excuses, rule set, notes, alerts); API `CuratorQueries`. Wave 1 tables `curator_excuse` (V2_400) and `curator_rule_set` (one row, V2_401); hours come from `JournalQueries`, excused = the mark flag or an excuse; adds `extensions.curatedGroups` to `/api/me` through `UserProfileContributor`. Wave 2: group grades, pure `RiskRules` with a live preview, the student card, notes (`curator_note`, V2_402, `If-Match`, curator and admin only) and group-wide labels through `journal.JournalStudentLabels`. Wave 3: threshold alerts (`curator_alert`, V2_403, `AlertEvaluator` after `JournalEntriesChanged` and nightly) and the daily summary feed for notification; the access panel (`internal/access/`: account states from auth, Telegram bindings from notification, claim codes through `contingent.StudentClaims`) |
+| `cabinet` | diploma: the student cabinet: own grades with «як вийшла оцінка», absences, schedule by date and subgroup, «нові» marks (`cabinet_seen`) and the personal ICS feed (`cabinet_feed_token`, V2_500, SHA-256 of the token only); the notify internals for notification (digest, bot summary, substitution audience) are built from `StudentJournalQueries`, so the journal's visibility rules hold; API `CabinetQueries`. Wave 3: role homes (`GET /api/me/home`, `/api/student/me/home`) and the admin «Журнали» overview |
+| `rating` | diploma: rating schemes, coefficients, extra points, snapshots; API `RatingQueries`. Wave 1: the scheme as a setting (V2_300) and coefficients per semester × specialty × course (V2_301); a pure `RatingCalculator` over `RatingCandidate`s (12/100 → 5 through `JournalGradeScales`), shared cases in `testdata/rating-cases.json`. Wave 3: extra points (V2_303: catalogue with `version`, types, claims, evidence with EXIF stripped), the curator's claims queue and the student forecast and what-if over the same calculator |
+| `reports` | diploma: cross-module documents (DOCX/XLSX via `libs/office-docs`, PDF and page PNG via notification), report jobs kept 7 days, signatories; API `ReportCatalog`, SPI `ReportBuilder` (`docs/modules/reports.md`). Wave 3: absence reports `group-absences` and `department-absences` with a JSON read, and «Стан журналів» (`internal/reconciliation/`: plan from the ledger, held pairs from `JournalLessonColumns`) |
+| `assist` | diploma: AI help through the importer with masking of personal data before anything leaves core, per-purpose switches, stored suggestions; API `AssistFacade` (`docs/modules/assist.md`). Wave 3: natural-language questions over a whitelisted `QueryDsl` (rules first, `NL_QUERY` second, caller scope before any read) and text drafts (`internal/ask/`), and the Sheets column advisor (`internal/sheets/`) |
+| `search` | diploma: private search of the command palette (`GET /api/me/search`, `/api/student/search`): gradebooks and students in the caller's scope, teachers; native SQL on catalog, contingent and journal tables, prefix indexes `V2_103` |
+| `classroom` | diploma (wave 3): one Google Classroom course per gradebook (`V2_900` links, `V2_901` settings), created idempotently through a `ClassroomGateway` (`fake` «демо-Classroom», `domain` service account, `teacher` own grant from auth), the curator's code list (XLSX/PDF); API `ClassroomQueries`, port `ClassroomCodesSender` (no-op until 4-4b); a leaf |
 
 Rules: modules talk via public API types in their base package (e.g. `catalog.CatalogQueries`)
 or via Spring application events (`@ApplicationModuleListener`). Internals live in sub-packages
@@ -135,7 +136,7 @@ or via Spring application events (`@ApplicationModuleListener`). Internals live 
 
 **Diploma modules (DEC-26).** The six seams above exist since wave 0a; each starts with an empty API interface
 that the lane delivering the feature fills. Each `package-info.java` declares
-`@ApplicationModule(allowedDependencies = …)`; `ModularityTests` expects 18 modules and pins these lists:
+`@ApplicationModule(allowedDependencies = …)`; `ModularityTests` expects 19 modules (wave 3 added `classroom`) and pins these lists:
 
 | Module | May depend on | Must not be used by |
 |---|---|---|
@@ -147,6 +148,7 @@ that the lane delivering the feature fills. Each `package-info.java` declares
 | `cabinet` | journal, contingent, curator, rating, catalog, calendar, timetable, substitution, identity, settings, shared | everyone (leaf) |
 | `assist` | journal, contingent, catalog, calendar, identity, settings, shared | coursework, journal, contingent |
 | `search` | journal, contingent, catalog, identity, shared | everyone (leaf) |
+| `classroom` | journal, contingent, catalog, calendar, identity, settings, shared | everyone (leaf) |
 
 `contingent` and `journal` declare no `allowedDependencies` yet; the ArchUnit rules below keep them away from
 `curator`, `rating` and `assist`. Where they need AI they declare an SPI in their own package (for example
@@ -156,14 +158,16 @@ way round (a leaf module that needed a same-wave type) is closed by a small adap
 
 `ArchitectureRulesTest` (each new rule is proven against a deliberate violation in `ArchitectureRulesViolationTest`):
 - entities and repositories stay in the module base package; controllers in the module's `web` package;
-- coursework packages (including `identity`, `settings`, `shared`) never depend on any of the 8 diploma modules;
+- coursework packages (including `identity`, `settings`, `shared`) never depend on any of the 9 diploma modules;
 - `diplomaModulesUseJournalAndContingentThroughApi`: the six new modules never touch `@Entity` or `Repository`
   types of `journal`/`contingent`, only their query interfaces, records and events;
 - the «must not be used by» column above (`curator`, `rating`, `assist`) and leaf rules for `reports`, `cabinet`,
-  `search`;
+  `search`, `classroom`;
 - `outboundHttpOnlyThroughSharedHttp`: only `shared.http` builds HTTP clients (`RestClient.Builder`,
   `RestClient.create/builder`, `RestTemplate`, `WebClient`, request factories, `java.net.http`, `URLConnection`);
-  injecting a ready `RestClient` is fine. The only exemption is `shared.web.RequestIdPropagationConfig`, a
+  injecting a ready `RestClient` is fine. Calls to outside services (Google Classroom, its OAuth token endpoint) use
+  `shared.http.ExternalRestClients.forExternal(baseUrl, timeout)` (wave 3), a plain client without core's service
+  token. The only exemption is `shared.web.RequestIdPropagationConfig`, a
   customizer that builds no client (move or rename it together with the rule).
 
 **Journal events (wave 0b).** The journal announces its own writes with Spring application events published inside
@@ -462,6 +466,7 @@ safe to repeat; `scripts/seed_diploma/README.md`).
   | core `reports` | `V2_600–V2_699` |
   | core `assist` | `V2_700–V2_799` |
   | core `search` | `V2_800–V2_899` (reserved, no tables) |
+  | core `classroom` | `V2_900–V2_999` |
   | auth | `V1_200–V1_299` (coursework keeps `V1_0xx`, `V1_1xx`) |
   | notification | `V100–V199` (coursework keeps `V10–V99`) |
   | importer | `V100–V199` (coursework keeps `V3–V99`) |

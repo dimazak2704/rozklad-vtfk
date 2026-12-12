@@ -2,8 +2,8 @@
  * «Питання» (диплом A-02, lane 3-7b): питання звичайною мовою про пропуски й оцінки своїх груп. Окремий файл
  * розділу (ROADMAP §4.1.5). На телефоні — пункт меню «Ще», на компʼютері — у шапці (або в її «Інших розділах»).
  *
- * У `npm run dev` ще є сторінка-вітрина кнопки «Чернетка з ШІ» (A-03), яку в журнал і картку студента
- * вмонтовує Integration 3.
+ * У `npm run dev` ще є сторінка-вітрина кнопки «Чернетка з ШІ» (A-03); сама кнопка стоїть у діалозі коментаря
+ * журналу та в новій нотатці куратора.
  */
 import { MessageCircleQuestionMark } from 'lucide-react';
 import { type AppRoute, TEACHER_ROLES } from './model';
@@ -38,7 +38,7 @@ export const routes: readonly AppRoute[] = [
           parent: 'me',
           path: '/me/dev/draft-button',
           title: 'Чернетка з ШІ',
-          description: 'Кнопка чернетки коментаря чи повідомлення з ШІ — так, як її вмонтують у журнал і картку студента.',
+          description: 'Кнопка чернетки коментаря чи повідомлення з ШІ — так, як вона стоїть у журналі й нотатках куратора.',
           layout: 'teacher',
           roles: TEACHER_ROLES,
           page: () => import('@/pages/ask/DraftButtonDemoPage'),

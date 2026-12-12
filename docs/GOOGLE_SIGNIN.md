@@ -107,3 +107,33 @@ On another host (for example the Oracle alternative of `docs/DEPLOY.md`), keep i
 redirect URI on a public top-level domain and rejects raw IP addresses. Whether it accepts a `sslip.io`-style
 name (for example `1-2-3-4.sslip.io`) has not been checked and it may be refused; if the console refuses the
 address, use a real domain (your own or a DuckDNS name) for `DOMAIN`.
+
+## Google Classroom (diploma wave 3, optional)
+
+Teachers may connect Google Classroom in their profile, so the system can create a class for each gradebook with
+the teacher's own Google account (provider `teacher`). This uses the same OAuth client with a second consent, asked
+only when a teacher presses «Підключити».
+
+1. **Enable the API.** In the same project: «APIs & Services» → «Library» → **Google Classroom API** → Enable.
+2. **Scopes.** On the consent screen add `https://www.googleapis.com/auth/classroom.courses` and
+   `https://www.googleapis.com/auth/classroom.rosters` (with an Internal app no review is needed).
+3. **Second redirect URI** in the client, beside the sign-in one, to the character:
+
+   | Where | Redirect URI |
+   |---|---|
+   | Production | `https://<DOMAIN>/auth/google/classroom/callback` |
+   | Local stand (optional) | `http://localhost:8088/auth/google/classroom/callback` |
+
+   `auth` always sends `<issuer>/google/classroom/callback`.
+4. **Key for the stored tokens.** The refresh token is kept sealed with AES-256-GCM. Put a fresh key into
+   `infra/deploy/.env` (never into git or chat): `GOOGLE_CLASSROOM_TOKEN_KEY=<base64 of 32 random bytes>`, for example
+   the output of `openssl rand -base64 32`. To rotate it, move the old value to `GOOGLE_CLASSROOM_TOKEN_KEY_PREVIOUS`.
+   Without a key and with an https issuer the feature stays off; a short or malformed key stops `auth` at start.
+5. **Core settings.** `CLASSROOM_PROVIDER=teacher` makes core create classes with the teacher's grant;
+   `CLASSROOM_PROVIDER=domain` uses a Workspace service account instead (`CLASSROOM_DOMAIN`, `CLASSROOM_SA_KEY_FILE`,
+   `CLASSROOM_ADMIN_EMAIL`, set up by the college's Workspace admin); the default `fake` is the «демо-Classroom» of the
+   stand. The admin may override the provider on the «Класруми» settings page.
+
+Only Google Workspace accounts of the college can own active classes; a personal Gmail is refused with an
+explanation. «Відключити» and «Вийти на інших пристроях» revoke the grant at Google too; classes already created stay.
+

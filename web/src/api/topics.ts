@@ -3,7 +3,7 @@
  * плану й копія тем програми з попереднім переглядом, підказки тем для пар без теми («привиди») і їх прийняття.
  *
  * Ендпоінти — `/api/me/journal/gradebooks/{id}/topic-plan[/paste|/import-program]` і `…/topic-suggestions[/accept]`
- * (контракт — docs/diploma/handoff/2-1a.md, `TopicPlanDtos` у core). Кожен запис несе версію плану
+ * (контракт — docs/CHANGELOG-CONTRACTS.md «Diploma wave 2», `TopicPlanDtos` у core). Кожен запис несе версію плану
  * (`topic_plan_version`); застаріла → 409. ADMIN пише з `reason` (`writeNeedsReason`), інакше 400 на `reason`.
  * Типи області живуть тут, а не в types.ts (ROADMAP §4.1.4).
  */

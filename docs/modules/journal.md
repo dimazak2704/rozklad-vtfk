@@ -386,3 +386,40 @@ gradebook of the group (audited); it appears in each gradebook's legend.
 **Contract event.** `internal/JournalContractPublisher` turns `JournalEntriesChanged` from the grid, phone, offline
 queue, paste, AI-assisted values, a restore and own columns into `journal.entries.changed` v1 (ids only) inside the
 writer's transaction; core's outbox sends it to notification for student digests.
+
+## Wave 3: finals, the closing lock, debts, Sheets migration, reminder feed
+
+**Finals (J-04, J-05, `internal/finals/`, `V2_208`, `V2_209`).** Every gradebook has a system «Підсумкова» column
+(`SEMESTER_FINAL`) and, when the load has an exam, an «Іспит» column (`EXAM`); `FinalsSync` creates, moves and drops them
+inside the column sync. `WeightedAverageCalculator` normalises weights and rounds once («на» counts as 0 and keeps its
+weight); `FinalCalculator` applies the preset (college, КП average, КП with weights, running average), the exam weight
+and credit («зар» / «нз»), with the precedence retake > hand-set grade > «на» > incomplete > computed. The college
+formula lives in `journal_final_setting` (one row, ADMIN); a gradebook's own one in `final_formula`. `FinalsService`
+closes a statement after a checklist (missing finals block it; empty pairs, pairs ahead, overrides and new debts are
+warnings to confirm) and an admin reopens it with a reason. While `gradebook.closed_at` is set, every grade write answers
+409 `FINALS_LOCKED`; topics, lesson logs and student labels stay writable, and the column sync skips the gradebook.
+A close opens a `journal_debt` for every unsatisfactory, «нз» or «на» final; a retake liquidates it (audit op
+`RETAKE`). Public API: `JournalFinals` (`finalsOf`, `closedState`), `JournalDebts`, event `JournalSemesterClosed`.
+Batch warnings `REPEATED_DIGIT`, `PAIR_CANCELLED`, `STUDENT_ON_LEAVE` ride on `EntryBatchResponse.warnings[]`.
+Exports show the statement's value in «Підс.» and the formula in the note. Endpoints and codes:
+`docs/CHANGELOG-CONTRACTS.md` «Diploma wave 3».
+
+**Sheets migration (J-08, `internal/sheets/`, `V2_218__journal_sheet_import`).** A teacher brings the old Google Sheets
+journal as `.xlsx`, `.xls` or `.csv` (`/migration/preview`, `/apply`, `/imports`, `/imports/{id}/undo`). The reader is
+bounded (20 MB; zip 16 MB per entry, 48 MB in all, 1000 entries, an inflate-ratio floor; 30 sheets, 400 rows, 250
+columns); hidden sheets are skipped and merged month bands in the top 12 rows are spread over their columns. Columns are
+placed in three steps: rules (a sheet date on a day with lessons), a Hungarian assignment of the rest to nearby free
+lessons (each column may stay unassigned, so a cancelled pair does not steal a swapped one), then, for unresolved
+columns only, the SPI `journal.SheetsColumnAdvisor` (implemented in `assist`; it sees masked headers and whitelisted
+sample values, no student row). Students are matched exactly, normalised (initials, Latin «i», apostrophes) or fuzzily
+(the teacher confirms); repeated rows merge. КП columns are skipped by default, since the journal computes КП. Apply is
+one non-atomic batch with source IMPORT (one revision bump, one `JournalEntriesChanged`); `journal_sheet_import` keeps
+each cell's value before and its version after, so undo is one atomic batch that refuses when any imported cell has
+changed since. Previews live in memory (30 min, ≤ 3 per account, 30 in all), so a core restart drops them.
+
+**Reminder feed and day activity (`internal/notify/`).** `PendingPairsService` lists ACTIVE lesson columns with no
+entry at all whose bell has ended (for notification's journal reminders); `JournalDayActivity` gives absences and grades
+of all groups on one date in one statement (the curator's daily summary).
+
+**Lesson columns read.** `JournalLessonColumns` returns every gradebook of the groups in a semester with its LESSON
+columns (state, teacher, change flag, entry count) in one native statement; «Стан журналів» compares it with the ledger.

@@ -25,7 +25,7 @@ import ua.vtc.rozklad.core.assist.AssistPurpose;
  * {@code ServiceRestClients}: AI calls with {@code app.assist.timeout}, 30 s; the mode request with
  * {@code app.assist.status-timeout}, 5 s). A call that runs out of time is {@code AI_UNAVAILABLE} with
  * {@code retryable: true} and {@code Retry-After} (the first call after a deploy is the slow one). Wire contract
- * (docs/diploma/handoff/0b-5b.md):
+ * (docs/modules/importer.md §11):
  * <pre>
  * POST /api/import/ai/assist/{PURPOSE}
  *   {"input": &lt;masked JSON&gt;, "guard": {"salt": "…", "hashes": ["32 hex", …], "allowlist": ["[S1]", "[NAME]", …]}}

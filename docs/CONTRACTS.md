@@ -74,6 +74,16 @@ accessTokenTtlSeconds}` (`current` needs the `/auth` cookie); `DELETE …/sessio
 an empty 404). Ending a session stops its renewal; an access token already issued works until it expires.
 `/internal/accounts` `AccountDto` + `avatarVersion` (null without a photo), `avatarHidden` (additive).
 
+**Google Classroom grant** (diploma wave 3, `docs/modules/auth.md`; TEACHER and ADMIN, a STUDENT gets 403
+`classroom-staff-only`): `GET /auth/api/account/google-classroom` → `{state: CONNECTED|NOT_CONNECTED|RECONNECT|UNAVAILABLE,
+googleEmail, connectedAt, scopes[], demo}`; `POST …/google-classroom/start {returnTo}` (sign-in cookie) → `{authorizationUrl}`;
+`DELETE …/google-classroom` → `{revokedAtGoogle}` (idempotent). Google comes back to `GET /auth/google/classroom/callback`,
+which always answers 302 to the SPA with `?classroom=connected|denied|consumer|domain|scopes|expired|unavailable|failed`.
+For core only (`sub = rozklad-core` and `SERVICE_CORE`): `POST /auth/internal/google/classroom-token {accountId}` →
+`{accessToken, expiresAt}` (never the refresh token); 409 `classroom-not-connected` | `classroom-reconnect`, 503
+`google-unavailable` | `classroom-grant-unavailable`, 502 `google-rejected`. Fixtures `testdata/contracts/auth/classroom-token*.json`.
+`POST …/sessions/revoke-others` also deletes and revokes the caller's Classroom grant.
+
 **Google re-authentication** (browser navigation, not an API call): `GET /auth/oauth2/authorization/google?reauth_return=<url>`
 with `<url>` an absolute address on one of the SPA origins (`AUTH_WEB_ORIGINS`; anything else is ignored and the
 sign-in is a plain one). It sends Google `prompt=select_account` and `max_age=0`; after a successful Google sign-in
@@ -263,6 +273,41 @@ without an active semester); `GET /api/student/me/schedule?from&to` (≤ 31 days
 `GET /api/student/me/news`, `POST /api/student/me/seen/{schedule|grades|absences}`; `GET|POST|DELETE
 /api/student/me/calendar-token` (POST is the only answer with the token; optional `If-Match`, 409 `CALENDAR_TOKEN_CHANGED`).
 
+Wave 3 (shapes, codes and statement budgets: `docs/CHANGELOG-CONTRACTS.md` «Diploma wave 3»; security rows in
+`security-matrix/3-*.csv`):
+- Finals (`journal.md`): `GET|PUT /api/me/journal/gradebooks/{id}/final-formula`, `GET …/finals`, `POST …/close
+  {version, dryRun, confirmWarnings, reason}` (422 `FINALS_CLOSE_BLOCKED` | `FINALS_CLOSE_NEEDS_CONFIRMATION` with a
+  `checklist`), `POST …/debts/{debtId}/retake`; ADMIN `GET|PUT /api/admin/journal/final-formula` (the college formula) and
+  `POST /api/admin/journal/gradebooks/{id}/reopen` (`If-Match`, `{reason}`). The gradebook read adds `finals[]` and
+  `finalsState`; a batch answer adds `warnings[]` (`REPEATED_DIGIT`, `PAIR_CANCELLED`, `STUDENT_ON_LEAVE`). While a statement
+  is closed every grade write answers 409 `FINALS_LOCKED`.
+- Sheets migration (owner or ADMIN with `reason`): `POST /api/me/journal/gradebooks/{id}/migration/preview` (multipart
+  `file`, xlsx/xls/csv ≤ 20 MB), `POST …/migration/apply?dryRun`, `GET …/migration/imports`,
+  `POST …/migration/imports/{importId}/undo`; codes `SHEETS_*`.
+- Rating extras: ADMIN `GET|PUT /api/admin/rating/extra-types`; STUDENT `GET /api/student/me/rating[?semesterId]` (forecast),
+  `POST /api/student/me/rating/simulate`, `GET /api/student/me/rating/extra-types`, `GET|POST /api/student/me/rating/claims`
+  (multipart, evidence JPEG/PNG/PDF ≤ 5 MB), `GET …/claims/{id}/evidence`; curator `GET /api/me/curator/claims[?status]`,
+  `POST /api/me/curator/claims/{id}/approve|reject` (`If-Match`), `GET …/claims/{id}/evidence`.
+- Curator access panel: `GET /api/me/curator/groups/{groupId}/students/access` → `GroupAccessDto`,
+  `POST /api/me/curator/students/{studentId}/claim-code` → 201 `IssuedClaimDto` (no-store).
+- Reports: `GET /api/me/reports/absences?groupId&from&to` (the group's curator or ADMIN) and its ADMIN mirror
+  `/api/admin/reports/absences`; report kinds `group-absences` (XLSX/DOCX/PDF) and `department-absences` (ADMIN, async).
+  Journal health: `GET /api/me/reports/reconciliation?semesterId` and ADMIN `GET /api/admin/reports/reconciliation?semesterId&groupId`.
+- Search: `GET /api/me/search?q&limit` (TEACHER, ADMIN) and `GET /api/student/search?q&limit` (STUDENT) → `SearchHit[]`
+  `{type, id, label, sublabel, hint, url, avatarUrl}`, `limit` per type.
+- Homes: `GET /api/me/home` (TEACHER, ADMIN) → `StaffHomeDto`, `GET /api/student/me/home` (STUDENT),
+  `GET /api/admin/journal/overview?date` (ADMIN).
+- Ask and drafts (TEACHER, ADMIN): `GET /api/assist/query?q` → `InterpretDto`, `POST /api/assist/query/run` (body `QueryDsl`)
+  → `ResultDto`, `POST /api/assist/draft {kind, tone, context, groupId?, studentId?, discipline?}` → `DraftDto`.
+- Google Classroom (`classroom` module): `GET /api/me/classroom?groupId&semesterId` (rows of the caller's gradebooks;
+  ADMIN gets every row), `POST /api/me/classroom/create` → counts `created`, `linked`, `alreadyLinked`, `failed` and a line
+  per row (Google's quota or an outage stops the batch with 429/503 and the rows done so far), `POST /api/me/classroom/link`
+  (201), `DELETE /api/me/classroom/{gradebookId}` (`If-Match` = the link's version; unlinks only), `GET /api/me/classroom/courses`
+  (the teacher's existing courses), `POST /api/me/classroom/send` (→ `{capability, codes, chats}`; no-op until 4-4b), the
+  curator's code list `GET /api/me/classroom/export.xlsx|.pdf?groupId&semesterId`; ADMIN `GET /api/admin/classroom?semesterId&groupId`
+  (linked classes) and `GET|PUT /api/admin/classroom/settings` (provider override, name template, `providers[{provider,
+  ready}]`, `placeholders`, `example`). Wire records: `classroom.internal.ClassroomDtos`.
+
 Timetable:
 | Method & path | Notes |
 |---|---|
@@ -393,7 +438,10 @@ Per service account: `changes/{id}/reply`, `absences`, `teachers/{id}` and `mail
 enrolled, accountActive}`, 404 when no student is linked; fixture `testdata/contracts/notify/student-by-account.json`;
 wave 2 `GET …/students/{studentId}/digest?since=<instant>[&gradebookId=…]` (≤ 35 days back), `…/students/{studentId}/bot-summary`
 and `…/substitutions/{changeId}/students`, fixtures `student-digest.json`, `student-bot-summary.json`,
-`substitution-students.json` in the same folder, read by core's and notification's tests) →
+`substitution-students.json` in the same folder, read by core's and notification's tests; wave 3
+`GET …/journal/pending?since=<instant>` (≤ 8 days back), `GET …/curator/digests?date&alertsOnly` (today−7..today) and
+`POST …/curator/alerts/ack {ids}` (1..500, idempotent), fixtures `journal-pending.json`, `curator-digests.json`,
+`curator-alerts-ack.json`) →
 SERVICE_NOTIFICATION; any other `/api/internal/**` → 403. The plain SERVICE role and core's own SERVICE_CORE open
 none of them.
 
@@ -453,6 +501,8 @@ run); one apply step `calendar` → `POST /api/admin/import/calendar-periods` wi
 Diploma access: STUDENT may call `/api/notify/bindings/me/**`, `/api/notify/preferences/me` and
 `/api/notify/inbox/**` (wave 1: a student binds and unlinks only his own private chat; a STUDENT account core links to
 no student → 422 `student-not-linked`). `/api/internal/**` of notification (documents, binding counts) is SERVICE_CORE only.
+Wave 3: `GET /api/internal/bindings/students?groupId&studentId=…` (≤ 200 ids, else 400) → the STUDENT Telegram bindings
+of a group or of the listed students, for the curator's access panel (fixture `testdata/contracts/internal/student-bindings.json`).
 
 Notification preferences (wave 0b, ADMIN, TEACHER, STUDENT; own settings):
 `GET /api/notify/preferences/me` → `PreferencesDto {version, channels:[{channel: INAPP|TELEGRAM|EMAIL, available, enabled,

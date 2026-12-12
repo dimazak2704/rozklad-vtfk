@@ -67,3 +67,25 @@ diminutives, initials, contacts, JSON), `SmallCountSuppressorTest`, `Diminutives
 (real HTTP server, every status mapping), `AssistServiceTest`, `ProviderStatusTest`, `AssistControllersTest`;
 `AssistFacadeIT` with a stub importer and `support/PiiCanary` (seeded marker students never leave core). Every AI lane
 seeds `PiiCanary`, captures the outgoing bodies with a stub importer and calls `PiiCanary.assertClean(bodies)`.
+
+## Wave 3: questions, drafts, Sheets columns
+
+**Questions (A-03, `internal/ask/`).** `GET /api/assist/query?q` reads a question into a whitelisted `QueryDsl`
+(metric, group, discipline, student, period, comparator, threshold, grouping, order, limit). The rules read it first;
+only when they cannot, the masked question goes to `NL_QUERY` through `AssistFacade`. The question is masked against the
+roster of the named group (or of the caller's readable groups); an admin question without a group, or one spanning more
+than `llm-groups-max` groups, skips AI (`AI_SKIPPED`). `POST /api/assist/query/run` checks the caller's scope before any
+read (admin everything; a teacher the curated groups whole and the owned gradebooks' disciplines) and computes the table
+from public queries only (≤ 5 statements). AI failures become `notices`, never an error.
+
+**Drafts (A-04).** `POST /api/assist/draft` writes up to three variants of a grade comment, a message to parents, a
+group announcement or a message to a student through `TEXT_DRAFT`; the context is masked against every group the
+teacher relates to, and names come back only in core. There is no rules path: with the purpose off the web hides the
+button. Per-account limit `app.assist.ask.ai-calls-per-hour` (60, in memory); also `max-question-chars` 500,
+`max-draft-chars` 2000, `llm-groups-max` 20 (`AskProperties`).
+
+**Sheets columns (`internal/sheets/AssistSheetsColumnAdvisor`).** Implements the journal SPI `SheetsColumnAdvisor` for
+the Sheets migration: input `{columns:[{index, header, filled, values}], lessons:[{date, pair}]}`, headers masked against
+the group's roster, `values` passed through the journal's whitelist (digits and known mark spellings), placements only
+onto free lessons.
+

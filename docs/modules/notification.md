@@ -735,3 +735,23 @@ into a STUDENT chat only for the same account; `RoutedDeliveryCheck` asks core
 `testdata/contracts/notify/student-by-account.json`) right before sending whether the student is still linked,
 enrolled and active, and retargets the chat after a group transfer. With `TELEGRAM_ENABLED=false` nothing of this is
 queued or shown.
+
+## 15. Diploma (wave 3): journal reminders, curator summaries, bindings for core
+
+`V104__journal_reminder_dedupe` (`journal_reminder`, PK `column_id`) keeps one reminder per journal column.
+`staff/JournalReminders` polls core every `app.staff-notify.poll-interval` (5 min) for pairs whose bell ended at least
+10 minutes ago with no entry (`GET /api/internal/notify/journal/pending`, lookback 6 h); the columns of one teacher,
+date and pair make one `JOURNAL_REMINDER` (inbox link `/me/journal/now?columnId=…`, Telegram only to the teacher's own
+private chat; a Telegram decision deferred by quiet hours is dropped, the inbox keeps it). On study days at
+`app.bot.digest-cron` the teacher gets the morning count «Чекають заповнення: N пар». `staff/CuratorSummaries` sends
+`CURATOR_DAILY` at `app.staff-notify.curator-daily-cron` (env `STAFF_CURATOR_DAILY_CRON`, default
+`0 30 16 * * MON-FRI`), skipping non-study and empty days, and polls threshold alerts (`alertsOnly=true`) which it tells
+after a 10-minute settle period as `CURATOR_THRESHOLD`, or folds into the summary for curators who chose DAILY; told
+alerts are acked in core (`POST /api/internal/notify/curator/alerts/ack`). `staff/PrivateRoutes` drops every non-private
+chat from these routes on top of `TelegramTargetPolicy`. A confirmed substitution message gets the URL button «Відмітити
+присутніх» when `PUBLIC_WEB_URL` is public. Switch `STAFF_NOTIFY_ENABLED`; tuning `STAFF_NOTIFY_POLL`, `STAFF_NOTIFY_GRACE`.
+
+For the curator's access panel core asks `GET /api/internal/bindings/students?groupId&studentId=…` (SERVICE_CORE, at
+most 200 ids): the STUDENT bindings of the group or of the listed students (core sends the roster, because a binding's
+group can be stale after a transfer). Fixture `testdata/contracts/internal/student-bindings.json`.
+

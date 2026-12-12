@@ -1,5 +1,5 @@
 /**
- * Мок-API плану тем журналу (J-02, контракт — docs/diploma/handoff/2-1a.md): GET/PUT …/topic-plan з версією,
+ * Мок-API плану тем журналу (J-02, контракт — docs/CHANGELOG-CONTRACTS.md «Diploma wave 2»): GET/PUT …/topic-plan з версією,
  * POST …/topic-plan/paste і …/import-program з `dryRun`, GET …/topic-suggestions і POST …/topic-suggestions/accept.
  *
  * Мок стоїть над моком журналу, як `TopicSuggestionService` над `LessonLogService` у core: роль, стовпці пар,
