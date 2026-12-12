@@ -22,7 +22,11 @@ export type NavSection = 'Щодня' | 'Планування' | 'Система
  */
 export interface MeProfile extends MeDto {
   extensions?: {
-    student?: { id: Uuid; groupId: Uuid; groupCode: string; subgroups: number[] };
+    /**
+     * `subgroups` — сьогоднішні призначення в семестрі: `disciplineId: null` — поділ за замовчуванням (першим),
+     * інакше поділ для дисципліни (`StudentProfileContributor.StudentSubgroup`).
+     */
+    student?: { id: Uuid; groupId: Uuid; groupCode: string; subgroups: Array<{ disciplineId: Uuid | null; number: number }> };
     curatedGroups?: Array<{ id: Uuid; code: string }>;
     [key: string]: unknown;
   };

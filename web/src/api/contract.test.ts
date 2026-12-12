@@ -27,6 +27,7 @@ import type {
   TimetableVersionDto,
 } from '@/api/types';
 import { setMockTelegram } from '@/mocks/features';
+import { STUDENT_ME } from '@/mocks/handlers/me';
 import { ACTIVE_SEMESTER, groupNamed } from '@/mocks/fixtures';
 import { resetMockStores } from '@/mocks/store';
 
@@ -451,6 +452,13 @@ describe('контракт мок-API ↔ importer', () => {
 });
 
 describe('контракт мок-API ↔ core: хвиля 1 (куратор, рейтинг)', () => {
+  it('/api/me студента: extensions.student і його підгрупи — StudentProfileContributor', async () => {
+    const path = `${CORE}contingent/internal/StudentProfileContributor.java`;
+    const student = STUDENT_ME.extensions?.student;
+    await expectShape(student, path, 'StudentProfile');
+    await expectShape(first(student?.subgroups, 'підгрупи студента'), path, 'StudentSubgroup');
+  });
+
   it('«Моя група»: групи, огляд, матриця, пропуски студента, довідки й правила — CuratorDtos', async () => {
     const path = `${CORE}curator/internal/CuratorDtos.java`;
     const group = groupNamed('4КІ1');

@@ -29,7 +29,21 @@ const STUDENT: MeProfile = {
   username: 'student1',
   roles: ['STUDENT'],
   teacher: null,
-  extensions: { student: { id: 's-1', groupId: GROUP, groupCode: '4КІ1', subgroups: [2, 1, 1, 0] } },
+  extensions: {
+    // форма сервера (StudentProfileContributor): поділ за замовчуванням першим, далі поділи дисциплін
+    student: {
+      id: 's-1',
+      groupId: GROUP,
+      groupCode: '4КІ1',
+      subgroups: [
+        { disciplineId: null, number: 2 },
+        { disciplineId: null, number: 1 },
+        { disciplineId: null, number: 1 },
+        { disciplineId: null, number: 0 },
+        { disciplineId: 'd-english', number: 3 },
+      ],
+    },
+  },
 };
 
 function renderProfile(as: 'authenticated' | 'anonymous', roles: string[], me?: MeProfile | Response) {
@@ -98,9 +112,17 @@ describe('useCurrentProfile', () => {
 
 describe('розбір розширень профілю', () => {
   it('неповний студент (без групи) — не студент', () => {
-    const broken = { ...STUDENT, extensions: { student: { id: 's-1', groupCode: '4КІ1', subgroups: [1] } } } as unknown as MeProfile;
+    const broken = { ...STUDENT, extensions: { student: { id: 's-1', groupCode: '4КІ1', subgroups: [] } } } as unknown as MeProfile;
     expect(studentOf(broken)).toBeNull();
     expect(studentOf(null)).toBeNull();
+  });
+
+  it('без поділу за замовчуванням — номери поділів дисциплін; голі числа (стара форма) не рахуються', () => {
+    const only = (subgroups: unknown) =>
+      studentOf({ ...STUDENT, extensions: { student: { id: 's-1', groupId: GROUP, groupCode: '4КІ1', subgroups } } } as unknown as MeProfile)
+        ?.subgroups;
+    expect(only([{ disciplineId: 'd-english', number: 2 }])).toEqual([2]);
+    expect(only([1, 2])).toEqual([]);
   });
 
   it('підгрупи не масивом — порожньо (весь день групи), а не падіння', () => {

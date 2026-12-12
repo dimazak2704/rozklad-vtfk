@@ -30,7 +30,7 @@ describe('хто «увійшов» у мок-режимі', () => {
     const student = meFor(['STUDENT']);
     expect(student).toBe(STUDENT_ME);
     expect(student).toMatchObject({ username: 'student1', roles: ['STUDENT'], teacher: null });
-    expect(student.extensions?.student).toMatchObject({ groupId: groupNamed('4КІ1').id, groupCode: '4КІ1', subgroups: [1] });
+    expect(student.extensions?.student).toMatchObject({ groupId: groupNamed('4КІ1').id, groupCode: '4КІ1', subgroups: [{ disciplineId: null, number: 1 }] });
   });
 
   it('персонал і dev за замовчуванням — Кренцін, без розширення студента', () => {

@@ -53,7 +53,7 @@ export const STUDENT_ME: MeProfile = {
   roles: ['STUDENT'],
   teacher: null,
   extensions: {
-    student: { id: mockId('student', '4КІ1-0'), groupId: STUDENT_GROUP.id, groupCode: STUDENT_GROUP.code, subgroups: [1] },
+    student: { id: mockId('student', '4КІ1-0'), groupId: STUDENT_GROUP.id, groupCode: STUDENT_GROUP.code, subgroups: [{ disciplineId: null, number: 1 }] },
   },
 };
 

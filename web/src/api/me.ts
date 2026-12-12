@@ -23,8 +23,10 @@ import type {
   Uuid,
 } from './types';
 
-/** Студент, з яким повʼязаний обліковий запис (`extensions.student` від contingent, ROADMAP §5.2). */
-export type MeStudent = NonNullable<NonNullable<MeProfile['extensions']>['student']>;
+/** `extensions.student` так, як його віддає сервер (contingent, ROADMAP §5.2). */
+export type MeStudentWire = NonNullable<NonNullable<MeProfile['extensions']>['student']>;
+/** Студент, з яким повʼязаний обліковий запис, для інтерфейсу: номери його підгруп (`studentOf`). */
+export type MeStudent = Omit<MeStudentWire, 'subgroups'> & { subgroups: number[] };
 /** Група, де людина куратор (`extensions.curatedGroups`, DEC-05). */
 export type MeCuratedGroup = NonNullable<NonNullable<MeProfile['extensions']>['curatedGroups']>[number];
 
@@ -48,17 +50,20 @@ export function meProfileQuery() {
 
 /**
  * Студент із профілю або null. Захищаємося від неповного розширення (без id чи групи — не студент для
- * інтерфейсу), а номери підгруп лишаємо лише додатні цілі: 0 у розкладі — уся група.
+ * інтерфейсу). Підгрупи: номери поділу за замовчуванням (`disciplineId: null`); якщо його немає — номери
+ * поділів для дисциплін. Лишаємо лише додатні цілі: 0 у розкладі — уся група.
  */
 export function studentOf(me: MeProfile | null | undefined): MeStudent | null {
   const student = me?.extensions?.student;
   if (!student || typeof student.id !== 'string' || typeof student.groupId !== 'string' || typeof student.groupCode !== 'string') {
     return null;
   }
-  const subgroups = Array.isArray(student.subgroups)
-    ? [...new Set(student.subgroups.filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b)
+  const assignments = Array.isArray(student.subgroups)
+    ? student.subgroups.filter((s) => s !== null && typeof s === 'object' && Number.isInteger(s.number) && s.number > 0)
     : [];
-  return { ...student, subgroups };
+  const general = assignments.filter((s) => s.disciplineId == null);
+  const numbers = (general.length > 0 ? general : assignments).map((s) => s.number);
+  return { ...student, subgroups: [...new Set(numbers)].sort((a, b) => a - b) };
 }
 
 /** Групи, де людина куратор; порожньо, якщо не куратор або core ще не віддає розширення. */
