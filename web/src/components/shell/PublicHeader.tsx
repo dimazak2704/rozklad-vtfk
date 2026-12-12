@@ -19,10 +19,10 @@ const CABINETS = {
   student: { home: '/s', label: 'Кабінет студента' },
 } as const;
 
-const LINK = cn(
+const LINK = [
   'nav-link relative inline-flex h-10 items-center rounded-control px-3 text-ui whitespace-nowrap transition-colors duration-150',
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-);
+].join(' ');
 
 /**
  * Текстове посилання шапки: активне — чорнилом з рискою 2 px акценту на 6 px нижче тексту. Мишею під

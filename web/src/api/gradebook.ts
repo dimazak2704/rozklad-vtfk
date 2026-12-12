@@ -9,7 +9,7 @@
 import { replaceEqualDeep, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import { qk } from './queryKeys';
-import { saveBlob } from './public';
+import { saveBlob } from '@/lib/download';
 import type {
   GradebookAuditDto,
   GradebookColumnColourRequest,

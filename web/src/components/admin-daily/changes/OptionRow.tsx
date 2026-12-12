@@ -1,5 +1,5 @@
 import { DoorOpen } from 'lucide-react';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode, RefCallback } from 'react';
 import type { ChangeOption } from '@/api/admin-daily';
 import { Button } from '@/components/ui';
 import { cn } from '@/lib/cn';
@@ -55,6 +55,8 @@ export interface OptionRowProps {
   option: ChangeOption;
   /** id кнопки вибору: на неї переводять фокус клавіші 1–9. */
   selectId: string;
+  /** Ref кнопки вибору: на неї клавіші 1–9 переводять фокус. */
+  selectRef?: RefCallback<HTMLButtonElement>;
   /** Клавіша вибору (1–9), якщо є. */
   hotkey: number | null;
   selected: boolean;
@@ -69,6 +71,8 @@ export interface OptionRowProps {
   onAct: (option: ChangeOption) => void;
   /** Що показати в обраному рядку над кнопкою дії (причина в розпорядженні). */
   actionExtra?: ReactNode;
+  /** Довідка в обраному рядку під причинами (перемикач «Розклад дня»). */
+  details?: ReactNode;
 }
 
 /**
@@ -79,6 +83,7 @@ export interface OptionRowProps {
 export function OptionRow({
   option,
   selectId,
+  selectRef,
   hotkey,
   selected,
   best = false,
@@ -88,6 +93,7 @@ export function OptionRow({
   onSelect,
   onAct,
   actionExtra,
+  details,
 }: OptionRowProps) {
   const name = useTeacherLabel();
   const title = optionTitle(option, name);
@@ -115,6 +121,7 @@ export function OptionRow({
     >
       <button
         type="button"
+        ref={selectRef}
         id={selectId}
         aria-pressed={selected}
         aria-keyshortcuts={hotkey ? String(hotkey) : undefined}
@@ -160,7 +167,8 @@ export function OptionRow({
         </div>
       ) : null}
       {selected ? (
-        <div className="relative z-10 mt-1.5 flex flex-col gap-3">
+        <div className="relative z-10 mt-1.5 flex min-w-0 flex-col gap-3">
+          {details}
           {actionExtra}
           <Button variant="primary" className="self-start" loading={busy} disabled={disabled && !busy} onClick={() => onAct(option)}>
             {actionLabel}

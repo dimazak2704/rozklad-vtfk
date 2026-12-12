@@ -15,34 +15,6 @@ import { useRepairSavedTargets } from '@/components/public/home/useRepairSavedTa
 import { useDocumentTitle } from '@/components/public/useDocumentTitle';
 import { PageErrorScope } from '@/components/ui';
 
-/** Де React Router тримає відступи прокрутки сторінок (типове імʼя ScrollRestoration). */
-const SCROLL_POSITIONS_KEY = 'react-router-scroll-positions';
-
-/**
- * Свіже відкриття «/» (перезавантаження, посилання, нова вкладка) починається згори. Інакше ScrollRestoration
- * повертає старий відступ, а головна тим часом стала коротшою (курси згорнуті, «4КІ1 сьогодні» на місці
- * списку) — і відлік ховається під шапкою. «Назад» усередині застосунку відступ зберігає.
- *
- * Працює під час завантаження модуля: сторінки маршрутизатора ліниві, тож модуль головної виконується до
- * першого рендеру, а отже — до того, як ScrollRestoration прочитає збережені відступи.
- */
-function forgetHomeScrollOnFreshLoad() {
-  try {
-    const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
-    if (!entry || entry.type === 'back_forward') return;
-    if (new URL(entry.name).pathname !== '/' || window.location.pathname !== '/') return;
-    const raw = sessionStorage.getItem(SCROLL_POSITIONS_KEY);
-    if (!raw) return;
-    const positions = JSON.parse(raw) as Record<string, number>;
-    const key = (window.history.state as { key?: string } | null)?.key ?? 'default';
-    sessionStorage.setItem(SCROLL_POSITIONS_KEY, JSON.stringify(Object.fromEntries(Object.entries(positions).filter(([k]) => k !== key))));
-  } catch {
-    // без sessionStorage відступів немає й відновлювати нічого
-  }
-}
-
-forgetHomeScrollOnFreshLoad();
-
 /**
  * Головна — спокійний особистий календар: спершу «що зараз» (відлік і доріжка дня), потім пошук
  * розкладу, своя група на сьогодні, заміни одним реченням і всі групи під розкриттям.

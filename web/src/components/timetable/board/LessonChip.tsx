@@ -18,7 +18,7 @@ import { LessonDetailsCard } from './LessonDetailsCard';
 export interface LessonChipProps {
   lesson: TemplateLessonDto;
   view: BoardView;
-  /** Половинка пари (чисельник чи знаменник) — один рядок тексту. */
+  /** Половинка пари (чисельник чи знаменник): тонші поля, під назвою — викладач і аудиторія одним рядком. */
   compact: boolean;
   /** Вузька доріжка підгрупи: назва, під нею викладач і аудиторія — кожне своїм рядком (у половинці пари — лише назва). */
   narrow: boolean;
@@ -110,7 +110,8 @@ export const LessonChip = memo(function LessonChip({
           data-roving=""
           data-lesson-id={lesson.id}
           aria-pressed={selected}
-          aria-label={lessonAriaLabel(lesson, conflicts)}
+          // спершу те, що видно в клітинці (WCAG 2.5.3), далі — повні назви, слот і конфлікти
+          aria-label={`${[title, ...lines].join(', ')}. ${lessonAriaLabel(lesson, conflicts)}`}
           onFocus={() => {
             onFocusItem(`lesson:${lesson.id}`);
             onSelect(lesson);
@@ -155,9 +156,6 @@ export const LessonChip = memo(function LessonChip({
             >
               {title}
             </span>
-            {/* у половинці (чисельник/знаменник) викладач поруч — лише коли є місце; інакше назва
-                лишається цілою, а викладач — у картці й панелі «Вибрана пара» */}
-            {oneLine && !narrow && detail ? <DetailText lines={lines} room={room} teacher={teacher} className="hidden shrink @[11rem]:flex" /> : null}
             <span className="ms-auto flex shrink-0 items-center gap-0.5 text-muted">
               {lesson.pinned ? <Pin aria-hidden="true" className="size-3" /> : null}
               {lesson.streamId ? <Layers aria-hidden="true" className="size-3" /> : null}
@@ -165,7 +163,8 @@ export const LessonChip = memo(function LessonChip({
               {hasHard ? <TriangleExclamationPoint aria-hidden="true" className="size-3.5 text-danger" /> : null}
             </span>
           </span>
-          {!oneLine && detail ? <DetailText lines={lines} room={room} teacher={teacher} className="flex" /> : null}
+          {/* і на всю пару, і в половинці ч/з: хто й де видно без кліку (у вузькій доріжці підгрупи — рядками нижче) */}
+          {!narrow && detail ? <DetailText lines={lines} room={room} teacher={teacher} className="flex" /> : null}
           {stacked
             ? lines.map((line) => (
                 // довге прізвище — з трикрапкою (повне — у картці й підписі для читача екрана): рядки клітинки
@@ -177,7 +176,7 @@ export const LessonChip = memo(function LessonChip({
             : null}
         </button>
       </HoverCardTrigger>
-      <HoverCardContent side="right" align="start" className="p-3" peek instant={hover.instant}>
+      <HoverCardContent side={cardSide()} align="start" className="p-3" peek instant={hover.instant}>
         <LessonDetailsCard lesson={lesson} conflicts={conflicts} />
       </HoverCardContent>
     </HoverCard>
@@ -228,6 +227,18 @@ function DetailText({
 const CARD_OPEN_DELAY_MS = 350;
 /** Курсор пішов з пари: картка зникає майже одразу — на неї саму миша не переходить. */
 const CARD_CLOSE_DELAY_MS = 80;
+
+/** Вужче — поруч з парою картці (до 22rem) місця немає ні праворуч, ні ліворуч. */
+const WIDE_BOARD = '(min-width: 48rem)';
+
+/**
+ * Збоку від пари на широкому екрані, під нею — на вузькому: збоку Radix зсуває картку лише вгору-вниз, і у вузькому
+ * вікні вона виходила за край екрана; під парою зсуває вбік і тримає в межах екрана. Читаємо під час рендеру,
+ * а не хуком: пар на дошці сотні, а картка відкривається з новим рендером пари — значення свіже.
+ */
+function cardSide(): 'right' | 'bottom' {
+  return typeof window === 'undefined' || !window.matchMedia || window.matchMedia(WIDE_BOARD).matches ? 'right' : 'bottom';
+}
 
 /** Плаваюча копія пари під курсором під час перетягування. */
 export function LessonChipOverlay({ lesson, view }: { lesson: TemplateLessonDto; view: BoardView }) {

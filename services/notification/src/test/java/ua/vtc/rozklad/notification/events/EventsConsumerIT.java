@@ -19,6 +19,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import ua.vtc.rozklad.contracts.AbsenceSource;
 import ua.vtc.rozklad.contracts.GenerationStatus;
 import ua.vtc.rozklad.contracts.Parity;
+import ua.vtc.rozklad.contracts.events.AbsenceCancelled;
 import ua.vtc.rozklad.contracts.events.AbsenceReported;
 import ua.vtc.rozklad.contracts.events.EventEnvelope;
 import ua.vtc.rozklad.contracts.events.GenerationCompleted;
@@ -66,6 +67,38 @@ class EventsConsumerIT extends IntegrationTest {
     }
 
     @Test
+    void anAbsenceTheTeacherWithdrewIsAnnouncedButTheDispatchersOwnIsNot() {
+        LocalDate day = LocalDate.of(2026, 10, 19);
+        AbsenceCancelled byAdmin = new AbsenceCancelled(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(),
+                CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.", day, day, null, AbsenceSource.ADMIN);
+        AbsenceCancelled byTeacher = new AbsenceCancelled(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(),
+                CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.", day, day, List.of(1, 2), AbsenceSource.WEB);
+        publish(byAdmin);
+        await(WAIT, () -> processed(byAdmin.eventId()));
+        assertThat(queuedFor(OWNER_CHAT)).isZero();
+
+        publish(byTeacher);
+        await(WAIT, () -> queuedFor(OWNER_CHAT) == 1);
+        worker.drain();
+        assertThat(telegram.sentTo(OWNER_CHAT)).singleElement().satisfies(sent -> assertThat(sent.text())
+                .isEqualTo("↩️ <b>Відсутність скасовано</b>\nКренцін М.Д. — понеділок, 19 жовтня (пари 1, 2)\n"
+                        + "Скасовано через: кабінет викладача\n"
+                        + "Якщо для цієї відсутності вже були зміни, яких ще немає в опублікованому розпорядженні, "
+                        + "їх скасовано автоматично.\nЯкщо якісь зміни вже були в опублікованому розпорядженні, вони лишилися: "
+                        + "перевірте їх на сторінці змін і за потреби внесіть доповнення."));
+
+        // без імені викладача (поле необов'язкове) — нейтральне «Викладач», а не null
+        AbsenceCancelled unnamed = new AbsenceCancelled(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(),
+                CoreFixtures.TEACHER_KRENTSIN, null, day, day, null, AbsenceSource.WEB);
+        publish(unnamed);
+        await(WAIT, () -> queuedFor(OWNER_CHAT) == 2);
+        worker.drain();
+        assertThat(telegram.sentTo(OWNER_CHAT)).last().satisfies(sent -> assertThat(sent.text())
+                .startsWith("↩️ <b>Відсутність скасовано</b>\nВикладач — понеділок, 19 жовтня (увесь день)\n")
+                .doesNotContain("null"));
+    }
+
+    @Test
     void scheduleChangedDropsCachedSchedules() {
         subscriber(OWNER_CHAT, CoreFixtures.GROUP_4KI1, "4КІ1");
         say(OWNER_CHAT, "📅 Сьогодні");
@@ -87,13 +120,17 @@ class EventsConsumerIT extends IntegrationTest {
         GenerationCompleted completed = new GenerationCompleted(EventEnvelope.create(Clock.systemUTC()),
                 UUID.randomUUID(), GenerationStatus.SOLVED, 0, -35, List.of(),
                 List.of(new GenerationCompleted.ConstraintScore("Вікна в групи", 3, "0hard/-30soft"),
-                        new GenerationCompleted.ConstraintScore("Пізні пари", 1, "0hard/-5soft")), null);
+                        new GenerationCompleted.ConstraintScore("Пізні пари", 1, "0hard/-5soft"),
+                        // «Не враховувати»: a zero-weight rule is listed with its matches and a zero score
+                        new GenerationCompleted.ConstraintScore("4-та пара зміни", 212, "0hard/0soft")), null);
         publish(completed);
         await(WAIT, () -> queuedFor(OWNER_CHAT) == 1);
         worker.drain();
         assertThat(telegram.lastSentTo(OWNER_CHAT).text()).startsWith("🧩 <b>Генерацію розкладу завершено</b>")
                 .contains("Жорсткі порушення: 0 · штраф м’яких обмежень: 35")
-                .contains("• Вікна в групи — 3\n• Пізні пари — 1");
+                .contains("Найбільше порушень:\n• Вікна в групи — 3\n• Пізні пари — 1")
+                .contains("Результат уже збережено як чернетку")
+                .doesNotContain("4-та пара зміни", "застосуйте");
     }
 
     @Test

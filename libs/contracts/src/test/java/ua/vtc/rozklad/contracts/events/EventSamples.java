@@ -58,7 +58,9 @@ final class EventSamples {
                 absenceReported(null),
                 orderPublished(),
                 substitutionDetailsChanged(),
-                autoModeGenerationRequested());
+                autoModeGenerationRequested(),
+                new AbsenceCancelled(envelope(), UUID.randomUUID(), TEACHER_KRENTSIN, "Кренцін М.Д.", DATE, DATE,
+                        null, AbsenceSource.WEB, UUID.randomUUID()));
     }
 
     static EventEnvelope envelope() {
@@ -138,7 +140,7 @@ final class EventSamples {
 
     private static AbsenceReported absenceReported(List<Integer> pairs) {
         return new AbsenceReported(envelope(), UUID.randomUUID(), TEACHER_KRENTSIN, "Кренцін М.Д.", DATE, DATE,
-                pairs, AbsenceSource.BOT);
+                pairs, AbsenceSource.BOT, UUID.randomUUID());
     }
 
     private static OrderPublished orderPublished() {

@@ -162,3 +162,16 @@ export function paginate<T>(items: readonly T[], url: URL, defaultSize = 20, max
   }
   return { items: items.slice(page * size, (page + 1) * size), page, size, total: items.length };
 }
+
+/**
+ * Пароль запрошення чи посилання для пароля, як його перевіряють core (8–64 символи) і сервіс входу (літера,
+ * цифра, символ): текст помилки поля або `null`.
+ */
+export function passwordProblem(password: string): string | null {
+  const length = [...password].length;
+  if (length < 8 || length > 64) return 'Пароль має містити від 8 до 64 символів';
+  if (!/\p{L}/u.test(password)) return 'Додайте в пароль хоча б одну літеру.';
+  if (!/\p{Nd}/u.test(password)) return 'Додайте в пароль хоча б одну цифру.';
+  if (!/[^\p{L}\p{Nd}\s\p{Cc}]/u.test(password)) return 'Додайте в пароль хоча б один символ, наприклад - ! _ або №.';
+  return null;
+}

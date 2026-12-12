@@ -149,13 +149,16 @@ class InternalAccountsApiIT {
         String username = "pass" + suffix();
 
         assertReason(put(path(UUID.randomUUID()), newAccount(username, null, "short-1"), null), "too-short");
-        assertReason(put(path(UUID.randomUUID()), newAccount(username, null, username.toUpperCase()), null),
+        assertReason(put(path(UUID.randomUUID()), newAccount(username, null, username.toUpperCase() + "-1"), null),
                 "same-as-username");
         assertReason(put(path(UUID.randomUUID()), newAccount(username, null, "й".repeat(40)), null), "too-long");
+        assertReason(put(path(UUID.randomUUID()), newAccount(username, null, "2026-11-19"), null), "missing-letter");
+        assertReason(put(path(UUID.randomUUID()), newAccount(username, null, "Квітуча-слива"), null), "missing-digit");
+        assertReason(put(path(UUID.randomUUID()), newAccount(username, null, "Kvitucha2026"), null), "missing-symbol");
         assertThat(count("SELECT count(*) FROM account WHERE username = ?", username)).isZero();
 
         TestAccounts.Created teacher = accounts.teacher();
-        assertReason(core.json("PUT", path(teacher.id()) + "/password", "{\"password\":\"password1234\"}",
+        assertReason(core.json("PUT", path(teacher.id()) + "/password", "{\"password\":\"Password1!\"}",
                 "Authorization", bearer), "too-common");
         assertReason(core.json("PUT", path(teacher.id()) + "/password",
                 "{\"password\":\"%s\"}".formatted(teacher.username()), "Authorization", bearer), "same-as-username");

@@ -15,19 +15,23 @@ import { AbsenceForm } from './AbsenceForm';
 import { AbsenceList } from './AbsenceList';
 import { awaitingAnswer, changePassed, changeReplaced, changeStatusBadge, changeWhen, deadlineDay, isUnansweredNotice, mostUrgent, REPLY_UNDO_MS } from './change-text';
 import {
+  absentPairsSentence,
   assignmentLessons,
   assignmentPairs,
   assignmentPhrase,
   confirmedAssignments,
   endSentence,
+  isAbsentAt,
   laterRequestSentence,
   lessonPhrase,
   nextDaySentence,
   nextRequest,
   pendingRequests,
+  provisionalLessons,
   requestPhrase,
   withAssignments,
   withRequest,
+  withoutAbsentLessons,
 } from './my-day';
 import { MyNow } from './MyNow';
 import { MyUpcomingChanges } from './MyUpcomingChanges';
@@ -511,12 +515,12 @@ describe('AbsenceForm: дні', () => {
     window.localStorage.removeItem('rozklad.absenceReason');
     const user = userEvent.setup();
     renderWithProviders(<AbsenceForm teacherId={teacherNamed('Непийвода').id} today="2026-11-09" />);
-    expect(screen.getByText('Причину й коментар бачить лише диспетчер.')).toBeInTheDocument();
+    expect(screen.getByText('Причину й коментар бачить лише диспетчер. На сайті й у розпорядженні буде тільки «відсутній» («Відп.») або «відрядження» («Відр.»).')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Повідомити диспетчера' }));
 
     const error = await screen.findByText('Оберіть причину');
-    expect(screen.queryByText('Причину й коментар бачить лише диспетчер.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Причину й коментар бачить лише диспетчер. На сайті й у розпорядженні буде тільки «відсутній» («Відп.») або «відрядження» («Відр.»).')).not.toBeInTheDocument();
     const group = screen.getByRole('group', { name: 'Причина' });
     expect(group).toHaveAttribute('aria-describedby', error.id);
     expect(within(group).getAllByRole('radio')[0]).toHaveFocus();
@@ -1009,6 +1013,101 @@ describe('MyNow: підтверджена заміна сьогодні', () => 
   });
 });
 
+describe('MyNow: моя відсутність сьогодні', () => {
+  const today = '2026-11-20';
+  const bells: BellSlotDto[] = [
+    { pair: 1, startsAt: '08:30', endsAt: '09:30' },
+    { pair: 2, startsAt: '09:40', endsAt: '10:40' },
+    { pair: 3, startsAt: '11:00', endsAt: '12:00' },
+  ];
+  const lesson = (pair: number, startsAt: string, endsAt: string): LessonView =>
+    ({
+      id: `l${pair}`,
+      pair,
+      startsAt,
+      endsAt,
+      kind: 'REGULAR',
+      subgroup: 0,
+      changeId: null,
+      original: null,
+      reasonText: null,
+      online: false,
+      discipline: { id: 'd', shortName: 'НДЕКС', name: 'НДЕКС' },
+      teacher: { id: krentsin.id, shortName: 'Кренцін', displayName: 'Кренцін' },
+      room: { id: 'r', name: '301' },
+      group: { id: 'g', code: '4КІ3', course: 4 },
+    }) as LessonView;
+  const friday = (lessons: LessonView[]) =>
+    ({ date: today, weekday: 5, weekdayLabel: 'ПЯТНИЦЯ', parity: 'DENOMINATOR', studyDay: true, note: null, lessons }) as unknown as DayDto;
+  const absence = (pairs: number[] | null, status: 'ACTIVE' | 'CANCELLED' = 'ACTIVE') => ({
+    id: 'a',
+    teacher: { id: krentsin.id, shortName: 'Кренцін', displayName: 'Кренцін' },
+    dateFrom: today,
+    dateTo: today,
+    pairs,
+    reasonCategory: 'SICK_LEAVE',
+    comment: null,
+    source: 'ADMIN',
+    status,
+    createdBy: 'admin',
+    createdAt: '2026-11-19T10:00:00Z',
+    version: 0,
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    // пʼятниця, 08:00 за Києвом — до першої пари
+    vi.setSystemTime(new Date('2026-11-20T06:00:00Z'));
+    server.use(http.get(apiPath('/me/changes'), () => Response.json([])));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('увесь день відсутній — не «Перша пара о 11:00», а «Сьогодні ви відсутні» і хто вирішує пару', async () => {
+    server.use(http.get(apiPath('/me/absences'), () => Response.json([absence(null)])));
+    renderWithProviders(<MyNow teacherId={krentsin.id} today={today} days={[friday([lesson(3, '11:00', '12:00')])]} bells={bells} />);
+    expect(await screen.findByText('Сьогодні ви відсутні')).toBeInTheDocument();
+    expect(screen.getByText(/^Що буде з вашою парою, вирішить диспетчер\./)).toBeInTheDocument();
+    expect(screen.queryByText(/У вас/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/11:00/)).not.toBeInTheDocument();
+  });
+
+  it('відсутній лише на 3 парі — відлік веде до 2-ї, а речення каже про 3-тю', async () => {
+    server.use(http.get(apiPath('/me/absences'), () => Response.json([absence([3])])));
+    const day = friday([lesson(2, '09:40', '10:40'), { ...lesson(3, '11:00', '12:00'), id: 'l3', group: { id: 'g2', code: '4КІ1', course: 4 } }]);
+    renderWithProviders(<MyNow teacherId={krentsin.id} today={today} days={[day]} bells={bells} />);
+    expect(
+      await screen.findByText((_, element) =>
+        element?.tagName === 'P' && (element.textContent ?? '').replace(/\s+/g, ' ') === 'У вас НДЕКС, 4КІ3, ауд. 301. На 3 парі ви відсутні — що з нею буде, вирішить диспетчер.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/4КІ1/)).not.toBeInTheDocument();
+  });
+
+  it('скасована відсутність не рахується — пара лишається моєю', async () => {
+    server.use(http.get(apiPath('/me/absences'), () => Response.json([absence(null, 'CANCELLED')])));
+    renderWithProviders(<MyNow teacherId={krentsin.id} today={today} days={[friday([lesson(3, '11:00', '12:00')])]} bells={bells} />);
+    expect(await screen.findByText('НДЕКС, 4КІ3, ауд. 301')).toBeInTheDocument();
+    expect(screen.queryByText('Сьогодні ви відсутні')).not.toBeInTheDocument();
+  });
+
+  it('відсутності не завантажились — «зараз» як раніше, без вигаданої відсутності', async () => {
+    server.use(http.get(apiPath('/me/absences'), () => problem({ status: 503, detail: 'Сервіс недоступний' })));
+    renderWithProviders(<MyNow teacherId={krentsin.id} today={today} days={[friday([lesson(3, '11:00', '12:00')])]} bells={bells} />);
+    expect(await screen.findByText('НДЕКС, 4КІ3, ауд. 301')).toBeInTheDocument();
+    expect(screen.queryByText(/відсутні/)).not.toBeInTheDocument();
+  });
+
+  it('речення про пари, долю яких вирішить диспетчер', () => {
+    expect(absentPairsSentence([3])).toBe('На 3\u00a0парі ви відсутні — що з нею буде, вирішить диспетчер.');
+    expect(absentPairsSentence([3, 1, 2, 3])).toBe('На 1, 2 і 3\u00a0парах ви відсутні — що з ними буде, вирішить диспетчер.');
+    const days = [friday([lesson(2, '09:40', '10:40'), { ...lesson(3, '11:00', '12:00'), teacher: { id: 'other' } } as LessonView])];
+    // чужу пару не чіпаємо, навіть коли номер збігається
+    expect(withoutAbsentLessons(days, [absence(null)], krentsin.id)[0]!.lessons.map((l) => l.pair)).toEqual([3]);
+    expect(isAbsentAt([absence([2])], today, 3)).toBe(false);
+    expect(isAbsentAt([absence([2])], '2026-11-21', 2)).toBe(false);
+  });
+});
+
 describe('тексти заміни', () => {
   const change = (patch: Partial<ChangeDto>): ChangeDto =>
     ({
@@ -1158,6 +1257,18 @@ describe('одне правило в кабінеті: підтверджена,
     expect(withAssignments({ days: [published] }, [change({})]).days[0]!.lessons).toHaveLength(1);
     // без дзвінків — пара без часу, а не вигаданий час
     expect(withAssignments(schedule, [change({})]).days[0]!.lessons[0]).toMatchObject({ startsAt: null, endsAt: null });
+  });
+
+  it('сітка відрізняє неостаточні заміни: погоджена без розпорядження й запит без відповіді', () => {
+    const merged = withAssignments({ days: [friday] }, [change({})], new Map([[today, bells]]));
+    const assigned = merged.days[0]!.lessons[0]!;
+    const requested = { id: 'l-req', pair: 1, changeId: 'req', subgroup: 0 } as LessonView;
+    const published = { id: 'l-pub', pair: 3, changeId: 'pub', subgroup: 0 } as LessonView;
+    const day = { ...merged.days[0]!, lessons: [requested, assigned, published] };
+    const states = provisionalLessons([day], [change({}), change({ id: 'req', status: 'PENDING_CONFIRMATION' }), change({ id: 'pub', status: 'APPLIED' })]);
+    expect(states.get(assigned.id)).toBe('unpublished');
+    expect(states.get('l-req')).toBe('pending');
+    expect(states.has('l-pub')).toBe(false);
   });
 
   it('блок — одне заняття на кілька пар, додаткова пара — «Додано» на кожну пару', () => {

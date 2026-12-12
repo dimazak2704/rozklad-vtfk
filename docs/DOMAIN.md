@@ -100,7 +100,7 @@ All tables: `id uuid pk`; mutable aggregates also `created_at`, `updated_at time
 - `group_semester(semester_id, group_id, theory_weeks 1..53 null, exams 0..20 null, source, updated_at)`, pk `(semester_id, group_id)`
 
 **load**
-- `load_item(semester_id, group_id, discipline_id, lesson_kind LECTURE|PRACTICE|LAB|SEMINAR|MIXED, hours_per_week numeric(4,1), planned_hours int, split_subgroups bool, required_room_type null, preferred_room_id null, control_form EXAM|CREDIT|NONE, stream_id null, source MANUAL|CURRICULUM|PROGRAM|TIMETABLE_DERIVED, note)`
+- `load_item(semester_id, group_id, discipline_id, lesson_kind LECTURE|PRACTICE|LAB|SEMINAR|MIXED, hours_per_week numeric(4,1), planned_hours int, split_subgroups bool, required_room_type null, preferred_room_id null, control_form EXAM|CREDIT|NONE, stream_id null, source MANUAL|CURRICULUM|PROGRAM|TIMETABLE_DERIVED, plan_source AUTO|FIXED, note)`
 - `load_item_teacher(load_item_id, subgroup_number, teacher_id)` — subgroup 0 when not split
 
 **timetable**
@@ -115,17 +115,19 @@ All tables: `id uuid pk`; mutable aggregates also `created_at`, `updated_at time
 
 **substitution**
 - `absence(teacher_id, date_from, date_to, pairs smallint[] null (null=all day), reason_category SICK_LEAVE|VACATION|BUSINESS_TRIP|PERSONAL|OTHER, comment, source WEB|BOT|ADMIN, status ACTIVE|CANCELLED, created_by)`
-- `change(date, pair_from, pair_to, group_id, subgroup_number, kind REPLACE_TEACHER|REPLACE_DISCIPLINE|SWAP|CANCEL|ADDITIONAL|ROOM_CHANGE|BLOCK|DISCIPLINE_FINISHED|MERGE_SUBGROUPS, swap_lesson_id null (SWAP: moved lesson, MERGE_SUBGROUPS: the other subgroup's lesson), original_lesson_id null, orig_discipline_id, orig_teacher_id, orig_room_id, new_discipline_id, new_teacher_id, new_room_id, reason_code, reason_text, absence_id null, status DRAFT|PENDING_CONFIRMATION|CONFIRMED|DECLINED|CANCELLED|APPLIED, approval_mode AUTO|CONFIRM|NOTIFY, confirm_deadline, responded_at, response_comment, teacher_answer CONFIRM|DECLINE null, order_id null, created_by)`
+- `change(date, pair_from, pair_to, group_id, subgroup_number, kind REPLACE_TEACHER|REPLACE_DISCIPLINE|SWAP|CANCEL|ADDITIONAL|ROOM_CHANGE|BLOCK|DISCIPLINE_FINISHED|MERGE_SUBGROUPS, swap_lesson_id null (SWAP: moved lesson, MERGE_SUBGROUPS: the other subgroup's lesson), original_lesson_id null, orig_discipline_id, orig_teacher_id, orig_room_id, new_discipline_id, new_teacher_id, new_room_id, reason_code, reason_text, absence_id null, status DRAFT|PENDING_CONFIRMATION|CONFIRMED|DECLINED|CANCELLED|APPLIED, approval_mode AUTO|CONFIRM|NOTIFY, confirm_deadline, responded_at, response_comment, teacher_answer CONFIRM|DECLINE null, order_id null, reminded_at null, created_by)`
+- `change_replaced_lesson(change_id, lesson_id)` — the lessons a BLOCK replaces (§7)
 - `change_history(change_id, at, actor, from_status, to_status, comment)`
 - `teacher_preference(teacher_id, semester_id, weekday, pair_number, kind UNWANTED|UNAVAILABLE, note)`
 
 **order** (`order` is reserved → `order_document`)
-- `order_document(semester_id, number int null, date, kind ORDER|AMENDMENT, parent_id null, status DRAFT|PUBLISHED, title, weekday_label, parity_label, signatory_position, signatory_name, notes jsonb, published_at, published_by)`;
-  unique `(semester_id, number)` where number not null
+- `order_document(semester_id, number int null, date, kind ORDER|AMENDMENT, parent_id null, status DRAFT|PUBLISHED, title, weekday_label, parity_label, signatory_position, signatory_name, notes jsonb, published_at, published_by, notes_edited, imported)`;
+  unique `(semester_id, number)` where number not null; `imported` = a paper order of record (text only)
+- `order_numbering(semester_id pk, first_number 1..9999, updated_at, updated_by)` — the semester's first number
 - `order_item(order_id, section CHANGES|ROOM_CHANGES, position, group_code, pair_label, from_discipline, from_teacher, reason_text, to_discipline, to_teacher, room_text, row_type REPLACEMENT|CANCELLATION|ADDITIONAL|BLOCK|FINISHED|AS_SCHEDULED|ROOM_CHANGE|MERGE_SUBGROUPS, change_id null)` — denormalized text snapshot (document of record)
 
 **identity/settings/shared**
-- `invite(teacher_id, token_hash, expires_at, used_at, created_by)`
+- `invite(teacher_id null, account_id null — exactly one, token_hash, expires_at, used_at, revoked_at, created_by)`
 - `setting(key pk, value jsonb, updated_at, updated_by)`
 - `processed_event(event_id pk, processed_at)`; Spring Modulith `event_publication` table (DDL from Modulith docs for PostgreSQL)
 
@@ -147,7 +149,7 @@ Two lessons on the same weekday/date and pair conflict when parities overlap (BO
 - same group and cohorts overlap (subgroup 0 overlaps all subgroups of the group; k overlaps 0 and k);
 - same room with `max_parallel = 1` (unless same stream); rooms with `max_parallel = n` allow n lessons.
 
-An **online** lesson (template flag, or a dated lesson on a STUDY_MODE ONLINE day) keeps its room for
+An **online** lesson (template flag, or a dated lesson on a day an ONLINE-effect period makes online for its group, §2) keeps its room for
 reference but does not occupy it: room occupancy, capacity and room type are not checked for it, and its
 dated lesson is not room-exclusive (order №35 gives room 403 to 1ОП2 while 3ОБ studies online there).
 Hard violations (block publication, 409 with `conflicts[]`): the above, capacity < group size (whole-group
@@ -205,7 +207,9 @@ are acceptable is open (§13).
   rule with the strongest default (`subgroupsTogether` 30), because a hard one made a full second shift with such labs
   infeasible (the published timetable has no such case). Pinned lessons carry no sibling key and a pair of two pinned
   copies is never scored, so lessons pinned outside the scope cannot make a run infeasible. A subgroup lesson without a counterpart
-  in the load (the three lone subgroup slots of the published timetable, §13 Q4) is not covered: it stays the soft
+  in the load (the three lone subgroup slots of the published timetable: 2ТК English on Tuesday pair 8 and Wednesday
+  pair 5, imported as subgroup 1 with no sibling; 1ОП1 English on Wednesday pair 1, no subgroup-2 counterpart in the
+  load; open question §13 Q4) is not covered: it stays the soft
   «Subgroup alone» (`subgroupsTogether`). In the published timetable 70 of the 72 sibling keys have a base placement and
   all 70 are parallel; the other 2 have none, so a run from it reaches 0 hard within seconds, not from the start. A key
   whose copies cannot all be parallel by the data (one teacher for two of three or more copies, or teachers without a
@@ -271,11 +275,12 @@ absent at (date, pair): checked when the change is created, confirmed and publis
 group has exactly one teacher (one per subgroup for a split discipline). A missed pair is covered by **another
 discipline of the same group and cohort taught by that discipline's own teacher** (`REPLACE_DISCIPLINE`, printed
 with «Зв.зам.» in most real orders), by a **swap** of the group's pairs, by **merging subgroups**, or it is
-**cancelled**. Another teacher of the same discipline or a cycle-commission colleague (`REPLACE_TEACHER`) is a
-manual exception (dialog «Інший викладач…», `GET /lessons/{id}/teacher-availability`), never recommended. A make-up
-pair is a manual action («Додати пару» = `ADDITIONAL`), never proposed. One dispatcher picks every decision; the
-substitute is assigned first and informed afterwards. A substitution may go to any pair 1–8 whatever the group's
-shift (shift windows only shape the regular timetable); there is no daily pair cap.
+**cancelled**. Handing the pair to another teacher (`REPLACE_TEACHER`: one of the same discipline, a
+cycle-commission colleague or anyone free) is a manual exception (dialog «Інший викладач…»,
+`GET /lessons/{id}/teacher-availability`), never recommended. A make-up pair is a manual action («Додати пару» =
+`ADDITIONAL`), never proposed. One dispatcher picks every decision; the substitute is assigned first and informed
+afterwards. A substitution may go to any pair 1–8 whatever the group's shift (shift windows only shape the regular
+timetable); there is no daily pair cap.
 
 **Options per affected lesson** (`GET /api/admin/lessons/{id}/options`, `OptionsGatherer` reads, `OptionRanker`
 ranks — a pure deterministic function). Hard constraints for a cover by teacher T with discipline d′ of lesson L
@@ -315,13 +320,16 @@ the oldest (none in six weeks counts as oldest), then the title (Ukrainian colla
 | Waiting | g = empty pairs between L and T's nearest pair; g ≥ 2 costs `2·(g−1)` up to 8; 0 online | 0..8 | «Чекатиме {g} пари між заняттями» |
 | Long run | L makes a run of ≥ 4 pairs in a row | +4 | «{N} пари поспіль» |
 | Bundle | T could also take the absent teacher's undecided adjacent pair of the same group and cohort | −4 | «Може взяти й {N} пару» |
-| Declined today | T declined another request that day (no penalty for declining as such) | +6 | «Сьогодні вже відмовився(лась) від іншої пари» |
+| Declined today | T declined another request that day (no penalty for declining as such) | +6 | «Сьогодні вже відмовився(лась) від іншої пари» («Цього дня …» for another date) |
 | Overrun | `forecast(d′) + hoursPerPair > plan(d′)` or WILL_OVERRUN | +10, ⚠ | ⚠ «{d′} піде понад план» |
 | Unwanted slot | T marked the weekday × pair UNWANTED | +8, ⚠ | ⚠ «Небажаний час (побажання викладача)» |
 | Room type | d′ needs another room type, L is not online and T has no own free room | +3, ⚠ | ⚠ «Потрібна аудиторія «{тип}»» |
 | With the group today | T already has a pair with this group that day | ⚠ only | ⚠ «Вже має пару з цією групою ({N} пара) — краще перестановка» |
 
-Info chips without cost: «Сьогодні пар немає», «Сьогодні має 1, 3 пари», «Буде 5-та пара за день». A swap costs the
+Info chips without cost: «Сьогодні пар немає», «Сьогодні має 2-гу пару», «Сьогодні має 1 і 3 пари», «Буде 5-та пара
+за день»; «Сьогодні» only when the lesson is today, otherwise «Цього дня …». The manual list gives a free teacher the
+same words about his day, from the same lessons: one an open change takes away, or an open BLOCK covers, is not
+his. A swap costs the
 moved teacher's waiting/long-run cost and an unwanted slot; a merge and a cancel cost 0. **Room**: a cover suggests
 the substitute's own room — the room he has d′ with this group most often in the timetable — when it is free at the
 pair, else L's room (`suggestedRoom`); groups come to the teacher. A merge suggests P's room.
@@ -331,10 +339,26 @@ the past. `score = max(0, 100 − 10·index)` reflects the position only (deprec
 
 **Choosing is not sending** (web): the dispatcher sees one list in server order (three rows, the rest behind
 «Ще варіанти»), no numbers. A click or `1–9` only selects a row; the change is created by the button in the selected
-row or `Enter` — «Надіслати прохання» in CONFIRM mode (the request goes to Telegram at once), «Призначити» otherwise.
+row or `Enter` — «Надіслати прохання» in CONFIRM mode (the request goes to the teacher at once: his cabinet and a letter, and
+Telegram when the bot is on), «Призначити» otherwise.
 Until the dispatcher changes it, the reason follows the kind: another discipline of the group → «Зв.зам.»,
-«Пари не буде» → «Відп.». The suggested room is sent with the change. «Інший викладач…» (any free teacher of the
-same discipline, REPLACE_TEACHER) is a manual exception, never ranked.
+«Пари не буде» → «Відп.». The suggested room is sent with the change.
+
+**«Інший викладач…»** (manual exception, never ranked; `TeacherAvailability`) lists every active teacher except
+the lesson's own, with his state at the pair (precedence ABSENT > DECLINED > BUSY > UNAVAILABLE > FREE; only FREE
+can be picked). It does not filter by discipline; it groups by the teacher's relation to the lesson, read from the
+load of the lesson's semester, so the college rule stays visible: **GROUP** — he teaches the lesson's group (a
+whole-group lesson: any of its load items; a subgroup-k lesson: an unsplit item or subgroup k of a split one), with
+the disciplines he teaches it (`groupDisciplines`); **SAME_DISCIPLINE** — not GROUP, but teaches the lesson's
+discipline to another group or subgroup; **OTHER** — the rest. Order: relation (GROUP → SAME_DISCIPLINE → OTHER),
+then FREE first, then the short name (Ukrainian collation). A FREE GROUP teacher whom H2 keeps out of the options
+gets `notOfferedReason`: `ONLY_THIS_DISCIPLINE` (he teaches the cohort only the lesson's discipline),
+`SUBGROUPS_ONLY` (a whole-group lesson, his other disciplines of the group are split), `WHOLE_GROUP_ONLY` (a
+subgroup lesson, his other disciplines are taught to the whole group). Hours (H3) are not read here, so a FREE GROUP
+teacher without a reason may still be missing from the options because his discipline has no hours left.
+`cohortDisciplineIds` names which of his group disciplines keep H2 for this lesson: the dialog pre-selects only one of
+them (REPLACE_DISCIPLINE, «Зв.зам.»), otherwise the lesson's own discipline (REPLACE_TEACHER); a cohort-breaking one
+(a split discipline for a whole-group pair, an unsplit one for a subgroup pair) is the dispatcher's explicit choice.
 
 **Day plan** (`GET /api/admin/absences/{id}/plan?date=`, button «Запропонувати план дня»): every undecided lesson of
 the absent teacher that day, lessons with the fewest CLEAN options first (then by pair); each takes its #1; its
@@ -359,19 +383,30 @@ MERGE_SUBGROUPS`), the left side «{дисц.} | {відсутній} (п.)».
 **Approval** (`substitution.approvalMode`, college workflow 08.11.2026): one dispatcher (навчальна частина)
 picks every substitution; the substitute is **assigned first and informed afterwards**.
 - **NOTIFY** (default): a change with a new teacher is CONFIRMED at once (no deadline, no reminders) and the
-  teacher gets «Вам поставили заміну» with [👍 Добре] [❌ Не можу] (Telegram or the cabinet). «Добре» is recorded
+  teacher gets «Вам поставили заміну» with [👍 Добре] [❌ Не можу] (the cabinet, a letter, and Telegram when the bot is on). «Добре» is recorded
   (`change.teacher_answer = CONFIRM`, history entry CONFIRMED → CONFIRMED «Викладач побачив заміну»). «Не можу»
   before the change is in a published order: CONFIRMED → DECLINED (the only way into DECLINED from CONFIRMED,
-  taken only by the informed teacher), the lessons are refreshed, the lesson needs a decision again, admin chats
-  are told «… Оберіть інший варіант на сторінці змін.». «Не можу» after the order is published never undoes it:
+  taken only by the informed teacher), the lessons are refreshed, the lesson needs a decision again, the dispatchers
+  are told (a letter `SUBSTITUTION_DECLINED`, and admin chats when the bot is on) «… Оберіть інший варіант на сторінці змін.». «Не можу» after the order is published never undoes it:
   the objection is recorded (`teacher_answer = DECLINE`, history APPLIED → APPLIED, event
-  `substitution.teacher-replied`), admin chats are told that an amendment is needed and the web shows the lesson
+  `substitution.teacher-replied`), the dispatchers are told (a letter `SUBSTITUTION_OBJECTION`, and admin
+  chats when the bot is on) that an amendment is needed and the web shows the lesson
   as «Потрібне доповнення» — the dispatcher marks the substitute absent at that pair and picks another option,
   which goes into the amendment. A repeated answer changes nothing; another answer once declined or objected → 409.
-  A teacher without Telegram cannot be informed: admin chats get one «{викладач} не підключив Telegram — повідомте
-  про заміну самі» per teacher and date (never for past lessons).
+  «Не можу» is refused once the change's pairs are over, in every mode (422 `CHANGE_LESSON_OVER`, «Пара вже
+  минула — відмовитися вже не можна.»; the cabinet hides the button then): the lesson has taken place. «Добре»
+  stays allowed.
+  A teacher nobody can reach must be told by phone: with the bot on, admin chats get one «{викладач} не підключив
+  Telegram — повідомте про заміну самі» per teacher and date (never for past lessons); in the coursework (no bot)
+  the dispatchers get one letter «Викладач не отримає листа» per teacher and date when no letter reaches him (no
+  account, no verified address, or such letters switched off), with the reason.
+- **Who learns about a changed lesson.** The new teacher of a change hears about it at once (above). Everyone whose
+  lesson the order changes (the absent teacher, a cancelled, moved or swapped pair, a new room) gets his rows when
+  the order or amendment is published: in Telegram with the bot, by letter otherwise (`ORDER_TEACHER`, on by default
+  without the bot). The morning schedule is a bot feature; without it the teacher sees «Мої пари» in the cabinet.
 - **CONFIRM**: DRAFT → PENDING_CONFIRMATION → CONFIRMED | DECLINED (declined returns the lesson to «needs
-  decision»); pending longer than `substitution.confirmTimeoutMinutes` ⇒ reminder (SSE + admin chat).
+  decision»); pending longer than `substitution.confirmTimeoutMinutes` ⇒ reminder (SSE, letters
+  `REQUEST_OVERDUE` to the dispatchers and `SUBSTITUTION_REMINDER` to the teacher; admin chat with the bot).
   The answer is due before the lesson: `confirm_deadline` = now + `confirmTimeoutMinutes`, but not later than the
   start of the change's first pair (a pair already going on: not later than the end of its last pair). Nobody is
   asked about a pair that is already over: a new change for it is confirmed at once like AUTO (history «пара вже
@@ -418,17 +453,18 @@ subgroups → two names / two rooms («304/309»), «(п.)» marks a one-subgrou
 merged «Об'єднання підгруп: Ін.мова (Можаровська) — обидві підгрупи»). Then the section
 «ЗАМІНА АУДИТОРІЙ» (group, pair, room), then notes (bold), then signature
 `{signatory_position}        {signatory_name}` (settings; e.g. «Заступник директора з НР» / «Микола ПОЛІЩУК»).
-Numbering: per semester, sequential from 1, assigned on publication (evidence: №35 on 19.10.2026 is the 35th
+Numbering: per semester, sequential from the semester's first number (`order_numbering.first_number`, default 1),
+assigned on publication (evidence: №35 on 19.10.2026 is the 35th
 school day since 01.09). Changes after publication ⇒ AMENDMENT («ДОПОВНЕННЯ до розпорядження №N»), next number,
 only new rows, distributed as a diff.
 
-Public history (owner decision 14.11.2026): visitors of the site and the bot's non-staff chats see substitutions and
+Public history (owner decision 14.11.2026): visitors of the site (and, with the bot on, its non-staff chats) see substitutions and
 orders from today − N days on (setting `public.changesHistoryDays`, default 7) and every future date; schedules, which
 carry substitutions, by whole weeks from the Monday of that week. Signed-in staff (ADMIN, TEACHER) and staff chats in the
-bot keep the whole archive. Full teacher names and absence reasons stay as public as before. Bound group chats count as
+bot keep the whole archive. Full teacher names and absence reasons stay as public as before. Bot only: bound group chats count as
 visitors: an order or amendment dated before the window (back-filled later) goes to the teachers and admin chats only.
 
-Delivery to group chats (round 7, owner's decision): a bound group chat always receives its group's rows when an
+Delivery to group chats (bot only, `TELEGRAM_ENABLED=true`, the diploma; round 7, owner's decision): a bound group chat always receives its group's rows when an
 order or amendment is PUBLISHED — there is no switch for that (only a date before the public history window, above,
 skips them). The morning schedule at 07:30 is extra and opt-in for
 group chats: a new GROUP_CHAT binding starts without it; chat administrators switch it with `/rozklad_on` /
@@ -503,7 +539,7 @@ version of the same layout, wider), «дзвінки (2 зм)», «дзвінк�
   discipline merged but teacher/room differ per row → **subgroups 1/2** of the same discipline; different
   disciplines top/bottom → NUM/DEN alternation; «Крисак Л./Можаровська» + «110/12» in one row → subgroups;
   «Харченко О.(п)» → one-subgroup lesson. Use merged ranges (openpyxl/POI) — not cell colors (yellow = cosmetic).
-- Rooms: numbers or «с.з.»/«С.З.» (sports hall, max_parallel 3), «с.п.» (sports ground).
+- Rooms: numbers or «с.з.»/«С.З.» (sports hall, max_parallel at least 3, raised to the most groups seen there at once: 5 in the 2025/26 file), «с.п.» (sports ground).
 - 2nd course rows use pairs 5–8 (Mon–Thu) and 4–6 (Fri) — shift 2.
 
 **Order photos** `seed/orders/*.jpg`: №35 (19.10.2026 ПОНЕДІЛОК - ЗНАМЕННИК), №96 (22.05.2026 П'ЯТНИЦЯ - ЗНАМЕННИК),
@@ -532,6 +568,10 @@ Vision extraction target: rows {discipline, semester, hoursPerWeek, hoursPerSeme
   timetable (`TIMETABLE_DERIVED`: BOTH = 1 pair/week, NUM/DEN = ½) — feeds generation and accounting.
 - Departments: Комп'ютерне (КІ), Фінансово-економічне (Ф, ОБ, М, ЕП, ОД), Радіотехнічне (РТ, ТК),
   Електроенергетики та електромеханіки (ЕА, ВЕ), Транспортних технологій (ОП).
+- Specialty names are the college's programme names («ОПП <letters>» on sites.google.com/vtc.vn.ua/yakist-osvitu and
+  vtc.vn.ua/article/show/?id=3371, checked 02.12.2026), e.g. ВЕ «Обслуговування та ремонт установок відновлюваної
+  енергетики», ОП «Організація перевезень і управління на автомобільному транспорті». `seed_demo.py` names a specialty
+  that still has only its letters and leaves a name edited by hand alone.
 - Calendar periods from order notes (3rd course online 01.09–31.10.2026 and 4КІ online 01.09–31.10.2026, kind ФН),
   autumn holidays 2026-10-26…2026-10-30 are NOT assumed (unknown) — leave none. Step 1в of the period kinds imports
   the real academic calendar 2026/27 on top and rebuilds the stand; the practice of 2КІ3 19.10–30.10.2026 (НП) comes
@@ -542,7 +582,7 @@ Vision extraction target: rows {discipline, semester, hoursPerWeek, hoursPerSeme
 
 ## 13. Open questions
 
-Asked in `../Docs/Нотатки/Питання до навчальної частини.md` (outside the repo); until answered the system keeps the current
+Asked in the owner's notes («Питання до навчальної частини», not in the repo); until answered the system keeps the current
 behaviour. Each could become a setting once the college confirms a rule:
 - How far ahead a teacher may report an absence. Now: from today up to a year (`ValidDateRange.MAX_DAYS`).
 - Until when a teacher may answer «Не можу». Now: until the order is published (§7, NOTIFY).
@@ -552,33 +592,19 @@ Generator (genfix, 15.11.2026). The owner answered Q1, Q4, Q5 (for groups), Q6 a
 Friday rule; the rules are in §5. The open ones keep the soft defaults of `GenerationWeights.DEFAULT` (CONTRACTS; each
 can be switched off with its weight). Weights compare as costs per week occurrence: 30 is the strongest default (one
 teacher's subgroups apart, a lone subgroup, PE outside the hall).
-- Q1 (answered). Is the 4th pair of a shift «late»? No: for the 1st shift it is a normal pair. Now: «4-та пара зміни»
-  defaults to 0 and the dispatcher may switch it on. Follow-up (open): without that preference the generator makes
-  more two-pair days next to full four-pair days (whole college 86 vs 75 group day-weeks, spread 186 vs 178), while
-  one-pair and broken days are fewer than published; is that fine?
+- Q1 answered: the 4th pair of a shift is not «late» (§5). Follow-up (open): without that preference the generator
+  makes more two-pair days next to full four-pair days (§5); is that fine?
 - Q2. Are a teacher's waits between a 1st-shift and a 2nd-shift lesson acceptable, and what is a teacher's maximum
   number of pairs a day? Now: waits weight 3 (a third of an in-shift teacher window); setting
   `teacherMaxPairsPerDay` = 4, soft, weight 3 per pair above it.
 - Q3. May a discipline appear twice a day? Back-to-back lab pairs? Now: soft, weight 10 (12 of 560 real
   group-days); three times a day is a separate soft rule (service config, 5).
-- Q4 (answered). Must subgroups be parallel? Yes, always: a hard rule (§5); one teacher of both → neighbouring pairs
-  (soft, strongest default).
-  Still open: a pair for one subgroup without a counterpart in the load, only at the first or last pair? The three lone
-  slots of the published timetable are such lessons, at a shift edge: 2ТК English on Tuesday pair 8 (Крисак Л.) and
-  Wednesday pair 5 (Можаровська О.), each marked «(п)» for a subgroup in the Excel, imported both as subgroup 1 (the
-  group stores only subgroup 1, its load has one item for subgroup 1, 2 pairs, so no sibling key and nothing to pair);
-  1ОП1 English on Wednesday pair 1 (Харченко О., subgroup 1; the load has no subgroup-2 counterpart). Now: soft «Subgroup
-  alone», weight `subgroupsTogether` 30; the 1ОП1 slot cannot be paired by any timetable of this load.
-- Q5 (answered for groups). Is a one-pair day allowed? For groups it is to be avoided: confirmed, soft, weight
-  `studentOnePairDay`, not offered as a choice. Teachers: still a preference («Дні викладачів»: one-pair and extra
-  days 5, overload 3).
-- Q6 (answered). Must PE always be in the gym or on the sports ground? Yes. Now: soft `specialRooms`, weight 30, not
-  offered as a choice (the hall's 5 places are the reason it is not hard, §5); from scratch the teacher's usual room
-  marks the PE items.
-- Q7 (answered). Are teacher windows as bad as student windows? No: groups must not have windows, teachers may get them.
-  Now: group windows are a hard rule (§5); teacher windows inside a shift 10 and waits between shifts 3 stay soft (the
-  college has 0 student windows and 117 in-shift teacher windows).
-- Friday (answered with Q7): at most 3 pairs a group, an unloading day; a hard rule with the setting
-  `generation.fridayMaxPairs` (§5).
+- Q4 answered: subgroups are parallel, a hard rule (§5). Still open: a pair for one subgroup without a counterpart in
+  the load, only at the first or last pair? (the three lone slots of the published timetable, §5). Now: soft «Subgroup
+  alone», weight `subgroupsTogether` 30.
+- Q5 answered for groups: a one-pair day is to be avoided, soft (§5). Teachers: still a preference («Дні викладачів»).
+- Q6 answered: PE stays in the hall or on the sports ground, soft `specialRooms` 30 (§5).
+- Q7 answered: groups have no windows (hard), teacher windows stay soft (§5).
+- Friday answered with Q7: at most 3 pairs a group, hard, setting `generation.fridayMaxPairs` (§5).
 - Q8. On re-generation mid-semester, how much may lessons move? Now: soft «stability», weight 1 per moved week
   occurrence and per room change in a kept slot.

@@ -5,6 +5,7 @@ import type { AbsenceDto, ChangeDto, OrderSummaryDto } from '@/api/types';
 import { pairsText } from './format';
 import {
   actionLabel,
+  availabilityLabel,
   bandHeading,
   buildFeed,
   defaultReason,
@@ -388,10 +389,10 @@ describe('стрічка подій', () => {
     expect(buildFeed([nobody], [], [], '2026-11-09').map((f) => f.text)).toEqual(['Підтверджено: 1КІ2, 2 пара (Ін.мова)']);
   });
 
-  it('найновіші події першими, відповідь з Telegram названо прямо', () => {
+  it('найновіші події першими, відповідь самого викладача названо прямо', () => {
     const feed = buildFeed([change], [absence], [order], '2026-11-09');
     expect(feed.map((f) => f.kind)).toEqual(['order', 'confirmed', 'request', 'absence']);
-    expect(feed[1]?.text).toBe('Підтверджено в Telegram: Михальчук — 1КІ2, 2 пара (Ін.мова)');
+    expect(feed[1]?.text).toBe('Підтверджено викладачем: Михальчук — 1КІ2, 2 пара (Ін.мова)');
     expect(feed[3]?.text).toBe('Відсутність: Крисак Л. В. (через Telegram-бота)');
     expect(feed[0]).toMatchObject({
       sourceId: 'o-36',
@@ -428,5 +429,13 @@ describe('підписи', () => {
     expect(pairsText([5])).toBe('5 пара');
     expect(pairsText([8, 7])).toBe('7–8 пари');
     expect(pairsText([1, 3, 4])).toBe('1, 3–4 пари');
+  });
+});
+
+describe('стан викладача в ручному виборі', () => {
+  it('вільний — з його іншими парами цього дня, якщо core їх надіслав; старіший core — просто «Вільний(а)»', () => {
+    expect(availabilityLabel({ status: 'FREE', detail: 'Цього дня має 2-гу пару' })).toBe('Вільний(а). Цього дня має 2-гу пару');
+    expect(availabilityLabel({ status: 'FREE', detail: null })).toBe('Вільний(а)');
+    expect(availabilityLabel({ status: 'BUSY', detail: '3 пара, 4КІ2' })).toBe('Зайнятий(а): 3 пара, 4КІ2');
   });
 });

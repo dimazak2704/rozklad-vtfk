@@ -31,6 +31,14 @@ public interface OrderDocumentRepository extends JpaRepository<OrderDocument, UU
     @EntityGraph(attributePaths = "items")
     List<OrderDocument> findAllByDateAndStatusOrderByCreatedAt(LocalDate date, OrderStatus status);
 
+    /** Earliest date that has an order in the status; {@code null} when there is none. */
+    @Query("select min(o.date) from OrderDocument o where o.status = :status")
+    LocalDate findFirstDate(OrderStatus status);
+
+    /** Latest date that has an order in the status; {@code null} when there is none. */
+    @Query("select max(o.date) from OrderDocument o where o.status = :status")
+    LocalDate findLastDate(OrderStatus status);
+
     /** Semester of an order without loading the entity (taken before the numbering lock). */
     @Query("select o.semesterId from OrderDocument o where o.id = :id")
     Optional<UUID> findSemesterIdById(UUID id);

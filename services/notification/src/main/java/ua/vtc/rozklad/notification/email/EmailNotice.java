@@ -37,6 +37,10 @@ public class EmailNotice extends IdentifiableEntity {
     @Column(name = "account_id", updatable = false)
     private UUID accountId;
 
+    /** ADMINS only: the account that acted and gets no letter about its own action. */
+    @Column(name = "except_account_id", updatable = false)
+    private UUID exceptAccountId;
+
     @Column(name = "correlation_id", updatable = false)
     private UUID correlationId;
 
@@ -100,6 +104,15 @@ public class EmailNotice extends IdentifiableEntity {
         this.updatedAt = now;
     }
 
+    /** Skips {@code accountId} among the dispatchers (only for {@link EmailNoticeTarget#ADMINS}). */
+    EmailNotice except(UUID accountId) {
+        if (accountId != null && target != EmailNoticeTarget.ADMINS) {
+            throw new IllegalStateException("Only a letter to all dispatchers can skip an account");
+        }
+        this.exceptAccountId = accountId;
+        return this;
+    }
+
     void lease(Instant until, Instant now) {
         this.lockedUntil = until;
         this.updatedAt = now;
@@ -152,6 +165,10 @@ public class EmailNotice extends IdentifiableEntity {
 
     public UUID getAccountId() {
         return accountId;
+    }
+
+    public UUID getExceptAccountId() {
+        return exceptAccountId;
     }
 
     public UUID getCorrelationId() {

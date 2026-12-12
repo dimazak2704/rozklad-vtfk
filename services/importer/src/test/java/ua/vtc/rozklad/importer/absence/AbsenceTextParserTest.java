@@ -1,7 +1,9 @@
 package ua.vtc.rozklad.importer.absence;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -50,6 +52,14 @@ class AbsenceTextParserTest {
         List<Integer> pairs = parser.parse(text, TODAY).pairs();
         assertThat(pairs).containsExactlyElementsOf(java.util.Arrays.stream(expected.split(","))
                 .map(Integer::valueOf).toList());
+    }
+
+    /** «перш» і багато «друг» без «пар»: колись регулярний вираз перебирав розбиття експоненційно довго. */
+    @Test
+    void ordinalsWithoutTheWordPairDoNotHangTheParser() {
+        String text = "завтра перш" + " друг".repeat(40) + " не буду";
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () -> parser.parse(text, TODAY));
+        assertThat(parser.parse("завтра перша, друга та третя пари", TODAY).pairs()).containsExactly(1, 2, 3);
     }
 
     @Test

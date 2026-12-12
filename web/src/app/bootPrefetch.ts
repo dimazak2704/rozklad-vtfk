@@ -1,17 +1,15 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { UserManager } from 'oidc-client-ts';
 import { meProfileQuery } from '@/api/me';
-import { publicMetaQuery } from '@/api/meta';
 
 /**
- * Запити, які стартують разом із застосунком, ще до того, як завантажився код сторінки
- * (docs/diploma/PERFORMANCE.md). Без цього сторінка спершу чекала свою частину коду, потім meta (семестр,
- * тиждень, переведений час стенда), і лише тоді — власні дані: три кола до сервера одне за одним. Тепер
- * meta (і профіль там, де він потрібен) уже в дорозі, поки браузер вантажить код сторінки.
+ * Профіль `/api/me` наперед, разом із кодом сторінки кабінету (docs/diploma/PERFORMANCE.md). Meta і дані
+ * публічних сторінок бере старт застосунку (`prefetchPublicMeta`, `warmBootQueries` у main.tsx); кабінету
+ * викладача й студента ще потрібен профіль, і без цього він ішов би третім колом до сервера, після коду
+ * сторінки й meta.
  *
- * Ключі й запити — ті самі, що в `usePublicMeta` і `useMe`: сторінка бере готову відповідь з кешу.
- * Помилку попереднього запиту сторінка не бачить окремо: запит у стані помилки повторюється, щойно його
- * використає компонент (так працює `retryOnMount` TanStack Query).
+ * Ключ і запит — ті самі, що в `useMe`: сторінка бере готову відповідь з кешу. Помилку попереднього запиту
+ * сторінка не бачить окремо: запит у стані помилки повторюється, щойно його використає компонент
+ * (так працює `retryOnMount` TanStack Query).
  */
 
 /** Сторінки, яким потрібен профіль `/api/me` (мій день, відсутності, побажання, сповіщення, кабінет студента). */
@@ -20,21 +18,17 @@ export function needsProfile(pathname: string): boolean {
   return /^\/(me|s)(\/|$)/.test(pathname);
 }
 
-export interface BootPrefetchDeps {
+export interface BootProfileDeps {
   client: QueryClient;
-  manager: Pick<UserManager, 'getUser'>;
   pathname: string;
+  /** Користувач зі сховища входу; модуль входу вантажиться лише тоді, коли в вкладці є сесія. */
+  getUser: () => Promise<{ expired?: boolean } | null>;
 }
 
-/** Запускає попередні запити й не чекає на них; повертає проміс лише для тестів. */
-export async function startBootQueries({ client, manager, pathname }: BootPrefetchDeps): Promise<void> {
-  const meta = client.prefetchQuery(publicMetaQuery());
-  if (!needsProfile(pathname)) {
-    await meta;
-    return;
-  }
+/** Запускає запит профілю, якщо він потрібен; помилок назовні не віддає (їх покаже сторінка). */
+export async function prefetchBootProfile({ client, pathname, getUser }: BootProfileDeps): Promise<void> {
+  if (!needsProfile(pathname)) return;
   // лише з живим токеном: прострочений спершу оновлює вхід (iframe), і цим краще займеться сама сторінка
-  const user = await manager.getUser().catch(() => null);
-  const profile = user && !user.expired ? client.prefetchQuery(meProfileQuery()) : Promise.resolve();
-  await Promise.all([meta, profile]);
+  const user = await getUser().catch(() => null);
+  if (user && !user.expired) await client.prefetchQuery(meProfileQuery());
 }

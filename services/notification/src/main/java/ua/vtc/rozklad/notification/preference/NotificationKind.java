@@ -47,7 +47,9 @@ public enum NotificationKind {
     SUBSTITUTION_OBJECTION(EmailKind.SUBSTITUTION_OBJECTION, ALWAYS),
     REQUEST_OVERDUE(EmailKind.REQUEST_OVERDUE, ALWAYS),
     ABSENCE_REPORTED(EmailKind.ABSENCE_REPORTED, ALWAYS),
+    ABSENCE_CANCELLED(EmailKind.ABSENCE_CANCELLED, ALWAYS),
     TEACHER_UNREACHABLE(EmailKind.TEACHER_UNREACHABLE, NONE),
+    TEACHER_NO_EMAIL(EmailKind.TEACHER_NO_EMAIL, NONE),
     TEST(EmailKind.TEST, NONE),
 
     // diploma kinds (their senders arrive in later lanes)
@@ -129,8 +131,20 @@ public enum NotificationKind {
         return urgent;
     }
 
+    /** The rule with the bot on (the e-mail defaults of {@link EmailKind#defaultOn()}). */
     public ChannelRule rule(Channel channel) {
         return rules.get(Objects.requireNonNull(channel, "channel"));
+    }
+
+    /**
+     * The rule of this instance: without the bot ({@code telegram} false) letters are the only push channel, so a
+     * coursework kind takes its e-mail default from {@link EmailKind#defaultOn(boolean)}.
+     */
+    public ChannelRule rule(Channel channel, boolean telegram) {
+        if (channel == Channel.EMAIL && emailKind != null) {
+            return ChannelRule.of(emailKind.defaultOn(telegram), emailKind.switchable());
+        }
+        return rule(channel);
     }
 
     /** The person may change at least one channel or the digest mode. */
@@ -142,6 +156,11 @@ public enum NotificationKind {
     /** Shown in the settings (the test letter is not a kind anybody subscribes to). */
     public boolean listed() {
         return audience != NotificationAudience.SELF;
+    }
+
+    /** Listed on an instance with the bot on or off: a coursework kind that needs the bot (or its absence) is not. */
+    public boolean listed(boolean telegram) {
+        return listed() && (emailKind == null || emailKind.availableWith(telegram));
     }
 
     /** Supported modes, the default first. */

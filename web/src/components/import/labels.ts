@@ -34,6 +34,16 @@ export const IMPORT_STATUS_LABEL: Record<ImportJobStatus, string> = {
   FAILED: 'Помилка',
 };
 
+/**
+ * Стан словом з урахуванням «змін немає»: такий файл не «готовий до застосування», а лише чекає позначки
+ * «перевірено»; після неї — «Перевірено», а не «Застосовано».
+ */
+export function importStatusLabel(status: ImportJobStatus, nothingToApply = false): string {
+  if (nothingToApply && status === 'READY') return 'Змін немає';
+  if (nothingToApply && status === 'APPLIED') return 'Перевірено';
+  return IMPORT_STATUS_LABEL[status];
+}
+
 /** «$0.04», «<$0.01» — витрати ШІ без зайвих знаків після коми. */
 export function usdShort(value: number): string {
   if (value === 0) return '$0';
@@ -48,14 +58,22 @@ export function usdShort(value: number): string {
 export const UNKNOWN_FORMS = ['назва не з каталогу', 'назви не з каталогу', 'назв не з каталогу'] as const;
 
 /**
- * Що в звіті одним реченням: «74 рядки розпізнано, 9 назв не з каталогу, 1 чекає рішення, 3 попередження.»
+ * `summary.recognized` — назви, що збіглися з наявним каталогом (не розібрані рядки файла): перший імпорт у
+ * порожній каталог має їх 0, хоч заняття розібрано всі.
+ */
+export const RECOGNIZED_FORMS = ['назва з каталогу', 'назви з каталогу', 'назв з каталогу'] as const;
+
+/**
+ * Що в звіті одним реченням: «74 назви з каталогу, 9 назв не з каталогу, 1 чекає рішення, 3 попередження.»
  * Нулі не називаємо.
  */
 export function summarySentence(summary: { recognized: number; unknown: number; conflicts: number; warnings: number }): string {
-  const parts = [countLabel(summary.recognized, ['рядок', 'рядки', 'рядків']) + ' розпізнано'];
+  const parts: string[] = [];
+  if (summary.recognized > 0) parts.push(countLabel(summary.recognized, RECOGNIZED_FORMS));
   if (summary.unknown > 0) parts.push(countLabel(summary.unknown, UNKNOWN_FORMS));
   if (summary.conflicts > 0) parts.push(`${summary.conflicts} ${summary.conflicts % 10 === 1 && summary.conflicts % 100 !== 11 ? 'чекає' : 'чекають'} рішення`);
   if (summary.warnings > 0) parts.push(countLabel(summary.warnings, ['попередження', 'попередження', 'попереджень']));
+  if (parts.length === 0) return 'Зауважень немає.';
   return `${parts.join(', ')}.`;
 }
 

@@ -1,17 +1,16 @@
-import { useState } from 'react';
 import { useEmailDeliveries } from '@/api/email';
 import type { EmailDeliveryDto, EmailDeliveryStatus, EmailKind } from '@/api/types';
 import { Badge, Chip, DataTable, EmptyState, Select, type DataTableColumn, type SelectOption } from '@/components/ui';
+import { useTableUrlState } from '@/components/catalog/useTableUrlState';
 import { formatInstant } from '@/lib/date';
-import { EMAIL_KIND_TEXT, emailLogKind, emailStatus } from './labels';
+import { EMAIL_KIND_TEXT, EMAIL_STATUS, emailLogKind, emailStatus } from './labels';
 
 const PAGE_SIZE = 15;
+
+const STATUS_ORDER: readonly EmailDeliveryStatus[] = ['SENT', 'QUEUED', 'RETRYING', 'FAILED', 'SUPERSEDED'];
 const FILTERS: ReadonlyArray<{ value: EmailDeliveryStatus | null; label: string }> = [
   { value: null, label: 'Усі' },
-  { value: 'SENT', label: 'Надіслано' },
-  { value: 'QUEUED', label: 'У черзі' },
-  { value: 'RETRYING', label: 'Повтор' },
-  { value: 'FAILED', label: 'Не надіслано' },
+  ...STATUS_ORDER.map((value) => ({ value, label: EMAIL_STATUS[value].label })),
 ];
 
 type KindFilter = EmailKind | 'TEST' | 'ALL';
@@ -21,11 +20,23 @@ const KIND_FILTERS: ReadonlyArray<SelectOption<KindFilter>> = [
   { value: 'TEST', label: emailLogKind('TEST') },
 ];
 
-/** Журнал листів: кому (адреса під маскою), про що, коли і чи дійшло до поштового сервера. */
+function parseStatus(raw: string | undefined): EmailDeliveryStatus | null {
+  return STATUS_ORDER.find((value) => value === raw) ?? null;
+}
+
+function parseKind(raw: string | undefined): KindFilter {
+  return KIND_FILTERS.find((option) => option.value === raw)?.value ?? 'ALL';
+}
+
+/**
+ * Журнал листів: кому (адреса під маскою), про що, коли і чи дійшло до поштового сервера. Стан, вид і сторінка —
+ * в адресі, як у довідниках: після оновлення сторінки чи «Назад» фільтр лишається, а «Не надіслано» можна дати посиланням.
+ */
 export function EmailLog() {
-  const [status, setStatus] = useState<EmailDeliveryStatus | null>(null);
-  const [kind, setKind] = useState<KindFilter>('ALL');
-  const [page, setPage] = useState(0);
+  const table = useTableUrlState(null, ['status', 'kind']);
+  const status = parseStatus(table.get('status'));
+  const kind = parseKind(table.get('kind'));
+  const page = table.page;
   const deliveries = useEmailDeliveries({
     status: status ?? undefined,
     kind: kind === 'ALL' ? undefined : kind,
@@ -93,10 +104,7 @@ export function EmailLog() {
             <Chip
               key={filter.label}
               selected={status === filter.value}
-              onToggle={() => {
-                setStatus(filter.value);
-                setPage(0);
-              }}
+              onToggle={() => table.set({ status: filter.value })}
             >
               {filter.label}
             </Chip>
@@ -106,12 +114,10 @@ export function EmailLog() {
           aria-label="Вид листа"
           size="sm"
           value={kind}
-          onValueChange={(next) => {
-            setKind(next);
-            setPage(0);
-          }}
+          onValueChange={(next) => table.set({ kind: next === 'ALL' ? null : next })}
           options={KIND_FILTERS}
-          className="w-full sm:w-64"
+          // висота як у чипів стану ліворуч (32 px; на дотику обидва 44)
+          className="h-8 w-full sm:w-64"
         />
       </div>
       <DataTable
@@ -123,6 +129,19 @@ export function EmailLog() {
         error={deliveries.error ?? undefined}
         onRetry={() => void deliveries.refetch()}
         density="compact"
+        // на телефоні — рядок списку: тема, кому й коли, стан праворуч (без стосу «Коли: / Лист: / Стан:»)
+        mobileRow={(row) => {
+          const s = emailStatus(row.status);
+          return {
+            title: row.subject,
+            caption: [row.accountName ?? row.to, formatInstant(row.sentAt ?? row.createdAt), row.error].filter(Boolean).join(' · '),
+            status: (
+              <Badge size="sm" tone={s.tone}>
+                {s.label}
+              </Badge>
+            ),
+          };
+        }}
         empty={
           <EmptyState
             size="sm"
@@ -132,7 +151,7 @@ export function EmailLog() {
             }
           />
         }
-        pagination={data && data.total > PAGE_SIZE ? { page, size: PAGE_SIZE, total: data.total, onPageChange: setPage, noun: 'листів' } : undefined}
+        pagination={data && data.total > PAGE_SIZE ? { page, size: PAGE_SIZE, total: data.total, onPageChange: table.setPage, noun: 'листів' } : undefined}
       />
     </div>
   );

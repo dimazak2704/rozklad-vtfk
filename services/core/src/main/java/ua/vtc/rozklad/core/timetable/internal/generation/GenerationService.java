@@ -70,9 +70,18 @@ public class GenerationService {
         this.clock = clock;
     }
 
-    /** Starts a job; {@code timeLimitSeconds == null} is auto mode (the scheduler stops when it stops improving). */
+    /**
+     * Starts a job; {@code timeLimitSeconds == null} is auto mode (the scheduler stops when it stops improving).
+     * Without {@code baseVersionId} the base is the published version, unless {@code fromScratch}: then the scope
+     * has no base at all (the job's {@code baseVersionId} stays null) and only the groups outside it keep their
+     * published lessons.
+     */
     @Transactional
     public GenerationJobDto start(GenerationRequestCommand command, String actor) {
+        if (command.fromScratch() && command.baseVersionId() != null) {
+            throw new BusinessRuleException(BASE_VERSION_MISMATCH,
+                    "Генерація з навантаження не має базової версії: приберіть базову версію або вимкніть «з навантаження».");
+        }
         if (!semesters.existsById(command.semesterId())) {
             throw new BusinessRuleException(LessonReferenceValidator.REFERENCE_NOT_FOUND,
                     NotFoundException.of("Семестр", command.semesterId()).getMessage());
@@ -80,9 +89,12 @@ public class GenerationService {
         if (jobs.existsBySemesterIdAndStatusIn(command.semesterId(), ACTIVE)) {
             throw activeJobConflict();
         }
-        TimetableVersion base = baseVersion(command);
+        // «без базової»: вибрані групи — лише з навантаження, а групи поза вибором стоять, як в опублікованій
+        TimetableVersion base = command.fromScratch() ? null : baseVersion(command);
+        TimetableVersion context = command.fromScratch()
+                ? versions.findPublished(command.semesterId()).orElse(null) : base;
         List<StudentGroup> scope = scope(command);
-        ProblemSnapshotBuilder.Built built = snapshotBuilder.build(command.semesterId(), scope, base);
+        ProblemSnapshotBuilder.Built built = snapshotBuilder.build(command.semesterId(), scope, base, context);
         // B9: навантаження, що не вміщується в сітку, не відправляємо — розв'язувач марно відпрацював би весь ліміт
         LoadFitCheck.check(built.snapshot()).throwIfAny();
         GenerationWeights weights = command.weights() == null ? GenerationWeights.DEFAULT : command.weights();
@@ -191,6 +203,9 @@ public class GenerationService {
         params.set("groupIds", mapper.json(scope.stream().map(StudentGroup::getId).toList()));
         if (base != null) {
             params.put("baseVersionId", base.getId().toString());
+        }
+        if (command.fromScratch()) {
+            params.put("fromScratch", true);
         }
         return params;
     }

@@ -163,7 +163,7 @@ export default function StructurePage() {
 
   const departmentColumns: Array<DataTableColumn<CatalogDepartment>> = [
     { id: 'name', header: 'Відділення', rowHeader: true, sortValue: (d) => d.name, cell: (d) => d.name },
-    { id: 'shortName', header: 'Скорочення', hideBelow: 'sm', cell: (d) => d.shortName ?? <EmptyValue /> },
+    { id: 'shortName', header: 'Коротка назва', hideBelow: 'sm', cell: (d) => d.shortName ?? <EmptyValue /> },
     {
       id: 'specialties',
       header: 'Спеціальності',

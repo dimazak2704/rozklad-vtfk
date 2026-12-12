@@ -77,7 +77,7 @@ class EmailPreferencesApiIT extends IntegrationTest {
                 .andExpect(jsonPath("$.verifiedBy").value("GOOGLE"))
                 .andExpect(jsonPath("$.kinds[*].kind").value(containsInAnyOrder("GENERATION_FINISHED",
                         "SUBSTITUTION_DECLINED", "SUBSTITUTION_OBJECTION", "REQUEST_OVERDUE", "ABSENCE_REPORTED",
-                        "TEACHER_UNREACHABLE")));
+                        "ABSENCE_CANCELLED", "TEACHER_UNREACHABLE")));
     }
 
     @Test
@@ -149,8 +149,8 @@ class EmailPreferencesApiIT extends IntegrationTest {
                 .andExpect(jsonPath("$.kinds[?(@.kind == 'SUBSTITUTION_REQUEST')].enabled").value(hasItem(true)));
         // while letters were off nothing went out, the choice is what it was
         NotificationPreference saved = preferences.of(TEACHER);
-        assertThat(saved.allows(EmailKind.ORDER_TEACHER)).isTrue();
-        assertThat(saved.allows(EmailKind.SUBSTITUTION_NOTICE)).isFalse();
+        assertThat(saved.allows(EmailKind.ORDER_TEACHER, EmailKinds.withTelegram(true))).isTrue();
+        assertThat(saved.allows(EmailKind.SUBSTITUTION_NOTICE, EmailKinds.withTelegram(true))).isFalse();
     }
 
     @Test

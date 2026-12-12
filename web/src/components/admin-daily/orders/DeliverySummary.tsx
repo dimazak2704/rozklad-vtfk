@@ -27,7 +27,7 @@ function chatStates(list: readonly DeliveryDto[]): Array<{ chat: DeliveryDto; st
   return [...chats.values()];
 }
 
-/** Як розійшлося розпорядження в Telegram: скільки чатів отримали, що ще в черзі, де помилки. */
+/** Як розійшлося розпорядження в Telegram (лише коли бот працює): скільки чатів отримали, що ще в черзі, де помилки. */
 export function DeliverySummary({ orderId }: { orderId: Uuid }) {
   // одне розпорядження — десятки чатів, тож однієї найбільшої сторінки досить; якщо ні, чесно кажемо, що це частина
   const deliveries = useDeliveries({ orderId, size: MAX_DELIVERIES_PAGE });
@@ -61,6 +61,21 @@ export function DeliverySummary({ orderId }: { orderId: Uuid }) {
       ) : null}
       <Link to="/admin/telegram#deliveries" className="mt-1 text-caption font-semibold text-accent underline-offset-4 hover-fine:underline">
         Журнал розсилки
+      </Link>
+    </div>
+  );
+}
+
+/**
+ * Розсилка без бота (курсова): листи викладачам пишуться у спільний журнал листів, окремого журналу розпорядження
+ * немає, тож лише кажемо, куди пішло розпорядження і де шукати листи.
+ */
+export function MailDeliveryNote() {
+  return (
+    <div className="flex flex-col gap-1.5 text-ui text-secondary">
+      <p>Викладачі з цими змінами отримують свої рядки листом, студенти бачать зміни на сайті.</p>
+      <Link to="/admin/notifications?tab=log" className="mt-1 text-caption font-semibold text-accent underline-offset-4 hover-fine:underline">
+        Журнал листів
       </Link>
     </div>
   );

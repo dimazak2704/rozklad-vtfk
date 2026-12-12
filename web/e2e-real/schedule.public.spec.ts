@@ -98,7 +98,7 @@ test('тиждень 19.10.2026 сіткою: знаменник, 8-й тижд�
 
   await openSchedule(page, `/g/4%D0%9A%D0%861?view=week&date=${ORDER_DAY}`);
   await expect(page.getByText('8-й тиждень').first()).toBeVisible();
-  const table = page.getByRole('table', { name: /Розклад 4КІ1 на 19–23 жовтня, тиждень — знаменник/ });
+  const table = page.getByRole('table', { name: /Розклад: 4КІ1 на 19–23 жовтня, тиждень — знаменник/ });
   await expect(table).toBeVisible();
   await expectLessons(table, schedule.days);
 

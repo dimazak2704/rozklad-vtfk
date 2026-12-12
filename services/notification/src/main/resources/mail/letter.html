@@ -3,81 +3,282 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
 <title th:text="${mail.subject}">Розклад ВТФК</title>
+<!-- Progressive enhancement only: every base style is inline. Narrow screens get a full-bleed card; clients that
+     honour prefers-color-scheme (Apple Mail, Outlook.com via data-ogsc/ogsb) get the dark palette. Gmail ignores the
+     dark query and inverts by itself: the logo is the site's line mark in mid blue on a transparent ground, readable on
+     light and dark, and the tones are mid-luminance. -->
+<style>
+  :root { color-scheme: light dark; supported-color-schemes: light dark; }
+  @media (max-width: 480px) {
+    .px { padding-left: 20px !important; padding-right: 20px !important; }
+    .outer { padding: 0 !important; }
+    .card { border-radius: 0 !important; border-left: 0 !important; border-right: 0 !important; }
+    .h1 { font-size: 22px !important; line-height: 28px !important; }
+  }
+  @media (prefers-color-scheme: dark) {
+    .bg { background-color: #0f1318 !important; color: #e9edf2 !important; }
+    .card { background-color: #171c22 !important; border-color: #2b323b !important; color: #e9edf2 !important; }
+    .t1 { color: #e9edf2 !important; }
+    .t2 { color: #b4bcc6 !important; }
+    .t3 { color: #8f99a4 !important; }
+    .lnk { color: #8cc3ef !important; }
+    .rule { border-color: #2b323b !important; }
+    .ticket { background-color: #1d232b !important; border-top-color: #2b323b !important;
+              border-right-color: #2b323b !important; border-bottom-color: #2b323b !important; color: #e9edf2 !important; }
+    .panel { background-color: #1d232b !important; border-color: #2b323b !important; color: #e9edf2 !important; }
+    .callout { background-color: #1d232b !important; color: #e9edf2 !important; }
+    .row { background-color: #1d232b !important; color: #e9edf2 !important; }
+    .cell { background-color: #252c35 !important; color: #8f99a4 !important; }
+    .pill.tone-change { background-color: #3a2a12 !important; color: #f2c178 !important; border-color: #6b4a1a !important; }
+    .pill.tone-cancel { background-color: #3b1a19 !important; color: #f0a39d !important; border-color: #6e2a27 !important; }
+    .pill.tone-add { background-color: #16301e !important; color: #8fdba3 !important; border-color: #2c5a39 !important; }
+    .pill.tone-room { background-color: #12303a !important; color: #8fd3e6 !important; border-color: #24505e !important; }
+    .pill.tone-info { background-color: #132a40 !important; color: #8cc3ef !important; border-color: #24496b !important; }
+    .pill.tone-neutral { background-color: #232a32 !important; color: #b4bcc6 !important; border-color: #38414b !important; }
+    .fig.tone-change { color: #f2c178 !important; }
+    .fig.tone-cancel { color: #f0a39d !important; }
+    .fig.tone-add { color: #8fdba3 !important; }
+    .fig.tone-room { color: #8fd3e6 !important; }
+    .fig.tone-info { color: #8cc3ef !important; }
+    .fig.tone-neutral { color: #b4bcc6 !important; }
+  }
+  /* Outlook.com dark mode: data-ogsb marks backgrounds, data-ogsc text colours */
+  [data-ogsb] .bg { background-color: #0f1318 !important; }
+  [data-ogsb] .card { background-color: #171c22 !important; border-color: #2b323b !important; }
+  [data-ogsb] .ticket { background-color: #1d232b !important; border-top-color: #2b323b !important;
+                        border-right-color: #2b323b !important; border-bottom-color: #2b323b !important; }
+  [data-ogsb] .panel, [data-ogsb] .callout, [data-ogsb] .row { background-color: #1d232b !important; }
+  [data-ogsb] .cell { background-color: #252c35 !important; }
+  [data-ogsb] .rule { border-color: #2b323b !important; }
+  [data-ogsb] .pill.tone-change { background-color: #3a2a12 !important; border-color: #6b4a1a !important; }
+  [data-ogsb] .pill.tone-cancel { background-color: #3b1a19 !important; border-color: #6e2a27 !important; }
+  [data-ogsb] .pill.tone-add { background-color: #16301e !important; border-color: #2c5a39 !important; }
+  [data-ogsb] .pill.tone-room { background-color: #12303a !important; border-color: #24505e !important; }
+  [data-ogsb] .pill.tone-info { background-color: #132a40 !important; border-color: #24496b !important; }
+  [data-ogsb] .pill.tone-neutral { background-color: #232a32 !important; border-color: #38414b !important; }
+  [data-ogsc] .t1 { color: #e9edf2 !important; }
+  [data-ogsc] .t2 { color: #b4bcc6 !important; }
+  [data-ogsc] .t3, [data-ogsc] .cell { color: #8f99a4 !important; }
+  [data-ogsc] .lnk { color: #8cc3ef !important; }
+  [data-ogsc] .tone-change { color: #f2c178 !important; }
+  [data-ogsc] .tone-cancel { color: #f0a39d !important; }
+  [data-ogsc] .tone-add { color: #8fdba3 !important; }
+  [data-ogsc] .tone-room { color: #8fd3e6 !important; }
+  [data-ogsc] .tone-info { color: #8cc3ef !important; }
+  [data-ogsc] .tone-neutral { color: #b4bcc6 !important; }
+</style>
+<!-- Outlook for Windows (Word engine) takes only the first font of a stack and nested cells do not inherit it:
+     without this it falls back to Times New Roman. -->
+<!--[if mso]>
+<style>
+  body, table, td, th, div, p, h1, span, a { font-family: 'Segoe UI', Arial, sans-serif !important; }
+</style>
+<![endif]-->
 </head>
-<!-- A letter of «Розклад ВТФК». Every value is data and goes through th:text / th:href (escaped); no th:utext.
-     Inline CSS, table layout up to 600 px, system fonts, no images and no remote resources. -->
-<body style="margin:0;padding:0;background-color:#f3f4f6;">
+<!-- A letter of «Розклад ВТФК». Every value is data and goes through th:text / th:href / th:src (escaped); no th:utext.
+     Colours chosen by th:style come only from the closed MailContent.Tone enum. Table layout up to 600 px, inline CSS,
+     system fonts, no remote resources: the one image is the college logo, sent inline (cid:). -->
+<body class="bg" style="margin:0;padding:0;background-color:#eef2f6;-webkit-text-size-adjust:100%;">
 <!-- The preheader is padded with zero-width non-joiners and spaces, so the inbox preview does not run on into the
-     letter's own text («Розклад ВТФК Вам поставили заміну Добрий день…»). -->
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#f3f4f6;font-size:1px;line-height:1px;"><span th:text="${mail.preheader}">Preheader</span>&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f3f4f6;">
+     letter's own text («Розклад ВТФК Нова заміна Вам поставили заміну…»). -->
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#eef2f6;font-size:1px;line-height:1px;"><span th:text="${mail.preheader}">Preheader</span>&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;&#8204;&#160;</div>
+<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#eef2f6;">
   <tr>
-    <td align="center" style="padding:24px 12px;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-             style="max-width:600px;background-color:#ffffff;border:1px solid #e5e7eb;border-radius:8px;">
+    <td class="outer" align="center" style="padding:32px 12px;">
+      <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+      <table role="presentation" class="card" width="100%" cellpadding="0" cellspacing="0" border="0"
+             style="max-width:600px;background-color:#ffffff;border:1px solid #dde3ea;border-radius:12px;">
+
+        <!-- header: the college logo and the wordmark -->
         <tr>
-          <td style="padding:20px 24px 4px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:13px;line-height:18px;font-weight:600;color:#6b7280;">Розклад ВТФК</td>
-        </tr>
-        <tr>
-          <td style="padding:4px 24px 12px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;">
-            <h1 style="margin:0;font-size:20px;line-height:28px;font-weight:700;color:#111827;" th:text="${mail.title}">Заголовок</h1>
-          </td>
-        </tr>
-        <tr th:if="${mail.greeting != null}">
-          <td style="padding:0 24px 8px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:22px;color:#111827;" th:text="${mail.greeting}">Добрий день!</td>
-        </tr>
-        <tr th:each="paragraph : ${mail.intro}">
-          <td style="padding:0 24px 8px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:22px;color:#111827;" th:text="${paragraph}">Вступ</td>
-        </tr>
-        <tr th:if="${not #lists.isEmpty(mail.details)}">
-          <td style="padding:8px 24px 8px;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-                   style="background-color:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;">
-              <!-- a narrow label column leaves a 375 px screen room for «Понеділок, 16 листопада» on one line -->
-              <tr th:each="detail : ${mail.details}">
-                <td valign="top" style="padding:6px 8px 6px 12px;width:88px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:13px;line-height:20px;color:#6b7280;" th:text="${detail.label}">Поле</td>
-                <td th:if="${not mail.obsolete}" valign="top" style="padding:6px 12px 6px 4px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:20px;font-weight:600;color:#111827;" th:text="${detail.value}">Значення</td>
-                <td th:if="${mail.obsolete}" valign="top" style="padding:6px 12px 6px 4px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:20px;color:#4b5563;" th:text="${detail.value}">Значення</td>
+          <td class="px" style="padding:28px 32px 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td valign="middle" width="32" style="width:32px;padding-right:10px;">
+                  <img class="logo" th:src="|cid:${mail.logoCid}|" src="logo.png" width="32" height="32" alt="ВТФК"
+                       style="display:block;border:0;outline:none;width:32px;height:32px;color:#2f7fbf;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:10px;font-weight:700;line-height:32px;text-align:center;">
+                </td>
+                <td valign="middle" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">
+                  <div class="t1" style="font-size:15px;line-height:20px;font-weight:700;color:#181e28;">Розклад ВТФК</div>
+                  <div class="t3" style="font-size:12px;line-height:16px;color:#656b73;">Вінницький технічний фаховий коледж</div>
+                </td>
               </tr>
             </table>
           </td>
         </tr>
-        <tr th:if="${mail.obsolete}">
-          <td style="padding:0 24px 8px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:13px;line-height:18px;color:#6b7280;">(більше не актуально)</td>
-        </tr>
-        <tr th:if="${mail.itemsTitle != null and not #lists.isEmpty(mail.items)}">
-          <td style="padding:4px 24px 4px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:22px;color:#111827;" th:text="${mail.itemsTitle}">Список</td>
-        </tr>
-        <tr th:if="${not #lists.isEmpty(mail.items)}">
-          <td style="padding:0 24px 8px;">
-            <ul style="margin:0;padding:0 0 0 20px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:20px;color:#111827;">
-              <li th:each="item : ${mail.items}" style="margin:0 0 4px;" th:text="${item}">Пункт</li>
-            </ul>
+
+        <!-- status, headline, lead -->
+        <tr>
+          <td class="px" style="padding:32px 32px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">
+            <span th:if="${mail.badge != null}" class="pill" th:classappend="${mail.tone.css}" th:text="${mail.badge}"
+                  th:style="|display:inline-block;padding:3px 10px;border:1px solid ${mail.tone.pillBorder};border-radius:999px;background-color:${mail.tone.pillBackground};color:${mail.tone.text};font-size:12px;line-height:16px;font-weight:600;|">Статус</span>
+            <h1 class="h1 t1" th:style="${mail.badge != null} ? 'margin:12px 0 0;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;font-size:26px;line-height:32px;font-weight:700;letter-spacing:-0.01em;color:#181e28;text-wrap:balance;' : 'margin:0;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;font-size:26px;line-height:32px;font-weight:700;letter-spacing:-0.01em;color:#181e28;text-wrap:balance;'"
+                style="margin:12px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:26px;line-height:32px;font-weight:700;letter-spacing:-0.01em;color:#181e28;text-wrap:balance;" th:text="${mail.title}">Заголовок</h1>
+            <p th:if="${mail.lead != null}" class="t2" style="margin:8px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:16px;line-height:24px;color:#4d555e;" th:text="${mail.lead}">Одне речення про те, що сталося.</p>
           </td>
         </tr>
-        <tr th:each="paragraph : ${mail.outro}">
-          <td style="padding:0 24px 8px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:20px;color:#374151;" th:text="${paragraph}">Що робити</td>
+
+        <!-- the lesson card: the pair big, time and date, the day track, the facts -->
+        <tr th:if="${mail.ticket != null}" th:with="t=${mail.ticket}">
+          <td class="px" style="padding:24px 32px 0;">
+            <table role="presentation" class="ticket" width="100%" cellpadding="0" cellspacing="0" border="0"
+                   th:style="|background-color:#f8fafd;border:1px solid #e2e6ea;border-left:4px solid ${t.tone.bar};border-radius:10px;|">
+              <tr>
+                <td style="padding:18px 20px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                    <tr>
+                      <td th:if="${t.numeral != null}" valign="top" width="64" style="width:64px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">
+                        <div class="fig" th:classappend="${t.tone.css}" th:text="${t.numeral}"
+                             th:style="|font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:44px;line-height:44px;font-weight:800;letter-spacing:-0.03em;color:${t.tone.text};|">2</div>
+                        <div class="t3" style="font-size:13px;line-height:18px;color:#656b73;">пара</div>
+                      </td>
+                      <!-- a one-line head next to the numeral sits on its middle, not on its top edge -->
+                      <td valign="top" th:valign="${t.numeral != null and t.subline == null} ? 'middle' : 'top'" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">
+                        <div th:unless="${t.obsolete}" class="t1" style="font-size:22px;line-height:28px;font-weight:700;color:#181e28;font-variant-numeric:tabular-nums;" th:text="${t.headline}">10:05–11:25</div>
+                        <div th:if="${t.obsolete}" class="t3" style="font-size:22px;line-height:28px;font-weight:600;color:#656b73;font-variant-numeric:tabular-nums;" th:text="${t.headline}">10:05–11:25</div>
+                        <div th:if="${t.subline != null}" class="t2" style="font-size:15px;line-height:22px;color:#4d555e;" th:text="${t.subline}">Понеділок, 7 грудня</div>
+                      </td>
+                    </tr>
+                  </table>
+                  <!-- the day track: pairs 1..8, this one marked -->
+                  <table th:if="${t.hasTrack()}" role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;">
+                    <tr>
+                      <th:block th:each="n : ${t.track()}">
+                        <td th:if="${n == t.trackPair}" width="26" height="22" align="center" th:text="${n}"
+                            th:style="|width:26px;height:22px;background-color:${t.tone.bar};border-radius:5px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:12px;line-height:22px;font-weight:700;color:${t.tone.onBar};|">2</td>
+                        <td th:unless="${n == t.trackPair}" class="cell" width="26" height="22" align="center" th:text="${n}"
+                            style="width:26px;height:22px;background-color:#eef2f6;border-radius:5px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:12px;line-height:22px;color:#656b73;">1</td>
+                        <td th:if="${n < 8}" width="4" style="width:4px;font-size:0;line-height:0;">&#8203;</td>
+                      </th:block>
+                    </tr>
+                  </table>
+                  <table th:if="${not #lists.isEmpty(t.facts)}" role="presentation" class="rule" width="100%" cellpadding="0" cellspacing="0" border="0"
+                         style="margin-top:16px;border-top:1px solid #e2e6ea;">
+                    <tr th:each="fact, row : ${t.facts}" th:with="top=${row.first} ? '12px' : '6px'">
+                      <td class="t3" valign="top" width="112" th:style="|width:112px;padding:${top} 8px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:13px;line-height:22px;color:#656b73;|"
+                          th:text="${fact.label}">Група</td>
+                      <td th:if="${t.obsolete}" class="t3" valign="top" th:style="|padding:${top} 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:22px;color:#656b73;|"
+                          th:text="${fact.value}">4КІ1</td>
+                      <!-- what a changed letter is about: bold text and a word, not link blue (it is not a link) -->
+                      <td th:if="${not t.obsolete and fact.changed}" class="t1" valign="top" th:style="|padding:${top} 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:22px;font-weight:700;color:#181e28;|"><span th:text="${fact.value}">214</span>&#160;&#160;<span class="pill tone-info" th:style="|display:inline-block;padding:0 8px;border:1px solid ${mail.changedTone.pillBorder};border-radius:999px;background-color:${mail.changedTone.pillBackground};color:${mail.changedTone.text};font-size:12px;line-height:18px;font-weight:600;vertical-align:1px;|">змінено</span></td>
+                      <td th:if="${not t.obsolete and not fact.changed}" class="t1" valign="top" th:style="|padding:${top} 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:22px;font-weight:600;color:#181e28;|"
+                          th:text="${fact.value}">4КІ1</td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+            </table>
+          </td>
         </tr>
+
+        <!-- a quiet boxed line: the reason a generation failed -->
+        <tr th:if="${mail.callout != null}">
+          <td class="px" style="padding:24px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td class="callout t1" style="padding:12px 16px;background-color:#f1f5f8;border-radius:8px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:14px;line-height:20px;color:#181e28;"
+                    th:text="${mail.callout}">Причина</td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- big numbers side by side -->
+        <tr th:if="${not #lists.isEmpty(mail.stats)}">
+          <td class="px" style="padding:24px 32px 0;">
+            <table role="presentation" class="panel" width="100%" cellpadding="0" cellspacing="0" border="0"
+                   style="background-color:#f8fafd;border:1px solid #e2e6ea;border-radius:10px;">
+              <tr>
+                <td th:each="stat : ${mail.stats}" valign="top" width="50%"
+                    style="width:50%;padding:16px 20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;">
+                  <div th:if="${stat.tone != null}" class="fig" th:classappend="${stat.tone.css}" th:text="${stat.value}"
+                       th:style="|font-size:28px;line-height:32px;font-weight:800;color:${stat.tone.text};font-variant-numeric:tabular-nums;|">0</div>
+                  <div th:if="${stat.tone == null}" class="t1" th:text="${stat.value}"
+                       style="font-size:28px;line-height:32px;font-weight:800;color:#181e28;font-variant-numeric:tabular-nums;">35</div>
+                  <div class="t3" style="margin-top:2px;font-size:13px;line-height:18px;color:#656b73;" th:text="${stat.label}">Підпис</div>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- rows: order rows and lessons with a tone rule, penalties with their count -->
+        <tr th:if="${mail.rowsTitle != null and not #lists.isEmpty(mail.rows)}">
+          <td class="px t1" style="padding:24px 32px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:22px;font-weight:600;color:#181e28;"
+              th:text="${mail.rowsTitle}">Список</td>
+        </tr>
+        <tr th:if="${not #lists.isEmpty(mail.rows)}">
+          <td class="px" th:style="${mail.rowsTitle != null} ? 'padding:8px 32px 0;' : 'padding:24px 32px 0;'" style="padding:24px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <th:block th:each="item, row : ${mail.rows}">
+                <tr th:if="${item.tone != null}">
+                  <td th:style="${row.last} ? 'padding:0;' : 'padding:0 0 8px;'" style="padding:0 0 8px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        <!-- «4КІ1, 2 пара:» is what a teacher scans for: bold, the rest regular -->
+                        <td class="row t1"
+                            th:style="|padding:10px 14px 10px 12px;background-color:#f8fafd;border-left:3px solid ${item.tone.bar};border-radius:0 8px 8px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:22px;color:#181e28;|"><strong th:if="${item.head != null}" th:text="${item.head}" style="font-weight:600;">4КІ1, 2 пара:</strong><th:block th:if="${item.head != null}"> </th:block><span th:text="${item.tail}">КМ</span></td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+                <tr th:if="${item.tone == null}">
+                  <td class="rule t1" th:text="${item.text}"
+                      th:style="${row.first} ? 'padding:10px 12px 10px 0;border-top:1px solid #e2e6ea;border-bottom:1px solid #e2e6ea;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;font-size:14px;line-height:20px;color:#181e28;' : 'padding:10px 12px 10px 0;border-bottom:1px solid #e2e6ea;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;font-size:14px;line-height:20px;color:#181e28;'">Вікна в групі</td>
+                  <td class="rule t1" align="right" th:text="${item.value}"
+                      th:style="${row.first} ? 'padding:10px 0;border-top:1px solid #e2e6ea;border-bottom:1px solid #e2e6ea;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;font-size:14px;line-height:20px;font-weight:600;color:#181e28;white-space:nowrap;font-variant-numeric:tabular-nums;' : 'padding:10px 0;border-bottom:1px solid #e2e6ea;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;font-size:14px;line-height:20px;font-weight:600;color:#181e28;white-space:nowrap;font-variant-numeric:tabular-nums;'">12 випадків</td>
+                </tr>
+              </th:block>
+            </table>
+          </td>
+        </tr>
+
+        <!-- what to do and where -->
+        <tr th:each="paragraph, row : ${mail.outro}">
+          <td class="px t2" th:text="${paragraph}"
+              th:style="${row.first} ? 'padding:20px 32px 0;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;font-size:15px;line-height:22px;color:#4d555e;' : 'padding:8px 32px 0;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Helvetica Neue\',Arial,sans-serif;font-size:15px;line-height:22px;color:#4d555e;'">Що робити</td>
+        </tr>
+
+        <!-- the one main link: a bulletproof button (the cell carries the colour for Outlook) -->
         <tr th:if="${mail.button != null}">
-          <td style="padding:12px 24px 8px;">
-            <a th:href="${mail.button.url}" th:text="${mail.button.label}"
-               style="display:inline-block;padding:10px 18px;background-color:#1d4ed8;border-radius:6px;color:#ffffff;text-decoration:none;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:20px;font-weight:600;">Відкрити</a>
+          <td class="px" style="padding:24px 32px 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td bgcolor="#0a6bb0" style="border-radius:10px;background-color:#0a6bb0;mso-padding-alt:12px 22px;">
+                  <a th:href="${mail.button.url}" th:text="${mail.button.label}"
+                     style="display:inline-block;padding:12px 22px;border-radius:10px;background-color:#0a6bb0;color:#ffffff;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:20px;font-weight:600;">Відкрити</a>
+                </td>
+              </tr>
+            </table>
           </td>
         </tr>
-        <tr th:each="link : ${mail.links}">
-          <td style="padding:4px 24px 0;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:20px;">
-            <a th:href="${link.url}" th:text="${link.label}" style="color:#1d4ed8;">Посилання</a>
+        <tr th:each="link, row : ${mail.links}" th:with="pad=${mail.button == null and row.first} ? '24px' : '12px'">
+          <!-- under the button a link sits close; without a button it is the letter's only action and keeps the rhythm -->
+          <td class="px" th:style="|padding:${pad} 32px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:22px;|"
+              style="padding:12px 32px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:22px;">
+            <a class="lnk" th:href="${link.url}" th:text="${link.label}" style="color:#0a6bb0;text-decoration:underline;">Посилання</a>
           </td>
         </tr>
         <tr>
-          <td style="padding:20px 24px 20px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:12px;line-height:18px;color:#6b7280;border-top:1px solid #e5e7eb;">
-            Цей лист надіслала система «Розклад ВТФК» автоматично.<br>
-            Налаштувати листи: <a th:href="${mail.settingsUrl}" th:text="${mail.settingsUrl}" style="color:#6b7280;">налаштування</a>
+          <td style="height:32px;font-size:0;line-height:0;">&#8203;</td>
+        </tr>
+      </table>
+
+      <!-- the footer sits outside the card, on the page background -->
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;">
+        <tr>
+          <td class="px t3" style="padding:20px 32px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:12px;line-height:18px;color:#656b73;">
+            <span th:text="${mail.footer}">Ви отримали цей лист, бо в розкладі ВТФК є ваші пари.</span>
+            Які листи приходять, можна змінити в&#160;<a class="t3" th:href="${mail.settingsUrl}" style="color:#656b73;text-decoration:underline;">налаштуваннях</a>.<br>
+            Розклад ВТФК, Вінницький технічний фаховий коледж
           </td>
         </tr>
       </table>
+      <!--[if mso]></td></tr></table><![endif]-->
     </td>
   </tr>
 </table>

@@ -1,5 +1,5 @@
-import { screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GenerationJobDto } from '@/api/types';
 import { renderWithProviders } from '@/test/render';
 import { JobHistory } from './JobHistory';
@@ -47,5 +47,34 @@ describe('історія запусків: зупинені вручну', () =>
     expect(row).toHaveTextContent(/^З конфліктами/);
     expect(row).toHaveTextContent('зупинено вручну');
     expect(row).toHaveTextContent('2 жорстк.');
+  });
+});
+
+describe('історія запусків: задача, що йде', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('показує той самий час, що й «Минуло» в панелі, а не момент останнього покращення', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-20T10:00:20Z'));
+    renderWithProviders(
+      <JobHistory
+        jobs={[
+          job('a', {
+            status: 'RUNNING',
+            finishedAt: null,
+            resultVersionId: null,
+            progress: [
+              { t: 0, hard: -5, soft: -900 },
+              { t: 12, hard: 0, soft: -300 },
+            ],
+          }),
+        ]}
+        selectedId={null}
+        onSelect={() => undefined}
+      />,
+    );
+    // число секунд — окремий елемент рядка (поруч — час старту «12:00»)
+    const time = within(screen.getByRole('button')).getByText(/^\d+\sс$/);
+    expect(time).toHaveTextContent(/^20\sс$/);
   });
 });

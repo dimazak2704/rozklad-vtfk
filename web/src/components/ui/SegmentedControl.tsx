@@ -47,6 +47,7 @@ export function SegmentedControl<V extends string = string>({
     const track = root.current;
     const indicator = thumb.current;
     if (!track || !indicator) return;
+    let frame = 0;
     const place = () => {
       const active = track.querySelector<HTMLElement>('[data-state="on"]');
       if (!active) {
@@ -56,12 +57,17 @@ export function SegmentedControl<V extends string = string>({
       indicator.style.opacity = '1';
       indicator.style.width = `${active.offsetWidth}px`;
       indicator.style.transform = `translateX(${active.offsetLeft}px)`;
+      // перше розміщення — без анімації, далі бігунок їде
+      if (!indicator.hasAttribute('data-ready') && frame === 0) {
+        frame = requestAnimationFrame(() => indicator.setAttribute('data-ready', ''));
+      }
     };
-    place();
-    // перше розміщення — без анімації, далі бігунок їде
-    const frame = requestAnimationFrame(() => indicator.setAttribute('data-ready', ''));
+    // Розміри читаємо у ResizeObserver: він кличе одразу після розкладки кадру (і вперше — щойно почав
+    // стежити), до малювання. Прямий вимір тут, у коміті, змушував браузер розкласти всю щойно вставлену
+    // сторінку посеред задачі React — на першому завантаженні це одне довге завдання замість двох коротших
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
-    observer?.observe(track);
+    if (observer) observer.observe(track);
+    else place();
     return () => {
       cancelAnimationFrame(frame);
       observer?.disconnect();

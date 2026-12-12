@@ -38,21 +38,28 @@ random_secret() {
   printf '%s' "${value:0:32}"
 }
 
-# xxxx-xxxx-xxxx from [a-z0-9]: easy to type at the defense, about 62 bits
-random_demo_password() {
+# $1 characters of [a-z0-9] with at least one letter and one digit: with the dashes around them the password
+# then has a letter, a digit and a symbol, as the password policy of auth requires
+random_alnum() {
   local value=''
-  while ((${#value} < 12)); do
+  until [[ ${#value} -ge $1 && ${value:0:$1} == *[a-z]* && ${value:0:$1} == *[0-9]* ]]; do
+    [[ ${#value} -ge $1 ]] && value=''
     value+=$(head -c 48 /dev/urandom | base64 | LC_ALL=C tr -dc 'a-z0-9')
   done
+  printf '%s' "${value:0:$1}"
+}
+
+# xxxx-xxxx-xxxx from [a-z0-9]: easy to type at the defense, about 62 bits
+random_demo_password() {
+  local value
+  value=$(random_alnum 12)
   printf '%s-%s-%s' "${value:0:4}" "${value:4:4}" "${value:8:4}"
 }
 
 # xxxx-xxxx-xxxx-xxxx from [a-z0-9]: typed once at the first sign-in, about 82 bits
 random_admin_password() {
-  local value=''
-  while ((${#value} < 16)); do
-    value+=$(head -c 48 /dev/urandom | base64 | LC_ALL=C tr -dc 'a-z0-9')
-  done
+  local value
+  value=$(random_alnum 16)
   printf '%s-%s-%s-%s' "${value:0:4}" "${value:4:4}" "${value:8:4}" "${value:12:4}"
 }
 
@@ -153,7 +160,12 @@ domain=$(ROZKLAD_ENV_FILE=$env_file env_get DOMAIN)
 email=$(ROZKLAD_ENV_FILE=$env_file env_get ACME_EMAIL)
 [[ -z $domain || $domain == *example.com ]] && todo+=("DOMAIN")
 [[ -z $email || $email == *@example.com ]] && todo+=("ACME_EMAIL")
-[[ -z $(ROZKLAD_ENV_FILE=$env_file env_get TELEGRAM_BOT_TOKEN) ]] && todo+=("TELEGRAM_BOT_TOKEN (optional)")
+# the bot is off in the coursework: its token is asked for only when TELEGRAM_ENABLED=true
+if [[ $(ROZKLAD_ENV_FILE=$env_file env_get TELEGRAM_ENABLED false) == true ]] \
+  && [[ -z $(ROZKLAD_ENV_FILE=$env_file env_get TELEGRAM_BOT_TOKEN) ]]; then
+  todo+=("TELEGRAM_BOT_TOKEN")
+fi
+[[ -z $(ROZKLAD_ENV_FILE=$env_file env_get MAIL_HOST) ]] && todo+=("MAIL_HOST and MAIL_* (letters are the push channel)")
 [[ -z $(ROZKLAD_ENV_FILE=$env_file env_get ANTHROPIC_API_KEY) ]] && todo+=("ANTHROPIC_API_KEY (optional)")
 if ((${#todo[@]})); then
   log "fill in by hand in $env_file: ${todo[*]}"

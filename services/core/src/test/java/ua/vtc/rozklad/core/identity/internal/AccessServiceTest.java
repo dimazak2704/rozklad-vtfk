@@ -33,7 +33,8 @@ class AccessServiceTest {
     };
     private final TeacherRepository teachers = mock(TeacherRepository.class);
     private final AccessService access = new AccessService(auth, teachers, mock(InviteService.class),
-            mock(AccountLinkLocks.class), Clock.fixed(Instant.parse("2026-11-20T08:00:00Z"), ZoneId.of("Europe/Kyiv")));
+            mock(AccountLinkLocks.class), new AccountEmails(auth),
+            Clock.fixed(Instant.parse("2026-11-20T08:00:00Z"), ZoneId.of("Europe/Kyiv")));
 
     @Test
     void theListAsksAuthWithoutStudentsAndShowsOnlyStaff() {

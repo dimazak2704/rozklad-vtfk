@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, buildUrl, fileNameFromDisposition, onUnauthorized } from './client';
 import { ApiError, errorMessage } from './errors';
 import { takeUnsavedChange } from '@/auth/unsavedChange';
-import { getAccessToken } from '@/auth/userManager';
+import { getAccessToken } from '@/auth/session';
 
-vi.mock('@/auth/userManager', () => ({
+vi.mock('@/auth/session', () => ({
   getAccessToken: vi.fn(() => Promise.resolve('token-123')),
 }));
 

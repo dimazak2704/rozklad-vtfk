@@ -19,9 +19,9 @@ import ua.vtc.rozklad.notification.shared.TokenBuckets.Bucket;
 
 /**
  * Limits of the e-mail channel in Redis (shared by all instances): the whole service ~2 letters/s, one address
- * ~20/hour with a burst of 5 (wait, no attempt spent), and a hard cap per address and day that turns a runaway
- * loop into FAILED letters. Keys hold a SHA-256 prefix of the address, never the address. Redis down ⇒ letters go
- * out without local limits (logged once a minute), as in Telegram.
+ * ~20/hour with a burst of 5 (wait, no attempt spent), and a hard cap of sent letters per address and day that
+ * turns a runaway loop into FAILED letters. Keys hold a SHA-256 prefix of the address, never the address. Redis
+ * down ⇒ letters go out without local limits (logged once a minute), as in Telegram.
  */
 @Component
 public class EmailRateGuard {
@@ -62,10 +62,28 @@ public class EmailRateGuard {
         }
     }
 
-    /** Counts a letter to {@code address} today (UTC); false once the daily cap is passed. */
+    /**
+     * Whether one more letter may go to {@code address} today (UTC). Only reads the counter: a failed attempt
+     * must not use up the cap, so {@link #countSent} counts the letter once it is sent. Several instances may
+     * overshoot the cap by a letter or two at most, which is fine for a guard against runaway loops.
+     */
     public boolean withinDailyCap(String address) {
-        String key = DAY_PREFIX + MailAddresses.fingerprint(address) + ":" + LocalDate.now(clock.withZone(ZoneOffset.UTC));
-        return count(key, Duration.ofDays(2)) <= properties.recipientPerDay();
+        try {
+            String value = redis.opsForValue().get(dayKey(address));
+            return value == null || Long.parseLong(value) < properties.recipientPerDay();
+        } catch (DataAccessException e) {
+            warn("counters", e);
+            return true;
+        }
+    }
+
+    /** Counts a letter sent to {@code address} today (UTC) towards the daily cap. */
+    public void countSent(String address) {
+        count(dayKey(address), Duration.ofDays(2));
+    }
+
+    private String dayKey(String address) {
+        return DAY_PREFIX + MailAddresses.fingerprint(address) + ":" + LocalDate.now(clock.withZone(ZoneOffset.UTC));
     }
 
     /** Counts a test letter of {@code accountId} in the current hour; false over the limit. */
