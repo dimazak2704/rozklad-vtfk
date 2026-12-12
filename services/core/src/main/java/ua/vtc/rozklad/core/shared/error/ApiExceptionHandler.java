@@ -61,7 +61,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
      * The one-time token of an invite or a password link ({@code /api/public/invites/{token}/…}): a bearer
      * credential that must not reach the log (nginx masks the SPA pages {@code /invite/} and {@code /password/}).
      */
-    private static final Pattern INVITE_TOKEN = Pattern.compile("(/api/public/invites/)[^/]+");
+    private static final Pattern INVITE_TOKEN = Pattern.compile("(/api/public/invites/|/api/public/ics/)[^/]+");
 
     private static final String STALE_DETAIL =
             "Запис щойно змінив інший користувач. Оновіть сторінку та повторіть дію.";
@@ -339,7 +339,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return body;
     }
 
-    /** The request path for the log, with the token of an invite or a password link masked. */
+    /** The request path for the log, with the token of an invite link or a personal calendar feed masked. */
     static String loggablePath(HttpServletRequest request) {
         return INVITE_TOKEN.matcher(request.getRequestURI()).replaceFirst("$1***");
     }

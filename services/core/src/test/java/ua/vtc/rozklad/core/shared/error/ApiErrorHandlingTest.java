@@ -232,6 +232,14 @@ class ApiErrorHandlingTest {
     }
 
     @Test
+    void theLogNeverCarriesTheTokenOfAPersonalCalendarFeed() {
+        var request = new org.springframework.mock.web.MockHttpServletRequest("GET",
+                "/api/public/ics/" + "Feed" + "y".repeat(40) + ".ics");
+
+        assertThat(ApiExceptionHandler.loggablePath(request)).isEqualTo("/api/public/ics/***");
+    }
+
+    @Test
     void undecodableQueryParameterIsAValidationErrorNamingIt() throws Exception {
         mockMvc.perform(get("/api/public/probe/undecodable"))
                 .andExpect(status().isBadRequest())
