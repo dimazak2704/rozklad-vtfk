@@ -5,17 +5,22 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
+import ua.vtc.rozklad.core.catalog.CatalogText;
 import ua.vtc.rozklad.core.catalog.GroupInfo;
 import ua.vtc.rozklad.core.contingent.RosterLayoutAdvisor.NameOrder;
 
 /**
  * Applies a {@link RosterLayout} to the real file: the student rows, split into groups. A row belongs to the group
  * of its {@link ColumnRole#GROUP} cell, otherwise to the group named in the last title row above it («Група 4КІ2»),
- * otherwise to the group the admin chose. Upper-case words are written normally («ПЕТРЕНКО» → «Петренко»).
+ * otherwise to the group the admin chose. A code that is no active group, or no group at all, still makes a section
+ * (without a group) so the admin sees which rows wait for it. Upper-case words are written normally («ПЕТРЕНКО» →
+ * «Петренко»).
  * Filled rows between the students that are not students (notes, signatures) are reported, not imported.
  */
 final class RosterExtractor {
+
+    /** The message of a filled row inside the list without a student's name (not imported, not blocking). */
+    static final String SKIPPED = "у ньому немає ПІБ студента";
 
     private RosterExtractor() {
     }
@@ -25,8 +30,15 @@ final class RosterExtractor {
                    String funding, String subgroup) {
     }
 
-    /** The students of one group, in file order. */
-    record Section(GroupInfo group, List<Student> students) {
+    /**
+     * The students of one group, in file order. {@code group == null}: the code from the file is no active group,
+     * or ({@code code == null}) no group was named or chosen.
+     */
+    record Section(String code, GroupInfo group, List<Student> students) {
+
+        String label() {
+            return group != null ? group.code() : code != null ? code : "—";
+        }
     }
 
     /** A row that was not imported; {@code blocking} rows stop the import until fixed. */
@@ -64,8 +76,7 @@ final class RosterExtractor {
         RosterWorkbook.Sheet sheet = workbook.sheets().get(layout.sheet());
         int end = layout.lastDataRow() == null ? sheet.rows().size() : Math.min(layout.lastDataRow(),
                 sheet.rows().size());
-        Map<UUID, List<Student>> byGroup = new LinkedHashMap<>();
-        Map<UUID, GroupInfo> groups = new LinkedHashMap<>();
+        Map<String, Section> sections = new LinkedHashMap<>();
         List<Issue> issues = new ArrayList<>();
         Optional<Integer> groupColumn = layout.column(ColumnRole.GROUP);
         GroupInfo titled = null;
@@ -78,36 +89,32 @@ final class RosterExtractor {
                     titled = named.get();
                 } else if (inList && !sheet.blank(r) && !LayoutDetector.isSectionRow(sheet, r, layout.headerRow(),
                         codes, layout)) {
-                    issues.add(new Issue(r, "Рядок пропущено: у ньому немає ПІБ студента.", false));
+                    issues.add(new Issue(r, SKIPPED, false));
                 }
                 continue;
             }
             GroupInfo group = titled != null ? titled : chosen;
+            String code = group == null ? null : group.code();
             if (groupColumn.isPresent() && !sheet.cell(r, groupColumn.get()).isEmpty()) {
-                String code = sheet.cell(r, groupColumn.get());
-                Optional<GroupInfo> found = codes.group(code);
-                if (found.isEmpty()) {
-                    issues.add(new Issue(r, "Групу «%s» не знайдено серед діючих груп.".formatted(code), true));
-                    continue;
-                }
-                group = found.get();
-            }
-            if (group == null) {
-                issues.add(new Issue(r, "Не вказано групу: оберіть групу для імпорту.", true));
-                continue;
+                code = sheet.cell(r, groupColumn.get());
+                group = codes.group(code).orElse(null);
             }
             Student student = student(sheet, r, layout);
             if (RosterText.isInitials(student.firstName())
                     || student.middleName() != null && RosterText.isInitials(student.middleName())) {
-                issues.add(new Issue(r, "Замість імені — ініціали: впишіть ім'я та по батькові повністю.", true));
+                issues.add(new Issue(r, "Рядок %d: замість імені — ініціали. Впишіть ім'я та по батькові повністю."
+                        .formatted(r), true));
                 continue;
             }
-            groups.putIfAbsent(group.id(), group);
-            byGroup.computeIfAbsent(group.id(), id -> new ArrayList<>()).add(student);
+            String key = group != null ? group.id().toString() : code == null ? "" : "?" + CatalogText.key(code);
+            GroupInfo sectionGroup = group;
+            String sectionCode = code;
+            sections.computeIfAbsent(key, k -> new Section(sectionCode, sectionGroup, new ArrayList<>()))
+                    .students().add(student);
         }
-        List<Section> sections = byGroup.entrySet().stream()
-                .map(entry -> new Section(groups.get(entry.getKey()), List.copyOf(entry.getValue()))).toList();
-        return new Extraction(sections, List.copyOf(issues));
+        return new Extraction(sections.values().stream()
+                .map(section -> new Section(section.code(), section.group(), List.copyOf(section.students())))
+                .toList(), List.copyOf(issues));
     }
 
     private static Student student(RosterWorkbook.Sheet sheet, int row, RosterLayout layout) {

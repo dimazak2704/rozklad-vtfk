@@ -12,22 +12,20 @@ import org.springframework.web.ErrorResponseException;
  */
 public class RosterImportException extends ErrorResponseException {
 
-    /** 422: empty file. */
-    public static final String FILE_EMPTY = "ROSTER_FILE_EMPTY";
+    /** 422: an empty file, no filled cell or no pasted rows. */
+    public static final String EMPTY = "ROSTER_EMPTY";
     /** 422: not .xlsx, .xls or .csv (ODS, DOCX, a picture, …). */
-    public static final String FILE_UNSUPPORTED = "ROSTER_FILE_UNSUPPORTED";
+    public static final String FORMAT_UNSUPPORTED = "ROSTER_FORMAT_UNSUPPORTED";
     /** 422: damaged, password-protected, a zip bomb or too large once unpacked. */
     public static final String FILE_UNREADABLE = "ROSTER_FILE_UNREADABLE";
     /** 413: more than the group-list limit. */
     public static final String FILE_TOO_LARGE = "ROSTER_FILE_TOO_LARGE";
-    /** 422: the file has no cells at all. */
-    public static final String NO_DATA = "ROSTER_NO_DATA";
-    /** 422: a layout (overrides) that does not fit the file. */
-    public static final String LAYOUT_INVALID = "ROSTER_LAYOUT_INVALID";
-    /** 404: unknown, expired or someone else's import. */
-    public static final String NOT_FOUND = "ROSTER_IMPORT_NOT_FOUND";
-    /** 409: the list or the groups changed since the dry run that was shown. */
-    public static final String STALE = "ROSTER_IMPORT_STALE";
+    /** 422: column roles or rows that contradict each other or do not fit the file. */
+    public static final String MAPPING_INVALID = "ROSTER_MAPPING_INVALID";
+    /** 404: unknown, expired, already saved or someone else's import. */
+    public static final String EXPIRED = "ROSTER_IMPORT_EXPIRED";
+    /** 409: a newer check exists, or the list or the groups changed since the check that was shown. */
+    public static final String CHANGED = "ROSTER_IMPORT_CHANGED";
     /** 422: the import still has errors; nothing was saved. */
     public static final String INVALID = "ROSTER_IMPORT_INVALID";
 
@@ -49,11 +47,11 @@ public class RosterImportException extends ErrorResponseException {
     }
 
     public static RosterImportException empty() {
-        return file(FILE_EMPTY, "Файл порожній. Оберіть файл зі списком групи.", null);
+        return file(EMPTY, "Файл порожній. Оберіть файл зі списком групи.", null);
     }
 
     public static RosterImportException unsupported(String detail) {
-        return file(FILE_UNSUPPORTED, detail, null);
+        return file(FORMAT_UNSUPPORTED, detail, null);
     }
 
     public static RosterImportException unreadable(String detail, Throwable cause) {
@@ -61,7 +59,7 @@ public class RosterImportException extends ErrorResponseException {
     }
 
     public static RosterImportException noData() {
-        return file(NO_DATA, "У файлі немає жодної заповненої клітинки.", null);
+        return file(EMPTY, "У таблиці немає жодної заповненої клітинки.", null);
     }
 
     public static RosterImportException tooLarge(long maxBytes) {
@@ -70,22 +68,29 @@ public class RosterImportException extends ErrorResponseException {
                 Map.of(), null);
     }
 
-    /** {@code errors}: field → Ukrainian message. */
+    /** {@code errors}: field → Ukrainian message; the detail joins the messages. */
     public static RosterImportException layout(Map<String, String> errors) {
-        return new RosterImportException(HttpStatus.UNPROCESSABLE_CONTENT, LAYOUT_INVALID, "roster-layout-invalid",
-                "Структура не підходить до файлу", "Перевірте ролі стовпців і номери рядків.",
+        return new RosterImportException(HttpStatus.UNPROCESSABLE_CONTENT, MAPPING_INVALID, "roster-mapping-invalid",
+                "Ролі стовпців суперечать одна одній", String.join(" ", errors.values()),
                 Map.of("errors", errors.entrySet().stream()
                         .map(error -> Map.of("field", error.getKey(), "message", error.getValue())).toList()), null);
     }
 
-    public static RosterImportException notFound() {
-        return new RosterImportException(HttpStatus.NOT_FOUND, NOT_FOUND, "roster-import-not-found",
-                "Імпорт не знайдено", "Імпорт не знайдено або він застарів. Завантажте файл ще раз.", Map.of(), null);
+    public static RosterImportException expired() {
+        return new RosterImportException(HttpStatus.NOT_FOUND, EXPIRED, "roster-import-expired",
+                "Імпорт не знайдено", "Сервер уже не пам'ятає цей файл. Завантажте його ще раз.", Map.of(), null);
     }
 
-    public static RosterImportException stale() {
-        return new RosterImportException(HttpStatus.CONFLICT, STALE, "roster-import-stale", "Дані змінилися",
-                "Після перегляду змінилися структура списку або студенти групи. Перегляньте результат ще раз.",
+    /** A newer check of the same import exists (another tab, a double click). */
+    public static RosterImportException newerCheck() {
+        return new RosterImportException(HttpStatus.CONFLICT, CHANGED, "roster-import-changed", "Перевірку оновлено",
+                "Перевірку вже оновлено в іншій вкладці. Перевірте список ще раз.", Map.of(), null);
+    }
+
+    /** What would be saved differs from the check that was shown (roles, date, group or the students changed). */
+    public static RosterImportException changed() {
+        return new RosterImportException(HttpStatus.CONFLICT, CHANGED, "roster-import-changed", "Дані змінилися",
+                "Після перевірки змінилися ролі стовпців, група, дата або студенти групи. Перевірте список ще раз.",
                 Map.of(), null);
     }
 

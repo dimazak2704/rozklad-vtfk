@@ -10,8 +10,14 @@ import java.util.Objects;
  */
 public record RosterWorkbook(Format format, List<Sheet> sheets) {
 
+    /** {@code TEXT}: rows pasted from Sheets or Excel (tab-separated). */
     public enum Format {
-        XLSX, XLS, CSV
+        XLSX, XLS, CSV, TEXT;
+
+        /** Formats with named sheets (the others have one unnamed table). */
+        public boolean hasSheets() {
+            return this == XLSX || this == XLS;
+        }
     }
 
     public RosterWorkbook {

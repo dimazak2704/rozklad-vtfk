@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -42,9 +43,25 @@ public record RosterLayout(int sheet, Integer headerRow, int firstDataRow, Integ
     }
 
     /**
-     * Problems of the layout on this workbook (field → Ukrainian message); empty when it fits: the sheet exists,
-     * rows are inside it and in order, columns are inside the sheet, unique roles appear once, the name is there
-     * (one full-name column or surname and first name) and is not mixed.
+     * Required roles nobody marked: {@code FULL_NAME} without any name column, otherwise the missing half of surname
+     * and first name. Empty when {@link #hasName()}.
+     */
+    public List<ColumnRole> missingRoles() {
+        if (hasName()) {
+            return List.of();
+        }
+        boolean last = columns.containsValue(ColumnRole.LAST_NAME);
+        boolean first = columns.containsValue(ColumnRole.FIRST_NAME);
+        if (last) {
+            return List.of(ColumnRole.FIRST_NAME);
+        }
+        return first ? List.of(ColumnRole.LAST_NAME) : List.of(ColumnRole.FULL_NAME);
+    }
+
+    /**
+     * Contradictions of the layout on this workbook (field → Ukrainian message); empty when it fits: the sheet
+     * exists, rows are inside it and in order, columns are inside the sheet, unique roles appear once, the name is
+     * not both one full-name column and separate parts. A missing name is not a contradiction ({@link #missingRoles}).
      */
     public Map<String, String> problems(RosterWorkbook workbook) {
         Map<String, String> problems = new LinkedHashMap<>();
@@ -83,9 +100,7 @@ public record RosterLayout(int sheet, Integer headerRow, int firstDataRow, Integ
         boolean split = seen.containsKey(ColumnRole.LAST_NAME) || seen.containsKey(ColumnRole.FIRST_NAME)
                 || seen.containsKey(ColumnRole.MIDDLE_NAME);
         if (full && split) {
-            problems.putIfAbsent("columns", "Оберіть або стовпець з ПІБ, або окремі стовпці прізвища та імені.");
-        } else if (!hasName()) {
-            problems.putIfAbsent("columns", "Позначте стовпець з ПІБ або стовпці з прізвищем та ім'ям.");
+            problems.putIfAbsent("columns", "ПІБ і окремі частини імені разом позначати не можна.");
         }
         return problems;
     }

@@ -36,10 +36,20 @@ final class LayoutDetector {
     private LayoutDetector() {
     }
 
-    /** The rules' result: the layout, how sure they are, the header titles and warnings. */
-    record Detection(RosterLayout layout, double confidence, List<String> warnings) {
+    /** Per-column confidence of the rules: a title the values confirm, values alone, a guessed name part. */
+    static final double HEADER_SURE = 0.95;
+    static final double HEADER_CORRECTED = 0.6;
+    static final double VALUES = 0.8;
+    static final double NAME_PART = 0.7;
+
+    /**
+     * The rules' result: the layout, how sure they are (overall and per column index; a filled column without a
+     * role is 0, an empty one 1) and warnings.
+     */
+    record Detection(RosterLayout layout, double confidence, Map<Integer, Double> columns, List<String> warnings) {
 
         Detection {
+            columns = Map.copyOf(columns);
             warnings = List.copyOf(warnings);
         }
 
@@ -70,7 +80,7 @@ final class LayoutDetector {
                         .formatted(workbook.sheets().get(i).name(), workbook.sheets().get(best).name()));
             }
         }
-        return new Detection(chosen.layout(), chosen.confidence(), warnings);
+        return new Detection(chosen.layout(), chosen.confidence(), chosen.columns(), warnings);
     }
 
     /** The rules on one sheet. */
@@ -81,6 +91,7 @@ final class LayoutDetector {
         int width = Math.min(sheet.width(), RosterWorkbookReader.MAX_COLUMNS);
         Map<Integer, ColumnRole> roles = new HashMap<>();
         Map<Integer, Stats> stats = new HashMap<>();
+        Map<Integer, Double> sure = new HashMap<>();
         NameOrder order = null;
         int unknown = 0;
         for (int c = 0; c < width; c++) {
@@ -94,10 +105,14 @@ final class LayoutDetector {
             if (hint == null && role == ColumnRole.IGNORE && column.filled > 0) {
                 unknown++;
             }
+            sure.put(c, hint != null ? (role == hint.role() ? HEADER_SURE : HEADER_CORRECTED)
+                    : role == null ? NAME_PART
+                    : role != ColumnRole.IGNORE ? VALUES
+                    : column.filled > 0 ? 0.0 : 1.0);
             roles.put(c, role);
         }
         resolveNameParts(roles, stats);
-        dropDuplicates(roles);
+        dropDuplicates(roles, sure);
         boolean full = roles.containsValue(ColumnRole.FULL_NAME);
         if (full && order == null) {
             order = valueOrder(sheet, roles, from);
@@ -105,7 +120,7 @@ final class LayoutDetector {
         RosterLayout draft = new RosterLayout(sheetIndex, headerRow, from, null, roles,
                 full ? order : NameOrder.UNKNOWN);
         if (!draft.hasName()) {
-            return new Detection(draft, 0, List.of());
+            return new Detection(draft, 0, sure, List.of());
         }
         int first = -1;
         int last = -1;
@@ -118,7 +133,7 @@ final class LayoutDetector {
             }
         }
         if (first < 0) {
-            return new Detection(draft, 0, List.of("Не знайдено жодного рядка, схожого на студента."));
+            return new Detection(draft, 0, sure, List.of("Не знайдено жодного рядка, схожого на студента."));
         }
         int filled = 0;
         for (int r = first; r <= last; r++) {
@@ -132,7 +147,7 @@ final class LayoutDetector {
             confidence /= 2;
         }
         RosterLayout layout = new RosterLayout(sheetIndex, headerRow, first, last, roles, draft.nameOrder());
-        return new Detection(layout, Math.min(1, Math.round(confidence * 100) / 100.0), List.of());
+        return new Detection(layout, Math.min(1, Math.round(confidence * 100) / 100.0), sure, List.of());
     }
 
     /** A row between students that is not one: a group title («Група 4КІ2») or the header repeated. */
@@ -216,12 +231,13 @@ final class LayoutDetector {
         }
     }
 
-    private static void dropDuplicates(Map<Integer, ColumnRole> roles) {
+    private static void dropDuplicates(Map<Integer, ColumnRole> roles, Map<Integer, Double> sure) {
         Set<ColumnRole> seen = new HashSet<>();
         roles.keySet().stream().sorted().forEach(column -> {
             ColumnRole role = roles.get(column);
             if (role.unique() && !seen.add(role)) {
                 roles.put(column, ColumnRole.IGNORE);
+                sure.put(column, 0.0);
             }
         });
     }

@@ -46,7 +46,10 @@ import org.springframework.stereotype.Component;
 @Component
 public class RosterWorkbookReader {
 
-    static final int MAX_BYTES = 5 * 1024 * 1024;
+    /** As the web checks before sending and as {@code spring.servlet.multipart.max-file-size}. */
+    static final int MAX_BYTES = 20 * 1024 * 1024;
+    /** Pasted rows (characters). */
+    static final int MAX_TEXT = 1_000_000;
     static final long MAX_ENTRY_BYTES = 8L * 1024 * 1024;
     static final long MAX_TOTAL_BYTES = 32L * 1024 * 1024;
     static final int MAX_ZIP_ENTRIES = 500;
@@ -56,6 +59,8 @@ public class RosterWorkbookReader {
     static final int MAX_CELL = 500;
     /** Filled cells in all sheets: a group list is a few hundred, the parsed file is kept in memory. */
     static final int MAX_CELLS = 60_000;
+    /** Characters in all cells together: bounds the memory of one kept import (about 4 MB). */
+    static final long MAX_CHARS = 2_000_000;
 
     /** POI-wide limits (the same for every reader in core): one package part, one record allocation. */
     static final long POI_MAX_ENTRY_BYTES = 16L * 1024 * 1024;
@@ -73,7 +78,7 @@ public class RosterWorkbookReader {
             + "у LibreOffice «Файл → Зберегти як…» і тип «Excel 2007–365».";
     static final String UNSUPPORTED = "Підтримуються лише файли Excel (.xlsx, .xls) і CSV.";
     static final String DAMAGED = "Файл пошкоджений або це не таблиця. Відкрийте його в Excel і збережіть ще раз.";
-    static final String TOO_MANY_CELLS = "У файлі забагато даних для списку групи (понад 60 000 клітинок). "
+    static final String TOO_MANY_CELLS = "У файлі забагато даних для списку групи. "
             + "Залиште в ньому лише аркуш зі списком.";
     static final String PROTECTED = "Файл захищено паролем. Збережіть його без пароля й спробуйте ще раз.";
     static final String BOMB = "Файл після розпакування завеликий або має підозрілу будову. Збережіть список "
@@ -110,12 +115,44 @@ public class RosterWorkbookReader {
         } else {
             workbook = csv(content);
         }
+        return checked(workbook);
+    }
+
+    /**
+     * Rows pasted from Sheets or Excel: tab-separated (another delimiter is guessed when there is no tab), quoted
+     * cells as Excel copies them.
+     *
+     * @throws RosterImportException 422 empty or without any filled cell, 413 over {@value #MAX_TEXT} characters
+     */
+    public RosterWorkbook readText(String text) {
+        if (text == null || text.isBlank()) {
+            throw RosterImportException.empty();
+        }
+        if (text.length() > MAX_TEXT) {
+            throw RosterImportException.tooLarge(MAX_BYTES);
+        }
+        char delimiter = text.indexOf('\t') >= 0 ? '\t' : CsvTable.delimiter(text);
+        return checked(new RosterWorkbook(RosterWorkbook.Format.TEXT, List.of(table("Вставлені рядки", text,
+                delimiter))));
+    }
+
+    private static RosterWorkbook checked(RosterWorkbook workbook) {
         if (workbook.sheets().stream().noneMatch(RosterWorkbook.Sheet::hasData)) {
             throw RosterImportException.noData();
         }
-        long cells = workbook.sheets().stream().flatMap(sheet -> sheet.rows().stream())
-                .mapToLong(row -> row.stream().filter(cell -> !cell.isEmpty()).count()).sum();
-        if (cells > MAX_CELLS) {
+        long cells = 0;
+        long chars = 0;
+        for (RosterWorkbook.Sheet sheet : workbook.sheets()) {
+            for (List<String> row : sheet.rows()) {
+                for (String cell : row) {
+                    if (!cell.isEmpty()) {
+                        cells++;
+                        chars += cell.length();
+                    }
+                }
+            }
+        }
+        if (cells > MAX_CELLS || chars > MAX_CHARS) {
             throw RosterImportException.unsupported(TOO_MANY_CELLS);
         }
         return workbook;
@@ -239,11 +276,14 @@ public class RosterWorkbookReader {
                 throw RosterImportException.unsupported(UNSUPPORTED);
             }
         }
-        List<List<String>> rows = CsvTable.parse(text, CsvTable.delimiter(text), MAX_ROWS, MAX_COLUMNS).stream()
+        return new RosterWorkbook(RosterWorkbook.Format.CSV, List.of(table("CSV", text, CsvTable.delimiter(text))));
+    }
+
+    private static RosterWorkbook.Sheet table(String name, String text, char delimiter) {
+        List<List<String>> rows = CsvTable.parse(text, delimiter, MAX_ROWS, MAX_COLUMNS).stream()
                 .map(cells -> trimEnd(cells.stream().map(RosterWorkbookReader::clean).toList()))
                 .toList();
-        return new RosterWorkbook(RosterWorkbook.Format.CSV,
-                List.of(new RosterWorkbook.Sheet("CSV", trimTrailingRows(new ArrayList<>(rows)))));
+        return new RosterWorkbook.Sheet(name, trimTrailingRows(new ArrayList<>(rows)));
     }
 
     /** UTF-8 (with or without BOM), UTF-16 with a BOM, otherwise Windows-1251 (Excel's «CSV» on Ukrainian Windows). */

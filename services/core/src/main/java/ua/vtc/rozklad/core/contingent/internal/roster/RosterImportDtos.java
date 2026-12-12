@@ -3,7 +3,6 @@ package ua.vtc.rozklad.core.contingent.internal.roster;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
@@ -14,17 +13,19 @@ import ua.vtc.rozklad.core.contingent.RosterLayoutAdvisor.NameOrder;
 import ua.vtc.rozklad.core.contingent.internal.StudentDtos.BulkResult;
 
 /**
- * Wire types of the group-list import ({@code /api/admin/students/import/**}, S-10). Row numbers are 1-based and
- * column indexes 0-based, as in the file; the dry-run rows carry the file's row number in {@code line}.
+ * Wire types of the group-list import ({@code /api/admin/students/import/**}, S-10). The contract is the one the web
+ * lane 1-6b codes against ({@code web/src/api/roster-import.ts}); fields after {@code canApply} are additive. Row
+ * numbers are 1-based and column indexes 0-based, as in the file; the dry-run rows carry the file's row number in
+ * {@code line}.
  */
 public final class RosterImportDtos {
 
     private RosterImportDtos() {
     }
 
-    /** Where the layout came from. {@code MANUAL} once the admin changed it. */
+    /** Who proposed the layout: the rules of core, the real AI or the stand's demo AI. */
     public enum MappingSource {
-        RULES, AI, DEMO, MANUAL
+        RULES, AI, DEMO
     }
 
     /** {@code LIVE | DEMO | OFF}: how the AI answers this purpose now. */
@@ -32,86 +33,107 @@ public final class RosterImportDtos {
         LIVE, DEMO, OFF
     }
 
-    /** The multipart fields of {@code POST …/import/preview} next to the {@code file} part. */
+    /** The multipart fields of {@code POST …/import/preview} next to the {@code file} or {@code text} part. */
     public record PreviewParams(UUID groupId, LocalDate enrolledOn, UUID semesterId, String orderRef) {
     }
 
-    /**
-     * The admin's corrections of the layout; a {@code null} field keeps the current value. {@code headerRow = 0}
-     * means «no header», {@code lastDataRow = 0} «to the end of the sheet». {@code columns}, when given, replace
-     * every role (a column not listed is not imported). A new {@code sheet} alone re-runs the rules on that sheet.
-     * {@code groupId} is the group for rows that name no group.
-     */
-    public record LayoutOverrides(
-            @Min(0) @Max(RosterWorkbookReader.MAX_SHEETS) Integer sheet,
-            @Min(0) @Max(RosterWorkbookReader.MAX_ROWS) Integer headerRow,
-            @Min(1) @Max(RosterWorkbookReader.MAX_ROWS) Integer firstDataRow,
-            @Min(0) @Max(RosterWorkbookReader.MAX_ROWS) Integer lastDataRow,
-            NameOrder nameOrder,
-            @Size(max = RosterWorkbookReader.MAX_COLUMNS) List<@Valid @NotNull ColumnOverride> columns,
-            UUID groupId) {
-    }
-
+    /** A column role the admin changed (relative to the server's proposal). */
     public record ColumnOverride(
             @NotNull @Min(0) @Max(RosterWorkbookReader.MAX_COLUMNS - 1) Integer index,
             @NotNull ColumnRole role) {
     }
 
-    /** Re-check the import with corrections and/or ask the AI again ({@code askAi}, e.g. after a retryable error). */
-    public record DryRunRequest(@NotNull UUID suggestionId, @Valid LayoutOverrides overrides, boolean askAi) {
-    }
-
-    /** Save the import as the last dry run showed it: {@code version} is that dry run's version. */
-    public record ApplyRequest(@NotNull UUID suggestionId, @Valid LayoutOverrides overrides,
-                               @NotBlank @Size(max = 100) String version) {
-    }
-
     /**
-     * What the import would do.
-     *
-     * @param suggestionId  the import id for dry-run and apply (kept in memory for 30 minutes)
-     * @param version       pass to apply; changes when the layout or the target groups' students change
-     * @param needsMapping  {@code true} when no name column is known: the admin assigns column roles
-     * @param bulk          one dry run per group found in the file (the paste rules of {@code /students/bulk})
-     * @param issues        rows that are not imported; blocking ones disable apply
-     * @param canApply      every group's dry run is clean, no blocking issue, at least one student
+     * {@code POST …/import/apply?dryRun=true|false}. {@code version} is the version of the last answer the admin saw:
+     * a dry run answers with the next one, a save needs the latest (409 otherwise). {@code overrides} are only the
+     * roles the admin changed; every other column keeps the server's proposal. {@code groupId} is the group for rows
+     * that name none.
+     * <p>
+     * Additive, optional: {@code sheet} (a sheet name from {@code mapping.sheets}: the rules run on that sheet),
+     * {@code headerRow} ({@code 0} = no header), {@code firstDataRow}, {@code lastDataRow} ({@code 0} = to the end),
+     * {@code nameOrder}; {@code askAi} asks the AI again in a dry run (after a retryable AI error).
      */
-    public record ImportPreview(UUID suggestionId, String version, RosterWorkbook.Format format,
-                                List<SheetDto> sheets, MappingDto mapping, MappingSource mappingSource,
-                                double confidence, boolean needsMapping, AiDto ai, List<String> warnings,
-                                List<GroupDryRun> bulk, List<IssueDto> issues, boolean canApply) {
-    }
+    public record ApplyRequest(
+            @NotNull UUID suggestionId,
+            @NotNull @Min(1) Integer version,
+            @Size(max = RosterWorkbookReader.MAX_COLUMNS) List<@Valid @NotNull ColumnOverride> overrides,
+            UUID groupId,
+            @NotNull LocalDate enrolledOn,
+            @Size(max = 100) String orderRef,
+            UUID semesterId,
+            @Size(max = 200) String sheet,
+            @Min(0) @Max(RosterWorkbookReader.MAX_ROWS) Integer headerRow,
+            @Min(1) @Max(RosterWorkbookReader.MAX_ROWS) Integer firstDataRow,
+            @Min(0) @Max(RosterWorkbookReader.MAX_ROWS) Integer lastDataRow,
+            NameOrder nameOrder,
+            boolean askAi) {
 
-    public record SheetDto(int index, String name, int rows, int columns) {
-    }
+        public ApplyRequest {
+            overrides = overrides == null ? List.of() : overrides;
+        }
 
-    public record MappingDto(int sheet, Integer headerRow, int firstDataRow, Integer lastDataRow, NameOrder nameOrder,
-                             List<ColumnDto> columns) {
-    }
-
-    /** Every column of the sheet: its header text, up to three sample values and the role. */
-    public record ColumnDto(int index, String header, List<String> samples, ColumnRole role) {
+        /** The 1-6b body: roles, group, date and order only. */
+        public ApplyRequest(UUID suggestionId, Integer version, List<ColumnOverride> overrides, UUID groupId,
+                            LocalDate enrolledOn, String orderRef) {
+            this(suggestionId, version, overrides, groupId, enrolledOn, orderRef, null, null, null, null, null, null,
+                    false);
+        }
     }
 
     /**
-     * @param asked   the AI was asked for this layout
+     * What the import would do (a dry run) or did ({@code dryRun = false}).
+     *
+     * @param suggestionId the import id for apply (kept in memory 30 minutes after its last use)
+     * @param version      pass to apply; every dry run answers with the next one
+     * @param missingRoles required roles nobody marked ({@code FULL_NAME}, or the missing half of surname + first
+     *                     name): the page asks the admin to mark the columns
+     * @param warnings     Ukrainian notes (skipped rows, columns that are not stored, blocking rows)
+     * @param bulk         one check (or save) per group found in the file
+     * @param canApply     every group was found and checks clean, no role is missing, no row blocks
+     * @param format       the file's format ({@code TEXT} for pasted rows)
+     * @param ai           how the AI took part
+     * @param issues       rows that are not imported; blocking ones disable apply
+     */
+    public record ImportPreview(UUID suggestionId, int version, boolean dryRun, MappingDto mapping,
+                                MappingSource mappingSource, double confidence, List<ColumnRole> missingRoles,
+                                List<String> warnings, List<GroupBulk> bulk, boolean canApply,
+                                RosterWorkbook.Format format, AiDto ai, List<IssueDto> issues) {
+    }
+
+    /**
+     * @param sheet  the sheet with the students; {@code null} for CSV and pasted rows
+     * @param sheets every sheet of the file ({@code []} for CSV and pasted rows)
+     */
+    public record MappingDto(String sheet, List<String> sheets, Integer headerRow, int firstDataRow,
+                             Integer lastDataRow, NameOrder nameOrder, List<ColumnDto> columns) {
+    }
+
+    /**
+     * Every column of the sheet: its header text ({@code null} without one), up to three sample values from student
+     * rows, the role and how sure the server is of it (0..1; 1 for a role the admin set).
+     */
+    public record ColumnDto(int index, String header, List<String> samples, ColumnRole role, double confidence) {
+    }
+
+    /**
+     * The check (or the save) of one group. {@code groupCode} comes from the file or is the chosen group ({@code —}
+     * when neither); {@code group == null} when no such group exists, then {@code result} is {@code null} and
+     * {@code problem} explains in Ukrainian. {@code rows} counts the student rows of the group.
+     */
+    public record GroupBulk(String groupCode, GroupRef group, int rows, BulkResult result, String problem) {
+    }
+
+    /**
+     * @param asked   the AI was asked for the current proposal
      * @param failure why it gave no usable answer ({@code null} when it did or was not asked)
      */
     public record AiDto(AiMode mode, boolean asked, AiFailureDto failure) {
     }
 
-    /** {@code retryable}: asking again a little later may succeed (dry-run with {@code askAi}). */
+    /** {@code retryable}: asking again a little later may succeed (apply with {@code dryRun} and {@code askAi}). */
     public record AiFailureDto(String code, String message, boolean retryable) {
     }
 
-    /** The dry run (or the saved result) for one group; {@code error} when the paste rules refused the request. */
-    public record GroupDryRun(GroupRef group, BulkResult result, String error) {
-    }
-
     public record IssueDto(int row, String message, boolean blocking) {
-    }
-
-    /** The saved import: one result per group. */
-    public record ImportResult(List<GroupDryRun> groups, int created, int updated, int unchanged) {
     }
 }
