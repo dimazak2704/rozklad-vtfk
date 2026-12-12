@@ -28,6 +28,7 @@ python -m unittest discover -s scripts/seed_diploma  # offline tests (no stand n
 | `steps/w1_3b_claims.py` | lane 1-3b: one open claim code for the first enrolled 4КІ1 student without a demo account (the code stays out of the log; print a fresh slip on its «Код доступу» page) |
 | `steps/w1_5a_excuses.py` | two curator excuses (довідки) in 4КІ1: a medical one for `4КІ1/02` (`student2`) and a family one for `4КІ1/03`, on school days early in the semester |
 | `steps/w1_7a_coefficients.py` | rating coefficients of the demo cohorts (specialty × course of 4КІ1, 4КІ2, 3КІ1) in the active semester: 0.4 for general disciplines, 0.6 for professional ones; rows an admin stored stay |
+| `steps/w2_5a_notes.py` | lane 2-5a: the college STUDENT label «Староста» (created once if missing) on `4КІ1/01` (`student1`) in every 4КІ1 gradebook, and one demo curator note each for `4КІ1/02` and `4КІ1/03` |
 | `fake_core.py` | in-memory core for the offline tests |
 
 ## Adding a step (later lanes)

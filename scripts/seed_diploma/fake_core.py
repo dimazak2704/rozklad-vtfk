@@ -6,7 +6,8 @@ subgroup assignment only for members; group PUT with optimistic ``version``; the
 the 409/422 cases of lane 0b-2b; lane 1-7a: rating coefficients per semester × specialty × course with a version
 per row; gradebook columns writable only from their date on; batch ops with ``opId``
 dedup, ``baseVersion: null`` conflicts and the reason required for ADMIN; lane 1-5a: curator excuses that refuse
-overlapping dates and students outside the group; wave 1f: the pair topic PUT with the row
+overlapping dates and students outside the group; lane 2-5a: the college's journal labels, group-wide student
+labels and curator notes of group members; wave 1f: the pair topic PUT with the row
 ``version``, the colour-only column PUT with the column ``version`` and the discipline default scale (stored rows
 only, pinning counted for gradebooks with grades); lane 1-1a: calendar periods of the control period (КП) kind, the
 gradebook sync that makes «КП<n>» columns for the groups of the period's courses, the read's ``controlPeriods`` and
@@ -128,6 +129,10 @@ class FakeCore:
         self.excuses: dict[str, dict] = {}
         # lane 1-7a: rating coefficients by (semester, specialty, course, discipline id)
         self.coefficients: dict[tuple[str, str, int, str], dict] = {}
+        # lane 2-5a: the college's journal labels, group-wide student labels and curator notes by id
+        self.journal_labels: dict[str, dict] = {}
+        self.group_labels: dict[str, dict] = {}
+        self.notes: dict[str, dict] = {}
 
     # ------------------------------------------------------------------ the client interface
     def account(self, key: str) -> "AccountClient":
@@ -208,6 +213,12 @@ class FakeCore:
             (("PUT", "/api/admin/assist/purposes"), self._update_assist_purposes),
             (("GET", f"/api/me/curator/groups/{uid}/excuses"), self._list_excuses),
             (("POST", f"/api/me/curator/groups/{uid}/excuses"), self._create_excuse),
+            (("GET", "/api/admin/journal/labels"), lambda query, body: list(self.journal_labels.values())),
+            (("POST", "/api/admin/journal/labels"), self._create_journal_label),
+            (("GET", f"/api/me/curator/groups/{uid}/labels"), self._list_group_labels),
+            (("POST", f"/api/me/curator/groups/{uid}/labels"), self._create_group_label),
+            (("GET", f"/api/me/curator/groups/{uid}/students/{uid}/notes"), self._list_notes),
+            (("POST", f"/api/me/curator/groups/{uid}/students/{uid}/notes"), self._create_note),
             (("GET", "/api/admin/rating/coefficients"), self._coefficients),
             (("PUT", "/api/admin/rating/coefficients"), self._update_coefficients),
         )
@@ -256,6 +267,62 @@ class FakeCore:
                   "version": 0}
         self.excuses[excuse["id"]] = excuse
         return excuse
+    # ------------------------------------------------------------------ labels and notes (lane 2-5a)
+    def _create_journal_label(self, query, body):
+        if any(label["name"].lower() == body["name"].lower() and label["target"] == body["target"]
+               for label in self.journal_labels.values()):
+            self._fail(409)
+        label = {"id": _id(), "scope": "COLLEGE", "target": body["target"], "name": body["name"],
+                 "meaning": body["meaning"], "colorToken": body.get("colorToken"),
+                 "visibleToStudent": bool(body.get("visibleToStudent")), "active": True, "position": 0,
+                 "version": 0}
+        self.journal_labels[label["id"]] = label
+        return label
+
+    def _member(self, group_id: str, student_id: str) -> Student:
+        self._group_by_id(group_id)
+        student = self._student(student_id)
+        if not any(span.group_id == group_id for span in student.spans):
+            self._fail(404)
+        return student
+
+    def _list_group_labels(self, group_id, query, body):
+        self._group_by_id(group_id)
+        return {"group": {"id": group_id}, "semester": {"id": self.semester["id"]},
+                "options": [label for label in self.journal_labels.values()
+                            if label["target"] == "STUDENT" and label["active"]],
+                "items": [label for label in self.group_labels.values() if label["groupId"] == group_id]}
+
+    def _create_group_label(self, group_id, query, body):
+        student = self._member(group_id, body["studentId"])
+        label = self.journal_labels.get(body["labelId"])
+        if label is None or label["target"] != "STUDENT" or not label["active"]:
+            self._fail(400)
+        if self.gradebooks_created and not any(g.get("groupId") == group_id for g in self.gradebooks.values()):
+            self._fail(422, "GROUP_LABEL_NO_GRADEBOOKS")
+        placed = {"id": _id(), "student": {"id": student.id}, "groupId": group_id, "labelId": label["id"],
+                  "name": label["name"], "groupWide": True, "editable": True,
+                  "validFrom": body.get("validFrom") or self.semester["startsOn"], "validTo": body.get("validTo"),
+                  "version": 0}
+        self.group_labels[placed["id"]] = placed
+        return placed
+
+    def _list_notes(self, group_id, student_id, query, body):
+        student = self._member(group_id, student_id)
+        return {"student": {"id": student.id}, "group": {"id": group_id},
+                "items": [note for note in self.notes.values()
+                          if note["groupId"] == group_id and note["studentId"] == student.id]}
+
+    def _create_note(self, group_id, student_id, query, body):
+        student = self._member(group_id, student_id)
+        text = (body.get("body") or "").strip()
+        if not text or len(text) > 2000:
+            self._fail(400)
+        note = {"id": _id(), "studentId": student.id, "groupId": group_id, "body": text,
+                "createdBy": "Адміністратор", "mine": True, "version": 0}
+        self.notes[note["id"]] = note
+        return note
+
     # ------------------------------------------------------------------ rating coefficients (lane 1-7a)
     def _cohort(self, query) -> tuple[str, str, int]:
         if query.get("semesterId") != self.semester["id"]:

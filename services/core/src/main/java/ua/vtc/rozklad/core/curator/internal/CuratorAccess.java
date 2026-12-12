@@ -167,6 +167,35 @@ class CuratorAccess {
                 .findFirst().orElseThrow(CuratorProblems::studentNotFound);
     }
 
+    /** The student has (or had) a membership in the group, at any time. One statement. */
+    boolean wasMember(UUID groupId, UUID studentId) {
+        return !entityManager.createNativeQuery("""
+                        SELECT 1 FROM student_membership m WHERE m.group_id = :groupId AND m.student_id = :studentId
+                        LIMIT 1""")
+                .setParameter("groupId", groupId)
+                .setParameter("studentId", studentId)
+                .getResultList().isEmpty();
+    }
+
+    /** The teacher linked to the caller's account; {@code null} without one. One statement. */
+    UUID teacherOf(CurrentUser user) {
+        if (user.id() == null) {
+            return null;
+        }
+        List<?> rows = entityManager.createNativeQuery("SELECT t.id FROM teacher t WHERE t.account_id = :account")
+                .setParameter("account", user.id())
+                .getResultList();
+        return rows.isEmpty() ? null : uuid(rows.getFirst());
+    }
+
+    /** Who a change is attributed to: the curator's short name, otherwise «Адміністратор». */
+    static String actorName(GroupAccess group) {
+        return group.mine() && group.curator() != null ? group.curator().shortName() : ADMIN_ACTOR;
+    }
+
+    /** The actor of an admin's change in the curator's views (as the journal's audit names an admin). */
+    static final String ADMIN_ACTOR = "Адміністратор";
+
     private static String semesterJoin(UUID semesterId) {
         return semesterId == null ? SEMESTER_ACTIVE : SEMESTER_BY_ID;
     }

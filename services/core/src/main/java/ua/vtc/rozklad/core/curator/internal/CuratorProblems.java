@@ -26,6 +26,12 @@ public final class CuratorProblems {
     public static final String IF_MATCH_REQUIRED = "IF_MATCH_REQUIRED";
     /** 409: the rule set PUT carries an older {@code version}. */
     public static final String RULES_CHANGED = "CURATOR_RULES_CHANGED";
+    /** 403: a teacher of the group (not its curator) asks for the curator's notes (DEC-22). */
+    public static final String NOTES_FORBIDDEN = "CURATOR_NOTES_FORBIDDEN";
+    /** 409: {@code If-Match} names an older version of the note. */
+    public static final String NOTE_CHANGED = "CURATOR_NOTE_CHANGED";
+    /** 409: {@code If-Match} names an older version of the group label. */
+    public static final String LABEL_CHANGED = "CURATOR_LABEL_CHANGED";
 
     private CuratorProblems() {
     }
@@ -40,6 +46,27 @@ public final class CuratorProblems {
 
     static NotFoundException excuseNotFound() {
         return new NotFoundException("Довідку не знайдено.");
+    }
+
+    static NotFoundException noteNotFound() {
+        return new NotFoundException("Нотатку не знайдено.");
+    }
+
+    static ErrorResponseException notesForbidden() {
+        ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN,
+                "Нотатки куратора бачать лише куратор групи та адміністратор.");
+        body.setType(ProblemTypes.FORBIDDEN);
+        body.setTitle("Доступ заборонено");
+        body.setProperty("code", NOTES_FORBIDDEN);
+        return new ErrorResponseException(HttpStatus.FORBIDDEN, body, null);
+    }
+
+    static ErrorResponseException noteChanged() {
+        return conflict(NOTE_CHANGED, "Нотатку щойно змінив інший користувач. Оновіть сторінку та повторіть дію.");
+    }
+
+    static ErrorResponseException labelChanged() {
+        return conflict(LABEL_CHANGED, "Мітку щойно змінив інший користувач. Оновіть сторінку та повторіть дію.");
     }
 
     static BusinessRuleException noSemester() {
@@ -69,7 +96,7 @@ public final class CuratorProblems {
 
     static ErrorResponseException ifMatchRequired() {
         ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatus.PRECONDITION_REQUIRED,
-                "Не вказано версію довідки (заголовок If-Match). Оновіть сторінку та повторіть дію.");
+                "Не вказано версію запису (заголовок If-Match). Оновіть сторінку та повторіть дію.");
         body.setType(ProblemTypes.BAD_REQUEST);
         body.setTitle("Потрібна версія запису");
         body.setProperty("code", IF_MATCH_REQUIRED);

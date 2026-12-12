@@ -264,6 +264,31 @@ public class CuratorReadService {
         return covered;
     }
 
+    /**
+     * Each student's unexcused hours in the group from the semester start to {@code asOf} and their level (two
+     * statements: the absences and the excuses; none for an empty roster). Students without absences are absent
+     * from the map: read them as {@link Standing#NONE}.
+     */
+    Map<UUID, Standing> standings(UUID groupId, SemesterRef semester, LocalDate asOf, Set<UUID> students,
+                                  CuratorRules rules) {
+        List<Counted> counted = tally(groupId, semester.startsOn(), asOf, students).counted();
+        Map<UUID, Hours> whole = AttendanceTally.byStudent(counted);
+        Map<UUID, Map<YearMonth, Hours>> monthly = AttendanceTally.byStudentAndMonth(counted);
+        Map<UUID, Standing> standings = new HashMap<>();
+        whole.forEach((student, hours) -> {
+            List<Hours> months = List.copyOf(monthly.getOrDefault(student, Map.of()).values());
+            standings.put(student, new Standing(hours, AttendanceTally.measured(rules, hours, months),
+                    AttendanceTally.level(rules, hours, months)));
+        });
+        return standings;
+    }
+
+    /** One student's absences against the rule set. */
+    record Standing(Hours hours, int measured, AbsenceLevel level) {
+
+        static final Standing NONE = new Standing(Hours.ZERO, 0, AbsenceLevel.NONE);
+    }
+
     /** The group's absences over {@code [from, asOf]} classified against the excuses of its students. */
     private Tally tally(UUID groupId, LocalDate from, LocalDate asOf, Set<UUID> students) {
         if (students.isEmpty() || asOf.isBefore(from)) {
