@@ -13,7 +13,6 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.core.calendar.CalendarQueries;
 import ua.vtc.rozklad.core.calendar.SemesterInfo;
 import ua.vtc.rozklad.core.catalog.CatalogQueries;
@@ -42,9 +41,10 @@ import ua.vtc.rozklad.core.shared.time.TimeConfig;
  *       {@code GRADEBOOKS_NOT_FOUND}. The ETag is a hash of the reads' ETags; a match skips the rendering.</li>
  * </ul>
  * Statements: the read's budget per gradebook plus the semester's title; a group adds its list and the group.
+ * The service holds no transaction of its own: each read is one, and no database connection waits while the PDF
+ * converter works.
  */
 @Service
-@Transactional(readOnly = true)
 public class GradebookExportService {
 
     private static final Pattern UNSAFE = Pattern.compile("[\\\\/:*?\"<>|\\p{Cntrl}]+");
