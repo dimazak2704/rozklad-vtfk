@@ -1,13 +1,14 @@
 package ua.vtc.rozklad.notification.preference;
 
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
 import ua.vtc.rozklad.notification.binding.ChatBindings;
 
 /**
- * Today a person has a chat only as a teacher (TEACHER binding of his teacher id). Student chats arrive with
- * {@code BindingType.STUDENT} (lane 1-4a), which adds them here and to {@link TelegramTargetPolicy}.
+ * A person's own chats: the TEACHER chat of his teacher id and the STUDENT chat of his account (one account is never
+ * both, DEC-15, so at most one of them exists).
  */
 @Component
 class BindingTelegramTargets implements TelegramTargets {
@@ -20,9 +21,11 @@ class BindingTelegramTargets implements TelegramTargets {
 
     @Override
     public List<ChatBinding> chatsOf(Addressee addressee) {
-        if (addressee.teacherId() == null) {
-            return List.of();
+        List<ChatBinding> chats = new ArrayList<>(2);
+        if (addressee.teacherId() != null) {
+            bindings.teacherChat(addressee.teacherId()).ifPresent(chats::add);
         }
-        return bindings.teacherChat(addressee.teacherId()).stream().toList();
+        bindings.studentChatOfAccount(addressee.accountId()).ifPresent(chats::add);
+        return List.copyOf(chats);
     }
 }

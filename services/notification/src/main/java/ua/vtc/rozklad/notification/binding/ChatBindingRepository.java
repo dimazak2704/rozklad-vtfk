@@ -24,6 +24,10 @@ public interface ChatBindingRepository extends JpaRepository<ChatBinding, UUID> 
 
     Optional<ChatBinding> findByTypeAndTeacherId(BindingType type, UUID teacherId);
 
+    Optional<ChatBinding> findByTypeAndStudentId(BindingType type, UUID studentId);
+
+    List<ChatBinding> findByTypeAndAccountId(BindingType type, UUID accountId);
+
     List<ChatBinding> findByTypeInAndDigestEnabledTrue(Collection<BindingType> types);
 
     @Query("select b from ChatBinding b order by b.type, b.createdAt desc")
@@ -33,6 +37,14 @@ public interface ChatBindingRepository extends JpaRepository<ChatBinding, UUID> 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from ChatBinding b where b.type = :type and b.teacherId = :teacherId and b.chatId <> :chatId")
     int deleteTeacherBindingsElsewhere(BindingType type, UUID teacherId, long chatId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from ChatBinding b where b.type = :type and b.studentId = :studentId and b.chatId <> :chatId")
+    int deleteStudentBindingsElsewhere(BindingType type, UUID studentId, long chatId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from ChatBinding b where b.chatId = :chatId and b.type = :type")
+    int deleteByChatIdAndType(long chatId, BindingType type);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from ChatBinding b where b.chatId = :chatId")

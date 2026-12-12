@@ -78,9 +78,29 @@ public class ChatBindings {
         return repository.findByChatIdAndType(chatId, type);
     }
 
+    /**
+     * The group a private chat follows: the student's own group for a student chat, otherwise the group the chat
+     * subscribed to («Моя група»).
+     */
     @Transactional(readOnly = true)
     public Optional<ChatBinding> subscription(long chatId) {
-        return find(chatId, BindingType.SUBSCRIBER);
+        return find(chatId, BindingType.STUDENT).or(() -> find(chatId, BindingType.SUBSCRIBER));
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<ChatBinding> studentBinding(long chatId) {
+        return find(chatId, BindingType.STUDENT);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<ChatBinding> studentChat(UUID studentId) {
+        return repository.findByTypeAndStudentId(BindingType.STUDENT, studentId);
+    }
+
+    /** The student chat of a sign-in account (at most one: one account is one student). */
+    @Transactional(readOnly = true)
+    public Optional<ChatBinding> studentChatOfAccount(UUID accountId) {
+        return repository.findByTypeAndAccountId(BindingType.STUDENT, accountId).stream().findFirst();
     }
 
     @Transactional(readOnly = true)
@@ -114,15 +134,26 @@ public class ChatBindings {
         return repository.findByType(BindingType.ADMIN_CHAT);
     }
 
-    /** Subscribers and group chats with the morning schedule on (one query). */
+    /**
+     * Subscribers, student chats and group chats with the morning schedule on (one query). A student chat never
+     * keeps a subscription next to it ({@link #bind}), so a chat gets one schedule.
+     */
     @Transactional(readOnly = true)
     public List<ChatBinding> digestSubscribers() {
-        return repository.findByTypeInAndDigestEnabledTrue(List.of(BindingType.SUBSCRIBER, BindingType.GROUP_CHAT));
+        return repository.findByTypeInAndDigestEnabledTrue(
+                List.of(BindingType.SUBSCRIBER, BindingType.GROUP_CHAT, BindingType.STUDENT));
     }
 
-    /** «Моя група» in a private chat: subscribe or switch the group (digest stays as chosen). */
+    /**
+     * «Моя група» in a private chat: subscribe or switch the group (digest stays as chosen).
+     *
+     * @throws IllegalStateException in a student chat: its group comes from the college's records
+     */
     @Transactional
     public ChatBinding subscribe(long chatId, PublicGroup group) {
+        if (repository.findByChatIdAndType(chatId, BindingType.STUDENT).isPresent()) {
+            throw new IllegalStateException("a student chat follows the student's own group");
+        }
         Optional<ChatBinding> existing = repository.findByChatIdAndType(chatId, BindingType.SUBSCRIBER);
         if (existing.isPresent()) {
             ChatBinding binding = existing.get();
@@ -132,10 +163,11 @@ public class ChatBindings {
         return repository.save(ChatBinding.subscriber(chatId, group.id(), group.code(), now()));
     }
 
-    /** @return false when the chat has no subscription */
+    /** @return false when the chat follows no group (neither a subscription nor a student chat) */
     @Transactional
     public boolean setDigest(long chatId, boolean enabled) {
-        Optional<ChatBinding> subscription = repository.findByChatIdAndType(chatId, BindingType.SUBSCRIBER);
+        Optional<ChatBinding> subscription = repository.findByChatIdAndType(chatId, BindingType.STUDENT)
+                .or(() -> repository.findByChatIdAndType(chatId, BindingType.SUBSCRIBER));
         subscription.ifPresent(binding -> binding.setDigestEnabled(enabled, now()));
         return subscription.isPresent();
     }
@@ -179,13 +211,19 @@ public class ChatBindings {
         return binding;
     }
 
-    /** Applies a redeemed code to a chat (replaces an existing binding of the same type). */
+    /**
+     * Applies a redeemed code to a chat (replaces an existing binding of the same type). A student chat replaces
+     * the student's previous chat and the chat's own subscription, whose morning-schedule choice it keeps.
+     */
     @Transactional
     public ChatBinding bind(BindingTarget target, ChatRef chat) {
         Instant now = now();
         if (target.type() == BindingType.TEACHER) {
             // викладач отримує запити лише в одному чаті: прив'язка нового чату прибирає старий
             repository.deleteTeacherBindingsElsewhere(BindingType.TEACHER, target.teacherId(), chat.id());
+        }
+        if (target.type() == BindingType.STUDENT) {
+            return bindStudent(target, chat, now);
         }
         Optional<ChatBinding> existing = repository.findByChatIdAndType(chat.id(), target.type());
         ChatBinding binding = switch (target.type()) {
@@ -211,10 +249,84 @@ public class ChatBindings {
                 found.rename(adminChatTitle(chat), now);
                 return found;
             }).orElseGet(() -> ChatBinding.adminChat(chat.id(), adminChatTitle(chat), now));
+            case STUDENT -> throw new IllegalStateException("student chats are bound by bindStudent");
         };
         ChatBinding saved = repository.save(binding);
         log.info("Chat {} bound as {} ({})", ChatIds.mask(chat.id()), target.type(), target.label());
         return saved;
+    }
+
+    private ChatBinding bindStudent(BindingTarget target, ChatRef chat, Instant now) {
+        // студент отримує персональні сповіщення лише в одному чаті: новий чат прибирає старий
+        repository.deleteStudentBindingsElsewhere(BindingType.STUDENT, target.studentId(), chat.id());
+        Optional<ChatBinding> subscriber = repository.findByChatIdAndType(chat.id(), BindingType.SUBSCRIBER);
+        boolean digest = subscriber.map(ChatBinding::isDigestEnabled).orElse(true);
+        if (subscriber.isPresent()) {
+            // підписник стає студентом: розклад тепер власної групи, вибір ранкової розсилки зберігаємо
+            repository.deleteByChatIdAndType(chat.id(), BindingType.SUBSCRIBER);
+        }
+        ChatBinding binding = repository.findByChatIdAndType(chat.id(), BindingType.STUDENT)
+                .map(found -> {
+                    found.reassignStudent(target.studentId(), target.accountId(), target.groupId(),
+                            target.groupCode(), now);
+                    return found;
+                })
+                .orElseGet(() -> ChatBinding.student(chat.id(), target.studentId(), target.accountId(),
+                        target.groupId(), target.groupCode(), digest, now));
+        binding.linkedBy(telegramAccount(chat), now);
+        ChatBinding saved = repository.save(binding);
+        log.info("Chat {} bound as STUDENT{}", ChatIds.mask(chat.id()), subscriber.isPresent()
+                ? " (was a subscriber)" : "");
+        return saved;
+    }
+
+    /**
+     * The send-time check found the student in another group: the chat follows the new group from now on.
+     *
+     * @return whether anything changed
+     */
+    @Transactional
+    public boolean followStudentGroup(UUID bindingId, UUID groupId, String groupCode) {
+        return repository.findById(bindingId)
+                .filter(binding -> binding.getType() == BindingType.STUDENT)
+                .filter(binding -> groupId != null && groupCode != null && !groupId.equals(binding.getGroupId()))
+                .map(binding -> {
+                    binding.retarget(groupId, groupCode, ChatBinding.studentTitle(groupCode), now());
+                    log.info("Student chat {} now follows another group", ChatIds.mask(binding.getChatId()));
+                    return true;
+                })
+                .orElse(false);
+    }
+
+    /**
+     * {@code DELETE /api/notify/bindings/me} by a student, or {@code /stop} in the student's chat.
+     *
+     * @return the chat that was unlinked, empty when the student had none
+     */
+    @Transactional
+    public Optional<ChatBinding> unlinkStudent(UUID studentId) {
+        Optional<ChatBinding> binding = repository.findByTypeAndStudentId(BindingType.STUDENT, studentId);
+        binding.ifPresent(found -> {
+            repository.delete(found);
+            log.info("Student chat {} unlinked", ChatIds.mask(found.getChatId()));
+        });
+        return binding;
+    }
+
+    /**
+     * {@code /stop} in a private chat: the chat stops getting the student's notifications and the group schedule
+     * (the student and subscriber bindings go; a teacher's chat is unlinked only in the cabinet).
+     *
+     * @return number of removed bindings
+     */
+    @Transactional
+    public int stopPrivateChat(long chatId) {
+        int removed = repository.deleteByChatIdAndType(chatId, BindingType.STUDENT)
+                + repository.deleteByChatIdAndType(chatId, BindingType.SUBSCRIBER);
+        if (removed > 0) {
+            log.info("Private chat {} stopped: {} binding(s) removed", ChatIds.mask(chatId), removed);
+        }
+        return removed;
     }
 
     /**
@@ -274,9 +386,9 @@ public class ChatBindings {
     }
 
     /**
-     * «Ім’я (@nick)» of the private chat that redeemed a teacher code, at most 100 characters; {@code null}
-     * when Telegram sent neither. Only teacher chats keep it: the cabinet shows the teacher which account
-     * is linked, so a chat he does not know stands out.
+     * «Ім’я (@nick)» of the private chat that redeemed a teacher or student code, at most 100 characters;
+     * {@code null} when Telegram sent neither. Only personal chats keep it: the cabinet shows the person which
+     * account is linked, so a chat he does not know stands out.
      */
     static String telegramAccount(ChatRef chat) {
         String name = clean(chat.title());

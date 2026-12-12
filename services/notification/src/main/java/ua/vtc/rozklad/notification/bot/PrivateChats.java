@@ -12,6 +12,7 @@ import ua.vtc.rozklad.notification.bot.menu.BotMenu;
 import ua.vtc.rozklad.notification.bot.menu.BotMenuItem;
 import ua.vtc.rozklad.notification.config.TelegramProperties;
 import ua.vtc.rozklad.notification.shared.ChatIds;
+import ua.vtc.rozklad.notification.telegram.ReplyMarkup;
 
 /**
  * Messages in a private chat: deep-link binding, commands, main keyboard buttons, the active
@@ -20,6 +21,12 @@ import ua.vtc.rozklad.notification.shared.ChatIds;
  */
 @Component
 public class PrivateChats {
+
+    static final String STOPPED = "Готово: сюди більше нічого не надходитиме. Підключити Telegram знову можна в "
+            + "профілі на сайті.";
+    static final String STOP_TEACHER = "Telegram викладача відв’язують у кабінеті на сайті: там видно й прохання "
+            + "про заміни, які сюди надходять.";
+    static final String NOTHING_TO_STOP = "Цей чат і так не отримує сповіщень.";
 
     private static final Logger log = LoggerFactory.getLogger(PrivateChats.class);
 
@@ -108,6 +115,7 @@ public class PrivateChats {
             case "mytomorrow" -> views.teacherTomorrow(chatId);
             case "absence" -> absence.start(chatId);
             case "cancel" -> replies.send(chatId, "Добре, скасовано.", menu.keyboard(chatId));
+            case "stop" -> stop(chatId);
             default -> {
                 Optional<BotMenuItem> item = visibleItem(chatId, menu.match(command));
                 if (item.isPresent()) {
@@ -142,7 +150,24 @@ public class PrivateChats {
         Optional<ChatBinding> teacher = bindings.teacherBinding(chatId);
         String groupCode = bindings.subscription(chatId).map(ChatBinding::getGroupCode).orElse(null);
         replies.send(chatId, BotTexts.greeting(groupCode, teacher.map(ChatBinding::getTitle).orElse(null)),
-                menu.keyboard(teacher.isPresent() ? BotAudience.TEACHER : BotAudience.GUEST));
+                menu.keyboard(chatId));
+    }
+
+    /**
+     * {@code /stop}: a student's or subscriber's chat stops getting anything (the bindings go). A teacher's chat is
+     * unlinked in the cabinet, where the substitution requests are also visible: a stray {@code /stop} must not
+     * silently cut a teacher off from them.
+     */
+    private void stop(long chatId) {
+        if (bindings.teacherBinding(chatId).isPresent()) {
+            replies.send(chatId, STOP_TEACHER, menu.keyboard(BotAudience.TEACHER));
+            return;
+        }
+        if (bindings.stopPrivateChat(chatId) > 0) {
+            replies.send(chatId, STOPPED, new ReplyMarkup.RemoveKeyboard());
+        } else {
+            replies.send(chatId, NOTHING_TO_STOP, menu.keyboard(chatId));
+        }
     }
 
     private boolean isTeacher(long chatId) {

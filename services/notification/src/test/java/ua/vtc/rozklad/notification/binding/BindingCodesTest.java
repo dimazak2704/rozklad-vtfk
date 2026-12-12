@@ -47,6 +47,38 @@ class BindingCodesTest {
         assertThat(BindingType.ADMIN_CHAT.fitsChat(ChatKind.GROUP)).isTrue();
         assertThat(BindingType.ADMIN_CHAT.fitsChat(ChatKind.PRIVATE)).isTrue();
         assertThat(BindingType.SUBSCRIBER.fitsChat(ChatKind.CHANNEL)).isFalse();
+        assertThat(BindingType.STUDENT.fitsChat(ChatKind.PRIVATE)).isTrue();
+        assertThat(BindingType.STUDENT.fitsChat(ChatKind.GROUP)).isFalse();
+        assertThat(BindingType.STUDENT.fitsChat(ChatKind.CHANNEL)).isFalse();
+    }
+
+    @Test
+    void onlyTeacherAndStudentChatsArePersonal() {
+        assertThat(BindingType.STUDENT.isPersonal()).isTrue();
+        assertThat(BindingType.TEACHER.isPersonal()).isTrue();
+        assertThat(BindingType.SUBSCRIBER.isPersonal()).isFalse();
+        assertThat(BindingType.ADMIN_CHAT.isPersonal()).isFalse();
+        assertThat(BindingType.GROUP_CHAT.isPersonal()).isFalse();
+        assertThat(BindingType.STUDENT.canGetDigest()).isTrue();
+    }
+
+    @Test
+    void aStudentTargetNeedsTheStudentTheAccountAndTheGroup() {
+        UUID group = UUID.randomUUID();
+        UUID student = UUID.randomUUID();
+        UUID account = UUID.randomUUID();
+        BindingTarget target = BindingTarget.student(student, account, " Ліна ", group, "4КІ1");
+        assertThat(target.label()).isEqualTo("Ліна");
+        assertThat(BindingTarget.student(student, account, null, group, "4КІ1").label()).isEqualTo("студенте");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> BindingTarget.student(student, null, "Ліна", group, "4КІ1"))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> BindingTarget.student(null, account, "Ліна", group, "4КІ1"))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> BindingTarget.student(student, account, "Ліна", null, null))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

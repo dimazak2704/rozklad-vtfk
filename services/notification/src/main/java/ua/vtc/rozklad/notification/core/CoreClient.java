@@ -1,7 +1,9 @@
 package ua.vtc.rozklad.notification.core;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import ua.vtc.rozklad.contracts.AbsenceReasonCategory;
 import ua.vtc.rozklad.contracts.AbsenceSource;
@@ -62,6 +64,27 @@ public interface CoreClient {
      * of a teacher, one account, or every account with a role. An unknown teacher or account → empty list.
      */
     List<MailRecipient> mailRecipients(MailRecipientQuery query);
+
+    /**
+     * {@code GET /api/internal/notify/students/by-account/{accountId}} (SERVICE_NOTIFICATION, diploma lane 1-3a): the
+     * contingent student linked to a sign-in account. Empty when no student is linked (404).
+     */
+    Optional<LinkedStudent> studentByAccount(UUID accountId);
+
+    /**
+     * The student behind an account, as core reports it today. {@code enrolled}: a membership span covers today
+     * ({@code groupId}/{@code groupCode} are then the current group); {@code accountActive}: core has not switched
+     * the account off (admin or the expel lifecycle). Unknown fields are ignored (additive contract).
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record LinkedStudent(UUID studentId, UUID accountId, String firstName, UUID groupId, String groupCode,
+                         boolean enrolled, boolean accountActive) {
+
+        /** May the student get personal messages (and bind a chat) now? */
+        public boolean reachable() {
+            return enrolled && accountActive && groupId != null && groupCode != null;
+        }
+    }
 
     /** Exactly one filter of {@code GET /api/internal/mail-recipients}. */
     record MailRecipientQuery(String parameter, String value) {

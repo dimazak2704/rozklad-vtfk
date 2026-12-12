@@ -246,7 +246,8 @@ public class ScheduleViews {
         rows.add(backWindow(chatId, date, previous, window).closes(previous) ? List.of(forward) : List.of(
                 InlineButton.callback("◀️ " + dayLabel(previous), CallbackData.day(type, ownerId, previous)),
                 forward));
-        if (privateChat && type == OwnerType.GROUP) {
+        // чат студента завжди стежить за власною групою — кнопку «зробити моєю» не показуємо
+        if (privateChat && type == OwnerType.GROUP && bindings.studentBinding(chatId).isEmpty()) {
             boolean following = bindings.subscription(chatId)
                     .map(subscription -> ownerId.equals(subscription.getGroupId()))
                     .orElse(false);

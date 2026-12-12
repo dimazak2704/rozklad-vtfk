@@ -25,6 +25,7 @@ import ua.vtc.rozklad.notification.binding.BindingType;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
 import ua.vtc.rozklad.notification.binding.ChatBindings;
 import ua.vtc.rozklad.notification.binding.MyTelegramBinding;
+import ua.vtc.rozklad.notification.config.Roles;
 import ua.vtc.rozklad.notification.config.TokenRoles;
 import ua.vtc.rozklad.notification.config.TelegramProperties;
 import ua.vtc.rozklad.notification.shared.ChatIds;
@@ -62,17 +63,26 @@ public class BindingController {
     }
 
     @GetMapping("/me")
-    @Operation(summary = "Чи прив’язано мій Telegram (викладач; 422 teacher-not-linked без викладача)")
+    @Operation(summary = "Чи прив’язано мій Telegram (викладач або студент; 422 teacher-not-linked / "
+            + "student-not-linked, коли обліковий запис ні з ким не пов’язаний)")
     public MyBindingDto mine(@AuthenticationPrincipal Jwt jwt) {
-        MyTelegramBinding.Status status = myBinding.of(jwt.getTokenValue());
-        return new MyBindingDto(status.teacherId(), status.teacherName(), status.binding().isPresent(),
-                status.binding().map(BindingDto::of).orElse(null), telegram.botUsername(), telegram.botLink());
+        return MyBindingDto.of(myBinding.of(self(jwt)), telegram);
+    }
+
+    @PostMapping("/me/code")
+    @Operation(summary = "Одноразовий код для мого Telegram (викладач або студент, 15 хв); чужий teacherId чи "
+            + "studentId — 403; студент поза групою чи з вимкненим обліковим записом — 422 student-not-enrolled")
+    public BindingCodeDto createMyCode(@RequestBody(required = false) MyCodeRequest request,
+                                       @AuthenticationPrincipal Jwt jwt) {
+        requireBot();
+        MyCodeRequest body = request == null ? new MyCodeRequest(null, null) : request;
+        return BindingCodeDto.of(myBinding.issueCode(self(jwt), body.teacherId(), body.studentId()));
     }
 
     @DeleteMapping("/me")
-    @Operation(summary = "Відв’язати мій Telegram (викладач; 204 і тоді, коли нічого не прив’язано)")
+    @Operation(summary = "Відв’язати мій Telegram (викладач або студент; 204 і тоді, коли нічого не прив’язано)")
     public ResponseEntity<Void> unlinkMine(@AuthenticationPrincipal Jwt jwt) {
-        myBinding.unlink(jwt.getTokenValue());
+        myBinding.unlink(self(jwt));
         return ResponseEntity.noContent().build();
     }
 
@@ -95,10 +105,30 @@ public class BindingController {
             + "викладач — лише для себе")
     public BindingCodeDto createCode(@Valid @RequestBody BindingCodeRequest request, @AuthenticationPrincipal Jwt jwt) {
         requireBot();
-        Caller caller = new Caller(jwt.getClaimAsString("preferred_username") != null
-                ? jwt.getClaimAsString("preferred_username") : jwt.getSubject(),
-                TokenRoles.of(jwt), jwt.getTokenValue());
+        Caller caller = new Caller(username(jwt), TokenRoles.of(jwt), jwt.getTokenValue());
         return BindingCodeDto.of(codeRequests.create(request.type(), request.groupId(), request.teacherId(), caller));
+    }
+
+    private static MyTelegramBinding.Self self(Jwt jwt) {
+        return new MyTelegramBinding.Self(accountId(jwt), username(jwt), TokenRoles.of(jwt).contains(Roles.STUDENT),
+                jwt.getTokenValue());
+    }
+
+    /** The token subject is the account id; {@code null} when it is not one. */
+    private static UUID accountId(Jwt jwt) {
+        try {
+            return jwt.getSubject() == null ? null : UUID.fromString(jwt.getSubject());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static String username(Jwt jwt) {
+        String username = jwt.getClaimAsString("preferred_username");
+        if (username != null) {
+            return username;
+        }
+        return jwt.getSubject() != null ? jwt.getSubject() : "unknown";
     }
 
     private void requireBot() {
@@ -112,28 +142,46 @@ public class BindingController {
     public record BindingUpdate(@NotNull(message = "Вкажіть, чи надсилати ранковий розклад.") Boolean digestEnabled) {
     }
 
+    /** {@code POST /api/notify/bindings/me/code}: optional, only checked against the caller. */
+    public record MyCodeRequest(UUID teacherId, UUID studentId) {
+    }
+
     public record BindingCodeRequest(@NotNull(message = "Оберіть тип прив’язки.") BindingType type, UUID groupId,
                                      UUID teacherId) {
     }
 
     /**
      * {@code chatId} is masked. Additive to the contract: {@code groupCode}, {@code digestEnabled} and, for a
-     * teacher chat, {@code telegramAccount} («Ім’я (@nick)» of the account that linked it; {@code null} for other
-     * chats and for teacher chats linked before it was recorded).
+     * teacher or student chat, {@code telegramAccount} («Ім’я (@nick)» of the account that linked it; {@code null}
+     * for other chats and for teacher chats linked before it was recorded); {@code studentId} for a student chat.
      */
     public record BindingDto(UUID id, BindingType type, String chatId, String title, UUID groupId, String groupCode,
-                             UUID teacherId, boolean digestEnabled, Instant createdAt, String telegramAccount) {
+                             UUID teacherId, boolean digestEnabled, Instant createdAt, String telegramAccount,
+                             UUID studentId) {
 
         static BindingDto of(ChatBinding binding) {
             return new BindingDto(binding.getId(), binding.getType(), ChatIds.mask(binding.getChatId()),
                     binding.getTitle(), binding.getGroupId(), binding.getGroupCode(), binding.getTeacherId(),
-                    binding.isDigestEnabled(), binding.getCreatedAt(), binding.getTelegramAccount());
+                    binding.isDigestEnabled(), binding.getCreatedAt(), binding.getTelegramAccount(),
+                    binding.getStudentId());
         }
     }
 
-    /** Own Telegram of the signed-in teacher; {@code binding} is {@code null} until the bot is linked. */
+    /**
+     * Own Telegram of the signed-in teacher or student; {@code binding} is {@code null} until the bot is linked.
+     * Additive for students (lane 1-4a): {@code audience} ({@code TEACHER|STUDENT}), {@code studentId},
+     * {@code studentName} (first name) and {@code groupCode}; the teacher fields are then null and the other way
+     * round.
+     */
     public record MyBindingDto(UUID teacherId, String teacherName, boolean bound, BindingDto binding,
-                               String botUsername, String botLink) {
+                               String botUsername, String botLink, BindingType audience, UUID studentId,
+                               String studentName, String groupCode) {
+
+        static MyBindingDto of(MyTelegramBinding.Status status, TelegramProperties telegram) {
+            return new MyBindingDto(status.teacherId(), status.teacherName(), status.binding().isPresent(),
+                    status.binding().map(BindingDto::of).orElse(null), telegram.botUsername(), telegram.botLink(),
+                    status.audience(), status.studentId(), status.studentName(), status.groupCode());
+        }
     }
 
     /**

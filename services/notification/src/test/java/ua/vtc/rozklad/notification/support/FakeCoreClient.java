@@ -3,6 +3,7 @@ package ua.vtc.rozklad.notification.support;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -10,6 +11,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import ua.vtc.rozklad.contracts.ChangeStatus;
 import ua.vtc.rozklad.contracts.ConfirmationDecision;
 import ua.vtc.rozklad.notification.core.CoreClient;
+import ua.vtc.rozklad.notification.core.CoreClient.LinkedStudent;
 import ua.vtc.rozklad.notification.core.CoreDtos.BellSchedule;
 import ua.vtc.rozklad.notification.core.CoreDtos.ChangeSummary;
 import ua.vtc.rozklad.notification.core.CoreDtos.CurrentUser;
@@ -50,6 +52,8 @@ public class FakeCoreClient implements CoreClient {
     private final List<MailRecipient> mailRecipients = new CopyOnWriteArrayList<>();
     private final AtomicInteger mailRecipientCalls = new AtomicInteger();
     private final AtomicInteger mailRecipientCallsInTransaction = new AtomicInteger();
+    private final java.util.Map<UUID, LinkedStudent> students = new java.util.concurrent.ConcurrentHashMap<>();
+    private final AtomicInteger studentCalls = new AtomicInteger();
     private volatile boolean unavailable;
     private volatile boolean mailRecipientsUnavailable;
     private volatile RuntimeException replyFailure;
@@ -73,6 +77,8 @@ public class FakeCoreClient implements CoreClient {
         addedTeachers.clear();
         teacherStatuses.clear();
         mailRecipients.clear();
+        students.clear();
+        studentCalls.set(0);
         mailRecipientCalls.set(0);
         mailRecipientCallsInTransaction.set(0);
         mailRecipientsUnavailable = false;
@@ -109,6 +115,27 @@ public class FakeCoreClient implements CoreClient {
     /** An account core reports in {@code GET /api/internal/mail-recipients}. */
     public void addMailRecipient(MailRecipient recipient) {
         mailRecipients.add(recipient);
+    }
+
+    /** A student core links to {@code student.accountId()} ({@code GET /api/internal/notify/students/by-account}). */
+    public void linkStudent(LinkedStudent student) {
+        students.put(student.accountId(), student);
+    }
+
+    /** The account is no longer linked to any student (core answers 404). */
+    public void unlinkStudent(UUID accountId) {
+        students.remove(accountId);
+    }
+
+    public int studentCalls() {
+        return studentCalls.get();
+    }
+
+    @Override
+    public Optional<LinkedStudent> studentByAccount(UUID accountId) {
+        studentCalls.incrementAndGet();
+        available();
+        return Optional.ofNullable(students.get(accountId));
     }
 
     /** Only the mail-recipients endpoint fails (the rest of core answers). */

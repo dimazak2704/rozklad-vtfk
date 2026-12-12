@@ -3,6 +3,7 @@ package ua.vtc.rozklad.notification.core;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.ParameterizedTypeReference;
@@ -132,6 +133,20 @@ public class RestCoreClient implements CoreClient {
                 .retrieve().body(new ParameterizedTypeReference<List<MailRecipient>>() {
                 }));
         return recipients == null ? List.of() : recipients;
+    }
+
+    @Override
+    public Optional<LinkedStudent> studentByAccount(UUID accountId) {
+        try {
+            return Optional.ofNullable(UpstreamCalls.call(CORE, "student by account", () -> serviceClient.get()
+                    .uri("/api/internal/notify/students/by-account/{accountId}", accountId)
+                    .retrieve().body(LinkedStudent.class)));
+        } catch (UpstreamRejectedException e) {
+            if (e.status() == 404) {
+                return Optional.empty();
+            }
+            throw e;
+        }
     }
 
     @Override
