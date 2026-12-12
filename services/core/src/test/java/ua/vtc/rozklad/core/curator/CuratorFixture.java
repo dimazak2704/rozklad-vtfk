@@ -109,8 +109,14 @@ public final class CuratorFixture {
         });
     }
 
-    /** A pair of the gradebook (whole group) taught by the group's curator. */
+    /** The pair of the gradebook (whole group) taught by the group's curator; made on first use. */
     public UUID lesson(UUID gradebookId, LocalDate date, int pair) {
+        List<UUID> existing = jdbc.queryForList("""
+                SELECT id FROM journal_column WHERE gradebook_id = ? AND kind = 'LESSON' AND slot_date = ?
+                  AND slot_pair = ? AND subgroup_number = 0""", UUID.class, gradebookId, date, pair);
+        if (!existing.isEmpty()) {
+            return existing.getFirst();
+        }
         return transaction.execute(status -> {
             JournalColumn column = JournalColumn.lesson(gradebookId, date, pair, 0,
                     new LessonLink(null, LessonOrigin.TEMPLATE, LessonKind.LECTURE, curator.getId(), false, null));

@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ua.vtc.rozklad.core.curator.AbsenceLevel;
 import ua.vtc.rozklad.core.curator.CuratorRuleSet;
 import ua.vtc.rozklad.core.curator.CuratorRuleSetRepository;
 import ua.vtc.rozklad.core.curator.CuratorRules;
@@ -51,6 +52,10 @@ public class CuratorRulesService {
         if (update.absenceCriticalHours() <= update.absenceWarnHours()) {
             throw new FieldValidationException(List.of(new FieldErrorDto("absenceCriticalHours",
                     "Другий поріг має бути більшим за перший.")));
+        }
+        if (update.risk().absenceLevel() == AbsenceLevel.NONE) {
+            throw new FieldValidationException(List.of(new FieldErrorDto("risk.absenceLevel",
+                    "Оберіть перший (WARN) або другий (CRITICAL) поріг.")));
         }
         CuratorRuleSet row = repository.findForUpdate(CuratorRuleSet.ID)
                 .orElseThrow(() -> new IllegalStateException("curator_rule_set has no row: V2_401 not applied"));

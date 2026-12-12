@@ -1,0 +1,13 @@
+# Security matrix rows of lane 1-5a «Curator I backend» (ROADMAP §5.3, SecurityMatrixIT).
+# Cells: 401 | 403 | pass (the security chain lets the request through; the curator check inside answers 404).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/me/curator/groups,401,403,pass,pass,403,403
+GET,/api/me/curator/groups/{groupId}/overview,401,403,pass,pass,403,403
+GET,/api/me/curator/groups/{groupId}/attendance,401,403,pass,pass,403,403
+GET,/api/me/curator/students/{studentId}/absences,401,403,pass,pass,403,403
+GET,/api/me/curator/groups/{groupId}/excuses,401,403,pass,pass,403,403
+POST,/api/me/curator/groups/{groupId}/excuses,401,403,pass,pass,403,403
+PUT,/api/me/curator/groups/{groupId}/excuses/{excuseId},401,403,pass,pass,403,403
+DELETE,/api/me/curator/groups/{groupId}/excuses/{excuseId},401,403,pass,pass,403,403
+GET,/api/admin/curator/rules,401,403,403,pass,403,403
+PUT,/api/admin/curator/rules,401,403,403,pass,403,403
