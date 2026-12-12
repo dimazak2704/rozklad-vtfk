@@ -101,6 +101,16 @@ describe('нижні вкладки', () => {
     expect(within(sheet).getByRole('link', { name: 'Відсутності' })).toBeInTheDocument();
   });
 
+  it('шторка «Ще» не входить у код старту: її немає в документі до першого дотику, а потім вона відкривається', async () => {
+    const user = userEvent.setup();
+    state.ctx = { roles: ['TEACHER'] };
+    renderWithProviders(<BottomTabBar layout="teacher" />, { route: '/me' });
+    expect(screen.queryByRole('dialog', { name: 'Ще' })).not.toBeInTheDocument();
+    expect(document.querySelector('[data-vaul-drawer]')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Ще' }));
+    expect(await screen.findByRole('dialog', { name: 'Ще' })).toBeInTheDocument();
+  });
+
   it('гість без «Вхідних»: ні крапки, ні запиту лічильника', () => {
     renderWithProviders(<BottomTabBar layout="public" />, { route: '/' });
     expect(screen.queryByTestId('tab-inbox-dot')).not.toBeInTheDocument();

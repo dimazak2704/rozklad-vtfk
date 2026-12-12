@@ -1,5 +1,5 @@
 import { Ellipsis } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { ACTIVE_ROUTES, navFor } from '@/app/routes';
 import { useNavContext } from '@/app/useNavContext';
@@ -7,8 +7,14 @@ import { cn } from '@/lib/cn';
 import { activeNavId } from './activeSection';
 import { useUnreadInbox } from './inbox-hooks';
 import { INBOX_ROUTE_IDS } from './inbox-model';
-import { MoreSheet } from './MoreSheet';
 import { buildTabs, profilePath, type TabItem, type TabLayout } from './tab-model';
+
+/**
+ * Шторка «Ще» (і бібліотека шторок vaul під нею) — окремою частиною коду: на компʼютері її не відкривають ніколи, а
+ * на телефоні — лише на дотик, тож у коді старту вона зайва (бюджет оболонки, docs/diploma/PERFORMANCE.md).
+ */
+const loadMoreSheet = () => import('./MoreSheet');
+const MoreSheet = lazy(() => loadMoreSheet().then((module) => ({ default: module.MoreSheet })));
 
 const TAB = cn(
   'group/tab flex min-w-0 flex-1 flex-col items-center justify-center gap-1 pt-1 pb-1.5 outline-none',
@@ -56,6 +62,8 @@ export function BottomTabBar({ layout }: { layout: TabLayout }) {
   const activeId = activeNavId([...primary, ...more], pathname);
   const activeMore = more.find((item) => item.id === activeId) ?? null;
   const [open, setOpen] = useState(false);
+  // змонтована з першого відкриття і далі: так шторка й закривається з анімацією
+  const [sheetMounted, setSheetMounted] = useState(false);
   // непрочитані сповіщення: крапка на вкладці, де живуть «Вхідні» (зазвичай «Ще»), і число в самій шторці
   const { unread } = useUnreadInbox();
   const inboxInMore = more.some((item) => INBOX_ROUTE_IDS.has(item.id));
@@ -89,7 +97,11 @@ export function BottomTabBar({ layout }: { layout: TabLayout }) {
               aria-haspopup="dialog"
               aria-expanded={open}
               data-active={activeMore ? '' : undefined}
-              onClick={() => setOpen(true)}
+              onPointerDown={() => void loadMoreSheet().catch(() => undefined)}
+              onClick={() => {
+                setSheetMounted(true);
+                setOpen(true);
+              }}
               className={cn(TAB, activeMore ? 'text-accent' : 'text-secondary hover-fine:text-primary')}
             >
               {activeMore ? (
@@ -105,15 +117,17 @@ export function BottomTabBar({ layout }: { layout: TabLayout }) {
           </li>
         ) : null}
       </ul>
-      {hasMore ? (
-        <MoreSheet
-          open={open}
-          onOpenChange={setOpen}
-          items={more}
-          activeId={activeId}
-          profilePath={profilePath(ACTIVE_ROUTES, ctx.roles)}
-          counts={moreCounts}
-        />
+      {hasMore && sheetMounted ? (
+        <Suspense fallback={null}>
+          <MoreSheet
+            open={open}
+            onOpenChange={setOpen}
+            items={more}
+            activeId={activeId}
+            profilePath={profilePath(ACTIVE_ROUTES, ctx.roles)}
+            counts={moreCounts}
+          />
+        </Suspense>
       ) : null}
     </nav>
   );

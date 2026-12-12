@@ -1,9 +1,8 @@
 import { Ellipsis } from 'lucide-react';
-import { useState, type ComponentType, type KeyboardEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ComponentType, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/lib/cn';
-import { ActionSheet } from './ActionSheet';
 import { IconButton } from './IconButton';
 
 /** Палець на телефоні: замість маленького меню біля «⋯» — шторка знизу з рядками 48 px. */
@@ -35,6 +34,9 @@ export interface MoreMenuProps {
 type Dropdown = ComponentType<MoreMenuProps & { defaultOpen?: boolean }>;
 
 const loadDropdown = () => import('./MoreMenuDropdown');
+/** Шторка телефона (і vaul під нею) — теж окремою частиною коду: вантажиться на перший дотик до «⋯». */
+const loadSheet = () => import('./ActionSheet');
+const ActionSheet = lazy(() => loadSheet().then((module) => ({ default: module.ActionSheet })));
 
 const PLAIN_ITEM =
   'flex min-h-11 w-full items-center gap-2.5 rounded-control px-2.5 text-start text-ui text-primary hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus disabled:text-disabled';
@@ -89,6 +91,7 @@ export function MoreMenu({ items, label = 'Ще дії', sheetTitle, align = 'en
   const visible = items.filter(Boolean);
   const sheet = useMediaQuery(ACTION_SHEET_QUERY);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetMounted, setSheetMounted] = useState(false);
   const [Menu, setMenu] = useState<Dropdown | null>(null);
   const [failed, setFailed] = useState(false);
   const [plainOpen, setPlainOpen] = useState(false);
@@ -102,9 +105,17 @@ export function MoreMenu({ items, label = 'Ще дії', sheetTitle, align = 'en
           aria-expanded={sheetOpen}
           icon={<Ellipsis aria-hidden="true" className="size-5" />}
           className={className}
-          onClick={() => setSheetOpen(true)}
+          onPointerDown={() => void loadSheet().catch(() => undefined)}
+          onClick={() => {
+            setSheetMounted(true);
+            setSheetOpen(true);
+          }}
         />
-        <ActionSheet open={sheetOpen} onOpenChange={setSheetOpen} title={sheetTitle ?? label} items={visible} />
+        {sheetMounted ? (
+          <Suspense fallback={null}>
+            <ActionSheet open={sheetOpen} onOpenChange={setSheetOpen} title={sheetTitle ?? label} items={visible} />
+          </Suspense>
+        ) : null}
       </>
     );
   }
