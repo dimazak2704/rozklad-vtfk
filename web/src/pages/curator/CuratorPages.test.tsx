@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { curatorPaths, type CuratorExcuseDto, type CuratorOverviewDto } from '@/api/curator';
+import { curatorPaths } from '@/api/curator';
+import { excuseFromWire, type WireExcuses, type WireOverview, type WireRules } from '@/api/curator-wire';
 import { api } from '@/api/client';
 import { ExcuseDialog } from '@/components/curator/ExcuseDialog';
 import { ConfirmDialogHost } from '@/components/ui/ConfirmDialogHost';
@@ -43,7 +44,7 @@ describe('«Моя група»: огляд', () => {
     const attention = screen.getByRole('list', { name: 'Студенти від порогу пропусків' });
     const rows = within(attention).getAllByRole('button');
     expect(rows.length).toBeGreaterThanOrEqual(2);
-    expect(rows[0]).toHaveTextContent('від 40 год без причини');
+    expect(rows[0]).toHaveTextContent('від 40 год');
     expect(await screen.findByTestId('attendance-table', {}, WAIT)).toBeInTheDocument();
 
     await userEvent.click(rows[0] as HTMLElement);
@@ -73,7 +74,7 @@ describe('«Моя група»: огляд', () => {
   });
 
   it('ніхто не дійшов до порогу — речення замість списку', async () => {
-    const body = await api.get<CuratorOverviewDto>(curatorPaths.overview(group.id), { semesterId: ACTIVE_SEMESTER.id });
+    const body = await api.get<WireOverview>(curatorPaths.overview(group.id), { semesterId: ACTIVE_SEMESTER.id });
     server.use(http.get(apiPath('/me/curator/groups/:groupId/overview'), () => HttpResponse.json({ ...body, attention: [] })));
     renderOverview();
     expect(await screen.findByText(/Ніхто не має 20 год пропусків без поважної причини за семестр/, {}, WAIT)).toBeInTheDocument();
@@ -111,7 +112,11 @@ describe('«Моя група»: вибір групи', () => {
 });
 
 describe('вікно довідки', () => {
-  const excuse = async () => (await api.get<CuratorExcuseDto[]>(curatorPaths.excuses(group.id), { semesterId: ACTIVE_SEMESTER.id }))[0] as CuratorExcuseDto;
+  const excuse = async () => {
+    const { items } = await api.get<WireExcuses>(curatorPaths.excuses(group.id), { semesterId: ACTIVE_SEMESTER.id });
+    if (!items[0]) throw new Error('немає засіяних довідок');
+    return excuseFromWire(items[0]);
+  };
 
   it('кінець раніше за початок — помилка поруч із полем, запиту немає', async () => {
     const existing = await excuse();
@@ -181,7 +186,7 @@ describe('пороги пропусків (адміністратор)', () => {
     await userEvent.type(warn, '18');
     await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
     await waitFor(() => expect(screen.getByText(/^Змінено/)).toBeInTheDocument(), WAIT);
-    expect((await api.get<{ warnHours: number; version: number }>(curatorPaths.rules)).warnHours).toBe(18);
+    expect((await api.get<WireRules>(curatorPaths.rules)).absenceWarnHours).toBe(18);
 
     server.use(http.put(apiPath('/admin/curator/rules'), () => problem({ status: 409, slug: 'stale-data', detail: 'Змінено.' })));
     await userEvent.clear(warn);

@@ -1,9 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useId, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { useSaveExcuse, type CuratorExcuseDto, type ExcuseKind } from '@/api/curator';
+import { useSaveExcuse, type CuratorExcuseDto, type CuratorStudent, type ExcuseKind } from '@/api/curator';
+import { EXCUSE_FIELD_ALIASES } from '@/api/curator-wire';
 import { isApiError, STALE_DATA_MESSAGE } from '@/api/errors';
-import type { IsoDate, SemesterRef, StudentRef, Uuid } from '@/api/types';
+import type { IsoDate, SemesterRef, Uuid } from '@/api/types';
 import { DateInput } from '@/components/calendar/DateInput';
 import { applyServerErrors } from '@/components/catalog/forms';
 import { FormAlert, FormDialog } from '@/components/catalog/FormParts';
@@ -16,7 +17,7 @@ export interface ExcuseDialogProps {
   groupId: Uuid;
   semester: SemesterRef;
   /** Студенти групи для вибору (нова довідка без наперед обраного студента). */
-  students: readonly StudentRef[];
+  students: readonly CuratorStudent[];
   /** Наявна довідка — режим зміни; null — нова. */
   excuse: CuratorExcuseDto | null;
   /** Нова довідка для цього студента (з картки студента): вибору студента немає. */
@@ -64,7 +65,7 @@ export function ExcuseDialog({ groupId, semester, students, excuse, studentId = 
       onOpenChange(false);
     } catch (error) {
       if (isApiError(error) && error.status === 409) setFormError(STALE_DATA_MESSAGE);
-      else setFormError(applyServerErrors(error, form.setError, FIELDS));
+      else setFormError(applyServerErrors(error, form.setError, FIELDS, EXCUSE_FIELD_ALIASES));
     }
   });
 

@@ -1,6 +1,5 @@
 import { ChevronRight } from 'lucide-react';
-import type { AbsenceHours, AttendanceRowDto, CuratorAttendanceDto } from '@/api/curator';
-import type { StudentRef } from '@/api/types';
+import type { AbsenceHours, AttendanceRowDto, CuratorAttendanceDto, CuratorStudent } from '@/api/curator';
 import { cn } from '@/lib/cn';
 import { hoursShort, levelWord } from './labels';
 import { heatStep } from './model';
@@ -21,7 +20,7 @@ function cellLabel(columnTitle: string, hours: AbsenceHours): string {
 
 interface HeatmapProps {
   data: CuratorAttendanceDto;
-  onOpenStudent: (student: StudentRef) => void;
+  onOpenStudent: (student: CuratorStudent) => void;
 }
 
 /**

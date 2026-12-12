@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
-import { useStudentAbsences, type StudentAbsencesDto } from '@/api/curator';
-import type { IsoDate, StudentRef, Uuid } from '@/api/types';
+import { useStudentAbsences, type CuratorStudent, type StudentAbsencesDto } from '@/api/curator';
+import type { IsoDate, Uuid } from '@/api/types';
 import { Button, Dialog, DialogContent, ErrorState, LoadingRegion, Skeleton } from '@/components/ui';
 import { formatShortWeekdayDate } from '@/lib/date';
 import { lineAttr } from '@/lib/discipline-color';
@@ -11,10 +11,10 @@ interface StudentAbsencesSheetProps {
   groupId: Uuid;
   semesterId: Uuid;
   /** Чиї пропуски; null — шторка закрита. */
-  student: StudentRef | null;
+  student: CuratorStudent | null;
   onClose: () => void;
   /** «Додати довідку» з цієї шторки: студент і, якщо обрано, день. */
-  onAddExcuse: (student: StudentRef, date: IsoDate | null) => void;
+  onAddExcuse: (student: CuratorStudent, date: IsoDate | null) => void;
 }
 
 const STATUS: Record<'MARK' | 'EXCUSE' | 'NONE', string> = {

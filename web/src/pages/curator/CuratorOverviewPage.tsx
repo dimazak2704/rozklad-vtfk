@@ -1,9 +1,8 @@
 import { ChevronRight } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link, useParams } from 'react-router';
-import { useCuratorAttendance, useCuratorOverview, type CuratorOverviewDto, type CuratorStudentLineDto } from '@/api/curator';
+import { useCuratorAttendance, useCuratorOverview, type CuratorOverviewDto, type CuratorStudent, type CuratorStudentLineDto } from '@/api/curator';
 import { usePublicMeta } from '@/api/meta';
-import type { StudentRef } from '@/api/types';
 import { AttendanceHeatmap } from '@/components/curator/AttendanceHeatmap';
 import { curatorPages, hoursShort, levelWord, scopeWords } from '@/components/curator/labels';
 import { OverviewFacts } from '@/components/curator/OverviewFacts';
@@ -95,7 +94,7 @@ function OverviewSkeleton() {
   );
 }
 
-function AttentionSection({ data, onOpen }: { data: CuratorOverviewDto; onOpen: (student: StudentRef) => void }) {
+function AttentionSection({ data, onOpen }: { data: CuratorOverviewDto; onOpen: (student: CuratorStudent) => void }) {
   const { thresholds } = data;
   return (
     <Section title="Потребують уваги">
@@ -114,7 +113,7 @@ function AttentionSection({ data, onOpen }: { data: CuratorOverviewDto; onOpen: 
   );
 }
 
-function AttentionRow({ line, data, onOpen }: { line: CuratorStudentLineDto; data: CuratorOverviewDto; onOpen: (student: StudentRef) => void }) {
+function AttentionRow({ line, data, onOpen }: { line: CuratorStudentLineDto; data: CuratorOverviewDto; onOpen: (student: CuratorStudent) => void }) {
   const word = levelWord(line.level, data.thresholds);
   return (
     <li className="border-b border-separator last:border-b-0">
@@ -125,15 +124,13 @@ function AttentionRow({ line, data, onOpen }: { line: CuratorStudentLineDto; dat
       >
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="text-cell font-semibold text-pretty text-primary">{line.student.fullName}</span>
-          <span className="text-caption text-secondary">
-            {line.hours.excused > 0 ? `ще ${hoursShort(line.hours.excused)} поважні` : 'поважних пропусків немає'}
-          </span>
+          <span className="text-caption text-secondary">без поважної причини {scopeWords(data.thresholds)}</span>
         </span>
         <span className="flex shrink-0 flex-col items-end">
-          <span className="figures text-heading font-semibold text-primary">{hoursShort(line.hours.unexcused)}</span>
+          <span className="figures text-heading font-semibold text-primary">{hoursShort(line.unexcusedHours)}</span>
           {word ? (
             <span data-level={line.level} className={cn('text-caption font-semibold', line.level === 'CRITICAL' ? 'text-danger' : 'text-secondary')}>
-              {word} без причини
+              {word}
             </span>
           ) : null}
         </span>

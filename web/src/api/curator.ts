@@ -11,14 +11,34 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { notify } from '@/components/ui';
 import { api } from './client';
 import { isApiError, STALE_DATA_MESSAGE } from './errors';
+import {
+  attendanceByToWire,
+  attendanceFromWire,
+  curatedGroupFromWire,
+  excuseCreateToWire,
+  excuseFromWire,
+  excuseUpdateToWire,
+  overviewFromWire,
+  rulesFromWire,
+  rulesToWire,
+  studentAbsencesFromWire,
+  type WireAttendance,
+  type WireCuratedGroup,
+  type WireExcuse,
+  type WireExcuses,
+  type WireOverview,
+  type WireRules,
+  type WireStudentAbsences,
+} from './curator-wire';
 import type { DisciplineRef, GroupRef, IsoDate, Nullable, SemesterRef, StudentRef, Uuid } from './types';
 
-// ───────────────────────── Типи (контракт з 1-5a) ─────────────────────────
+// ───────────────────────── Типи сторінок ─────────────────────────
+// Сервер віддає їх у своїй формі (`curator-wire.ts`, `CuratorDtos` у core); хуки нижче перетворюють.
 
 /** Рівень пропусків без поважної причини відносно порогів: до першого, від першого, від другого. */
 export type HoursLevel = 'OK' | 'WARN' | 'CRITICAL';
 
-/** За який проміжок рахуються пороги: увесь семестр (за замовчуванням, DEC-20) чи поточний місяць. */
+/** За який проміжок рахуються пороги: увесь семестр (за замовчуванням, DEC-20) чи найгірший місяць. */
 export type ThresholdScope = 'SEMESTER' | 'MONTH';
 
 export interface CuratorThresholds {
@@ -34,15 +54,20 @@ export interface AbsenceHours {
   unexcused: number;
 }
 
-/** `GET /api/me/curator/groups` — групи, де я куратор (адміністратор може відкрити будь-яку за id). */
+/** Студент у відповідях куратора: лише імена для показу. */
+export type CuratorStudent = Pick<StudentRef, 'id' | 'shortName' | 'fullName'>;
+
+/** `GET /api/me/curator/groups` — групи, де я куратор (адміністратор — усі активні). */
 export interface CuratedGroupDto extends GroupRef {
   studentCount: number;
+  /** Я куратор цієї групи (для адміністратора — лише свої). */
+  mine: boolean;
 }
 
-/** Студент з його годинами за проміжок порогів і рівнем. */
+/** Студент від першого порогу: години без поважної причини за проміжок порогів і рівень. */
 export interface CuratorStudentLineDto {
-  student: StudentRef;
-  hours: AbsenceHours;
+  student: CuratorStudent;
+  unexcusedHours: number;
   level: HoursLevel;
 }
 
@@ -53,15 +78,20 @@ export interface CuratorOverviewDto {
   /** Дата, на яку пораховано (сьогодні в межах семестру). */
   asOf: IsoDate;
   studentCount: number;
+  /** Студенти з пропуском сьогодні (0, коли `asOf` — не сьогодні). */
+  absentToday: number;
   thresholds: CuratorThresholds;
   /** Від початку семестру до `asOf`. */
   hours: AbsenceHours;
-  /** Поточний місяць (`YYYY-MM`). */
-  month: { month: string; hours: AbsenceHours };
+  overWarn: number;
+  overCritical: number;
+  studentsWithTwos: number;
+  /** Клітинок «на» в групі за семестр. */
+  notCertified: number;
+  /** Довідок, що діють на `asOf`. */
+  activeExcuses: number;
   /** Студенти від першого порогу, найгірші першими. */
   attention: CuratorStudentLineDto[];
-  /** Довідки семестру: скільки всього і скільки діють сьогодні. */
-  excuses: { count: number; activeToday: number };
 }
 
 export type AttendanceBy = 'month' | 'discipline';
@@ -76,18 +106,24 @@ export interface AttendanceColumnDto {
 }
 
 export interface AttendanceRowDto {
-  student: StudentRef;
-  subgroups: number[];
+  student: CuratorStudent;
+  /** У групі на `asOf`; false — вибув протягом семестру (`memberTo`). */
+  active: boolean;
+  memberTo: Nullable<IsoDate>;
   /** У порядку `columns`. */
   cells: AbsenceHours[];
+  /** За семестр. */
   hours: AbsenceHours;
+  /** Години без причини, за якими визначено рівень (семестр або найгірший місяць). */
+  measuredHours: number;
   level: HoursLevel;
 }
 
-/** `GET /api/me/curator/groups/{groupId}/attendance?semesterId&by=month|discipline`. */
+/** `GET /api/me/curator/groups/{groupId}/attendance?semesterId&by=MONTH|DISCIPLINE`. */
 export interface CuratorAttendanceDto {
   group: GroupRef;
   semester: SemesterRef;
+  asOf: IsoDate;
   by: AttendanceBy;
   thresholds: CuratorThresholds;
   columns: AttendanceColumnDto[];
@@ -101,23 +137,22 @@ export type ExcusedBy = 'MARK' | 'EXCUSE';
 
 export interface StudentAbsenceItemDto {
   date: IsoDate;
-  pair: Nullable<number>;
+  pair: number;
   discipline: Nullable<DisciplineRef>;
-  /** Код позначки журналу: «н», «нб». */
-  mark: string;
   hours: number;
   excusedBy: Nullable<ExcusedBy>;
   excuseId: Nullable<Uuid>;
 }
 
-/** `GET /api/me/curator/groups/{groupId}/students/{studentId}/absences?semesterId` — найновіші першими. */
+/** `GET /api/me/curator/students/{studentId}/absences?semesterId` — найновіші першими. */
 export interface StudentAbsencesDto {
-  student: StudentRef;
+  student: CuratorStudent;
   group: GroupRef;
-  semesterId: Uuid;
   hours: AbsenceHours;
+  measuredHours: number;
   level: HoursLevel;
   items: StudentAbsenceItemDto[];
+  excuses: CuratorExcuseDto[];
 }
 
 export type ExcuseKind = 'MEDICAL' | 'FAMILY' | 'OFFICIAL' | 'OTHER';
@@ -126,11 +161,13 @@ export type ExcuseKind = 'MEDICAL' | 'FAMILY' | 'OFFICIAL' | 'OTHER';
 export interface CuratorExcuseDto {
   id: Uuid;
   groupId: Uuid;
-  student: StudentRef;
+  student: CuratorStudent;
   dateFrom: IsoDate;
   dateTo: IsoDate;
   kind: ExcuseKind;
   note: Nullable<string>;
+  /** Довідку внесли в цій групі: змінити її може лише куратор цієї групи й адміністратор. */
+  editable: boolean;
   /** Скільки годин пропусків ця довідка зробила поважними. */
   hoursCovered: number;
   createdAt: string;
@@ -149,12 +186,14 @@ export interface ExcuseRequest {
 
 export type ExcuseUpdate = Omit<ExcuseRequest, 'studentId'>;
 
-/** Параметри ризиків для «Моєї групи» (їх читає 2-5a); тут лише зберігаються. */
+/** Параметри ризиків (їх читає 2-5a); сторінка змінює середній бал і кількість двійок, решту зберігає як є. */
 export interface CuratorRiskParams {
-  /** Середній бал нижче — ризик. */
+  twosMin: number;
+  notCertifiedMin: number;
+  /** Середній бал нижче (5-бальна шкала після перерахунку) — ризик. */
   averageBelow: number;
-  /** Стільки незадовільних оцінок і більше — ризик. */
-  failingGradesAtLeast: number;
+  absenceLevel: 'WARN' | 'CRITICAL';
+  debtsMin: number;
 }
 
 /** `GET/PUT /api/admin/curator/rules` — один рядок правил з версією. */
@@ -175,7 +214,7 @@ export const curatorPaths = {
   groups: '/me/curator/groups',
   overview: (groupId: Uuid) => `${groupPath(groupId)}/overview`,
   attendance: (groupId: Uuid) => `${groupPath(groupId)}/attendance`,
-  studentAbsences: (groupId: Uuid, studentId: Uuid) => `${groupPath(groupId)}/students/${encodeURIComponent(studentId)}/absences`,
+  studentAbsences: (studentId: Uuid) => `/me/curator/students/${encodeURIComponent(studentId)}/absences`,
   excuses: (groupId: Uuid) => `${groupPath(groupId)}/excuses`,
   excuse: (groupId: Uuid, id: Uuid) => `${groupPath(groupId)}/excuses/${encodeURIComponent(id)}`,
   rules: '/admin/curator/rules',
@@ -202,7 +241,7 @@ export const ifMatch = (version: number) => ({ 'If-Match': `"${version}"` });
 export function useCuratedGroups() {
   return useQuery({
     queryKey: curatorKeys.groups(),
-    queryFn: ({ signal }) => api.get<CuratedGroupDto[]>(curatorPaths.groups, undefined, { signal }),
+    queryFn: ({ signal }) => api.get<WireCuratedGroup[]>(curatorPaths.groups, undefined, { signal }).then((list) => list.map(curatedGroupFromWire)),
     staleTime: 5 * 60_000,
   });
 }
@@ -210,7 +249,7 @@ export function useCuratedGroups() {
 export function useCuratorOverview(groupId: Uuid | undefined, semesterId: Uuid | undefined) {
   return useQuery({
     queryKey: curatorKeys.overview(groupId ?? '', semesterId ?? ''),
-    queryFn: ({ signal }) => api.get<CuratorOverviewDto>(curatorPaths.overview(groupId as Uuid), { semesterId }, { signal }),
+    queryFn: ({ signal }) => api.get<WireOverview>(curatorPaths.overview(groupId as Uuid), { semesterId }, { signal }).then(overviewFromWire),
     enabled: Boolean(groupId && semesterId),
   });
 }
@@ -218,7 +257,10 @@ export function useCuratorOverview(groupId: Uuid | undefined, semesterId: Uuid |
 export function useCuratorAttendance(groupId: Uuid | undefined, semesterId: Uuid | undefined, by: AttendanceBy) {
   return useQuery({
     queryKey: curatorKeys.attendance(groupId ?? '', semesterId ?? '', by),
-    queryFn: ({ signal }) => api.get<CuratorAttendanceDto>(curatorPaths.attendance(groupId as Uuid), { semesterId, by }, { signal }),
+    queryFn: async ({ signal }): Promise<CuratorAttendanceDto> =>
+      attendanceFromWire(
+        await api.get<WireAttendance>(curatorPaths.attendance(groupId as Uuid), { semesterId, by: attendanceByToWire(by) }, { signal }),
+      ),
     enabled: Boolean(groupId && semesterId),
     // перемикач «за місяцями / за дисциплінами» не блимає порожньою сторінкою
     placeholderData: keepPreviousData,
@@ -229,7 +271,7 @@ export function useStudentAbsences(groupId: Uuid | undefined, studentId: Uuid | 
   return useQuery({
     queryKey: curatorKeys.studentAbsences(groupId ?? '', studentId ?? '', semesterId ?? ''),
     queryFn: ({ signal }) =>
-      api.get<StudentAbsencesDto>(curatorPaths.studentAbsences(groupId as Uuid, studentId as Uuid), { semesterId }, { signal }),
+      api.get<WireStudentAbsences>(curatorPaths.studentAbsences(studentId as Uuid), { semesterId }, { signal }).then(studentAbsencesFromWire),
     enabled: Boolean(groupId && studentId && semesterId),
   });
 }
@@ -237,7 +279,7 @@ export function useStudentAbsences(groupId: Uuid | undefined, studentId: Uuid | 
 export function useCuratorExcuses(groupId: Uuid | undefined, semesterId: Uuid | undefined) {
   return useQuery({
     queryKey: curatorKeys.excuses(groupId ?? '', semesterId ?? ''),
-    queryFn: ({ signal }) => api.get<CuratorExcuseDto[]>(curatorPaths.excuses(groupId as Uuid), { semesterId }, { signal }),
+    queryFn: ({ signal }) => api.get<WireExcuses>(curatorPaths.excuses(groupId as Uuid), { semesterId }, { signal }).then((dto) => dto.items.map(excuseFromWire)),
     enabled: Boolean(groupId && semesterId),
   });
 }
@@ -253,10 +295,11 @@ export type SaveExcuseVariables = { id?: undefined; body: ExcuseRequest } | { id
 export function useSaveExcuse(groupId: Uuid) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (variables: SaveExcuseVariables) =>
-      variables.id
-        ? api.put<CuratorExcuseDto>(curatorPaths.excuse(groupId, variables.id), variables.body, { headers: ifMatch(variables.version) })
-        : api.post<CuratorExcuseDto>(curatorPaths.excuses(groupId), variables.body),
+    mutationFn: async (variables: SaveExcuseVariables): Promise<CuratorExcuseDto> => {
+      if (variables.id === undefined) return excuseFromWire(await api.post<WireExcuse>(curatorPaths.excuses(groupId), excuseCreateToWire(variables.body)));
+      const path = curatorPaths.excuse(groupId, variables.id);
+      return excuseFromWire(await api.put<WireExcuse>(path, excuseUpdateToWire(variables.body), { headers: ifMatch(variables.version) }));
+    },
     onSettled: () => queryClient.invalidateQueries({ queryKey: curatorKeys.group(groupId) }),
   });
 }
@@ -281,7 +324,7 @@ export function useDeleteExcuse(groupId: Uuid) {
 export function useCuratorRules() {
   return useQuery({
     queryKey: curatorKeys.rules(),
-    queryFn: ({ signal }) => api.get<CuratorRuleSetDto>(curatorPaths.rules, undefined, { signal }),
+    queryFn: ({ signal }) => api.get<WireRules>(curatorPaths.rules, undefined, { signal }).then(rulesFromWire),
   });
 }
 
@@ -289,7 +332,7 @@ export function useCuratorRules() {
 export function useSaveCuratorRules() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: CuratorRuleSetRequest) => api.put<CuratorRuleSetDto>(curatorPaths.rules, body),
+    mutationFn: (body: CuratorRuleSetRequest) => api.put<WireRules>(curatorPaths.rules, rulesToWire(body)).then(rulesFromWire),
     onSuccess: (saved) => {
       queryClient.setQueryData(curatorKeys.rules(), saved);
       void queryClient.invalidateQueries({ queryKey: ['curator', 'group'] });

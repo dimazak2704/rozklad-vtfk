@@ -3,10 +3,10 @@ import { compareByRisk, hoursLevel, type CuratorOverviewDto, type CuratorStudent
 import { hoursSentence, levelWord } from './labels';
 import { factsOf, groupByDay, heatStep } from './model';
 
-const student = (lastName: string) => ({ id: lastName, lastName, firstName: 'Іван', middleName: null, fullName: `${lastName} Іван`, shortName: `${lastName} І.` });
-const line = (lastName: string, unexcused: number, level: CuratorStudentLineDto['level']): CuratorStudentLineDto => ({
+const student = (lastName: string) => ({ id: lastName, fullName: `${lastName} Іван`, shortName: `${lastName} І.` });
+const line = (lastName: string, unexcusedHours: number, level: CuratorStudentLineDto['level']): CuratorStudentLineDto => ({
   student: student(lastName),
-  hours: { total: unexcused, excused: 0, unexcused },
+  unexcusedHours,
   level,
 });
 
@@ -16,11 +16,15 @@ function overview(patch: Partial<CuratorOverviewDto> = {}): CuratorOverviewDto {
     semester: { id: 's', name: 'I семестр', startsOn: '2026-09-01', endsOn: '2026-12-30' },
     asOf: '2026-11-19',
     studentCount: 25,
+    absentToday: 0,
     thresholds: { warnHours: 20, criticalHours: 40, scope: 'SEMESTER' },
     hours: { total: 0, excused: 0, unexcused: 0 },
-    month: { month: '2026-11', hours: { total: 0, excused: 0, unexcused: 0 } },
+    overWarn: 0,
+    overCritical: 0,
+    studentsWithTwos: 0,
+    notCertified: 0,
+    activeExcuses: 0,
     attention: [],
-    excuses: { count: 0, activeToday: 0 },
     ...patch,
   };
 }
@@ -38,7 +42,7 @@ describe('пороги пропусків', () => {
 
   it('найгірші першими: рівень, години, прізвище', () => {
     const sorted = [line('Бондар', 22, 'WARN'), line('Ткач', 44, 'CRITICAL'), line('Антонюк', 22, 'WARN'), line('Гнатюк', 30, 'WARN')].sort(compareByRisk);
-    expect(sorted.map((l) => l.student.lastName)).toEqual(['Ткач', 'Гнатюк', 'Антонюк', 'Бондар']);
+    expect(sorted.map((l) => l.student.fullName.split(' ')[0])).toEqual(['Ткач', 'Гнатюк', 'Антонюк', 'Бондар']);
   });
 
   it('насиченість клітинки: порожньо, пара, кілька пар, тиждень', () => {
@@ -50,27 +54,29 @@ describe('факти огляду', () => {
   it('нулі сказано словами, без цифри 0', () => {
     const facts = factsOf(overview());
     expect(facts.every((fact) => fact.figure === null)).toBe(true);
-    expect(facts.map((fact) => fact.noun)).toEqual(['Пропусків ще немає', 'Ніхто не дійшов до порогу', 'За листопад без прогулів', 'Довідок ще немає']);
+    expect(facts.map((fact) => fact.noun)).toEqual(['Пропусків ще немає', 'Ніхто не дійшов до порогу', 'Сьогодні всі на парах', 'Сьогодні жодна довідка не діє']);
   });
 
   it('числа з іменниками; червоним лише коли хтось перейшов другий поріг', () => {
     const facts = factsOf(
       overview({
         hours: { total: 270, excused: 74, unexcused: 196 },
-        month: { month: '2026-11', hours: { total: 70, excused: 6, unexcused: 64 } },
+        absentToday: 3,
+        overWarn: 2,
+        overCritical: 1,
         attention: [line('Ткач', 44, 'CRITICAL'), line('Бондар', 22, 'WARN')],
-        excuses: { count: 2, activeToday: 1 },
+        activeExcuses: 2,
       }),
     );
     expect(facts.map((f) => [f.figure, f.noun])).toEqual([
       ['196', 'годин без причини'],
       ['2', 'студенти від 20 год'],
-      ['64', 'години за листопад'],
+      ['3', 'студенти відсутні'],
       ['2', 'довідки'],
     ]);
     expect(facts[1]?.tone).toBe('danger');
     expect(facts[1]?.caption).toBe('З них 1 — від 40 год за семестр.');
-    expect(factsOf(overview({ attention: [line('Бондар', 22, 'WARN')] }))[1]?.tone).toBeUndefined();
+    expect(factsOf(overview({ overWarn: 1, attention: [line('Бондар', 22, 'WARN')] }))[1]?.tone).toBeUndefined();
   });
 
   it('речення про години студента', () => {
@@ -81,7 +87,7 @@ describe('факти огляду', () => {
   });
 
   it('пропуски студента групуються за днями в порядку сервера', () => {
-    const item = (date: string, pair: number) => ({ date, pair, discipline: null, mark: 'н', hours: 2, excusedBy: null, excuseId: null });
+    const item = (date: string, pair: number) => ({ date, pair, discipline: null, hours: 2, excusedBy: null, excuseId: null });
     const days = groupByDay([item('2026-11-11', 1), item('2026-11-11', 2), item('2026-11-05', 3)]);
     expect(days.map((d) => [d.date, d.items.length])).toEqual([
       ['2026-11-11', 2],

@@ -5,7 +5,7 @@ import type { CuratorOverviewDto, StudentAbsenceItemDto } from '@/api/curator';
 import type { IsoDate } from '@/api/types';
 import { STUDENT_FORMS } from '@/components/contingent/labels';
 import { countLabel, plural } from '@/lib/labels';
-import { EXCUSE_FORMS, HOUR_FORMS, monthName, scopeWords } from './labels';
+import { EXCUSE_FORMS, HOUR_FORMS, scopeWords } from './labels';
 
 /** Насиченість клітинки за годинами без причини: 0 — порожньо, далі три кроки (одна пара, кілька днів, тиждень і більше). */
 export function heatStep(unexcused: number): 0 | 1 | 2 | 3 {
@@ -37,8 +37,8 @@ export interface Fact {
  */
 export function factsOf(data: CuratorOverviewDto): Fact[] {
   const { thresholds } = data;
-  const critical = data.attention.filter((line) => line.level === 'CRITICAL').length;
-  const warned = data.attention.length;
+  const critical = data.overCritical;
+  const warned = data.overWarn;
   const scope = scopeWords(thresholds);
   return [
     data.hours.unexcused > 0
@@ -63,22 +63,22 @@ export function factsOf(data: CuratorOverviewDto): Fact[] {
           tone: critical > 0 ? 'danger' : undefined,
         }
       : { id: 'warn', figure: null, noun: 'Ніхто не дійшов до порогу', caption: `Перший поріг — ${thresholds.warnHours} год ${scope}.` },
-    data.month.hours.unexcused > 0
+    data.absentToday > 0
       ? {
-          id: 'month',
-          figure: String(data.month.hours.unexcused),
-          noun: `${plural(data.month.hours.unexcused, HOUR_FORMS)} за ${monthName(data.month.month)}`,
-          caption: 'Без поважної причини в цьому місяці.',
+          id: 'today',
+          figure: String(data.absentToday),
+          noun: `${plural(data.absentToday, STUDENT_FORMS)} відсутні`,
+          caption: `Сьогодні; у групі ${countLabel(data.studentCount, STUDENT_FORMS)}.`,
         }
-      : { id: 'month', figure: null, noun: `За ${monthName(data.month.month)} без прогулів`, caption: 'Пропуски без причини не відмічені.' },
-    data.excuses.count > 0
+      : { id: 'today', figure: null, noun: 'Сьогодні всі на парах', caption: `У групі ${countLabel(data.studentCount, STUDENT_FORMS)}.` },
+    data.activeExcuses > 0
       ? {
           id: 'excuses',
-          figure: String(data.excuses.count),
-          noun: plural(data.excuses.count, EXCUSE_FORMS),
-          caption: data.excuses.activeToday > 0 ? `${countLabel(data.excuses.activeToday, EXCUSE_FORMS)} діє сьогодні.` : 'Сьогодні жодна не діє.',
+          figure: String(data.activeExcuses),
+          noun: plural(data.activeExcuses, EXCUSE_FORMS),
+          caption: 'Діють сьогодні.',
         }
-      : { id: 'excuses', figure: null, noun: 'Довідок ще немає', caption: 'Додайте, коли студент принесе.' },
+      : { id: 'excuses', figure: null, noun: 'Сьогодні жодна довідка не діє', caption: 'Додайте, коли студент принесе.' },
   ];
 }
 

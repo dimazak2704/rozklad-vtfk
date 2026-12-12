@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect, useId, useState } from 'react';
 import { Controller, useForm, type Path } from 'react-hook-form';
 import { useCuratorRules, useSaveCuratorRules, type CuratorRuleSetDto } from '@/api/curator';
+import { RULES_FIELD_ALIASES } from '@/api/curator-wire';
 import { isApiError } from '@/api/errors';
 import { applyServerErrors } from '@/components/catalog/forms';
 import { FormAlert } from '@/components/catalog/FormParts';
@@ -9,12 +10,9 @@ import { RULE_LIMITS, rulesDefaults, rulesRequest, rulesSchema, type RulesFormVa
 import { Button, ErrorState, Field, LoadingRegion, notify, NumberInput, PageHeader, Panel, RadioGroup, Skeleton } from '@/components/ui';
 import { formatInstant } from '@/lib/date';
 
-const FIELDS: ReadonlyArray<Path<RulesFormValues>> = ['warnHours', 'criticalHours', 'scope', 'averageBelow', 'failingGradesAtLeast'];
-/** Поля сервера (`risk.*`) → поля форми. */
-const ALIASES: Readonly<Record<string, Path<RulesFormValues>>> = {
-  'risk.averageBelow': 'averageBelow',
-  'risk.failingGradesAtLeast': 'failingGradesAtLeast',
-};
+const FIELDS: ReadonlyArray<Path<RulesFormValues>> = ['warnHours', 'criticalHours', 'scope', 'averageBelow', 'twosMin'];
+/** Поля сервера (`absenceWarnHours`, `risk.*`, …) → поля форми. */
+const ALIASES: Readonly<Record<string, Path<RulesFormValues>>> = RULES_FIELD_ALIASES;
 
 const SCOPE_OPTIONS = [
   { value: 'SEMESTER', label: 'За семестр', description: 'Години накопичуються від початку семестру (типово).' },
@@ -61,7 +59,7 @@ function RulesForm({ rules }: { rules: CuratorRuleSetDto }) {
   const submit = form.handleSubmit(async (values) => {
     setFormError(null);
     try {
-      const saved = await save.mutateAsync(rulesRequest(values, rules.version));
+      const saved = await save.mutateAsync(rulesRequest(values, rules));
       form.reset(rulesDefaults(saved));
       notify.success('Пороги збережено');
     } catch (error) {
@@ -74,7 +72,7 @@ function RulesForm({ rules }: { rules: CuratorRuleSetDto }) {
     }
   });
 
-  const numberField = (name: 'warnHours' | 'criticalHours' | 'averageBelow' | 'failingGradesAtLeast', limits: { min: number; max: number }, step = 1, precision = 0) => (
+  const numberField = (name: 'warnHours' | 'criticalHours' | 'averageBelow' | 'twosMin', limits: { min: number; max: number }, step = 1, precision = 0) => (
     <Controller
       control={form.control}
       name={name}
@@ -120,8 +118,8 @@ function RulesForm({ rules }: { rules: CuratorRuleSetDto }) {
           <Field label="Середній бал нижче" error={errors.averageBelow?.message}>
             {numberField('averageBelow', RULE_LIMITS.average, 0.1, 1)}
           </Field>
-          <Field label="Незадовільних оцінок від" error={errors.failingGradesAtLeast?.message}>
-            {numberField('failingGradesAtLeast', RULE_LIMITS.failing)}
+          <Field label="Незадовільних оцінок від" error={errors.twosMin?.message}>
+            {numberField('twosMin', RULE_LIMITS.failing)}
           </Field>
         </div>
       </Panel>

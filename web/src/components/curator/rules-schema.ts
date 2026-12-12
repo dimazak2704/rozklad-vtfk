@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import type { CuratorRuleSetDto, CuratorRuleSetRequest } from '@/api/curator';
 
-/** Межі як у core (`CuratorRuleSet`): години 1–500, другий поріг більший за перший. */
-export const RULE_LIMITS = { hours: { min: 1, max: 500 }, average: { min: 1, max: 12 }, failing: { min: 1, max: 20 } } as const;
+/** Межі як у core (`CuratorDtos.RulesUpdate`): години 1–999, середній бал 1–5 (після перерахунку), двійок 1–100. */
+export const RULE_LIMITS = { hours: { min: 1, max: 999 }, average: { min: 1, max: 5 }, failing: { min: 1, max: 100 } } as const;
 
 const hours = (what: string) =>
   z
@@ -20,7 +20,7 @@ export const rulesSchema = z
       .number({ error: 'Вкажіть середній бал' })
       .min(RULE_LIMITS.average.min, { error: `Не менше ${RULE_LIMITS.average.min}` })
       .max(RULE_LIMITS.average.max, { error: `Не більше ${RULE_LIMITS.average.max}` }),
-    failingGradesAtLeast: z
+    twosMin: z
       .number({ error: 'Вкажіть кількість' })
       .int({ error: 'Лише ціле число' })
       .min(RULE_LIMITS.failing.min, { error: `Не менше ${RULE_LIMITS.failing.min}` })
@@ -36,16 +36,17 @@ export function rulesDefaults(rules: CuratorRuleSetDto): RulesFormValues {
     criticalHours: rules.criticalHours,
     scope: rules.scope,
     averageBelow: rules.risk.averageBelow,
-    failingGradesAtLeast: rules.risk.failingGradesAtLeast,
+    twosMin: rules.risk.twosMin,
   };
 }
 
-export function rulesRequest(values: RulesFormValues, version: number): CuratorRuleSetRequest {
+/** Решту параметрів ризику (їх ще не редагують на сторінці) беремо з прочитаних правил без змін. */
+export function rulesRequest(values: RulesFormValues, rules: Pick<CuratorRuleSetDto, 'version' | 'risk'>): CuratorRuleSetRequest {
   return {
-    version,
+    version: rules.version,
     warnHours: values.warnHours,
     criticalHours: values.criticalHours,
     scope: values.scope,
-    risk: { averageBelow: values.averageBelow, failingGradesAtLeast: values.failingGradesAtLeast },
+    risk: { ...rules.risk, averageBelow: values.averageBelow, twosMin: values.twosMin },
   };
 }

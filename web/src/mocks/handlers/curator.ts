@@ -1,6 +1,6 @@
 /**
- * Мок-API «Моєї групи» куратора (лейн 1-5b; сервер — 1-5a, `curator` у core): огляд, матриця пропусків у годинах,
- * пропуски студента за днями, довідки з `If-Match` і правила порогів адміністратора з версією.
+ * Мок-API «Моєї групи» куратора у формі відповідей core (`CuratorDtos`, лейн 1-5a; типи — `api/curator-wire.ts`):
+ * огляд, матриця пропусків у годинах, пропуски студента за днями, довідки з `If-Match` і правила порогів з версією.
  *
  * Демо: Кренцін (мок-користувач персоналу) — куратор 4КІ1, як на дипломному стенді (ROADMAP §3). Пропуски
  * ЗГЕНЕРОВАНІ детерміновано з розкладу 4КІ1 і студентів мок-контингенту: один студент понад 40 годин без поважної
@@ -11,22 +11,21 @@
  * сортується раніше за me.ts, тож MSW бере цей обробник, а сам профіль бере з `meFor` без змін.
  */
 import { http, HttpResponse } from 'msw';
-import { compareByRisk, hoursLevel } from '@/api/curator-levels';
+import { hoursLevel } from '@/api/curator-levels';
+import type { AbsenceHours, AttendanceBy, CuratorStudent, ExcuseKind, HoursLevel } from '@/api/curator';
 import type {
-  AbsenceHours,
-  AttendanceBy,
-  CuratedGroupDto,
-  CuratorAttendanceDto,
-  CuratorExcuseDto,
-  CuratorOverviewDto,
-  CuratorRuleSetDto,
-  CuratorRuleSetRequest,
-  CuratorStudentLineDto,
-  ExcuseKind,
-  ExcuseRequest,
-  HoursLevel,
-  StudentAbsenceItemDto,
-} from '@/api/curator';
+  WireAbsence,
+  WireAttendance,
+  WireCuratedGroup,
+  WireExcuse,
+  WireExcuseCreate,
+  WireGroup,
+  WireLevel,
+  WireOverview,
+  WireRules,
+  WireRulesUpdate,
+  WireStudentAbsences,
+} from '@/api/curator-wire';
 import type { DisciplineRef, FieldErrorDto, GroupDto, IsoDate, SemesterDto, SemesterRef, Uuid } from '@/api/types';
 import type { MeProfile } from '@/app/routes/model';
 import { DEV_ROLES } from '@/auth/devUser';
@@ -182,16 +181,17 @@ function seedExcuses(): ExcuseRecord[] {
 
 const excuseStore = createMockStore<ExcuseRecord[]>(seedExcuses);
 
-const DEFAULT_RULES: CuratorRuleSetDto = {
+/** Типові правила, як `V2_401__curator_rule_set` (DEC-20). */
+const DEFAULT_RULES: WireRules = {
   version: 0,
-  warnHours: 20,
-  criticalHours: 40,
-  scope: 'SEMESTER',
-  risk: { averageBelow: 3, failingGradesAtLeast: 2 },
+  absenceWarnHours: 20,
+  absenceCriticalHours: 40,
+  thresholdScope: 'SEMESTER',
+  risk: { twosMin: 2, notCertifiedMin: 1, averageBelow: 3, absenceLevel: 'WARN', debtsMin: 1 },
   updatedAt: null,
   updatedBy: null,
 };
-const rulesStore = createMockStore<CuratorRuleSetDto>(() => DEFAULT_RULES);
+const rulesStore = createMockStore<WireRules>(() => DEFAULT_RULES);
 
 const covers = (excuse: Pick<ExcuseRecord, 'dateFrom' | 'dateTo'>, date: IsoDate) =>
   compareIsoDates(excuse.dateFrom, date) <= 0 && compareIsoDates(date, excuse.dateTo) <= 0;
@@ -226,20 +226,31 @@ function sum(list: readonly ResolvedAbsence[]): AbsenceHours {
 
 const monthOf = (date: IsoDate) => date.slice(0, 7);
 
-/** Години, за якими рахується рівень: увесь семестр або поточний місяць (`scope`). */
-function levelHours(list: readonly ResolvedAbsence[], asOf: IsoDate): AbsenceHours {
-  const scoped = rulesStore.get().scope === 'MONTH' ? list.filter((a) => monthOf(a.date) === monthOf(asOf)) : list;
-  return sum(scoped);
-}
-
-function levelOf(hours: AbsenceHours): HoursLevel {
-  return hoursLevel(hours.unexcused, rulesStore.get());
+/** Години без причини, за якими рахується рівень: увесь семестр або найгірший місяць (`thresholdScope`), як core. */
+function measured(list: readonly ResolvedAbsence[]): number {
+  if (rulesStore.get().thresholdScope !== 'MONTH') return sum(list).unexcused;
+  const months = new Map<string, ResolvedAbsence[]>();
+  for (const a of list) months.set(monthOf(a.date), [...(months.get(monthOf(a.date)) ?? []), a]);
+  return Math.max(0, ...[...months.values()].map((items) => sum(items).unexcused));
 }
 
 const thresholds = () => {
-  const { warnHours, criticalHours, scope } = rulesStore.get();
-  return { warnHours, criticalHours, scope };
+  const rules = rulesStore.get();
+  return { warnHours: rules.absenceWarnHours, criticalHours: rules.absenceCriticalHours, scope: rules.thresholdScope };
 };
+
+function levelOf(unexcused: number): WireLevel {
+  const level: HoursLevel = hoursLevel(unexcused, thresholds());
+  return level === 'OK' ? 'NONE' : level;
+}
+
+const curatorRef = { id: mockId('teacher', 'krentsin'), shortName: 'Кренцін М. Д.', displayName: 'Кренцін Микола Дмитрович' };
+const wireGroup = (group: GroupDto): WireGroup => ({ ...groupRef(group), curator: curatorRef });
+const wireStudent = (student: Parameters<typeof toStudentRef>[0]): CuratorStudent => {
+  const ref = toStudentRef(student);
+  return { id: ref.id, shortName: ref.shortName, fullName: ref.fullName };
+};
+const LEVEL_RANK: Record<WireLevel, number> = { CRITICAL: 0, WARN: 1, NONE: 2 };
 
 function byStudent(list: readonly ResolvedAbsence[]): Map<Uuid, ResolvedAbsence[]> {
   const map = new Map<Uuid, ResolvedAbsence[]>();
@@ -247,26 +258,34 @@ function byStudent(list: readonly ResolvedAbsence[]): Map<Uuid, ResolvedAbsence[
   return map;
 }
 
-function overview(group: GroupDto, semester: SemesterDto): CuratorOverviewDto {
+function overview(group: GroupDto, semester: SemesterDto): WireOverview {
   const asOf = asOfIn(semester);
   const members = groupMembers(group.id, semester.startsOn, asOf).filter((m) => isMemberOn(m.student.id, group.id, asOf) || m.memberTo !== null);
   const list = resolvedAbsences(group, semester, asOf);
   const perStudent = byStudent(list);
-  const lines: CuratorStudentLineDto[] = members.map((m) => {
-    const hours = levelHours(perStudent.get(m.student.id) ?? [], asOf);
-    return { student: toStudentRef(m.student), hours, level: levelOf(hours) };
+  const lines = members.map((m) => {
+    const unexcusedHours = measured(perStudent.get(m.student.id) ?? []);
+    return { student: wireStudent(m.student), unexcusedHours, level: levelOf(unexcusedHours) };
   });
-  const excuses = excuseStore.get().filter((e) => e.groupId === group.id && compareIsoDates(e.dateFrom, semester.endsOn) <= 0 && compareIsoDates(e.dateTo, semester.startsOn) >= 0);
+  const attention = lines
+    .filter((line) => line.level !== 'NONE')
+    .sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level] || b.unexcusedHours - a.unexcusedHours || a.student.fullName.localeCompare(b.student.fullName, 'uk'));
+  const excuses = excuseStore.get().filter((e) => e.groupId === group.id);
+  const today = todayInKyiv(mockNow());
   return {
-    group: groupRef(group),
+    group: wireGroup(group),
     semester: semesterRef(semester),
     asOf,
-    studentCount: members.filter((m) => isMemberOn(m.student.id, group.id, asOf)).length,
     thresholds: thresholds(),
+    students: members.filter((m) => isMemberOn(m.student.id, group.id, asOf)).length,
+    absentToday: asOf === today ? new Set(list.filter((a) => a.date === asOf).map((a) => a.studentId)).size : 0,
     hours: sum(list),
-    month: { month: monthOf(asOf), hours: sum(list.filter((a) => monthOf(a.date) === monthOf(asOf))) },
-    attention: lines.filter((line) => line.level !== 'OK').sort(compareByRisk),
-    excuses: { count: excuses.length, activeToday: excuses.filter((e) => covers(e, asOf)).length },
+    overWarn: attention.length,
+    overCritical: attention.filter((line) => line.level === 'CRITICAL').length,
+    studentsWithTwos: 0,
+    notCertified: 0,
+    activeExcuses: excuses.filter((e) => covers(e, asOf)).length,
+    attention,
   };
 }
 
@@ -278,40 +297,46 @@ function monthsOf(semester: SemesterDto, asOf: IsoDate): string[] {
   return months;
 }
 
-function attendance(group: GroupDto, semester: SemesterDto, by: AttendanceBy): CuratorAttendanceDto {
+function attendance(group: GroupDto, semester: SemesterDto, by: AttendanceBy): WireAttendance {
   const asOf = asOfIn(semester);
   const list = resolvedAbsences(group, semester, asOf);
   const columns =
     by === 'month'
       ? monthsOf(semester, asOf).map((month) => {
           const index = Number(month.slice(5, 7)) - 1;
-          return { key: month, label: MONTHS_SHORT[index] as string, title: `${MONTHS_NOMINATIVE[index]} ${month.slice(0, 4)}` };
+          return { key: month, label: MONTHS_SHORT[index] as string, month, title: `${MONTHS_NOMINATIVE[index]} ${month.slice(0, 4)}` };
         })
       : [...new Map(list.filter((a) => a.discipline).map((a) => [a.discipline?.id as string, a.discipline as DisciplineRef])).values()]
           .sort((a, b) => a.shortName.localeCompare(b.shortName, 'uk'))
-          .map((d) => ({ key: d.id, label: d.shortName, title: d.name }));
+          .map((d) => ({ key: d.id, label: d.shortName, disciplineId: d.id, title: d.name }));
   const keyOf = (a: ResolvedAbsence) => (by === 'month' ? monthOf(a.date) : (a.discipline?.id ?? ''));
   const cellsOf = (items: readonly ResolvedAbsence[]) =>
     columns.map((column) => sum(items.filter((a) => keyOf(a) === column.key)));
   const perStudent = byStudent(list);
   const members = groupMembers(group.id, semester.startsOn, asOf);
   return {
-    group: groupRef(group),
+    group: wireGroup(group),
     semester: semesterRef(semester),
-    by,
+    asOf,
+    by: by === 'month' ? 'MONTH' : 'DISCIPLINE',
     thresholds: thresholds(),
     columns,
-    rows: members.map((m, index) => {
+    rows: members.map((m) => {
       const items = perStudent.get(m.student.id) ?? [];
+      const measuredHours = measured(items);
       return {
-        student: toStudentRef(m.student),
-        subgroups: [index < members.length / 2 ? 1 : 2],
+        student: wireStudent(m.student),
+        memberFrom: m.memberFrom,
+        memberTo: m.memberTo,
+        active: isMemberOn(m.student.id, group.id, asOf),
         cells: cellsOf(items),
-        hours: sum(items),
-        level: levelOf(levelHours(items, asOf)),
+        total: sum(items),
+        measuredHours,
+        level: levelOf(measuredHours),
       };
     }),
     totals: cellsOf(list),
+    total: sum(list),
   };
 }
 
@@ -320,37 +345,52 @@ function attendance(group: GroupDto, semester: SemesterDto, by: AttendanceBy): C
 const KINDS: readonly ExcuseKind[] = ['MEDICAL', 'FAMILY', 'OFFICIAL', 'OTHER'];
 const NOTE_MAX = 500;
 
-function excuseDto(record: ExcuseRecord, group: GroupDto, semester: SemesterDto | undefined): CuratorExcuseDto {
+function excuseDto(record: ExcuseRecord, group: GroupDto, semester: SemesterDto | undefined): WireExcuse {
   const student = findStudent(record.studentId);
   if (!student) throw notFound('Студента не знайдено.');
   const covered = semester
     ? resolvedAbsences(group, semester, asOfIn(semester)).filter((a) => a.excuseId === record.id && !a.excusedByMark).reduce((n, a) => n + a.hours, 0)
     : 0;
-  return { ...record, student: toStudentRef(student), hoursCovered: covered };
+  return {
+    id: record.id,
+    student: wireStudent(student),
+    groupId: record.groupId,
+    from: record.dateFrom,
+    to: record.dateTo,
+    reason: record.kind,
+    note: record.note,
+    editable: record.groupId === group.id,
+    coveredHours: covered,
+    createdBy: record.createdBy,
+    createdAt: record.createdAt,
+    updatedBy: null,
+    updatedAt: null,
+    version: record.version,
+  };
 }
 
 /** Семестр, у який потрапляє довідка (для `hoursCovered`). */
 const semesterOfDate = (date: IsoDate) => SEMESTERS.find((s) => compareIsoDates(s.startsOn, date) <= 0 && compareIsoDates(date, s.endsOn) <= 0);
 
 /** Перевірка тіла довідки як у core: поля, межі семестру, членство в групі, перетин з іншою довідкою. */
-function validateExcuse(group: GroupDto, studentId: Uuid, body: Partial<ExcuseRequest>, selfId?: Uuid): Response | null {
+function validateExcuse(group: GroupDto, studentId: Uuid, body: Partial<WireExcuseCreate>, selfId?: Uuid): Response | null {
   const errors: FieldErrorDto[] = [];
-  if (!isIsoDate(body.dateFrom)) errors.push({ field: 'dateFrom', message: 'Вкажіть дату' });
-  if (!isIsoDate(body.dateTo)) errors.push({ field: 'dateTo', message: 'Вкажіть дату' });
-  if (!body.kind || !KINDS.includes(body.kind)) errors.push({ field: 'kind', message: 'Оберіть вид довідки' });
+  if (!isIsoDate(body.from)) errors.push({ field: 'from', message: 'Вкажіть першу дату.' });
+  if (!isIsoDate(body.to)) errors.push({ field: 'to', message: 'Вкажіть останню дату.' });
+  if (!body.reason || !KINDS.includes(body.reason)) errors.push({ field: 'reason', message: 'Оберіть причину.' });
   if (body.note != null && (typeof body.note !== 'string' || body.note.length > NOTE_MAX)) {
     errors.push({ field: 'note', message: `Не більше ${NOTE_MAX} символів` });
   }
   if (errors.length) return badRequest('Перевірте довідку.', errors);
-  const dateFrom = body.dateFrom as IsoDate;
-  const dateTo = body.dateTo as IsoDate;
-  if (compareIsoDates(dateFrom, dateTo) > 0) return badRequest('Перевірте дати.', [{ field: 'dateTo', message: 'Не раніше за початок' }]);
+  const dateFrom = body.from as IsoDate;
+  const dateTo = body.to as IsoDate;
+  if (compareIsoDates(dateFrom, dateTo) > 0) return badRequest('Перевірте дати.', [{ field: 'to', message: 'Не раніше за першу дату.' }]);
   const semester = semesterOfDate(dateFrom);
   if (!semester || compareIsoDates(dateTo, semester.endsOn) > 0) {
-    return badRequest('Довідка має бути в межах одного семестру.', [{ field: 'dateTo', message: 'Поза семестром' }]);
+    return badRequest('Довідка має бути в межах одного семестру.', [{ field: 'to', message: 'Поза семестром' }]);
   }
   if (!groupMembers(group.id, dateFrom, dateTo).some((m) => m.student.id === studentId)) {
-    return badRequest('Студент не навчався в групі в ці дні.', [{ field: 'studentId', message: 'Не в групі в ці дні' }]);
+    return businessRule('EXCUSE_STUDENT_NOT_IN_GROUP', 'Студент не навчався в цій групі в жоден із цих днів.');
   }
   const clash = excuseStore
     .get()
@@ -369,7 +409,7 @@ function versionFrom(request: Request): number | Response {
   return Number(match[1]);
 }
 
-const staleExcuse = () => problem({ status: 409, slug: 'stale-data', detail: 'Довідку вже змінив хтось інший. Оновіть дані.' });
+const staleExcuse = () => problem({ status: 409, slug: 'stale-data', code: 'EXCUSE_CHANGED', detail: 'Довідку вже змінив хтось інший. Оновіть дані.' });
 
 function excuseIn(group: GroupDto, id: string | undefined): ExcuseRecord {
   const excuse = excuseStore.get().find((e) => e.id === id && e.groupId === group.id);
@@ -381,24 +421,18 @@ const blankToNull = (value: string | null | undefined) => (typeof value === 'str
 
 // ───────────────────────── Правила ─────────────────────────
 
-function validateRules(body: Partial<CuratorRuleSetRequest>): FieldErrorDto[] {
+function validateRules(body: Partial<WireRulesUpdate>): FieldErrorDto[] {
   const errors: FieldErrorDto[] = [];
-  const hours = (field: 'warnHours' | 'criticalHours') => {
-    const value = body[field];
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 500) errors.push({ field, message: 'Ціле число від 1 до 500' });
-  };
-  hours('warnHours');
-  hours('criticalHours');
-  if (!errors.length && (body.criticalHours as number) <= (body.warnHours as number)) {
-    errors.push({ field: 'criticalHours', message: 'Більше за перший поріг' });
+  const int = (value: unknown, min: number, max: number) => typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+  if (!int(body.absenceWarnHours, 1, 999)) errors.push({ field: 'absenceWarnHours', message: 'Від 1 до 999 годин.' });
+  if (!int(body.absenceCriticalHours, 2, 1000)) errors.push({ field: 'absenceCriticalHours', message: 'Від 2 до 1000 годин.' });
+  if (!errors.length && (body.absenceCriticalHours as number) <= (body.absenceWarnHours as number)) {
+    errors.push({ field: 'absenceCriticalHours', message: 'Другий поріг має бути більшим за перший.' });
   }
-  if (body.scope !== 'SEMESTER' && body.scope !== 'MONTH') errors.push({ field: 'scope', message: 'Оберіть проміжок' });
+  if (body.thresholdScope !== 'SEMESTER' && body.thresholdScope !== 'MONTH') errors.push({ field: 'thresholdScope', message: 'Оберіть проміжок.' });
   const average = body.risk?.averageBelow;
-  if (typeof average !== 'number' || average < 1 || average > 12) errors.push({ field: 'risk.averageBelow', message: 'Число від 1 до 12' });
-  const failing = body.risk?.failingGradesAtLeast;
-  if (typeof failing !== 'number' || !Number.isInteger(failing) || failing < 1 || failing > 20) {
-    errors.push({ field: 'risk.failingGradesAtLeast', message: 'Ціле число від 1 до 20' });
-  }
+  if (typeof average !== 'number' || average < 1 || average > 5) errors.push({ field: 'risk.averageBelow', message: 'Від 1,00 до 5,00.' });
+  if (!int(body.risk?.twosMin, 1, 100)) errors.push({ field: 'risk.twosMin', message: 'Від 1 до 100.' });
   return errors;
 }
 
@@ -416,9 +450,11 @@ export const handlers = [
   http.get(apiPath('/me/curator/groups'), () => {
     if (!isStaff()) return problem({ status: 403, detail: 'Недостатньо прав.' });
     const asOf = todayInKyiv(mockNow());
-    const list: CuratedGroupDto[] = mockCuratedGroups().map((group) => ({
+    const list: WireCuratedGroup[] = mockCuratedGroups().map((group) => ({
       ...groupRef(group),
       studentCount: groupMembers(group.id, asOf, asOf).length,
+      curator: curatorRef,
+      mine: true,
     }));
     return HttpResponse.json(list);
   }),
@@ -431,40 +467,46 @@ export const handlers = [
   http.get(apiPath('/me/curator/groups/:groupId/attendance'), ({ params, request }) => {
     const group = accessibleGroup(params.groupId as string);
     const url = new URL(request.url);
-    const by = url.searchParams.get('by') ?? 'month';
-    if (by !== 'month' && by !== 'discipline') return badRequest('Невідоме групування.', [{ field: 'by', message: 'month або discipline' }]);
-    return HttpResponse.json(attendance(group, semesterFrom(url), by));
+    const by = (url.searchParams.get('by') ?? 'MONTH').toUpperCase();
+    if (by !== 'MONTH' && by !== 'DISCIPLINE') return badRequest('Невідоме групування.', [{ field: 'by', message: 'MONTH або DISCIPLINE.' }]);
+    return HttpResponse.json(attendance(group, semesterFrom(url), by === 'MONTH' ? 'month' : 'discipline'));
   }),
 
-  http.get(apiPath('/me/curator/groups/:groupId/students/:studentId/absences'), ({ params, request }) => {
-    const group = accessibleGroup(params.groupId as string);
+  // як core: студент має бути в одній з груп куратора протягом семестру (інакше 404)
+  http.get(apiPath('/me/curator/students/:studentId/absences'), ({ params, request }) => {
     const semester = semesterFrom(new URL(request.url));
     const asOf = asOfIn(semester);
     const studentId = params.studentId as string;
     const student = findStudent(studentId);
-    if (!student || !groupMembers(group.id, semester.startsOn, semester.endsOn).some((m) => m.student.id === studentId)) {
-      return notFound('Студента не знайдено.');
-    }
+    const groups = mockCuratedGroups();
+    const group = groups.find((g) => groupMembers(g.id, semester.startsOn, semester.endsOn).some((m) => m.student.id === studentId));
+    if (!student || !group) return notFound('Студента не знайдено.');
     const list = resolvedAbsences(group, semester, asOf).filter((a) => a.studentId === studentId);
-    const items: StudentAbsenceItemDto[] = list
+    const absences: WireAbsence[] = list
       .map((a) => ({
         date: a.date,
         pair: a.pair,
-        discipline: a.discipline,
-        mark: a.excusedByMark ? 'нп' : 'н',
+        discipline: a.discipline ? { id: a.discipline.id, shortName: a.discipline.shortName, name: a.discipline.name } : null,
         hours: a.hours,
+        excused: a.excusedByMark || a.excuseId !== null,
         excusedBy: a.excusedByMark ? ('MARK' as const) : a.excuseId ? ('EXCUSE' as const) : null,
         excuseId: a.excuseId,
       }))
-      .sort((a, b) => compareIsoDates(b.date, a.date) || a.pair - b.pair);
-    return HttpResponse.json({
-      student: toStudentRef(student),
-      group: groupRef(group),
-      semesterId: semester.id,
-      hours: sum(list),
-      level: levelOf(levelHours(list, asOf)),
-      items,
-    });
+      .sort((a, b) => compareIsoDates(a.date, b.date) || a.pair - b.pair);
+    const measuredHours = measured(list);
+    const body: WireStudentAbsences = {
+      student: wireStudent(student),
+      group: wireGroup(group),
+      semester: semesterRef(semester),
+      asOf,
+      thresholds: thresholds(),
+      total: sum(list),
+      measuredHours,
+      level: levelOf(measuredHours),
+      absences,
+      excuses: excuseStore.get().filter((e) => e.studentId === studentId).map((e) => excuseDto(e, group, semester)),
+    };
+    return HttpResponse.json(body);
   }),
 
   http.get(apiPath('/me/curator/groups/:groupId/excuses'), ({ params, request }) => {
@@ -475,14 +517,14 @@ export const handlers = [
       .filter((e) => e.groupId === group.id && compareIsoDates(e.dateFrom, semester.endsOn) <= 0 && compareIsoDates(e.dateTo, semester.startsOn) >= 0)
       .sort((a, b) => compareIsoDates(b.dateFrom, a.dateFrom))
       .map((e) => excuseDto(e, group, semester));
-    return HttpResponse.json(list);
+    return HttpResponse.json({ group: wireGroup(group), semester: semesterRef(semester), items: list });
   }),
 
   http.post(apiPath('/me/curator/groups/:groupId/excuses'), async ({ params, request }) => {
     const group = accessibleGroup(params.groupId as string);
-    const body = (await readJson<Partial<ExcuseRequest> | null>(request)) ?? {};
+    const body = (await readJson<Partial<WireExcuseCreate> | null>(request)) ?? {};
     if (typeof body.studentId !== 'string' || !findStudent(body.studentId)) {
-      return badRequest('Перевірте довідку.', [{ field: 'studentId', message: 'Оберіть студента' }]);
+      return badRequest('Перевірте довідку.', [{ field: 'studentId', message: 'Оберіть студента.' }]);
     }
     const invalid = validateExcuse(group, body.studentId, body);
     if (invalid) return invalid;
@@ -490,9 +532,9 @@ export const handlers = [
       id: crypto.randomUUID(),
       groupId: group.id,
       studentId: body.studentId,
-      dateFrom: body.dateFrom as IsoDate,
-      dateTo: body.dateTo as IsoDate,
-      kind: body.kind as ExcuseKind,
+      dateFrom: body.from as IsoDate,
+      dateTo: body.to as IsoDate,
+      kind: body.reason as ExcuseKind,
       note: blankToNull(body.note),
       createdAt: mockNow().toISOString(),
       createdBy: meFor(DEV_ROLES).username,
@@ -508,14 +550,14 @@ export const handlers = [
     const version = versionFrom(request);
     if (version instanceof Response) return version;
     if (version !== current.version) return staleExcuse();
-    const body = (await readJson<Partial<ExcuseRequest> | null>(request)) ?? {};
+    const body = (await readJson<Partial<WireExcuseCreate> | null>(request)) ?? {};
     const invalid = validateExcuse(group, current.studentId, body, current.id);
     if (invalid) return invalid;
     const saved: ExcuseRecord = {
       ...current,
-      dateFrom: body.dateFrom as IsoDate,
-      dateTo: body.dateTo as IsoDate,
-      kind: body.kind as ExcuseKind,
+      dateFrom: body.from as IsoDate,
+      dateTo: body.to as IsoDate,
+      kind: body.reason as ExcuseKind,
       note: blankToNull(body.note),
       version: current.version + 1,
     };
@@ -539,19 +581,19 @@ export const handlers = [
   }),
 
   http.put(apiPath('/admin/curator/rules'), async ({ request }) => {
-    const body = (await readJson<Partial<CuratorRuleSetRequest> | null>(request)) ?? {};
+    const body = (await readJson<Partial<WireRulesUpdate> | null>(request)) ?? {};
     const current = rulesStore.get();
     if (body.version !== current.version) {
       return problem({ status: 409, slug: 'stale-data', code: 'CURATOR_RULES_CHANGED', detail: 'Правила вже змінив інший адміністратор.' });
     }
     const errors = validateRules(body);
     if (errors.length) return badRequest('Перевірте правила.', errors);
-    const saved: CuratorRuleSetDto = {
+    const saved: WireRules = {
       version: current.version + 1,
-      warnHours: body.warnHours as number,
-      criticalHours: body.criticalHours as number,
-      scope: body.scope as CuratorRuleSetDto['scope'],
-      risk: { averageBelow: body.risk?.averageBelow as number, failingGradesAtLeast: body.risk?.failingGradesAtLeast as number },
+      absenceWarnHours: body.absenceWarnHours as number,
+      absenceCriticalHours: body.absenceCriticalHours as number,
+      thresholdScope: body.thresholdScope as WireRules['thresholdScope'],
+      risk: { ...current.risk, ...body.risk },
       updatedAt: mockNow().toISOString(),
       updatedBy: meFor(DEV_ROLES).username,
     };

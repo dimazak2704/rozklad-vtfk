@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import type { CuratorExcuseDto } from '@/api/curator';
-import type { IsoDate, SemesterRef, StudentRef, Uuid } from '@/api/types';
+import type { CuratorExcuseDto, CuratorStudent } from '@/api/curator';
+import type { IsoDate, SemesterRef, Uuid } from '@/api/types';
 import { ExcuseDialog } from './ExcuseDialog';
 import { StudentAbsencesSheet } from './StudentAbsencesSheet';
 
@@ -13,8 +13,8 @@ interface ExcuseState {
 }
 
 export interface CuratorDialogs {
-  openStudent: (student: StudentRef) => void;
-  addExcuse: (student?: StudentRef | null, date?: IsoDate | null) => void;
+  openStudent: (student: CuratorStudent) => void;
+  addExcuse: (student?: CuratorStudent | null, date?: IsoDate | null) => void;
   editExcuse: (excuse: CuratorExcuseDto) => void;
   /** Шторка студента й вікно довідки: покласти один раз на сторінку. */
   dialogs: ReactNode;
@@ -25,9 +25,9 @@ export interface CuratorDialogs {
  * поверх закритої шторки (два модальні вікна одне на одному на телефоні — зайве), а після збереження шторка
  * повертається з уже оновленими годинами.
  */
-export function useCuratorDialogs(groupId: Uuid | undefined, semester: SemesterRef | undefined, students: readonly StudentRef[]): CuratorDialogs {
-  const [student, setStudent] = useState<StudentRef | null>(null);
-  const [returnTo, setReturnTo] = useState<StudentRef | null>(null);
+export function useCuratorDialogs(groupId: Uuid | undefined, semester: SemesterRef | undefined, students: readonly CuratorStudent[]): CuratorDialogs {
+  const [student, setStudent] = useState<CuratorStudent | null>(null);
+  const [returnTo, setReturnTo] = useState<CuratorStudent | null>(null);
   const [excuse, setExcuse] = useState<ExcuseState | null>(null);
   const [counter, setCounter] = useState(0);
 

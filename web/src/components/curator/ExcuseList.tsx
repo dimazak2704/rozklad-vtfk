@@ -13,7 +13,10 @@ interface ExcuseListProps {
   onEdit: (excuse: CuratorExcuseDto) => void;
 }
 
-/** Довідки семестру, найновіші першими: студент, дні, вид і скільки годин вони зробили поважними. Дії — у «⋯». */
+/**
+ * Довідки семестру, найновіші першими: студент, дні, вид і скільки годин вони зробили поважними. Дії — у «⋯»;
+ * довідку, внесену в попередній групі студента, змінює лише та група (сервер: `editable`).
+ */
 export function ExcuseList({ groupId, excuses, onEdit }: ExcuseListProps) {
   const remove = useDeleteExcuse(groupId);
   if (excuses.length === 0) return <p className="text-ui text-secondary">Довідок цього семестру ще немає.</p>;
@@ -44,6 +47,7 @@ export function ExcuseList({ groupId, excuses, onEdit }: ExcuseListProps) {
             </span>
             {excuse.note ? <span className="text-caption text-muted text-pretty">{excuse.note}</span> : null}
           </div>
+          {excuse.editable ? (
           <RowActions
             rowLabel={`довідка ${excuse.student.shortName}`}
             actions={[
@@ -57,6 +61,9 @@ export function ExcuseList({ groupId, excuses, onEdit }: ExcuseListProps) {
               },
             ]}
           />
+          ) : (
+            <span className="shrink-0 text-caption text-muted">з іншої групи</span>
+          )}
         </li>
       ))}
     </ul>

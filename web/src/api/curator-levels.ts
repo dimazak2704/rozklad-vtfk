@@ -15,13 +15,8 @@ export function hoursLevel(unexcused: number, thresholds: Pick<CuratorThresholds
   return 'OK';
 }
 
-/** Порядок «найгірші першими»: рівень, тоді години без причини, тоді прізвище. */
+/** Порядок «найгірші першими»: рівень, тоді години без причини, тоді ПІБ. */
 export function compareByRisk(a: CuratorStudentLineDto, b: CuratorStudentLineDto): number {
   const rank: Record<HoursLevel, number> = { CRITICAL: 0, WARN: 1, OK: 2 };
-  return (
-    rank[a.level] - rank[b.level] ||
-    b.hours.unexcused - a.hours.unexcused ||
-    a.student.lastName.localeCompare(b.student.lastName, 'uk') ||
-    a.student.firstName.localeCompare(b.student.firstName, 'uk')
-  );
+  return rank[a.level] - rank[b.level] || b.unexcusedHours - a.unexcusedHours || a.student.fullName.localeCompare(b.student.fullName, 'uk');
 }
