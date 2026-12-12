@@ -26,6 +26,7 @@ import ua.vtc.rozklad.notification.email.MailModels.RelinkedMail;
 import ua.vtc.rozklad.notification.shared.ChatIds;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup;
 import ua.vtc.rozklad.notification.telegram.TelegramApiFailure;
+import ua.vtc.rozklad.notification.text.WebLinks;
 
 /**
  * {@code /start <code>} (deep link in a private chat or {@code ?startgroup=}) and
@@ -36,7 +37,8 @@ import ua.vtc.rozklad.notification.telegram.TelegramApiFailure;
  * In a group chat any member may bind a new chat to its group, but only a chat admin may make the chat a service
  * chat (ADMIN_CHAT code) or apply a code to a chat that is already bound (move it to another group): a code
  * that leaked into a student chat must not redirect it. A teacher whose chat is taken over by a newer code is
- * told so in the old chat and by e-mail (the old chat may be the very thing he lost).
+ * told so in the old chat and by e-mail (the old chat may be the very thing he lost); a student's previous chat is
+ * told in the chat. A student is greeted by first name and offered the notification settings and {@code /stop}.
  */
 @Component
 public class BindingFlow {
@@ -57,10 +59,11 @@ public class BindingFlow {
     private final EmailNotices mail;
     private final Clock clock;
     private final BotMenu menu;
+    private final WebLinks links;
 
     public BindingFlow(BindingCodes codes, BindingAttempts attempts, ChatAccess access, ChatBindings bindings,
                        ChatAdmins admins, BotReplies replies, TelegramProperties telegram, BotProperties bot,
-                       EmailNotices mail, Clock clock, BotMenu menu) {
+                       EmailNotices mail, Clock clock, BotMenu menu, WebLinks links) {
         this.codes = codes;
         this.attempts = attempts;
         this.access = access;
@@ -72,6 +75,7 @@ public class BindingFlow {
         this.mail = mail;
         this.clock = clock;
         this.menu = menu;
+        this.links = links;
     }
 
     public void redeem(ChatMessage message, String code) {
@@ -96,13 +100,18 @@ public class BindingFlow {
         Redemption redemption = codes.redeem(code, message.chat());
         switch (redemption) {
             case Redemption.Bound bound -> {
-                replies.send(chatId, boundText(bound.target(), bound.binding()), keyboard(bound.target()));
+                replies.send(chatId, boundText(bound.target(), bound.binding())
+                        + (bound.target().type() == BindingType.STUDENT ? studentSettingsLink() : ""),
+                        keyboard(bound.target()));
                 if (bound.displacedChatId() != null) {
                     long displaced = bound.displacedChatId();
-                    log.info("Teacher chat {} replaced by chat {}", ChatIds.mask(displaced), ChatIds.mask(chatId));
+                    log.info("{} chat {} replaced by chat {}", bound.target().type(), ChatIds.mask(displaced),
+                            ChatIds.mask(chatId));
                     replies.send(displaced, displacedText(bound.target()),
-                            bindings.isKnownChat(displaced) ? menu.keyboard(BotAudience.GUEST) : null);
-                    mailRelinked(bound.target(), bound.binding());
+                            bindings.isKnownChat(displaced) ? menu.keyboard(displaced) : null);
+                    if (bound.target().type() == BindingType.TEACHER) {
+                        mailRelinked(bound.target(), bound.binding());
+                    }
                 }
             }
             case Redemption.Rejected rejected -> {
@@ -158,8 +167,18 @@ public class BindingFlow {
         }
     }
 
-    /** To the teacher's previous chat after a newer code moved his requests elsewhere. */
+    /** «⚙️ Налаштування сповіщень» on the site; empty on a local host, where Telegram would not open it. */
+    private String studentSettingsLink() {
+        return links.line("/s/notifications?from=tg", "⚙️ Налаштування сповіщень");
+    }
+
+    /** To the teacher's or student's previous chat after a newer code moved the person elsewhere. */
     static String displacedText(BindingTarget target) {
+        if (target.type() == BindingType.STUDENT) {
+            return "⚠️ Ваш Telegram щойно підключили в іншому чаті, тож оцінки, пропуски й інші особисті "
+                    + "сповіщення сюди більше не надходитимуть.\n"
+                    + "Якщо це зробили не ви, підключіть Telegram знову в профілі на сайті й повідомте куратора.";
+        }
         return "⚠️ Telegram викладача " + b(target.label()) + " щойно підключили в іншому чаті, тож прохання "
                 + "про заміни сюди більше не надходитимуть.\n"
                 + "Якщо це зробили не ви, підключіть Telegram знову в кабінеті на сайті й повідомте диспетчера.";
@@ -181,12 +200,21 @@ public class BindingFlow {
                     + "Команди: /today — розклад на сьогодні, /tomorrow — на завтра, /status — що отримує чат.";
             case ADMIN_CHAT -> "✅ Цей чат тепер службовий: сюди надходитимуть відсутності викладачів, "
                     + "відмови від замін і зведення опублікованих розпоряджень.";
+            case STUDENT -> "✅ Вітаю, " + b(target.label()) + "! Telegram підключено.\n"
+                    + "Сюди приходитимуть ваші оцінки, пропуски й зміни в розкладі групи " + b(target.groupCode())
+                    + " — лише в цей особистий чат, ніколи в групові.\n"
+                    + (binding.isDigestEnabled()
+                    ? "Щоранку о 7:30 у навчальні дні я надсилатиму розклад на день (вимкнути — «👥 Моя група»).\n"
+                    : "Ранковий розклад о 7:30 вимкнено (увімкнути — «👥 Моя група»).\n")
+                    + "Що й коли надсилати, можна змінити в налаштуваннях сповіщень на сайті. "
+                    + "Щоб більше нічого не отримувати тут, надішліть /stop.";
         };
     }
 
     private ReplyMarkup keyboard(BindingTarget target) {
         return switch (target.type()) {
             case TEACHER -> menu.keyboard(BotAudience.TEACHER);
+            case STUDENT -> menu.keyboard(BotAudience.STUDENT);
             case SUBSCRIBER -> menu.keyboard(BotAudience.GUEST);
             case GROUP_CHAT, ADMIN_CHAT -> null;
         };
@@ -202,7 +230,10 @@ public class BindingFlow {
                     : "Цей код — для особистого чату з ботом: відкрийте @" + telegram.botUsername()
                     + " і натисніть «Почати» за посиланням із веб-панелі.";
             case BURNED -> "Цей код — для особистого чату, а його надіслали в груповий. Щоб ніхто інший "
-                    + "ним не скористався, код анульовано. Створіть новий у веб-панелі.";
+                    + "ним не скористався, код анульовано. Створіть новий " + (rejected.codeType()
+                    == BindingType.STUDENT ? "у профілі на сайті." : "у веб-панелі.");
+            case OTHER_PERSON -> "Цей чат уже підключено для іншої людини, тож код не застосовано. "
+                    + "Відкрийте посилання у власному Telegram.";
         };
     }
 }

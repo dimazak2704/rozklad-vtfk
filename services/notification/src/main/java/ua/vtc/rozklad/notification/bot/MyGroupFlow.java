@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
+import ua.vtc.rozklad.notification.binding.BindingType;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
 import ua.vtc.rozklad.notification.binding.ChatBindings;
 import ua.vtc.rozklad.notification.core.CoreDtos.PublicGroup;
@@ -15,9 +16,14 @@ import ua.vtc.rozklad.notification.core.UpstreamUnavailableException;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineButton;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineKeyboard;
 
-/** «Моя група»: course → group → subscription (SUBSCRIBER binding) and the morning digest switch. */
+/**
+ * «Моя група»: course → group → subscription (SUBSCRIBER binding) and the morning digest switch. A student's chat
+ * (STUDENT binding) follows the student's own group from the college records: only the digest switch is offered.
+ */
 @Component
 public class MyGroupFlow {
+
+    static final String STUDENT_GROUP_FIXED = "Ваша група визначається за даними коледжу, змінити її тут не можна.";
 
     private final CoreQueries queries;
     private final ChatBindings bindings;
@@ -76,6 +82,9 @@ public class MyGroupFlow {
 
     /** A group button in the picker. */
     public void choose(String callbackId, long chatId, long messageId, UUID groupId) {
+        if (studentChat(callbackId, chatId)) {
+            return;
+        }
         Optional<PublicGroup> group = findGroup(callbackId, groupId);
         if (group.isEmpty()) {
             return;
@@ -91,6 +100,9 @@ public class MyGroupFlow {
 
     /** «⭐ Зробити моєю групою» under a day card. */
     public void subscribeFromCard(String callbackId, long chatId, UUID groupId) {
+        if (studentChat(callbackId, chatId)) {
+            return;
+        }
         Optional<PublicGroup> group = findGroup(callbackId, groupId);
         if (group.isEmpty()) {
             return;
@@ -109,6 +121,14 @@ public class MyGroupFlow {
         replies.answer(callbackId, enabled ? "Ранкову розсилку увімкнено" : "Ранкову розсилку вимкнено");
     }
 
+    private boolean studentChat(String callbackId, long chatId) {
+        if (bindings.studentBinding(chatId).isEmpty()) {
+            return false;
+        }
+        replies.alert(callbackId, STUDENT_GROUP_FIXED);
+        return true;
+    }
+
     private Optional<PublicGroup> findGroup(String callbackId, UUID groupId) {
         try {
             Optional<PublicGroup> group = queries.group(groupId);
@@ -123,7 +143,8 @@ public class MyGroupFlow {
     }
 
     private static String subscriptionText(ChatBinding subscription) {
-        return "👥 Ваша група: " + b(subscription.getGroupCode()) + "\n"
+        return "👥 Ваша група: " + b(subscription.getGroupCode())
+                + (subscription.getType() == BindingType.STUDENT ? " (за даними коледжу)" : "") + "\n"
                 + (subscription.isDigestEnabled()
                 ? "🔔 Ранковий розклад о 7:30 у навчальні дні: увімкнено"
                 : "🔕 Ранковий розклад о 7:30: вимкнено");
@@ -133,6 +154,9 @@ public class MyGroupFlow {
         InlineButton digest = subscription.isDigestEnabled()
                 ? InlineButton.callback("🔕 Вимкнути ранкову розсилку", CallbackData.DIGEST_OFF)
                 : InlineButton.callback("🔔 Увімкнути ранкову розсилку", CallbackData.DIGEST_ON);
+        if (subscription.getType() == BindingType.STUDENT) {
+            return InlineKeyboard.rows(List.of(digest));
+        }
         return InlineKeyboard.rows(List.of(digest),
                 List.of(InlineButton.callback("🔁 Змінити групу", CallbackData.COURSES)));
     }

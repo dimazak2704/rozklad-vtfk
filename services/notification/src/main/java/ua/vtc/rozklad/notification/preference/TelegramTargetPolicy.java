@@ -10,7 +10,7 @@ import ua.vtc.rozklad.notification.shared.ChatIds;
  * the delivery worker (right before sending) apply:
  * <ul>
  *   <li>a message addressed to an account goes only to a chat bound to that very person (a TEACHER chat of his
- *       teacher id; a STUDENT chat from lane 1-4a);</li>
+ *       teacher id; a STUDENT chat of that account and, when known, that student);</li>
  *   <li>a personal kind additionally needs a private chat: never a GROUP_CHAT, an ADMIN_CHAT (which may be a group)
  *       or a SUBSCRIBER chat, even when it is somebody's private chat;</li>
  *   <li>a broadcast (no addressee) of a personal kind is refused everywhere.</li>
@@ -39,9 +39,13 @@ public final class TelegramTargetPolicy {
         if (kind.personal() && !ChatIds.isPrivate(binding.getChatId())) {
             return Optional.of(NOT_PRIVATE);
         }
-        // no default branch: a new binding type (STUDENT, lane 1-4a) must decide here before it compiles
+        // no default branch: a new binding type must decide here before it compiles
         return switch (binding.getType()) {
             case TEACHER -> to.teacherId() != null && to.teacherId().equals(binding.getTeacherId())
+                    ? Optional.empty()
+                    : Optional.of(SOMEONE_ELSE);
+            case STUDENT -> to.accountId().equals(binding.getAccountId())
+                    && (to.studentId() == null || to.studentId().equals(binding.getStudentId()))
                     ? Optional.empty()
                     : Optional.of(SOMEONE_ELSE);
             case GROUP_CHAT, ADMIN_CHAT, SUBSCRIBER -> Optional.of(kind.personal() ? NOT_PRIVATE : NOT_A_PERSON);

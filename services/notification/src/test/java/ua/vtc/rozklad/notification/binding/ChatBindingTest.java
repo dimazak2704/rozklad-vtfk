@@ -31,4 +31,31 @@ class ChatBindingTest {
         assertThatThrownBy(() -> ChatBinding.adminChat(300, "Диспетчерська", NOW).setDigestEnabled(true, NOW))
                 .isInstanceOf(IllegalStateException.class);
     }
+
+    @Test
+    void aStudentChatKeepsTheStudentTheAccountAndTheChoiceOfTheSchedule() {
+        UUID student = UUID.randomUUID();
+        UUID account = UUID.randomUUID();
+        ChatBinding chat = ChatBinding.student(400, student, account, GROUP, "4КІ1", false, NOW);
+
+        assertThat(chat.getType()).isEqualTo(BindingType.STUDENT);
+        assertThat(chat.getStudentId()).isEqualTo(student);
+        assertThat(chat.getAccountId()).isEqualTo(account);
+        assertThat(chat.getTitle()).isEqualTo("Студент · 4КІ1");
+        assertThat(chat.isDigestEnabled()).isFalse();
+        chat.setDigestEnabled(true, NOW);
+        assertThat(chat.isDigestEnabled()).isTrue();
+
+        chat.linkedBy("Ліна (@lina)", NOW);
+        assertThat(chat.getTelegramAccount()).isEqualTo("Ліна (@lina)");
+        UUID otherGroup = UUID.randomUUID();
+        chat.reassignStudent(UUID.randomUUID(), UUID.randomUUID(), otherGroup, "3КІ1", NOW.plusSeconds(5));
+        assertThat(chat.getGroupId()).isEqualTo(otherGroup);
+        assertThat(chat.getTitle()).isEqualTo("Студент · 3КІ1");
+
+        assertThatThrownBy(() -> ChatBinding.subscriber(100, GROUP, "4КІ1", NOW).linkedBy("x", NOW))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> ChatBinding.subscriber(100, GROUP, "4КІ1", NOW)
+                .reassignStudent(student, account, GROUP, "4КІ1", NOW)).isInstanceOf(IllegalStateException.class);
+    }
 }

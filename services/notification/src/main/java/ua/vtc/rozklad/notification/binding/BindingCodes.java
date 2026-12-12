@@ -23,9 +23,10 @@ import ua.vtc.rozklad.notification.shared.ChatIds;
 /**
  * One-time binding codes: issued in the web panel, redeemed in Telegram with {@code /start <code>} (deep link)
  * or {@code /bind <code>} (group chat). Whoever redeems a code first gets the binding, so codes for a teacher's
- * chat and for a service chat live only {@code app.bot.personal-code-ttl} (15 min: a QR shown on a projector or
- * in a shared screen is useless soon after); codes of group chats and subscribers live {@code app.bot.code-ttl}
- * (24 h).
+ * or a student's chat and for a service chat live only {@code app.bot.personal-code-ttl} (15 min: a QR shown on a
+ * projector or in a shared screen is useless soon after); codes of group chats and subscribers live
+ * {@code app.bot.code-ttl} (24 h). A personal code posted in a group chat is burned; a personal code never turns
+ * the chat of another person (a teacher's chat into a student's or back) into its own.
  */
 @Service
 public class BindingCodes {
@@ -68,7 +69,7 @@ public class BindingCodes {
 
     Duration ttl(BindingType type) {
         return switch (type) {
-            case TEACHER, ADMIN_CHAT -> bot.personalCodeTtl();
+            case TEACHER, STUDENT, ADMIN_CHAT -> bot.personalCodeTtl();
             case GROUP_CHAT, SUBSCRIBER -> bot.codeTtl();
         };
     }
@@ -109,24 +110,46 @@ public class BindingCodes {
             return new Redemption.Rejected(RejectReason.EXPIRED, code.getType());
         }
         if (!code.getType().fitsChat(chat.kind())) {
-            if (code.getType() == BindingType.TEACHER && chat.isGroup()) {
-                // код викладача побачили всі учасники групового чату — анулюємо, щоб ніхто не прив'язав себе
+            if (code.getType().isPersonal() && chat.isGroup()) {
+                // особистий код побачили всі учасники групового чату — анулюємо, щоб ніхто не прив'язав себе
                 code.markUsed(chat.id(), now);
-                log.warn("Teacher binding code posted in group chat {}: code burned", ChatIds.mask(chat.id()));
+                log.warn("{} binding code posted in group chat {}: code burned", code.getType(),
+                        ChatIds.mask(chat.id()));
                 return new Redemption.Rejected(RejectReason.BURNED, code.getType());
             }
             return new Redemption.Rejected(RejectReason.WRONG_CHAT, code.getType());
         }
+        if (belongsToAnotherPerson(code.getType(), chat.id())) {
+            // чат викладача не стає чатом студента й навпаки; код не витрачено — його можна застосувати у своєму чаті
+            log.info("{} binding code refused in chat {}: the chat is another person's", code.getType(),
+                    ChatIds.mask(chat.id()));
+            return new Redemption.Rejected(RejectReason.OTHER_PERSON, code.getType());
+        }
         code.markUsed(chat.id(), now);
-        // викладач має один чат: нова прив'язка забирає старий, і той чат дізнається про це (Redemption.Bound)
-        Long displacedChat = code.getType() != BindingType.TEACHER ? null
-                : bindings.teacherChat(code.target().teacherId())
+        // викладач і студент мають один чат: нова прив'язка забирає старий, і той чат дізнається про це
+        Long displacedChat = previousPersonalChat(code.target())
                 .map(ChatBinding::getChatId)
                 .filter(previous -> previous != chat.id())
                 .orElse(null);
         ChatBinding binding = bindings.bind(code.target(), chat);
         log.info("Binding code {} redeemed in chat {}", code.getType(), ChatIds.mask(chat.id()));
         return new Redemption.Bound(binding, code.target(), displacedChat);
+    }
+
+    private boolean belongsToAnotherPerson(BindingType type, long chatId) {
+        return switch (type) {
+            case TEACHER -> bindings.studentBinding(chatId).isPresent();
+            case STUDENT -> bindings.teacherBinding(chatId).isPresent();
+            case GROUP_CHAT, ADMIN_CHAT, SUBSCRIBER -> false;
+        };
+    }
+
+    private Optional<ChatBinding> previousPersonalChat(BindingTarget target) {
+        return switch (target.type()) {
+            case TEACHER -> bindings.teacherChat(target.teacherId());
+            case STUDENT -> bindings.studentChat(target.studentId());
+            case GROUP_CHAT, ADMIN_CHAT, SUBSCRIBER -> Optional.empty();
+        };
     }
 
     /** Is there any code with this text (used/expired included)? Decides whether to answer an unknown chat. */
@@ -189,13 +212,18 @@ public class BindingCodes {
         USED,
         EXPIRED,
         WRONG_CHAT,
-        /** A teacher code shown in a group chat: spent so nobody else can use it. */
-        BURNED
+        /** A teacher's or student's code shown in a group chat: spent so nobody else can use it. */
+        BURNED,
+        /** A teacher's code in a student's chat or the other way round: not spent. */
+        OTHER_PERSON
     }
 
     public sealed interface Redemption {
 
-        /** {@code displacedChatId}: the teacher's previous chat, unbound by this code ({@code null} if none). */
+        /**
+         * {@code displacedChatId}: the teacher's or student's previous chat, unbound by this code ({@code null} if
+         * none).
+         */
         record Bound(ChatBinding binding, BindingTarget target, Long displacedChatId) implements Redemption {
         }
 

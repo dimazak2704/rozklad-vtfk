@@ -31,6 +31,12 @@ public class BindingCode extends IdentifiableEntity {
     @Column(name = "teacher_id", updatable = false)
     private UUID teacherId;
 
+    @Column(name = "student_id", updatable = false)
+    private UUID studentId;
+
+    @Column(name = "account_id", updatable = false)
+    private UUID accountId;
+
     @Column(name = "label", nullable = false, length = 200, updatable = false)
     private String label;
 
@@ -58,6 +64,8 @@ public class BindingCode extends IdentifiableEntity {
         this.groupId = target.groupId();
         this.groupCode = target.groupCode();
         this.teacherId = target.teacherId();
+        this.studentId = target.studentId();
+        this.accountId = target.accountId();
         this.label = target.label();
         this.createdBy = Objects.requireNonNull(createdBy, "createdBy");
         this.createdAt = createdAt;
@@ -81,7 +89,7 @@ public class BindingCode extends IdentifiableEntity {
     }
 
     public BindingTarget target() {
-        return new BindingTarget(type, groupId, groupCode, teacherId, label);
+        return new BindingTarget(type, groupId, groupCode, teacherId, studentId, accountId, label);
     }
 
     public BindingType getType() {

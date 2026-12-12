@@ -31,7 +31,7 @@ public class BotMenu {
     /** Commands the bot already handles in private or group chats. */
     static final Set<String> BUILT_IN_COMMANDS = Set.of("start", "help", "today", "tomorrow", "group", "mygroup",
             "find", "search", "bells", "parity", "mytomorrow", "absence", "cancel", "bind", "status", "rozklad_on",
-            "rozklad_off");
+            "rozklad_off", "stop");
 
     private static final int PER_ROW = 2;
 
@@ -79,9 +79,12 @@ public class BotMenu {
         });
     }
 
-    /** Who is behind a private chat: a teacher's chat, otherwise a guest (student chats arrive in lane 1-4a). */
+    /** Who is behind a private chat: a teacher's chat, a student's chat, otherwise a guest. */
     public BotAudience audienceOf(long chatId) {
-        return bindings.teacherBinding(chatId).isPresent() ? BotAudience.TEACHER : BotAudience.GUEST;
+        if (bindings.teacherBinding(chatId).isPresent()) {
+            return BotAudience.TEACHER;
+        }
+        return bindings.studentBinding(chatId).isPresent() ? BotAudience.STUDENT : BotAudience.GUEST;
     }
 
     /** The main keyboard of a private chat. */
