@@ -25,7 +25,7 @@ public final class ClassroomNames {
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{([^{}]*)}");
     private static final Pattern URL = Pattern.compile("(?i)(https?://|www\\.)");
-    private static final Pattern YEARS = Pattern.compile("(\\d{4})\\s*[/–—-]\\s*(\\d{2}|\\d{4})");
+    private static final Pattern YEARS = Pattern.compile("(\\d{4})\\s*[/–—-]\\s*(\\d{4}|\\d{2})");
     private static final Pattern SPACES = Pattern.compile("\\s+");
 
     /** Example values of the settings page («живий приклад»). */

@@ -34,6 +34,7 @@ import ua.vtc.rozklad.core.classroom.CourseState;
 import ua.vtc.rozklad.core.classroom.CuratorState;
 import ua.vtc.rozklad.core.classroom.internal.ClassroomDirectory.DisciplineCard;
 import ua.vtc.rozklad.core.classroom.internal.ClassroomDirectory.GroupCard;
+import ua.vtc.rozklad.core.classroom.internal.ClassroomDirectory.Names;
 import ua.vtc.rozklad.core.classroom.internal.ClassroomDirectory.Semester;
 import ua.vtc.rozklad.core.classroom.internal.ClassroomDirectory.TeacherCard;
 import ua.vtc.rozklad.core.classroom.internal.ClassroomDtos.AdminGroupDto;
@@ -175,10 +176,11 @@ public class ClassroomService {
         Map<UUID, ClassroomLink> existing = new HashMap<>();
         links.findByGradebookIdIn(refs.stream().map(GradebookRef::id).toList())
                 .forEach(link -> existing.put(link.getGradebookId(), link));
-        Map<UUID, GroupCard> groups = directory.groups(refs.stream().map(GradebookRef::groupId).toList());
-        Map<UUID, DisciplineCard> disciplines =
-                directory.disciplines(refs.stream().map(GradebookRef::disciplineId).toList());
-        Map<UUID, String> teacherNames = new HashMap<>(directory.teacherNames(owners(existing.values())));
+        Names names = directory.names(refs.stream().map(GradebookRef::groupId).collect(Collectors.toSet()),
+                refs.stream().map(GradebookRef::disciplineId).collect(Collectors.toSet()), owners(existing.values()));
+        Map<UUID, GroupCard> groups = names.groups();
+        Map<UUID, DisciplineCard> disciplines = names.disciplines();
+        Map<UUID, String> teacherNames = new HashMap<>(names.teachers());
         teacherNames.put(teacher.id(), teacher.shortName());
         Actor actor = new Actor(user.id(), teacher.email());
 
@@ -356,11 +358,11 @@ public class ClassroomService {
         Semester semester = directory.semester(semesterId);
         List<ClassroomLink> all = groupId == null ? links.findBySemesterId(semester.id())
                 : links.findBySemesterIdAndGroupId(semester.id(), groupId);
-        Map<UUID, GroupCard> groups = directory.groups(all.stream().map(ClassroomLink::getGroupId)
-                .collect(Collectors.toSet()));
-        Map<UUID, DisciplineCard> disciplines = directory.disciplines(all.stream()
-                .map(ClassroomLink::getDisciplineId).collect(Collectors.toSet()));
-        Map<UUID, String> teacherNames = directory.teacherNames(owners(all));
+        Names names = directory.names(all.stream().map(ClassroomLink::getGroupId).collect(Collectors.toSet()),
+                all.stream().map(ClassroomLink::getDisciplineId).collect(Collectors.toSet()), owners(all));
+        Map<UUID, GroupCard> groups = names.groups();
+        Map<UUID, DisciplineCard> disciplines = names.disciplines();
+        Map<UUID, String> teacherNames = names.teachers();
         List<AdminItemDto> items = new ArrayList<>();
         Map<UUID, Integer> perGroup = new HashMap<>();
         for (ClassroomLink link : all) {
@@ -501,9 +503,10 @@ public class ClassroomService {
             groupIds.add(access.ref().groupId());
             disciplineIds.add(access.ref().disciplineId());
         });
-        Map<UUID, GroupCard> groups = directory.groups(groupIds);
-        Map<UUID, DisciplineCard> disciplines = directory.disciplines(disciplineIds);
-        Map<UUID, String> teacherNames = directory.teacherNames(owners(byGradebook.values()));
+        Names names = directory.names(groupIds, disciplineIds, owners(byGradebook.values()));
+        Map<UUID, GroupCard> groups = names.groups();
+        Map<UUID, DisciplineCard> disciplines = names.disciplines();
+        Map<UUID, String> teacherNames = names.teachers();
         List<RowDto> dtos = new ArrayList<>();
         for (Access access : rows) {
             GradebookRef ref = access.ref();

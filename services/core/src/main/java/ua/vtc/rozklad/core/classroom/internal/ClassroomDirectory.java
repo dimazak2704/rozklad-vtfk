@@ -31,11 +31,21 @@ class ClassroomDirectory {
             LIMIT 1
             """;
 
-    private static final String GROUPS = """
-            SELECT sg.id AS id, sg.code AS code, sg.curator_teacher_id AS curator_id, cur.short_name AS curator_short,
-                   cur.email AS curator_email, cur.account_id AS curator_account
+    /** Groups with curators, disciplines and teachers in one statement (a kind letter per row). */
+    private static final String NAMES = """
+            SELECT 'G' AS kind, sg.id AS id, sg.code AS name, CAST(NULL AS varchar) AS short_name,
+                   sg.curator_teacher_id AS curator_id, cur.short_name AS curator_short, cur.email AS curator_email,
+                   cur.account_id AS curator_account
             FROM student_group sg LEFT JOIN teacher cur ON cur.id = sg.curator_teacher_id
-            WHERE sg.id IN (:ids)
+            WHERE sg.id IN (:groups)
+            UNION ALL
+            SELECT 'D', d.id, d.name, d.short_name, CAST(NULL AS uuid), CAST(NULL AS varchar), CAST(NULL AS varchar),
+                   CAST(NULL AS uuid)
+            FROM discipline d WHERE d.id IN (:disciplines)
+            UNION ALL
+            SELECT 'T', t.id, t.short_name, CAST(NULL AS varchar), CAST(NULL AS uuid), CAST(NULL AS varchar),
+                   CAST(NULL AS varchar), CAST(NULL AS uuid)
+            FROM teacher t WHERE t.id IN (:teachers)
             """;
 
     private final EntityManager entityManager;
@@ -80,56 +90,49 @@ class ClassroomDirectory {
                 ClassroomNames.years(row.get("year_name", String.class), startsOn));
     }
 
-    /** Groups by id with their curators (unknown ids are absent). */
-    Map<UUID, GroupCard> groups(Collection<UUID> ids) {
-        Map<UUID, GroupCard> groups = new HashMap<>();
-        if (ids.isEmpty()) {
-            return groups;
-        }
-        List<Tuple> rows = entityManager.createNativeQuery(GROUPS, Tuple.class)
-                .setParameter("ids", ids)
-                .getResultList();
-        for (Tuple row : rows) {
-            Object curator = row.get("curator_id");
-            Object account = row.get("curator_account");
-            groups.put(uuid(row.get("id")), new GroupCard(uuid(row.get("id")), row.get("code", String.class),
-                    curator == null ? null : uuid(curator), row.get("curator_short", String.class),
-                    blankToNull(row.get("curator_email", String.class)), account == null ? null : uuid(account)));
-        }
-        return groups;
-    }
-
-    /** Disciplines by id (unknown ids are absent). */
-    Map<UUID, DisciplineCard> disciplines(Collection<UUID> ids) {
-        Map<UUID, DisciplineCard> disciplines = new HashMap<>();
-        if (ids.isEmpty()) {
-            return disciplines;
-        }
-        List<Tuple> rows = entityManager.createNativeQuery(
-                        "SELECT d.id AS id, d.name AS name, d.short_name AS short_name FROM discipline d "
-                                + "WHERE d.id IN (:ids)", Tuple.class)
-                .setParameter("ids", ids)
-                .getResultList();
-        for (Tuple row : rows) {
-            disciplines.put(uuid(row.get("id")), new DisciplineCard(uuid(row.get("id")),
-                    row.get("name", String.class), row.get("short_name", String.class)));
-        }
-        return disciplines;
-    }
-
-    /** Short names of teachers by id (unknown ids are absent). */
-    Map<UUID, String> teacherNames(Collection<UUID> ids) {
-        Map<UUID, String> names = new HashMap<>();
-        if (ids.isEmpty()) {
+    /**
+     * Groups (with their curators), disciplines and teachers by id in one statement; unknown ids are absent.
+     */
+    Names names(Collection<UUID> groupIds, Collection<UUID> disciplineIds, Collection<UUID> teacherIds) {
+        Names names = new Names(new HashMap<>(), new HashMap<>(), new HashMap<>());
+        if (groupIds.isEmpty() && disciplineIds.isEmpty() && teacherIds.isEmpty()) {
             return names;
         }
-        List<Tuple> rows = entityManager.createNativeQuery(
-                        "SELECT t.id AS id, t.short_name AS short_name FROM teacher t WHERE t.id IN (:ids)",
-                        Tuple.class)
-                .setParameter("ids", ids)
+        List<Tuple> rows = entityManager.createNativeQuery(NAMES, Tuple.class)
+                .setParameter("groups", orNobody(groupIds))
+                .setParameter("disciplines", orNobody(disciplineIds))
+                .setParameter("teachers", orNobody(teacherIds))
                 .getResultList();
-        rows.forEach(row -> names.put(uuid(row.get("id")), row.get("short_name", String.class)));
+        for (Tuple row : rows) {
+            UUID id = uuid(row.get("id"));
+            String name = row.get("name", String.class);
+            switch (row.get("kind", String.class)) {
+                case "G" -> {
+                    Object curator = row.get("curator_id");
+                    Object account = row.get("curator_account");
+                    names.groups().put(id, new GroupCard(id, name, curator == null ? null : uuid(curator),
+                            row.get("curator_short", String.class),
+                            blankToNull(row.get("curator_email", String.class)),
+                            account == null ? null : uuid(account)));
+                }
+                case "D" -> names.disciplines().put(id, new DisciplineCard(id, name,
+                        row.get("short_name", String.class)));
+                default -> names.teachers().put(id, name);
+            }
+        }
         return names;
+    }
+
+    Map<UUID, GroupCard> groups(Collection<UUID> ids) {
+        return names(ids, List.of(), List.of()).groups();
+    }
+
+    Map<UUID, DisciplineCard> disciplines(Collection<UUID> ids) {
+        return names(List.of(), ids, List.of()).disciplines();
+    }
+
+    Map<UUID, String> teacherNames(Collection<UUID> ids) {
+        return names(List.of(), List.of(), ids).teachers();
     }
 
     /** The group with its curator. @throws ua.vtc.rozklad.core.shared.error.NotFoundException an unknown group */
@@ -139,6 +142,10 @@ class ClassroomDirectory {
             throw ClassroomProblems.groupNotFound();
         }
         return group;
+    }
+
+    private static Collection<UUID> orNobody(Collection<UUID> ids) {
+        return ids.isEmpty() ? List.of(NOBODY) : ids;
     }
 
     private static UUID uuid(Object value) {
@@ -167,5 +174,9 @@ class ClassroomDirectory {
     }
 
     record DisciplineCard(UUID id, String name, String shortName) {
+    }
+
+    /** What {@link #names} found, by id. */
+    record Names(Map<UUID, GroupCard> groups, Map<UUID, DisciplineCard> disciplines, Map<UUID, String> teachers) {
     }
 }
