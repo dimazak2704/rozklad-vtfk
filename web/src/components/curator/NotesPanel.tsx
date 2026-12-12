@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type RefObject } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import { useDeleteNote, useSaveNote, type NoteDto } from '@/api/curator';
 import { isApiError, STALE_DATA_MESSAGE } from '@/api/errors';
 import type { Uuid } from '@/api/types';
@@ -32,7 +32,6 @@ function NoteForm({
   onDone?: () => void;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
-  const id = useId();
   const save = useSaveNote(groupId);
   const [body, setBody] = useState(note?.body ?? '');
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +64,6 @@ function NoteForm({
     >
       <Field label={note ? 'Текст нотатки' : 'Нова нотатка'} hint={note ? undefined : 'Бачите лише ви, наступний куратор групи й адміністратор.'} error={error ?? undefined}>
         <Textarea
-          id={id}
           ref={inputRef}
           rows={note ? 3 : 2}
           maxLength={NOTE_MAX}
