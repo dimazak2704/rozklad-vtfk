@@ -7,6 +7,7 @@ import { useJournal } from '@/lib/undo/journal';
 import { useCommandStore } from '@/stores/commands';
 import { IconButton } from '../ui/IconButton';
 import { LiveStatus } from './LiveStatus';
+import { NotificationBell } from './NotificationBell';
 import { StandTimeBadge } from './StandClock';
 import { UserMenu } from './UserMenu';
 import { Wordmark } from './Wordmark';
@@ -55,6 +56,8 @@ export function AdminTopBar({ live }: AdminTopBarProps) {
           icon={<Search aria-hidden="true" className="size-5" />}
           onClick={() => openPalette(true)}
         />
+        {/* дзвіночок — на всіх ширинах: «Вхідні» диспетчера живуть у кабінеті (/me/inbox), а не в його вкладках */}
+        <NotificationBell />
         {/* розділи вужче 1024 px — у нижніх вкладках, тож місце колишньої кнопки меню бере аватар */}
         <div className="lg:hidden">
           <UserMenu />

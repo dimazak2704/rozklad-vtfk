@@ -7,6 +7,7 @@ import { cn } from '@/lib/cn';
 import { useCommandStore } from '@/stores/commands';
 import { IconButton } from '../ui/IconButton';
 import { activeNavId } from './activeSection';
+import { NotificationBell } from './NotificationBell';
 import { SearchTrigger } from './SearchTrigger';
 import { StandTimeBadge } from './StandClock';
 import { UserMenu } from './UserMenu';
@@ -101,6 +102,7 @@ export function PublicHeader({ layout = 'public' }: { layout?: Extract<LayoutKin
             className={cn('shrink-0', !onHome && 'lg:@[22rem]/tools:hidden', onHome && 'lg:hidden')}
             onClick={() => openSearch(true)}
           />
+          <NotificationBell />
           <UserMenu />
         </div>
       </div>

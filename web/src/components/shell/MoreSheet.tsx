@@ -17,6 +17,8 @@ export interface MoreSheetProps {
   activeId: string | null;
   /** Профіль (DEC-06), коли сторінка вже є в реєстрі; інакше пункту немає. */
   profilePath: string | null;
+  /** Число біля пункту (id → кількість), наприклад непрочитані на «Вхідних»; нуль не показуємо. */
+  counts?: Readonly<Record<string, number>>;
 }
 
 const ROW = cn(
@@ -52,7 +54,7 @@ function roleLabel(roles: readonly string[]): string {
  * темою і виходом. Поточна сторінка всередині позначена так само, як у бічній панелі (тонування й вага).
  * Пункти — рядки 48 px: на телефоні їх натискають великим пальцем однією рукою.
  */
-export function MoreSheet({ open, onOpenChange, items, activeId, profilePath }: MoreSheetProps) {
+export function MoreSheet({ open, onOpenChange, items, activeId, profilePath, counts }: MoreSheetProps) {
   const { status, user, roles, signOut } = useCurrentUser();
   const preference = useThemeStore((state) => state.preference);
   const setPreference = useThemeStore((state) => state.setPreference);
@@ -80,6 +82,7 @@ export function MoreSheet({ open, onOpenChange, items, activeId, profilePath }: 
               <ul className="flex flex-col gap-0.5">
                 {group.items.map((item) => {
                   const active = item.id === activeId;
+                  const count = counts?.[item.id] ?? 0;
                   return (
                     <li key={item.id}>
                       <Link
@@ -90,6 +93,14 @@ export function MoreSheet({ open, onOpenChange, items, activeId, profilePath }: 
                       >
                         <item.icon aria-hidden="true" className={cn('size-5 shrink-0', active ? 'text-accent' : 'text-muted')} />
                         <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                        {count > 0 ? (
+                          <>
+                            <span aria-hidden="true" className="figures shrink-0 rounded-full bg-accent px-2 py-0.5 text-meta font-[700] text-on-accent">
+                              {count > 99 ? '99+' : count}
+                            </span>
+                            <span className="sr-only">{`, ${count} нових`}</span>
+                          </>
+                        ) : null}
                       </Link>
                     </li>
                   );
