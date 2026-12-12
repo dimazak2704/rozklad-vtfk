@@ -7,7 +7,8 @@
  * (`POST …/gradebooks/{id}/entries/batch`, `atomic: false`) через офлайн-чергу `lib/offline`. Без звʼязку сторінка
  * показує знімок пари, збережений на 24 години (DEC-19).
  */
-import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { attendanceKeys } from './attendance-keys';
 import { api } from './client';
 import { isApiError } from './errors';
 import type {
@@ -27,6 +28,8 @@ import type {
   Uuid,
 } from './types';
 import { loadSnapshot, saveSnapshot } from '@/lib/offline';
+
+export { attendanceKeys, invalidateNowOnJournalChange } from './attendance-keys';
 
 // ───────────────────────── DTO (lane 1-2a, NowDtos) ─────────────────────────
 
@@ -130,14 +133,6 @@ export interface JournalTodayDto {
 }
 
 // ───────────────────────── Ключі ─────────────────────────
-
-/** Під `['me', …]`: зміни розкладу (`change.updated`, `schedule.changed`) інвалідують `qk.me.all` — і пару теж. */
-export const attendanceKeys = {
-  all: ['me', 'journal-now'] as const,
-  nowAll: ['me', 'journal-now', 'now'] as const,
-  now: (columnId?: Uuid | null) => ['me', 'journal-now', 'now', columnId ? { columnId } : {}] as const,
-  today: () => ['me', 'journal-now', 'today'] as const,
-};
 
 /** Ключ знімка пари в IndexedDB. */
 export const nowSnapshotKey = (columnId?: Uuid | null): string => `now:${columnId ?? 'current'}`;
@@ -257,18 +252,4 @@ export function applyResultsToNow(view: JournalNowView, gradebookId: Uuid, respo
 /** Знімок пари після запису: офлайн-перезавантаження має показати вже збережене. */
 export function saveNowSnapshot(owner: string, columnId: Uuid | null, view: JournalNowView): Promise<void> {
   return saveSnapshot(owner, nowSnapshotKey(columnId), { now: view.now, receivedAt: view.receivedAt });
-}
-
-/**
- * `journal.changed` з ревізією, новішою за ту, що в парі (чи в «сьогодні»): перечитати. Подія про журнал, якого
- * в парі немає, нічого не робить.
- */
-export function invalidateNowOnJournalChange(queryClient: QueryClient, gradebookId: Uuid, revision: number): void {
-  const stale = (targets: readonly PairTargetDto[] | undefined) =>
-    (targets ?? []).some((target) => target.gradebookId === gradebookId && target.revision < revision);
-  for (const [queryKey, view] of queryClient.getQueriesData<JournalNowView>({ queryKey: attendanceKeys.nowAll })) {
-    if (stale(view?.now.pair?.targets)) void queryClient.invalidateQueries({ queryKey, exact: true });
-  }
-  const today = queryClient.getQueryData<JournalTodayDto>(attendanceKeys.today());
-  if (today?.pairs.some((pair) => stale(pair.targets))) void queryClient.invalidateQueries({ queryKey: attendanceKeys.today(), exact: true });
 }

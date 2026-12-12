@@ -1,5 +1,7 @@
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useEffectEvent } from 'react';
+import { invalidateNowOnJournalChange } from './attendance-keys';
+import { applyInboxChanged } from './inbox';
 import { qk } from './queryKeys';
 import type { ServerEvent, ServerEventMap, ServerEventType } from './types';
 import { useEventStream, type EventStreamState } from './useEventStream';
@@ -28,7 +30,7 @@ const TIMETABLE_VERSIONS_KEY = ['admin', 'timetable', 'versions'] as const;
  * перечитуємо це самі: подія могла прийти, поки потоку не було.
  */
 export function invalidateAfterGap(queryClient: QueryClient): void {
-  for (const queryKey of [...DAILY_KEYS, qk.admin.generation.all, TIMETABLE_VERSIONS_KEY, qk.public.all, qk.me.all, qk.notify.inbox]) {
+  for (const queryKey of [...DAILY_KEYS, qk.admin.generation.all, TIMETABLE_VERSIONS_KEY, qk.public.all, qk.me.all, qk.notify.inbox, qk.gradebook.all]) {
     void queryClient.invalidateQueries({ queryKey });
   }
 }
@@ -72,12 +74,34 @@ export function invalidateFor(queryClient: QueryClient, event: ServerEvent): voi
     case 'generation.progress':
     case 'ping':
       break;
-    // події дипломних модулів: кеш оновлюють їхні власні підписники (useServerEvent), спільних ключів немає
     case 'journal.changed':
+      invalidateForJournal(queryClient, event.data);
+      break;
     case 'inbox.changed':
+      // лічильник дзвіночка — одразу з події, список сповіщень перечитується
+      applyInboxChanged(queryClient, event.data);
+      break;
+    // документ готовий: його чекає лише сторінка документів (useServerEvent)
     case 'documents.ready':
       break;
   }
+}
+
+/**
+ * Журнал змінився (ROADMAP §5.9): перечитати його, якщо в кеші старіша ревізія (чи його там немає), і пару
+ * відмітки, де він є. Подія з ревізією, яку ми вже маємо (власний запис, повтор), нічого не перечитує.
+ */
+function invalidateForJournal(queryClient: QueryClient, data: ServerEventMap['journal.changed']): void {
+  const { gradebookId, revision } = data ?? {};
+  if (typeof gradebookId !== 'string' || typeof revision !== 'number' || !Number.isFinite(revision)) return;
+  const cached = queryClient.getQueryData<{ revision?: unknown }>(qk.gradebook.detail(gradebookId));
+  const cachedRevision = typeof cached?.revision === 'number' ? cached.revision : null;
+  if (cachedRevision === null || cachedRevision < revision) {
+    void queryClient.invalidateQueries({ queryKey: qk.gradebook.detail(gradebookId), exact: true });
+    void queryClient.invalidateQueries({ queryKey: ['gradebook', 'history', gradebookId] });
+    void queryClient.invalidateQueries({ queryKey: ['gradebook', 'list'] });
+  }
+  invalidateNowOnJournalChange(queryClient, gradebookId, revision);
 }
 
 /**

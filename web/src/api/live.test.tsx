@@ -2,10 +2,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { JournalNowView, JournalTodayDto } from './attendance';
+import { attendanceKeys } from './attendance-keys';
+import { inboxKeys } from './inbox';
 import { invalidateFor, useLiveConnection } from './live';
 import { qk } from './queryKeys';
 
-vi.mock('@/auth/session', () => ({ getAccessToken: () => Promise.resolve(null) }));
+vi.mock('@/auth/session', async (importOriginal) => ({ ...(await importOriginal<object>()), getAccessToken: () => Promise.resolve(null) }));
 
 function invalidatedKeys(run: (client: QueryClient) => void): unknown[] {
   const client = new QueryClient();
@@ -31,6 +34,66 @@ describe('invalidateFor: schedule.changed', () => {
     expect(keys).toContainEqual(['admin', 'timetable', 'versions']);
     // уроки редактора розкладу не перечитуємо посеред редагування
     expect(keys).not.toContainEqual(qk.admin.timetable.all);
+  });
+});
+
+describe('invalidateFor: journal.changed', () => {
+  const GB = 'gb-1';
+  const event = (revision: number) => ({ type: 'journal.changed' as const, data: { gradebookId: GB, revision } });
+
+  it('новіша ревізія за ту, що в кеші, — перечитати журнал, його історію й списки', () => {
+    const keys = invalidatedKeys((client) => {
+      client.setQueryData(qk.gradebook.detail(GB), { revision: 4 });
+      invalidateFor(client, event(5));
+    });
+    expect(keys).toEqual(expect.arrayContaining([qk.gradebook.detail(GB), ['gradebook', 'history', GB], ['gradebook', 'list']]));
+  });
+
+  it('та сама ревізія (власний запис уже в кеші) нічого не перечитує', () => {
+    const keys = invalidatedKeys((client) => {
+      client.setQueryData(qk.gradebook.detail(GB), { revision: 5 });
+      invalidateFor(client, event(5));
+    });
+    expect(keys).toEqual([]);
+  });
+
+  it('журнал ще не відкривали — позначити застарілим, щоб відкрився свіжим', () => {
+    expect(invalidatedKeys((client) => invalidateFor(client, event(1)))).toContainEqual(qk.gradebook.detail(GB));
+  });
+
+  it('пару відмітки й «сьогодні» перечитує лише тоді, коли там цей журнал зі старшою ревізією', () => {
+    const target = (gradebookId: string, revision: number) => ({ gradebookId, revision });
+    const view = (targets: unknown[]) => ({ now: { pair: { targets } }, source: 'network', receivedAt: 0 }) as unknown as JournalNowView;
+    const keys = invalidatedKeys((client) => {
+      client.setQueryData(qk.gradebook.detail(GB), { revision: 9 });
+      client.setQueryData(attendanceKeys.now(null), view([target(GB, 3)]));
+      client.setQueryData(attendanceKeys.now('col-x'), view([target('other', 1)]));
+      client.setQueryData(attendanceKeys.today(), { pairs: [{ targets: [target(GB, 9)] }] } as unknown as JournalTodayDto);
+      invalidateFor(client, event(9));
+    });
+    expect(keys).toEqual([attendanceKeys.now(null)]);
+  });
+
+  it('подія без чисел (зламаний сервер) нічого не робить', () => {
+    const keys = invalidatedKeys((client) => invalidateFor(client, { type: 'journal.changed', data: { gradebookId: GB, revision: 'x' } } as never));
+    expect(keys).toEqual([]);
+  });
+});
+
+describe('invalidateFor: inbox.changed', () => {
+  it('лічильник дзвіночка береться з події одразу, список — перечитати', () => {
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    invalidateFor(client, { type: 'inbox.changed', data: { unread: 3 } });
+    expect(client.getQueryData(inboxKeys.unread())).toEqual({ unread: 3 });
+    expect(spy.mock.calls.map(([f]) => f?.queryKey)).toContainEqual(inboxKeys.lists());
+  });
+
+  it('відʼємне чи не число — лічильник не чіпаємо', () => {
+    const client = new QueryClient();
+    client.setQueryData(inboxKeys.unread(), { unread: 2 });
+    invalidateFor(client, { type: 'inbox.changed', data: { unread: -1 } });
+    expect(client.getQueryData(inboxKeys.unread())).toEqual({ unread: 2 });
   });
 });
 
@@ -73,6 +136,6 @@ describe('useLiveConnection: розрив потоку', () => {
     closers[0]!();
     await flush(30_000);
     const keys = spy.mock.calls.map(([filters]) => filters?.queryKey);
-    expect(keys).toEqual(expect.arrayContaining([...DAILY, qk.admin.generation.all, qk.public.all, qk.me.all, qk.notify.inbox]));
+    expect(keys).toEqual(expect.arrayContaining([...DAILY, qk.admin.generation.all, qk.public.all, qk.me.all, qk.notify.inbox, qk.gradebook.all]));
   });
 });
