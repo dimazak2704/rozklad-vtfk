@@ -6,7 +6,10 @@ subgroup assignment only for members; group PUT with optimistic ``version``; the
 the 409/422 cases of lane 0b-2b; gradebook columns writable only from their date on; batch ops with ``opId``
 dedup, ``baseVersion: null`` conflicts and the reason required for ADMIN; wave 1f: the pair topic PUT with the row
 ``version``, the colour-only column PUT with the column ``version`` and the discipline default scale (stored rows
-only, pinning counted for gradebooks with grades). Every write is recorded in ``writes`` so a test can assert that a
+only, pinning counted for gradebooks with grades); lane 1-1a: calendar periods of the control period (КП) kind, the
+gradebook sync that makes «КП<n>» columns for the groups of the period's courses, the read's ``controlPeriods`` and
+``derived`` (a half-up mean of the period's pair grades, or the hand-set value) and the computation GET/PUT with its
+``version``, ``baseVersion`` and reason rules. Every write is recorded in ``writes`` so a test can assert that a
 second run writes nothing.
 """
 from __future__ import annotations
@@ -16,6 +19,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 
 from client import ApiError
@@ -32,6 +36,7 @@ ASSIST_PURPOSES = ("STUDENT_LIST_LAYOUT", "PROGRAM_TOPICS", "SHEETS_COLUMN_ALIGN
                    "GROUP_SUMMARY", "TEXT_DRAFT", "PED_COUNCIL_NARRATIVE")
 DISCIPLINES = (("СТП", "PRACTICE", False), ("НДКС", "LECTURE", False), ("Ін. мова", "PRACTICE", True))
 ASSIST_DEFAULT_ON = {"STUDENT_LIST_LAYOUT", "PROGRAM_TOPICS", "SHEETS_COLUMN_ALIGN", "REPORT_INTENT"}
+CONTROL_PERIOD_KIND = "a1000000-0000-4000-8000-000000000016"
 
 
 def _id() -> str:
@@ -111,6 +116,11 @@ class FakeCore:
         # AI purpose switches with core's DEC-10 defaults; the list version is the sum of (row version + 1)
         self.assist_purposes: dict[str, dict] = {
             purpose: {"enabled": purpose in ASSIST_DEFAULT_ON, "version": 0} for purpose in ASSIST_PURPOSES}
+        self.calendar_periods: list[dict] = []
+        self.syncs: list[str] = []                            # gradebook ids a sync was asked for
+        # hand-set КП values: (gradebook, КП column, student) -> {"grade", "overrideReason", "version"}; core keeps
+        # them as cells of the КП column, the fake apart so the journal step's cell checks stay about pairs
+        self.control_overrides: dict[tuple[str, str, str], dict] = {}
 
     # ------------------------------------------------------------------ the client interface
     def account(self, key: str) -> "AccountClient":
@@ -180,6 +190,11 @@ class FakeCore:
             (("PUT", f"/api/me/journal/columns/{uid}/log"), self._write_topic),
             (("GET", "/api/admin/journal/discipline-grade-scales"), self._discipline_scales),
             (("PUT", f"/api/admin/journal/discipline-grade-scales/{uid}"), self._set_discipline_scale),
+            (("GET", "/api/admin/calendar-periods"), self._list_periods),
+            (("POST", "/api/admin/calendar-periods"), self._create_period),
+            (("POST", f"/api/admin/journal/gradebooks/{uid}/sync"), self._sync),
+            (("GET", f"/api/me/journal/columns/{uid}/computation"), self._computation),
+            (("PUT", f"/api/me/journal/columns/{uid}/computation"), self._update_computation),
             (("GET", "/api/admin/assist/purposes"), self._assist_purposes),
             (("PUT", "/api/admin/assist/purposes"), self._update_assist_purposes),
         )
@@ -386,7 +401,148 @@ class FakeCore:
                               "subgroups": self._subgroup_periods(s)} for s in members],
                 "columns": columns,
                 "log": [dict(item) for item in gradebook["log"].values()],
-                "entries": [dict(entry) for key, entry in self.entries.items() if key[0] == gradebook_id]}
+                "entries": [dict(entry) for key, entry in self.entries.items() if key[0] == gradebook_id],
+                "controlPeriods": [{"columnId": c["id"], "number": c["number"], "title": c["title"],
+                                    "startsOn": c["startsOn"], "endsOn": c["date"]}
+                                   for c in self._control_columns(gradebook)],
+                "derived": self._derived(gradebook_id, gradebook, members)}
+
+    # ------------------------------------------------------------------ lane 1-1a: control periods
+    def _list_periods(self, query, body):
+        return [dict(p) for p in self.calendar_periods if query.get("semesterId") in (None, p["semesterId"])]
+
+    def _create_period(self, query, body):
+        if body.get("semesterId") != self.semester["id"]:
+            self._fail(400)
+        if body.get("kindId") == CONTROL_PERIOD_KIND and body.get("orderNote"):
+            self._fail(400)
+        if not body.get("title") or body["startsOn"] > body["endsOn"]:
+            self._fail(400)
+        period = {"id": _id(), "semesterId": body["semesterId"], "kindId": body.get("kindId"),
+                  "title": body["title"], "startsOn": body["startsOn"], "endsOn": body["endsOn"],
+                  "scope": body.get("scope") or "ALL", "courses": list(body.get("courses") or []), "version": 0}
+        self.calendar_periods.append(period)
+        return dict(period)
+
+    def _applies(self, period: dict, group: dict) -> bool:
+        return period["scope"] == "ALL" or period["scope"] == "COURSES" and group["course"] in period["courses"]
+
+    def _sync(self, gradebook_id, query, body):
+        gradebook = self.gradebooks.get(gradebook_id) or self._fail(404)
+        self.syncs.append(gradebook_id)
+        group = self._group_by_id(gradebook["groupId"])
+        periods = sorted((p for p in self.calendar_periods if p["kindId"] == CONTROL_PERIOD_KIND
+                          and self._applies(p, group)), key=lambda p: (p["startsOn"], p["endsOn"], p["id"]))
+        inserted = 0
+        for book in (g for g in self.gradebooks.values() if g["groupId"] == gradebook["groupId"]):
+            have = {c.get("periodId") for c in book["columns"]}
+            for number, period in enumerate(periods, start=1):
+                if period["id"] not in have:
+                    book["columns"].append({
+                        "id": _id(), "kind": "CONTROL_PERIOD", "state": "ACTIVE", "date": period["endsOn"],
+                        "pair": None, "subgroupNumber": 0, "lesson": None, "title": f"КП{number}",
+                        "number": number, "periodId": period["id"], "startsOn": period["startsOn"],
+                        "version": 0, "colour": None, "colourMeaning": None,
+                        "config": {"version": 0, "mode": "PERIOD_AUTO", "rounding": "HALF_UP", "decimals": 0,
+                                   "minGrades": 1, "marked": {},
+                                   "includeKinds": ["LESSON", "MODULE", "CONTROL", "LAB", "COURSE_PROJECT",
+                                                    "OTHER"]}})
+                    inserted += 1
+        return {"groups": 1, "inserted": inserted}
+
+    @staticmethod
+    def _control_columns(gradebook: dict) -> list[dict]:
+        return sorted((c for c in gradebook["columns"] if c["kind"] == "CONTROL_PERIOD"),
+                      key=lambda c: c["number"])
+
+    def _computed(self, gradebook_id: str, gradebook: dict, column: dict, student_id: str) -> dict:
+        """The КП value of one student: the half-up mean of the period's pair grades, or the hand-set value."""
+        start, end = column["startsOn"], column["date"]
+        pairs = {c["id"] for c in gradebook["columns"] if c["kind"] == "LESSON" and start <= c["date"] <= end}
+        grades = [entry["grade"] for key, entry in self.entries.items()
+                  if key[0] == gradebook_id and key[1] in pairs and key[2] == student_id
+                  and entry["grade"] is not None]
+        computed = int(Decimal(sum(grades)) / Decimal(len(grades)) + Decimal("0.5")) if grades else None
+        override = self.control_overrides.get((gradebook_id, column["id"], student_id))
+        if override is not None:
+            return {"status": "OVERRIDDEN", "value": override["grade"], "computed": computed,
+                    "override": override}
+        return {"status": "COMPUTED" if grades else "NO_GRADES", "value": computed, "computed": computed,
+                "override": None}
+
+    def _derived(self, gradebook_id: str, gradebook: dict, members: list[Student]) -> list[dict]:
+        derived = []
+        for column in self._control_columns(gradebook):
+            for student in members:
+                result = self._computed(gradebook_id, gradebook, column, student.id)
+                if result["status"] == "NO_GRADES":
+                    continue
+                override = result["override"]
+                derived.append({"columnId": column["id"], "studentId": student.id, "value": result["value"],
+                                "status": result["status"], "overridden": override is not None,
+                                "reason": override and override["overrideReason"]})
+        return derived
+
+    def _control_column(self, column_id: str) -> tuple[str, dict, dict]:
+        gradebook, column = self._column_anywhere(column_id)
+        if column["kind"] != "CONTROL_PERIOD":
+            self._fail(422, "COLUMN_NOT_CONTROL_PERIOD")
+        return gradebook["id"], gradebook, column
+
+    def _computation(self, column_id, query, body):
+        gradebook_id, gradebook, column = self._control_column(column_id)
+        members = [s for s in self.students.values() if any(span.group_id == gradebook["groupId"]
+                                                            for span in s.spans)]
+        students = []
+        for student in members:
+            result = self._computed(gradebook_id, gradebook, column, student.id)
+            override = result["override"]
+            students.append({"studentId": student.id, "status": result["status"], "value": result["value"],
+                             "computed": result["computed"],
+                             "override": override and {"grade": override["grade"],
+                                                       "reason": override["overrideReason"]},
+                             "entryVersion": override and override["version"]})
+        config = column["config"]
+        return {"columnId": column_id, "gradebookId": gradebook_id, "number": column["number"],
+                "title": column["title"], "detached": False, "mode": config["mode"],
+                "includeKinds": list(config["includeKinds"]), "rounding": config["rounding"],
+                "decimals": config["decimals"], "minGrades": config["minGrades"], "scale": "FIVE",
+                "editable": True, "writeNeedsReason": True, "overridable": [s.id for s in members],
+                "version": config["version"],
+                "columns": [{"id": c["id"], "kind": c["kind"], "ticked": config["marked"].get(c["id"])}
+                            for c in gradebook["columns"] if c["kind"] != "CONTROL_PERIOD"],
+                "students": students}
+
+    def _update_computation(self, column_id, query, body):
+        gradebook_id, gradebook, column = self._control_column(column_id)
+        if not (body.get("reason") or "").strip():
+            self._fail(400, "REASON_REQUIRED")
+        config = column["config"]
+        if body.get("version") != config["version"]:
+            self._fail(409, "stale-data")
+        for change in body.get("overrides") or []:
+            key = (gradebook_id, column_id, change["studentId"])
+            if change.get("grade") is not None:
+                if not (change.get("reason") or "").strip():
+                    self._fail(422, "OVERRIDE_REASON_REQUIRED")
+                if not 1 <= change["grade"] <= 5:
+                    self._fail(422, "GRADE_OUT_OF_SCALE")
+            current = self.control_overrides.get(key)
+            if change.get("baseVersion") != (None if current is None else current["version"]):
+                self._fail(409, "stale-data")
+        settings = {name: body[name] for name in ("mode", "includeKinds", "rounding", "decimals", "minGrades")}
+        marked = {item["columnId"]: item["included"] for item in body.get("marked") or []}
+        if any(config[name] != value for name, value in settings.items()) or config["marked"] != marked:
+            config.update(settings, marked=marked, version=config["version"] + 1)
+        for change in body.get("overrides") or []:
+            key = (gradebook_id, column_id, change["studentId"])
+            current = self.control_overrides.get(key)
+            if change.get("grade") is None:
+                self.control_overrides.pop(key, None)
+            else:
+                self.control_overrides[key] = {"grade": change["grade"], "overrideReason": change["reason"],
+                                               "version": 0 if current is None else current["version"] + 1}
+        return self._computation(column_id, query, None)
 
     # ------------------------------------------------------------------ wave 1f: topic, colour, scale
     def _column_anywhere(self, column_id: str) -> tuple[dict, dict]:
