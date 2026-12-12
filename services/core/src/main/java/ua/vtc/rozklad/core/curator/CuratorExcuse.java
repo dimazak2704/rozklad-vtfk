@@ -56,10 +56,14 @@ public class CuratorExcuse extends BaseEntity {
         this.studentId = Objects.requireNonNull(studentId, "studentId");
         this.groupId = Objects.requireNonNull(groupId, "groupId");
         this.createdBy = Objects.requireNonNull(username, "username");
-        change(from, to, reason, note, username);
+        apply(from, to, reason, note, username);
     }
 
-    public final void change(LocalDate from, LocalDate to, ExcuseReason reason, String note, String username) {
+    public void change(LocalDate from, LocalDate to, ExcuseReason reason, String note, String username) {
+        apply(from, to, reason, note, username);
+    }
+
+    private void apply(LocalDate from, LocalDate to, ExcuseReason reason, String note, String username) {
         Objects.requireNonNull(from, "from");
         Objects.requireNonNull(to, "to");
         if (to.isBefore(from)) {

@@ -51,6 +51,9 @@ class CuratorAccessIT {
     @Autowired
     private TestClock clock;
 
+    @Autowired
+    private CuratorQueries queries;
+
     private MockMvc mvc;
     private CuratorFixture fixture;
     private UUID student;
@@ -161,6 +164,29 @@ class CuratorAccessIT {
         mvc.perform(get("/api/me").with(TestJwts.user(UUID.randomUUID(), "student9", "STUDENT")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.extensions.curatedGroups").doesNotExist());
+    }
+
+    @Test
+    void theReadApiAnswersOtherModules() {
+        org.assertj.core.api.Assertions.assertThat(queries.curatedGroups(fixture.curator.getId()))
+                .containsExactly(new CuratedGroup(fixture.group.getId(), "4КІ1", 4));
+        org.assertj.core.api.Assertions.assertThat(queries.curatedGroups(fixture.stranger.getId())).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(queries.excuseRanges(fixture.group.getId(),
+                        java.time.LocalDate.of(2026, 10, 6), java.time.LocalDate.of(2026, 10, 31)))
+                .singleElement()
+                .satisfies(range -> {
+                    org.assertj.core.api.Assertions.assertThat(range.id()).isEqualTo(excuse);
+                    org.assertj.core.api.Assertions.assertThat(range.studentId()).isEqualTo(student);
+                    org.assertj.core.api.Assertions.assertThat(range.reason()).isEqualTo(ExcuseReason.MEDICAL);
+                });
+        org.assertj.core.api.Assertions.assertThat(queries.excuseRanges(fixture.group.getId(),
+                java.time.LocalDate.of(2026, 10, 7), java.time.LocalDate.of(2026, 10, 31))).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(queries.excuseRanges(fixture.otherGroup.getId(),
+                java.time.LocalDate.of(2026, 9, 1), java.time.LocalDate.of(2026, 12, 30))).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> queries.excuseRanges(fixture.group.getId(),
+                        java.time.LocalDate.of(2026, 10, 31), java.time.LocalDate.of(2026, 10, 1)))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThat(queries.ruleSet().absenceWarnHours()).isEqualTo(20);
     }
 
     private static String groupPath(UUID groupId) {
