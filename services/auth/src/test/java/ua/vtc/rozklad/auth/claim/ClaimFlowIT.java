@@ -215,6 +215,16 @@ class ClaimFlowIT {
         assertThat(browser.json("POST", "/auth/claim/start", body(code), "Origin", "https://evil.example")
                 .statusCode()).isEqualTo(403);
 
+        // the dev SPA on its own port may call with credentials; another site gets no CORS headers
+        HttpResponse<String> preflight = browser.json("OPTIONS", "/auth/claim/start", null, "Origin",
+                "http://localhost:5180", "Access-Control-Request-Method", "POST", "Access-Control-Request-Headers",
+                "content-type");
+        assertThat(preflight.statusCode()).isEqualTo(200);
+        assertThat(preflight.headers().firstValue("Access-Control-Allow-Origin")).hasValue("http://localhost:5180");
+        assertThat(preflight.headers().firstValue("Access-Control-Allow-Credentials")).hasValue("true");
+        assertThat(browser.json("OPTIONS", "/auth/claim/start", null, "Origin", "https://evil.example",
+                "Access-Control-Request-Method", "POST").headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
+
         TestAccounts.Created teacher = accounts.teacher();
         Browser signedIn = student();
         signedIn.signIn(teacher.username(), TestAccounts.PASSWORD);

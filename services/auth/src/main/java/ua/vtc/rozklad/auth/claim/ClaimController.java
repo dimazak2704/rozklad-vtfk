@@ -55,9 +55,17 @@ public class ClaimController {
         this.throttle = throttle;
         this.attempts = attempts;
         this.clock = clock;
+        this.origins = allowedOrigins(properties);
+    }
+
+    /** The SPA's origins: the site, its configured web origins and the browser origins allowed by CORS (dev). */
+    static Set<String> allowedOrigins(AuthServerProperties properties) {
         Set<URI> all = new HashSet<>(properties.webOrigins());
         all.add(properties.publicWebUrl());
-        this.origins = origins(all);
+        for (String origin : properties.corsOrigins()) {
+            all.add(URI.create(origin.strip()));
+        }
+        return origins(all);
     }
 
     @PostMapping(path = "/claim/start", consumes = MediaType.APPLICATION_JSON_VALUE)
