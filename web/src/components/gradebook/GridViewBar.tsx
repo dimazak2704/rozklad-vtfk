@@ -54,7 +54,7 @@ export function GridViewBar({ query, onQueryChange, matches, current, onStep, on
           autoComplete="off"
           spellCheck={false}
         />
-        <span id={statusId} role="status" aria-live="polite" className="min-w-14 text-caption text-secondary figures">
+        <span id={statusId} aria-live="polite" className="min-w-14 text-caption text-secondary figures">
           {searching ? (matches > 0 ? `${current + 1} з ${matches}` : 'немає') : <KbdCombo keys="mod+f" />}
         </span>
         {searching ? <IconButton label="Закрити пошук" icon={<X aria-hidden="true" className="size-4" />} size="sm" onClick={onClose} /> : null}
