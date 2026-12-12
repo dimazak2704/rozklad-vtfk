@@ -71,7 +71,16 @@ public class GoogleMock {
          * unless {@code null}, {@code hd}.
          */
         public void nextUser(String subject, String email, boolean emailVerified, String hostedDomain) {
+            nextUser(subject, email, emailVerified, hostedDomain, null);
+        }
+
+        /** As {@link #nextUser(String, String, boolean, String)} with a profile {@code picture} URL (unless null). */
+        public void nextUser(String subject, String email, boolean emailVerified, String hostedDomain,
+                String picture) {
             Map<String, Object> claims = new LinkedHashMap<>();
+            if (picture != null) {
+                claims.put("picture", picture);
+            }
             claims.put("email", email);
             claims.put("email_verified", emailVerified);
             claims.put("name", "Тест Google");

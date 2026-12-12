@@ -34,6 +34,7 @@ public class Browser {
     private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
     private final HttpClient client;
     private String forwardedFor;
+    private String userAgent;
 
     Browser(String origin) {
         this.origin = origin;
@@ -47,6 +48,25 @@ public class Browser {
 
     public void forwardedFor(String clientIp) {
         this.forwardedFor = clientIp;
+    }
+
+    /** The {@code User-Agent} of every later request (the JDK client's own otherwise). */
+    public void userAgent(String value) {
+        this.userAgent = value;
+    }
+
+    /** GET returning the raw body (images). */
+    public HttpResponse<byte[]> getBytes(String pathOrUrl, String... headers) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(uri(pathOrUrl)).GET();
+        decorate(request, headers);
+        try {
+            return client.send(request.timeout(Duration.ofSeconds(30)).build(), HttpResponse.BodyHandlers.ofByteArray());
+        } catch (IOException ex) {
+            throw new IllegalStateException(ex);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(ex);
+        }
     }
 
     /** GET of a path under the origin ({@code /auth/...}) or an absolute URL of the same server. */
@@ -145,13 +165,20 @@ public class Browser {
         return URI.create(pathOrUrl.startsWith("http") ? pathOrUrl : origin + pathOrUrl);
     }
 
-    private HttpResponse<String> send(HttpRequest.Builder request, String... headers) {
+    private void decorate(HttpRequest.Builder request, String... headers) {
         if (forwardedFor != null) {
             request.header("X-Forwarded-For", forwardedFor);
+        }
+        if (userAgent != null) {
+            request.header("User-Agent", userAgent);
         }
         for (int i = 0; i + 1 < headers.length; i += 2) {
             request.header(headers[i], headers[i + 1]);
         }
+    }
+
+    private HttpResponse<String> send(HttpRequest.Builder request, String... headers) {
+        decorate(request, headers);
         try {
             return client.send(request.timeout(Duration.ofSeconds(30)).build(),
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
