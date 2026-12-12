@@ -1185,6 +1185,13 @@ add audiences, not a new style. Each gets one «wow moment» that must work at 3
 | **Curator** («Моя група») | The curator teacher, at a desk or on a phone after a pair | Dense on desktop (tables with figures), stacked lists on phones via `ResponsiveTable` | Hours are figures; risk is a word plus `danger` ink at the DEC-20 thresholds, never a whole red row | Group overview: who crossed 20/40 hours this month, and one tap to the student's absences by day |
 | **Documents** | Admin and curator before a deadline | Utilitarian: format picker, preview, download; no decoration | Neutral; status words (`StatusText`) for generating / ready / failed | Preview before download: the first page renders in place, then DOCX/XLSX/PDF in one row |
 
+Gradebook additions of wave 2 (grid owner 2-1b, phone 2-2): the row summary is a pinned block on the right edge
+(224 px, four `figures` columns, sticky while the semester scrolls); two highlight rules tint the row background only
+(`danger` wash for an average below «задовільно», `warning` wash for ≥ 25 % hours missed, the 25 % is a client default,
+not a college rule) and both are named in the legend, never colour alone. On phones the column list opens the
+`MarkPickerSheet` (big grade buttons in the gradebook's scale, marks with meanings, one tap writes and closes, undo as a
+toast) and a date-chip strip with today centred; the grid toolbar stays desktop-only.
+
 Shared rules for these surfaces: no dashboards of cards, no charts where a sentence does («3 студенти понад 20
 год»), numbers in `figures`, Ukrainian copy per §11.10, every list has empty/loading/error states (§11.9), and
 every page appears in `e2e/responsive/<area>.pages.ts` at 360/390/768/1440 (light and dark).

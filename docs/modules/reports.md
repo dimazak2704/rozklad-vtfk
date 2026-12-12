@@ -54,6 +54,16 @@ run, page cache, retention, watchdog, signatories, SQL budgets: job status ≤ 1
 student channel resolves the linked student). ITs never call the converter: the default notification URL
 `localhost:8084` is the running stand, so a future IT that exercises PDF must stub it.
 
+## Teacher timesheet (wave 2, D-04)
+
+`TeacherTimesheetBuilder` (kind `teacher-timesheet`, scope TEACHER, XLSX/DOCX/PDF, sync, channels ADMIN and STAFF):
+a landscape grid of days with a total row, the semester plan/fact column and signature lines. It reads lessons through
+`AccountingQueries.ledgerLessons(teacherId, YearMonth)`, which marks every lesson ended/hours exactly as the ledger
+counts them. `GET /api/me/reports/timesheet?month=` (`MyTimesheetController`) returns the same data as JSON for the page
+«Мій табель»: the own teacher by default, a colleague 403 `REPORT_FORBIDDEN`, admin any `teacherId`. Split subgroups
+are separate rows; the totals equal the ledger when one teacher teaches the whole group. SQL: 16 statements for one
+group (`TeacherTimesheetIT`).
+
 ## Known gaps
 
 - PDF and preview depend on notification; with a slow queue a conversion can outlive core's 60 s read timeout and

@@ -214,3 +214,39 @@ does not exist yet) and the ticket is used in the same transaction. Refusals lan
 claim_conflict|claim_domain`. The code is never logged (`ClaimFlowIT` captures the log). Inside Telegram, Instagram or
 Facebook the web `/login` and `/claim` pages first offer to open the system browser, because Google refuses embedded
 views.
+
+## Wave 2: account photos and own sessions (P-02, P-05)
+
+**Photos.** After a successful Google sign-in `AvatarService.refreshFromGoogle` takes the ID token `picture` claim and
+fetches it best effort (it never fails a sign-in): `AvatarFetcher` goes anonymously over https to
+`googleusercontent.com` and its subdomains only, without redirects, with one 2 s deadline and a 512 KB limit checked on
+`Content-Length` and on the bytes received; it asks for the 256 px size, and Google's default silhouette counts as no
+photo. `AvatarImages` re-draws the picture as a centred square JPEG of at most 256 px (never upscaled), so EXIF, ICC,
+comments and appended bytes are gone; images over 4096 px are refused before decoding. Stored in `account_avatar`
+(`V1_201`: image, source hash, hidden, version); the same picture URL is not fetched twice.
+
+The photo is served at `GET /auth/avatars/{accountId}?v=<version>&sig=<HMAC-SHA256 of "id:version">` by its own
+stateless permitAll chain, `private, max-age=86400`; every refusal (bad signature, hidden, no photo) is the same empty
+404. `AvatarSigner` accepts `AVATAR_URL_KEY` and `AVATAR_URL_KEY_PREVIOUS`. Without a key an http issuer (dev, stand)
+signs with the shared dev key that core also uses, and an https issuer has no photos; `AvatarGuard` refuses the dev key
+or a key shorter than 32 characters with an https issuer. Core signs the same URLs through `identity.AvatarUrls`
+(versions from `/internal/accounts`, which now returns `avatarVersion` and `avatarHidden`).
+
+Own endpoints: `GET /api/account/avatar`, `PUT /api/account/avatar/visibility {hidden, version}` (locks on the avatar
+version, not `account.version`, so an admin's edit of the account cannot make the switch fail with 409),
+`DELETE /api/account/avatar`.
+
+**Sessions.** The sessions are the Spring Session browser sessions. `V1_202__authorization_meta` keeps per session a
+random public id, the sign-in method, browser, OS and the network (/24 or /64), never the raw User-Agent or the full
+address; `SignInSessionCleanup` removes old rows hourly. `GET /api/account/sessions` (current first, plus
+`accessTokenTtlSeconds`), `DELETE /api/account/sessions/{id}` (404 for an unknown or foreign id, 409 for the current
+one), `POST /api/account/sessions/revoke-others` (keeps the caller), `GET /api/account/sign-ins` (30 days, failures
+included). Ending a session stops its silent renewal; an access token it already has works until it expires
+(15 min). The current session is recognised by the `/auth` cookie, so the web sends `credentials: 'include'`.
+
+**Access split of `/api/**`.** The password endpoints stay staff-only (a student gets 403 `student-google-only`);
+photos, sessions and sign-ins are open to every person (ADMIN, TEACHER, STUDENT); service tokens get 403.
+
+`DemoAvatars` gives `krentsin`, `nepyivoda`, `student1` and `student2` generated synthetic photos when the demo seed is
+on and the issuer is http (only if the account never had a photo row). Tests: `AvatarFetcherTest`, `AvatarImagesTest`,
+`AvatarSignerTest`, `AvatarGuardTest`, `AvatarFlowIT` (mock Google plus a local picture server), `OwnSessionsIT`.

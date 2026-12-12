@@ -60,7 +60,20 @@ The main audience is students, parents and teachers who just want *the schedule 
                           reason): type to edit, Enter/Tab/Esc/F2, Delete, mark autocomplete, Shift+arrows and
                           mouse drag, Ctrl+C/V as TSV (one atomic batch), Ctrl+D and Ctrl+Enter fill, Ctrl+Z/Y
                           undo a whole action, a conflict dialog with both values, comments (Shift+F2), cell and
-                          student labels, own columns, the cell history with «Повернути це значення», CSV, print
+                          student labels, own columns, the cell history with «Повернути це значення», CSV, print.
+                          Wave 2: a pinned summary block on the right («Сер.», «Оцін.», «Пр., год», «Зап.», sortable,
+                          ?sort=) with two highlight rules in the legend (average below «задовільно», a quarter or more
+                          of the hours missed), a density toggle, Ctrl+F search, «Коментар бачить студент»,
+                          ?student= highlights a row; «⋯» has «Теми пар» (side panel, a bottom sheet on phones),
+                          «План тем», Excel/Word/PDF and the group Excel. On phones the column list grades through the
+                          `MarkPickerSheet` (owner, substitute, ADMIN) with a date-chip strip and ?view=col|student
+/me/journal/:id/plan      «План тем» (diploma, J-02): ordered topics with sections, kind and hours, «Пройдено N з M тем ·
+                          відставання K пар», drag/keyboard/«Вище·Нижче» reorder into a draft, «Зберегти план», paste or
+                          program import with a preview; curators and viewers read only
+/me/timesheet             «Мій табель» (diploma, D-04; teacher, nav «Ще» order 4.5): a sentence, the month track, rows
+                          with day strips (a table from 768 px), semester progress, ?month=, XLSX/DOCX/PDF
+/me/inbox                 «Вхідні» (diploma, P-04; /s/inbox for students): every notification by day; the bell in the
+                          header and the admin top bar shows the unread count and the latest items
 /me/journal/settings      «Мої позначки й мітки»: own marks (code, meaning, absence and hours, effect on the
                           average, colour) and labels (target, name, meaning, colour); the college ones read-only
 /me/journal/:id/print     The gradebook on A4 landscape sheets (25 columns per sheet, names on each), no site chrome
@@ -107,7 +120,11 @@ The main audience is students, parents and teachers who just want *the schedule 
                           sections, no site footer, content padded above the bottom tabs and the safe area);
                           pages come from `student.routes.ts`. STUDENT only (RoleGate sends a student who opens
                           /me or /admin back to /s with a toast). /s «Сьогодні»: today's pairs of the student's
-                          group and subgroups (the next study day on a day off) with the «зараз» line.
+                          group and subgroups (the next study day on a day off) with the «зараз» line, from the
+                          cabinet schedule (own subgroup by date, unseen changes highlighted) and the calendar
+                          subscription card. /s/grades «Оцінки» (disciplines with average and КП), /s/grades/:id
+                          (every entry with public comments; ?column= highlights one, the target of digest links;
+                          each entry opens «Як вийшла оцінка»), /s/absences «Пропуски» (hours, excused apart)
 ```
 
 Public header: mark + «Розклад ВТФК», links Розклад · Заміни · Дзвінки, search (`Ctrl K`), «Увійти» or the avatar.
@@ -115,7 +132,8 @@ Admin layout: compact left sidebar (icons + labels, collapsible), top bar with d
 («Сьогодні / Завтра / дата»), command palette, user menu. Mobile: public bottom tab bar
 (Розклад · Заміни · Дзвінки; search is an icon in the header). Every role has a bottom tab bar on phones (at most four tabs plus «Ще»,
 `web/DESIGN.md` §9): teacher «Сьогодні · Журнал · Розклад · Ще», dispatcher «Сьогодні · Заміни · Журнали · Ще» below
-1024 px instead of the old side drawer, student «Сьогодні · …»; dialogs open as bottom sheets below 768 px.
+1024 px instead of the old side drawer, student «Сьогодні · Оцінки · Пропуски · Ще» (the college timetable is the first
+item of «Ще»); dialogs open as bottom sheets below 768 px.
 
 Admin on phones (DEC-18, lane 1-8): every admin page works from 360 px, without sideways scrolling of the page.
 Four wide tools keep their full form for a computer and show a read-only summary on a phone, with one quiet line

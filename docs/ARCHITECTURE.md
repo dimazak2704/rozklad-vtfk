@@ -118,12 +118,12 @@ Spring Modulith application modules = direct sub-packages of `ua.vtc.rozklad.cor
 | `substitution` | absences, affected lessons, candidate ranking, changes, confirmation workflow |
 | `order` | розпорядження: drafts per date, numbering, items, notes, publication, amendments |
 | `accounting` | plan/fact/forecast per group×discipline, teacher substitution stats |
-| `identity` | current user resolution, invites and password links, access grants («Доступи»), teacher↔account link; accounts live in `auth` |
+| `identity` | current user resolution, invites and password links, access grants («Доступи»), teacher↔account link; accounts live in `auth`; diploma: `AvatarUrls` signs account photo URLs (versions read from auth, cached 5 min) |
 | `settings` | key/value system settings with typed accessors |
 | `contingent` | diploma: students, group membership history, dated funding, subgroup assignments per semester and discipline, bulk paste from Sheets, the student-account link and `CurrentStudent` (`docs/modules/contingent.md`) |
-| `journal` | diploma: gradebooks per semester × group × discipline, LESSON columns synced with the dated lessons on `ScheduleChanged`, marks and labels dictionaries, cells with an append-only audit and idempotent batches, per-request access (owner, substitute, curator, ADMIN), the gradebook read with ETag, own columns, student labels, CSV export; the read API `JournalQueries` and the in-process events `JournalEntriesChanged` / `JournalStructureChanged`; wave 1: control periods (`internal/controlperiod/`: a pure calculator and a native-SQL store, columns that follow the calendar's КП periods, API `ControlPeriods`), the now/today roll call (`internal/now/`), the SSE relay `journal.changed`, the student read `StudentJournalQueries` (`docs/modules/journal.md`) |
-| `curator` | diploma: the curator's group (overview, excuses, rule set, notes, alerts); API `CuratorQueries`. Wave 1 tables `curator_excuse` (V2_400) and `curator_rule_set` (one row, V2_401); hours come from `JournalQueries`, excused = the mark flag or an excuse; adds `extensions.curatedGroups` to `/api/me` through `UserProfileContributor` |
-| `cabinet` | diploma: the student cabinet (today, schedule, seen marks, ICS feed); API `CabinetQueries` |
+| `journal` | diploma: gradebooks per semester × group × discipline, LESSON columns synced with the dated lessons on `ScheduleChanged`, marks and labels dictionaries, cells with an append-only audit and idempotent batches, per-request access (owner, substitute, curator, ADMIN), the gradebook read with ETag, own columns, student labels, CSV export; the read API `JournalQueries` and the in-process events `JournalEntriesChanged` / `JournalStructureChanged`; wave 1: control periods (`internal/controlperiod/`: a pure calculator and a native-SQL store, columns that follow the calendar's КП periods, API `ControlPeriods`), the now/today roll call (`internal/now/`), the SSE relay `journal.changed`, the student read `StudentJournalQueries` (`docs/modules/journal.md`); wave 2: the topic plan and lesson log (`internal/topics/`, API `JournalTopicQueries`), XLSX/DOCX/PDF exports (`internal/export/`, PDF through notification's converter), the public label facade `JournalStudentLabels`, the outbox publisher of `journal.entries.changed` |
+| `curator` | diploma: the curator's group (overview, excuses, rule set, notes, alerts); API `CuratorQueries`. Wave 1 tables `curator_excuse` (V2_400) and `curator_rule_set` (one row, V2_401); hours come from `JournalQueries`, excused = the mark flag or an excuse; adds `extensions.curatedGroups` to `/api/me` through `UserProfileContributor`. Wave 2: group grades, pure `RiskRules` with a live preview, the student card, notes (`curator_note`, V2_402, `If-Match`, curator and admin only) and group-wide labels through `journal.JournalStudentLabels` |
+| `cabinet` | diploma: the student cabinet: own grades with «як вийшла оцінка», absences, schedule by date and subgroup, «нові» marks (`cabinet_seen`) and the personal ICS feed (`cabinet_feed_token`, V2_500, SHA-256 of the token only); the notify internals for notification (digest, bot summary, substitution audience) are built from `StudentJournalQueries`, so the journal's visibility rules hold; API `CabinetQueries` |
 | `rating` | diploma: rating schemes, coefficients, extra points, snapshots; API `RatingQueries`. Wave 1: the scheme as a setting (V2_300) and coefficients per semester × specialty × course (V2_301); a pure `RatingCalculator` over `RatingCandidate`s (12/100 → 5 through `JournalGradeScales`), shared cases in `testdata/rating-cases.json` |
 | `reports` | diploma: cross-module documents (DOCX/XLSX via `libs/office-docs`, PDF and page PNG via notification), report jobs kept 7 days, signatories; API `ReportCatalog`, SPI `ReportBuilder` (`docs/modules/reports.md`) |
 | `assist` | diploma: AI help through the importer with masking of personal data before anything leaves core, per-purpose switches, stored suggestions; API `AssistFacade` (`docs/modules/assist.md`) |
@@ -222,6 +222,10 @@ personal kinds in the addressee's own private chat (diploma roadmap §5.6), chec
 (`inbox_item`, 90 days, `InboxWriter`) announces its unread count with `inbox.changed`. Core's documents are
 converted by `POST /api/internal/documents/convert` (DOCX/XLSX to PDF or one page PNG, SERVICE_CORE only, one
 LibreOffice conversion at a time; Times New Roman is metric-aliased to Liberation Serif in the image).
+Diploma (wave 2): student digests (`studentdigest/`: `journal.entries.changed` → a per-student queue with a 30 min
+debounce or the evening 19:00 digest, quiet hours, values read from core at send time, bodies redacted after 7 days)
+and the substitution push to the affected students' private chats and inboxes; the student bot menu «Сьогодні»,
+«Мої оцінки», «Мої пропуски», «Налаштування» answers in private chats only.
 
 ### auth
 Sign-in service (`docs/modules/auth.md`): OIDC provider for the SPA, scripts and the service clients,
@@ -229,7 +233,9 @@ accounts with BCrypt passwords and Google bindings, lockout, sign-in sessions, t
 database `auth`; core manages accounts through its internal API. Not behind the gateway: the browser
 reaches it on the site's own origin under `/auth`. Roles `ADMIN`, `TEACHER` and (diploma) `STUDENT`; a STUDENT
 account never carries a staff role (409 in the API, a trigger in the database), never has a password outside the
-local demo seed and signs in with Google only on the college domain.
+local demo seed and signs in with Google only on the college domain. Diploma (wave 2): account photos fetched from
+Google (`*.googleusercontent.com` only, re-encoded, signed URL `/auth/avatars/{id}?v&sig`) and the own sessions API
+(list, end one, end the others, sign-ins of 30 days).
 
 ### gateway
 Routes (see topology), CORS for the SPA origins, Redis rate limiting per client (the subject of a valid
@@ -263,7 +269,9 @@ Consumers: core `reports` (wave 0b) and the gradebook export (wave 2).
 - Retries: Spring AMQP retry interceptor (3 attempts, exponential backoff) then DLQ.
 - **Diploma event family.** New diploma events live in the sealed `PlatformEvent` family with its own topology class
   `PlatformEvents` (same exchange and envelope): `inbox.changed v1 {accountId, unread}` (notification to core) and
-  the pre-declared `rating.snapshot.published v1` (no publisher yet). `RozkladEvent` stays closed, so the
+  the pre-declared `rating.snapshot.published v1` (no publisher yet), and `journal.entries.changed v1` (core to
+  notification, ids only, through core's outbox: `EventExternalizationConfig.OUTBOUND_PLATFORM`; queue
+  `notification.q.platform` with a DLQ). `RozkladEvent` stays closed, so the
   exhaustive coursework consumers keep compiling; later lanes add to `PlatformEvent`.
 - **Inbox relay.** Each core instance declares its own exclusive auto-delete queue `core.q.inbox-relay.<random>`
   (TTL 60 s, no DLQ) bound to `inbox.changed` and forwards `{unread}` to the addressed account's SSE streams only.
@@ -366,7 +374,9 @@ Sign-in service `auth` (`services/auth`, details in `docs/modules/auth.md`):
 | `APP_SERVICES_NOTIFICATION_URL`, `APP_SERVICES_IMPORTER_URL`, `SERVICES_TIMEOUT` | core (`ServiceRestClients`) | `http://localhost:8084`, `http://localhost:8083` (host), `http://notification:8084`, `http://importer:8083` (compose and prod), `10s` |
 | `UPLOAD_MAX_FILE_SIZE`, `UPLOAD_MAX_REQUEST_SIZE` | core (`spring.servlet.multipart`) | `20MB`, `21MB` (over the limit → 413 ProblemDetail) |
 | `APP_JOURNAL_GRADE_MAX` | core | the system's upper bound of a grade (5..100), code default `100`; the scale itself is per gradebook (FIVE/TWELVE/HUNDRED, D-F1, `docs/modules/journal.md`); the diploma stand sets `100` |
-| `AVATAR_URL_KEY` | core, auth | unset (avatars arrive later) |
+| `AVATAR_URL_KEY`, `AVATAR_URL_KEY_PREVIOUS` | core, auth (the previous key: auth only) | unset: an http issuer (dev, stand) signs with a shared dev key, an https issuer has no photos (`AvatarGuard`); production: ≥ 32 random characters, the same for core and auth (`gen-secrets.sh` fills it); to rotate, move the old value to `…_PREVIOUS` |
+| `STUDENT_DIGEST_DEBOUNCE`, `STUDENT_DIGEST_EVENING`, `STUDENT_DIGEST_POLL` | notification | `PT30M`, `19:00`, `PT1M`; the diploma stand shortens the debounce to `PT2M` |
+| `app.journal.export.convert-timeout` | core | `200s` (PDF export through notification) |
 | `APP_AI_DEMO_FALLBACK` | importer | unset; the diploma stand sets `true` (demo AI without a key, DEC-35) |
 | `app.reports.*` (`retention`, `workers`, `queue-capacity`, `convert-timeout`, `stale-after`, `watchdog-interval`) | core | code defaults `7d`, `2`, `16`, `200s`, `15m`, `PT5M` (no YAML) |
 | `app.assist.*` (`suggestion-ttl`, `timeout`, `status-ttl`, `status-failure-ttl`, `max-input-chars`) | core | code defaults `7d`, `10s`, `60s`, `15s`, `100000` |

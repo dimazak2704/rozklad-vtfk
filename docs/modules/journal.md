@@ -360,3 +360,29 @@ saving tab ignores a revision it already holds.
 `curator`). `StudentJournalQueries` (`studentGradebooks`, `studentEntries`, `studentAbsences`) is the student read: own
 cells only, columns dated up to today inside the student's membership and subgroup, comments and labels only when
 visible, no names and no `updatedBy` (`StudentJournalQueriesShapeTest`).
+
+## Wave 2: topic plan, exports, group labels, contract event
+
+**Topic plan and lesson log (J-02, `internal/topics/`, `V2_217`).** `topic_plan_item` belongs to a gradebook (the
+teacher's plan) or a discipline (program topics the importer applied); `gradebook.topic_plan_version` versions the
+whole list; `lesson_log` gained `plan_item_id`. `TopicPlanService` (whole-list PUT, paste and program import with a dry
+run first), the pure `TopicSuggester` (kind match, a 4-hour item covers two pairs as «ч. 1/2», cancelled pairs re-flow)
+and `LessonLogService` (audited CONFIG). Plan edits do not bump the gradebook revision; accepting suggestions bumps it
+once and publishes one `JournalEntriesChanged` (source LESSON_LOG). Public `JournalTopicQueries.topicProgress` for
+later lanes. Endpoints and codes: `docs/CHANGELOG-CONTRACTS.md` «Diploma wave 2». The importer reads topic rows from the
+program table (`program/TopicPlan`) or, without one, through the AI purpose `PROGRAM_TOPICS`.
+
+**Exports (J-07, `internal/export/`).** `GradebookSheet` is one table model for XLSX and DOCX (hidden columns left out,
+a grade as a number, «5 в» as text, КП decimals, hand-set КП filled with the reason as a note, average in the
+gradebook's scale, absence hours). `GradebookXlsx` writes SXSSF with frozen panes (3 rows × 2 columns), real dates, an
+autofilter, A4 landscape and a «Умовні позначення» sheet; `GradebookPrintDocument` builds the archival DOCX through
+`libs/office-docs` (18 columns per page, the names repeated); `GradebookPdfConverter` calls notification's converter
+through `ServiceRestClients` (journal must not depend on reports). Data is read in one read-only transaction, rendering
+happens after it. SQL: 13 statements per gradebook, a group file 7 + 12 per gradebook (a bulk read is deferred).
+
+**Group labels.** `JournalStudentLabels` (public facade) lets the curator module write a student label into every
+gradebook of the group (audited); it appears in each gradebook's legend.
+
+**Contract event.** `internal/JournalContractPublisher` turns `JournalEntriesChanged` from the grid, phone, offline
+queue, paste, AI-assisted values, a restore and own columns into `journal.entries.changed` v1 (ids only) inside the
+writer's transaction; core's outbox sends it to notification for student digests.

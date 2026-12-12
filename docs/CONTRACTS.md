@@ -62,6 +62,18 @@ Google), 400 `claim-malformed`, 404 `claim-not-found`, 410 `claim-gone` + `claim
 `claim-throttled` (`Retry-After: 300`); `POST /auth/claim/cancel` → 204. The code travels in the body only (never a URL
 or a log). Core issues tickets through `/auth/internal/accounts/claim-tickets` (`rozklad-core`, `accounts.manage`).
 
+**Photos and sessions** (diploma wave 2, `docs/modules/auth.md`; ADMIN, TEACHER and STUDENT with an account-id `sub`,
+service tokens 403; the password endpoints above stay staff-only): `GET /auth/api/account/avatar` →
+`{hasPhoto, hidden, version, url, updatedAt}`; `PUT …/avatar/visibility {hidden, version}` (the avatar version, 409
+`avatar-version-conflict`, 400 `version-required` / `hidden-required`); `DELETE …/avatar`; `GET /auth/api/account/sessions`
+→ `{sessions:[{id, current, method: PASSWORD|GOOGLE|null, browser, os, network, signedInAt, lastActiveAt, expiresAt}],
+accessTokenTtlSeconds}` (`current` needs the `/auth` cookie); `DELETE …/sessions/{id}` → 204, 404 `session-not-found`,
+409 `session-current`; `POST …/sessions/revoke-others` → `{revoked, accessTokenTtlSeconds}`; `GET /auth/api/account/sign-ins?limit`
+(1..50, 30 days) → `{items:[{at, method, outcome, network}]}`. The photo itself: `GET /auth/avatars/{accountId}?v&sig`
+(permitAll, HMAC-SHA256 over `id:version` with `AVATAR_URL_KEY`; `image/jpeg`, `private, max-age=86400`; any refusal is
+an empty 404). Ending a session stops its renewal; an access token already issued works until it expires.
+`/internal/accounts` `AccountDto` + `avatarVersion` (null without a photo), `avatarHidden` (additive).
+
 **Google re-authentication** (browser navigation, not an API call): `GET /auth/oauth2/authorization/google?reauth_return=<url>`
 with `<url>` an absolute address on one of the SPA origins (`AUTH_WEB_ORIGINS`; anything else is ignored and the
 sign-in is a plain one). It sends Google `prompt=select_account` and `max_age=0`; after a successful Google sign-in
@@ -117,6 +129,12 @@ LessonView  { id, pair, startsAt, endsAt, discipline:DisciplineRef, teacher:Teac
             # a change, an additional pair or a block created
 ChangeView  { pairLabel, rowType, from:{discipline?,teacher?}, reasonText?, to:{discipline?,teacher?}, room?, subgroupNote?, orderNumber?, previousRoom? }  // ROOM_CHANGE of one change: from = scheduled lesson, previousRoom = its room
 ```
+
+Personal calendar feed (diploma wave 2, `cabinet`): `GET /api/public/ics/{token}.ics` (permitAll) → `text/calendar`,
+the student's own lessons 14 days back to about 11 weeks ahead, cancelled lessons left out, changed ones prefixed
+«Зміна:», no grades; `private, max-age=900`, `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer`. An unknown,
+rotated or revoked token or a switched-off account → 404. The token is the only secret of the address: core and nginx
+logs mask it.
 
 ## 2. Core — admin (role ADMIN)
 
@@ -218,6 +236,32 @@ a batch grade in a КП column needs `overrideReason` (`OVERRIDE_REASON_REQUIRED
 and `/api/me/journal/today` (roll call); visibility: op and `GradebookEntryDto.commentPublic`, `MarkDto.excused`,
 `LabelDto.visibleToStudent`, sources `IMPORT`, `AI_ASSISTED`. `PeriodKindDto.publicNote` (false only for КП: no
 public day note, bot or order note).
+
+Journal, wave 2 (details and codes: `docs/CHANGELOG-CONTRACTS.md` «Diploma wave 2»): topic plan
+`GET/PUT /api/me/journal/gradebooks/{id}/topic-plan` (`version` = the plan's), `POST …/topic-plan/paste?dryRun` and
+`…/topic-plan/import-program?dryRun` (both default to a dry run), `GET …/topic-suggestions`, `POST …/topic-suggestions/accept
+{version, columnIds?|until?, reason?}`; the pair log PUT + `planItemId`, `unlinkPlanItem` and `GradebookDto.log[].planItemId`;
+`POST /api/admin/import/journal/disciplines/{id}/topic-plan` (ADMIN, SERVICE_IMPORTER). Exports
+`GET /api/me/journal/gradebooks/{id}/export.xlsx|.docx|.pdf` (whoever reads the gradebook) and
+`GET /api/me/journal/groups/{groupId}/export.xlsx?semesterId` (admin and the curator: all; another teacher: own OWNER
+gradebooks; 404 `GRADEBOOKS_NOT_FOUND`); attachments with `ETag`, `If-None-Match` → 304, PDF 503
+`CONVERTER_UNAVAILABLE` / 502 `CONVERSION_FAILED`, 422 `EXPORT_TOO_LARGE`. Teacher timesheet
+`GET /api/me/reports/timesheet?month=YYYY-MM[&teacherId=]` and the report kind `teacher-timesheet` (XLSX, DOCX, PDF).
+
+Curator, wave 2 (shapes: `docs/CHANGELOG-CONTRACTS.md` «Diploma wave 2»): `GET /api/me/curator/groups/{groupId}/grades|risks?semesterId`
+(ETag, 304), `GET /api/me/curator/students/{studentId}?semesterId` (card), notes
+`GET|POST /api/me/curator/groups/{groupId}/students/{studentId}/notes`, `PUT|DELETE …/groups/{groupId}/notes/{noteId}`
+(`If-Match`; 428 `IF_MATCH_REQUIRED`, 409 `CURATOR_NOTE_CHANGED`; a teacher of the group who is not its curator 403
+`CURATOR_NOTES_FORBIDDEN`), group labels `GET|POST /api/me/curator/groups/{groupId}/labels`, `PUT|DELETE …/labels/{labelId}`
+(`If-Match`, 409 `CURATOR_LABEL_CHANGED`, 422 `GROUP_LABEL_NO_GRADEBOOKS`), `POST /api/admin/curator/rules/preview` (ADMIN,
+nothing saved).
+
+Student cabinet, wave 2 (STUDENT only, the caller's own data through `contingent.CurrentStudent`; another person's
+gradebook or column is 404): `GET /api/student/me/grades?semesterId`, `…/grades/{gradebookId}`,
+`…/grades/{gradebookId}/columns/{columnId}/explain`, `GET /api/student/me/absences?semesterId` (422 `CABINET_NO_SEMESTER`
+without an active semester); `GET /api/student/me/schedule?from&to` (≤ 31 days, default the current week),
+`GET /api/student/me/news`, `POST /api/student/me/seen/{schedule|grades|absences}`; `GET|POST|DELETE
+/api/student/me/calendar-token` (POST is the only answer with the token; optional `If-Match`, 409 `CALENDAR_TOKEN_CHANGED`).
 
 Timetable:
 | Method & path | Notes |
@@ -346,7 +390,10 @@ an inactive teacher reports nothing himself: 422 `TEACHER_INACTIVE`);
 Per service account: `changes/{id}/reply`, `absences`, `teachers/{id}` and `mail-recipients` → SERVICE_NOTIFICATION (the notification service: e-mail and, when enabled, the bot);
 `catalog/snapshot` → SERVICE_IMPORTER; `/api/internal/notify/**` (diploma internals for notification, e.g. wave 1
 `GET /api/internal/notify/students/by-account/{accountId}` → `{studentId, accountId, firstName, groupId, groupCode,
-enrolled, accountActive}`, 404 when no student is linked; fixture `testdata/contracts/notify/student-by-account.json`) →
+enrolled, accountActive}`, 404 when no student is linked; fixture `testdata/contracts/notify/student-by-account.json`;
+wave 2 `GET …/students/{studentId}/digest?since=<instant>[&gradebookId=…]` (≤ 35 days back), `…/students/{studentId}/bot-summary`
+and `…/substitutions/{changeId}/students`, fixtures `student-digest.json`, `student-bot-summary.json`,
+`substitution-students.json` in the same folder, read by core's and notification's tests) →
 SERVICE_NOTIFICATION; any other `/api/internal/**` → 403. The plain SERVICE role and core's own SERVICE_CORE open
 none of them.
 
