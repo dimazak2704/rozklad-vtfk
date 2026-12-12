@@ -2,7 +2,9 @@ import { KeyRound, LogOut } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { useOwnPasswordInfo, type OwnPasswordStatus } from '@/api/account';
 import { Button, ErrorState, Skeleton } from '@/components/ui';
+import { AvatarVisibility } from './AvatarVisibility';
 import { ProfileRow, ProfileSection } from './ProfileRows';
+import { SessionsList } from './SessionsList';
 
 // форма пароля (zod, react-hook-form) — окрема частина коду, лише після натискання
 const ChangePasswordDialog = lazy(() => import('@/components/shell/ChangePasswordDialog').then((m) => ({ default: m.ChangePasswordDialog })));
@@ -22,7 +24,8 @@ export interface SecuritySectionProps {
 
 /**
  * «Безпека»: як людина входить і вихід. Персонал змінює чи встановлює пароль у тому самому вікні, що й з меню
- * облікового запису; студентові пароля не треба — лише Google. Активні сесії й «вийти всюди» — лейн 2-6a.
+ * облікового запису; студентові пароля не треба — лише Google. Далі фото з Google і перемикач «Показувати фото»,
+ * пристрої, де обліковий запис увійшов, з «Вийти на інших пристроях», і вихід на цьому пристрої.
  */
 export function SecuritySection({ staff, username, onSignOut }: SecuritySectionProps) {
   const password = useOwnPasswordInfo(staff);
@@ -57,6 +60,8 @@ export function SecuritySection({ staff, username, onSignOut }: SecuritySectionP
           <span className="text-secondary">Через Google з адресою, яку знає коледж. Пароля в кабінеті студента немає.</span>
         </ProfileRow>
       )}
+      <AvatarVisibility student={!staff} />
+      <SessionsList />
       <ProfileRow
         label="Цей пристрій"
         action={
