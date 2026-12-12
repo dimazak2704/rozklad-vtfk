@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.journal.internal.controlperiod;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Tuple;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -20,6 +21,10 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.core.calendar.PeriodKind;
 import ua.vtc.rozklad.core.journal.ColumnKind;
+import ua.vtc.rozklad.core.journal.ColumnState;
+import ua.vtc.rozklad.core.journal.MarkAverageMode;
+import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodCalculator.Column;
+import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodGrid.Entry;
 
 /**
  * Rows of {@code control_period_config} and {@code control_period_source} (V2_205), read and written with native
@@ -66,6 +71,24 @@ public class ControlPeriodStore {
             WHERE cfg.gradebook_id IN (:gradebookIds)
             """;
 
+    /** Every column of the gradebooks as a КП source sees it, in grid order (date, position, subgroup). */
+    private static final String SOURCES = """
+            SELECT c.id AS id, c.gradebook_id AS gradebook_id, c.kind AS kind, c.state AS state,
+                   coalesce(c.slot_date, c.anchor_date) AS date, c.counts_in_average AS counts
+            FROM journal_column c
+            WHERE c.gradebook_id IN (:ids)
+            ORDER BY c.gradebook_id, coalesce(c.slot_date, c.anchor_date), c.position, c.subgroup_number
+            """;
+
+    /** Every cell of the gradebooks with its mark's average mode and value. */
+    private static final String CELLS = """
+            SELECT e.gradebook_id AS gradebook_id, e.column_id AS column_id, e.student_id AS student_id,
+                   e.grade AS grade, m.average_mode AS mark_mode, m.numeric_value AS mark_value,
+                   e.override_reason AS override_reason
+            FROM journal_entry e LEFT JOIN journal_mark m ON m.id = e.mark_id
+            WHERE e.gradebook_id IN (:ids)
+            """;
+
     private final EntityManager entityManager;
 
     ControlPeriodStore(EntityManager entityManager) {
@@ -97,6 +120,49 @@ public class ControlPeriodStore {
         for (Tuple row : rows) {
             StoredConfig config = config(row);
             found.put(config.columnId(), config);
+        }
+        return found;
+    }
+
+    /** The columns of the gradebooks as КП sources, by gradebook id, in grid order (one statement). */
+    public Map<UUID, List<Column>> sources(Collection<UUID> gradebookIds) {
+        if (gradebookIds.isEmpty()) {
+            return Map.of();
+        }
+        @SuppressWarnings("unchecked")
+        List<Tuple> rows = entityManager.createNativeQuery(SOURCES, Tuple.class)
+                .setParameter("ids", gradebookIds)
+                .getResultList();
+        Map<UUID, List<Column>> found = new LinkedHashMap<>();
+        for (Tuple row : rows) {
+            found.computeIfAbsent(uuid(row.get("gradebook_id")), id -> new ArrayList<>())
+                    .add(new Column(uuid(row.get("id")), ColumnKind.valueOf(text(row.get("kind"))),
+                            ColumnState.valueOf(text(row.get("state"))), date(row.get("date")),
+                            Boolean.TRUE.equals(row.get("counts"))));
+        }
+        return found;
+    }
+
+    /** The cells of the gradebooks with what their marks mean for averages, by gradebook id (one statement). */
+    public Map<UUID, List<Entry>> cells(Collection<UUID> gradebookIds) {
+        if (gradebookIds.isEmpty()) {
+            return Map.of();
+        }
+        @SuppressWarnings("unchecked")
+        List<Tuple> rows = entityManager.createNativeQuery(CELLS, Tuple.class)
+                .setParameter("ids", gradebookIds)
+                .getResultList();
+        Map<UUID, List<Entry>> found = new LinkedHashMap<>();
+        for (Tuple row : rows) {
+            Object grade = row.get("grade");
+            String mode = text(row.get("mark_mode"));
+            Object value = row.get("mark_value");
+            found.computeIfAbsent(uuid(row.get("gradebook_id")), id -> new ArrayList<>())
+                    .add(new Entry(uuid(row.get("column_id")), uuid(row.get("student_id")),
+                            grade == null ? null : ((Number) grade).intValue(),
+                            mode == null ? null : MarkAverageMode.valueOf(mode),
+                            value == null ? null : new BigDecimal(value.toString()),
+                            text(row.get("override_reason"))));
         }
         return found;
     }

@@ -140,8 +140,8 @@ class MyGradebookControllerTest {
 
     @Test
     void theReadCarriesAPrivateEtagAndAnswers304() throws Exception {
-        given(reads.read(ID, null)).willReturn(new GradebookRead("\"r3-abc\"", gradebook()));
-        given(reads.read(ID, "\"r3-abc\"")).willReturn(new GradebookRead("\"r3-abc\"", null));
+        given(reads.read(ID, null, null)).willReturn(new GradebookRead("\"r3-abc\"", gradebook()));
+        given(reads.read(ID, "\"r3-abc\"", null)).willReturn(new GradebookRead("\"r3-abc\"", null));
 
         mockMvc.perform(get("/api/me/journal/gradebooks/{id}", ID).with(TestJwts.teacher()))
                 .andExpect(status().isOk())
@@ -158,7 +158,7 @@ class MyGradebookControllerTest {
 
     @Test
     void someoneElsesGradebookIs403WithItsCode() throws Exception {
-        given(reads.read(ID, null)).willThrow(JournalProblems.notOwner("Цей журнал вам недоступний."));
+        given(reads.read(ID, null, null)).willThrow(JournalProblems.notOwner("Цей журнал вам недоступний."));
 
         mockMvc.perform(get("/api/me/journal/gradebooks/{id}", ID).with(TestJwts.teacher()))
                 .andExpect(status().isForbidden())
@@ -213,6 +213,7 @@ class MyGradebookControllerTest {
                 new DisciplineRef(UUID.randomUUID(), "СТП", "Сучасні технології проєктування", null), List.of(),
                 GradebookRole.OWNER, false, List.of(), 0, 0, 0, null, 3, GradeScale.FIVE);
         return new GradebookDto(summary, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
-                List.of(), false, 3, 2, new GradeScaleDto(GradeScale.FIVE, 1, 5, GradeScaleSource.COLLEGE, false, true, 0), List.of());
+                List.of(), false, 3, 2, new GradeScaleDto(GradeScale.FIVE, 1, 5, GradeScaleSource.COLLEGE, false, true, 0), List.of(),
+                List.of(), List.of(), "all");
     }
 }

@@ -73,7 +73,8 @@ class GradebookCsvTest {
         MarkDto late = new MarkDto(MARK, DictionaryScope.COLLEGE, "в", "Запізнився", false, null,
                 MarkAverageMode.IGNORE, null, "change", true, true, 20, 0, false);
         return new GradebookDto(summary, students, columns, entries, List.of(), List.of(late), List.of(), List.of(),
-                false, 3, 2, new GradebookDtos.GradeScaleDto(GradeScale.FIVE, 1, 5, GradeScaleSource.COLLEGE, false, true, 0), List.of());
+                false, 3, 2, new GradebookDtos.GradeScaleDto(GradeScale.FIVE, 1, 5, GradeScaleSource.COLLEGE, false, true, 0), List.of(),
+                List.of(), List.of(), "all");
     }
 
     private static GradebookColumnDto column(ColumnKind kind, LocalDate date, Integer pair, int subgroup,
