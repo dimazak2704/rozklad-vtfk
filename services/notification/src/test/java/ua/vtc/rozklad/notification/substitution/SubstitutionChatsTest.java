@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.net.URI;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.util.ArrayList;
@@ -14,7 +15,12 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import ua.vtc.rozklad.contracts.ChangeStatus;
 import ua.vtc.rozklad.contracts.events.SubstitutionConfirmationRequested;
+import ua.vtc.rozklad.notification.config.ServiceUrlsProperties;
+import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineButton;
+import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineKeyboard;
+import ua.vtc.rozklad.notification.text.WebLinks;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
 import ua.vtc.rozklad.notification.binding.ChatBindings;
 import ua.vtc.rozklad.notification.delivery.DeliveryPurpose;
@@ -34,7 +40,8 @@ class SubstitutionChatsTest {
     private final SubstitutionMessageRepository messages = mock(SubstitutionMessageRepository.class);
     private final ChatBindings bindings = mock(ChatBindings.class);
     private final Outbox outbox = mock(Outbox.class);
-    private final SubstitutionChats chats = new SubstitutionChats(messages, bindings, outbox);
+    private final SubstitutionChats chats = new SubstitutionChats(messages, bindings, outbox,
+            links("http://localhost:5180"));
     private final List<OutboundDraft> queued = new ArrayList<>();
     private SubstitutionRequest request;
     private List<SubstitutionMessage> sent;
@@ -105,5 +112,30 @@ class SubstitutionChatsTest {
                 Order35.TEACHER_NEPYIVODA, Order35.DATE, 2, LocalTime.of(9, 40), LocalTime.of(10, 40), "4КІ1", 0,
                 "Надійність, діагностика та експлуатація комп'ютерних систем і мереж", "Кренцін М.Д.", "6",
                 Instant.parse("2026-10-18T17:00:00Z"), null, null, null, null);
+    }
+
+    @Test
+    void aConfirmedRequestGetsTheRollCallLinkOnAPublicHost() {
+        SubstitutionChats published = new SubstitutionChats(messages, bindings, outbox,
+                links("https://rozklad.example.edu.ua"));
+
+        InlineKeyboard keyboard = published.keyboardAfter(request, ChangeStatus.CONFIRMED);
+
+        assertThat(keyboard.rows()).singleElement().satisfies(row -> assertThat(row).singleElement()
+                .extracting(InlineButton::text, InlineButton::url)
+                .containsExactly("Відмітити присутніх", "https://rozklad.example.edu.ua/me/journal/now"));
+        assertThat(published.keyboardAfter(request, ChangeStatus.APPLIED)).isNotNull();
+        assertThat(published.keyboardAfter(request, ChangeStatus.DECLINED)).isNull();
+        assertThat(published.keyboardAfter(request, ChangeStatus.CANCELLED)).isNull();
+    }
+
+    @Test
+    void aLocalHostGetsNoLinkButton() {
+        assertThat(chats.keyboardAfter(request, ChangeStatus.CONFIRMED)).isNull();
+    }
+
+    private static WebLinks links(String web) {
+        return new WebLinks(new ServiceUrlsProperties(URI.create("http://core:8081"),
+                URI.create("http://importer:8083"), URI.create(web)));
     }
 }

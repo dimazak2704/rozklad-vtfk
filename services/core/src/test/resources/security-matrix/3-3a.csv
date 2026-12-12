@@ -1,0 +1,6 @@
+# Security matrix rows of lane 3-3a «Reminders and curator alerts» (ROADMAP §5.3, SecurityMatrixIT).
+# Cells: 401 | 403 | pass (the security chain lets the request through).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/internal/notify/journal/pending,401,403,403,403,pass,403
+GET,/api/internal/notify/curator/digests,401,403,403,403,pass,403
+POST,/api/internal/notify/curator/alerts/ack,401,403,403,403,pass,403

@@ -11,7 +11,10 @@ import ua.vtc.rozklad.notification.delivery.OutboundDraft;
 import ua.vtc.rozklad.notification.delivery.OutboundMessage;
 import ua.vtc.rozklad.notification.delivery.Outbox;
 import ua.vtc.rozklad.notification.delivery.Recipient;
+import ua.vtc.rozklad.contracts.ChangeStatus;
+import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineButton;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineKeyboard;
+import ua.vtc.rozklad.notification.text.WebLinks;
 
 /**
  * The Telegram side of a substitution: the teacher's and the admins' chats, the outbound queue, and the request
@@ -23,11 +26,13 @@ class SubstitutionChats {
     private final SubstitutionMessageRepository messages;
     private final ChatBindings bindings;
     private final Outbox outbox;
+    private final WebLinks links;
 
-    SubstitutionChats(SubstitutionMessageRepository messages, ChatBindings bindings, Outbox outbox) {
+    SubstitutionChats(SubstitutionMessageRepository messages, ChatBindings bindings, Outbox outbox, WebLinks links) {
         this.messages = messages;
         this.bindings = bindings;
         this.outbox = outbox;
+        this.links = links;
     }
 
     Optional<ChatBinding> teacherChat(UUID teacherId) {
@@ -93,6 +98,26 @@ class SubstitutionChats {
                     .forEvent(eventId, part));
         }
     }
+
+    /**
+     * Buttons of a request (CONFIRM) in its final {@code status}: a confirmed substitution gets «Відмітити присутніх»,
+     * a link to the roll call of the current pair (lane 3-3a); none on a local host, where Telegram refuses links.
+     * A notice keeps its own buttons ({@link #keyboardOf}).
+     */
+    InlineKeyboard keyboardAfter(SubstitutionRequest request, ChangeStatus status) {
+        if (request.isNotice()) {
+            return keyboardOf(request);
+        }
+        if (status != ChangeStatus.CONFIRMED && status != ChangeStatus.APPLIED) {
+            return null;
+        }
+        return links.absolute(ROLL_CALL_PATH)
+                .map(url -> InlineKeyboard.rows(List.of(InlineButton.link(ROLL_CALL_BUTTON, url))))
+                .orElse(null);
+    }
+
+    static final String ROLL_CALL_BUTTON = "Відмітити присутніх";
+    static final String ROLL_CALL_PATH = "/me/journal/now";
 
     /** Buttons a message keeps in the request's state: an unanswered notice of a change in force keeps them. */
     static InlineKeyboard keyboardOf(SubstitutionRequest request) {

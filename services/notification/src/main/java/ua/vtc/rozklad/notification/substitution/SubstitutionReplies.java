@@ -151,7 +151,8 @@ public class SubstitutionReplies {
             if (found.isPending() && found.changeStatus(status, clock.instant())) {
                 String text = SubstitutionTexts.finalState(found, status);
                 if (text != null) {
-                    chats.editMessages(found, text, null, chatId, clickedMessageId, null);
+                    chats.editMessages(found, text, chats.keyboardAfter(found, status), chatId, clickedMessageId,
+                            null);
                 }
             }
         });
