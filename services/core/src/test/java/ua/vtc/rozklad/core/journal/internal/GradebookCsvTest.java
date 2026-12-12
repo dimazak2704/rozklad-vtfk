@@ -107,6 +107,6 @@ class GradebookCsvTest {
 
     private static GradebookEntryDto entry(UUID column, UUID student, Integer grade, UUID mark) {
         return new GradebookEntryDto(UUID.randomUUID(), column, student, grade, mark, null, null, null, 0,
-                Instant.parse("2026-11-20T08:00:00Z"), "Кренцін М.Д.");
+                Instant.parse("2026-11-20T08:00:00Z"), "Кренцін М.Д.", false);
     }
 }

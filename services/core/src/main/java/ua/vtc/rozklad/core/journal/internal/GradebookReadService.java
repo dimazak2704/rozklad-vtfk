@@ -613,7 +613,8 @@ public class GradebookReadService {
     private static GradebookEntryDto entryRow(Object[] row) {
         return new GradebookEntryDto((UUID) row[0], (UUID) row[1], (UUID) row[2],
                 row[3] == null ? null : ((Number) row[3]).intValue(), (UUID) row[4], (String) row[5], (UUID) row[6],
-                (String) row[7], ((Number) row[8]).longValue(), (Instant) row[9], (String) row[10]);
+                (String) row[7], ((Number) row[8]).longValue(), (Instant) row[9], (String) row[10],
+                Boolean.TRUE.equals(row[11]));
     }
 
     /**

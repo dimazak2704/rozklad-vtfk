@@ -13,11 +13,11 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, UUID
 
     /**
      * The cells of the gradebook as plain values, not entities (the gradebook read): {@code [id, columnId,
-     * studentId, grade, markId, comment, labelId, overrideReason, version, updatedAt, updatedBy]}.
+     * studentId, grade, markId, comment, labelId, overrideReason, version, updatedAt, updatedBy, commentPublic]}.
      */
     @Query("""
             select e.id, e.columnId, e.studentId, e.grade, e.markId, e.comment, e.labelId, e.overrideReason,
-                   e.version, e.updatedAt, e.updatedBy
+                   e.version, e.updatedAt, e.updatedBy, e.commentPublic
             from JournalEntry e where e.gradebookId = :gradebookId
             """)
     List<Object[]> findRowsByGradebookId(UUID gradebookId);

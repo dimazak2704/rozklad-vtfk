@@ -35,6 +35,7 @@ public class TelegramBotRunner implements SmartLifecycle {
             new BotCommandSpec("parity", "Чисельник чи знаменник"),
             new BotCommandSpec("mytomorrow", "Мої пари завтра (викладачам)"),
             new BotCommandSpec("absence", "Повідомити про відсутність (викладачам)"),
+            new BotCommandSpec("stop", "Більше нічого не надсилати в цей чат"),
             new BotCommandSpec("help", "Що вміє бот"));
     static final List<BotCommandSpec> GROUP_COMMANDS = List.of(
             new BotCommandSpec("today", "Розклад групи на сьогодні"),

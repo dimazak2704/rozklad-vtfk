@@ -390,6 +390,29 @@ class JournalControlPeriodIT {
                 + "AND kind = 'CONTROL_PERIOD'", Long.class, fixture.gradebookId)).isEqualTo(1);
     }
 
+    @Test
+    void aBatchGradeInAControlPeriodColumnNeedsAReason() throws Exception {
+        createPeriod(KP_END);
+        UUID column = awaitColumn();
+        String batch = READ + "/entries/batch";
+        String op = "{\"opId\":\"%s\",\"columnId\":\"%s\",\"studentId\":\"%s\",\"grade\":9%s}";
+
+        mvc.perform(post(batch, fixture.gradebookId).with(fixture.ownerJwt()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"atomic\":false,\"source\":\"GRID\",\"ops\":[%s]}".formatted(
+                                op.formatted(UUID.randomUUID(), column, students.get(0), ""))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].problem.code").value("OVERRIDE_REASON_REQUIRED"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM journal_entry WHERE column_id = ?", Long.class, column))
+                .isZero();
+
+        mvc.perform(post(batch, fixture.gradebookId).with(fixture.ownerJwt()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"atomic\":false,\"source\":\"GRID\",\"ops\":[%s]}".formatted(
+                                op.formatted(UUID.randomUUID(), column, students.get(0),
+                                        ",\"overrideReason\":\"Перескладання модуля\""))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].status").value("APPLIED"));
+    }
+
     private UUID createPeriod(LocalDate endsOn) throws Exception {
         return id(mvc.perform(post(PERIODS).with(TestJwts.admin()).contentType(MediaType.APPLICATION_JSON)
                         .content(period(endsOn, null)))

@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.journal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -85,9 +86,14 @@ class JournalVisibilityIT {
     @Test
     void aPublicCommentIsWrittenKeptHiddenAndResetWithAnAuditRowEachTime() throws Exception {
         batch("GRID", op(0, "\"grade\":5,\"comment\":\"Гарна робота\",\"commentPublic\":true"))
-                .andExpect(jsonPath("$.results[0].status").value("APPLIED"));
+                .andExpect(jsonPath("$.results[0].status").value("APPLIED"))
+                .andExpect(jsonPath("$.results[0].entry.commentPublic").value(true));
         assertThat(commentPublic(0)).isTrue();
         assertThat(lastAudit(0)).isEqualTo("CREATE:true");
+        // the teacher's gradebook read carries the flag too (the grid shows it)
+        mvc.perform(get("/api/me/journal/gradebooks/{id}", fixture.gradebookId).with(fixture.ownerJwt()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries[0].commentPublic").value(true));
 
         // a new text keeps the flag
         batch("GRID", op(0, "\"comment\":\"Гарна робота, без помилок\""))

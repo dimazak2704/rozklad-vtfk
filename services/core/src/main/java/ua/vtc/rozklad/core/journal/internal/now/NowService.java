@@ -130,7 +130,8 @@ public class NowService {
                              AND (d.valid_to IS NULL OR d.valid_to >= c.slot_date)) AS on_date,
                    sub.n AS subgroup,
                    e.id AS entry_id, e.grade AS grade, e.mark_id AS mark_id, e.comment AS comment,
-                   e.label_id AS label_id, e.override_reason AS override_reason, e.version AS entry_version,
+                   e.label_id AS label_id, e.override_reason AS override_reason, e.comment_public AS comment_public,
+                   e.version AS entry_version,
                    e.updated_at AS updated_at, e.updated_by AS updated_by, coalesce(k.absence, false) AS absent
             FROM journal_column c
                      JOIN gradebook g ON g.id = c.gradebook_id
@@ -357,7 +358,8 @@ public class NowService {
                     student.id(), row.get("grade") == null ? null : ((Number) row.get("grade")).intValue(),
                     uuid(row.get("mark_id")), text(row.get("comment")), uuid(row.get("label_id")),
                     text(row.get("override_reason")), ((Number) row.get("entry_version")).longValue(),
-                    instant(row.get("updated_at")), text(row.get("updated_by")));
+                    instant(row.get("updated_at")), text(row.get("updated_by")),
+                    Boolean.TRUE.equals(row.get("comment_public")));
             if (entry != null && Boolean.TRUE.equals(row.get("absent"))) {
                 absent.add(entryId);
             }

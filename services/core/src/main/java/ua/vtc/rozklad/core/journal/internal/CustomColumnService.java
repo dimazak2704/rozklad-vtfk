@@ -197,7 +197,7 @@ public class CustomColumnService {
             for (JournalEntry entry : held) {
                 ObjectNode cell = (ObjectNode) JournalAudit.snapshot(new JournalAudit.CellValues(entry.getGrade(),
                         codes.get(entry.getMarkId()), entry.getComment(), entry.getLabelId(),
-                        entry.getOverrideReason()));
+                        entry.getOverrideReason(), entry.isCommentPublic()));
                 cell.put("studentId", entry.getStudentId().toString());
                 cells.add(cell);
             }

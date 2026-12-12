@@ -205,6 +205,20 @@ class JournalQueriesIT {
     }
 
     @Test
+    void theGroupsOtherTeachersReadItOnlyWhileTeachersSeeGroupJournals() {
+        Discipline other = fixture.schedule.discipline("ОКМ", "Основи комп'ютерного моделювання");
+        lesson(fixture.gradebook(other), OCT_10, 1, 0, fixture.stranger, null);
+        try {
+            jdbc.update("UPDATE journal_setting SET teachers_see_group_journals = true");
+            assertThat(queries.readersOf(fixture.gradebookId)).contains(JournalFixture.STRANGER_ACCOUNT);
+            jdbc.update("UPDATE journal_setting SET teachers_see_group_journals = false");
+            assertThat(queries.readersOf(fixture.gradebookId)).doesNotContain(JournalFixture.STRANGER_ACCOUNT);
+        } finally {
+            jdbc.update("UPDATE journal_setting SET teachers_see_group_journals = true");
+        }
+    }
+
+    @Test
     void gradebooksOfAGroupAndWhatATeacherSees() {
         Discipline other = fixture.schedule.discipline("ОКМ", "Основи комп'ютерного моделювання");
         UUID otherBook = fixture.gradebook(other);

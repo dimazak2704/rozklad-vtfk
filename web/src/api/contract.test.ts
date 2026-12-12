@@ -449,3 +449,63 @@ describe('контракт мок-API ↔ importer', () => {
     await expectShape(first(usage.purposes, 'витрати за цілями'), aiPath, 'PurposeUsage');
   });
 });
+
+describe('контракт мок-API ↔ core: хвиля 1 (куратор, рейтинг)', () => {
+  it('«Моя група»: групи, огляд, матриця, пропуски студента, довідки й правила — CuratorDtos', async () => {
+    const path = `${CORE}curator/internal/CuratorDtos.java`;
+    const group = groupNamed('4КІ1');
+    const semesterId = ACTIVE_SEMESTER.id;
+    const groups = await api.get<{ curator: unknown }[]>('/me/curator/groups');
+    await expectShape(first(groups, 'групи куратора'), path, 'CuratedGroupDto');
+    await expectShape(first(groups, 'групи куратора').curator, path, 'CuratorRefDto');
+    const overview = await api.get<{ group: unknown; semester: unknown; thresholds: unknown; hours: unknown; attention: { student: unknown }[] }>(
+      `/me/curator/groups/${group.id}/overview`,
+      { semesterId },
+    );
+    await expectShape(overview, path, 'OverviewDto');
+    await expectShape(overview.group, path, 'GroupDto');
+    await expectShape(overview.semester, path, 'SemesterDto');
+    await expectShape(overview.thresholds, path, 'ThresholdsDto');
+    await expectShape(overview.hours, path, 'HoursDto');
+    const attendance = await api.get<{ columns: unknown[]; rows: { student: unknown }[] }>(`/me/curator/groups/${group.id}/attendance`, {
+      semesterId,
+      by: 'MONTH',
+    });
+    await expectShape(attendance, path, 'AttendanceDto');
+    await expectShape(first(attendance.columns, 'стовпці'), path, 'AttendanceColumnDto');
+    const row = first(attendance.rows, 'рядки матриці');
+    await expectShape(row, path, 'AttendanceRowDto');
+    await expectShape(row.student, path, 'StudentDto');
+    const excuses = await api.get<{ items: unknown[] }>(`/me/curator/groups/${group.id}/excuses`, { semesterId });
+    await expectShape(excuses, path, 'ExcusesDto');
+    await expectShape(first(excuses.items, 'довідки'), path, 'ExcuseDto');
+    const absences = await api.get<{ absences: unknown[] }>(`/me/curator/students/${(row.student as { id: string }).id}/absences`, { semesterId });
+    await expectShape(absences, path, 'StudentAbsencesDto');
+    const rules = await api.get<{ risk: unknown }>('/admin/curator/rules');
+    await expectShape(rules, path, 'RulesDto');
+    await expectShape(rules.risk, path, 'RiskDto');
+  });
+
+  it('рейтинг: формула й коефіцієнти — RatingDtos', async () => {
+    const path = `${CORE}rating/internal/RatingDtos.java`;
+    const scheme = await api.get<{ scheme: { admission: unknown; limits: unknown }; conversion: { twelve: unknown[] } }>('/admin/rating/scheme');
+    await expectShape(scheme, path, 'SchemeDto');
+    await expectShape(scheme.scheme, `${CORE}rating/RatingScheme.java`, 'RatingScheme');
+    await expectShape(scheme.scheme.admission, `${CORE}rating/RatingScheme.java`, 'Admission');
+    await expectShape(scheme.scheme.limits, `${CORE}rating/RatingScheme.java`, 'Limits');
+    await expectShape(scheme.conversion, `${CORE}journal/RatingConversion.java`, 'RatingConversion');
+    await expectShape(first(scheme.conversion.twelve, 'шкала 12 → 5'), `${CORE}journal/RatingConversion.java`, 'Band');
+    const group = groupNamed('4КІ1');
+    const coefficients = await api.get<{ semester: unknown; specialty: unknown; rows: { discipline: unknown }[] }>('/admin/rating/coefficients', {
+      semesterId: ACTIVE_SEMESTER.id,
+      specialtyId: group.specialty?.id,
+      course: group.course,
+    });
+    await expectShape(coefficients, path, 'CoefficientsDto');
+    await expectShape(coefficients.semester, path, 'SemesterView');
+    await expectShape(coefficients.specialty, path, 'SpecialtyView');
+    const row = first(coefficients.rows, 'коефіцієнти');
+    await expectShape(row, path, 'CoefficientRow');
+    await expectShape(row.discipline, `${CORE}catalog/DisciplineRef.java`, 'DisciplineRef');
+  });
+});

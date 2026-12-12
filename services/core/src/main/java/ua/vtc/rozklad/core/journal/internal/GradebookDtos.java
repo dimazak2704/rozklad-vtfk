@@ -104,15 +104,18 @@ public final class GradebookDtos {
                                      int entryCount, long version, String colour, String colourMeaning) {
     }
 
-    /** A cell; {@code updatedBy}: who changed it last («Кренцін М.Д.», «Адміністратор»). */
+    /**
+     * A cell; {@code updatedBy}: who changed it last («Кренцін М.Д.», «Адміністратор»); {@code commentPublic}: the
+     * student sees the comment (DEC-16, lane 1-9).
+     */
     public record GradebookEntryDto(UUID id, UUID columnId, UUID studentId, Integer grade, UUID markId,
                                     String comment, UUID labelId, String overrideReason, long version,
-                                    Instant updatedAt, String updatedBy) {
+                                    Instant updatedAt, String updatedBy, boolean commentPublic) {
 
         static GradebookEntryDto of(JournalEntry entry) {
             return new GradebookEntryDto(entry.getId(), entry.getColumnId(), entry.getStudentId(), entry.getGrade(),
                     entry.getMarkId(), entry.getComment(), entry.getLabelId(), entry.getOverrideReason(),
-                    entry.getVersion(), entry.getUpdatedAt(), entry.getUpdatedBy());
+                    entry.getVersion(), entry.getUpdatedAt(), entry.getUpdatedBy(), entry.isCommentPublic());
         }
     }
 

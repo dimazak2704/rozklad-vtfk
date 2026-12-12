@@ -14,7 +14,10 @@ public final class SseEventTypes {
     public static final String STREAM_REPLACED = "stream.replaced";
 
     // диплом (ROADMAP §5.9): назви оголошено наперед, щоб смуги не редагували цей клас
-    /** {@code {gradebookId, revision}} to the teachers of the gradebook, the author's own session skipped. */
+    /**
+     * {@code {gradebookId, revision, reason?}} to every reader of the gradebook ({@code JournalQueries.readersOf}),
+     * the author included: the author's other tabs refresh too, and the tab that saved ignores a revision it holds.
+     */
     public static final String JOURNAL_CHANGED = "journal.changed";
     /** {@code {unread}} to one account: the in-app inbox of notification changed. */
     public static final String INBOX_CHANGED = "inbox.changed";

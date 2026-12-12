@@ -144,7 +144,20 @@ class JournalQueriesService implements JournalQueries {
                   AND c.slot_date >= :substituteSince
                 UNION
                 SELECT sg.curator_teacher_id FROM gradebook g JOIN student_group sg ON sg.id = g.group_id
-                WHERE g.id = :id)
+                WHERE g.id = :id
+                UNION
+                -- VIEWER (wave 1f): a teacher of the group in the semester while teachersSeeGroupJournals is on
+                SELECT lt.teacher_id FROM gradebook g
+                    JOIN load_item li ON li.semester_id = g.semester_id AND li.group_id = g.group_id
+                    JOIN load_item_teacher lt ON lt.load_item_id = li.id
+                WHERE g.id = :id
+                  AND coalesce((SELECT js.teachers_see_group_journals FROM journal_setting js), false)
+                UNION
+                SELECT c.teacher_id FROM gradebook g
+                    JOIN gradebook g2 ON g2.semester_id = g.semester_id AND g2.group_id = g.group_id
+                    JOIN journal_column c ON c.gradebook_id = g2.id
+                WHERE g.id = :id AND c.kind = 'LESSON' AND c.state = 'ACTIVE' AND c.change_id IS NULL
+                  AND coalesce((SELECT js.teachers_see_group_journals FROM journal_setting js), false))
             ORDER BY t.account_id
             """.formatted(JournalAccess.OWNERS_OF_G);
 

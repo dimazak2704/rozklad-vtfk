@@ -10,9 +10,10 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -25,11 +26,12 @@ import ua.vtc.rozklad.notification.core.CoreClient.LinkedStudent;
 
 /**
  * {@code GET /api/internal/notify/students/by-account/{accountId}} read on the contract fixture core's controller
- * test compares its output with ({@code testdata/contracts/notify/student-by-account.json}, lane 1-3a; this is the
- * consumer's copy until Integration points both tests at the shared file).
+ * test compares its output with ({@code testdata/contracts/notify/student-by-account.json}, lane 1-3a): one shared file,
+ * so the producer and the consumer cannot drift.
  */
 class RestCoreClientStudentByAccountTest {
 
+    private static final String FIXTURE = "testdata/contracts/notify/student-by-account.json";
     private static final UUID ACCOUNT = UUID.fromString("ac000000-0000-4000-8000-000000000001");
     private static final String URL = "http://core:8081/api/internal/notify/students/by-account/" + ACCOUNT;
 
@@ -81,11 +83,13 @@ class RestCoreClientStudentByAccountTest {
         assertThatThrownBy(() -> client.studentByAccount(ACCOUNT)).isInstanceOf(UpstreamUnavailableException.class);
     }
 
+    /** The shared fixture at the repository root (found upwards from the working directory). */
     private static String fixture() throws IOException {
-        try (InputStream in = RestCoreClientStudentByAccountTest.class
-                .getResourceAsStream("/contracts/student-by-account.json")) {
-            assertThat(in).as("contract fixture").isNotNull();
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        Path dir = Path.of("").toAbsolutePath();
+        while (dir != null && !Files.exists(dir.resolve(FIXTURE))) {
+            dir = dir.getParent();
         }
+        assertThat(dir).as("contract fixture " + FIXTURE).isNotNull();
+        return Files.readString(dir.resolve(FIXTURE), StandardCharsets.UTF_8);
     }
 }

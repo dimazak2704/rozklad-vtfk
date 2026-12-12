@@ -19,6 +19,8 @@ const SOURCE_TEXT: Record<GradebookEntrySource, string> = {
   PASTE: 'вставкою',
   PHONE: 'з телефона',
   OFFLINE_SYNC: 'з телефона без мережі',
+  IMPORT: 'імпортом',
+  AI_ASSISTED: 'з підказкою ШІ',
 };
 
 /** «8 в · коментар: … · мітка «Відпрацьовано»» або «порожньо». */

@@ -52,8 +52,9 @@ public interface JournalQueries {
     List<FillStats> fillStats(FillScope scope, LocalDate from, LocalDate to);
 
     /**
-     * Accounts that read the gradebook by relation: its owners, substitutes whose access has not ended and the
-     * group's curator (teachers without an account are skipped). Administrators are not listed: they read every
+     * Accounts that read the gradebook by relation: its owners, substitutes whose access has not ended, the
+     * group's curator and, while {@code teachersSeeGroupJournals} is on, the group's other teachers in the semester
+     * (VIEWER) (teachers without an account are skipped). Administrators are not listed: they read every
      * gradebook by role. Empty for an unknown gradebook.
      */
     Set<UUID> readersOf(UUID gradebookId);

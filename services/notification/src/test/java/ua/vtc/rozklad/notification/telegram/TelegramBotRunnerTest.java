@@ -39,6 +39,12 @@ class TelegramBotRunnerTest {
     }
 
     @Test
+    void privateMenuOffersStopForStudentChats() {
+        assertThat(TelegramBotRunner.PRIVATE_COMMANDS).extracting(BotCommandSpec::command).contains("stop")
+                .last().isEqualTo("help");
+    }
+
+    @Test
     void everyCommandIsValidForTelegram() {
         for (List<BotCommandSpec> menu : List.of(TelegramBotRunner.PRIVATE_COMMANDS, TelegramBotRunner.GROUP_COMMANDS)) {
             assertThat(menu).allSatisfy(spec -> {

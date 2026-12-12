@@ -377,6 +377,10 @@ public class EntryBatchService {
             }
             overrideReason = text.isEmpty() ? null : text;
         }
+        // оцінка в стовпці КП — ручне значення замість обчисленого: без причини не приймаємо (1-1a, як PUT computation)
+        if (column.getKind() == ColumnKind.CONTROL_PERIOD && grade != null && overrideReason == null) {
+            return reject(op, ControlPeriodService.OVERRIDE_REASON_REQUIRED, ControlPeriodService.REASON_REQUIRED);
+        }
         return new Change(new Values(grade, markId, comment, commentPublic, labelId, overrideReason), null);
     }
 

@@ -257,7 +257,8 @@ export type GradebookColumnState = 'ACTIVE' | 'ORPHANED' | 'HIDDEN';
 export type GradebookLessonOrigin = 'TEMPLATE' | 'CHANGE' | 'ADDITIONAL' | 'BLOCK';
 
 /** Звідки запис клітинки (аудит): сітка, вставка діапазону, телефон, офлайн-черга. */
-export type GradebookEntrySource = 'GRID' | 'PASTE' | 'PHONE' | 'OFFLINE_SYNC';
+/** `IMPORT` і `AI_ASSISTED` — джерела аудиту з 1-9 (імпорт і запис з підказкою ШІ). */
+export type GradebookEntrySource = 'GRID' | 'PASTE' | 'PHONE' | 'OFFLINE_SYNC' | 'IMPORT' | 'AI_ASSISTED';
 
 /** Як позначка рахується в середньому: не рахується, як 0, як `numericValue`. */
 export type MarkAverageMode = 'IGNORE' | 'ZERO' | 'VALUE';
@@ -384,6 +385,8 @@ export interface GradebookEntryDto {
   updatedAt: IsoInstant;
   /** Хто змінив востаннє: «Кренцін М. Д.» або «Адміністратор». */
   updatedBy: Nullable<string>;
+  /** Коментар бачить студент (DEC-16, 1-9). Відсутнє (старіший core) — ні. */
+  commentPublic?: boolean;
 }
 
 export interface GradebookMarkDto {
@@ -394,6 +397,8 @@ export interface GradebookMarkDto {
   /** Пропуск: рахує години пари (або `absenceHours`). */
   absence: boolean;
   absenceHours: Nullable<number>;
+  /** Пропуск з поважної причини (DEC-14, 1-9; лише для `absence`). Відсутнє — ні. */
+  excused?: boolean;
   averageMode: MarkAverageMode;
   numericValue: Nullable<number>;
   colorToken: Nullable<GradebookColorToken>;
@@ -416,6 +421,8 @@ export interface GradebookLabelDto {
   /** Що означає мітка — це легенда, тому поле обовʼязкове. */
   meaning: string;
   colorToken: Nullable<GradebookColorToken>;
+  /** Мітку видно студентові (1-9). Відсутнє — ні. */
+  visibleToStudent?: boolean;
   active: boolean;
   position: number;
   version: number;
@@ -702,7 +709,10 @@ export interface GradebookEntryOp {
   markCode?: Nullable<string>;
   comment?: Nullable<string>;
   labelId?: Nullable<Uuid>;
+  /** Оцінка в стовпці КП без причини — відмова 422 `OVERRIDE_REASON_REQUIRED`. */
   overrideReason?: Nullable<string>;
+  /** Показати коментар студентові; без коментаря — відмова `COMMENT_PUBLIC_WITHOUT_COMMENT`. */
+  commentPublic?: boolean;
   clear?: boolean;
 }
 
