@@ -36,6 +36,7 @@ describe('макети маршрутів', () => {
       'me-preferences',
       'me-notifications',
       'me-timesheet',
+      'me-journal-health',
       'me-inbox',
     ]);
 
