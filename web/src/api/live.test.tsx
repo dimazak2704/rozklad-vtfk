@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { JournalNowView, JournalTodayDto } from './attendance';
+import type { JournalNowView } from './attendance';
 import { attendanceKeys } from './attendance-keys';
 import { inboxKeys } from './inbox';
 import { invalidateFor, useLiveConnection } from './live';
@@ -68,7 +68,7 @@ describe('invalidateFor: journal.changed', () => {
       client.setQueryData(qk.gradebook.detail(GB), { revision: 9 });
       client.setQueryData(attendanceKeys.now(null), view([target(GB, 3)]));
       client.setQueryData(attendanceKeys.now('col-x'), view([target('other', 1)]));
-      client.setQueryData(attendanceKeys.today(), { pairs: [{ targets: [target(GB, 9)] }] } as unknown as JournalTodayDto);
+      client.setQueryData(attendanceKeys.today(), { pairs: [{ targets: [target(GB, 9)] }] });
       invalidateFor(client, event(9));
     });
     expect(keys).toEqual([attendanceKeys.now(null)]);
