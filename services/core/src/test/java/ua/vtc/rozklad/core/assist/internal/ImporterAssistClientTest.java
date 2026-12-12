@@ -126,11 +126,67 @@ class ImporterAssistClientTest {
     }
 
     @Test
-    void aSlowImporterIsUnavailable() {
+    void aSlowImporterIsARetryableTimeoutWithRetryAfter() {
         delayMillis = 1500;
         assertThatThrownBy(() -> client.ask(AssistPurpose.TEXT_DRAFT, JSON.readTree("\"x\""), GUARD))
-                .isInstanceOfSatisfying(AssistException.class,
-                        e -> assertThat(e.code()).isEqualTo(AssistException.AI_UNAVAILABLE));
+                .isInstanceOfSatisfying(AssistException.class, e -> {
+                    assertThat(e.code()).isEqualTo(AssistException.AI_UNAVAILABLE);
+                    assertThat(e.retryable()).isTrue();
+                    assertThat(e.getStatusCode().value()).isEqualTo(503);
+                    assertThat(e.getHeaders().getFirst("Retry-After"))
+                            .isEqualTo(Integer.toString(AssistException.RETRY_AFTER_SECONDS));
+                    assertThat(e.getBody().getProperties()).containsEntry("retryable", true);
+                    assertThat(e.getBody().getDetail()).contains("Спробуйте ще раз");
+                });
+    }
+
+    @Test
+    void aGatewayTimeoutBetweenTheServicesIsTheSameRetryableTimeout() {
+        status = 504;
+        answer = "{}";
+        assertThatThrownBy(() -> client.ask(AssistPurpose.TEXT_DRAFT, JSON.readTree("\"x\""), GUARD))
+                .isInstanceOfSatisfying(AssistException.class, e -> {
+                    assertThat(e.code()).isEqualTo(AssistException.AI_UNAVAILABLE);
+                    assertThat(e.getHeaders().getFirst("Retry-After")).isNotNull();
+                });
+    }
+
+    @Test
+    void theModeRequestHasItsOwnShortTimeout() throws IOException {
+        var slow = new JdkClientHttpRequestFactory();
+        slow.setReadTimeout(Duration.ofSeconds(5));
+        var fast = new JdkClientHttpRequestFactory();
+        fast.setReadTimeout(Duration.ofMillis(200));
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        ImporterAssistClient split = new ImporterAssistClient(
+                RestClient.builder().requestFactory(slow).baseUrl(base).build(),
+                RestClient.builder().requestFactory(fast).baseUrl(base).build(), JSON);
+        delayMillis = 600;
+
+        assertThatThrownBy(split::status).isInstanceOfSatisfying(AssistException.class,
+                e -> assertThat(e.code()).isEqualTo(AssistException.AI_UNAVAILABLE));
+        // AI-виклик чекає довше за запит режиму й отримує відповідь
+        assertThat(split.ask(AssistPurpose.TEXT_DRAFT, JSON.readTree("\"x\""), GUARD).mode())
+                .isEqualTo(AssistMode.DEMO);
+    }
+
+    @Test
+    void timeoutsAreFoundAnywhereInTheCauseChain() {
+        assertThat(ImporterAssistClient.timedOut(new RuntimeException(new java.net.SocketTimeoutException()))).isTrue();
+        assertThat(ImporterAssistClient.timedOut(new RuntimeException(new java.net.http.HttpTimeoutException("t"))))
+                .isTrue();
+        assertThat(ImporterAssistClient.timedOut(new RuntimeException(new java.net.ConnectException()))).isFalse();
+    }
+
+    @Test
+    void aRefusedConnectionIsUnavailableButNotATimeout() {
+        server.stop(0);
+        assertThatThrownBy(() -> client.ask(AssistPurpose.TEXT_DRAFT, JSON.readTree("\"x\""), GUARD))
+                .isInstanceOfSatisfying(AssistException.class, e -> {
+                    assertThat(e.code()).isEqualTo(AssistException.AI_UNAVAILABLE);
+                    assertThat(e.retryable()).isTrue();
+                    assertThat(e.getHeaders().getFirst("Retry-After")).isNull();
+                });
     }
 
     @Test

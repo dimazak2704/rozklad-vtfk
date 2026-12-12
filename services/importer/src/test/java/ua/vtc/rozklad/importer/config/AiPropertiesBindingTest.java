@@ -44,6 +44,19 @@ class AiPropertiesBindingTest {
         assertThat(properties.serverFallback("claude-haiku-5-5")).isFalse();
         // цілі резервного переходу оплачуються за своєю ціною, а не за default-price
         assertThat(properties.prices()).containsKeys("claude-sonnet-5", "claude-opus-5", "claude-opus-4-8");
+        // ядро чекає 30 с: імпортер здається раніше й відповідає помилкою, а не обірваним з'єднанням (хвиля 1f)
+        assertThat(properties.assistTimeout()).isEqualTo(Duration.ofSeconds(25))
+                .isLessThan(Duration.ofSeconds(30)).isGreaterThan(properties.interactiveTimeout());
+    }
+
+    @Test
+    void theAssistTimeoutHasADefaultWhenNotConfigured() {
+        AiProperties properties = new AiProperties("", "fake", null, "claude-haiku-5-5", "claude-sonnet-5-5",
+                BigDecimal.ONE, Duration.ofSeconds(1), 0, "low", "medium", 16000, Map.of(),
+                new AiProperties.ModelPrice(BigDecimal.ONE, BigDecimal.ONE, null, null, null), null, false,
+                Map.of(), null);
+
+        assertThat(properties.assistTimeout()).isEqualTo(AiProperties.DEFAULT_ASSIST_TIMEOUT);
     }
 
     @Test
