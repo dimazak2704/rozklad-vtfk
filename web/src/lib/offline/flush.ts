@@ -168,17 +168,28 @@ async function sendBatch(batch: Batch, deps: FlushDeps, ctx: () => Ctx, report: 
   return 'ok';
 }
 
+/** Скільки разів за прохід перечитуємо чергу: дія, що дочекалась відповіді, могла лишити нове значення. */
+const MAX_ROUNDS = 5;
+
 async function flushNow(deps: FlushDeps): Promise<FlushReport> {
   const now = deps.now ?? Date.now;
   const ctx = (): Ctx => ({ now: now(), newId: deps.newId ?? (() => crypto.randomUUID()) });
   const report = emptyReport();
-  const due = (await listOps(deps.owner)).filter((op) => (deps.force ? op.state === 'queued' : isDue(op, now())));
-  for (const batch of batchesOf(due)) {
-    if (!(deps.isOnline?.() ?? true)) {
-      report.skipped = 'offline';
-      break;
+  // кожна дія (opId) — щонайбільше раз за прохід: повтор після збою чекає паузи, а не крутиться тут
+  const attempted = new Set<Uuid>();
+  for (let round = 0; round < MAX_ROUNDS; round += 1) {
+    const due = (await listOps(deps.owner)).filter(
+      (op) => !attempted.has(op.opId) && (deps.force ? op.state === 'queued' : isDue(op, now())),
+    );
+    if (due.length === 0) break;
+    for (const op of due) attempted.add(op.opId);
+    for (const batch of batchesOf(due)) {
+      if (!(deps.isOnline?.() ?? true)) {
+        report.skipped = 'offline';
+        return report;
+      }
+      if ((await sendBatch(batch, deps, ctx, report)) === 'stop') return report;
     }
-    if ((await sendBatch(batch, deps, ctx, report)) === 'stop') break;
   }
   return report;
 }

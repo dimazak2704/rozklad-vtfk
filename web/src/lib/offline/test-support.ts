@@ -87,6 +87,7 @@ export function fakeJournalServer(): FakeJournalServer {
       const entry = write(op.columnId, op.studentId, op.markCode ?? null);
       const result: GradebookEntryOpResult = { opId: op.opId, status: 'APPLIED', entry };
       applied.set(op.opId, result);
+      results.push(result);
       audit.push({ opId: op.opId, columnId: op.columnId, studentId: op.studentId, markCode: op.markCode ?? null });
       changed = true;
     }

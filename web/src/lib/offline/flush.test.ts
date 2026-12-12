@@ -23,6 +23,9 @@ let server: FakeJournalServer;
 let online: boolean;
 let clock: number;
 
+/** Дотик у годиннику тесту (а не справжньому): інакше дія могла б бути «з майбутнього» й не надсилатися. */
+const add = (c: RollCallChange) => enqueue(c, { now: clock, newId: () => crypto.randomUUID() });
+
 function deps(extra: Partial<FlushDeps> = {}): FlushDeps {
   return { owner: OWNER, post: server.post, markCodeOf, isOnline: () => online, now: () => clock, random: () => 0.5, ...extra };
 }
@@ -40,7 +43,7 @@ afterEach(() => setOfflineDbForTests(null));
 describe('flushQueue: офлайн → онлайн', () => {
   it('без звʼязку нічого не надсилає; звʼязок повернувся — один пакет atomic=false OFFLINE_SYNC, аудит без повторів', async () => {
     online = false;
-    for (const id of ['st-1', 'st-2', 'st-3']) await enqueue(change(id, 'н', { offline: true }));
+    for (const id of ['st-1', 'st-2', 'st-3']) await add(change(id, 'н', { offline: true }));
     expect(await flushQueue(deps())).toMatchObject({ skipped: 'offline', sent: 0 });
     expect(server.requests).toHaveLength(0);
 
@@ -60,13 +63,13 @@ describe('flushQueue: офлайн → онлайн', () => {
   });
 
   it('звичайний дотик зі звʼязком іде як PHONE', async () => {
-    await enqueue(change('st-1', 'н'));
+    await add(change('st-1', 'н'));
     await flushQueue(deps());
     expect(server.requests[0]?.source).toBe('PHONE');
   });
 
   it('загублена відповідь: повтор з тим самим opId дає DUPLICATE, а не другий рядок аудиту', async () => {
-    await enqueue(change('st-1', 'н'));
+    await add(change('st-1', 'н'));
     server.failNext('lose-response');
     expect(await flushQueue(deps())).toMatchObject({ failed: 1, applied: 0 });
     const [waiting] = await listOps(OWNER);
@@ -85,7 +88,7 @@ describe('flushQueue: офлайн → онлайн', () => {
   });
 
   it('force надсилає й ті дії, що чекають паузи (звʼязок повернувся)', async () => {
-    await enqueue(change('st-1', 'н'));
+    await add(change('st-1', 'н'));
     server.failNext(http(503));
     await flushQueue(deps());
     expect(await flushQueue(deps({ force: true }))).toMatchObject({ applied: 1 });
@@ -93,7 +96,7 @@ describe('flushQueue: офлайн → онлайн', () => {
   });
 
   it('дотик, поки пакет у дорозі: нове значення йде окремою дією з версією з відповіді', async () => {
-    await enqueue(change('st-1', 'н'));
+    await add(change('st-1', 'н'));
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const post: FlushDeps['post'] = async (id, body) => {
@@ -102,7 +105,7 @@ describe('flushQueue: офлайн → онлайн', () => {
     };
     const first = flushQueue(deps({ post }));
     await vi.waitFor(async () => expect((await listOps(OWNER))[0]?.sent).toBe(true));
-    await enqueue(change('st-1', 'в'));
+    await add(change('st-1', 'в'));
     expect((await listOps(OWNER))[0]).toMatchObject({ markCode: 'н', followUp: { markCode: 'в' } });
 
     release();
@@ -117,8 +120,8 @@ describe('flushQueue: офлайн → онлайн', () => {
   it('CONFLICT: клітинку змінив інший — дія чекає рішення з обома значеннями; те саме значення — знімається', async () => {
     server.setEntry('col-1', 'st-1', 'в');
     server.setEntry('col-1', 'st-2', 'н');
-    await enqueue(change('st-1', 'н'));
-    await enqueue(change('st-2', 'н'));
+    await add(change('st-1', 'н'));
+    await add(change('st-2', 'н'));
     expect(await flushQueue(deps())).toMatchObject({ conflicts: 2 });
     const ops = await listOps(OWNER);
     expect(ops).toHaveLength(1);
@@ -129,15 +132,15 @@ describe('flushQueue: офлайн → онлайн', () => {
   });
 
   it('REJECTED однієї дії не зупиняє решту', async () => {
-    await enqueue(change('st-1', 'зн'));
-    await enqueue(change('st-2', 'н'));
+    await add(change('st-1', 'зн'));
+    await add(change('st-2', 'н'));
     expect(await flushQueue(deps())).toMatchObject({ applied: 1, rejected: 1 });
     expect(await listOps(OWNER)).toEqual([expect.objectContaining({ studentId: 'st-1', state: 'rejected', problem: expect.objectContaining({ code: 'MARK_UNKNOWN' }) })]);
   });
 
   it('пакет відхилено цілком (403): кожна дія відхилена з причиною сервера', async () => {
-    await enqueue(change('st-1', 'н'));
-    await enqueue(change('st-2', 'н'));
+    await add(change('st-1', 'н'));
+    await add(change('st-2', 'н'));
     server.failNext(http(403, 'JOURNAL_NOT_OWNER'));
     expect(await flushQueue(deps())).toMatchObject({ rejected: 2 });
     const ops = await listOps(OWNER);
@@ -145,24 +148,24 @@ describe('flushQueue: офлайн → онлайн', () => {
   });
 
   it('401 і 429: сервер запиту не обробляв — дія не вважається надісланою (opId ще можна міняти)', async () => {
-    await enqueue(change('st-1', 'н'));
+    await add(change('st-1', 'н'));
     server.failNext(http(401));
     expect(await flushQueue(deps())).toMatchObject({ failed: 1 });
     expect((await listOps(OWNER))[0]).toMatchObject({ sent: false, attempts: 1 });
-    await enqueue(change('st-1', 'в'));
+    await add(change('st-1', 'в'));
     expect((await listOps(OWNER))[0]).toMatchObject({ markCode: 'в', followUp: null });
   });
 
   it('5xx зупиняє прохід: наступні пакети не надсилаються, поки сервер лежить', async () => {
-    await enqueue(change('st-1', 'н'));
-    await enqueue(change('st-2', 'н', { gradebookId: 'gb-2', columnId: 'col-2' }));
+    await add(change('st-1', 'н'));
+    await add(change('st-2', 'н', { gradebookId: 'gb-2', columnId: 'col-2' }));
     server.failNext(http(502));
     expect(await flushQueue(deps())).toMatchObject({ failed: 1, sent: 1 });
     expect(server.requests).toHaveLength(1);
   });
 
   it('дія без результату у відповіді чекає повтору з тим самим opId', async () => {
-    await enqueue(change('st-1', 'н'));
+    await add(change('st-1', 'н'));
     const post: FlushDeps['post'] = async (id, body) => ({ ...(await server.post(id, body)), results: [] });
     expect(await flushQueue(deps({ post }))).toMatchObject({ failed: 1 });
     expect((await listOps(OWNER))[0]).toMatchObject({ sent: true, attempts: 1 });
@@ -179,7 +182,7 @@ describe('flushQueue: офлайн → онлайн', () => {
   });
 
   it('чужі дії ніколи не надсилаються', async () => {
-    await enqueue(change('st-1', 'н', { owner: 'teacher-b' }));
+    await add(change('st-1', 'н', { owner: 'teacher-b' }));
     await flushQueue(deps());
     expect(server.requests).toHaveLength(0);
   });
