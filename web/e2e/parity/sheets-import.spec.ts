@@ -60,7 +60,7 @@ test.describe('SP-19 bring an old Sheets journal in', () => {
     await expect(page.getByText(/Скасовано \d{2}\.\d{2}\.\d{4}/)).toBeVisible();
   });
 
-  test('the journal shows the imported values until the import is undone', async ({ page }) => {
+  test('the apply writes the counted cells and leads back to the journal', async ({ page }) => {
     await asTeacher(page);
     await recogniseWorkbook(page);
     await page.getByRole('button', { name: 'Далі' }).click();
