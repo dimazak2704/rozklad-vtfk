@@ -3,6 +3,7 @@ package ua.vtc.rozklad.importer.ai;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -106,6 +107,7 @@ class AiExtractionServiceTest {
     void aCallLostToATimeoutIsChargedPessimistically() {
         AiExtractionPort lost = mock(AiExtractionPort.class);
         when(lost.available()).thenReturn(true);
+        when(lost.available(any(AiPurpose.class))).thenReturn(true);
         when(lost.provider()).thenReturn(AiProvider.ANTHROPIC);
         when(lost.complete(any())).thenThrow(new AiCallLostException("тайм-аут", new RuntimeException()));
         AiExtractionService withLost = new AiExtractionService(lost, usage, new AiProperties("", "fake", null,
@@ -125,13 +127,15 @@ class AiExtractionServiceTest {
     void aRefusedCallOfTheProviderIsNotCharged() {
         AiExtractionPort down = mock(AiExtractionPort.class);
         when(down.available()).thenReturn(true);
+        when(down.available(any(AiPurpose.class))).thenReturn(true);
         when(down.complete(any())).thenThrow(new AiUnavailableException("перевантажений"));
         AiExtractionService withDown = new AiExtractionService(down, usage, new AiProperties("", "fake", null,
                 "claude-haiku-5-5", "claude-sonnet-5-5", new BigDecimal("2.00"), Duration.ofSeconds(60), 2, "low",
                 "medium", 16000, Map.of(), new AiProperties.ModelPrice(BigDecimal.TEN, BigDecimal.TEN, null, null,
                 null), null, false), JsonMapper.builder().build());
 
-        assertThatThrownBy(() -> withDown.extractProgramHours("текст", JOB)).isInstanceOf(AiUnavailableException.class);
+        assertThatThrownBy(() -> withDown.extractProgramHours("текст", JOB)).isInstanceOf(AiUnavailableException.class)
+                .hasMessage("перевантажений");
         verify(usage, never()).recordLost(any(), any(), any(), anyLong(), anyLong(), any());
         verify(usage, never()).record(any(), any(), any(), any(AiResponse.class), any(), any());
     }
