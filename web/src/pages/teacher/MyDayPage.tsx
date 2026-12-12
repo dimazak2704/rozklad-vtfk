@@ -12,6 +12,7 @@ import { usePrintMode } from '@/components/public/print/usePrintMode';
 import { studyWeek, useScheduleParams } from '@/components/public/schedule/schedule-params';
 import { semesterWeekOf } from '@/components/public/schedule/schedule-utils';
 import { useDocumentTitle } from '@/components/public/useDocumentTitle';
+import { RollCallEntry } from '@/components/attendance/RollCallEntry';
 import { MyLessons } from '@/components/teacher/MyLessons';
 import { MyNow } from '@/components/teacher/MyNow';
 import { MyUpcomingChanges } from '@/components/teacher/MyUpcomingChanges';
@@ -142,6 +143,7 @@ export default function MyDayPage() {
 
       <PageErrorScope queries={[schedule, current, bells, changes, { ...binding, isError: bindingFailed }]} className="gap-8 lg:gap-12">
         {nowReady ? <MyNow teacherId={teacher.id} today={params.today} days={current.data.days} bells={nowSlots} /> : null}
+        <RollCallEntry />
         <SubstitutionRequests teacherId={teacher.id} />
         <MyLessons query={schedule} params={params} weekNumber={weekNumber} />
         {/* обидва блоки можуть нічого не показати (запит чекає відповіді, бот вимкнено): тоді й лінії немає */}

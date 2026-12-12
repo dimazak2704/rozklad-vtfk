@@ -1,0 +1,40 @@
+/*
+ * Рух сторінки відмітки (DESIGN §6): лише transform, opacity і обведення галочки, один раз на зміну стану.
+ * Без вподобання руху все просто стоїть на місці.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  /* «Усе збережено»: галочка обводиться один раз (280 мс), слово підіймається на 4 px */
+  .rc-check-draw path {
+    stroke-dasharray: 24;
+    stroke-dashoffset: 24;
+    animation: rc-check 280ms var(--ease-out) 80ms forwards;
+  }
+
+  .rc-settle {
+    animation: rc-settle var(--duration-base) var(--ease-out) backwards;
+  }
+
+  /* Позначка в рядку після дотику: коротке «натискання» (100 мс) */
+  .rc-tap {
+    animation: rc-tap var(--duration-instant) var(--ease-out);
+  }
+}
+
+@keyframes rc-check {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes rc-settle {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes rc-tap {
+  from {
+    transform: scale(0.9);
+  }
+}
