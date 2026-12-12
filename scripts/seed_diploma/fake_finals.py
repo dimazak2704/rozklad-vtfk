@@ -9,7 +9,8 @@ admin's reason, no incomplete final and the warnings confirmed, and opens a debt
 the close, the debt's version and the reason, and liquidates the debt with a satisfactory grade.
 
 ``FakeFinalsCore`` adds what only the step's own test needs: the teachers of the gradebook list, the lock of a
-closed statement on the batch and the reason a hand-set final needs.
+closed statement on the batch and the reason a hand-set final needs. A gradebook's own control form (``PUT
+…/final-formula``) wins over the load's, as in core.
 """
 from __future__ import annotations
 
@@ -41,11 +42,34 @@ class FakeFinals:
         return (
             (("GET", f"/api/me/journal/gradebooks/{uid}/finals"), self._finals),
             (("POST", f"/api/me/journal/gradebooks/{uid}/close"), self._close),
+            (("GET", f"/api/me/journal/gradebooks/{uid}/final-formula"), self._formula),
+            (("PUT", f"/api/me/journal/gradebooks/{uid}/final-formula"), self._put_formula),
             (("POST", f"/api/me/journal/gradebooks/{uid}/debts/{uid}/retake"), self._retake),
         )
 
-    def control(self, gradebook: dict) -> str:
+    def load_control(self, gradebook: dict) -> str:
         return self.finals_load.get(gradebook["discipline"], ("—", "NONE"))[1]
+
+    def control(self, gradebook: dict) -> str:
+        return gradebook.get("controlForm") or self.load_control(gradebook)
+
+    def _formula(self, gradebook_id, query, body):
+        gradebook = self.gradebooks.get(gradebook_id) or self._fail(404)
+        return {"scope": "GRADEBOOK" if gradebook.get("controlForm") else "COLLEGE", "preset": "KP_AVERAGE",
+                "kpWeights": [], "examWeight": 0.5, "rounding": "HALF_UP",
+                "controlForm": gradebook.get("controlForm"), "loadControl": self.load_control(gradebook),
+                "control": self.control(gradebook), "version": gradebook.get("version", 0)}
+
+    def _put_formula(self, gradebook_id, query, body):
+        gradebook = self.gradebooks.get(gradebook_id) or self._fail(404)
+        if not (body.get("reason") or "").strip():
+            self._fail(400, "REASON_REQUIRED")
+        if body.get("version") != gradebook.get("version", 0):
+            self._fail(409, "STALE_DATA")
+        if self._closed(gradebook):
+            self._fail(409, "FINALS_LOCKED")
+        gradebook.update(controlForm=body.get("controlForm"), version=gradebook.get("version", 0) + 1)
+        return self._formula(gradebook_id, query, body)
 
     def _system_column(self, gradebook: dict, kind: str) -> dict | None:
         if kind == "EXAM" and self.control(gradebook) != "EXAM":

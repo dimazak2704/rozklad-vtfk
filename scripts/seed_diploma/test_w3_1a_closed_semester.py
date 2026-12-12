@@ -92,6 +92,20 @@ class ClosedSemesterStepTest(unittest.TestCase):
         self.assertEqual(core.entries[(book, exam["id"], student)]["grade"], 5)
         self.assertNotIn(student, {debt["studentId"] for debt in core.debts.values()})
 
+    def test_a_load_without_control_forms_gets_an_exam_on_the_gradebook_formula(self):
+        core = seeded(load={"СТП": ("Кренцін М.Д.", "NONE"), "НДКС": ("Ганза І.П.", "NONE"),
+                            "Ін. мова": ("Ганза І.П.", "NONE")})
+        ctx, lines = context(core)
+        CLOSED.run(ctx)
+        book = gradebook_of(core, "Ін. мова")
+        self.assertEqual(core.gradebooks[book]["controlForm"], "EXAM")
+        self.assertEqual(core.closes, [book])
+        self.assertIsNone(core.gradebooks[gradebook_of(core, "СТП")].get("controlForm"))
+        self.assertTrue(any("задано іспит" in line for line in lines))
+        # a second run keeps the closed statement and writes no formula again
+        CLOSED.run(ctx)
+        self.assertEqual(core.closes, [book])
+
     def test_without_a_discipline_of_another_teacher_the_step_says_what_to_do(self):
         core = seeded(load={"СТП": ("Кренцін М.Д.", "EXAM"), "НДКС": ("Непийвода М.В.", "CREDIT"),
                             "Ін. мова": ("Кренцін М.Д.", "EXAM")})

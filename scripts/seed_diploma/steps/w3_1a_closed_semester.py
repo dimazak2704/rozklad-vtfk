@@ -6,7 +6,8 @@ the group's journal open.
 
 - Gradebook: the first 4КІ1 gradebook (by discipline short name) that neither demo teacher (Кренцін, Непийвода)
   teaches, an exam discipline before a credit one, so the demo teachers' own grids stay writable. A 4КІ1 gradebook
-  that is already closed is taken as it is.
+  that is already closed is taken as it is. When the load has no control forms at all (the stand's imported load),
+  the first such gradebook gets an exam on its own final formula (``PUT …/final-formula``, admin with a reason).
 - Finals: the debtors ``4КІ1/02`` (``student2``), ``4КІ1/03`` and ``4КІ1/04`` get an unsatisfactory final (an
   unsatisfactory exam grade and, unless the final already fails, a hand-set final with a reason). Everyone else
   gets a satisfactory exam grade where it is missing; a final still missing or failing then is hand-set with a reason.
@@ -48,14 +49,25 @@ def pick_gradebook(ctx: Context, summaries: list[dict]) -> tuple[str, dict]:
     closed = [book for book, read in finals.items() if read["state"]["closed"]]
     if closed:
         return closed[0], finals[closed[0]]
-    candidates = [summary for summary in summaries if not taught_by_demo_teacher(summary)
-                  and finals[summary["id"]]["state"]["control"] != "NONE"]
-    if not candidates:
-        raise SeedError(f"У групі {GROUP} немає журналу з іспитом чи заліком, який веде не Кренцін і не "
-                        "Непийвода: перевірте навантаження (scripts/dev-stack.sh seed).")
-    candidates.sort(key=lambda summary: (CONTROL_ORDER[finals[summary["id"]]["state"]["control"]],
-                                         summary["discipline"]["shortName"]))
-    return candidates[0]["id"], finals[candidates[0]["id"]]
+    others = sorted((summary for summary in summaries if not taught_by_demo_teacher(summary)),
+                    key=lambda summary: summary["discipline"]["shortName"])
+    if not others:
+        raise SeedError(f"У групі {GROUP} немає журналу, який веде не Кренцін і не Непийвода: перевірте "
+                        "навантаження (scripts/dev-stack.sh seed).")
+    candidates = [summary for summary in others if finals[summary["id"]]["state"]["control"] != "NONE"]
+    if candidates:
+        candidates.sort(key=lambda summary: (CONTROL_ORDER[finals[summary["id"]]["state"]["control"]],
+                                             summary["discipline"]["shortName"]))
+        return candidates[0]["id"], finals[candidates[0]["id"]]
+    # the imported load carries no control forms: the gradebook's own formula sets the exam, as a teacher would
+    book = others[0]["id"]
+    formula = ctx.admin.get(f"/api/me/journal/gradebooks/{book}/final-formula")
+    ctx.admin.put(f"/api/me/journal/gradebooks/{book}/final-formula",
+                  {"preset": formula["preset"], "kpWeights": formula["kpWeights"],
+                   "examWeight": formula["examWeight"], "rounding": formula["rounding"], "controlForm": "EXAM",
+                   "version": formula["version"], "reason": REASON})
+    ctx.log(f"  у навантаженні немає форм контролю: журналу {others[0]['discipline']['shortName']} задано іспит")
+    return book, ctx.admin.get(f"/api/me/journal/gradebooks/{book}/finals")
 
 
 def op(column: str, student: str, grade: int, reason: str | None = None) -> dict:
