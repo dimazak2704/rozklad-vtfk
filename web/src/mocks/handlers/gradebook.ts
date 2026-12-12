@@ -1607,6 +1607,25 @@ function gradebookStudentLabels(gradebook: StoredGradebook): GradebookStudentLab
 }
 
 /** CSV як у core (`GradebookCsv`): BOM, «;», CRLF, «19.10 п.1», клітинка — «5 в». */
+const EXPORT_TYPES = {
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pdf: 'application/pdf',
+} as const;
+
+/** Файл вивантаження: тип, назва в `Content-Disposition` і ETag ревізії, як у core (вміст — заглушка моку). */
+function exportFile(name: string, format: keyof typeof EXPORT_TYPES, revision: number): Response {
+  const safe = name.replace(/[\\/:*?"<>|]/g, '_');
+  return new HttpResponse(new Blob([`MSW: ${safe}`], { type: EXPORT_TYPES[format] }), {
+    headers: {
+      'Content-Type': EXPORT_TYPES[format],
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`,
+      ETag: `"r${revision}"`,
+      'Cache-Control': 'no-cache, private',
+    },
+  });
+}
+
 export function gradebookCsv(gradebook: GradebookDto): string {
   const codes = new Map(gradebook.marks.map((m) => [m.id, m.code]));
   const cells = new Map(gradebook.entries.map((e) => [key(e.columnId, e.studentId), e]));
@@ -1974,6 +1993,23 @@ export const handlers = [
         'Cache-Control': 'no-store',
       },
     });
+  }),
+
+  // J-07 (lane 2-7a): справжній XLSX/DOCX/PDF формує core; мок віддає файл з тими ж заголовками й назвою
+  http.get(apiPath('/me/journal/gradebooks/:id/export.:format'), ({ params }) => {
+    const format = String(params.format);
+    if (!(format in EXPORT_TYPES)) throw notFound('Такого формату вивантаження немає.');
+    const { gradebook } = access(String(params.id));
+    return exportFile(`${gradebook.group.code} ${gradebook.discipline.shortName}.${format}`, format as keyof typeof EXPORT_TYPES, gradebook.revision);
+  }),
+  http.get(apiPath('/me/journal/groups/:groupId/export.xlsx'), ({ params, request }) => {
+    // як `GradebookExportController`: викладач — свої дисципліни групи, куратор — усі; чужа група — 404
+    const semesterId = new URL(request.url).searchParams.get('semesterId') ?? ACTIVE_SEMESTER.id;
+    const viewer = viewerStore.get();
+    const readable = [...state().gradebooks.values()].filter((g) => g.group.id === String(params.groupId) && g.semesterId === semesterId && roleOf(g, viewer, false) !== null);
+    const first = readable[0];
+    if (!first) throw notFound('Журналів цієї групи для вас немає.');
+    return exportFile(`${first.group.code} журнал.xlsx`, 'xlsx', Math.max(...readable.map((g) => g.revision)));
   }),
 
   // як `JournalHistoryService.restore` у core: атомарний пакет з однієї дії, відмова — 422 GRADEBOOK_BATCH_REJECTED

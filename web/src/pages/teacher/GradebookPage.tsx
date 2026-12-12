@@ -3,6 +3,8 @@ import { useCallback, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import {
   downloadGradebookCsv,
+  downloadGradebookExport,
+  downloadGroupExport,
   entriesByKey,
   entryKey,
   useCreateStudentLabel,
@@ -65,6 +67,17 @@ const ROLE_NOTE: Partial<Record<GradebookDto['gradebook']['role'], string>> = {
 
 const NO_SELECTION: GridSelection = { row: undefined, column: undefined, rect: null };
 
+/** Вивантаження з меню «Ще дії» (J-07): журнал у трьох форматах, уся група в Excel і CSV. */
+type ExportKind = 'xlsx' | 'group' | 'docx' | 'pdf' | 'csv';
+
+const EXPORT_TEXT: Record<ExportKind, { label: string; busy: string }> = {
+  xlsx: { label: 'Excel (.xlsx)', busy: 'Готуємо Excel…' },
+  group: { label: 'Уся група в Excel — для Google Таблиць', busy: 'Готуємо Excel групи…' },
+  docx: { label: 'Word', busy: 'Готуємо Word…' },
+  pdf: { label: 'PDF для архіву', busy: 'Готуємо PDF…' },
+  csv: { label: 'Завантажити CSV', busy: 'Завантажуємо CSV…' },
+};
+
 /**
  * Після діалогу коментаря (Shift+F2 не має кнопки-тригера) фокус повертається на клітинку у фокусі сітки, а не
  * на <body>: викладач продовжує стрілками з того самого місця, і нотатка з коментарем одразу видна.
@@ -126,7 +139,8 @@ export default function GradebookPage() {
   const [scaleOpen, setScaleOpen] = useState(false);
   /** Розрахунок КП: стовпець і студент, чий розклад показати першим (null — відкрили зі стовпця). */
   const [controlPeriod, setControlPeriod] = useState<{ columnId: Uuid; studentId: Uuid | null } | null>(null);
-  const [exporting, setExporting] = useState(false);
+  /** Що зараз вивантажується (пункт меню показує «Готуємо…» і не натискається вдруге). */
+  const [exporting, setExporting] = useState<ExportKind | null>(null);
   const deleteColumn = useDeleteGradebookColumn(gradebookId ?? '');
   const createStudentLabel = useCreateStudentLabel(gradebookId ?? '');
   const deleteStudentLabel = useDeleteStudentLabel(gradebookId ?? '');
@@ -244,17 +258,27 @@ export default function GradebookPage() {
     });
   };
 
-  const onExport = async () => {
-    if (!data) return;
-    setExporting(true);
+  const onExport = async (kind: ExportKind) => {
+    if (!data || exporting) return;
+    const { group, discipline, semesterId, id } = data.gradebook;
+    const name = `${group.code} ${discipline.shortName}`;
+    setExporting(kind);
     try {
-      await downloadGradebookCsv(data.gradebook.id, `${data.gradebook.group.code} ${data.gradebook.discipline.shortName}.csv`);
+      if (kind === 'csv') await downloadGradebookCsv(id, `${name}.csv`);
+      else if (kind === 'group') await downloadGroupExport(group.id, semesterId, `${group.code} журнал.xlsx`);
+      else await downloadGradebookExport(id, kind, `${name}.${kind}`);
     } catch (error) {
-      notify.error(error, 'CSV не завантажено');
+      notify.error(error, `${EXPORT_TEXT[kind].label}: файл не завантажено`);
     } finally {
-      setExporting(false);
+      setExporting(null);
     }
   };
+  const exportItem = (kind: ExportKind, separatorBefore = false): MoreMenuItem => ({
+    label: exporting === kind ? EXPORT_TEXT[kind].busy : EXPORT_TEXT[kind].label,
+    onSelect: () => void onExport(kind),
+    disabled: exporting !== null,
+    separatorBefore,
+  });
 
   const { withReason } = writer;
   const openTopic = useCallback((column: GradebookColumnDto) => withReason((reason) => setTopicFor({ columnId: column.id, reason })), [withReason]);
@@ -282,7 +306,11 @@ export default function GradebookPage() {
     ...(activeColumn?.kind === 'CONTROL_PERIOD' ? [{ label: 'Як рахується КП…', onSelect: () => openControlPeriod(activeColumn, activeRow?.student.id ?? null) }] : []),
     ...(data?.scale && (role === 'OWNER' || role === 'ADMIN') ? [{ label: 'Шкала оцінок…', onSelect: () => setScaleOpen(true) }] : []),
     ...(summary ? [{ label: 'Інші журнали групи', onSelect: () => setGroupOpen(true), separatorBefore: true }] : []),
-    { label: exporting ? 'Завантажуємо CSV…' : 'Завантажити CSV', onSelect: () => void onExport(), disabled: exporting },
+    exportItem('xlsx', true),
+    exportItem('group'),
+    exportItem('docx'),
+    exportItem('pdf'),
+    exportItem('csv'),
     { label: 'Друк (A4, альбомна)', href: gradebookId ? `/me/journal/${gradebookId}/print${filter > 0 ? `?sub=${filter}` : ''}` : undefined },
     { label: 'Мої позначки й мітки', to: '/me/journal/settings' },
   ];
