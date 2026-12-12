@@ -93,7 +93,7 @@ class BotMenuTest {
         BotReplies replies = mock(BotReplies.class);
         GroupChats groups = new GroupChats(access, replies, mock(ScheduleViews.class), mock(BindingFlow.class),
                 bindings, mock(ChatAdmins.class), new TelegramProperties("123:token", "scheduler_vtfk_bot", null,
-                TelegramProperties.Mode.POLLING, null, null, TelegramProperties.Access.BOUND_ONLY), menu);
+                TelegramProperties.Mode.POLLING, null, null, TelegramProperties.Access.BOUND_ONLY, true), menu);
 
         groups.onMessage(inGroup("/grades@scheduler_vtfk_bot"));
         groups.onMessage(inGroup("📊 Мої оцінки"));
@@ -112,7 +112,7 @@ class BotMenuTest {
         BotReplies replies = mock(BotReplies.class);
         GroupChats groups = new GroupChats(access, replies, mock(ScheduleViews.class), mock(BindingFlow.class),
                 bindings, mock(ChatAdmins.class), new TelegramProperties("123:token", "scheduler_vtfk_bot", null,
-                TelegramProperties.Mode.POLLING, null, null, TelegramProperties.Access.BOUND_ONLY), menu);
+                TelegramProperties.Mode.POLLING, null, null, TelegramProperties.Access.BOUND_ONLY, true), menu);
 
         groups.onMessage(inGroup("/grades"));
         groups.onMessage(inGroup("📊 Мої оцінки"));

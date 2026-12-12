@@ -36,6 +36,11 @@ export interface ResponsivePage {
   a11y?: 'strict' | 'report' | 'off';
   /** CSS selectors axe skips on this page (very large widgets tested elsewhere); say why in a comment. */
   a11yExclude?: string[];
+  /**
+   * The mock server runs the Telegram bot (`features.telegram`, src/mocks/features.ts): pages that exist only with
+   * the bot (`feature: 'telegram'` routes) show «Такої сторінки немає» without it.
+   */
+  mockBot?: boolean;
   /** The page shows loading placeholders on purpose (kitchen sink): do not wait for `aria-busy` to clear. */
   staysBusy?: boolean;
   /**
