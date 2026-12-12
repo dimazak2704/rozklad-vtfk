@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MeDto, MyBindingDto } from '@/api/types';
+import type { MeProfile } from '@/app/routes/model';
+import { ME } from '@/mocks/handlers/me';
 import { TelegramConnect } from '@/components/teacher/TelegramConnect';
 import { notify } from '@/components/ui';
 import { ConfirmDialogHost } from '@/components/ui/ConfirmDialogHost';
@@ -30,7 +32,7 @@ beforeEach(() => resetMockStores());
 afterEach(() => vi.restoreAllMocks());
 
 describe('сторінка «Сповіщення» без бота (курсова)', () => {
-  it('лише пошта: колонки Telegram немає, про бота ані слова, привʼязку не питаємо', async () => {
+  it('матриця й адреса пошти; стовпця Telegram і картки бота немає, привʼязку не питаємо', async () => {
     const asked = vi.fn();
     server.use(
       http.get(apiPath('/notify/bindings/me'), () => {
@@ -39,10 +41,11 @@ describe('сторінка «Сповіщення» без бота (курсо�
       }),
     );
     renderPage();
-    expect(await screen.findByRole('heading', { name: 'Пошта' })).toBeInTheDocument();
-    expect(await screen.findByRole('switch', { name: 'Нова заміна' }, WAIT)).toBeInTheDocument();
-    expect(screen.queryByRole('complementary', { name: 'Telegram' })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Telegram/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Пошта' }, WAIT)).toBeInTheDocument();
+    expect(await screen.findByRole('switch', { name: 'Вам поставили заміну — Пошта' }, WAIT)).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Telegram' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: /— Telegram$/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Сповіщення в Telegram')).not.toBeInTheDocument();
     expect(asked).not.toHaveBeenCalled();
   });
 });
@@ -53,7 +56,7 @@ describe('сторінка «Сповіщення»', () => {
   it('дві частини: пошта й Telegram; видно, чий Telegram привʼязано', async () => {
     renderPage();
     expect(await screen.findByRole('heading', { name: 'Пошта' })).toBeInTheDocument();
-    const telegram = await screen.findByRole('complementary', { name: 'Telegram' }, WAIT);
+    const telegram = await screen.findByRole('group', { name: 'Telegram' }, WAIT);
     expect(await within(telegram).findByText(ACCOUNT_LINE, {}, WAIT)).toBeInTheDocument();
     expect(within(telegram).getByText(/^Чат/)).toHaveTextContent(/^Чат •••\d{4}$/);
     expect(within(telegram).getByRole('button', { name: 'Відвʼязати' })).toBeInTheDocument();
@@ -136,7 +139,7 @@ describe('сторінка «Сповіщення»', () => {
     const me: MeDto = { userId: 'u-1', username: 'dispatcher', roles: ['ADMIN'], teacher: null };
     server.use(http.get(apiPath('/me'), () => HttpResponse.json(me)));
     renderPage();
-    const telegram = await screen.findByRole('complementary', { name: 'Telegram' }, WAIT);
+    const telegram = await screen.findByRole('group', { name: 'Telegram' }, WAIT);
     expect(await within(telegram).findByText(/Ваш обліковий запис з викладачем не повʼязаний/, {}, WAIT)).toBeInTheDocument();
     expect(within(telegram).queryByRole('button')).not.toBeInTheDocument();
   });
@@ -149,5 +152,19 @@ describe('Telegram на «Мій розклад»', () => {
     renderWithProviders(<TelegramConnect teacherId={teacherNamed('Кренцін').id} />);
     expect(await screen.findByRole('status', {}, WAIT)).toHaveTextContent(/Telegram підключено/);
     expect(screen.queryByRole('button', { name: 'Відвʼязати' })).not.toBeInTheDocument();
+  });
+});
+
+describe('матриця й пошта на сторінці', () => {
+  it('куратор бачить кураторські види; адреса пошти з тестовим листом', async () => {
+    const success = vi.spyOn(notify, 'success');
+    const curator: MeProfile = { ...ME, extensions: { curatedGroups: [{ id: 'g-1', code: '4КІ1' }] } };
+    server.use(http.get(apiPath('/me'), () => HttpResponse.json(curator)));
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByRole('heading', { name: 'Куратору' }, WAIT)).toBeInTheDocument();
+    const mailbox = screen.getByRole('heading', { name: 'Пошта' }).closest('section')!;
+    await user.click(await within(mailbox).findByRole('button', { name: 'Надіслати тестовий лист' }, WAIT));
+    await waitFor(() => expect(success).toHaveBeenCalledWith('Тестовий лист у черзі', expect.anything()));
   });
 });
