@@ -1,6 +1,8 @@
 /**
  * Cabinet module (diploma): the student's own space — today, own grades with explanations, absences in hours, rating
- * and debts — served under {@code /api/student/**}.
+ * and debts — served under {@code /api/student/**}; and the role homes (ROADMAP 3-6b): the teacher's and curator's
+ * «Сьогодні» summary ({@code /api/me/home}), the student's ({@code /api/student/me/home}) and the admin «Журнали»
+ * widget ({@code /api/admin/journal/overview}).
  *
  * <p>Public API: {@link ua.vtc.rozklad.core.cabinet.CabinetQueries} and the records, events and SPIs in this base
  * package; services and controllers belong in sub-packages (internal to the module). It reads the journal and the

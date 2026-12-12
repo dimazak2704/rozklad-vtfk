@@ -13,6 +13,7 @@ import { useFreshSources } from '@/components/admin-daily/dashboard/useFreshSour
 import { useServiceAlerts } from '@/components/admin-daily/dashboard/useServiceAlerts';
 import { buildFeed, tallyEntries } from '@/components/admin-daily/model';
 import { useTeacherLabel } from '@/components/admin-daily/useTeacherLabel';
+import { JournalsWidget } from '@/components/home/JournalsWidget';
 import { ResolvedProgress } from '@/components/admin-daily/ResolvedProgress';
 import { NowIndicator } from '@/components/schedule';
 import {
@@ -141,8 +142,9 @@ function DayNow({ date, onNextDay }: { date: IsoDate; onNextDay: (next: IsoDate)
 }
 
 /**
- * «Сьогодні» диспетчера: живий стан дня, що потребує рішення (пари, сповіщення й зламані сервіси реченнями) і
- * останні дії. Заголовок — назва дня, як у меню й посиланнях назад («Сьогодні», «Завтра» чи дата).
+ * «Сьогодні» диспетчера: живий стан дня, що потребує рішення (пари, сповіщення й зламані сервіси реченнями),
+ * заповненість журналів (віджет «Журнали», 3-6b) і останні дії. Заголовок — назва дня, як у меню й посиланнях
+ * назад («Сьогодні», «Завтра» чи дата).
  * Одне головне число — «Вирішено 3 з 7 пар»; дорога далі — посиланням у заголовку розділу, а не кнопкою над героєм.
  */
 export default function DashboardPage() {
@@ -266,25 +268,29 @@ export default function DashboardPage() {
               )}
             </Section>
 
-            <Section title="Останні дії" className="gap-2">
-              {workspace.offline ? (
-                <OfflineState size="sm" />
-              ) : workspace.loading && feed.length === 0 ? (
-                <LoadingRegion label="Завантажуємо події…" className="flex flex-col gap-2 px-3 py-2">
-                  {[0, 1, 2, 3].map((key) => (
-                    <Skeleton key={key} className="h-5 w-full" />
-                  ))}
-                </LoadingRegion>
-              ) : feed.length === 0 ? (
-                workspace.error ? (
-                  <ErrorState error={workspace.error} size="sm" inset />
+            <div className="flex min-w-0 flex-col gap-10">
+              {/* «Журнали» (3-6b, D-08): заповненість за день і тиждень, пари без відмітки */}
+              <JournalsWidget date={date} today={today} actions={<SectionLink to="/admin/journals">Усі журнали</SectionLink>} />
+              <Section title="Останні дії" className="gap-2">
+                {workspace.offline ? (
+                  <OfflineState size="sm" />
+                ) : workspace.loading && feed.length === 0 ? (
+                  <LoadingRegion label="Завантажуємо події…" className="flex flex-col gap-2 px-3 py-2">
+                    {[0, 1, 2, 3].map((key) => (
+                      <Skeleton key={key} className="h-5 w-full" />
+                    ))}
+                  </LoadingRegion>
+                ) : feed.length === 0 ? (
+                  workspace.error ? (
+                    <ErrorState error={workspace.error} size="sm" inset />
+                  ) : (
+                    <p className="py-1 text-body text-secondary">Подій ще немає.</p>
+                  )
                 ) : (
-                  <p className="py-1 text-body text-secondary">Подій ще немає.</p>
-                )
-              ) : (
-                <ActivityFeed items={feed} fresh={fresh} today={today} />
-              )}
-            </Section>
+                  <ActivityFeed items={feed} fresh={fresh} today={today} />
+                )}
+              </Section>
+            </div>
           </div>
         </PageErrorScope>
       )}
