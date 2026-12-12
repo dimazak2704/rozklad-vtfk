@@ -13,7 +13,7 @@ import org.springframework.data.jpa.repository.Query;
 public interface RatingExtraClaimRepository extends JpaRepository<RatingExtraClaim, UUID> {
 
     /** The student's claims, newest first. */
-    List<RatingExtraClaim> findByStudentIdOrderByCreatedAtDesc(UUID studentId);
+    List<RatingExtraClaim> findByStudentIdOrderByCreatedAtDescIdDesc(UUID studentId);
 
     /** The claim locked for a decision, so two curators never both decide it. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -21,17 +21,17 @@ public interface RatingExtraClaimRepository extends JpaRepository<RatingExtraCla
     Optional<RatingExtraClaim> findForUpdate(UUID id);
 
     /** Claims of the groups, newest first (the curator's queue). */
-    List<RatingExtraClaim> findByGroupIdInOrderByCreatedAtDescIdAsc(Collection<UUID> groups, Limit limit);
+    List<RatingExtraClaim> findByGroupIdInOrderByCreatedAtDescIdDesc(Collection<UUID> groups, Limit limit);
 
     /** Claims of the groups in one status, newest first. */
-    List<RatingExtraClaim> findByGroupIdInAndStatusOrderByCreatedAtDescIdAsc(Collection<UUID> groups,
+    List<RatingExtraClaim> findByGroupIdInAndStatusOrderByCreatedAtDescIdDesc(Collection<UUID> groups,
                                                                                ClaimStatus status, Limit limit);
 
     /** Every claim, newest first (an admin's queue). */
-    List<RatingExtraClaim> findAllByOrderByCreatedAtDescIdAsc(Limit limit);
+    List<RatingExtraClaim> findAllByOrderByCreatedAtDescIdDesc(Limit limit);
 
     /** Every claim in one status, newest first. */
-    List<RatingExtraClaim> findByStatusOrderByCreatedAtDescIdAsc(ClaimStatus status, Limit limit);
+    List<RatingExtraClaim> findByStatusOrderByCreatedAtDescIdDesc(ClaimStatus status, Limit limit);
 
     /** Points and counts of the student's claims in the semester by status: {@code [status, sum, count]}. */
     @Query("""

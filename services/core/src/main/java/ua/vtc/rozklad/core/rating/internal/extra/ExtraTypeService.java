@@ -1,7 +1,5 @@
 package ua.vtc.rozklad.core.rating.internal.extra;
 
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.util.ArrayList;
@@ -44,14 +42,11 @@ public class ExtraTypeService {
 
     private final RatingExtraCatalogueRepository catalogues;
     private final RatingExtraTypeRepository types;
-    private final EntityManager entityManager;
     private final Clock clock;
 
-    ExtraTypeService(RatingExtraCatalogueRepository catalogues, RatingExtraTypeRepository types,
-                     EntityManager entityManager, Clock clock) {
+    ExtraTypeService(RatingExtraCatalogueRepository catalogues, RatingExtraTypeRepository types, Clock clock) {
         this.catalogues = catalogues;
         this.types = types;
-        this.entityManager = entityManager;
         this.clock = clock;
     }
 
@@ -107,8 +102,6 @@ public class ExtraTypeService {
         }
         types.flush();
         catalogue.change(update.claimWindowDays(), username, clock.instant());
-        // версія каталогу росте з кожним PUT, навіть коли змінилися лише види, а не сам рядок
-        entityManager.lock(catalogue, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
         catalogues.flush();
         log.info("Extra-points catalogue changed by {}: {} types, window {} days", username, update.types().size(),
                 update.claimWindowDays());

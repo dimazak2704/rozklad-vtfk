@@ -4,7 +4,6 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import jakarta.persistence.Version;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -36,17 +35,16 @@ public class RatingExtraCatalogue {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    @Version
+    /** Bumped by {@link #change} once per PUT (callers hold the row lock), not by JPA: types change too. */
     @Column(name = "version", nullable = false)
     private long version;
 
     protected RatingExtraCatalogue() {
     }
 
-    /**
-     * Marks a change of the list (bumps the version on flush even when only types changed) and sets the window.
-     */
+    /** Marks a change of the list: the version grows by one even when only the types changed. */
     public void change(int claimWindowDays, String updatedBy, Instant now) {
+        this.version++;
         this.claimWindowDays = claimWindowDays;
         this.updatedBy = updatedBy;
         this.updatedAt = Objects.requireNonNull(now, "now");

@@ -158,7 +158,7 @@ public class ExtraClaimService {
     /** {@code GET /api/student/me/rating/claims}: the student's claims, newest first. */
     public MyClaimsDto mine() {
         UUID studentId = currentStudent.requireStudentId();
-        List<RatingExtraClaim> own = claims.findByStudentIdOrderByCreatedAtDesc(studentId);
+        List<RatingExtraClaim> own = claims.findByStudentIdOrderByCreatedAtDescIdDesc(studentId);
         return new MyClaimsDto(dtos(own, false));
     }
 
@@ -179,15 +179,15 @@ public class ExtraClaimService {
     public ClaimQueueDto queue(ClaimStatus status, CurrentUser user) {
         List<RatingExtraClaim> found;
         if (user.isAdmin()) {
-            found = status == null ? claims.findAllByOrderByCreatedAtDescIdAsc(Limit.of(QUEUE_LIMIT))
-                    : claims.findByStatusOrderByCreatedAtDescIdAsc(status, Limit.of(QUEUE_LIMIT));
+            found = status == null ? claims.findAllByOrderByCreatedAtDescIdDesc(Limit.of(QUEUE_LIMIT))
+                    : claims.findByStatusOrderByCreatedAtDescIdDesc(status, Limit.of(QUEUE_LIMIT));
         } else {
             Set<UUID> groups = curatedGroups(user);
             if (groups.isEmpty()) {
                 return new ClaimQueueDto(List.of(), 0);
             }
-            found = status == null ? claims.findByGroupIdInOrderByCreatedAtDescIdAsc(groups, Limit.of(QUEUE_LIMIT))
-                    : claims.findByGroupIdInAndStatusOrderByCreatedAtDescIdAsc(groups, status,
+            found = status == null ? claims.findByGroupIdInOrderByCreatedAtDescIdDesc(groups, Limit.of(QUEUE_LIMIT))
+                    : claims.findByGroupIdInAndStatusOrderByCreatedAtDescIdDesc(groups, status,
                     Limit.of(QUEUE_LIMIT));
         }
         int pending = (int) found.stream().filter(claim -> claim.getStatus() == ClaimStatus.SUBMITTED).count();
