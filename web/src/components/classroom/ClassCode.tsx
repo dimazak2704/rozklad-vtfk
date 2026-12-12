@@ -49,7 +49,7 @@ export function ClassCode({ code, subject, size = 'md', className }: ClassCodePr
         <button
           type="button"
           onClick={() => void copy()}
-          aria-label={`Скопіювати код класу ${subject}: ${code.split('').join(' ')}`}
+          aria-label={`${code} — скопіювати код класу ${subject}`}
           data-testid="class-code"
           className={cn(
             'group inline-flex min-h-11 items-center gap-2 rounded-control border border-default bg-surface px-3 text-primary',

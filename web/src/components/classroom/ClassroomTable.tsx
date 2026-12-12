@@ -71,10 +71,10 @@ function CourseCell({ row }: { row: ClassroomRowDto }) {
           href={link.alternateLink}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex min-w-0 items-baseline gap-1.5 text-ui font-medium text-primary underline decoration-[var(--border-color-control)] underline-offset-[3px] hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          className="text-ui font-medium text-pretty break-words text-primary underline decoration-[var(--border-color-control)] underline-offset-[3px] hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         >
-          <span className="min-w-0 text-pretty break-words">{link.courseName}</span>
-          <ExternalLink aria-hidden="true" className="size-3.5 shrink-0 translate-y-px text-muted" />
+          {link.courseName}
+          <ExternalLink aria-hidden="true" className="ms-1.5 inline size-3.5 -translate-y-px align-baseline text-muted" />
           <span className="sr-only">(нова вкладка)</span>
         </a>
       ) : (
