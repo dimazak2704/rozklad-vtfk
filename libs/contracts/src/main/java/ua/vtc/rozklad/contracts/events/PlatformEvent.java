@@ -9,7 +9,7 @@ import java.util.UUID;
  * family, so the exhaustive {@code switch} statements over {@link RozkladEvent} in the coursework consumers stay
  * untouched; topology is in {@link PlatformEvents}.
  */
-public sealed interface PlatformEvent permits InboxChanged, RatingSnapshotPublished {
+public sealed interface PlatformEvent permits InboxChanged, RatingSnapshotPublished, JournalEntriesChanged {
 
     UUID eventId();
 
