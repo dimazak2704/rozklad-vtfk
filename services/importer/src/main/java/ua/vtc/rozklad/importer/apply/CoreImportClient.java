@@ -3,6 +3,7 @@ package ua.vtc.rozklad.importer.apply;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -64,6 +65,15 @@ public class CoreImportClient {
                                          String idempotencyKey) {
         return post("/api/admin/import/calendar-periods" + (dryRun ? "?dryRun=true" : ""), "періоди графіка",
                 request, dryRun ? null : idempotencyKey);
+    }
+
+    /**
+     * {@code POST /api/admin/import/journal/disciplines/{id}/topic-plan} (J-02): the topics of a discipline's program;
+     * core replaces the discipline's earlier program topics, so a repeated step is harmless.
+     */
+    public JsonNode importProgramTopics(UUID disciplineId, Object request, String idempotencyKey) {
+        return post("/api/admin/import/journal/disciplines/" + disciplineId + "/topic-plan", "теми програми", request,
+                idempotencyKey);
     }
 
     /**

@@ -25,7 +25,7 @@ class ProgramReadinessTest {
     private static final Hours HOURS = new Hours(120, 40, 80, 20, null, 20, null, null, false, true);
     private static final NormalizationResult NOTHING = new NormalizationResult(List.of(), List.of());
 
-    private final ProgramImportHandler handler = new ProgramImportHandler(null, null, null, null, JSON);
+    private final ProgramImportHandler handler = new ProgramImportHandler(null, null, null, null, JSON, null, null, null);
 
     @Test
     void missingGroupsAndWeeklyHoursAreBlockingParameterRows() {

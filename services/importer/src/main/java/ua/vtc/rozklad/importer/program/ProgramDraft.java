@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.importer.program;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.List;
 
 /**
  * Hours of a discipline program (DOMAIN §11). Values are what the document says; nothing is
@@ -12,7 +13,28 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record ProgramDraft(String disciplineName, String disciplineRaw, String cycleCommission, Hours hours,
-                           Integer semester, Double hoursPerWeek, Double credits, Source source, String location) {
+                           Integer semester, Double hoursPerWeek, Double credits, Source source, String location,
+                           List<Topic> topics, Source topicsSource) {
+
+    /** A draft without topics (drafts stored before J-02 read the same way). */
+    public ProgramDraft(String disciplineName, String disciplineRaw, String cycleCommission, Hours hours,
+                        Integer semester, Double hoursPerWeek, Double credits, Source source, String location) {
+        this(disciplineName, disciplineRaw, cycleCommission, hours, semester, hoursPerWeek, credits, source, location,
+                null, null);
+    }
+
+    /** The topics of the thematic plan ({@code null} in drafts stored before J-02: none). */
+    public List<Topic> topicsOrEmpty() {
+        return topics == null ? List.of() : topics;
+    }
+
+    /**
+     * A topic of the program's thematic plan with the hours of one kind of classes (J-02); a row with lectures and
+     * labs becomes two topics. {@code kind}: LECTURE, PRACTICE, LAB, SEMINAR or OTHER.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Topic(String section, String title, String kind, int hours) {
+    }
 
     public enum Source {
         TABLE, PDF_TEXT, AI
