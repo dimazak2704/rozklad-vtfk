@@ -6,6 +6,16 @@ import { loginWithMockRoles } from './support/mock-auth';
 test.describe.configure({ timeout: 90_000 });
 // справжні смуги прокрутки (типовий headless Chromium їх ховає), щоб було що компенсувати
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+// на macOS смуга накладна (ширина 0): стилізована смуга завжди класична й займає місце, як у Windows
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style');
+      style.textContent = '::-webkit-scrollbar{width:15px;height:15px}::-webkit-scrollbar-thumb{background:#8888}';
+      document.head.append(style);
+    });
+  });
+});
 
 test.describe('блокування прокрутки модальним меню чи вікном', () => {
   test.skip(({ isMobile }) => isMobile, 'На телефоні смуга прокрутки накладна: ширини, яку компенсують, немає');

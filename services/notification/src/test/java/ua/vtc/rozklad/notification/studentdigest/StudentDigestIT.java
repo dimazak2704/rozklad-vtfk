@@ -156,7 +156,7 @@ class StudentDigestIT extends IntegrationTest {
         Instant second = clock.instant();
         edited(second);
         core.setDigest(STUDENT, ACCOUNT, "4КІ1", List.of(grade("4", first),
-                new DigestItem(BOOK, "Алгоритми", UUID.randomUUID(), null, LESSON, "GRADE", "12", false, second)));
+                new DigestItem(UUID.randomUUID(), "Алгоритми", UUID.randomUUID(), null, LESSON, "GRADE", "12", false, second)));
         clock.advance(Duration.ofMinutes(31));
         digests.sendDue();
         worker.drain();

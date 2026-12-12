@@ -31,6 +31,7 @@ import { Button, HoverDetails } from '@/components/ui';
 import { STATUS_LABEL } from '@/components/contingent/labels';
 import { cn } from '@/lib/cn';
 import { isoWeekday, type KyivClock } from '@/lib/date';
+import { IS_MAC, keyLabel } from '@/lib/keys';
 import { weekdayShort } from '@/lib/labels';
 import { CellEditor } from './CellEditor';
 import { CellNote } from './CellNote';
@@ -478,8 +479,10 @@ export function GradebookGrid({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
-    // клавіші з картки пари (вона в порталі, але подія спливає крізь React) і з редактора сітку не рухають
-    if (!target.dataset.pos || event.metaKey) return;
+    // клавіші з картки пари (вона в порталі, але подія спливає крізь React) і з редактора сітку не рухають;
+    // ⌘ на Mac — як Ctrl деінде (⌘D заповнює, як у Sheets), а клавіша Win на Windows сітку не стосується
+    if (!target.dataset.pos || (event.metaKey && !IS_MAC)) return;
+    const mod = event.ctrlKey || event.metaKey;
     if (event.key === 'Escape' && (shownNote !== null || touchNote !== null)) {
       event.preventDefault();
       setHoverNote(null);
@@ -491,13 +494,12 @@ export function GradebookGrid({
     // клітинка КП: Enter чи F2 відкриває розрахунок студента (і для перегляду), а не редактор
     const kpColumn = onCell ? columns[current.col] : undefined;
     const kpRow = onCell ? students[current.row - 1] : undefined;
-    if (kpColumn?.kind === 'CONTROL_PERIOD' && kpRow && onControlPeriod && !event.ctrlKey && !event.altKey && (event.key === 'Enter' || (event.key === 'F2' && !event.shiftKey))) {
+    if (kpColumn?.kind === 'CONTROL_PERIOD' && kpRow && onControlPeriod && !mod && !event.altKey && (event.key === 'Enter' || (event.key === 'F2' && !event.shiftKey))) {
       event.preventDefault();
       onControlPeriod(kpColumn, kpRow.student.id);
       return;
     }
     if (editing && onCell && !event.altKey) {
-      const mod = event.ctrlKey;
       if (isPrintable(event)) {
         event.preventDefault();
         startEditing(event.key, 'enter');
@@ -532,7 +534,7 @@ export function GradebookGrid({
       return;
     }
     if (event.altKey) return;
-    const next = nextPosition(current, event.key, { rows: students.length, cols: columns.length, page: pageRows() }, event.ctrlKey);
+    const next = nextPosition(current, event.key, { rows: students.length, cols: columns.length, page: pageRows() }, mod);
     if (!next) return;
     event.preventDefault();
     setNotice(null);
@@ -1438,7 +1440,7 @@ function ActiveCellLine({ row, column, entries, derived, periodRef, dictionaries
   if (selected > 1) {
     return (
       <p className="min-h-5 text-caption text-secondary">
-        {planLabel('Виділено', selected)} · Ctrl+C копіює, Ctrl+V вставляє, Ctrl+D заповнює вниз, Delete очищує
+        {planLabel('Виділено', selected)} · {keyLabel('mod')}+C копіює, {keyLabel('mod')}+V вставляє, {keyLabel('mod')}+D заповнює вниз, Delete очищує
       </p>
     );
   }
