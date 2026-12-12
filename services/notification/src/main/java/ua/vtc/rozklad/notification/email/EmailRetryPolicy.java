@@ -9,8 +9,13 @@ import ua.vtc.rozklad.notification.config.MailChannelProperties;
  * What to do after a failed attempt:
  * <ul>
  *   <li>the server refused the recipient (5xx), or the letter could not be built — FAILED at once;</li>
- *   <li>connection problems, timeouts, 4xx replies, a refused login (a configuration problem an admin fixes) —
- *       backoff {@code base·2^(n-1)} capped at {@code backoffMax}, FAILED after {@code maxAttempts};</li>
+ *   <li>connection problems, timeouts, 4xx replies — backoff {@code base·2^(n-1)} capped at {@code backoffMax},
+ *       FAILED after {@code maxAttempts};</li>
+ *   <li>a refused login or sender (a configuration problem an admin fixes) — the letter waits for the fix
+ *       without spending an attempt, so a later timeout still has all its retries; the delay is the backoff of
+ *       the channel's consecutive configuration failures, and until then {@link MailChannel} lets no other letter
+ *       try the server (one failed login per interval, not one per letter). No attempt limit: the letters end
+ *       only by the worker's max-age and obsolete checks;</li>
  *   <li>core unreachable while the recipients of an intent are resolved — the same backoff.</li>
  * </ul>
  */
@@ -23,10 +28,17 @@ public class EmailRetryPolicy {
         this.properties = properties;
     }
 
-    /** @param attempt number of the attempt that just failed (1 for the first) */
-    public Decision onSendFailure(MailTransportException failure, int attempt, Instant now) {
+    /**
+     * @param attempt        number of the attempt that just failed (1 for the first)
+     * @param configFailures consecutive configuration failures of the channel, this one included
+     *                       ({@link MailChannel#recordFailure}); ignored for other failures
+     */
+    public Decision onSendFailure(MailTransportException failure, int attempt, int configFailures, Instant now) {
         if (failure.permanent()) {
             return new Decision.Fail();
+        }
+        if (failure.configProblem()) {
+            return new Decision.Retry(now.plus(backoff(Math.max(1, configFailures))), false);
         }
         return transientFailure(attempt, now);
     }
@@ -56,7 +68,12 @@ public class EmailRetryPolicy {
 
     public sealed interface Decision {
 
-        record Retry(Instant at) implements Decision {
+        /** Try again at {@code at}; {@code spendsAttempt} = false while the letter only waits for a fix. */
+        record Retry(Instant at, boolean spendsAttempt) implements Decision {
+
+            public Retry(Instant at) {
+                this(at, true);
+            }
         }
 
         record Fail() implements Decision {

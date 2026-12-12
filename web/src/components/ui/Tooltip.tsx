@@ -1,5 +1,15 @@
-import { Tooltip as RadixTooltip } from 'radix-ui';
-import { useRef, useState, type ElementType, type ReactElement, type ReactNode } from 'react';
+import { Tooltip as RadixTooltip, Slot } from 'radix-ui';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ElementType,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { cn } from '@/lib/cn';
 import { KbdCombo } from './Kbd';
 import { HOVER_DELAY_MS, isTruncated } from './Tooltip.helpers';
@@ -10,11 +20,65 @@ import { HOVER_DELAY_MS, isTruncated } from './Tooltip.helpers';
  * (коди груп) вкладений провайдер з `skipDelayDuration={0}`: прогін мишею по сітці не блимає підказкою
  * на кожному коді.
  */
-export function TooltipProvider({ children, skipDelayDuration = 300 }: { children: ReactNode; skipDelayDuration?: number }) {
-  return (
+export function TooltipProvider({
+  children,
+  skipDelayDuration = 300,
+  deferUntilPainted = false,
+}: {
+  children: ReactNode;
+  skipDelayDuration?: number;
+  /** Підказки вмикаються після першого кадру зі сторінкою (провайдер застосунку, див. {@link DeferredTooltips}). */
+  deferUntilPainted?: boolean;
+}) {
+  const provider = (
     <RadixTooltip.Provider delayDuration={HOVER_DELAY_MS} skipDelayDuration={skipDelayDuration}>
       {children}
     </RadixTooltip.Provider>
+  );
+  return deferUntilPainted ? <DeferredTooltips>{provider}</DeferredTooltips> : provider;
+}
+
+/** Чи можна вже ставити підказки Radix на тригери (до першого кадру — ні, див. {@link DeferredTooltips}). */
+const TooltipsReady = createContext(true);
+
+/**
+ * Підказки першої сторінки (знак у шапці, пошук) вмикаються після першого кадру. Тригер Radix під час
+ * коміту записує себе в стан підказки, і цей синхронний перерендер змушує React виконати всі ефекти
+ * сторінки (підписки на запити, таймери) у тій самій задачі, ще до малювання: на слабкому телефоні це
+ * десятки мілісекунд, на які відкладається перша сторінка. До першого кадру {@link DeferredTrigger} не віддає
+ * елементу ні ref, ні обробники Radix: тригер поводиться як звичайний елемент без підказки (навести мишу чи
+ * дійти Tab-ом так швидко людина не встигає). Дерево елементів при цьому те саме, тож після першого кадру
+ * React лише додає атрибути й обробники тому самому вузлу, а не створює його наново.
+ */
+function DeferredTooltips({ children }: { children: ReactNode }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let timer: number | undefined;
+    // кадр зі сторінкою вже на екрані — далі окрема задача, а не той самий кадр
+    const frame = window.requestAnimationFrame(() => {
+      timer = window.setTimeout(() => setReady(true), 0);
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, []);
+  return <TooltipsReady value={ready}>{children}</TooltipsReady>;
+}
+
+/**
+ * Проміжна ланка між тригером Radix і елементом. Radix передає сюди ref (через нього тригер і якір
+ * записують вузол у свій стан) та обробники; до першого кадру (див. {@link DeferredTooltips}) елемент
+ * отримує лише власні props і ref. В обох випадках тут той самий Slot, тож вузол лишається тим самим.
+ */
+function DeferredTrigger({ ref, children, ...triggerProps }: { ref?: Ref<HTMLElement>; children: ReactElement }) {
+  const ready = useContext(TooltipsReady);
+  return ready ? (
+    <Slot.Root ref={ref} {...triggerProps}>
+      {children}
+    </Slot.Root>
+  ) : (
+    <Slot.Root>{children}</Slot.Root>
   );
 }
 
@@ -24,6 +88,11 @@ interface TooltipProps {
   shortcut?: string;
   side?: 'top' | 'right' | 'bottom' | 'left';
   align?: 'start' | 'center' | 'end';
+  /**
+   * Відстань від тригера, px. Коли ціль більша за видимий текст (44 px заради дотику, а код групи — пігулка
+   * 32 px усередині), від'ємний відступ ставить підказку біля видимого тексту, а не біля краю цілі.
+   */
+  sideOffset?: number;
   children: ReactElement;
   /** Не показувати (наприклад, коли підпис уже видно поруч). */
   disabled?: boolean;
@@ -37,16 +106,18 @@ interface TooltipProps {
 }
 
 /** Підказка при наведенні та фокусі. Тригер має бути елементом, що приймає ref (кнопка, посилання). */
-export function Tooltip({ content, shortcut, side = 'top', align = 'center', children, disabled, passThrough = false, className }: TooltipProps) {
+export function Tooltip({ content, shortcut, side = 'top', align = 'center', sideOffset = 6, children, disabled, passThrough = false, className }: TooltipProps) {
   if (disabled || (!content && !shortcut)) return children;
   return (
     <RadixTooltip.Root disableHoverableContent={passThrough || undefined}>
-      <RadixTooltip.Trigger asChild>{children}</RadixTooltip.Trigger>
+      <RadixTooltip.Trigger asChild>
+        <DeferredTrigger>{children}</DeferredTrigger>
+      </RadixTooltip.Trigger>
       <RadixTooltip.Portal>
         <RadixTooltip.Content
           side={side}
           align={align}
-          sideOffset={6}
+          sideOffset={sideOffset}
           collisionPadding={8}
           data-pass-through={passThrough || undefined}
           className={cn(
@@ -55,7 +126,8 @@ export function Tooltip({ content, shortcut, side = 'top', align = 'center', chi
             className,
           )}
         >
-          <span>{content}</span>
+          {/* лише клавіша — без порожнього тексту, інакше відступ між ними зсуває її з центру */}
+          {content ? <span>{content}</span> : null}
           {shortcut ? <KbdCombo keys={shortcut} /> : null}
         </RadixTooltip.Content>
       </RadixTooltip.Portal>

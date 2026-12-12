@@ -79,3 +79,30 @@ describe('Картка заняття на сторінках розкладу',
     expect(group.getAttribute('href')).toMatch(/^\/g\/[^?]+\?view=week&date=2026-11-12$/);
   });
 });
+
+describe('Рядок контексту в заголовку', () => {
+  it('тримає висоту рядка «N замін» ще до завантаження розкладу, щоб тиждень не підстрибував', async () => {
+    renderSchedule('/g/4КІ1?view=week&date=2026-11-12');
+    const reserve = () => document.querySelector('header [data-slot="meta-reserve"]');
+    // заголовок зʼявляється разом із рядком-резервом, ще до клітинок тижня
+    await waitFor(() => expect(reserve()).toHaveClass('min-h-8'));
+    await waitFor(() => expect(document.querySelector('.lesson-cell')).not.toBeNull(), { timeout: 5000 });
+    expect(reserve()).toHaveClass('min-h-8');
+  });
+});
+
+describe('Підзаголовок викладача', () => {
+  it('стоїть біля імені одним блоком, щоб «Веде» не лишалось саме на рядку з імʼям', async () => {
+    const user = userEvent.setup();
+    const first = renderSchedule('/g/4КІ1?view=week&date=2026-11-12');
+    const groupCard = await openFirstCard(user);
+    const href = within(groupCard).getByRole('link', { name: /розклад викладача/ }).getAttribute('href')!;
+    first.unmount();
+
+    renderSchedule(href);
+    const heading = await screen.findByRole('heading', { level: 1 }, { timeout: 5000 });
+    const details = await within(heading).findByText(/Веде /, {}, { timeout: 5000 });
+    expect(details).toHaveClass('block', 'sm:inline-block');
+    expect(details).not.toHaveClass('sm:inline');
+  });
+});

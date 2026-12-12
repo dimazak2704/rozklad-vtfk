@@ -1,5 +1,6 @@
 /** Мій день як речення: що я веду і коли наступна пара. Чиста логіка без React — для тестів. */
-import type { BellSlotDto, ChangeDto, DayDto, IsoDate, LessonView } from '@/api/types';
+import type { AbsenceDto, BellSlotDto, ChangeDto, DayDto, IsoDate, LessonView } from '@/api/types';
+import type { ProvisionalState } from '@/lib/schedule';
 import {
   addDays,
   compareIsoDates,
@@ -20,6 +21,38 @@ export function lessonPhrase(lesson: Pick<LessonView, 'discipline' | 'group' | '
 
 export function ownLessons(day: DayDto | undefined, teacherId: string): LessonView[] {
   return (day?.lessons ?? []).filter((lesson) => lesson.teacher?.id === teacherId && lesson.kind !== 'CANCELLED').sort((a, b) => a.pair - b.pair);
+}
+
+type AbsenceSpan = Pick<AbsenceDto, 'dateFrom' | 'dateTo' | 'pairs'>;
+
+/** Чи покриває моя чинна відсутність цю пару цього дня (`pairs` null — увесь день). */
+export function isAbsentAt(absences: readonly AbsenceSpan[], date: IsoDate, pair: number): boolean {
+  return absences.some(
+    (absence) =>
+      compareIsoDates(absence.dateFrom, date) <= 0 &&
+      compareIsoDates(date, absence.dateTo) <= 0 &&
+      (absence.pairs === null || absence.pairs.includes(pair)),
+  );
+}
+
+/**
+ * Дні без моїх пар, на які я повідомив відсутність: у розкладі вони ще стоять (розпорядження не опубліковане), але
+ * вести їх буду не я — їх вирішує диспетчер. Тож «зараз» і «що далі» про них не кажуть. Чужі пари не чіпаємо.
+ */
+export function withoutAbsentLessons(days: readonly DayDto[], absences: readonly AbsenceSpan[], teacherId: string): DayDto[] {
+  if (absences.length === 0) return [...days];
+  return days.map((day) => ({
+    ...day,
+    lessons: day.lessons.filter((lesson) => lesson.teacher?.id !== teacherId || !isAbsentAt(absences, day.date, lesson.pair)),
+  }));
+}
+
+/** «На 3 парі ви відсутні — що з нею буде, вирішить диспетчер.» / «На 2 і 3 парах … що з ними буде, …» */
+export function absentPairsSentence(pairs: readonly number[]): string {
+  const sorted = [...new Set(pairs)].sort((a, b) => a - b);
+  if (sorted.length === 1) return `На ${sorted[0]}\u00a0парі ви відсутні — що з нею буде, вирішить диспетчер.`;
+  const list = `${sorted.slice(0, -1).join(', ')} і ${sorted.at(-1)}`;
+  return `На ${list}\u00a0парах ви відсутні — що з ними буде, вирішить диспетчер.`;
 }
 
 /** Крапка в кінці речення, якщо його не закінчує скорочення («с.з.»). */
@@ -171,6 +204,9 @@ export function withRequest(
   return [next, `Є запит на заміну на ${formatWeekdayDateAfterNa(request.date)}\u00a0— ${pair}.`].filter(Boolean).join(' ');
 }
 
+/** Префікс id заняття, яке `assignmentLessons` будує з ще не опублікованої заміни. */
+const ASSIGNED_PREFIX = 'assigned-';
+
 /** Вид заняття, яким заміна стоятиме в розкладі після публікації. */
 function assignedKind(change: ChangeDto): LessonView['kind'] {
   if (change.kind === 'ADDITIONAL') return 'ADDITIONAL';
@@ -191,7 +227,7 @@ export function assignmentLessons(change: ChangeDto, bells?: readonly BellSlotDt
   return pairs.map((pair) => {
     const last = block ? change.pairTo : pair;
     return {
-      id: `assigned-${change.id}-${pair}`,
+      id: `${ASSIGNED_PREFIX}${change.id}-${pair}`,
       pair,
       startsAt: bells?.find((slot) => slot.pair === pair)?.startsAt ?? null,
       endsAt: bells?.find((slot) => slot.pair === last)?.endsAt ?? null,
@@ -231,4 +267,21 @@ export function withAssignments<T extends { days: DayDto[] }>(
     return { ...day, lessons: [...day.lessons, ...extra].sort((a, b) => a.pair - b.pair || a.subgroup - b.subgroup) };
   });
   return touched ? { ...schedule, days } : schedule;
+}
+
+/**
+ * Пари моєї сітки, що ще не остаточні: заміна, яку я погодив, але розпорядження з нею ще не опубліковане
+ * (`withAssignments` додає її як `assigned-…`), і пара із запиту, що ще чекає моєї відповіді. Клітинка
+ * показує їх пунктиром, а не тлом опублікованої заміни. Ключ — id заняття.
+ */
+export function provisionalLessons(days: readonly DayDto[], changes: readonly ChangeDto[]): ReadonlyMap<string, ProvisionalState> {
+  const waiting = new Set(changes.filter((c) => c.status === 'PENDING_CONFIRMATION' && !c.supersededBy).map((c) => c.id));
+  const result = new Map<string, ProvisionalState>();
+  for (const day of days) {
+    for (const lesson of day.lessons) {
+      if (lesson.changeId && waiting.has(lesson.changeId)) result.set(lesson.id, 'pending');
+      else if (lesson.id.startsWith(ASSIGNED_PREFIX)) result.set(lesson.id, 'unpublished');
+    }
+  }
+  return result;
 }

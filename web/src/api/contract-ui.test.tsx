@@ -17,6 +17,7 @@ import { BindingCodeDialog } from '@/components/admin-daily/telegram/BindingCode
 import { NowPanel } from '@/components/public/home/NowPanel';
 import { TelegramConnect } from '@/components/teacher/TelegramConnect';
 import { ParityBadge } from '@/components/ui';
+import { setMockTelegram } from '@/mocks/features';
 import { teacherNamed } from '@/mocks/fixtures';
 import { apiPath, businessRule, problem } from '@/mocks/kit';
 import { server } from '@/mocks/server';
@@ -108,6 +109,8 @@ describe('null-поля публічних DTO', () => {
 });
 
 describe('Telegram у кабінеті: стан власної привʼязки', () => {
+  // блок є лише з ботом; без нього код привʼязки — 409 TELEGRAM_DISABLED
+  beforeEach(() => setMockTelegram(true));
   const notLinked = () =>
     problem({ status: 422, slug: 'business-rule', code: 'teacher-not-linked', detail: 'Ваш обліковий запис не повʼязаний з викладачем.' });
   const status = (bound: boolean): MyBindingDto => ({
@@ -219,6 +222,7 @@ describe('рішення щодо пари: зміна причини з version
   });
 
   it('замінник без Telegram: не «чекаємо відповіді», а «прохання не надіслано» і підтвердження за викладача', async () => {
+    setMockTelegram(true);
     const pending: ChangeDto = { ...change, status: 'PENDING_CONFIRMATION', confirmDeadline: '2099-01-01T00:00:00Z' };
     renderWithProviders(
       <DecisionCard change={pending} state="pending" busy={null} onResend={() => undefined} onConfirm={() => undefined} onCancel={() => undefined} />,
@@ -230,6 +234,7 @@ describe('рішення щодо пари: зміна причини з version
   });
 
   it('замінник з Telegram: чекаємо відповіді й можна нагадати', async () => {
+    setMockTelegram(true);
     const krentsin = teacherNamed('Кренцін');
     const pending: ChangeDto = {
       ...change,

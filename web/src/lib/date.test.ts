@@ -4,6 +4,7 @@ import {
   diffDays,
   formatDateRange,
   formatDayMonth,
+  formatOrderDateLine,
   formatWeekdayDate,
   formatWeekdayDateAfterDo,
   formatWeekdayDateAfterNa,
@@ -82,6 +83,11 @@ describe('форматування українською', () => {
     expect(formatWeekdayDateAfterNa('2026-10-25')).toBe('неділю, 25\u00a0жовтня');
     expect(formatWeekdayDateAfterDo('2026-10-26')).toBe('понеділка, 26\u00a0жовтня');
     expect(formatWeekdayDateAfterDo('2026-12-23')).toBe('середи, 23\u00a0грудня');
+  });
+
+  it('пише дату розпорядження так, як коледж: день двома цифрами й «рік»', () => {
+    expect(formatOrderDateLine('2026-12-04')).toBe('На 04 грудня 2026 рік');
+    expect(formatOrderDateLine('2026-10-19')).toBe('На 19 жовтня 2026 рік');
   });
 
   it('стискає діапазон в одному місяці', () => {

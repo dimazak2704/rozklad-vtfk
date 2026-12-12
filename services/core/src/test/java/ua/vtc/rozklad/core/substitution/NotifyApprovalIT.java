@@ -16,6 +16,8 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
+import ua.vtc.rozklad.contracts.AbsenceReasonCategory;
+import ua.vtc.rozklad.contracts.AbsenceSource;
 import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.contracts.ChangeStatus;
 import ua.vtc.rozklad.contracts.ConfirmationDecision;
@@ -39,6 +41,9 @@ import ua.vtc.rozklad.core.shared.security.CurrentUser;
 import ua.vtc.rozklad.core.substitution.fixture.EventProbe;
 import ua.vtc.rozklad.core.substitution.fixture.Parallel;
 import ua.vtc.rozklad.core.substitution.fixture.ScheduleFixture;
+import ua.vtc.rozklad.core.substitution.internal.absence.AbsenceDto;
+import ua.vtc.rozklad.core.substitution.internal.absence.AbsenceRequests;
+import ua.vtc.rozklad.core.substitution.internal.absence.AbsenceService;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeCommands;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeDto;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeReplies;
@@ -62,6 +67,8 @@ class NotifyApprovalIT {
 
     private static final LocalDate MONDAY = LocalDate.of(2026, 10, 19);
     private static final Duration WAIT = Duration.ofSeconds(15);
+    private static final java.time.Instant FRIDAY_BEFORE = LocalDate.of(2026, 10, 16).atTime(10, 0)
+            .atZone(ua.vtc.rozklad.core.shared.time.TimeConfig.KYIV).toInstant();
 
     @Autowired
     private ua.vtc.rozklad.core.support.TestClock clock;
@@ -89,6 +96,9 @@ class NotifyApprovalIT {
 
     @Autowired
     private OrderPublication publication;
+
+    @Autowired
+    private AbsenceService absences;
 
     @Autowired
     private TransactionTemplate transaction;
@@ -138,8 +148,7 @@ class NotifyApprovalIT {
      * the request is made on the Friday before, the rest of the test runs at the real time.
      */
     private <T> T beforeMonday(java.util.function.Supplier<T> call) {
-        clock.stopAt(java.time.LocalDate.of(2026, 10, 16).atTime(10, 0)
-                .atZone(ua.vtc.rozklad.core.shared.time.TimeConfig.KYIV).toInstant());
+        clock.stopAt(FRIDAY_BEFORE);
         try {
             return call.get();
         } finally {
@@ -219,6 +228,7 @@ class NotifyApprovalIT {
 
     @Test
     void cannotBeforeTheOrderDeclinesAndTheLessonNeedsADecisionAgain() {
+        clock.stopAt(FRIDAY_BEFORE); // «Не можу» only while the pair is ahead; reset in cleanUp
         EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.SUBSTITUTION_STATUS_CHANGED,
                 RozkladEvents.SUBSTITUTION_TEACHER_REPLIED);
         Lesson lesson = stpLesson(MONDAY, 2);
@@ -256,6 +266,7 @@ class NotifyApprovalIT {
 
     @Test
     void cannotAfterTheOrderIsAnObjectionThatKeepsThePublishedOrder() {
+        clock.stopAt(FRIDAY_BEFORE); // «Не можу» only while the pair is ahead; reset in cleanUp
         EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.SUBSTITUTION_TEACHER_REPLIED,
                 RozkladEvents.SUBSTITUTION_STATUS_CHANGED);
         Lesson lesson = stpLesson(MONDAY, 2);
@@ -292,6 +303,37 @@ class NotifyApprovalIT {
                 null)).isInstanceOf(ConflictException.class).hasMessageContaining("Диспетчер внесе доповнення");
     }
 
+    /**
+     * The lesson has taken place: «Не можу» is refused (422 CHANGE_LESSON_OVER, the cabinet hides the button too)
+     * before and after the order, nothing is recorded; «Добре» is still taken.
+     */
+    @Test
+    void cannotAfterThePairIsOverIsRefusedButOkIsStillTaken() {
+        ChangeDto published = commands.create(otherDiscipline(stpLesson(MONDAY, 2), ReasonCode.ABSENT), "admin");
+        ChangeDto confirmed = commands.create(otherDiscipline(stpLesson(MONDAY.plusDays(1), 2), ReasonCode.ABSENT),
+                "admin");
+        publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        assertThat(changes.findById(published.id()).orElseThrow().getStatus()).isEqualTo(ChangeStatus.APPLIED);
+        clock.stopAt(MONDAY.plusDays(2).atTime(9, 0).atZone(ua.vtc.rozklad.core.shared.time.TimeConfig.KYIV)
+                .toInstant());
+
+        for (ChangeDto change : List.of(confirmed, published)) {
+            ChangeStatus status = changes.findById(change.id()).orElseThrow().getStatus();
+            assertThatThrownBy(() -> replies.replyFromBot(change.id(), nepyivoda.getId(),
+                    ConfirmationDecision.DECLINE, null))
+                    .isInstanceOfSatisfying(ua.vtc.rozklad.core.shared.error.BusinessRuleException.class, error -> {
+                        assertThat(error.getCode()).isEqualTo("CHANGE_LESSON_OVER");
+                        assertThat(error.getMessage()).isEqualTo("Пара вже минула — відмовитися вже не можна.");
+                    });
+            assertThat(changes.findById(change.id())).get().satisfies(after -> {
+                assertThat(after.getStatus()).isEqualTo(status);
+                assertThat(after.getTeacherAnswer()).isNull();
+            });
+        }
+        assertThat(replies.replyAsUser(confirmed.id(), user(nepyivoda), ConfirmationDecision.CONFIRM, null)
+                .teacherAnswer()).isEqualTo(ConfirmationDecision.CONFIRM);
+    }
+
     @Test
     void cancelledChangeCannotBeAnswered() {
         ChangeDto created = commands.create(otherDiscipline(stpLesson(MONDAY, 2), ReasonCode.ABSENT), "admin");
@@ -310,6 +352,7 @@ class NotifyApprovalIT {
      */
     @Test
     void cannotRacingWithThePublicationTakesWhicheverStateTheLockShows() throws Exception {
+        clock.stopAt(FRIDAY_BEFORE); // «Не можу» only while the pair is ahead; reset in cleanUp
         for (int round = 0; round < 3; round++) {
             LocalDate day = MONDAY.plusDays(round);
             ChangeDto created = commands.create(otherDiscipline(stpLesson(day, 2), ReasonCode.ABSENT), "admin");
@@ -340,6 +383,7 @@ class NotifyApprovalIT {
      */
     @Test
     void concurrentAnswersAndCancelQueueUp() throws Exception {
+        clock.stopAt(FRIDAY_BEFORE); // «Не можу» only while the pair is ahead; reset in cleanUp
         for (int round = 0; round < 3; round++) {
             ChangeDto created = commands.create(otherDiscipline(stpLesson(MONDAY.plusDays(round), 2),
                     ReasonCode.ABSENT), "admin");
@@ -356,11 +400,13 @@ class NotifyApprovalIT {
                 if (result instanceof RuntimeException failure) {
                     assertThat(failure).isInstanceOfAny(ConflictException.class,
                             ua.vtc.rozklad.core.shared.error.BusinessRuleException.class,
-                            org.springframework.dao.OptimisticLockingFailureException.class);
+                            org.springframework.dao.OptimisticLockingFailureException.class,
+                            jakarta.persistence.OptimisticLockException.class);
                 }
             });
             assertThat(results.subList(0, 2)).as("round %d: the answers themselves never lose on the version",
-                    round).noneMatch(result -> result instanceof org.springframework.dao.OptimisticLockingFailureException);
+                    round).noneMatch(result -> result instanceof org.springframework.dao.OptimisticLockingFailureException
+                            || result instanceof jakarta.persistence.OptimisticLockException);
             Change after = changes.findById(created.id()).orElseThrow();
             assertThat(after.getStatus()).as("round %d", round)
                     .isIn(ChangeStatus.CONFIRMED, ChangeStatus.DECLINED, ChangeStatus.CANCELLED);
@@ -472,6 +518,27 @@ class NotifyApprovalIT {
                 event -> event.changeId().equals(created.id()), 1, Duration.ofSeconds(2))).isEmpty();
     }
 
+    /**
+     * Cancelling an absence cancels only its changes that are not in a published order; an APPLIED change stays
+     * (ChangeCommands.cancelForAbsence). The notification text «Якщо якісь зміни вже були в опублікованому
+     * розпорядженні, вони лишилися…» relies on exactly this.
+     */
+    @Test
+    void cancelledAbsenceKeepsItsChangesFromAPublishedOrder() {
+        AbsenceDto absence = absences.report(krentsin.getId(), new AbsenceRequests.AbsenceData(MONDAY,
+                MONDAY.plusDays(1), null, AbsenceReasonCategory.SICK_LEAVE, null), AbsenceSource.ADMIN, "admin");
+        ChangeDto published = commands.create(forAbsence(stpLesson(MONDAY, 2), absence), "admin");
+        ChangeDto open = commands.create(forAbsence(stpLesson(MONDAY.plusDays(1), 2), absence), "admin");
+        publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        assertThat(changes.findById(published.id()).orElseThrow().getStatus()).isEqualTo(ChangeStatus.APPLIED);
+        assertThat(changes.findById(open.id()).orElseThrow().getStatus()).isEqualTo(ChangeStatus.CONFIRMED);
+
+        absences.cancel(absence.id(), "admin");
+
+        assertThat(changes.findById(published.id()).orElseThrow().getStatus()).isEqualTo(ChangeStatus.APPLIED);
+        assertThat(changes.findById(open.id()).orElseThrow().getStatus()).isEqualTo(ChangeStatus.CANCELLED);
+    }
+
     private Lesson stpLesson(LocalDate date, int pair) {
         return fixture.lesson(semester, date, pair, group, 0, stp, krentsin, room);
     }
@@ -480,6 +547,12 @@ class NotifyApprovalIT {
     private CreateChangeRequest otherDiscipline(Lesson lesson, ReasonCode reason) {
         return new CreateChangeRequest(ChangeKind.REPLACE_DISCIPLINE, lesson.getDate(), lesson.getPairNumber(), null,
                 group.getId(), null, lesson.getId(), ndks.getId(), nepyivoda.getId(), null, null, reason, null, null);
+    }
+
+    private CreateChangeRequest forAbsence(Lesson lesson, AbsenceDto absence) {
+        return new CreateChangeRequest(ChangeKind.REPLACE_DISCIPLINE, lesson.getDate(), lesson.getPairNumber(), null,
+                group.getId(), null, lesson.getId(), ndks.getId(), nepyivoda.getId(), null, null, ReasonCode.ABSENT,
+                null, absence.id());
     }
 
     private static CurrentUser user(Teacher teacher) {

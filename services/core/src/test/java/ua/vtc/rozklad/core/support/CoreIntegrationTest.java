@@ -11,11 +11,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 
 /**
- * Full core on a random port with PostgreSQL, RabbitMQ and Redis in Docker. All test classes with
+ * Full core on a random port with PostgreSQL and RabbitMQ in Docker. All test classes with
  * this annotation (and no extra configuration) share one Spring context and one set of
  * containers. Inject {@code RestTestClient} for HTTP calls. Name the class {@code *IT}. Every outbound
  * event has a queue to go to ({@link ConsumerQueuesConfiguration}), as on a real broker. Inject
- * {@link TestClock} to stop the time.
+ * {@link TestClock} to stop the time; {@link StatementCounter} counts the SQL statements of one call.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
@@ -23,6 +23,7 @@ import org.springframework.context.annotation.Import;
 @Inherited
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureRestTestClient
-@Import({TestcontainersConfiguration.class, ConsumerQueuesConfiguration.class, TestClock.Configuration.class})
+@Import({TestcontainersConfiguration.class, ConsumerQueuesConfiguration.class, TestClock.Configuration.class,
+        StatementCounter.Configuration.class})
 public @interface CoreIntegrationTest {
 }

@@ -6,7 +6,8 @@
  */
 import { DEV_ROLES } from '@/auth/devUser';
 import { noteUnsavedChange } from '@/auth/unsavedChange';
-import { getAccessToken } from '@/auth/userManager';
+import { getAccessToken } from '@/auth/session';
+import { takePrefetched } from './boot-prefetch';
 import { ApiError, errorFromResponse } from './errors';
 import { noteResponseSource } from './saved-copy';
 
@@ -129,6 +130,28 @@ export function fileNameFromDisposition(header: string | null): string | null {
   return name || null;
 }
 
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new DOMException('Запит скасовано', 'AbortError');
+}
+
+/**
+ * Відповідь запиту наперед (boot-prefetch), на яку чекаємо не довше, ніж живе сигнал запиту (тайм-аут чи
+ * скасування). Запит наперед не вдався (мережа) — питаємо ще раз звичайним запитом.
+ */
+async function earlyResponse(early: Promise<Response>, signal: AbortSignal, retry: () => Promise<Response>): Promise<Response> {
+  try {
+    if (signal.aborted) throw abortReason(signal);
+    return await new Promise<Response>((resolve, reject) => {
+      const abort = () => reject(abortReason(signal));
+      signal.addEventListener('abort', abort, { once: true });
+      early.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    });
+  } catch (cause) {
+    if (signal.aborted) throw cause;
+    return retry();
+  }
+}
+
 /** 401: токен не прийнято або його немає — сторінка реагує (`onUnauthorized`), помилку отримує викликач. */
 function unauthorized(error: ApiError, method: string): ApiError {
   // збереження, яке відхилили через вхід, не мовчить: після повторного входу буде пояснення
@@ -160,10 +183,14 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     else if (auth === 'required') throw unauthorized(new ApiError({ status: 401, title: 'Сесія входу завершилася' }), method);
   }
 
+  const url = buildUrl(path, query);
+  // гостьовий GET, який вбудований скрипт старту вже запитав (src/api/boot-prefetch.ts): беремо його відповідь
+  const early = method === 'GET' && !headers.has('Authorization') && payload === undefined ? takePrefetched(url) : undefined;
   const { signal: combined, timedOut } = combineSignals(timeoutMs, signal);
+  const init: RequestInit = { method, headers, body: payload, signal: combined, ...(keepalive ? { keepalive } : {}) };
   let response: Response;
   try {
-    response = await fetch(buildUrl(path, query), { method, headers, body: payload, signal: combined, ...(keepalive ? { keepalive } : {}) });
+    response = early ? await earlyResponse(early.response, combined, () => fetch(url, init)) : await fetch(url, init);
   } catch (cause) {
     if (timedOut()) throw new ApiError({ status: 0, kind: 'timeout', cause });
     if (signal?.aborted) throw new ApiError({ status: 0, kind: 'aborted', cause });
@@ -175,7 +202,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     throw error.isUnauthorized ? unauthorized(error, method) : error;
   }
   // відповідь могла прийти з кешу Service Worker, а не з сервера: сторінка має це сказати
-  if (method === 'GET') noteResponseSource(buildUrl(path, query), response.headers);
+  if (method === 'GET') noteResponseSource(url, response.headers);
 
   if (response.status === 204 || response.status === 205) return undefined as T;
   if (responseType === 'blob') return (await response.blob()) as T;

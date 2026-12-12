@@ -4,14 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.EntityManagerFactory;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
-import org.hibernate.SessionFactory;
-import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,6 +43,7 @@ import ua.vtc.rozklad.core.substitution.internal.options.LessonOptions;
 import ua.vtc.rozklad.core.substitution.internal.options.OptionDto;
 import ua.vtc.rozklad.core.substitution.internal.options.TeacherAvailability;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
+import ua.vtc.rozklad.core.support.StatementCounter;
 import ua.vtc.rozklad.core.timetable.Lesson;
 
 /**
@@ -79,9 +79,6 @@ class OptionsGatheringIT {
 
     @Autowired
     private AbsenceService absences;
-
-    @Autowired
-    private EntityManagerFactory entityManagerFactory;
 
     @Autowired
     private TransactionTemplate transaction;
@@ -182,7 +179,8 @@ class OptionsGatheringIT {
                 MONDAY, 2, null, ki11.getId(), null, target.getId(), chemistry.getId(), vernyhora.getId(), null, null,
                 ReasonCode.MUTUAL, null, null), "admin"));
         assertThat(asked.status()).isEqualTo(ChangeStatus.PENDING_CONFIRMATION);
-        replies.replyFromBot(asked.id(), vernyhora.getId(), ConfirmationDecision.DECLINE, "Не можу");
+        beforeMonday(() -> replies.replyFromBot(asked.id(), vernyhora.getId(), ConfirmationDecision.DECLINE,
+                "Не можу"));
         return target;
     }
 
@@ -215,7 +213,8 @@ class OptionsGatheringIT {
                 ReasonCode.MUTUAL, null, null), "admin");
         assertThat(assigned.status()).isEqualTo(ChangeStatus.CONFIRMED);
 
-        replies.replyFromBot(assigned.id(), vernyhora.getId(), ConfirmationDecision.DECLINE, "Не можу");
+        beforeMonday(() -> replies.replyFromBot(assigned.id(), vernyhora.getId(), ConfirmationDecision.DECLINE,
+                "Не можу"));
 
         OptionDto.LessonOptions result = lessonOptions.of(target.getId());
         assertThat(result.declined()).singleElement()
@@ -298,6 +297,210 @@ class OptionsGatheringIT {
                 .satisfies(item -> assertThat(item.detail()).matches("\\d{2}:\\d{2}"));
         assertThat(availability.of(target.getId(), "непий")).extracting(item -> item.teacher().id())
                 .containsExactly(nepyivoda.getId());
+        // Ганзина пара 2 скасована відкритим рішенням: цього дня (не сьогодні) інших пар у нього немає
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(hanza.getId())).singleElement()
+                .extracting(TeacherAvailability.Item::detail).isEqualTo("Цього дня пар немає");
+    }
+
+    /**
+     * A free teacher's {@code detail} names his other pairs that day: kept lessons and open assignments,
+     * without a lesson an open decision takes away; «Сьогодні» only when the lesson is today.
+     */
+    @Test
+    void aFreeTeachersDetailNamesHisOtherPairsThatDay() {
+        Lesson target = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+        fixture.lesson(semester, MONDAY, 1, ki21, 0, informatics, hanza, room21);
+        fixture.lesson(semester, MONDAY, 4, ki21, 0, informatics, hanza, room21);
+        fixture.lesson(semester, MONDAY, 6, ki21, 0, informatics, hanza, room21);
+        fixture.lesson(semester, MONDAY, 3, ki12, 0, informatics, krysak, fixture.room("31"));
+        Lesson ostapiuksOwn = fixture.lesson(semester, MONDAY, 5, ki12, 0, informatics, ostapiuk, fixture.room("32"));
+        Lesson ki21Seventh = fixture.lesson(semester, MONDAY, 7, ki21, 0, chemistry, mozharovska, room21);
+        beforeMonday(() -> {
+            changeCommands.create(new CreateChangeRequest(ChangeKind.CANCEL, MONDAY, 5, null, ki12.getId(), null,
+                    ostapiuksOwn.getId(), null, null, null, null, ReasonCode.ABSENT, null, null), "admin");
+            return changeCommands.create(new CreateChangeRequest(ChangeKind.REPLACE_TEACHER, MONDAY, 7, null,
+                    ki21.getId(), null, ki21Seventh.getId(), null, nepyivoda.getId(), null, null, ReasonCode.ABSENT,
+                    null, null), "admin");
+        });
+
+        Map<String, String> byName = new HashMap<>();
+        java.util.function.Consumer<List<TeacherAvailability.Item>> collect = list -> list.stream()
+                .filter(item -> item.status() == TeacherAvailability.Status.FREE)
+                .forEach(item -> byName.put(item.teacher().shortName(), item.detail()));
+
+        collect.accept(availability.of(target.getId(), null));
+        assertThat(byName).containsEntry("Ганза І.П.", "Цього дня має 1, 4 і 6 пари")
+                .containsEntry("Крисак Л.В.", "Цього дня має 3-тю пару")
+                .containsEntry("Непийвода М.В.", "Цього дня має 7-му пару")
+                .containsEntry("Остапюк В.В.", "Цього дня пар немає");
+
+        clock.stopAt(MONDAY.atTime(8, 0).atZone(ua.vtc.rozklad.core.shared.time.TimeConfig.KYIV).toInstant());
+        byName.clear();
+        collect.accept(availability.of(target.getId(), null));
+        assertThat(byName).containsEntry("Ганза І.П.", "Сьогодні має 1, 4 і 6 пари")
+                .containsEntry("Остапюк В.В.", "Сьогодні пар немає");
+    }
+
+    /**
+     * An open BLOCK takes away every lesson of the group (cohort) at its pairs, as in the ranked options:
+     * their teachers are free there and those pairs are not named in their day.
+     */
+    @Test
+    void anOpenBlockFreesTheGroupsLessonsInTheManualList() {
+        Lesson target = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+        Room room31 = fixture.room("31");
+        fixture.lesson(semester, MONDAY, 2, ki12, 0, informatics, ostapiuk, room31);
+        fixture.lesson(semester, MONDAY, 3, ki12, 0, informatics, krysak, room31);
+        fixture.lesson(semester, MONDAY, 5, ki12, 0, informatics, hanza, room31);
+        beforeMonday(() -> changeCommands.create(new CreateChangeRequest(ChangeKind.BLOCK, MONDAY, 2, 3, ki12.getId(),
+                0, null, chemistry.getId(), vernyhora.getId(), room21.getId(), null, ReasonCode.OTHER,
+                "Навчальні збори", null), "admin"));
+
+        Map<String, TeacherAvailability.Item> byName = new HashMap<>();
+        availability.of(target.getId(), null).forEach(item -> byName.put(item.teacher().shortName(), item));
+
+        assertThat(byName.get("Остапюк В.В.")).extracting(TeacherAvailability.Item::status,
+                TeacherAvailability.Item::detail).containsExactly(TeacherAvailability.Status.FREE, "Цього дня пар немає");
+        assertThat(byName.get("Крисак Л.В.")).extracting(TeacherAvailability.Item::status,
+                TeacherAvailability.Item::detail).containsExactly(TeacherAvailability.Status.FREE, "Цього дня пар немає");
+        assertThat(byName.get("Ганза І.П.").detail()).isEqualTo("Цього дня має 5-ту пару");
+        assertThat(byName.get("Вернигора Н.М.")).extracting(TeacherAvailability.Item::status,
+                TeacherAvailability.Item::detail).containsExactly(TeacherAvailability.Status.BUSY, "2 пара, 1КІ2");
+    }
+
+    /**
+     * The manual list follows the college rule (DOMAIN §7): the group's own teachers first (with what they
+     * teach it), then teachers of the lesson's discipline in other groups, then everyone else; free first
+     * inside each block, then alphabetical.
+     */
+    @Test
+    void manualTeacherListPutsTheGroupsTeachersFirstThenTheDisciplinesThenTheRest() {
+        Lesson target = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+        fixture.lesson(semester, MONDAY, 2, ki12, 0, informatics, ostapiuk, fixture.room("31"));
+        Teacher andrukh = fixture.teacher("Андрух А.А.", "Андрух");
+        fixture.load(semester, ki12, math, 60, andrukh);
+        Teacher abramov = fixture.teacher("Абрамов Б.Б.", "Абрамов");
+
+        List<TeacherAvailability.Item> items = availability.of(target.getId(), null);
+
+        assertThat(items).extracting(TeacherAvailability.Item::relation)
+                .isSortedAccordingTo(java.util.Comparator.naturalOrder());
+        assertThat(items).filteredOn(item -> item.relation() == TeacherAvailability.Relation.GROUP)
+                .extracting(item -> item.teacher().shortName(), TeacherAvailability.Item::status,
+                        TeacherAvailability.Item::notOfferedReason)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("Вернигора Н.М.", TeacherAvailability.Status.FREE, null),
+                        org.assertj.core.groups.Tuple.tuple("Ганза І.П.", TeacherAvailability.Status.FREE, null),
+                        org.assertj.core.groups.Tuple.tuple("Крисак Л.В.", TeacherAvailability.Status.FREE,
+                                TeacherAvailability.NotOfferedReason.SUBGROUPS_ONLY),
+                        org.assertj.core.groups.Tuple.tuple("Можаровська Т.П.", TeacherAvailability.Status.FREE,
+                                TeacherAvailability.NotOfferedReason.SUBGROUPS_ONLY),
+                        org.assertj.core.groups.Tuple.tuple("Непийвода М.В.", TeacherAvailability.Status.FREE, null),
+                        org.assertj.core.groups.Tuple.tuple("Остапюк В.В.", TeacherAvailability.Status.BUSY, null));
+        assertThat(items).filteredOn(item -> item.relation() == TeacherAvailability.Relation.SAME_DISCIPLINE)
+                .extracting(item -> item.teacher().id()).containsExactly(andrukh.getId());
+        assertThat(items).extracting(item -> item.teacher().id())
+                .containsSubsequence(hanza.getId(), ostapiuk.getId(), andrukh.getId(), abramov.getId());
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(abramov.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.relation()).isEqualTo(TeacherAvailability.Relation.OTHER);
+                    assertThat(item.groupDisciplines()).isEmpty();
+                });
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(nepyivoda.getId())).singleElement()
+                .satisfies(item -> assertThat(item.groupDisciplines())
+                        .extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::shortName)
+                        .containsExactly("ІКТ", "Фіз."));
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(andrukh.getId())).singleElement()
+                .satisfies(item -> assertThat(item.groupDisciplines()).isEmpty());
+
+        Lesson taughtByAnother = fixture.lesson(semester, MONDAY, 5, ki11, 0, math, andrukh, room12);
+        assertThat(availability.of(taughtByAnother.getId(), null))
+                .filteredOn(item -> item.teacher().id().equals(badun.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.relation()).isEqualTo(TeacherAvailability.Relation.GROUP);
+                    assertThat(item.groupDisciplines()).extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::id)
+                            .containsExactly(math.getId());
+                    assertThat(item.notOfferedReason())
+                            .isEqualTo(TeacherAvailability.NotOfferedReason.ONLY_THIS_DISCIPLINE);
+                });
+    }
+
+    /**
+     * A subgroup lesson: GROUP is its cohort (unsplit items and the same subgroup of split ones); a free
+     * GROUP teacher without a reason is exactly a teacher the ranking offers.
+     */
+    @Test
+    void manualTeacherListOfASubgroupLessonKnowsItsCohort() {
+        fixture.splitLoad(semester, ki11, informatics, 40, hanza, vernyhora);
+        Lesson target = fixture.lesson(semester, MONDAY, 3, ki11, 1, english, krysak, room12);
+
+        List<TeacherAvailability.Item> items = availability.of(target.getId(), null);
+
+        assertThat(items).extracting(TeacherAvailability.Item::relation)
+                .isSortedAccordingTo(java.util.Comparator.naturalOrder());
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(mozharovska.getId())).singleElement()
+                .extracting(TeacherAvailability.Item::relation).isEqualTo(TeacherAvailability.Relation.SAME_DISCIPLINE);
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(vernyhora.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.relation()).isEqualTo(TeacherAvailability.Relation.GROUP);
+                    assertThat(item.groupDisciplines()).extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::shortName)
+                            .containsExactly("Хімія");
+                    assertThat(item.notOfferedReason())
+                            .isEqualTo(TeacherAvailability.NotOfferedReason.WHOLE_GROUP_ONLY);
+                });
+        assertThat(items).filteredOn(item -> item.teacher().id().equals(hanza.getId())).singleElement()
+                .satisfies(item -> assertThat(item.groupDisciplines())
+                        .extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::shortName).containsExactly("Інф."));
+        List<UUID> offered = lessonOptions.of(target.getId()).options().stream()
+                .filter(option -> option.kind() == ChangeKind.REPLACE_DISCIPLINE)
+                .map(option -> option.teacher().id())
+                .toList();
+        assertThat(items).filteredOn(item -> item.relation() == TeacherAvailability.Relation.GROUP
+                        && item.status() == TeacherAvailability.Status.FREE && item.notOfferedReason() == null)
+                .extracting(item -> item.teacher().id()).containsExactlyInAnyOrderElementsOf(offered);
+    }
+
+    /**
+     * {@code cohortDisciplineIds} names, per GROUP teacher, the disciplines that keep the cohort rule H2:
+     * the dialog defaults only to one of them, so a split discipline never silently covers a whole-group
+     * pair (and an unsplit one never covers one subgroup).
+     */
+    @Test
+    void manualTeacherListSaysWhichOwnDisciplinesFitTheCohort() {
+        Discipline algorithms = fixture.discipline("Алг.", "Алгоритми");
+        fixture.splitLoad(semester, ki11, algorithms, 40, hanza, vernyhora);
+        Lesson whole = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+
+        List<TeacherAvailability.Item> wholeItems = availability.of(whole.getId(), null);
+
+        assertThat(wholeItems).filteredOn(item -> item.teacher().id().equals(hanza.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.groupDisciplines()).extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::id)
+                            .containsExactly(algorithms.getId(), informatics.getId());
+                    assertThat(item.cohortDisciplineIds()).containsExactly(informatics.getId());
+                    assertThat(item.notOfferedReason()).isNull();
+                });
+        assertThat(wholeItems).filteredOn(item -> item.teacher().id().equals(krysak.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.cohortDisciplineIds()).isEmpty();
+                    assertThat(item.notOfferedReason()).isEqualTo(TeacherAvailability.NotOfferedReason.SUBGROUPS_ONLY);
+                });
+        assertThat(wholeItems).filteredOn(item -> item.relation() != TeacherAvailability.Relation.GROUP)
+                .allSatisfy(item -> assertThat(item.cohortDisciplineIds()).isEmpty());
+
+        Lesson subgroup = fixture.lesson(semester, MONDAY, 3, ki11, 1, english, krysak, room12);
+        List<TeacherAvailability.Item> subgroupItems = availability.of(subgroup.getId(), null);
+
+        assertThat(subgroupItems).filteredOn(item -> item.teacher().id().equals(hanza.getId())).singleElement()
+                .satisfies(item -> assertThat(item.cohortDisciplineIds()).containsExactly(algorithms.getId()));
+        assertThat(subgroupItems).filteredOn(item -> item.teacher().id().equals(vernyhora.getId())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.groupDisciplines()).extracting(ua.vtc.rozklad.core.catalog.DisciplineRef::id)
+                            .containsExactly(chemistry.getId());
+                    assertThat(item.cohortDisciplineIds()).isEmpty();
+                    assertThat(item.notOfferedReason())
+                            .isEqualTo(TeacherAvailability.NotOfferedReason.WHOLE_GROUP_ONLY);
+                });
     }
 
     /** The day plan proposes and creates nothing; a past lesson gets no proposal. */
@@ -358,17 +561,9 @@ class OptionsGatheringIT {
         assertThat(availabilityList).isLessThanOrEqualTo(15);
     }
 
+    /** Statements of this thread only: a scheduled job running meanwhile must not count (StatementCounter). */
     private long statements(Supplier<?> call) {
-        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-        boolean enabled = statistics.isStatisticsEnabled();
-        statistics.setStatisticsEnabled(true);
-        statistics.clear();
-        try {
-            call.get();
-            return statistics.getPrepareStatementCount();
-        } finally {
-            statistics.setStatisticsEnabled(enabled);
-        }
+        return StatementCounter.count(call);
     }
 
     private static LocalDate nextWeekday(LocalDate date) {

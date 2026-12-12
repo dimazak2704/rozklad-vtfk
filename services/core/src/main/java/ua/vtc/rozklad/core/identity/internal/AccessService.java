@@ -22,11 +22,13 @@ import org.springframework.util.StringUtils;
 import ua.vtc.rozklad.core.catalog.Teacher;
 import ua.vtc.rozklad.core.catalog.TeacherNames;
 import ua.vtc.rozklad.core.catalog.TeacherRepository;
+import ua.vtc.rozklad.core.catalog.UkrainianOrder;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.AccessDto;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.AccessStatus;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.GrantRequest;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.UpdateRequest;
 import ua.vtc.rozklad.core.identity.internal.IdentityProvider.Account;
+import ua.vtc.rozklad.core.identity.internal.IdentityProvider.AccountChanges;
 import ua.vtc.rozklad.core.identity.internal.IdentityProvider.AccountNotFoundException;
 import ua.vtc.rozklad.core.identity.internal.IdentityProvider.EmailTakenException;
 import ua.vtc.rozklad.core.identity.internal.IdentityProvider.IdentityProviderException;
@@ -60,21 +62,24 @@ public class AccessService {
     private final TeacherRepository teachers;
     private final InviteService invites;
     private final AccountLinkLocks locks;
+    private final AccountEmails emails;
     private final Clock clock;
 
     AccessService(IdentityProvider identityProvider, TeacherRepository teachers, InviteService invites,
-                  AccountLinkLocks locks, Clock clock) {
+                  AccountLinkLocks locks, AccountEmails emails, Clock clock) {
         this.identityProvider = identityProvider;
         this.teachers = teachers;
         this.invites = invites;
         this.locks = locks;
+        this.emails = emails;
         this.clock = StandClock.real(clock); // expiry follows real time, not the stand time
     }
 
     /**
      * Staff with an account (admins and teachers), filtered by text (name, e-mail, username, teacher), role and
-     * status. Student accounts are left out: auth is asked with {@code excludeRole=STUDENT}, so «Доступи» never
-     * pages through the whole college; students are managed on the student card.
+     * status, in the Ukrainian alphabet order of the names («Єлісєєва» right after «Дорош», not after «Я»). Student
+     * accounts are left out: auth is asked with {@code excludeRole=STUDENT}, so «Доступи» never pages through the
+     * whole college; students are managed on the student card.
      */
     @Transactional(readOnly = true)
     public List<AccessDto> list(String query, String role, AccessStatus status) {
@@ -87,7 +92,7 @@ public class AccessService {
                 .filter(access -> role == null || access.roles().contains(role))
                 .filter(access -> status == null || access.status() == status)
                 .filter(access -> needle == null || matches(access, needle))
-                .sorted(Comparator.comparing((AccessDto access) -> access.displayName().toLowerCase(Locale.ROOT))
+                .sorted(Comparator.comparing(AccessDto::displayName, UkrainianOrder.NATURAL)
                         .thenComparing(AccessDto::id))
                 .toList();
     }
@@ -136,7 +141,11 @@ public class AccessService {
         return AccessDto.of(account, teacher);
     }
 
-    /** Changes roles, the name and the linked teacher; removing TEACHER also removes the teacher link. */
+    /**
+     * Changes roles, the name, the e-mail and the linked teacher; removing TEACHER also removes the teacher link.
+     * The e-mail, the roles and the name change in {@code auth} in one step, so a refused address or a refused role
+     * change (the last admin) changes none of them, and the teacher link is not changed either.
+     */
     @Transactional
     public AccessDto update(UUID accountId, UpdateRequest request, String actor) {
         Account account = account(accountId);
@@ -144,6 +153,7 @@ public class AccessService {
             // ролі тут лише ADMIN/TEACHER: заміна ролей зробила б зі студента працівника (DEC-15)
             throw new BusinessRuleException("STUDENT_ACCOUNT", STUDENT_ACCOUNT);
         }
+        String email = AccountEmails.normalize(request.email());
         Optional<Teacher> linked = teachers.findByAccountId(accountId);
         Set<String> roles = request.roles() == null ? account.roles() : Set.copyOf(request.roles());
         if (roles.isEmpty()) {
@@ -163,11 +173,19 @@ public class AccessService {
                 requireUnlinked(teacher);
             }
         }
-        if (!roles.equals(account.roles())) {
-            mutate(() -> identityProvider.setRoles(accountId, roles));
+        String newEmail = emails.change(account, email);
+        String newName = request.displayName() == null || request.displayName().strip().equals(account.displayName())
+                ? null : request.displayName().strip();
+        AccountChanges changes = new AccountChanges(newEmail, roles.equals(account.roles()) ? null : roles, newName);
+        if (!changes.isEmpty()) {
+            try {
+                mutate(() -> identityProvider.updateAccount(accountId, changes));
+            } catch (EmailTakenException taken) {
+                throw AccountEmails.taken();
+            }
         }
-        if (request.displayName() != null && !request.displayName().strip().equals(account.displayName())) {
-            mutate(() -> identityProvider.setDisplayName(accountId, request.displayName().strip()));
+        if (newEmail != null) {
+            log.info("E-mail of account {} changed by {}", accountId, actor);
         }
         Teacher target = teacher;
         linked.filter(current -> target == null || !current.getId().equals(target.getId()))

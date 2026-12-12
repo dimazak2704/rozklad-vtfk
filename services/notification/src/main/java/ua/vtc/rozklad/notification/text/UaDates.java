@@ -37,6 +37,12 @@ public final class UaDates {
         return dayMonth(date) + " " + date.getYear() + " р.";
     }
 
+    /** {@code На 04 грудня 2026 рік}: the date line of an order, two-digit day as in the college form. */
+    public static String orderDateLine(LocalDate date) {
+        return "На %02d %s %d рік".formatted(date.getDayOfMonth(), MONTHS_GENITIVE.get(date.getMonthValue() - 1),
+                date.getYear());
+    }
+
     /** {@code понеділок}. */
     public static String weekday(LocalDate date) {
         return weekday(date.getDayOfWeek());

@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import ua.vtc.rozklad.contracts.events.AbsenceCancelled;
 import ua.vtc.rozklad.contracts.events.AbsenceReported;
 import ua.vtc.rozklad.contracts.events.GenerationCancelRequested;
 import ua.vtc.rozklad.contracts.events.GenerationCompleted;
@@ -68,6 +69,7 @@ public class EventHandlers {
             case SubstitutionTeacherReplied replied -> substitutions.onTeacherReplied(replied, teacherName);
             case SubstitutionDetailsChanged changed -> substitutions.onDetailsChanged(changed);
             case AbsenceReported absence -> adminNotices.onAbsenceReported(absence);
+            case AbsenceCancelled cancelled -> adminNotices.onAbsenceCancelled(cancelled);
             case GenerationCompleted completed -> adminNotices.onGenerationCompleted(completed);
             case ScheduleChanged ignored -> queries.invalidateSchedules();
             case TimetableVersionPublished ignored -> queries.invalidateSchedules();

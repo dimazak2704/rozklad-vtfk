@@ -253,4 +253,47 @@ class LockoutIT {
         assertThat(Browser.location(browsers.open("192.0.2.90").signIn(student.username(), TestAccounts.PASSWORD)))
                 .doesNotContain("error");
     }
+
+    /**
+     * The college NAT ({@code shared-networks}): spraying logins does not close the network for everyone, and a
+     * student failing a teacher's password locks only their own browser session, not the teacher's.
+     */
+    @Test
+    void onASharedNetworkOnlyTheBrowserThatFailedIsLocked() {
+        Browser sprayer = browsers.open("198.51.110.9");
+        for (int i = 0; i < 8; i++) {
+            sprayer.signIn("spray" + i + "-" + System.nanoTime(), "Password123!");
+        }
+        TestAccounts.Created teacher = accounts.teacher();
+        Browser student = browsers.open("198.51.110.7");
+        for (int i = 0; i < 3; i++) {
+            assertThat(Browser.location(student.signIn(teacher.username(), "wrong-" + i))).isEqualTo("/auth/login?error");
+        }
+        assertThat(Browser.location(student.signIn(teacher.username(), TestAccounts.PASSWORD)))
+                .isEqualTo("/auth/login?error=throttled");
+
+        // той самий NAT, інший браузер викладача, вперше: ні мережевого обмеження, ні чужого блокування
+        assertThat(Browser.location(browsers.open("198.51.110.7").signIn(teacher.username(), TestAccounts.PASSWORD)))
+                .doesNotContain("error");
+        // відмови студента записані один раз, а не на кожну спробу
+        assertThat(jdbc.sql("""
+                SELECT count(*) FROM login_attempt WHERE identifier_hash = ? AND outcome = 'LOCKED'
+                """).param(LoginAttempts.hash(teacher.username())).query(Long.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    void repeatedRefusalsOfOneKeyAreJournalledOnce() {
+        Browser browser = browsers.open("198.51.111.7");
+        String ghost = "ghost-" + System.nanoTime();
+        for (int i = 0; i < 3; i++) {
+            browser.signIn(ghost, "wrong-" + i);
+        }
+        for (int i = 0; i < 5; i++) {
+            assertThat(Browser.location(browser.signIn(ghost, "wrong-x"))).isEqualTo("/auth/login?error=throttled");
+        }
+
+        assertThat(jdbc.sql("SELECT outcome FROM login_attempt WHERE identifier_hash = ? ORDER BY id")
+                .param(LoginAttempts.hash(ghost)).query(String.class).list())
+                .containsExactly("BAD_CREDENTIALS", "BAD_CREDENTIALS", "BAD_CREDENTIALS", "LOCKED");
+    }
 }

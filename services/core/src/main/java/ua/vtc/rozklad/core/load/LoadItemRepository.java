@@ -22,6 +22,18 @@ public interface LoadItemRepository extends JpaRepository<LoadItem, UUID> {
 
     List<LoadItem> findAllBySemesterIdAndGroupIdAndDisciplineId(UUID semesterId, UUID groupId, UUID disciplineId);
 
+    /**
+     * Teacher rows of the semester's items of one group or of one discipline in any group, in one query
+     * (the manual teacher list of a substitution: who teaches the group, who teaches the discipline).
+     */
+    @Query("""
+            select new ua.vtc.rozklad.core.load.LoadTeaching(i.groupId, i.disciplineId, i.splitSubgroups,
+                   t.subgroupNumber, t.teacherId)
+            from LoadItem i join i.teachers t
+            where i.semesterId = :semesterId and (i.groupId = :groupId or i.disciplineId = :disciplineId)
+            """)
+    List<LoadTeaching> findTeachingOfGroupOrDiscipline(UUID semesterId, UUID groupId, UUID disciplineId);
+
     /** Semesters that have any load (start-up recount of AUTO plans). */
     @Query("select distinct i.semesterId from LoadItem i")
     List<UUID> findSemesterIds();

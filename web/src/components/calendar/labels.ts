@@ -1,4 +1,4 @@
-import type { CalendarPeriodKind, PeriodEffect, PeriodScope, StudyMode } from '@/api/types';
+import type { CalendarPeriodKind, PeriodEffect, PeriodKindDto, PeriodScope, StudyMode } from '@/api/types';
 import type { BadgeTone, RadioOption } from '@/components/ui';
 
 /** Ефект словами, як його бачить диспетчер у довіднику видів. */
@@ -26,6 +26,11 @@ export const EFFECT_EXAMPLES: Record<PeriodEffect, string> = {
 };
 
 export const EFFECT_ORDER: readonly PeriodEffect[] = ['DAY_OFF', 'SUSPEND', 'ONLINE', 'INFO'];
+
+/** Види за ефектом (вихідні, «не на парах», форма навчання, позначки), а в межах ефекту — як у довіднику. */
+export function sortKinds(kinds: readonly PeriodKindDto[]): PeriodKindDto[] {
+  return [...kinds].sort((a, b) => EFFECT_ORDER.indexOf(a.effect) - EFFECT_ORDER.indexOf(b.effect) || a.position - b.position);
+}
 
 export const EFFECT_TONE: Record<PeriodEffect, BadgeTone> = {
   DAY_OFF: 'cancel',

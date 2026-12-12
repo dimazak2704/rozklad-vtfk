@@ -26,7 +26,9 @@ import ua.vtc.rozklad.auth.config.AuthServerProperties;
  * enabled ADMIN with a password or a Google binding), so it is naturally one-shot; with
  * {@code AUTH_BOOTSTRAP_FORCE=1} it repairs the named account even when other admins exist. A matching
  * account (by username or e-mail) gets the password, the ADMIN role and is enabled, revocation included, and
- * loses its existing sign-in sessions and authorizations; otherwise a new admin is created. The password must pass {@link PasswordPolicy}.
+ * loses its existing sign-in sessions and authorizations; otherwise a new admin is created. The password must
+ * pass {@link PasswordPolicy}, checked only when it is applied: with a usable admin and no force the value is
+ * ignored, so a value that predates stricter rules does not stop auth from starting.
  */
 @Component
 public class BootstrapAdmin implements ApplicationRunner, Ordered {
@@ -82,7 +84,8 @@ public class BootstrapAdmin implements ApplicationRunner, Ordered {
         }
         policy.check(config.password(), username, email).ifPresent(reason -> {
             throw new IllegalStateException("AUTH_BOOTSTRAP_ADMIN_PASSWORD is rejected by the password policy: "
-                    + reason.code() + " (at least " + policy.minLength() + " characters)");
+                    + reason.code() + " (" + policy.minLength() + "-" + PasswordPolicy.MAX_LENGTH
+                    + " characters with a letter, a digit and a symbol)");
         });
         Instant now = clock.instant();
         String hash = passwordEncoder.encode(config.password());

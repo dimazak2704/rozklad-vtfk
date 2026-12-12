@@ -25,18 +25,26 @@ function renderAt(token: string) {
 }
 
 describe('Новий пароль за посиланням', () => {
-  it('наявний логін показано без змін; пароль від 12 символів', async () => {
+  it('наявний логін показано без змін; пароль від 8 символів з літерою, цифрою й символом', async () => {
     const user = userEvent.setup();
     renderAt(await linkFor(null, 'krentsin'));
     expect(await screen.findByText(/М\. Д\. Кренцін/)).toBeInTheDocument();
     expect(screen.getByLabelText(/^Логін/)).toHaveValue('krentsin');
     expect(screen.getByLabelText(/^Логін/)).toHaveAttribute('readonly');
-    expect(screen.getByText('щонайменше 12 символів')).toBeInTheDocument();
+    expect(screen.getByText('щонайменше 8 символів')).toBeInTheDocument();
+    expect(screen.getByText('хоча б один символ, наприклад - ! _ або №')).toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/^Пароль/), 'short-1');
     await user.type(screen.getByLabelText(/Повторіть пароль/), 'short-1');
     await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
-    expect(await screen.findByText('Щонайменше 12 символів')).toBeInTheDocument();
+    expect(await screen.findByText('Щонайменше 8 символів')).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText(/^Пароль/));
+    await user.clear(screen.getByLabelText(/Повторіть пароль/));
+    await user.type(screen.getByLabelText(/^Пароль/), 'Kvitucha2026');
+    await user.type(screen.getByLabelText(/Повторіть пароль/), 'Kvitucha2026');
+    await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
+    expect(await screen.findByText('Додайте хоча б один символ, наприклад - ! _ або №')).toBeInTheDocument();
 
     await user.clear(screen.getByLabelText(/^Пароль/));
     await user.clear(screen.getByLabelText(/Повторіть пароль/));

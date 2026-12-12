@@ -69,11 +69,8 @@ public class ProgramStructureExtractor {
 
     public Extraction extract(ProgramDocument document, Issues issues) {
         String raw = disciplineTitle(document.paragraphs());
+        // назви немає — про це скаже один рядок DISCIPLINE (ProgramImportHandler), а не HOURS тут і ERROR там
         String name = raw == null ? null : sentenceCase(raw);
-        if (name == null) {
-            issues.warn(RowType.HOURS, null, "титульна сторінка",
-                    "Не знайдено назви дисципліни на титульній сторінці — зіставте дисципліну вручну.");
-        }
         String allText = TextNormalizer.key(document.fullText());
         Double hoursPerWeek = firstDecimal(WEEKLY, allText);
         Double credits = firstDecimal(CREDITS, allText);

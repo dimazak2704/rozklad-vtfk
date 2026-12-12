@@ -4,7 +4,6 @@ import { useReturnFocus } from './returnFocus';
 import { useState, type ReactNode } from 'react';
 import { errorMessage } from '@/api/errors';
 import { cn } from '@/lib/cn';
-import { useConfirmStore } from '@/stores/confirm';
 import { Button } from './Button';
 
 export interface ConfirmDialogProps {
@@ -118,31 +117,5 @@ export function ConfirmDialog({
         </div>
       </AlertDialog.Portal>
     </AlertDialog.Root>
-  );
-}
-
-/** Хост для імперативного `confirm()` зі stores/confirm. Один на застосунок. */
-export function ConfirmDialogHost() {
-  const current = useConfirmStore((state) => state.current);
-  const settle = useConfirmStore((state) => state.settle);
-  if (!current) return null;
-  return (
-    <ConfirmDialog
-      key={current.id}
-      open
-      onOpenChange={(open) => {
-        if (!open) settle(false);
-      }}
-      title={current.title}
-      description={current.description}
-      objectName={current.objectName}
-      confirmLabel={current.confirmLabel}
-      cancelLabel={current.cancelLabel}
-      tone={current.tone}
-      onConfirm={async () => {
-        await current.onConfirm?.();
-        settle(true);
-      }}
-    />
   );
 }

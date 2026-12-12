@@ -1,14 +1,18 @@
 [(${mail.title})]
 
-[# th:if="${mail.greeting != null}"][(${mail.greeting})]
+[# th:if="${mail.lead != null}"][(${mail.lead})]
 [/]
-[# th:each="paragraph : ${mail.intro}"][(${paragraph})]
+[# th:if="${mail.ticket != null}"][# th:if="${mail.ticket.numeral != null}"][(${mail.ticket.numeral})] пара · [/][(${mail.ticket.headline})]
+[# th:if="${mail.ticket.subline != null}"][(${mail.ticket.subline})]
+[/][# th:each="fact : ${mail.ticket.facts}"][(${fact.label})]: [(${fact.value})][# th:if="${fact.changed}"] (змінено)[/]
+[/][# th:if="${mail.ticket.obsolete}"](більше не актуально)
 [/]
-[# th:each="detail : ${mail.details}"][(${detail.label})]: [(${detail.value})]
-[/][# th:if="${mail.obsolete}"](більше не актуально)
+[/][# th:if="${mail.callout != null}"][(${mail.callout})]
+
+[/][# th:each="stat : ${mail.stats}"][(${stat.label})]: [(${stat.value})]
 [/]
-[# th:if="${mail.itemsTitle != null and not #lists.isEmpty(mail.items)}"][(${mail.itemsTitle})]
-[/][# th:each="item : ${mail.items}"]• [(${item})]
+[# th:if="${mail.rowsTitle != null and not #lists.isEmpty(mail.rows)}"][(${mail.rowsTitle})]:
+[/][# th:each="row : ${mail.rows}"]• [(${row.text})][# th:if="${row.value != null}"] — [(${row.value})][/]
 [/]
 [# th:each="paragraph : ${mail.outro}"][(${paragraph})]
 [/]
@@ -16,5 +20,6 @@
 [/][# th:each="link : ${mail.links}"][(${link.label})]: [(${link.url})]
 [/]
 --
-Цей лист надіслала система «Розклад ВТФК» автоматично.
-Налаштувати листи: [(${mail.settingsUrl})]
+[(${mail.footer})]
+Які листи приходять, можна змінити в налаштуваннях: [(${mail.settingsUrl})]
+Розклад ВТФК, Вінницький технічний фаховий коледж

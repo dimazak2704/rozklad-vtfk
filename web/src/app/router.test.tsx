@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
-import { AuthContext, type AuthContextProps } from 'react-oidc-context';
+import type { AuthContextProps } from 'react-oidc-context';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { AuthStateContext } from '@/auth/auth-state';
 import { TooltipProvider } from '@/components/ui/Tooltip';
-import { routeTree } from './router';
+import { routeTree, whenRouterReady } from './router';
 
 /** Access-токен з пласким полем `roles`, як його видає сервіс входу (підпис інтерфейс не перевіряє). */
 function accessToken(roles: string[]): string {
@@ -31,11 +32,11 @@ function renderAs(roles: string[], path: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <AuthContext.Provider value={auth}>
+      <AuthStateContext.Provider value={{ auth, loading: false, error: null }}>
         <TooltipProvider>
           <RouterProvider router={router} />
         </TooltipProvider>
-      </AuthContext.Provider>
+      </AuthStateContext.Provider>
     </QueryClientProvider>,
   );
   return router;
@@ -54,5 +55,63 @@ describe('кабінет студента в справжньому роутер
     renderAs(['TEACHER'], '/s/grades');
     expect(await screen.findByRole('heading', { level: 1, name: 'Цей розділ для студентів' }, { timeout: 10_000 })).toBeInTheDocument();
     expect(document.title).toBe('Немає доступу — Розклад ВТФК');
+  });
+});
+
+/** Лінивий маршрут, код якого «приходить», коли тест викличе `load()`. */
+function lazyPage() {
+  let load: () => void = () => undefined;
+  const loaded = new Promise<void>((resolve) => {
+    load = resolve;
+  });
+  const router = createMemoryRouter([
+    {
+      path: '/',
+      lazy: async () => {
+        await loaded;
+        return { Component: () => null };
+      },
+    },
+  ]);
+  return { router, load };
+}
+
+describe('whenRouterReady', () => {
+  it('чекає, доки завантажиться код першої сторінки', async () => {
+    const { router, load } = lazyPage();
+    let ready = false;
+    const waiting = whenRouterReady(router).then(() => {
+      ready = true;
+    });
+
+    await Promise.resolve();
+    expect(ready).toBe(false);
+
+    load();
+    await waiting;
+    expect(router.state.initialized).toBe(true);
+    router.dispose();
+  });
+
+  it('роутер уже готовий — не чекає', async () => {
+    const router = createMemoryRouter([{ path: '/', Component: () => null }]);
+
+    await expect(whenRouterReady(router)).resolves.toBeUndefined();
+    router.dispose();
+  });
+
+  it('код сторінки не завантажився — однаково рендеримо: помилку покаже сторінка помилки маршруту', async () => {
+    const router = createMemoryRouter([
+      {
+        path: '/',
+        lazy: () => Promise.reject(new Error('chunk failed')),
+      },
+    ]);
+
+    await whenRouterReady(router);
+
+    expect(router.state.initialized).toBe(true);
+    expect(router.state.errors).not.toBeNull();
+    router.dispose();
   });
 });

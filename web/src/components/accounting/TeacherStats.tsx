@@ -7,7 +7,7 @@ import { paths } from '@/app/routes';
 import { useTeacherLabel } from '@/components/admin-daily/useTeacherLabel';
 import { Button, DataTable, EmptyState, IconButton, Panel, Tooltip, type DataTableColumn } from '@/components/ui';
 import { openScheduleHint } from '@/lib/labels';
-import { monthLabel, shiftMonth } from './model';
+import { monthLabel, shiftMonth, teacherStatsCaption } from './model';
 
 interface TeacherStatsProps {
   month: string;
@@ -92,7 +92,8 @@ export function TeacherStats({ month, onMonthChange, currentMonth }: TeacherStat
           onClick={() => onMonthChange(shiftMonth(month, 1))}
           disabled={month >= currentMonth}
         />
-        <p className="text-caption text-muted sm:ms-auto">За опублікованими розпорядженнями</p>
+        {/* як рахує core (DOMAIN §9): підтверджені й застосовані зміни місяця, тож і ті, що ще без розпорядження */}
+        <p className="text-caption text-muted sm:ms-auto">Усі підтверджені заміни місяця, зокрема ще без розпорядження</p>
       </div>
       <Panel flush>
         <DataTable
@@ -104,6 +105,15 @@ export function TeacherStats({ month, onMonthChange, currentMonth }: TeacherStat
           error={stats.error}
           onRetry={() => void stats.refetch()}
           defaultSort={{ columnId: 'substitutions', direction: 'desc' }}
+          // на телефоні — список: імʼя й одне речення замість трьох стовпців зі смугою
+          mobileRow={(s) => ({
+            title: (
+              <Link to={paths.teacher(s.teacher.id)} className="rounded-tag focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
+                {name(s.teacher)}
+              </Link>
+            ),
+            caption: teacherStatsCaption(s),
+          })}
           empty={
             <EmptyState
               size="sm"

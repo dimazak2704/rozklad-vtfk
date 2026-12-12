@@ -3,7 +3,19 @@
  * варіанти для пари у формі рекомендатора v2 (без балів). Чисті функції над станом (World) — їх
  * використовують і обробники, і демо-сід, і тести.
  */
-import type { AbsenceDto, ChangeKind, DeclinedDto, IsoDate, LessonView, OptionBand, OptionDto, Uuid } from '@/api/types';
+import type {
+  AbsenceDto,
+  ChangeKind,
+  DeclinedDto,
+  DisciplineRef,
+  IsoDate,
+  LessonView,
+  NotOfferedReason,
+  OptionBand,
+  OptionDto,
+  TeacherRelation,
+  Uuid,
+} from '@/api/types';
 import { compareIsoDates, todayInKyiv } from '@/lib/date';
 import { TEMPLATE_LESSONS } from '../../fixtures';
 import { studyDaysBetween, templateLessons } from './lessons';
@@ -192,14 +204,31 @@ export function declinedFor(world: World, lessonId: Uuid): DeclinedDto[] {
   return declined.sort((a, b) => a.at.localeCompare(b.at));
 }
 
-/** «Сьогодні пар немає» / «Сьогодні має 2, 4 пари»; закрите вікно — окремою причиною. */
+/** Порядковий номер пари в знахідному відмінку, як у core (TeacherDayText): «1-шу», «2-гу», «3-тю», «7-му». */
+function pairAccusative(pair: number): string {
+  const ending: Record<number, string> = { 1: 'шу', 2: 'гу', 3: 'тю', 7: 'му', 8: 'му' };
+  return `${pair}-${ending[pair] ?? 'ту'}`;
+}
+
+/**
+ * Пари викладача в цей день словами, як core: «Сьогодні пар немає», «Цього дня має 2-гу пару»,
+ * «Сьогодні має 2, 4 і 8 пари»; «Сьогодні» — лише коли дата сьогоднішня.
+ */
+export function teacherDayText(pairs: readonly number[], date: IsoDate, today: IsoDate = todayInKyiv()): string {
+  const when = date === today ? 'Сьогодні' : 'Цього дня';
+  if (pairs.length === 0) return `${when} пар немає`;
+  if (pairs.length === 1) return `${when} має ${pairAccusative(pairs[0]!)} пару`;
+  return `${when} має ${pairs.slice(0, -1).join(', ')} і ${pairs.at(-1)} пари`;
+}
+
+/** Пари викладача цього дня (крім цієї) словами; закрите вікно — окремою причиною. */
 function dayShape(world: World, teacherId: Uuid, date: IsoDate, pair: number): string[] {
-  const pairs = [...teacherSlots(world, teacherId, date).keys()].sort((a, b) => a - b);
-  if (pairs.length === 0) return ['Сьогодні пар немає'];
+  const pairs = [...teacherSlots(world, teacherId, date).keys()].filter((p) => p !== pair).sort((a, b) => a - b);
+  if (pairs.length === 0) return [teacherDayText(pairs, date)];
   const before = pairs.filter((p) => p < pair).at(-1);
   const after = pairs.find((p) => p > pair);
   const reasons = before !== undefined && after !== undefined ? ['Закриває вікно в розкладі викладача'] : [];
-  reasons.push(`Сьогодні має ${pairs.join(', ')} ${pairs.length === 1 ? 'пару' : 'пари'}`);
+  reasons.push(teacherDayText(pairs, date));
   return reasons;
 }
 
@@ -348,4 +377,63 @@ export function optionsFor(world: World, date: IsoDate, lesson: LessonView, toda
     recommended: index === 0 && clearlyBest,
   }));
   return { options, declined, past };
+}
+
+// ───────────────────────── Ручне «Інший викладач…» ─────────────────────────
+
+export interface MockRelation {
+  relation: TeacherRelation;
+  groupDisciplines: DisciplineRef[];
+  /** Чому вільного викладача групи немає серед варіантів (як TeacherAvailability core, без годин). */
+  notOffered: NotOfferedReason | null;
+  /** Ті з `groupDisciplines` (крім дисципліни пари), що тримають правило когорти. */
+  cohortDisciplineIds: Uuid[];
+}
+
+/**
+ * Звʼязок кожного викладача з парою за шаблоном розкладу (у мока він замість навантаження), як
+ * `TeacherAvailability.relations` core: GROUP — веде цій групі (для пари підгрупи — цій підгрупі чи всій групі),
+ * SAME_DISCIPLINE — веде дисципліну пари деінде, OTHER — решта. Поділ на підгрупи — `subgroup > 0` у шаблоні.
+ */
+export function teacherRelations(lesson: LessonView): (teacherId: Uuid) => MockRelation {
+  const cohort = lesson.subgroup;
+  const taught = new Map<Uuid, Map<Uuid, DisciplineRef>>();
+  const offerable = new Map<Uuid, Set<Uuid>>();
+  const sameDiscipline = new Set<Uuid>();
+  for (const template of TEMPLATE_LESSONS) {
+    const teacher = template.teacher?.id;
+    if (!teacher) continue;
+    if (template.discipline.id === lesson.discipline.id) sameDiscipline.add(teacher);
+    const ofCohort = cohort === 0 || template.subgroup === 0 || template.subgroup === cohort;
+    if (template.group.id !== lesson.group.id || !ofCohort) continue;
+    const own = taught.get(teacher) ?? new Map<Uuid, DisciplineRef>();
+    own.set(template.discipline.id, template.discipline);
+    taught.set(teacher, own);
+    const rankable = cohort === 0 ? template.subgroup === 0 : template.subgroup > 0;
+    if (rankable && template.discipline.id !== lesson.discipline.id) {
+      offerable.set(teacher, (offerable.get(teacher) ?? new Set<Uuid>()).add(template.discipline.id));
+    }
+  }
+  return (teacherId) => {
+    const own = taught.get(teacherId);
+    if (!own) {
+      return { relation: sameDiscipline.has(teacherId) ? 'SAME_DISCIPLINE' : 'OTHER', groupDisciplines: [], notOffered: null, cohortDisciplineIds: [] };
+    }
+    const ids = [...own.keys()];
+    const fits = offerable.get(teacherId) ?? new Set<Uuid>();
+    const groupDisciplines = [...own.values()].sort((a, b) => UK.compare(a.shortName, b.shortName));
+    const notOffered: NotOfferedReason | null = fits.size > 0
+      ? null
+      : ids.every((id) => id === lesson.discipline.id)
+        ? 'ONLY_THIS_DISCIPLINE'
+        : cohort === 0
+          ? 'SUBGROUPS_ONLY'
+          : 'WHOLE_GROUP_ONLY';
+    return {
+      relation: 'GROUP',
+      groupDisciplines,
+      notOffered,
+      cohortDisciplineIds: groupDisciplines.filter((discipline) => fits.has(discipline.id)).map((discipline) => discipline.id),
+    };
+  };
 }

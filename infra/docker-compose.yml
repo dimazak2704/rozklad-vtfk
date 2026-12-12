@@ -75,7 +75,7 @@ services:
       start_period: 20s
 
   redis:
-    image: redis:8.10-alpine
+    image: redis:8.12-alpine
     profiles: [infra, app]
     restart: unless-stopped
     ports:
@@ -91,7 +91,7 @@ services:
   # Перехоплювач листів для стенду: notification надсилає сюди всі листи, справжнім адресатам нічого не йде.
   # Вебінтерфейс http://127.0.0.1:8025. Без depends_on: недоступний SMTP лише затримує листи (вони чекають у таблиці)
   mailpit:
-    image: axllent/mailpit:v1.33.1
+    image: axllent/mailpit:v1.34.1
     profiles: [infra, app]
     restart: unless-stopped
     environment:
@@ -140,10 +140,11 @@ services:
       IMPORTER_CLIENT_SECRET: ${IMPORTER_CLIENT_SECRET:-dev-importer-secret}
       CORE_AUTH_CLIENT_SECRET: ${CORE_AUTH_CLIENT_SECRET:-dev-core-auth-secret}
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
-      # X-Forwarded-* приймаються лише від контейнерів (nginx web; у prod за ним Caddy): діапазон ip_range мережі
-      # default нижче. Шлюз мережі (172.29.0.1), через який приходять з'єднання на опубліковані порти, у нього
-      # не входить, тож клієнт з хоста не підставить собі IP для блокування входу
-      AUTH_TRUSTED_PROXIES: ${ROZKLAD_IP_RANGE:-172.29.1.0/24}
+      # X-Forwarded-* приймаються лише від nginx контейнера web (єдиний проксі перед auth; у prod і на стенді
+      # --lan перед ним Caddy): його фіксована адреса нижче (web.networks), поза ip_range інших контейнерів.
+      # Ні інший контейнер, ні шлюз мережі (172.29.0.1, з'єднання на опубліковані порти) не підставлять собі IP
+      # для блокування входу. ROZKLAD_WEB_IP — та сама адреса в мережі іншого проєкту (diploma: 172.30.2.2)
+      AUTH_TRUSTED_PROXIES: ${ROZKLAD_WEB_IP:-172.29.2.2}/32
       JAVA_TOOL_OPTIONS: -Xmx${AUTH_HEAP:-256m}
       # diploma (pre-declared, no value = not set in the container): signs avatar URLs, same key as core
       AVATAR_URL_KEY:
@@ -175,6 +176,8 @@ services:
       # тому значення з оболонки підставляє інтерполяція (${VAR:-dev})
       AUTH_INTERNAL_URL: http://auth:8085/auth/internal
       CORE_AUTH_CLIENT_SECRET: ${CORE_AUTH_CLIENT_SECRET:-dev-core-auth-secret}
+      # чи працює Telegram-бот (features.telegram у /api/public/meta); dev-stack.sh up --telegram вмикає
+      TELEGRAM_ENABLED: ${TELEGRAM_ENABLED:-false}
       # -Xmx у JAVA_TOOL_OPTIONS перекриває -XX:MaxRAMPercentage=75 з ENTRYPOINT образу
       # «машина часу» стенду (StandClock): scripts/dev-stack.sh up --time 2026-11-20T10:00; порожньо — реальний час
       ROZKLAD_STAND_TIME: ${ROZKLAD_STAND_TIME:-}
@@ -193,8 +196,6 @@ services:
       postgres:
         condition: service_healthy
       rabbitmq:
-        condition: service_healthy
-      redis:
         condition: service_healthy
       auth:
         condition: service_started
@@ -251,8 +252,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
       core:
         condition: service_started
     healthcheck:
@@ -275,6 +274,8 @@ services:
       IMPORTER_URL: http://importer:8083
       PUBLIC_WEB_URL: http://localhost:8088
       NOTIFICATION_CLIENT_SECRET: ${NOTIFICATION_CLIENT_SECRET:-dev-notification-secret}
+      # бот вимкнено (курсова: лише листи); scripts/dev-stack.sh up --telegram вмикає його токеном з ../.env
+      TELEGRAM_ENABLED: ${TELEGRAM_ENABLED:-false}
       # листи — лише в Mailpit стенду: environment перекриває ../.env, тож справжній MAIL_* розробника сюди не дійде
       MAIL_HOST: mailpit
       MAIL_PORT: "1025"
@@ -287,6 +288,8 @@ services:
       # демо-акаунти стенду мають адреси @rozklad.local (services/auth application.yml): на стенді вони підтверджені
       MAIL_TRUSTED_DOMAINS: "vtc.vn.ua,rozklad.local"
       MAIL_ALLOW_REAL_SMTP: "false"
+      # Mailpit ловить усе: список адрес з ../.env тут не діє (він для up --real-mail, infra/docker-compose.real-mail.yml)
+      MAIL_RECIPIENT_ALLOWLIST: ""
       # «машина часу» стенду (StandClock): scripts/dev-stack.sh up --time 2026-11-20T10:00; порожньо — реальний час
       ROZKLAD_STAND_TIME: ${ROZKLAD_STAND_TIME:-}
       ROZKLAD_STAND_TIME_ANCHOR: ${ROZKLAD_STAND_TIME_ANCHOR:-}
@@ -316,6 +319,10 @@ services:
     environment:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      # ключ лімітів — sub дійсного токена (перевіряє підпис, iss і aud), інакше IP клієнта
+      AUTH_ISSUER: http://localhost:8088/auth
+      AUTH_JWKS_URI: http://auth:8085/auth/oauth2/jwks
+      AUTH_AUDIENCE: rozklad-api
       CORE_URL: http://core:8081
       SCHEDULER_URL: http://scheduler:8082
       IMPORTER_URL: http://importer:8083
@@ -324,8 +331,9 @@ services:
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
       JAVA_TOOL_OPTIONS: -Xmx${GATEWAY_HEAP:-256m}
     mem_limit: ${GATEWAY_MEM_LIMIT:-512m}
+    # host port: ROZKLAD_GATEWAY_HOST_PORT when 8080 is taken on the host (container port stays 8080)
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${ROZKLAD_GATEWAY_HOST_PORT:-8080}:8080"
     depends_on:
       redis:
         condition: service_healthy
@@ -336,7 +344,7 @@ services:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
 
   web:
-    # Dockerfile пише агент web/: nginx віддає SPA; порт у контейнері — WEB_CONTAINER_PORT (типово 80)
+    # Dockerfile пише агент web/: nginx віддає SPA; порт у контейнері — WEB_CONTAINER_PORT (типово 8080, nginx без root)
     profiles: [app]
     restart: unless-stopped
     build: ../web
@@ -345,16 +353,22 @@ services:
     # Лише 127.0.0.1; WEB_BIND_ADDRESS=0.0.0.0 свідомо відкриває сайт у локальну мережу (вхід там не працює:
     # видавець — http://localhost:8088/auth). Телефон із входом: scripts/dev-stack.sh up --lan (docker-compose.lan.yml)
     ports:
-      - "${WEB_BIND_ADDRESS:-127.0.0.1}:8088:${WEB_CONTAINER_PORT:-80}"
+      - "${WEB_BIND_ADDRESS:-127.0.0.1}:8088:${WEB_CONTAINER_PORT:-8080}"
+    # фіксована адреса поза ip_range: лише їй auth вірить X-Forwarded-* (AUTH_TRUSTED_PROXIES)
+    networks:
+      default:
+        ipv4_address: ${ROZKLAD_WEB_IP:-172.29.2.2}
     depends_on:
       gateway:
         condition: service_started
       auth:
         condition: service_started
 
-# Фіксована мережа: контейнери отримують адреси лише з ip_range, а шлюз лишається поза ним
-# (AUTH_TRUSTED_PROXIES сервісу auth довіряє саме ip_range). Another project needs its own /16: Docker refuses
-# a second network with an overlapping pool, and a stopped stack keeps its network (diploma: 172.30.0.0/16).
+# Фіксована мережа: контейнери отримують адреси лише з ip_range, а шлюз лишається поза ним (nginx web вірить
+# X-Forwarded-For від ip_range, тобто від Caddy). Сам web має фіксовану адресу 172.29.2.2 поза ip_range: її
+# не займе інший контейнер, і лише їй вірить auth (AUTH_TRUSTED_PROXIES). Another project needs its own /16
+# and web address: Docker refuses a second network with an overlapping pool, and a stopped stack keeps its
+# network (diploma: 172.30.0.0/16, web 172.30.2.2).
 networks:
   default:
     ipam:
