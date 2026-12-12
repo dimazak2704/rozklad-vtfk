@@ -1,0 +1,7 @@
+# Security matrix rows of lane 1-7a (rating formula and coefficients; ROADMAP §5.3, SecurityMatrixIT).
+# Cells: 401 | 403 | pass (the security chain lets the request through).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/admin/rating/scheme,401,403,403,pass,403,403
+PUT,/api/admin/rating/scheme,401,403,403,pass,403,403
+GET,/api/admin/rating/coefficients,401,403,403,pass,403,403
+PUT,/api/admin/rating/coefficients,401,403,403,pass,403,403
