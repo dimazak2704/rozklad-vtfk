@@ -50,6 +50,7 @@ export function GridViewBar({ query, onQueryChange, matches, current, onStep, on
           onKeyDown={onKeyDown}
           iconStart={<Search aria-hidden="true" className="size-4" />}
           wrapperClassName="w-48"
+          className="[&::-webkit-search-cancel-button]:appearance-none"
           enterKeyHint="search"
           autoComplete="off"
           spellCheck={false}
