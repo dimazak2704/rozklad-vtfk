@@ -115,7 +115,9 @@ type SourceColumn = Pick<GradebookColumnDto, 'id' | 'kind' | 'state' | 'date' | 
 
 /** Чому стовпець не джерело КП; null — джерело. Порядок перевірок — як у core. */
 export function exclusionOf(rules: Pick<ControlPeriodRules, 'mode' | 'includeKinds' | 'marked'>, bounds: PeriodBounds, column: SourceColumn): ControlPeriodExclusion | null {
-  if (column.kind === 'CONTROL_PERIOD') return 'CONTROL_PERIOD';
+  // підсумкова семестру рахується сама, як і КП; екзамен — не оцінка періоду (lane 3-1a)
+  if (column.kind === 'CONTROL_PERIOD' || column.kind === 'SEMESTER_FINAL') return 'CONTROL_PERIOD';
+  if (column.kind === 'EXAM') return 'KIND_EXCLUDED';
   if (column.state === 'HIDDEN') return 'HIDDEN';
   const ticked = rules.marked.find((item) => item.columnId === column.id)?.included;
   if (rules.mode === 'EXPLICIT') return ticked === true ? null : 'NOT_TICKED';

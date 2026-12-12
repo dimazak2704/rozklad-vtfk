@@ -11,9 +11,13 @@ import { Checkbox, Field, Input, Select } from '@/components/ui';
 import { isIsoDate } from '@/lib/date';
 import { COLUMN_KIND_LABEL } from './grid-model';
 
-/** Власні стовпці кроку W4; контрольний період (КП) — фаза 1b зі своїм діалогом. */
-const CUSTOM_COLUMN_KINDS = ['MODULE', 'CONTROL', 'LAB', 'COURSE_PROJECT', 'OTHER'] as const;
+/**
+ * Власні стовпці кроку W4 і стовпець екзамену (його бере формула «Семестр і екзамен», 3-1b); КП і підсумкову
+ * семестру створює core сам.
+ */
+const CUSTOM_COLUMN_KINDS = ['MODULE', 'CONTROL', 'LAB', 'COURSE_PROJECT', 'EXAM', 'OTHER'] as const;
 type CustomKind = (typeof CUSTOM_COLUMN_KINDS)[number];
+const isCustomKind = (kind: string): kind is CustomKind => (CUSTOM_COLUMN_KINDS as readonly string[]).includes(kind);
 
 const schema = z.object({
   kind: z.enum(CUSTOM_COLUMN_KINDS, { error: 'Оберіть вид стовпця' }),
@@ -49,7 +53,7 @@ export function ColumnDialog({ gradebook, column, defaultDate, reason = null, op
   const form = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: {
-      kind: (column && column.kind !== 'LESSON' && column.kind !== 'CONTROL_PERIOD' ? column.kind : 'MODULE'),
+      kind: column && isCustomKind(column.kind) ? column.kind : 'MODULE',
       title: column?.title ?? '',
       shortTitle: column?.shortTitle ?? '',
       date: column?.date ?? defaultDate,

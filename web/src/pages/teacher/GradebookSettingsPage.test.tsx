@@ -15,7 +15,7 @@ function renderSettings() {
   );
 }
 
-describe('«Мої позначки й мітки»', () => {
+describe('«Налаштування журналу»: позначки й мітки', () => {
   it('позначки й мітки коледжу — лише для читання, мої — з діями', async () => {
     renderSettings();
     const marks = await screen.findByRole('list', { name: 'Позначки' }, { timeout: 5000 });

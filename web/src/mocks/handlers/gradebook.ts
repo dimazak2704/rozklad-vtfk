@@ -44,6 +44,7 @@ import type {
   GradebookEntryDto,
   GradebookEntryOp,
   GradebookEntryOpResult,
+  GradebookEntryWarning,
   GradebookEntrySnapshot,
   GradebookEntrySource,
   GradebookLabelDto,
@@ -78,6 +79,7 @@ import {
   type ControlPeriodRules,
 } from '@/components/gradebook/control-period';
 import { emitServerEvent } from '../events';
+import { isGradebookClosed } from '../finals-state';
 import { addDays, compareIsoDates, isIsoDate, kyivClock, timeToMinutes } from '@/lib/date';
 import { ACTIVE_SEMESTER, bellSlots, findGroup, groupNamed, lessonsOn, teacherNamed, teacherRef, TEMPLATE_LESSONS } from '../fixtures';
 import { mockId } from '../ids';
@@ -496,6 +498,9 @@ export function defaultControlPeriodRules(): ControlPeriodRules {
 /** Причина демо-ручного значення КП (синтетична). */
 export const DEMO_OVERRIDE_REASON = 'Перездав модуль після хвороби';
 
+/** Причина демо-значень КП студента з прикладом підсумкової (синтетична). */
+export const DEMO_FINAL_REASON = 'За підсумковою контрольною роботою';
+
 const DEMO_TOPICS = [
   'Вступ. Мета й зміст курсу',
   'Життєвий цикл програмного забезпечення',
@@ -586,6 +591,26 @@ function seedEntries(gradebook: StoredGradebook, demo: GradebookTemplate['demo']
       updatedAt: at(kp1.date),
       updatedBy: teacherName,
     });
+  }
+  // підсумкова демо (3-1b): другий студент — КП1 4 і КП2 5, тож «5 = КП1 4 ×0,5 + КП2 5 ×0,5 = 4,5 → 5»
+  const kp2 = [...gradebook.columns.values()].find((c) => c.kind === 'CONTROL_PERIOD' && c.shortTitle === 'КП2');
+  const secondMember = members[1];
+  if (demo === 'main' && kp1 && kp2 && secondMember) {
+    for (const [column, grade] of [[kp1, 4], [kp2, 5]] as const) {
+      gradebook.entries.set(key(column.id, secondMember.student.id), {
+        id: mockId('gradebook-entry', key(column.id, secondMember.student.id)),
+        columnId: column.id,
+        studentId: secondMember.student.id,
+        grade,
+        markId: null,
+        comment: null,
+        labelId: null,
+        overrideReason: DEMO_FINAL_REASON,
+        version: 0,
+        updatedAt: at(DEMO.gradedUntil),
+        updatedBy: teacherName,
+      });
+    }
   }
   if (demo === 'main') {
     const held = [...gradebook.columns.values()]
@@ -813,8 +838,11 @@ function detail(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGra
   const counts = new Map<Uuid, number>();
   for (const entry of entries) counts.set(entry.columnId, (counts.get(entry.columnId) ?? 0) + 1);
   const studentIds = new Set(groupMembers(gradebook.group.id, ACTIVE_SEMESTER.startsOn, ACTIVE_SEMESTER.endsOn).map((m) => m.student.id));
+  const closed = isGradebookClosed(gradebook.id);
   const columnDtos: GradebookColumnDto[] = columns.map((column) => {
-    const reason = readOnlyReason(column, role, viewer, now, own);
+    const base = readOnlyReason(column, role, viewer, now, own);
+    // закрита відомість (3-1a, `CellRules`): після ролі читача — замок на кожній клітинці
+    const reason = base === 'READ_ONLY_ROLE' || !closed ? base : 'FINALS_LOCKED';
     return { ...column, writable: reason === null, readOnlyReason: reason, entryCount: counts.get(column.id) ?? 0 };
   });
   const students = gradebookStudents(gradebook);
@@ -954,6 +982,48 @@ function derivedOf(gradebook: StoredGradebook, columns: readonly GradebookColumn
   return result;
 }
 
+// ───────────────────────── Для підсумкових (handlers/finals.ts) ─────────────────────────
+
+/** Те, що мок підсумкових бере з журналу: роль читача, студенти, значення КП і екзамену, пари попереду. */
+export interface MockFinalsInput {
+  gradebookId: Uuid;
+  scale: GradeScale;
+  role: GradebookRole;
+  actor: string;
+  revision: number;
+  /** Журнал за весь семестр, як його читає власник: з нього підсумкові беруть КП, іспит і середній бал. */
+  book: GradebookDto;
+  /** Пари за розкладом (не скасовані): дата й чи вже почалася — для чек-листа закриття. */
+  lessons: Array<{ columnId: Uuid; started: boolean }>;
+}
+
+export function mockFinalsInput(id: Uuid): MockFinalsInput {
+  const { gradebook, role, viewer } = access(id);
+  const now = mockNow();
+  const lessons = [...gradebook.columns.values()]
+    .filter((c) => c.kind === 'LESSON' && c.state === 'ACTIVE')
+    .map((c) => ({ columnId: c.id, started: pairStarted(c, now) }));
+  return {
+    gradebookId: gradebook.id,
+    scale: gradebook.gradeScale,
+    role,
+    actor: actorOf(viewer),
+    revision: gradebook.revision,
+    book: detail(gradebook, role, viewer),
+    lessons,
+  };
+}
+
+/** Закриття чи відкриття відомості: нова ревізія, запис в аудиті й `journal.changed` усім відкритим вкладкам. */
+export function mockFinalsChanged(id: Uuid, before: Record<string, unknown> | null, after: Record<string, unknown> | null, reason: string | null): number {
+  const gradebook = state().gradebooks.get(id);
+  if (!gradebook) throw notFound(`Журнал з id ${id} не знайдено.`);
+  bump(gradebook);
+  configAudit(gradebook, viewerStore.get(), null, before, after, reason);
+  emitServerEvent('journal.changed', { gradebookId: gradebook.id, revision: gradebook.revision });
+  return gradebook.revision;
+}
+
 /** Стовпець КП з доступом читача (не КП — 404; чужий журнал без перегляду — як читання журналу). */
 function controlPeriodOf(columnId: string): { gradebook: StoredGradebook; column: StoredColumn; kp: StoredControlPeriod; role: GradebookRole; viewer: MockGradebookViewer } {
   const { gradebook: found, column } = findColumnAnywhere(columnId);
@@ -1048,6 +1118,7 @@ const OVERRIDE_REASON_MAX = 300;
 function saveComputation(columnId: string, body: ControlPeriodComputationRequest): Response {
   const { gradebook, column, kp, role, viewer } = controlPeriodOf(columnId);
   if (role !== 'OWNER' && role !== 'ADMIN') return notOwner('Налаштування КП змінює власник журналу.');
+  requireOpen(gradebook);
   if (kp.detached) {
     return problem({ status: 422, slug: 'business-rule', code: 'COLUMN_ORPHANED', detail: 'Періоду цього КП уже немає в календарі: стовпець лише для перегляду.' });
   }
@@ -1333,6 +1404,7 @@ function runBatch(id: Uuid, body: GradebookEntryBatchRequest): Response {
   validateBatch(body, role);
   if (role === 'CURATOR') return notOwner('Куратор переглядає журнал, але не вносить оцінок.');
   if (role === 'VIEWER') return notOwner('Журнал іншої дисципліни можна лише переглядати.');
+  requireOpen(gradebook);
   const now = mockNow();
   const ctx: BatchContext = {
     gradebook,
@@ -1391,7 +1463,26 @@ function runBatch(id: Uuid, body: GradebookEntryBatchRequest): Response {
       });
     }
   }
-  return HttpResponse.json({ revision: gradebook.revision, results });
+  return HttpResponse.json({ revision: gradebook.revision, results, warnings: batchWarnings(body.ops, results, now) });
+}
+
+/**
+ * Підказки до записаного (J-13): оцінка студентові, який зараз в академвідпустці (запис дозволено — він був у групі
+ * на дату пари, — але варто перевірити).
+ */
+function batchWarnings(ops: readonly GradebookEntryOp[], results: readonly GradebookEntryOpResult[], now: Date): GradebookEntryWarning[] {
+  const applied = new Set(results.filter((r) => r.status === 'APPLIED').map((r) => r.opId));
+  const today = kyivClock(now).date;
+  return ops
+    .filter((op) => applied.has(op.opId) && op.grade != null && studentStatus(op.studentId, today) === 'ACADEMIC_LEAVE')
+    .map((op) => ({
+      opId: op.opId,
+      columnId: op.columnId,
+      studentId: op.studentId,
+      code: 'STUDENT_ON_LEAVE',
+      detail: 'Студент зараз в академвідпустці: перевірте, чи оцінка за цю дату.',
+      suggestion: null,
+    }));
 }
 
 function teacherRefById(id: Uuid): TeacherRef | undefined {
@@ -1404,7 +1495,7 @@ function teacherRefById(id: Uuid): TeacherRef | undefined {
 
 // ───────────────────────── Власні стовпці ─────────────────────────
 
-const CUSTOM_KINDS: readonly GradebookColumnKind[] = ['CONTROL_PERIOD', 'MODULE', 'CONTROL', 'LAB', 'COURSE_PROJECT', 'OTHER'];
+const CUSTOM_KINDS: readonly GradebookColumnKind[] = ['CONTROL_PERIOD', 'MODULE', 'CONTROL', 'LAB', 'COURSE_PROJECT', 'EXAM', 'OTHER'];
 
 function requireEditor(role: GradebookRole): void {
   if (role !== 'OWNER' && role !== 'ADMIN') throw notOwner('Стовпці журналу змінює лише його власник.');
@@ -1506,6 +1597,18 @@ function validateColumn(gradebook: StoredGradebook, body: GradebookColumnRequest
     errors.push({ field: 'labelId', message: 'Такої мітки стовпця немає' });
   }
   if (errors.length > 0) throw badRequest('Перевірте стовпець.', errors);
+}
+
+/** Відомість закрито (lane 3-1a): будь-який запис оцінок чи стовпців — 409 `FINALS_LOCKED`. */
+function requireOpen(gradebook: StoredGradebook): void {
+  if (!isGradebookClosed(gradebook.id)) return;
+  throw problem({
+    status: 409,
+    slug: 'conflict',
+    code: 'FINALS_LOCKED',
+    title: 'Відомість закрито',
+    detail: 'Відомість закрито: змінити оцінки можна лише після того, як адміністратор її відкриє.',
+  });
 }
 
 function staleData(): Response {
@@ -1856,6 +1959,7 @@ export const handlers = [
   http.post(apiPath('/me/journal/gradebooks/:id/columns'), async ({ params, request }) => {
     const { gradebook, role, viewer } = access(String(params.id));
     requireEditor(role);
+    requireOpen(gradebook);
     const body = await readJson<GradebookColumnRequest>(request);
     const reason = requireReason(role, body.reason);
     const kindProblem = customKindProblem(body.kind);
@@ -1889,6 +1993,7 @@ export const handlers = [
   http.put(apiPath('/me/journal/gradebooks/:id/columns/:columnId'), async ({ params, request }) => {
     const { gradebook, role, viewer } = access(String(params.id));
     requireEditor(role);
+    requireOpen(gradebook);
     const raw = await readJson<GradebookColumnRequest | GradebookColumnColourRequest>(request);
     const reason = requireReason(role, raw.reason);
     const current = getColumn(gradebook, String(params.columnId));
@@ -1918,6 +2023,7 @@ export const handlers = [
   http.delete(apiPath('/me/journal/gradebooks/:id/columns/:columnId'), ({ params, request }) => {
     const { gradebook, role, viewer } = access(String(params.id));
     requireEditor(role);
+    requireOpen(gradebook);
     const url = new URL(request.url);
     const reason = requireReason(role, url.searchParams.get('reason'));
     const column = getColumn(gradebook, String(params.columnId));

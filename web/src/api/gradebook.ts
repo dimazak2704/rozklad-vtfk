@@ -9,6 +9,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './client';
+import { invalidateFinals } from './finals';
 import { gradebookQuery, prefetchGradebook } from './gradebook-query';
 import { useServerEvent } from './live';
 import { qk } from './queryKeys';
@@ -166,6 +167,8 @@ export function useGradebookLive(gradebookId: Uuid | null | undefined): Gradeboo
     const key = qk.gradebook.detail(gradebookId);
     const before = queryClient.getQueryData<GradebookDto>(key);
     if (before && event.revision <= before.revision) return;
+    // підсумкові рахуються з КП, а закриття відомості з іншої вкладки змінює, чи можна писати (3-1b)
+    invalidateFinals(queryClient, gradebookId);
     void queryClient.invalidateQueries({ queryKey: ['gradebook', 'computation'] });
     void queryClient.invalidateQueries({ queryKey: ['gradebook', 'history', gradebookId] });
     void queryClient.refetchQueries({ queryKey: key, exact: true }).then(() => {
