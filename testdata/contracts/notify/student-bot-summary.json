@@ -1,0 +1,49 @@
+{
+  "studentId": "5a1d0000-0000-4000-8000-000000000001",
+  "accountId": "ac000000-0000-4000-8000-000000000001",
+  "date": "2026-11-20",
+  "group": {
+    "id": "6b000000-0000-4000-8000-000000000001",
+    "code": "4КІ1"
+  },
+  "today": {
+    "studyDay": true,
+    "note": null,
+    "lessons": [
+      {
+        "pair": 2,
+        "startsAt": "09:50",
+        "endsAt": "10:50",
+        "discipline": "СТП",
+        "teacher": "Тестенко О.П.",
+        "room": "204",
+        "subgroup": 1,
+        "kind": "SUBSTITUTED",
+        "changed": true,
+        "online": false
+      }
+    ]
+  },
+  "semester": {
+    "id": "5e000000-0000-4000-8000-000000000001",
+    "name": "I семестр 2026/2027"
+  },
+  "grades": [
+    {
+      "gradebookId": "9b000000-0000-4000-8000-000000000001",
+      "discipline": "СТП",
+      "gradeScale": "FIVE",
+      "average": 4.33,
+      "gradedCount": 3,
+      "lastControlPeriod": 4,
+      "twos": 0,
+      "notCertified": 0
+    }
+  ],
+  "absences": {
+    "pairs": 2,
+    "hours": 4,
+    "excusedHours": 2,
+    "unexcusedHours": 2
+  }
+}
