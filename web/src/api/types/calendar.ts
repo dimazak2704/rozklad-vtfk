@@ -53,6 +53,8 @@ export interface PeriodKindDto {
   /** Скільки періодів календаря цього виду. */
   usage: number;
   version: number;
+  /** Чи видно періоди виду в примітках дня й розпоряджень; `false` лише у вбудованого «КП» (1-1a). Лише читання. */
+  publicNote: boolean;
 }
 
 /** POST/PUT /api/admin/period-kinds */

@@ -4,7 +4,7 @@
  * `GET /api/notify/bindings/me`; хто саме людина, сервер бере з токена, а не з тіла запиту.
  *
  * Коди: викладач — `POST /notify/bindings/codes {type: TEACHER, teacherId}` (так працює й старіший notification),
- * студент — `POST /notify/bindings/me/codes` (лише для себе: чужий id — 403). Відвʼязка спільна:
+ * студент — `POST /notify/bindings/me/code` (лише для себе: чужий id — 403). Відвʼязка спільна:
  * `DELETE /notify/bindings/me`. Кеш стану — під тим самим ключем, що й `useMyBinding` (api/telegram.ts), тож
  * «Мій розклад», «Сповіщення» й профіль бачать одну привʼязку.
  */
@@ -90,6 +90,6 @@ export function useCreateMyTelegramCode() {
     mutationFn: (request: MyTelegramCodeRequest) =>
       request.audience === 'TEACHER'
         ? api.post<MyTelegramCodeDto>('/notify/bindings/codes', { type: 'TEACHER', teacherId: request.teacherId })
-        : api.post<MyTelegramCodeDto>('/notify/bindings/me/codes', {}),
+        : api.post<MyTelegramCodeDto>('/notify/bindings/me/code', {}),
   });
 }

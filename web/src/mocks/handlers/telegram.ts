@@ -67,6 +67,7 @@ function groupBinding(code: string, createdAt: string, digestEnabled = false): C
     digestEnabled,
     createdAt: at(createdAt),
     telegramAccount: null,
+    studentId: null,
   };
 }
 
@@ -84,6 +85,7 @@ function teacherBinding(shortName: string, createdAt: string): ChatBindingDto {
     createdAt: at(createdAt),
     // мок-користувач кабінету бачить, чий Telegram привʼязано (як після погашення коду в notification)
     telegramAccount: shortName === 'Кренцін' ? 'Микола (@krentsin)' : null,
+    studentId: null,
   };
 }
 
@@ -119,6 +121,7 @@ const seedBindings = (): ChatBindingDto[] => [
     digestEnabled: false,
     createdAt: at('2026-08-28T09:12:00Z'),
     telegramAccount: null,
+    studentId: null,
   },
   groupBinding('4КІ1', '2026-09-01T07:40:00Z', true),
   groupBinding('4КІ2', '2026-09-01T07:52:00Z'),
@@ -330,6 +333,10 @@ export const handlers = [
       binding,
       botUsername: BOT_USERNAME,
       botLink: BOT_LINK,
+      audience: 'TEACHER',
+      studentId: null,
+      studentName: null,
+      groupCode: null,
     };
     return HttpResponse.json(status);
   }),

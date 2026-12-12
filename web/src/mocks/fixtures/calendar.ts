@@ -248,6 +248,7 @@ export const PERIOD_KINDS: readonly PeriodKindFixture[] = KIND_SEEDS.map(([code,
   active: true,
   position: (index + 1) * 10,
   version: 0,
+  publicNote: true,
 }));
 
 /** Старий `kind` → код вбудованого виду (як міграція core: HOLIDAY→К, NO_CLASSES→БЗ, PRACTICE→НП, STUDY_MODE→ФН, EXAM_SESSION→І). */

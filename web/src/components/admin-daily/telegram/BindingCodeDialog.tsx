@@ -12,7 +12,8 @@ import { durationLabel } from '@/lib/labels';
 import { groupDescription } from '@/lib/names';
 import { useTeacherLabel } from '../useTeacherLabel';
 
-type CodeType = Exclude<BindingType, 'SUBSCRIBER'>;
+/** Студентський код адміністратор не створює: студент прив'язує лише свій чат сам (403 від notification). */
+type CodeType = Exclude<BindingType, 'SUBSCRIBER' | 'STUDENT'>;
 
 const TYPE_OPTIONS: ReadonlyArray<{ value: CodeType; label: string; description: string }> = [
   { value: 'GROUP_CHAT', label: 'Чат групи', description: 'Група отримуватиме свої рядки розпорядження й зображення документа.' },

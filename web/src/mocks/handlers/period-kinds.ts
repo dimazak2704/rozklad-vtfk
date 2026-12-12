@@ -156,7 +156,7 @@ export const handlers = [
   http.post(apiPath('/admin/period-kinds'), async ({ request }) => {
     const values = validate(await readJson<PeriodKindRequest>(request), undefined);
     checkClash(values, undefined);
-    const created = periodKinds.insert({ id: mockId('period-kind', crypto.randomUUID()), ...values, builtin: false, version: 0 });
+    const created = periodKinds.insert({ id: mockId('period-kind', crypto.randomUUID()), ...values, builtin: false, version: 0, publicNote: true });
     return HttpResponse.json(periodKindDto(created), { status: 201, headers: { Location: apiPath(`/admin/period-kinds/${created.id}`) } });
   }),
 

@@ -1,6 +1,6 @@
 /**
  * Власний Telegram студента (лейн 1-4a, CONTRACTS §6): `GET/DELETE /api/notify/bindings/me` і
- * `POST /api/notify/bindings/me/codes` для демо-студента `student1` з 4КІ1. Персонал сюди не потрапляє: обробник нічого
+ * `POST /api/notify/bindings/me/code` для демо-студента `student1` з 4КІ1. Персонал сюди не потрапляє: обробник нічого
  * не повертає, і запит обслуговує handlers/telegram.ts (файли збираються за назвою, `my-telegram` — раніше).
  *
  * Хто «увійшов»: у браузері — ролі фіктивного користувача (`rozklad.mockRoles`, як /api/me у me.ts), у тестах —
@@ -125,7 +125,7 @@ export const handlers = [
   }),
 
   // як BindingController.createMyCode: лише для себе (чужий studentId — 403), без бота — 409
-  http.post(apiPath('/notify/bindings/me/codes'), async ({ request }) => {
+  http.post(apiPath('/notify/bindings/me/code'), async ({ request }) => {
     if (audience() !== 'STUDENT') return undefined;
     if (!mockTelegramEnabled()) {
       return problem({ status: 409, code: 'TELEGRAM_DISABLED', detail: 'Telegram-бот вимкнено: сповіщення надходять у кабінет.' });

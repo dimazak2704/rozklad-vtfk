@@ -25,8 +25,6 @@ test.describe('«Моя група» куратора (моки)', () => {
 
   test('пункт «Моя група» у шапці кабінету веде в огляд', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'на телефоні пункт у «Ще»');
-    // nav.when бачить профіль, лише коли useNavContext передає /api/me (запит до Integration 1, handoff 1-5b)
-    test.fixme(true, 'Integration 1: useNavContext має передавати профіль /api/me');
     await page.goto('/me');
     await page.getByRole('navigation', { name: 'Кабінет викладача' }).getByRole('link', { name: 'Моя група' }).click();
     await expect(page.getByRole('heading', { level: 1, name: '4КІ1' })).toBeVisible({ timeout: 30_000 });

@@ -55,7 +55,7 @@ describe('бічна панель диспетчера', () => {
     const system = screen.getByRole('button', { name: 'Система' });
     expect(system).toHaveAttribute('aria-expanded', 'true');
     const list = document.getElementById(system.getAttribute('aria-controls')!)!;
-    expect(within(list).getAllByRole('link').map((link) => link.textContent)).toEqual(['Налаштування', 'ШІ', 'Сповіщення', 'Доступи']);
+    expect(within(list).getAllByRole('link').map((link) => link.textContent)).toEqual(['Налаштування', 'ШІ', 'Пороги пропусків', 'Рейтинг', 'Сповіщення', 'Доступи']);
     // у «Плануванні» системних пунктів немає
     const planning = document.getElementById('sidebar-planning')!;
     expect(within(planning).queryByRole('link', { name: 'Налаштування' })).not.toBeInTheDocument();

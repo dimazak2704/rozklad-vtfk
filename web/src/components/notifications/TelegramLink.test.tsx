@@ -58,7 +58,7 @@ describe('Telegram студента', () => {
     const user = userEvent.setup();
     const success = vi.spyOn(notify, 'success');
     // привʼязка зʼявилась ще до цього показу
-    await fetch(apiPath('/notify/bindings/me/codes'), { method: 'POST', body: '{}' });
+    await fetch(apiPath('/notify/bindings/me/code'), { method: 'POST', body: '{}' });
     redeemMockStudentCode();
     renderStudent();
     const status = await screen.findByRole('status', {}, WAIT);
@@ -85,7 +85,7 @@ describe('Telegram студента', () => {
   it('студент поза групою (422 student-not-enrolled на код) — пояснення в картці, без тосту', async () => {
     const failed = vi.spyOn(notify, 'error');
     server.use(
-      http.post(apiPath('/notify/bindings/me/codes'), () =>
+      http.post(apiPath('/notify/bindings/me/code'), () =>
         problem({ status: 422, code: 'student-not-enrolled', detail: 'Підключити Telegram можна, коли ви навчаєтеся в групі.' }),
       ),
     );
@@ -116,7 +116,7 @@ describe('Telegram студента', () => {
   it('прострочене посилання — «Нове посилання»', async () => {
     const user = userEvent.setup();
     server.use(
-      http.post(apiPath('/notify/bindings/me/codes'), () =>
+      http.post(apiPath('/notify/bindings/me/code'), () =>
         HttpResponse.json({
           code: 'ABCD-EFGH',
           deepLink: 'https://t.me/scheduler_vtfk_bot?start=ABCDEFGH',
@@ -137,7 +137,7 @@ describe('Telegram студента', () => {
   it('студент просить код для себе: тіло без чужих id', async () => {
     const bodies: unknown[] = [];
     server.events.on('request:start', ({ request }) => {
-      if (request.method === 'POST' && request.url.endsWith('/notify/bindings/me/codes')) void request.clone().json().then((b) => bodies.push(b));
+      if (request.method === 'POST' && request.url.endsWith('/notify/bindings/me/code')) void request.clone().json().then((b) => bodies.push(b));
     });
     const user = userEvent.setup();
     renderStudent();

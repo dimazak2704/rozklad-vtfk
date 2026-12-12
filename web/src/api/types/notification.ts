@@ -3,7 +3,8 @@ import type { IsoInstant, Nullable, Uuid } from './common';
 // ───────────────────────── 6. Notification ─────────────────────────
 
 export type BotMode = 'POLLING' | 'WEBHOOK';
-export type BindingType = 'GROUP_CHAT' | 'TEACHER' | 'ADMIN_CHAT' | 'SUBSCRIBER';
+/** `STUDENT` (wave 1, 1-4a): особистий чат студента; прив'язує лише сам студент через `POST /notify/bindings/me/code`. */
+export type BindingType = 'GROUP_CHAT' | 'TEACHER' | 'ADMIN_CHAT' | 'SUBSCRIBER' | 'STUDENT';
 
 /** GET /api/notify/bot */
 export interface BotStatusDto {
@@ -26,6 +27,11 @@ export interface MyBindingDto {
   binding: Nullable<ChatBindingDto>;
   botUsername: Nullable<string>;
   botLink: Nullable<string>;
+  /** Чий це особистий чат: `TEACHER` або `STUDENT` (адитивно, 1-4a). */
+  audience?: Nullable<'TEACHER' | 'STUDENT'>;
+  studentId?: Nullable<Uuid>;
+  studentName?: Nullable<string>;
+  groupCode?: Nullable<string>;
 }
 
 export interface ChatBindingDto {
@@ -37,8 +43,10 @@ export interface ChatBindingDto {
   groupId: Nullable<Uuid>;
   groupCode: Nullable<string>;
   teacherId: Nullable<Uuid>;
+  /** Студент особистого чату `STUDENT` (адитивно, 1-4a); `null` для інших чатів. */
+  studentId?: Nullable<Uuid>;
   /**
-   * Ранковий розклад о 7:30 (лише GROUP_CHAT і SUBSCRIBER). Новий чат групи — `false` (вмикає адміністратор
+   * Ранковий розклад о 7:30 (лише GROUP_CHAT, SUBSCRIBER і STUDENT). Новий чат групи — `false` (вмикає адміністратор
    * чату командою /rozklad_on або диспетчер тут), підписник — `true`. Змінює `PATCH /notify/bindings/{id}`.
    */
   digestEnabled: boolean;

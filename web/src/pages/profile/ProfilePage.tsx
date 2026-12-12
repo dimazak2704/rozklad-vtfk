@@ -144,7 +144,8 @@ function StudentProfile({ profile }: { profile: CurrentProfileState }) {
         notificationsPath ? (
           <ProfileSection title="Сповіщення">
             <ProfileRow label="Що надсилати" action={<RowLink to={notificationsPath}>Налаштувати</RowLink>}>
-              <span className="text-secondary">Оцінки, пропуски, заміни: у кабінет і в Telegram.</span>
+              {/* без бота нічого не обіцяє чат (TELEGRAM_ENABLED=false) */}
+              <span className="text-secondary">Оцінки, пропуски, заміни: {telegramEnabled ? 'у кабінет і в Telegram.' : 'у кабінет.'}</span>
             </ProfileRow>
           </ProfileSection>
         ) : null

@@ -27,7 +27,9 @@ describe('макети маршрутів', () => {
     expect(cabinet).toMatchObject({ path: '/me/notifications', layout: 'teacher', parent: 'me', roles: ['TEACHER', 'ADMIN'] });
     // DEC-17: окремі вкладки — «Сьогодні» і «Журнал» («Розклад» додає оболонка), решта — у «Ще»
     expect(navFor('teacher').filter((route) => route.nav.tab === 'primary').map((route) => route.id)).toEqual(['me', 'me-journal']);
+    // «Моя група» (1-5b) — першою в «Ще», але лише кураторам (nav.when)
     expect(navFor('teacher').filter((route) => route.nav.tab === 'more').map((route) => route.id)).toEqual([
+      'curator-home',
       'me-absences',
       'me-preferences',
       'me-notifications',
@@ -54,7 +56,7 @@ describe('макети маршрутів', () => {
       'Студенти',
       'Довідники',
     ]);
-    expect(section('Система')).toEqual(['Налаштування', 'ШІ', 'Telegram', 'Сповіщення', 'Доступи']);
+    expect(section('Система')).toEqual(['Налаштування', 'ШІ', 'Пороги пропусків', 'Рейтинг', 'Telegram', 'Сповіщення', 'Доступи']);
   });
 
   it('сторінка Telegram — лише з ботом; решта маршрутів від можливостей сервера не залежить', () => {
@@ -188,7 +190,8 @@ describe('видимість пунктів навігації', () => {
   it('navFor з контекстом фільтрує за ролями, без контексту віддає всі пункти', () => {
     expect(navFor('teacher').length).toBeGreaterThan(0);
     expect(navFor('teacher', { roles: [] })).toEqual([]);
-    expect(navFor('teacher', { roles: ['TEACHER'] }).map((r) => r.id)).toEqual(navFor('teacher').map((r) => r.id));
+    // без профілю /api/me пункти з nav.when («Моя група») сховано
+    expect(navFor('teacher', { roles: ['TEACHER'] }).map((r) => r.id)).toEqual(navFor('teacher').filter((r) => !r.nav.when).map((r) => r.id));
     expect(navFor('admin', { roles: ['TEACHER'] })).toEqual([]);
     expect(navFor('public', { roles: [] }).map((r) => r.id)).toEqual(navFor('public').map((r) => r.id));
   });

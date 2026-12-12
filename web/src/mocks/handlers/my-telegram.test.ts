@@ -5,7 +5,7 @@ import { apiPath } from '../kit';
 import { redeemMockStudentCode, setMockTelegramAudience } from './my-telegram';
 
 const post = (body: unknown) =>
-  fetch(apiPath('/notify/bindings/me/codes'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  fetch(apiPath('/notify/bindings/me/code'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const status = async () => (await (await fetch(apiPath('/notify/bindings/me'))).json()) as MyTelegramDto;
 
 describe('мок власного Telegram студента', () => {
@@ -55,6 +55,6 @@ describe('мок власного Telegram персоналу', () => {
     setMockTelegramAudience('TEACHER');
     const me = await status();
     expect(me.teacherName).toBeTruthy();
-    expect(me.audience).toBeUndefined();
+    expect(me.audience).toBe('TEACHER');
   });
 });

@@ -7,6 +7,7 @@ export const BINDING_TYPE_LABEL: Record<BindingType, string> = {
   TEACHER: 'Викладач',
   ADMIN_CHAT: 'Диспетчерська',
   SUBSCRIBER: 'Підписник',
+  STUDENT: 'Студент',
 };
 
 export const DELIVERY_STATUS: Record<DeliveryStatus, { label: string; tone: BadgeTone }> = {

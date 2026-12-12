@@ -13,11 +13,11 @@ import { track, trackFinal } from '@/lib/undo/actions';
 import { useTeacherLabel } from '../useTeacherLabel';
 
 const PAGE_SIZE = 15;
-const TYPES: readonly BindingType[] = ['GROUP_CHAT', 'TEACHER', 'ADMIN_CHAT', 'SUBSCRIBER'];
-const TYPE_ORDER: Record<BindingType, number> = { ADMIN_CHAT: 0, GROUP_CHAT: 1, TEACHER: 2, SUBSCRIBER: 3 };
+const TYPES: readonly BindingType[] = ['GROUP_CHAT', 'TEACHER', 'ADMIN_CHAT', 'SUBSCRIBER', 'STUDENT'];
+const TYPE_ORDER: Record<BindingType, number> = { ADMIN_CHAT: 0, GROUP_CHAT: 1, TEACHER: 2, SUBSCRIBER: 3, STUDENT: 4 };
 /** Так само, як у боті (/status, /rozklad_on): ранковий розклад отримують лише чати груп і підписники. */
 export const DIGEST_LABEL = 'Ранковий розклад о 7:30';
-const canGetDigest = (type: BindingType) => type === 'GROUP_CHAT' || type === 'SUBSCRIBER';
+const canGetDigest = (type: BindingType) => type === 'GROUP_CHAT' || type === 'SUBSCRIBER' || type === 'STUDENT';
 
 interface BindingsTableProps {
   bindings: readonly ChatBindingDto[] | undefined;
@@ -169,7 +169,7 @@ export function BindingsTable({ bindings, loading, error, onRetry }: BindingsTab
           </Chip>
           {TYPES.map((value) => {
             const count = bindings?.filter((b) => b.type === value).length ?? 0;
-            if (count === 0 && value === 'SUBSCRIBER') return null;
+            if (count === 0 && (value === 'SUBSCRIBER' || value === 'STUDENT')) return null;
             return (
               <Chip key={value} selected={type === value} onToggle={() => { setType(type === value ? null : value); setPage(0); }} count={count}>
                 {BINDING_TYPE_LABEL[value]}

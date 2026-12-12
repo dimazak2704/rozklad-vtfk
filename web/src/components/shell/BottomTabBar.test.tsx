@@ -92,7 +92,7 @@ describe('нижні вкладки', () => {
     expect(current.map((link) => link.textContent)).toEqual(['Журнал']);
   });
 
-  it('«Ще» викладача: Відсутності, Побажання, Сповіщення, тема й вихід; фокус повертається на «Ще»', async () => {
+  it('«Ще» викладача: Відсутності, Побажання, Сповіщення, Профіль, тема й вихід; фокус повертається на «Ще»', async () => {
     const user = userEvent.setup();
     const signOut = vi.fn(() => Promise.resolve());
     state.signOut = signOut;
@@ -102,10 +102,10 @@ describe('нижні вкладки', () => {
     await user.click(more);
     const sheet = await screen.findByRole('dialog', { name: 'Ще' });
     expect(more).toHaveAttribute('aria-expanded', 'true');
-    expect(within(sheet).getAllByRole('link').map((link) => link.textContent)).toEqual(['Відсутності', 'Побажання', 'Сповіщення']);
+    expect(within(sheet).getAllByRole('link').map((link) => link.textContent)).toEqual(['Відсутності', 'Побажання', 'Сповіщення', 'Профіль']);
     expect(within(sheet).getByRole('radiogroup', { name: 'Тема' })).toBeInTheDocument();
-    // профілю ще немає в реєстрі (1-4b) — пункту теж немає
-    expect(within(sheet).queryByRole('link', { name: 'Профіль' })).not.toBeInTheDocument();
+    // без профілю /api/me «Моєї групи» (nav.when) у «Ще» немає
+    expect(within(sheet).getByRole('link', { name: 'Профіль' })).toHaveAttribute('href', '/me/profile');
 
     await user.keyboard('{Escape}');
     await waitFor(() => expect(more).toHaveAttribute('aria-expanded', 'false'));
