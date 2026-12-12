@@ -199,7 +199,7 @@ function lessonLine(lesson: LessonView, perspective: Perspective, names: Teacher
  * навіть без переходу за посиланням.
  */
 export function dayShareText(label: string, day: DayDto | undefined, perspective: Perspective, names: TeacherNameOptions = {}): string {
-  if (!day) return `Розклад ${label}`;
+  if (!day) return `Розклад: ${label}`;
   const date = formatWeekdayDate(day.date).toLocaleLowerCase('uk');
   // поза семестром парності немає — не вигадуємо її в тексті
   const header = day.parity ? `${label} — ${date} (${PARITY_LABEL[day.parity]})` : `${label} — ${date}`;

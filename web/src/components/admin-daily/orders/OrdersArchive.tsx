@@ -116,7 +116,7 @@ export function OrdersArchive({ semester, selectedId, onOpen }: OrdersArchivePro
                 setPage(0);
               }}
               iconStart={<Search className="size-4" />}
-              placeholder="Номер, група чи прізвище"
+              placeholder="Номер, група, прізвище чи дисципліна"
               endSlot={
                 query ? (
                   <IconButton label="Очистити пошук" size="sm" icon={<X aria-hidden="true" className="size-4" />} onClick={() => setQuery('')} />

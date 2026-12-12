@@ -101,6 +101,41 @@ class AiExtractionServiceTest {
         verify(usage).record(eq(AiPurpose.CURRICULUM), eq(AiProvider.FAKE), any(), tokens(9000, 100), eq(AiUsageRecord.Outcome.INVALID), eq(JOB));
     }
 
+    /** A call without an answer may still be billed to max_tokens: the budget counts it as FAILED. */
+    @Test
+    void aCallLostToATimeoutIsChargedPessimistically() {
+        AiExtractionPort lost = mock(AiExtractionPort.class);
+        when(lost.available()).thenReturn(true);
+        when(lost.provider()).thenReturn(AiProvider.ANTHROPIC);
+        when(lost.complete(any())).thenThrow(new AiCallLostException("тайм-аут", new RuntimeException()));
+        AiExtractionService withLost = new AiExtractionService(lost, usage, new AiProperties("", "fake", null,
+                "claude-haiku-5-5", "claude-sonnet-5-5", new BigDecimal("2.00"), Duration.ofSeconds(60), 2, "low",
+                "medium", 16000, Map.of(), new AiProperties.ModelPrice(BigDecimal.TEN, BigDecimal.TEN, null, null,
+                null), null, false), JsonMapper.builder().build());
+
+        assertThatThrownBy(() -> withLost.extractOrder(List.of(new AiDocument("image/jpeg", image("jpg", 40, 30))),
+                JOB)).isInstanceOf(AiCallLostException.class);
+
+        verify(usage).recordLost(eq(AiPurpose.ORDER_DOCUMENT), eq(AiProvider.ANTHROPIC), eq("claude-sonnet-5-5"),
+                org.mockito.ArgumentMatchers.longThat(tokens -> tokens >= AiExtractionService.TOKENS_PER_DOCUMENT),
+                eq(16000L), eq(JOB));
+    }
+
+    @Test
+    void aRefusedCallOfTheProviderIsNotCharged() {
+        AiExtractionPort down = mock(AiExtractionPort.class);
+        when(down.available()).thenReturn(true);
+        when(down.complete(any())).thenThrow(new AiUnavailableException("перевантажений"));
+        AiExtractionService withDown = new AiExtractionService(down, usage, new AiProperties("", "fake", null,
+                "claude-haiku-5-5", "claude-sonnet-5-5", new BigDecimal("2.00"), Duration.ofSeconds(60), 2, "low",
+                "medium", 16000, Map.of(), new AiProperties.ModelPrice(BigDecimal.TEN, BigDecimal.TEN, null, null,
+                null), null, false), JsonMapper.builder().build());
+
+        assertThatThrownBy(() -> withDown.extractProgramHours("текст", JOB)).isInstanceOf(AiUnavailableException.class);
+        verify(usage, never()).recordLost(any(), any(), any(), anyLong(), anyLong(), any());
+        verify(usage, never()).record(any(), any(), any(), any(AiResponse.class), any(), any());
+    }
+
     @Test
     void exhaustedBudgetStopsBeforeTheCall() {
         doThrow(new AiBudgetExceededException(new BigDecimal("2.10"), new BigDecimal("2.00"))).when(usage).ensureWithinBudget();

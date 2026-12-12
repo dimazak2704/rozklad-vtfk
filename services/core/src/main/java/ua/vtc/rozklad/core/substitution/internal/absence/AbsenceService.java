@@ -13,6 +13,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.contracts.AbsenceSource;
+import ua.vtc.rozklad.contracts.events.AbsenceCancelled;
 import ua.vtc.rozklad.contracts.events.AbsenceReported;
 import ua.vtc.rozklad.contracts.events.EventEnvelope;
 import ua.vtc.rozklad.core.catalog.Teacher;
@@ -35,8 +36,9 @@ import ua.vtc.rozklad.core.substitution.internal.support.SubstitutionCalendar;
  * Teacher absences (DOMAIN §7) reported by the dispatcher, by the teacher in the cabinet or via the
  * Telegram bot. A new absence publishes {@code absence.reported} (without the private reason) and
  * notifies dispatchers; cancelling or shrinking an absence cancels the changes made for the lessons
- * it no longer covers. Overlapping absences of one teacher are rejected; writes of one teacher are
- * serialized by {@link AbsenceRepository#lockTeacher}, so parallel requests cannot both pass the check.
+ * it no longer covers, and a cancelled absence publishes {@code absence.cancelled}. Overlapping absences
+ * of one teacher are rejected; writes of one teacher are serialized by {@link AbsenceRepository#lockTeacher},
+ * so parallel requests cannot both pass the check.
  * <p>
  * The teacher's own reports (cabinet, bot) start today at the earliest and at most {@value #MAX_DAYS_AHEAD} days
  * ahead (the bot's calendar offers the same), and one teacher reports at most {@value #MAX_SELF_REPORTS_PER_DAY}
@@ -94,6 +96,15 @@ public class AbsenceService {
     }
 
     public AbsenceDto report(UUID teacherId, AbsenceData data, AbsenceSource source, String actor) {
+        return report(teacherId, data, source, actor, null);
+    }
+
+    /**
+     * {@code actorAccountId}: the account of the dispatcher who registered it (ADMIN). The event names it only
+     * when that dispatcher is the absent teacher himself; for WEB and BOT it is the teacher's own account.
+     */
+    public AbsenceDto report(UUID teacherId, AbsenceData data, AbsenceSource source, String actor,
+                             UUID actorAccountId) {
         Teacher teacher = catalog.teacher(teacherId, "teacherId");
         // неактивний викладач (звільнився) сам більше не повідомляє: кабінет і бот можуть ще жити до відкликання
         // доступу й нічного відв'язування чату, а кожне повідомлення йде в усі чати адміністраторів
@@ -129,7 +140,8 @@ public class AbsenceService {
         absences.save(absence);
         events.publishEvent(new AbsenceReported(EventEnvelope.create(clock), absence.getId(), teacher.getId(),
                 teacher.getShortName(), absence.getDateFrom(), absence.getDateTo(),
-                absence.isWholeDay() ? null : absence.getPairs(), source));
+                absence.isWholeDay() ? null : absence.getPairs(), source,
+                actorAccount(source, actorAccountId, teacher)));
         absences.flush();
         AbsenceDto dto = toDto(absence, teacher);
         sse.sendToRole(Roles.ADMIN, SseEventTypes.ABSENCE_CREATED, AbsenceDto.Summary.of(dto));
@@ -165,13 +177,12 @@ public class AbsenceService {
 
     /** DELETE by the dispatcher: the absence and its not yet applied changes are cancelled. */
     public void cancel(UUID id, String actor) {
-        Absence absence = find(id);
-        if (!absence.isActive()) {
-            return;
-        }
-        absence.cancel();
-        changeCommands.cancelForAbsence(absence.getId(), change -> true, actor, "Відсутність скасовано");
-        announceUpdate(absence);
+        cancel(id, actor, null);
+    }
+
+    /** DELETE by the dispatcher whose account is {@code actorAccountId}. */
+    public void cancel(UUID id, String actor, UUID actorAccountId) {
+        cancel(id, actor, AbsenceSource.ADMIN, actorAccountId);
     }
 
     /** DELETE by the teacher: only own absences that have not started yet. */
@@ -184,7 +195,37 @@ public class AbsenceService {
             throw new BusinessRuleException("ABSENCE_STARTED",
                     "Скасувати можна лише майбутню відсутність. Якщо плани змінилися, повідомте диспетчера.");
         }
-        cancel(id, actor);
+        cancel(id, actor, AbsenceSource.WEB, null);
+    }
+
+    /**
+     * Only a real active → cancelled transition publishes {@code absence.cancelled}; cancelling an already
+     * cancelled absence again changes nothing and stays silent.
+     */
+    private void cancel(UUID id, String actor, AbsenceSource cancelledBy, UUID actorAccountId) {
+        Absence absence = find(id);
+        if (!absence.isActive()) {
+            return;
+        }
+        absence.cancel();
+        changeCommands.cancelForAbsence(absence.getId(), change -> true, actor, "Відсутність скасовано");
+        Teacher teacher = catalog.teacher(absence.getTeacherId());
+        events.publishEvent(new AbsenceCancelled(EventEnvelope.create(clock), absence.getId(), teacher.getId(),
+                teacher.getShortName(), absence.getDateFrom(), absence.getDateTo(),
+                absence.isWholeDay() ? null : absence.getPairs(), cancelledBy,
+                actorAccount(cancelledBy, actorAccountId, teacher)));
+        announceUpdate(absence);
+    }
+
+    /**
+     * The teacher's own account when he acted on his own absence (cabinet, bot, or the admin panel if he is also a
+     * dispatcher); {@code null} otherwise. The dispatchers' letter skips only this account, so a dispatcher still
+     * gets the letter about other teachers' absences he entered himself.
+     */
+    private static UUID actorAccount(AbsenceSource source, UUID dispatcherAccountId, Teacher teacher) {
+        if (source != AbsenceSource.ADMIN) return teacher.getAccountId();
+        UUID own = teacher.getAccountId();
+        return own != null && own.equals(dispatcherAccountId) ? own : null;
     }
 
     private AbsenceDto announceUpdate(Absence absence) {

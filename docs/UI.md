@@ -1,5 +1,13 @@
 # UI / UX spec — web SPA and Telegram bot
 
+> **Telegram in the coursework.** The bot is switched off (`TELEGRAM_ENABLED=false`); it lives on in the diploma
+> branch. The SPA reads `features.telegram` of `GET /api/public/meta` (`useTelegramEnabled`; a missing field is an
+> older core, which had the bot, so it counts as on; meta not loaded counts as off) and, while it is false, shows no
+> bot UI at all: no `/admin/telegram` (not in the menu or the palette, the address answers «Такої сторінки немає»),
+> no bot alert on «Сьогодні», no Telegram block in the cabinet or on `/about`, no bot link in the footer. Requests and notices reach teachers in the cabinet and by e-mail, so the
+> texts say «Чекаємо відповіді в кабінеті», «Нагадати», «отримає свої рядки листом». Everything marked *(bot)*
+> below appears only when the bot is on.
+
 All UI text in **Ukrainian**. The owner's explicit requirements: a real-looking college website (not a generic
 admin template), very high usability, intuitive, hovers and tooltips everywhere, nice motion, light + dark theme,
 **no "AI slop" look**, and small «wow» conveniences.
@@ -17,19 +25,20 @@ The main audience is students, parents and teachers who just want *the schedule 
                           dates from publicHistoryFrom on (an older one shows «Цей день уже в архіві»); staff: any
                           date. /g, /t, /r follow the same window by whole weeks (CONTRACTS §1 «Public history window»)
 /bells                    Bell schedule (profile in effect, today's highlighted)
-/about                    About the system (methodology requires an «about» page) + Telegram bot link
+/about                    About the system (methodology requires an «about» page) + Telegram bot link *(bot)*
+/privacy                  Privacy policy (linked from the footer, the sign-in page and Google's consent screen)
 /invite/:token            Teacher registration by invite
 /login                    → sign-in service /auth/login (code + PKCE). After login: ADMIN → /admin, TEACHER → /me
 /login/callback           OIDC callback (the code is exchanged here, then the role decides where to go)
 
 /me                       Teacher cabinet: my day/week, my substitutions (confirm/decline), report absence,
-/me/absences              preferences (unwanted slots grid), connect Telegram (deep link + QR).
+/me/absences              preferences (unwanted slots grid), connect Telegram (deep link + QR) *(bot)*.
 /me/preferences           /me?change={id} (link in e-mails) scrolls to that request and highlights it
 /me/notifications         «Сповіщення»: which e-mails about my substitutions reach the corporate mailbox
                           (one switch per kind + a master switch, applied at once), the address read-only with
                           what to do when it is missing or unverified, a test letter; beside it (right column on
-                          desktop, first on a phone) my Telegram: which account is linked, «Відвʼязати» with a
-                          confirmation, then the usual link to bind again
+                          desktop, first on a phone) my Telegram *(bot)*: which account is linked, «Відвʼязати» with
+                          a confirmation, then the usual link to bind again. Without the bot the page is e-mail only
 /me/journal               «Журнал» (diploma): my gradebooks of the semester grouped by group, with a role badge
 /me/journal/:gradebookId  (Мій журнал / Заміна / Куратор). The gradebook: an ARIA grid (sticky names and date + pair
                           header rows, roving cell, column virtualization over 60 columns), «Уся група / Підгрупа N»
@@ -62,11 +71,14 @@ The main audience is students, parents and teachers who just want *the schedule 
                           dated funding, subgroups) in a side drawer, «Підгрупи» per semester; /admin/students/paste
                           pastes a group list from Sheets with a dry-run preview of every row
 /admin/calendar           Semesters, parity overrides, bell profiles, periods (holidays, practice, study modes)
-/admin/telegram           Bot status, chat bindings, binding codes/deep links, delivery log
+/admin/period-kinds       Period kinds (code, colour, effect, note template)
+/admin/telegram           Bot status, chat bindings, binding codes/deep links, delivery log *(bot; route `feature`)*
 /admin/notifications      «Сповіщення»: mail server status line (SMTP / Mailpit / off), my dispatcher e-mails
                           (+ substitution e-mails if the account has a teacher), «Журнал листів» (masked addresses,
                           filters by status and kind)
 /admin/settings           Approval mode, signatory, numbering, AI model/budget, public visibility, hours per pair
+/admin/access             «Доступи»: who can sign in; the account editor also sets the e-mail letters go to (an
+                          address Google confirmed is read-only there: unlink Google first)
 
 /s, /s/*                  Student cabinet (diploma, DEC-06): `StudentLayout` (shared header with the cabinet's
                           sections, no site footer, content padded above the bottom tabs and the safe area);
@@ -75,10 +87,10 @@ The main audience is students, parents and teachers who just want *the schedule 
                           group and subgroups (the next study day on a day off) with the «зараз» line.
 ```
 
-Public header: logo/wordmark «Розклад ВТФК», global search, parity badge, theme toggle, «Увійти».
+Public header: mark + «Розклад ВТФК», links Розклад · Заміни · Дзвінки, search (`Ctrl K`), «Увійти» or the avatar.
 Admin layout: compact left sidebar (icons + labels, collapsible), top bar with date switcher
 («Сьогодні / Завтра / дата»), command palette, user menu. Mobile: public bottom tab bar
-(Розклад · Заміни · Дзвінки · Пошук). Every role has a bottom tab bar on phones (at most four tabs plus «Ще»,
+(Розклад · Заміни · Дзвінки; search is an icon in the header). Every role has a bottom tab bar on phones (at most four tabs plus «Ще»,
 `web/DESIGN.md` §9): teacher «Сьогодні · Журнал · Розклад · Ще», dispatcher «Сьогодні · Заміни · Журнали · Ще» below
 1024 px instead of the old side drawer, student «Сьогодні · …»; dialogs open as bottom sheets below 768 px.
 
@@ -128,6 +140,9 @@ Positive direction — «Повітря» з живим часом (round 8; the
 - Every lesson cell has a hover card: full discipline name, teacher full name, room, time, change details
   (who replaced whom, reason), parity explanation. The kind line («Вид») is shown for a lecture, practice, lab
   or seminar only; `MIXED` (unknown or combined, e.g. load derived from the timetable) hides it.
+  Its teacher, room and group values link to their schedules in the same tab, except on a working screen that
+  must not be lost: on admin «Заміни» (`LessonDetails newTab`) they open a new tab (`rel="noopener"`, «(нова
+  вкладка)» in the accessible name).
 - Teacher names, one formatter (`web/src/lib/teacher-name.ts`): grid cells, change lists and chips write
   «Прізвище І. Б.» (initials from the college short form, completed by id from the name directory — public
   teachers with `showTeacherFullNames`, the admin catalog on the board — when the short form has fewer; two-letter
@@ -139,7 +154,7 @@ Positive direction — «Повітря» з живим часом (round 8; the
 - Forms: react-hook-form + zod, inline Ukrainian messages, keep input on server errors, disable submit while pending.
 - Optimistic updates for small edits with undo toast; destructive actions confirm with the object name.
 - Keyboard: full keyboard nav, visible focus, `Ctrl/Cmd+K` command palette, `?` shortcut sheet,
-  `←/→` previous/next day, `T` today, `G` go-to group.
+  `←/→` previous/next day, `T` today, `/` search.
 - URLs are shareable (selected date/view in query params). Responsive 360–1920 px.
 - Accessibility: WCAG 2.2 AA contrast, semantic landmarks, labels, `aria-live` for realtime changes.
 - Performance: route-level code splitting, Lighthouse mobile ≥ 85 Performance/Accessibility, ≥ 90 Best Practices
@@ -148,21 +163,23 @@ Positive direction — «Повітря» з живим часом (round 8; the
 ## 4. «Wow» micro-features (pick and polish, don't overdo)
 
 1. **Live "now"**: current pair highlighted with a thin progress bar and «до кінця пари 23 хв» / «перерва до 11:00».
-2. **Parity badge** «Зараз ЧИСЕЛЬНИК · 8 тиждень» with tooltip explaining the rule.
+2. **Parity** in the working-date switcher and on schedule pages («Зараз ЧИСЕЛЬНИК · 8 тиждень»).
 3. **Instant fuzzy search** tolerant to Latin/Cyrillic and typos: `4ki1` → 4КІ1, `кренц` → Кренцін, `6` → ауд. 6.
 4. **Diff-style changes**: original struck through, replacement highlighted, reason chip; filter «лише мої зміни».
-5. **Ranked candidates** with score bars and «Чому?» popovers listing reasons; keyboard 1–9 to pick.
-6. **Realtime** (SSE): a teacher confirms in Telegram → the admin card flips to «Підтверджено» with a pulse + toast.
+5. **Ranked candidates in bands** (Найкращий / Теж підходить / З нюансами / Крайній випадок) with the backend's reason
+   sentence; keyboard 1–9 to pick.
+6. **Realtime** (SSE): a teacher confirms in the cabinet (or in Telegram, with the bot) → the admin card flips to
+   «Підтверджено» with a pulse + toast.
 7. **Generator live chart** of score while solving + «Було / Стало» metrics (вікна 42 → 7, рвані дні 15 → 0).
 8. **Timetable editor**: drag & drop with green/red drop targets (conflict preview), `Ctrl+Z`, version diff.
 9. **Order preview** pixel-close to the college Word layout; download DOCX/PDF/PNG; «Копіювати PNG» for Instagram.
-10. **QR codes**: group schedule QR to print on the classroom door; Telegram deep link QR for binding.
+10. **QR codes**: group schedule QR to print on the classroom door; Telegram deep link QR for binding *(bot)*.
 11. **Calendar subscription** (ICS) for a group/teacher — «Додати в Google Календар».
 12. **Share** today's schedule (Web Share API) and print-friendly A4 week view.
 13. **PWA** for public pages (installable, last viewed group cached offline; only token-less answers are cached).
 14. **View Transitions** for theme switch and page changes where supported.
 
-## 5. Telegram bot (@scheduler_vtfk_bot) flows
+## 5. Telegram bot (@scheduler_vtfk_bot) flows *(bot: diploma branch, off in the coursework)*
 
 Language Ukrainian, concise, buttons first, commands as shortcuts. Never show teachers' phones/emails.
 - `/start` (private): greeting + main keyboard: «📅 Сьогодні», «Завтра», «Моя група», «Знайти», «Дзвінки»,

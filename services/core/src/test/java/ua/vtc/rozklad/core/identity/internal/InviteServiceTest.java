@@ -50,8 +50,8 @@ class InviteServiceTest {
     private final TeacherRepository teachers = mock(TeacherRepository.class);
     private final FakeIdentityProvider auth = new FakeIdentityProvider();
     private final InviteService service = new InviteService(invites, teachers, mock(CatalogQueries.class), auth,
-            PROPERTIES, new AppProperties(URI.create("http://localhost:5180")),
-            Clock.fixed(NOW, ZoneId.of("Europe/Kyiv")));
+            PROPERTIES, new AppProperties(URI.create("http://localhost:5180")), new AccountEmails(auth),
+            mock(AccountLinkLocks.class), Clock.fixed(NOW, ZoneId.of("Europe/Kyiv")));
 
     private Teacher teacher;
 
@@ -171,13 +171,65 @@ class InviteServiceTest {
     }
 
     @Test
-    void linkedTeacherCannotTakeAnotherUsername() {
-        teacher.setAccountId(auth.existingUser("krentsin", "forgotten", true));
+    void linkedTeacherCannotTakeAnotherUsernameAndIsNotToldTheirs() {
+        teacher.setAccountId(auth.existingUser("krentsin", "forgotten", false));
         String token = activeInvite();
 
         assertThatThrownBy(() -> service.accept(token, "mykola", "new-password"))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("«krentsin»");
+                .hasMessageContaining("не підходить")
+                .hasMessageNotContaining("krentsin");
+    }
+
+    @Test
+    void noInviteForATeacherWhoAlreadySignsIn() {
+        UUID withPassword = auth.existingUser("krentsin", "in-use", true);
+        teacher.setAccountId(withPassword);
+
+        assertThatThrownBy(() -> service.create(teacher.getId(), "admin"))
+                .isInstanceOfSatisfying(BusinessRuleException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo("TEACHER_HAS_ACCOUNT");
+                    assertThat(error.getMessage()).contains("посилання для пароля");
+                });
+
+        UUID googleOnly = auth.grantedByEmail("krentsin@college.example", Set.of(Roles.TEACHER));
+        auth.linkGoogle(googleOnly);
+        teacher.setAccountId(googleOnly);
+        assertThatThrownBy(() -> service.create(teacher.getId(), "admin"))
+                .isInstanceOfSatisfying(BusinessRuleException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("TEACHER_HAS_ACCOUNT"));
+        org.mockito.Mockito.verify(invites, org.mockito.Mockito.never()).save(any(Invite.class));
+    }
+
+    /** An invite issued before the account came into use (or before this rule) does not reset its password. */
+    @Test
+    void anOlderInviteDoesNotResetThePasswordOfAnAccountInUse() {
+        UUID account = auth.existingUser("krentsin", "in-use", true);
+        teacher.setAccountId(account);
+        String token = activeInvite();
+
+        assertThatThrownBy(() -> service.accept(token, "krentsin", "attacker-password"))
+                .isInstanceOfSatisfying(BusinessRuleException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo("TEACHER_HAS_ACCOUNT");
+                    assertThat(error.getMessage()).doesNotContain("krentsin");
+                });
+        assertThat(auth.user(account).orElseThrow().password()).isEqualTo("in-use");
+    }
+
+    @Test
+    void aDemoAccountIsNeverTurnedBackOnByAnInvite() {
+        UUID demo = auth.existingUser("krentsin", "demo-password", false);
+        auth.markDemo(demo);
+        teacher.setAccountId(demo);
+
+        assertThatThrownBy(() -> service.create(teacher.getId(), "admin"))
+                .isInstanceOfSatisfying(BusinessRuleException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("INVITE_NOT_FOR_DEMO"));
+        String token = activeInvite();
+        assertThatThrownBy(() -> service.accept(token, "krentsin", "another-password"))
+                .isInstanceOfSatisfying(BusinessRuleException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("INVITE_NOT_FOR_DEMO"));
+        assertThat(auth.user(demo).orElseThrow().enabled()).isFalse();
     }
 
     @Test
@@ -199,6 +251,20 @@ class InviteServiceTest {
             assertThat(user.username()).isEqualTo("zavuch");
         });
         assertThat(stored(token).status(NOW)).isEqualTo(InviteStatus.ACTIVE);
+    }
+
+    @Test
+    void anInviteWithAnEmailNeverChangesTheAddressOfAnAdmin() {
+        UUID account = auth.grantedByEmail("zavuch@college.example", Set.of(Roles.ADMIN, Roles.TEACHER));
+        teacher.setAccountId(account);
+
+        assertThatThrownBy(() -> service.create(teacher.getId(), "intruder@college.example", "admin"))
+                .isInstanceOfSatisfying(BusinessRuleException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo("INVITE_NOT_FOR_ADMIN");
+                    assertThat(error.getMessage()).contains("«Доступах»");
+                });
+        assertThat(auth.user(account).orElseThrow().email()).isEqualTo("zavuch@college.example");
+        org.mockito.Mockito.verify(invites, org.mockito.Mockito.never()).save(any(Invite.class));
     }
 
     @Test
@@ -363,8 +429,8 @@ class InviteServiceTest {
             }
         };
         InviteService withRace = new InviteService(invites, teachers, mock(CatalogQueries.class), racing,
-                PROPERTIES, new AppProperties(URI.create("http://localhost:5180")),
-                Clock.fixed(NOW, ZoneId.of("Europe/Kyiv")));
+                PROPERTIES, new AppProperties(URI.create("http://localhost:5180")), new AccountEmails(racing),
+                mock(AccountLinkLocks.class), Clock.fixed(NOW, ZoneId.of("Europe/Kyiv")));
 
         assertThatThrownBy(() -> withRace.accept(token, "krentsin", "secret-password"))
                 .isInstanceOf(IdentityProblems.AccessRevokedException.class);
@@ -380,16 +446,20 @@ class InviteServiceTest {
         auth.rejectPasswords("too-common");
         String token = activeInvite();
 
-        assertThatThrownBy(() -> service.accept(token, "krentsin", "password1234"))
+        assertThatThrownBy(() -> service.accept(token, "krentsin", "Password1!"))
                 .isInstanceOfSatisfying(FieldValidationException.class, error -> assertThat(error.getErrors())
                         .singleElement().satisfies(field -> assertThat(field.toString())
                                 .contains("Цей пароль надто поширений. Виберіть інший.")));
         assertThat(stored(token).status(NOW)).isEqualTo(InviteStatus.ACTIVE);
         assertThat(auth.count()).isZero();
-        assertThat(InviteService.passwordRejected("too-short")).isEqualTo("Пароль має містити щонайменше 12 символів.");
+        assertThat(InviteService.passwordRejected("too-short")).isEqualTo("Пароль має містити щонайменше 8 символів.");
+        assertThat(InviteService.passwordRejected("missing-letter")).isEqualTo("Додайте в пароль хоча б одну літеру.");
+        assertThat(InviteService.passwordRejected("missing-digit")).isEqualTo("Додайте в пароль хоча б одну цифру.");
+        assertThat(InviteService.passwordRejected("missing-symbol"))
+                .isEqualTo("Додайте в пароль хоча б один символ, наприклад - ! _ або №.");
         assertThat(InviteService.passwordRejected("too-long")).contains("64").contains("36");
         assertThat(InviteService.passwordRejected("same-as-username"))
-                .isEqualTo("Пароль не може збігатися з ім'ям користувача.");
+                .isEqualTo("Пароль не може містити ім'я користувача.");
         assertThat(InviteService.passwordRejected("something-new"))
                 .isEqualTo("Пароль не відповідає правилам безпеки сервера входу.");
     }

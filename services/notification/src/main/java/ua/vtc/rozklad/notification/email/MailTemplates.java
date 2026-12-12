@@ -14,6 +14,11 @@ import org.thymeleaf.context.Context;
 @Component
 public class MailTemplates {
 
+    /** The Content-ID of the college logo ({@code mail/logo.png}), sent inline next to the HTML. */
+    public static final String LOGO_CID = "logo@rozklad";
+    /** The logo on the classpath; one file, so the official college logo can replace it as it is. */
+    public static final String LOGO_RESOURCE = "mail/logo.png";
+
     private static final Locale UK = Locale.forLanguageTag("uk");
     private static final Pattern TRAILING_SPACES = Pattern.compile("[ \\t]+(?=\\n)");
     private static final Pattern BLANK_LINES = Pattern.compile("\\n{3,}");

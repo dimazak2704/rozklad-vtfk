@@ -150,6 +150,24 @@ describe('LessonChip: картка при наведенні', () => {
     expect(screen.getByText('Вступ до спеціальності').closest('[data-hover-instant]')).not.toBeNull();
   });
 
+  it.each([
+    [true, 'right'],
+    [false, 'bottom'],
+  ])('широке вікно (%s): картка з боку «%s», у вузькому — під парою, щоб не виходила за край екрана', (wide, side) => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ ...original(query), matches: query.includes('min-width: 48rem') && wide }));
+    try {
+      renderChips([{ lesson: lesson('a'), narrow: false }]);
+      hover(screen.getByRole('button'));
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(screen.getByText('Іноземна мова').closest('[data-hover-peek]')).toHaveAttribute('data-side', side);
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
   it('Escape закриває картку', () => {
     renderChips([{ lesson: lesson('a'), narrow: false }]);
     hover(screen.getByRole('button'));

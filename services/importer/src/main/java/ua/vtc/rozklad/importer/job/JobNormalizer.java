@@ -77,7 +77,7 @@ class JobNormalizer {
         JsonNode kept = draft;
         if (draft != null) {
             ImportHandler.Review review = handler.review(draft, options, catalog, result);
-            rows.addAll(review.rows());
+            review.rows().stream().map(ReportRow::asRemark).forEach(rows::add);
             if (review.draft() != null) {
                 kept = review.draft();
             }

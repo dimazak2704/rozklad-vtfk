@@ -131,9 +131,14 @@ export function TeacherFormDialog({ teacher, open, onOpenChange }: TeacherFormDi
     ? 'Оновлено разом з ПІБ — можна виправити'
     : surnameMismatch(shortName, lastName)
       ? 'Прізвище тут інше, ніж вище. Так буде в розкладі.'
-      : suggestedShort
-        ? `Порожньо — буде «${suggestedShort}»`
-        : 'Прізвище та ініціали: «Кренцін М.Д.»';
+      : !shortName.trim()
+        ? suggestedShort
+          ? `Порожньо — буде «${suggestedShort}»`
+          : 'Прізвище та ініціали: «Кренцін М.Д.»'
+        : // поле заповнене: «Порожньо — буде …» під «Кренцін» читалося як помилка; кажемо, що з ПІБ вийшло б інакше
+          suggestedShort && suggestedShort.replace(/\s/g, '') !== shortName.replace(/\s/g, '')
+          ? `Так у таблицях розкладу. З ПІБ вийшло б «${suggestedShort}»`
+          : 'Так у таблицях розкладу й розпорядженнях';
 
   const toBody = (values: TeacherValues): TeacherRequest => ({
       lastName: values.lastName.trim(),
@@ -182,7 +187,7 @@ export function TeacherFormDialog({ teacher, open, onOpenChange }: TeacherFormDi
         teacher
           ? teacher.linked
             ? 'Має обліковий запис: бачить свій розклад і підтверджує заміни.'
-            : 'Облікового запису ще немає: викладач отримає його за запрошенням.'
+            : 'Облікового запису ще немає: надайте доступ у «Доступах», і там зʼявиться посилання, за яким викладач задасть пароль.'
           : 'Достатньо прізвища: коротке ім’я складемо з ініціалів.'
       }
       formId={formId}
@@ -249,7 +254,7 @@ export function TeacherFormDialog({ teacher, open, onOpenChange }: TeacherFormDi
               )}
             />
           </Field>
-          <Field label="Електронна пошта" error={errors.email?.message} hint="Для запрошення до системи">
+          <Field label="Електронна пошта" error={errors.email?.message} hint="Підставиться, коли надаватимете доступ у «Доступах»">
             <Input {...form.register('email')} type="email" inputMode="email" autoComplete="off" spellCheck={false} />
           </Field>
         </div>

@@ -59,6 +59,15 @@ describe('GroupTheoryList', () => {
     expect(screen.getByText(/План рахується за календарем системи/)).toBeInTheDocument();
   });
 
+  it('заголовок розгортки переноситься цілими частинами: назва й примітка — кожна в один рядок', () => {
+    const { container } = render(<GroupTheoryList items={[ki2, ki3]} />);
+    const text = container.querySelector('summary [data-summary-text]')!;
+    expect(text.className.split(/\s+/)).toEqual(expect.arrayContaining(['flex', 'flex-wrap']));
+    const parts = [...text.children];
+    expect(parts.map((part) => part.textContent)).toEqual(['Тижні теорії груп', '· 1\u00a0група розходиться з графіком']);
+    for (const part of parts) expect(part.className).toContain('whitespace-nowrap');
+  });
+
   it('коли графік скрізь збігається, пояснення розбіжності немає', async () => {
     render(<GroupTheoryList items={[ki3]} />);
     await userEvent.click(screen.getByText(/Тижні теорії груп/));

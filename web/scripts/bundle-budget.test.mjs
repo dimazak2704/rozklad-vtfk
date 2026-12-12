@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkShell, packagesOf, shellAssets } from './bundle-budget.mjs';
+import { bootRoutes, checkShell, packagesOf, shellAssets } from './bundle-budget.mjs';
 
 const dirs = [];
 afterEach(() => {
@@ -44,6 +44,32 @@ describe('shellAssets', () => {
   });
 });
 
+describe('shellAssets: список старту', () => {
+  it('index.html без тегів коду (src/app/boot.ts): вхідний модуль, modulepreload і стилі — зі списку #rozklad-boot', () => {
+    const data = { api: '/api', entry: '/assets/index-a.js', modules: ['/assets/framework-b.js'], styles: '/assets/index-c.css', routes: [] };
+    const html = `<!doctype html><html><head>
+<link rel="icon" href="/favicon.svg">
+<script type="application/json" id="rozklad-boot">${JSON.stringify(data)}</script>
+</head></html>`;
+    expect(shellAssets(html)).toEqual([
+      { url: '/assets/index-a.js', type: 'js' },
+      { url: '/assets/framework-b.js', type: 'js' },
+      { url: '/assets/index-c.css', type: 'css' },
+    ]);
+  });
+});
+
+describe('bootRoutes', () => {
+  it('код і стилі кожного маршруту старту; без списку старту — порожньо', () => {
+    const data = { entry: '/assets/index-a.js', modules: [], styles: '/assets/index-c.css', routes: [{ match: '^/$', modules: ['/assets/public-d.js'], styles: ['/assets/page-e.css'] }] };
+    const html = `<script type="application/json" id="rozklad-boot">${JSON.stringify(data)}</script>`;
+    expect(bootRoutes(html)).toEqual([
+      { match: '^/$', assets: [{ url: '/assets/public-d.js', type: 'js' }, { url: '/assets/page-e.css', type: 'css' }] },
+    ]);
+    expect(bootRoutes(HTML)).toEqual([]);
+  });
+});
+
 describe('packagesOf', () => {
   it('назви пакетів з карти коду, зокрема з областю (@scope/name)', () => {
     const sources = ['../../node_modules/react-dom/cjs/x.js', '../../node_modules/@tanstack/query-core/a.js', '../../src/main.tsx'];
@@ -53,6 +79,30 @@ describe('packagesOf', () => {
 
 describe('checkShell', () => {
   const small = { body: 'export const a = 1;', sources: ['../../node_modules/react/index.js'] };
+
+  it('скриптів оболонки не знайдено — порушення, а не порожній звіт, що мовчки проходить', () => {
+    const dir = dist({}, '<!doctype html><html><head></head></html>');
+    const { problems } = checkShell(dir, { jsKb: 10, cssKb: 10, jsFiles: 5 });
+    expect(problems).toEqual([expect.stringContaining('не знайдено скриптів оболонки')]);
+  });
+
+  it('до оболонки додає найважчий маршрут старту, без файлів, які оболонка вже вантажить', () => {
+    const heavy = { body: randomBytes(4096).toString('hex') };
+    const data = {
+      entry: '/assets/index-a.js',
+      modules: ['/assets/framework-b.js'],
+      styles: '/assets/index-c.css',
+      routes: [
+        { match: '^/$', modules: ['/assets/public-d.js', '/assets/framework-b.js'], styles: [] },
+        { match: '^/about/?$', modules: ['/assets/about-e.js', '/assets/public-d.js'], styles: [] },
+      ],
+    };
+    const html = `<script type="application/json" id="rozklad-boot">${JSON.stringify(data)}</script>`;
+    const dir = dist({ 'index-a.js': small, 'framework-b.js': small, 'index-c.css': { body: 'a{}' }, 'public-d.js': small, 'about-e.js': heavy }, html);
+    const { report } = checkShell(dir, { jsKb: 100, cssKb: 10, jsFiles: 5 });
+    expect(report.route).toBe('^/about/?$');
+    expect(report.jsFiles).toBe(4);
+  });
 
   it('у межах бюджету — без порушень, зі звітом розмірів', () => {
     const dir = dist({ 'index-a.js': small, 'vendor-b.js': small, 'index-c.css': { body: 'a{}' } }, HTML);

@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.notification.config.StandClock;
+import ua.vtc.rozklad.notification.config.TelegramProperties;
 import ua.vtc.rozklad.notification.shared.ChatIds;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineKeyboard;
 import ua.vtc.rozklad.notification.text.Html;
@@ -17,7 +18,9 @@ import ua.vtc.rozklad.notification.text.Html;
 /**
  * Puts push messages into the persistent queue — in the caller's transaction, so an event is
  * marked processed together with its messages. Long texts are split; the keyboard goes to the
- * last part. A draft whose {@code dedupKey} was queued before is skipped (idempotency).
+ * last part. A draft whose {@code dedupKey} was queued before is skipped (idempotency). With the bot off
+ * ({@link TelegramProperties#enabled()}) nothing is queued: no worker would send it, and a row left behind could
+ * go out late once the bot came back (bindings left in the database still exist).
  */
 @Service
 public class Outbox {
@@ -25,16 +28,23 @@ public class Outbox {
     private static final Logger log = LoggerFactory.getLogger(Outbox.class);
 
     private final OutboundMessageRepository repository;
+    private final TelegramProperties telegram;
     private final Clock clock;
 
-    public Outbox(OutboundMessageRepository repository, Clock clock) {
+    public Outbox(OutboundMessageRepository repository, TelegramProperties telegram, Clock clock) {
         this.repository = repository;
+        this.telegram = telegram;
         this.clock = StandClock.real(clock); // real time, not the stand time
     }
 
-    /** @return the queued messages (empty when the draft was a duplicate) */
+    /** @return the queued messages (empty when the draft was a duplicate or the bot is off) */
     @Transactional
     public List<OutboundMessage> enqueue(OutboundDraft draft) {
+        if (!telegram.enabled()) {
+            log.debug("Telegram is off: {} message for chat {} not queued", draft.purpose(),
+                    ChatIds.mask(draft.recipient().chatId()));
+            return List.of();
+        }
         Instant now = clock.instant();
         List<String> texts = switch (draft.kind()) {
             case TEXT -> Html.split(draft.text(), Html.MAX_MESSAGE);

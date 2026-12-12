@@ -5,13 +5,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import { confirm } from '@/stores/confirm';
 import { renderWithProviders } from '@/test/render';
-import { ConfirmDialogHost } from './ConfirmDialog';
+import { ConfirmDialogHost } from './ConfirmDialogHost';
+import { DateNav } from './DateNav';
 import { DataTable, type DataTableColumn } from './DataTable';
 import { ErrorState } from './ErrorState';
 import { Field } from './Field';
 import { IconButton } from './IconButton';
 import { Input } from './Input';
 import { NumberInput } from './NumberInput';
+import { RowActions } from './RowActions';
 
 describe('IconButton', () => {
   it('має доступну назву і показує підказку при фокусі', async () => {
@@ -166,3 +168,32 @@ describe('ErrorState', () => {
   });
 });
 
+describe('DateNav', () => {
+  it('назва кнопки календаря — видима дата, а далі — що кнопка робить (WCAG 2.5.3)', () => {
+    renderWithProviders(<DateNav value="2026-11-19" today="2026-11-19" onChange={() => undefined} />);
+    // у jsdom немає CSS: у назві всі варіанти мітки (кожна ширина показує один), і всі вони — до підказки
+    const button = screen.getByRole('button', { name: /^Сьогодні ·\s?чт, 19\sлистопада.*\. Обрати дату$/ });
+    expect(button).not.toHaveAttribute('aria-label');
+  });
+});
+
+describe('RowActions', () => {
+  it('підказку клавіші ховає на дотиковому екрані, а для читача екрана клавіша лишається', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <RowActions
+        rowLabel="1ВЕ"
+        actions={[
+          { label: 'Редагувати', onSelect: vi.fn(), shortcut: 'e' },
+          { label: 'Видалити', onSelect: vi.fn(), shortcut: 'delete', tone: 'danger' },
+        ]}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /1ВЕ/ }));
+    const remove = await screen.findByRole('menuitem', { name: /Видалити/ });
+    expect(remove).toHaveAttribute('aria-keyshortcuts', 'Delete');
+    const badge = remove.querySelector('[data-slot="shortcut"]');
+    expect(badge).toHaveTextContent('Delete');
+    expect(badge).toHaveClass('pointer-coarse:hidden');
+  });
+});

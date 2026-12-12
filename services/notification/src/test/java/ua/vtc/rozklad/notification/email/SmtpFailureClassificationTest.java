@@ -49,7 +49,7 @@ class SmtpFailureClassificationTest {
         assertThat(failure.smtpCode()).isEqualTo(553);
         assertThat(failure.getMessage()).startsWith("SMTP-сервер не прийняв адресу відправника (MAIL_FROM)")
                 .doesNotContain("rozklad@vtc.vn.ua");
-        assertThat(retry.onSendFailure(failure, 1, Instant.EPOCH)).isInstanceOf(Decision.Retry.class);
+        assertThat(retry.onSendFailure(failure, 1, 1, Instant.EPOCH)).isInstanceOf(Decision.Retry.class);
     }
 
     @Test
@@ -76,7 +76,7 @@ class SmtpFailureClassificationTest {
         assertThat(failure.configProblem()).isFalse();
         assertThat(failure.smtpCode()).isEqualTo(550);
         assertThat(failure.getMessage()).startsWith("Сервер відхилив адресата").doesNotContain(TO);
-        assertThat(retry.onSendFailure(failure, 1, Instant.EPOCH)).isInstanceOf(Decision.Fail.class);
+        assertThat(retry.onSendFailure(failure, 1, 1, Instant.EPOCH)).isInstanceOf(Decision.Fail.class);
     }
 
     @Test

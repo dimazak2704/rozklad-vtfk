@@ -55,21 +55,31 @@ public class EmailNotices {
             return Optional.empty();
         }
         return write(kind, EmailNoticeTarget.TEACHER, teacherId, null, model, correlationId, lessonDate,
-                lessonEndsAt, eventId, dedupKey);
+                lessonEndsAt, eventId, dedupKey, null);
     }
 
     /** A letter to every dispatcher (enabled ADMIN accounts) who keeps {@code kind} on. */
     @Transactional
     public Optional<UUID> toAdmins(EmailKind kind, MailModel model, UUID correlationId, UUID eventId,
                                    String dedupKey) {
+        return toAdmins(kind, model, correlationId, eventId, dedupKey, null);
+    }
+
+    /**
+     * Like {@link #toAdmins(EmailKind, MailModel, UUID, UUID, String)}, but {@code exceptAccountId} (the dispatcher
+     * who did it, for example reported his own absence) gets no letter; {@code null} writes to everybody.
+     */
+    @Transactional
+    public Optional<UUID> toAdmins(EmailKind kind, MailModel model, UUID correlationId, UUID eventId,
+                                   String dedupKey, UUID exceptAccountId) {
         return write(kind, EmailNoticeTarget.ADMINS, null, null, model, correlationId, null, null, eventId,
-                dedupKey);
+                dedupKey, exceptAccountId);
     }
 
     /** A letter to one account (the test letter). */
     @Transactional
     public Optional<UUID> toAccount(EmailKind kind, UUID accountId, MailModel model, String dedupKey) {
-        return write(kind, EmailNoticeTarget.ACCOUNT, null, accountId, model, null, null, null, null, dedupKey);
+        return write(kind, EmailNoticeTarget.ACCOUNT, null, accountId, model, null, null, null, null, dedupKey, null);
     }
 
     public boolean enabled() {
@@ -78,7 +88,7 @@ public class EmailNotices {
 
     private Optional<UUID> write(EmailKind kind, EmailNoticeTarget target, UUID teacherId, UUID accountId,
                                  MailModel model, UUID correlationId, LocalDate lessonDate, LocalTime lessonEndsAt,
-                                 UUID eventId, String dedupKey) {
+                                 UUID eventId, String dedupKey, UUID exceptAccountId) {
         if (!channel.enabled()) {
             return Optional.empty();
         }
@@ -94,7 +104,8 @@ public class EmailNotices {
             return Optional.empty();
         }
         EmailNotice notice = repository.save(new EmailNotice(kind, target, teacherId, accountId, correlationId,
-                lessonDate, lessonEndsAt, json.writeValueAsString(model), eventId, dedupKey, clock.instant()));
+                lessonDate, lessonEndsAt, json.writeValueAsString(model), eventId, dedupKey, clock.instant())
+                .except(exceptAccountId));
         log.debug("Queued e-mail intent {} ({}) for {}", notice.getId(), kind, target);
         return Optional.of(notice.getId());
     }

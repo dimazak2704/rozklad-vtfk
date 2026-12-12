@@ -18,7 +18,7 @@ import org.springframework.test.web.servlet.client.RestTestClient;
 import ua.vtc.rozklad.contracts.events.RozkladEvents;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
 
-/** Boots the whole core against real PostgreSQL, RabbitMQ and Redis. */
+/** Boots the whole core against real PostgreSQL and RabbitMQ. */
 @CoreIntegrationTest
 class CoreApplicationIT {
 

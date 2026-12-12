@@ -60,7 +60,8 @@ public class LoginOutcomeHandlers {
                 accounts.recordLogin(accountId, now);
                 byte[] identifier = LoginAttempts.hash(request.getParameter("username"));
                 attempts.record(LoginAttempts.Method.PASSWORD, identifier, accountId, ClientAddress.of(request),
-                        LoginDevices.trustedOf(request), LoginAttempts.Outcome.SUCCESS, now);
+                        LoginDevices.trustedOf(request), LoginThrottleFilter.browserOf(request),
+                        LoginAttempts.Outcome.SUCCESS, now);
                 // цей браузер далі має власний лічильник блокування для цього логіна
                 devices.remember(request, response, identifier, now);
                 request.getSession().setAttribute(SessionAttributes.AUTHENTICATED_AT, now.toEpochMilli());
@@ -77,12 +78,18 @@ public class LoginOutcomeHandlers {
     public AuthenticationFailureHandler failureHandler() {
         var redirect = new DefaultRedirectStrategy();
         return (request, response, exception) -> {
+            if (exception instanceof PasswordCheckBusyException) {
+                // сервер зайнятий перевірками паролів: це не невдача цього логіна
+                log.warn("password sign-in refused: too many password checks at once");
+                redirect.sendRedirect(request, response, "/login?error=throttled");
+                return;
+            }
             String identifier = request.getParameter("username");
             Optional<Account> account = accounts.findByIdentifier(identifier);
             LoginAttempts.Outcome outcome = outcome(exception, account);
             attempts.record(LoginAttempts.Method.PASSWORD, LoginAttempts.hash(identifier),
                     account.map(Account::id).orElse(null), ClientAddress.of(request), LoginDevices.trustedOf(request),
-                    outcome, clock.instant());
+                    LoginThrottleFilter.browserOf(request), outcome, clock.instant());
             log.info("password sign-in failed: {}", outcome);
             redirect.sendRedirect(request, response, "/login?error");
         };

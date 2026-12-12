@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import type { PublicGroupDto } from '@/api/types';
 import { usePublicGroups } from '@/api/public';
 import { Tooltip } from '@/components/ui';
 import { openScheduleHint } from '@/lib/labels';
@@ -14,19 +15,20 @@ import { groupTooltipText } from './group-hint';
 export function GroupHint({ code, when, children }: { code: string; /** «на цей день», «на сьогодні». */ when?: string; children: ReactElement }) {
   const groups = usePublicGroups();
   const group = groups.data?.find((g) => g.code === code);
-  const about = group ? groupTooltipText(group) : null;
   return (
-    <Tooltip
-      content={
-        <span className="flex flex-col">
-          <span>{openScheduleHint('GROUP', when)}</span>
-          {about ? <span className="font-normal opacity-80">{about}</span> : null}
-        </span>
-      }
-      side="top"
-      align="start"
-    >
+    <Tooltip content={<GroupTooltipContent group={group} when={when} />} side="top" align="start">
       {children}
     </Tooltip>
+  );
+}
+
+/** Вміст підказки до коду групи: дія завжди, назва спеціальності другим рядком, коли відома. */
+export function GroupTooltipContent({ group, when }: { group?: Pick<PublicGroupDto, 'course' | 'specialty'> | undefined; when?: string | undefined }) {
+  const about = group ? groupTooltipText(group) : null;
+  return (
+    <span className="flex flex-col">
+      <span>{openScheduleHint('GROUP', when)}</span>
+      {about ? <span className="font-normal opacity-80">{about}</span> : null}
+    </span>
   );
 }

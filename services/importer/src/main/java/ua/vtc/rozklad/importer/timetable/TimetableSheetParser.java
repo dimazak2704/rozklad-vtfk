@@ -44,6 +44,8 @@ final class TimetableSheetParser {
             Pattern.compile("^(.+\\.)\\s*([А-ЯІЇЄҐ][а-яіїєґ'’ʼ]{3,}(?:\\s+[А-ЯІЇЄҐ][а-яіїєґ]?\\.)*)$");
     private static final Pattern CURATOR_WITH_ACTING = Pattern.compile("^(.*?)\\s*\\((.+)\\)\\s*$");
     private static final int MIN_GROUPS_IN_HEADER = 3;
+    /** {@link #CURATOR_WITH_ACTING} backtracks quadratically: a crafted cell of 32 000 «(» took seconds. */
+    static final int MAX_CURATOR_CELL = 200;
 
     private final SheetGrid grid;
     private final Issues issues;
@@ -146,7 +148,9 @@ final class TimetableSheetParser {
             return;
         }
         String raw = grid.text(headerRow - 1, group.column());
-        if (raw.isEmpty() || GroupCode.parse(raw).isPresent() || TextNormalizer.key(raw).contains("курс")) {
+        // клітинка куратора — одне-два ПІБ; довша — не куратор, і регулярний вираз нижче на ній не біжить
+        if (raw.isEmpty() || raw.length() > MAX_CURATOR_CELL || GroupCode.parse(raw).isPresent()
+                || TextNormalizer.key(raw).contains("курс")) {
             return;
         }
         String location = grid.location(headerRow - 1, group.column());

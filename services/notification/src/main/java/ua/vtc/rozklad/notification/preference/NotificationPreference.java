@@ -18,6 +18,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import org.springframework.data.domain.Persistable;
 import ua.vtc.rozklad.notification.email.EmailKind;
+import ua.vtc.rozklad.notification.email.EmailKinds;
 
 /**
  * Notification settings of one account (token {@code sub}): the Telegram and e-mail master switches, quiet hours
@@ -67,6 +68,14 @@ public class NotificationPreference implements Persistable<UUID> {
     @Transient
     private boolean persisted;
 
+    /**
+     * Whether the Telegram bot runs on this instance ({@code EmailKinds}): the e-mail defaults of the coursework
+     * kinds depend on it. {@link NotificationPreferences} sets it on every settings object it hands out; on
+     * its own (tests) the bot counts as on.
+     */
+    @Transient
+    private boolean telegramInstance = true;
+
     protected NotificationPreference() {
     }
 
@@ -78,6 +87,12 @@ public class NotificationPreference implements Persistable<UUID> {
     /** The settings of an account that never saved any: every default, both master switches on. */
     public static NotificationPreference defaults(UUID accountId) {
         return new NotificationPreference(accountId, Instant.EPOCH);
+    }
+
+    /** Marks the settings for an instance with the bot on or off (see {@link #telegramInstance}). */
+    NotificationPreference forTelegram(boolean telegram) {
+        this.telegramInstance = telegram;
+        return this;
     }
 
     /** The master switch of a channel; the inbox has none. */
@@ -94,7 +109,11 @@ public class NotificationPreference implements Persistable<UUID> {
      * the channel is off and comes back when it is switched on again. A fixed rule is its own answer.
      */
     public boolean chosen(NotificationKind kind, Channel channel) {
-        ChannelRule rule = kind.rule(channel);
+        return chosen(kind, channel, telegramInstance);
+    }
+
+    private boolean chosen(NotificationKind kind, Channel channel, boolean telegram) {
+        ChannelRule rule = kind.rule(channel, telegram);
         if (!rule.switchable()) {
             return rule.defaultOn();
         }
@@ -104,11 +123,15 @@ public class NotificationPreference implements Persistable<UUID> {
 
     /** Whether {@code kind} goes through {@code channel}: always for a fixed rule, else master switch and choice. */
     public boolean allows(NotificationKind kind, Channel channel) {
-        ChannelRule rule = kind.rule(channel);
+        return allows(kind, channel, telegramInstance);
+    }
+
+    private boolean allows(NotificationKind kind, Channel channel, boolean telegram) {
+        ChannelRule rule = kind.rule(channel, telegram);
         if (!rule.switchable()) {
             return rule.defaultOn();
         }
-        return channelEnabled(channel) && chosen(kind, channel);
+        return channelEnabled(channel) && chosen(kind, channel, telegram);
     }
 
     /** The chosen digest mode, the kind's default when none (or one it no longer supports) was saved. */
@@ -132,6 +155,16 @@ public class NotificationPreference implements Persistable<UUID> {
     /** E-mail facade: the person's choice for {@code kind}, whatever the e-mail master switch says. */
     public boolean chosen(EmailKind kind) {
         return chosen(NotificationKind.of(kind), Channel.EMAIL);
+    }
+
+    /** E-mail facade with the defaults of {@code kinds} (the bot on or off), whatever this object was marked with. */
+    public boolean allows(EmailKind kind, EmailKinds kinds) {
+        return allows(NotificationKind.of(kind), Channel.EMAIL, kinds.telegram());
+    }
+
+    /** E-mail facade: the choice for {@code kind} with the defaults of {@code kinds}. */
+    public boolean chosen(EmailKind kind, EmailKinds kinds) {
+        return chosen(NotificationKind.of(kind), Channel.EMAIL, kinds.telegram());
     }
 
     /**
@@ -158,7 +191,7 @@ public class NotificationPreference implements Persistable<UUID> {
         change.kinds().forEach((kind, kindChange) -> {
             Map<String, Object> values = next.computeIfAbsent(kind.name(), ignored -> new LinkedHashMap<>());
             kindChange.channels().forEach((channel, on) -> {
-                ChannelRule rule = kind.rule(channel);
+                ChannelRule rule = kind.rule(channel, telegramInstance);
                 if (!rule.switchable()) {
                     throw new IllegalArgumentException(kind + " cannot be switched on " + channel);
                 }

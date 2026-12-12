@@ -23,7 +23,8 @@ export function Drawer({ direction = 'bottom', ...props }: DialogProps) {
   const side: Side = phone || direction === 'top' ? 'bottom' : direction;
   return (
     <SideContext.Provider value={side}>
-      <Vaul.Root {...props} direction={side} />
+      {/* autoFocus: без нього vaul скасовує перенесення фокуса, і Tab ходив сторінкою під затемненням */}
+      <Vaul.Root autoFocus {...props} direction={side} />
     </SideContext.Provider>
   );
 }
@@ -60,7 +61,12 @@ export function DrawerContent({
   onCloseAutoFocus,
   ...props
 }: DrawerContentProps) {
-  const returnFocus = useReturnFocus(onOpenAutoFocus, onCloseAutoFocus);
+  const returnFocus = useReturnFocus((event) => {
+    onOpenAutoFocus?.(event);
+    // власний обробник уже переніс фокус у шторку — Radix не перекидає його на першу кнопку
+    const content = event.currentTarget;
+    if (content instanceof HTMLElement && content.contains(document.activeElement)) event.preventDefault();
+  }, onCloseAutoFocus);
   const rootSide = useContext(SideContext);
   const side: Side = rootSide === 'bottom' ? 'bottom' : requestedSide;
   return (

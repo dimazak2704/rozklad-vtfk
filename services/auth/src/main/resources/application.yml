@@ -15,6 +15,8 @@ spring:
       data-source-properties:
         # повідомлення помилок PostgreSQL без значень рядків і параметрів запиту (як у core)
         logServerErrorDetail: false
+        # дорогий запит падає за 5 с, а не стоїть у черзі пулу й не тримає спільний PostgreSQL
+        options: "-c statement_timeout=${AUTH_DB_STATEMENT_TIMEOUT:5s}"
   flyway:
     locations: classpath:db/migration
     # диплом додає міграції у власному діапазоні (V1_2xx), develop — нижчі версії (V1_0xx, V1_1xx)
@@ -31,6 +33,19 @@ spring:
   web:
     locale: uk
     locale-resolver: fixed
+    # Скрипти сторінки входу (static/ui) — за адресою з хешем вмісту: шаблон пише @{/ui/theme.js}, а сторінка
+    # отримує /auth/ui/theme-<md5>.js (ResourceUrlEncodingFilter). Браузер бере їх з кешу рік, а не питає
+    # сервіс входу щоразу: theme.js у <head> блокує перше малювання. Нова версія — нова адреса.
+    resources:
+      chain:
+        strategy:
+          content:
+            enabled: true
+            paths: /ui/**
+      cache:
+        cachecontrol:
+          max-age: 365d
+          cache-public: true
   mvc:
     problemdetails:
       enabled: true
@@ -40,8 +55,8 @@ server:
   shutdown: graceful
   # схема, хост, порт і IP клієнта — з X-Forwarded-* від nginx/Caddy (RemoteIpValve), але лише від
   # довірених проксі: AUTH_TRUSTED_PROXIES (CIDR через кому). Типово — тільки loopback; compose ставить
-  # діапазон адрес контейнерів (без шлюзу мережі, через який приходять з'єднання на опубліковані порти),
-  # інакше будь-хто з приватної мережі підставив би собі IP і обійшов блокування входу (DESIGN §4.3)
+  # фіксовану адресу контейнера web (його nginx — єдиний проксі перед auth), інакше будь-хто з приватної
+  # мережі чи інший контейнер підставив би собі IP і обійшов блокування входу (DESIGN §4.3)
   forward-headers-strategy: native
   tomcat:
     remoteip:
@@ -75,6 +90,8 @@ app:
     cli-enabled: ${AUTH_CLI_ENABLED:false}
     # з https-видавцем rozklad-cli потребує ще й явної згоди (ProdGuard), лише для разового запуску
     cli-allow-prod: ${AUTH_CLI_ALLOW_PROD:false}
+    # production-режим (ставить compose.prod.yml): тоді видавець не https (без перевірок ProdGuard) — відмова старту
+    production: ${AUTH_PRODUCTION:false}
     # dev-стенд для телефонів у локальній мережі (scripts/dev-stack.sh up --lan): https-видавець на приватній
     # IPv4-адресі лишається розробкою; з доменом чи публічною адресою ProdGuard відмовить стартувати
     lan-dev: ${ROZKLAD_LAN_DEV:false}
@@ -116,8 +133,14 @@ app:
       slowdown-delay: 2s
       network-distinct-identifiers: 20
       network-window: 15m
+      # CIDR через кому: публічні адреси, за якими сидить багато людей (NAT коледжу). Там мережеве обмеження
+      # вимкнене, а блокування рахується для пари (логін, сесія браузера), тож студент з тієї ж адреси не
+      # зачинить вхід викладачам. Порожньо — таких мереж немає
+      shared-networks: ${AUTH_LOCKOUT_SHARED_NETWORKS:}
+      # одночасні перевірки BCrypt форми входу; решта чекає до 5 с, потім «Забагато спроб»
+      concurrent-password-checks: ${AUTH_PASSWORD_CHECK_CONCURRENCY:4}
     password:
-      min-length: ${AUTH_PASSWORD_MIN_LENGTH:12}
+      min-length: ${AUTH_PASSWORD_MIN_LENGTH:8}
     # вхід через Google (docs/GOOGLE_SIGNIN.md); порожній client-id = кнопки Google немає
     google:
       client-id: ${AUTH_GOOGLE_CLIENT_ID:}

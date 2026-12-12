@@ -81,6 +81,21 @@ public class AiUsageService {
         return new AiCallInfo(model, response.inputTokens(), response.outputTokens(), cost);
     }
 
+    /**
+     * Stores a call that was sent but got no answer ({@link AiCallLostException}): the provider may still have
+     * generated, and billed, up to {@code max_tokens}, so the estimate is charged as FAILED at the model's price.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public AiCallInfo recordLost(AiPurpose purpose, AiProvider provider, String model, long inputTokens,
+                                 long outputTokens, UUID jobId) {
+        BigDecimal cost = provider == AiProvider.DEMO
+                ? BigDecimal.ZERO.setScale(6)
+                : prices.cost(model, inputTokens, outputTokens);
+        usages.save(new AiUsageRecord(Ids.newId(), clock.instant(), LocalDate.now(clock), purpose, provider, model,
+                inputTokens, outputTokens, cost, AiUsageRecord.Outcome.FAILED, jobId));
+        return new AiCallInfo(model, inputTokens, outputTokens, cost);
+    }
+
     /** Sum of all calls made for a job, or {@code null} when there were none. */
     @Transactional(readOnly = true)
     public AiJobUsage usageOfJob(UUID jobId) {

@@ -1,12 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Check, CircleExclamationPoint, Eye, EyeOff } from 'lucide-react';
-import { useState } from 'react';
+import { CircleExclamationPoint, Eye, EyeOff } from 'lucide-react';
+import { useId, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { isApiError } from '@/api/errors';
 import { useAcceptInvite } from '@/api/public';
 import { Button, Field, IconButton, Input } from '@/components/ui';
-import { cn } from '@/lib/cn';
-import { inviteSchema, PASSWORD_RULES, type InviteFormValues } from './invite-schema';
+import { inviteSchema, type InviteFormValues } from './invite-schema';
+import { PasswordChecklist } from './PasswordChecklist';
 
 const FIELDS: ReadonlyArray<keyof InviteFormValues> = ['username', 'password', 'confirm'];
 
@@ -23,6 +23,7 @@ interface InviteFormProps {
  * зайнятий логін (409) і помилки полів (400) показуються під полями, введене не губиться.
  */
 export function InviteForm({ token, onAccepted, onGone }: InviteFormProps) {
+  const rulesId = useId();
   const accept = useAcceptInvite(token);
   const [showPassword, setShowPassword] = useState(false);
   const form = useForm<InviteFormValues>({
@@ -71,6 +72,7 @@ export function InviteForm({ token, onAccepted, onGone }: InviteFormProps) {
       <Field label="Пароль" required error={errors.password?.message}>
         <Input
           {...form.register('password')}
+          aria-describedby={rulesId}
           type={showPassword ? 'text' : 'password'}
           autoComplete="new-password"
           endSlot={
@@ -84,18 +86,7 @@ export function InviteForm({ token, onAccepted, onGone }: InviteFormProps) {
           }
         />
       </Field>
-      <ul aria-label="Вимоги до пароля" className="-mt-2 flex flex-col gap-1">
-        {PASSWORD_RULES.map((rule) => {
-          const ok = rule.test(password);
-          return (
-            <li key={rule.id} className={cn('flex items-center gap-2 text-caption', ok ? 'text-add' : 'text-muted')}>
-              <Check aria-hidden="true" className={cn('size-3.5', !ok && 'opacity-40')} />
-              {rule.label}
-              <span className="sr-only">{ok ? ' — виконано' : ' — ще ні'}</span>
-            </li>
-          );
-        })}
-      </ul>
+      <PasswordChecklist id={rulesId} value={password} />
       <Field label="Повторіть пароль" required error={errors.confirm?.message}>
         <Input {...form.register('confirm')} type={showPassword ? 'text' : 'password'} autoComplete="new-password" />
       </Field>

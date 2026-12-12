@@ -11,7 +11,7 @@
  */
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { oidcConfig } from '@/auth/config';
-import { getAccessToken } from '@/auth/userManager';
+import { getAccessToken } from '@/auth/session';
 import { ApiError, errorFromResponse } from './errors';
 import { MOCK_API } from './client';
 

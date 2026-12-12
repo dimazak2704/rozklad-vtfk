@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { useBlocker } from 'react-router';
 import { isApiError } from '@/api/errors';
+import { useTelegramEnabled } from '@/api/meta';
 import { useBellProfiles } from '@/api/public';
 import { useUpdateSettings } from '@/api/settings';
 import type { ApprovalMode, BellProfileDto, SettingsDto } from '@/api/types';
@@ -26,11 +27,16 @@ function profileSummary(profile: BellProfileDto): string {
     : `Пн–Пт: ${monday.length} пар з ${first}`;
 }
 
-function SettingsSection({ title, description, children, id }: { title: string; description: ReactNode; children: ReactNode; id?: string }) {
+function SettingsSection({ title, description, children, id }: { title: string; description: ReactNode; children: ReactNode; id: string }) {
   return (
-    <section id={id} aria-labelledby={id ? `${id}-title` : undefined} className="grid gap-x-10 gap-y-4 border-t border-separator py-6 first:border-t-0 first:pt-0 md:grid-cols-[17rem_minmax(0,1fr)]">
+    // scroll-mt: на телефоні й планшеті під шапкою ще липкий рядок розділів (SettingsNav)
+    <section
+      id={id}
+      aria-labelledby={`${id}-title`}
+      className="grid scroll-mt-16 gap-x-10 gap-y-4 border-t border-separator py-6 first:border-t-0 first:pt-0 md:grid-cols-[17rem_minmax(0,1fr)] xl:scroll-mt-6"
+    >
       <div className="flex flex-col gap-1">
-        <h2 id={id ? `${id}-title` : undefined} className="text-heading font-semibold text-primary">
+        <h2 id={`${id}-title`} className="text-heading font-semibold text-primary focus:outline-none">
           {title}
         </h2>
         <p className="text-ui text-secondary">{description}</p>
@@ -81,6 +87,7 @@ interface SettingsFormProps {
  * лише коли є зміни.
  */
 export function SettingsForm({ settings, guardNavigation = true, numbering, ai }: SettingsFormProps) {
+  const telegram = useTelegramEnabled();
   const profiles = useBellProfiles();
   const update = useUpdateSettings();
   const [editedVersion, setEditedVersion] = useState(settings.version);
@@ -128,6 +135,7 @@ export function SettingsForm({ settings, guardNavigation = true, numbering, ai }
       {guardNavigation ? <UnsavedChangesGuard when={formState.isDirty && !formState.isSubmitting} /> : null}
 
       <SettingsSection
+        id="changes"
         title="Заміни"
         description="Що відбувається, коли ви обираєте викладача на заміну."
       >
@@ -143,7 +151,7 @@ export function SettingsForm({ settings, guardNavigation = true, numbering, ai }
                 {
                   value: 'NOTIFY',
                   label: 'Призначити й повідомити',
-                  description: 'Заміна діє одразу. Викладач отримує повідомлення в Telegram і може відповісти «Добре» або «Не можу».',
+                  description: 'Заміна діє одразу. Викладач отримує повідомлення й може відповісти «Добре» або «Не можу».',
                 },
                 {
                   value: 'CONFIRM',
@@ -189,6 +197,7 @@ export function SettingsForm({ settings, guardNavigation = true, numbering, ai }
       </SettingsSection>
 
       <SettingsSection
+        id="orders"
         title="Розпорядження"
         description="Підпис унизу кожного розпорядження. Номер присвоюється під час публікації, наскрізно в межах семестру."
       >
@@ -212,10 +221,10 @@ export function SettingsForm({ settings, guardNavigation = true, numbering, ai }
         {numbering}
       </SettingsSection>
 
-      <SettingsSection title="Розклад" description="Профіль дзвінків, що діє зараз, скільки академічних годин зараховується за одну пару в обліку і межі пар для генератора: на день у викладача й у пʼятницю в групи.">
+      <SettingsSection id="schedule" title="Розклад" description="Дзвінки, облік годин і межі пар для генератора розкладу.">
         <Field
           label="Профіль дзвінків"
-          hint="Зміна профілю оновить час пар на сайті, у боті й у розпорядженнях."
+          hint="Зміна профілю оновить час пар на сайті й у розпорядженнях."
           error={formState.errors.activeBellProfileId?.message}
         >
           <Controller
@@ -257,7 +266,7 @@ export function SettingsForm({ settings, guardNavigation = true, numbering, ai }
         {settings.teacherMaxPairsPerDay !== undefined ? (
           <Field
             label="Найбільше пар на день у викладача"
-            hint="Для генератора розкладу: більше пар за день — мʼяке порушення «Рівномірні дні», а не заборона. У чинному розкладі 5–6 пар бувають у 35 з 781 робочого дня викладачів."
+            hint="Для генератора розкладу: більше пар за день — мʼяке порушення «Рівномірні дні», а не заборона."
             error={formState.errors.teacherMaxPairsPerDay?.message}
             required
           >
@@ -302,8 +311,8 @@ export function SettingsForm({ settings, guardNavigation = true, numbering, ai }
         ) : null}
       </SettingsSection>
 
-      <SettingsSection title="Публічний сайт" description="Що бачать студенти й батьки без входу.">
-        <Field label="Назва коледжу" hint="У шапці сайту, в боті й на сторінці «Про систему»." required error={formState.errors.collegeName?.message}>
+      <SettingsSection id="public" title="Публічний сайт" description="Що бачать студенти й батьки без входу.">
+        <Field label="Назва коледжу" hint="У шапці сайту й на сторінці «Про систему»." required error={formState.errors.collegeName?.message}>
           <Controller control={control} name="collegeName" render={({ field }) => <Input {...field} maxLength={LIMITS.collegeName.max} />} />
         </Field>
         <Controller
@@ -346,7 +355,7 @@ export function SettingsForm({ settings, guardNavigation = true, numbering, ai }
         </Field>
       </SettingsSection>
 
-      <SettingsSection id="ai" title="ШІ" description="Розбір відсутностей з повідомлень у боті й розпізнавання документів під час імпорту.">
+      <SettingsSection id="ai" title="ШІ" description={telegram ? 'Розбір відсутностей з повідомлень у боті й розпізнавання документів під час імпорту.' : 'Розпізнавання документів під час імпорту.'}>
         {ai}
       </SettingsSection>
 

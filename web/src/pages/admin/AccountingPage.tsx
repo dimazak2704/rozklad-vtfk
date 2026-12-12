@@ -12,12 +12,13 @@ import {
   matchesFilter,
   needsAttention,
   STATUS_ORDER,
-  STATUS_TEXT,
+  statusTextClass,
   statusLabel,
   suggestionAction,
   type StatusFilter,
 } from '@/components/accounting/model';
 import { TeacherStats } from '@/components/accounting/TeacherStats';
+import { DisciplineLabel } from '@/components/load/DisciplineLabel';
 import { PLAN_RULE, planHint } from '@/components/accounting/theory';
 import {
   Combobox,
@@ -38,7 +39,6 @@ import {
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatNumericDate, todayInKyiv } from '@/lib/date';
-import { disciplineLine } from '@/lib/discipline-color';
 
 const FILTERS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
   { value: 'attention', label: 'Потребують уваги' },
@@ -49,6 +49,8 @@ const FILTERS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
   { value: 'all', label: 'Усі дисципліни' },
 ];
 const FILTER_VALUES = new Set(FILTERS.map((f) => f.value));
+/** Сторінка «Усіх дисциплін» (понад 600 рядків) — як у навантаженні. */
+const PAGE_SIZE = 50;
 
 /** Облік годин: план, факт і прогноз за групами з «вичитано» й діями; статистика замін викладачів. */
 export default function AccountingPage() {
@@ -122,6 +124,11 @@ function GroupsAccounting({ params, set }: { params: URLSearchParams; set: (patc
         ),
     [rows.data, filter, groupId],
   );
+  // одна група — усі її дисципліни одразу; усі групи — сторінками (параметр `page` з одиниці, як у навантаженні)
+  const paged = !groupId && visible.length > PAGE_SIZE;
+  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const page = paged ? Math.min(pageCount - 1, Math.max(0, (Number(params.get('page')) || 1) - 1)) : 0;
+  const pageRows = useMemo(() => (paged ? visible.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE) : visible), [paged, visible, page]);
 
   const columns = useMemo<Array<DataTableColumn<AccountingRow>>>(
     () => [
@@ -140,19 +147,7 @@ function GroupsAccounting({ params, set }: { params: URLSearchParams; set: (patc
         header: 'Дисципліна',
         rowHeader: true,
         width: '15rem',
-        cell: (row) => (
-          <span className="flex min-w-0 flex-col">
-            <span className="flex items-center gap-2">
-              <span data-line={disciplineLine(row.discipline)} aria-hidden="true" className="size-2 shrink-0 rounded-full bg-[var(--line-dot)]" />
-              <span className="text-cell font-[650]">{row.discipline.shortName}</span>
-            </span>
-            {row.discipline.name !== row.discipline.shortName ? (
-              <span className="line-clamp-1 ps-4 text-caption font-normal text-muted" title={row.discipline.name}>
-                {row.discipline.name}
-              </span>
-            ) : null}
-          </span>
-        ),
+        cell: (row) => <DisciplineLabel discipline={row.discipline} />,
       },
       {
         id: 'fact',
@@ -247,6 +242,7 @@ function GroupsAccounting({ params, set }: { params: URLSearchParams; set: (patc
               onValueChange={(value) =>
                 set({
                   semester: value === activeSemesterOf(semesters.data)?.id ? null : value,
+                  page: null,
                 })
               }
               options={semesters.data.map((s) => ({
@@ -262,7 +258,7 @@ function GroupsAccounting({ params, set }: { params: URLSearchParams; set: (patc
           <Combobox
             className="w-full sm:w-44"
             value={groupId}
-            onValueChange={(value) => set({ group: value, status: null })}
+            onValueChange={(value) => set({ group: value, status: null, page: null })}
             options={(groups.items ?? []).map((g) => ({
               value: g.id,
               label: g.code,
@@ -276,7 +272,7 @@ function GroupsAccounting({ params, set }: { params: URLSearchParams; set: (patc
         </label>
         <label className="flex w-full flex-col gap-1 text-caption font-[650] text-primary sm:w-auto">
           Показати
-          <Select<StatusFilter> className="w-full sm:w-64" value={filter} onValueChange={(value) => set({ status: value })} options={filterOptions} />
+          <Select<StatusFilter> className="w-full sm:w-64" value={filter} onValueChange={(value) => set({ status: value, page: null })} options={filterOptions} />
         </label>
       </div>
       {/* смуга «Хід» є лише від 768 px — там і пояснення до неї */}
@@ -285,13 +281,18 @@ function GroupsAccounting({ params, set }: { params: URLSearchParams; set: (patc
         <DataTable
           caption={group ? `Облік годин групи ${group.code}` : `Облік годин: ${semester.name}`}
           columns={columns}
-          rows={rows.data ? visible : undefined}
+          rows={rows.data ? pageRows : undefined}
           getRowId={(row) => `${row.group.id}-${row.discipline.id}`}
           loading={rows.isPending}
           error={rows.error}
           onRetry={() => void rows.refetch()}
           rowClassName={(row) => (needsAttention(row) ? undefined : 'text-secondary')}
           mobileRow={(row) => mobileAccountingRow(row, groupId)}
+          pagination={
+            paged
+              ? { page, size: PAGE_SIZE, total: visible.length, onPageChange: (next) => set({ page: next === 0 ? null : String(next + 1) }), noun: 'дисциплін' }
+              : undefined
+          }
           empty={
             rows.data && rows.data.length > 0 ? (
               <EmptyState
@@ -299,7 +300,7 @@ function GroupsAccounting({ params, set }: { params: URLSearchParams; set: (patc
                 title={filter === 'attention' ? 'Усе за планом.' : 'Таких дисциплін немає.'}
                 description={filter === 'attention' ? 'Прогноз оновлюється після кожного розпорядження.' : undefined}
                 action={
-                  <button type="button" className={buttonClass({ variant: 'ghost', size: 'sm' })} onClick={() => set({ status: 'all' })}>
+                  <button type="button" className={buttonClass({ variant: 'ghost', size: 'sm' })} onClick={() => set({ status: 'all', page: null })}>
                     Показати всі дисципліни
                   </button>
                 }
@@ -330,20 +331,20 @@ function StatusCell({ row }: { row: AccountingRow }) {
     <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
       {/* колір — лише в крапці; «не вистачить» — сіра крапка (прогноз), бурштин лише в перевищення */}
       <span className="inline-flex items-center gap-2 text-ui font-[550] whitespace-nowrap text-primary">
-        <span aria-hidden="true" className={cn('size-2 rounded-full bg-current', STATUS_TEXT[row.status])} />
+        <span aria-hidden="true" className={cn('size-2 rounded-full bg-current', statusTextClass(row))} />
         {statusLabel(row)}
         {finish && row.status === 'ON_TRACK' ? <span className="font-normal text-muted figures">до {finish}</span> : null}
       </span>
-      <SuggestionLink row={row} hideAtRest />
+      <SuggestionLink row={row} />
     </span>
   );
 }
 
 /**
- * «Додати пару →» — у заміни з уже вибраною групою й дисципліною. У таблиці зʼявляється при наведенні
- * на рядок чи фокусі (як `RowActions`; лишається в порядку Tab), на дотику — завжди.
+ * «Додати 2 пари →» — у заміни з уже вибраною групою й дисципліною. Видно завжди: дія є лише в рядках, що потребують
+ * уваги, і саме по неї диспетчер приходить на сторінку.
  */
-function SuggestionLink({ row, hideAtRest = false }: { row: AccountingRow; hideAtRest?: boolean }) {
+function SuggestionLink({ row }: { row: AccountingRow }) {
   const link = changesLink(row);
   if (!row.suggestion || !link) return null;
   // текст звучить як дія тут, а насправді веде в «Заміни» із заповненою формою
@@ -354,8 +355,6 @@ function SuggestionLink({ row, hideAtRest = false }: { row: AccountingRow; hideA
         aria-label={`${suggestionAction(row.suggestion)}: ${row.group.code}, ${row.discipline.shortName} — у замінах`}
         className={cn(
           'inline-flex min-h-6 items-center gap-1 rounded-tag text-caption font-[650] text-accent underline-offset-2 hover-fine:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-11',
-          hideAtRest &&
-            'opacity-0 transition-opacity duration-150 pointer-fine:group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100',
         )}
       >
         {suggestionAction(row.suggestion)}
@@ -372,7 +371,7 @@ function mobileAccountingRow(row: AccountingRow, groupId: string | null | undefi
     title: groupId ? row.discipline.shortName : `${row.group.code} · ${row.discipline.shortName}`,
     caption: (
       <>
-        <span aria-hidden="true" className={cn('me-1.5 inline-block size-2 rounded-full bg-current align-middle', STATUS_TEXT[row.status])} />
+        <span aria-hidden="true" className={cn('me-1.5 inline-block size-2 rounded-full bg-current align-middle', statusTextClass(row))} />
         {row.fact} з {row.plan} год · {label.charAt(0).toLocaleLowerCase('uk') + label.slice(1)}
       </>
     ),

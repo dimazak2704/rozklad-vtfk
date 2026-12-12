@@ -49,6 +49,11 @@ services:
       # Google refuses redirect URIs on private addresses: no «Увійти через Google» on this stand
       AUTH_GOOGLE_CLIENT_ID: ""
 
+  # the key of the rate limits is the subject of a token of this issuer (otherwise the client address)
+  gateway:
+    environment:
+      AUTH_ISSUER: https://${ROZKLAD_LAN_IP:?}/auth
+
   core:
     environment:
       <<: *lan-issuer
