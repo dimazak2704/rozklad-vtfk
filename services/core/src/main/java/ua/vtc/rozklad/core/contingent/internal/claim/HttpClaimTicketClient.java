@@ -48,7 +48,7 @@ class HttpClaimTicketClient implements ClaimTicketClient {
         } catch (HttpClientErrorException.Conflict refused) {
             throw new Refused(code(refused));
         } catch (RestClientException | IllegalStateException failed) {
-            throw new Unavailable("auth did not register the claim ticket", failed);
+            throw new Unavailable("auth did not register the claim ticket: " + failed.getMessage(), failed);
         }
     }
 
@@ -59,7 +59,7 @@ class HttpClaimTicketClient implements ClaimTicketClient {
         } catch (HttpClientErrorException.NotFound unknown) {
             // квитка в auth немає: зупиняти нічого
         } catch (RestClientException | IllegalStateException failed) {
-            throw new Unavailable("auth did not revoke the claim ticket", failed);
+            throw new Unavailable("auth did not revoke the claim ticket: " + failed.getMessage(), failed);
         }
     }
 
@@ -71,7 +71,7 @@ class HttpClaimTicketClient implements ClaimTicketClient {
         } catch (HttpClientErrorException.NotFound unknown) {
             return Optional.empty();
         } catch (RestClientException | IllegalStateException failed) {
-            throw new Unavailable("auth did not answer the claim ticket state", failed);
+            throw new Unavailable("auth did not answer the claim ticket state: " + failed.getMessage(), failed);
         }
     }
 

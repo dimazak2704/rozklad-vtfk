@@ -27,6 +27,7 @@ import ua.vtc.rozklad.core.contingent.StudentRepository;
 import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
 import ua.vtc.rozklad.core.shared.error.NotFoundException;
 import ua.vtc.rozklad.core.shared.persistence.EntityGuards;
+import ua.vtc.rozklad.core.shared.time.StandClock;
 
 /**
  * {@link StudentClaims} (S-02, ROADMAP §5.8). Issuing locks the student row, settles the prepared account id (the
@@ -56,7 +57,10 @@ public class StudentClaimService implements StudentClaims {
     private final ClaimTicketClient tickets;
     private final JdbcClient jdbc;
     private final ClaimProperties properties;
+    /** The domain clock: which group the student is in today. */
     private final Clock clock;
+    /** Real time for the code's own instants: auth checks the ticket expiry against real time, not the stand time. */
+    private final Clock realClock;
 
     public StudentClaimService(StudentRepository students, StudentClaimRepository claims, ClaimTicketClient tickets,
             JdbcClient jdbc, ClaimProperties properties, Clock clock) {
@@ -66,6 +70,7 @@ public class StudentClaimService implements StudentClaims {
         this.jdbc = jdbc;
         this.properties = properties;
         this.clock = clock;
+        this.realClock = StandClock.real(clock);
     }
 
     /**
@@ -80,7 +85,7 @@ public class StudentClaimService implements StudentClaims {
     @Transactional
     public IssuedClaim issue(UUID studentId, String actor) {
         Student student = students.lockById(studentId).orElseThrow(() -> NotFoundException.of("Студента", studentId));
-        Instant now = clock.instant();
+        Instant now = realClock.instant();
         String groupCode = groupCodeOn(studentId, LocalDate.now(clock))
                 .orElseThrow(() -> new BusinessRuleException(STUDENT_NOT_STUDYING,
                         "Студент зараз не навчається в жодній групі: код доступу не потрібен."));
@@ -111,6 +116,7 @@ public class StudentClaimService implements StudentClaims {
                 }
                 throw refusal(refused);
             } catch (ClaimTicketClient.Unavailable failed) {
+                log.warn("Claim code for student {} not issued: {}", studentId, failed.getMessage());
                 throw unavailable(failed, NOT_ISSUED);
             }
             claims.saveAndFlush(claim);
@@ -127,11 +133,12 @@ public class StudentClaimService implements StudentClaims {
         StudentClaim claim = claims.findOpen(studentId)
                 .orElseThrow(() -> new NotFoundException("Відкликати нічого: у студента немає чинного коду доступу."));
         EntityGuards.checkVersion(claim, version);
-        claim.revoke(RevokeReason.ADMIN, actor, clock.instant());
+        claim.revoke(RevokeReason.ADMIN, actor, realClock.instant());
         claims.flush();
         try {
             tickets.revoke(claim.getId(), actor);
         } catch (ClaimTicketClient.Unavailable failed) {
+            log.warn("Claim code {} not revoked in auth: {}", claim.getId(), failed.getMessage());
             throw unavailable(failed, NOT_REVOKED);
         }
         log.info("Claim code {} of student {} revoked by {}", claim.getId(), studentId, actor);
@@ -160,7 +167,7 @@ public class StudentClaimService implements StudentClaims {
     }
 
     private ClaimView view(StudentClaim claim) {
-        Instant now = clock.instant();
+        Instant now = realClock.instant();
         if (claim.isRevoked()) {
             return view(claim, ClaimState.REVOKED, true);
         }

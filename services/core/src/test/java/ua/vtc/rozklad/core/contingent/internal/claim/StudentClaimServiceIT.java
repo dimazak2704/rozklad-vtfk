@@ -41,6 +41,7 @@ import ua.vtc.rozklad.core.contingent.StudentClaims.IssuedClaim;
 import ua.vtc.rozklad.core.contingent.StudentRepository;
 import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
 import ua.vtc.rozklad.core.shared.error.NotFoundException;
+import ua.vtc.rozklad.core.shared.time.StandClock;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
 import ua.vtc.rozklad.core.support.TestClock;
 
@@ -110,6 +111,21 @@ class StudentClaimServiceIT {
                 String.class, issued.claimId())).isEqualTo(ticket.codeHash());
         assertThat(output.getAll()).doesNotContain(issued.code()).doesNotContain(ClaimCode.formatted(issued.code()));
         assertThat(issued.toString()).doesNotContain(issued.code());
+    }
+
+    @Test
+    void underTheStandTimeTheCodeExpiresInRealTimeLikeTheTicketInAuth() {
+        // the stand shows an earlier day than real time; auth (no stand time) checks the ticket in real time
+        Clock stand = StandClock.create(clock, "2026-10-01T10:00", null, false);
+        StudentClaimService standService = new StudentClaimService(students, claims, tickets, jdbcClient,
+                new ClaimProperties(Duration.ofHours(72), null), stand);
+
+        IssuedClaim issued = inTransaction(() -> standService.issue(data.student, "admin"));
+
+        assertThat(issued.groupCode()).isEqualTo("4КІ1");
+        assertThat(issued.expiresAt()).isEqualTo(StudentAccountFixture.NOW.plus(Duration.ofHours(72)));
+        assertThat(tickets.registered.getFirst().expiresAt()).isEqualTo(issued.expiresAt());
+        assertThat(standService.current(data.student)).get().extracting(ClaimView::state).isEqualTo(ClaimState.OPEN);
     }
 
     @Test
