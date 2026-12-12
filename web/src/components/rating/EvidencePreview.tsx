@@ -96,9 +96,10 @@ function FileEvidence({ url, evidence, title, className }: EvidencePreviewProps)
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
         className,
       )}
-      aria-label={`Відкрити PDF до «${title}», ${formatBytes(evidence.sizeBytes)}`}
     >
       <FileText aria-hidden="true" className="size-4 shrink-0 text-secondary" />
+      {/* the accessible name keeps the visible file name and size (WCAG 2.5.3) */}
+      <span className="sr-only">Відкрити PDF до «{title}»: </span>
       <span className="min-w-0 truncate text-ui text-primary">{evidence.fileName}</span>
       <span className="figures shrink-0 text-caption text-secondary">{formatBytes(evidence.sizeBytes)}</span>
     </button>

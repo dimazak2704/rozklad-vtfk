@@ -1,12 +1,12 @@
 /**
- * Заявки на додаткові бали для куратора (ROADMAP R-03, лейн 3-2b): `/me/curator/claims` — заявки студентів груп,
- * де людина куратор (адміністратор бачить усі). Пункт меню — для кураторів (`extensions.curatedGroups`, DEC-05) і
- * адміністратора; на телефоні — у «Ще».
+ * Extra-points claims for curators (ROADMAP R-03, lane 3-2b): `/me/curator/claims` lists claims of students of the
+ * groups the person curates (an admin sees all). The menu item is for curators (`extensions.curatedGroups`, DEC-05)
+ * and admins; on phones it lives in «Ще».
  */
 import { Award } from 'lucide-react';
 import { type AppRoute, TEACHER_ROLES } from './model';
 
-/** Одразу після «Моєї групи» (curator.routes.ts, 35). */
+/** Right after «Моя група» (curator.routes.ts, 35). */
 export const rank = 36;
 
 export const routes: readonly AppRoute[] = [
