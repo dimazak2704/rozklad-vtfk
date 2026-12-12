@@ -15,6 +15,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.core.catalog.DisciplineRef;
 import ua.vtc.rozklad.core.catalog.GroupRef;
@@ -109,7 +110,8 @@ public class JournalAccess {
             ) t
             """.formatted(OWNERS_OF_G);
 
-    private static final String HEADER = """
+    /** {@link #HEADER} with the owners, the stamp and extra columns of the caller's ({@link #resolveWith}). */
+    private static final String HEADER_TEMPLATE = """
             SELECT g.id AS id, g.semester_id AS semester_id, g.revision AS revision,
                    s.starts_on AS starts_on, s.ends_on AS ends_on, s.bell_profile_id AS bell_profile_id,
                    sg.id AS group_id, sg.code AS group_code, sg.course AS group_course,
@@ -117,7 +119,7 @@ public class JournalAccess {
                    d.id AS discipline_id, d.short_name AS discipline_short, d.name AS discipline_name,
                    d.color AS discipline_color,
                    me.id AS me_id, me.short_name AS me_name,
-                   (SELECT string_agg(o.teacher_id::text, ',') FROM (%s) o) AS owners,
+                   (SELECT string_agg(o.teacher_id::text, ',') FROM (%1$s) o) AS owners,
                    EXISTS (SELECT 1 FROM journal_column c WHERE c.gradebook_id = g.id AND c.kind = 'LESSON'
                            AND c.change_id IS NOT NULL AND c.teacher_id = me.id
                            AND c.slot_date >= :substituteSince) AS substitute,
@@ -148,14 +150,16 @@ public class JournalAccess {
                    (SELECT ds.grade_scale FROM discipline_grade_scale ds WHERE ds.discipline_id = g.discipline_id)
                        AS discipline_scale,
                    (SELECT jset.default_grade_scale FROM journal_setting jset) AS college_scale,
-                   (%s) AS stamp
+                   (%2$s) AS stamp%3$s
             FROM gradebook g
                      JOIN semester s ON s.id = g.semester_id
                      JOIN student_group sg ON sg.id = g.group_id
                      JOIN discipline d ON d.id = g.discipline_id
                      LEFT JOIN teacher me ON me.account_id = :accountId
             WHERE g.id = :id
-            """.formatted(OWNERS_OF_G, STAMP_OF_G);
+            """;
+
+    private static final String HEADER = HEADER_TEMPLATE.formatted(OWNERS_OF_G, STAMP_OF_G, "");
 
     /**
      * The gradebook's effective scale. Run after the row lock is held, as its own statement: in READ COMMITTED a
@@ -202,9 +206,23 @@ public class JournalAccess {
      * @throws org.springframework.web.ErrorResponseException 403 {@code JOURNAL_NOT_OWNER} without a role
      */
     public GradebookAccess resolve(UUID gradebookId) {
+        return resolve(gradebookId, HEADER, row -> null).access();
+    }
+
+    /**
+     * {@link #resolve} with {@code extraColumns} of the gradebook {@code g} read in the same statement and handed to
+     * {@code extra} (only when the caller has a role): the gradebook read takes the finals' state this way (lane
+     * 3-1a) instead of spending a statement of its budget on it.
+     */
+    public <T> Resolved<T> resolveWith(UUID gradebookId, String extraColumns, Function<Tuple, T> extra) {
+        return resolve(gradebookId, HEADER_TEMPLATE.formatted(OWNERS_OF_G, STAMP_OF_G, ",\n       " + extraColumns),
+                extra);
+    }
+
+    private <T> Resolved<T> resolve(UUID gradebookId, String sql, Function<Tuple, T> extra) {
         CurrentUser user = currentUser.require();
         LocalDate substituteSince = substituteSince();
-        List<Tuple> rows = entityManager.createNativeQuery(HEADER, Tuple.class)
+        List<Tuple> rows = entityManager.createNativeQuery(sql, Tuple.class)
                 .setParameter("id", gradebookId)
                 .setParameter("accountId", user.id() == null ? NOBODY : user.id())
                 .setParameter("substituteSince", substituteSince)
@@ -221,7 +239,7 @@ public class JournalAccess {
                         teacherId != null && bool(row.get("viewer")))
                 .orElseThrow(() -> JournalProblems.notOwner(NOT_YOURS));
         String teacherName = text(row.get("me_name"));
-        return new GradebookAccess(gradebookId, uuid(row.get("semester_id")), date(row.get("starts_on")),
+        GradebookAccess access = new GradebookAccess(gradebookId, uuid(row.get("semester_id")), date(row.get("starts_on")),
                 date(row.get("ends_on")), uuid(row.get("bell_profile_id")),
                 new GroupRef(uuid(row.get("group_id")), text(row.get("group_code")),
                         (int) number(row.get("group_course"))),
@@ -235,6 +253,11 @@ public class JournalAccess {
                         text(row.get("college_scale"))), number(row.get("version")),
                 role == GradebookRole.OWNER ? Set.copyOf(integers(row.get("own_subgroups"))) : Set.of(),
                 instant(row.get("closed_at")), text(row.get("closed_by")));
+        return new Resolved<>(access, extra.apply(row));
+    }
+
+    /** The caller's view of the gradebook and what {@link #resolveWith} read besides. */
+    public record Resolved<T>(GradebookAccess access, T extra) {
     }
 
     /** The caller writes cells (everyone but the curator; a substitute only its own columns, checked per op). */

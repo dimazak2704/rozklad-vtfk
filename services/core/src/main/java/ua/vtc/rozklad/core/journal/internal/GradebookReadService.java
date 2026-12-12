@@ -81,6 +81,7 @@ import ua.vtc.rozklad.core.journal.internal.GradebookDtos.MembershipPeriodDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.SlotDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.StudentLabelDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.StudentNameDto;
+import ua.vtc.rozklad.core.journal.internal.JournalAccess.Resolved;
 import ua.vtc.rozklad.core.journal.internal.JournalTime.Now;
 import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodCalculator;
 import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodCalculator.Result;
@@ -94,6 +95,7 @@ import ua.vtc.rozklad.core.journal.internal.finals.FinalsDtos.FinalValueDto;
 import ua.vtc.rozklad.core.journal.internal.finals.FinalsDtos.FinalsStateDto;
 import ua.vtc.rozklad.core.journal.internal.finals.FinalsStore;
 import ua.vtc.rozklad.core.journal.internal.finals.FinalsStore.BookRow;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsStore.ReadExtras;
 import ua.vtc.rozklad.core.journal.internal.finals.FinalsViews;
 import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodStore.StoredConfig;
 import ua.vtc.rozklad.core.shared.error.FieldErrors;
@@ -106,7 +108,7 @@ import ua.vtc.rozklad.core.shared.error.FieldErrors;
  * their configurations, whose values are computed here from the cells already read (J-01); one for the finals'
  * state (the formula, the control form, the closing and the debts; lane 3-1a), whose finals are computed from the
  * same cells. {@code range} narrows the body to one КП ({@code kp<N>}: the columns dated inside its period, their
- * cells, topics and КП values; the pinned final column and the finals stay); {@code all} (the default) reads
+ * cells, topics and КП values; the finals and their state stay whole); {@code all} (the default) reads
  * everything.
  */
 @Service
@@ -273,20 +275,26 @@ public class GradebookReadService {
      */
     public GradebookRead read(UUID gradebookId, String ifNoneMatch, String range) {
         String normalized = normalizeRange(range);
-        GradebookAccess access = journalAccess.resolve(gradebookId);
+        Resolved<ReadExtras> resolved = resolve(gradebookId);
+        GradebookAccess access = resolved.access();
         BellTimes bells = time.bells(access);
         Now now = time.now();
         String etag = etag(access, bells, now, normalized);
         if (ifNoneMatch != null && matches(ifNoneMatch, etag)) {
             return new GradebookRead(etag, null);
         }
-        return new GradebookRead(etag, build(access, bells, now, normalized));
+        return new GradebookRead(etag, build(access, resolved.extra(), bells, now, normalized));
     }
 
     /** The whole gradebook without the ETag dance (the CSV export). */
     public GradebookDto read(UUID gradebookId) {
-        GradebookAccess access = journalAccess.resolve(gradebookId);
-        return build(access, time.bells(access), time.now(), RANGE_ALL);
+        Resolved<ReadExtras> resolved = resolve(gradebookId);
+        return build(resolved.access(), resolved.extra(), time.bells(resolved.access()), time.now(), RANGE_ALL);
+    }
+
+    /** The caller's view of the gradebook with the finals' state, in one statement (lane 3-1a). */
+    private Resolved<ReadExtras> resolve(UUID gradebookId) {
+        return journalAccess.resolveWith(gradebookId, FinalsStore.READ_COLUMNS, finalsStore::readExtras);
     }
 
     /** {@code all} or {@code kp<N>} (lower case); 400 for anything else. */
@@ -418,7 +426,8 @@ public class GradebookReadService {
                 instant(row.get("last_entry")), number(row.get("revision")), scale);
     }
 
-    private GradebookDto build(GradebookAccess access, BellTimes bells, Now now, String range) {
+    private GradebookDto build(GradebookAccess access, ReadExtras finalsExtras, BellTimes bells, Now now,
+                               String range) {
         UUID gradebookId = access.gradebookId();
         List<ColumnRow> allRows = columns.findAllWithChangeKind(gradebookId).stream()
                 .map(row -> new ColumnRow((JournalColumn) row[0], (ChangeKind) row[1], (LessonLog) row[2]))
@@ -482,11 +491,19 @@ public class GradebookReadService {
         // власник і адміністратор бачать усі стовпці (і приховані), тож для тих, хто змінює шкалу, це всі оцінки
         boolean hasGrades = cells.stream().anyMatch(entry -> entry.grade() != null);
 
-        // КП: налаштування одним запитом, значення — з уже прочитаних клітинок усіх стовпців журналу
-        List<ColumnRow> kpRows = columnRows.stream()
-                .filter(row -> row.column().getKind() == ColumnKind.CONTROL_PERIOD).toList();
-        Map<UUID, StoredConfig> configs = kpRows.isEmpty() ? Map.of()
-                : controlPeriods.byColumns(kpRows.stream().map(row -> row.column().getId()).toList());
+        // КП: налаштування одним запитом, значення — з уже прочитаних клітинок усіх стовпців журналу; підсумкові
+        // (3-1a) рахуються з усіх КП журналу, тож налаштування читаємо для всіх, а показуємо видимі
+        boolean finalsShown = access.role() != GradebookRole.SUBSTITUTE;
+        List<UUID> kpIds = (finalsShown ? allRows : columnRows).stream()
+                .filter(row -> row.column().getKind() == ColumnKind.CONTROL_PERIOD)
+                .map(row -> row.column().getId()).toList();
+        Map<UUID, StoredConfig> allConfigs = kpIds.isEmpty() ? Map.of() : controlPeriods.byColumns(kpIds);
+        Map<UUID, StoredConfig> configs = new LinkedHashMap<>();
+        allConfigs.forEach((columnId, config) -> {
+            if (visibleColumns.contains(columnId)) {
+                configs.put(columnId, config);
+            }
+        });
         List<ControlPeriodRefDto> periodRefs = configs.values().stream()
                 .sorted(Comparator.comparingInt(StoredConfig::number)
                         .thenComparing(config -> config.settings().endsOn()))
@@ -500,25 +517,22 @@ public class GradebookReadService {
         // підсумкові (3-1a): заміна бачить лише свої пари, тож підсумкових їй не показуємо
         List<FinalValueDto> finals = List.of();
         FinalsStateDto finalsState = null;
-        if (access.role() != GradebookRole.SUBSTITUTE) {
-            BookRow book = Objects.requireNonNull(finalsStore.books(List.of(gradebookId)).get(gradebookId),
-                    "gradebook");
+        if (finalsShown) {
+            BookRow book = FinalsStore.book(access, finalsExtras);
             List<UUID> roster = members.stream().filter(member -> member.covers(book.endsOn()))
                     .map(member -> member.student().id()).distinct().toList();
-            Sheet sheet = FinalsAssembler.compute(book, sources, stored, configs.values(), roster);
+            Sheet sheet = FinalsAssembler.compute(book, sources, stored, allConfigs.values(), roster);
             finals = FinalsViews.values(sheet);
             finalsState = FinalsViews.state(sheet);
         }
 
-        Set<UUID> inRange = columnRows.stream()
-                .filter(row -> window.contains(row.column().date())
-                        || row.column().getKind() == ColumnKind.SEMESTER_FINAL)
+        Set<UUID> inRange = columnRows.stream().filter(row -> window.contains(row.column().date()))
                 .map(row -> row.column().getId()).collect(Collectors.toSet());
         List<GradebookColumnDto> rangedColumns = window.all() ? columnDtos
                 : columnDtos.stream().filter(column -> inRange.contains(column.id())).toList();
         List<GradebookEntryDto> rangedCells = window.all() ? cells
                 : cells.stream().filter(entry -> inRange.contains(entry.columnId())).toList();
-        List<LessonLogDto> log = columnRows.stream().filter(row -> inRange.contains(row.column().getId()))
+        List<LessonLogDto> log = columnRows.stream().filter(row -> window.contains(row.column().date()))
                 .map(ColumnRow::log).filter(Objects::nonNull).map(LessonLogDto::of).toList();
         List<DerivedValueDto> rangedDerived = window.all() ? derived
                 : derived.stream().filter(value -> inRange.contains(value.columnId())).toList();

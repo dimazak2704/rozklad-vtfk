@@ -30,6 +30,7 @@ import tools.jackson.databind.node.ArrayNode;
 import ua.vtc.rozklad.core.journal.GradeScale;
 import ua.vtc.rozklad.core.journal.JournalDebts;
 import ua.vtc.rozklad.core.journal.JournalFinals.Control;
+import ua.vtc.rozklad.core.journal.internal.GradebookAccess;
 import ua.vtc.rozklad.core.journal.internal.GradebookAccess.EffectiveScale;
 import ua.vtc.rozklad.core.journal.internal.controlperiod.Rounding;
 import ua.vtc.rozklad.core.shared.domain.Ids;
@@ -86,6 +87,17 @@ public class FinalsStore {
                      LEFT JOIN final_formula own ON own.gradebook_id = g.id
                      LEFT JOIN journal_final_setting col ON true
             """.formatted(LOAD_CONTROL, FORMULA_COLUMNS.formatted("own"), COLLEGE_COLUMNS, DEBT_JSON);
+
+    /**
+     * What the finals need beyond the gradebook's header (lane 3-1a), as extra columns of
+     * {@code JournalAccess.resolveWith}: the load's control form, the own and the college formulas as JSON rows and
+     * the debts. {@link #readExtras} reads them, {@link #book} joins them to the header.
+     */
+    public static final String READ_COLUMNS = """
+            %s AS fin_load_control,
+                   (SELECT row_to_json(f)::text FROM final_formula f WHERE f.gradebook_id = g.id) AS fin_own,
+                   (SELECT row_to_json(c)::text FROM journal_final_setting c) AS fin_college,
+                   %s AS fin_debts""".formatted(LOAD_CONTROL, DEBT_JSON);
 
     private static final String DEBTS = """
             SELECT d.id AS id, d.gradebook_id AS gradebook_id, g.semester_id AS semester_id, g.group_id AS group_id,
@@ -152,6 +164,22 @@ public class FinalsStore {
                     number(row.get("version")), debtRows(text(row.get("debts")))));
         }
         return found;
+    }
+
+    /** The finals' columns of a row read with {@link #READ_COLUMNS}. */
+    public ReadExtras readExtras(Tuple row) {
+        return new ReadExtras(Control.valueOf(text(row.get("fin_load_control"))),
+                formulaJson(text(row.get("fin_own")), FormulaScope.GRADEBOOK),
+                Objects.requireNonNullElse(formulaJson(text(row.get("fin_college")), FormulaScope.COLLEGE),
+                        FinalFormula.DEFAULT),
+                debtRows(text(row.get("fin_debts"))));
+    }
+
+    /** The gradebook's finals' state from its header and the extras read with it. */
+    public static BookRow book(GradebookAccess access, ReadExtras extras) {
+        return new BookRow(access.gradebookId(), access.semesterId(), access.groupId(), access.discipline().id(),
+                access.semesterEnd(), access.scale().scale(), extras.loadControl(), extras.own(), extras.college(),
+                access.closedAt(), access.closedBy(), access.revision(), access.version(), extras.debts());
     }
 
     /** The college's formula (V2_208 inserts it; the defaults of DEC-24 if it were missing). */
@@ -454,6 +482,10 @@ public class FinalsStore {
     }
 
     /** A row of the closing log. */
+    /** The finals' columns read with the gradebook's header. */
+    public record ReadExtras(Control loadControl, FinalFormula own, FinalFormula college, List<DebtRow> debts) {
+    }
+
     public record CloseLogRow(CloseAction action, Instant at, String actor, String reason, int debtsOpened,
                               int debtsWithdrawn) {
     }
@@ -518,6 +550,29 @@ public class FinalsStore {
                 Rounding.valueOf(text(row.get(prefix + "_rounding"))),
                 control == null ? null : Control.valueOf(control), number(row.get(prefix + "_version")),
                 text(row.get(prefix + "_by")), instant(row.get(prefix + "_at")), text(row.get(prefix + "_pinned")));
+    }
+
+    /** A formula row as {@code row_to_json} writes it; {@code null} for none. */
+    private FinalFormula formulaJson(String text, FormulaScope scope) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        JsonNode node = json.readTree(text);
+        Map<Integer, BigDecimal> weights = new TreeMap<>();
+        for (JsonNode weight : node.path("kp_weights")) {
+            weights.put(weight.get("number").asInt(), weight.get("weight").decimalValue().stripTrailingZeros());
+        }
+        String control = textOf(node.get("control_form"));
+        String at = textOf(node.get("updated_at"));
+        return new FinalFormula(scope, FinalPreset.valueOf(node.get("preset").asString()), weights,
+                node.get("exam_weight").decimalValue().stripTrailingZeros(),
+                Rounding.valueOf(node.get("rounding").asString()), control == null ? null : Control.valueOf(control),
+                node.get("version").asLong(), textOf(node.get("updated_by")),
+                at == null ? null : OffsetDateTime.parse(at).toInstant(), textOf(node.get("pinned")));
+    }
+
+    private static String textOf(JsonNode node) {
+        return node == null || node.isNull() ? null : node.asString();
     }
 
     private Map<Integer, BigDecimal> weights(String text) {

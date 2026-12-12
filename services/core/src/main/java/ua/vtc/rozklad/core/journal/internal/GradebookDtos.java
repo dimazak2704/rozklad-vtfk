@@ -190,9 +190,10 @@ public final class GradebookDtos {
      * period (КП) columns in the read (J-01), sparse like {@code entries}. {@code controlPeriods}: every КП of the
      * gradebook, for the range filter, whatever the range. {@code range}: the range read ({@code all} or
      * {@code kp<N>}): columns, entries, logs and derived values are only those of the range (the SEMESTER_FINAL
-     * column, pinned in the grid, is always in). {@code finals}: every student's semester final with its
-     * explanation, {@code finalsState}: the formula, the control form, the statement's closing and the debts
-     * (lane 3-1a; empty and {@code null} for a substitute, who sees only its own pairs).
+     * column is dated on the semester's last day, so it is in a КП range only when that КП ends then). {@code
+     * finals}: every student's semester final with its explanation, whatever the range; {@code finalsState}: the
+     * formula, the control form, the statement's closing and the debts (lane 3-1a; empty and {@code null} for a
+     * substitute, who sees only its own pairs).
      */
     public record GradebookDto(GradebookSummaryDto gradebook, List<GradebookStudentDto> students,
                                List<GradebookColumnDto> columns, List<GradebookEntryDto> entries,

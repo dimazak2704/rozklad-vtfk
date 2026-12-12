@@ -316,10 +316,12 @@ class JournalControlPeriodIT {
                 .andExpect(jsonPath("$.entries", hasSize(3)))
                 .andExpect(jsonPath("$.derived", hasSize(2)))
                 .andExpect(jsonPath("$.students", hasSize(3)));
+        // «усе»: три стовпці, КП і підсумкова, яку синхронізація додає наприкінці семестру (3-1a)
         readGradebook(fixture.ownerJwt(), "ALL")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.range").value("all"))
-                .andExpect(jsonPath("$.columns", hasSize(4)));
+                .andExpect(jsonPath("$.columns", hasSize(5)))
+                .andExpect(jsonPath("$.columns[4].kind").value("SEMESTER_FINAL"));
         readGradebook(fixture.ownerJwt(), "kp2")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors[0].field").value("range"));
