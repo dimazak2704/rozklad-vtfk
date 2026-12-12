@@ -118,6 +118,14 @@ class Client:
         return self.call("POST", path, raw=b"".join(parts), content_type=f"multipart/form-data; boundary={boundary}")
 
 
+def telegram_enabled(client: Client) -> bool:
+    """Whether the stand runs the Telegram bot (features.telegram of /api/public/meta; off in the coursework).
+
+    An older core without `features` had the bot, so a missing field counts as on."""
+    meta = client.get("/api/public/meta")
+    return bool((meta.get("features") or {}).get("telegram", True))
+
+
 def items(page_or_list):
     return page_or_list["items"] if isinstance(page_or_list, dict) and "items" in page_or_list else page_or_list
 
@@ -147,19 +155,22 @@ DEPARTMENTS = [
     ("Відділення електроенергетики та електромеханіки", "Електроенергетики та електромеханіки"),
     ("Відділення транспортних технологій", "Транспортних технологій"),
 ]
-# Повна назва є лише для КІ (програми дисциплін); інші спеціальності мають назву = літери (DOMAIN §12)
+# Назви освітніх програм — як їх пише коледж (sites.google.com/vtc.vn.ua/yakist-osvitu, «ОПП <літери>»;
+# vtc.vn.ua/article/show/?id=3371, перевірено 02.12.2026). Код — старий тризначний; у М його немає (лише D3).
 SPECIALTIES = [
     ("123", "КІ", "Комп’ютерна інженерія", "Комп’ютерне відділення"),
-    (None, "Ф", "Ф", "Фінансово-економічне відділення"),
-    (None, "ОБ", "ОБ", "Фінансово-економічне відділення"),
-    (None, "М", "М", "Фінансово-економічне відділення"),
-    (None, "ЕП", "ЕП", "Фінансово-економічне відділення"),
-    (None, "ОД", "ОД", "Фінансово-економічне відділення"),
-    (None, "РТ", "РТ", "Радіотехнічне відділення"),
-    (None, "ТК", "ТК", "Радіотехнічне відділення"),
-    (None, "ЕА", "ЕА", "Відділення електроенергетики та електромеханіки"),
-    (None, "ВЕ", "ВЕ", "Відділення електроенергетики та електромеханіки"),
-    (None, "ОП", "ОП", "Відділення транспортних технологій"),
+    ("072", "Ф", "Фінанси, банківська справа, страхування та фондовий ринок", "Фінансово-економічне відділення"),
+    ("071", "ОБ", "Облік і оподаткування", "Фінансово-економічне відділення"),
+    (None, "М", "Менеджмент", "Фінансово-економічне відділення"),
+    ("076", "ЕП", "Економіка підприємства та електронна комерція", "Фінансово-економічне відділення"),
+    ("072", "ОД", "Фінанси та оціночна діяльність", "Фінансово-економічне відділення"),
+    ("172", "РТ", "Телекомунікації та радіотехніка", "Радіотехнічне відділення"),
+    ("172", "ТК", "Телекомунікації та комп’ютерні технології", "Радіотехнічне відділення"),
+    ("141", "ЕА", "Обслуговування та ремонт електроустаткування автомобілів і тракторів",
+     "Відділення електроенергетики та електромеханіки"),
+    ("141", "ВЕ", "Обслуговування та ремонт установок відновлюваної енергетики",
+     "Відділення електроенергетики та електромеханіки"),
+    ("275", "ОП", "Організація перевезень і управління на автомобільному транспорті", "Відділення транспортних технологій"),
 ]
 CYCLE_COMMISSIONS = ["Циклова комісія комп’ютерної інженерії", "Циклова комісія економіки і фінансів"]
 
@@ -170,12 +181,20 @@ def step_structure(admin: Client) -> None:
         if name not in departments:
             departments[name] = admin.post("/api/admin/departments", {"name": name, "shortName": short})["id"]
             log(f"  department created: {name}")
-    specialties = {s["letters"] for s in all_pages(admin, "/api/admin/specialties")}
+    specialties = {s["letters"]: s for s in all_pages(admin, "/api/admin/specialties")}
     for code, letters, name, department in SPECIALTIES:
-        if letters not in specialties:
+        existing = specialties.get(letters)
+        if existing is None:
             admin.post("/api/admin/specialties", {"code": code, "letters": letters, "name": name,
                                                    "departmentId": departments[department]})
             log(f"  specialty created: {letters}")
+        elif existing["name"] == letters and name != letters:
+            # стенд, засіяний до 02.12.2026: назва була лише літерами; назву, змінену вручну, не чіпаємо
+            admin.put(f"/api/admin/specialties/{existing['id']}",
+                      {"code": existing["code"] or code, "letters": letters, "name": name,
+                       "departmentId": existing["departmentId"] or departments[department],
+                       "version": existing["version"]})
+            log(f"  specialty named: {letters} — {name}")
     commissions = {c["name"] for c in all_pages(admin, "/api/admin/cycle-commissions")}
     for name in CYCLE_COMMISSIONS:
         if name not in commissions:
@@ -693,8 +712,9 @@ STEPS = {"structure": step_structure, "calendar": step_calendar, "import": step_
 # for the dispatcher). Run it before demo_day.py, so the order numbers follow the dates. Every change is the system's own proposal for the absence (GET
 # /absences/{id}/plan, the college's rules: another discipline of the same group by its own teacher, merged
 # subgroups, a cancelled pair when nothing fits), accepted as a dispatcher would. Not in the default run: the
-# dates follow the stand's clock, and the e2e suites expect a stand with order №35 only. Run `recent` before the
-# Telegram chats are bound (or with the bot off): publishing past orders would message the bound group chats.
+# dates follow the stand's clock, and the e2e suites expect a stand with order №35 only. With the bot on
+# (TELEGRAM_ENABLED=true) run `recent` before the Telegram chats are bound: publishing past orders would message the
+# bound group chats. Without the bot (the coursework) only letters go out, to the stand's Mailpit.
 # Groups in a suspending period of the academic calendar (4ОП2 19.10–30.10, 4ВЕ 02.11–13.11, 4КІ1 from 16.11 on
 # national resistance) have no dated lessons on those days, so absences and plans simply do not reach them.
 RECENT_FROM = date(2026, 10, 20)  # the day after order №35

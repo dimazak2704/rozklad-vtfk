@@ -20,7 +20,7 @@ import ua.vtc.rozklad.notification.email.EmailHousekeeping;
 import ua.vtc.rozklad.notification.email.MailChannel;
 import ua.vtc.rozklad.notification.events.DeadLetters;
 import ua.vtc.rozklad.notification.events.ProcessedEvents;
-import ua.vtc.rozklad.notification.substitution.SubstitutionRequests;
+import ua.vtc.rozklad.notification.substitution.SubstitutionJobs;
 
 /**
  * Periodic jobs: confirmation deadlines and warnings about teachers without Telegram (every minute),
@@ -35,7 +35,7 @@ public class ScheduledJobs {
 
     private static final Logger log = LoggerFactory.getLogger(ScheduledJobs.class);
 
-    private final SubstitutionRequests substitutions;
+    private final SubstitutionJobs substitutions;
     private final OutboundMessageRepository outbound;
     private final ProcessedEvents processedEvents;
     private final BindingCodes codes;
@@ -46,7 +46,7 @@ public class ScheduledJobs {
     private final MailChannel mail;
     private final EmailHousekeeping emails;
 
-    public ScheduledJobs(SubstitutionRequests substitutions, OutboundMessageRepository outbound,
+    public ScheduledJobs(SubstitutionJobs substitutions, OutboundMessageRepository outbound,
                          ProcessedEvents processedEvents, BindingCodes codes, DeliveryProperties delivery,
                          TelegramProperties telegram, Clock clock, DeadLetters deadLetters, MailChannel mail,
                          EmailHousekeeping emails) {
@@ -73,7 +73,8 @@ public class ScheduledJobs {
      * scheduler runs on virtual threads, so two methods with the same delay would start together and lock
      * overlapping {@code substitution_request} rows side by side. A failure of the first job does not
      * skip the second one; both are tried again in a minute. They run when either channel is on: with the bot
-     * off the reminders still go by e-mail, and nothing is queued for Telegram.
+     * off the reminders still go by e-mail, nothing is queued for Telegram, and the warnings are about teachers
+     * whom no letter reaches instead of teachers without Telegram.
      */
     @Scheduled(fixedDelayString = "PT1M", initialDelayString = "PT1M")
     public void substitutionDeadlines() {
@@ -82,7 +83,11 @@ public class ScheduledJobs {
             return;
         }
         runSafely("confirmation deadlines", () -> substitutions.remindOverdue(bot));
-        runSafely("teachers without Telegram", () -> substitutions.reportTeachersWithoutTelegram(bot));
+        if (bot) {
+            runSafely("teachers without Telegram", substitutions::reportTeachersWithoutTelegram);
+        } else {
+            runSafely("teachers unreachable by e-mail", substitutions::reportTeachersUnreachableByMail);
+        }
     }
 
     private static void runSafely(String job, Runnable task) {

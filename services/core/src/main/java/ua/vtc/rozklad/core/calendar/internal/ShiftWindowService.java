@@ -54,11 +54,13 @@ public class ShiftWindowService {
                 errors.add(field, "Рядок не може бути порожнім.");
                 continue;
             }
-            boolean complete = inRange(window.shift(), 1, 2, field + ".shift", "Зміна — 1 або 2.", errors)
-                    & inRange(window.weekday(), 1, 5, field + ".weekday", "День — від 1 (пн) до 5 (пт).", errors)
-                    & inRange(window.firstPair(), 1, 8, field + ".firstPair", "Пара — від 1 до 8.", errors)
-                    & inRange(window.lastPair(), 1, 8, field + ".lastPair", "Пара — від 1 до 8.", errors);
-            if (!complete) {
+            // кожне поле перевіряємо окремо, щоб форма показала всі помилки рядка, а не лише першу
+            boolean shift = inRange(window.shift(), 1, 2, field + ".shift", "Зміна — 1 або 2.", errors);
+            boolean weekday = inRange(window.weekday(), 1, 5, field + ".weekday", "День — від 1 (пн) до 5 (пт).",
+                    errors);
+            boolean firstPair = inRange(window.firstPair(), 1, 8, field + ".firstPair", "Пара — від 1 до 8.", errors);
+            boolean lastPair = inRange(window.lastPair(), 1, 8, field + ".lastPair", "Пара — від 1 до 8.", errors);
+            if (!(shift && weekday && firstPair && lastPair)) {
                 continue;
             }
             if (window.lastPair() < window.firstPair()) {

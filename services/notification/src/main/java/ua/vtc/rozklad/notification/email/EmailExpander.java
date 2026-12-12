@@ -61,6 +61,7 @@ public class EmailExpander {
     private final MailTemplates templates;
     private final EmailRetryPolicy retryPolicy;
     private final MailChannelProperties properties;
+    private final EmailKinds kinds;
     private final TransactionTemplate transactions;
     private final JsonMapper json;
     private final Clock clock;
@@ -68,7 +69,7 @@ public class EmailExpander {
 
     public EmailExpander(EmailNoticeRepository notices, EmailMessageRepository messages, EmailRecipients recipients,
                          EmailPreferences preferences, MailTexts texts, MailTemplates templates,
-                         EmailRetryPolicy retryPolicy, MailChannelProperties properties,
+                         EmailRetryPolicy retryPolicy, MailChannelProperties properties, EmailKinds kinds,
                          TransactionTemplate transactions, JsonMapper json, Clock clock, MeterRegistry meters) {
         this.notices = notices;
         this.messages = messages;
@@ -78,6 +79,7 @@ public class EmailExpander {
         this.templates = templates;
         this.retryPolicy = retryPolicy;
         this.properties = properties;
+        this.kinds = kinds;
         this.transactions = transactions;
         this.json = json;
         this.clock = StandClock.real(clock);
@@ -162,7 +164,7 @@ public class EmailExpander {
                     properties.trustedDomains());
             String reason = null;
             String outcome = null;
-            if (!settles(notice) && !settings.get(person.accountId()).allows(kind)) {
+            if (!settles(notice) && !settings.get(person.accountId()).allows(kind, kinds)) {
                 reason = OPTED_OUT;
                 outcome = "opted_out";
             } else if (address.status() == MailAddresses.Status.MISSING) {
@@ -202,7 +204,7 @@ public class EmailExpander {
             if (settles(notice)) {
                 Settled settled = settle(notice, target, now);
                 kind = settled.kind();
-                if (kind.isPresent() && !selection.settings().get(target.accountId()).allows(kind.get())) {
+                if (kind.isPresent() && !selection.settings().get(target.accountId()).allows(kind.get(), kinds)) {
                     // switched off: the letters still waiting stay as they are, as if this one never came
                     log.info("E-mail {} ({} as {}) skipped for account {}: opted_out", noticeId, notice.getKind(),
                             kind.get(), target.accountId());

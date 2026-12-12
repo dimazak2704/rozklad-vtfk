@@ -4,6 +4,7 @@ The files are rendered with `docker compose config`, so the checks see what Dock
 development render inlines the developer's ../.env into the environment of the services: the checks
 never print environment values.
 """
+import ipaddress
 import json
 import os
 import pathlib
@@ -62,7 +63,7 @@ class DevelopmentStack(unittest.TestCase):
 
     def test_the_site_can_be_opened_to_the_lan_on_purpose(self):
         ports = published(render(DEV, WEB_BIND_ADDRESS="0.0.0.0"))
-        self.assertEqual([("0.0.0.0", "8088", 80)], ports["web"])
+        self.assertEqual([("0.0.0.0", "8088", 8080)], ports["web"])
         others = {name for name, p in ports.items() if name != "web" and any(h != "127.0.0.1" for h, _, _ in p)}
         self.assertEqual(set(), others)
 
@@ -102,7 +103,7 @@ class PhoneStand(unittest.TestCase):
         self.assertRegex(code, r"Set-Cookie \"rozklad_lan=\{\$LAN_KEY\};[^\"]*Secure; HttpOnly")
         locked = code[code.index("@locked {"):code.index("handle @locked")]
         self.assertNotRegex(locked, r"/auth|/api|/login|index\.html")
-        self.assertLess(code.index("handle @locked"), code.index("reverse_proxy web:80"))
+        self.assertLess(code.index("handle @locked"), code.index("reverse_proxy web:8080"))
         self.assertEqual(1, code.count("reverse_proxy"))
 
     def test_every_token_issuer_and_validator_uses_the_lan_address(self):
@@ -139,13 +140,25 @@ class ProductionEdge(unittest.TestCase):
         caddyfile = (ROOT / "infra/deploy/caddy/Caddyfile").read_text(encoding="utf-8")
         code = "\n".join(line for line in caddyfile.splitlines() if not line.lstrip().startswith("#"))
         auth_routes = code[code.index("(auth_routes) {"):code.index("{$DOMAIN} {")]
-        self.assertRegex(auth_routes, r"handle /auth/\* \{\s*import compress\s*reverse_proxy \{\$WEB_UPSTREAM:web:80\}")
+        self.assertRegex(auth_routes, r"handle /auth/\* \{\s*import compress\s*reverse_proxy \{\$WEB_UPSTREAM:web:8080\}")
         self.assertNotIn("auth:8085", code)
         nginx = (ROOT / "web/nginx.conf").read_text(encoding="utf-8")
         location = nginx[nginx.index("location /auth/ {"):]
         location = location[:location.index("\n  }")]
         self.assertRegex(location, r"limit_req zone=rozklad_auth ")
-        self.assertRegex(nginx, r"limit_req_zone \$rozklad_auth_limit_key zone=rozklad_auth:\S+ rate=\d+r/s;")
+        self.assertRegex(location, r"limit_req zone=rozklad_auth_any ")
+        self.assertRegex(nginx, r"limit_req_zone \$rozklad_auth_session_key zone=rozklad_auth:\S+ rate=\d+r/s;")
+        self.assertRegex(nginx, r"limit_req_zone \$rozklad_auth_limit_key zone=rozklad_auth_any:\S+ rate=\d+r/s;")
+        # the strict (session) bucket spares only paths that never create a session; the sign-in pages stay in it
+        sessionless = re.search(r'"~\^1:/auth/\(([^"]+)\)" "";', nginx).group(1)
+        for path in ("login", "oauth2/authorize", "oauth2/authorization/", "logout", "connect/logout"):
+            with self.subTest(path=path):
+                self.assertIsNone(re.match("(?:" + sessionless + ")", path))
+
+    def test_hsts_covers_subdomains_without_preload(self):
+        caddyfile = (ROOT / "infra/deploy/caddy/Caddyfile").read_text(encoding="utf-8")
+        hsts = re.findall(r'^\s*>Strict-Transport-Security "([^"]+)"$', caddyfile, re.MULTILINE)
+        self.assertEqual(["max-age=31536000; includeSubDomains"], hsts)
 
     def test_nginx_trusts_forwarding_headers_from_the_containers_only(self):
         # Caddy is a container of the compose network; the network gateway, through which published
@@ -156,6 +169,20 @@ class ProductionEdge(unittest.TestCase):
         geo = nginx[nginx.index("geo $realip_remote_addr $rozklad_via_edge {"):]
         self.assertEqual({ipam["ip_range"]}, set(re.findall(r"^\s+([0-9./]+) 1;$", geo[:geo.index("}")], re.MULTILINE)))
 
+
+    def test_auth_trusts_forwarding_headers_from_the_web_container_only(self):
+        # The web nginx is the only proxy in front of auth (Caddy sends /auth/* to it). Its fixed address lies
+        # outside the ip_range the other containers get, so none of them (nor the network gateway) can pick
+        # the client IP of auth's sign-in lockout with a forged X-Forwarded-For.
+        for files, env_file in ((DEV, None), (PROD, PROD_ENV)):
+            with self.subTest(files=files):
+                config = render(files, env_file)
+                ipam = config["networks"]["default"]["ipam"]["config"][0]
+                web = ipaddress.ip_address(config["services"]["web"]["networks"]["default"]["ipv4_address"])
+                self.assertIn(web, ipaddress.ip_network(ipam["subnet"]))
+                self.assertNotIn(web, ipaddress.ip_network(ipam["ip_range"]))
+                self.assertNotEqual(ipaddress.ip_address(ipam["gateway"]), web)
+                self.assertEqual(f"{web}/32", config["services"]["auth"]["environment"]["AUTH_TRUSTED_PROXIES"])
 
 class ProductionSecrets(unittest.TestCase):
     """Each container gets only the credentials it uses (rendered with .env.example, where every
@@ -182,8 +209,8 @@ class ProductionSecrets(unittest.TestCase):
         self.assertNotIn("RABBIT_PASSWORD", keys)
 
     def test_redis_password_only_for_services_with_a_redis_client(self):
-        # scheduler has no Redis client
-        self.assertEqual({"core", "importer", "notification", "gateway"},
+        # scheduler, core and importer have no Redis client (the gateway's rate-limit buckets live there)
+        self.assertEqual({"notification", "gateway"},
                          self.holders("SPRING_DATA_REDIS_PASSWORD"))
 
     def test_the_development_cli_client_is_off_and_needs_two_switches(self):
@@ -192,6 +219,12 @@ class ProductionSecrets(unittest.TestCase):
         env = self.env("auth")
         self.assertEqual("false", env.get("AUTH_CLI_ENABLED"))
         self.assertEqual("false", env.get("AUTH_CLI_ALLOW_PROD"))
+
+    def test_auth_runs_in_production_mode(self):
+        # with AUTH_PRODUCTION an issuer that is not https stops auth at startup instead of skipping ProdGuard
+        self.assertEqual("true", self.env("auth").get("AUTH_PRODUCTION"))
+        self.assertTrue(self.env("auth").get("AUTH_ISSUER", "").startswith("https://"))
+        self.assertNotIn("AUTH_PRODUCTION", render(DEV)["services"]["auth"].get("environment") or {})
 
     def test_edge_containers_hold_no_secrets(self):
         for name in ("caddy", "web"):
@@ -203,6 +236,14 @@ class ProductionSecrets(unittest.TestCase):
         self.assertTrue(source.replace("\\", "/").endswith("infra/deploy/rabbitmq/20-rozklad.conf"), mounts)
         conf = (ROOT / "infra/deploy/rabbitmq/20-rozklad.conf").read_text(encoding="utf-8")
         self.assertIn("default_user_tags.administrator = false", conf)
+
+    def test_broker_throttles_publishers_below_its_container_cap(self):
+        # a relative watermark may be taken from the host's RAM: the broker would be OOM-killed first
+        conf = (ROOT / "infra/deploy/rabbitmq/20-rozklad.conf").read_text(encoding="utf-8")
+        match = re.search(r"(?m)^vm_memory_high_watermark\.absolute = (\d+)MiB$", conf)
+        self.assertIsNotNone(match)
+        self.assertEqual(512 * 1024 * 1024, int(self.services["rabbitmq"]["mem_limit"]))
+        self.assertLessEqual(int(match.group(1)), 512 * 0.65)
 
 
 class ProductionHardening(unittest.TestCase):
@@ -233,8 +274,8 @@ class ProductionHardening(unittest.TestCase):
         self.assertEqual(["ALL"], self.services["caddy"].get("cap_drop"))
         self.assertEqual(["NET_BIND_SERVICE"], self.services["caddy"].get("cap_add"))
         self.assertEqual(["ALL"], self.services["web"].get("cap_drop"))
-        # nginx: the root master binds :80 and starts its workers as the user nginx
-        self.assertEqual({"CHOWN", "SETGID", "SETUID", "NET_BIND_SERVICE"}, set(self.services["web"].get("cap_add")))
+        # nginx-unprivileged runs as the user nginx on :8080 and needs no capability
+        self.assertFalse(self.services["web"].get("cap_add"))
         for name in ("caddy", "web"):
             with self.subTest(service=name):
                 self.assertTrue(self.services[name].get("read_only"))
@@ -252,6 +293,17 @@ class ProductionHardening(unittest.TestCase):
         # so the default must fit a one-CPU VPS too
         self.assertTrue(0 < float(self.services["auth"].get("cpus", 0)) <= 1, self.services["auth"].get("cpus"))
 
+    def test_java_services_get_minutes_to_become_ready(self):
+        # six JVMs starting at once on a burstable 2-vCPU VM: `up --wait` must not give up on a slow start
+        for name in self.JAVA:
+            with self.subTest(service=name):
+                healthcheck = self.services[name].get("healthcheck") or {}
+                self.assertTrue(healthcheck.get("test"), "the check of the base file stays")
+                self.assertEqual("5m0s", healthcheck.get("start_period"))
+
+    def test_the_solver_heap_fits_real_size_solves(self):
+        self.assertIn("-Xmx512m", self.services["scheduler"]["environment"]["JAVA_TOOL_OPTIONS"])
+
     def test_document_conversion_leaves_no_zombies(self):
         # LibreOffice forks helpers it never waits for; an init process reaps them before pids_limit is reached
         self.assertTrue(self.services["notification"].get("init"))
@@ -266,7 +318,9 @@ class Images(unittest.TestCase):
     def test_web_runs_on_a_stable_nginx_branch(self):
         # A mainline tag such as 1.29 is frozen once the next mainline starts; the stable branch
         # (even minor version) gets fixes for a year, and Dependabot proposes the next one.
-        match = re.search(r"^FROM nginx:1\.(\d+)-alpine\b", self.dockerfile("web/Dockerfile"), re.MULTILINE)
+        # nginx-unprivileged: the same nginx without root (master and workers as the user nginx, port 8080)
+        match = re.search(r"^FROM nginxinc/nginx-unprivileged:1\.(\d+)-alpine\b", self.dockerfile("web/Dockerfile"),
+                          re.MULTILINE)
         self.assertIsNotNone(match)
         self.assertEqual(0, int(match.group(1)) % 2, "nginx 1.%s is a mainline branch" % match.group(1))
 
@@ -320,6 +374,19 @@ class Workflows(unittest.TestCase):
 
     def test_images_are_rebuilt_on_a_schedule(self):
         self.assertRegex(self.text(".github/workflows/deploy.yml"), r"(?m)^\s+schedule:\s*\n\s+- cron:")
+
+    def test_the_scheduled_run_starts_a_run_on_main(self):
+        # GitHub runs a schedule on the default branch (develop), which is never deployed
+        text = self.text(".github/workflows/deploy.yml")
+        chunks = re.split(r"(?m)^  (?=[a-z][a-z0-9_-]*:\s*$)", text.split("\njobs:\n", 1)[1])
+        jobs = {chunk.split(":", 1)[0]: chunk for chunk in chunks if ":" in chunk}
+        weekly = [job for job in jobs.values() if "gh workflow run deploy.yml --ref main" in job]
+        self.assertEqual(1, len(weekly))
+        self.assertIn("if: github.event_name == 'schedule'", weekly[0])
+        self.assertRegex(weekly[0], r"(?m)^      actions: write$")
+        for name in ("ci", "config"):
+            with self.subTest(job=name):
+                self.assertIn("if: github.event_name != 'schedule'", jobs[name])
 
 
 if __name__ == "__main__":

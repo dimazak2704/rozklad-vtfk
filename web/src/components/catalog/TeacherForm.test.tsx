@@ -79,4 +79,27 @@ describe('форма викладача: зміна ПІБ', () => {
 
     expect(await screen.findByText(`Викладач «${other.shortName}» уже існує.`, { exact: false })).toBeInTheDocument();
   });
+
+  it('заповнене «Як у розкладі» не підписано «Порожньо — буде …»: підказка каже, що з ПІБ вийшло б інакше', async () => {
+    const user = userEvent.setup();
+    renderForm(krentsin());
+    const short = await screen.findByRole('textbox', { name: 'Як у розкладі' });
+    expect(short).toHaveValue('Кренцін');
+    expect(short).toHaveAccessibleDescription('Так у таблицях розкладу. З ПІБ вийшло б «Кренцін М.Д.»');
+
+    await user.clear(short);
+    expect(short).toHaveAccessibleDescription('Порожньо — буде «Кренцін М.Д.»');
+    await user.type(short, 'Кренцін М. Д.');
+    expect(short).toHaveAccessibleDescription('Так у таблицях розкладу й розпорядженнях');
+  });
+
+  it('викладач без облікового запису: форма веде в «Доступи», а не обіцяє запрошення, якого ніхто не надсилає', async () => {
+    renderForm({ ...krentsin(), linked: false });
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('надайте доступ у «Доступах»');
+    expect(dialog).not.toHaveTextContent(/запрошенн/);
+    expect(await screen.findByRole('textbox', { name: 'Електронна пошта' })).toHaveAccessibleDescription(
+      'Підставиться, коли надаватимете доступ у «Доступах»',
+    );
+  });
 });

@@ -10,6 +10,8 @@ public final class SseEventTypes {
     public static final String ORDER_PUBLISHED = "order.published";
     public static final String SCHEDULE_CHANGED = "schedule.changed";
     public static final String PING = "ping";
+    /** The stream was replaced by a newer one of the same tab (a reload); it ends right after. */
+    public static final String STREAM_REPLACED = "stream.replaced";
 
     // диплом (ROADMAP §5.9): назви оголошено наперед, щоб смуги не редагували цей клас
     /** {@code {gradebookId, revision}} to the teachers of the gradebook, the author's own session skipped. */

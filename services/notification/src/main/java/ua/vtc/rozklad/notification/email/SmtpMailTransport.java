@@ -1,13 +1,19 @@
 package ua.vtc.rozklad.notification.email;
 
+import jakarta.activation.DataHandler;
 import jakarta.mail.Address;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
+import jakarta.mail.Part;
 import jakarta.mail.SendFailedException;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
+import jakarta.mail.util.ByteArrayDataSource;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.io.UnsupportedEncodingException;
 import java.lang.reflect.Method;
 import java.time.Clock;
@@ -18,6 +24,7 @@ import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.MailException;
 import org.springframework.mail.MailParseException;
@@ -28,7 +35,9 @@ import ua.vtc.rozklad.notification.config.StandClock;
 
 /**
  * Sends letters through Spring's {@link JavaMailSender}: one {@code To} per letter (nobody sees other
- * recipients), a {@code multipart/alternative} of plain text and HTML in UTF-8, our own {@code Message-ID}
+ * recipients), a {@code multipart/alternative} of plain text and HTML in UTF-8 (the HTML that shows the college logo
+ * goes in a {@code multipart/related} with the PNG as an inline part, {@code Content-ID: <logo@rozklad>}, so a
+ * plain-text reader sees no attachment), our own {@code Message-ID}
  * (Spring keeps an explicitly set one), {@code References}/{@code In-Reply-To} for threading, and the headers
  * that stop vacation auto-replies (RFC 3834). Failures are classified for {@link EmailRetryPolicy}: a 5xx reply
  * to {@code RCPT TO} (the recipient) is permanent; a refused login or a refused sender ({@code MAIL FROM}, e.g. a
@@ -39,14 +48,28 @@ public class SmtpMailTransport implements MailTransport {
 
     private static final int MAX_REPLY = 300;
 
+    private static final String LOGO_REFERENCE = "cid:" + MailTemplates.LOGO_CID;
+
     private final JavaMailSender sender;
     private final MailChannel channel;
     private final Clock clock;
+    private final byte[] logo;
 
+    /** Reads the logo once: a build without {@code mail/logo.png} fails at startup, not at the first letter. */
     public SmtpMailTransport(JavaMailSender sender, MailChannel channel, Clock clock) {
         this.sender = sender;
         this.channel = channel;
         this.clock = StandClock.real(clock);
+        this.logo = logo();
+    }
+
+    static byte[] logo() {
+        ClassPathResource resource = new ClassPathResource(MailTemplates.LOGO_RESOURCE);
+        try (InputStream in = resource.getInputStream()) {
+            return in.readAllBytes();
+        } catch (IOException e) {
+            throw new UncheckedIOException("The letter logo " + MailTemplates.LOGO_RESOURCE + " is missing", e);
+        }
     }
 
     @Override
@@ -99,7 +122,7 @@ public class SmtpMailTransport implements MailTransport {
         MimeBodyPart html = new MimeBodyPart();
         html.setText(mail.html(), "UTF-8", "html");
         alternative.addBodyPart(text);
-        alternative.addBodyPart(html);
+        alternative.addBodyPart(mail.html().contains(LOGO_REFERENCE) ? withLogo(html) : html);
         message.setContent(alternative);
 
         message.setHeader("Message-ID", "<" + MailHeaders.clean(mail.messageId()) + ">");
@@ -114,6 +137,21 @@ public class SmtpMailTransport implements MailTransport {
             message.setHeader("List-Unsubscribe", "<" + MailHeaders.clean(mail.unsubscribeUrl(), 500) + ">");
         }
         return message;
+    }
+
+    /** The HTML and the logo it refers to, as one {@code multipart/related} part of the alternative. */
+    private MimeBodyPart withLogo(MimeBodyPart html) throws MessagingException {
+        MimeBodyPart image = new MimeBodyPart();
+        image.setDataHandler(new DataHandler(new ByteArrayDataSource(logo, "image/png")));
+        image.setContentID("<" + MailTemplates.LOGO_CID + ">");
+        image.setDisposition(Part.INLINE);
+        image.setFileName("logo.png");
+        MimeMultipart related = new MimeMultipart("related");
+        related.addBodyPart(html);
+        related.addBodyPart(image);
+        MimeBodyPart part = new MimeBodyPart();
+        part.setContent(related);
+        return part;
     }
 
     /** {@code : 550 5.1.1 User unknown} — the server's reply, addresses masked, capped. */

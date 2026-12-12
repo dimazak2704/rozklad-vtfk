@@ -1,7 +1,8 @@
 /**
- * Публічна частина: розклад, заміни, дзвінки, про систему, запрошення й вхід (вхід — без оболонки).
+ * Публічна частина: розклад, заміни, дзвінки, про систему, конфіденційність, запрошення й вхід (вхід — без оболонки).
  */
-import { ArrowLeftRight, CalendarDays, Clock3, Info } from 'lucide-react';
+import { ArrowLeftRight, CalendarDays, Clock3, Info, ShieldCheck } from 'lucide-react';
+import { prepareSignIn } from '@/auth/session';
 import { type AppRoute } from './model';
 
 /** Порядок файлу в реєстрі (менший — раніше). */
@@ -67,11 +68,21 @@ export const routes: readonly AppRoute[] = [
     parent: 'home',
     path: '/about',
     title: 'Про систему',
-    description: 'Що вміє система, як читати розклад і як підписатися на Telegram-бота.',
+    description: 'Що вміє система, як читати розклад і як увійти викладачам.',
     layout: 'public',
     page: () => import('@/pages/public/AboutPage'),
     // у шапці лише три розділи; «Про систему» — у підвалі й палітрі команд
-    nav: { label: 'Про систему', icon: Info, order: 4, keywords: ['бот', 'telegram'] },
+    nav: { label: 'Про систему', icon: Info, order: 4, keywords: ['довідка', 'як читати'] },
+  },
+  {
+    id: 'privacy',
+    parent: 'home',
+    path: '/privacy',
+    title: 'Політика конфіденційності',
+    description: 'Які дані збирає система, навіщо, де вони зберігаються і як їх видалити.',
+    layout: 'public',
+    page: () => import('@/pages/public/PrivacyPage'),
+    nav: { label: 'Конфіденційність', icon: ShieldCheck, order: 5, keywords: ['дані', 'cookies', 'приватність'] },
   },
   {
     id: 'invite',
@@ -91,6 +102,7 @@ export const routes: readonly AppRoute[] = [
     // без оболонки, як /login/callback: сторінка лише веде на вхід, шапка й підвал блимали б перед переходом
     layout: 'bare',
     page: () => import('@/pages/auth/LoginPage'),
+    warm: prepareSignIn,
   },
   {
     id: 'password',

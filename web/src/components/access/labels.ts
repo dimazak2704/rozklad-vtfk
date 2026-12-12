@@ -25,7 +25,7 @@ export const STATUS_KIND: Readonly<Record<AccessStatus, StatusKind>> = {
   DISABLED: 'pending',
 };
 
-/** Як людина входить: «Google і пароль», «Google», «пароль» або ще ніяк (доступ є, входу ще не було). */
+/** Як людина входить: «Google і пароль», «Google», «пароль»; null — ні пароля, ні привʼязаного Google. */
 export function signInText(access: Pick<AccessDto, 'google' | 'hasPassword'>): string | null {
   if (access.google.linked && access.hasPassword) return 'Google і пароль';
   if (access.google.linked) return 'Google';
@@ -36,4 +36,23 @@ export function signInText(access: Pick<AccessDto, 'google' | 'hasPassword'>): s
 /** Логін або e-mail — те, що людина вводить на сторінці входу. */
 export function loginName(access: Pick<AccessDto, 'username' | 'email'>): string {
   return access.username ?? access.email ?? '';
+}
+
+const STATUS_ORDER: Readonly<Record<AccessStatus, number>> = { ACTIVE: 0, DISABLED: 1, REVOKED: 2 };
+
+/**
+ * Спершу ті, хто може увійти, потім вимкнені, наприкінці відкликані; всередині — порядок сервера (за іменем).
+ * Інакше справжні облікові записи тонули між відкликаними тестовими. Список — увесь, без сторінок, тож
+ * сортувати на клієнті можна.
+ */
+export function sortAccess<T extends Pick<AccessDto, 'status'>>(list: readonly T[]): T[] {
+  return list
+    .map((access, index) => ({ access, index }))
+    .sort((a, b) => STATUS_ORDER[a.access.status] - STATUS_ORDER[b.access.status] || a.index - b.index)
+    .map(({ access }) => access);
+}
+
+/** Активний викладач без привʼязаного запису викладача: ні «мого розкладу», ні замін у нього не буде. */
+export function needsTeacherLink(access: Pick<AccessDto, 'status' | 'roles' | 'teacher'>): boolean {
+  return access.status === 'ACTIVE' && access.roles.includes('TEACHER') && !access.teacher;
 }

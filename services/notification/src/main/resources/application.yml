@@ -108,6 +108,9 @@ app:
     importer-url: ${IMPORTER_URL:http://localhost:8083}
     public-web-url: ${PUBLIC_WEB_URL:http://localhost:5180}
   telegram:
+    # бот вимкнено за замовчуванням: у курсовій пошта — єдиний push-канал, бот — частина диплому. Увімкнений бот
+    # потребує ще й TELEGRAM_BOT_TOKEN (без нього сервіс не стартує). core читає ту саму змінну (app.features.telegram → /api/public/meta)
+    enabled: ${TELEGRAM_ENABLED:false}
     bot-token: ${TELEGRAM_BOT_TOKEN:}
     bot-username: ${TELEGRAM_BOT_USERNAME:scheduler_vtfk_bot}
     owner-chat-id: ${TELEGRAM_OWNER_CHAT_ID:}
@@ -144,6 +147,8 @@ app:
     # адреса на цих доменах вважається підтвердженою й без входу через Google; порожньо — лише Google
     trusted-domains: ${MAIL_TRUSTED_DOMAINS:vtc.vn.ua}
     allow-real-smtp: ${MAIL_ALLOW_REAL_SMTP:false}
+    # через кому; не порожньо — листи йдуть лише на ці адреси, решта FAILED без надсилання (стенд зі справжнім SMTP)
+    recipient-allowlist: ${MAIL_RECIPIENT_ALLOWLIST:}
     message-id-domain: ${MAIL_MESSAGE_ID_DOMAIN:}
     worker-enabled: ${MAIL_WORKER_ENABLED:true}
 

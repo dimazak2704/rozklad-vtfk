@@ -68,8 +68,9 @@ export function RowActions({ actions, rowLabel }: RowActionsProps) {
               >
                 {action.icon ? <span className="[&_svg]:size-4">{action.icon}</span> : null}
                 {action.label}
+                {/* на дотиковому екрані клавіш «E» чи «Delete» немає — підказку ховаємо, aria-keyshortcuts лишається */}
                 {action.shortcut ? (
-                  <span aria-hidden="true" className="ms-auto ps-4">
+                  <span aria-hidden="true" data-slot="shortcut" className="ms-auto ps-4 pointer-coarse:hidden">
                     <KbdCombo keys={action.shortcut} />
                   </span>
                 ) : null}

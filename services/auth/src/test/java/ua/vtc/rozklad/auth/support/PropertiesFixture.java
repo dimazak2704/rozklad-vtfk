@@ -118,8 +118,8 @@ public final class PropertiesFixture {
                     serviceClients, signingKey, new AuthServerProperties.Session(Duration.ofHours(24)),
                     new AuthServerProperties.Lockout(10, Duration.ofHours(12), Duration.ofSeconds(60),
                             Duration.ofMinutes(15), 50, Duration.ofHours(24), Duration.ofSeconds(2), 20,
-                            Duration.ofMinutes(15)),
-                    new AuthServerProperties.Password(12),
+                            Duration.ofMinutes(15), List.of(), 4),
+                    new AuthServerProperties.Password(8),
                     bootstrap,
                     new AuthServerProperties.DemoSeed(demoSeed, null, demoAccounts), lanDev);
         }

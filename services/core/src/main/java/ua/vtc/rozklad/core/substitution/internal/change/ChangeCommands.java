@@ -388,7 +388,8 @@ public class ChangeCommands {
                 change.setReplacement(discipline, catalog.teacher(request.newTeacherId(), "newTeacherId").getId(), room);
             }
             case ROOM_CHANGE -> {
-                if (room.equals(change.getOrigRoomId())) {
+                // newRoomId обов'язковий для ROOM_CHANGE (ChangeKindRules), але без нього тут не впадемо з NPE
+                if (Objects.equals(room, change.getOrigRoomId())) {
                     throw new BusinessRuleException("CHANGE_INVALID", "Нова аудиторія збігається з поточною.");
                 }
                 change.setReplacement(null, null, room);
@@ -411,6 +412,7 @@ public class ChangeCommands {
             }
             case ADDITIONAL, BLOCK -> change.setReplacement(catalog.discipline(request.newDisciplineId(), "newDisciplineId").getId(),
                     request.newTeacherId() == null ? null : catalog.teacher(request.newTeacherId(), "newTeacherId").getId(), room);
+            default -> throw new IllegalStateException("No replacement rule for " + change.getKind());
         }
     }
 

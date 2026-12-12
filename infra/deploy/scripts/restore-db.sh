@@ -29,8 +29,10 @@ compose up -d --no-build --wait postgres
 
 log "Loading $dump"
 # Two errors about the role "postgres" are expected: the dump cannot drop or create the user
-# it is connected as. Everything else must load without errors.
-gunzip -c "$dump" | compose exec -T postgres psql --quiet --no-psqlrc --username postgres --dbname postgres >/dev/null
+# it is connected as. Any other error fails the restore (psql itself exits 0 and keeps going).
+errors=$(gunzip -c "$dump"   | compose exec -T postgres psql --quiet --no-psqlrc --username postgres --dbname postgres 2>&1 >/dev/null   | grep -E 'ERROR' | grep -vE 'current user cannot be dropped|role "postgres" already exists' || true)
+[[ -z $errors ]] || die "the dump did not load cleanly; the stack stays stopped, check before starting it:
+$errors"
 
 log "Setting the service passwords from $(basename "$ROZKLAD_ENV_FILE")"
 compose exec -T postgres bash /docker-entrypoint-initdb.d/20-prod-passwords.sh

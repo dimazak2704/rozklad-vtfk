@@ -2,25 +2,54 @@ import { useCatalogOptions } from '@/api/catalog';
 import { isApiError } from '@/api/errors';
 import type { AccessTeacher } from '@/api/access';
 import type { ComboboxOption } from '@/components/ui';
+import { useTeacherNameDirectory } from '@/hooks/useTeacherNames';
+import { formatTeacherName, type TeacherNameDirectory } from '@/lib/teacher-name';
 
 export interface TeacherChoice extends ComboboxOption {
   email: string | null;
 }
 
+/** Без пробілів (і нерозривних теж): «Байдачна Ю. В.» і «Байдачна Ю.В.» — одне написання. */
+const compact = (value: string) => value.replace(/\s/g, '');
+
+/** Викладач з каталогу, як його показати у виборі: повне імʼя, як у довіднику, а написання з розкладу — підказкою. */
+export interface TeacherChoiceSource {
+  id: string;
+  shortName: string;
+  displayName?: string | null;
+  lastName?: string | null;
+  firstName?: string | null;
+  middleName?: string | null;
+  email?: string | null;
+}
+
 /**
- * Викладачі, яким можна дати доступ: активні й без облікового запису; плюс уже прив'язаний (`current`), щоб
- * його було видно при зміні доступу.
+ * Пункт вибору викладача: «Байдачна Юлія Василівна» (або «Андрух А. А.», коли імені ще не внесли), під ним —
+ * «у розкладі: Байдачна Ю.В.», якщо написання інше. Без цього в списку стояли сирі форми з таблиць
+ * («Алексєєнко», «Байдачна Ю.В.»), і однофамільців було не розрізнити.
+ */
+export function teacherChoice(teacher: TeacherChoiceSource, names?: TeacherNameDirectory): TeacherChoice {
+  const label = formatTeacherName(teacher, 'full', { names });
+  return {
+    value: teacher.id,
+    label,
+    // «Байдачна Ю. В.» і «Байдачна Ю.В.» — те саме написання: підказка лише коли розклад пише інакше
+    description: compact(teacher.shortName) !== compact(label) ? `у розкладі: ${teacher.shortName}` : undefined,
+    keywords: [teacher.shortName, teacher.lastName, teacher.displayName].filter((v): v is string => Boolean(v)),
+    email: teacher.email ?? null,
+  };
+}
+
+/**
+ * Викладачі, яким можна дати доступ: активні й без облікового запису, за абеткою повних імен; плюс уже
+ * прив'язаний (`current`), щоб його було видно при зміні доступу.
  */
 export function useTeacherChoices(current?: AccessTeacher | null) {
   const teachers = useCatalogOptions('teachers', { active: true, linked: false });
-  const options: TeacherChoice[] = (teachers.items ?? []).map((t) => ({
-    value: t.id,
-    label: t.shortName,
-    keywords: [t.lastName, t.displayName].filter((v): v is string => Boolean(v)),
-    email: t.email ?? null,
-  }));
+  const names = useTeacherNameDirectory('admin');
+  const options = (teachers.items ?? []).map((t) => teacherChoice(t)).sort((a, b) => a.label.localeCompare(b.label, 'uk'));
   if (current && !options.some((o) => o.value === current.id)) {
-    options.unshift({ value: current.id, label: current.shortName, keywords: [current.displayName], email: null });
+    options.unshift({ ...teacherChoice(current, names), email: null });
   }
   return { options, loading: teachers.isPending, truncated: teachers.truncated };
 }

@@ -193,7 +193,8 @@ public final class CalendarDtos {
      * none is known within {@link PublicCalendarService#NEXT_STUDY_DAY_HORIZON_DAYS} days. {@code now} is
      * the server's instant (the stand time on a development stand); {@code standTime} is {@code true}
      * only when that clock is shifted from real time and absent otherwise. Both are additive: an older
-     * core omits them, so clients fall back to their own clock.
+     * core omits them, so clients fall back to their own clock. {@code features} (additive): optional parts of the
+     * product this instance runs with; an older core omits it, and clients then assume the bot is on.
      */
     public record PublicMetaDto(
             String collegeName,
@@ -208,7 +209,12 @@ public final class CalendarDtos {
             StudyDayDto nextStudyDay,
             LocalDate publicHistoryFrom,
             @JsonInclude(JsonInclude.Include.NON_NULL) Instant now,
-            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean standTime) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean standTime,
+            FeaturesDto features) {
+    }
+
+    /** {@code telegram}: the Telegram bot is on ({@code TELEGRAM_ENABLED}); off, e-mail is the push channel. */
+    public record FeaturesDto(boolean telegram) {
     }
 
     /** A study day with its week: {@code weekday} ISO 1..5, parity NUMERATOR/DENOMINATOR. */

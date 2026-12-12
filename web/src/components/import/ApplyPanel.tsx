@@ -107,8 +107,13 @@ export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
       onConfirm: () => apply.mutateAsync(),
     });
     if (!ok) return;
-    notify.info('Застосовуємо імпорт — це може тривати до хвилини');
-    trackFinal(`Застосовано імпорт «${job.fileName}»`, 'Застосований імпорт не скасовується');
+    if (unchanged) {
+      notify.info('Позначаємо як перевірене');
+      trackFinal(`Позначено як перевірене «${job.fileName}»`, 'Календар не змінювався');
+    } else {
+      notify.info('Застосовуємо імпорт — це може тривати до хвилини');
+      trackFinal(`Застосовано імпорт «${job.fileName}»`, 'Застосований імпорт не скасовується');
+    }
   };
 
   if (job.status === 'APPLIED') {
@@ -129,7 +134,7 @@ export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
       <section aria-label="Результат імпорту" className="flex flex-col gap-3 rounded-panel border border-add bg-add-subtle px-4 py-3.5">
         <p className="flex items-center gap-2 text-heading font-semibold text-add">
           <CircleCheck aria-hidden="true" className="size-5" />
-          Імпорт застосовано
+          {unchanged ? 'Позначено як перевірене: календар уже такий' : 'Імпорт застосовано'}
         </p>
         {lines.length > 0 ? (
           <ul className="flex flex-col gap-0.5 text-ui text-primary figures">
@@ -154,7 +159,7 @@ export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
     return (
       <section aria-label="Застосування імпорту" aria-live="polite" className="flex flex-col gap-2.5 rounded-panel border border-accent-subtle bg-selected px-4 py-3.5">
         <p className="flex items-center justify-between gap-3 text-ui font-semibold text-primary">
-          <span>Застосовуємо: записуємо дані в систему…</span>
+          <span>{unchanged ? 'Позначаємо як перевірене…' : 'Застосовуємо: записуємо дані в систему…'}</span>
           <span className="text-caption font-normal text-muted figures">{elapsed} с</span>
         </p>
         <div

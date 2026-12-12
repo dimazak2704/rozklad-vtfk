@@ -11,6 +11,7 @@ import { cn } from '@/lib/cn';
 import { compareIsoDates, formatLongDate, formatWeekdayDate, formatWeekdayDateAfterNa, relativeDayLabel } from '@/lib/date';
 import { capitalize, LESSON_VIEW_KIND_LABEL } from '@/lib/labels';
 import { LESSON_TONE, roomLabel } from '@/lib/schedule';
+import { formatTeacherName } from '@/lib/teacher-name';
 import type { ScheduleTarget } from '@/stores/favorites';
 import { GroupHint } from '../GroupHint';
 import { useStalled } from '../useStalled';
@@ -22,9 +23,14 @@ import { useRememberedGroup } from './useRememberedGroup';
 const HERO = 'flex flex-col gap-2 rounded-[20px] bg-today-wash p-5 md:rounded-hero md:px-10 md:py-8';
 const DISPLAY = 'font-display text-[2.125rem] leading-[2.375rem] font-semibold tracking-[-0.025em] text-primary md:text-display';
 
+/** Викладач так само, як у сітці й списку дня нижче: «Зоріна Ю. В.», а не сира коротка форма «Зоріна Ю.В.». */
+function teacherLine(lesson: LessonView): string | null {
+  return lesson.teacher ? formatTeacherName(lesson.teacher, 'grid') : null;
+}
+
 /** «Прогр., ауд. 301, Стець» — заняття одним рядком, без зайвих розділювачів. */
 function lessonLine(lesson: LessonView): string {
-  return [lesson.discipline.shortName, roomLabel(lesson.room?.name), lesson.teacher?.shortName].filter(Boolean).join(', ');
+  return [lesson.discipline.shortName, roomLabel(lesson.room?.name), teacherLine(lesson)].filter(Boolean).join(', ');
 }
 
 function firstLesson(day: DayDto | undefined): LessonView | undefined {
@@ -87,7 +93,7 @@ function GroupLink({ group }: { group: ScheduleTarget }) {
   );
 }
 
-/** Аудиторія й викладач заняття: «ауд. 16 · Крисак Л.В.»; номер аудиторії — головне, чорнилом. */
+/** Аудиторія й викладач заняття: «ауд. 16 · Крисак Л. В.»; номер аудиторії — головне, чорнилом. */
 const STATE_TONE = { change: 'text-change', add: 'text-add', room: 'text-room' } as const;
 
 function placeLine(lesson: LessonView): ReactNode {
@@ -105,7 +111,7 @@ function placeLine(lesson: LessonView): ReactNode {
     tone === 'change' || tone === 'add' || tone === 'room' ? (
       <span className={cn('font-[650]', STATE_TONE[tone])}>{LESSON_VIEW_KIND_LABEL[lesson.kind]}</span>
     ) : null;
-  const parts: ReactNode[] = [state, lesson.subgroup > 0 ? `${lesson.subgroup}\u00a0п/г` : null, roomNode, lesson.teacher?.shortName].filter(Boolean);
+  const parts: ReactNode[] = [state, lesson.subgroup > 0 ? `${lesson.subgroup}\u00a0п/г` : null, roomNode, teacherLine(lesson)].filter(Boolean);
   return parts.map((part, index) => (
     <Fragment key={index}>
       {index > 0 ? ' · ' : null}
@@ -255,7 +261,7 @@ export function NowPanel({ className }: { className?: string }) {
   const groupToday = days.find((d) => d.date === data.today);
   const groupNextDay = nextDay ? days.find((d) => d.date === nextDay) : undefined;
 
-  // «У 4КІ1 зараз / Іноземна мова / ауд. 16 · Крисак Л.В.»; на цьому дзвінку в групи пари немає —
+  // «У 4КІ1 зараз / Іноземна мова / ауд. 16 · Крисак Л. В.»; на цьому дзвінку в групи пари немає —
   // її наступне заняття («У 2КІ1 далі о 13:30»), а коли в неї на сьогодні все — перша пара наступного дня
   const plan = group
     ? groupFocusPlan({ status: live.status, groupToday, groupNextDay, today: data.today, nextDay })

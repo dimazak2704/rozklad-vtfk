@@ -76,6 +76,20 @@ class EventJsonRoundTripTest {
         assertThat(restored.dateFrom()).isEqualTo(LocalDate.of(2026, 10, 19));
     }
 
+    /** {@code actorAccountId} is additive (07.12.2026): an absence event without it reads with {@code null}. */
+    @Test
+    void absenceEventsOfTheFirstSchemaHaveNoActor() {
+        String json = """
+                {"eventId":"8b9c0d1e-2f3a-4b8c-9d0e-1f2a3b4c5d6e","occurredAt":"2026-10-18T15:30:00Z","version":1,
+                 "absenceId":"7a8b9c0d-1e2f-4a7b-8c8d-9e0f1a2b3c4d","teacherId":"3c4d5e6f-7a8b-4c3d-8e4f-5a6b7c8d9e0f",
+                 "teacherName":"Кренцін М.Д.","dateFrom":"2026-10-19","dateTo":"2026-10-19","pairs":null,
+                 "%s":"WEB"}
+                """;
+
+        assertThat(mapper.readValue(json.formatted("source"), AbsenceReported.class).actorAccountId()).isNull();
+        assertThat(mapper.readValue(json.formatted("cancelledBy"), AbsenceCancelled.class).actorAccountId()).isNull();
+    }
+
     /** Round 7 fields are additive: a request of the first schema reads as a CONFIRM request without details. */
     @Test
     void confirmationRequestOfTheFirstSchemaIsAConfirmRequest() {

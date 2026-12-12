@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class FakeIdentityProvider implements IdentityProvider {
 
     private final Map<UUID, User> users = new ConcurrentHashMap<>();
+    private final Set<UUID> demo = ConcurrentHashMap.newKeySet();
     private volatile boolean unavailable;
     private volatile boolean failAfterCreate;
     private volatile String passwordRejection;
@@ -88,7 +89,16 @@ public class FakeIdentityProvider implements IdentityProvider {
     @Override
     public Optional<Account> findUser(UUID userId) {
         ensureUp();
-        return user(userId).map(User::toAccount);
+        return user(userId).map(User::toAccount).map(account -> demo.contains(account.id())
+                ? new Account(account.id(), account.username(), account.email(), account.displayName(), account.roles(),
+                        account.enabled(), account.disabledReason(), account.hasPassword(), account.googleLinked(), true,
+                        account.lastLoginAt())
+                : account);
+    }
+
+    /** Marks the account as one of the server demo seed (auth's {@code demo} flag). */
+    public void markDemo(UUID userId) {
+        demo.add(userId);
     }
 
     @Override
@@ -174,6 +184,40 @@ public class FakeIdentityProvider implements IdentityProvider {
         });
         users.put(userId, new User(userId, username, user.email(), user.displayName(), user.password(),
                 user.enabled(), user.disabledReason(), user.roles(), user.googleLinked()));
+    }
+
+    @Override
+    public void setEmail(UUID userId, String email) {
+        ensureUp();
+        User user = require(userId);
+        findUserByEmail(email).filter(other -> !other.id().equals(userId)).ifPresent(other -> {
+            throw new EmailTakenException(email);
+        });
+        users.put(userId, new User(userId, user.username(), email, user.displayName(), user.password(),
+                user.enabled(), user.disabledReason(), user.roles(), user.googleLinked()));
+    }
+
+    /** All or nothing, as {@code auth}'s PATCH: the rules are checked before anything changes. */
+    @Override
+    public void updateAccount(UUID userId, AccountChanges changes) {
+        ensureUp();
+        User user = require(userId);
+        if (changes.roles() != null && !changes.roles().contains("ADMIN")) {
+            requireAnotherUsableAdmin(userId);
+        }
+        if (changes.email() != null) {
+            findUserByEmail(changes.email()).filter(other -> !other.id().equals(userId)).ifPresent(other -> {
+                throw new EmailTakenException(changes.email());
+            });
+        }
+        Set<String> roles = user.roles();
+        if (changes.roles() != null) {
+            roles.clear();
+            roles.addAll(changes.roles());
+        }
+        users.put(userId, new User(userId, user.username(), changes.email() != null ? changes.email() : user.email(),
+                changes.displayName() != null ? changes.displayName() : user.displayName(), user.password(),
+                user.enabled(), user.disabledReason(), roles, user.googleLinked()));
     }
 
     @Override

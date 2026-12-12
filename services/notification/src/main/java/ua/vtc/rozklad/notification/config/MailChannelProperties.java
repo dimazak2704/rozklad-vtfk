@@ -24,6 +24,8 @@ import org.springframework.validation.annotation.Validated;
  * @param replyTo            optional {@code Reply-To} (the dispatcher office)
  * @param trustedDomains     an account address on these domains counts as verified without Google sign-in
  * @param allowRealSmtp      a deliberate one-off: lets a development stand ({@code http} web URL) use a real server
+ * @param recipientAllowlist when not empty, letters go only to these addresses (any case); every other letter is
+ *                           FAILED unsent. A development stand needs it to use a real server
  * @param messageIdDomain    right part of {@code Message-ID}; empty = the domain of {@code from}
  * @param workerEnabled      run the background worker (off in tests: they drain explicitly)
  * @param pollInterval       pause between polls of the worker
@@ -58,6 +60,7 @@ public record MailChannelProperties(
         String replyTo,
         @DefaultValue("vtc.vn.ua") List<String> trustedDomains,
         @DefaultValue("false") boolean allowRealSmtp,
+        List<String> recipientAllowlist,
         String messageIdDomain,
         @DefaultValue("true") boolean workerEnabled,
         @DefaultValue("2s") @NotNull Duration pollInterval,
@@ -84,6 +87,21 @@ public record MailChannelProperties(
                 .map(domain -> domain == null ? "" : domain.strip().toLowerCase(Locale.ROOT))
                 .filter(domain -> !domain.isEmpty())
                 .toList();
+        recipientAllowlist = recipientAllowlist == null ? List.of() : recipientAllowlist.stream()
+                .map(address -> address == null ? "" : address.strip().toLowerCase(Locale.ROOT))
+                .filter(address -> !address.isEmpty())
+                .toList();
+    }
+
+    /** Letters go only to the addresses of {@code recipientAllowlist}. */
+    public boolean restrictsRecipients() {
+        return !recipientAllowlist.isEmpty();
+    }
+
+    /** Whether a letter may go to this address: always without an allowlist, else only to a listed address. */
+    public boolean allowsRecipient(String address) {
+        return !restrictsRecipients()
+                || address != null && recipientAllowlist.contains(address.strip().toLowerCase(Locale.ROOT));
     }
 
     /** A host is configured (the channel may still be refused by {@code MailSafetyGuard}). */
@@ -100,6 +118,7 @@ public record MailChannelProperties(
         return "MailChannelProperties[host=" + (configured() ? host : "<empty>") + ", port=" + port
                 + ", username=" + (hasCredentials() ? "***" : "<empty>") + ", password=***, starttls=" + starttls
                 + ", ssl=" + ssl + ", from=" + from + ", replyTo=" + replyTo + ", trustedDomains=" + trustedDomains
-                + ", allowRealSmtp=" + allowRealSmtp + "]";
+                + ", allowRealSmtp=" + allowRealSmtp + ", recipientAllowlist=" + recipientAllowlist.size()
+                + " address(es)]";
     }
 }

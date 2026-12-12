@@ -2,6 +2,7 @@ import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { renderWithProviders } from '@/test/render';
 import RoomsPage from './RoomsPage';
+import { teacherCaption } from '@/components/catalog/names';
 import TeachersPage from './TeachersPage';
 
 /**
@@ -25,7 +26,7 @@ describe('довідники на телефоні', () => {
 
     const list = await screen.findByRole('list', { name: 'Викладачі коледжу' });
     const item = within(list).getByText(/^Кренцін\sМихайло\sДмитрович$/).closest('li') as HTMLElement;
-    expect(within(item).getByText('Кренцін')).toBeInTheDocument();
+    expect(within(item).getByText('у розкладі: Кренцін')).toBeInTheDocument();
   });
 
   it('аудиторія — рядок списку з номером і кнопкою дій', async () => {
@@ -34,5 +35,26 @@ describe('довідники на телефоні', () => {
     const list = await screen.findByRole('list', { name: 'Аудиторії коледжу' });
     const item = within(list).getByText('301').closest('li') as HTMLElement;
     expect(within(item).getByRole('button', { name: 'Дії: аудиторія 301' })).toBeInTheDocument();
+  });
+});
+
+describe('викладачі: назва рядка й підпис під нею', () => {
+  it('окремої колонки «На сайті» немає — інше імʼя на сайті стоїть у підписі', async () => {
+    renderWithProviders(<TeachersPage />, { route: '/admin/catalog/teachers?q=Кренцін' });
+    const table = await screen.findByRole('table', { name: 'Викладачі коледжу' });
+    await within(table).findByText(/^Кренцін\sМихайло\sДмитрович$/);
+    expect(within(table).queryByRole('columnheader', { name: /На сайті/ })).not.toBeInTheDocument();
+  });
+
+  it('підпис каже, звідки написання: «у розкладі:», «на сайті:»; те саме написання не повторює', () => {
+    const base = { lastName: 'Байдачна', firstName: null, middleName: null, displayName: 'Байдачна' };
+    // «Байдачна Ю. В.» у назві рядка і «Байдачна Ю.В.» з таблиць — одне написання
+    expect(teacherCaption({ ...base, shortName: 'Байдачна Ю.В.' })).toBeNull();
+    expect(teacherCaption({ ...base, shortName: 'Андрух', lastName: 'Андрух', displayName: 'Андрух' })).toBeNull();
+    expect(teacherCaption({ ...base, shortName: 'Байдачна Ю.В.', firstName: 'Юлія', middleName: 'Василівна' })).toBe('у розкладі: Байдачна Ю.В.');
+    expect(teacherCaption({ ...base, shortName: 'Байдачна Ю.В.', displayName: 'Ю. Байдачна' })).toBe('на сайті: Ю. Байдачна');
+    expect(teacherCaption({ ...base, shortName: 'Байдачна', firstName: 'Юлія', displayName: 'Ю. Байдачна' })).toBe(
+      'у розкладі: Байдачна · на сайті: Ю. Байдачна',
+    );
   });
 });

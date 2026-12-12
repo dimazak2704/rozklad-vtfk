@@ -65,7 +65,7 @@ import {
   weekdayLabel,
 } from '../fixtures';
 import { mockId } from '../ids';
-import { apiPath, badRequest, notFound, problem, readJson } from '../kit';
+import { apiPath, badRequest, notFound, passwordProblem, problem, readJson } from '../kit';
 import { createMockStore } from '../store';
 import { periods } from './calendar';
 import { ORDER_35_ID } from './admin-daily/orders';
@@ -668,6 +668,9 @@ export function toChangeView(change: ChangeDto): ChangeView {
     room: rowType === 'CANCELLATION' ? null : ((change.new.room ?? change.original.room)?.name ?? null),
     subgroupNote: change.subgroup > 0 ? `${change.subgroup} підгрупа` : null,
     orderNumber: null,
+    // як у core: зміна аудиторії називає заняття (уже в `from`) і аудиторію, що була за розкладом;
+    // поле є в кожному рядку (record без NON_NULL), поза зміною аудиторії — null
+    previousRoom: rowType === 'ROOM_CHANGE' ? (change.original.room?.name ?? null) : null,
   };
 }
 
@@ -696,7 +699,16 @@ export function publicChanges(date: IsoDate, now: Date): PublicChangesDto {
       visible.length > 0 ? { id: orderIdFor(date), number: orderNumberFor(date), publishedAt: publishedAtFor(date), imported: false } : null,
     amendments: [],
     groups,
+    ...publishedSpan(now),
   };
+}
+
+/** Як core: перша й остання дата з опублікованим розпорядженням (у демо — №35 і дні навколо сьогодні). */
+function publishedSpan(now: Date): { publishedFrom: IsoDate | null; publishedUntil: IsoDate | null } {
+  const dates = [ORDER_35_DATE, ...demoDates(now).map((entry) => entry.date)]
+    .filter((day) => changesOn(day, now).some(isVisible))
+    .sort(compareIsoDates);
+  return { publishedFrom: dates[0] ?? null, publishedUntil: dates.at(-1) ?? null };
 }
 
 // ───────────────────────── ICS ─────────────────────────
@@ -963,11 +975,12 @@ export const handlers = [
     const body = await readJson<Partial<AcceptInviteRequest>>(request);
     const username = typeof body.username === 'string' ? body.username.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
+    const passwordError = passwordProblem(password);
     const errors = [
       ...(USERNAME_RE.test(username)
         ? []
         : [{ field: 'username', message: 'Від 3 до 32 символів: латинські малі літери, цифри, крапка, дефіс, підкреслення; першою — літера' }]),
-      ...(password.length >= 12 && password.length <= 64 ? [] : [{ field: 'password', message: 'Пароль — від 12 до 64 символів' }]),
+      ...(passwordError ? [{ field: 'password', message: passwordError }] : []),
     ];
     if (errors.length > 0) return badRequest('Перевірте логін і пароль.', errors);
     if (state.usernames.has(username)) {

@@ -4,7 +4,7 @@
  * той самий `code` окремим полем і українське `detail`.
  *
  * Мок не знає облікових записів: «поточний» пароль — `MOCK_CURRENT_PASSWORD`, після зміни — новий.
- * Перевірка нового пароля — спрощена `PasswordPolicy` (довжина, поширені, той самий, що й поточний).
+ * Перевірка нового пароля — спрощена `PasswordPolicy` (довжина, літера, цифра, символ, поширені, той самий, що й поточний).
  *
  * Вхід лише через Google (перший пароль): `sessionStorage.setItem('rozklad.mockPassword', 'google')` і
  * перезавантаження — пароля немає, меню каже «Встановити пароль». «Підтвердити через Google» у мок-режимі не йде
@@ -23,9 +23,9 @@ export const MOCK_PASSWORD_STORAGE_KEY = 'rozklad.mockPassword';
 /** Ключ sessionStorage: коли мок «підтвердив вхід через Google» (мс). */
 export const MOCK_GOOGLE_REAUTH_STORAGE_KEY = 'rozklad.mockGoogleReauthAt';
 const REAUTH_WINDOW_MS = 10 * 60_000;
-const MIN_LENGTH = 12;
+const MIN_LENGTH = 8;
 const MAX_LENGTH = 64;
-const COMMON = new Set(['password1234', 'qwertyuiop123', '123456789012']);
+const COMMON = new Set(['p@ssw0rd', 'password1!', 'qwerty1!', 'qwerty123!']);
 
 function storage(): Storage | null {
   try {
@@ -62,6 +62,11 @@ function rejection(next: string, current: string | null): { reason: string; deta
   const length = [...next].length;
   if (length < MIN_LENGTH) return { reason: 'too-short', detail: `Новий пароль має містити щонайменше ${MIN_LENGTH} символів.` };
   if (length > MAX_LENGTH) return { reason: 'too-long', detail: `Новий пароль задовгий: не більше ${MAX_LENGTH} символів.` };
+  if (!/\p{L}/u.test(next)) return { reason: 'missing-letter', detail: 'Додайте в пароль хоча б одну літеру.' };
+  if (!/\p{Nd}/u.test(next)) return { reason: 'missing-digit', detail: 'Додайте в пароль хоча б одну цифру.' };
+  if (!/[^\p{L}\p{Nd}\s\p{Cc}]/u.test(next)) {
+    return { reason: 'missing-symbol', detail: 'Додайте в пароль хоча б один символ, наприклад - ! _ або №.' };
+  }
   if (COMMON.has(next.toLowerCase())) return { reason: 'too-common', detail: 'Цей пароль надто поширений. Придумайте інший.' };
   if (next === current) return { reason: 'same-as-current', detail: 'Новий пароль збігається з поточним.' };
   return null;

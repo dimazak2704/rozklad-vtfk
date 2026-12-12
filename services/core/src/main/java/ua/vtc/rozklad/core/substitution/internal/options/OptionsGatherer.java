@@ -40,7 +40,6 @@ import ua.vtc.rozklad.core.substitution.PreferenceKind;
 import ua.vtc.rozklad.core.substitution.TeacherPreference;
 import ua.vtc.rozklad.core.substitution.TeacherPreferenceRepository;
 import ua.vtc.rozklad.core.substitution.internal.absence.LessonDecisions;
-import ua.vtc.rozklad.core.substitution.internal.effect.PlannedLesson;
 import ua.vtc.rozklad.core.substitution.internal.options.OptionsDeclines.Decline;
 import ua.vtc.rozklad.core.substitution.internal.options.RankingInput.GroupDiscipline;
 import ua.vtc.rozklad.core.substitution.internal.options.RankingInput.GroupLesson;
@@ -126,7 +125,7 @@ class OptionsGatherer {
         List<Lesson> day = lessons.findAllByDateAndStatus(date, LessonStatus.SCHEDULED);
         Map<UUID, Lesson> dayById = day.stream().collect(Collectors.toMap(Lesson::getId, lesson -> lesson));
         List<Change> open = changes.findAllByDateAndStatusIn(date, OPEN);
-        Set<UUID> freed = freedLessons(open, day);
+        Set<UUID> freed = FreedLessons.of(open, day);
         List<Absence> absent = absences.findActiveOverlapping(date, date, null);
         Map<UUID, Map<Integer, PreferenceKind>> prefs = preferencesOf(semesterId, date);
         List<Decline> declineRows = declines.onDate(date);
@@ -267,24 +266,6 @@ class OptionsGatherer {
     }
 
     // ---------------------------------------------------------------- per lesson, in memory
-
-    /** Lessons an open change takes away from their teacher (cancel, replace, swap, merge, block). */
-    private static Set<UUID> freedLessons(List<Change> open, List<Lesson> day) {
-        Set<UUID> freed = new HashSet<>();
-        open.stream()
-                .filter(change -> change.getKind() != ChangeKind.ROOM_CHANGE)
-                .flatMap(change -> Stream.of(change.getOriginalLessonId(), change.getSwapLessonId()))
-                .filter(Objects::nonNull)
-                .forEach(freed::add);
-        open.stream()
-                .filter(change -> change.getKind() == ChangeKind.BLOCK)
-                .forEach(block -> day.stream()
-                        .filter(lesson -> lesson.getGroupId().equals(block.getGroupId())
-                                && block.coversPair(lesson.getPairNumber())
-                                && PlannedLesson.cohortsOverlap(lesson.getSubgroupNumber(), block.getSubgroupNumber()))
-                        .forEach(lesson -> freed.add(lesson.getId())));
-        return freed;
-    }
 
     private static boolean hasBlock(Lesson target, List<Change> open, List<Lesson> groupDay) {
         return groupDay.stream().anyMatch(lesson -> lesson.getOrigin() == LessonOrigin.BLOCK)

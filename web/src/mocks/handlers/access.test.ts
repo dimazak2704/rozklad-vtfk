@@ -37,6 +37,19 @@ describe('Доступи (мок)', () => {
     );
   });
 
+  it('e-mail у «Доступах»: нова адреса — так, порожня — 400, зайнята — EMAIL_TAKEN, Google-адреса — EMAIL_FROM_GOOGLE', async () => {
+    const all = await list();
+    const nepyivoda = all.find((a) => a.username === 'nepyivoda')!;
+    const prokopchuk = all.find((a) => a.email === 'prokopchuk@vtc.vn.ua')!;
+    const changed = await api.patch<AccessDto>(`/admin/access/${nepyivoda.id}`, { email: ' Nepyivoda@VTC.vn.ua ' });
+    expect(changed.email).toBe('nepyivoda@vtc.vn.ua');
+    expect((await failure(api.patch(`/admin/access/${nepyivoda.id}`, { email: '  ' })))?.fieldErrors()).toHaveProperty('email');
+    expect((await failure(api.patch(`/admin/access/${nepyivoda.id}`, { email: 'admin@rozklad.local' })))?.code).toBe('EMAIL_TAKEN');
+    expect((await failure(api.patch(`/admin/access/${prokopchuk.id}`, { email: 'new@vtc.vn.ua' })))?.code).toBe('EMAIL_FROM_GOOGLE');
+    // та сама адреса Google-акаунта нічого не змінює й не відмовляє
+    expect((await api.patch<AccessDto>(`/admin/access/${prokopchuk.id}`, { email: 'prokopchuk@vtc.vn.ua' })).email).toBe('prokopchuk@vtc.vn.ua');
+  });
+
   it('посилання для пароля: новіше скасовує старе, відкликаний доступ його не отримує', async () => {
     const granted = await api.post<AccessDto>('/admin/access', { email: 'boss@vtc.vn.ua', roles: ['ADMIN'], displayName: 'Директор' });
     const older = await api.post<PasswordLinkDto>(`/admin/access/${granted.id}/password-link`);

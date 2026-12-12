@@ -26,7 +26,7 @@ export function SearchTrigger({ label = 'Група, викладач, ауди�
     <button
       type="button"
       onClick={() => setOpen(true)}
-      aria-label={`Пошук: ${label}`}
+      // назва — видима підказка (WCAG 2.5.3): «Група, викладач, аудиторія — пошук» чи «Пошук» у вузькому полі
       aria-haspopup="dialog"
       aria-keyshortcuts={IS_MAC ? 'Meta+K' : 'Control+K'}
       className={cn(
@@ -39,6 +39,7 @@ export function SearchTrigger({ label = 'Група, викладач, ауди�
       <Search aria-hidden="true" className="size-4 shrink-0" />
       <span className="hidden min-w-0 flex-1 truncate @[13rem]/search:inline" data-search-label="full">
         {label}
+        <span className="sr-only"> — пошук</span>
       </span>
       <span className="min-w-0 flex-1 truncate @[13rem]/search:hidden" data-search-label="short">
         Пошук

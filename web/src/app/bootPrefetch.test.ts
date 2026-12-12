@@ -4,12 +4,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { qk } from '@/api/queryKeys';
 import { apiPath } from '@/mocks/kit';
 import { server } from '@/mocks/server';
-import { needsProfile, startBootQueries } from './bootPrefetch';
+import { needsProfile, prefetchBootProfile } from './bootPrefetch';
 
 afterEach(() => server.events.removeAllListeners());
 
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
-const signedIn = { getUser: vi.fn(() => Promise.resolve({ expired: false } as never)) };
+const signedIn = vi.fn(() => Promise.resolve({ expired: false }));
 
 /** Лічить запити до адрес API, щоб перевірити, що саме пішло на старті. */
 function countRequests(...paths: string[]): Record<string, number> {
@@ -36,46 +36,40 @@ describe('needsProfile', () => {
   });
 });
 
-describe('startBootQueries', () => {
-  it('кладе meta в кеш ще до сторінки — сторінка не питає її вдруге', async () => {
-    const queries = client();
-    const counts = countRequests('/public/meta', '/me');
-    await startBootQueries({ client: queries, manager: signedIn, pathname: '/' });
-    expect(queries.getQueryData(qk.public.meta())).toMatchObject({ semester: expect.anything() });
-    expect(counts).toEqual({ '/public/meta': 1, '/me': 0 });
-    // сторінка з тим самим ключем і свіжістю бере відповідь із кешу
-    await queries.prefetchQuery({ queryKey: qk.public.meta(), queryFn: () => Promise.reject(new Error('no')), staleTime: 60_000 });
-    expect(counts['/public/meta']).toBe(1);
+describe('prefetchBootProfile', () => {
+  it('публічна сторінка — профіль не питаємо і модуль входу не чіпаємо', async () => {
+    const getUser = vi.fn(() => Promise.resolve({ expired: false }));
+    const counts = countRequests('/me');
+    await prefetchBootProfile({ client: client(), getUser, pathname: '/' });
+    expect(counts['/me']).toBe(0);
+    expect(getUser).not.toHaveBeenCalled();
   });
 
-  it('на сторінці кабінету з живим входом паралельно бере профіль', async () => {
+  it('на сторінці кабінету з живим входом кладе профіль у кеш — сторінка не питає його вдруге', async () => {
     const queries = client();
-    const counts = countRequests('/public/meta', '/me');
-    await startBootQueries({ client: queries, manager: signedIn, pathname: '/me' });
-    expect(counts).toEqual({ '/public/meta': 1, '/me': 1 });
+    const counts = countRequests('/me');
+    await prefetchBootProfile({ client: queries, getUser: signedIn, pathname: '/me' });
+    expect(counts['/me']).toBe(1);
     expect(queries.getQueryData(qk.me.profile())).toBeDefined();
   });
 
   it('гість або прострочений вхід — профіль не питаємо (401 чи тихе оновлення — справа сторінки)', async () => {
     for (const user of [null, { expired: true }]) {
-      const queries = client();
       const counts = countRequests('/me');
-      await startBootQueries({ client: queries, manager: { getUser: () => Promise.resolve(user as never) }, pathname: '/me' });
+      await prefetchBootProfile({ client: client(), getUser: () => Promise.resolve(user), pathname: '/me' });
       expect(counts['/me']).toBe(0);
     }
   });
 
-  it('сховище входу недоступне — meta однаково береться, старт не падає', async () => {
-    const queries = client();
-    const broken = { getUser: () => Promise.reject(new Error('storage')) };
-    await expect(startBootQueries({ client: queries, manager: broken, pathname: '/me' })).resolves.toBeUndefined();
-    expect(queries.getQueryData(qk.public.meta())).toBeDefined();
+  it('сховище входу недоступне — старт не падає', async () => {
+    const broken = () => Promise.reject(new Error('storage'));
+    await expect(prefetchBootProfile({ client: client(), getUser: broken, pathname: '/me' })).resolves.toBeUndefined();
   });
 
   it('сервер не відповів — помилка не виходить назовні, а запит лишається для повтору сторінкою', async () => {
-    server.use(http.get(apiPath('/public/meta'), () => HttpResponse.json({ title: 'down' }, { status: 503 })));
+    server.use(http.get(apiPath('/me'), () => HttpResponse.json({ title: 'down' }, { status: 503 })));
     const queries = client();
-    await expect(startBootQueries({ client: queries, manager: signedIn, pathname: '/' })).resolves.toBeUndefined();
-    expect(queries.getQueryState(qk.public.meta())?.status).toBe('error');
+    await expect(prefetchBootProfile({ client: queries, getUser: signedIn, pathname: '/s' })).resolves.toBeUndefined();
+    expect(queries.getQueryState(qk.me.profile())?.status).toBe('error');
   });
 });

@@ -4,7 +4,7 @@
 import { Cpu } from 'lucide-react';
 import { ADMIN_ROLES, type AppRoute } from './model';
 
-/** Після файлу адмінки (40): сторінка належить до її групи «Планування». */
+/** Після файлу адмінки (40): сторінка належить до її групи «Система». */
 export const rank = 45;
 
 export const routes: readonly AppRoute[] = [
@@ -20,7 +20,7 @@ export const routes: readonly AppRoute[] = [
     nav: {
       label: 'ШІ',
       icon: Cpu,
-      section: 'Планування',
+      section: 'Система',
       order: 15.5,
       // на телефоні диспетчера — у «Ще» (DEC-17: чотири вкладки — Сьогодні, Заміни, Журнали, Ще)
       tab: 'more',

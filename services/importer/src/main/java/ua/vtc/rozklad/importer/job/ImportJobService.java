@@ -90,6 +90,11 @@ public class ImportJobService {
         }
         FileType type = FileTypeSniffer.detect(content).orElseThrow(() -> ProblemException.unsupportedFile(
                 "Не вдалося розпізнати тип файлу. Підтримуються XLSX, DOCX, DOC, PDF, JPEG, PNG, WEBP і GIF."));
+        if (FileTypeSniffer.unpacksTooLarge(content)) {
+            throw ProblemException.tooLarge("Файл після розпакування завеликий (понад "
+                    + FileTypeSniffer.MAX_UNPACKED_BYTES / (1024 * 1024) + " МБ). Збережіть його без зайвих аркушів і "
+                    + "вкладень або розділіть на частини.");
+        }
         JobOptions options = JobOptions.from(parseOptions(upload.optionsJson()));
         boolean needsAi = handlers.get(upload.kind()).acceptUpload(type, options);
         if (needsAi) {

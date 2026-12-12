@@ -4,7 +4,7 @@ import { periodKindRequest, useDeletePeriodKind, usePeriodKinds, useSavePeriodKi
 import { qk } from '@/api/queryKeys';
 import type { PeriodKindDto } from '@/api/types';
 import { KindSwatch } from '@/components/calendar/KindSwatch';
-import { EFFECT_LABEL } from '@/components/calendar/labels';
+import { EFFECT_LABEL, sortKinds } from '@/components/calendar/labels';
 import { PeriodKindFormDialog } from '@/components/calendar/PeriodKindForm';
 import { DeleteDialog } from '@/components/catalog/DeleteDialog';
 import { Button, DataTable, EmptyState, PageHeader, Panel, RowActions, Tooltip, notify, type DataTableColumn } from '@/components/ui';
@@ -82,9 +82,16 @@ export default function PeriodKindsPage() {
       { id: 'effect', header: 'Що робить із парами', hideBelow: 'sm', cell: (kind) => EFFECT_LABEL[kind.effect] },
       {
         id: 'usage',
-        header: 'Періодів',
+        // лічильник сервера — за всі семестри, а не за поточний: так і підписуємо
+        header: (
+          <span className="flex flex-col items-end leading-tight">
+            <span>Періодів</span>
+            <span className="text-meta font-normal text-muted">у всіх семестрах</span>
+          </span>
+        ),
+        mobileLabel: 'Періодів у всіх семестрах',
         numeric: true,
-        width: '7rem',
+        width: '8.5rem',
         cell: (kind) => (kind.usage > 0 ? kind.usage : <span className="text-muted">0</span>),
       },
       {
@@ -98,7 +105,7 @@ export default function PeriodKindsPage() {
     [],
   );
 
-  const list = kinds.data;
+  const list = useMemo(() => (kinds.data ? sortKinds(kinds.data) : undefined), [kinds.data]);
   // «Звідки» мовчить, поки всі види вбудовані: колонка з однаковим словом у кожному рядку нічого не каже
   const visibleColumns = useMemo(
     () => (list?.some((k) => !k.builtin) ? columns : columns.filter((column) => column.id !== 'builtin')),
@@ -138,7 +145,7 @@ export default function PeriodKindsPage() {
                 </span>
               </span>
             ),
-            caption: `${EFFECT_LABEL[kind.effect]}${kind.usage > 0 ? ` · ${countLabel(kind.usage, PERIODS)}` : ''}`,
+            caption: `${EFFECT_LABEL[kind.effect]}${kind.usage > 0 ? ` · ${countLabel(kind.usage, PERIODS)} у всіх семестрах` : ''}`,
             status: kind.active ? null : <span className="text-muted">вимкнено</span>,
           })}
           rowActions={(kind) => (

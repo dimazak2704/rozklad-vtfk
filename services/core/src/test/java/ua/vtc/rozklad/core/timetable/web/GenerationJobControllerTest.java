@@ -92,6 +92,22 @@ class GenerationJobControllerTest {
                 null), "admin");
     }
 
+    /** «Без базової — з навантаження»: an explicit flag, because an absent base means the published version. */
+    @Test
+    void fromScratchReachesTheService() throws Exception {
+        given(generation.start(any(GenerationRequestCommand.class), eq("admin"))).willReturn(job(GenerationStatus.QUEUED));
+
+        mockMvc.perform(post("/api/admin/generation/jobs").with(TestJwts.admin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"semesterId":"%s","scope":{"courses":[4]},"baseVersionId":null,"fromScratch":true}
+                                """.formatted(SEMESTER)))
+                .andExpect(status().isAccepted());
+
+        verify(generation).start(new GenerationRequestCommand(SEMESTER, List.of(), List.of(4), null, null, null,
+                true), "admin");
+    }
+
     @Test
     void anOldRequestKeepsItsLimitWithinTheOldRange() throws Exception {
         mockMvc.perform(post("/api/admin/generation/jobs").with(TestJwts.admin())

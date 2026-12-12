@@ -152,7 +152,7 @@ export const routes: readonly AppRoute[] = [
     parent: 'admin',
     path: '/admin/catalog/teachers',
     title: 'Викладачі',
-    description: 'Викладачі, псевдоніми, дисципліни, запрошення до системи.',
+    description: 'Викладачі, псевдоніми, дисципліни, пошта для доступу.',
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/catalog/TeachersPage'),
@@ -272,7 +272,9 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/TelegramPage'),
-    nav: { label: 'Telegram', icon: Send, section: 'Планування', tab: 'more', order: 16, keywords: ['бот', 'розсилка'] },
+    // бот вимкнений (курсова) — сторінки немає: ні в меню й палітрі, ні за прямою адресою
+    feature: 'telegram',
+    nav: { label: 'Telegram', icon: Send, section: 'Система', tab: 'more', order: 16, keywords: ['бот', 'розсилка'] },
   },
   {
     id: 'admin-notifications',
@@ -283,7 +285,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/NotificationsPage'),
-    nav: { label: 'Сповіщення', icon: Bell, section: 'Планування', tab: 'more', order: 16.5, keywords: ['пошта', 'e-mail', 'листи', 'mailpit'] },
+    nav: { label: 'Сповіщення', icon: Bell, section: 'Система', tab: 'more', order: 16.5, keywords: ['пошта', 'e-mail', 'листи', 'mailpit'] },
   },
   {
     id: 'admin-settings',
@@ -294,7 +296,7 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/SettingsPage'),
-    nav: { label: 'Налаштування', icon: Settings, section: 'Планування', tab: 'more', order: 15 },
+    nav: { label: 'Налаштування', icon: Settings, section: 'Система', tab: 'more', order: 15 },
   },
   {
     id: 'admin-access',
@@ -305,6 +307,6 @@ export const routes: readonly AppRoute[] = [
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/admin/AccessPage'),
-    nav: { label: 'Доступи', icon: KeyRound, section: 'Планування', tab: 'more', order: 17, keywords: ['доступ', 'облікові записи', 'google', 'пароль'] },
+    nav: { label: 'Доступи', icon: KeyRound, section: 'Система', tab: 'more', order: 17, keywords: ['доступ', 'облікові записи', 'google', 'пароль'] },
   },
 ];

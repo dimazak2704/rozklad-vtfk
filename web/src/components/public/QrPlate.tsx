@@ -1,5 +1,5 @@
-import { QRCodeSVG } from 'qrcode.react';
 import { cn } from '@/lib/cn';
+import { QrCode } from './QrCode';
 
 interface QrPlateProps {
   value: string;
@@ -17,7 +17,7 @@ interface QrPlateProps {
 export function QrPlate({ value, size = 168, label, className }: QrPlateProps) {
   return (
     <div data-theme="light" className={cn('inline-flex shrink-0 rounded-panel border border-default bg-surface p-3 text-primary', className)}>
-      <QRCodeSVG value={value} size={size} level="M" marginSize={0} bgColor="transparent" fgColor="currentColor" title={label} role="img" />
+      <QrCode value={value} size={size} level="M" marginSize={0} bgColor="transparent" fgColor="currentColor" title={label} role="img" />
     </div>
   );
 }
