@@ -142,7 +142,7 @@ export function FinalFormulaEditor({ gradebookId, finals, book }: FinalFormulaEd
         <p className="text-caption text-secondary">Формулу цього журналу змінює його власник. Тут вона лише для перегляду.</p>
       ) : null}
 
-      <fieldset disabled={!editable} data-formula-fields className="flex flex-col gap-5">
+      <fieldset disabled={!editable} data-formula-fields className="flex min-w-0 flex-col gap-5">
         <Checkbox
           checked={draft.inherit}
           onCheckedChange={(checked) => patch({ inherit: checked === true })}
@@ -164,7 +164,7 @@ export function FinalFormulaEditor({ gradebookId, finals, book }: FinalFormulaEd
             />
 
             {draft.preset === 'KP_WEIGHTED' ? (
-              <fieldset className="flex flex-col gap-3">
+              <fieldset className="flex min-w-0 flex-col gap-3">
                 <legend className="mb-1 text-ui font-[650] text-primary">Ваги КП</legend>
                 {inputs.kps.length === 0 ? (
                   <p className="text-caption text-secondary">У журналі ще немає контрольних періодів: підсумкова братиме середній бал.</p>
@@ -189,11 +189,13 @@ export function FinalFormulaEditor({ gradebookId, finals, book }: FinalFormulaEd
                           </Field>
                         );
                       })}
-                      <Button type="button" variant="ghost" size="sm" className="mb-6" onClick={() => patch({ weights: evenWeights(kpNumbers) })}>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <p className="min-w-0 flex-1 basis-56 text-caption text-secondary">Ваги відносні: 1 і 2 — це третина й дві третини. КП з вагою 0 не рахується.</p>
+                      <Button type="button" variant="secondary" size="sm" onClick={() => patch({ weights: evenWeights(kpNumbers) })}>
                         Порівну
                       </Button>
                     </div>
-                    <p className="text-caption text-secondary">Ваги відносні: 1 і 2 — це третина й дві третини. КП з вагою 0 не рахується.</p>
                   </>
                 )}
               </fieldset>

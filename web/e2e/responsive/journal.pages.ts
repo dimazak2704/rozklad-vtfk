@@ -5,7 +5,7 @@ import type { ResponsivePage } from './model';
 export const pages: ResponsivePage[] = [
   { path: '/me/journal', role: 'TEACHER', heading: 'Журнал', dark: true },
   { path: '/me/journal/settings', role: 'TEACHER', heading: 'Налаштування журналу' },
-  // формула підсумкової з попереднім переглядом (3-1b): «Як у коледжі» знято, ваги КП 0,3 + 0,7
+  // формула підсумкової з попереднім переглядом (3-1b): «Як у коледжі» знято, КП з вагами порівну, округлення униз
   {
     path: `/me/journal/settings?gradebook=${demoGradebookId('СТП')}`,
     name: 'gradebook-final-formula',
@@ -139,7 +139,7 @@ export const pages: ResponsivePage[] = [
       },
     },
   },
-  // «Закрити відомість»: чек-лист перевірок (діалог; на телефоні — шторка)
+  // «Закрити відомість»: чек-лист перевірок посеред семестру — з блокером (діалог; на телефоні — шторка)
   {
     path: gradebookPath(),
     name: 'gradebook-close-finals',
@@ -152,7 +152,10 @@ export const pages: ResponsivePage[] = [
       run: async (page) => {
         await page.getByRole('button', { name: 'Ще дії з журналом' }).click();
         await page.getByRole('menuitem', { name: 'Закрити відомість…' }).or(page.getByRole('button', { name: 'Закрити відомість…' })).click();
-        return page.getByRole('dialog', { name: 'Закрити відомість' });
+        const dialog = page.getByRole('dialog', { name: 'Закрити відомість' });
+        // чек-лист — відповідь сервера (dryRun): знімок після неї, а не скелетону
+        await dialog.getByRole('list', { name: 'Перевірки перед закриттям' }).waitFor();
+        return dialog;
       },
     },
   },

@@ -33,20 +33,39 @@ async function openMore(page: Page, item: string) {
  * plain message, and only an administrator reopens it.
  */
 test.describe('SP-18 lock the sheet after the session', () => {
-  test('closing shows the checklist; after it the journal is read-only with a lock', async ({ page }, info) => {
+  test('mid-semester the checklist names the blocker; with every final in place the owner closes and the journal locks', async ({ page }, info) => {
     await asTeacher(page);
     await openGradebook(page, info);
     await openMore(page, 'Закрити відомість…');
     const dialog = page.getByRole('dialog', { name: 'Закрити відомість' });
     const checks = dialog.getByRole('list', { name: 'Перевірки перед закриттям' });
-    await expect(checks.getByRole('listitem').first()).toBeVisible();
-    await expect(checks).toContainText(/До кінця семестру ще \d+ пар/);
-    await expect(checks).toContainText('Формула «Середнє КП»');
+    // КП2 ще йде: у частини студентів немає підсумкової, і закрити не можна
+    await expect(checks.getByRole('listitem').first()).toHaveAttribute('data-severity', 'BLOCKER');
+    await expect(checks).toContainText(/Немає підсумкової в \d+ студентів/);
+    await expect(checks).toContainText(/Попереду ще пар за розкладом: \d+/);
+    await expect(dialog.getByRole('button', { name: 'Закрити відомість' })).toBeDisabled();
+    if (SHOTS) await settledShot(page, `${SHOTS}/sp18-blocked-${info.project.name}.png`);
+    await dialog.getByRole('button', { name: 'Скасувати' }).click();
+
+    // формула «середній бал»: підсумкова є в усіх (MSW тримає стан у сторінці, тож лише переходи в застосунку)
+    await page.getByRole('button', { name: 'Ще дії з журналом' }).click();
+    await page.getByRole('menuitem', { name: 'Формула підсумкової' }).or(page.getByRole('link', { name: 'Формула підсумкової' })).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Налаштування журналу' })).toBeVisible();
+    await page.getByRole('checkbox', { name: 'Як у коледжі' }).click();
+    await page.getByRole('radio', { name: /^Середній бал/ }).click();
+    await page.getByRole('button', { name: 'Зберегти формулу' }).click();
+    await expect(page.getByRole('heading', { name: 'Так рахується зараз' })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('heading', { level: 1, name: /^Сучасні технології проєктування/ })).toBeVisible();
+
+    await openMore(page, 'Закрити відомість…');
+    await expect(checks.getByRole('listitem').first()).toHaveAttribute('data-severity', 'WARNING');
+    await expect(checks).toContainText('Формула «Середній бал, округлення до найближчого».');
     if (SHOTS) await settledShot(page, `${SHOTS}/sp18-checklist-${info.project.name}.png`);
     await dialog.getByRole('button', { name: 'Закрити відомість' }).click();
     await expect(dialog).toBeHidden();
     await expect(page.getByTestId('finals-lock-note')).toContainText('оцінки лише для перегляду');
-    await expect(page.getByText('Відомість закрито', { exact: true })).toBeVisible();
+    await expect(page.locator('#main').getByText('Відомість закрито', { exact: true })).toBeVisible();
     if (!isPhoneProject(info)) await expect(page.getByRole('grid')).toHaveAttribute('aria-readonly', 'true');
     if (SHOTS) await settledShot(page, `${SHOTS}/sp18-locked-${info.project.name}.png`);
   });
