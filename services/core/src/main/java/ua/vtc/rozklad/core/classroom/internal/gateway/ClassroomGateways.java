@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Objects;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -111,7 +112,7 @@ public class ClassroomGateways {
     }
 
     /** The service account key, read from the file on first use and kept; a bad file is retried next time. */
-    private final class KeyFile implements java.util.function.Supplier<ServiceAccountKey> {
+    private final class KeyFile implements Supplier<ServiceAccountKey> {
 
         private volatile ServiceAccountKey key;
 
