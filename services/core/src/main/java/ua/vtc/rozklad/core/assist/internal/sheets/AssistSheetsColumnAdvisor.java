@@ -80,7 +80,8 @@ class AssistSheetsColumnAdvisor implements SheetsColumnAdvisor {
             throw new AdviceFailedException(e.code(), e.getBody().getDetail(), e);
         }
         try {
-            return advice(answer.maskedOutput(), answer.source() == AssistMode.DEMO);
+            // warnings go to the gradebook's owner, who sees the names anyway: read them unmasked
+            return advice(answer.output(), answer.source() == AssistMode.DEMO);
         } catch (IllegalArgumentException malformed) {
             log.warn("AI sheets column answer is malformed: {}", malformed.getMessage());
             AssistException invalid = AssistException.answerInvalid();

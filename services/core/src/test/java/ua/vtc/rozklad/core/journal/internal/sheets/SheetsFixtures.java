@@ -109,7 +109,7 @@ final class SheetsFixtures {
             boolean female = (i + seed) % 2 == 1;
             String stem = STEMS[(n + i) % STEMS.length];
             String ending = ENDINGS[(n / 3 + i) % ENDINGS.length];
-            String last = stem + ending + (female && ending.equals("вич") ? "" : "");
+            String last = stem + ending;
             String first = female ? FEMALE[(n + 1) % FEMALE.length] : MALE[(n + 1) % MALE.length];
             String middle = (female ? MALE[(n + 3) % MALE.length] + "івна" : MALE[(n + 3) % MALE.length] + "ович");
             people.add(new StudentRef(id("s" + seed + ":" + i), last, first, middle));
@@ -142,12 +142,11 @@ final class SheetsFixtures {
             cancelledDates.add(saturday);
         }
 
-        record Col(String header, UUID truth, boolean cancelled, LocalDate date, Integer pairHint, LessonKind kind) {
+        record Col(String header, UUID truth, boolean cancelled, LocalDate date, LessonKind kind) {
         }
         List<Col> dated = new ArrayList<>();
-        headerDate.forEach((lesson, date) -> dated.add(new Col(null, lesson.id(), false, date,
-                null, lesson.lessonKind())));
-        cancelledDates.forEach(date -> dated.add(new Col(null, null, true, date, null, null)));
+        headerDate.forEach((lesson, date) -> dated.add(new Col(null, lesson.id(), false, date, lesson.lessonKind())));
+        cancelledDates.forEach(date -> dated.add(new Col(null, null, true, date, null)));
         dated.sort((a, b) -> a.date().compareTo(b.date()));
 
         Map<LocalDate, Integer> perDay = new HashMap<>();
@@ -162,7 +161,7 @@ final class SheetsFixtures {
             if (col.kind() == LessonKind.LAB && style % 3 == 0) {
                 header = header + " лаб";
             }
-            headers.add(new Col(header, col.truth(), col.cancelled(), col.date(), null, col.kind()));
+            headers.add(new Col(header, col.truth(), col.cancelled(), col.date(), col.kind()));
         }
 
         try (Workbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {

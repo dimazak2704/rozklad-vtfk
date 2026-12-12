@@ -2,6 +2,8 @@ package ua.vtc.rozklad.core.journal.internal.sheets;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -9,11 +11,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ua.vtc.rozklad.core.journal.SheetsColumnAdvisor;
 import ua.vtc.rozklad.core.journal.internal.sheets.ColumnAligner.Placement;
-import ua.vtc.rozklad.core.journal.internal.sheets.ColumnAligner.Status;
 import ua.vtc.rozklad.core.journal.internal.sheets.MigrationModel.Slot;
 import ua.vtc.rozklad.core.journal.internal.sheets.MigrationPlanner.Analysis;
 import ua.vtc.rozklad.core.journal.internal.sheets.MigrationPlanner.Context;
@@ -87,6 +90,34 @@ class SheetsAlignmentResearchTest {
         assertThat(students.accuracy()).isGreaterThanOrEqualTo(0.99);
         // стовпець не на тій парі гірший за нерозпізнаний: помилятися дозволено лише з позначкою «перевірте»
         assertThat(rules.sureWrong + timetable.sureWrong + ai.sureWrong).isZero();
+    }
+
+    /**
+     * The committed journals ({@code testdata/sheets}, written by {@link SheetsFixturesWriterTest}) still read as
+     * their generator meant: every student row is found and no column lands on a wrong lesson with confidence.
+     */
+    @ParameterizedTest
+    @CsvSource({"01-clean.xlsx, 0", "02-swaps-and-cancellations.xlsx, 1", "03-messy-names-month-band.xlsx, 2",
+            "04-us-dates.xlsx, 3"})
+    void theCommittedJournalsReadAsGenerated(String file, int variant) throws IOException {
+        Semester semester = SheetsFixtures.semester(1, 20);
+        Mess[] messes = {Mess.CLEAN, new Mess(3, 2, 2, false, false, false, false),
+                new Mess(2, 1, 1, true, true, true, false), new Mess(1, 0, 0, false, false, false, true)};
+        Journal truth = SheetsFixtures.journal(semester, messes[variant], variant + 1L);
+        SheetsWorkbook workbook = new SheetsWorkbookReader().read(Files.readAllBytes(SheetsFixtures.DIR.resolve(file)));
+
+        Analysis analysis = MigrationPlanner.analyse(workbook, null, semester.context(TODAY, Map.of()),
+                ColumnAligner.Mode.WITH_TIMETABLE);
+
+        Score columns = new Score();
+        score(columns, analysis.placements(), truth);
+        assertThat(columns.sureWrong).isZero();
+        assertThat(columns.accuracy()).isGreaterThanOrEqualTo(0.9);
+        assertThat(analysis.matches()).filteredOn(m -> truth.rowTruth().containsKey(m.row() + 1))
+                .allSatisfy(m -> assertThat(m.studentId()).isEqualTo(truth.rowTruth().get(m.row() + 1)));
+        if (variant == 0) {
+            assertThat(columns.accuracy()).isEqualTo(1.0);
+        }
     }
 
     /** Right, wrong (on another lesson) and unresolved dated columns. */
