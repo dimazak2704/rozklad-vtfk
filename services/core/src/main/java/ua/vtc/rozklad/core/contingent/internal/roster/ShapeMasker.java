@@ -39,7 +39,7 @@ final class ShapeMasker {
 
     private static final Pattern DIGITS = Pattern.compile("\\d+");
     private static final Pattern PLAIN_SHEET = Pattern.compile("(?iu)(аркуш|лист|sheet|csv)\\s*\\d{0,3}");
-    private static final Pattern DOTTED = Pattern.compile("(?<=\\p{Lu})\\.(?=\\p{Lu})|(?<=\\p{Lu}\\p{Lu})\\.$");
+    private static final Pattern DOTTED = Pattern.compile("(?<=\\p{Lu})\\.(?=\\p{Lu}|$)");
 
     private final GroupCodes codes;
     private final Set<String> roster;
@@ -102,14 +102,22 @@ final class ShapeMasker {
     }
 
     private List<String> row(RosterWorkbook.Sheet sheet, int r, int width) {
-        boolean header = false;
-        boolean fullName = false;
+        // рядок заголовка: щонайменше половина заповнених клітинок — відомі назви стовпців і жодна не схожа на ім'я
+        int titles = 0;
+        int filled = 0;
+        boolean name = false;
         for (int c = 0; c < width; c++) {
             String cell = sheet.cell(r, c);
-            header |= RosterText.header(cell) != null && RosterText.nameWords(cell) == 0;
-            fullName |= RosterText.nameWords(cell) >= 2;
+            if (cell.isEmpty()) {
+                continue;
+            }
+            filled++;
+            if (RosterText.header(cell) != null) {
+                titles++;
+            }
+            name |= RosterText.nameWords(cell) > 0;
         }
-        boolean headerRow = header && !fullName;
+        boolean headerRow = titles > 0 && titles * 2 >= filled && !name;
         List<String> out = new ArrayList<>(width);
         boolean named = false;
         for (int c = 0; c < width; c++) {

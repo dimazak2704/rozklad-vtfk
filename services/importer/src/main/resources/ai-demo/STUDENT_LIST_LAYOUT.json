@@ -1,7 +1,7 @@
 {
   "sheet": null,
-  "headerRow": 1,
-  "firstDataRow": 2,
+  "headerRow": 2,
+  "firstDataRow": 3,
   "lastDataRow": null,
   "columns": [
     {
@@ -10,22 +10,30 @@
     },
     {
       "index": 1,
-      "role": "FULL_NAME"
+      "role": "LAST_NAME"
     },
     {
       "index": 2,
-      "role": "RECORD_BOOK"
+      "role": "FIRST_NAME"
     },
     {
       "index": 3,
-      "role": "SUBGROUP"
+      "role": "RECORD_BOOK"
     },
     {
       "index": 4,
-      "role": "IGNORE"
+      "role": "SUBGROUP"
+    },
+    {
+      "index": 5,
+      "role": "EMAIL"
+    },
+    {
+      "index": 6,
+      "role": "NOTE"
     }
   ],
-  "nameOrder": "LAST_FIRST_MIDDLE",
+  "nameOrder": "UNKNOWN",
   "confidence": 0.8,
   "warnings": [
     "Демо-ШІ: це відповідь-зразок, а не розбір вашого файлу. Перевірте ролі стовпців вручну."

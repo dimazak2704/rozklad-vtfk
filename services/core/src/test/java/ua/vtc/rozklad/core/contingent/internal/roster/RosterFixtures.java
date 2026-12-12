@@ -23,7 +23,7 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 /**
  * The synthetic messy group lists of S-10 ({@code testdata/rosters/*}, {@code web/e2e/fixtures/roster-messy.xlsx}).
  * Every name is generated from invented surname stems: no real list was used. Groups {@code 4КІ1} and {@code 4КІ2}
- * as in the other contingent tests. Regenerate the committed files with {@link RosterFixturesWriter}.
+ * as in the other contingent tests. Regenerate the committed files with {@link RosterFixturesWriterTest}.
  */
 final class RosterFixtures {
 
@@ -233,15 +233,22 @@ final class RosterFixtures {
         return text.toString().getBytes(Charset.forName("windows-1251"));
     }
 
-    /** The page test's file: shapes the rules are not sure about, one group, every row importable. */
+    /**
+     * The page test's file ({@code web/e2e/fixtures/roster-messy.xlsx}, the stand walk of 1-6b): the rules find the
+     * surname but read «Ім'я по батькові» as the patronymic, so without the AI the page asks for the first-name
+     * column ({@code missingRoles = [FIRST_NAME]}); the demo AI's sample answer
+     * ({@code importer ai-demo/STUDENT_LIST_LAYOUT.json}) fits it exactly. One group, every row importable.
+     */
     static byte[] e2eMessy() {
         return xlsx(workbook -> {
             Sheet sheet = workbook.createSheet("Аркуш1");
-            put(sheet, 0, "4КІ1");
-            put(sheet, 1, "Студент", "Залік.", "Підгр.", "Контакт", "Інфо");
+            put(sheet, 0, "Список групи 4КІ1");
+            put(sheet, 1, "№", "Прізвище", "Ім'я по батькові", "Залік.", "Підгр.", "Контакт", "Інфо");
             int r = 2;
             for (Person p : people(10, 8)) {
-                put(sheet, r++, p.full(), p.recordBook(), p.subgroup(), p.email(), r % 3 == 0 ? "з 2 курсу" : "");
+                put(sheet, r, r - 1, p.last(), p.first() + " " + p.middle(), p.recordBook(), p.subgroup(), p.email(),
+                        r % 3 == 0 ? "з 2 курсу" : "");
+                r++;
             }
         });
     }

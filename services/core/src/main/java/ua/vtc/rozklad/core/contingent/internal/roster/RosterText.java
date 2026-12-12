@@ -57,7 +57,8 @@ final class RosterText {
             "контакти", "місце", "проживання", "вступ", "наказ", "наказу", "зарахування", "відрахування", "пільги",
             "пільга", "середній", "бал", "рейтинг", "атестат", "документ", "освіта", "базова", "повна", "загальна",
             "середня", "мова", "іноземна", "профіль", "кваліфікація", "освітня", "програма", "особова", "справа",
-            "дані", "про", "відомості", "інформація", "вступу", "навч", "р");
+            "дані", "про", "відомості", "інформація", "вступу", "навч", "р", "залік", "заліковка", "заліковки",
+            "інфо", "info", "фін", "ел", "пп", "зп");
 
     private RosterText() {
     }
@@ -130,7 +131,7 @@ final class RosterText {
         }
         boolean fullWord = false;
         for (String word : words) {
-            if (VOCABULARY.contains(normalize(word))) {
+            if (vocabulary(word)) {
                 return 0;
             }
             if (NAME_WORD.matcher(word).matches() && letters(word) >= 2) {
@@ -140,6 +141,19 @@ final class RosterText {
             }
         }
         return fullWord ? words.size() : 0;
+    }
+
+    /** The word, or a part of it between hyphens, is a vocabulary word («Прізвище», «E-mail»). */
+    private static boolean vocabulary(String word) {
+        if (VOCABULARY.contains(normalize(word))) {
+            return true;
+        }
+        for (String part : word.split("-")) {
+            if (!part.isEmpty() && VOCABULARY.contains(normalize(part))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Words of a name cell: split on spaces, «І.О.» kept as one word, stray commas dropped. */
@@ -250,7 +264,7 @@ final class RosterText {
         boolean surname = key.contains("прізвищ") || key.contains("surname") || key.contains("last name");
         boolean firstName = key.contains("імя") || key.contains("first name");
         boolean patronymic = key.contains("батькові") || key.contains("middle name") || key.contains("patronymic");
-        if (key.contains("піб") || key.contains("full name") || key.startsWith("студент")
+        if (key.contains("піб") || key.replace(" ", "").equals("піб") || key.contains("full name") || key.startsWith("студент")
                 || key.startsWith("здобувач") || key.equals("name") || key.equals("student")) {
             return new HeaderHint(ColumnRole.FULL_NAME, NameOrder.LAST_FIRST_MIDDLE);
         }

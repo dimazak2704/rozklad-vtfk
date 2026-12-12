@@ -12,7 +12,7 @@ import ua.vtc.rozklad.core.contingent.RosterLayoutAdvisor.NameOrder;
 /**
  * Applies a {@link RosterLayout} to the real file: the student rows, split into groups. A row belongs to the group
  * of its {@link ColumnRole#GROUP} cell, otherwise to the group named in the last title row above it («Група 4КІ2»),
- * otherwise to the group the admin chose. A code that is no active group, or no group at all, still makes a section
+ * otherwise to the group the sheet is named after («4КІ2»), otherwise to the group the admin chose. A code that is no active group, or no group at all, still makes a section
  * (without a group) so the admin sees which rows wait for it. Upper-case words are written normally («ПЕТРЕНКО» →
  * «Петренко»).
  * Filled rows between the students that are not students (notes, signatures) are reported, not imported.
@@ -79,7 +79,8 @@ final class RosterExtractor {
         Map<String, Section> sections = new LinkedHashMap<>();
         List<Issue> issues = new ArrayList<>();
         Optional<Integer> groupColumn = layout.column(ColumnRole.GROUP);
-        GroupInfo titled = null;
+        // аркуш, названий кодом групи («4КІ2»), — заголовок для рядків без іншої групи
+        GroupInfo titled = codes.group(sheet.name()).orElse(null);
         for (int r = 1; r <= end; r++) {
             boolean inList = r >= layout.firstDataRow();
             if (!inList || !isStudentRow(sheet, r, layout)) {
