@@ -280,6 +280,13 @@ export function explanationText(student: FinalStudentDto, creditThreshold?: numb
   return `${student.value ?? ''} = ${sum} → ${student.value ?? ''}`;
 }
 
+/** Короткий підпис підсумкової для читача екрана в клітинці: «Підсумкова 5» / «Підсумкова зар». */
+export function finalAria(student: FinalStudentDto | undefined): string {
+  if (!student) return 'Підсумкова: немає';
+  if (student.status === 'INCOMPLETE') return 'Підсумкова: н/а';
+  return `Підсумкова: ${student.credit ? CREDIT_TEXT[student.credit] : (student.value ?? '')}`;
+}
+
 /** Розклад семестрової для пресета EXAM: «КП1 4, КП2 5» (за джерелами студента). */
 export function semesterParts(sources: readonly FinalSourceDto[], studentId: Uuid): string {
   return sources

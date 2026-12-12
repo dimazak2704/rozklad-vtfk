@@ -1,10 +1,28 @@
-import { gradebookPath } from '../parity/support';
+import { demoGradebookId, gradebookPath } from '../parity/support';
 import type { ResponsivePage } from './model';
 
 /** Gradebook (journal.routes.ts) on the demo «СТП» journal of 4КІ1. */
 export const pages: ResponsivePage[] = [
   { path: '/me/journal', role: 'TEACHER', heading: 'Журнал', dark: true },
-  { path: '/me/journal/settings', role: 'TEACHER', heading: 'Мої позначки й мітки' },
+  { path: '/me/journal/settings', role: 'TEACHER', heading: 'Налаштування журналу' },
+  // формула підсумкової з попереднім переглядом (3-1b): «Як у коледжі» знято, ваги КП 0,3 + 0,7
+  {
+    path: `/me/journal/settings?gradebook=${demoGradebookId('СТП')}`,
+    name: 'gradebook-final-formula',
+    role: 'TEACHER',
+    heading: 'Налаштування журналу',
+    dark: true,
+    a11y: 'strict',
+    open: {
+      name: 'formula-preview',
+      run: async (page) => {
+        await page.getByRole('checkbox', { name: 'Як у коледжі' }).click();
+        await page.getByRole('radio', { name: /^КП з вагами/ }).click();
+        await page.getByRole('radio', { name: /^Униз/ }).or(page.getByRole('radio', { name: 'Униз' })).first().click();
+        return page.getByRole('heading', { name: /^Зміниться в|^Підсумкові не зміняться|^Так рахується/ }).locator('..');
+      },
+    },
+  },
   {
     path: gradebookPath(),
     name: 'gradebook',
@@ -93,6 +111,48 @@ export const pages: ResponsivePage[] = [
         await grid.locator('[role="gridcell"][tabindex="0"]').click();
         await page.keyboard.press('Shift+F2');
         return page.getByRole('dialog', { name: 'Коментар' });
+      },
+    },
+  },
+  // підсумкова (3-1b): пояснення в поповері сітки; на телефоні — шторка «Підсумкові» з розгорнутим студентом
+  {
+    path: gradebookPath(),
+    name: 'gradebook-final-explanation',
+    role: 'TEACHER',
+    heading: 'Сучасні технології проєктування',
+    dark: true,
+    landscape: true,
+    a11yExclude: ['[role="grid"]'],
+    open: {
+      name: 'final-explanation',
+      run: async (page) => {
+        const grid = page.getByRole('grid');
+        if (await grid.isVisible()) {
+          await grid.locator('[data-final="cell"] button').nth(1).click();
+          return page.getByRole('dialog', { name: /як вийшла підсумкова$/ });
+        }
+        await page.getByRole('button', { name: 'Ще дії з журналом' }).click();
+        await page.getByRole('menuitem', { name: 'Підсумкові' }).or(page.getByRole('button', { name: 'Підсумкові' })).click();
+        const sheet = page.getByRole('dialog', { name: 'Підсумкові за семестр' });
+        await sheet.getByRole('button', { name: /^2/ }).click();
+        return sheet;
+      },
+    },
+  },
+  // «Закрити відомість»: чек-лист перевірок (діалог; на телефоні — шторка)
+  {
+    path: gradebookPath(),
+    name: 'gradebook-close-finals',
+    role: 'TEACHER',
+    heading: 'Сучасні технології проєктування',
+    dark: true,
+    a11yExclude: ['[role="grid"]'],
+    open: {
+      name: 'close-checklist',
+      run: async (page) => {
+        await page.getByRole('button', { name: 'Ще дії з журналом' }).click();
+        await page.getByRole('menuitem', { name: 'Закрити відомість…' }).or(page.getByRole('button', { name: 'Закрити відомість…' })).click();
+        return page.getByRole('dialog', { name: 'Закрити відомість' });
       },
     },
   },

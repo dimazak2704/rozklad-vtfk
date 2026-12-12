@@ -40,3 +40,18 @@
   position: relative;
   z-index: 1;
 }
+
+/*
+ * Висота сітки (lane 3-1b): екран мінус шапка сторінки й панель над сіткою. Панель на планшеті переноситься в два
+ * рядки, тож там «обвʼязки» більше; сторінка може задати свою через `--gb-grid-chrome`.
+ */
+.gb-grid-height {
+  --gb-grid-chrome: 17rem;
+  max-height: calc(100dvh - var(--gb-grid-chrome));
+}
+
+@media (max-width: 1023.98px) {
+  .gb-grid-height {
+    --gb-grid-chrome: 19rem;
+  }
+}

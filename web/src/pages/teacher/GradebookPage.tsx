@@ -1,4 +1,4 @@
-import { Eye } from 'lucide-react';
+import { Eye, Lock } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import {
@@ -13,6 +13,7 @@ import {
   useGradebook,
   useGradebookLive,
 } from '@/api/gradebook';
+import { useFinals } from '@/api/finals';
 import type { GradebookColumnDto, GradebookDto, Uuid } from '@/api/types';
 import { CellHistoryDrawer } from '@/components/gradebook/CellHistoryDrawer';
 import { ColumnColourDialog } from '@/components/gradebook/ColumnColourDialog';
@@ -23,8 +24,19 @@ import { ControlPeriodRange } from '@/components/gradebook/ControlPeriodRange';
 import { cellsCount, cellValueOf, planField, planLabel, rectSize, type GridSnapshot } from '@/components/gradebook/editing';
 import { CommentDialog, ConflictDialog, PastePreviewDialog, ReasonDialog, RejectedPanel } from '@/components/gradebook/GradebookDialogs';
 import { GradebookColumnList } from '@/components/gradebook/GradebookColumnList';
+import { formulaEffective, semesterParts } from '@/components/gradebook/finals';
+import { CloseFinalsDialog, FinalsSheet, ReopenFinalsDialog } from '@/components/gradebook/FinalsDialogs';
+import { TabletCellPicker, type TappedCell } from '@/components/gradebook/TabletCellPicker';
 import { LessonLogPanel } from '@/components/gradebook/topics/LessonLogPanel';
-import { GradebookGrid, type GridColumnActions, type GridReveal, type GridSelection, type GridSummary, type GridWriteRequest } from '@/components/gradebook/GradebookGrid';
+import {
+  GradebookGrid,
+  type GridColumnActions,
+  type GridFinals,
+  type GridReveal,
+  type GridSelection,
+  type GridSummary,
+  type GridWriteRequest,
+} from '@/components/gradebook/GradebookGrid';
 import { GradebookLegend, type HighlightLegendItem } from '@/components/gradebook/GradebookLegend';
 import { useGradebookView } from '@/components/gradebook/gradebook-view';
 import { GridViewBar } from '@/components/gradebook/GridViewBar';
@@ -71,11 +83,17 @@ import { Badge, EmptyState, LoadingRegion, notify, PageErrorScope, PageHeader, S
 import { useHotkeys } from '@/hooks/useHotkeys';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useNow } from '@/hooks/useNow';
+import { formatInstant } from '@/lib/date';
 import { formatTeacherName } from '@/lib/teacher-name';
 import { confirm } from '@/stores/confirm';
 
-/** Телефон: список одного стовпця замість стиснутої таблиці (DESIGN §13). */
-const NARROW_QUERY = '(max-width: 767.98px)';
+/**
+ * Телефон: список одного стовпця замість стиснутої таблиці (DESIGN §13) — і телефон боком (915×412): там сітці
+ * не вистачає висоти (3-1b).
+ */
+const NARROW_QUERY = '(max-width: 767.98px), (max-height: 500px) and (pointer: coarse)';
+/** Палець: дотик до клітинки сітки відкриває шторку вибору оцінки (планшет, сенсорний ноутбук). */
+const COARSE_QUERY = '(any-pointer: coarse)';
 
 const ROLE_NOTE: Partial<Record<GradebookDto['gradebook']['role'], string>> = {
   CURATOR: 'Ви куратор групи: журнал лише для перегляду.',
@@ -110,13 +128,19 @@ export default function GradebookPage() {
   const query = useGradebook(gradebookId);
   const [params, setParams] = useSearchParams();
   const narrow = useMediaQuery(NARROW_QUERY);
+  const coarse = useMediaQuery(COARSE_QUERY);
   const { clock } = useNow();
   const writer = useGradebookWriter(gradebookId, query.data);
   const data = writer.view;
   const summary = data?.gradebook;
   const role = summary?.role;
-  // куратор і викладач групи з іншої дисципліни (D-F2) лише дивляться; писати — власник, заміна, адміністратор
-  const canWrite = Boolean(role && !isReadOnlyRole(role));
+  // підсумкові й стан відомості (3-1a/3-1b): не вдалось прочитати — сітка працює без стовпця підсумкової
+  const finalsQuery = useFinals(gradebookId, Boolean(query.data));
+  const finals = finalsQuery.data;
+  const closed = Boolean(finals?.closed);
+  // куратор і викладач групи з іншої дисципліни (D-F2) лише дивляться; писати — власник, заміна, адміністратор;
+  // закриту відомість не змінює ніхто, поки адміністратор її не відкриє
+  const canWrite = Boolean(role && !isReadOnlyRole(role)) && !closed;
   // панель інструментів сітки (скасувати, коментар, мітка) — лише на широкому екрані; телефон ставить оцінки
   // через аркуш стовпця (writer у GradebookColumnList), куратор і VIEWER лишаються лише з переглядом
   const canEdit = canWrite && !narrow;
@@ -209,6 +233,8 @@ export default function GradebookPage() {
   const [groupOpen, setGroupOpen] = useState(false);
   const [topicsOpen, setTopicsOpen] = useState(false);
   const [scaleOpen, setScaleOpen] = useState(false);
+  const [finalsDialog, setFinalsDialog] = useState<'close' | 'reopen' | 'list' | null>(null);
+  const [tapped, setTapped] = useState<TappedCell | null>(null);
   /** Розрахунок КП: стовпець і студент, чий розклад показати першим (null — відкрили зі стовпця). */
   const [controlPeriod, setControlPeriod] = useState<{ columnId: Uuid; studentId: Uuid | null } | null>(null);
   /** Що зараз вивантажується (пункт меню показує «Готуємо…» і не натискається вдруге). */
@@ -391,7 +417,11 @@ export default function GradebookPage() {
       : []),
     ...(canEdit && activeColumn && topicEditable(activeColumn) ? [{ label: 'Тема пари…', onSelect: () => openTopic(activeColumn) }] : []),
     ...(activeColumn?.kind === 'CONTROL_PERIOD' ? [{ label: 'Як рахується КП…', onSelect: () => openControlPeriod(activeColumn, activeRow?.student.id ?? null) }] : []),
-    ...(data?.scale && (role === 'OWNER' || role === 'ADMIN') ? [{ label: 'Шкала оцінок…', onSelect: () => setScaleOpen(true) }] : []),
+    ...(data?.scale && !closed && (role === 'OWNER' || role === 'ADMIN') ? [{ label: 'Шкала оцінок…', onSelect: () => setScaleOpen(true) }] : []),
+    ...(finals && narrow ? [{ label: 'Підсумкові', onSelect: () => setFinalsDialog('list'), separatorBefore: true }] : []),
+    ...(finals && (role === 'OWNER' || role === 'ADMIN') && summary ? [{ label: 'Формула підсумкової', to: `/me/journal/settings?gradebook=${summary.id}`, separatorBefore: !narrow }] : []),
+    ...(finals?.canClose ? [{ label: 'Закрити відомість…', onSelect: () => setFinalsDialog('close') }] : []),
+    ...(finals?.canReopen ? [{ label: 'Відкрити відомість…', onSelect: () => setFinalsDialog('reopen') }] : []),
     ...(summary
       ? [
           { label: 'Теми пар', onSelect: () => setTopicsOpen(true), separatorBefore: true },
@@ -410,6 +440,21 @@ export default function GradebookPage() {
 
   const teachers = summary?.teachers.map((t) => formatTeacherName(t, 'grid')).join(', ');
   const note = summary ? ROLE_NOTE[summary.role] : undefined;
+  const lockNote = finals?.closed
+    ? `Відомість закрито ${formatInstant(finals.closed.at)} (${finals.closed.by}): оцінки лише для перегляду.${finals.canReopen ? '' : ' Відкрити її знову може адміністратор.'}`
+    : null;
+  const gridFinals = useMemo<GridFinals | undefined>(() => {
+    if (!finals) return undefined;
+    const exam = formulaEffective(finals.formula, finals.scale).preset === 'EXAM';
+    return {
+      byStudent: new Map(finals.students.map((s) => [s.studentId, s])),
+      formula: finals.formula,
+      scale: finals.scale,
+      closed: finals.closed !== null,
+      semesterOf: exam ? (studentId: Uuid) => semesterParts(finals.sources, studentId) : undefined,
+      formulaHref: finals.formula.editable ? `/me/journal/settings?gradebook=${finals.gradebookId}` : undefined,
+    };
+  }, [finals]);
   const writableSelection = Boolean(rect && activeColumn && activeRow && activeColumn.kind !== 'CONTROL_PERIOD');
   const range = <ControlPeriodRange spans={spans} value={span?.id ?? null} onChange={(id) => setParam('range', id)} />;
   const view = narrow ? undefined : (
@@ -433,8 +478,9 @@ export default function GradebookPage() {
       failedKeys: writer.failedKeys,
       onWrite,
       onComment: () => setCommentOpen(true),
+      onTap: coarse ? (row: GradebookDto['students'][number], column: GradebookColumnDto) => setTapped({ columnId: column.id, studentId: row.student.id, open: true }) : undefined,
     }),
-    [writer.pendingKeys, writer.failedKeys, onWrite],
+    [writer.pendingKeys, writer.failedKeys, onWrite, coarse],
   );
 
   return (
@@ -451,6 +497,11 @@ export default function GradebookPage() {
               <Badge tone={roleTone(summary.role)} size="sm">
                 {roleLabel(summary.role)}
               </Badge>
+              {closed ? (
+                <Badge tone="neutral" size="sm" icon={<Lock aria-hidden="true" className="size-3" />}>
+                  Відомість закрито
+                </Badge>
+              ) : null}
             </span>
           ) : undefined
         }
@@ -488,6 +539,12 @@ export default function GradebookPage() {
               <p className="flex items-start gap-2 text-caption text-secondary">
                 {isReadOnlyRole(summary?.role) ? <Eye aria-hidden="true" className="mt-px size-4 shrink-0" /> : null}
                 {note}
+              </p>
+            ) : null}
+            {lockNote ? (
+              <p className="flex items-start gap-2 text-caption text-secondary" data-testid="finals-lock-note">
+                <Lock aria-hidden="true" className="mt-px size-4 shrink-0" />
+                {lockNote}
               </p>
             ) : null}
             {canEdit ? (
@@ -543,6 +600,7 @@ export default function GradebookPage() {
                 flash={live.flash}
                 remote={live.last}
                 summary={summaryProps}
+                finals={gridFinals}
                 density={density}
                 marked={marked}
                 reveal={reveal}
@@ -632,6 +690,25 @@ export default function GradebookPage() {
           ) : null}
           {scaleOpen && data.scale ? (
             <GradeScaleDialog gradebookId={data.gradebook.id} scale={data.scale} withReason={writer.withReason} onClose={() => setScaleOpen(false)} />
+          ) : null}
+          {finals && finalsDialog === 'close' ? (
+            <CloseFinalsDialog finals={finals} needsReason={data.writeNeedsReason} onClose={() => setFinalsDialog(null)} />
+          ) : null}
+          {finals && finalsDialog === 'reopen' ? <ReopenFinalsDialog finals={finals} onClose={() => setFinalsDialog(null)} /> : null}
+          {finals && finalsDialog === 'list' ? <FinalsSheet finals={finals} students={students} onClose={() => setFinalsDialog(null)} /> : null}
+          {canEdit && coarse ? (
+            <TabletCellPicker
+              gradebook={data}
+              columns={columns}
+              students={students}
+              cell={tapped}
+              onClose={() => setTapped((current) => (current ? { ...current, open: false } : null))}
+              writer={writer}
+              onHistory={(cell) => {
+                setTapped(null);
+                setHistoryCell(cell);
+              }}
+            />
           ) : null}
           <LessonLogPanel gradebook={data} open={topicsOpen} onOpenChange={setTopicsOpen} withReason={writer.withReason} />
           <GroupGradebooksDrawer

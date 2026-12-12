@@ -1,11 +1,15 @@
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
-import { useDeleteMyLabel, useDeleteMyMark, useMyLabels, useMyMarks } from '@/api/gradebook';
-import type { GradebookLabelDto, GradebookMarkDto } from '@/api/types';
+import { useSearchParams } from 'react-router';
+import { useFinals } from '@/api/finals';
+import { useDeleteMyLabel, useDeleteMyMark, useGradebook, useGradebooks, useMyLabels, useMyMarks } from '@/api/gradebook';
+import { usePublicMeta } from '@/api/meta';
+import type { GradebookLabelDto, GradebookMarkDto, Uuid } from '@/api/types';
+import { FinalFormulaEditor } from '@/components/gradebook/FinalFormulaEditor';
 import { markTraits } from '@/components/gradebook/dictionary-labels';
 import { LabelDialog, MarkDialog } from '@/components/gradebook/DictionaryForms';
 import { tokenText } from '@/components/gradebook/grid-model';
-import { Badge, Button, LoadingRegion, notify, PageErrorScope, PageHeader, RowActions, Section, SkeletonText } from '@/components/ui';
+import { Badge, Button, ErrorState, Field, LoadingRegion, notify, PageErrorScope, PageHeader, RowActions, Section, Select, SkeletonText } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { confirm } from '@/stores/confirm';
 
@@ -25,7 +29,64 @@ function ScopeNote({ college }: { college: boolean }) {
 }
 
 /**
- * «Мої позначки й мітки» (PHASE-1-JOURNAL §7, §11.6): власні позначки (код, значення, пропуск, як рахується в
+ * Формула підсумкової одного журналу (3-1b): вибір журналу (`?gradebook=` — з меню журналу), редактор формули з
+ * попереднім переглядом. Адміністратор приходить сюди з чужого журналу за посиланням: його в списку «моїх» немає.
+ */
+function FinalFormulaSection() {
+  const [params, setParams] = useSearchParams();
+  const meta = usePublicMeta();
+  const mine = useGradebooks(meta.data?.semester?.id);
+  const owned = (mine.data ?? []).filter((g) => g.role === 'OWNER');
+  const fromUrl = params.get('gradebook');
+  const selected: Uuid | null = fromUrl ?? (owned.length === 1 ? (owned[0]?.id ?? null) : null);
+  const gradebook = useGradebook(selected);
+  const finals = useFinals(selected);
+  const listed = owned.some((g) => g.id === selected);
+  const options = [
+    ...owned.map((g) => ({ value: g.id, label: `${g.group.code}, ${g.discipline.shortName}`, description: g.discipline.name })),
+    ...(selected && !listed && gradebook.data
+      ? [{ value: selected, label: `${gradebook.data.gradebook.group.code}, ${gradebook.data.gradebook.discipline.shortName}`, description: gradebook.data.gradebook.discipline.name }]
+      : []),
+  ];
+  const pick = (id: string) =>
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.set('gradebook', id);
+        return next;
+      },
+      { replace: true },
+    );
+
+  return (
+    <Section
+      title="Підсумкова оцінка"
+      description="Як рахується підсумкова за семестр у журналі. Що зміниться, видно ще до збереження."
+    >
+      <div className="flex flex-col gap-6">
+        <Field label="Журнал" className="max-w-sm">
+          <Select value={selected} onValueChange={pick} options={options} placeholder={mine.isPending ? 'Завантажуємо журнали…' : 'Оберіть журнал'} />
+        </Field>
+        {!selected ? (
+          owned.length === 0 && mine.isSuccess ? (
+            <p className="text-caption text-secondary">У вас немає власних журналів цього семестру: формулу змінює власник журналу.</p>
+          ) : null
+        ) : finals.isError || gradebook.isError ? (
+          <ErrorState error={finals.error ?? gradebook.error} title="Формулу не завантажено" onRetry={() => void Promise.all([finals.refetch(), gradebook.refetch()])} />
+        ) : !finals.data || !gradebook.data ? (
+          <LoadingRegion label="Завантажуємо формулу…">
+            <SkeletonText lines={5} />
+          </LoadingRegion>
+        ) : (
+          <FinalFormulaEditor key={selected} finals={finals.data} students={gradebook.data.students} />
+        )}
+      </div>
+    </Section>
+  );
+}
+
+/**
+ * «Налаштування журналу» (PHASE-1-JOURNAL §7, §11.6; 3-1b): формула підсумкової, власні позначки й мітки: власні позначки (код, значення, пропуск, як рахується в
  * середньому) і мітки (назва, значення, колір, що позначає). Позначки й мітки коледжу видно тут же лише для читання:
  * їх веде адміністратор, а код власної позначки не може їх повторювати.
  */
@@ -65,7 +126,8 @@ export default function GradebookSettingsPage() {
 
   return (
     <div className="flex max-w-3xl flex-col gap-8">
-      <PageHeader title="Мої позначки й мітки" size="headline" />
+      <PageHeader title="Налаштування журналу" size="headline" />
+      <FinalFormulaSection />
       <PageErrorScope queries={[marks, labels]}>
         <Section
           title="Позначки"

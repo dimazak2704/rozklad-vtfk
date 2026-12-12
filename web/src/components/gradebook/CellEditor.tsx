@@ -21,6 +21,11 @@ export interface CellEditorProps {
    * Enter запише набране поверх, Esc лишить чуже.
    */
   conflict?: string | null;
+  /**
+   * Мабуть, інша оцінка (J-13): «55» у 5-бальному — «5?». Enter, Tab і стрілки ставлять підказку; кнопка — теж.
+   * Видно замість підказки шкали.
+   */
+  anomaly?: { suggestion: number; onAccept: () => void } | null;
   /** Де стоїть поле: над клітинкою, ширше за неї. Курсор при відкритті — у кінці тексту. */
   style: { left: number; top: number; width: number; height: number };
 }
@@ -29,12 +34,27 @@ export interface CellEditorProps {
  * Редактор клітинки поверх сітки: поле з підказками позначок (ARIA combobox). Клавіші обробляє сітка
  * (Enter, Tab, Esc, стрілки); тут — лише поле, список і помилка під ним.
  */
-export function CellEditor({ label, value, onChange, onKeyDown, onBlur, suggestions, highlighted, onPick, error, hint = null, conflict = null, style }: CellEditorProps) {
+export function CellEditor({
+  label,
+  value,
+  onChange,
+  onKeyDown,
+  onBlur,
+  suggestions,
+  highlighted,
+  onPick,
+  error,
+  hint = null,
+  conflict = null,
+  anomaly = null,
+  style,
+}: CellEditorProps) {
   const input = useRef<HTMLInputElement>(null);
   const listId = useId();
   const errorId = useId();
   const hintId = useId();
   const conflictId = useId();
+  const anomalyId = useId();
   const open = suggestions.length > 0;
   const active = open ? suggestions[Math.min(highlighted, suggestions.length - 1)] : undefined;
 
@@ -57,7 +77,7 @@ export function CellEditor({ label, value, onChange, onKeyDown, onBlur, suggesti
         aria-activedescendant={active ? `${listId}-${active.id}` : undefined}
         aria-autocomplete="list"
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : conflict ? conflictId : hint && !open ? hintId : undefined}
+        aria-describedby={error ? errorId : conflict ? conflictId : anomaly && !open ? anomalyId : hint && !open ? hintId : undefined}
         data-editing="true"
         autoComplete="off"
         spellCheck={false}
@@ -68,7 +88,7 @@ export function CellEditor({ label, value, onChange, onKeyDown, onBlur, suggesti
         className={cn(
           // поле у фокусі з блимаючою акцентною кареткою (base.css: caret-color): видно, що набране йде сюди
           'block w-full rounded-[4px] border-2 bg-raised px-1.5 text-center text-ui font-[600] text-primary shadow-popover outline-none figures',
-          error ? 'border-danger' : conflict ? 'border-change' : 'border-accent',
+          error ? 'border-danger' : conflict || anomaly ? 'border-change' : 'border-accent',
         )}
         style={{ height: style.height }}
       />
@@ -107,7 +127,31 @@ export function CellEditor({ label, value, onChange, onKeyDown, onBlur, suggesti
           {conflict}
         </p>
       ) : null}
-      {hint && !open && !error ? (
+      {anomaly && !open && !error ? (
+        <div
+          id={anomalyId}
+          role="status"
+          data-testid="anomaly-hint"
+          className="absolute top-full left-0 mt-1 flex w-max max-w-72 items-center gap-2 rounded-control border border-change bg-raised py-1 ps-2 pe-1 text-caption text-primary shadow-popover"
+        >
+          <span>
+            Мабуть, <span className="figures font-[700]">{anomaly.suggestion}</span>? Enter — поставити.
+          </span>
+          <button
+            type="button"
+            tabIndex={-1}
+            // mousedown, а не click: інакше поле втратить фокус і запише набране раніше
+            onMouseDown={(event) => {
+              event.preventDefault();
+              anomaly.onAccept();
+            }}
+            className="rounded-[6px] px-2 py-0.5 font-[650] text-accent hover-fine:bg-hover"
+          >
+            Поставити {anomaly.suggestion}
+          </button>
+        </div>
+      ) : null}
+      {hint && !anomaly && !open && !error ? (
         <p id={hintId} className="absolute top-full left-0 mt-1 w-max max-w-64 rounded-control border border-default bg-raised px-2 py-1 text-caption text-secondary shadow-popover">
           {hint}
         </p>

@@ -3,15 +3,16 @@ import { useSearchParams } from 'react-router';
 import type { GradebookColumnDto, GradebookDto, GradebookStudentDto, Uuid } from '@/api/types';
 import { entriesByKey, entryKey } from '@/api/gradebook';
 import { MarkPickerSheet } from '@/components/attendance/MarkPickerSheet';
-import { notify, SegmentedControl } from '@/components/ui';
+import { SegmentedControl } from '@/components/ui';
 import type { KyivClock } from '@/lib/date';
 import { CellHistoryDrawer } from '../CellHistoryDrawer';
-import { applyPatch, cellValueOf, sameValue, type CellPatch } from '../editing';
+import { cellValueOf } from '../editing';
 import { columnLabel, gradeScaleOf, isReadOnlyRole, scaleText } from '../grid-model';
 import type { GradebookWriter } from '../useGradebookWriter';
 import { PhoneColumnView } from './PhoneColumnView';
-import { parsePhoneView, phoneBlocker, pickStudent, writeLabel, type PhoneView } from './phone-model';
+import { parsePhoneView, phoneBlocker, pickStudent, type PhoneView } from './phone-model';
 import { useLanded } from './phone-hooks';
+import { useCellWrite } from '../cell-write';
 import type { CellShown } from './phone-shared';
 import { PhoneStudentView } from './PhoneStudentView';
 
@@ -101,20 +102,7 @@ export function PhoneGradebook({ gradebook, columns, students, clock, index, onI
     [canWrite, gradebook.writeSubgroups],
   );
 
-  const write = async (row: GradebookStudentDto, column: GradebookColumnDto, patch: CellPatch | null) => {
-    if (!writer) return;
-    const before = cellValueOf(entries.get(entryKey(column.id, row.student.id)), marks);
-    const after = applyPatch(before, patch);
-    if (sameValue(before, after)) return;
-    const label = writeLabel(row.student.shortName, after);
-    // порожнє значення — прибрати клітинку цілком (так само, як Delete у сітці)
-    const result = await writer.write([{ columnId: column.id, studentId: row.student.id, patch: after === null ? null : patch }], { label, source: 'PHONE' });
-    if (result !== 'ok') return;
-    notify.undo(label, {
-      id: 'gradebook-phone-write',
-      onUndo: () => void writer.undo((step) => notify.info(`Скасовано: ${step}`, { id: 'gradebook-undo', duration: 3000 })),
-    });
-  };
+  const write = useCellWrite(gradebook, writer, 'PHONE');
 
   const student = view === 'student' ? pickStudent(students, studentParam) : undefined;
   const pickedRow = picking ? students.find((row) => row.student.id === picking.studentId) : undefined;

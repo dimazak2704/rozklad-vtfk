@@ -17,8 +17,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { applyBatchResults, entriesByKey, entryKey, GRADEBOOK_BATCH_MAX_OPS, postGradebookBatch } from '@/api/gradebook';
 import { isApiError } from '@/api/errors';
+import { FINALS_LOCKED_MESSAGE, invalidateFinals, isFinalsLocked } from '@/api/finals';
 import { qk } from '@/api/queryKeys';
-import type { GradebookDto, GradebookEntryDto, GradebookEntryOp, GradebookEntrySource, Uuid } from '@/api/types';
+import type { GradebookDto, GradebookEntryBatchResponse, GradebookEntryDto, GradebookEntryOp, GradebookEntrySource, Uuid } from '@/api/types';
 import { notify } from '@/components/ui';
 import {
   applyPatch,
@@ -137,6 +138,22 @@ export function withPending(gradebook: GradebookDto, pending: ReadonlyMap<string
   return { ...gradebook, entries: [...entries.values()] };
 }
 
+/**
+ * Підказки сервера до записаного (J-13: студент в академвідпустці тощо): запис уже відбувся, тож це не помилка, а
+ * попередження. Однакові підказки — одним рядком з кількістю клітинок.
+ */
+export function warningText(warnings: GradebookEntryBatchResponse['warnings']): string | null {
+  if (!warnings || warnings.length === 0) return null;
+  const byDetail = new Map<string, number>();
+  for (const warning of warnings) byDetail.set(warning.detail, (byDetail.get(warning.detail) ?? 0) + 1);
+  return [...byDetail].map(([detail, count]) => (count > 1 ? `${detail} Клітинок: ${count}.` : detail)).join(' ');
+}
+
+function warnAbout(warnings: GradebookEntryBatchResponse['warnings']): void {
+  const text = warningText(warnings);
+  if (text) notify.warning(text);
+}
+
 /** Спірні клітинки: у кеш — те, що зараз на сервері (значення й версія). */
 function withCurrent(gradebook: GradebookDto, conflicts: readonly CellConflict[]): GradebookDto {
   if (conflicts.length === 0) return gradebook;
@@ -230,6 +247,8 @@ export function useGradebookWriter(gradebookId: Uuid | undefined, data: Gradeboo
         reread();
         void queryClient.invalidateQueries({ queryKey: ['gradebook', 'history', id] });
         void queryClient.invalidateQueries({ queryKey: ['gradebook', 'list'] });
+        invalidateFinals(queryClient, id);
+        warnAbout(response.warnings);
         const after = entriesByKey(updated?.entries ?? []);
         for (const change of changes) {
           const key = entryKey(change.columnId, change.studentId);
@@ -276,6 +295,10 @@ export function useGradebookWriter(gradebookId: Uuid | undefined, data: Gradeboo
           if (rejections.length > 0) setRejected({ label: options.label, rejections, conflicts });
           else if (conflicts.length > 0) setConflict({ changes, options, conflicts });
           if (rejections.length === 0 && conflicts.length === 0) notify.error(error, 'Зміни не збережено');
+        } else if (isFinalsLocked(error)) {
+          // відомість закрили (тут чи в іншій вкладці): перечитуємо стан, і сітка стає лише для перегляду
+          invalidateFinals(queryClient, id);
+          notify.error(FINALS_LOCKED_MESSAGE);
         } else {
           notify.error(error, 'Зміни не збережено');
         }

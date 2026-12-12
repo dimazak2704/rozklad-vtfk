@@ -1,0 +1,28 @@
+/*
+ * Підсумкова стрічкою (lane 3-1b, wow-момент): доданки зʼявляються один за одним, як рядки розрахунку на папері,
+ * потім — оцінка. Анімуються лише opacity й transform; без руху (`prefers-reduced-motion`) усе одразу на місці.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .gb-final-term {
+    animation: gb-final-line 260ms var(--ease-out) backwards;
+    animation-delay: calc(var(--gb-term-index, 0) * 70ms);
+  }
+
+  .gb-final-result {
+    animation: gb-final-result 320ms var(--ease-out) 180ms backwards;
+  }
+}
+
+@keyframes gb-final-line {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes gb-final-result {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
