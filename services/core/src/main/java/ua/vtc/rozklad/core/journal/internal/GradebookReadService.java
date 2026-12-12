@@ -81,6 +81,7 @@ import ua.vtc.rozklad.core.journal.internal.GradebookDtos.MembershipPeriodDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.SlotDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.StudentLabelDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.StudentNameDto;
+import ua.vtc.rozklad.core.journal.internal.JournalAccess.Resolved;
 import ua.vtc.rozklad.core.journal.internal.JournalTime.Now;
 import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodCalculator;
 import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodCalculator.Result;
@@ -88,6 +89,14 @@ import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodGrid;
 import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodGrid.Computed;
 import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodGrid.StoredConfigView;
 import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodStore;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsAssembler;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsAssembler.Sheet;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsDtos.FinalValueDto;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsDtos.FinalsStateDto;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsStore;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsStore.BookRow;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsStore.ReadExtras;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsViews;
 import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodStore.StoredConfig;
 import ua.vtc.rozklad.core.shared.error.FieldErrors;
 
@@ -96,9 +105,11 @@ import ua.vtc.rozklad.core.shared.error.FieldErrors;
  * of statements whatever the size: the header with the access (one native query), the bell times, the columns with
  * their changes, the cells, the members with their names, their statuses, the subgroups (split disciplines only),
  * the marks, the labels, the student labels and the teachers' names; with control period (КП) columns, one more for
- * their configurations, whose values are computed here from the cells already read (J-01). {@code range} narrows
- * the body to one КП ({@code kp<N>}: the columns dated inside its period, their cells, topics and КП values);
- * {@code all} (the default) reads everything.
+ * their configurations, whose values are computed here from the cells already read (J-01); one for the finals'
+ * state (the formula, the control form, the closing and the debts; lane 3-1a), whose finals are computed from the
+ * same cells. {@code range} narrows the body to one КП ({@code kp<N>}: the columns dated inside its period, their
+ * cells, topics and КП values; the finals and their state stay whole); {@code all} (the default) reads
+ * everything.
  */
 @Service
 @Transactional(readOnly = true)
@@ -219,6 +230,7 @@ public class GradebookReadService {
     private final JournalProperties properties;
     private final AccountingQueries accounting;
     private final ControlPeriodStore controlPeriods;
+    private final FinalsStore finalsStore;
 
     @SuppressWarnings("java:S107") // читання журналу збирає дані з усіх своїх джерел
     GradebookReadService(EntityManager entityManager, JournalAccess journalAccess, JournalTime time,
@@ -226,7 +238,8 @@ public class GradebookReadService {
                          JournalStudentLabelRepository studentLabels, MarkService marks, LabelService labels,
                          ContingentQueries contingent, CatalogQueries catalog, CalendarQueries calendar,
                          CurrentUserService currentUser, JournalProperties properties,
-                         AccountingQueries accounting, ControlPeriodStore controlPeriods) {
+                         AccountingQueries accounting, ControlPeriodStore controlPeriods,
+                         FinalsStore finalsStore) {
         this.entityManager = entityManager;
         this.journalAccess = journalAccess;
         this.time = time;
@@ -242,6 +255,7 @@ public class GradebookReadService {
         this.properties = properties;
         this.accounting = accounting;
         this.controlPeriods = controlPeriods;
+        this.finalsStore = finalsStore;
     }
 
     /**
@@ -261,20 +275,26 @@ public class GradebookReadService {
      */
     public GradebookRead read(UUID gradebookId, String ifNoneMatch, String range) {
         String normalized = normalizeRange(range);
-        GradebookAccess access = journalAccess.resolve(gradebookId);
+        Resolved<ReadExtras> resolved = resolve(gradebookId);
+        GradebookAccess access = resolved.access();
         BellTimes bells = time.bells(access);
         Now now = time.now();
         String etag = etag(access, bells, now, normalized);
         if (ifNoneMatch != null && matches(ifNoneMatch, etag)) {
             return new GradebookRead(etag, null);
         }
-        return new GradebookRead(etag, build(access, bells, now, normalized));
+        return new GradebookRead(etag, build(access, resolved.extra(), bells, now, normalized));
     }
 
     /** The whole gradebook without the ETag dance (the CSV export). */
     public GradebookDto read(UUID gradebookId) {
-        GradebookAccess access = journalAccess.resolve(gradebookId);
-        return build(access, time.bells(access), time.now(), RANGE_ALL);
+        Resolved<ReadExtras> resolved = resolve(gradebookId);
+        return build(resolved.access(), resolved.extra(), time.bells(resolved.access()), time.now(), RANGE_ALL);
+    }
+
+    /** The caller's view of the gradebook with the finals' state, in one statement (lane 3-1a). */
+    private Resolved<ReadExtras> resolve(UUID gradebookId) {
+        return journalAccess.resolveWith(gradebookId, FinalsStore.READ_COLUMNS, finalsStore::readExtras);
     }
 
     /** {@code all} or {@code kp<N>} (lower case); 400 for anything else. */
@@ -406,7 +426,8 @@ public class GradebookReadService {
                 instant(row.get("last_entry")), number(row.get("revision")), scale);
     }
 
-    private GradebookDto build(GradebookAccess access, BellTimes bells, Now now, String range) {
+    private GradebookDto build(GradebookAccess access, ReadExtras finalsExtras, BellTimes bells, Now now,
+                               String range) {
         UUID gradebookId = access.gradebookId();
         List<ColumnRow> allRows = columns.findAllWithChangeKind(gradebookId).stream()
                 .map(row -> new ColumnRow((JournalColumn) row[0], (ChangeKind) row[1], (LessonLog) row[2]))
@@ -470,18 +491,40 @@ public class GradebookReadService {
         // власник і адміністратор бачать усі стовпці (і приховані), тож для тих, хто змінює шкалу, це всі оцінки
         boolean hasGrades = cells.stream().anyMatch(entry -> entry.grade() != null);
 
-        // КП: налаштування одним запитом, значення — з уже прочитаних клітинок усіх стовпців журналу
-        List<ColumnRow> kpRows = columnRows.stream()
-                .filter(row -> row.column().getKind() == ColumnKind.CONTROL_PERIOD).toList();
-        Map<UUID, StoredConfig> configs = kpRows.isEmpty() ? Map.of()
-                : controlPeriods.byColumns(kpRows.stream().map(row -> row.column().getId()).toList());
+        // КП: налаштування одним запитом, значення — з уже прочитаних клітинок усіх стовпців журналу; підсумкові
+        // (3-1a) рахуються з усіх КП журналу, тож налаштування читаємо для всіх, а показуємо видимі
+        boolean finalsShown = access.role() != GradebookRole.SUBSTITUTE;
+        List<UUID> kpIds = (finalsShown ? allRows : columnRows).stream()
+                .filter(row -> row.column().getKind() == ColumnKind.CONTROL_PERIOD)
+                .map(row -> row.column().getId()).toList();
+        Map<UUID, StoredConfig> allConfigs = kpIds.isEmpty() ? Map.of() : controlPeriods.byColumns(kpIds);
+        Map<UUID, StoredConfig> configs = new LinkedHashMap<>();
+        allConfigs.forEach((columnId, config) -> {
+            if (visibleColumns.contains(columnId)) {
+                configs.put(columnId, config);
+            }
+        });
         List<ControlPeriodRefDto> periodRefs = configs.values().stream()
                 .sorted(Comparator.comparingInt(StoredConfig::number)
                         .thenComparing(config -> config.settings().endsOn()))
                 .map(GradebookReadService::periodRef)
                 .toList();
         Window window = window(range, periodRefs);
-        List<DerivedValueDto> derived = derived(configs.values(), allRows, allCells, markDtos, studentIds);
+        List<ControlPeriodCalculator.Column> sources = sources(allRows);
+        List<ControlPeriodGrid.Entry> stored = stored(allCells, markDtos);
+        List<DerivedValueDto> derived = derived(configs.values(), sources, stored, studentIds);
+
+        // підсумкові (3-1a): заміна бачить лише свої пари, тож підсумкових їй не показуємо
+        List<FinalValueDto> finals = List.of();
+        FinalsStateDto finalsState = null;
+        if (finalsShown) {
+            BookRow book = FinalsStore.book(access, finalsExtras);
+            List<UUID> roster = members.stream().filter(member -> member.covers(book.endsOn()))
+                    .map(member -> member.student().id()).distinct().toList();
+            Sheet sheet = FinalsAssembler.compute(book, sources, stored, allConfigs.values(), roster);
+            finals = FinalsViews.values(sheet);
+            finalsState = FinalsViews.state(sheet);
+        }
 
         Set<UUID> inRange = columnRows.stream().filter(row -> window.contains(row.column().date()))
                 .map(row -> row.column().getId()).collect(Collectors.toSet());
@@ -497,7 +540,7 @@ public class GradebookReadService {
                 rangedCells, log, markDtos, labelDtos,
                 labelsOfStudents, access.writeNeedsReason(), access.revision(), accounting.hoursPerPair(),
                 GradeScaleService.dto(access, hasGrades), access.writeSubgroups().stream().sorted().toList(),
-                rangedDerived, periodRefs, range);
+                rangedDerived, periodRefs, range, finals, finalsState);
     }
 
     private static ControlPeriodRefDto periodRef(StoredConfig config) {
@@ -532,25 +575,12 @@ public class GradebookReadService {
      * gradebook (the sources do not depend on what the caller sees), with the marks' average modes; students with
      * nothing to show are left out. Sorted by column, then student, so the body is stable.
      */
-    static List<DerivedValueDto> derived(Collection<StoredConfig> configs, List<ColumnRow> allRows,
-                                         List<GradebookEntryDto> allCells, List<MarkDto> marks,
-                                         Set<UUID> students) {
+    static List<DerivedValueDto> derived(Collection<StoredConfig> configs,
+                                         List<ControlPeriodCalculator.Column> sources,
+                                         List<ControlPeriodGrid.Entry> stored, Set<UUID> students) {
         if (configs.isEmpty()) {
             return List.of();
         }
-        Map<UUID, MarkDto> markById = new HashMap<>();
-        marks.forEach(mark -> markById.put(mark.id(), mark));
-        List<ControlPeriodCalculator.Column> sources = allRows.stream()
-                .map(row -> new ControlPeriodCalculator.Column(row.column().getId(), row.column().getKind(),
-                        row.column().getState(), row.column().date(), row.column().isCountsInAverage()))
-                .toList();
-        List<ControlPeriodGrid.Entry> stored = allCells.stream().map(cell -> {
-            MarkDto mark = cell.markId() == null ? null : markById.get(cell.markId());
-            MarkAverageMode mode = mark == null ? null : mark.averageMode();
-            BigDecimal value = mark == null ? null : mark.numericValue();
-            return new ControlPeriodGrid.Entry(cell.columnId(), cell.studentId(), cell.grade(), mode, value,
-                    cell.overrideReason());
-        }).toList();
         Map<UUID, Computed> computed = ControlPeriodGrid.compute(
                 configs.stream().map(StoredConfigView::of).toList(), sources, stored, students);
         List<DerivedValueDto> values = new ArrayList<>();
@@ -559,6 +589,27 @@ public class GradebookReadService {
                 .forEach(found -> found.results().forEach((studentId, result) ->
                         values.add(derivedValue(found.config().columnId(), studentId, result))));
         return values;
+    }
+
+    /** Every column of the gradebook as the КП and the finals see it. */
+    static List<ControlPeriodCalculator.Column> sources(List<ColumnRow> allRows) {
+        return allRows.stream()
+                .map(row -> new ControlPeriodCalculator.Column(row.column().getId(), row.column().getKind(),
+                        row.column().getState(), row.column().date(), row.column().isCountsInAverage()))
+                .toList();
+    }
+
+    /** Every stored cell with its mark's average mode and value. */
+    static List<ControlPeriodGrid.Entry> stored(List<GradebookEntryDto> allCells, List<MarkDto> marks) {
+        Map<UUID, MarkDto> markById = new HashMap<>();
+        marks.forEach(mark -> markById.put(mark.id(), mark));
+        return allCells.stream().map(cell -> {
+            MarkDto mark = cell.markId() == null ? null : markById.get(cell.markId());
+            MarkAverageMode mode = mark == null ? null : mark.averageMode();
+            BigDecimal value = mark == null ? null : mark.numericValue();
+            return new ControlPeriodGrid.Entry(cell.columnId(), cell.studentId(), cell.grade(), mode, value,
+                    cell.overrideReason());
+        }).toList();
     }
 
     private static DerivedValueDto derivedValue(UUID columnId, UUID studentId, Result result) {

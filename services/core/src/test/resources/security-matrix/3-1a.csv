@@ -1,0 +1,11 @@
+# Security matrix of core (diploma ROADMAP §5.3, checked by SecurityMatrixIT): rows of lane 3-1a «Finals, lock,
+# debts backend» (J-03, J-04, J-13). Cells: 401 | 403 | pass (the security chain lets the request through).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/me/journal/gradebooks/{id}/final-formula,401,403,pass,pass,403,403
+PUT,/api/me/journal/gradebooks/{id}/final-formula,401,403,pass,pass,403,403
+GET,/api/me/journal/gradebooks/{id}/finals,401,403,pass,pass,403,403
+POST,/api/me/journal/gradebooks/{id}/close,401,403,pass,pass,403,403
+POST,/api/me/journal/gradebooks/{id}/debts/{debtId}/retake,401,403,pass,pass,403,403
+GET,/api/admin/journal/final-formula,401,403,403,pass,403,403
+PUT,/api/admin/journal/final-formula,401,403,403,pass,403,403
+POST,/api/admin/journal/gradebooks/{id}/reopen,401,403,403,pass,403,403

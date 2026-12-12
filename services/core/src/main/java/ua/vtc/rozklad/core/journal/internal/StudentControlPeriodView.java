@@ -149,7 +149,7 @@ final class StudentControlPeriodView {
     /** Why a column is not a source, as the student is told; {@code null}: not worth telling. */
     private static SourceNote note(Exclusion why) {
         return switch (why) {
-            case CONTROL_PERIOD, HIDDEN, OUTSIDE_PERIOD -> null;
+            case CONTROL_PERIOD, FINAL, HIDDEN, OUTSIDE_PERIOD -> null;
             case KIND_EXCLUDED -> SourceNote.KIND_EXCLUDED;
             case NOT_COUNTED -> SourceNote.NOT_COUNTED;
             case UNTICKED -> SourceNote.UNTICKED;

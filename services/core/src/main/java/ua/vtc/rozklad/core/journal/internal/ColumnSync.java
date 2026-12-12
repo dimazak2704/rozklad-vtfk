@@ -25,6 +25,9 @@ import ua.vtc.rozklad.core.journal.internal.ColumnDiff.Move;
 import ua.vtc.rozklad.core.journal.internal.ColumnDiff.Plan;
 import ua.vtc.rozklad.core.journal.internal.ColumnDiff.Relink;
 import ua.vtc.rozklad.core.journal.internal.ColumnEntries.ColumnMove;
+import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodStore;
+import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodStore.SyncState;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsSync;
 import ua.vtc.rozklad.core.shared.domain.Ids;
 
 /**
@@ -33,7 +36,9 @@ import ua.vtc.rozklad.core.shared.domain.Ids;
  * advisory lock of the group's journal, then the gradebook rows {@code FOR UPDATE} in id order. A discipline with
  * lessons in the range (or asked for by the caller) and no gradebook gets one, so no lesson is ever left without a
  * column. Statements: the locks, the lessons, the columns (and the entries of columns that may lose their pair),
- * the control periods of the group with their stored configurations (one statement), then the writes.
+ * the control periods of the group with their stored configurations and the finals' columns (one statement), then
+ * the writes. A gradebook whose statement is closed (lane 3-1a) is left as it is: its pairs neither gain, move nor
+ * lose columns until an admin reopens it, and the next sync catches up.
  */
 @Service
 public class ColumnSync {
@@ -45,9 +50,13 @@ public class ColumnSync {
     private final Clock clock;
     private final JournalEvents events;
     private final ControlPeriodSync controlPeriods;
+    private final ControlPeriodStore controlPeriodStore;
+    private final FinalsSync finals;
 
+    @SuppressWarnings("java:S107") // синхронізація веде всі системні стовпці журналу
     ColumnSync(GradebookRepository gradebooks, JournalColumnRepository columns, JournalLessons lessons,
-               ColumnEntries entries, Clock clock, JournalEvents events, ControlPeriodSync controlPeriods) {
+               ColumnEntries entries, Clock clock, JournalEvents events, ControlPeriodSync controlPeriods,
+               ControlPeriodStore controlPeriodStore, FinalsSync finals) {
         this.gradebooks = gradebooks;
         this.columns = columns;
         this.lessons = lessons;
@@ -55,6 +64,8 @@ public class ColumnSync {
         this.clock = clock;
         this.events = events;
         this.controlPeriods = controlPeriods;
+        this.controlPeriodStore = controlPeriodStore;
+        this.finals = finals;
     }
 
     /**
@@ -86,7 +97,12 @@ public class ColumnSync {
             return new SyncSummary(1, created, 0, 0, 0, 0, 0);
         }
 
-        Map<UUID, UUID> gradebookByDiscipline = books.stream()
+        // закрита відомість не змінюється: її пари не дають, не переносять і не забирають стовпців (3-1a)
+        List<Gradebook> open = books.stream().filter(book -> !book.isClosed()).toList();
+        if (open.isEmpty()) {
+            return new SyncSummary(1, created, 0, 0, 0, 0, 0);
+        }
+        Map<UUID, UUID> gradebookByDiscipline = open.stream()
                 .collect(Collectors.toMap(Gradebook::getDisciplineId, Gradebook::getId));
         List<JournalColumn> current = columns.findLessonColumns(gradebookByDiscipline.values(), from, to);
         Map<UUID, JournalColumn> columnById = current.stream()
@@ -98,8 +114,12 @@ public class ColumnSync {
         Plan plan = ColumnDiff.diff(found, gradebookByDiscipline, existing, withEntries);
         apply(plan, columnById);
         Set<UUID> changed = new TreeSet<>(plan.changedGradebooks());
-        // КП ідуть за календарем, а не за датами правки: одним запитом на весь семестр групи
-        changed.addAll(controlPeriods.sync(semesterId, groupId, books));
+        // КП ідуть за календарем, а не за датами правки: одним запитом на весь семестр групи, разом зі станом
+        // стовпців підсумкової та іспиту
+        List<UUID> openIds = open.stream().map(Gradebook::getId).toList();
+        SyncState state = controlPeriodStore.syncState(semesterId, groupId, openIds);
+        changed.addAll(controlPeriods.sync(open, state));
+        changed.addAll(finals.sync(openIds, state));
         if (!changed.isEmpty()) {
             Instant now = clock.instant();
             books.stream().filter(book -> changed.contains(book.getId())).forEach(book -> book.columnsSynced(now));

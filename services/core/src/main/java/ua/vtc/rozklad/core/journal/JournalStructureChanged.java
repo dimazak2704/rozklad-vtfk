@@ -31,6 +31,11 @@ public record JournalStructureChanged(List<UUID> gradebookIds, Reason reason) {
         /** A label used by the gradebooks' cells, columns or student labels was edited. */
         LABEL_EDITED,
         /** The gradebooks' grade scale changed (their own, their discipline's or the college's default). */
-        GRADE_SCALE
+        GRADE_SCALE,
+        /**
+         * The gradebooks' finals changed without a cell write: the final formula (their own or the college's), the
+         * statement closed or reopened, a debt retaken or given a deadline (lane 3-1a).
+         */
+        FINALS
     }
 }

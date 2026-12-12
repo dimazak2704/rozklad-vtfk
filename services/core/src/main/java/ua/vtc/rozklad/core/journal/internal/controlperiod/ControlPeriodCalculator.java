@@ -41,6 +41,8 @@ public final class ControlPeriodCalculator {
     public enum Exclusion {
         /** Another control period. */
         CONTROL_PERIOD,
+        /** The semester final or the exam (lane 3-1a): they are computed from the КП, never a source of one. */
+        FINAL,
         HIDDEN,
         /** PERIOD_AUTO: dated outside the period. */
         OUTSIDE_PERIOD,
@@ -147,6 +149,9 @@ public final class ControlPeriodCalculator {
     private static Exclusion exclusion(ControlPeriodSettings settings, Column column) {
         if (column.kind() == ColumnKind.CONTROL_PERIOD) {
             return Exclusion.CONTROL_PERIOD;
+        }
+        if (column.kind() == ColumnKind.SEMESTER_FINAL || column.kind() == ColumnKind.EXAM) {
+            return Exclusion.FINAL;
         }
         if (column.state() == ColumnState.HIDDEN) {
             return Exclusion.HIDDEN;

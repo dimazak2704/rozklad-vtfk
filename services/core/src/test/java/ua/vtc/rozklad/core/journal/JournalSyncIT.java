@@ -297,6 +297,7 @@ class JournalSyncIT {
         assertThat(syncs).extracting(result -> ((SyncSummary) result).inserted())
                 .containsExactlyInAnyOrder((int) scheduled, 0);
         assertThat(columnCount()).isEqualTo(scheduled);
+        assertThat(finalColumns()).as("one semester final per gradebook").isEqualTo(4);
     }
 
     @Test
@@ -398,8 +399,14 @@ class JournalSyncIT {
                 Long.class, ki41.getId());
     }
 
+    /** The pairs' columns: the system ones (the semester final of every gradebook, lane 3-1a) are left out. */
     private int columnCount() {
-        return jdbc.queryForObject("SELECT count(*) FROM journal_column", Integer.class);
+        return jdbc.queryForObject("SELECT count(*) FROM journal_column WHERE kind = 'LESSON'", Integer.class);
+    }
+
+    private int finalColumns() {
+        return jdbc.queryForObject("SELECT count(*) FROM journal_column WHERE kind = 'SEMESTER_FINAL'",
+                Integer.class);
     }
 
     private UUID gradebookOf(Discipline discipline) {

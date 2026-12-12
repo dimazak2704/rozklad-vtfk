@@ -23,6 +23,7 @@ import ua.vtc.rozklad.core.journal.ColumnState;
 import ua.vtc.rozklad.core.journal.ControlPeriodStatus;
 import ua.vtc.rozklad.core.journal.GradeAverages;
 import ua.vtc.rozklad.core.journal.GradeScale;
+import ua.vtc.rozklad.core.journal.JournalFinals;
 import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.LabelDto;
 import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.MarkDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.ControlPeriodRefDto;
@@ -32,6 +33,8 @@ import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookEntryDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookStudentDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.LessonLogDto;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsDtos.FinalValueDto;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsDtos.FinalsStateDto;
 
 /**
  * A gradebook laid out as one table for the exports (J-07), the same for XLSX and the archival DOCX: the facts of
@@ -84,7 +87,9 @@ public record GradebookSheet(String name, String title, List<Fact> facts, List<S
 
     /** What a column of the sheet is. */
     public enum Kind {
-        LESSON, CUSTOM, CONTROL_PERIOD, AVERAGE, ABSENCE_HOURS;
+        LESSON, CUSTOM, CONTROL_PERIOD, AVERAGE, ABSENCE_HOURS,
+        /** The semester final (lane 3-1a): the statement's value with the formula in the cell's note. */
+        FINAL;
 
         boolean summary() {
             return this == AVERAGE || this == ABSENCE_HOURS;
@@ -165,6 +170,7 @@ public record GradebookSheet(String name, String title, List<Fact> facts, List<S
         private final Map<String, DerivedValueDto> derived = new HashMap<>();
         private final Map<UUID, String> topics = new HashMap<>();
         private final Map<UUID, ControlPeriodRefDto> periods = new HashMap<>();
+        private final Map<UUID, FinalValueDto> finals = new HashMap<>();
         private final Set<UUID> usedMarks = new LinkedHashSet<>();
         private final Set<UUID> usedLabels = new LinkedHashSet<>();
         private boolean manual;
@@ -182,6 +188,7 @@ public record GradebookSheet(String name, String title, List<Fact> facts, List<S
             gradebook.log().stream().filter(log -> log.topic() != null && !log.topic().isBlank())
                     .forEach(log -> topics.put(log.columnId(), log.topic().strip()));
             gradebook.controlPeriods().forEach(period -> periods.put(period.columnId(), period));
+            gradebook.finals().forEach(value -> finals.put(value.studentId(), value));
         }
 
         GradebookSheet build(String semester, LocalDateTime generatedAt) {
@@ -248,6 +255,7 @@ public record GradebookSheet(String name, String title, List<Fact> facts, List<S
                     String note = period != null && period.periodTitle() != null ? period.periodTitle() : null;
                     yield new SheetColumn(Kind.CONTROL_PERIOD, null, label + subgroup, dates, note, fill);
                 }
+                case SEMESTER_FINAL -> new SheetColumn(Kind.FINAL, null, text(column), null, finalNote(), fill);
                 default -> new SheetColumn(Kind.CUSTOM, column.date(), text(column) + subgroup, null,
                         column.shortTitle() != null && column.title() != null
                                 && !column.title().equals(column.shortTitle()) ? column.title() : null,
@@ -267,6 +275,9 @@ public record GradebookSheet(String name, String title, List<Fact> facts, List<S
             String columnFill = column.colour() == null ? null : COLUMN_FILLS.get(column.colour());
             if (column.kind() == ColumnKind.CONTROL_PERIOD) {
                 return controlPeriod(derived.get(key), cells.get(key), columnFill);
+            }
+            if (column.kind() == ColumnKind.SEMESTER_FINAL) {
+                return semesterFinal(finals.get(studentId), cells.get(key), columnFill);
             }
             GradebookEntryDto entry = cells.get(key);
             if (entry == null) {
@@ -298,6 +309,48 @@ public record GradebookSheet(String name, String title, List<Fact> facts, List<S
                 notes.add("Коментар: " + entry.comment().strip());
             }
             return new SheetCell(value, null, fill, notes.isEmpty() ? null : String.join("\n", notes));
+        }
+
+        /** The header's note of the final: the control form and the closing of the statement. */
+        private String finalNote() {
+            FinalsStateDto state = gradebook.finalsState();
+            if (state == null) {
+                return null;
+            }
+            String control = switch (state.control()) {
+                case EXAM -> "Форма контролю: іспит.";
+                case CREDIT -> "Форма контролю: залік.";
+                case NONE -> "Без семестрового контролю.";
+            };
+            return state.closed() ? control + "\nВідомість закрито." : control;
+        }
+
+        /**
+         * The final as the statement shows it (the grade, «зар»/«нз», «на»; empty while incomplete) with the formula in
+         * the note; a hand-set or retaken one is tinted like a hand-set КП.
+         */
+        private SheetCell semesterFinal(FinalValueDto value, GradebookEntryDto entry, String columnFill) {
+            String comment = entry != null && entry.comment() != null && !entry.comment().isBlank()
+                    ? "Коментар: " + entry.comment().strip() : null;
+            if (comment != null) {
+                comments = true;
+            }
+            if (value == null || value.display() == null) {
+                String missing = value == null ? null : value.explanation();
+                return missing == null && comment == null && columnFill == null ? SheetCell.EMPTY
+                        : new SheetCell(null, null, columnFill, join(missing, comment));
+            }
+            Object shown = value.value() != null && value.display().equals(value.value().toPlainString())
+                    ? (Object) value.value().intValue() : value.display();
+            String formula = value.explanation();
+            if (value.status() == JournalFinals.Status.OVERRIDDEN || value.status() == JournalFinals.Status.RETAKEN) {
+                manual = true;
+                String reason = value.status() == JournalFinals.Status.RETAKEN ? value.reason()
+                        : "Виставлено вручну: " + value.reason();
+                return new SheetCell(shown, null, MANUAL_FILL, join(join(reason, "За формулою: " + formula),
+                        comment));
+            }
+            return new SheetCell(shown, null, columnFill, join(formula, comment));
         }
 
         private SheetCell controlPeriod(DerivedValueDto value, GradebookEntryDto entry, String columnFill) {
@@ -427,6 +480,9 @@ public record GradebookSheet(String name, String title, List<Fact> facts, List<S
         }
 
         private static String join(String first, String second) {
+            if (first == null) {
+                return second;
+            }
             return second == null ? first : first + "\n" + second;
         }
 

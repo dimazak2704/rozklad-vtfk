@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,7 +52,10 @@ public class ControlPeriodStore {
     /**
      * The КП periods of the semester that apply to the group (scope ALL, its course, or the group itself) and the
      * stored configurations of the gradebooks, in one statement (the column sync's budget): rows {@code P} and
-     * {@code C}.
+     * {@code C}. The same statement carries what the finals' columns need (lane 3-1a): the semester's last day
+     * ({@code S}), the gradebooks' SEMESTER_FINAL and EXAM columns with whether they hold cells ({@code F}) and the
+     * gradebooks whose control form is an exam ({@code X}: the own formula's form, otherwise the strongest of the
+     * load items).
      */
     private static final String SYNC_STATE = """
             SELECT 'P' AS row_kind, p.id AS period_id, NULL AS column_id, NULL AS gradebook_id, NULL AS number,
@@ -69,6 +73,22 @@ public class ControlPeriodStore {
                    cfg.ends_on, cfg.detached
             FROM control_period_config cfg
             WHERE cfg.gradebook_id IN (:gradebookIds)
+            UNION ALL
+            SELECT 'S', NULL, NULL, NULL, NULL, NULL, s.ends_on, s.ends_on, false
+            FROM semester s WHERE s.id = :semesterId
+            UNION ALL
+            SELECT 'F', NULL, c.id, c.gradebook_id, NULL, c.kind, c.anchor_date, c.anchor_date,
+                   EXISTS (SELECT 1 FROM journal_entry e WHERE e.column_id = c.id)
+            FROM journal_column c
+            WHERE c.gradebook_id IN (:gradebookIds) AND c.kind IN ('SEMESTER_FINAL', 'EXAM')
+            UNION ALL
+            SELECT 'X', NULL, NULL, g.id, NULL, NULL, NULL, NULL, false
+            FROM gradebook g LEFT JOIN final_formula f ON f.gradebook_id = g.id
+            WHERE g.id IN (:gradebookIds)
+              AND coalesce(f.control_form,
+                           (SELECT CASE WHEN bool_or(li.control_form = 'EXAM') THEN 'EXAM' ELSE 'OTHER' END
+                            FROM load_item li WHERE li.semester_id = g.semester_id AND li.group_id = g.group_id
+                              AND li.discipline_id = g.discipline_id)) = 'EXAM'
             """;
 
     /** Every column of the gradebooks as a КП source sees it, in grid order (date, position, subgroup). */
@@ -178,17 +198,27 @@ public class ControlPeriodStore {
                 .getResultList();
         List<CalendarControlPeriod> periods = new ArrayList<>();
         List<SyncedConfig> configs = new ArrayList<>();
+        List<FinalColumn> finals = new ArrayList<>();
+        Set<UUID> exams = new HashSet<>();
+        LocalDate semesterEnd = null;
         for (Tuple row : rows) {
-            CalendarControlPeriod period = new CalendarControlPeriod(uuid(row.get("period_id")),
-                    text(row.get("title")), date(row.get("starts_on")), date(row.get("ends_on")));
-            if ("P".equals(text(row.get("row_kind")))) {
-                periods.add(period);
-            } else {
-                configs.add(new SyncedConfig(uuid(row.get("column_id")), uuid(row.get("gradebook_id")),
-                        (int) number(row.get("number")), period, Boolean.TRUE.equals(row.get("detached"))));
+            switch (text(row.get("row_kind"))) {
+                case "S" -> semesterEnd = date(row.get("ends_on"));
+                case "F" -> finals.add(new FinalColumn(uuid(row.get("column_id")), uuid(row.get("gradebook_id")),
+                        ColumnKind.valueOf(text(row.get("title"))), date(row.get("starts_on")),
+                        Boolean.TRUE.equals(row.get("detached"))));
+                case "X" -> exams.add(uuid(row.get("gradebook_id")));
+                case "P" -> periods.add(period(row));
+                default -> configs.add(new SyncedConfig(uuid(row.get("column_id")), uuid(row.get("gradebook_id")),
+                        (int) number(row.get("number")), period(row), Boolean.TRUE.equals(row.get("detached"))));
             }
         }
-        return new SyncState(periods, configs);
+        return new SyncState(periods, configs, semesterEnd, finals, exams);
+    }
+
+    private static CalendarControlPeriod period(Tuple row) {
+        return new CalendarControlPeriod(uuid(row.get("period_id")), text(row.get("title")),
+                date(row.get("starts_on")), date(row.get("ends_on")));
     }
 
     /** A new configuration with the defaults over the period ({@link ControlPeriodSettings#defaults}). */
@@ -374,8 +404,24 @@ public class ControlPeriodStore {
                                boolean detached) {
     }
 
-    /** The sync's read: periods of the group in the semester (any order) and the stored configurations. */
-    public record SyncState(List<CalendarControlPeriod> periods, List<SyncedConfig> configs) {
+    /**
+     * The sync's read: periods of the group in the semester (any order) and the stored configurations; for the
+     * finals (lane 3-1a) the semester's last day, the SEMESTER_FINAL and EXAM columns and the gradebooks with an exam.
+     */
+    public record SyncState(List<CalendarControlPeriod> periods, List<SyncedConfig> configs, LocalDate semesterEnd,
+                            List<FinalColumn> finals, Set<UUID> examGradebooks) {
+
+        public SyncState {
+            periods = List.copyOf(periods);
+            configs = List.copyOf(configs);
+            finals = List.copyOf(finals);
+            examGradebooks = Set.copyOf(examGradebooks);
+        }
+    }
+
+    /** A SEMESTER_FINAL or EXAM column as the sync sees it: where it stands and whether it holds cells. */
+    public record FinalColumn(UUID columnId, UUID gradebookId, ColumnKind kind, LocalDate anchorDate,
+                              boolean hasEntries) {
     }
 
     /**

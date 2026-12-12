@@ -21,9 +21,12 @@ import ua.vtc.rozklad.core.journal.ColumnKind;
 public record ControlPeriodSettings(SourceMode mode, Set<ColumnKind> includeKinds, Rounding rounding, int decimals,
                                     int minGrades, LocalDate startsOn, LocalDate endsOn, Map<UUID, Boolean> marked) {
 
-    /** Every kind a column the КП may average has (not CONTROL_PERIOD): what a new КП takes. */
+    /**
+     * Every kind a column the КП may average has (not CONTROL_PERIOD, nor the semester final and the exam, which are
+     * computed from the КП): what a new КП takes.
+     */
     public static final Set<ColumnKind> ALL_KINDS = Set.copyOf(EnumSet.complementOf(
-            EnumSet.of(ColumnKind.CONTROL_PERIOD)));
+            EnumSet.of(ColumnKind.CONTROL_PERIOD, ColumnKind.SEMESTER_FINAL, ColumnKind.EXAM)));
     public static final int MIN_GRADES_MAX = 50;
 
     public ControlPeriodSettings {

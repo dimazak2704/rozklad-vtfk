@@ -50,10 +50,13 @@ class ControlPeriodSync {
         this.clock = clock;
     }
 
-    /** @return the gradebooks whose КП columns changed */
-    Set<UUID> sync(UUID semesterId, UUID groupId, List<Gradebook> books) {
+    /**
+     * @param state the group's КП periods and the gradebooks' configurations ({@link ControlPeriodStore#syncState},
+     *              read once by the column sync for this and the finals' columns)
+     * @return the gradebooks whose КП columns changed
+     */
+    Set<UUID> sync(List<Gradebook> books, SyncState state) {
         List<UUID> bookIds = books.stream().map(Gradebook::getId).toList();
-        SyncState state = store.syncState(semesterId, groupId, bookIds);
         List<CalendarControlPeriod> periods = state.periods().stream()
                 .sorted(Comparator.comparing(CalendarControlPeriod::startsOn)
                         .thenComparing(CalendarControlPeriod::endsOn)

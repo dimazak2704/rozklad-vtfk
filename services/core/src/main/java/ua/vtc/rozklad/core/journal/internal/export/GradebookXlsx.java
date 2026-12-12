@@ -240,7 +240,9 @@ public final class GradebookXlsx {
                     text(labels, index, "", style);
                     sheet.addMergedRegion(new CellRangeAddress(1, 2, index, index));
                 }
-                note(column.kind().summary() ? dates.getCell(index) : labels.getCell(index), column.note());
+                // без дати й не КП заголовок займає обидва рядки: примітка — на верхній клітинці
+                note(column.date() == null && column.kind() != Kind.CONTROL_PERIOD ? dates.getCell(index)
+                        : labels.getCell(index), column.note());
             }
 
             int index = HEADER_ROWS;

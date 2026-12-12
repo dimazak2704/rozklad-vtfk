@@ -53,8 +53,9 @@ class JournalContractPublisherTest {
 
     @Test
     void everyOtherSourceIsPublished() {
+        // перескладання (3-1a) не змінює клітинок: його оцінка — у боргу, не в журналі
         EnumSet<JournalChangeSource> expected = EnumSet.complementOf(EnumSet.of(JournalChangeSource.IMPORT,
-                JournalChangeSource.STUDENT_LABEL, JournalChangeSource.LESSON_LOG));
+                JournalChangeSource.STUDENT_LABEL, JournalChangeSource.LESSON_LOG, JournalChangeSource.RETAKE));
 
         assertThat(JournalContractPublisher.PUBLISHED).containsExactlyInAnyOrderElementsOf(expected);
     }

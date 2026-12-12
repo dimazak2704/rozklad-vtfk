@@ -13,7 +13,8 @@ import java.util.UUID;
  * How the journal summarises a student's cells in one gradebook (the server side of the row average; the web's
  * client-side summary follows the same rules, fixed by {@code testdata/journal-averages.json}):
  * <ul>
- *   <li>only columns with {@code counts_in_average} that are not HIDDEN and not a control period (КП) count; an
+ *   <li>only columns with {@code counts_in_average} that are not HIDDEN and not a system column (a control period
+ *       (КП), the semester final, the exam) count; an
  *       orphaned pair still counts (the teacher sees and keeps its cells);</li>
  *   <li>a grade counts as itself, whatever mark stands next to it («5 в» is 5);</li>
  *   <li>a mark without a grade counts by its {@link MarkAverageMode}: IGNORE not at all, ZERO as 0 («на»), VALUE as
@@ -77,10 +78,9 @@ public final class GradeAverages {
         return new Summary(average, counted, lastControlPeriod(cells), twos, notCertified);
     }
 
-    /** The column takes part in the average: counts, not hidden, not a control period. */
+    /** The column takes part in the average: counts, not hidden, not a control period, a final or an exam. */
     public static boolean counts(Cell cell) {
-        return cell.countsInAverage() && cell.state() != ColumnState.HIDDEN
-                && cell.kind() != ColumnKind.CONTROL_PERIOD;
+        return cell.countsInAverage() && cell.state() != ColumnState.HIDDEN && !cell.kind().system();
     }
 
     /** What the cell adds to the average, column rules aside: the grade, or the mark's value; empty: nothing. */
