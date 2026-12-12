@@ -6,6 +6,7 @@ import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Locale;
@@ -96,6 +97,9 @@ public class AvatarFetcher {
             return new Failed("timeout");
         } catch (ExecutionException failed) {
             Throwable cause = failed.getCause();
+            if (cause instanceof HttpTimeoutException) {
+                return new Failed("timeout");
+            }
             return new Failed(cause instanceof TooLarge ? "too large" : "network: " + simpleName(cause));
         } catch (InterruptedException interrupted) {
             pending.cancel(true);

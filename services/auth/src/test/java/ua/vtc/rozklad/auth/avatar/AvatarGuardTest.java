@@ -32,8 +32,16 @@ class AvatarGuardTest {
                         "AVATAR_URL_KEY_PREVIOUS is shorter than 32 characters",
                         "app.auth.avatars.require-https is off (plain http picture downloads are for tests only)",
                         "app.auth.avatars.allowed-hosts must be exactly googleusercontent.com");
+        // no key: avatars are off, which production may choose
         assertThat(AvatarGuard.violations(properties("", null, List.of("googleusercontent.com"), true), true))
-                .containsExactly("AVATAR_URL_KEY is not set (core and auth sign avatar URLs with it)");
+                .isEmpty();
+    }
+
+    @Test
+    void withoutAKeyDevelopmentSignsWithTheSharedDevelopmentKeyAndProductionSignsNothing() {
+        assertThat(AvatarConfig.effectiveKey(null, false)).isEqualTo(AvatarProperties.DEV_URL_KEY);
+        assertThat(AvatarConfig.effectiveKey(" ", true)).isNull();
+        assertThat(AvatarConfig.effectiveKey(GOOD, true)).isEqualTo(GOOD);
     }
 
     private static AvatarProperties properties(String key, String previous, List<String> hosts, boolean https) {
