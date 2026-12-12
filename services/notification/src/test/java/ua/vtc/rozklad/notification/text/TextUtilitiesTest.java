@@ -60,6 +60,8 @@ class TextUtilitiesTest {
         LocalDate monday = LocalDate.of(2026, 10, 19);
         assertThat(UaDates.dayMonth(monday)).isEqualTo("19 жовтня");
         assertThat(UaDates.dayMonthYear(monday)).isEqualTo("19 жовтня 2026 р.");
+        assertThat(UaDates.orderDateLine(monday)).isEqualTo("На 19 жовтня 2026 рік");
+        assertThat(UaDates.orderDateLine(LocalDate.of(2026, 12, 4))).isEqualTo("На 04 грудня 2026 рік");
         assertThat(UaDates.weekdayDayMonth(monday)).isEqualTo("понеділок, 19 жовтня");
         assertThat(UaDates.weekday(LocalDate.of(2026, 10, 23))).isEqualTo("п’ятниця");
         assertThat(UaDates.weekdayShort(monday)).isEqualTo("Пн");

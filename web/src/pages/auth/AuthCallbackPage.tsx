@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { useAuth } from 'react-oidc-context';
 import { Navigate, useLocation } from 'react-router';
 import { callbackErrorText, hasCallbackParams } from '@/auth/authErrors';
 import { openAfterLogin, postLoginPath, returnToFromState } from '@/auth/postLogin';
 import { rolesFromAccessToken } from '@/auth/roles';
+import { useAuthState } from '@/auth/auth-state';
+import { loadAuth } from '@/auth/session';
 import { useCurrentUser } from '@/auth/useCurrentUser';
-import { userManager } from '@/auth/userManager';
 import { BrandMark } from '@/components/shell/Wordmark';
 import { Button } from '@/components/ui/Button';
 import { AuthTransition } from './AuthTransition';
@@ -23,7 +23,7 @@ import { useSlowTransition } from './useSlowTransition';
 export default function AuthCallbackPage() {
   const { status, roles, error, signIn } = useCurrentUser();
   // сторінка, з якої почали вхід: AuthProvider веде туди сам, і ця сторінка не має перебити його своїм маршрутом
-  const returnTo = returnToFromState(useAuth().user?.state);
+  const returnTo = returnToFromState(useAuthState()?.auth?.user?.state);
   const [storedChecked, setStoredChecked] = useState(false);
   const { search, hash } = useLocation();
   // відкрито /login/callback без даних входу (закладка, ручний перехід): завершувати нічого
@@ -34,8 +34,8 @@ export default function AuthCallbackPage() {
   useEffect(() => {
     if (!error || status === 'authenticated') return;
     let active = true;
-    userManager
-      .getUser()
+    loadAuth()
+      .then(({ userManager }) => userManager.getUser())
       .then((user) => {
         if (!active) return;
         if (user && !user.expired) openAfterLogin(postLoginPath(rolesFromAccessToken(user.access_token)));

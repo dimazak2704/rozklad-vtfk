@@ -1,18 +1,12 @@
 import { Search } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
+import { useDocumentTitle } from '@/components/public/useDocumentTitle';
 import { Button } from '@/components/ui/Button';
 import { BackLink } from '@/components/ui/PageHeader';
 import { buttonClass } from '@/components/ui/styles';
 import { canonicalGroupCode } from '@/lib/search';
+import { safeDecode } from '@/lib/url';
 import { useCommandStore } from '@/stores/commands';
-
-function safeDecode(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
 
 /** Куди веде «‹ …»: на головну свого розділу — панелі диспетчера, кабінету чи публічного розкладу. */
 function homeOf(pathname: string): { to: string; label: string } {
@@ -32,6 +26,8 @@ export default function NotFoundPage() {
   const openSearch = useCommandStore((state) => state.setOpen);
   const lastSegment = safeDecode(location.pathname.split('/').filter(Boolean).pop() ?? '');
   const guessedGroup = canonicalGroupCode(lastSegment);
+  // і там, де сторінку закриває можливість сервера (FeatureGate): у вкладці — не назва сторінки, якої немає
+  useDocumentTitle('Сторінку не знайдено');
 
   return (
     <section className="flex max-w-xl flex-col gap-4 py-2 sm:py-8">

@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '@/api/client';
 import type { GroupStudentDto, StudentDetailDto, SubgroupAssignmentDto } from '@/api/types';
-import { ConfirmDialogHost } from '@/components/ui/ConfirmDialog';
+import { ConfirmDialogHost } from '@/components/ui/ConfirmDialogHost';
 import { ACTIVE_SEMESTER, groupNamed } from '@/mocks/fixtures';
 import { apiPath } from '@/mocks/kit';
 import { server } from '@/mocks/server';

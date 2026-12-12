@@ -332,7 +332,9 @@ class CalendarApiIT {
                 .andExpect(jsonPath("$.weekNumber").isNumber())
                 .andExpect(jsonPath("$.parity").isString())
                 .andExpect(jsonPath("$.bellProfile.name").value("2 зміни, 60 хв"))
-                .andExpect(jsonPath("$.publicHistoryFrom").value(today.minusDays(7).toString()));
+                .andExpect(jsonPath("$.publicHistoryFrom").value(today.minusDays(7).toString()))
+                // the coursework: no Telegram bot unless TELEGRAM_ENABLED=true
+                .andExpect(jsonPath("$.features.telegram").value(false));
         // межа однакова для всіх: персонал бачить і старіше, але meta від цього не залежить
         mvc.perform(get("/api/public/meta").with(TestJwts.teacher()))
                 .andExpect(status().isOk())

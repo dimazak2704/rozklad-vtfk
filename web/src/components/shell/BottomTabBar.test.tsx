@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CalendarDays, GraduationCap, NotebookTabs, UserRound } from 'lucide-react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -54,6 +54,15 @@ vi.mock('@/app/routes', async (importOriginal) => {
   };
 });
 
+/** Шторка vaul чекає кінця анімації закриття, якої jsdom не відтворює: завершуємо її вручну. */
+function finishCloseAnimation(sheet: HTMLElement) {
+  // jsdom не має AnimationEvent: назву анімації, яку перевіряє Radix Presence, додаємо до звичайної події
+  const event = Object.assign(new Event('animationend', { bubbles: true }), { animationName: getComputedStyle(sheet).animationName });
+  act(() => {
+    sheet.dispatchEvent(event);
+  });
+}
+
 function tabLabels(): string[] {
   const nav = screen.getByRole('navigation', { name: 'Основні розділи' });
   return within(nav)
@@ -100,6 +109,8 @@ describe('нижні вкладки', () => {
 
     await user.keyboard('{Escape}');
     await waitFor(() => expect(more).toHaveAttribute('aria-expanded', 'false'));
+    // фокус був у шторці (Drawer переносить його туди); jsdom не завершує анімацію закриття сам
+    finishCloseAnimation(sheet);
     await waitFor(() => expect(more).toHaveFocus(), { timeout: 2000 });
 
     await user.click(more);
@@ -167,5 +178,12 @@ describe('нижні вкладки', () => {
     renderWithProviders(<BottomTabBar layout="student" />, { route: '/s' });
     expect(tabLabels()).toEqual(['Сьогодні', 'Оцінки', 'Староста', 'Розклад']);
     expect(screen.getByRole('link', { name: 'Сьогодні' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('кільце фокуса з клавіатури має суцільний стиль: outline-none у Tailwind v4 інакше ховає його', () => {
+    renderWithProviders(<BottomTabBar layout="public" />, { route: '/' });
+    for (const link of screen.getAllByRole('link')) {
+      expect(link).toHaveClass('outline-none', 'focus-visible:outline-2', 'focus-visible:outline-solid');
+    }
   });
 });

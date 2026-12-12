@@ -54,13 +54,14 @@ spring:
           initial-interval: 1s
           multiplier: 2
           max-interval: 10s
-  data:
-    redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6379}
   modulith:
     events:
       republish-outstanding-events-on-restart: true
+      # як до Modulith 2.2: публікацію позначає завершеною перехоплювач в окремій транзакції після обробника.
+      # Типове з 2.2 «in-listener» ставить позначку перед комітом транзакції обробника, а в нашого
+      # зовнішнього обробника (RabbitMQ, без роботи з БД) на стенді її не було: «No active transaction»,
+      # і надіслані події лишались FAILED та йшли повторно щохвилини
+      completion: in-interceptor
       # публікація, що зависла (немає підтвердження, процес упав посеред відправлення), стає FAILED,
       # а OutboxResubmitter надсилає її знову, не чекаючи перезапуску
       staleness:
@@ -118,6 +119,10 @@ server:
 
 app:
   public-web-url: ${PUBLIC_WEB_URL:http://localhost:5180}
+  # необов'язкові частини продукту, які бачать клієнти в /api/public/meta (features). Telegram-бот вимкнено за
+  # замовчуванням: у курсовій пошта — єдиний push-канал; notification читає ту саму змінну
+  features:
+    telegram: ${TELEGRAM_ENABLED:false}
   auth:
     # хто видає токени (iss, сервіс входу auth так, як його бачить браузер) і звідки брати ключі (з контейнера
     # це http://auth:8085/auth/oauth2/jwks); токен має містити audience в aud (обов'язкова: порожня зупиняє старт, токен без неї відхиляється)

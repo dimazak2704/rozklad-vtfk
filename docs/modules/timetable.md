@@ -50,6 +50,8 @@ CONTRACTS §1, §2 (timetable, generation, import apply), §7 (events). Deviatio
 | `POST …/lessons/{lessonId}/move[?dryRun=true]` | 200 `{lesson, conflicts}` / 409 `conflicts[]` |
 | `GET …/versions/{id}/conflicts` · `/metrics` · `GET …/versions/{a}/diff/{b}` | `{hard, soft}` · `MetricsDto` · `{added, removed, moved}` |
 | `POST …/versions/{id}/publish` `{effectiveFrom}` | 200 `{materializedLessons, keptLessons, coveredByChanges, conflicts}` / 409 / 422 |
+| `GET /api/me/schedule?from&to` (TEACHER, ADMIN) | the teacher's own `ScheduleDto` (`MyScheduleController`, same defaults and 31-day limit as the public one); 403 without a linked teacher |
+| `GET /api/me/template?semesterId` | `[TemplateLessonDto]` of the teacher's lessons in the published version (`MyTemplateController`) |
 | `POST /api/admin/import/timetable` (ADMIN, SERVICE) | 201 `{versionId, name, lessonCount, hardConflicts, softWarnings}` / 422 `errors[]` |
 | `POST /api/admin/generation/jobs` · `GET …/jobs?semesterId` · `GET …/jobs/{id}` · `POST …/jobs/{id}/cancel` | 202 `{jobId}` · jobs · job · 202 job |
 
@@ -65,8 +67,8 @@ substitutions, swaps, extra pairs), the view records (`ScheduleView`, `LessonVie
   `PreferenceReadRepository`, `ScheduleReadRepository`, `DatedLessonReadRepository`). Catalog, calendar and settings
   are read through their repositories (they are upstream and must not depend on timetable).
 - **Calendar through `CalendarQueries`** (integration): week parity (DOMAIN §2, overrides win), study days, periods
-  (HOLIDAY/NO_CLASSES/PRACTICE close the day for their scope, STUDY_MODE ONLINE/MIXED marks lessons online,
-  EXAM_SESSION only adds a note), bell times and shift windows come from the calendar module's batch API
+  by effect (DAY_OFF closes the day for its scope, SUSPEND takes the group off its pairs, ONLINE marks lessons
+  online, INFO only adds a note), bell times and shift windows come from the calendar module's batch API
   (`studyCalendar`, `bellTimes`, `shiftWindowTable`). The former private `internal.calendar` package was moved
   there. The bell profile rule is the calendar's one: the semester's profile, else `calendar.activeBellProfileId`.
 - **Reason text** of a `LessonView` is `shared.domain.ReasonCode.printed(...)`, the same rule as the order column
@@ -75,8 +77,9 @@ substitutions, swaps, extra pairs), the view records (`ScheduleView`, `LessonVie
 - **Shift windows**: table `shift_window`; when it is empty the DOMAIN §2 windows are used (logged once). A weekday
   without a row is not restricted. `ShiftWindowRule` skips dated lessons (round 7): a republication no longer
   reports a SHIFT conflict for a lesson a published order put on a 5th pair of a 1st-shift group.
-- **Bell times**: the semester's profile, otherwise the first active profile by name; without any profile lesson
-  times are `null` (logged).
+- **Calendar edits**: `CalendarChangeListener` (on `CalendarEdited`, `@Order` first) re-materializes the affected
+  dates from today via `LessonRefresher`; an edit that would hit lessons of live changes is refused with 409
+  `conflicts[]` and rolls back.
 - **Cohorts**: a split group is evaluated per subgroup (whole-group lessons + its own); a window every cohort has is
   reported once for the group. Capacity uses the subgroup size when it is known; unknown sizes/capacities skip the check.
 - **Streams**: lessons with the same `streamId` share teacher and room (one occupancy, sizes summed for capacity).
@@ -198,7 +201,7 @@ mvn -q -pl services/core -am verify -Dit.test='TimetablePublicationIT,Generation
     -Dsurefire.failIfNoSpecifiedTests=false -Dfailsafe.failIfNoSpecifiedTests=false
 ```
 
-- Unit: `ConflictEngineTest` (every rule, template and dated), `calendar.StudyCalendarTest`,
+- Unit: `ConflictEngineTest` (every rule, template and dated),
   `MaterializationPlannerTest` (parity, overrides, holidays, practice, online, kept changes), `TimetableMetricsCalculatorTest`
   (4КІ1-like week: two halves in one slot remove both broken days), `VersionDiffCalculatorTest`, `LoadUnitExpanderTest`,
   `GeneratedLessonsBuilderTest`, `GenerationJobMapperTest`, `GenerationWatchdogTest` (deadlines: fixed limit, auto
@@ -219,15 +222,10 @@ mvn -q -pl services/core -am verify -Dit.test='TimetablePublicationIT,Generation
 
 ## 6. Known gaps
 
-- Calendar edits (new holiday, practice) do not re-materialize published lessons yet: the calendar module should
-  publish an application event that timetable listens to (no Java dependency from calendar to timetable).
 - Streams are not in the `ProblemSnapshot` contract (no field), so the solver plans stream units separately.
   A stream survives generation only as pinned base lessons (one leader unit with teacher and room, followers
   without). Generating from an empty base therefore loses every stream (genRun B12): no load item has `stream_id` on
   the stand, load derivation sets none, and free units that share a load-item stream would be placed
   independently. Keeping streams without a base needs a follower unit in the solver; until then generate from a
   base that has the stream lessons (pinned or not).
-- `GET /api/me/schedule` is mapped by `MyScheduleController` (integration): the teacher view of `ScheduleQueries`
-  for the signed-in teacher (`CurrentUserService.requireTeacherId()`, 403 without a linked teacher), same
-  `from`/`to` defaults and 31-day limit as the public schedule.
 - Version list analyzes every version of the semester on each call (fine for tens of versions; cache if it grows).

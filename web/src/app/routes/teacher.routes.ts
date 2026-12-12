@@ -12,7 +12,7 @@ export const routes: readonly AppRoute[] = [
     id: 'me',
     path: '/me',
     title: 'Мій розклад',
-    description: 'Мій день і тиждень, заміни на підтвердження, повідомлення про відсутність, Telegram.',
+    description: 'Мій день і тиждень, заміни на підтвердження, повідомлення про відсутність.',
     layout: 'teacher',
     roles: TEACHER_ROLES,
     page: () => import('@/pages/teacher/MyDayPage'),

@@ -11,7 +11,7 @@ import { useCallback } from 'react';
 import { api } from './client';
 import { useServerEvent } from './live';
 import { qk } from './queryKeys';
-import { saveBlob } from './public';
+import { saveBlob } from '@/lib/download';
 import type {
   ControlPeriodComputationDto,
   ControlPeriodComputationRequest,

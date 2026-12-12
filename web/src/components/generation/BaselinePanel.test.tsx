@@ -23,7 +23,16 @@ describe('стан базової версії до запуску', () => {
     expect(screen.queryByText('Конфліктів і вікон немає.')).not.toBeInTheDocument();
   });
 
-  it('без оцінки бази — як раніше, спокійним кольором', () => {
+  it('без оцінки бази (до першого запуску) — спокійним кольором, але без обіцянки «конфліктів немає»', () => {
+    renderWithProviders(<BaselinePanel version={version} />);
+
+    const sentence = screen.getByText(/^Редактор конфліктів і вікон не бачить\. .*генератор перевірить під час запуску\.$/);
+    expect(sentence).toHaveClass('text-secondary');
+    expect(screen.queryByText('Конфліктів і вікон немає.')).not.toBeInTheDocument();
+  });
+
+  it('оцінка бази 0 — «Конфліктів і вікон немає»', () => {
+    jobs.data = [{ baseVersionId: 'v1', baseHardScore: 0, createdAt: '2026-11-16T10:00:00Z' }];
     renderWithProviders(<BaselinePanel version={version} />);
 
     expect(screen.getByText('Конфліктів і вікон немає.')).toHaveClass('text-secondary');

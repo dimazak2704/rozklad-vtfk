@@ -26,7 +26,8 @@ Entities and repositories stay in the base package (foundation rule).
 Admin (ADMIN): `/api/admin/departments`, `/specialties`, `/cycle-commissions`, `/buildings`, `/rooms`,
 `/teachers` (+ `/{id}/aliases`, `/{id}/disciplines`), `/disciplines` (+ `/{id}/aliases`), `/groups`
 (+ `/{id}/subgroups`). Lists: `?q=&page=0&size=20&sort=field,asc` → `{items,page,size,total}`;
-sortable fields are whitelisted per resource (an unknown one is a 400). `POST` → 201 + `Location`,
+sortable fields are whitelisted per resource (an unknown one is a 400); names sort in the Ukrainian alphabet with
+numbers by value (rooms 1, 2, 10; ICU collation `uk_ua_natural`, the same order as `UkrainianOrder.NATURAL`). `POST` → 201 + `Location`,
 `PUT` (optional `version` → 409 «Дані змінилися» when stale), `DELETE` → 204 or 409 when referenced.
 Competences: `GET`, `PUT {disciplineIds}` (replace), `POST {disciplineId}`, `DELETE /{disciplineId}`.
 
@@ -39,6 +40,8 @@ Public: `GET /api/public/groups`, `/teachers`, `/rooms`, `/search?q=&limit=10` (
 - **Natural keys are compared normalized** (`CatalogText.key`): «Кренцін М. Д.» = «Кренцін М.Д.»,
   «С.З.» = «с.з.», «Укр.мова.» = «Укр.мова». A second spelling is a 409; it should become an alias.
   An alias may not equal another record's main short name (matching would be ambiguous).
+- **Teacher edit**: an empty short or public name is derived from the new full name; the short name stays unique
+  among teachers and their aliases.
 - **Group codes**: course, specialty letters and number are derived from the canonical code and may
   not contradict it; the specialty must exist (the import creates a missing one, see below).
   Shift defaults to 2 for the 2nd course, 1 otherwise (DOMAIN §2 observation); send `shift` to override.
@@ -82,7 +85,7 @@ Public: `GET /api/public/groups`, `/teachers`, `/rooms`, `/search?q=&limit=10` (
 
 ## How to test
 
-`CatalogTextTest`, `GroupCodesTest`, `TeacherNamesTest`, `SearchMatcherTest`, `PublicCatalogSearchTest`
+`CatalogTextTest`, `GroupCodesTest`, `TeacherNamesTest`, `TeacherRenameTest`, `SearchMatcherTest`, `PublicCatalogSearchTest`
 (ranking), `AdminGroupControllerTest`, `PublicCatalogControllerTest` (slices), `CatalogApiIT`
 (PostgreSQL: CRUD, 409 on references and stale versions, aliases, import, search).
 

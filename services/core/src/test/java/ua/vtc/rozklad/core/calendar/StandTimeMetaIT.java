@@ -35,7 +35,8 @@ import ua.vtc.rozklad.core.support.TestcontainersConfiguration;
  * the outbox keeps real time.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "app.stand-time.at=2026-11-20T10:00")
+        // this stand also runs the bot (the diploma): meta says so to every client
+        properties = {"app.stand-time.at=2026-11-20T10:00", "app.features.telegram=true"})
 @Import({TestcontainersConfiguration.class, ConsumerQueuesConfiguration.class})
 class StandTimeMetaIT {
 
@@ -84,6 +85,7 @@ class StandTimeMetaIT {
                 .andExpect(jsonPath("$.currentPair.number").value(2))
                 .andExpect(jsonPath("$.nextStudyDay.date").value("2026-11-23"))
                 .andExpect(jsonPath("$.standTime").value(true))
+                .andExpect(jsonPath("$.features.telegram").value(true))
                 .andReturn();
 
         Instant now = Instant.parse(ApiTestSupport.<String>read(result, "$.now"));

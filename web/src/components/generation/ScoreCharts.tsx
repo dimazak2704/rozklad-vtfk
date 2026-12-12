@@ -46,7 +46,7 @@ export function ScoreCharts({ progress, limitSeconds, live, endSeconds }: ScoreC
     <figure className="flex flex-col gap-3" aria-label="Хід розвʼязання">
       <ChartBlock
         title="Мʼякий штраф"
-        note="зважена сума порушень мʼяких правил: вікон, рваних днів, 4-х пар зміни тощо"
+        note="зважена сума порушень мʼяких правил: вікон, рваних днів, побажань тощо"
         data={data}
         dataKey="soft"
         domainEnd={domainEnd}
@@ -57,7 +57,7 @@ export function ScoreCharts({ progress, limitSeconds, live, endSeconds }: ScoreC
       />
       <ChartBlock
         title="Жорсткі порушення"
-        note="накладки викладачів, груп, аудиторій; мета — 0"
+        note="накладки, ліміт пар у пʼятницю, вікна груп, підгрупи тощо; мета — 0"
         data={data}
         dataKey="hard"
         domainEnd={domainEnd}

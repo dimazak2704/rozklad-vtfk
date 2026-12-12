@@ -89,6 +89,19 @@ rm -f "$sb/log/deploy" "$sb/log/docker"
 DEPLOY_IMAGE_PREFIX=ghcr.io/evil/rozklad STDIN_FILE="$sb/log/stdin" run_script "$sb" ci-entry.sh
 detail="exit $status; stderr: $(cat "$sb/log/err")"
 check "reads the pinned prefix from .env, not from the environment" refused
+
+# deploy.sh pulls the branch the clone is on: main's images must not start with another branch's files
+g checkout -q feature
+deploy_with "$main_sha" ghcr.io/dimazak2704/rozklad
+check "refuses while the clone is on another branch" refused
+check "names the branch and says to check out main" grep -q "on branch 'feature', not on main" "$sb/log/err"
+g checkout -q --detach main
+deploy_with "$main_sha" ghcr.io/dimazak2704/rozklad
+check "refuses on a detached HEAD" refused
+check "says the HEAD is detached" grep -q 'detached HEAD' "$sb/log/err"
+g checkout -q main
+deploy_with "$main_sha" ghcr.io/dimazak2704/rozklad
+check "deploys again once the clone is back on main" deployed ghcr.io/dimazak2704/rozklad "$main_sha"
 rm -rf "$sb"
 
 # ---- prefix derived from the GitHub owner of origin ---------------------------------------------------

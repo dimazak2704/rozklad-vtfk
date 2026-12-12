@@ -1,8 +1,8 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleExclamationPoint, Eye, EyeOff } from 'lucide-react';
-import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useId, useState } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import {
   accountKeys,
@@ -14,6 +14,8 @@ import {
   type OwnPasswordInfoDto,
 } from '@/api/account';
 import { isApiError } from '@/api/errors';
+import { newPasswordField, passwordRules } from '@/components/public/invite/invite-schema';
+import { PasswordChecklist } from '@/components/public/invite/PasswordChecklist';
 import { Button, Dialog, DialogClose, DialogContent, ErrorState, Field, IconButton, Input, LoadingRegion, Skeleton, notify } from '@/components/ui';
 
 const FORM_ID = 'own-password-form';
@@ -164,10 +166,7 @@ function schemaFor(info: OwnPasswordInfoDto) {
   return z
     .object({
       currentPassword: z.string().min(1, 'Введіть поточний пароль'),
-      newPassword: z
-        .string()
-        .min(info.minLength, `Щонайменше ${info.minLength} символів`)
-        .max(info.maxLength, `Не більше ${info.maxLength} символів`),
+      newPassword: newPasswordField(info.minLength, info.maxLength),
       confirm: z.string().min(1, 'Повторіть новий пароль'),
     })
     .refine((values) => values.newPassword === values.confirm, { path: ['confirm'], error: 'Паролі не збігаються' })
@@ -187,6 +186,7 @@ interface PasswordFormProps {
 }
 
 function PasswordForm({ info, username, change, onDone }: PasswordFormProps) {
+  const rulesId = useId();
   const [show, setShow] = useState(false);
   const form = useForm<FormValues>({
     resolver: zodResolver(schemaFor(info)),
@@ -194,6 +194,7 @@ function PasswordForm({ info, username, change, onDone }: PasswordFormProps) {
     mode: 'onTouched',
   });
   const { errors } = form.formState;
+  const newPassword = useWatch({ control: form.control, name: 'newPassword' });
 
   const submit = form.handleSubmit(async (values) => {
     try {
@@ -227,14 +228,16 @@ function PasswordForm({ info, username, change, onDone }: PasswordFormProps) {
       <Field label="Поточний пароль" required error={errors.currentPassword?.message}>
         <Input {...form.register('currentPassword')} type={show ? 'text' : 'password'} autoComplete="current-password" />
       </Field>
-      <Field label="Новий пароль" required error={errors.newPassword?.message} hint={`Щонайменше ${info.minLength} символів`}>
+      <Field label="Новий пароль" required error={errors.newPassword?.message}>
         <Input
           {...form.register('newPassword')}
+          aria-describedby={rulesId}
           type={show ? 'text' : 'password'}
           autoComplete="new-password"
           endSlot={<ShowToggle show={show} onToggle={() => setShow((value) => !value)} />}
         />
       </Field>
+      <PasswordChecklist id={rulesId} value={newPassword} rules={passwordRules(info.minLength)} />
       <Field label="Повторіть новий пароль" required error={errors.confirm?.message}>
         <Input {...form.register('confirm')} type={show ? 'text' : 'password'} autoComplete="new-password" />
       </Field>
@@ -246,10 +249,7 @@ function PasswordForm({ info, username, change, onDone }: PasswordFormProps) {
 function initialSchemaFor(info: OwnPasswordInfoDto) {
   return z
     .object({
-      newPassword: z
-        .string()
-        .min(info.minLength, `Щонайменше ${info.minLength} символів`)
-        .max(info.maxLength, `Не більше ${info.maxLength} символів`),
+      newPassword: newPasswordField(info.minLength, info.maxLength),
       confirm: z.string().min(1, 'Повторіть пароль'),
     })
     .refine((values) => values.newPassword === values.confirm, { path: ['confirm'], error: 'Паролі не збігаються' });
@@ -268,6 +268,7 @@ interface InitialPasswordFormProps {
 
 /** Перший пароль після свіжого підтвердження через Google: без поточного пароля, бо його немає. */
 function InitialPasswordForm({ info, username, setInitial, onReauthRequired, onDone }: InitialPasswordFormProps) {
+  const rulesId = useId();
   const queryClient = useQueryClient();
   const [show, setShow] = useState(false);
   const form = useForm<InitialValues>({
@@ -276,6 +277,7 @@ function InitialPasswordForm({ info, username, setInitial, onReauthRequired, onD
     mode: 'onTouched',
   });
   const { errors } = form.formState;
+  const newPassword = useWatch({ control: form.control, name: 'newPassword' });
 
   const submit = form.handleSubmit(async (values) => {
     try {
@@ -316,14 +318,16 @@ function InitialPasswordForm({ info, username, setInitial, onReauthRequired, onD
         Вхід через Google підтверджено. Задайте пароль{username ? <> для логіна <span className="font-[650] text-primary">{username}</span></> : null}:
         далі входитимете і через Google, і з паролем.
       </p>
-      <Field label="Новий пароль" required error={errors.newPassword?.message} hint={`Щонайменше ${info.minLength} символів`}>
+      <Field label="Новий пароль" required error={errors.newPassword?.message}>
         <Input
           {...form.register('newPassword')}
+          aria-describedby={rulesId}
           type={show ? 'text' : 'password'}
           autoComplete="new-password"
           endSlot={<ShowToggle show={show} onToggle={() => setShow((value) => !value)} />}
         />
       </Field>
+      <PasswordChecklist id={rulesId} value={newPassword} rules={passwordRules(info.minLength)} />
       <Field label="Повторіть пароль" required error={errors.confirm?.message}>
         <Input {...form.register('confirm')} type={show ? 'text' : 'password'} autoComplete="new-password" />
       </Field>

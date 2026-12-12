@@ -6,6 +6,7 @@ import {
   collectRoutes,
   isNavVisible,
   navFor,
+  routeAvailable,
   routeById,
   ROUTES,
   routesFor,
@@ -21,7 +22,7 @@ describe('макети маршрутів', () => {
     expect(routesFor('public').map((route) => route.path)).not.toContain('/login');
   });
 
-  it('«Сповіщення»: у «Ще» кабінету після «Побажань» і пункт панелі диспетчера поруч із Telegram', () => {
+  it('«Сповіщення»: у «Ще» кабінету після «Побажань» і пункт панелі диспетчера поруч із Telegram у групі «Система»', () => {
     const cabinet = routeById('me-notifications');
     expect(cabinet).toMatchObject({ path: '/me/notifications', layout: 'teacher', parent: 'me', roles: ['TEACHER', 'ADMIN'] });
     // DEC-17: окремі вкладки — «Сьогодні» і «Журнал» («Розклад» додає оболонка), решта — у «Ще»
@@ -33,9 +34,43 @@ describe('макети маршрутів', () => {
     ]);
 
     const admin = routeById('admin-notifications');
-    expect(admin).toMatchObject({ path: '/admin/notifications', layout: 'admin', roles: ['ADMIN'], nav: { section: 'Планування' } });
+    expect(admin).toMatchObject({ path: '/admin/notifications', layout: 'admin', roles: ['ADMIN'], nav: { section: 'Система' } });
     const planning = navFor('admin').map((route) => route.id);
     expect(planning.indexOf('admin-notifications')).toBe(planning.indexOf('admin-telegram') + 1);
+  });
+
+  it('бічна панель: планування окремо від системного адміністрування', () => {
+    const section = (name: string) =>
+      navFor('admin')
+        .filter((route) => route.nav.section === name && route.nav.sidebar !== false)
+        .map((route) => route.nav.sidebarLabel ?? route.nav.label);
+    expect(section('Планування')).toEqual([
+      'Навантаження',
+      'Облік годин',
+      'Генерація',
+      'Імпорт',
+      'Календар',
+      'Види періодів',
+      'Студенти',
+      'Довідники',
+    ]);
+    expect(section('Система')).toEqual(['Налаштування', 'ШІ', 'Telegram', 'Сповіщення', 'Доступи']);
+  });
+
+  it('сторінка Telegram — лише з ботом; решта маршрутів від можливостей сервера не залежить', () => {
+    const telegram = routeById('admin-telegram')!;
+    expect(telegram.feature).toBe('telegram');
+    expect(routeAvailable(telegram, { telegram: false })).toBe(false);
+    expect(routeAvailable(telegram, { telegram: true })).toBe(true);
+    const gated = ACTIVE_ROUTES.filter((route) => !routeAvailable(route, { telegram: false })).map((route) => route.id);
+    expect(gated).toEqual(['admin-telegram']);
+  });
+
+  it('описи й ключові слова сторінок не обіцяють бота', () => {
+    for (const id of ['about', 'me']) {
+      const route = routeById(id)!;
+      expect([route.description, ...(route.nav?.keywords ?? [])].join(' ')).not.toMatch(/telegram|бот/i);
+    }
   });
 
   it('«Журнал»: вкладка кабінету одразу після «Мого розкладу», журнал групи веде назад до списку', () => {

@@ -12,13 +12,13 @@ import {
   useOrders,
   usePublishOrder,
 } from '@/api/admin-daily';
-import { usePublicMeta } from '@/api/meta';
+import { usePublicMeta, useTelegramEnabled } from '@/api/meta';
 import { qk } from '@/api/queryKeys';
 import type { ChangeDto, IsoDate, OrderDto, Uuid } from '@/api/types';
 import { useFreshSources } from '@/components/admin-daily/dashboard/useFreshSources';
 import { waitsForNetwork } from '@/components/admin-daily/network';
 import { OfflineState } from '@/components/admin-daily/OfflineState';
-import { DeliverySummary } from '@/components/admin-daily/orders/DeliverySummary';
+import { DeliverySummary, MailDeliveryNote } from '@/components/admin-daily/orders/DeliverySummary';
 import { NotesEditor } from '@/components/admin-daily/orders/NotesEditor';
 import { useOrderFiles } from '@/components/admin-daily/orders/OrderFiles';
 import { OrderRows } from '@/components/admin-daily/orders/OrderRows';
@@ -113,6 +113,7 @@ export default function OrdersPage() {
   const leftOutSentence = leftOutText(leftOut);
   const next = useNextOrderNumber(semester ?? undefined);
   const publish = usePublishOrder();
+  const telegram = useTelegramEnabled();
   const [publishOpen, setPublishOpen] = useState(false);
   const files = useOrderFiles(order);
 
@@ -128,7 +129,11 @@ export default function OrdersPage() {
     setViewed({ id: published.id, forDate: date });
     const title = `${published.kind === 'AMENDMENT' ? 'Доповнення' : 'Розпорядження'} №${published.number ?? '—'}`;
     notify.success(`${title} опубліковано`);
-    trackFinal(`Опубліковано: ${title.toLocaleLowerCase('uk')}`, 'Опубліковане розпорядження не скасовується: потрібне доповнення', 'Викладачі й групи отримали його в Telegram.');
+    trackFinal(
+      `Опубліковано: ${title.toLocaleLowerCase('uk')}`,
+      'Опубліковане розпорядження не скасовується: потрібне доповнення',
+      telegram ? 'Викладачі й групи отримали його в Telegram.' : 'Викладачі отримали свої рядки листом, зміни вже на сайті.',
+    );
     return published;
   };
 
@@ -269,11 +274,13 @@ export default function OrdersPage() {
               <NotesEditor key={`${order.id}:${order.notes.join('\n')}`} order={order} />
             </Section>
           ) : (
-            <Section title="Розсилка в Telegram" className="gap-3" headingLevel={2}>
+            <Section title={telegram ? 'Розсилка в Telegram' : 'Розсилка'} className="gap-3" headingLevel={2}>
               {order.imported ? (
                 <p className="text-ui text-secondary">Паперове розпорядження, внесене як текст: файлів і розсилки для нього немає.</p>
-              ) : (
+              ) : telegram ? (
                 <DeliverySummary orderId={order.id} />
+              ) : (
+                <MailDeliveryNote />
               )}
             </Section>
           )}

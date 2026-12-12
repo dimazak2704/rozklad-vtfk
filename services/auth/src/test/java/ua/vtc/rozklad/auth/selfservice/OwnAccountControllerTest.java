@@ -101,12 +101,12 @@ class OwnAccountControllerTest {
     @Test
     void theStatusTellsWhetherThereIsAPasswordToChange() throws Exception {
         given(passwords.info(eq(ID), any())).willReturn(new OwnPasswordService.Info(
-                OwnPasswordService.Status.NO_PASSWORD, 12, 64, true));
+                OwnPasswordService.Status.NO_PASSWORD, 8, 64, true));
 
         mockMvc.perform(get("/api/account/password").with(person("TEACHER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("NO_PASSWORD"))
-                .andExpect(jsonPath("$.minLength").value(12))
+                .andExpect(jsonPath("$.minLength").value(8))
                 .andExpect(jsonPath("$.maxLength").value(64))
                 .andExpect(jsonPath("$.reauthRequired").value(true));
         verify(passwords).info(ID, Optional.empty());
@@ -115,7 +115,7 @@ class OwnAccountControllerTest {
     @Test
     void theStatusReadsTheGoogleSignInOfThisBrowsersSessionFromTheServerSideOnly() throws Exception {
         given(passwords.info(eq(ID), any())).willReturn(new OwnPasswordService.Info(
-                OwnPasswordService.Status.NO_PASSWORD, 12, 64, false));
+                OwnPasswordService.Status.NO_PASSWORD, 8, 64, false));
 
         mockMvc.perform(get("/api/account/password").with(person("TEACHER")).session(googleSession(ID))
                         // заголовки й параметри клієнта нічого не доводять: лише атрибути сесії на сервері

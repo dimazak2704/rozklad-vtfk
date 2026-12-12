@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.modulith.events.EventExternalizationConfiguration;
 import org.springframework.modulith.events.RoutingTarget;
 import org.springframework.modulith.events.support.EventExternalizerModuleListener;
+import ua.vtc.rozklad.contracts.events.AbsenceCancelled;
 import ua.vtc.rozklad.contracts.events.AbsenceReported;
 import ua.vtc.rozklad.contracts.events.GenerationCancelRequested;
 import ua.vtc.rozklad.contracts.events.GenerationRequested;
@@ -46,6 +47,7 @@ public class EventExternalizationConfig {
             SubstitutionTeacherReplied.class,
             SubstitutionDetailsChanged.class,
             AbsenceReported.class,
+            AbsenceCancelled.class,
             OrderPublished.class);
 
     @Bean

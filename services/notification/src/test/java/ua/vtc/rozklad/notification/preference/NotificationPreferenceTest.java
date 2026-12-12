@@ -35,6 +35,29 @@ class NotificationPreferenceTest {
         }
     }
 
+    /** Without the bot letters are the only push channel: the coursework defaults of {@code EmailKinds}. */
+    @Test
+    void withoutTheBotTheEmailDefaultsAndListedKindsFollowEmailKinds() {
+        assertThat(NotificationKind.ORDER_TEACHER.rule(Channel.EMAIL, false).defaultOn()).isTrue();
+        assertThat(NotificationKind.ORDER_TEACHER.rule(Channel.EMAIL, true).defaultOn()).isFalse();
+        assertThat(NotificationKind.ABSENCE_CANCELLED.rule(Channel.EMAIL, false).defaultOn()).isTrue();
+        assertThat(NotificationKind.TEACHER_NO_EMAIL.listed(false)).isTrue();
+        assertThat(NotificationKind.TEACHER_NO_EMAIL.listed(true)).isFalse();
+        assertThat(NotificationKind.TEACHER_UNREACHABLE.listed(false)).isFalse();
+        assertThat(NotificationKind.SECURITY_TELEGRAM_RELINKED.listed(false)).isFalse();
+        assertThat(NotificationKind.STUDENT_GRADES_DIGEST.listed(false)).isTrue();
+
+        NotificationPreference mailOnly = NotificationPreference.defaults(UUID.randomUUID()).forTelegram(false);
+        assertThat(mailOnly.allows(EmailKind.ORDER_TEACHER)).isTrue();
+        // switched off without the bot: stored, since it deviates from that default
+        mailOnly.apply(Change.emailOnly(true, Map.of(EmailKind.ORDER_TEACHER, false)), NOW);
+        assertThat(mailOnly.getOverrides()).containsOnly(Map.entry("ORDER_TEACHER", Map.of("EMAIL", false)));
+        assertThat(mailOnly.allows(EmailKind.ORDER_TEACHER)).isFalse();
+        // back on is the default without the bot: the override goes away
+        mailOnly.apply(Change.emailOnly(true, Map.of(EmailKind.ORDER_TEACHER, true)), NOW);
+        assertThat(mailOnly.getOverrides()).isEmpty();
+    }
+
     @Test
     void allDiplomaKindsArePreDeclaredWithThePersonalFlag() {
         Set<String> diploma = Arrays.stream(NotificationKind.values())

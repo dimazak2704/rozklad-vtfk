@@ -12,7 +12,7 @@ API (`docs/modules/identity.md`).
 |---|---|---|
 | Issuer (`AUTH_ISSUER`) | `http://localhost:8088/auth` (nginx of the `web` container) | `https://<DOMAIN>/auth` (Caddy) |
 | Process | port 8085, context path `/auth`; actuator on 8086 (health only, never proxied) | same, not published |
-| Database | `auth` in the shared PostgreSQL (Flyway `V1_0xx` accounts, `V1_1xx` OAuth, sessions and later changes: the next is `V1_105`) | same |
+| Database | `auth` in the shared PostgreSQL (Flyway `V1_0xx` accounts, `V1_1xx` OAuth, sessions and later changes) | same |
 | JWKS / token URI for the services | `http://auth:8085/auth/oauth2/jwks`, `…/oauth2/token` | same |
 
 The proxies pass `/auth/**` unchanged and close `/auth/internal/**` (404). `auth` builds its redirects from
@@ -49,18 +49,30 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
 - Roles are read from the database at every issuance, so a role change or a revocation applies within one
   access-token lifetime; a disabled account gets `invalid_grant`.
 - Resource servers (core, importer, notification, scheduler) check `exp`/`nbf`, `iss` = `AUTH_ISSUER` and
-  `aud` ∋ `AUTH_AUDIENCE` (`rozklad-api`), and map `roles` to `ROLE_<NAME>` (`TokenRoles`). They fetch the
-  JWKS again when a token carries an unknown `kid`.
+  `aud` ∋ `AUTH_AUDIENCE` (`rozklad-api`), and map `roles` to `ROLE_<NAME>` (`TokenRoles`). They cache the
+  JWKS for 5 minutes and fetch it again when a token carries an unknown `kid`, at most twice per 30 s
+  (`JwksDecoder`, Nimbus rate limit); a token refused by the limit is a 401, so forged tokens with random
+  `kid`s cannot flood `auth`.
 - **Renewal.** The SPA renews in a hidden iframe (`/login/silent.html`, `prompt=none`) while the sign-in
   session lives; without it `auth` answers `login_required` and the SPA goes to the sign-in page.
 
 ## Sign-in
 
 - **Password.** `/auth/login` (Thymeleaf, `lang="uk"`, no inline scripts, CSP with `form-action` limited to
-  the redirect origins). BCrypt cost 12; one generic error for every failure; the account state is checked
+  the redirect origins). Its scripts (`static/ui`) are linked by a content hash (`/auth/ui/theme-<md5>.js`) and
+  cached for a year; the page itself is `no-store`. BCrypt cost 12; one generic error for every failure; the account state is checked
   after the password, so a disabled account is revealed only to someone who knows its password.
-- **Policy** (`PasswordPolicy`): at least `AUTH_PASSWORD_MIN_LENGTH` (12) characters, at most 64 characters
-  and 72 UTF-8 bytes, not the username or e-mail, not in the bundled list of common passwords.
+- **Policy** (`PasswordPolicy`): at least `AUTH_PASSWORD_MIN_LENGTH` (8) characters, at most 64 characters
+  and 72 UTF-8 bytes; at least one letter (any script, Cyrillic too), one digit and one symbol (a character that
+  is neither a letter, a digit, a space nor a control character: `-`, `!`, `_`, `№`, an emoji); it must not contain the username or the local part of the e-mail (names of 4 or more
+  characters; a shorter one only as the whole password), must not be in the bundled list of common passwords, and
+  its letters must not spell only a word of the college or the site (rozklad, vtfk, коледж, Вінниця, пароль…)
+  or the letters of a common password of 4+ letters (`Qwerty2026!`, `Sunshine-1`, `Йцукен_7` are `too-common`).
+  Refusal reasons: `too-short`, `too-long`, `missing-letter`, `missing-digit`, `missing-symbol`,
+  `same-as-username`, `same-as-email`, `too-common` (checked in this order). The policy applies only when a
+  password is set (internal API, self-service, the bootstrap admin when it is applied, a demo teacher created or
+  given a new value): stored passwords keep working at sign-in, and an `.env` value the account already has (a
+  demo teacher) or that is not applied (the bootstrap with a usable admin and no force) does not stop the start.
 - **Lockout** (`LoginThrottleFilter`, `LockoutPolicy`): per identifier and network (default 10 failures in
   12 h, 5 on the server); a throttle for a network that tries many identifiers (20 in 15 min); after 50
   failures of one identifier in 24 h from all networks a global gate (`login_gate`) lets one password check
@@ -74,7 +86,16 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
   reaches an account with fresh counters; an identifier no account can have (blank, longer than 254
   characters, a control character inside) fails as `BAD_CREDENTIALS` without BCrypt, and e-mails with control
   characters are refused when an account is saved. The client IP comes from `X-Forwarded-For` only from
-  `AUTH_TRUSTED_PROXIES` (loopback by default; the compose network's container range in compose).
+  `AUTH_TRUSTED_PROXIES` (loopback by default; in compose the fixed address 172.29.2.2 of the web container, whose nginx is the only proxy in front of auth).
+  The username and the e-mail of one account share one budget (the per-identifier counts and the gate are
+  per account once the identifier names one). On a network of `AUTH_LOCKOUT_SHARED_NETWORKS` (the college NAT)
+  the key is the pre-login browser session instead of the network (column `browser_hash`), and the
+  per-network throttle does not count there. Refusals (LOCKED, THROTTLED) of one key are journalled at most once
+  a minute, and the statistics read partial indexes of failures and successes only (V1_105), so a flood of
+  refusals costs neither rows nor slower checks. At most `AUTH_PASSWORD_CHECK_CONCURRENCY` (4) BCrypt checks run
+  at once (`BoundedPasswordEncoder`); a request that waits more than 5 s is sent back to the form with
+  «спробуйте пізніше» and is not counted as a failure. Every SQL statement of auth stops after
+  `AUTH_DB_STATEMENT_TIMEOUT` (5 s).
 - **Google** (`docs/GOOGLE_SIGNIN.md`): only verified addresses that have access in «Доступи»; an address on
   the college domain must come with the matching `hd`; a binding is kept by Google's `sub`. A refusal shows
   «Цієї адреси немає у списку доступу. Зверніться до навчальної частини.» Development uses a mock provider
@@ -164,13 +185,17 @@ is a known development value; a service client secret is shorter than 32 charact
 (`AUTH_CLI_ENABLED=true`) without the explicit `AUTH_CLI_ALLOW_PROD=true`. With both set, `auth` starts and
 logs a warning at every start: it is for a one-off run only, and both go back to `false` afterwards.
 
+The guards key on the issuer, so an http issuer would switch them all off. The production compose file
+therefore also sets `AUTH_PRODUCTION=true` (`app.auth.production`): with it, an issuer that is not a public
+https address (http, or the development LAN mode) stops the start. Development and the tests leave it unset.
+
 ## Tests
 
-Unit: `PasswordPolicyTest`, `LockoutPolicyTest`, `TokenClaimsCustomizerTest`, `SigningKeyLoaderTest`,
+Unit: `PasswordPolicyTest`, `LockoutPolicyTest`, `BoundedPasswordEncoderTest`, `LoginOutcomeHandlersTest`, `TokenClaimsCustomizerTest`, `SigningKeyLoaderTest`,
 `CspHeaderTest`, `ProdGuardTest`, `ClientRegistrationsTest`, `ClientSecretsTest`, `SilentAuthorizeRequestTest`,
-`GoogleUnitsTest`, `LoginUnitsTest`, `LoginThrottleFilterTest`, `OwnPasswordServiceTest`, `OwnAccountControllerTest` (web slice).
+`GoogleUnitsTest`, `LoginUnitsTest`, `LoginThrottleFilterTest`, `OwnPasswordServiceTest`, `OwnAccountControllerTest` (web slice), `RequestIdFilterTest`, `ArchitectureTest`.
 ITs (Testcontainers PostgreSQL, real HTTP): `DiscoveryIT`, `AuthorizationCodeFlowIT`, `PasswordLoginIT`,
-`LockoutIT`, `ClientCredentialsIT`, `JdbcAuthorizationRoundTripIT`, `LogoutIT`, `SessionIT`, `LoginPageIT`,
+`LockoutIT`, `LoginAttemptsIT` (query plans, refusal journal, statement timeout), `ClientCredentialsIT`, `JdbcAuthorizationRoundTripIT`, `LogoutIT`, `SessionIT`, `LoginPageIT`,
 `GoogleLoginIT` (in-process mock provider), `InternalAccountsApiIT`, `LastAdminIT`, `AccountSchemaIT`,
-`ServerDemoAccountsIT`, `OwnPasswordIT`, `OwnInitialPasswordIT` (Google mock: fresh, stale and foreign sessions). The resource servers have `TokenIssuerTest` (unknown `kid`, wrong issuer, missing
+`ServerDemoAccountsIT`, `BootstrapAdminIT`, `ForwardedForIT`, `OwnPasswordIT`, `OwnInitialPasswordIT` (Google mock: fresh, stale and foreign sessions). The resource servers have `TokenIssuerTest` (unknown `kid`, wrong issuer, missing
 audience). `web/e2e-real/auth.spec.ts` and `google.spec.ts` drive the real page.

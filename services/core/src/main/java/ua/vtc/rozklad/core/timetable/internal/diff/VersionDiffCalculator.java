@@ -6,7 +6,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -17,7 +16,8 @@ import ua.vtc.rozklad.core.timetable.TemplateLesson;
 /**
  * Difference between two weekly templates by (group, subgroup, weekday, pair, parity, discipline,
  * teacher, room). A lesson that disappeared and reappeared for the same group, subgroup, discipline
- * and teacher at another slot or room is reported as moved (nearest slot first).
+ * and teacher at another slot or room is reported as moved, paired by {@link SlotMatching} (the same rule as
+ * the generation outcome: same slot first, then the smallest total distance).
  */
 @Component
 public class VersionDiffCalculator {
@@ -39,18 +39,13 @@ public class VersionDiffCalculator {
         toByKey.forEach((key, lessons) -> added.addAll(surplus(lessons, fromByKey.get(key))));
 
         List<Moved> moved = new ArrayList<>();
-        Map<Identity, List<TemplateLesson>> addedByIdentity = added.stream()
-                .collect(Collectors.groupingBy(Identity::of, LinkedHashMap::new, Collectors.toCollection(ArrayList::new)));
-        for (TemplateLesson gone : removed.stream().sorted(SLOT_ORDER).toList()) {
-            List<TemplateLesson> candidates = addedByIdentity.getOrDefault(Identity.of(gone), new ArrayList<>());
-            candidates.stream()
-                    .min(Comparator.comparingInt((TemplateLesson candidate) -> distance(gone, candidate))
-                            .thenComparing(SLOT_ORDER))
-                    .ifPresent(target -> {
-                        candidates.remove(target);
-                        moved.add(new Moved(gone, target));
-                    });
-        }
+        Map<Identity, List<TemplateLesson>> addedByIdentity = added.stream().sorted(SLOT_ORDER)
+                .collect(Collectors.groupingBy(Identity::of, LinkedHashMap::new, Collectors.toList()));
+        removed.stream().sorted(SLOT_ORDER)
+                .collect(Collectors.groupingBy(Identity::of, LinkedHashMap::new, Collectors.toList()))
+                .forEach((identity, gone) -> SlotMatching.match(gone, VersionDiffCalculator::slotOf,
+                                addedByIdentity.getOrDefault(identity, List.of()), VersionDiffCalculator::slotOf)
+                        .forEach(match -> moved.add(new Moved(match.from(), match.to()))));
         Set<TemplateLesson> movedFrom = moved.stream().map(Moved::from).collect(Collectors.toSet());
         Set<TemplateLesson> movedTo = moved.stream().map(Moved::to).collect(Collectors.toSet());
         return new Diff(
@@ -68,12 +63,9 @@ public class VersionDiffCalculator {
         return lessons.stream().collect(Collectors.groupingBy(Key::of, LinkedHashMap::new, Collectors.toList()));
     }
 
-    private static int distance(TemplateLesson from, TemplateLesson to) {
-        int days = Math.abs(from.getWeekday() - to.getWeekday()) * 20;
-        int pairs = Math.abs(from.getPairNumber() - to.getPairNumber()) * 2;
-        int parity = from.getParity() == to.getParity() ? 0 : 1;
-        int room = Objects.equals(from.getRoomId(), to.getRoomId()) ? 0 : 1;
-        return days + pairs + parity + room;
+    private static SlotMatching.Slot slotOf(TemplateLesson lesson) {
+        return new SlotMatching.Slot(lesson.getWeekday(), lesson.getPairNumber(), lesson.getParity(),
+                lesson.getRoomId());
     }
 
     public record Diff(List<TemplateLesson> added, List<TemplateLesson> removed, List<Moved> moved) {

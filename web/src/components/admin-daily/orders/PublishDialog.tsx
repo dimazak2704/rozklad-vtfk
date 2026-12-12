@@ -3,6 +3,7 @@ import { CircleExclamationPoint, Send, TriangleExclamationPoint } from 'lucide-r
 import { useState } from 'react';
 import { isStaleDraft } from '@/api/admin-daily';
 import { isApiError } from '@/api/errors';
+import { useTelegramEnabled } from '@/api/meta';
 import { qk } from '@/api/queryKeys';
 import type { OrderDto } from '@/api/types';
 import { Button, Dialog, DialogContent, Skeleton } from '@/components/ui';
@@ -35,6 +36,7 @@ export const STALE_DRAFT_MESSAGE = 'Чернетку оновлено — пер
 export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNumber, leftOut, onPublish }: PublishDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const telegram = useTelegramEnabled();
   // сервер відмовив: чернетка застаріла; її вже перечитують — поки нові рядки не прийшли, не публікуємо
   const [stale, setStale] = useState(false);
   const refreshing = useIsFetching({ queryKey: qk.admin.orders.draft(order.date) }) > 0;
@@ -123,7 +125,11 @@ export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNum
 
           <ul className="flex flex-col gap-1.5 text-ui text-secondary">
             <li>Підтверджені заміни внесуться в розклад груп і викладачів.</li>
-            <li>Групи з привʼязаним чатом отримають свої рядки й зображення в Telegram.</li>
+            {telegram ? (
+              <li>Групи з привʼязаним чатом отримають свої рядки й зображення в Telegram.</li>
+            ) : (
+              <li>Викладачі з цими змінами отримають свої рядки листом, студенти побачать зміни на сайті.</li>
+            )}
             <li>Номер — наскрізний у семестрі, тому скасувати публікацію не можна.</li>
           </ul>
 

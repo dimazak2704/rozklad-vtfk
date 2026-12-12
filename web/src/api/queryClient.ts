@@ -1,5 +1,9 @@
-import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient, timeoutManager } from '@tanstack/react-query';
 import { isApiError } from './errors';
+import { createSharedTimeoutProvider } from './timers';
+
+// до першого QueryClient: таймери різних провайдерів не можуть знімати одне одного
+timeoutManager.setTimeoutProvider(createSharedTimeoutProvider());
 
 /**
  * Політика кешу:

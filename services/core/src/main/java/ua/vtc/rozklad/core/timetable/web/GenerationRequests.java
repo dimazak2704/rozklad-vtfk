@@ -17,19 +17,21 @@ final class GenerationRequests {
 
     /**
      * {@code POST /api/admin/generation/jobs}. {@code timeLimitSeconds} is optional: absent = auto mode (the
-     * scheduler stops when the timetable stops getting better); a value keeps the old fixed limit.
+     * scheduler stops when the timetable stops getting better); a value keeps the old fixed limit. Without
+     * {@code baseVersionId} the base is the published version; {@code fromScratch: true} means no base at all.
      */
     record StartGeneration(
             @NotNull UUID semesterId,
             @Valid Scope scope,
             UUID baseVersionId,
             @Min(10) @Max(600) Integer timeLimitSeconds,
-            @Valid Weights weights) {
+            @Valid Weights weights,
+            Boolean fromScratch) {
 
         GenerationRequestCommand toCommand() {
             return new GenerationRequestCommand(semesterId, scope == null ? null : scope.groupIds(),
                     scope == null ? null : scope.courses(), baseVersionId, timeLimitSeconds,
-                    weights == null ? null : weights.toWeights());
+                    weights == null ? null : weights.toWeights(), Boolean.TRUE.equals(fromScratch));
         }
     }
 

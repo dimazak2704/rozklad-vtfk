@@ -14,6 +14,13 @@ const SECTIONS: readonly RuleSection[] = ['groups', 'teachers', 'whole'];
 
 const NO_BASE = 'none';
 
+/** «Без базової»: вибрані групи — з навантаження, а групи поза вибором core лишає, як в опублікованій версії. */
+function noBaseHint(scope: GenerationFormState['scope']): string {
+  return scope === 'all'
+    ? 'Пари складаються з навантаження семестру.'
+    : 'Пари вибраних груп складаються з навантаження семестру; решта груп стоїть, як в опублікованій версії.';
+}
+
 interface GenerationFormProps {
   form: GenerationFormState;
   onChange: (form: GenerationFormState) => void;
@@ -134,7 +141,7 @@ export function GenerationForm({
           <p className={errors.scope ? 'text-caption font-medium text-danger' : 'text-caption text-muted'}>{errors.scope ?? scopeHint}</p>
         </div>
 
-        <Field label="Базова версія" hint={form.baseVersionId ? undefined : 'Пари складаються з навантаження семестру.'}>
+        <Field label="Базова версія" hint={form.baseVersionId ? undefined : noBaseHint(form.scope)}>
           <Select
             value={form.baseVersionId ?? NO_BASE}
             onValueChange={(value) =>

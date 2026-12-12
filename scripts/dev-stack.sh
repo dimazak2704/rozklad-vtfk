@@ -2,8 +2,8 @@
 # Local stack of «Розклад ВТФК» in Docker: infrastructure, the Java services, the sign-in service auth and
 # the web container (nginx: SPA, /api, /auth) (docs/RUNNING.md).
 #
-#   scripts/dev-stack.sh up [--no-telegram] [--no-build] [--no-web] [--google-mock] [--time 2026-11-20T10:00]
-#                           [--lan[=192.168.1.20]]
+#   scripts/dev-stack.sh up [--telegram|--no-telegram] [--no-build] [--no-web] [--google-mock] [--time 2026-11-20T10:00]
+#                           [--lan[=192.168.1.20]] [--real-mail]
 #                                  build jars and images, start everything detached, wait until healthy;
 #                                  --time starts core, importer and notification at that Kyiv date-time ("stand
 #                                  time", development only) and lets it tick on; without it they run on real time
@@ -14,6 +14,8 @@
 #                                  --lan opens the stand to phones on the local network: https://<this PC's IP>
 #                                  through Caddy with a local CA (infra/docker-compose.lan.yml); the address is
 #                                  detected, or given as --lan=<ip>; sign-in then works only at that address
+#                                  --real-mail sends letters through the SMTP server of .env (MAIL_*, e.g. Gmail)
+#                                  instead of Mailpit, only to MAIL_RECIPIENT_ALLOWLIST (infra/docker-compose.real-mail.yml)
 #   scripts/dev-stack.sh down      stop the app services (infrastructure and data stay)
 #   scripts/dev-stack.sh down --all   stop everything incl. postgres/rabbitmq/redis (data kept in volumes)
 #   scripts/dev-stack.sh status    containers, health, memory, URLs
@@ -32,10 +34,15 @@
 # checkout sets rozklad-diploma with its own image tag and subnet in .env (docs/RUNNING.md «Diploma stand»).
 # Only one stand runs at a time: `up` refuses while another rozklad* project has running containers.
 #
-# Telegram: by default notification polls the bot of TELEGRAM_BOT_TOKEN from .env. One token can be
-# polled by one process only, so use --no-telegram (or TELEGRAM=off) when another copy runs the bot.
-# A stand other than the coursework one starts Telegram only when .env sets TELEGRAM_CHAT_ALLOWLIST, which
-# notification enforces (diploma ROADMAP §5.6): see telegram_block_reason.
+# Telegram: the coursework stand runs without the bot by default (letters land in Mailpit, http://127.0.0.1:8025).
+# Another stand (the diploma one) runs it by default when .env sets TELEGRAM_CHAT_ALLOWLIST, which notification
+# enforces (diploma ROADMAP §5.6), and never without it: see telegram_default and telegram_block_reason.
+# --telegram / --no-telegram (or TELEGRAM=on/off) override the default. With the bot on, notification polls the
+# bot of TELEGRAM_BOT_TOKEN from .env (TELEGRAM_ENABLED=true); one token can be polled by one process only, so use
+# --no-telegram when another copy runs the bot.
+#
+# Ports: ROZKLAD_GATEWAY_HOST_PORT (shell, else .env, else 8080) is the host port of the gateway, for a machine
+# where 8080 is taken; the script's own checks and seeds use it.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -65,10 +72,14 @@ image_tag=$(env_value ROZKLAD_IMAGE_TAG dev)
 subnet=$(env_value ROZKLAD_SUBNET 172.29.0.0/16)
 ip_range=$(env_value ROZKLAD_IP_RANGE 172.29.1.0/24)
 gateway_ip=$(env_value ROZKLAD_GATEWAY 172.29.0.1)
+web_ip=$(env_value ROZKLAD_WEB_IP 172.29.2.2)
+gateway_port=$(env_value ROZKLAD_GATEWAY_HOST_PORT 8080)
 # compose reads the same values (name:, image tags, ipam): exporting what came from .env keeps `-p` and the
 # interpolation in step
 export ROZKLAD_PROJECT=$project ROZKLAD_IMAGE_TAG=$image_tag ROZKLAD_SUBNET=$subnet ROZKLAD_IP_RANGE=$ip_range \
-  ROZKLAD_GATEWAY=$gateway_ip
+  ROZKLAD_GATEWAY=$gateway_ip ROZKLAD_WEB_IP=$web_ip ROZKLAD_GATEWAY_HOST_PORT=$gateway_port
+# the gateway as the host sees it (seed scripts read API_URL; the shell's own value wins)
+gateway_url="http://127.0.0.1:$gateway_port"
 
 # the container of a service in this project, e.g. rozklad-diploma-core-1
 container() { echo "$project-$1-1"; }
@@ -107,9 +118,10 @@ check_project() {
         "задайте ROZKLAD_IMAGE_TAG (наприклад diploma)." >&2
       exit 2
     fi
-    if [[ $subnet == 172.29.0.0/16 || $ip_range == 172.29.1.0/24 ]]; then
+    if [[ $subnet == 172.29.0.0/16 || $ip_range == 172.29.1.0/24 || $web_ip == 172.29.* ]]; then
       echo "Відмова: проєкт '$project' з підмережею курсового стенду (172.29.0.0/16); задайте ROZKLAD_SUBNET," \
-        "ROZKLAD_IP_RANGE і ROZKLAD_GATEWAY (наприклад 172.30.0.0/16, 172.30.1.0/24, 172.30.0.1)." >&2
+        "ROZKLAD_IP_RANGE, ROZKLAD_GATEWAY і ROZKLAD_WEB_IP (наприклад 172.30.0.0/16, 172.30.1.0/24, 172.30.0.1," \
+        "172.30.2.2)." >&2
       exit 2
     fi
   fi
@@ -130,7 +142,8 @@ check_no_other_stand() {
   fi
 }
 
-# The compose network has a fixed ip_range (auth trusts X-Forwarded-For only from it). A network created
+# The compose network has a fixed ip_range: nginx trusts Caddy from it, and it keeps web's static 172.29.2.2
+# (the only proxy auth trusts) out of the addresses Docker hands out. A network created
 # before that cannot be changed in place, and compose cannot remove it while containers use it: stop the
 # stack once (data stays in volumes) so the next `up` creates the network anew.
 recreate_old_network() {
@@ -300,10 +313,11 @@ stop_google_mock() {
 }
 
 cmd_up() {
-  local build=1 web=1 telegram=${TELEGRAM:-on} google_mock=0 time_flag=0 stand_time="" lan=0 lan_ip=""
+  local build=1 web=1 telegram=${TELEGRAM:-$(telegram_default)} google_mock=0 time_flag=0 stand_time="" lan=0 lan_ip="" real_mail=0
   while (($#)); do
     case $1 in
       --google-mock) google_mock=1 ;;
+      --telegram) telegram=on ;;
       --no-telegram) telegram=off ;;
       --no-build) build=0 ;;
       --web) web=1 ;;
@@ -312,6 +326,7 @@ cmd_up() {
       --time=*) time_flag=1; stand_time=${1#--time=} ;;
       --lan) lan=1 ;;
       --lan=*) lan=1; lan_ip=${1#--lan=} ;;
+      --real-mail) real_mail=1 ;;
       *) echo "unknown option $1" >&2; exit 2 ;;
     esac
     shift
@@ -342,13 +357,23 @@ cmd_up() {
   fi
   local blocked
   blocked=$(telegram_block_reason)
-  if [[ $telegram != off && -n $blocked ]]; then
+  if [[ $telegram == on && -n $blocked ]]; then
     echo "== telegram: off for project $project: $blocked" >&2
     telegram=off
   fi
-  [[ $telegram == off ]] && compose_files+=(-f infra/docker-compose.no-telegram.yml)
+  if [[ $telegram == on ]]; then
+    export TELEGRAM_ENABLED=true
+  else
+    export TELEGRAM_ENABLED=false
+    compose_files+=(-f infra/docker-compose.no-telegram.yml)
+  fi
   ((google_mock)) && compose_files+=(-f infra/docker-compose.google-mock.yml)
   ((lan)) && compose_files+=(-f infra/docker-compose.lan.yml)
+  if ((real_mail)); then
+    compose_files+=(-f infra/docker-compose.real-mail.yml)
+    # fails here, before anything starts, when a MAIL_* value or the allowlist is missing in .env
+    compose config --quiet
+  fi
   local targets=("${services[@]}")
   ((web)) && targets+=(web)
   ((lan)) && targets+=(lan-edge)
@@ -379,7 +404,7 @@ cmd_up() {
   export ROZKLAD_STAND_TIME=$stand_time ROZKLAD_STAND_TIME_ANCHOR=""
   [[ -n $stand_time ]] && ROZKLAD_STAND_TIME_ANCHOR=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   echo "== services (telegram: $telegram, google mock: $( ((google_mock)) && echo on || echo off)," \
-    "time: ${stand_time:-real}, lan: ${lan_ip:-off})"
+    "time: ${stand_time:-real}, lan: ${lan_ip:-off}, mail: $( ((real_mail)) && echo "real SMTP, allowlist only" || echo Mailpit))"
   ((google_mock)) && compose up -d mock-oidc
   compose up -d --no-build "${targets[@]}"
   wait_healthy "${services[@]}"
@@ -434,7 +459,7 @@ stand_time_status() {
     return 0
   fi
   anchor=$(sed -n 's/^ROZKLAD_STAND_TIME_ANCHOR=//p' <<<"$env")
-  now=$(curl -fsS --max-time 3 http://127.0.0.1:8080/api/public/meta 2>/dev/null |
+  now=$(curl -fsS --max-time 3 "$gateway_url/api/public/meta" 2>/dev/null |
     sed -n 's/.*"now":"\([^"]*\)".*/\1/p')
   echo "Time            STAND TIME: $standing Kyiv at ${anchor:-the start of core} (real, UTC);" \
     "on the stand now ${now:-unknown} (UTC); 'up' without --time returns to real time"
@@ -454,17 +479,30 @@ cmd_status() {
   echo
   stand_time_status
   lan_status
+  echo
+  echo "API (gateway)   http://localhost:$gateway_port   e.g. /api/public/meta, /api/public/schedule/group/{id}"
   cat <<'EOF'
 
-API (gateway)   http://localhost:8080   e.g. /api/public/meta, /api/public/schedule/group/{id}
 core            http://localhost:8081/swagger-ui.html      scheduler :8082  importer :8083  notification :8084
 Site            http://localhost:8088
 Sign-in         http://localhost:8088/auth/login   (service auth; host-run services: http://localhost:8085/auth)
 Token (scripts) python scripts/rozklad_auth.py token --user admin
 RabbitMQ UI     http://localhost:15672  (rozklad / rozklad)    PostgreSQL localhost:5433 (postgres / postgres)
-Mail (Mailpit)  http://127.0.0.1:8025   (every letter of the stand lands here; nothing reaches real mailboxes)
 Demo users      infra/dev/demo-users.env (admin = ADMIN, krentsin / nepyivoda = TEACHER)
 EOF
+  mail_status
+}
+
+# Where the stand's letters go: Mailpit, or (up --real-mail) a real SMTP server, to the allowlist only.
+mail_status() {
+  local host
+  host=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(container notification)" 2>/dev/null |
+    sed -n 's/^MAIL_HOST=//p' || true)
+  if [[ -z $host || $host == mailpit ]]; then
+    echo "Mail (Mailpit)  http://127.0.0.1:8025   (every letter of the stand lands here; nothing reaches real mailboxes)"
+  else
+    echo "Mail            REAL SMTP $host: letters reach real mailboxes, only those of MAIL_RECIPIENT_ALLOWLIST;"       "'up' without --real-mail returns to Mailpit"
+  fi
 }
 
 cmd_reset_data() {
@@ -502,7 +540,7 @@ cmd_prune() {
 }
 
 cmd_seed_diploma() {
-  PYTHONIOENCODING=utf-8 "$(python_cmd)" "$root/scripts/seed_diploma/run.py" "$@"
+  API_URL=${API_URL:-$gateway_url} PYTHONIOENCODING=utf-8 "$(python_cmd)" "$root/scripts/seed_diploma/run.py" "$@"
 }
 
 # Notification drops every chat outside TELEGRAM_CHAT_ALLOWLIST (diploma ROADMAP §5.6, enforced since lane 0b-3a:
@@ -520,10 +558,22 @@ telegram_block_reason() {
   fi
 }
 
+# Telegram of `up` without --telegram/--no-telegram and TELEGRAM: off on the coursework stand (develop's default),
+# on for another stand that may start the bot (the diploma stand with TELEGRAM_CHAT_ALLOWLIST in .env).
+telegram_default() {
+  if [[ $project != "$coursework_project" && -z $(telegram_block_reason) ]]; then echo on; else echo off; fi
+}
+
 telegram_status() {
   local blocked
   blocked=$(telegram_block_reason)
-  if [[ -n $blocked ]]; then echo "always off ($blocked)"; else echo "on unless --no-telegram or TELEGRAM=off"; fi
+  if [[ -n $blocked ]]; then
+    echo "always off ($blocked)"
+  elif [[ $(telegram_default) == on ]]; then
+    echo "on unless up --no-telegram or TELEGRAM=off"
+  else
+    echo "off unless up --telegram or TELEGRAM=on"
+  fi
 }
 
 cmd_config() {
@@ -534,7 +584,8 @@ cmd_config() {
 Project         $project   (containers $project-<service>-1, volumes ${project}_*)
 Branch          $(current_branch)
 Images          rozklad/<service>:$image_tag
-Network         ${project}_default   subnet $subnet, ip_range $ip_range, gateway $gateway_ip
+Network         ${project}_default   subnet $subnet, ip_range $ip_range, gateway $gateway_ip, web $web_ip
+Gateway port    127.0.0.1:$gateway_port
 Network now     $now
 Telegram        $(telegram_status)
 EOF
@@ -550,12 +601,12 @@ case $command in
   up) shift; cmd_up "$@" ;;
   down) shift; cmd_down "$@" ;;
   status) cmd_status ;;
-  seed) shift; PYTHONIOENCODING=utf-8 "$(python_cmd)" "$root/scripts/seed_demo.py" "$@" ;;
+  seed) shift; API_URL=${API_URL:-$gateway_url} PYTHONIOENCODING=utf-8 "$(python_cmd)" "$root/scripts/seed_demo.py" "$@" ;;
   seed-diploma) shift; cmd_seed_diploma "$@" ;;
   prune) cmd_prune ;;
   config) cmd_config ;;
   reset-data) shift; cmd_reset_data "$@" ;;
   reset-auth) shift; cmd_reset_auth "$@" ;;
   logs) shift; compose logs -f --tail=200 "${1:?service}" ;;
-  *) sed -n '2,36p' "$0"; exit 2 ;;
+  *) sed -n '2,44p' "$0"; exit 2 ;;
 esac

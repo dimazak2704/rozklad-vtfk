@@ -1,5 +1,5 @@
 import { CalendarCheck, Pencil, Plus, Trash } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
   activeSemesterOf,
@@ -20,6 +20,8 @@ import { BellProfileEditor } from '@/components/calendar/BellProfileEditor';
 import { PeriodsTable } from '@/components/calendar/PeriodsTable';
 import { SemesterFormDialog } from '@/components/calendar/SemesterForm';
 import { SemesterTimeline } from '@/components/calendar/SemesterTimeline';
+import { groupsByCourseOf, semesterNowSentence } from '@/components/calendar/semester-gantt';
+import { useCatalogOptions } from '@/api/catalog';
 import { DeleteDialog } from '@/components/catalog/DeleteDialog';
 import {
   Badge,
@@ -43,7 +45,7 @@ import {
 import { cn } from '@/lib/cn';
 import { confirm } from '@/stores/confirm';
 import { parityConfirmation } from '@/components/calendar/parity-confirmation';
-import { formatNumericDate, startOfWeek, todayInKyiv } from '@/lib/date';
+import { formatNumericDate, todayInKyiv } from '@/lib/date';
 import { countLabel, PARITY_LABEL } from '@/lib/labels';
 import { useRegisterCommands } from '@/stores/commands';
 import { qk } from '@/api/queryKeys';
@@ -217,10 +219,13 @@ function semesterSentence(semester: CalendarSemester): string {
 function WeeksSection({ semester, onOpenPeriod }: { semester: CalendarSemester; onOpenPeriod: (period: CalendarPeriod) => void }) {
   const weeks = useSemesterWeeks(semester.id);
   const periods = useCalendarPeriods(semester.id);
+  const groups = useCatalogOptions('groups', { active: true });
   const override = useOverrideWeek(semester.id);
   const today = todayInKyiv();
   const overridden = weeks.data?.filter((w) => w.overridden).length ?? 0;
-  const current = weeks.data?.find((w) => w.weekStart === startOfWeek(today));
+  // рядки курсів і груп графіка: групи з довідника плюс ті, що є в періодах
+  const groupsByCourse = useMemo(() => groupsByCourseOf(groups.items, periods.data ?? []), [groups.items, periods.data]);
+  const sentence = weeks.data ? semesterNowSentence({ weeks: weeks.data, periods: periods.data ?? [], groupsByCourse, today }) : '';
 
   /**
    * Парність тижня міняють рідко (перенесені свята), а вона перебудовує розклад усіх груп на тиждень — тому
@@ -230,7 +235,7 @@ function WeeksSection({ semester, onOpenPeriod }: { semester: CalendarSemester; 
     const next = week.parity === 'NUMERATOR' ? 'DENOMINATOR' : 'NUMERATOR';
     const parity = next === week.computedParity ? null : next;
     const previous = week.overridden ? week.parity : null;
-    const ok = await confirm(parityConfirmation(week, today));
+    const ok = await confirm(parityConfirmation(week, today, periods.data ?? [], groupsByCourse));
     if (!ok) return;
     override.mutate(
       { weekStart: week.weekStart, parity },
@@ -256,9 +261,8 @@ function WeeksSection({ semester, onOpenPeriod }: { semester: CalendarSemester; 
       headingLevel={3}
       description={
         <>
-          {current ? `Зараз ${current.weekNumber}-й тиждень, ${PARITY_LABEL[current.parity]}. ` : null}
-          Парність тижня можна змінити вручну з його меню
-          {overridden > 0 ? ` (уже змінено: ${overridden})` : ''}.
+          {sentence}
+          {overridden > 0 ? ` Парність змінено вручну: ${countLabel(overridden, ['тиждень', 'тижні', 'тижнів'])}.` : null}
         </>
       }
     >
@@ -273,6 +277,7 @@ function WeeksSection({ semester, onOpenPeriod }: { semester: CalendarSemester; 
           weeks={weeks.data}
           periods={periods.data ?? []}
           today={today}
+          groupsByCourse={groupsByCourse}
           onToggleWeek={override.isPending ? null : (week) => void toggle(week)}
           onOpenPeriod={onOpenPeriod}
         />

@@ -395,11 +395,12 @@ export const isBusy = (status: ImportJobStatus) => IMPORT_BUSY_STATUSES.has(stat
 
 /** Рядок чекає рішення: сутність без збігу, але з кандидатами (можливий дублікат). */
 export function needsDecision(row: ImportReportRow): boolean {
-  return isEntityRow(row) && row.severity === 'WARN' && !row.matched && row.suggestions.length > 0;
+  return isEntityRow(row) && row.mappable !== false && row.severity === 'WARN' && !row.matched && row.suggestions.length > 0;
 }
 
-export function isEntityRow(row: ImportReportRow): row is ImportReportRow & { type: MappingType } {
-  return row.type === 'TEACHER' || row.type === 'DISCIPLINE' || row.type === 'GROUP' || row.type === 'ROOM';
+/** Рядок про викладача, дисципліну, групу чи аудиторію; такі рядки завжди мають `raw`. */
+export function isEntityRow(row: ImportReportRow): row is ImportReportRow & { type: MappingType; raw: string } {
+  return (row.type === 'TEACHER' || row.type === 'DISCIPLINE' || row.type === 'GROUP' || row.type === 'ROOM') && typeof row.raw === 'string';
 }
 
 /** Псевдоніми core зберігає лише для викладачів і дисциплін. */
