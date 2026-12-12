@@ -12,6 +12,7 @@ import { LoadFilters } from '@/components/load/LoadFilters';
 import { LoadFormDialog } from '@/components/load/LoadForm';
 import { formatHours } from '@/components/load/pattern';
 import { GroupWeekSummary, TeacherLoadSummary } from '@/components/load/LoadSummaries';
+import { OpenOnComputer } from '@/components/phone/OpenOnComputer';
 import { DEFAULT_LOAD_SOURCE, useLoadColumns } from '@/components/load/useLoadColumns';
 import { Link } from 'react-router';
 import { Button, buttonClass, DataTable, EmptyState, PageErrorBanner, PageHeader, Panel, RowActions, Skeleton, Tooltip } from '@/components/ui';
@@ -160,6 +161,9 @@ export default function LoadPage() {
 
       {groupId && items.data && group ? <GroupWeekSummary group={group} items={items.data} shiftWindows={shiftWindows.data} groupTheory={groupTheory} /> : null}
       {searching && items.data ? <TeacherLoadSummary rows={filtered} /> : null}
+
+      {/* DEC-18: на телефоні таблиця стає списком, а широкі колонки лишаються компʼютеру */}
+      <OpenOnComputer className="md:hidden">Тижневий шаблон «1 + ½», план за семестр і джерело годин — у повній таблиці там.</OpenOnComputer>
 
       <Panel flush>
       <DataTable

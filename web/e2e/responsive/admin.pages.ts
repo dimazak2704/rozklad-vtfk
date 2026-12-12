@@ -1,15 +1,59 @@
+import type { Locator, Page } from '@playwright/test';
+import { mockId } from '../../src/mocks/ids';
 import type { ResponsivePage } from './model';
+
+/** Демо-завдання імпорту з моку (src/mocks/handlers/import.ts, seedJobs). */
+const importJob = (key: string) => `/admin/import?job=${mockId('import-job', key)}`;
+
+/** Вкладка «Чернетка» завдання імпорту — там прев’ю, яке на телефоні перебудовується (M-01). */
+async function openDraft(page: Page): Promise<Locator> {
+  await page.getByRole('tab', { name: /Чернетка/ }).click();
+  return page.getByRole('tabpanel');
+}
+
+/**
+ * DEC-18: на телефоні широкий інструмент починається зі зведення; кнопка відкриває повний вигляд. Ширше кнопки
+ * немає — тоді перевіряємо сторінку як є.
+ */
+function openOnPhone(button: string | RegExp): (page: Page) => Promise<Locator> {
+  return async (page) => {
+    const open = page.getByRole('button', { name: button });
+    if (!(await open.isVisible())) return page.getByRole('main');
+    await open.click();
+    return page.getByRole('main');
+  };
+}
 
 /** Dispatcher panel (admin.routes.ts). */
 export const pages: ResponsivePage[] = [
   { path: '/admin', role: 'ADMIN', heading: 'Сьогодні', dark: true },
   { path: '/admin/changes', role: 'ADMIN', heading: 'Заміни', dark: true },
   { path: '/admin/orders', role: 'ADMIN', heading: 'Розпорядження' },
-  { path: '/admin/timetable', role: 'ADMIN', heading: 'Базовий розклад' },
-  { path: '/admin/generation', role: 'ADMIN', heading: 'Генератор розкладу' },
+  // M-01 / DEC-18: телефон — зведення версії, сітка по днях кнопкою
+  { path: '/admin/timetable', role: 'ADMIN', heading: 'Базовий розклад', open: { name: 'grid', run: openOnPhone('Переглянути сітку по днях') } },
+  // M-01 / DEC-18: телефон — хід і результат, параметри кнопкою
+  { path: '/admin/generation', role: 'ADMIN', heading: 'Генератор розкладу', open: { name: 'params', run: openOnPhone('Показати параметри') } },
   { path: '/admin/load', role: 'ADMIN', heading: 'Навантаження' },
   { path: '/admin/accounting', role: 'ADMIN', heading: 'Облік годин' },
   { path: '/admin/import', role: 'ADMIN', heading: 'Імпорт' },
+  // M-01: чернетки імпорту — розклад (один день на телефоні), фото розпорядження (три колонки), програма
+  { path: importJob('timetable-2025-26'), name: 'admin-import-timetable', role: 'ADMIN', heading: 'Імпорт', open: { name: 'draft', run: openDraft } },
+  {
+    path: importJob('order-35-photo'),
+    name: 'admin-import-order',
+    role: 'ADMIN',
+    heading: 'Імпорт',
+    open: {
+      name: 'editor',
+      run: async (page) => {
+        await openDraft(page);
+        // звірка рядків: на телефоні картка на рядок, ширше — таблиця в своїй прокрутці
+        await page.getByRole('button', { name: 'Виправити рядки' }).click();
+        return page.getByRole('region', { name: 'Звірка рядків розпорядження' });
+      },
+    },
+  },
+  { path: importJob('program-economics'), name: 'admin-import-program', role: 'ADMIN', heading: 'Імпорт', open: { name: 'draft', run: openDraft } },
   { path: '/admin/catalog/groups', role: 'ADMIN', heading: /Довідники: Групи/ },
   { path: '/admin/catalog/teachers', role: 'ADMIN', heading: /Довідники: Викладачі/ },
   { path: '/admin/catalog/rooms', role: 'ADMIN', heading: /Довідники: Аудиторії/ },

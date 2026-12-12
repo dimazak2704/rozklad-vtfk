@@ -3,6 +3,7 @@ import type { OrderDraft, OrderDraftRow } from '@/api/import';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { formatLongDate, isIsoDate } from '@/lib/date';
 import { cn } from '@/lib/cn';
+import { phoneRowText } from './phone-text';
 
 const CELL = 'border border-[var(--border-color-strong)] px-1.5 py-1 align-top';
 
@@ -112,23 +113,6 @@ function SheetTable({ rows }: { rows: readonly OrderDraftRow[] }) {
       </tbody>
     </table>
   );
-}
-
-/** Одна сторона рядка («За розкладом» чи «По заміні») словами: «ІМД (Масловата)». */
-function side(discipline?: string | null, teacher?: string | null): string {
-  if (discipline && teacher) return `${discipline} (${teacher})`;
-  return discipline ?? teacher ?? '';
-}
-
-/**
- * Рядок розпорядження для вузького екрана: що було → що буде. Типи рядків ті самі, що на аркуші:
- * «ДОДАТКОВО», «За розкладом», «Пари не буде».
- */
-export function phoneRowText(row: OrderDraftRow): { from: string; to: string } {
-  const from =
-    row.rowType === 'ADDITIONAL' && !row.fromDiscipline ? 'ДОДАТКОВО' : row.rowType === 'AS_SCHEDULED' ? 'За розкладом' : side(row.fromDiscipline, row.fromTeacher);
-  const to = row.rowType === 'CANCELLATION' ? 'Пари не буде' : side(row.toDiscipline, row.toTeacher);
-  return { from, to };
 }
 
 /** Три колонки замість восьми: група, пара і зміна реченням, під нею причина й аудиторія. */

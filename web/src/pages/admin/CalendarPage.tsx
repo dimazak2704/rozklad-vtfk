@@ -20,6 +20,7 @@ import { BellProfileEditor } from '@/components/calendar/BellProfileEditor';
 import { PeriodsTable } from '@/components/calendar/PeriodsTable';
 import { SemesterFormDialog } from '@/components/calendar/SemesterForm';
 import { SemesterTimeline } from '@/components/calendar/SemesterTimeline';
+import { OpenOnComputer } from '@/components/phone/OpenOnComputer';
 import { groupsByCourseOf, semesterNowSentence } from '@/components/calendar/semester-gantt';
 import { useCatalogOptions } from '@/api/catalog';
 import { DeleteDialog } from '@/components/catalog/DeleteDialog';
@@ -273,14 +274,18 @@ function WeeksSection({ semester, onOpenPeriod }: { semester: CalendarSemester; 
       ) : weeks.isError ? (
         <ErrorState error={weeks.error} onRetry={() => void weeks.refetch()} size="sm" title="Тижні не завантажено" />
       ) : (
-        <SemesterTimeline
-          weeks={weeks.data}
-          periods={periods.data ?? []}
-          today={today}
-          groupsByCourse={groupsByCourse}
-          onToggleWeek={override.isPending ? null : (week) => void toggle(week)}
-          onOpenPeriod={onOpenPeriod}
-        />
+        <>
+          <SemesterTimeline
+            weeks={weeks.data}
+            periods={periods.data ?? []}
+            today={today}
+            groupsByCourse={groupsByCourse}
+            onToggleWeek={override.isPending ? null : (week) => void toggle(week)}
+            onOpenPeriod={onOpenPeriod}
+          />
+          {/* DEC-18: графік «хто × дні» з’являється від 1024 px (SemesterTimeline), вужче — список тижнів */}
+          <OpenOnComputer className="mt-3 lg:hidden">Графік семестру «хто × дні» по всіх групах видно там; тут — тижні списком.</OpenOnComputer>
+        </>
       )}
     </Section>
   );

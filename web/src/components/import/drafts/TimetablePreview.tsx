@@ -6,15 +6,10 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/lib/cn';
 import { disciplineLine } from '@/lib/discipline-color';
 import { capitalize, countLabel, PARITY_LABEL, weekdayName, weekdayShort } from '@/lib/labels';
+import { firstBusyDay, WEEKDAYS } from './phone-text';
 
-const WEEKDAYS: readonly Weekday[] = [1, 2, 3, 4, 5];
 const SAMPLE_GROUP = '4КІ1';
 const DAY_OPTIONS = WEEKDAYS.map((day) => ({ value: String(day), label: capitalize(weekdayShort(day)), ariaLabel: capitalize(weekdayName(day)) }));
-
-/** Перший день тижня, у який група має заняття: з нього починається подання одного дня на телефоні. */
-export function firstBusyDay(lessons: readonly Pick<TimetableDraftLesson, 'weekday'>[]): Weekday {
-  return WEEKDAYS.find((day) => lessons.some((l) => l.weekday === day)) ?? 1;
-}
 
 /**
  * Чернетка таблиці розкладу: скільки всього розпізнано і тижневий шаблон однієї групи — так, як

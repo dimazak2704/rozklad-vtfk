@@ -1,19 +1,9 @@
 import { TriangleExclamationPoint } from 'lucide-react';
-import type { CurriculumDraft, CurriculumDraftRow } from '@/api/import';
+import type { CurriculumDraft } from '@/api/import';
 import { CONTROL_FORM_LABEL } from '@/components/load/labels';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/lib/cn';
-
-/** Лекції, лабораторні й контроль одним рядком — під назвою дисципліни на телефоні. */
-export function curriculumDetails(row: CurriculumDraftRow): string {
-  return [
-    row.lectures !== null && row.lectures !== undefined ? `лекції ${row.lectures}` : null,
-    row.labs !== null && row.labs !== undefined ? `лаб. ${row.labs}` : null,
-    row.controlForm === 'UNKNOWN' ? 'контроль не розпізнано' : CONTROL_FORM_LABEL[row.controlForm],
-  ]
-    .filter(Boolean)
-    .join(' · ');
-}
+import { curriculumDetails } from './phone-text';
 
 /** Розпізнані рядки навчального плану одного семестру: години на тиждень і за семестр. */
 export function CurriculumPreview({ draft }: { draft: CurriculumDraft }) {

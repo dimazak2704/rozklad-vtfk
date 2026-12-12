@@ -5,6 +5,7 @@ import { usePublicMeta } from '@/api/meta';
 import { useTimetableVersions, useVersionConflicts } from '@/api/timetable';
 import type { TemplateLessonDto, Uuid } from '@/api/types';
 import { Button, buttonClass, EmptyState, LoadingRegion, PageErrorBanner, PageHeader, Skeleton, Tooltip, type MoreMenuItem } from '@/components/ui';
+import { TimetablePhoneSummary } from '@/components/phone/TimetablePhoneSummary';
 import { BoardSkeleton } from '@/components/timetable/board/BoardSkeleton';
 import { CreateVersionDialog } from '@/components/timetable/dialogs/CreateVersionDialog';
 import { PublishDialog } from '@/components/timetable/dialogs/PublishDialog';
@@ -44,6 +45,8 @@ export default function TimetablePage() {
   const blocked = selected?.status === 'DRAFT' && hardCount > 0;
   // на телефоні редактор — для перегляду: дії версії переходять у єдине «⋯» біля пошуку
   const phone = useMediaQuery('(max-width: 767.98px)');
+  // DEC-18: на телефоні спершу зведення версії; сітку по днях відкривають кнопкою (до перезавантаження сторінки)
+  const [phoneGridOpen, setPhoneGridOpen] = useState(false);
 
   useRegisterCommands(
     selected
@@ -70,10 +73,14 @@ export default function TimetablePage() {
   const showInGrid = (lesson: TemplateLessonDto) => {
     setFocusLessonId(lesson.id);
     setEditorKey((key) => key + 1);
+    setPhoneGridOpen(true);
     setUrl({ mode: 'grid', view: 'group', filters: { ...EMPTY_FILTERS, query: lesson.group.code } });
   };
 
-  const showConflicts = () => setUrl({ mode: 'grid', filters: { ...EMPTY_FILTERS, conflictsOnly: true } });
+  const showConflicts = () => {
+    setPhoneGridOpen(true);
+    setUrl({ mode: 'grid', filters: { ...EMPTY_FILTERS, conflictsOnly: true } });
+  };
 
   // головна дія одна: для чернетки — опублікувати, для опублікованої чи архівної — почати чернетку з неї.
   // Поки є жорсткі конфлікти, «Опублікувати» вимкнена з причиною в підказці: шлях до конфліктів уже дає
@@ -253,6 +260,8 @@ export default function TimetablePage() {
           onBaseChange={(baseId) => setUrl({ baseId })}
           onShowInGrid={showInGrid}
         />
+      ) : phone && !phoneGridOpen ? (
+        <TimetablePhoneSummary version={selected} published={published} hardCount={hardCount} onShowGrid={() => setPhoneGridOpen(true)} />
       ) : (
         <TimetableEditor
           key={`${selected.id}-${editorKey}`}

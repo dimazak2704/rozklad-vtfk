@@ -5,10 +5,11 @@ import type { CurriculumDraft, ImportJob, OrderDraft, TimetableDraft } from '@/a
 import { academicCalendarDraft } from '@/mocks/handlers/calendar-import';
 import { renderWithProviders } from '@/test/render';
 import { AcademicCalendarPreview } from './AcademicCalendarPreview';
-import { curriculumDetails, CurriculumPreview } from './CurriculumPreview';
+import { CurriculumPreview } from './CurriculumPreview';
 import { OrderDraftEditor } from './OrderDraftEditor';
-import { OrderPreview, phoneRowText } from './OrderPreview';
-import { firstBusyDay, TimetablePreview } from './TimetablePreview';
+import { OrderPreview } from './OrderPreview';
+import { curriculumDetails, firstBusyDay, phoneRowText } from './phone-text';
+import { TimetablePreview } from './TimetablePreview';
 
 /** Вузький екран: збігаються лише запити «max-width: 639.98px» (як у MyLessons.test); `false` — компʼютер. */
 function phone(narrow = true) {
