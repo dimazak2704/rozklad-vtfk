@@ -128,7 +128,7 @@ class TelegramAllowlistTest {
 
     private static TelegramProperties properties(TelegramProperties.Access access) {
         return new TelegramProperties("123:token", "scheduler_vtfk_bot", null, TelegramProperties.Mode.POLLING, null,
-                null, access);
+                null, access, true);
     }
 
     /** A delivery worker with mocked collaborators. */

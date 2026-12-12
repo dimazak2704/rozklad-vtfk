@@ -27,6 +27,7 @@ async function prepare(page: Page, row: ResponsivePage, theme: 'light' | 'dark')
     ([preference]) => window.localStorage.setItem('rozklad.theme', JSON.stringify({ state: { preference }, version: 1 })),
     [theme] as const,
   );
+  if (row.mockBot) await page.addInitScript(() => window.sessionStorage.setItem('rozklad.mockBot', 'on'));
   if (row.role !== 'guest') await loginWithMockRoles(page, row.role);
 }
 
