@@ -1,0 +1,10 @@
+# Security matrix rows of lane 2-1a (topic plan, J-02; ROADMAP §5.3, SecurityMatrixIT).
+# Cells: 401 | 403 | pass (the security chain lets the request through).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/me/journal/gradebooks/{id}/topic-plan,401,403,pass,pass,403,403
+PUT,/api/me/journal/gradebooks/{id}/topic-plan,401,403,pass,pass,403,403
+POST,/api/me/journal/gradebooks/{id}/topic-plan/paste,401,403,pass,pass,403,403
+POST,/api/me/journal/gradebooks/{id}/topic-plan/import-program,401,403,pass,pass,403,403
+GET,/api/me/journal/gradebooks/{id}/topic-suggestions,401,403,pass,pass,403,403
+POST,/api/me/journal/gradebooks/{id}/topic-suggestions/accept,401,403,pass,pass,403,403
+POST,/api/admin/import/journal/disciplines/{id}/topic-plan,401,403,403,pass,403,pass

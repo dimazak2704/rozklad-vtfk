@@ -1,5 +1,6 @@
 package ua.vtc.rozklad.importer.program;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -10,24 +11,36 @@ import ua.vtc.rozklad.importer.report.RowType;
 import ua.vtc.rozklad.importer.text.TextNormalizer;
 
 /**
- * Cross-check with the thematic plan (a table of topics with Лекц. | Практ. | Лаб. | Сем.
- * columns): the per-topic hours should add up to the structure table. Real programs disagree
- * (labs 18 by topics vs 20 in the structure), which becomes a warning.
+ * The thematic plan of a program (a table of topics with Лекц. | Практ. | Лаб. | Сем. columns). {@link #check}: the
+ * per-topic hours should add up to the structure table; real programs disagree (labs 18 by topics vs 20 in the
+ * structure), which becomes a warning. {@link #topics}: the plan's topic rows for the gradebook topic plans (J-02).
  */
 final class TopicPlan {
 
     private static final Pattern NUMBER = Pattern.compile("^\\d{1,3}$");
     private static final int MIN_TOPIC_ROWS = 3;
 
+    private static final Pattern SECTION = Pattern.compile(
+            "^(?:[ivxlcі\\d]{1,5}[.)]?\\s+)?(розділ|модуль|змістовий модуль|змістовний модуль|частина)\\b.*",
+            Pattern.UNICODE_CASE | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS);
+    /** A cell of only a number or numbering («3», «1.», «6-7», «1.2»): not a title. */
+    private static final Pattern NUMBERING = Pattern.compile("^[\\d.,()\\s–—-]*$");
+    private static final int SECTION_MAX = 200;
+    private static final int TITLE_MAX = 500;
+    private static final int HOURS_MAX = 200;
+
     private enum Kind {
-        LECTURES("лекц", "лекції"), PRACTICE("практ", "практичні"), LABS("лаб", "лабораторні"), SEMINARS("сем", "семінарські");
+        LECTURES("лекц", "лекції", "LECTURE"), PRACTICE("практ", "практичні", "PRACTICE"),
+        LABS("лаб", "лабораторні", "LAB"), SEMINARS("сем", "семінарські", "SEMINAR");
 
         private final String fragment;
         private final String label;
+        private final String topicKind;
 
-        Kind(String fragment, String label) {
+        Kind(String fragment, String label, String topicKind) {
             this.fragment = fragment;
             this.label = label;
+            this.topicKind = topicKind;
         }
     }
 
@@ -58,6 +71,112 @@ final class TopicPlan {
             compare(Kind.SEMINARS, sums, hours.seminars(), table, issues);
             return;
         }
+    }
+
+    /**
+     * Topic rows of the first thematic plan table: one topic per kind with hours, in the section of the latest
+     * «Розділ …» / «Модуль …» row; «Разом» rows are skipped. Empty when the program has no such table (the caller
+     * may then ask the AI, {@code ProgramTopicsSpec}).
+     */
+    static List<ProgramDraft.Topic> topics(ProgramDocument document) {
+        for (ProgramDocument.Table table : document.tables()) {
+            List<List<String>> rows = table.rows();
+            int headerRow = headerRow(rows);
+            if (headerRow < 0 || topicRows(rows) < MIN_TOPIC_ROWS) {
+                continue;
+            }
+            Map<Kind, Integer> columns = headerColumns(rows);
+            int titleColumn = titleColumn(rows, headerRow, columns);
+            List<ProgramDraft.Topic> topics = new ArrayList<>();
+            String section = null;
+            for (int r = headerRow + 1; r < rows.size(); r++) {
+                List<String> row = rows.get(r);
+                String title = titleColumn < row.size() ? TextNormalizer.clean(row.get(titleColumn)) : "";
+                String key = TextNormalizer.key(String.join(" ", row));
+                if (title.isEmpty() || NUMBERING.matcher(title).matches() || key.startsWith("разом") || key.startsWith("всього") || key.startsWith("усього")
+                        || TextNormalizer.key(title).startsWith("разом")) {
+                    continue;
+                }
+                Map<Kind, Integer> hours = new EnumMap<>(Kind.class);
+                columns.forEach((kind, column) -> {
+                    if (column < row.size() && column != titleColumn
+                            && NUMBER.matcher(row.get(column).strip()).matches()) {
+                        int value = Integer.parseInt(row.get(column).strip());
+                        if (value > 0) {
+                            hours.put(kind, Math.min(value, HOURS_MAX));
+                        }
+                    }
+                });
+                if (hours.isEmpty()) {
+                    if (SECTION.matcher(title).matches()) {
+                        section = clip(title, SECTION_MAX);
+                    }
+                    continue;
+                }
+                String topicTitle = clip(title, TITLE_MAX);
+                String topicSection = section;
+                hours.forEach((kind, value) -> topics.add(new ProgramDraft.Topic(topicSection, topicTitle,
+                        kind.topicKind, value)));
+            }
+            if (!topics.isEmpty()) {
+                return List.copyOf(topics);
+            }
+        }
+        return List.of();
+    }
+
+    /** The first of the first four rows that names lectures and one more kind; -1 when none. */
+    private static int headerRow(List<List<String>> rows) {
+        for (int r = 0; r < Math.min(4, rows.size()); r++) {
+            if (headerColumns(List.of(rows.get(r))) != null) {
+                return r;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * The title column: of the columns named «Назва…», «Тема…», «Зміст…», «Найменування…» (or of all non-hours columns
+     * when none is named) the one with the most text below the header. DOCX header cells span several columns while
+     * data rows repeat the number there, so the name alone does not pick the column.
+     */
+    private static int titleColumn(List<List<String>> rows, int headerRow, Map<Kind, Integer> kinds) {
+        int width = rows.stream().mapToInt(List::size).max().orElse(0);
+        List<Integer> named = new ArrayList<>();
+        for (int r = 0; r <= headerRow; r++) {
+            List<String> row = rows.get(r);
+            for (int c = 0; c < row.size(); c++) {
+                String label = TextNormalizer.key(row.get(c));
+                if (!kinds.containsValue(c) && !named.contains(c) && (label.startsWith("назв")
+                        || label.startsWith("тема") || label.startsWith("зміст") || label.startsWith("найменування"))) {
+                    named.add(c);
+                }
+            }
+        }
+        List<Integer> candidates = new ArrayList<>(named);
+        if (candidates.isEmpty()) {
+            for (int c = 0; c < width; c++) {
+                if (!kinds.containsValue(c)) {
+                    candidates.add(c);
+                }
+            }
+        }
+        int best = candidates.isEmpty() ? 0 : candidates.getFirst();
+        long bestLength = -1;
+        for (int column : candidates) {
+            long length = rows.stream().skip(headerRow + 1L).filter(row -> column < row.size())
+                    .map(row -> row.get(column)).filter(cell -> !NUMBERING.matcher(cell).matches())
+                    .mapToLong(String::length).sum();
+            if (length > bestLength) {
+                best = column;
+                bestLength = length;
+            }
+        }
+        return best;
+    }
+
+    private static String clip(String text, int max) {
+        return text.length() <= max ? text : text.substring(0, max).strip();
     }
 
     private static Map<Kind, Integer> headerColumns(List<List<String>> rows) {

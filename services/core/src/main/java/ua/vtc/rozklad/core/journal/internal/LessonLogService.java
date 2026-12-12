@@ -17,9 +17,12 @@ import ua.vtc.rozklad.core.journal.JournalColumn;
 import ua.vtc.rozklad.core.journal.JournalColumnRepository;
 import ua.vtc.rozklad.core.journal.LessonLog;
 import ua.vtc.rozklad.core.journal.LessonLogRepository;
+import ua.vtc.rozklad.core.journal.TopicPlanItem;
+import ua.vtc.rozklad.core.journal.TopicPlanItemRepository;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.LessonLogDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.LessonLogRequest;
 import ua.vtc.rozklad.core.journal.internal.JournalTime.Now;
+import ua.vtc.rozklad.core.journal.internal.topics.TopicProblems;
 import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
 import ua.vtc.rozklad.core.shared.error.NotFoundException;
 
@@ -28,8 +31,9 @@ import ua.vtc.rozklad.core.shared.error.NotFoundException;
  * column's cells writes its topic (the owner, ADMIN with a reason, a substitute on its own pair while its access
  * lasts; an owner of some subgroups only for those subgroups' pairs); unlike a cell, a topic may be written before
  * the pair starts and in a hidden column, not in an orphaned one. The row is created by the first write and kept when
- * the topic is cleared, so its version stays the one optimistic lock. Every change is audited (CONFIG) and bumps the
- * gradebook's revision.
+ * the topic is cleared, so its version stays the one optimistic lock. The log may name the topic of the gradebook's
+ * plan the pair covered (J-02): it must be a topic of this gradebook's plan, and a blank topic then takes its title.
+ * Every change is audited (CONFIG) and bumps the gradebook's revision.
  */
 @Service
 public class LessonLogService {
@@ -43,20 +47,24 @@ public class LessonLogService {
             JournalProblems.OTHER_SUBGROUP, "Цю підгрупу веде інший викладач: тему її пари записує він.");
     static final String ORPHANED = "Пари вже немає в розкладі: перенесіть стовпець на іншу пару або видаліть його.";
     static final String NOT_LESSON = "Тему записують лише для пари розкладу, не для власного стовпця.";
+    static final String NOT_IN_PLAN = "Такої теми немає в плані тем цього журналу — оновіть план.";
 
     private final JournalAccess journalAccess;
     private final JournalColumnRepository columns;
     private final LessonLogRepository logs;
+    private final TopicPlanItemRepository planItems;
     private final JournalAudit audit;
     private final JournalEvents events;
     private final JournalTime time;
     private final JournalProperties properties;
 
     LessonLogService(JournalAccess journalAccess, JournalColumnRepository columns, LessonLogRepository logs,
-                     JournalAudit audit, JournalEvents events, JournalTime time, JournalProperties properties) {
+                     TopicPlanItemRepository planItems, JournalAudit audit, JournalEvents events, JournalTime time,
+                     JournalProperties properties) {
         this.journalAccess = journalAccess;
         this.columns = columns;
         this.logs = logs;
+        this.planItems = planItems;
         this.audit = audit;
         this.events = events;
         this.time = time;
@@ -99,22 +107,43 @@ public class LessonLogService {
             throw new ObjectOptimisticLockingFailureException(LessonLog.class, columnId);
         }
         String topic = request.topic() == null || request.topic().isBlank() ? null : request.topic().strip();
+        UUID planItemId = request.planItemId();
+        if (planItemId != null) {
+            TopicPlanItem item = planItems.findById(planItemId)
+                    .filter(found -> access.gradebookId().equals(found.getGradebookId()))
+                    .orElseThrow(() -> new BusinessRuleException(TopicProblems.TOPIC_NOT_IN_PLAN, NOT_IN_PLAN));
+            topic = topic != null ? topic : item.getTitle().length() <= LessonLog.TOPIC_MAX ? item.getTitle()
+                    : item.getTitle().substring(0, LessonLog.TOPIC_MAX);
+        } else if (topic != null && !Boolean.TRUE.equals(request.unlinkPlanItem())) {
+            planItemId = stored.map(LessonLog::getPlanItemId).orElse(null);
+        }
         LessonLog log = stored.orElseGet(() -> new LessonLog(access.gradebookId(), columnId));
         String before = stored.map(LessonLog::getTopic).orElse(null);
-        if (stored.isPresent() && Objects.equals(before, topic)) {
+        UUID beforeItem = stored.map(LessonLog::getPlanItemId).orElse(null);
+        if (stored.isPresent() && Objects.equals(before, topic) && Objects.equals(beforeItem, planItemId)) {
             return LessonLogDto.of(log);
         }
-        log.write(topic, access.actor());
+        log.write(topic, planItemId, access.actor());
         logs.saveAndFlush(log);
+        UUID afterItem = planItemId;
+        String afterTopic = topic;
         audit.write(access.gradebookId(), AuditOp.CONFIG, access.actor(), access.accountId(), row -> row
-                .cell(columnId, null, null).change(snapshot(stored.isPresent(), before), snapshot(true, topic))
+                .cell(columnId, null, null)
+                .change(snapshot(stored.isPresent(), before, beforeItem), snapshot(true, afterTopic, afterItem))
                 .reason(reason));
         long revision = journalAccess.bumpRevision(access.gradebookId());
         events.entriesChanged(access, revision, List.of(columnId), List.of(), JournalChangeSource.LESSON_LOG);
         return LessonLogDto.of(log);
     }
 
-    private static ObjectNode snapshot(boolean exists, String topic) {
-        return exists ? JsonNodeFactory.instance.objectNode().put("topic", topic) : null;
+    private static ObjectNode snapshot(boolean exists, String topic, UUID planItemId) {
+        if (!exists) {
+            return null;
+        }
+        ObjectNode node = JsonNodeFactory.instance.objectNode().put("topic", topic);
+        if (planItemId != null) {
+            node.put("planItemId", planItemId.toString());
+        }
+        return node;
     }
 }

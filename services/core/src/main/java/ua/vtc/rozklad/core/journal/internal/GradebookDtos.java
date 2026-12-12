@@ -132,19 +132,34 @@ public final class GradebookDtos {
      * The lesson log of a LESSON column (D-F3): the pair's topic ({@code null}: cleared), its row version for the
      * next PUT, who changed it last and when. 2-1a adds the kind, the hours and the program topic.
      */
-    public record LessonLogDto(UUID columnId, String topic, long version, Instant updatedAt, String updatedBy) {
+    /**
+     * The log of a pair: its topic and the topic of the gradebook's plan it covered ({@code planItemId}, J-02;
+     * {@code null}: the teacher's own text).
+     */
+    public record LessonLogDto(UUID columnId, String topic, UUID planItemId, long version, Instant updatedAt,
+                               String updatedBy) {
 
-        static LessonLogDto of(LessonLog log) {
-            return new LessonLogDto(log.getColumnId(), log.getTopic(), log.getVersion(), log.getUpdatedAt(),
-                    log.getUpdatedBy());
+        public static LessonLogDto of(LessonLog log) {
+            return new LessonLogDto(log.getColumnId(), log.getTopic(), log.getPlanItemId(), log.getVersion(),
+                    log.getUpdatedAt(), log.getUpdatedBy());
         }
     }
 
-    /** {@code PUT /api/me/journal/columns/{cid}/log}: {@code version} null = no log yet; blank topic clears it. */
+    /**
+     * {@code PUT /api/me/journal/columns/{cid}/log}: {@code version} null = no log yet; a blank topic clears it (and its
+     * plan topic). {@code planItemId}: the plan topic the pair covered (a blank topic then takes its title); without it
+     * the stored plan topic is kept while the topic stays, unless {@code unlinkPlanItem}.
+     */
     public record LessonLogRequest(
             @Size(max = LessonLog.TOPIC_MAX, message = "Тема пари — не більше 500 символів.") String topic,
             Long version,
-            @Size(max = 500) String reason) {
+            @Size(max = 500) String reason,
+            UUID planItemId,
+            Boolean unlinkPlanItem) {
+
+        public LessonLogRequest(String topic, Long version, String reason) {
+            this(topic, version, reason, null, null);
+        }
     }
 
     /**

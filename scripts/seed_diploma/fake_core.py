@@ -26,6 +26,7 @@ from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 
 from client import ApiError
+from fake_topics import FakeTopics
 
 SEMESTER_START = date(2026, 9, 1)
 SEMESTER_END = date(2026, 12, 30)
@@ -83,7 +84,7 @@ class Student:
         return {"LEAVE": "ACADEMIC_LEAVE", "EXPEL": "EXPELLED"}.get(earlier[-1].end_reason, "GRADUATED")
 
 
-class FakeCore:
+class FakeCore(FakeTopics):
     """``get``/``post``/``put`` like ``seed_demo.Client``; ``account(key)`` gives the client of a demo account."""
 
     def __init__(self, today: date = TODAY, groups: tuple[str, ...] = ("4КІ1", "4КІ2", "3КІ1", "1КІ1"),
@@ -221,6 +222,7 @@ class FakeCore:
             (("POST", f"/api/me/curator/groups/{uid}/students/{uid}/notes"), self._create_note),
             (("GET", "/api/admin/rating/coefficients"), self._coefficients),
             (("PUT", "/api/admin/rating/coefficients"), self._update_coefficients),
+            *self._topic_routes(uid),
         )
 
     # ------------------------------------------------------------------ assist
