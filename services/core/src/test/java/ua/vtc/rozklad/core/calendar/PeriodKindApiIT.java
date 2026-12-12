@@ -288,6 +288,11 @@ class PeriodKindApiIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.color").value("#CCFFCC"))
                 .andExpect(jsonPath("$.publicNote").value(false));
+        // вбудований вид спільний для всіх тестів: колір повертаємо
+        kind(put(KINDS + "/" + PeriodKind.CONTROL_PERIOD_ID), """
+                {"code":"КП","name":"Контрольний період","effect":"INFO","version":1}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.color").value(nullValue()));
     }
 
     @Test
