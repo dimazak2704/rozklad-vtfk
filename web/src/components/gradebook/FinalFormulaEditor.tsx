@@ -125,6 +125,10 @@ export function FinalFormulaEditor({ finals, students }: FinalFormulaEditorProps
         event.preventDefault();
         void submit();
       }}
+      onKeyDown={(event) => {
+        // Enter у полі ваги лише фіксує число (NumberInput): зберігає кнопка, коли видно, що зміниться
+        if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.closest('[data-formula-fields]')) event.preventDefault();
+      }}
     >
       {finals.closed ? (
         <p className="flex items-start gap-2 text-caption text-secondary">
@@ -135,7 +139,7 @@ export function FinalFormulaEditor({ finals, students }: FinalFormulaEditorProps
         <p className="text-caption text-secondary">Формулу цього журналу змінює його власник. Тут вона лише для перегляду.</p>
       ) : null}
 
-      <fieldset disabled={!editable} className="flex flex-col gap-5">
+      <fieldset disabled={!editable} data-formula-fields className="flex flex-col gap-5">
         <Checkbox
           checked={draft.useCollege}
           onCheckedChange={(checked) => patch({ useCollege: checked === true })}
