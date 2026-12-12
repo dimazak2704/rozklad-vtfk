@@ -120,7 +120,9 @@ public class RiskService {
 
     /**
      * The live count of the rule editor: students of the active groups the draft rules put at risk in the active
-     * semester. Nothing is saved. Four statements per group with students, plus three.
+     * semester. Nothing is saved. A fixed number of statements per active group (its roster; with students also
+     * its absences, excuses and grade aggregates), plus the semester, the groups and, when a gradebook needs it, the
+     * conversion table.
      *
      * @throws FieldValidationException the critical threshold does not exceed the warning one
      */
@@ -142,7 +144,7 @@ public class RiskService {
                 continue;
             }
             Map<UUID, Standing> standings = reads.standings(group.id(), semester, asOf, roster.keySet(), rules);
-            GradeSummaries.Summary summary = grades.of(group.id(), semester.id(), false);
+            GradeSummaries.Summary summary = grades.of(group.id(), semester.id(), false, false);
             for (UUID student : roster.keySet()) {
                 students++;
                 Standing standing = standings.getOrDefault(student, Standing.NONE);

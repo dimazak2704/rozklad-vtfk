@@ -141,6 +141,24 @@ public final class CuratorFixture {
                 grade, markId, now, now);
     }
 
+    /** An active STUDENT label of the college ({@code owner} null) or of a teacher. */
+    public UUID studentLabel(String name, UUID owner, boolean visibleToStudent) {
+        UUID id = Ids.newId();
+        Timestamp now = Timestamp.from(NOW);
+        jdbc.update("""
+                INSERT INTO journal_label (id, scope, owner_teacher_id, target, name, meaning, color_token,
+                                           visible_to_student, active, position, created_at, updated_at, version)
+                VALUES (?, ?, ?, 'STUDENT', ?, ?, 'accent', ?, true, 0, ?, ?, 0)""", id,
+                owner == null ? "COLLEGE" : "TEACHER", owner, name, "Значення мітки «" + name + "»",
+                visibleToStudent, now, now);
+        return id;
+    }
+
+    /** Sets the gradebook's own scale (FIVE, TWELVE, HUNDRED). */
+    public void scale(UUID gradebookId, String scale) {
+        jdbc.update("UPDATE gradebook SET grade_scale = ? WHERE id = ?", scale, gradebookId);
+    }
+
     public void leave(UUID student, LocalDate lastDay) {
         jdbc.update("UPDATE student_membership SET valid_to = ?, end_reason = 'TRANSFER' WHERE student_id = ?",
                 lastDay, student);
@@ -159,7 +177,7 @@ public final class CuratorFixture {
     }
 
     public void cleanUp() {
-        jdbc.execute("TRUNCATE curator_excuse, journal_entry_audit, journal_client_op, student CASCADE");
+        jdbc.execute("TRUNCATE curator_note, curator_excuse, journal_entry_audit, journal_client_op, student CASCADE");
         jdbc.update("""
                 UPDATE curator_rule_set SET absence_warn_hours = 20, absence_critical_hours = 40,
                        threshold_scope = 'SEMESTER', risk_twos_min = 2, risk_not_certified_min = 1,

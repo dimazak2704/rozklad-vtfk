@@ -49,7 +49,12 @@ class GradeSummaries {
      * The group's gradebooks and aggregates. {@code withEmptyGradebooks}: also gradebooks without a single cell (one
      * more statement); otherwise only those the aggregates name.
      */
-    Summary of(java.util.UUID groupId, java.util.UUID semesterId, boolean withEmptyGradebooks) {
+    Summary of(UUID groupId, UUID semesterId, boolean withEmptyGradebooks) {
+        return of(groupId, semesterId, withEmptyGradebooks, true);
+    }
+
+    /** {@link #of(UUID, UUID, boolean)}; without {@code withNames} the disciplines are «?» (one statement less). */
+    Summary of(UUID groupId, UUID semesterId, boolean withEmptyGradebooks, boolean withNames) {
         List<GradeAggregate> aggregates = journal.gradeAggregates(groupId, semesterId);
         Map<UUID, Book> books = new LinkedHashMap<>();
         if (withEmptyGradebooks) {
@@ -61,7 +66,7 @@ class GradeSummaries {
             books.putIfAbsent(aggregate.gradebookId(),
                     new Book(aggregate.gradebookId(), aggregate.disciplineId(), aggregate.scale()));
         }
-        Map<UUID, DisciplineRef> refs = books.isEmpty() ? Map.of()
+        Map<UUID, DisciplineRef> refs = books.isEmpty() || !withNames ? Map.of()
                 : catalog.disciplineRefs(books.values().stream().map(Book::disciplineId).distinct().toList());
         List<GradeDisciplineDto> disciplines = books.values().stream()
                 .map(book -> {
