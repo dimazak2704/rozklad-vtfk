@@ -17,6 +17,7 @@ import tools.jackson.databind.node.ObjectNode;
 import ua.vtc.rozklad.core.assist.AssistAnswer;
 import ua.vtc.rozklad.core.assist.AssistException;
 import ua.vtc.rozklad.core.assist.AssistFacade;
+import ua.vtc.rozklad.core.assist.AssistMode;
 import ua.vtc.rozklad.core.assist.AssistPurpose;
 import ua.vtc.rozklad.core.assist.AssistRequest;
 import ua.vtc.rozklad.core.assist.MaskingScope;
@@ -104,9 +105,12 @@ class AskDraftService {
             }
         }
 
-        OptionalLong wait = limiter.acquire(user.id());
-        if (wait.isPresent()) {
-            throw AskProblems.rateLimited(wait.getAsLong());
+        // вимкнений ШІ не витрачає годинний ліміт: фасад сам відповість, чому (вимкнено чи провайдер недоступний)
+        if (assist.mode(AssistPurpose.TEXT_DRAFT) != AssistMode.OFF) {
+            OptionalLong wait = limiter.acquire(user.id());
+            if (wait.isPresent()) {
+                throw AskProblems.rateLimited(wait.getAsLong());
+            }
         }
         ObjectNode input = json.createObjectNode();
         input.put("kind", request.kind().name());

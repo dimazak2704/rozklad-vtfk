@@ -62,12 +62,14 @@ class AskScopeResolver {
                 }
             }
         }
-        // роль журналу — «найсильніша» (власник чи заміна переважає куратора), тож кураторство беремо з групи
-        if (!related.isEmpty()) {
-            catalog.groups(related).values().stream()
-                    .filter(group -> teacher.get().id().equals(group.curatorTeacherId()))
-                    .forEach(group -> curated.add(group.id()));
-        }
+        // роль журналу — «найсильніша» (власник чи заміна переважає куратора), а група може ще не мати журналів,
+        // тож кураторство беремо з самої групи
+        catalog.activeGroups().stream()
+                .filter(group -> teacher.get().id().equals(group.curatorTeacherId()))
+                .forEach(group -> {
+                    curated.add(group.id());
+                    related.add(group.id());
+                });
         return new AskScope(false, semester, curated, owned, related);
     }
 }
