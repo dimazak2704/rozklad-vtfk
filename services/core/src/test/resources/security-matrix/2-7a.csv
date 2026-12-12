@@ -1,0 +1,7 @@
+# Security matrix of core (diploma ROADMAP §5.3, checked by SecurityMatrixIT): the gradebook exports of lane 2-7a.
+# Cells: 401 | 403 | pass (the security chain lets the request through).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/me/journal/gradebooks/{id}/export.xlsx,401,403,pass,pass,403,403
+GET,/api/me/journal/gradebooks/{id}/export.docx,401,403,pass,pass,403,403
+GET,/api/me/journal/gradebooks/{id}/export.pdf,401,403,pass,pass,403,403
+GET,/api/me/journal/groups/{groupId}/export.xlsx,401,403,pass,pass,403,403
