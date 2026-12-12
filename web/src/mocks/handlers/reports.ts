@@ -10,6 +10,7 @@
 import { http, HttpResponse } from 'msw';
 import type { FieldErrorDto, GroupDto, Uuid } from '@/api/types';
 import type { ReportCatalogEntryDto, ReportFamily, ReportFormat, ReportJobDto } from '@/api/reports';
+import { DEPARTMENT_ABSENCES_REPORT, GROUP_ABSENCES_REPORT } from '@/api/absence-report-catalog';
 import { TIMESHEET_REPORT } from '@/api/timesheet-report';
 import { formatNumericDate, isIsoDate, todayInKyiv } from '@/lib/date';
 import { emitServerEvent } from '../events';
@@ -45,8 +46,8 @@ const GROUP_ROSTER: ReportCatalogEntryDto = {
 
 /** Каталог кожної родини (як на сервері: студентам у хвилі 0b звітів ще немає). Тести можуть його змінити. */
 export const reportCatalog = createMockStore<Record<ReportFamily, ReportCatalogEntryDto[]>>(() => ({
-  admin: [GROUP_ROSTER, TIMESHEET_REPORT],
-  me: [GROUP_ROSTER, TIMESHEET_REPORT],
+  admin: [GROUP_ROSTER, TIMESHEET_REPORT, GROUP_ABSENCES_REPORT, DEPARTMENT_ABSENCES_REPORT],
+  me: [GROUP_ROSTER, TIMESHEET_REPORT, GROUP_ABSENCES_REPORT],
   student: [],
 }));
 

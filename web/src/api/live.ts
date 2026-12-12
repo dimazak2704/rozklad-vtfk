@@ -102,6 +102,8 @@ function invalidateForJournal(queryClient: QueryClient, data: ServerEventMap['jo
     void queryClient.invalidateQueries({ queryKey: qk.gradebook.detail(gradebookId), exact: true });
     void queryClient.invalidateQueries({ queryKey: ['gradebook', 'history', gradebookId] });
     void queryClient.invalidateQueries({ queryKey: ['gradebook', 'list'] });
+    // підсумкові семестру (3-1a/3-1b): той самий ключ, що finalsKeys.finals
+    void queryClient.invalidateQueries({ queryKey: ['gradebook', 'finals', gradebookId] });
   }
   invalidateNowOnJournalChange(queryClient, gradebookId, revision, structural);
 }

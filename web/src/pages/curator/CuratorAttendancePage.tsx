@@ -5,6 +5,7 @@ import { usePublicMeta } from '@/api/meta';
 import { AttendanceHeatmap } from '@/components/curator/AttendanceHeatmap';
 import { ExcuseList } from '@/components/curator/ExcuseList';
 import { CuratorTabs } from '@/components/curator/CuratorTabs';
+import { curatorPages } from '@/components/curator/labels';
 import { useCuratorDialogs } from '@/components/curator/useCuratorDialogs';
 import { Button, EmptyState, ErrorState, LoadingRegion, PageErrorScope, PageHeader, Section, SegmentedControl, Skeleton } from '@/components/ui';
 
@@ -52,6 +53,7 @@ export default function CuratorAttendancePage() {
             }
           />
         }
+        more={groupId ? [{ label: 'Звіт про пропуски (Excel, Word, PDF)', to: curatorPages.absenceReport(groupId) }] : undefined}
         primaryAction={
           data ? (
             <Button variant="primary" onClick={() => dialogs.addExcuse()}>

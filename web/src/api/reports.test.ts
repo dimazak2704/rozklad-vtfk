@@ -130,13 +130,19 @@ describe('generateReport', () => {
 });
 
 describe('mock reports API (contract of 0b-4b)', () => {
-  it('lists the roster and the teacher timesheet for admin and staff, nothing yet for students', async () => {
+  it('lists the roster, the teacher timesheet and the absence reports for admin and staff, nothing yet for students', async () => {
     const admin = await api.get<ReportCatalogEntryDto[]>(reportPaths.catalog('admin'));
     expect(admin.map((e) => [e.kind, e.formats, e.async])).toEqual([
       ['group-roster', ['docx', 'xlsx', 'pdf'], false],
       ['teacher-timesheet', ['xlsx', 'docx', 'pdf'], false],
+      ['group-absences', ['xlsx', 'docx', 'pdf'], false],
+      ['department-absences', ['xlsx', 'docx', 'pdf'], true],
     ]);
-    expect(await api.get<ReportCatalogEntryDto[]>(reportPaths.catalog('me'))).toHaveLength(2);
+    expect((await api.get<ReportCatalogEntryDto[]>(reportPaths.catalog('me'))).map((e) => e.kind)).toEqual([
+      'group-roster',
+      'teacher-timesheet',
+      'group-absences',
+    ]);
     expect(await api.get<ReportCatalogEntryDto[]>(reportPaths.catalog('student'))).toEqual([]);
   });
 

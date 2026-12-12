@@ -59,6 +59,8 @@ import { GradeScaleDialog } from '@/components/gradebook/GradeScaleDialog';
 import {
   cellCaption,
   cellScope,
+  cellText,
+  columnLabel,
   columnTitle,
   gradeScaleOf,
   gridColumns,
@@ -431,6 +433,8 @@ export default function GradebookPage() {
           { label: 'Теми пар', onSelect: () => setTopicsOpen(true), separatorBefore: true },
           { label: 'План тем', to: `/me/journal/${summary.id}/plan` },
           { label: 'Інші журнали групи', onSelect: () => setGroupOpen(true) },
+          ...(editor && !closed ? [{ label: 'Перенести з Google Sheets', to: `/me/journal/${summary.id}/migrate` }] : []),
+          { label: 'Google Classroom', to: role === 'OWNER' ? '/me/classroom' : `/me/classroom?group=${summary.group.id}` },
         ]
       : []),
     exportItem('xlsx', true),
@@ -439,7 +443,7 @@ export default function GradebookPage() {
     exportItem('pdf'),
     exportItem('csv'),
     { label: 'Друк (A4, альбомна)', href: gradebookId ? `/me/journal/${gradebookId}/print${filter > 0 ? `?sub=${filter}` : ''}` : undefined },
-    { label: 'Мої позначки й мітки', to: '/me/journal/settings' },
+    { label: 'Налаштування журналу', to: '/me/journal/settings' },
   ];
 
   const teachers = summary?.teachers.map((t) => formatTeacherName(t, 'grid')).join(', ');
@@ -634,6 +638,17 @@ export default function GradebookPage() {
             target={rect && rectSize(rect) > 1 ? planLabel('Виділено', rectSize(rect)) : activeRow && activeColumn ? cellCaption(data, activeColumn.id, activeRow.student.id) : ''}
             initial={rect && rectSize(rect) === 1 ? (cellValueOf(activeEntry, snapshot?.marks ?? new Map())?.comment ?? '') : ''}
             initialPublic={Boolean(rect && rectSize(rect) === 1 && activeEntry?.commentPublic && activeEntry.comment)}
+            draft={
+              rect && rectSize(rect) === 1 && activeRow && activeColumn && summary && canWrite
+                ? {
+                    groupId: summary.group.id,
+                    studentId: activeRow.student.id,
+                    discipline: summary.discipline.name,
+                    // лише факти клітинки, без імені: імʼя ядро підставить у готовий текст саме
+                    context: [columnLabel(activeColumn), cellText(activeEntry, snapshot?.marks ?? new Map())].filter(Boolean).join(', '),
+                  }
+                : undefined
+            }
             onClose={() => {
               setCommentOpen(false);
               refocusGrid();

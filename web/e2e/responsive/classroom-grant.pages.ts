@@ -21,6 +21,5 @@ export const pages: ResponsivePage[] = [
         return hint;
       },
     },
-    fixme: { reason: '3-8c: ClassroomGrant is mounted on the profile by Integration 3; remove this fixme then' },
   },
 ];

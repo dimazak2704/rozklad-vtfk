@@ -30,13 +30,15 @@ describe('макети маршрутів', () => {
     // «Моя група» (1-5b) — першою в «Ще», але лише кураторам (nav.when)
     expect(navFor('teacher').filter((route) => route.nav.tab === 'more').map((route) => route.id)).toEqual([
       'curator-home',
-      'me-absence-report',
       'curator-claims',
+      'me-absence-report',
       'me-absences',
       'me-preferences',
       'me-notifications',
       'me-timesheet',
       'me-journal-health',
+      'me-classroom',
+      'me-ask',
       'me-inbox',
     ]);
 
@@ -61,7 +63,7 @@ describe('макети маршрутів', () => {
       'Студенти',
       'Довідники',
     ]);
-    expect(section('Система')).toEqual(['Налаштування', 'ШІ', 'Пороги пропусків', 'Рейтинг', 'Telegram', 'Сповіщення', 'Доступи']);
+    expect(section('Система')).toEqual(['Налаштування', 'ШІ', 'Пороги пропусків', 'Рейтинг', 'Класруми', 'Telegram', 'Сповіщення', 'Доступи']);
   });
 
   it('сторінка Telegram — лише з ботом; решта маршрутів від можливостей сервера не залежить', () => {

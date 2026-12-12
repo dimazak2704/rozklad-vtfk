@@ -163,6 +163,12 @@ app:
       token-uri: ${AUTH_GOOGLE_TOKEN_URI:}
       jwk-set-uri: ${AUTH_GOOGLE_JWK_SET_URI:}
       user-info-uri: ${AUTH_GOOGLE_USER_INFO_URI:}
+      # власний доступ викладача до Google Classroom (3-8c): ключ AES-256 для refresh-токенів (openssl rand -base64 32);
+      # порожньо — ключ розробки з http-видавцем, з https-видавцем функцію вимкнено. revocation-uri — лише з mock
+      classroom:
+        token-key: ${GOOGLE_CLASSROOM_TOKEN_KEY:}
+        previous-token-key: ${GOOGLE_CLASSROOM_TOKEN_KEY_PREVIOUS:}
+        revocation-uri: ${AUTH_GOOGLE_REVOCATION_URI:}
     bootstrap:
       username: ${AUTH_BOOTSTRAP_ADMIN_USERNAME:}
       email: ${AUTH_BOOTSTRAP_ADMIN_EMAIL:}

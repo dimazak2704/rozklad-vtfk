@@ -24,7 +24,8 @@ import ua.vtc.rozklad.core.classroom.internal.gateway.ClassroomGatewayException.
  * The teacher's own Classroom access token from auth (lane 3-8c): {@code POST /auth/internal/google/classroom-token}
  * with core's {@code SERVICE_CORE} token and {@code {"accountId": …}}, answer {@code {"accessToken", "expiresAt"}}
  * (ISO instant). auth keeps the refresh token and never returns it. 409 means the teacher has not connected Google
- * Classroom; 404 that auth has no such endpoint yet. Cached per account until a minute before the end; the token is
+ * Classroom (or must connect again); 404 that auth has no such endpoint; 503 {@code classroom-grant-unavailable} that
+ * auth has the grants switched off. Cached per account until a minute before the end; the token is
  * never logged.
  */
 public class AuthClassroomTokens {
@@ -62,6 +63,16 @@ public class AuthClassroomTokens {
         cache.remove(accountId);
     }
 
+    /** auth's 503 {@code classroom-grant-unavailable}: no token key on a production issuer (3-8c). */
+    private boolean grantsOff(RestClientResponseException e) {
+        try {
+            return "classroom-grant-unavailable".equals(json.readTree(e.getResponseBodyAsString()).path("code")
+                    .asString(""));
+        } catch (JacksonException ignored) {
+            return false;
+        }
+    }
+
     private AccessToken fetch(UUID accountId) {
         String body;
         try {
@@ -74,9 +85,13 @@ public class AuthClassroomTokens {
             int status = e.getStatusCode().value();
             log.warn("auth answered {} for a Classroom token", status);
             throw switch (status) {
+                // classroom-not-connected and classroom-reconnect (a grant Google revoked): the teacher connects again
                 case 409 -> new ClassroomGatewayException(Reason.GRANT_REQUIRED, status, "no Classroom grant");
                 case 404 -> new ClassroomGatewayException(Reason.NOT_CONFIGURED, status,
                         "auth has no Classroom token endpoint");
+                case 503 -> grantsOff(e) ? new ClassroomGatewayException(Reason.NOT_CONFIGURED, status,
+                        "auth has Classroom grants switched off")
+                        : new ClassroomGatewayException(Reason.UNAVAILABLE, status, "Google is down for auth");
                 default -> new ClassroomGatewayException(Reason.UNAVAILABLE, status,
                         "auth answered " + status + " for a Classroom token");
             };

@@ -5,11 +5,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -30,8 +31,9 @@ import ua.vtc.rozklad.core.shared.http.ExternalRestClients;
 
 /**
  * Provider {@code teacher}: the teacher's own Google grant, its short-lived access token fetched from auth
- * ({@code POST /auth/internal/google/classroom-token}, the contract fixture {@code contracts/auth/classroom-token.json}
- * fixed for lane 3-8c) and used against recorded Classroom HTTP. The curator gets an invitation.
+ * ({@code POST /auth/internal/google/classroom-token}, the shared contract fixtures
+ * {@code testdata/contracts/auth/classroom-token{,.request,.problem}.json} that auth's {@code ClassroomGrantIT} also
+ * answers with) and used against recorded Classroom HTTP. The curator gets an invitation.
  */
 class TeacherClassroomGatewayTest extends ClassroomGatewayContract {
 
@@ -43,13 +45,15 @@ class TeacherClassroomGatewayTest extends ClassroomGatewayContract {
     private FakeGoogle google;
     private HttpServer auth;
     private TeacherClassroomGateway gateway;
-    private JsonNode contract;
+    private JsonNode request;
+    private JsonNode success;
+    private JsonNode problem;
 
     @BeforeEach
     void start() throws IOException {
-        try (InputStream in = getClass().getResourceAsStream("/contracts/auth/classroom-token.json")) {
-            contract = JSON.readTree(in.readAllBytes());
-        }
+        request = fixture("classroom-token.request.json");
+        success = fixture("classroom-token.json");
+        problem = fixture("classroom-token.problem.json");
         google = new FakeGoogle(null);
         auth = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         auth.createContext("/auth/internal/google/classroom-token", exchange -> {
@@ -62,8 +66,12 @@ class TeacherClassroomGatewayTest extends ClassroomGatewayContract {
                 // токен для фейкового Google — «token:<e-mail>»; строк дії з годинника тесту
                 answer = "{\"accessToken\":\"token:" + OWNER_EMAIL + "\",\"expiresAt\":\""
                         + clock.instant().plus(Duration.ofHours(1)) + "\"}";
+            } else if (status == 409) {
+                answer = JSON.writeValueAsString(problem);
+            } else if (status == 503) {
+                answer = "{\"status\":503,\"code\":\"classroom-grant-unavailable\"}";
             } else {
-                answer = JSON.writeValueAsString(contract.path("responses").path(String.valueOf(status)));
+                answer = "{\"status\":" + status + "}";
             }
             byte[] bytes = answer.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", status == 200 ? "application/json"
@@ -107,10 +115,10 @@ class TeacherClassroomGatewayTest extends ClassroomGatewayContract {
         gateway.create(owner(), draft("p:rozklad-" + UUID.randomUUID()));
         gateway.teacherCourses(owner());
 
-        JsonNode request = contract.path("request");
+        // the body has exactly the request fixture's fields
+        assertThat(request.propertyNames()).containsExactly("accountId");
         assertThat(authRequests).singleElement().asString()
-                .startsWith(request.path("method").asString() + " " + request.path("path").asString()
-                        + " application/json")
+                .startsWith("POST /auth/internal/google/classroom-token application/json")
                 .endsWith("{\"accountId\":\"" + OWNER_ACCOUNT + "\"}");
         clock.advance(Duration.ofMinutes(59).plusSeconds(1));
         gateway.teacherCourses(owner());
@@ -119,12 +127,12 @@ class TeacherClassroomGatewayTest extends ClassroomGatewayContract {
 
     @Test
     void theContractsSuccessShapeIsReadable() {
-        JsonNode ok = contract.path("responses").path("200");
-        AccessToken token = new AccessToken(ok.path("accessToken").asString(),
-                Instant.parse(ok.path("expiresAt").asString()));
-        assertThat(token.usableAt(Instant.parse("2026-11-20T08:58:00Z"))).isTrue();
-        assertThat(token.usableAt(Instant.parse("2026-11-20T08:59:30Z"))).isFalse();
-        assertThat(token.toString()).doesNotContain("synthetic");
+        Instant expiresAt = Instant.parse(success.path("expiresAt").asString());
+        AccessToken token = new AccessToken(success.path("accessToken").asString(), expiresAt);
+        assertThat(token.usableAt(expiresAt.minus(Duration.ofMinutes(2)))).isTrue();
+        assertThat(token.usableAt(expiresAt.minusSeconds(30))).isFalse();
+        assertThat(token.toString()).doesNotContain(success.path("accessToken").asString());
+        assertThat(problem.path("status").asInt()).isEqualTo(409);
     }
 
     @Test
@@ -139,6 +147,10 @@ class TeacherClassroomGatewayTest extends ClassroomGatewayContract {
     void anAuthWithoutTheEndpointOrDownIsReported() {
         authStatus.set(404);
         assertReason(() -> gateway.teacherCourses(owner()), Reason.NOT_CONFIGURED);
+        authStatus.set(503);
+        assertReason(() -> gateway.teacherCourses(owner()), Reason.NOT_CONFIGURED);
+        authStatus.set(502);
+        assertReason(() -> gateway.teacherCourses(owner()), Reason.UNAVAILABLE);
         auth.stop(0);
         assertReason(() -> gateway.teacherCourses(owner()), Reason.UNAVAILABLE);
     }
@@ -160,6 +172,18 @@ class TeacherClassroomGatewayTest extends ClassroomGatewayContract {
         assertThat(google.isInvited(course.id(), "curator@college.test")).isTrue();
         assertThat(google.requests).anySatisfy(line -> assertThat(line).startsWith("POST /v1/invitations ")
                 .contains("\"role\":\"TEACHER\"").contains("\"courseId\":\"" + course.id() + "\""));
+    }
+
+    private static JsonNode fixture(String name) throws IOException {
+        String relative = "testdata/contracts/auth/" + name;
+        Path dir = Path.of("").toAbsolutePath();
+        while (dir != null && !Files.exists(dir.resolve(relative))) {
+            dir = dir.getParent();
+        }
+        if (dir == null) {
+            throw new IllegalStateException(relative + " not found above the working directory");
+        }
+        return JSON.readTree(Files.readString(dir.resolve(relative), StandardCharsets.UTF_8));
     }
 
     private static void assertReason(Runnable call, Reason reason) {

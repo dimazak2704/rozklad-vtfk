@@ -14,6 +14,12 @@ export const curatorPages = {
   attendance: (groupId: string) => `/me/curator/${encodeURIComponent(groupId)}/attendance`,
   grades: (groupId: string) => `/me/curator/${encodeURIComponent(groupId)}/grades`,
   students: (groupId: string) => `/me/curator/${encodeURIComponent(groupId)}/students`,
+  /** Доступи студентів: акаунти, коди, Telegram (3-3b). */
+  access: (groupId: string) => `/me/curator/${encodeURIComponent(groupId)}/access`,
+  /** Звіт про пропуски групи за місяць (3-4a). */
+  absenceReport: (groupId: string) => `/me/reports/absences?group=${encodeURIComponent(groupId)}`,
+  /** Класи Google Classroom журналів групи (3-8b). */
+  classroom: (groupId: string) => `/me/classroom?group=${encodeURIComponent(groupId)}`,
   student: (groupId: string, studentId: string) => `/me/curator/${encodeURIComponent(groupId)}/students/${encodeURIComponent(studentId)}`,
   /** Рядок студента в журналі дисципліни (`?student=` підсвічує рядок, 2-1b). */
   journal: (gradebookId: string, studentId: string) => `/me/journal/${encodeURIComponent(gradebookId)}?student=${encodeURIComponent(studentId)}`,

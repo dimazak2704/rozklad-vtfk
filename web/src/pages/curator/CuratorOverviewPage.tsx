@@ -33,6 +33,14 @@ export default function CuratorOverviewPage() {
         title={data ? data.group.code : 'Моя група'}
         size="headline"
         meta={data ? <span>{`${data.semester.name} · на ${formatLongDate(data.asOf)}`}</span> : undefined}
+        more={
+          groupId
+            ? [
+                { label: 'Звіт про пропуски', to: curatorPages.absenceReport(groupId) },
+                { label: 'Класи Google Classroom', to: curatorPages.classroom(groupId) },
+              ]
+            : undefined
+        }
         primaryAction={
           data ? (
             <Button variant="primary" onClick={() => dialogs.addExcuse()}>

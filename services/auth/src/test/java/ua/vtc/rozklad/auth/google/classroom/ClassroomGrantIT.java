@@ -121,6 +121,11 @@ class ClassroomGrantIT {
         JsonNode problem = OidcClient.json(token.body());
         assertThat(problem.path("code").asString()).isEqualTo("classroom-not-connected");
         assertThat(problem.path("detail").asString()).isEqualTo("Підключіть Google Classroom у своєму профілі.");
+        // core's TeacherClassroomGatewayTest answers with the same shared fixture
+        JsonNode fixture = sharedFixture("classroom-token.problem.json");
+        for (String field : new String[] {"type", "title", "status", "detail", "code"}) {
+            assertThat(problem.path(field)).as(field).isEqualTo(fixture.path(field));
+        }
         assertThat(tokenFor(UUID.randomUUID(), coreToken()).statusCode()).isEqualTo(409);
         assertThat(browsers.open().json("POST", TOKEN, "{\"accountId\":\"nope\"}", bearer(coreToken())).statusCode())
                 .isEqualTo(400);
@@ -357,5 +362,21 @@ class ClassroomGrantIT {
     private static String[] forwarded() {
         return new String[] {"X-Forwarded-Host", "localhost:8088", "X-Forwarded-Port", "8088",
                 "X-Forwarded-Proto", "http", "Accept", "text/html"};
+    }
+
+    private static JsonNode sharedFixture(String name) {
+        String relative = "testdata/contracts/auth/" + name;
+        java.nio.file.Path dir = java.nio.file.Path.of("").toAbsolutePath();
+        while (dir != null && !java.nio.file.Files.exists(dir.resolve(relative))) {
+            dir = dir.getParent();
+        }
+        if (dir == null) {
+            throw new IllegalStateException(relative + " not found above the working directory");
+        }
+        try {
+            return OidcClient.json(java.nio.file.Files.readString(dir.resolve(relative), StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

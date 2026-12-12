@@ -3,7 +3,7 @@ import { cn } from '@/lib/cn';
 import { curatorPages } from './labels';
 
 /**
- * Розділи «Моєї групи»: огляд, студенти, оцінки, пропуски. Посилання, а не вкладки: у кожного розділу своя адреса,
+ * Розділи «Моєї групи»: огляд, студенти, оцінки, пропуски, доступи студентів. Посилання, а не вкладки: у кожного розділу своя адреса,
  * якою можна поділитися. На вузькому екрані список прокручується вбік усередині себе, сторінка — ні.
  */
 export function CuratorTabs({ groupId }: { groupId: string }) {
@@ -12,6 +12,7 @@ export function CuratorTabs({ groupId }: { groupId: string }) {
     { to: curatorPages.students(groupId), label: 'Студенти', end: false },
     { to: curatorPages.grades(groupId), label: 'Оцінки', end: true },
     { to: curatorPages.attendance(groupId), label: 'Пропуски', end: true },
+    { to: curatorPages.access(groupId), label: 'Доступи', end: true },
   ];
   return (
     <nav aria-label="Розділи групи" className="-mx-1 min-w-0 overflow-x-auto [scrollbar-width:none]">

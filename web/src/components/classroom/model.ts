@@ -3,7 +3,7 @@
  * хід «Створити відсутні» рядок за рядком. Без React, щоб перевіряти юніт-тестами.
  */
 import type { ClassroomCourseState, ClassroomCreateResultDto, ClassroomCuratorState, ClassroomProvider, ClassroomRowDto } from '@/api/classroom';
-import { CLASSROOM_GRANT_REQUIRED, CLASSROOM_RATE_LIMITED, CLASSROOM_UNAVAILABLE } from '@/api/classroom';
+import { CLASSROOM_GRANT_REQUIRED, CLASSROOM_RATE_LIMITED, CLASSROOM_UNAVAILABLE } from '@/api/classroom-codes';
 import { errorMessage, isApiError } from '@/api/errors';
 import type { Uuid } from '@/api/types';
 import type { StatusKind } from '@/components/ui';

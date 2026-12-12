@@ -182,10 +182,7 @@ export interface ClassroomSettingsRequest {
 
 export type ClassroomExportFormat = 'xlsx' | 'pdf';
 
-/** Коди помилок, на які сторінка відповідає по-своєму. */
-export const CLASSROOM_RATE_LIMITED = 'CLASSROOM_RATE_LIMITED';
-export const CLASSROOM_UNAVAILABLE = 'CLASSROOM_UNAVAILABLE';
-export const CLASSROOM_GRANT_REQUIRED = 'CLASSROOM_GRANT_REQUIRED';
+export { CLASSROOM_GRANT_REQUIRED, CLASSROOM_RATE_LIMITED, CLASSROOM_UNAVAILABLE } from './classroom-codes';
 
 export const classroomKeys = {
   all: ['classroom'] as const,

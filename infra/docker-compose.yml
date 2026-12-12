@@ -150,6 +150,9 @@ services:
       # the previous key is still accepted while rotating
       AVATAR_URL_KEY:
       AVATAR_URL_KEY_PREVIOUS:
+      # the teacher's Google Classroom grant (3-8c): encrypts refresh tokens; empty on the http stand = dev key
+      GOOGLE_CLASSROOM_TOKEN_KEY:
+      GOOGLE_CLASSROOM_TOKEN_KEY_PREVIOUS:
     mem_limit: ${AUTH_MEM_LIMIT:-512m}
     ports:
       - "127.0.0.1:8085:8085"
@@ -191,6 +194,12 @@ services:
       APP_SERVICES_NOTIFICATION_URL: ${APP_SERVICES_NOTIFICATION_URL:-http://notification:8084}
       APP_SERVICES_IMPORTER_URL: ${APP_SERVICES_IMPORTER_URL:-http://importer:8083}
       AVATAR_URL_KEY:
+      # Google Classroom (3-8a): fake by default; the domain provider also needs the service account key file
+      # mounted read-only at the path CLASSROOM_SA_KEY_FILE names (an override file, never in the repository)
+      CLASSROOM_PROVIDER:
+      CLASSROOM_DOMAIN:
+      CLASSROOM_SA_KEY_FILE:
+      CLASSROOM_ADMIN_EMAIL:
     mem_limit: ${CORE_MEM_LIMIT:-900m}
     ports:
       - "127.0.0.1:8081:8081"
@@ -303,6 +312,11 @@ services:
       STUDENT_DIGEST_DEBOUNCE:
       STUDENT_DIGEST_EVENING:
       STUDENT_DIGEST_POLL:
+      # journal reminders and curator summaries (3-3a): code defaults PT5M poll, PT10M after the pair, 16:30 summary
+      STAFF_NOTIFY_ENABLED:
+      STAFF_NOTIFY_POLL:
+      STAFF_NOTIFY_GRACE:
+      STAFF_CURATOR_DAILY_CRON:
     mem_limit: ${NOTIFICATION_MEM_LIMIT:-900m}
     ports:
       - "127.0.0.1:8084:8084"

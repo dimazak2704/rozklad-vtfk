@@ -144,6 +144,14 @@ app:
     notification-url: ${NOTIFICATION_URL:http://localhost:8084}
     importer-url: ${IMPORTER_URL:http://localhost:8083}
     timeout: ${SERVICES_TIMEOUT:10s}
+  # Google Classroom біля журналу (3-8a): fake — «демо-Classroom» без викликів Google; domain — сервісний акаунт
+  # Workspace з делегуванням (ключ монтується лише для читання); teacher — власний доступ викладача з auth (3-8c)
+  classroom:
+    provider: ${CLASSROOM_PROVIDER:fake}
+    domain: ${CLASSROOM_DOMAIN:}
+    sa-key-file: ${CLASSROOM_SA_KEY_FILE:}
+    admin-email: ${CLASSROOM_ADMIN_EMAIL:}
+    auth-url: ${AUTH_INTERNAL_URL:http://localhost:8085/auth/internal}
 
 management:
   endpoints:

@@ -1,6 +1,7 @@
 import { CircleExclamationPoint } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { GradebookDto, GradebookEntryDto } from '@/api/types';
+import { DraftButton } from '@/components/ai/DraftButton';
 import { Button, Checkbox, Dialog, DialogContent, Field, Input, Textarea } from '@/components/ui';
 import { cellText, cellCaption, auditMoment } from './grid-model';
 import { cellsCount, valueText, type CellProblem, type CellValue } from './editing';
@@ -169,10 +170,12 @@ interface CommentDialogProps {
   /** `commentPublic` — показати коментар студентові (DEC-16); без тексту завжди false. */
   onSave: (comment: string | null, commentPublic: boolean) => void;
   onClose: () => void;
+  /** Чернетка з ШІ для коментаря однієї клітинки (A-03): про кого й з чого почати. */
+  draft?: { groupId: string; studentId: string; discipline: string; context: string };
 }
 
 /** Коментар до клітинки (чи всіх виділених): видно кутом у сітці й словами під нею. Порожній — прибрати. */
-export function CommentDialog({ open, target, initial, initialPublic = false, onSave, onClose }: CommentDialogProps) {
+export function CommentDialog({ open, target, initial, initialPublic = false, onSave, onClose, draft }: CommentDialogProps) {
   const formId = useId();
   const [text, setText] = useState(initial);
   const [shown, setShown] = useState(initialPublic);
@@ -208,6 +211,17 @@ export function CommentDialog({ open, target, initial, initialPublic = false, on
             <Field label="Текст коментаря" hint={`До ${COMMENT_MAX} символів`} error={tooLong ? `Не більше ${COMMENT_MAX} символів` : undefined}>
               <Textarea value={text} onChange={(event) => setText(event.target.value)} rows={3} autoFocus />
             </Field>
+            {draft ? (
+              <DraftButton
+                className="mt-2"
+                kind="GRADE_COMMENT"
+                groupId={draft.groupId}
+                studentId={draft.studentId}
+                discipline={draft.discipline}
+                context={draft.context}
+                onInsert={setText}
+              />
+            ) : null}
             <Checkbox
               className="mt-2"
               label="Коментар бачить студент"

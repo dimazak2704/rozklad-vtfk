@@ -3,6 +3,7 @@ import { lazy, Suspense, useState } from 'react';
 import { useOwnPasswordInfo, type OwnPasswordStatus } from '@/api/account';
 import { Button, ErrorState, Skeleton } from '@/components/ui';
 import { AvatarVisibility } from './AvatarVisibility';
+import { ClassroomGrant } from './ClassroomGrant';
 import { ProfileRow, ProfileSection } from './ProfileRows';
 import { SessionsList } from './SessionsList';
 
@@ -61,6 +62,7 @@ export function SecuritySection({ staff, username, onSignOut }: SecuritySectionP
         </ProfileRow>
       )}
       <AvatarVisibility student={!staff} />
+      {staff ? <ClassroomGrant /> : null}
       <SessionsList />
       <ProfileRow
         label="Цей пристрій"

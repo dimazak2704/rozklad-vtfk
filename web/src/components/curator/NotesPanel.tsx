@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useDeleteNote, useSaveNote, type NoteDto } from '@/api/curator';
 import { isApiError, STALE_DATA_MESSAGE } from '@/api/errors';
 import type { Uuid } from '@/api/types';
+import { DraftButton } from '@/components/ai/DraftButton';
 import { Button, Field, MoreMenu, notify, Textarea } from '@/components/ui';
 import { formatInstant } from '@/lib/date';
 import { confirm } from '@/stores/confirm';
@@ -81,6 +82,9 @@ function NoteForm({
           onChange={(event) => setBody(event.target.value)}
         />
       </Field>
+      {note ? null : (
+        <DraftButton kind="PARENT_MESSAGE" groupId={groupId} studentId={studentId} label="Чернетка повідомлення батькам з ШІ" onInsert={setBody} />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" variant={note ? 'primary' : 'secondary'} loading={save.isPending} loadingLabel="Зберігаємо" disabled={!trimmed}>
           {note ? 'Зберегти' : 'Додати нотатку'}
