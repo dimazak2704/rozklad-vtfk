@@ -127,17 +127,20 @@ describe('закриття відомості', () => {
   it('чек-лист → закрито: замок у шапці, сітка лише для перегляду, пункту закриття більше немає', async () => {
     const user = userEvent.setup();
     const success = vi.spyOn(notify, 'success');
+    await closableFormula();
     renderGradebook();
     const grid = await openGrid();
     expect(grid).not.toHaveAttribute('aria-readonly');
     const menu = await openMore(user);
     await user.click(within(menu).getByRole('menuitem', { name: 'Закрити відомість…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Закрити відомість' });
-    const checks = within(dialog).getByRole('list', { name: 'Перевірки перед закриттям' });
+    const checks = await within(dialog).findByRole('list', { name: 'Перевірки перед закриттям' });
     const rows = within(checks).getAllByRole('listitem');
-    // блокерів немає: попередження першими, потім що станеться, потім гаразд
-    expect(rows.map((row) => row.dataset.severity)).toEqual([...rows.map((row) => row.dataset.severity)].sort((a, b) => order(a) - order(b)));
-    expect(checks).toHaveTextContent(/До кінця семестру ще \d+ пар/);
+    // блокерів немає: попередження сервера першими, потім гаразд
+    expect(rows.map((row) => row.dataset.severity)).toEqual(['WARNING', 'WARNING', 'OK', 'OK', 'OK']);
+    expect(checks).toHaveTextContent(/Попереду ще пар за розкладом: \d+\. Після закриття оцінки за них не поставити\./);
+    expect(checks).toHaveTextContent('Формула «Середній бал, округлення до найближчого».');
+    expect(checks).toHaveTextContent('Академборгів не відкриється.');
     await user.click(within(dialog).getByRole('button', { name: 'Закрити відомість' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Закрити відомість' })).not.toBeInTheDocument());
     expect(success).toHaveBeenCalledWith(expect.stringMatching(/^Відомість закрито/));
@@ -151,13 +154,14 @@ describe('закриття відомості', () => {
 
   it('блокер у чек-листі: кнопка неактивна й сказано, що виправити', async () => {
     const user = userEvent.setup();
-    const formula = await api.get<FinalFormulaDto>(`/me/journal/gradebooks/${STP()}/final-formula`);
-    await api.put(`/me/journal/gradebooks/${STP()}/final-formula`, { ...formula, weights: [], preset: 'EXAM', semesterWeight: 0.5, examWeight: 0.5, creditThreshold: null });
+    // посеред семестру КП2 ще не в усіх: типова формула (середнє КП) дає «н/а» частині студентів
     renderGradebook();
     await openGrid();
     await user.click(within(await openMore(user)).getByRole('menuitem', { name: 'Закрити відомість…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Закрити відомість' });
-    expect(within(dialog).getAllByRole('listitem')[0]).toHaveAttribute('data-severity', 'BLOCKER');
+    const first = (await within(dialog).findAllByRole('listitem'))[0];
+    expect(first).toHaveAttribute('data-severity', 'BLOCKER');
+    expect(first).toHaveTextContent(/^Не дає закрити: Немає підсумкової в \d+ студентів/);
     expect(dialog).toHaveTextContent('Спершу виправте те, що позначено хрестиком');
     expect(within(dialog).getByRole('button', { name: 'Закрити відомість' })).toBeDisabled();
   });
@@ -165,15 +169,24 @@ describe('закриття відомості', () => {
   it('журнал щойно змінився (409): помилка у вікні, вікно лишається', async () => {
     const user = userEvent.setup();
     server.use(
-      http.post(apiPath('/me/journal/gradebooks/:id/close'), () =>
-        HttpResponse.json({ type: 'urn:rozklad:problem:stale-data', title: 'Дані змінилися', status: 409, detail: 'Відомість щойно змінив хтось інший. Оновіть сторінку й спробуйте ще раз.' }, { status: 409, headers: { 'Content-Type': 'application/problem+json' } }),
-      ),
+      // перевірка (dryRun) — як завжди, саме закриття — 409
+      http.post(apiPath('/me/journal/gradebooks/:id/close'), async ({ request }) => {
+        const body = (await request.clone().json()) as { dryRun?: boolean };
+        if (body.dryRun) return undefined;
+        return HttpResponse.json(
+          { type: 'urn:rozklad:problem:stale-data', title: 'Дані змінилися', status: 409, detail: 'Відомість щойно змінив хтось інший. Оновіть сторінку й спробуйте ще раз.' },
+          { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+        );
+      }),
     );
+    await closableFormula();
     renderGradebook();
     await openGrid();
     await user.click(within(await openMore(user)).getByRole('menuitem', { name: 'Закрити відомість…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Закрити відомість' });
-    await user.click(within(dialog).getByRole('button', { name: 'Закрити відомість' }));
+    const submit = within(dialog).getByRole('button', { name: 'Закрити відомість' });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(submit);
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Відомість щойно змінив хтось інший');
   });
 
@@ -206,7 +219,7 @@ describe('закриття відомості', () => {
     await waitFor(() => expect(screen.queryByText('Відомість закрито')).not.toBeInTheDocument());
     expect(screen.queryByTestId('finals-lock-note')).not.toBeInTheDocument();
     const finals = await api.get<FinalsDto>(`/me/journal/gradebooks/${STP()}/finals`);
-    expect(finals.closed).toBeNull();
+    expect(finals.state.closed).toBe(false);
   });
 });
 
@@ -305,6 +318,8 @@ describe('телефон і планшет', () => {
   });
 });
 
-function order(severity: string | undefined): number {
-  return { BLOCKER: 0, WARNING: 1, INFO: 2, OK: 3 }[severity ?? 'OK'] ?? 4;
+/** Формула «середній бал»: підсумкова є в кожного студента демо, відомість можна закрити посеред семестру. */
+async function closableFormula() {
+  const formula = await api.get<FinalFormulaDto>(`/me/journal/gradebooks/${STP()}/final-formula`);
+  await api.put(`/me/journal/gradebooks/${STP()}/final-formula`, { ...formula, preset: 'GRADES_AVERAGE', kpWeights: [], reason: null });
 }

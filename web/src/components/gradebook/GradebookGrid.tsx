@@ -24,13 +24,12 @@ import type {
   GradebookLessonLogDto,
   GradebookMarkDto,
   GradebookStudentDto,
-  GradeScale,
   Uuid,
 } from '@/api/types';
 import { entriesByKey, entryKey } from '@/api/gradebook';
 import { Calculator, Lock } from 'lucide-react';
 import { Link } from 'react-router';
-import type { FinalFormulaDto, FinalStudentDto } from '@/api/finals';
+import type { FinalFormulaDto, FinalValueDto } from '@/api/finals';
 import { Button, HoverDetails, Popover, PopoverContent, PopoverTrigger } from '@/components/ui';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { STATUS_LABEL } from '@/components/contingent/labels';
@@ -205,13 +204,10 @@ export interface GridSummary {
 
 /** Підсумкова семестру (J-03, lane 3-1b): закріплений стовпець праворуч, пояснення в поповері. */
 export interface GridFinals {
-  byStudent: ReadonlyMap<Uuid, FinalStudentDto>;
+  byStudent: ReadonlyMap<Uuid, FinalValueDto>;
   formula: FinalFormulaDto;
-  scale: GradeScale;
   /** Відомість закрито: замок у шапці. */
   closed: boolean;
-  /** Розклад семестрової студента для пресета EXAM («КП1 4, КП2 5»). */
-  semesterOf?: (studentId: Uuid) => string;
   /** Куди веде «Змінити формулу» (є лише в того, хто може її змінити). */
   formulaHref?: string | undefined;
 }
@@ -1252,7 +1248,7 @@ interface StudentRowProps {
   marked: boolean;
   /** Підсумкова (закріплена праворуч); `finals` немає — стовпця немає. */
   finals: GridFinals | undefined;
-  final: FinalStudentDto | undefined;
+  final: FinalValueDto | undefined;
   finalIndex: number;
   nameWidth: number;
 }
@@ -1391,7 +1387,7 @@ const FinalCell = memo(function FinalCell({
   active,
 }: {
   finals: GridFinals;
-  final: FinalStudentDto | undefined;
+  final: FinalValueDto | undefined;
   index: number;
   studentName: string;
   active: boolean;
@@ -1410,14 +1406,18 @@ const FinalCell = memo(function FinalCell({
               className={cn(
                 'flex size-full items-center justify-center rounded-[6px] text-cell figures outline-none',
                 'hover-fine:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus data-[state=open]:bg-selected',
-                final.status === 'INCOMPLETE' ? 'text-muted' : final.debt ? 'font-[750] text-danger' : 'font-[750] text-primary',
+                final.status === 'INCOMPLETE'
+                  ? 'text-muted'
+                  : final.status === 'NOT_CERTIFIED' || final.passed === false
+                    ? 'font-[750] text-danger'
+                    : 'font-[750] text-primary',
               )}
             >
               {text}
             </button>
           </PopoverTrigger>
           <PopoverContent width="md" side="left" align="center" title={`${studentName}: підсумкова за семестр`} aria-label={`${studentName}: як вийшла підсумкова`}>
-            <FinalExplanation student={final} formula={finals.formula} scale={finals.scale} semester={finals.semesterOf?.(final.studentId)} closed={finals.closed} />
+            <FinalExplanation final={final} formula={finals.formula} closed={finals.closed} />
             {finals.formulaHref ? (
               <Link to={finals.formulaHref} className="mt-3 inline-flex text-caption font-[650] text-accent underline-offset-2 hover-fine:underline">
                 Змінити формулу

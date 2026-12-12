@@ -78,7 +78,7 @@ function FinalFormulaSection() {
             <SkeletonText lines={5} />
           </LoadingRegion>
         ) : (
-          <FinalFormulaEditor key={selected} finals={finals.data} students={gradebook.data.students} />
+          <FinalFormulaEditor key={selected} gradebookId={selected} finals={finals.data} book={gradebook.data} />
         )}
       </div>
     </Section>

@@ -769,19 +769,21 @@ export interface GradebookEntryBatchResponse {
   revision: number;
   results: GradebookEntryOpResult[];
   /**
-   * Підказки до записаного (J-13, lane 3-1a): оцінка на скасованій парі, студент в академвідпустці… Запис уже
-   * відбувся; це не відмова. Відсутнє — підказок немає.
+   * Підказки до пакета (J-13, lane 3-1a, `BatchWarningDto`): `PAIR_CANCELLED`, `STUDENT_ON_LEAVE` — запис уже
+   * відбувся, це не відмова; `REPEATED_DIGIT` — «55» у 5-бальному журналі відхилено як поза шкалою, `suggestion` —
+   * мабуть, 5. Відсутнє — підказок немає.
    */
   warnings?: GradebookEntryWarning[];
 }
 
-/** Підказка до однієї записаної клітинки: код і речення українською. */
+/** Підказка до однієї клітинки пакета: код, речення українською й (для `REPEATED_DIGIT`) що, мабуть, мали на увазі. */
 export interface GradebookEntryWarning {
   opId: Nullable<Uuid>;
   columnId: Uuid;
   studentId: Uuid;
   code: string;
   detail: string;
+  suggestion?: Nullable<number>;
 }
 
 /**

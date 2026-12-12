@@ -1,56 +1,68 @@
 import { describe, expect, it } from 'vitest';
-import type { FinalFormulaDto, FinalSourceDto, FinalsCheckDto } from '@/api/finals';
+import type { FinalFormulaDto, FinalsCheckDto, FinalValueDto } from '@/api/finals';
 import {
   anomalyHint,
   changedFinals,
   checklistBlocked,
-  collegeEffective,
   computeFinal,
   debtsText,
   draftOf,
+  effectiveOf,
   evenWeights,
   explanationText,
   finalText,
   formulaEffective,
   formulaProblem,
+  formulaText,
+  missingText,
   numberText,
+  previewFinal,
   requestOf,
   sameDraft,
-  semesterParts,
   sortChecklist,
+  termShort,
   type EffectiveFormula,
+  type FinalInputs,
+  type FinalKpValue,
 } from './finals';
 
-const KP1 = 'kp1';
-const KP2 = 'kp2';
-const EXAM = 'exam';
 const S = 's1';
+const EXAM = 'exam';
 
-function sources(kp1: number | null | 'на', kp2: number | null | 'на', exam?: number | null): FinalSourceDto[] {
-  const value = (v: number | null | 'на') => ({ studentId: S, value: v === 'на' ? null : v, notCertified: v === 'на' });
-  const list: FinalSourceDto[] = [
-    { columnId: KP1, kind: 'CONTROL_PERIOD', label: 'КП1', values: [value(kp1)] },
-    { columnId: KP2, kind: 'CONTROL_PERIOD', label: 'КП2', values: [value(kp2)] },
-  ];
-  if (exam !== undefined) list.push({ columnId: EXAM, kind: 'EXAM', label: 'Екзамен', values: [{ studentId: S, value: exam, notCertified: false }] });
-  return list;
+type Kp = number | null | 'на' | 'мало';
+
+/** Журнал з КП1…КПn (стовпці kp1…), іспитом і середнім балом одного студента. */
+function inputs(kps: readonly Kp[], extra: { exam?: number | null | 'на'; average?: number | null; examColumn?: boolean } = {}): FinalInputs {
+  const values = new Map<string, FinalKpValue>(
+    kps.map((v, i) => [`kp${i + 1}`, { value: typeof v === 'number' ? v : null, tooFew: v === 'мало', notCertified: v === 'на' }]),
+  );
+  const exam = extra.exam === undefined ? null : extra.exam === 'на' ? { value: 0, notCertified: true } : { value: extra.exam, notCertified: false };
+  return {
+    kps: kps.map((_, i) => ({ number: i + 1, columnId: `kp${i + 1}` })),
+    examColumnId: extra.examColumn === false ? null : EXAM,
+    students: new Map([[S, { kps: values, exam, average: extra.average ?? null }]]),
+  };
 }
 
 const formula = (patch: Partial<EffectiveFormula> = {}): EffectiveFormula => ({
   preset: 'KP_AVERAGE',
-  rounding: 'HALF_UP',
   weights: {},
-  semesterWeight: 0.5,
   examWeight: 0.5,
-  creditThreshold: 3,
+  rounding: 'HALF_UP',
+  control: 'NONE',
   ...patch,
 });
 
 describe('computeFinal', () => {
-  it('середнє КП порівну: 4 і 5 → 4,5 → 5 з поясненням', () => {
-    const result = computeFinal(formula(), sources(4, 5), S, 'FIVE');
-    expect(result).toMatchObject({ status: 'COMPUTED', value: 5, exact: 4.5, debt: false });
+  it('середнє КП порівну: 4 і 5 → 4,5 → 5, пояснення як у core', () => {
+    const result = computeFinal(formula(), inputs([4, 5]), S, 'FIVE');
+    expect(result).toMatchObject({ status: 'COMPUTED', value: 5, display: '5', exact: 4.5, passed: true, missing: [], fallback: false });
+    expect(result.explanation).toBe('КП1 4 ×0,5 + КП2 5 ×0,5 = 4,5 → 5');
     expect(explanationText(result)).toBe('5 = КП1 4 ×0,5 + КП2 5 ×0,5 = 4,5 → 5');
+    expect(result.terms.map((t) => [t.key, t.label, t.columnId, t.weight])).toEqual([
+      ['KP1', 'КП1', 'kp1', 0.5],
+      ['KP2', 'КП2', 'kp2', 0.5],
+    ]);
   });
 
   it.each([
@@ -61,180 +73,225 @@ describe('computeFinal', () => {
     ['CEIL', 4.01, 5],
     ['FLOOR', 4.99, 4],
   ] as const)('округлення %s: %s → %s', (rounding, exact, expected) => {
-    // дві КП з вагами, що дають рівно `exact`: КП1 = exact, КП2 вага 0
-    const list: FinalSourceDto[] = [{ columnId: KP1, kind: 'CONTROL_PERIOD', label: 'КП1', values: [{ studentId: S, value: exact, notCertified: false }] }];
-    expect(computeFinal(formula({ rounding }), list, S, 'FIVE').value).toBe(expected);
+    expect(computeFinal(formula({ rounding }), inputs([exact]), S, 'FIVE').value).toBe(expected);
   });
 
-  it('ваги КП: 0,3 і 0,7', () => {
-    const result = computeFinal(formula({ preset: 'WEIGHTED', weights: { [KP1]: 0.3, [KP2]: 0.7 } }), sources(3, 5), S, 'FIVE');
-    expect(result.exact).toBe(4.4);
-    expect(result.value).toBe(4);
-    expect(explanationText(result)).toBe('4 = КП1 3 ×0,3 + КП2 5 ×0,7 = 4,4 → 4');
+  it('ваги КП відносні (1 і 2 — третина й дві третини), нормовані до трьох знаків', () => {
+    const result = computeFinal(formula({ preset: 'KP_WEIGHTED', weights: { 1: 1, 2: 2 } }), inputs([3, 5]), S, 'FIVE');
+    expect(result.terms.map((t) => t.weight)).toEqual([0.333, 0.667]);
+    expect(result.exact).toBe(4.33);
+    expect(result.explanation).toBe('КП1 3 ×0,333 + КП2 5 ×0,667 = 4,33 → 4');
   });
 
-  it('КП з вагою 0 у пояснення не потрапляє', () => {
-    const result = computeFinal(formula({ preset: 'WEIGHTED', weights: { [KP1]: 0, [KP2]: 1 } }), sources(null, 5), S, 'FIVE');
+  it('КП без ваги — поза формулою: його порожнє значення не робить «н/а»', () => {
+    const result = computeFinal(formula({ preset: 'KP_WEIGHTED', weights: { 2: 1 } }), inputs([null, 5]), S, 'FIVE');
     expect(result.status).toBe('COMPUTED');
     expect(result.terms.map((t) => t.label)).toEqual(['КП2']);
+    expect(result.explanation).toBe('КП2 5 → 5');
   });
 
-  it('«на» = 0, вага лишається, і це борг', () => {
-    const result = computeFinal(formula(), sources('на', 4), S, 'FIVE');
-    expect(result).toMatchObject({ value: 2, exact: 2, debt: true });
-    expect(explanationText(result)).toBe('2 = КП1 на (0) ×0,5 + КП2 4 ×0,5 = 2,0 → 2');
+  it('«на» в клітинці КП — 0 з вагою, і це незадовільно', () => {
+    const result = computeFinal(formula(), inputs(['на', 4]), S, 'FIVE');
+    expect(result).toMatchObject({ value: 2, exact: 2, passed: false });
+    expect(result.explanation).toBe('КП1 на (0) ×0,5 + КП2 4 ×0,5 = 2 → 2');
+    expect(termShort(result.terms[0] as FinalValueDto['terms'][number])).toBe('на');
   });
 
-  it('бракує КП — «н/а», борг', () => {
-    const result = computeFinal(formula(), sources(4, null), S, 'FIVE');
-    expect(result).toMatchObject({ status: 'INCOMPLETE', value: null, debt: true });
+  it('бракує КП — «н/а», чого саме бракує, без оцінки й «зараховано»', () => {
+    const result = computeFinal(formula(), inputs([4, null]), S, 'FIVE');
+    expect(result).toMatchObject({ status: 'INCOMPLETE', value: null, display: null, passed: null, exact: null, missing: ['KP2'] });
+    expect(result.explanation).toBe('Ще немає: КП2.');
     expect(finalText(result)).toBe('н/а');
-    expect(explanationText(result)).toBe('н/а — немає КП2');
+    expect(explanationText(result)).toBe('н/а — ще немає КП2');
   });
 
-  it('екзамен: 0,5 семестру + 0,5 екзамену', () => {
-    const result = computeFinal(formula({ preset: 'EXAM' }), sources(3, 4, 4), S, 'FIVE');
-    expect(result.exact).toBe(3.75);
+  it('КП із замалою кількістю оцінок — «н/а» у стрічці й «(замало оцінок)» у тексті', () => {
+    const result = computeFinal(formula(), inputs([4, 'мало']), S, 'FIVE');
+    expect(result.terms[1]).toMatchObject({ note: 'TOO_FEW_GRADES', value: null });
+    expect(termShort(result.terms[1] as FinalValueDto['terms'][number])).toBe('н/а');
+    expect(missingText(result)).toBe('ще немає КП2 (замало оцінок)');
+  });
+
+  it('екзамен: семестр важить 1 − вага іспиту, КП ділять його порівну', () => {
+    const result = computeFinal(formula({ control: 'EXAM', examWeight: 0.4 }), inputs([3, 4], { exam: 5 }), S, 'FIVE');
+    expect(result.terms.map((t) => [t.key, t.weight])).toEqual([
+      ['KP1', 0.3],
+      ['KP2', 0.3],
+      ['EXAM', 0.4],
+    ]);
+    expect(result.exact).toBe(4.1);
+    expect(result.explanation).toBe('КП1 3 ×0,3 + КП2 4 ×0,3 + Іспит 5 ×0,4 = 4,1 → 4');
+  });
+
+  it('екзамен без оцінки — «н/а — ще немає Іспит»; «на» за іспит — 0', () => {
+    expect(explanationText(computeFinal(formula({ control: 'EXAM' }), inputs([5, 5], { exam: null }), S, 'FIVE'))).toBe('н/а — ще немає Іспит');
+    const failed = computeFinal(formula({ control: 'EXAM' }), inputs([4, 4], { exam: 'на' }), S, 'FIVE');
+    expect(failed).toMatchObject({ value: 2, passed: false });
+    expect(failed.terms[2]).toMatchObject({ note: 'NOT_CERTIFIED', value: 0 });
+  });
+
+  it('залік: вище межі незадовільних — «зар», інакше «нз»; число лишається', () => {
+    const passed = computeFinal(formula({ control: 'CREDIT' }), inputs([3, 3]), S, 'FIVE');
+    expect(passed).toMatchObject({ value: 3, display: 'зар', passed: true });
+    expect(explanationText(passed)).toBe('зар: КП1 3 ×0,5 + КП2 3 ×0,5 = 3 → 3');
+    const failed = computeFinal(formula({ control: 'CREDIT' }), inputs([2, 2]), S, 'FIVE');
+    expect(failed).toMatchObject({ display: 'нз', passed: false });
+  });
+
+  it('12-бальна шкала: незадовільно лише до 3 включно', () => {
+    expect(computeFinal(formula(), inputs([4, 4]), S, 'TWELVE').passed).toBe(true);
+    expect(computeFinal(formula(), inputs([3, 3]), S, 'TWELVE').passed).toBe(false);
+  });
+
+  it('без КП — середній бал рядка з позначкою fallback', () => {
+    const result = computeFinal(formula(), inputs([], { average: 3.67 }), S, 'FIVE');
+    expect(result).toMatchObject({ status: 'COMPUTED', value: 4, fallback: true });
+    expect(result.explanation).toBe('Середній бал 3,67 → 4');
+  });
+
+  it('пресет «середній бал» не дивиться на КП; середнього немає — «н/а»', () => {
+    expect(computeFinal(formula({ preset: 'GRADES_AVERAGE' }), inputs([2, 2], { average: 4.6 }), S, 'FIVE')).toMatchObject({ value: 5, fallback: false });
+    expect(computeFinal(formula({ preset: 'GRADES_AVERAGE' }), inputs([5], { average: null }), S, 'FIVE').status).toBe('INCOMPLETE');
+  });
+
+  it('точне число показує більше знаків, якщо два прочиталися б як інша оцінка', () => {
+    const result = computeFinal(formula({ preset: 'KP_WEIGHTED', weights: { 1: 0.505, 2: 0.495 } }), inputs([4, 5]), S, 'FIVE');
     expect(result.value).toBe(4);
-    expect(explanationText(result)).toBe('4 = Семестр 3,5 ×0,5 + Екзамен 4 ×0,5 = 3,75 → 4');
-    expect(semesterParts(sources(3, 4, 4), S)).toBe('КП1 3, КП2 4');
+    expect(result.exact).toBe(4.495);
   });
 
-  it('екзамен без оцінки — «н/а — немає оцінки за екзамен»', () => {
-    const result = computeFinal(formula({ preset: 'EXAM' }), sources(5, 5, null), S, 'FIVE');
-    expect(explanationText(result)).toBe('н/а — немає оцінки за екзамен');
+  it('незнайомий студент — «н/а» без падіння', () => {
+    expect(computeFinal(formula(), inputs([4, 5]), 'other', 'FIVE').status).toBe('INCOMPLETE');
+  });
+});
+
+describe('previewFinal', () => {
+  it('ручна з причиною лишається, змінюється лише «за формулою»', () => {
+    const current: FinalValueDto = {
+      ...computeFinal(formula(), inputs([4, 5]), S, 'FIVE'),
+      status: 'OVERRIDDEN',
+      value: 3,
+      display: '3',
+      reason: 'Рішення педради',
+    };
+    const next = previewFinal(formula({ rounding: 'FLOOR' }), inputs([4, 5]), current, 'FIVE');
+    expect(next).toMatchObject({ status: 'OVERRIDDEN', display: '3', computed: 4, reason: 'Рішення педради' });
+    expect(explanationText(next)).toBe('3 — Рішення педради; за формулою КП1 4 ×0,5 + КП2 5 ×0,5 = 4,5 → 4');
   });
 
-  it('залік: середнє не нижче порогу — «зар», нижче — «нз» і борг', () => {
-    const passed = computeFinal(formula({ preset: 'CREDIT', creditThreshold: 3 }), sources(3, 3), S, 'FIVE');
-    expect(passed).toMatchObject({ credit: 'PASSED', value: null, debt: false });
-    expect(explanationText(passed, 3)).toBe('зар: КП1 3 ×0,5 + КП2 3 ×0,5 = 3,0, поріг 3');
-    const failed = computeFinal(formula({ preset: 'CREDIT', creditThreshold: 3 }), sources(2, 3), S, 'FIVE');
-    expect(failed).toMatchObject({ credit: 'FAILED', debt: true });
-    expect(finalText(failed)).toBe('нз');
-  });
-
-  it('12-бальна шкала: борг лише до 3 включно', () => {
-    expect(computeFinal(formula(), sources(4, 4), S, 'TWELVE').debt).toBe(false);
-    expect(computeFinal(formula(), sources(3, 3), S, 'TWELVE').debt).toBe(true);
-  });
-
-  it('без КП — «н/а — немає контрольних періодів»', () => {
-    const result = computeFinal(formula(), [], S, 'FIVE');
-    expect(explanationText(result)).toBe('н/а — немає контрольних періодів');
-  });
-
-  it('три КП порівну: вага 0,33 у тексті, а середнє точне', () => {
-    const list: FinalSourceDto[] = ['a', 'b', 'c'].map((id, index) => ({
-      columnId: id,
-      kind: 'CONTROL_PERIOD',
-      label: `КП${index + 1}`,
-      values: [{ studentId: S, value: [4, 4, 5][index] as number, notCertified: false }],
-    }));
-    const result = computeFinal(formula(), list, S, 'FIVE');
-    expect(result.exact).toBe(4.33);
-    expect(explanationText(result)).toBe('4 = КП1 4 ×0,33 + КП2 4 ×0,33 + КП3 5 ×0,33 = 4,33 → 4');
+  it('розрахована — перераховується', () => {
+    const current = computeFinal(formula(), inputs([4, 5]), S, 'FIVE');
+    expect(previewFinal(formula({ rounding: 'FLOOR' }), inputs([4, 5]), current, 'FIVE').display).toBe('4');
   });
 });
 
 const dto = (patch: Partial<FinalFormulaDto> = {}): FinalFormulaDto => ({
-  gradebookId: 'g',
   scope: 'GRADEBOOK',
-  preset: 'KP_AVERAGE',
+  preset: 'KP_WEIGHTED',
+  kpWeights: [
+    { number: 1, weight: 1 },
+    { number: 2, weight: 2 },
+  ],
+  examWeight: 0.5,
   rounding: 'HALF_UP',
-  weights: [],
-  semesterWeight: null,
-  examWeight: null,
-  creditThreshold: null,
   controlForm: null,
-  editable: true,
-  writeNeedsReason: false,
-  version: 3,
-  updatedAt: null,
+  loadControl: 'EXAM',
+  control: 'EXAM',
+  pinned: false,
   updatedBy: null,
-  college: { preset: 'EXAM', rounding: 'FLOOR', semesterWeight: 0.6, examWeight: 0.4, creditThreshold: null, version: 1 },
+  updatedAt: null,
+  version: 3,
   ...patch,
 });
 
 describe('formula draft', () => {
-  it('draftOf бере типові частки й поріг шкали', () => {
-    const draft = draftOf(dto(), 'TWELVE');
-    expect(draft).toMatchObject({ useCollege: false, semesterWeight: 0.5, examWeight: 0.5, creditThreshold: 4 });
+  it('draftOf: ваги за номером КП; формула коледжу — «як у коледжі»', () => {
+    expect(draftOf(dto())).toEqual({ inherit: false, preset: 'KP_WEIGHTED', weights: { 1: 1, 2: 2 }, examWeight: 0.5, rounding: 'HALF_UP', controlForm: null });
+    expect(draftOf(dto({ scope: 'COLLEGE' })).inherit).toBe(true);
   });
 
-  it('формула коледжу рахує за налаштуваннями коледжу', () => {
-    expect(formulaEffective(dto({ scope: 'COLLEGE' }), 'FIVE')).toMatchObject({ preset: 'EXAM', rounding: 'FLOOR', semesterWeight: 0.6 });
-    expect(collegeEffective(dto().college, 'FIVE').creditThreshold).toBe(3);
-  });
-
-  it('requestOf шле лише поля пресета', () => {
-    const draft = { ...draftOf(dto(), 'FIVE'), preset: 'WEIGHTED' as const, weights: { [KP1]: 0.4 } };
-    expect(requestOf(draft, 3, [KP1, KP2])).toEqual({
-      version: 3,
-      useCollege: undefined,
-      preset: 'WEIGHTED',
-      rounding: 'HALF_UP',
-      weights: [
-        { columnId: KP1, weight: 0.4 },
-        { columnId: KP2, weight: 0 },
+  it('requestOf: лише ненульові ваги зваженого середнього; «як у коледжі» — inherit без контролю', () => {
+    const draft = { ...draftOf(dto()), weights: { 1: 0, 2: 2, 3: 1 } };
+    expect(requestOf(draft, 3, [1, 2, 3], null)).toEqual({
+      preset: 'KP_WEIGHTED',
+      kpWeights: [
+        { number: 2, weight: 2 },
+        { number: 3, weight: 1 },
       ],
-      semesterWeight: null,
-      examWeight: null,
-      creditThreshold: null,
+      examWeight: 0.5,
+      rounding: 'HALF_UP',
+      controlForm: null,
+      inherit: undefined,
+      version: 3,
       reason: null,
     });
-    expect(requestOf({ ...draft, preset: 'EXAM' }, 3, [KP1], 'виправлення').semesterWeight).toBe(0.5);
+    expect(requestOf({ ...draft, preset: 'KP_AVERAGE' }, 3, [1, 2]).kpWeights).toEqual([]);
+    expect(requestOf({ ...draft, inherit: true, controlForm: 'CREDIT' }, 4, [1, 2], 'Причина')).toMatchObject({ inherit: true, controlForm: null, kpWeights: [], reason: 'Причина' });
   });
 
-  it('formulaProblem: суми ваг, межі частки й порогу', () => {
-    const draft = draftOf(dto(), 'FIVE');
-    expect(formulaProblem(draft, [KP1, KP2], 'FIVE')).toBeNull();
-    expect(formulaProblem({ ...draft, preset: 'WEIGHTED', weights: { [KP1]: 0.5, [KP2]: 0.4 } }, [KP1, KP2], 'FIVE')).toBe('Ваги КП разом мають дати 1, а зараз 0,9.');
-    expect(formulaProblem({ ...draft, preset: 'WEIGHTED', weights: { [KP1]: 1.5 } }, [KP1], 'FIVE')).toBe('Вага КП — від 0 до 1.');
-    expect(formulaProblem({ ...draft, preset: 'WEIGHTED' }, [], 'FIVE')).toMatch(/немає контрольних періодів/);
-    expect(formulaProblem({ ...draft, preset: 'EXAM', semesterWeight: 0.7, examWeight: 0.7 }, [], 'FIVE')).toMatch(/разом мають дати 1/);
-    expect(formulaProblem({ ...draft, preset: 'CREDIT', creditThreshold: 13 }, [], 'TWELVE')).toBe('Поріг заліку — від 1 до 12.');
-    expect(formulaProblem({ ...draft, useCollege: true, preset: 'CREDIT', creditThreshold: 99 }, [], 'FIVE')).toBeNull();
+  it('formulaProblem: ваги в межах і хоча б одна; вага іспиту — лише з екзаменом', () => {
+    const draft = draftOf(dto());
+    expect(formulaProblem(draft, [1, 2], 'NONE')).toBeNull();
+    expect(formulaProblem({ ...draft, weights: { 1: 0, 2: 0 } }, [1, 2], 'NONE')).toBe('Для зваженого середнього вкажіть вагу хоча б одного КП.');
+    expect(formulaProblem({ ...draft, weights: { 1: 101 } }, [1, 2], 'NONE')).toMatch(/від 0 до 100/);
+    expect(formulaProblem({ ...draft, weights: { 1: 0.1234 } }, [1, 2], 'NONE')).toMatch(/трьох знаків/);
+    expect(formulaProblem(draft, [], 'NONE')).toMatch(/немає контрольних періодів/);
+    expect(formulaProblem({ ...draft, examWeight: 0 }, [1, 2], 'NONE')).toBeNull();
+    expect(formulaProblem({ ...draft, examWeight: 0 }, [1, 2], 'EXAM')).toMatch(/Вага іспиту/);
+    expect(formulaProblem({ ...draft, examWeight: 1.2 }, [1, 2], 'EXAM')).toMatch(/Вага іспиту/);
+    expect(formulaProblem({ ...draft, inherit: true, weights: {} }, [1, 2], 'EXAM')).toBeNull();
   });
 
-  it('evenWeights дають рівно 1', () => {
-    const weights = evenWeights(['a', 'b', 'c']);
-    expect(weights).toEqual({ a: 0.33, b: 0.33, c: 0.34 });
-    expect(evenWeights([])).toEqual({});
+  it('evenWeights — по 1 кожному КП', () => {
+    expect(evenWeights([1, 2, 3])).toEqual({ 1: 1, 2: 1, 3: 1 });
   });
 
-  it('sameDraft порівнює лише те, що читає пресет', () => {
-    const a = draftOf(dto(), 'FIVE');
-    expect(sameDraft(a, { ...a, creditThreshold: 4 }, [])).toBe(true);
-    expect(sameDraft({ ...a, preset: 'CREDIT' }, { ...a, preset: 'CREDIT', creditThreshold: 4 }, [])).toBe(false);
-    expect(sameDraft({ ...a, useCollege: true }, { ...a, useCollege: true, preset: 'EXAM' }, [])).toBe(true);
+  it('sameDraft: ваги важать лише для зваженого, «як у коледжі» — лише прапорець', () => {
+    const a = draftOf(dto());
+    expect(sameDraft(a, { ...a, weights: { 1: 1, 2: 2.0000000001 } }, [1, 2])).toBe(true);
+    expect(sameDraft(a, { ...a, weights: { 1: 1, 2: 3 } }, [1, 2])).toBe(false);
+    expect(sameDraft({ ...a, preset: 'KP_AVERAGE' }, { ...a, preset: 'KP_AVERAGE', weights: {} }, [1, 2])).toBe(true);
+    expect(sameDraft({ ...a, inherit: true }, { ...a, inherit: true, rounding: 'CEIL' }, [1, 2])).toBe(true);
+    expect(sameDraft(a, { ...a, controlForm: 'CREDIT' }, [1, 2])).toBe(false);
+  });
+
+  it('effectiveOf: свій контроль понад навантаженням; «як у коледжі» для своєї формули — правил не знати', () => {
+    expect(effectiveOf({ ...draftOf(dto()), controlForm: 'CREDIT' }, dto())?.control).toBe('CREDIT');
+    expect(effectiveOf(draftOf(dto()), dto())?.control).toBe('EXAM');
+    expect(effectiveOf({ ...draftOf(dto()), inherit: true }, dto())).toBeNull();
+    expect(effectiveOf(draftOf(dto({ scope: 'COLLEGE', preset: 'KP_AVERAGE' })), dto({ scope: 'COLLEGE', preset: 'KP_AVERAGE' }))?.preset).toBe('KP_AVERAGE');
+  });
+
+  it('formulaText словами', () => {
+    expect(formulaText(formulaEffective(dto()))).toBe('КП з вагами, округлення до найближчого; іспит 0,5');
+    expect(formulaText(formulaEffective(dto({ preset: 'KP_AVERAGE', control: 'CREDIT' })))).toMatch(/; залік$/);
   });
 });
 
 describe('words', () => {
   it('numberText прибирає зайві нулі', () => {
-    expect(numberText(4)).toBe('4');
     expect(numberText(4.5)).toBe('4,5');
-    expect(numberText(1 / 3)).toBe('0,33');
+    expect(numberText(4)).toBe('4');
+    expect(numberText(0.333)).toBe('0,333');
+    expect(numberText(null)).toBe('—');
   });
 
   it('debtsText відмінює', () => {
-    expect([1, 2, 5, 11, 21, 22, 25].map(debtsText)).toEqual(['1 академборг', '2 академборги', '5 академборгів', '11 академборгів', '21 академборг', '22 академборги', '25 академборгів']);
+    expect([1, 2, 5, 11, 21, 22, 112].map(debtsText)).toEqual(['1 академборг', '2 академборги', '5 академборгів', '11 академборгів', '21 академборг', '22 академборги', '112 академборгів']);
   });
 
   it('changedFinals — студенти з іншою підсумковою', () => {
-    const before = [computeFinal(formula(), sources(4, 5), S, 'FIVE')];
-    const after = [computeFinal(formula({ rounding: 'FLOOR' }), sources(4, 5), S, 'FIVE')];
-    expect([...changedFinals(before, after)]).toEqual([S]);
-    expect(changedFinals(before, before).size).toBe(0);
+    const now = computeFinal(formula(), inputs([4, 5]), S, 'FIVE');
+    expect(changedFinals([now], [computeFinal(formula({ rounding: 'FLOOR' }), inputs([4, 5]), S, 'FIVE')])).toEqual(new Set([S]));
+    expect(changedFinals([now], [now]).size).toBe(0);
   });
 
   it('чек-лист: блокер першим', () => {
-    const item = (severity: FinalsCheckDto['severity']): FinalsCheckDto => ({ code: severity, severity, count: 1, detail: '', studentIds: [] });
-    const sorted = sortChecklist([item('OK'), item('INFO'), item('BLOCKER'), item('WARNING')]);
-    expect(sorted.map((i) => i.severity)).toEqual(['BLOCKER', 'WARNING', 'INFO', 'OK']);
+    const item = (code: string, severity: FinalsCheckDto['severity']): FinalsCheckDto => ({ code, severity, count: 1, detail: code, studentIds: [], columnIds: [] });
+    const sorted = sortChecklist([item('UNFILLED_PAIRS', 'WARNING'), item('FINALS_MISSING', 'BLOCKER')]);
+    expect(sorted.map((i) => i.code)).toEqual(['FINALS_MISSING', 'UNFILLED_PAIRS']);
     expect(checklistBlocked(sorted)).toBe(true);
-    expect(checklistBlocked([item('WARNING')])).toBe(false);
+    expect(checklistBlocked([item('DEBTS', 'WARNING')])).toBe(false);
   });
 });
 

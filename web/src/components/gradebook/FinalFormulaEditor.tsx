@@ -1,68 +1,69 @@
 import { Lock } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 import { isApiError } from '@/api/errors';
-import { useSaveFinalFormula, type FinalPreset, type FinalRounding, type FinalsDto } from '@/api/finals';
-import type { GradebookStudentDto, Uuid } from '@/api/types';
-import { Button, Checkbox, Field, Input, NumberInput, notify, RadioGroup, SegmentedControl } from '@/components/ui';
+import { useSaveFinalFormula, type FinalControl, type FinalPreset, type FinalRounding, type FinalsDto } from '@/api/finals';
+import type { GradebookDto, Uuid } from '@/api/types';
+import { Button, Checkbox, Field, Input, notify, NumberInput, RadioGroup, SegmentedControl, Select } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import {
   changedFinals,
-  collegeEffective,
-  computeFinal,
+  CONTROL_LABEL,
+  DEFAULT_EXAM_WEIGHT,
   draftOf,
   effectiveOf,
   evenWeights,
   explanationText,
   FINAL_ROUNDING_LABEL,
+  finalInputs,
   finalText,
+  formulaEffective,
   formulaProblem,
+  formulaText,
+  KP_WEIGHT_MAX,
   numberText,
   PRESET_HINT,
   PRESET_LABEL,
+  previewFinal,
   requestOf,
   sameDraft,
   type FinalFormulaDraft,
 } from './finals';
-import { GRADE_SCALES } from './grid-model';
 
-const PRESETS: readonly FinalPreset[] = ['KP_AVERAGE', 'WEIGHTED', 'EXAM', 'CREDIT'];
+const PRESETS: readonly FinalPreset[] = ['KP_AVERAGE', 'KP_WEIGHTED', 'GRADES_AVERAGE'];
 const ROUNDINGS: readonly FinalRounding[] = ['HALF_UP', 'FLOOR', 'CEIL'];
+const CONTROLS: readonly FinalControl[] = ['EXAM', 'CREDIT', 'NONE'];
+/** Вибір контролю «як у навантаженні» (controlForm null). */
+const FROM_LOAD = 'LOAD';
 /** Скільки змінених студентів показати одразу (решта — «і ще N»). */
 const PREVIEW_ROWS = 6;
 
 export interface FinalFormulaEditorProps {
+  gradebookId: Uuid;
   finals: FinalsDto;
-  /** Студенти журналу (імена для попереднього перегляду). */
-  students: readonly GradebookStudentDto[];
+  /** Журнал за весь семестр: з нього перегляд бере КП, іспит, середній бал, імена й роль. */
+  book: GradebookDto;
 }
 
-/** «Середнє КП, округлення до найближчого» — формула коледжу одним реченням. */
-function collegeText(finals: FinalsDto): string {
-  const college = finals.formula.college;
-  const effective = collegeEffective(college, finals.scale);
-  if (effective.preset === 'CREDIT') return `${PRESET_LABEL.CREDIT.toLowerCase()}, поріг ${numberText(effective.creditThreshold)}`;
-  const base = PRESET_LABEL[effective.preset];
-  const shares = effective.preset === 'EXAM' ? ` (${numberText(effective.semesterWeight)} + ${numberText(effective.examWeight)})` : '';
-  return `${base.charAt(0).toLowerCase()}${base.slice(1)}${shares}, округлення ${FINAL_ROUNDING_LABEL[effective.rounding].toLowerCase()}`;
-}
+/** «Середнє КП» → «середнє КП»: абревіатури лишаються великими. */
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
-/** «зміниться в 3 студентів» — з відмінком. */
+/** «Зміниться в 3 студентів» — з відмінком. */
 function changedText(count: number): string {
-  const tail = count % 100;
-  const last = count % 10;
-  const word = last === 1 && tail !== 11 ? 'студента' : 'студентів';
+  const word = count % 10 === 1 && count % 100 !== 11 ? 'студента' : 'студентів';
   return `Зміниться в ${count} ${word}`;
 }
 
 /**
- * Формула підсумкової журналу (J-03, DEC-24): пресет, ваги КП чи частки екзамену, поріг заліку, округлення або
- * «як у коледжі». Нижче — що зміниться: студенти з іншою підсумковою і новий розрахунок словами, ще до збереження.
- * Зберігається з версією; 409 — формулу щойно змінили, показуємо нову.
+ * Формула підсумкової журналу (J-03, DEC-24): семестрова частина (КП порівну, КП з вагами, середній бал),
+ * підсумковий контроль (з навантаження чи свій; з екзаменом — вага іспиту), округлення або «як у коледжі».
+ * Нижче — що зміниться: студенти з іншою підсумковою і новий розрахунок словами, ще до збереження. Зберігається з
+ * версією журналу; 409 — журнал щойно змінився, показуємо нову формулу.
  */
-export function FinalFormulaEditor({ finals, students }: FinalFormulaEditorProps) {
-  const formula = finals.formula;
-  const save = useSaveFinalFormula(finals.gradebookId);
-  const saved = useMemo(() => draftOf(formula, finals.scale), [formula, finals.scale]);
+export function FinalFormulaEditor({ gradebookId, finals, book }: FinalFormulaEditorProps) {
+  const formula = finals.state.formula;
+  const scale = finals.state.scale;
+  const save = useSaveFinalFormula(gradebookId);
+  const saved = useMemo(() => draftOf(formula), [formula]);
   const [draft, setDraft] = useState<FinalFormulaDraft>(saved);
   // нова версія на сервері (збережено, змінили в іншій вкладці, 409) — чернетка стає тим, що там тепер
   const [version, setVersion] = useState(formula.version);
@@ -73,41 +74,43 @@ export function FinalFormulaEditor({ finals, students }: FinalFormulaEditorProps
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const formId = useId();
-  const kpSources = finals.sources.filter((s) => s.kind === 'CONTROL_PERIOD');
-  const kpIds = kpSources.map((s) => s.columnId);
-  const hasExam = finals.sources.some((s) => s.kind === 'EXAM');
-  const range = GRADE_SCALES[finals.scale];
-  const editable = formula.editable;
-  const problem = formulaProblem(draft, kpIds, finals.scale);
-  const unchanged = sameDraft(draft, saved, kpIds);
-  const needsReason = formula.writeNeedsReason;
+  const inputs = useMemo(() => finalInputs(book), [book]);
+  const kpNumbers = inputs.kps.map((kp) => kp.number);
+  const role = book.gradebook.role;
+  const closed = finals.state.closed;
+  const editable = (role === 'OWNER' || role === 'ADMIN') && !closed;
+  const needsReason = book.writeNeedsReason;
+  const loadControl = formula.loadControl ?? 'NONE';
+  const control = draft.inherit ? loadControl : (draft.controlForm ?? loadControl);
+  const problem = formulaProblem(draft, kpNumbers, control);
+  const unchanged = sameDraft(draft, saved, kpNumbers);
+  const effective = problem ? null : effectiveOf(draft, formula);
 
-  const effective = effectiveOf(draft, formula.college, finals.scale);
-  // компілятор React мемоізує сам: тут лише розрахунок для попереднього перегляду
-  const preview = problem ? null : finals.students.map((s) => computeFinal(effective, finals.sources, s.studentId, finals.scale));
-  const changed = preview ? changedFinals(finals.students, preview) : new Set<Uuid>();
-  const names = new Map(students.map((row) => [row.student.id, row.student.shortName]));
-  const before = new Map(finals.students.map((s) => [s.studentId, s]));
+  const preview = effective ? finals.finals.map((current) => previewFinal(effective, inputs, current, scale)) : null;
+  const changed = preview ? changedFinals(finals.finals, preview) : new Set<Uuid>();
+  const names = new Map(finals.students.map((s) => [s.id, s.shortName]));
+  const before = new Map(finals.finals.map((s) => [s.studentId, s]));
   const changedRows = preview ? preview.filter((s) => changed.has(s.studentId)) : [];
-  const sample = preview?.find((s) => s.status === 'COMPUTED');
+  const sample = (preview ?? finals.finals).find((s) => s.status === 'COMPUTED' && s.terms.length > 1) ?? (preview ?? finals.finals).find((s) => s.status === 'COMPUTED');
+  const weightTotal = kpNumbers.reduce((sum, n) => sum + (draft.weights[n] ?? 0), 0);
 
   const patch = (next: Partial<FinalFormulaDraft>) => {
     setError(null);
     setDraft((current) => ({ ...current, ...next }));
   };
   const pickPreset = (preset: FinalPreset) =>
-    patch(preset === 'WEIGHTED' && kpIds.every((id) => (draft.weights[id] ?? 0) === 0) ? { preset, weights: evenWeights(kpIds) } : { preset });
+    patch(preset === 'KP_WEIGHTED' && kpNumbers.every((n) => (draft.weights[n] ?? 0) === 0) ? { preset, weights: evenWeights(kpNumbers) } : { preset });
 
   const submit = async () => {
     if (problem || unchanged || (needsReason && !reason.trim())) return;
     setError(null);
     try {
-      await save.mutateAsync(requestOf(draft, formula.version, kpIds, needsReason ? reason.trim() : null));
+      await save.mutateAsync(requestOf(draft, formula.version, kpNumbers, needsReason ? reason.trim() : null));
       notify.success(changed.size > 0 ? `Формулу збережено. ${changedText(changed.size).replace('Зміниться', 'Змінилась підсумкова')}.` : 'Формулу збережено');
       setReason('');
     } catch (failure) {
       if (isApiError(failure) && failure.isStaleData) {
-        setError('Формулу щойно змінив хтось інший: нижче вже нова. Перевірте її й збережіть свою ще раз, якщо треба.');
+        setError('Журнал щойно змінив хтось інший: нижче вже нова формула. Перевірте її й збережіть свою ще раз, якщо треба.');
       } else if (isApiError(failure) && (failure.status === 400 || failure.status === 409)) {
         setError(Object.values(failure.fieldErrors())[0] ?? failure.message);
       } else {
@@ -130,7 +133,7 @@ export function FinalFormulaEditor({ finals, students }: FinalFormulaEditorProps
         if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.closest('[data-formula-fields]')) event.preventDefault();
       }}
     >
-      {finals.closed ? (
+      {closed ? (
         <p className="flex items-start gap-2 text-caption text-secondary">
           <Lock aria-hidden="true" className="mt-px size-4 shrink-0" />
           Відомість закрито: формулу вже не змінити. Відкрити відомість знову може адміністратор.
@@ -141,127 +144,125 @@ export function FinalFormulaEditor({ finals, students }: FinalFormulaEditorProps
 
       <fieldset disabled={!editable} data-formula-fields className="flex flex-col gap-5">
         <Checkbox
-          checked={draft.useCollege}
-          onCheckedChange={(checked) => patch({ useCollege: checked === true })}
+          checked={draft.inherit}
+          onCheckedChange={(checked) => patch({ inherit: checked === true })}
           label="Як у коледжі"
-          description={`Типова формула коледжу: ${collegeText(finals)}. Зміниться в коледжі — зміниться й тут.`}
+          description={
+            formula.scope === 'COLLEGE'
+              ? `Типова формула коледжу: ${lowerFirst(formulaText(formulaEffective(formula)))}. Зміниться в коледжі — зміниться й тут.`
+              : 'Журнал рахуватиме за типовою формулою коледжу й змінюватиметься разом з нею.'
+          }
         />
 
-        {!draft.useCollege ? (
+        {!draft.inherit ? (
           <>
             <RadioGroup<FinalPreset>
-              legend="Як рахувати"
+              legend="Семестрова оцінка"
               value={draft.preset}
               onValueChange={pickPreset}
               options={PRESETS.map((preset) => ({ value: preset, label: PRESET_LABEL[preset], description: PRESET_HINT[preset] }))}
             />
 
-            {draft.preset === 'WEIGHTED' ? (
+            {draft.preset === 'KP_WEIGHTED' ? (
               <fieldset className="flex flex-col gap-3">
                 <legend className="mb-1 text-ui font-[650] text-primary">Ваги КП</legend>
-                {kpSources.length === 0 ? (
-                  <p className="text-caption text-secondary">У журналі ще немає контрольних періодів.</p>
+                {inputs.kps.length === 0 ? (
+                  <p className="text-caption text-secondary">У журналі ще немає контрольних періодів: підсумкова братиме середній бал.</p>
                 ) : (
-                  <div className="flex flex-wrap items-end gap-3">
-                    {kpSources.map((source) => (
-                      <Field key={source.columnId} label={source.label} className="w-32">
-                        <NumberInput
-                          value={draft.weights[source.columnId] ?? 0}
-                          onValueChange={(value) => patch({ weights: { ...draft.weights, [source.columnId]: value ?? 0 } })}
-                          min={0}
-                          max={1}
-                          step={0.05}
-                          precision={2}
-                          decrementLabel={`Зменшити вагу ${source.label}`}
-                          incrementLabel={`Збільшити вагу ${source.label}`}
-                        />
-                      </Field>
-                    ))}
-                    <Button type="button" variant="ghost" size="sm" onClick={() => patch({ weights: evenWeights(kpIds) })}>
-                      Порівну
-                    </Button>
-                  </div>
+                  <>
+                    <div className="flex flex-wrap items-end gap-3">
+                      {inputs.kps.map((kp) => {
+                        const weight = draft.weights[kp.number] ?? 0;
+                        const share = weightTotal > 0 && weight > 0 ? Math.round((weight / weightTotal) * 100) : 0;
+                        return (
+                          <Field key={kp.number} label={`КП${kp.number}`} hint={`${share}% підсумкової`} className="w-36">
+                            <NumberInput
+                              value={weight}
+                              onValueChange={(value) => patch({ weights: { ...draft.weights, [kp.number]: value ?? 0 } })}
+                              min={0}
+                              max={KP_WEIGHT_MAX}
+                              step={0.5}
+                              precision={3}
+                              decrementLabel={`Зменшити вагу КП${kp.number}`}
+                              incrementLabel={`Збільшити вагу КП${kp.number}`}
+                            />
+                          </Field>
+                        );
+                      })}
+                      <Button type="button" variant="ghost" size="sm" className="mb-6" onClick={() => patch({ weights: evenWeights(kpNumbers) })}>
+                        Порівну
+                      </Button>
+                    </div>
+                    <p className="text-caption text-secondary">Ваги відносні: 1 і 2 — це третина й дві третини. КП з вагою 0 не рахується.</p>
+                  </>
                 )}
               </fieldset>
             ) : null}
 
-            {draft.preset === 'EXAM' ? (
-              <fieldset className="flex flex-col gap-3">
-                <legend className="mb-1 text-ui font-[650] text-primary">Частки</legend>
-                <div className="flex flex-wrap gap-3">
-                  <Field label="Семестр (середнє КП)" className="w-44">
-                    <NumberInput
-                      value={draft.semesterWeight}
-                      onValueChange={(value) => patch({ semesterWeight: value ?? 0, examWeight: value === null ? draft.examWeight : Math.round((1 - value) * 100) / 100 })}
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      precision={2}
-                    />
-                  </Field>
-                  <Field label="Екзамен" className="w-44">
-                    <NumberInput
-                      value={draft.examWeight}
-                      onValueChange={(value) => patch({ examWeight: value ?? 0, semesterWeight: value === null ? draft.semesterWeight : Math.round((1 - value) * 100) / 100 })}
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      precision={2}
-                    />
-                  </Field>
-                </div>
-                {!hasExam ? (
-                  <p className="text-caption text-change">
-                    У журналі ще немає стовпця екзамену: додайте його в журналі («Ще дії» → «Додати стовпець» → «Екзамен»), інакше відомість не закрити.
-                  </p>
-                ) : null}
-              </fieldset>
-            ) : null}
-
-            {draft.preset === 'CREDIT' ? (
-              <Field label="Поріг «зар»" hint={`Середнє КП від цього числа — «зар». Шкала журналу ${range.min}–${range.max}.`} className="max-w-56">
-                <NumberInput
-                  value={draft.creditThreshold}
-                  onValueChange={(value) => patch({ creditThreshold: value ?? range.min })}
-                  min={range.min}
-                  max={range.max}
-                  step={finals.scale === 'HUNDRED' ? 1 : 0.5}
-                  precision={1}
+            <div className="flex flex-col gap-3">
+              <Field label="Підсумковий контроль" className="max-w-sm">
+                <Select
+                  value={draft.controlForm ?? FROM_LOAD}
+                  onValueChange={(value) => patch({ controlForm: value === FROM_LOAD ? null : value })}
+                  options={[
+                    { value: FROM_LOAD, label: `Як у навантаженні: ${lowerFirst(CONTROL_LABEL[loadControl])}` },
+                    ...CONTROLS.map((value) => ({ value, label: CONTROL_LABEL[value] })),
+                  ]}
                 />
               </Field>
-            ) : (
-              <div className="flex flex-col gap-2">
-                <span id={`${formId}-rounding`} className="text-ui font-[650] text-primary">
-                  Округлення
-                </span>
-                <SegmentedControl<FinalRounding>
-                  aria-label="Округлення"
-                  size="sm"
-                  value={draft.rounding}
-                  onValueChange={(rounding) => patch({ rounding })}
-                  options={ROUNDINGS.map((rounding) => ({ value: rounding, label: FINAL_ROUNDING_LABEL[rounding] }))}
-                />
-              </div>
-            )}
+              {control === 'EXAM' ? (
+                <>
+                  <Field label="Вага іспиту" hint={`Семестрова оцінка — решта: ${numberText(Math.max(0, 1 - draft.examWeight))}.`} className="w-44">
+                    <NumberInput
+                      value={draft.examWeight}
+                      onValueChange={(value) => patch({ examWeight: value ?? DEFAULT_EXAM_WEIGHT })}
+                      min={0.05}
+                      max={1}
+                      step={0.05}
+                      precision={3}
+                    />
+                  </Field>
+                  {inputs.examColumnId === null ? (
+                    <p className="text-caption text-change">
+                      У журналі ще немає стовпця екзамену: додайте його в журналі («Ще дії» → «Додати стовпець» → «Екзамен»), інакше підсумкової не буде й
+                      відомість не закрити.
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <span className="text-ui font-[650] text-primary">Округлення</span>
+              <SegmentedControl<FinalRounding>
+                aria-label="Округлення"
+                size="sm"
+                value={draft.rounding}
+                onValueChange={(rounding) => patch({ rounding })}
+                options={ROUNDINGS.map((rounding) => ({ value: rounding, label: FINAL_ROUNDING_LABEL[rounding] }))}
+              />
+            </div>
           </>
         ) : null}
       </fieldset>
 
-      <section aria-labelledby={`${formId}-preview`} className="flex flex-col gap-3 rounded-panel border border-default bg-sunken p-4" aria-live="polite">
+      <section aria-labelledby={`${formId}-preview`} aria-live="polite" className="flex flex-col gap-3 rounded-panel border border-default bg-sunken p-4">
         <h3 id={`${formId}-preview`} className="text-ui font-[650] text-primary">
-          {problem ? 'Що зміниться' : unchanged ? 'Так рахується зараз' : changed.size > 0 ? changedText(changed.size) : 'Підсумкові не зміняться'}
+          {problem || !preview ? 'Що зміниться' : unchanged ? 'Так рахується зараз' : changed.size > 0 ? changedText(changed.size) : 'Підсумкові не зміняться'}
         </h3>
         {problem ? (
           <p role="alert" className="text-caption text-danger">
             {problem}
           </p>
+        ) : !preview ? (
+          <p className="text-caption text-secondary">Формулу коледжу покажемо, щойно збережете: тоді й буде видно нові підсумкові.</p>
         ) : unchanged || changedRows.length === 0 ? (
           sample ? (
             <p className="text-caption text-secondary">
-              Наприклад, {names.get(sample.studentId) ?? 'студент'}: <span className="figures text-primary">{explanationText(sample, effective.preset === 'CREDIT' ? effective.creditThreshold : undefined)}</span>
+              Наприклад, {names.get(sample.studentId) ?? 'студент'}: <span className="figures text-primary">{explanationText(sample)}</span>
             </p>
           ) : (
-            <p className="text-caption text-secondary">Поки немає студента з усіма КП: розрахунок зʼявиться, щойно будуть оцінки.</p>
+            <p className="text-caption text-secondary">Поки немає студента з усіма частинами формули: розрахунок зʼявиться, щойно будуть оцінки.</p>
           )
         ) : (
           <ul aria-label="Студенти, у яких зміниться підсумкова" className="flex flex-col divide-y divide-separator">
@@ -275,10 +276,10 @@ export function FinalFormulaEditor({ finals, students }: FinalFormulaEditorProps
                       →
                     </span>
                     <span className="sr-only"> стане </span>
-                    <span className={cn('font-[750]', next.debt ? 'text-danger' : 'text-primary')}>{finalText(next)}</span>
+                    <span className={cn('font-[750]', next.passed === false ? 'text-danger' : 'text-primary')}>{finalText(next)}</span>
                   </span>
                 </span>
-                <span className="text-caption text-secondary figures">{explanationText(next, effective.preset === 'CREDIT' ? effective.creditThreshold : undefined)}</span>
+                <span className="text-caption text-secondary figures">{explanationText(next)}</span>
               </li>
             ))}
             {changedRows.length > PREVIEW_ROWS ? <li className="py-2 text-caption text-secondary">І ще {changedRows.length - PREVIEW_ROWS}.</li> : null}

@@ -838,8 +838,11 @@ function detail(gradebook: StoredGradebook, role: GradebookRole, viewer: MockGra
   const counts = new Map<Uuid, number>();
   for (const entry of entries) counts.set(entry.columnId, (counts.get(entry.columnId) ?? 0) + 1);
   const studentIds = new Set(groupMembers(gradebook.group.id, ACTIVE_SEMESTER.startsOn, ACTIVE_SEMESTER.endsOn).map((m) => m.student.id));
+  const closed = isGradebookClosed(gradebook.id);
   const columnDtos: GradebookColumnDto[] = columns.map((column) => {
-    const reason = readOnlyReason(column, role, viewer, now, own);
+    const base = readOnlyReason(column, role, viewer, now, own);
+    // закрита відомість (3-1a, `CellRules`): після ролі читача — замок на кожній клітинці
+    const reason = base === 'READ_ONLY_ROLE' || !closed ? base : 'FINALS_LOCKED';
     return { ...column, writable: reason === null, readOnlyReason: reason, entryCount: counts.get(column.id) ?? 0 };
   });
   const students = gradebookStudents(gradebook);
@@ -984,57 +987,30 @@ function derivedOf(gradebook: StoredGradebook, columns: readonly GradebookColumn
 /** Те, що мок підсумкових бере з журналу: роль читача, студенти, значення КП і екзамену, пари попереду. */
 export interface MockFinalsInput {
   gradebookId: Uuid;
-  semesterId: Uuid;
   scale: GradeScale;
   role: GradebookRole;
   actor: string;
   revision: number;
-  studentIds: Uuid[];
-  /** КП журналу за номером: значення — як у сітці (розрахунок чи своє), «на» — позначка в клітинці КП. */
-  controlPeriods: Array<{ columnId: Uuid; label: string; values: Array<{ studentId: Uuid; value: number | null; notCertified: boolean }> }>;
-  exam: { columnId: Uuid; label: string; values: Array<{ studentId: Uuid; value: number | null }> } | null;
-  /** Пар, що ще попереду в семестрі (чек-лист: рано закривати). */
-  pairsAhead: number;
-  semesterEndsOn: IsoDate;
+  /** Журнал за весь семестр, як його читає власник: з нього підсумкові беруть КП, іспит і середній бал. */
+  book: GradebookDto;
+  /** Пари за розкладом (не скасовані): дата й чи вже почалася — для чек-листа закриття. */
+  lessons: Array<{ columnId: Uuid; started: boolean }>;
 }
 
 export function mockFinalsInput(id: Uuid): MockFinalsInput {
   const { gradebook, role, viewer } = access(id);
-  const studentIds = gradebookStudents(gradebook).map((row) => row.student.id);
   const now = mockNow();
-  const controlPeriods = [...gradebook.controlPeriods.entries()]
-    .filter(([columnId]) => gradebook.columns.has(columnId))
-    .sort(([, a], [, b]) => a.number - b.number)
-    .map(([columnId, kp]) => ({
-      columnId,
-      label: kp.title,
-      values: studentIds.map((studentId) => {
-        const { entry, result } = studentControlPeriod(gradebook, columnId, kp, studentId);
-        const notCertified = entry?.markId === MARK_NOT_CERTIFIED_ID && entry.grade === null;
-        return { studentId, value: notCertified ? null : result.value, notCertified };
-      }),
-    }));
-  const examColumn = [...gradebook.columns.values()].find((c) => c.kind === 'EXAM' && c.state !== 'HIDDEN') ?? null;
-  const exam = examColumn
-    ? {
-        columnId: examColumn.id,
-        label: examColumn.shortTitle ?? examColumn.title ?? 'Екзамен',
-        values: studentIds.map((studentId) => ({ studentId, value: gradebook.entries.get(key(examColumn.id, studentId))?.grade ?? null })),
-      }
-    : null;
-  const pairsAhead = [...gradebook.columns.values()].filter((c) => c.kind === 'LESSON' && c.state === 'ACTIVE' && !pairStarted(c, now)).length;
+  const lessons = [...gradebook.columns.values()]
+    .filter((c) => c.kind === 'LESSON' && c.state === 'ACTIVE')
+    .map((c) => ({ columnId: c.id, started: pairStarted(c, now) }));
   return {
     gradebookId: gradebook.id,
-    semesterId: gradebook.semesterId,
     scale: gradebook.gradeScale,
     role,
     actor: actorOf(viewer),
     revision: gradebook.revision,
-    studentIds,
-    controlPeriods,
-    exam,
-    pairsAhead,
-    semesterEndsOn: ACTIVE_SEMESTER.endsOn,
+    book: detail(gradebook, role, viewer),
+    lessons,
   };
 }
 
@@ -1505,6 +1481,7 @@ function batchWarnings(ops: readonly GradebookEntryOp[], results: readonly Grade
       studentId: op.studentId,
       code: 'STUDENT_ON_LEAVE',
       detail: 'Студент зараз в академвідпустці: перевірте, чи оцінка за цю дату.',
+      suggestion: null,
     }));
 }
 
@@ -1630,7 +1607,7 @@ function requireOpen(gradebook: StoredGradebook): void {
     slug: 'conflict',
     code: 'FINALS_LOCKED',
     title: 'Відомість закрито',
-    detail: 'Відомість закрито: зміни не збережено. Відкрити її знову може адміністратор.',
+    detail: 'Відомість закрито: змінити оцінки можна лише після того, як адміністратор її відкриє.',
   });
 }
 

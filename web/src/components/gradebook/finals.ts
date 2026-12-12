@@ -3,46 +3,60 @@
  * словами («5 = КП1 4 ×0,5 + КП2 5 ×0,5 = 4,5 → 5»), перевірка формули перед збереженням і підказка аномалій під
  * час набору (55 у 5-бальному журналі — мабуть, 5).
  *
- * Правда — у core (`WeightedAverageCalculator`, lane 3-1a): сітка показує його `FinalStudentDto`. Тут — те саме
- * правило, щоб редактор формули показав нові підсумкові ще до збереження.
+ * Правда — у core (`FinalCalculator` і `WeightedAverageCalculator`, lane 3-1a): сітка показує його `FinalValueDto`.
+ * Тут — ті самі правила, щоб редактор формули показав нові підсумкові ще до збереження:
+ * 1. семестрова частина за пресетом: КП порівну, КП з вагами за номером (КП без ваги — поза формулою) чи середній
+ *    бал рядка; немає КП (чи жодного з вагою) — середній бал, і пояснення це каже; «на» в клітинці КП — 0 з вагою;
+ * 2. з контролем EXAM семестр важить `1 − examWeight`, іспит — `examWeight`;
+ * 3. зважене середнє округлюється раз до цілої й тримається в шкалі; бракує частини — `INCOMPLETE`;
+ * 4. ручна з причиною, перескладання й «на» в стовпці підсумкової — понад формулою (їх перегляд не змінює);
+ * 5. задовільно — вище за межу незадовільних шкали; залік — «зар»/«нз».
  */
 import type {
-  FinalCollegeFormulaDto,
-  FinalCredit,
+  FinalControl,
   FinalFormulaDto,
   FinalFormulaRequest,
   FinalPreset,
   FinalRounding,
   FinalsCheckDto,
-  FinalSourceDto,
-  FinalStudentDto,
   FinalTermDto,
-  FinalWeightDto,
+  FinalTermNote,
+  FinalValueDto,
 } from '@/api/finals';
-import type { GradeScale, Uuid } from '@/api/types';
-import { GRADE_SCALES, UNSATISFACTORY_MAX } from './grid-model';
+import type { GradebookDto, GradeScale, Uuid } from '@/api/types';
+import { GRADE_SCALES, rowSummary, UNSATISFACTORY_MAX } from './grid-model';
+
+/**
+ * Ключ клітинки (як `entryKey` з api/gradebook). Свій, бо модуль читає й мок (handlers/finals.ts), а api/gradebook тягне
+ * клієнт API з налаштуваннями входу, яких немає в тестах без DOM.
+ */
+const entryKey = (columnId: Uuid, studentId: Uuid): string => `${columnId}:${studentId}`;
 
 /** Похибка дробів з плаваючою комою: 4,4999999 — це 4,5 (core рахує BigDecimal). */
 const EPSILON = 1e-9;
 
-/** Типові частки пресета EXAM (DEC-24). */
-export const DEFAULT_EXAM_WEIGHTS = { semester: 0.5, exam: 0.5 } as const;
-
-/** Типовий поріг «зар» у шкалі: «задовільно» і вище (3 з 5, 4 з 12, 60 зі 100). */
-export const defaultCreditThreshold = (scale: GradeScale): number => UNSATISFACTORY_MAX[scale] + 1;
+/** Типова вага іспиту (DEC-24): 0,5 семестр + 0,5 іспит. */
+export const DEFAULT_EXAM_WEIGHT = 0.5;
+/** Найбільша відносна вага КП і знаків після коми (як `FinalFormulaService` у core). */
+export const KP_WEIGHT_MAX = 100;
+const DECIMALS_MAX = 3;
 
 export const PRESET_LABEL: Readonly<Record<FinalPreset, string>> = {
   KP_AVERAGE: 'Середнє КП',
-  WEIGHTED: 'КП з вагами',
-  EXAM: 'Семестр і екзамен',
-  CREDIT: 'Залік',
+  KP_WEIGHTED: 'КП з вагами',
+  GRADES_AVERAGE: 'Середній бал',
 };
 
 export const PRESET_HINT: Readonly<Record<FinalPreset, string>> = {
   KP_AVERAGE: 'Усі контрольні періоди важать однаково.',
-  WEIGHTED: 'Кожному КП — своя вага, разом 1.',
-  EXAM: 'Середнє КП і оцінка за екзамен, кожне зі своєю часткою.',
-  CREDIT: 'Середнє КП не нижче порогу — «зар», інакше «нз».',
+  KP_WEIGHTED: 'Кожному КП — своя вага; КП без ваги не рахується.',
+  GRADES_AVERAGE: 'Середній бал усіх оцінок семестру, без КП.',
+};
+
+export const CONTROL_LABEL: Readonly<Record<FinalControl, string>> = {
+  EXAM: 'Екзамен',
+  CREDIT: 'Залік',
+  NONE: 'Без підсумкового контролю',
 };
 
 export const FINAL_ROUNDING_LABEL: Readonly<Record<FinalRounding, string>> = {
@@ -51,110 +65,221 @@ export const FINAL_ROUNDING_LABEL: Readonly<Record<FinalRounding, string>> = {
   CEIL: 'Угору',
 };
 
-export const CREDIT_TEXT: Readonly<Record<FinalCredit, string>> = { PASSED: 'зар', FAILED: 'нз' };
+// ───────────────────────── Формула ─────────────────────────
 
-/** Формула, як її редагують (без службових полів). */
+/** Формула, як її редагують: `inherit` — як у коледжі; ваги КП — за номером КП. */
 export interface FinalFormulaDraft {
-  useCollege: boolean;
+  inherit: boolean;
   preset: FinalPreset;
-  rounding: FinalRounding;
-  /** Ваги КП за id стовпця (лише WEIGHTED). */
-  weights: Readonly<Record<Uuid, number>>;
-  semesterWeight: number;
+  weights: Readonly<Record<number, number>>;
   examWeight: number;
-  creditThreshold: number;
+  rounding: FinalRounding;
+  /** Контроль, заданий у формулі журналу; null — з навантаження. */
+  controlForm: FinalControl | null;
 }
 
-export function draftOf(formula: FinalFormulaDto, scale: GradeScale): FinalFormulaDraft {
+export function draftOf(formula: FinalFormulaDto): FinalFormulaDraft {
   return {
-    useCollege: formula.scope === 'COLLEGE',
+    inherit: formula.scope === 'COLLEGE',
     preset: formula.preset,
+    weights: Object.fromEntries(formula.kpWeights.map((w) => [w.number, w.weight])),
+    examWeight: formula.examWeight,
     rounding: formula.rounding,
-    weights: Object.fromEntries(formula.weights.map((w) => [w.columnId, w.weight])),
-    semesterWeight: formula.semesterWeight ?? DEFAULT_EXAM_WEIGHTS.semester,
-    examWeight: formula.examWeight ?? DEFAULT_EXAM_WEIGHTS.exam,
-    creditThreshold: formula.creditThreshold ?? defaultCreditThreshold(scale),
+    controlForm: formula.controlForm,
   };
 }
 
-/** Тіло PUT …/final-formula з чернетки: поля, що пресет не читає, — null чи порожні. */
-export function requestOf(draft: FinalFormulaDraft, version: number, kpColumns: readonly Uuid[], reason: string | null = null): FinalFormulaRequest {
-  const weights: FinalWeightDto[] = draft.preset === 'WEIGHTED' ? kpColumns.map((columnId) => ({ columnId, weight: draft.weights[columnId] ?? 0 })) : [];
+/** Тіло PUT …/final-formula: ваги — лише KP_WEIGHTED і лише ненульові (КП без ваги поза формулою). */
+export function requestOf(draft: FinalFormulaDraft, version: number, kpNumbers: readonly number[], reason: string | null = null): FinalFormulaRequest {
   return {
-    version,
-    useCollege: draft.useCollege || undefined,
     preset: draft.preset,
+    kpWeights:
+      draft.preset === 'KP_WEIGHTED' && !draft.inherit
+        ? kpNumbers.filter((n) => (draft.weights[n] ?? 0) > 0).map((number) => ({ number, weight: draft.weights[number] as number }))
+        : [],
+    examWeight: draft.examWeight,
     rounding: draft.rounding,
-    weights,
-    semesterWeight: draft.preset === 'EXAM' ? draft.semesterWeight : null,
-    examWeight: draft.preset === 'EXAM' ? draft.examWeight : null,
-    creditThreshold: draft.preset === 'CREDIT' ? draft.creditThreshold : null,
+    controlForm: draft.inherit ? null : draft.controlForm,
+    inherit: draft.inherit || undefined,
+    version,
     reason,
   };
 }
 
+const same = (a: number, b: number) => Math.abs(a - b) < EPSILON;
+
 /** Однакові формули (кнопка «Зберегти» — лише коли є що зберегти). */
-export function sameDraft(a: FinalFormulaDraft, b: FinalFormulaDraft, kpColumns: readonly Uuid[]): boolean {
-  if (a.useCollege !== b.useCollege) return false;
-  if (a.useCollege) return true;
-  if (a.preset !== b.preset || a.rounding !== b.rounding) return false;
-  if (a.preset === 'WEIGHTED') return kpColumns.every((id) => Math.abs((a.weights[id] ?? 0) - (b.weights[id] ?? 0)) < EPSILON);
-  if (a.preset === 'EXAM') return Math.abs(a.semesterWeight - b.semesterWeight) < EPSILON && Math.abs(a.examWeight - b.examWeight) < EPSILON;
-  if (a.preset === 'CREDIT') return Math.abs(a.creditThreshold - b.creditThreshold) < EPSILON;
-  return true;
+export function sameDraft(a: FinalFormulaDraft, b: FinalFormulaDraft, kpNumbers: readonly number[]): boolean {
+  if (a.inherit !== b.inherit) return false;
+  if (a.inherit) return true;
+  if (a.preset !== b.preset || a.rounding !== b.rounding || a.controlForm !== b.controlForm || !same(a.examWeight, b.examWeight)) return false;
+  return a.preset !== 'KP_WEIGHTED' || kpNumbers.every((n) => same(a.weights[n] ?? 0, b.weights[n] ?? 0));
 }
 
-/** Рівні ваги КП, що разом дають 1 (останній добирає залишок): 0,33 + 0,33 + 0,34. */
-export function evenWeights(kpColumns: readonly Uuid[]): Record<Uuid, number> {
-  const n = kpColumns.length;
-  if (n === 0) return {};
-  const share = Math.floor(100 / n) / 100;
-  return Object.fromEntries(kpColumns.map((id, index) => [id, index === n - 1 ? round2(1 - share * (n - 1)) : share]));
-}
+/** Рівні ваги КП: по 1 кожному (ваги відносні, core їх нормує). */
+export const evenWeights = (kpNumbers: readonly number[]): Record<number, number> => Object.fromEntries(kpNumbers.map((n) => [n, 1]));
 
-const round2 = (value: number) => Math.round((value + (value >= 0 ? EPSILON : -EPSILON)) * 100) / 100;
+const decimals = (value: number) => (String(value).split('.')[1] ?? '').length;
 
-/**
- * Чому формулу не можна зберегти (як 400/422 core), або null. `kpColumns` — КП журналу; `hasExam` — є стовпець
- * екзамену.
- */
-export function formulaProblem(draft: FinalFormulaDraft, kpColumns: readonly Uuid[], scale: GradeScale): string | null {
-  if (draft.useCollege) return null;
-  const weightOk = (w: number) => Number.isFinite(w) && w >= 0 && w <= 1;
-  if (draft.preset === 'WEIGHTED') {
-    if (kpColumns.length === 0) return 'У журналі ще немає контрольних періодів: вагам нема до чого стати.';
-    const weights = kpColumns.map((id) => draft.weights[id] ?? 0);
-    if (!weights.every(weightOk)) return 'Вага КП — від 0 до 1.';
-    const sum = weights.reduce((total, w) => total + w, 0);
-    if (Math.abs(sum - 1) > 0.001) return `Ваги КП разом мають дати 1, а зараз ${weightText(round2(sum))}.`;
-  }
-  if (draft.preset === 'EXAM') {
-    if (!weightOk(draft.semesterWeight) || !weightOk(draft.examWeight)) return 'Частка — від 0 до 1.';
-    if (Math.abs(draft.semesterWeight + draft.examWeight - 1) > 0.001) return 'Частки семестру й екзамену разом мають дати 1.';
-  }
-  if (draft.preset === 'CREDIT') {
-    const range = GRADE_SCALES[scale];
-    if (!Number.isFinite(draft.creditThreshold) || draft.creditThreshold < range.min || draft.creditThreshold > range.max) {
-      return `Поріг заліку — від ${range.min} до ${range.max}.`;
+/** Чому формулу не можна зберегти (ті самі правила, що 400 core), або null. `control` — з яким рахуватиметься. */
+export function formulaProblem(draft: FinalFormulaDraft, kpNumbers: readonly number[], control: FinalControl): string | null {
+  if (draft.inherit) return null;
+  if (draft.preset === 'KP_WEIGHTED') {
+    if (kpNumbers.length === 0) return 'У журналі ще немає контрольних періодів: вагам нема до чого стати.';
+    const weights = kpNumbers.map((n) => draft.weights[n] ?? 0);
+    if (weights.some((w) => !Number.isFinite(w) || w < 0 || w > KP_WEIGHT_MAX || decimals(w) > DECIMALS_MAX)) {
+      return `Вага КП — від 0 до ${KP_WEIGHT_MAX}, до трьох знаків після коми.`;
     }
+    if (weights.every((w) => w === 0)) return 'Для зваженого середнього вкажіть вагу хоча б одного КП.';
+  }
+  if (control === 'EXAM') {
+    const w = draft.examWeight;
+    if (!Number.isFinite(w) || w <= 0 || w > 1 || decimals(w) > DECIMALS_MAX) return 'Вага іспиту — більше 0 і не більше 1, до трьох знаків після коми.';
   }
   return null;
 }
 
-/** Формула, з якою рахувати: чернетка «як у коледжі» — формула коледжу, яку повернув сервер. */
+/** Формула, з якою рахувати перегляд. */
 export interface EffectiveFormula {
   preset: FinalPreset;
-  rounding: FinalRounding;
-  weights: Readonly<Record<Uuid, number>>;
-  semesterWeight: number;
+  weights: Readonly<Record<number, number>>;
   examWeight: number;
-  creditThreshold: number;
+  rounding: FinalRounding;
+  control: FinalControl;
 }
 
-const valueOf = (source: FinalSourceDto | undefined, studentId: Uuid) => source?.values.find((v) => v.studentId === studentId);
+/**
+ * Формула для перегляду чернетки. null — правил не знати: «як у коледжі» для журналу, що зараз має свою формулу
+ * (формулу коледжу викладачеві сервер не віддає; її покаже збережена відповідь).
+ */
+export function effectiveOf(draft: FinalFormulaDraft, formula: FinalFormulaDto): EffectiveFormula | null {
+  if (draft.inherit) {
+    if (formula.scope !== 'COLLEGE') return null;
+    return { ...draftOf(formula), control: formula.loadControl ?? 'NONE' };
+  }
+  return { ...draft, control: draft.controlForm ?? formula.loadControl ?? 'NONE' };
+}
 
-/** Число доданка: «на» — 0, інакше значення (null — немає). */
-const termNumber = (term: Pick<FinalTermDto, 'value' | 'notCertified'>): number | null => (term.notCertified ? 0 : term.value);
+/** Формула журналу, як її рахує сервер зараз. */
+export const formulaEffective = (formula: FinalFormulaDto): EffectiveFormula => ({
+  ...draftOf(formula),
+  control: formula.control ?? formula.loadControl ?? 'NONE',
+});
+
+// ───────────────────────── Що рахує формула ─────────────────────────
+
+/** КП журналу (не прихований стовпець) за номером. */
+export interface FinalKp {
+  number: number;
+  columnId: Uuid;
+}
+
+/** Значення КП студента: null — замало (`tooFew`) чи немає оцінок; «на» в клітинці КП — `notCertified`. */
+export interface FinalKpValue {
+  value: number | null;
+  tooFew: boolean;
+  notCertified: boolean;
+}
+
+/** Що формула бере в одного студента: КП за стовпцем, клітинка іспиту (null — немає), середній бал рядка. */
+export interface FinalStudentInputs {
+  kps: ReadonlyMap<Uuid, FinalKpValue>;
+  exam: { value: number | null; notCertified: boolean } | null;
+  average: number | null;
+}
+
+export interface FinalInputs {
+  kps: readonly FinalKp[];
+  examColumnId: Uuid | null;
+  students: ReadonlyMap<Uuid, FinalStudentInputs>;
+}
+
+/**
+ * Що формула бере з прочитаного журналу (усього семестру): значення КП (`derived`), «на» в клітинці КП, оцінка
+ * чи позначка в стовпці іспиту, середній бал рядка (ті самі правила, що «Сер.» у сітці).
+ */
+export function finalInputs(book: Pick<GradebookDto, 'students' | 'columns' | 'entries' | 'marks' | 'derived' | 'controlPeriods'>): FinalInputs {
+  const columns = new Map(book.columns.map((c) => [c.id, c]));
+  const marks = new Map(book.marks.map((m) => [m.id, m]));
+  const entries = new Map(book.entries.map((e) => [entryKey(e.columnId, e.studentId), e]));
+  const derived = new Map((book.derived ?? []).map((d) => [entryKey(d.columnId, d.studentId), d]));
+  const kps = (book.controlPeriods ?? [])
+    .filter((kp) => {
+      const column = columns.get(kp.columnId);
+      return column !== undefined && column.state !== 'HIDDEN';
+    })
+    .map((kp) => ({ number: kp.number, columnId: kp.columnId }))
+    .sort((a, b) => a.number - b.number);
+  const exam = book.columns.find((c) => c.kind === 'EXAM' && c.state !== 'HIDDEN') ?? null;
+  const zero = (markId: Uuid | null) => (markId ? marks.get(markId)?.averageMode === 'ZERO' : false);
+  const students = new Map<Uuid, FinalStudentInputs>();
+  for (const row of book.students) {
+    const id = row.student.id;
+    const kpValues = new Map<Uuid, FinalKpValue>();
+    for (const kp of kps) {
+      const cell = entries.get(entryKey(kp.columnId, id));
+      const value = derived.get(entryKey(kp.columnId, id));
+      const notCertified = cell !== undefined && cell.grade === null && zero(cell.markId);
+      kpValues.set(kp.columnId, { value: notCertified ? null : (value?.value ?? null), tooFew: value?.status === 'TOO_FEW_GRADES', notCertified });
+    }
+    let examCell: FinalStudentInputs['exam'] = null;
+    const examEntry = exam ? entries.get(entryKey(exam.id, id)) : undefined;
+    if (examEntry) {
+      const mark = examEntry.markId ? marks.get(examEntry.markId) : undefined;
+      if (examEntry.grade !== null) examCell = { value: examEntry.grade, notCertified: false };
+      else if (mark?.averageMode === 'ZERO') examCell = { value: 0, notCertified: true };
+      else if (mark?.averageMode === 'VALUE' && mark.numericValue !== null) examCell = { value: Number(mark.numericValue), notCertified: false };
+      else examCell = { value: null, notCertified: false };
+    }
+    const cells = book.columns.map((column) => ({ column, entry: entries.get(entryKey(column.id, id)) }));
+    students.set(id, { kps: kpValues, exam: examCell, average: rowSummary(cells, marks).average });
+  }
+  return { kps, examColumnId: exam?.id ?? null, students };
+}
+
+interface RawTerm {
+  key: string;
+  label: string;
+  columnId: Uuid | null;
+  value: number | null;
+  weight: number;
+  note: FinalTermNote;
+}
+
+function semesterTerms(formula: EffectiveFormula, inputs: FinalInputs, student: FinalStudentInputs | undefined): { terms: RawTerm[]; fallback: boolean } {
+  const average: RawTerm = {
+    key: 'AVERAGE',
+    label: 'Середній бал',
+    columnId: null,
+    value: student?.average ?? null,
+    weight: 1,
+    note: student?.average === null || student?.average === undefined ? 'MISSING' : 'NONE',
+  };
+  if (formula.preset === 'GRADES_AVERAGE') return { terms: [average], fallback: false };
+  const kps = formula.preset === 'KP_WEIGHTED' ? inputs.kps.filter((kp) => (formula.weights[kp.number] ?? 0) > 0) : inputs.kps;
+  if (kps.length === 0) return { terms: [average], fallback: true };
+  const terms = kps.map((kp): RawTerm => {
+    const weight = formula.preset === 'KP_WEIGHTED' ? (formula.weights[kp.number] ?? 0) : 1;
+    const cell = student?.kps.get(kp.columnId);
+    const base = { key: `KP${kp.number}`, label: `КП${kp.number}`, columnId: kp.columnId, weight };
+    if (cell?.notCertified) return { ...base, value: 0, note: 'NOT_CERTIFIED' };
+    if (!cell || cell.value === null) return { ...base, value: null, note: cell?.tooFew ? 'TOO_FEW_GRADES' : 'MISSING' };
+    return { ...base, value: cell.value, note: 'NONE' };
+  });
+  return { terms, fallback: false };
+}
+
+function examTerm(inputs: FinalInputs, student: FinalStudentInputs | undefined, weight: number): RawTerm {
+  const base = { key: 'EXAM', label: 'Іспит', columnId: inputs.examColumnId, weight };
+  const exam = student?.exam;
+  if (!exam || exam.value === null) return { ...base, value: null, note: 'MISSING' };
+  return { ...base, value: exam.value, note: exam.notCertified ? 'NOT_CERTIFIED' : 'NONE' };
+}
+
+const roundTo = (value: number, places: number) => {
+  const factor = 10 ** places;
+  return Math.floor(value * factor + 0.5 + EPSILON) / factor;
+};
 
 function rounded(exact: number, rounding: FinalRounding): number {
   if (rounding === 'FLOOR') return Math.floor(exact + EPSILON);
@@ -162,155 +287,161 @@ function rounded(exact: number, rounding: FinalRounding): number {
   return Math.floor(exact + 0.5 + EPSILON);
 }
 
+/** Точне середнє з двома знаками, або більше, якщо два прочиталися б як інша оцінка (4,495 → «4,495», не «4,50»). */
+function shownExact(sum: number, value: number, rounding: FinalRounding): number {
+  let places = 2;
+  let shown = roundTo(sum, places);
+  while (rounded(shown, rounding) !== value && places < 8) {
+    places += 1;
+    shown = roundTo(sum, places);
+  }
+  return shown;
+}
+
 /**
- * Підсумкова студента за формулою з джерел (КП і екзамен): доданки пояснення, зважене середнє, ціла оцінка чи
- * залік, і чи відкриється борг. Бракує значення — «н/а» (`INCOMPLETE`), борг.
+ * Підсумкова студента за формулою, як `FinalCalculator` у core (без ручної, перескладання й «на» в стовпці
+ * підсумкової — їх додає {@link previewFinal}).
  */
-export function computeFinal(formula: EffectiveFormula, sources: readonly FinalSourceDto[], studentId: Uuid, scale: GradeScale): FinalStudentDto {
-  const kps = sources.filter((s) => s.kind === 'CONTROL_PERIOD');
-  const exam = sources.find((s) => s.kind === 'EXAM');
-  const kpTerm = (source: FinalSourceDto, weight: number): FinalTermDto => {
-    const cell = valueOf(source, studentId);
-    return { kind: 'CONTROL_PERIOD', columnId: source.columnId, label: source.label, value: cell?.value ?? null, weight, notCertified: cell?.notCertified ?? false };
+export function computeFinal(formula: EffectiveFormula, inputs: FinalInputs, studentId: Uuid, scale: GradeScale): FinalValueDto {
+  const student = inputs.students.get(studentId);
+  const { terms: semester, fallback } = semesterTerms(formula, inputs, student);
+  let raw = semester;
+  if (formula.control === 'EXAM') {
+    const share = 1 - formula.examWeight;
+    const total = semester.reduce((sum, term) => sum + term.weight, 0);
+    raw = semester.map((term) => ({ ...term, weight: total === 0 ? 0 : (term.weight * share) / total }));
+    raw.push(examTerm(inputs, student, formula.examWeight));
+  }
+  const weighted = raw.filter((term) => term.weight > 0);
+  const total = weighted.reduce((sum, term) => sum + term.weight, 0);
+  const terms: FinalTermDto[] = weighted.map((term) => ({ ...term, weight: roundTo(term.weight / total, 3) }));
+  const empty: FinalValueDto = {
+    studentId,
+    columnId: null,
+    value: null,
+    display: null,
+    status: 'INCOMPLETE',
+    passed: null,
+    computed: null,
+    exact: null,
+    explanation: null,
+    terms,
+    missing: terms.filter((t) => t.value === null).map((t) => t.key),
+    reason: null,
+    fallback,
+    debt: null,
   };
-  let terms: FinalTermDto[];
-  if (formula.preset === 'WEIGHTED') {
-    terms = kps.filter((s) => (formula.weights[s.columnId] ?? 0) > 0).map((s) => kpTerm(s, formula.weights[s.columnId] ?? 0));
-  } else if (formula.preset === 'EXAM') {
-    const parts = kps.map((s) => kpTerm(s, 1 / kps.length));
-    const semester = semesterValue(parts);
-    const examCell = exam ? valueOf(exam, studentId) : undefined;
-    terms = [
-      { kind: 'SEMESTER', columnId: null, label: 'Семестр', value: semester, weight: formula.semesterWeight, notCertified: false },
-      { kind: 'EXAM', columnId: exam?.columnId ?? null, label: exam?.label ?? 'Екзамен', value: examCell?.value ?? null, weight: formula.examWeight, notCertified: examCell?.notCertified ?? false },
-    ];
-  } else {
-    terms = kps.map((s) => kpTerm(s, 1 / kps.length));
-  }
-  const numbers = terms.map(termNumber);
-  const incomplete = terms.length === 0 || numbers.some((n) => n === null);
-  if (incomplete) return { studentId, status: 'INCOMPLETE', value: null, credit: null, exact: null, terms, debt: true };
-  const exact = numbers.reduce<number>((total, n, index) => total + (n as number) * (terms[index]?.weight ?? 0), 0);
-  const shown = round2(exact);
-  if (formula.preset === 'CREDIT') {
-    const credit: FinalCredit = exact + EPSILON >= formula.creditThreshold ? 'PASSED' : 'FAILED';
-    return { studentId, status: 'COMPUTED', value: null, credit, exact: shown, terms, debt: credit === 'FAILED' };
-  }
-  const value = rounded(exact, formula.rounding);
-  return { studentId, status: 'COMPUTED', value, credit: null, exact: shown, terms, debt: value <= UNSATISFACTORY_MAX[scale] };
-}
-
-/** Семестрова для пресета EXAM: середнє КП (null — бракує КП). */
-function semesterValue(parts: readonly FinalTermDto[]): number | null {
-  if (parts.length === 0) return null;
-  const numbers = parts.map(termNumber);
-  if (numbers.some((n) => n === null)) return null;
-  return (numbers as number[]).reduce((total, n) => total + n, 0) / numbers.length;
-}
-
-/** Типова формула коледжу як формула для розрахунку (коледж ваг КП не задає). */
-export function collegeEffective(college: FinalCollegeFormulaDto, scale: GradeScale): EffectiveFormula {
+  if (weighted.length === 0) return { ...empty, explanation: 'Немає з чого рахувати.' };
+  if (weighted.some((term) => term.value === null)) return { ...empty, explanation: weightedText(terms, null, null) };
+  const sum = weighted.reduce((acc, term) => acc + (term.value as number) * (term.weight / total), 0);
+  const range = GRADE_SCALES[scale];
+  const formulaValue = rounded(sum, formula.rounding);
+  const value = Math.min(range.max, Math.max(range.min, formulaValue));
+  const exact = shownExact(sum, formulaValue, formula.rounding);
+  const passed = value > UNSATISFACTORY_MAX[scale];
   return {
-    preset: college.preset,
-    rounding: college.rounding,
-    weights: {},
-    semesterWeight: college.semesterWeight ?? DEFAULT_EXAM_WEIGHTS.semester,
-    examWeight: college.examWeight ?? DEFAULT_EXAM_WEIGHTS.exam,
-    creditThreshold: college.creditThreshold ?? defaultCreditThreshold(scale),
+    ...empty,
+    value,
+    display: formula.control === 'CREDIT' ? (passed ? 'зар' : 'нз') : String(value),
+    status: 'COMPUTED',
+    passed,
+    computed: value,
+    exact,
+    explanation: weightedText(terms, exact, formulaValue),
+    missing: [],
   };
 }
 
-/** Формула для розрахунку: своя з чернетки чи коледжу (`useCollege`). */
-export function effectiveOf(draft: FinalFormulaDraft, college: FinalCollegeFormulaDto, scale: GradeScale): EffectiveFormula {
-  return draft.useCollege ? collegeEffective(college, scale) : draft;
-}
+/** Ручна з причиною, перескладання й «на» в стовпці підсумкової — понад формулою: інша формула їх не змінює. */
+const KEPT: ReadonlySet<FinalValueDto['status']> = new Set(['OVERRIDDEN', 'RETAKEN', 'NOT_CERTIFIED']);
 
-/** Формула журналу, як її рахує сервер зараз. */
-export function formulaEffective(formula: FinalFormulaDto, scale: GradeScale): EffectiveFormula {
-  return effectiveOf(draftOf(formula, scale), formula.college, scale);
+/** Підсумкова з новою формулою для перегляду: те, що понад формулою, лишається, змінюється лише її розрахунок. */
+export function previewFinal(formula: EffectiveFormula, inputs: FinalInputs, current: FinalValueDto, scale: GradeScale): FinalValueDto {
+  const next = computeFinal(formula, inputs, current.studentId, scale);
+  if (!KEPT.has(current.status)) return next;
+  return { ...current, computed: next.value, exact: next.exact, explanation: next.explanation, terms: next.terms, missing: next.missing, fallback: next.fallback };
 }
 
 // ───────────────────────── Словами ─────────────────────────
 
-/** «4», «4,5», «4,33» — число з комою, без зайвих нулів (щонайбільше два знаки). */
-export function numberText(value: number): string {
-  const text = round2(value).toFixed(2);
-  return text.replace(/\.?0+$/, '').replace('.', ',');
+/** «4», «4,5», «0,333» — число з комою без зайвих нулів, як пише коледж (`WeightedAverageCalculator.number`). */
+export function numberText(value: number | null): string {
+  if (value === null) return '—';
+  return String(roundTo(value, 8)).replace('.', ',');
 }
 
-/** Зважене середнє: щонайменше один знак («4,0», «4,5», «4,33»), як у розкладі КП. */
-export function exactText(value: number): string {
-  const text = round2(value).toFixed(2);
-  return (text.endsWith('0') ? text.slice(0, -1) : text).replace('.', ',');
+/** Значення доданка в поясненні: «4», «на (0)», «—». */
+const termValue = (term: Pick<FinalTermDto, 'value' | 'note'>) => (term.note === 'NOT_CERTIFIED' ? 'на (0)' : numberText(term.value));
+
+/** «КП1 4 ×0,5 + КП2 5 ×0,5 = 4,5 → 5»; один доданок — «Середній бал 3,67 → 4»; бракує — «Ще немає: КП2.». */
+function weightedText(terms: readonly FinalTermDto[], exact: number | null, value: number | null): string {
+  if (exact === null || value === null) {
+    return `Ще немає: ${terms
+      .filter((t) => t.value === null)
+      .map((t) => t.label)
+      .join(', ')}.`;
+  }
+  const [only] = terms;
+  if (terms.length === 1 && only) return `${only.label} ${termValue(only)} → ${numberText(value)}`;
+  return `${terms.map((t) => `${t.label} ${termValue(t)} ×${numberText(t.weight)}`).join(' + ')} = ${numberText(exact)} → ${numberText(value)}`;
 }
 
-/** Вага: «0,5», «0,33», «1». */
-export const weightText = (weight: number): string => numberText(weight);
-
-/** Що стоїть у клітинці підсумкової: «5», «зар», «нз», «н/а». */
-export function finalText(student: Pick<FinalStudentDto, 'status' | 'value' | 'credit'> | undefined): string {
-  if (!student) return '';
-  if (student.status === 'INCOMPLETE') return 'н/а';
-  if (student.credit) return CREDIT_TEXT[student.credit];
-  return student.value === null ? '' : String(student.value);
+/** Що стоїть у клітинці підсумкової: «5», «зар», «нз», «на», «н/а» (бракує частини формули). */
+export function finalText(final: Pick<FinalValueDto, 'display'> | undefined): string {
+  if (!final) return '';
+  return final.display ?? 'н/а';
 }
 
-/** Доданок: «КП1 4 ×0,5», «КП2 на (0) ×0,5», «Семестр 4,33 ×0,5». */
-export function termText(term: FinalTermDto): string {
-  const value = term.notCertified ? 'на (0)' : term.value === null ? '—' : numberText(term.value);
-  return `${term.label} ${value} ×${weightText(term.weight)}`;
+/** Значення доданка в стрічці: «4», «на», «н/а» (замало оцінок), «—» (ще немає). */
+export function termShort(term: Pick<FinalTermDto, 'value' | 'note'>): string {
+  if (term.note === 'NOT_CERTIFIED') return 'на';
+  if (term.note === 'TOO_FEW_GRADES') return 'н/а';
+  return numberText(term.value);
 }
 
-/** Чого бракує для підсумкової: «немає КП2», «немає оцінки за екзамен». */
-export function missingText(student: Pick<FinalStudentDto, 'terms'>): string {
-  const missing = student.terms.filter((t) => termNumber(t) === null);
-  if (missing.length === 0) return 'немає контрольних періодів';
-  const names = missing.map((t) => (t.kind === 'EXAM' ? 'оцінки за екзамен' : t.kind === 'SEMESTER' ? 'усіх КП для семестрової' : t.label));
-  return `немає ${names.join(', ')}`;
+/** Чого бракує: «ще немає КП2, Іспит»; КП із замалою кількістю оцінок — «КП2 (замало оцінок)». */
+export function missingText(final: Pick<FinalValueDto, 'terms'>): string {
+  const missing = final.terms.filter((t) => t.value === null).map((t) => (t.note === 'TOO_FEW_GRADES' ? `${t.label} (замало оцінок)` : t.label));
+  return missing.length === 0 ? 'немає з чого рахувати' : `ще немає ${missing.join(', ')}`;
 }
+
+const CREDIT_DISPLAY: ReadonlySet<string> = new Set(['зар', 'нз']);
 
 /**
- * Розрахунок словами: «5 = КП1 4 ×0,5 + КП2 5 ×0,5 = 4,5 → 5»; залік — «зар: КП1 4 ×0,5 + КП2 5 ×0,5 = 4,5, поріг 3»;
- * бракує значення — «н/а — немає КП2».
+ * Розрахунок одним реченням: «5 = КП1 4 ×0,5 + КП2 5 ×0,5 = 4,5 → 5»; залік — «зар: … → 4»; ручна —
+ * «5 — <причина>; за формулою …»; бракує — «н/а — ще немає КП2».
  */
-export function explanationText(student: FinalStudentDto, creditThreshold?: number): string {
-  if (student.status === 'INCOMPLETE' || student.exact === null) return `н/а — ${missingText(student)}`;
-  const sum = `${student.terms.map(termText).join(' + ')} = ${exactText(student.exact)}`;
-  if (student.credit) return `${CREDIT_TEXT[student.credit]}: ${sum}${creditThreshold !== undefined ? `, поріг ${numberText(creditThreshold)}` : ''}`;
-  return `${student.value ?? ''} = ${sum} → ${student.value ?? ''}`;
+export function explanationText(final: FinalValueDto): string {
+  const formula = final.explanation ?? '';
+  if (final.status === 'INCOMPLETE') return `н/а — ${missingText(final)}`;
+  if (final.status === 'COMPUTED') return CREDIT_DISPLAY.has(final.display ?? '') ? `${final.display}: ${formula}` : `${finalText(final)} = ${formula}`;
+  const why = final.reason ?? (final.status === 'NOT_CERTIFIED' ? 'не атестовано' : 'виставлено вручну');
+  return `${finalText(final)} — ${why}${formula && final.computed !== null ? `; за формулою ${formula}` : ''}`;
 }
 
-/** Короткий підпис підсумкової для читача екрана в клітинці: «Підсумкова 5» / «Підсумкова зар». */
-export function finalAria(student: FinalStudentDto | undefined): string {
-  if (!student) return 'Підсумкова: немає';
-  if (student.status === 'INCOMPLETE') return 'Підсумкова: н/а';
-  return `Підсумкова: ${student.credit ? CREDIT_TEXT[student.credit] : (student.value ?? '')}`;
+/** Короткий підпис підсумкової для читача екрана в клітинці: «Підсумкова: 5». */
+export function finalAria(final: FinalValueDto | undefined): string {
+  return `Підсумкова: ${final ? finalText(final) : 'немає'}`;
 }
 
-/** Розклад семестрової для пресета EXAM: «КП1 4, КП2 5» (за джерелами студента). */
-export function semesterParts(sources: readonly FinalSourceDto[], studentId: Uuid): string {
-  return sources
-    .filter((s) => s.kind === 'CONTROL_PERIOD')
-    .map((s) => {
-      const cell = valueOf(s, studentId);
-      return `${s.label} ${cell?.notCertified ? 'на (0)' : cell?.value === null || cell?.value === undefined ? '—' : numberText(cell.value)}`;
-    })
-    .join(', ');
+/** Формула одним рядком: «Середнє КП, округлення до найближчого», з іспитом — «…; іспит 0,5». */
+export function formulaText(formula: EffectiveFormula): string {
+  const exam = formula.control === 'EXAM' ? `; іспит ${numberText(formula.examWeight)}` : '';
+  const credit = formula.control === 'CREDIT' ? '; залік' : '';
+  return `${PRESET_LABEL[formula.preset]}, округлення ${FINAL_ROUNDING_LABEL[formula.rounding].toLowerCase()}${exam}${credit}`;
 }
 
-/** Скільки підсумкових зміниться з новою формулою (порівняння з тими, що зараз на сервері). */
-export function changedFinals(current: readonly FinalStudentDto[], next: readonly FinalStudentDto[]): Set<Uuid> {
+/** Студенти, у яких підсумкова з новою формулою інша, ніж зараз на сервері. */
+export function changedFinals(current: readonly FinalValueDto[], next: readonly FinalValueDto[]): Set<Uuid> {
   const was = new Map(current.map((s) => [s.studentId, finalText(s)]));
   return new Set(next.filter((s) => was.get(s.studentId) !== finalText(s)).map((s) => s.studentId));
 }
 
 // ───────────────────────── Закриття відомості ─────────────────────────
 
-/** Порядок рядків чек-листа: що не дає закрити — першим. */
-const SEVERITY_ORDER = { BLOCKER: 0, WARNING: 1, INFO: 2, OK: 3 } as const;
-
+/** Що не дає закрити — першим. */
 export const sortChecklist = (items: readonly FinalsCheckDto[]): FinalsCheckDto[] =>
-  [...items].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
+  [...items].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'BLOCKER' ? -1 : 1));
 
 export const checklistBlocked = (items: readonly FinalsCheckDto[]): boolean => items.some((item) => item.severity === 'BLOCKER');
 

@@ -1,52 +1,54 @@
 /**
- * Стан підсумкових мока (lane 3-1b): формула журналу, типова формула коледжу й закриття відомості. Окремо від
- * handlers/gradebook.ts і handlers/finals.ts, бо обидва його читають: журнал відмовляє в записі закритої відомості
- * (409 `FINALS_LOCKED`), а підсумкові її закривають і відкривають.
+ * Стан підсумкових мока (lane 3-1b, контракт 3-1a): своя формула журналу, типова формула коледжу, закриття відомості
+ * з журналом закриттів і версія журналу. Окремо від handlers/gradebook.ts і handlers/finals.ts, бо обидва його
+ * читають: журнал відмовляє в записі закритої відомості (409 `FINALS_LOCKED`), а підсумкові її закривають і
+ * відкривають.
  */
-import type { FinalCollegeFormulaDto, FinalPreset, FinalRounding, FinalsClosedDto } from '@/api/finals';
+import type { FinalControl, FinalPreset, FinalRounding, FinalsCloseLogDto } from '@/api/finals';
 import type { Uuid } from '@/api/types';
 import { createMockStore } from './store';
 
-/** Своя формула журналу (`final_formula`, scope GRADEBOOK). */
+/** Формула (`FinalFormula` у core): ваги КП — за номером. */
 export interface StoredFinalFormula {
   preset: FinalPreset;
+  kpWeights: Record<number, number>;
+  examWeight: number;
   rounding: FinalRounding;
-  weights: Record<Uuid, number>;
-  semesterWeight: number | null;
-  examWeight: number | null;
-  creditThreshold: number | null;
-  updatedAt: string;
-  updatedBy: string;
+  /** Лише своя формула журналу: заданий контроль (null — з навантаження). */
+  controlForm: FinalControl | null;
+  updatedAt: string | null;
+  updatedBy: string | null;
 }
 
 export interface StoredFinals {
   /** null — рахується за типовою формулою коледжу. */
-  formula: StoredFinalFormula | null;
-  /** Версія формули журналу (росте з кожним PUT, і з «Як у коледжі» теж). */
-  formulaVersion: number;
-  closed: FinalsClosedDto | null;
+  own: StoredFinalFormula | null;
+  /** Версія журналу для формули, закриття й відкриття (росте з кожною їх зміною). */
+  version: number;
+  closed: { at: string; by: string } | null;
+  log: FinalsCloseLogDto[];
 }
 
-/** Типова формула коледжу (DEC-24): середнє КП, до найближчого. */
-export function defaultCollegeFormula(): FinalCollegeFormulaDto {
-  return { preset: 'KP_AVERAGE', rounding: 'HALF_UP', semesterWeight: null, examWeight: null, creditThreshold: null, version: 0 };
+/** Типова формула коледжу (DEC-24): середнє КП, до найближчого, з іспитом — 0,5 + 0,5. */
+export function defaultCollegeFormula(): StoredFinalFormula & { version: number } {
+  return { preset: 'KP_AVERAGE', kpWeights: {}, examWeight: 0.5, rounding: 'HALF_UP', controlForm: null, updatedAt: null, updatedBy: null, version: 0 };
 }
 
 const finalsStore = createMockStore<Map<Uuid, StoredFinals>>(() => new Map());
-const collegeStore = createMockStore<FinalCollegeFormulaDto>(defaultCollegeFormula);
+const collegeStore = createMockStore(defaultCollegeFormula);
 
-/** Стан підсумкових журналу (створюється з першим зверненням; `seed` — початкова формула демо). */
-export function finalsOf(gradebookId: Uuid, seed: () => StoredFinalFormula | null = () => null): StoredFinals {
+/** Стан підсумкових журналу (створюється з першим зверненням). */
+export function finalsOf(gradebookId: Uuid): StoredFinals {
   const map = finalsStore.get();
   let found = map.get(gradebookId);
   if (!found) {
-    found = { formula: seed(), formulaVersion: 0, closed: null };
+    found = { own: null, version: 0, closed: null, log: [] };
     map.set(gradebookId, found);
   }
   return found;
 }
 
-export const collegeFormula = (): FinalCollegeFormulaDto => collegeStore.get();
+export const collegeFormula = () => collegeStore.get();
 
 /** Відомість закрито: запис у журнал — 409 `FINALS_LOCKED`. */
 export function isGradebookClosed(gradebookId: Uuid): boolean {
@@ -54,6 +56,6 @@ export function isGradebookClosed(gradebookId: Uuid): boolean {
 }
 
 /** Для тестів: закрити чи відкрити відомість без запиту. */
-export function setMockFinalsClosed(gradebookId: Uuid, closed: FinalsClosedDto | null): void {
+export function setMockFinalsClosed(gradebookId: Uuid, closed: { at: string; by: string } | null): void {
   finalsOf(gradebookId).closed = closed;
 }
