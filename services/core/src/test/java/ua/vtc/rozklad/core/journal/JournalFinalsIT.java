@@ -29,10 +29,14 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import ua.vtc.rozklad.core.catalog.ApiTestSupport;
 import ua.vtc.rozklad.core.journal.internal.GradebookService;
 import ua.vtc.rozklad.core.shared.domain.Ids;
@@ -40,8 +44,6 @@ import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
 import ua.vtc.rozklad.core.support.TestClock;
 import ua.vtc.rozklad.core.support.TestJwts;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Semester finals on PostgreSQL (lane 3-1a, J-03, J-04, J-13): the system columns a sync makes, the finals in the
@@ -52,6 +54,7 @@ import tools.jackson.databind.json.JsonMapper;
  * and no КП, so the semester part is the average of the grades (the fallback).
  */
 @CoreIntegrationTest
+@RecordApplicationEvents
 class JournalFinalsIT {
 
     /** The gradebook read's budget (GradebookReadIT): the finals add one statement. */
@@ -95,6 +98,9 @@ class JournalFinalsIT {
 
     @Autowired
     private JsonMapper json;
+
+    @Autowired
+    private ApplicationEvents events;
 
     private MockMvc mvc;
     private JournalFixture fixture;
@@ -236,6 +242,10 @@ class JournalFinalsIT {
                 .andExpect(jsonPath("$.version").value(version + 1));
         assertThat(closedAt()).isNotNull();
         assertThat(fixture.revision()).isGreaterThan(revision);
+        assertThat(events.stream(JournalSemesterClosed.class))
+                .containsExactly(new JournalSemesterClosed(fixture.gradebookId, fixture.semester.getId()));
+        assertThat(events.stream(JournalStructureChanged.class))
+                .anySatisfy(event -> assertThat(event.reason()).isEqualTo(JournalStructureChanged.Reason.FINALS));
         assertThat(jdbc.queryForMap("SELECT student_id, status, reason, grade_at_close FROM journal_debt "
                 + "WHERE gradebook_id = ?", fixture.gradebookId)).containsAllEntriesOf(Map.of(
                 "student_id", students.get(1), "status", "OPEN", "reason", "UNSATISFACTORY", "grade_at_close", 2));

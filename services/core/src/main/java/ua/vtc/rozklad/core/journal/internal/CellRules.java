@@ -37,10 +37,11 @@ final class CellRules {
     }
 
     /**
-     * Why the caller may not write the column now, or {@code null}: a curator and a viewer read only; a substitute
-     * writes its own columns until {@code substituteDays} after the pair; an owner of some subgroups does not write
-     * another subgroup's column (D-F2) unless it substitutes in that pair; orphaned and hidden columns are read-only; a LESSON column opens at the start
-     * of its pair ({@code startsAt} {@code null}: no bell time, the whole day is open).
+     * Why the caller may not write the column now, or {@code null}: a curator and a viewer read only; nobody writes
+     * while the statement is closed ({@code FINALS_LOCKED}, lane 3-1a); a substitute writes its own columns until
+     * {@code substituteDays} after the pair; an owner of some subgroups does not write another subgroup's column
+     * (D-F2) unless it substitutes in that pair; orphaned and hidden columns are read-only; a LESSON column opens at
+     * the start of its pair ({@code startsAt} {@code null}: no bell time, the whole day is open).
      */
     static String readOnlyReason(GradebookAccess access, JournalColumn column, LocalDate today, LocalTime now,
                                  LocalTime startsAt, int substituteDays) {
