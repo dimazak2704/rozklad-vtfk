@@ -3,6 +3,9 @@ package ua.vtc.rozklad.notification.bot.menu;
 import static ua.vtc.rozklad.notification.text.Html.b;
 import static ua.vtc.rozklad.notification.text.Html.escape;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.format.DateTimeFormatter;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -13,9 +16,9 @@ import ua.vtc.rozklad.notification.binding.ChatBinding;
 import ua.vtc.rozklad.notification.binding.ChatBindings;
 import ua.vtc.rozklad.notification.bot.BotReplies;
 import ua.vtc.rozklad.notification.core.CoreClient;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.BotGrade;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.BotLesson;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentBotSummary;
-import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SummaryDiscipline;
-import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SummaryLesson;
 import ua.vtc.rozklad.notification.core.UpstreamRejectedException;
 import ua.vtc.rozklad.notification.core.UpstreamUnavailableException;
 import ua.vtc.rozklad.notification.text.Plurals;
@@ -24,7 +27,7 @@ import ua.vtc.rozklad.notification.text.WebLinks;
 
 /**
  * What the student's menu shows in his private chat (diploma S-03, lane 2-4a): today's pairs of his subgroup, the
- * latest grades, the semester's absences, where to change notifications. One person's data: only for a chat bound
+ * semester summary per discipline, the semester's absences, where to change notifications. One person's data: only for a chat bound
  * to a student's account ({@code BindingType.STUDENT}); the student comes from that binding, never from the message.
  * Deep links carry {@code ?from=tg}.
  */
@@ -63,16 +66,25 @@ public class StudentBotViews {
                 text.append(" · ").append(escape(summary.groupCode()));
             }
             text.append("\n\n");
-            if (summary.lessons().isEmpty()) {
+            if (summary.today() != null && !summary.today().studyDay()) {
+                text.append("Сьогодні не навчальний день");
+                if (notBlank(summary.today().note())) {
+                    text.append(": ").append(escape(summary.today().note().strip()));
+                }
+                text.append('\n');
+            } else if (summary.lessons().isEmpty()) {
                 text.append("Пар сьогодні немає 🎉");
             }
-            for (SummaryLesson lesson : summary.lessons()) {
+            for (BotLesson lesson : summary.lessons()) {
                 text.append(lesson.changed() ? "🔁 " : "").append(b(lesson.pair() + " пара"));
-                if (notBlank(lesson.time())) {
-                    text.append(" · ").append(escape(lesson.time()));
+                String time = time(lesson);
+                if (!time.isEmpty()) {
+                    text.append(" · ").append(escape(time));
                 }
                 text.append(" — ").append(escape(nullToEmpty(lesson.discipline())));
-                if (notBlank(lesson.room())) {
+                if (lesson.online()) {
+                    text.append(", онлайн");
+                } else if (notBlank(lesson.room())) {
                     text.append(", ауд. ").append(escape(lesson.room()));
                 }
                 if (lesson.changed()) {
@@ -84,20 +96,30 @@ public class StudentBotViews {
         });
     }
 
-    /** «Мої оцінки»: average and the latest grades per discipline. */
+    /** «Мої оцінки»: average, graded count and the last КП per discipline. */
     public void grades(long chatId) {
         summary(chatId).ifPresent(summary -> {
             StringBuilder text = new StringBuilder("📊 ").append(b("Мої оцінки")).append("\n\n");
             if (summary.grades().isEmpty()) {
                 text.append("Оцінок поки немає.");
             }
-            for (SummaryDiscipline discipline : summary.grades()) {
-                text.append(b(nullToEmpty(discipline.disciplineName())));
-                if (notBlank(discipline.average())) {
-                    text.append(" · середній ").append(escape(discipline.average()));
+            for (BotGrade grade : summary.grades()) {
+                text.append(b(nullToEmpty(grade.discipline())));
+                if (grade.average() != null) {
+                    text.append(" · середній ").append(escape(number(grade.average())));
                 }
-                if (!discipline.latest().isEmpty()) {
-                    text.append("\n      останні: ").append(escape(String.join(", ", discipline.latest())));
+                StringBuilder details = new StringBuilder();
+                if (grade.gradedCount() > 0) {
+                    details.append("оцінок: ").append(grade.gradedCount());
+                }
+                if (grade.lastControlPeriod() != null) {
+                    details.append(details.isEmpty() ? "" : ", ").append("КП ").append(number(grade.lastControlPeriod()));
+                }
+                if (grade.notCertified() > 0) {
+                    details.append(details.isEmpty() ? "" : ", ").append("н/а: ").append(grade.notCertified());
+                }
+                if (!details.isEmpty()) {
+                    text.append("\n      ").append(escape(details.toString()));
                 }
                 text.append('\n');
             }
@@ -160,6 +182,22 @@ public class StudentBotViews {
     private void send(long chatId, String html) {
         BotMenu keyboard = menu.getIfAvailable();
         replies.send(chatId, html, keyboard == null ? null : keyboard.keyboard(chatId));
+    }
+
+    private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
+
+    /** «08:30–09:50», empty when core sent no times. */
+    static String time(BotLesson lesson) {
+        if (lesson.startsAt() == null || lesson.endsAt() == null) {
+            return "";
+        }
+        return HH_MM.format(lesson.startsAt()) + "–" + HH_MM.format(lesson.endsAt());
+    }
+
+    /** «4,33», «4», «4,5»: at most two decimals, Ukrainian comma. */
+    static String number(BigDecimal value) {
+        BigDecimal rounded = value.setScale(2, RoundingMode.HALF_UP).stripTrailingZeros();
+        return (rounded.scale() < 0 ? rounded.setScale(0) : rounded).toPlainString().replace('.', ',');
     }
 
     private static boolean notBlank(String text) {

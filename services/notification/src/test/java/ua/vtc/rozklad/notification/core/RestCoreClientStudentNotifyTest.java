@@ -30,7 +30,7 @@ import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentBotSummary;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentDigest;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SubstitutionStudent;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SubstitutionStudents;
-import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SummaryAbsences;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.BotAbsences;
 
 /**
  * Core's student notify reads (lane 2-3b produces them) on the shared contract fixtures in
@@ -41,10 +41,10 @@ class RestCoreClientStudentNotifyTest {
     private static final String CORE = "http://core:8081";
     private static final UUID STUDENT = UUID.fromString("5a1d0000-0000-4000-8000-000000000001");
     private static final UUID ACCOUNT = UUID.fromString("ac000000-0000-4000-8000-000000000001");
-    private static final UUID CHANGE = UUID.fromString("cc000000-0000-4000-8000-000000000001");
-    private static final Instant SINCE = Instant.parse("2026-11-20T09:00:00Z");
+    private static final UUID CHANGE = UUID.fromString("c4000000-0000-4000-8000-000000000001");
+    private static final Instant SINCE = Instant.parse("2026-11-20T08:00:00Z");
     private static final String DIGEST_URL = CORE + "/api/internal/notify/students/" + STUDENT
-            + "/digest?since=2026-11-20T09:00:00Z";
+            + "/digest?since=2026-11-20T08:00:00Z";
     private static final String SUBSTITUTION_URL = CORE + "/api/internal/notify/substitutions/" + CHANGE + "/students";
     private static final String SUMMARY_URL = CORE + "/api/internal/notify/students/" + STUDENT + "/bot-summary";
 
@@ -64,13 +64,16 @@ class RestCoreClientStudentNotifyTest {
         assertThat(digest.studentId()).isEqualTo(STUDENT);
         assertThat(digest.accountId()).isEqualTo(ACCOUNT);
         assertThat(digest.groupCode()).isEqualTo("4КІ1");
+        assertThat(digest.entryCount()).isEqualTo(2);
         assertThat(digest.items()).hasSize(2);
         DigestItem grade = digest.items().getFirst();
-        assertThat(grade.disciplineName()).isEqualTo("Бази даних");
+        assertThat(grade.disciplineName()).isEqualTo("Сучасні технології проєктування");
         assertThat(grade.value()).isEqualTo("5");
         assertThat(grade.lessonDate()).isEqualTo(LocalDate.of(2026, 11, 20));
-        assertThat(grade.changedAt()).isEqualTo(Instant.parse("2026-11-20T09:15:00Z"));
+        assertThat(grade.changedAt()).isEqualTo(Instant.parse("2026-11-20T09:40:00Z"));
         assertThat(grade.absence()).isFalse();
+        assertThat(digest.items().get(1).value()).isEqualTo("н");
+        assertThat(digest.items().get(1).excused()).isFalse();
         assertThat(digest.items().get(1).absence()).isTrue();
         server.verify();
     }
@@ -84,7 +87,9 @@ class RestCoreClientStudentNotifyTest {
 
         assertThat(reached.changeId()).isEqualTo(CHANGE);
         assertThat(reached.date()).isEqualTo(LocalDate.of(2026, 11, 20));
-        assertThat(reached.students()).hasSize(2).first().isEqualTo(new SubstitutionStudent(STUDENT, ACCOUNT));
+        assertThat(reached.subgroupNumber()).isEqualTo(1);
+        assertThat(reached.status()).isEqualTo("APPLIED");
+        assertThat(reached.students()).hasSize(1).first().isEqualTo(new SubstitutionStudent(STUDENT, ACCOUNT));
     }
 
     @Test
@@ -94,16 +99,19 @@ class RestCoreClientStudentNotifyTest {
 
         StudentBotSummary summary = client.studentBotSummary(STUDENT).orElseThrow();
 
-        assertThat(summary.lessons()).hasSize(2);
-        assertThat(summary.lessons().get(1).changed()).isTrue();
-        assertThat(summary.grades().getFirst().latest()).containsExactly("5", "4");
-        assertThat(summary.absences()).isEqualTo(new SummaryAbsences(6, 4));
+        assertThat(summary.groupCode()).isEqualTo("4КІ1");
+        assertThat(summary.lessons()).hasSize(1);
+        assertThat(summary.lessons().getFirst().changed()).isTrue();
+        assertThat(summary.lessons().getFirst().startsAt()).isEqualTo(java.time.LocalTime.of(9, 50));
+        assertThat(summary.grades().getFirst().average()).isEqualByComparingTo("4.33");
+        assertThat(summary.grades().getFirst().lastControlPeriod()).isEqualByComparingTo("4");
+        assertThat(summary.absences()).isEqualTo(new BotAbsences(2, 4, 2, 2));
     }
 
     @Test
     void additiveFieldsAndMissingListsDoNotBreakTheReads() {
         server.expect(requestTo(DIGEST_URL)).andRespond(withSuccess("""
-                {"studentId":"%s","accountId":null,"groupCode":"4КІ1","semesterId":"x"}""".formatted(STUDENT),
+                {"studentId":"%s","accountId":null,"since":"2026-11-20T08:00:00Z","newField":"x"}""".formatted(STUDENT),
                 MediaType.APPLICATION_JSON));
         server.expect(requestTo(SUBSTITUTION_URL)).andRespond(withSuccess("""
                 {"changeId":"%s","date":"2026-11-20","subgroup":2}""".formatted(CHANGE), MediaType.APPLICATION_JSON));

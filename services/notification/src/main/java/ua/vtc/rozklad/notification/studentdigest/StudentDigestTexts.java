@@ -63,11 +63,12 @@ final class StudentDigestTexts {
     static String value(DigestItem item) {
         String value = item.value() == null ? "" : item.value().strip();
         if (item.absence()) {
-            value = switch (value.toLowerCase(java.util.Locale.ROOT)) {
-                case "", "н" -> "пропуск";
-                case "нп" -> "пропуск з поважної причини";
-                default -> "пропуск (" + value + ")";
-            };
+            value = item.excused() ? "пропуск з поважної причини"
+                    : switch (value.toLowerCase(java.util.Locale.ROOT)) {
+                        case "", "н" -> "пропуск";
+                        case "нп" -> "пропуск з поважної причини";
+                        default -> "пропуск (" + value + ")";
+                    };
         }
         if (item.lessonDate() != null) {
             return value + " (" + UaDates.shortDate(item.lessonDate()) + ")";

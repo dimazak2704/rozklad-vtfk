@@ -26,9 +26,11 @@ import ua.vtc.rozklad.notification.core.CoreDtos.MailRecipient;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.DigestItem;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentBotSummary;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SubstitutionStudent;
-import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SummaryAbsences;
-import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SummaryDiscipline;
-import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SummaryLesson;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.BotAbsences;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.BotGrade;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.BotLesson;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.BotToday;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.Group;
 import ua.vtc.rozklad.notification.events.EventHandlers;
 import ua.vtc.rozklad.notification.events.PlatformEventsListener;
 import ua.vtc.rozklad.notification.preference.DigestMode;
@@ -154,7 +156,7 @@ class StudentDigestIT extends IntegrationTest {
         Instant second = clock.instant();
         edited(second);
         core.setDigest(STUDENT, ACCOUNT, "4КІ1", List.of(grade("4", first),
-                new DigestItem(BOOK, "Алгоритми", UUID.randomUUID(), null, LESSON, "GRADE", "12", second)));
+                new DigestItem(BOOK, "Алгоритми", UUID.randomUUID(), null, LESSON, "GRADE", "12", false, second)));
         clock.advance(Duration.ofMinutes(31));
         digests.sendDue();
         worker.drain();
@@ -273,17 +275,21 @@ class StudentDigestIT extends IntegrationTest {
 
     @Test
     void theStudentMenuAnswersInPrivateAndOnlyHintsInAGroup() {
-        core.setBotSummary(new StudentBotSummary(STUDENT, "4КІ1", LESSON,
-                List.of(new SummaryLesson(2, "10:05–11:25", "Комп’ютерні мережі", "212", true)),
-                List.of(new SummaryDiscipline("Бази даних", "4,5", List.of("5", "4"))), new SummaryAbsences(6, 4)));
+        core.setBotSummary(new StudentBotSummary(STUDENT, ACCOUNT, LESSON, new Group(CoreFixtures.GROUP_4KI1, "4КІ1"),
+                new BotToday(true, null, List.of(new BotLesson(2, java.time.LocalTime.of(10, 5),
+                        java.time.LocalTime.of(11, 25), "Комп’ютерні мережі", "Тестенко О.П.", "212", 0,
+                        "SUBSTITUTED", true, false))),
+                null, List.of(new BotGrade(BOOK, "Бази даних", "FIVE", new java.math.BigDecimal("4.50"), 2,
+                        new java.math.BigDecimal("4"), 0, 0)), new BotAbsences(3, 6, 2, 4)));
 
         say(PHONE, "📊 Мої оцінки");
         assertThat(telegram.lastSentTo(PHONE).text()).contains("Мої оцінки").contains("середній 4,5")
-                .contains("останні: 5, 4");
+                .contains("оцінок: 2, КП 4");
         say(PHONE, "/absences");
         assertThat(telegram.lastSentTo(PHONE).text()).contains("6 годин").contains("<b>4</b>");
         say(PHONE, "📅 Сьогодні");
-        assertThat(telegram.lastSentTo(PHONE).text()).contains("2 пара").contains("(заміна)");
+        assertThat(telegram.lastSentTo(PHONE).text()).contains("2 пара").contains("10:05–11:25")
+                .contains("(заміна)");
         say(PHONE, "⚙️ Налаштування");
         assertThat(telegram.lastSentTo(PHONE).text()).contains("/stop");
 
@@ -304,7 +310,7 @@ class StudentDigestIT extends IntegrationTest {
     }
 
     private static DigestItem grade(String value, Instant changedAt) {
-        return new DigestItem(BOOK, "Бази даних", COLUMN, "Лаб. 3", LESSON, "GRADE", value, changedAt);
+        return new DigestItem(BOOK, "Бази даних", COLUMN, "Лаб. 3", LESSON, "GRADE", value, false, changedAt);
     }
 
     private void nothingReachedSharedChats() {

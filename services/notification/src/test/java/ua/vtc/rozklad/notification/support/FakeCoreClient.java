@@ -5,7 +5,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.DigestEntry;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.DigestGradebook;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.DigestItem;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.Discipline;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.Group;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.Mark;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentBotSummary;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentDigest;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SubstitutionStudent;
@@ -159,7 +164,25 @@ public class FakeCoreClient implements CoreClient {
 
     /** Core's current cells of a student (replaces what was there): corrected values change, deleted ones go. */
     public void setDigest(UUID studentId, UUID accountId, String groupCode, List<DigestItem> items) {
-        digests.put(studentId, new StudentDigest(studentId, accountId, groupCode, items));
+        digests.put(studentId, digest(studentId, accountId, groupCode, items));
+    }
+
+    /** Core's wire shape of these lines: one gradebook per discipline, a number as a grade, other values as marks. */
+    private static StudentDigest digest(UUID studentId, UUID accountId, String groupCode, List<DigestItem> items) {
+        java.util.Map<UUID, List<DigestItem>> byBook = new java.util.LinkedHashMap<>();
+        items.forEach(item -> byBook.computeIfAbsent(item.gradebookId(), key -> new java.util.ArrayList<>()).add(item));
+        List<DigestGradebook> books = byBook.entrySet().stream().map(book -> new DigestGradebook(book.getKey(), null,
+                new Group(null, groupCode), new Discipline(null, null, book.getValue().getFirst().disciplineName()),
+                "FIVE", book.getValue().stream().map(FakeCoreClient::entry).toList())).toList();
+        return new StudentDigest(studentId, accountId, null, null, items.size(), books);
+    }
+
+    private static DigestEntry entry(DigestItem item) {
+        Integer grade = !item.absence() && item.value() != null && item.value().matches("\\d+")
+                ? Integer.valueOf(item.value()) : null;
+        Mark mark = grade != null ? null : new Mark(item.value(), null, item.absence(), item.excused());
+        return new DigestEntry(item.columnId(), "LESSON", item.lessonDate(), null, null, item.columnTitle(), grade, mark,
+                null, null, item.changedAt());
     }
 
     /** Core no longer knows the student (404). */
@@ -168,7 +191,8 @@ public class FakeCoreClient implements CoreClient {
     }
 
     public void setSubstitutionStudents(UUID changeId, LocalDate date, List<SubstitutionStudent> reached) {
-        substitutionStudents.put(changeId, new SubstitutionStudents(changeId, date, reached));
+        substitutionStudents.put(changeId,
+                new SubstitutionStudents(changeId, date, null, null, null, 0, "APPLIED", reached));
     }
 
     public void setBotSummary(StudentBotSummary summary) {
@@ -207,7 +231,7 @@ public class FakeCoreClient implements CoreClient {
         if (digest == null) {
             return Optional.empty();
         }
-        return Optional.of(new StudentDigest(studentId, digest.accountId(), digest.groupCode(),
+        return Optional.of(digest(studentId, digest.accountId(), digest.groupCode(),
                 digest.items().stream().filter(item -> !item.changedAt().isBefore(since)).toList()));
     }
 

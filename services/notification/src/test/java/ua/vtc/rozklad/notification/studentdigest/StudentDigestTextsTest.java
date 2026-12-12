@@ -33,9 +33,9 @@ class StudentDigestTextsTest {
     @Test
     void absencesAreWordedAndNamedInTheTitle() {
         DigestItem missed = new DigestItem(BOOK, "Бази даних", UUID.randomUUID(), null, LocalDate.of(2026, 11, 20),
-                "ABSENCE", "н", AT);
+                "ABSENCE", "н", false, AT);
         DigestItem excused = new DigestItem(BOOK, "Бази даних", UUID.randomUUID(), null, LocalDate.of(2026, 11, 21),
-                "ABSENCE", "нп", AT);
+                "ABSENCE", "нп", false, AT);
 
         assertThat(StudentDigestTexts.title("4КІ1", List.of(missed))).isEqualTo("Нові пропуски · 4КІ1");
         assertThat(StudentDigestTexts.title("4КІ1", List.of(missed, grade("Алгоритми", null, "5"))))
@@ -45,8 +45,16 @@ class StudentDigestTextsTest {
     }
 
     @Test
+    void anExcusedMarkIsWordedByItsFlagWhateverItsCode() {
+        DigestItem excused = new DigestItem(BOOK, "Бази даних", UUID.randomUUID(), null, LocalDate.of(2026, 11, 22),
+                "ABSENCE", "н", true, AT);
+
+        assertThat(StudentDigestTexts.value(excused)).isEqualTo("пропуск з поважної причини (22.11)");
+    }
+
+    @Test
     void anUndatedColumnIsNamedByItsTitle() {
-        DigestItem module = new DigestItem(BOOK, "Алгоритми", UUID.randomUUID(), "Модуль 1", null, "GRADE", "зар.",
+        DigestItem module = new DigestItem(BOOK, "Алгоритми", UUID.randomUUID(), "Модуль 1", null, "GRADE", "зар.", false,
                 AT);
 
         assertThat(StudentDigestTexts.value(module)).isEqualTo("зар. (Модуль 1)");
@@ -85,6 +93,6 @@ class StudentDigestTextsTest {
     }
 
     private static DigestItem grade(String discipline, LocalDate date, String value) {
-        return new DigestItem(BOOK, discipline, UUID.randomUUID(), null, date, "GRADE", value, AT);
+        return new DigestItem(BOOK, discipline, UUID.randomUUID(), null, date, "GRADE", value, false, AT);
     }
 }
