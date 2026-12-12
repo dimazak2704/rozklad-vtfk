@@ -1,0 +1,121 @@
+{
+  "about": "Shared rating cases (R-01). Web copy of testdata/rating-cases.json (lane 1-7a owns that file); Integration 1 points the web test at the shared file. Expected decimals are compared after HALF_UP rounding to the digits written here. Grades are on the five-point scale; NA = «на», CREDIT = «зар».",
+  "scheme": {
+    "scaleMax": 5,
+    "academicMax": 90,
+    "extraCap": 10,
+    "totalCap": 100,
+    "notAttestedAsZero": true,
+    "creditPolicy": "EXCLUDE",
+    "admission": { "excludeNotAttested": true, "excludeFailing": true },
+    "limits": { "scholarshipPercent": 40, "specialPercent": 10, "rounding": "FLOOR" },
+    "tieBreak": ["ACADEMIC", "EXTRA_OVERFLOW", "FEWER_LOW_GRADES"]
+  },
+  "cases": [
+    {
+      "id": "vision-example",
+      "note": "Coefficients 0.4 / 0.6 as in the college group statement: 13.2 / 3.0 = 4.4 → 4.4 / 5 × 90 = 79.2, plus 7 extra.",
+      "disciplines": [
+        { "coefficient": "0.6", "grade": 5 },
+        { "coefficient": "0.4", "grade": 4 },
+        { "coefficient": "0.6", "grade": 5 },
+        { "coefficient": "0.4", "grade": 3 },
+        { "coefficient": "0.6", "grade": 4 },
+        { "coefficient": "0.4", "grade": 5 }
+      ],
+      "extra": "7",
+      "expect": { "admitted": true, "reasons": [], "academic": "79.2", "extraApplied": "7", "extraOverflow": "0", "total": "86.2" }
+    },
+    {
+      "id": "not-attested-zero",
+      "note": "«на» is 0 and its coefficient stays in the denominator: 5.4 / 1.6 = 3.375 → 60.75; not admitted.",
+      "disciplines": [
+        { "coefficient": "0.6", "grade": 5 },
+        { "coefficient": "0.4", "grade": "NA" },
+        { "coefficient": "0.6", "grade": 4 }
+      ],
+      "extra": "0",
+      "expect": { "admitted": false, "reasons": ["NOT_ATTESTED"], "academic": "60.75", "extraApplied": "0", "extraOverflow": "0", "total": "60.75" }
+    },
+    {
+      "id": "extra-cap",
+      "note": "Extra points above 10 are cut; the 4 above the cap stay for the tie-break.",
+      "disciplines": [
+        { "coefficient": "1", "grade": 5 },
+        { "coefficient": "1", "grade": 5 },
+        { "coefficient": "1", "grade": 5 }
+      ],
+      "extra": "14",
+      "expect": { "admitted": true, "reasons": [], "academic": "90", "extraApplied": "10", "extraOverflow": "4", "total": "100" }
+    },
+    {
+      "id": "total-cap",
+      "note": "A scheme with 95 for the academic part: 95 + 8 is capped at 100.",
+      "scheme": { "academicMax": 95 },
+      "disciplines": [
+        { "coefficient": "0.5", "grade": 5 },
+        { "coefficient": "0.5", "grade": 5 }
+      ],
+      "extra": "8",
+      "expect": { "admitted": true, "reasons": [], "academic": "95", "extraApplied": "8", "extraOverflow": "0", "total": "100" }
+    },
+    {
+      "id": "credit-excluded",
+      "note": "«зар» is left out of both sums (DEC-13): 4.6 / 1.0 → 82.8.",
+      "disciplines": [
+        { "coefficient": "0.6", "grade": 5 },
+        { "coefficient": "0.4", "grade": "CREDIT" },
+        { "coefficient": "0.4", "grade": 4 }
+      ],
+      "extra": "0",
+      "expect": { "admitted": true, "reasons": [], "academic": "82.8", "extraApplied": "0", "extraOverflow": "0", "total": "82.8" }
+    },
+    {
+      "id": "credit-as-max",
+      "note": "With «зар» as the top grade: 6.6 / 1.4 = 4.714285… → 84.857142…",
+      "scheme": { "creditPolicy": "AS_MAX" },
+      "disciplines": [
+        { "coefficient": "0.6", "grade": 5 },
+        { "coefficient": "0.4", "grade": "CREDIT" },
+        { "coefficient": "0.4", "grade": 4 }
+      ],
+      "extra": "0",
+      "expect": { "admitted": true, "reasons": [], "academic": "84.857143", "extraApplied": "0", "extraOverflow": "0", "total": "84.857143" }
+    },
+    {
+      "id": "unrounded",
+      "note": "Scores stay unrounded: 5.4 / 1.4 / 5 × 90 = 69.428571…",
+      "disciplines": [
+        { "coefficient": "0.4", "grade": 5 },
+        { "coefficient": "0.4", "grade": 4 },
+        { "coefficient": "0.6", "grade": 3 }
+      ],
+      "extra": "0",
+      "expect": { "admitted": true, "reasons": [], "academic": "69.428571", "extraApplied": "0", "extraOverflow": "0", "total": "69.428571" }
+    },
+    {
+      "id": "failing-grade",
+      "note": "A final 2 keeps the student out of the rating; the score is still computed: 11 / 3 → 66.",
+      "disciplines": [
+        { "coefficient": "1", "grade": 5 },
+        { "coefficient": "1", "grade": 2 },
+        { "coefficient": "1", "grade": 4 }
+      ],
+      "extra": "3",
+      "expect": { "admitted": false, "reasons": ["FAILING"], "academic": "66", "extraApplied": "3", "extraOverflow": "0", "total": "69" }
+    },
+    {
+      "id": "nothing-counted",
+      "note": "Only «зар» with the EXCLUDE policy: nothing to average, not admitted.",
+      "disciplines": [{ "coefficient": "1", "grade": "CREDIT" }],
+      "extra": "2",
+      "expect": { "admitted": false, "reasons": ["NO_GRADES"], "academic": "0", "extraApplied": "2", "extraOverflow": "0", "total": "2" }
+    }
+  ],
+  "limits": [
+    { "budgetStudents": 44, "expect": { "special": 4, "scholarship": 17 } },
+    { "budgetStudents": 38, "expect": { "special": 3, "scholarship": 15 } },
+    { "budgetStudents": 5, "expect": { "special": 0, "scholarship": 2 } },
+    { "budgetStudents": 0, "expect": { "special": 0, "scholarship": 0 } }
+  ]
+}
