@@ -11,7 +11,7 @@ import org.springframework.modulith.docs.Documenter;
 
 /**
  * Module boundaries of core (ARCHITECTURE §4): no cycles, no access to other modules' internals, and the diploma
- * modules use only their declared {@code allowedDependencies} (18 modules: 12 existing + 6 diploma seams).
+ * modules use only their declared {@code allowedDependencies} (19 modules: 12 existing + 6 diploma seams + {@code classroom}, lane 3-8a).
  */
 class ModularityTests {
 
@@ -27,7 +27,7 @@ class ModularityTests {
         assertThat(MODULES.stream().map(module -> module.getIdentifier().toString()))
                 .containsExactlyInAnyOrder("shared", "catalog", "calendar", "load", "timetable", "substitution",
                         "order", "accounting", "identity", "settings", "contingent", "journal",
-                        "curator", "cabinet", "rating", "reports", "assist", "search");
+                        "curator", "cabinet", "rating", "reports", "assist", "search", "classroom");
     }
 
     /** ROADMAP §5.1: a lane that needs another dependency changes the table first, not just the annotation. */
@@ -40,7 +40,8 @@ class ModularityTests {
             "cabinet", List.of("journal", "contingent", "curator", "rating", "catalog", "calendar", "timetable",
                     "substitution", "identity", "settings", "shared"),
             "assist", List.of("journal", "contingent", "catalog", "calendar", "identity", "settings", "shared"),
-            "search", List.of("journal", "contingent", "catalog", "identity", "shared"));
+            "search", List.of("journal", "contingent", "catalog", "identity", "shared"),
+            "classroom", List.of("journal", "contingent", "catalog", "calendar", "identity", "settings", "shared"));
 
     @Test
     void diplomaModulesDeclareTheAllowedDependenciesOfTheTable() throws ClassNotFoundException {

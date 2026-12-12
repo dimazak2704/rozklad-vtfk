@@ -31,7 +31,8 @@ class ArchitectureRulesTest {
             "ua.vtc.rozklad.core.accounting", "ua.vtc.rozklad.core.identity", "ua.vtc.rozklad.core.settings",
             "ua.vtc.rozklad.core.contingent", "ua.vtc.rozklad.core.journal", "ua.vtc.rozklad.core.curator",
             "ua.vtc.rozklad.core.cabinet", "ua.vtc.rozklad.core.rating", "ua.vtc.rozklad.core.reports",
-            "ua.vtc.rozklad.core.assist", "ua.vtc.rozklad.core.search", "ua.vtc.rozklad.core.shared.."};
+            "ua.vtc.rozklad.core.assist", "ua.vtc.rozklad.core.search", "ua.vtc.rozklad.core.classroom",
+            "ua.vtc.rozklad.core.shared.."};
 
     /** Modules of the coursework (branch before the diploma); the diploma's modules build on them, never back. */
     private static final String[] COURSEWORK_PACKAGES = {
@@ -40,16 +41,20 @@ class ArchitectureRulesTest {
             "ua.vtc.rozklad.core.accounting..", "ua.vtc.rozklad.core.identity..", "ua.vtc.rozklad.core.settings..",
             "ua.vtc.rozklad.core.shared.."};
 
-    /** The diploma's modules: student registry, e-journal and the six seams of ROADMAP §5.1. */
+    /** The diploma's modules: student registry, e-journal, the six seams of ROADMAP §5.1 and Google Classroom. */
     static final String[] DIPLOMA_PACKAGES = {
             "ua.vtc.rozklad.core.contingent..", "ua.vtc.rozklad.core.journal..", "ua.vtc.rozklad.core.curator..",
             "ua.vtc.rozklad.core.cabinet..", "ua.vtc.rozklad.core.rating..", "ua.vtc.rozklad.core.reports..",
-            "ua.vtc.rozklad.core.assist..", "ua.vtc.rozklad.core.search.."};
+            "ua.vtc.rozklad.core.assist..", "ua.vtc.rozklad.core.search..", "ua.vtc.rozklad.core.classroom.."};
 
-    /** The six diploma modules built on top of the journal and the contingent (ROADMAP §5.1). */
+    /**
+     * The diploma modules built on top of the journal and the contingent (ROADMAP §5.1): the six seams and
+     * {@code classroom} (3-8a).
+     */
     static final String[] DIPLOMA_SEAM_PACKAGES = {
             "ua.vtc.rozklad.core.curator..", "ua.vtc.rozklad.core.cabinet..", "ua.vtc.rozklad.core.rating..",
-            "ua.vtc.rozklad.core.reports..", "ua.vtc.rozklad.core.assist..", "ua.vtc.rozklad.core.search.."};
+            "ua.vtc.rozklad.core.reports..", "ua.vtc.rozklad.core.assist..", "ua.vtc.rozklad.core.search..",
+            "ua.vtc.rozklad.core.classroom.."};
 
     static final String SHARED_HTTP = "ua.vtc.rozklad.core.shared.http..";
 
@@ -92,7 +97,8 @@ class ArchitectureRulesTest {
                     "ua.vtc.rozklad.core.order", "ua.vtc.rozklad.core.accounting", "ua.vtc.rozklad.core.identity",
                     "ua.vtc.rozklad.core.settings", "ua.vtc.rozklad.core.contingent", "ua.vtc.rozklad.core.journal",
                     "ua.vtc.rozklad.core.curator", "ua.vtc.rozklad.core.cabinet", "ua.vtc.rozklad.core.rating",
-                    "ua.vtc.rozklad.core.reports", "ua.vtc.rozklad.core.assist", "ua.vtc.rozklad.core.search")
+                    "ua.vtc.rozklad.core.reports", "ua.vtc.rozklad.core.assist", "ua.vtc.rozklad.core.search",
+                    "ua.vtc.rozklad.core.classroom")
             .because("controllers are internals of a module (sub-packages), not its API");
 
     /**
@@ -148,6 +154,9 @@ class ArchitectureRulesTest {
 
     @ArchTest
     static final ArchRule searchIsALeaf = leaf("search");
+
+    @ArchTest
+    static final ArchRule classroomIsALeaf = leaf("classroom");
 
     /**
      * Calls to other services go through one place that adds the service token, timeouts and the request id:
