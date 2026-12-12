@@ -5,6 +5,8 @@ import { ACTIVE_ROUTES, navFor } from '@/app/routes';
 import { useNavContext } from '@/app/useNavContext';
 import { cn } from '@/lib/cn';
 import { activeNavId } from './activeSection';
+import { useUnreadInbox } from './inbox-hooks';
+import { INBOX_ROUTE_IDS } from './inbox-model';
 import { MoreSheet } from './MoreSheet';
 import { buildTabs, profilePath, type TabItem, type TabLayout } from './tab-model';
 
@@ -15,11 +17,27 @@ const TAB = cn(
   'focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[-4px] focus-visible:outline-focus',
 );
 
-function TabFace({ item, active }: { item: Pick<TabItem, 'icon' | 'label' | 'tabLabel'>; active: boolean }) {
+/** Крапка «є нові сповіщення» на іконці вкладки (число — на дзвіночку й у «Ще»: двічі одне число — шум). */
+function NewDot({ unread }: { unread: number }) {
+  if (unread <= 0) return null;
+  return (
+    <span
+      aria-hidden="true"
+      data-testid="tab-inbox-dot"
+      className="absolute -end-1 -top-0.5 size-2.5 rounded-full bg-accent shadow-[0_0_0_2px_var(--background-color-canvas)]"
+    />
+  );
+}
+
+function TabFace({ item, active, unread = 0 }: { item: Pick<TabItem, 'icon' | 'label' | 'tabLabel'>; active: boolean; unread?: number }) {
   return (
     <>
-      <item.icon aria-hidden="true" className="size-[1.375rem]" />
+      <span className="relative">
+        <item.icon aria-hidden="true" className="size-[1.375rem]" />
+        <NewDot unread={unread} />
+      </span>
       <span className={cn('max-w-full truncate text-meta', active ? 'font-[700]' : 'font-[600]')}>{item.tabLabel ?? item.label}</span>
+      {unread > 0 ? <span className="sr-only">, є нові сповіщення</span> : null}
     </>
   );
 }
@@ -38,6 +56,11 @@ export function BottomTabBar({ layout }: { layout: TabLayout }) {
   const activeId = activeNavId([...primary, ...more], pathname);
   const activeMore = more.find((item) => item.id === activeId) ?? null;
   const [open, setOpen] = useState(false);
+  // непрочитані сповіщення: крапка на вкладці, де живуть «Вхідні» (зазвичай «Ще»), і число в самій шторці
+  const { unread } = useUnreadInbox();
+  const inboxInMore = more.some((item) => INBOX_ROUTE_IDS.has(item.id));
+  const moreUnread = inboxInMore ? unread : 0;
+  const moreCounts = Object.fromEntries(more.filter((item) => INBOX_ROUTE_IDS.has(item.id)).map((item) => [item.id, unread]));
 
   return (
     <nav
@@ -54,7 +77,7 @@ export function BottomTabBar({ layout }: { layout: TabLayout }) {
                 aria-current={active ? 'page' : undefined}
                 className={cn(TAB, active ? 'text-accent' : 'text-secondary hover-fine:text-primary')}
               >
-                <TabFace item={item} active={active} />
+                <TabFace item={item} active={active} unread={INBOX_ROUTE_IDS.has(item.id) ? unread : 0} />
               </Link>
             </li>
           );
@@ -71,12 +94,12 @@ export function BottomTabBar({ layout }: { layout: TabLayout }) {
             >
               {activeMore ? (
                 <>
-                  <TabFace item={activeMore} active />
+                  <TabFace item={activeMore} active unread={moreUnread} />
                   {/* видимий підпис — назва сторінки; читач екрана чує й те, що кнопка відкриває «Ще» */}
                   <span className="sr-only">, ще розділи</span>
                 </>
               ) : (
-                <TabFace item={{ icon: Ellipsis, label: 'Ще' }} active={false} />
+                <TabFace item={{ icon: Ellipsis, label: 'Ще' }} active={false} unread={moreUnread} />
               )}
             </button>
           </li>
@@ -89,6 +112,7 @@ export function BottomTabBar({ layout }: { layout: TabLayout }) {
           items={more}
           activeId={activeId}
           profilePath={profilePath(ACTIVE_ROUTES, ctx.roles)}
+          counts={moreCounts}
         />
       ) : null}
     </nav>

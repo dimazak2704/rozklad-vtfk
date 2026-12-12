@@ -1,5 +1,6 @@
-import { screen } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { syncClock } from '@/lib/clock';
 import { renderWithProviders } from '@/test/render';
 import { PublicHeader } from './PublicHeader';
 
@@ -43,5 +44,19 @@ describe('шапка кабінету: права група не стискає
     const icon = screen.getByRole('button', { name: 'Пошук розкладу' });
     expect(classes(icon)).toContain('lg:hidden');
     expect(classes(icon)).not.toContain('lg:@[22rem]/tools:hidden');
+  });
+
+  it('дзвіночок — поруч з аватаром; на стенді тісна шапка ховає назву на телефонах до 440 px, знак лишається', async () => {
+    const wordmarkText = () => screen.getByText('Розклад ВТФК');
+    const { unmount } = renderWithProviders(<PublicHeader layout="teacher" />, { route: '/me' });
+    // спершу заглушка, потім довантажена панель на тому ж місці
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Сповіщення/ })).toHaveAttribute('aria-expanded', 'false'));
+    expect(classes(wordmarkText())).not.toContain('max-[439.98px]:hidden');
+    unmount();
+
+    const real = Date.now();
+    act(() => syncClock({ now: '2026-11-20T08:00:00Z', standTime: true }, real, real));
+    renderWithProviders(<PublicHeader layout="teacher" />, { route: '/me' });
+    expect(classes(wordmarkText())).toContain('max-[439.98px]:hidden');
   });
 });

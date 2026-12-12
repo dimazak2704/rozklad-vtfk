@@ -4,6 +4,9 @@ import { CalendarDays, GraduationCap, NotebookTabs, UserRound } from 'lucide-rea
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as Routes from '@/app/routes';
 import type { AppRoute, NavContext } from '@/app/routes';
+import { http, HttpResponse } from 'msw';
+import { apiPath } from '@/mocks/kit';
+import { server } from '@/mocks/server';
 import { renderWithProviders } from '@/test/render';
 import { BottomTabBar } from './BottomTabBar';
 
@@ -80,6 +83,27 @@ describe('нижні вкладки', () => {
   beforeEach(() => {
     state.ctx = { roles: [] };
     state.signOut = () => Promise.resolve();
+    // скринька без непрочитаних: крапка «нові сповіщення» перевіряється окремим тестом нижче
+    server.use(http.get(apiPath('/notify/inbox/unread-count'), () => HttpResponse.json({ unread: 0 })));
+  });
+
+  it('непрочитані сповіщення: крапка на «Ще» (і в імені кнопки), число біля «Вхідних» у шторці', async () => {
+    server.use(http.get(apiPath('/notify/inbox/unread-count'), () => HttpResponse.json({ unread: 3 })));
+    const user = userEvent.setup();
+    state.ctx = { roles: ['TEACHER'] };
+    renderWithProviders(<BottomTabBar layout="teacher" />, { route: '/me' });
+    const more = await screen.findByRole('button', { name: 'Ще, є нові сповіщення' });
+    expect(within(more).getByTestId('tab-inbox-dot')).toBeInTheDocument();
+    await user.click(more);
+    const sheet = await screen.findByRole('dialog', { name: 'Ще' });
+    expect(within(sheet).getByRole('link', { name: 'Вхідні, 3 нових' })).toHaveAttribute('href', '/me/inbox');
+    // на інших пунктах числа немає
+    expect(within(sheet).getByRole('link', { name: 'Відсутності' })).toBeInTheDocument();
+  });
+
+  it('гість без «Вхідних»: ні крапки, ні запиту лічильника', () => {
+    renderWithProviders(<BottomTabBar layout="public" />, { route: '/' });
+    expect(screen.queryByTestId('tab-inbox-dot')).not.toBeInTheDocument();
   });
 
   it('кабінет викладача (DEC-17): «Сьогодні · Журнал · Розклад · Ще», рівно одна поточна', () => {
@@ -102,7 +126,7 @@ describe('нижні вкладки', () => {
     await user.click(more);
     const sheet = await screen.findByRole('dialog', { name: 'Ще' });
     expect(more).toHaveAttribute('aria-expanded', 'true');
-    expect(within(sheet).getAllByRole('link').map((link) => link.textContent)).toEqual(['Відсутності', 'Побажання', 'Сповіщення', 'Профіль']);
+    expect(within(sheet).getAllByRole('link').map((link) => link.textContent)).toEqual(['Відсутності', 'Побажання', 'Сповіщення', 'Вхідні', 'Профіль']);
     expect(within(sheet).getByRole('radiogroup', { name: 'Тема' })).toBeInTheDocument();
     // без профілю /api/me «Моєї групи» (nav.when) у «Ще» немає
     expect(within(sheet).getByRole('link', { name: 'Профіль' })).toHaveAttribute('href', '/me/profile');

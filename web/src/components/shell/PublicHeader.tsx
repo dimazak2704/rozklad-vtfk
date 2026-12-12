@@ -2,11 +2,14 @@ import { Search } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { navFor, type LayoutKind } from '@/app/routes';
 import { useNavContext } from '@/app/useNavContext';
+import { useCurrentUser } from '@/auth/useCurrentUser';
 import { useScrolled } from '@/hooks/useScrolled';
+import { useClockState } from '@/lib/clock';
 import { cn } from '@/lib/cn';
 import { useCommandStore } from '@/stores/commands';
 import { IconButton } from '../ui/IconButton';
 import { activeNavId } from './activeSection';
+import { NotificationBell } from './NotificationBell';
 import { SearchTrigger } from './SearchTrigger';
 import { StandTimeBadge } from './StandClock';
 import { UserMenu } from './UserMenu';
@@ -60,6 +63,11 @@ export function PublicHeader({ layout = 'public' }: { layout?: Extract<LayoutKin
   const scrolled = useScrolled();
   const openSearch = useCommandStore((state) => state.setOpen);
   const onHome = layout === 'public' && pathname === '/';
+  // увійшла людина на стенді: годинник стенда, пошук, дзвіночок і аватар поруч не вміщаються з назвою на вузькому
+  // телефоні — тоді лишається знак (назва є в його підписі для читача екрана)
+  const signedIn = useCurrentUser().status === 'authenticated';
+  const { standTime } = useClockState();
+  const crowded = signedIn && standTime;
 
   return (
     <header
@@ -69,7 +77,7 @@ export function PublicHeader({ layout = 'public' }: { layout?: Extract<LayoutKin
       )}
     >
       <div className="mx-auto flex h-(--header-height) w-full max-w-[calc(76rem+2*var(--page-gutter))] items-center gap-2 px-(--page-gutter)">
-        <Wordmark to={cabinet?.home ?? '/'} className="-ms-1 px-1" />
+        <Wordmark to={cabinet?.home ?? '/'} className="-ms-1 px-1" textClassName={crowded ? 'max-[439.98px]:hidden' : undefined} />
         <nav aria-label={cabinet?.label ?? 'Розділи сайту'} className="ms-6 hidden lg:block">
           <ul className="flex items-center gap-1">
             {nav.map((route) => (
@@ -101,6 +109,7 @@ export function PublicHeader({ layout = 'public' }: { layout?: Extract<LayoutKin
             className={cn('shrink-0', !onHome && 'lg:@[22rem]/tools:hidden', onHome && 'lg:hidden')}
             onClick={() => openSearch(true)}
           />
+          <NotificationBell />
           <UserMenu />
         </div>
       </div>
