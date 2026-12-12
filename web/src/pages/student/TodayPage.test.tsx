@@ -94,4 +94,54 @@ describe('«Сьогодні» студента', { timeout: 20_000 }, () => {
     expect(await screen.findByRole('alert', {}, WAIT)).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'Сьогодні' })).toBeInTheDocument();
   });
+
+  it('заміна дня — речення про зміну, а пара позначена як заміна', async () => {
+    at('2026-11-10T08:00:00Z');
+    server.use(
+      http.get(apiPath('/student/me/schedule'), () => {
+        return HttpResponse.json({
+          from: '2026-11-10',
+          to: '2026-11-10',
+          seenAt: null,
+          unseenChanges: 1,
+          days: [
+            {
+              date: '2026-11-10',
+              weekday: 2,
+              weekdayLabel: 'ВІВТОРОК',
+              parity: 'NUMERATOR',
+              studyDay: true,
+              note: null,
+              group: { id: STUDENT_ME.extensions!.student!.groupId, code: '4КІ1' },
+              practices: [],
+              lessons: [
+                {
+                  id: 'l-sub',
+                  pair: 2,
+                  startsAt: '10:05',
+                  endsAt: '11:25',
+                  discipline: { id: 'd-os', shortName: 'ОС', name: 'Операційні системи', color: null },
+                  teacher: { id: 't-1', shortName: 'Синтетичний С. С.', displayName: 'Синтетичний С. С.' },
+                  room: null,
+                  subgroup: 1,
+                  subgroupUnknown: false,
+                  parity: null,
+                  kind: 'SUBSTITUTED',
+                  online: false,
+                  original: null,
+                  reasonText: null,
+                  changeId: 'c-1',
+                  changed: true,
+                  unseen: true,
+                },
+              ],
+            },
+          ],
+        });
+      }),
+    );
+    renderWithProviders(<TodayPage />, { route: '/s' });
+    expect(await screen.findByTestId('today-changes', {}, WAIT)).toHaveTextContent('1 зміна у розкладі цього дня.');
+    expect(await screen.findByText('Операційні системи', {}, WAIT)).toBeInTheDocument();
+  });
 });
