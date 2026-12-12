@@ -96,7 +96,7 @@ export function GradebookColumnList({ gradebook, columns, students, clock, index
         />
       )}
 
-      <ul aria-label={`Студенти: ${columnLabel(column)}`} className="flex flex-col">
+      <ul aria-label={`Студенти: ${kp ? controlPeriodLabel(column, ref) : columnLabel(column)}`} className="flex flex-col">
         {students.map((row) => {
           const scope = cellScope(row, column);
           const entry = entries.get(entryKey(column.id, row.student.id));

@@ -737,7 +737,7 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
   // клітинку, поки редактор відкритий, змінив хтось інший: сказати, що там тепер (Enter — записати своє)
   const editorKey = editorRow && editorColumn ? entryKey(editorColumn.id, editorRow.student.id) : '';
   const editorConflict =
-    editor && remote && remote.at > editor.since && remote.keys.has(editorKey)
+    editor && remote && remote.at >= editor.since && remote.keys.has(editorKey)
       ? `${entries.get(editorKey)?.updatedBy ? `${entries.get(editorKey)?.updatedBy as string} щойно змінив` : 'Щойно змінено'}: тепер «${textAt(snapshot, editor.row, editor.col) || 'порожньо'}». Enter — записати своє, Esc — лишити.`
       : null;
   const totalWidth = NAME_WIDTH + columns.length * COLUMN_WIDTH;
@@ -996,7 +996,7 @@ const PairHeader = memo(function PairHeader({ item, periodRef, onControlPeriod, 
       aria-colindex={item.index + 2}
       data-colour={colour ?? undefined}
       data-kind={kp ? 'control-period' : undefined}
-      className={cn('absolute top-0 bottom-0 p-0.5', kp ? 'border-s-2 border-strong' : item.dayStart && 'border-s border-separator', colour && 'gb-tint-head')}
+      className={cn('absolute top-0 bottom-0 p-0.5', kp ? 'border-s-2 border-strong' : item.dayStart && 'border-s border-separator', colour ? 'gb-tint-head' : kp && 'bg-sunken')}
       style={{ left: item.left, width: COLUMN_WIDTH }}
     >
       <HoverDetails
@@ -1045,7 +1045,6 @@ const PairHeader = memo(function PairHeader({ item, periodRef, onControlPeriod, 
           {kpLabel ? (
             <>
               <span className="text-ui font-[750]">{kpLabel}</span>
-              {periodRef ? <span className="mt-0.5 text-meta text-secondary figures">до {periodRef.endsOn.slice(8, 10)}.{periodRef.endsOn.slice(5, 7)}</span> : null}
             </>
           ) : column.kind === 'LESSON' ? (
             <>

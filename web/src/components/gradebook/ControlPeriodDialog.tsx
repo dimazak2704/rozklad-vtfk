@@ -4,6 +4,7 @@ import { ApiError } from '@/api/errors';
 import type {
   ControlPeriodComputationDto,
   ControlPeriodOverrideChange,
+  ControlPeriodSkipReason,
   ControlPeriodSourceColumnDto,
   ControlPeriodStudentDto,
   GradebookDto,
@@ -49,6 +50,9 @@ import {
   type ControlPeriodRules,
 } from './control-period';
 import { GRADE_SCALES, studentShort } from './grid-model';
+
+/** Порядок груп пропущених клітинок у розкладі. */
+const SKIP_REASONS: readonly ControlPeriodSkipReason[] = ['MARK_IGNORED', 'NO_VALUE'];
 
 /** Найдовша причина свого значення КП (`journal_entry.override_reason`). */
 export const OVERRIDE_REASON_MAX = 300;
@@ -413,11 +417,16 @@ function Breakdown({ student, name, result, savedValue, rules, columns, canOverr
               </li>
             );
           })}
-          {result.skipped.map((part) => {
-            const column = columns.get(part.columnId);
+          {SKIP_REASONS.map((reason) => {
+            const parts = result.skipped.filter((part) => part.reason === reason);
+            if (parts.length === 0) return null;
+            const where = parts.map((part) => {
+              const column = columns.get(part.columnId);
+              return column ? sourceLabel(column) : 'стовпець';
+            });
             return (
-              <li key={part.columnId} className="text-muted">
-                {column ? sourceLabel(column) : 'стовпець'}: не враховано, {SKIP_LABEL[part.reason]}
+              <li key={reason} className="basis-full text-muted">
+                Не враховано, {SKIP_LABEL[reason]}: {where.join(', ')}
               </li>
             );
           })}

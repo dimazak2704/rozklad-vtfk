@@ -259,8 +259,8 @@ export function breakdownText(result: Pick<ControlPeriodResult, 'computed' | 'av
   if (result.computed === null) return `н/а — замало оцінок: ${result.used.length} з ${rules.minGrades}`;
   const parts = result.used.map((part) => partText(part.value));
   const value = formatControlValue(result.computed, rules.decimals);
-  const formula = parts.length === 1 ? parts[0] : `(${parts.join('+')})/${parts.length}`;
-  return `${value} = ${formula} = ${formatAverage(result.average)} → ${value}`;
+  if (parts.length === 1) return `${value} = ${parts[0] ?? ''} → ${value}`;
+  return `${value} = (${parts.join('+')})/${parts.length} = ${formatAverage(result.average)} → ${value}`;
 }
 
 /** Ручне значення словами: «Своє значення 5 замість 4: перездав модуль». */
