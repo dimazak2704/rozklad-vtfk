@@ -1256,6 +1256,7 @@ function applyOp(ctx: BatchContext, op: GradebookEntryOp): { result: GradebookEn
     next = null;
   } else {
     let { grade, markId, comment, labelId, overrideReason } = current ?? { grade: null, markId: null, comment: null, labelId: null, overrideReason: null };
+    let commentPublic = current?.commentPublic ?? false;
     if (has(op, 'grade')) {
       const value = op.grade ?? null;
       const { min, max } = GRADE_SCALE_BOUNDS[ctx.gradebook.gradeScale];
@@ -1279,6 +1280,14 @@ function applyOp(ctx: BatchContext, op: GradebookEntryOp): { result: GradebookEn
       if (text.length > COMMENT_MAX) return { result: rejected(op.opId, 'COMMENT_TOO_LONG', `Коментар — не більше ${COMMENT_MAX} символів.`) };
       comment = text || null;
     }
+    // як `EntryBatchService` у core: показати можна лише коментар, без нього прапорець не тримається (DEC-16)
+    if (has(op, 'commentPublic')) {
+      commentPublic = op.commentPublic === true;
+      if (commentPublic && comment === null) {
+        return { result: rejected(op.opId, 'COMMENT_PUBLIC_WITHOUT_COMMENT', 'Студент може бачити лише коментар: спершу напишіть його.') };
+      }
+    }
+    commentPublic = commentPublic && comment !== null;
     if (has(op, 'labelId')) {
       if (op.labelId && !visibleLabels(ctx.viewer).some((l) => l.id === op.labelId && l.target === 'CELL' && l.active)) {
         return { result: rejected(op.opId, 'LABEL_UNKNOWN', 'Такої мітки клітинки немає.') };
@@ -1306,6 +1315,7 @@ function applyOp(ctx: BatchContext, op: GradebookEntryOp): { result: GradebookEn
           grade,
           markId,
           comment,
+          commentPublic,
           labelId,
           overrideReason,
           version: current ? current.version + 1 : 0,
@@ -1653,6 +1663,7 @@ function saveMark(id: Uuid | null, body: GradebookMarkRequest): Response {
   }
   if (mode !== 'VALUE' && body.numericValue != null) errors.push({ field: 'numericValue', message: 'Число вказують лише для режиму «своє значення».' });
   if (!body.absence && body.absenceHours != null) errors.push({ field: 'absenceHours', message: 'Години вказують лише для позначки пропуску.' });
+  if (!body.absence && body.excused === true) errors.push({ field: 'excused', message: 'Поважною може бути лише позначка пропуску.' });
   if (body.colorToken && !COLOR_TOKENS.includes(body.colorToken)) errors.push({ field: 'colorToken', message: 'Невідомий колір' });
   // код унікальний без огляду на регістр серед того, що бачить викладач (§11.6)
   const clash = visibleMarks(viewer).find((m) => m.id !== id && m.code.toLocaleLowerCase('uk') === code.toLocaleLowerCase('uk'));
@@ -1672,6 +1683,8 @@ function saveMark(id: Uuid | null, body: GradebookMarkRequest): Response {
     meaning: body.meaning.trim(),
     absence: body.absence ?? false,
     absenceHours: body.absence ? (body.absenceHours ?? null) : null,
+    // як `MarkService.apply` у core: відсутній прапорець у PUT лишає попередній
+    excused: Boolean(body.absence) && (body.excused ?? current?.excused ?? false),
     averageMode: mode,
     numericValue: mode === 'VALUE' ? (body.numericValue ?? null) : null,
     colorToken: body.colorToken ?? null,
@@ -1711,6 +1724,7 @@ function saveLabel(id: Uuid | null, body: GradebookLabelRequest): Response {
     name,
     meaning: body.meaning.trim(),
     colorToken: body.colorToken ?? null,
+    visibleToStudent: body.visibleToStudent ?? current?.visibleToStudent ?? false,
     active: body.active ?? true,
     position: body.position ?? current?.position ?? 100 + state().labels.length,
     version: current ? current.version + 1 : 0,

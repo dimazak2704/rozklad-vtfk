@@ -340,7 +340,7 @@ export function cellAriaLabel({ student, column, entry, scope, future, marks, la
   const extra: string[] = [];
   const label = entry?.labelId ? labels.get(entry.labelId) : undefined;
   if (label) extra.push(`мітка «${label.name}»`);
-  if (entry?.comment) extra.push(`коментар: ${entry.comment}`);
+  if (entry?.comment) extra.push(`${entry.commentPublic ? 'коментар бачить студент' : 'коментар'}: ${entry.comment}`);
   if (column.state === 'ORPHANED') extra.push('пари вже немає');
   else if (future) extra.push('пара ще попереду');
   const value = values.length > 0 ? values.join(', ') : 'порожньо';

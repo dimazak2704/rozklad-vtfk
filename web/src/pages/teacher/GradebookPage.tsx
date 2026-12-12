@@ -196,7 +196,7 @@ export default function GradebookPage() {
     return map;
   }, [data, activeRow]);
 
-  const writeField = (patch: { comment?: string | null; labelId?: Uuid | null }, verb: string) => {
+  const writeField = (patch: { comment?: string | null; commentPublic?: boolean; labelId?: Uuid | null }, verb: string) => {
     if (!snapshot || !rect) return;
     const plan = planField(snapshot, rect, patch);
     if (plan.changes.length === 0 && plan.problems.length === 0) return;
@@ -431,13 +431,14 @@ export default function GradebookPage() {
             open={commentOpen}
             target={rect && rectSize(rect) > 1 ? planLabel('Виділено', rectSize(rect)) : activeRow && activeColumn ? cellCaption(data, activeColumn.id, activeRow.student.id) : ''}
             initial={rect && rectSize(rect) === 1 ? (cellValueOf(activeEntry, snapshot?.marks ?? new Map())?.comment ?? '') : ''}
+            initialPublic={Boolean(rect && rectSize(rect) === 1 && activeEntry?.commentPublic && activeEntry.comment)}
             onClose={() => {
               setCommentOpen(false);
               refocusGrid();
             }}
-            onSave={(comment) => {
+            onSave={(comment, commentPublic) => {
               setCommentOpen(false);
-              writeField({ comment }, comment ? 'Коментар до' : 'Прибрано коментар з');
+              writeField({ comment, commentPublic }, comment ? (commentPublic ? 'Коментар для студента до' : 'Коментар до') : 'Прибрано коментар з');
               refocusGrid();
             }}
           />

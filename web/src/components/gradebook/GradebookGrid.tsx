@@ -1219,7 +1219,7 @@ function GridCell({ item, row, rowNumber, entry, kp, flashAt, dictionaries, acti
               </span>
             </>
           ) : null}
-          {entry.comment ? <CommentCorner /> : null}
+          {entry.comment ? <CommentCorner shared={Boolean(entry.commentPublic)} /> : null}
         </>
       ) : null}
     </div>
@@ -1309,7 +1309,7 @@ function ActiveCellLine({ row, column, entries, derived, periodRef, dictionaries
     parts.push(mark ? `${text} (${mark.meaning.toLowerCase()})` : text);
     const label = entry.labelId ? dictionaries.labels.get(entry.labelId) : undefined;
     if (label) parts.push(`${label.name}: ${label.meaning.toLowerCase()}`);
-    if (entry.comment) parts.push(`коментар: ${entry.comment}`);
+    if (entry.comment) parts.push(`${entry.commentPublic ? 'коментар для студента' : 'коментар'}: ${entry.comment}`);
     if (entry.updatedBy) parts.push(`змінено: ${entry.updatedBy}`);
   }
   if (topic) parts.push(`тема: ${topic}`);

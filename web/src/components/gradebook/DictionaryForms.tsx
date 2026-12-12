@@ -42,6 +42,7 @@ const markSchema = z
     meaning: z.string().trim().min(1, 'Обовʼязкове поле').max(200, 'Не більше 200 символів'),
     absence: z.boolean(),
     absenceHours: z.number().int().min(1, 'Від 1 до 8 годин').max(8, 'Від 1 до 8 годин').nullable(),
+    excused: z.boolean(),
     averageMode: z.enum(['IGNORE', 'ZERO', 'VALUE']),
     numericValue: z.number().min(0, 'Від 0 до 12').max(12, 'Від 0 до 12').nullable(),
     colorToken: colorSchema,
@@ -75,6 +76,7 @@ export function MarkDialog({ mark, open, onOpenChange }: MarkDialogProps) {
       meaning: mark?.meaning ?? '',
       absence: mark?.absence ?? false,
       absenceHours: mark?.absenceHours ?? null,
+      excused: mark?.excused ?? false,
       averageMode: mark?.averageMode ?? 'IGNORE',
       numericValue: mark?.numericValue ?? null,
       colorToken: mark?.colorToken ?? 'neutral',
@@ -94,6 +96,8 @@ export function MarkDialog({ mark, open, onOpenChange }: MarkDialogProps) {
           meaning: values.meaning.trim(),
           absence: values.absence,
           absenceHours: values.absence ? values.absenceHours : null,
+          // поважна причина — лише в пропуску (core інакше відмовить на полі `excused`)
+          excused: values.absence && values.excused,
           averageMode: values.averageMode,
           numericValue: values.averageMode === 'VALUE' ? values.numericValue : null,
           colorToken: values.colorToken,
@@ -103,7 +107,7 @@ export function MarkDialog({ mark, open, onOpenChange }: MarkDialogProps) {
       });
       onOpenChange(false);
     } catch (error) {
-      setFormError(applyServerErrors(error, form.setError, ['code', 'meaning', 'absenceHours', 'numericValue', 'colorToken']));
+      setFormError(applyServerErrors(error, form.setError, ['code', 'meaning', 'absenceHours', 'excused', 'numericValue', 'colorToken']));
     }
   });
 
@@ -146,6 +150,20 @@ export function MarkDialog({ mark, open, onOpenChange }: MarkDialogProps) {
               render={({ field }) => <NumberInput value={field.value} onValueChange={field.onChange} min={1} max={8} precision={0} className="max-w-32" />}
             />
           </Field>
+        ) : null}
+        {absence ? (
+          <Controller
+            control={form.control}
+            name="excused"
+            render={({ field }) => (
+              <Checkbox
+                label="Поважна причина"
+                description={errors.excused?.message ?? 'Такі години куратор і студент бачать окремо від пропусків без причини.'}
+                checked={field.value}
+                onCheckedChange={(checked) => field.onChange(checked === true)}
+              />
+            )}
+          />
         ) : null}
         <Controller
           control={form.control}
@@ -193,6 +211,7 @@ const labelSchema = z.object({
   name: z.string().trim().min(1, 'Обовʼязкове поле').max(60, 'Не більше 60 символів'),
   meaning: z.string().trim().min(1, 'Обовʼязкове поле: це легенда журналу').max(300, 'Не більше 300 символів'),
   colorToken: colorSchema,
+  visibleToStudent: z.boolean(),
   active: z.boolean(),
 });
 type LabelValues = z.infer<typeof labelSchema>;
@@ -215,6 +234,7 @@ export function LabelDialog({ label, open, onOpenChange }: LabelDialogProps) {
       name: label?.name ?? '',
       meaning: label?.meaning ?? '',
       colorToken: label?.colorToken ?? 'accent',
+      visibleToStudent: label?.visibleToStudent ?? false,
       active: label?.active ?? true,
     },
   });
@@ -230,6 +250,7 @@ export function LabelDialog({ label, open, onOpenChange }: LabelDialogProps) {
           name: values.name.trim(),
           meaning: values.meaning.trim(),
           colorToken: values.colorToken,
+          visibleToStudent: values.visibleToStudent,
           active: values.active,
           ...(label ? { version: label.version, position: label.position } : {}),
         },
@@ -272,6 +293,18 @@ export function LabelDialog({ label, open, onOpenChange }: LabelDialogProps) {
           <Input {...form.register('meaning')} placeholder="Пропуск відпрацьовано" />
         </Field>
         <Controller control={form.control} name="colorToken" render={({ field }) => <ColorPicker value={field.value} onChange={field.onChange} />} />
+        <Controller
+          control={form.control}
+          name="visibleToStudent"
+          render={({ field }) => (
+            <Checkbox
+              label="Видно студенту"
+              description="Студент побачить мітку і її значення у «Моїх оцінках». Інакше мітка лише для викладачів."
+              checked={field.value}
+              onCheckedChange={(checked) => field.onChange(checked === true)}
+            />
+          )}
+        />
         <Controller
           control={form.control}
           name="active"

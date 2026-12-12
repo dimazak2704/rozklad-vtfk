@@ -85,6 +85,7 @@ export function CellNote({ id, getAnchor, getViewport, entry, cell, today, pinne
       }}
     >
       <p className="text-ui whitespace-pre-wrap break-words">{entry.comment}</p>
+      {entry.commentPublic ? <p className="mt-1.5 text-caption font-[650] text-accent">Бачить студент</p> : null}
       {who ? <p className="mt-1.5 text-caption text-secondary">Змінено: {who}</p> : null}
       {pinned ? (
         <div className="mt-3 flex justify-end gap-2">

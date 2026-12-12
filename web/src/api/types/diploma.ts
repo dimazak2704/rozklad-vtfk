@@ -781,6 +781,8 @@ export interface GradebookMarkRequest {
   meaning: string;
   absence?: boolean;
   absenceHours?: Nullable<number>;
+  /** Пропуск з поважної причини (лише з `absence`; інакше 400 на полі `excused`). Відсутнє в PUT — не змінюється. */
+  excused?: boolean;
   averageMode?: MarkAverageMode;
   numericValue?: Nullable<number>;
   colorToken?: Nullable<GradebookColorToken>;
@@ -796,6 +798,8 @@ export interface GradebookLabelRequest {
   name: string;
   meaning: string;
   colorToken?: Nullable<GradebookColorToken>;
+  /** Мітку видно студентові в кабінеті. Відсутнє в PUT — не змінюється, у POST — ні. */
+  visibleToStudent?: boolean;
   active?: boolean;
   position?: number;
   version?: number;
