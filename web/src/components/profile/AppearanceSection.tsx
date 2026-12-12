@@ -20,7 +20,7 @@ export function AppearanceSection() {
           value={preference}
           onValueChange={setPreference}
           options={SEGMENTS}
-          className="w-full sm:w-auto"
+          className="w-full sm:max-w-md"
           stretch
         />
       </ProfileRow>
