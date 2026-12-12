@@ -68,8 +68,11 @@ class JournalSyncIT {
     private static final LocalDate TUESDAY = MONDAY.plusDays(1);
     private static final LocalDate REPUBLISHED_FROM = LocalDate.of(2026, 11, 2);
     private static final Duration WAIT = Duration.ofSeconds(30);
-    /** Advisory lock of the group, the gradebooks FOR UPDATE, the lessons, the columns; nothing to write. */
-    private static final long UNCHANGED_SYNC_BUDGET = 4;
+    /**
+     * Advisory lock of the group, the gradebooks FOR UPDATE, the lessons, the columns, the control periods of the
+     * group with their stored configurations (lane 1-1a, one statement); nothing to write.
+     */
+    private static final long UNCHANGED_SYNC_BUDGET = 5;
 
     @Autowired
     private TransactionTemplate transaction;

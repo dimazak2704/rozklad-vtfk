@@ -23,15 +23,18 @@ public final class PeriodKindDtos {
     private PeriodKindDtos() {
     }
 
-    /** {@code usage}: number of calendar periods of this kind. */
+    /**
+     * {@code usage}: number of calendar periods of this kind. {@code publicNote}: periods of the kind show in day
+     * notes and order notes; {@code false} only for the builtin control period (КП), which is fixed.
+     */
     public record PeriodKindDto(UUID id, String code, String name, PeriodEffect effect, String color,
                                 List<String> aliases, String noteTemplate, boolean builtin, boolean active,
-                                int position, long usage, long version) {
+                                int position, long usage, long version, boolean publicNote) {
 
         static PeriodKindDto of(PeriodKind kind, long usage) {
             return new PeriodKindDto(kind.getId(), kind.getCode(), kind.getName(), kind.getEffect(), kind.getColor(),
                     kind.getAliases(), kind.getNoteTemplate(), kind.isBuiltin(), kind.isActive(), kind.getPosition(),
-                    usage, kind.getVersion());
+                    usage, kind.getVersion(), kind.isPublicNote());
         }
     }
 

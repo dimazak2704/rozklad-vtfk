@@ -82,11 +82,13 @@ class MyGradebookController {
         return reads.mine(semesterId);
     }
 
+    /** {@code range}: {@code all} (default) or one control period, {@code kp<N>} (J-01). */
     @GetMapping("/{id}")
     ResponseEntity<GradebookDto> read(@PathVariable UUID id,
                                       @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false)
-                                      String ifNoneMatch) {
-        GradebookRead read = reads.read(id, ifNoneMatch);
+                                      String ifNoneMatch,
+                                      @RequestParam(required = false) String range) {
+        GradebookRead read = reads.read(id, ifNoneMatch, range);
         ResponseEntity.BodyBuilder response = ResponseEntity
                 .status(read.body() == null ? HttpStatus.NOT_MODIFIED : HttpStatus.OK)
                 .eTag(read.etag())

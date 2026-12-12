@@ -36,8 +36,10 @@ import ua.vtc.rozklad.core.shared.error.NotFoundException;
 import ua.vtc.rozklad.core.shared.text.UkrainianText;
 
 /**
- * The owner's own columns (design §5): MODULE, CONTROL, LAB, COURSE_PROJECT, OTHER. A control period (КП) column
- * comes with phase 1b (§11.7). An own column stands at its date after the pairs of the day. Creating and changing
+ * The owner's own columns (design §5): MODULE, CONTROL, LAB, COURSE_PROJECT, OTHER. A control period (КП) column is
+ * a system column: the calendar makes, moves and detaches it ({@code ControlPeriodSync}), so nobody creates one
+ * here; its owner only tints it (like a pair's column) and deletes it once its calendar period is gone (ORPHANED,
+ * like a pair that left the timetable). An own column stands at its date after the pairs of the day. Creating and changing
  * one is audited as CONFIG; deleting one that holds entries needs {@code withEntries=true} (409
  * {@code COLUMN_HAS_ENTRIES} otherwise) and is audited as DELETE_COLUMN with every cell it held. An orphaned LESSON
  * column may be deleted the same way. Any column, a LESSON one too, may be tinted with a palette colour through the
@@ -48,7 +50,12 @@ public class CustomColumnService {
 
     /** Own columns stand after the pairs of their day: positions from here up. */
     static final int CUSTOM_POSITION_BASE = 100;
-    static final String KIND_NOT_SUPPORTED = "Стовпці контрольних періодів з’являться разом з їхнім розрахунком.";
+    static final String KIND_NOT_SUPPORTED = "Стовпці контрольних періодів додає календар: адміністратор позначає "
+            + "КП у «Календарі», і стовпець з’являється в кінці періоду.";
+    static final String CONTROL_PERIOD_COLOUR_ONLY = "У стовпці КП змінюється лише колір: решту задає календар, а "
+            + "розрахунок — вікно «Як рахується КП».";
+    static final String CONTROL_PERIOD_ATTACHED = "Стовпець КП прибирається разом із контрольним періодом у "
+            + "календарі; видалити можна лише стовпець КП, якого в календарі вже немає.";
     static final String NOT_CUSTOM = "Стовпці пар створює й змінює розклад.";
     static final String LESSON_COLOUR_ONLY = "У стовпці пари змінюється лише колір: решту задає розклад.";
     static final String OTHER_SUBGROUP_COLUMN = "Цей стовпець веде викладач іншої підгрупи: видалити його може він.";
@@ -101,7 +108,8 @@ public class CustomColumnService {
         String reason = EntryBatchService.requireReason(access, request.reason());
         journalAccess.lockForWrite(gradebookId);
         JournalColumn column = find(gradebookId, columnId);
-        if (column.getKind() == ColumnKind.LESSON || colourOnly(request)) {
+        if (column.getKind() == ColumnKind.LESSON || column.getKind() == ColumnKind.CONTROL_PERIOD
+                || colourOnly(request)) {
             return paintOnly(access, column, request, reason);
         }
         checkVersion(column, request.version());
@@ -124,8 +132,8 @@ public class CustomColumnService {
     }
 
     /**
-     * Only the colour of a column: the one thing the owner changes in a pair's column, and a colour-only PUT of an
-     * own column (none of the descriptive fields). Any other field on a LESSON column is refused (400);
+     * Only the colour of a column: the one thing the owner changes in a pair's or a КП column, and a colour-only PUT
+     * of an own column (none of the descriptive fields). Any other field on a LESSON or КП column is refused (400);
      * {@code version} is required.
      */
     private GradebookColumnDto paintOnly(GradebookAccess access, JournalColumn column, ColumnRequest request,
@@ -138,7 +146,8 @@ public class CustomColumnService {
                 || request.countsInAverage() != null
                 || request.date() != null && !request.date().equals(column.date())
                 || request.subgroupNumber() != null && request.subgroupNumber() != column.getSubgroupNumber()) {
-            errors.add("colour", LESSON_COLOUR_ONLY);
+            errors.add("colour", column.getKind() == ColumnKind.CONTROL_PERIOD ? CONTROL_PERIOD_COLOUR_ONLY
+                    : LESSON_COLOUR_ONLY);
         }
         if (request.version() == null) {
             errors.add("version", "Вкажіть версію стовпця.");
@@ -156,7 +165,8 @@ public class CustomColumnService {
     }
 
     /**
-     * Deletes an own column, or a LESSON column whose pair is gone (ORPHANED). With entries only when
+     * Deletes an own column, or a LESSON or КП column whose pair or calendar period is gone (ORPHANED; 422
+     * {@code COLUMN_NOT_CUSTOM} otherwise). With entries only when
      * {@code withEntries}: they go too, kept in the audit (DELETE_COLUMN).
      */
     @Transactional
@@ -167,6 +177,10 @@ public class CustomColumnService {
         JournalColumn column = find(gradebookId, columnId);
         if (column.getKind() == ColumnKind.LESSON && column.getState() != ColumnState.ORPHANED) {
             throw new BusinessRuleException(JournalProblems.COLUMN_NOT_CUSTOM, NOT_CUSTOM);
+        }
+        if (column.getKind() == ColumnKind.CONTROL_PERIOD && column.getState() != ColumnState.ORPHANED) {
+            // активний КП відтворила б наступна синхронізація з календарем
+            throw new BusinessRuleException(JournalProblems.COLUMN_NOT_CUSTOM, CONTROL_PERIOD_ATTACHED);
         }
         checkVersion(column, version);
         List<JournalEntry> held = entries.findAllByColumnId(columnId);

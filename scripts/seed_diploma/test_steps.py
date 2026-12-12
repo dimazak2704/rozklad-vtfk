@@ -23,6 +23,7 @@ STEPS = {step.name: step for step in framework.load_steps()}
 STUDENTS = STEPS["w0b_7_students"]
 JOURNAL = STEPS["w0b_7_journal"]
 JOURNAL_1F = STEPS["w1f_1_journal"]
+CONTROL_PERIODS = STEPS["w1_1a_control_periods"]
 CREDENTIALS = {f"{key}_ID": value for key, value in fake_core.STUDENT_ACCOUNTS.items()}
 
 
@@ -383,6 +384,84 @@ class JournalWave1fStepTest(unittest.TestCase):
         JOURNAL_1F.run(ctx)
         self.assertEqual(core.writes, [])
         self.assertTrue(any("вже задано" in line for line in lines))
+
+
+class ControlPeriodStepTest(unittest.TestCase):
+
+    def seeded(self, **kwargs) -> tuple[fake_core.FakeCore, list[str]]:
+        core = fake_core.FakeCore(**kwargs)
+        return core, seed(core)
+
+    def demo_gradebooks(self, core: fake_core.FakeCore) -> list[dict]:
+        demo = {core.group_id(group.code) for group in roster.GROUPS}
+        return [g for g in core.gradebooks.values() if g["groupId"] in demo]
+
+    def test_one_control_period_for_the_demo_courses_gives_every_demo_gradebook_kp1(self):
+        core, _ = self.seeded()
+        periods = [p for p in core.calendar_periods if p["kindId"] == fake_core.CONTROL_PERIOD_KIND]
+        self.assertEqual(len(periods), 1)
+        self.assertEqual((periods[0]["startsOn"], periods[0]["endsOn"], periods[0]["scope"], periods[0]["courses"]),
+                         ("2026-09-01", "2026-10-23", "COURSES", [3, 4]))
+        for gradebook in self.demo_gradebooks(core):
+            kp = [c for c in gradebook["columns"] if c["kind"] == "CONTROL_PERIOD"]
+            self.assertEqual([(c["title"], c["date"]) for c in kp], [("КП1", "2026-10-23")])
+        # 1КІ1 is the first course: no КП there
+        others = [g for g in core.gradebooks.values() if g not in self.demo_gradebooks(core)]
+        self.assertTrue(others)
+        self.assertTrue(all(c["kind"] != "CONTROL_PERIOD" for g in others for c in g["columns"]))
+
+    def test_exactly_one_override_with_a_reason_in_the_first_4ki1_gradebook(self):
+        core, lines = self.seeded()
+        self.assertEqual(len(core.control_overrides), 1)
+        (gradebook_id, column_id, student_id), override = next(iter(core.control_overrides.items()))
+        self.assertEqual(core.gradebooks[gradebook_id]["groupId"], core.group_id("4КІ1"))
+        self.assertEqual(override["overrideReason"], CONTROL_PERIODS.module.OVERRIDE_REASON)
+        computed = core._computed(gradebook_id, core.gradebooks[gradebook_id],
+                                  next(c for c in core.gradebooks[gradebook_id]["columns"] if c["id"] == column_id),
+                                  student_id)["computed"]
+        self.assertEqual(abs(override["grade"] - computed), 1)
+        self.assertTrue(1 <= override["grade"] <= 5)
+        self.assertTrue(any("ручне значення:" in line for line in lines))
+
+    def test_a_second_run_writes_nothing_and_syncs_nothing(self):
+        core, _ = self.seeded()
+        core.writes.clear()
+        ctx, lines = context(core)
+        CONTROL_PERIODS.run(ctx)
+        self.assertEqual(core.writes, [])
+        self.assertTrue(any("вже є" in line for line in lines))
+        self.assertTrue(any("ручне значення КП уже є" in line for line in lines))
+
+    def test_a_control_period_made_by_hand_is_left_alone(self):
+        core = fake_core.FakeCore()
+        ctx, _ = context(core)
+        framework.run_steps(ctx, [step for step in framework.load_steps() if step.name != "w1_1a_control_periods"])
+        own = core.post("/api/admin/calendar-periods", {
+            "semesterId": core.semester["id"], "kindId": fake_core.CONTROL_PERIOD_KIND, "title": "КП осінь",
+            "startsOn": "2026-09-01", "endsOn": "2026-10-16", "scope": "ALL"})
+        CONTROL_PERIODS.run(ctx)
+        self.assertEqual([p["id"] for p in core.calendar_periods], [own["id"]])
+        kp = [c for g in self.demo_gradebooks(core) for c in g["columns"] if c["kind"] == "CONTROL_PERIOD"]
+        self.assertTrue(kp)
+        self.assertTrue(all(c["date"] == "2026-10-16" for c in kp))
+
+    def test_the_period_ends_on_a_weekday_and_never_after_the_stand_date(self):
+        end = CONTROL_PERIODS.module.period_end
+        self.assertEqual(end(date(2026, 9, 1), date(2026, 11, 20)), date(2026, 10, 23))
+        self.assertEqual(end(date(2026, 9, 1), date(2026, 9, 20)), date(2026, 9, 18))
+        self.assertEqual(end(date(2026, 9, 1), date(2026, 9, 1)), date(2026, 9, 1))
+        self.assertEqual(CONTROL_PERIODS.module.override_grade(5, "FIVE"), 4)
+        self.assertEqual(CONTROL_PERIODS.module.override_grade(9, "TWELVE"), 10)
+
+    def test_a_group_whose_gradebooks_get_no_kp_stops_the_seed(self):
+        core = fake_core.FakeCore()
+        ctx, _ = context(core)
+        framework.run_steps(ctx, [step for step in framework.load_steps() if step.name != "w1_1a_control_periods"])
+        core.post("/api/admin/calendar-periods", {
+            "semesterId": core.semester["id"], "kindId": fake_core.CONTROL_PERIOD_KIND, "title": "КП четвертих",
+            "startsOn": "2026-09-01", "endsOn": "2026-10-16", "scope": "COURSES", "courses": [4]})
+        with self.assertRaisesRegex(SeedError, "3КІ1"):
+            CONTROL_PERIODS.run(ctx)
 
 
 class AssistStepTest(unittest.TestCase):

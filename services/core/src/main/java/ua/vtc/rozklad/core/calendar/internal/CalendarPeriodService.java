@@ -50,6 +50,8 @@ import ua.vtc.rozklad.core.shared.error.NotFoundException;
 @Transactional(readOnly = true)
 public class CalendarPeriodService {
 
+    static final String ORDER_NOTE_FORBIDDEN = "Період виду «%s» не потрапляє в розпорядження: примітку до нього "
+            + "не пишуть.";
     static final String NO_KIND = "Вкажіть вид періоду.";
     static final String UNKNOWN_KIND = "Вид періоду не знайдено.";
     static final String INACTIVE_KIND = "Вид «%s» вимкнено: увімкніть його в «Видах періодів» або виберіть інший.";
@@ -164,6 +166,10 @@ public class CalendarPeriodService {
         }
         if (kind != null) {
             validateByEffect(request, kind.getEffect(), errors);
+            if (!kind.isPublicNote() && request.orderNote() != null && !request.orderNote().isBlank()) {
+                // КП — справа журналу: у розпорядження й на сайт він не потрапляє
+                errors.add("orderNote", ORDER_NOTE_FORBIDDEN.formatted(kind.getName()));
+            }
         }
         validateScope(request, errors);
         errors.throwIfAny();

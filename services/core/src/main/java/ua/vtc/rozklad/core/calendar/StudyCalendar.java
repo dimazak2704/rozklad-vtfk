@@ -150,7 +150,8 @@ public final class StudyCalendar {
         Set<String> titles = new LinkedHashSet<>();
         active.stream().filter(StudyPeriod::closesLessons).map(StudyPeriod::title).forEach(titles::add);
         online.map(StudyPeriod::title).ifPresent(titles::add);
-        active.stream().filter(period -> period.effect() == PeriodEffect.INFO)
+        // КП (вид без приміток) лише для журналу: на сайті й у боті його немає
+        active.stream().filter(period -> period.effect() == PeriodEffect.INFO && period.publicNote())
                 .map(StudyPeriod::title).forEach(titles::add);
         return titles.isEmpty() ? null : String.join(NOTE_SEPARATOR, titles);
     }

@@ -70,7 +70,7 @@ class PeriodKindApiIT {
     void builtinKindsAreSeededWithTheCollegeCodes() throws Exception {
         mvc.perform(get(KINDS).with(TestJwts.admin()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(15)))
+                .andExpect(jsonPath("$", hasSize(16)))
                 .andExpect(jsonPath("$[0].code").value("К"))
                 .andExpect(jsonPath("$[0].effect").value("DAY_OFF"))
                 .andExpect(jsonPath("$[0].color").value("#FFFFCC"))
@@ -88,9 +88,17 @@ class PeriodKindApiIT {
                 .andExpect(jsonPath("$[12].code").value("ФН"))
                 .andExpect(jsonPath("$[12].effect").value("ONLINE"))
                 .andExpect(jsonPath("$[13].effect").value("INFO"))
-                .andExpect(jsonPath("$[14].code").value("ВКР"));
+                .andExpect(jsonPath("$[14].code").value("ВКР"))
+                .andExpect(jsonPath("$[14].publicNote").value(true))
+                .andExpect(jsonPath("$[15].code").value("КП"))
+                .andExpect(jsonPath("$[15].name").value("Контрольний період"))
+                .andExpect(jsonPath("$[15].effect").value("INFO"))
+                .andExpect(jsonPath("$[15].publicNote").value(false))
+                .andExpect(jsonPath("$[15].noteTemplate").value(nullValue()));
         assertThat(jdbc.queryForObject("SELECT id FROM period_kind WHERE code = 'І'", UUID.class))
                 .isEqualTo(CalendarPeriodKind.EXAM_SESSION.builtinKindId());
+        assertThat(jdbc.queryForObject("SELECT id FROM period_kind WHERE code = 'КП'", UUID.class))
+                .isEqualTo(PeriodKind.CONTROL_PERIOD_ID);
     }
 
     @Test
@@ -125,7 +133,7 @@ class PeriodKindApiIT {
                 .andExpect(jsonPath("$.active").value(true))
                 .andExpect(jsonPath("$.color").value("#FF6600"))
                 .andExpect(jsonPath("$.aliases", hasSize(1)))
-                .andExpect(jsonPath("$.position").value(160))
+                .andExpect(jsonPath("$.position").value(170))
                 .andReturn());
 
         UUID ns = builtinId("НС");
@@ -225,6 +233,66 @@ class PeriodKindApiIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.source").value("MANUAL"))
                 .andExpect(jsonPath("$.sourceKey").value("k1"));
+    }
+
+    /**
+     * The control period (КП) is the journal's business: its days keep their pairs, and neither the public day note,
+     * the group's periods, nor the order notes show it; its effect and its missing note template are fixed.
+     */
+    @Test
+    void controlPeriodStaysOutOfNotesAndKeepsItsRules() throws Exception {
+        UUID semester = id(create("/api/admin/semesters", SEMESTER_I).andReturn());
+        create("/api/admin/specialties", "{\"letters\":\"КІ\",\"name\":\"Комп’ютерна інженерія\"}");
+        UUID group = id(create("/api/admin/groups", "{\"code\":\"4КІ1\"}").andReturn());
+        String kp = """
+                {"semesterId":"%s","kindId":"%s","title":"КП1 осінь","startsOn":"2026-09-01","endsOn":"2026-10-31"
+                 %s}""";
+
+        create(PERIODS, kp.formatted(semester, PeriodKind.CONTROL_PERIOD_ID,
+                        ",\"orderNote\":\"Контрольний період з 01.09.26р. по 31.10.26 р.\""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("orderNote"))
+                .andExpect(jsonPath("$.errors[0].message")
+                        .value("Період виду «Контрольний період» не потрапляє в розпорядження: примітку до нього "
+                                + "не пишуть."));
+        create(PERIODS, kp.formatted(semester, PeriodKind.CONTROL_PERIOD_ID, ""))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.periodKind.code").value("КП"))
+                .andExpect(jsonPath("$.periodKind.effect").value("INFO"));
+        create(PERIODS, """
+                {"semesterId":"%s","kind":"HOLIDAY","title":"Свято","startsOn":"2026-10-14","endsOn":"2026-10-14",
+                 "orderNote":"Свято 14.10.26 р."}""".formatted(semester))
+                .andExpect(status().isCreated());
+
+        LocalDate tuesday = LocalDate.of(2026, 10, 20);
+        assertThat(calendar.isGroupStudyDay(tuesday, group)).as("КП пар не змінює").isTrue();
+        assertThat(calendar.periodsOn(tuesday, group)).isEmpty();
+        assertThat(calendar.orderNotes(tuesday)).isEmpty();
+        assertThat(calendar.orderNotes(LocalDate.of(2026, 10, 14))).containsExactly("Свято 14.10.26 р.");
+        mvc.perform(get("/api/public/schedule/group/{id}?from=2026-10-20&to=2026-10-20", group)
+                        .with(TestJwts.teacher()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.days[0].studyDay").value(true))
+                .andExpect(jsonPath("$.days[0].note").value(nullValue()));
+
+        String kind = """
+                {"code":"КП","name":"Контрольний період","effect":"%s","version":0%s}""";
+        kind(put(KINDS + "/" + PeriodKind.CONTROL_PERIOD_ID), kind.formatted("SUSPEND", ""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("effect"));
+        kind(put(KINDS + "/" + PeriodKind.CONTROL_PERIOD_ID),
+                kind.formatted("INFO", ",\"noteTemplate\":\"{хто} – {назва}\""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("noteTemplate"));
+        kind(put(KINDS + "/" + PeriodKind.CONTROL_PERIOD_ID), kind.formatted("INFO", ",\"color\":\"#ccffcc\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.color").value("#CCFFCC"))
+                .andExpect(jsonPath("$.publicNote").value(false));
+        // вбудований вид спільний для всіх тестів: колір повертаємо
+        kind(put(KINDS + "/" + PeriodKind.CONTROL_PERIOD_ID), """
+                {"code":"КП","name":"Контрольний період","effect":"INFO","version":1}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.color").value(nullValue()));
     }
 
     @Test
@@ -373,7 +441,7 @@ class PeriodKindApiIT {
                 .andExpect(status().isOk());
         List<String> codes = read(mvc.perform(get("/api/internal/catalog/snapshot").with(TestJwts.importerService()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.periodKinds", hasSize(15)))
+                .andExpect(jsonPath("$.periodKinds", hasSize(16)))
                 .andExpect(jsonPath("$.periodKinds[?(@.code == 'ВКР')].active").value(false))
                 .andExpect(jsonPath("$.periodKinds[?(@.code == 'ЗУ')].aliases[0]").value("З"))
                 .andReturn(), "$.periodKinds[*].code");

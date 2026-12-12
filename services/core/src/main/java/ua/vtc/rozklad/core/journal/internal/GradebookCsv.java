@@ -9,7 +9,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import ua.vtc.rozklad.core.journal.ColumnKind;
+import ua.vtc.rozklad.core.journal.ControlPeriodStatus;
 import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.MarkDto;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.DerivedValueDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookColumnDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookEntryDto;
@@ -19,7 +21,8 @@ import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookStudentDto;
  * A gradebook as CSV for Excel and Google Sheets (design §11.11): UTF-8 with a BOM (Excel then reads Cyrillic
  * right), «;» between values (the list separator of Ukrainian Excel), CRLF lines, Ukrainian headers. One row per
  * student in roster order; a column per visible column: «19.10 п.1», «19.10 п.3 пг.1» for pairs, the title for own
- * columns. A cell is the grade and the mark code («5 в»).
+ * columns. A cell is the grade and the mark code («5 в»); a control period (КП) cell is its value as the grid shows
+ * it («4», «4,3», «н/а» with too few grades).
  */
 public final class GradebookCsv {
 
@@ -36,6 +39,8 @@ public final class GradebookCsv {
         Map<UUID, String> codes = gradebook.marks().stream().collect(Collectors.toMap(MarkDto::id, MarkDto::code));
         Map<String, GradebookEntryDto> cells = new HashMap<>();
         gradebook.entries().forEach(entry -> cells.put(entry.columnId() + ":" + entry.studentId(), entry));
+        Map<String, DerivedValueDto> derived = new HashMap<>();
+        gradebook.derived().forEach(value -> derived.put(value.columnId() + ":" + value.studentId(), value));
         StringBuilder out = new StringBuilder();
         List<String> header = new ArrayList<>(List.of("№", "Студент"));
         gradebook.columns().forEach(column -> header.add(title(column)));
@@ -45,7 +50,12 @@ public final class GradebookCsv {
             row.add(String.valueOf(student.position()));
             row.add(student.student().fullName());
             for (GradebookColumnDto column : gradebook.columns()) {
-                GradebookEntryDto entry = cells.get(column.id() + ":" + student.student().id());
+                String key = column.id() + ":" + student.student().id();
+                if (column.kind() == ColumnKind.CONTROL_PERIOD) {
+                    row.add(controlPeriod(derived.get(key)));
+                    continue;
+                }
+                GradebookEntryDto entry = cells.get(key);
                 row.add(entry == null ? "" : value(entry, codes));
             }
             line(out, row);
@@ -81,6 +91,17 @@ public final class GradebookCsv {
             parts.add(codes.get(entry.markId()));
         }
         return String.join(" ", parts);
+    }
+
+    /** A КП value with a decimal comma («4,3»); «н/а» with too few grades; empty without one. */
+    static String controlPeriod(DerivedValueDto value) {
+        if (value == null) {
+            return "";
+        }
+        if (value.status() == ControlPeriodStatus.TOO_FEW_GRADES && value.value() == null) {
+            return "н/а";
+        }
+        return value.value() == null ? "" : value.value().toPlainString().replace('.', ',');
     }
 
     private static void line(StringBuilder out, List<String> values) {

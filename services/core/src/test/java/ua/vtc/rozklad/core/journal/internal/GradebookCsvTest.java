@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.journal.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -16,10 +17,12 @@ import ua.vtc.rozklad.core.contingent.StudentRef;
 import ua.vtc.rozklad.core.contingent.StudentStatus;
 import ua.vtc.rozklad.core.journal.ColumnKind;
 import ua.vtc.rozklad.core.journal.ColumnState;
+import ua.vtc.rozklad.core.journal.ControlPeriodStatus;
 import ua.vtc.rozklad.core.journal.DictionaryScope;
 import ua.vtc.rozklad.core.journal.GradebookRole;
 import ua.vtc.rozklad.core.journal.MarkAverageMode;
 import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.MarkDto;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.DerivedValueDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookColumnDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookEntryDto;
@@ -56,6 +59,20 @@ class GradebookCsvTest {
     }
 
     @Test
+    void aControlPeriodCellShowsItsValueAsTheGridDoes() {
+        UUID column = UUID.randomUUID();
+        UUID student = UUID.randomUUID();
+
+        assertThat(GradebookCsv.controlPeriod(null)).isEmpty();
+        assertThat(GradebookCsv.controlPeriod(new DerivedValueDto(column, student, new BigDecimal("4.3"),
+                ControlPeriodStatus.COMPUTED, false, null))).isEqualTo("4,3");
+        assertThat(GradebookCsv.controlPeriod(new DerivedValueDto(column, student, new BigDecimal("3"),
+                ControlPeriodStatus.OVERRIDDEN, true, "Перескладання"))).isEqualTo("3");
+        assertThat(GradebookCsv.controlPeriod(new DerivedValueDto(column, student, null,
+                ControlPeriodStatus.TOO_FEW_GRADES, false, null))).isEqualTo("н/а");
+    }
+
+    @Test
     void quotesOnlyWhatNeedsIt() {
         assertThat(GradebookCsv.quote("просто")).isEqualTo("просто");
         assertThat(GradebookCsv.quote("з \"лапками\"")).isEqualTo("\"з \"\"лапками\"\"\"");
@@ -73,7 +90,8 @@ class GradebookCsvTest {
         MarkDto late = new MarkDto(MARK, DictionaryScope.COLLEGE, "в", "Запізнився", false, null,
                 MarkAverageMode.IGNORE, null, "change", true, true, 20, 0, false);
         return new GradebookDto(summary, students, columns, entries, List.of(), List.of(late), List.of(), List.of(),
-                false, 3, 2, new GradebookDtos.GradeScaleDto(GradeScale.FIVE, 1, 5, GradeScaleSource.COLLEGE, false, true, 0), List.of());
+                false, 3, 2, new GradebookDtos.GradeScaleDto(GradeScale.FIVE, 1, 5, GradeScaleSource.COLLEGE, false, true, 0), List.of(),
+                List.of(), List.of(), "all");
     }
 
     private static GradebookColumnDto column(ColumnKind kind, LocalDate date, Integer pair, int subgroup,
