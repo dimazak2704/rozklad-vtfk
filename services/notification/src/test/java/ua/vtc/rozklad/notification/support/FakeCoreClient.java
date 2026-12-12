@@ -5,6 +5,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import ua.vtc.rozklad.notification.core.StaffNotifyDtos.CuratorDigests;
+import ua.vtc.rozklad.notification.core.StaffNotifyDtos.GroupDigest;
+import ua.vtc.rozklad.notification.core.StaffNotifyDtos.PendingPair;
+import ua.vtc.rozklad.notification.core.StaffNotifyDtos.PendingPairs;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.DigestEntry;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.DigestGradebook;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.DigestItem;
@@ -111,6 +115,86 @@ public class FakeCoreClient implements CoreClient {
         absenceFailure = null;
         noticeStatus = null;
         today = LocalDate.of(2026, 10, 19);
+        pendingPairs.clear();
+        curatorDigests.clear();
+        ackedAlerts.clear();
+        staffNotifyUnavailable = false;
+        pendingCalls.set(0);
+        digestsCalls.set(0);
+    }
+
+    // ------------------------------------------------------------------ lane 3-3a: teachers and curators
+
+    private final List<PendingPair> pendingPairs = new CopyOnWriteArrayList<>();
+    private final java.util.Map<LocalDate, List<GroupDigest>> curatorDigests =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<UUID> ackedAlerts = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final AtomicInteger pendingCalls = new AtomicInteger();
+    private final AtomicInteger digestsCalls = new AtomicInteger();
+    private volatile boolean staffNotifyUnavailable;
+
+    /** A pair that waits for the roll call (core lists it while its end is within the asked range). */
+    public void addPendingPair(PendingPair pair) {
+        pendingPairs.add(pair);
+    }
+
+    /** The roll call of the column was taken: core stops listing it. */
+    public void markTaken(UUID columnId) {
+        pendingPairs.removeIf(pair -> pair.columnId().equals(columnId));
+    }
+
+    public void setCuratorDigests(LocalDate date, List<GroupDigest> groups) {
+        curatorDigests.put(date, List.copyOf(groups));
+    }
+
+    public java.util.Set<UUID> ackedAlerts() {
+        return java.util.Set.copyOf(ackedAlerts);
+    }
+
+    public void setStaffNotifyUnavailable(boolean value) {
+        staffNotifyUnavailable = value;
+    }
+
+    public int pendingCalls() {
+        return pendingCalls.get();
+    }
+
+    public int digestsCalls() {
+        return digestsCalls.get();
+    }
+
+    @Override
+    public PendingPairs journalPending(java.time.Instant since) {
+        pendingCalls.incrementAndGet();
+        if (staffNotifyUnavailable) {
+            throw new UpstreamUnavailableException("core", "journal pending", null);
+        }
+        return new PendingPairs(since, null, pendingPairs.stream()
+                .filter(pair -> !pair.endsAt().isBefore(since)).toList());
+    }
+
+    @Override
+    public CuratorDigests curatorDigests(LocalDate date, boolean alertsOnly) {
+        digestsCalls.incrementAndGet();
+        if (staffNotifyUnavailable) {
+            throw new UpstreamUnavailableException("core", "curator digests", null);
+        }
+        List<GroupDigest> groups = curatorDigests.getOrDefault(date, List.of()).stream()
+                .map(group -> new GroupDigest(group.group(), group.curator(),
+                        alertsOnly ? null : group.absences(), alertsOnly ? null : group.grades(),
+                        group.alerts().stream().filter(alert -> !ackedAlerts.contains(alert.id())).toList()))
+                .filter(group -> !alertsOnly || !group.alerts().isEmpty())
+                .filter(group -> !group.emptyDay())
+                .toList();
+        return new CuratorDigests(date, null, alertsOnly, groups);
+    }
+
+    @Override
+    public int ackCuratorAlerts(List<UUID> alertIds) {
+        if (staffNotifyUnavailable) {
+            throw new UpstreamUnavailableException("core", "curator alerts ack", null);
+        }
+        return (int) alertIds.stream().filter(ackedAlerts::add).count();
     }
 
     /**

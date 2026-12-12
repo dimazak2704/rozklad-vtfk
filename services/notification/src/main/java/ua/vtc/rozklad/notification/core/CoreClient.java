@@ -18,6 +18,8 @@ import ua.vtc.rozklad.notification.core.CoreDtos.PublicMeta;
 import ua.vtc.rozklad.notification.core.CoreDtos.PublicTeacher;
 import ua.vtc.rozklad.notification.core.CoreDtos.Schedule;
 import ua.vtc.rozklad.notification.core.CoreDtos.SearchHit;
+import ua.vtc.rozklad.notification.core.StaffNotifyDtos.CuratorDigests;
+import ua.vtc.rozklad.notification.core.StaffNotifyDtos.PendingPairs;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentBotSummary;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentDigest;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SubstitutionStudents;
@@ -89,6 +91,21 @@ public interface CoreClient {
 
     /** {@code GET /api/internal/notify/students/{studentId}/bot-summary} (lane 2-3b); empty on 404. */
     Optional<StudentBotSummary> studentBotSummary(UUID studentId);
+
+    /**
+     * {@code GET /api/internal/notify/journal/pending?since=} (diploma lane 3-3a): pairs that ended since {@code since}
+     * (at most 8 days back) and hold no roll call yet, with the teacher's account.
+     */
+    PendingPairs journalPending(Instant since);
+
+    /**
+     * {@code GET /api/internal/notify/curator/digests?date=&alertsOnly=} (lane 3-3a): the curators' summaries of the
+     * date (at most 7 days back) and their undelivered threshold alerts.
+     */
+    CuratorDigests curatorDigests(LocalDate date, boolean alertsOnly);
+
+    /** {@code POST /api/internal/notify/curator/alerts/ack} (lane 3-3a, idempotent). @return newly marked alerts */
+    int ackCuratorAlerts(List<UUID> alertIds);
 
     /**
      * The student behind an account, as core reports it today. {@code enrolled}: a membership span covers today

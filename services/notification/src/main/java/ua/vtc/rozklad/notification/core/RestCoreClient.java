@@ -22,6 +22,8 @@ import ua.vtc.rozklad.notification.core.CoreDtos.PublicMeta;
 import ua.vtc.rozklad.notification.core.CoreDtos.PublicTeacher;
 import ua.vtc.rozklad.notification.core.CoreDtos.Schedule;
 import ua.vtc.rozklad.notification.core.CoreDtos.SearchHit;
+import ua.vtc.rozklad.notification.core.StaffNotifyDtos.CuratorDigests;
+import ua.vtc.rozklad.notification.core.StaffNotifyDtos.PendingPairs;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentBotSummary;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentDigest;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SubstitutionStudents;
@@ -173,6 +175,41 @@ public class RestCoreClient implements CoreClient {
         return orEmptyOn404(() -> UpstreamCalls.call(CORE, "student bot summary", () -> serviceClient.get()
                 .uri("/api/internal/notify/students/{studentId}/bot-summary", studentId)
                 .retrieve().body(StudentBotSummary.class)));
+    }
+
+    @Override
+    public PendingPairs journalPending(Instant since) {
+        PendingPairs pending = UpstreamCalls.call(CORE, "journal pending", () -> serviceClient.get()
+                .uri(uri -> uri.path("/api/internal/notify/journal/pending").queryParam("since", since.toString())
+                        .build())
+                .retrieve().body(PendingPairs.class));
+        return pending == null ? new PendingPairs(since, null, List.of()) : pending;
+    }
+
+    @Override
+    public CuratorDigests curatorDigests(LocalDate date, boolean alertsOnly) {
+        CuratorDigests digests = UpstreamCalls.call(CORE, "curator digests", () -> serviceClient.get()
+                .uri(uri -> uri.path("/api/internal/notify/curator/digests").queryParam("date", date.toString())
+                        .queryParam("alertsOnly", alertsOnly).build())
+                .retrieve().body(CuratorDigests.class));
+        return digests == null ? new CuratorDigests(date, null, alertsOnly, List.of()) : digests;
+    }
+
+    @Override
+    public int ackCuratorAlerts(List<UUID> alertIds) {
+        record AckRequest(List<UUID> ids) {
+        }
+        record AckResult(int acked) {
+        }
+        if (alertIds.isEmpty()) {
+            return 0;
+        }
+        AckResult result = UpstreamCalls.call(CORE, "curator alerts ack", () -> serviceClient.post()
+                .uri("/api/internal/notify/curator/alerts/ack")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new AckRequest(List.copyOf(alertIds)))
+                .retrieve().body(AckResult.class));
+        return result == null ? 0 : result.acked();
     }
 
     /** A 404 of an internal read means «no such student or change»; other refusals stay errors. */

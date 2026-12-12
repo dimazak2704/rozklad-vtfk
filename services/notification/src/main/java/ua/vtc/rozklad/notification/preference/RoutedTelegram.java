@@ -11,6 +11,7 @@ import ua.vtc.rozklad.notification.delivery.Outbox;
 import ua.vtc.rozklad.notification.delivery.Recipient;
 import ua.vtc.rozklad.notification.preference.Route.Decision;
 import ua.vtc.rozklad.notification.preference.Route.Verdict;
+import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineKeyboard;
 
 /**
  * Queues the Telegram part of a {@link Route}: one message per chosen chat, marked with the kind and the addressed
@@ -33,6 +34,12 @@ public class RoutedTelegram {
      */
     @Transactional
     public List<OutboundMessage> enqueue(Route route, String html, String dedupKey) {
+        return enqueue(route, html, dedupKey, null);
+    }
+
+    /** The same with buttons under each message ({@code keyboard} null: none). */
+    @Transactional
+    public List<OutboundMessage> enqueue(Route route, String html, String dedupKey, InlineKeyboard keyboard) {
         Objects.requireNonNull(dedupKey, "dedupKey");
         Decision decision = route.channel(Channel.TELEGRAM);
         if (decision.verdict() == Verdict.SKIP) {
@@ -43,6 +50,9 @@ public class RoutedTelegram {
             OutboundDraft draft = OutboundDraft.routed(chat, route.kind().name(), route.to().accountId(), html)
                     .deferredBy(decision.delayAfter(route.decidedAt()))
                     .dedupBy(dedupKey + ":" + chat.chatId());
+            if (keyboard != null) {
+                draft = draft.withKeyboard(keyboard);
+            }
             queued.addAll(outbox.enqueue(draft));
         }
         return queued;

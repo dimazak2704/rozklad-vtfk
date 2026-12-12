@@ -201,8 +201,8 @@ public class SubstitutionRequests {
                         SubstitutionRequest.Details before = found.details();
                         found.changeStatus(ChangeStatus.CONFIRMED, clock.instant());
                         found.takeDetails(after, clock.instant());
-                        chats.editMessages(found, SubstitutionTexts.finalState(found, ChangeStatus.CONFIRMED), null,
-                                null, null, event.eventId());
+                        chats.editMessages(found, SubstitutionTexts.finalState(found, ChangeStatus.CONFIRMED),
+                                chats.keyboardAfter(found, ChangeStatus.CONFIRMED), null, null, event.eventId());
                         if (SubstitutionTexts.differs(before, after)) {
                             sendInfoUpdate(found, before, event.eventId());
                         }
@@ -264,7 +264,8 @@ public class SubstitutionRequests {
             String text = found.isNotice() ? SubstitutionTexts.noticeState(found)
                     : SubstitutionTexts.finalState(found, event.status());
             if (changed && text != null) {
-                chats.editMessages(found, text, SubstitutionChats.keyboardOf(found), null, null, event.eventId());
+                chats.editMessages(found, text, chats.keyboardAfter(found, event.status()), null, null,
+                        event.eventId());
             }
             if (changed && event.status() == ChangeStatus.CANCELLED) {
                 mails.toTeacher(EmailKind.SUBSTITUTION_CANCELLED, found, found.getTeacherId(), null, false,
@@ -301,7 +302,8 @@ public class SubstitutionRequests {
                     && found.recordAnswer(event.decision(), event.status(), clock.instant())) {
                 String text = SubstitutionTexts.noticeState(found);
                 if (text != null) {
-                    chats.editMessages(found, text, SubstitutionChats.keyboardOf(found), null, null, event.eventId());
+                    chats.editMessages(found, text, chats.keyboardAfter(found, event.status()), null, null,
+                        event.eventId());
                 }
             }
         });

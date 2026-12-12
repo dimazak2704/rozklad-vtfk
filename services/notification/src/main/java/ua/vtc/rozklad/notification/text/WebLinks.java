@@ -33,6 +33,11 @@ public class WebLinks {
         return "\n" + Html.link(base + path, label);
     }
 
+    /** The absolute address of a page for a link button; empty on a local host (Telegram refuses such links). */
+    public java.util.Optional<String> absolute(String path) {
+        return linkable ? java.util.Optional.of(base + path) : java.util.Optional.empty();
+    }
+
     public String changes(LocalDate date) {
         return line("/changes?date=" + date, "Відкрити заміни на сайті");
     }

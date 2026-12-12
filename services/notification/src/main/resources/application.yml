@@ -138,6 +138,14 @@ app:
     debounce: ${STUDENT_DIGEST_DEBOUNCE:PT30M}
     evening: ${STUDENT_DIGEST_EVENING:19:00}
     poll-interval: ${STUDENT_DIGEST_POLL:PT1M}
+  # нагадування викладачам «позначте присутність» і підсумки дня кураторам (диплом, лейн 3-3a): робітник що 5 хв,
+  # нагадування через 10 хв після кінця пари, підсумок кураторам о 16:30 у навчальні дні; стенд розробки може
+  # перенести його (STAFF_CURATOR_DAILY_CRON)
+  staff-notify:
+    enabled: ${STAFF_NOTIFY_ENABLED:true}
+    poll-interval: ${STAFF_NOTIFY_POLL:PT5M}
+    grace: ${STAFF_NOTIFY_GRACE:PT10M}
+    curator-daily-cron: ${STAFF_CURATOR_DAILY_CRON:0 30 16 * * MON-FRI}
   # листи на пошту (docs/modules/notification.md «E-mail»). Порожній MAIL_HOST — канал вимкнено (типово на хості
   # й у тестах). У docker compose стенду — Mailpit (усе лишається на машині), справжній SMTP — лише env сервера.
   # Стенд розробки (http PUBLIC_WEB_URL) не надсилає на справжній сервер без MAIL_ALLOW_REAL_SMTP=true
