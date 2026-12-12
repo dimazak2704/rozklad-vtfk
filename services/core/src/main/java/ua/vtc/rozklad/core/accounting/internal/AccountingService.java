@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.accounting.internal;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,13 +34,15 @@ public class AccountingService implements AccountingQueries {
     private final AccountingLessons lessons;
     private final AccountingCalendar calendar;
     private final SettingsService settings;
+    private final TeacherLedger teacherLedger;
 
     AccountingService(LoadItemRepository loadItems, AccountingLessons lessons, AccountingCalendar calendar,
-                      SettingsService settings) {
+                      SettingsService settings, TeacherLedger teacherLedger) {
         this.loadItems = loadItems;
         this.lessons = lessons;
         this.calendar = calendar;
         this.settings = settings;
+        this.teacherLedger = teacherLedger;
     }
 
     /** Rows of the semester (active one when {@code semesterId} is null), optionally of one group. */
@@ -75,6 +78,11 @@ public class AccountingService implements AccountingQueries {
     @Override
     public int hoursPerPair() {
         return settings.hoursPerPair();
+    }
+
+    @Override
+    public List<TeacherLesson> ledgerLessons(UUID teacherId, YearMonth month) {
+        return teacherLedger.lessons(teacherId, month, calendar.endedLessons(), settings.hoursPerPair());
     }
 
     private List<AccountingRow> compute(SemesterInfo semester, UUID groupId) {

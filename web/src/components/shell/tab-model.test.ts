@@ -38,7 +38,7 @@ describe('нижні вкладки з реєстру', () => {
     const tabs = buildTabs('teacher', navFor('teacher', { roles: ['TEACHER'] }));
     expect(tabs.primary.map((item) => item.label)).toEqual(['Сьогодні', 'Журнал', 'Розклад']);
     expect(tabs.primary.map((item) => item.path)).toEqual(['/me', '/me/journal', '/']);
-    expect(tabs.more.map((item) => item.label)).toEqual(['Відсутності', 'Побажання', 'Сповіщення', 'Вхідні']);
+    expect(tabs.more.map((item) => item.label)).toEqual(['Відсутності', 'Побажання', 'Сповіщення', 'Табель', 'Вхідні']);
     expect(tabs.hasMore).toBe(true);
   });
 

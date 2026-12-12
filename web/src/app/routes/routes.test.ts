@@ -33,6 +33,7 @@ describe('макети маршрутів', () => {
       'me-absences',
       'me-preferences',
       'me-notifications',
+      'me-timesheet',
     ]);
 
     const admin = routeById('admin-notifications');

@@ -16,6 +16,7 @@ public final class ReportProblems {
     public static final String FORMAT_NOT_SUPPORTED = "REPORT_FORMAT_NOT_SUPPORTED";
     public static final String FORBIDDEN = "REPORT_FORBIDDEN";
     public static final String NOT_LINKED = "ACCOUNT_NOT_LINKED_TO_STUDENT";
+    public static final String NOT_LINKED_TO_TEACHER = "ACCOUNT_NOT_LINKED_TO_TEACHER";
     public static final String JOB_NOT_FOUND = "REPORT_JOB_NOT_FOUND";
     public static final String NOT_READY = "REPORT_NOT_READY";
     public static final String FAILED = "REPORT_FAILED";
@@ -55,6 +56,12 @@ public final class ReportProblems {
     public static ErrorResponseException notLinkedToStudent() {
         return problem(HttpStatus.FORBIDDEN, ProblemTypes.FORBIDDEN, "Доступ заборонено",
                 "Ваш обліковий запис не прив'язано до студента. Зверніться до куратора групи.", NOT_LINKED);
+    }
+
+    /** A staff account without a teacher record asked for its own teacher report (the timesheet). */
+    public static ErrorResponseException notLinkedToTeacher() {
+        return problem(HttpStatus.FORBIDDEN, ProblemTypes.FORBIDDEN, "Доступ заборонено",
+                "Ваш обліковий запис не повʼязано з викладачем. Зверніться до адміністратора.", NOT_LINKED_TO_TEACHER);
     }
 
     /** 404 for an unknown job and for someone else's job alike (existence is not leaked). */

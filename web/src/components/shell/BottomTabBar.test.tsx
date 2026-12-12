@@ -126,7 +126,7 @@ describe('нижні вкладки', () => {
     await user.click(more);
     const sheet = await screen.findByRole('dialog', { name: 'Ще' });
     expect(more).toHaveAttribute('aria-expanded', 'true');
-    expect(within(sheet).getAllByRole('link').map((link) => link.textContent)).toEqual(['Відсутності', 'Побажання', 'Сповіщення', 'Вхідні', 'Профіль']);
+    expect(within(sheet).getAllByRole('link').map((link) => link.textContent)).toEqual(['Відсутності', 'Побажання', 'Сповіщення', 'Табель', 'Вхідні', 'Профіль']);
     expect(within(sheet).getByRole('radiogroup', { name: 'Тема' })).toBeInTheDocument();
     // без профілю /api/me «Моєї групи» (nav.when) у «Ще» немає
     expect(within(sheet).getByRole('link', { name: 'Профіль' })).toHaveAttribute('href', '/me/profile');
