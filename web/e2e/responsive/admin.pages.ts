@@ -30,9 +30,9 @@ export const pages: ResponsivePage[] = [
   { path: '/admin/changes', role: 'ADMIN', heading: 'Заміни', dark: true },
   { path: '/admin/orders', role: 'ADMIN', heading: 'Розпорядження' },
   // M-01 / DEC-18: телефон — зведення версії, сітка по днях кнопкою
-  { path: '/admin/timetable', role: 'ADMIN', heading: 'Базовий розклад', open: { name: 'grid', run: openOnPhone('Переглянути сітку по днях') } },
+  { path: '/admin/timetable', role: 'ADMIN', heading: 'Базовий розклад', dark: true, open: { name: 'grid', run: openOnPhone('Переглянути сітку по днях') } },
   // M-01 / DEC-18: телефон — хід і результат, параметри кнопкою
-  { path: '/admin/generation', role: 'ADMIN', heading: 'Генератор розкладу', open: { name: 'params', run: openOnPhone('Показати параметри') } },
+  { path: '/admin/generation', role: 'ADMIN', heading: 'Генератор розкладу', dark: true, open: { name: 'params', run: openOnPhone('Показати параметри') } },
   { path: '/admin/load', role: 'ADMIN', heading: 'Навантаження' },
   { path: '/admin/accounting', role: 'ADMIN', heading: 'Облік годин' },
   { path: '/admin/import', role: 'ADMIN', heading: 'Імпорт' },
