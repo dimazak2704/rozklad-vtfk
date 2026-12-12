@@ -48,7 +48,10 @@ beforeEach(() => {
   resetMockStores();
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe('Avatar', () => {
   it('без адреси — ініціали; з адресою — фото поверх ініціалів, приховане від читачів екрана', () => {
@@ -159,6 +162,9 @@ describe('фото в «Безпеці»', () => {
 
 describe('пристрої в «Безпеці»', () => {
   it('цей пристрій першим і без кнопки, інші — з назвою, часом і способом входу', async () => {
+    // «3 год тому» лише вдень: о 01:00 та сама сесія — «вчора о 22:00», тож годинник тесту стоїть опівдні
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-18T12:00:00+02:00') });
+    resetMockStores();
     renderSecurity();
     const list = await screen.findByRole('list', { name: 'Активні сесії' }, WAIT);
     const rows = within(list).getAllByRole('listitem');
