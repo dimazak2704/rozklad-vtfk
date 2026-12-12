@@ -35,6 +35,8 @@ import ua.vtc.rozklad.core.journal.JournalStudentLabel;
 import ua.vtc.rozklad.core.journal.LessonLog;
 import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.LabelDto;
 import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.MarkDto;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsDtos.FinalValueDto;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsDtos.FinalsStateDto;
 import ua.vtc.rozklad.core.timetable.LessonOrigin;
 
 /** DTOs of {@code /api/me/journal/gradebooks/**}; they match the web's {@code Gradebook*} types. */
@@ -43,7 +45,7 @@ public final class GradebookDtos {
     /** The most ops of one batch (design §5). */
     public static final int MAX_OPS = 500;
     public static final int COMMENT_MAX = 500;
-    static final String REASON_REQUIRED = "Адміністратор вносить зміни лише з причиною.";
+    public static final String REASON_REQUIRED = "Адміністратор вносить зміни лише з причиною.";
 
     private GradebookDtos() {
     }
@@ -62,7 +64,7 @@ public final class GradebookDtos {
     public record StudentNameDto(UUID id, String lastName, String firstName, String middleName, String fullName,
                                  String shortName) {
 
-        static StudentNameDto of(StudentRef ref) {
+        public static StudentNameDto of(StudentRef ref) {
             return new StudentNameDto(ref.id(), ref.lastName(), ref.firstName(), ref.middleName(), ref.fullName(),
                     ref.shortName());
         }
@@ -187,7 +189,10 @@ public final class GradebookDtos {
      * limit, which its column's {@code writable} already says. {@code derived}: the computed values of the control
      * period (КП) columns in the read (J-01), sparse like {@code entries}. {@code controlPeriods}: every КП of the
      * gradebook, for the range filter, whatever the range. {@code range}: the range read ({@code all} or
-     * {@code kp<N>}): columns, entries, logs and derived values are only those of the range.
+     * {@code kp<N>}): columns, entries, logs and derived values are only those of the range (the SEMESTER_FINAL
+     * column, pinned in the grid, is always in). {@code finals}: every student's semester final with its
+     * explanation, {@code finalsState}: the formula, the control form, the statement's closing and the debts
+     * (lane 3-1a; empty and {@code null} for a substitute, who sees only its own pairs).
      */
     public record GradebookDto(GradebookSummaryDto gradebook, List<GradebookStudentDto> students,
                                List<GradebookColumnDto> columns, List<GradebookEntryDto> entries,
@@ -195,7 +200,22 @@ public final class GradebookDtos {
                                List<StudentLabelDto> studentLabels, boolean writeNeedsReason, long revision,
                                int hoursPerPair, GradeScaleDto scale, List<Integer> writeSubgroups,
                                List<DerivedValueDto> derived, List<ControlPeriodRefDto> controlPeriods,
-                               String range) {
+                               String range, List<FinalValueDto> finals, FinalsStateDto finalsState) {
+
+        public GradebookDto {
+            finals = finals == null ? List.of() : finals;
+        }
+
+        /** Without the finals (lane 3-1a): the readers that were written before them. */
+        public GradebookDto(GradebookSummaryDto gradebook, List<GradebookStudentDto> students,
+                            List<GradebookColumnDto> columns, List<GradebookEntryDto> entries, List<LessonLogDto> log,
+                            List<MarkDto> marks, List<LabelDto> labels, List<StudentLabelDto> studentLabels,
+                            boolean writeNeedsReason, long revision, int hoursPerPair, GradeScaleDto scale,
+                            List<Integer> writeSubgroups, List<DerivedValueDto> derived,
+                            List<ControlPeriodRefDto> controlPeriods, String range) {
+            this(gradebook, students, columns, entries, log, marks, labels, studentLabels, writeNeedsReason, revision,
+                    hoursPerPair, scale, writeSubgroups, derived, controlPeriods, range, List.of(), null);
+        }
     }
 
     /**
@@ -397,8 +417,29 @@ public final class GradebookDtos {
                                 OpProblem problem) {
     }
 
-    /** {@code revision}: the gradebook's revision after the batch (unchanged when nothing was applied). */
-    public record EntryBatchResponse(long revision, List<EntryOpResult> results) {
+    /**
+     * {@code revision}: the gradebook's revision after the batch (unchanged when nothing was applied);
+     * {@code warnings}: what the teacher may have mistyped or overlooked, never a refusal (lane 3-1a).
+     */
+    public record EntryBatchResponse(long revision, List<EntryOpResult> results, List<BatchWarningDto> warnings) {
+
+        public EntryBatchResponse {
+            results = List.copyOf(results);
+            warnings = warnings == null ? List.of() : List.copyOf(warnings);
+        }
+
+        public EntryBatchResponse(long revision, List<EntryOpResult> results) {
+            this(revision, results, List.of());
+        }
+    }
+
+    /**
+     * A non-blocking hint about an op (lane 3-1a): {@code REPEATED_DIGIT} (55 on a 5-point scale: the op is refused
+     * as out of scale, {@code suggestion} 5 is what was likely meant), {@code PAIR_CANCELLED} (a value in a pair a
+     * change cancelled), {@code STUDENT_ON_LEAVE} (a value for a student on academic leave today).
+     */
+    public record BatchWarningDto(UUID opId, UUID columnId, UUID studentId, String code, String detail,
+                                  Integer suggestion) {
     }
 
     /**

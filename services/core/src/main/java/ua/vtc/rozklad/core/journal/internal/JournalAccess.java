@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.journal.internal;
 
 import static ua.vtc.rozklad.core.journal.internal.NativeValues.bool;
 import static ua.vtc.rozklad.core.journal.internal.NativeValues.date;
+import static ua.vtc.rozklad.core.journal.internal.NativeValues.instant;
 import static ua.vtc.rozklad.core.journal.internal.NativeValues.integers;
 import static ua.vtc.rozklad.core.journal.internal.NativeValues.number;
 import static ua.vtc.rozklad.core.journal.internal.NativeValues.text;
@@ -62,8 +63,9 @@ public class JournalAccess {
      * Everything a gradebook read depends on besides the gradebook's own rows (whose changes bump {@code revision}):
      * the group's memberships and their students, the subgroups of the semester, the marks and labels the caller
      * sees and the ones the gradebook's cells, columns and student labels use (another teacher's included), the
-     * group's student labels, the group, the discipline and the teachers the read names. Ids with versions, so an
-     * update, a delete and an insert all change it.
+     * group's student labels, the group, the discipline and the teachers the read names, the college's final
+     * formula and the load's control forms (the finals follow both; lane 3-1a). Ids with versions, so an update, a
+     * delete and an insert all change it.
      */
     private static final String STAMP_OF_G = """
             SELECT md5(coalesce(string_agg(t.k, ',' ORDER BY t.k), '')) FROM (
@@ -98,6 +100,12 @@ public class JournalAccess {
                 SELECT 'j' || coalesce((SELECT jset.version FROM journal_setting jset)::text, '-') || ':'
                     || coalesce((SELECT ds.version::text FROM discipline_grade_scale ds
                                  WHERE ds.discipline_id = g.discipline_id), '-')
+                UNION ALL
+                SELECT 'f' || coalesce((SELECT f.version::text FROM final_formula f WHERE f.scope = 'COLLEGE'), '-')
+                    || ':' || coalesce((SELECT string_agg(li.control_form, ',' ORDER BY li.control_form)
+                                        FROM load_item li WHERE li.semester_id = g.semester_id
+                                          AND li.group_id = g.group_id AND li.discipline_id = g.discipline_id),
+                                       '-')
             ) t
             """.formatted(OWNERS_OF_G);
 
@@ -135,7 +143,8 @@ public class JournalAccess {
                                    WHERE g2.semester_id = g.semester_id AND g2.group_id = g.group_id
                                      AND c.teacher_id = me.id AND c.kind = 'LESSON' AND c.state = 'ACTIVE'
                                      AND c.change_id IS NULL))) AS viewer,
-                   g.version AS version, g.grade_scale AS own_scale,
+                   g.version AS version, g.grade_scale AS own_scale, g.closed_at AS closed_at,
+                   g.closed_by AS closed_by,
                    (SELECT ds.grade_scale FROM discipline_grade_scale ds WHERE ds.discipline_id = g.discipline_id)
                        AS discipline_scale,
                    (SELECT jset.default_grade_scale FROM journal_setting jset) AS college_scale,
@@ -224,7 +233,8 @@ public class JournalAccess {
                 bool(row.get("split_load")), integers(row.get("group_subgroups")), text(row.get("stamp")),
                 substituteSince, EffectiveScale.of(text(row.get("own_scale")), text(row.get("discipline_scale")),
                         text(row.get("college_scale"))), number(row.get("version")),
-                role == GradebookRole.OWNER ? Set.copyOf(integers(row.get("own_subgroups"))) : Set.of());
+                role == GradebookRole.OWNER ? Set.copyOf(integers(row.get("own_subgroups"))) : Set.of(),
+                instant(row.get("closed_at")), text(row.get("closed_by")));
     }
 
     /** The caller writes cells (everyone but the curator; a substitute only its own columns, checked per op). */
@@ -258,10 +268,37 @@ public class JournalAccess {
         lock(gradebookId);
     }
 
-    private boolean lock(UUID gradebookId) {
-        return !entityManager.createNativeQuery("SELECT id FROM gradebook WHERE id = :id FOR UPDATE")
+    /**
+     * {@link #lockForWrite} for writers a closed statement locks (own columns, subgroups; lane 3-1a).
+     *
+     * @throws org.springframework.web.ErrorResponseException 409 {@code FINALS_LOCKED} when the statement is closed
+     */
+    public void lockOpen(UUID gradebookId) {
+        if (lock(gradebookId) == Lock.CLOSED) {
+            throw JournalProblems.finalsLocked();
+        }
+    }
+
+    /**
+     * Locks the row and reads whether the statement is closed: a {@code SELECT … FOR UPDATE} that waited for another
+     * writer reads the row as that writer committed it, so a close that just committed is seen.
+     */
+    Lock lock(UUID gradebookId) {
+        List<?> rows = entityManager.createNativeQuery(
+                        "SELECT closed_at IS NOT NULL FROM gradebook WHERE id = :id FOR UPDATE")
                 .setParameter("id", gradebookId)
-                .getResultList().isEmpty();
+                .getResultList();
+        if (rows.isEmpty()) {
+            return Lock.MISSING;
+        }
+        return Boolean.TRUE.equals(rows.getFirst()) ? Lock.CLOSED : Lock.OPEN;
+    }
+
+    /** What {@link #lock} found. */
+    enum Lock {
+        MISSING,
+        OPEN,
+        CLOSED
     }
 
     /**
@@ -269,10 +306,17 @@ public class JournalAccess {
      * change of a default scale locks the gradebooks it pins first ({@code GradeScaleService}), so a cell batch
      * validates against the scale its grades will live in. The scale is read by a second statement, whose snapshot
      * is taken once the lock is held.
+     *
+     * @throws org.springframework.web.ErrorResponseException 409 {@code FINALS_LOCKED} when the statement is closed
+     *         (lane 3-1a)
      */
     public EffectiveScale lockForCells(UUID gradebookId) {
-        if (!lock(gradebookId)) {
+        Lock lock = lock(gradebookId);
+        if (lock == Lock.MISSING) {
             throw NotFoundException.of("Журнал", gradebookId);
+        }
+        if (lock == Lock.CLOSED) {
+            throw JournalProblems.finalsLocked();
         }
         @SuppressWarnings("unchecked")
         List<Tuple> rows = entityManager.createNativeQuery(SCALE, Tuple.class)

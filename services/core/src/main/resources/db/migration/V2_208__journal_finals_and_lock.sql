@@ -17,7 +17,9 @@ CREATE UNIQUE INDEX uq_journal_column_final ON journal_column (gradebook_id, kin
 -- Формула підсумкової: одна коледжу (типова) і, за потреби, власна журналу. preset — як рахується семестрова
 -- частина: середнє КП, зважене КП (kp_weights: [{"number": 1, "weight": 0.4}, …]) або середнє всіх оцінок. Коли
 -- форма контролю — іспит, підсумкова = (1 − exam_weight) × семестрова частина + exam_weight × іспит. control_form
--- журналу (NULL — з навантаження) задає форму контролю, якщо навантаження її не знає або каже інакше.
+-- журналу (NULL — з навантаження) задає форму контролю, якщо навантаження її не знає або каже інакше. Закриття
+-- відомості закріплює за журналом формулу й форму контролю, з якими рахувалися підсумкові (pinned: ROW — рядок
+-- скопійовано з формули коледжу, CONTROL — до власної формули дописано форму контролю); відкриття це знімає.
 CREATE TABLE final_formula
 (
     id           uuid         NOT NULL,
@@ -28,6 +30,7 @@ CREATE TABLE final_formula
     exam_weight  numeric(4, 3) NOT NULL DEFAULT 0.5,
     rounding     varchar(8)   NOT NULL DEFAULT 'HALF_UP',
     control_form varchar(16),
+    pinned       varchar(8),
     updated_by   varchar(100),
     created_at   timestamptz  NOT NULL,
     updated_at   timestamptz  NOT NULL,
@@ -41,6 +44,7 @@ CREATE TABLE final_formula
     CONSTRAINT ck_final_formula_weights CHECK (jsonb_typeof(kp_weights) = 'array'),
     CONSTRAINT ck_final_formula_exam_weight CHECK (exam_weight > 0 AND exam_weight <= 1),
     CONSTRAINT ck_final_formula_rounding CHECK (rounding IN ('HALF_UP', 'FLOOR', 'CEIL')),
+    CONSTRAINT ck_final_formula_pinned CHECK (pinned IS NULL OR (scope = 'GRADEBOOK' AND pinned IN ('ROW', 'CONTROL'))),
     CONSTRAINT ck_final_formula_control_form
         CHECK (control_form IS NULL OR (scope = 'GRADEBOOK' AND control_form IN ('EXAM', 'CREDIT', 'NONE')))
 );

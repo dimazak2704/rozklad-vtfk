@@ -8,19 +8,19 @@ import java.util.List;
 import java.util.UUID;
 
 /** Reads the values of native query rows whatever JDBC type the driver hands over. */
-final class NativeValues {
+public final class NativeValues {
 
     private NativeValues() {
     }
 
-    static UUID uuid(Object value) {
+    public static UUID uuid(Object value) {
         if (value == null) {
             return null;
         }
         return value instanceof UUID id ? id : UUID.fromString(value.toString());
     }
 
-    static LocalDate date(Object value) {
+    public static LocalDate date(Object value) {
         return switch (value) {
             case null -> null;
             case LocalDate date -> date;
@@ -29,7 +29,7 @@ final class NativeValues {
         };
     }
 
-    static Instant instant(Object value) {
+    public static Instant instant(Object value) {
         return switch (value) {
             case null -> null;
             case Instant instant -> instant;
@@ -39,20 +39,20 @@ final class NativeValues {
         };
     }
 
-    static long number(Object value) {
+    public static long number(Object value) {
         return value == null ? 0 : ((Number) value).longValue();
     }
 
-    static boolean bool(Object value) {
+    public static boolean bool(Object value) {
         return Boolean.TRUE.equals(value);
     }
 
-    static String text(Object value) {
+    public static String text(Object value) {
         return value == null ? null : value.toString();
     }
 
     /** A comma-separated list of uuids ({@code string_agg}); empty for {@code null}. */
-    static List<UUID> uuids(Object value) {
+    public static List<UUID> uuids(Object value) {
         if (value == null || value.toString().isBlank()) {
             return List.of();
         }
@@ -60,7 +60,7 @@ final class NativeValues {
     }
 
     /** A comma-separated list of integers ({@code string_agg}), ascending and distinct; empty for {@code null}. */
-    static List<Integer> integers(Object value) {
+    public static List<Integer> integers(Object value) {
         if (value == null || value.toString().isBlank()) {
             return List.of();
         }

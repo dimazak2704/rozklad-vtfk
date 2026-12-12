@@ -1,5 +1,6 @@
 package ua.vtc.rozklad.core.journal.internal;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -29,13 +30,16 @@ import ua.vtc.rozklad.core.journal.JournalColumn;
  * @param version   the gradebook row's version (the optimistic lock of its own scale)
  * @param ownSubgroups the subgroups an OWNER teaches here (load items and scheduled pairs, 0 = the whole group);
  *                  empty for every other role
+ * @param closedAt  when the statement was closed ({@code null}: open; lane 3-1a): cells, columns, the formula,
+ *                  the scale and the subgroups are locked
+ * @param closedBy  who closed it ({@code null}: open)
  */
 public record GradebookAccess(UUID gradebookId, UUID semesterId, LocalDate semesterStart, LocalDate semesterEnd,
                               UUID bellProfileId, GroupRef group, UUID curatorTeacherId, DisciplineRef discipline,
                               long revision, GradebookRole role, UUID accountId, UUID teacherId, String actor,
                               List<UUID> owners, boolean split, List<Integer> groupSubgroups, String stamp,
                               LocalDate substituteSince, EffectiveScale scale, long version,
-                              Set<Integer> ownSubgroups) {
+                              Set<Integer> ownSubgroups, Instant closedAt, String closedBy) {
 
     public static final String ADMIN_ACTOR = "Адміністратор";
 
@@ -65,6 +69,11 @@ public record GradebookAccess(UUID gradebookId, UUID semesterId, LocalDate semes
             return Optional.of(GradebookRole.CURATOR);
         }
         return viewer ? Optional.of(GradebookRole.VIEWER) : Optional.empty();
+    }
+
+    /** The statement is closed (J-03): only lesson logs, topics, student labels and retakes are written. */
+    public boolean closed() {
+        return closedAt != null;
     }
 
     /** Roles that only read: the curator and a viewer. */

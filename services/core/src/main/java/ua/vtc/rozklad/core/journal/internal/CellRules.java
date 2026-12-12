@@ -47,6 +47,10 @@ final class CellRules {
         if (access.readsOnly()) {
             return JournalProblems.READ_ONLY_ROLE;
         }
+        if (access.closed()) {
+            // закрита відомість (3-1a): жодної клітинки до відкриття адміністратором
+            return JournalProblems.FINALS_LOCKED;
+        }
         if (!access.writesSubgroup(column)) {
             // власник однієї підгрупи, що заміняв пару іншої, після строку заміни бачить саме цю причину
             return access.ownsAsSubstitute(column) ? JournalProblems.SUBSTITUTE_EXPIRED

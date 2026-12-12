@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.journal.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
@@ -154,12 +155,17 @@ class CellRulesTest {
     }
 
     private static GradebookAccess access(GradebookRole role, Set<Integer> ownSubgroups) {
+        return access(role, ownSubgroups, null);
+    }
+
+    private static GradebookAccess access(GradebookRole role, Set<Integer> ownSubgroups, Instant closedAt) {
         return new GradebookAccess(GRADEBOOK, UUID.randomUUID(), SEMESTER_START, SEMESTER_END, null,
                 new GroupRef(UUID.randomUUID(), "4КІ1", 4), null,
                 new DisciplineRef(DISCIPLINE, "СТП", "Сучасні технології проєктування", null), 0, role,
                 UUID.randomUUID(), ME, "Тест", List.of(), false, List.of(1, 2), "stamp",
                 JournalAccess.substituteSince(TODAY, 14),
-                new GradebookAccess.EffectiveScale(GradeScale.FIVE, GradeScaleSource.COLLEGE), 0, ownSubgroups);
+                new GradebookAccess.EffectiveScale(GradeScale.FIVE, GradeScaleSource.COLLEGE), 0, ownSubgroups,
+                closedAt, closedAt == null ? null : "Кренцін М.Д.");
     }
 
     @Test
@@ -174,6 +180,20 @@ class CellRulesTest {
         assertThat(CellRules.gradeOutOfScale(0, GradeScale.HUNDRED)).isNull();
         assertThat(CellRules.gradeOutOfScale(101, GradeScale.HUNDRED))
                 .isEqualTo("Оцінка — ціле число від 0 до 100.");
+    }
+
+    @Test
+    void aClosedStatementLocksEveryColumnForEveryWriter() {
+        Instant closedAt = Instant.parse("2026-12-20T10:00:00Z");
+        JournalColumn past = column(TODAY.minusDays(1), 0);
+
+        assertThat(reason(access(GradebookRole.OWNER, Set.of(), closedAt), past, null))
+                .isEqualTo(JournalProblems.FINALS_LOCKED);
+        assertThat(reason(access(GradebookRole.ADMIN, Set.of(), closedAt), past, null))
+                .isEqualTo(JournalProblems.FINALS_LOCKED);
+        assertThat(reason(access(GradebookRole.CURATOR, Set.of(), closedAt), past, null))
+                .as("a reader still reads only").isEqualTo(JournalProblems.READ_ONLY_ROLE);
+        assertThat(reason(access(GradebookRole.OWNER, Set.of(), null), past, null)).isNull();
     }
 
     @Test

@@ -61,6 +61,10 @@ public final class JournalProblems {
     public static final String GRADES_OUT_OF_NEW_SCALE = "GRADES_OUT_OF_NEW_SCALE";
     /** 422: a lesson log (topic) belongs to a LESSON column only. */
     public static final String COLUMN_NOT_LESSON = "COLUMN_NOT_LESSON";
+    /** 409: the statement is closed (lane 3-1a): cells, columns, the formula, the scale and subgroups are locked. */
+    public static final String FINALS_LOCKED = "FINALS_LOCKED";
+    static final String FINALS_LOCKED_DETAIL =
+            "Відомість закрито: змінити оцінки можна лише після того, як адміністратор її відкриє.";
 
     private JournalProblems() {
     }
@@ -80,6 +84,27 @@ public final class JournalProblems {
         body.setTitle("Доступ заборонено");
         body.setProperty("code", code);
         return new ErrorResponseException(HttpStatus.FORBIDDEN, body, null);
+    }
+
+    /**
+     * 409 {@code FINALS_LOCKED}: the statement of the gradebook is closed (J-03, DEC-23); an admin reopens it with a
+     * reason.
+     */
+    public static ErrorResponseException finalsLocked() {
+        ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, FINALS_LOCKED_DETAIL);
+        body.setType(ProblemTypes.CONFLICT);
+        body.setTitle("Конфлікт");
+        body.setProperty("code", FINALS_LOCKED);
+        return new ErrorResponseException(HttpStatus.CONFLICT, body, null);
+    }
+
+    /** 409 with a journal code (the closing of a statement: already closed, not closed). */
+    public static ErrorResponseException conflict(String code, String detail) {
+        ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, detail);
+        body.setType(ProblemTypes.CONFLICT);
+        body.setTitle("Конфлікт");
+        body.setProperty("code", code);
+        return new ErrorResponseException(HttpStatus.CONFLICT, body, null);
     }
 
     /** 409 {@code COLUMN_HAS_ENTRIES}: the client asks again with {@code withEntries=true}. */

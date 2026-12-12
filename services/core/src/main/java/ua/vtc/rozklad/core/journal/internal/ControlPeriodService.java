@@ -93,6 +93,8 @@ public class ControlPeriodService implements ControlPeriods {
     static final String EXPLICIT_EMPTY = "Позначте хоча б один стовпець: КП рахує лише позначені.";
     static final String UNKNOWN_SOURCE = "Такого стовпця в журналі немає.";
     static final String SOURCE_CONTROL_PERIOD = "Стовпець контрольного періоду не може бути джерелом КП.";
+    static final String KINDS_NO_FINAL = "КП не рахує підсумкову та іспит.";
+    static final String SOURCE_FINAL = "Підсумкова та іспит не можуть бути джерелом КП.";
     static final String DUPLICATE_SOURCE = "Стовпець позначено двічі.";
     static final String DUPLICATE_STUDENT = "Ручне значення студента вказано двічі.";
     static final String NOT_IN_GRADEBOOK = "Студент не навчається в групі на дату цього КП.";
@@ -305,6 +307,10 @@ public class ControlPeriodService implements ControlPeriods {
         if (request.includeKinds().contains(ColumnKind.CONTROL_PERIOD)) {
             errors.add("includeKinds", KINDS_NO_CONTROL_PERIOD);
         }
+        if (request.includeKinds().contains(ColumnKind.SEMESTER_FINAL)
+                || request.includeKinds().contains(ColumnKind.EXAM)) {
+            errors.add("includeKinds", KINDS_NO_FINAL);
+        }
         Map<UUID, Boolean> marked = new LinkedHashMap<>();
         List<SourceMark> ticks = request.marked() == null ? List.of() : request.marked();
         for (int i = 0; i < ticks.size(); i++) {
@@ -315,6 +321,8 @@ public class ControlPeriodService implements ControlPeriods {
                 errors.add(field, UNKNOWN_SOURCE);
             } else if (source.getKind() == ColumnKind.CONTROL_PERIOD || source.getId().equals(columnId)) {
                 errors.add(field, SOURCE_CONTROL_PERIOD);
+            } else if (source.getKind() == ColumnKind.SEMESTER_FINAL || source.getKind() == ColumnKind.EXAM) {
+                errors.add(field, SOURCE_FINAL);
             } else if (marked.put(tick.columnId(), tick.included()) != null) {
                 errors.add(field, DUPLICATE_SOURCE);
             }

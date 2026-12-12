@@ -43,7 +43,9 @@ import ua.vtc.rozklad.core.shared.text.UkrainianText;
  * one is audited as CONFIG; deleting one that holds entries needs {@code withEntries=true} (409
  * {@code COLUMN_HAS_ENTRIES} otherwise) and is audited as DELETE_COLUMN with every cell it held. An orphaned LESSON
  * column may be deleted the same way. Any column, a LESSON one too, may be tinted with a palette colour through the
- * same update (OWNER-FEEDBACK §1.4). Every change bumps the gradebook's revision.
+ * same update (OWNER-FEEDBACK §1.4). Every change bumps the gradebook's revision. The semester final and the exam
+ * (lane 3-1a) are system columns like a КП: the column sync makes them, the owner only tints them and never deletes
+ * them. While the statement is closed no column is created, changed or deleted (409 {@code FINALS_LOCKED}).
  */
 @Service
 public class CustomColumnService {
@@ -58,6 +60,10 @@ public class CustomColumnService {
             + "календарі; видалити можна лише стовпець КП, якого в календарі вже немає.";
     static final String NOT_CUSTOM = "Стовпці пар створює й змінює розклад.";
     static final String LESSON_COLOUR_ONLY = "У стовпці пари змінюється лише колір: решту задає розклад.";
+    static final String FINAL_KIND_NOT_SUPPORTED = "Стовпці підсумкової та іспиту журнал додає сам: іспит — коли "
+            + "формою контролю дисципліни є іспит.";
+    static final String FINAL_COLOUR_ONLY = "У стовпці підсумкової чи іспиту змінюється лише колір.";
+    static final String FINAL_NOT_DELETABLE = "Стовпці підсумкової та іспиту не видаляються.";
     static final String OTHER_SUBGROUP_COLUMN = "Цей стовпець веде викладач іншої підгрупи: видалити його може він.";
 
     private final JournalAccess journalAccess;
@@ -89,7 +95,7 @@ public class CustomColumnService {
         String reason = EntryBatchService.requireReason(access, request.reason());
         requireCustomKind(request.kind());
         validate(access, request);
-        journalAccess.lockForWrite(gradebookId);
+        journalAccess.lockOpen(gradebookId);
         int position = Math.max(CUSTOM_POSITION_BASE, columns.maxCustomPosition(gradebookId, request.date())) + 1;
         JournalColumn column = JournalColumn.custom(gradebookId, request.kind(), subgroup(request),
                 request.date(), position);
@@ -106,10 +112,9 @@ public class CustomColumnService {
     public GradebookColumnDto update(UUID gradebookId, UUID columnId, ColumnRequest request) {
         GradebookAccess access = journalAccess.resolveForManagement(gradebookId);
         String reason = EntryBatchService.requireReason(access, request.reason());
-        journalAccess.lockForWrite(gradebookId);
+        journalAccess.lockOpen(gradebookId);
         JournalColumn column = find(gradebookId, columnId);
-        if (column.getKind() == ColumnKind.LESSON || column.getKind() == ColumnKind.CONTROL_PERIOD
-                || colourOnly(request)) {
+        if (column.getKind() == ColumnKind.LESSON || column.getKind().system() || colourOnly(request)) {
             return paintOnly(access, column, request, reason);
         }
         checkVersion(column, request.version());
@@ -146,8 +151,11 @@ public class CustomColumnService {
                 || request.countsInAverage() != null
                 || request.date() != null && !request.date().equals(column.date())
                 || request.subgroupNumber() != null && request.subgroupNumber() != column.getSubgroupNumber()) {
-            errors.add("colour", column.getKind() == ColumnKind.CONTROL_PERIOD ? CONTROL_PERIOD_COLOUR_ONLY
-                    : LESSON_COLOUR_ONLY);
+            errors.add("colour", switch (column.getKind()) {
+                case CONTROL_PERIOD -> CONTROL_PERIOD_COLOUR_ONLY;
+                case SEMESTER_FINAL, EXAM -> FINAL_COLOUR_ONLY;
+                default -> LESSON_COLOUR_ONLY;
+            });
         }
         if (request.version() == null) {
             errors.add("version", "Вкажіть версію стовпця.");
@@ -173,8 +181,11 @@ public class CustomColumnService {
     public void delete(UUID gradebookId, UUID columnId, Long version, boolean withEntries, String requestReason) {
         GradebookAccess access = journalAccess.resolveForManagement(gradebookId);
         String reason = EntryBatchService.requireReason(access, requestReason);
-        journalAccess.lockForWrite(gradebookId);
+        journalAccess.lockOpen(gradebookId);
         JournalColumn column = find(gradebookId, columnId);
+        if (column.getKind() == ColumnKind.SEMESTER_FINAL || column.getKind() == ColumnKind.EXAM) {
+            throw new BusinessRuleException(JournalProblems.COLUMN_NOT_CUSTOM, FINAL_NOT_DELETABLE);
+        }
         if (column.getKind() == ColumnKind.LESSON && column.getState() != ColumnState.ORPHANED) {
             throw new BusinessRuleException(JournalProblems.COLUMN_NOT_CUSTOM, NOT_CUSTOM);
         }
@@ -298,6 +309,9 @@ public class CustomColumnService {
         }
         if (kind == ColumnKind.CONTROL_PERIOD) {
             throw new BusinessRuleException(JournalProblems.COLUMN_KIND_NOT_SUPPORTED, KIND_NOT_SUPPORTED);
+        }
+        if (kind == ColumnKind.SEMESTER_FINAL || kind == ColumnKind.EXAM) {
+            throw new BusinessRuleException(JournalProblems.COLUMN_KIND_NOT_SUPPORTED, FINAL_KIND_NOT_SUPPORTED);
         }
     }
 

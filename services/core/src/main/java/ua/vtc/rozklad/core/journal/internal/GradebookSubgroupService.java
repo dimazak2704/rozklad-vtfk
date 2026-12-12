@@ -50,7 +50,8 @@ public class GradebookSubgroupService {
         if (!split(access)) {
             throw new BusinessRuleException(JournalProblems.NOT_SPLIT, NOT_SPLIT);
         }
-        journalAccess.lockForWrite(gradebookId);
+        // підгрупи вирішують, хто в яких стовпцях: закрита відомість їх не змінює (3-1a)
+        journalAccess.lockOpen(gradebookId);
         List<DisciplineSubgroups.Row> rows = subgroups.assign(access.semesterId(), access.groupId(),
                 access.disciplineId(), request.from(), request.items().stream()
                         .map(item -> new DisciplineSubgroups.Item(item.studentId(), item.subgroupNumber()))

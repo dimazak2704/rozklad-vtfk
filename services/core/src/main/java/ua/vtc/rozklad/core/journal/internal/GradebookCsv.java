@@ -16,6 +16,7 @@ import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookColumnDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookEntryDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookStudentDto;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsDtos.FinalValueDto;
 
 /**
  * A gradebook as CSV for Excel and Google Sheets (design §11.11): UTF-8 with a BOM (Excel then reads Cyrillic
@@ -41,6 +42,8 @@ public final class GradebookCsv {
         gradebook.entries().forEach(entry -> cells.put(entry.columnId() + ":" + entry.studentId(), entry));
         Map<String, DerivedValueDto> derived = new HashMap<>();
         gradebook.derived().forEach(value -> derived.put(value.columnId() + ":" + value.studentId(), value));
+        Map<UUID, FinalValueDto> finals = new HashMap<>();
+        gradebook.finals().forEach(value -> finals.put(value.studentId(), value));
         StringBuilder out = new StringBuilder();
         List<String> header = new ArrayList<>(List.of("№", "Студент"));
         gradebook.columns().forEach(column -> header.add(title(column)));
@@ -53,6 +56,12 @@ public final class GradebookCsv {
                 String key = column.id() + ":" + student.student().id();
                 if (column.kind() == ColumnKind.CONTROL_PERIOD) {
                     row.add(controlPeriod(derived.get(key)));
+                    continue;
+                }
+                if (column.kind() == ColumnKind.SEMESTER_FINAL) {
+                    // підсумкова (3-1a): як у відомості — оцінка, «зар»/«нз» чи «на»; порожньо, поки не повна
+                    FinalValueDto value = finals.get(student.student().id());
+                    row.add(value == null || value.display() == null ? "" : value.display());
                     continue;
                 }
                 GradebookEntryDto entry = cells.get(key);

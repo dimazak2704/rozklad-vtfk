@@ -243,7 +243,7 @@ class FinalCalculatorTest {
     private static FinalFormula formula(FinalPreset preset, Map<Integer, BigDecimal> weights, String examWeight,
                                         Rounding rounding) {
         return new FinalFormula(FormulaScope.GRADEBOOK, preset, weights, new BigDecimal(examWeight), rounding, null,
-                0, null, null);
+                0, null, null, null);
     }
 
     private static Map<UUID, KpValue> kps(String first, String second) {

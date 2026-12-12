@@ -22,6 +22,7 @@ import tools.jackson.databind.node.NullNode;
 import ua.vtc.rozklad.core.calendar.BellTimes;
 import ua.vtc.rozklad.core.contingent.ContingentQueries;
 import ua.vtc.rozklad.core.contingent.GroupMember;
+import ua.vtc.rozklad.core.contingent.StudentStatus;
 import ua.vtc.rozklad.core.contingent.SubgroupSpan;
 import ua.vtc.rozklad.core.journal.ColumnKind;
 import ua.vtc.rozklad.core.journal.EntrySource;
@@ -38,6 +39,8 @@ import ua.vtc.rozklad.core.journal.JournalLabelRepository;
 import ua.vtc.rozklad.core.journal.JournalMark;
 import ua.vtc.rozklad.core.journal.JournalMarkRepository;
 import ua.vtc.rozklad.core.journal.LabelTarget;
+import ua.vtc.rozklad.core.journal.MarkAverageMode;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.BatchWarningDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.EntryBatchRequest;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.EntryBatchResponse;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.EntryOp;
@@ -49,6 +52,7 @@ import ua.vtc.rozklad.core.journal.internal.GradebookDtos.OpStatus;
 import ua.vtc.rozklad.core.journal.internal.JournalAudit.CellChange;
 import ua.vtc.rozklad.core.journal.internal.JournalAudit.CellValues;
 import ua.vtc.rozklad.core.journal.internal.JournalTime.Now;
+import ua.vtc.rozklad.core.journal.internal.finals.FinalsProblems;
 import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
 import ua.vtc.rozklad.core.shared.error.FieldErrors;
 
@@ -78,7 +82,16 @@ public class EntryBatchService {
             "Пари вже немає в розкладі: перенесіть стовпець на іншу пару або видаліть його.",
             JournalProblems.COLUMN_HIDDEN, "Стовпець приховано.",
             JournalProblems.OTHER_SUBGROUP, "Цю підгрупу веде інший викладач: ви вносите оцінки лише своїй підгрупі.",
-            JournalProblems.PAIR_NOT_STARTED, "Пара ще не почалася: оцінки можна ставити з її початку.");
+            JournalProblems.PAIR_NOT_STARTED, "Пара ще не почалася: оцінки можна ставити з її початку.",
+            JournalProblems.FINALS_LOCKED, JournalProblems.FINALS_LOCKED_DETAIL);
+
+    /** Warnings of a batch (lane 3-1a): hints, never refusals. */
+    static final String REPEATED_DIGIT = "REPEATED_DIGIT";
+    static final String PAIR_CANCELLED = "PAIR_CANCELLED";
+    static final String STUDENT_ON_LEAVE = "STUDENT_ON_LEAVE";
+    static final String REPEATED_DIGIT_DETAIL = "Можливо, ви мали на увазі %d: оцінки %d у шкалі %d–%d немає.";
+    static final String PAIR_CANCELLED_DETAIL = "Цю пару скасовано заміною: перевірте, чи оцінка стоїть у тій парі.";
+    static final String STUDENT_ON_LEAVE_DETAIL = "Студент зараз в академічній відпустці.";
 
     private final JournalAccess journalAccess;
     private final JournalTime time;
@@ -165,12 +178,13 @@ public class EntryBatchService {
         }
         boolean failed = results.stream()
                 .anyMatch(r -> r.status() == OpStatus.CONFLICT || r.status() == OpStatus.REJECTED);
+        List<BatchWarningDto> warnings = warnings(batch, ops, results, applied);
         if (atomic && failed) {
-            throw new BusinessRuleException(JournalProblems.BATCH_REJECTED, BATCH_REJECTED,
-                    Map.of("results", results));
+            throw new BusinessRuleException(JournalProblems.BATCH_REJECTED, BATCH_REJECTED, warnings.isEmpty()
+                    ? Map.of("results", results) : Map.of("results", results, "warnings", warnings));
         }
         if (applied.isEmpty()) {
-            return new EntryBatchResponse(access.revision(), results);
+            return new EntryBatchResponse(access.revision(), results, warnings);
         }
         entityManager.flush();
         Instant now = clock.instant();
@@ -199,12 +213,72 @@ public class EntryBatchService {
                 .toList();
         List<EntryOp> changed = applied.stream().filter(a -> a.outcome().changed()).map(Applied::op).toList();
         if (changed.isEmpty()) {
-            return new EntryBatchResponse(access.revision(), finished);
+            return new EntryBatchResponse(access.revision(), finished, warnings);
         }
         long revision = journalAccess.bumpRevision(access.gradebookId());
         events.entriesChanged(access, revision, changed.stream().map(EntryOp::getColumnId).toList(),
                 changed.stream().map(EntryOp::getStudentId).toList(), changeSource);
-        return new EntryBatchResponse(revision, finished);
+        return new EntryBatchResponse(revision, finished, warnings);
+    }
+
+    /**
+     * The batch's warnings (lane 3-1a), in op order: a refused out-of-scale grade made of one repeated digit that is
+     * on the scale (55 → 5); a value written in a pair a change cancelled (one statement, only when an op's column
+     * came from a change); a value written for a student on academic leave today (one statement, only when an op
+     * wrote a value).
+     */
+    private List<BatchWarningDto> warnings(Batch batch, List<EntryOp> ops, List<EntryOpResult> results,
+                                           List<Applied> applied) {
+        List<BatchWarningDto> warnings = new ArrayList<>();
+        for (int i = 0; i < ops.size(); i++) {
+            EntryOp op = ops.get(i);
+            OpProblem problem = results.get(i).problem();
+            if (problem != null && JournalProblems.GRADE_OUT_OF_SCALE.equals(problem.code())) {
+                Integer suggestion = repeatedDigit(op.getGrade(), batch.scale());
+                if (suggestion != null) {
+                    warnings.add(new BatchWarningDto(op.getOpId(), op.getColumnId(), op.getStudentId(),
+                            REPEATED_DIGIT, REPEATED_DIGIT_DETAIL.formatted(suggestion, op.getGrade(),
+                            batch.scale().min(), batch.scale().max()), suggestion));
+                }
+            }
+        }
+        List<EntryOp> written = applied.stream().map(Applied::op)
+                .filter(op -> !op.isClear() && (op.has(OpField.GRADE) && op.getGrade() != null
+                        || op.has(OpField.MARK_CODE) && op.getMarkCode() != null && !op.getMarkCode().isBlank()))
+                .toList();
+        if (written.isEmpty()) {
+            return warnings;
+        }
+        Set<UUID> fromChanges = written.stream().map(op -> batch.columns().get(op.getColumnId()))
+                .filter(column -> column != null && column.fromChange()).map(JournalColumn::getId)
+                .collect(Collectors.toSet());
+        Set<UUID> cancelled = fromChanges.isEmpty() ? Set.of() : Set.copyOf(columns.findCancelledAmong(fromChanges));
+        Map<UUID, StudentStatus> statuses = contingent.statusesOn(
+                written.stream().map(EntryOp::getStudentId).collect(Collectors.toSet()), batch.now().date());
+        for (EntryOp op : written) {
+            if (cancelled.contains(op.getColumnId())) {
+                warnings.add(new BatchWarningDto(op.getOpId(), op.getColumnId(), op.getStudentId(), PAIR_CANCELLED,
+                        PAIR_CANCELLED_DETAIL, null));
+            }
+            if (statuses.get(op.getStudentId()) == StudentStatus.ACADEMIC_LEAVE) {
+                warnings.add(new BatchWarningDto(op.getOpId(), op.getColumnId(), op.getStudentId(),
+                        STUDENT_ON_LEAVE, STUDENT_ON_LEAVE_DETAIL, null));
+            }
+        }
+        return warnings;
+    }
+
+    /** 55 → 5 on a 1..5 scale: a grade of two or more equal digits whose single digit is on the scale. */
+    static Integer repeatedDigit(Integer grade, GradeScale scale) {
+        if (grade == null || grade < 10 || scale.contains(grade)) {
+            return null;
+        }
+        String digits = String.valueOf(grade);
+        if (digits.chars().distinct().count() != 1) {
+            return null;
+        }
+        int digit = digits.charAt(0) - '0';
+        return scale.contains(digit) ? digit : null;
     }
 
     /** ADMIN writes only with a reason (audited); the others' reason is kept when given. */
@@ -369,9 +443,11 @@ public class EntryBatchService {
                 return reject(op, JournalProblems.LABEL_UNKNOWN, "Такої мітки клітинки немає в довіднику.");
             }
         }
+        boolean overridable = column.getKind() == ColumnKind.CONTROL_PERIOD
+                || column.getKind() == ColumnKind.SEMESTER_FINAL;
         if (op.has(OpField.OVERRIDE_REASON)) {
             String text = op.getOverrideReason() == null ? "" : op.getOverrideReason().strip();
-            if (!text.isEmpty() && column.getKind() != ColumnKind.CONTROL_PERIOD) {
+            if (!text.isEmpty() && !overridable) {
                 return reject(op, JournalProblems.OVERRIDE_NOT_ALLOWED,
                         "Причину ручного значення вказують лише для контрольного періоду.");
             }
@@ -380,6 +456,16 @@ public class EntryBatchService {
         // оцінка в стовпці КП — ручне значення замість обчисленого: без причини не приймаємо (1-1a, як PUT computation)
         if (column.getKind() == ColumnKind.CONTROL_PERIOD && grade != null && overrideReason == null) {
             return reject(op, ControlPeriodService.OVERRIDE_REASON_REQUIRED, ControlPeriodService.REASON_REQUIRED);
+        }
+        // підсумкова (3-1a): вручну — оцінка з причиною або «на» (позначка, що рахується як 0)
+        if (column.getKind() == ColumnKind.SEMESTER_FINAL) {
+            if (grade != null && overrideReason == null) {
+                return reject(op, FinalsProblems.FINAL_REASON_REQUIRED, FinalsProblems.FINAL_REASON_DETAIL);
+            }
+            JournalMark mark = markId == null ? null : batch.markById().get(markId);
+            if (mark != null && mark.getAverageMode() != MarkAverageMode.ZERO) {
+                return reject(op, FinalsProblems.FINAL_MARK_NOT_ALLOWED, FinalsProblems.FINAL_MARK_DETAIL);
+            }
         }
         return new Change(new Values(grade, markId, comment, commentPublic, labelId, overrideReason), null);
     }

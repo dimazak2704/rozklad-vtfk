@@ -21,7 +21,9 @@ public enum JournalChangeSource {
     /** A student label set, changed or removed. */
     STUDENT_LABEL,
     /** The topic of a pair (the lesson log) set or cleared. */
-    LESSON_LOG;
+    LESSON_LOG,
+    /** A retake of an academic debt: the student's final changed without a cell (lane 3-1a). */
+    RETAKE;
 
     /** The source of a cell batch. */
     public static JournalChangeSource of(EntrySource source) {
