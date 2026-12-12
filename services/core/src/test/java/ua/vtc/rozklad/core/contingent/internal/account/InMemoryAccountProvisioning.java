@@ -25,6 +25,8 @@ final class InMemoryAccountProvisioning implements AccountProvisioning {
 
     private final Map<UUID, Stored> accounts = new LinkedHashMap<>();
     boolean unavailable;
+    /** Runs inside {@link #ensureAccounts} before anything is created: a parallel admin acting meanwhile. */
+    Runnable meanwhile = () -> { };
     int created;
     int calls;
 
@@ -55,6 +57,7 @@ final class InMemoryAccountProvisioning implements AccountProvisioning {
     @Override
     public synchronized List<Provisioned> ensureAccounts(List<AccountRequest> batch) {
         call();
+        meanwhile.run();
         List<Provisioned> results = new ArrayList<>();
         for (AccountRequest request : batch) {
             Stored existing = accounts.get(request.accountId());

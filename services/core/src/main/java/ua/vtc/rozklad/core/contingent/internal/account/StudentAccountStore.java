@@ -59,6 +59,9 @@ class StudentAccountStore {
             EXISTS (SELECT 1 FROM student_membership f WHERE f.student_id = s.id AND f.valid_from > :on)
             """;
 
+    /** Links per {@link #link} statement (two parameters each). */
+    static final int LINK_CHUNK = 500;
+
     private final EntityManager entityManager;
 
     StudentAccountStore(EntityManager entityManager) {
@@ -122,19 +125,34 @@ class StudentAccountStore {
     }
 
     /**
-     * Links the account to a student who has none yet; bumps {@code version} and clears the marker. {@code false} when
-     * the student meanwhile got an account (or is gone).
+     * Links each account to its student if the student has none yet, in one statement per {@value #LINK_CHUNK} links;
+     * bumps {@code version} and clears the marker. Returns how many students were linked (a student who meanwhile got
+     * an account, or is gone, is skipped).
      *
-     * @throws org.springframework.dao.DataIntegrityViolationException the account is linked to another student
+     * @throws org.springframework.dao.DataIntegrityViolationException an account is linked to another student
      */
-    boolean link(UUID studentId, UUID accountId, Instant now) {
-        return entityManager.createNativeQuery("""
-                        UPDATE student SET account_id = :account, account_disabled_by = NULL, account_disabled_at = NULL,
-                            version = version + 1, updated_at = :now
-                        WHERE id = :id AND account_id IS NULL
-                        """)
-                .setParameter("account", accountId).setParameter("now", now).setParameter("id", studentId)
-                .executeUpdate() == 1;
+    int link(Map<UUID, UUID> accountByStudent, Instant now) {
+        List<Map.Entry<UUID, UUID>> links = List.copyOf(accountByStudent.entrySet());
+        int linked = 0;
+        for (int from = 0; from < links.size(); from += LINK_CHUNK) {
+            List<Map.Entry<UUID, UUID>> chunk = links.subList(from, Math.min(links.size(), from + LINK_CHUNK));
+            StringBuilder values = new StringBuilder();
+            for (int i = 0; i < chunk.size(); i++) {
+                values.append(i == 0 ? "" : ", ").append("(CAST(:s").append(i).append(" AS uuid), CAST(:a")
+                        .append(i).append(" AS uuid))");
+            }
+            Query update = entityManager.createNativeQuery("""
+                    UPDATE student s SET account_id = v.account, account_disabled_by = NULL, account_disabled_at = NULL,
+                        version = s.version + 1, updated_at = :now
+                    FROM (VALUES %s) AS v(id, account)
+                    WHERE s.id = v.id AND s.account_id IS NULL
+                    """.formatted(values)).setParameter("now", now);
+            for (int i = 0; i < chunk.size(); i++) {
+                update.setParameter("s" + i, chunk.get(i).getKey()).setParameter("a" + i, chunk.get(i).getValue());
+            }
+            linked += update.executeUpdate();
+        }
+        return linked;
     }
 
     /**

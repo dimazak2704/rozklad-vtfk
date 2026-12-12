@@ -99,7 +99,8 @@ public class StudentAccountService {
 
     /**
      * «Надати доступ групі»: plans (dry run) or performs the grant for the group's roster today. A dry run reads three
-     * statements at most and changes nothing; each student gets their own outcome, so one conflict never stops the
+     * statements at most and changes nothing; a real run adds the row lock and one batched link (plus one statement per
+     * re-enabled account). Each student gets their own outcome, so one conflict with {@code auth} never stops the
      * others.
      *
      * @throws NotFoundException      no such group
@@ -119,10 +120,11 @@ public class StudentAccountService {
         for (StudentRow row : roster.rows()) {
             Planned planned = plan.get(row.ref().id());
             UUID accountId = dryRun ? row.accountId() : planned.linkedAccount(row);
-            AccountState state = dryRun ? planned.stateBefore() : states.getOrDefault(accountId, AccountState.NONE);
+            // Map.of() не приймає null-ключ: стан питаємо лише для прив'язаного облікового запису
+            AccountState state = accountId == null ? AccountState.NONE
+                    : dryRun ? planned.stateBefore() : states.getOrDefault(accountId, AccountState.NONE);
             rows.add(new StudentAccountRowDto(row.ref().id(), row.ref().lastName(), row.ref().firstName(),
-                    row.ref().middleName(), row.email(), accountId, accountId == null ? AccountState.NONE : state,
-                    planned.action(), planned.problem()));
+                    row.ref().middleName(), row.email(), accountId, state, planned.action(), planned.problem()));
         }
         return new GroupAccountsDto(groupId, roster.code(), dryRun, counts(plan.values()), rows);
     }
@@ -289,31 +291,37 @@ public class StudentAccountService {
                 provisioning.enable(planned.account());
             }
         });
-        writes.executeWithoutResult(status -> link(byId, plan));
+        writes.executeWithoutResult(status -> link(plan));
     }
 
-    private void link(Map<UUID, StudentRow> byId, Map<UUID, Planned> plan) {
+    private void link(Map<UUID, Planned> plan) {
         List<UUID> touched = plan.entrySet().stream().filter(entry -> entry.getValue().changesRow())
                 .map(Map.Entry::getKey).toList();
         if (touched.isEmpty()) {
             return;
         }
         Map<UUID, Optional<UUID>> current = store.lockAccounts(touched);
-        try {
-            for (UUID studentId : touched) {
-                Planned planned = plan.get(studentId);
-                Optional<UUID> linked = current.getOrDefault(studentId, Optional.empty());
-                if (planned.action() == AccountAction.ENABLE) {
-                    store.clearDisabled(studentId, planned.account(), null);
-                } else if (linked.isEmpty()) {
-                    store.link(studentId, planned.account(), clock.instant());
-                } else if (!linked.get().equals(planned.account())) {
-                    // інший адміністратор щойно прив'язав інший обліковий запис: залишаємо його
-                    plan.put(studentId, new Planned(AccountAction.KEEP, planned.stateBefore(), linked.get(), null));
-                    log.warn("Student {} got account {} meanwhile; account {} stays unlinked", studentId,
-                            linked.get(), planned.account());
-                }
+        Map<UUID, UUID> links = new LinkedHashMap<>();
+        for (UUID studentId : touched) {
+            Planned planned = plan.get(studentId);
+            Optional<UUID> linked = current.getOrDefault(studentId, Optional.empty());
+            if (planned.action() == AccountAction.ENABLE) {
+                store.clearDisabled(studentId, planned.account(), null);
+            } else if (linked.isEmpty()) {
+                links.put(studentId, planned.account());
+            } else if (!linked.get().equals(planned.account())) {
+                // інший адміністратор щойно прив'язав інший обліковий запис: залишаємо його
+                plan.put(studentId, new Planned(AccountAction.KEEP, planned.stateBefore(), linked.get(), null));
+                log.warn("Student {} got account {} meanwhile; account {} stays unlinked", studentId,
+                        linked.get(), planned.account());
             }
+        }
+        if (links.isEmpty()) {
+            return;
+        }
+        try {
+            // рядки вже заблоковані, тож пакетне оновлення зачепить саме тих, у кого немає облікового запису
+            store.link(links, clock.instant());
         } catch (DataIntegrityViolationException raced) {
             throw conflict(ACCOUNT_LINKED_ELSEWHERE,
                     "Обліковий запис щойно прив'язали до іншого студента. Повторіть дію.");

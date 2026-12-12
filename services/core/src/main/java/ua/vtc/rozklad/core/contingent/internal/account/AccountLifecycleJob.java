@@ -58,7 +58,7 @@ class AccountLifecycleJob {
         this.grace = grace;
     }
 
-    @Scheduled(cron = "${app.contingent.account-lifecycle-cron:0 45 3 * * *}", zone = "Europe/Kyiv")
+    @Scheduled(cron = "${app.contingent.account-lifecycle-cron:0 55 3 * * *}", zone = "Europe/Kyiv")
     void nightly() {
         try {
             Result result = run();

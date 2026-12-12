@@ -7,6 +7,7 @@ import jakarta.persistence.EntityManagerFactory;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.hibernate.SessionFactory;
@@ -45,8 +46,8 @@ import ua.vtc.rozklad.core.support.TestClock;
 @CoreIntegrationTest
 class StudentAccountServiceIT {
 
-    /** Dry run of a whole group: group code, roster, the owners of adoptable accounts. */
-    private static final int DRY_RUN_BUDGET = 6;
+    /** A group grant (ROADMAP 1-3a: at most 6 statements for 35 students), dry run or real. */
+    private static final int GRANT_BUDGET = 6;
     private static final int GROUP_SIZE = 35;
 
     @Autowired
@@ -94,17 +95,7 @@ class StudentAccountServiceIT {
             student("Тестовий" + i, "Студент", "student" + i + "@student.test", "2026-09-01", null);
         }
 
-        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-        boolean enabled = statistics.isStatisticsEnabled();
-        statistics.setStatisticsEnabled(true);
-        statistics.clear();
-        GroupAccountsDto plan;
-        try {
-            plan = service.grantGroup(data.group, true, "admin");
-            assertThat(statistics.getPrepareStatementCount()).isLessThanOrEqualTo(DRY_RUN_BUDGET);
-        } finally {
-            statistics.setStatisticsEnabled(enabled);
-        }
+        GroupAccountsDto plan = measured(() -> service.grantGroup(data.group, true, "admin"));
 
         assertThat(plan.dryRun()).isTrue();
         assertThat(plan.groupCode()).isEqualTo("4КІ1");
@@ -118,6 +109,25 @@ class StudentAccountServiceIT {
         assertThat(auth.size()).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM student WHERE account_id IS NOT NULL", Long.class))
                 .isZero();
+    }
+
+    @Test
+    void aRealGrantOfTheWholeGroupLinksEveryoneWithinTheBudget() {
+        for (int i = 1; i < GROUP_SIZE; i++) {
+            student("Тестовий" + i, "Студент", "student" + i + "@student.test", "2026-09-01", null);
+        }
+
+        GroupAccountsDto result = measured(() -> service.grantGroup(data.group, false, "admin"));
+
+        assertThat(result.dryRun()).isFalse();
+        assertThat(result.counts().get(AccountAction.CREATE)).isEqualTo(GROUP_SIZE);
+        assertThat(auth.created).isEqualTo(GROUP_SIZE);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM student WHERE account_id IS NOT NULL", Long.class))
+                .isEqualTo(GROUP_SIZE);
+        assertThat(result.students()).allSatisfy(row -> {
+            assertThat(row.accountId()).isEqualTo(StudentAccountService.accountIdOf(row.studentId()));
+            assertThat(row.accountState()).isEqualTo(AccountState.GRANTED);
+        });
     }
 
     @Test
@@ -142,6 +152,44 @@ class StudentAccountServiceIT {
         assertThat(accountOf(data.student)).isEqualTo(account);
         assertThat(versionOf(data.student)).isEqualTo(version + 1);
         assertThat(row(again, second).accountState()).isEqualTo(AccountState.SIGNED_IN);
+    }
+
+    @Test
+    void aLinkMadeMeanwhileByAnotherAdminIsKept() {
+        UUID other = student("Пробний", "Олег", "probnyi.oleh@student.test", "2026-09-01", null);
+        UUID theirs = auth.put("other.address@student.test", "STUDENT");
+        // поки ядро чекає на auth, інший адміністратор прив'язує студентці інший обліковий запис
+        auth.meanwhile = () -> jdbc.update("UPDATE student SET account_id = ? WHERE id = ?", theirs, data.student);
+
+        GroupAccountsDto result = service.grantGroup(data.group, false, "admin");
+
+        assertThat(row(result, data.student).action()).isEqualTo(AccountAction.KEEP);
+        assertThat(row(result, data.student).accountId()).isEqualTo(theirs);
+        assertThat(accountOf(data.student)).isEqualTo(theirs);
+        assertThat(row(result, other).action()).isEqualTo(AccountAction.CREATE);
+        assertThat(accountOf(other)).isEqualTo(StudentAccountService.accountIdOf(other));
+    }
+
+    @Test
+    void anAccountTakenMeanwhileByAnotherStudentRollsTheWholeLinkBack() {
+        UUID other = student("Пробний", "Олег", "probnyi.oleh@student.test", "2026-09-01", null);
+        UUID owner = outsider();
+        // паралельна дія прив'язала створюваний обліковий запис до іншого студента
+        auth.meanwhile = () -> jdbc.update("UPDATE student SET account_id = ? WHERE id = ?",
+                StudentAccountService.accountIdOf(data.student), owner);
+
+        assertConflict(() -> service.grantGroup(data.group, false, "admin"),
+                StudentAccountService.ACCOUNT_LINKED_ELSEWHERE);
+        assertThat(accountOf(data.student)).isNull();
+        assertThat(accountOf(other)).isNull();
+
+        // повтор: облікові записи вже є в auth, тож їх прив'язують, а не створюють удруге
+        auth.meanwhile = () -> { };
+        jdbc.update("UPDATE student SET account_id = NULL WHERE id = ?", owner);
+        GroupAccountsDto retry = service.grantGroup(data.group, false, "admin");
+        assertThat(retry.counts().get(AccountAction.LINK)).isEqualTo(2);
+        assertThat(auth.created).isEqualTo(2);
+        assertThat(accountOf(other)).isEqualTo(StudentAccountService.accountIdOf(other));
     }
 
     @Test
@@ -322,7 +370,7 @@ class StudentAccountServiceIT {
         jdbc.update("UPDATE student SET account_id = ? WHERE id = ?", account, owner);
 
         assertThatThrownBy(() -> new TransactionTemplate(transactions).executeWithoutResult(
-                status -> store.link(data.student, account, clock.instant())))
+                status -> store.link(Map.of(data.student, account), clock.instant())))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(accountOf(data.student)).isNull();
     }
@@ -344,6 +392,21 @@ class StudentAccountServiceIT {
         assertThat(expelled.enrolled()).isFalse();
         assertThat(expelled.groupId()).isNull();
         assertThat(expelled.groupCode()).isNull();
+    }
+
+    /** Runs the action and asserts it stays within {@link #GRANT_BUDGET} prepared statements. */
+    private <T> T measured(Supplier<T> action) {
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        boolean enabled = statistics.isStatisticsEnabled();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+        try {
+            T result = action.get();
+            assertThat(statistics.getPrepareStatementCount()).isLessThanOrEqualTo(GRANT_BUDGET);
+            return result;
+        } finally {
+            statistics.setStatisticsEnabled(enabled);
+        }
     }
 
     private UUID student(String lastName, String firstName, String email, String from, String to) {
