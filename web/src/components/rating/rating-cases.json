@@ -1,0 +1,1098 @@
+{
+  "description": "Rating formula cases (core rating RatingCalculator; the web's client calculator follows the same rules). Every grade enters on the five-point scale: 12- and 100-point grades are converted by the journal's table (conversion) first. average = Σ(five-point × coefficient) / Σ coefficient over counted disciplines; academic = average / 5 × academicMax; total = min(academic + min(extraPoints, extraCap), totalCap). «на»: ZERO counts 0 with its coefficient, EXCLUDE leaves it out; «зар»/«нз»: EXCLUDE leaves them out, AS_MAX counts 5/0; MISSING is left out. Admission: funding in admission.fundings, no «на» (excludeNotCertified), no five-point grade <= 2 or «нз» (excludeUnsatisfactory), no MISSING (excludeMissing), something counted (NO_GRADES). Admitted students are ordered by total, then tieBreak rules (higher first), then id; equal on all rules share a place and are tied. Places = base × percent / 100 rounded by limits.rounding; base = eligible-funding students (ELIGIBLE) or admitted (ADMITTED); with specialInsideScholarship the first `special` positions are SPECIAL and the rest up to `scholarship` REGULAR. Numbers are unrounded; expected values are rounded HALF_UP to 2 decimals. `scheme` holds overrides deep-merged onto `defaultScheme`.",
+  "defaultScheme": {
+    "academicMax": "90",
+    "extraCap": "10",
+    "totalCap": "100",
+    "notCertified": "ZERO",
+    "credit": "EXCLUDE",
+    "admission": {
+      "fundings": [
+        "REGIONAL_ORDER"
+      ],
+      "excludeNotCertified": true,
+      "excludeUnsatisfactory": true,
+      "excludeMissing": true
+    },
+    "limits": {
+      "scholarshipPercent": "40",
+      "specialPercent": "10",
+      "specialInsideScholarship": true,
+      "rounding": "FLOOR",
+      "base": "ELIGIBLE"
+    },
+    "tieBreak": [
+      "ACADEMIC",
+      "EXTRA_RAW"
+    ],
+    "decimals": 2
+  },
+  "conversion": {
+    "twelve": [
+      {
+        "from": 1,
+        "to": 3,
+        "value": 2
+      },
+      {
+        "from": 4,
+        "to": 6,
+        "value": 3
+      },
+      {
+        "from": 7,
+        "to": 9,
+        "value": 4
+      },
+      {
+        "from": 10,
+        "to": 12,
+        "value": 5
+      }
+    ],
+    "hundred": [
+      {
+        "from": 0,
+        "to": 59,
+        "value": 2
+      },
+      {
+        "from": 60,
+        "to": 74,
+        "value": 3
+      },
+      {
+        "from": 75,
+        "to": 89,
+        "value": 4
+      },
+      {
+        "from": 90,
+        "to": 100,
+        "value": 5
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "vision example: coefficients 0.6 and 0.4, extra points capped at 10",
+      "students": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "0.6",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "0.4",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000003",
+              "coefficient": "0.6",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000004",
+              "coefficient": "0.4",
+              "kind": "GRADE",
+              "grade": 3,
+              "scale": "FIVE"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "4",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "0.6",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "0.4",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000003",
+              "coefficient": "0.6",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000004",
+              "coefficient": "0.4",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "12",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "0.6",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "0.4",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000003",
+              "coefficient": "0.6",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000004",
+              "coefficient": "0.4",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "limits": {
+          "base": 3,
+          "scholarship": 1,
+          "special": 0,
+          "tieAtScholarshipLine": false,
+          "tieAtSpecialLine": false
+        },
+        "rows": [
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "average": "5.00",
+            "academic": "90.00",
+            "extraApplied": "4.00",
+            "total": "94.00",
+            "place": 1,
+            "tied": false,
+            "allotment": "REGULAR",
+            "exclusions": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "average": "4.00",
+            "academic": "72.00",
+            "extraApplied": "10.00",
+            "total": "82.00",
+            "place": 2,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "average": "4.40",
+            "academic": "79.20",
+            "extraApplied": "0.00",
+            "total": "79.20",
+            "place": 3,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "«на» counts as 0 with its coefficient in the denominator and keeps the student out",
+      "students": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "0.6",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "0.4",
+              "kind": "NOT_CERTIFIED"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "0.6",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "0.4",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "limits": {
+          "base": 2,
+          "scholarship": 0,
+          "special": 0,
+          "tieAtScholarshipLine": false,
+          "tieAtSpecialLine": false
+        },
+        "rows": [
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "average": "4.00",
+            "academic": "72.00",
+            "extraApplied": "0.00",
+            "total": "72.00",
+            "place": 1,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "average": "3.00",
+            "academic": "54.00",
+            "extraApplied": "0.00",
+            "total": "54.00",
+            "place": null,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": [
+              "NOT_CERTIFIED"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "«на» left out when the scheme says so",
+      "scheme": {
+        "notCertified": "EXCLUDE",
+        "admission": {
+          "excludeNotCertified": false
+        }
+      },
+      "students": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "0.6",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "0.4",
+              "kind": "NOT_CERTIFIED"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "limits": {
+          "base": 1,
+          "scholarship": 0,
+          "special": 0,
+          "tieAtScholarshipLine": false,
+          "tieAtSpecialLine": false
+        },
+        "rows": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "average": "5.00",
+            "academic": "90.00",
+            "extraApplied": "0.00",
+            "total": "90.00",
+            "place": 1,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "caps: total at most 100, extra points above 10 order equal totals, equal scores share a place",
+      "students": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "15",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "12",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "15",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "0.9",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "0.1",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000005",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "limits": {
+          "base": 5,
+          "scholarship": 2,
+          "special": 0,
+          "tieAtScholarshipLine": false,
+          "tieAtSpecialLine": false
+        },
+        "rows": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "average": "5.00",
+            "academic": "90.00",
+            "extraApplied": "10.00",
+            "total": "100.00",
+            "place": 1,
+            "tied": false,
+            "allotment": "REGULAR",
+            "exclusions": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "average": "5.00",
+            "academic": "90.00",
+            "extraApplied": "10.00",
+            "total": "100.00",
+            "place": 2,
+            "tied": false,
+            "allotment": "REGULAR",
+            "exclusions": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "average": "4.90",
+            "academic": "88.20",
+            "extraApplied": "10.00",
+            "total": "98.20",
+            "place": 3,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "average": "4.00",
+            "academic": "72.00",
+            "extraApplied": "0.00",
+            "total": "72.00",
+            "place": 4,
+            "tied": true,
+            "allotment": "NONE",
+            "exclusions": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000005",
+            "average": "4.00",
+            "academic": "72.00",
+            "extraApplied": "0.00",
+            "total": "72.00",
+            "place": 4,
+            "tied": true,
+            "allotment": "NONE",
+            "exclusions": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "12- and 100-point grades are converted to five points by the journal's table first",
+      "students": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 11,
+              "scale": "TWELVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 8,
+              "scale": "TWELVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000003",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 3,
+              "scale": "FIVE"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 3,
+              "scale": "TWELVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 12,
+              "scale": "TWELVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000003",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 95,
+              "scale": "HUNDRED"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 74,
+              "scale": "HUNDRED"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "limits": {
+          "base": 3,
+          "scholarship": 1,
+          "special": 0,
+          "tieAtScholarshipLine": true,
+          "tieAtSpecialLine": false
+        },
+        "rows": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "average": "4.00",
+            "academic": "72.00",
+            "extraApplied": "0.00",
+            "total": "72.00",
+            "place": 1,
+            "tied": true,
+            "allotment": "REGULAR",
+            "exclusions": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "average": "4.00",
+            "academic": "72.00",
+            "extraApplied": "0.00",
+            "total": "72.00",
+            "place": 1,
+            "tied": true,
+            "allotment": "NONE",
+            "exclusions": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "average": "4.00",
+            "academic": "72.00",
+            "extraApplied": "0.00",
+            "total": "72.00",
+            "place": null,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": [
+              "UNSATISFACTORY"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "«зар» and «нз» are left out by default; «нз» keeps the student out",
+      "students": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "1",
+              "kind": "CREDITED"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "1",
+              "kind": "NOT_CREDITED"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "limits": {
+          "base": 2,
+          "scholarship": 0,
+          "special": 0,
+          "tieAtScholarshipLine": false,
+          "tieAtSpecialLine": false
+        },
+        "rows": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "average": "4.00",
+            "academic": "72.00",
+            "extraApplied": "0.00",
+            "total": "72.00",
+            "place": 1,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "average": "5.00",
+            "academic": "90.00",
+            "extraApplied": "0.00",
+            "total": "90.00",
+            "place": null,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": [
+              "UNSATISFACTORY"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "«зар» as 5 and «нз» as 0 when the scheme says so",
+      "scheme": {
+        "credit": "AS_MAX"
+      },
+      "students": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "1",
+              "kind": "CREDITED"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "1",
+              "kind": "NOT_CREDITED"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "limits": {
+          "base": 2,
+          "scholarship": 0,
+          "special": 0,
+          "tieAtScholarshipLine": false,
+          "tieAtSpecialLine": false
+        },
+        "rows": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "average": "4.50",
+            "academic": "81.00",
+            "extraApplied": "0.00",
+            "total": "81.00",
+            "place": 1,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "average": "2.50",
+            "academic": "45.00",
+            "extraApplied": "0.00",
+            "total": "45.00",
+            "place": null,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": [
+              "UNSATISFACTORY"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a contract student, a missing result and no grades stay out; limits count every regional-order student",
+      "students": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "funding": "CONTRACT",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "1",
+              "kind": "MISSING"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "3",
+          "outcomes": []
+        }
+      ],
+      "expected": {
+        "limits": {
+          "base": 3,
+          "scholarship": 1,
+          "special": 0,
+          "tieAtScholarshipLine": false,
+          "tieAtSpecialLine": false
+        },
+        "rows": [
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "average": "4.00",
+            "academic": "72.00",
+            "extraApplied": "0.00",
+            "total": "72.00",
+            "place": 1,
+            "tied": false,
+            "allotment": "REGULAR",
+            "exclusions": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "average": "5.00",
+            "academic": "90.00",
+            "extraApplied": "0.00",
+            "total": "90.00",
+            "place": null,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": [
+              "FUNDING"
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "average": "5.00",
+            "academic": "90.00",
+            "extraApplied": "0.00",
+            "total": "90.00",
+            "place": null,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": [
+              "MISSING"
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "average": null,
+            "academic": "0.00",
+            "extraApplied": "3.00",
+            "total": "3.00",
+            "place": null,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": [
+              "NO_GRADES"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "limits counted from the admitted students when the scheme says so",
+      "scheme": {
+        "limits": {
+          "base": "ADMITTED"
+        }
+      },
+      "students": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "funding": "CONTRACT",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 5,
+              "scale": "FIVE"
+            },
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000002",
+              "coefficient": "1",
+              "kind": "MISSING"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "0",
+          "outcomes": [
+            {
+              "discipline": "d0000000-0000-4000-8000-000000000001",
+              "coefficient": "1",
+              "kind": "GRADE",
+              "grade": 4,
+              "scale": "FIVE"
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "funding": "REGIONAL_ORDER",
+          "extraPoints": "3",
+          "outcomes": []
+        }
+      ],
+      "expected": {
+        "limits": {
+          "base": 1,
+          "scholarship": 0,
+          "special": 0,
+          "tieAtScholarshipLine": false,
+          "tieAtSpecialLine": false
+        },
+        "rows": [
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "average": "4.00",
+            "academic": "72.00",
+            "extraApplied": "0.00",
+            "total": "72.00",
+            "place": 1,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": []
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "average": "5.00",
+            "academic": "90.00",
+            "extraApplied": "0.00",
+            "total": "90.00",
+            "place": null,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": [
+              "FUNDING"
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "average": "5.00",
+            "academic": "90.00",
+            "extraApplied": "0.00",
+            "total": "90.00",
+            "place": null,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": [
+              "MISSING"
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "average": null,
+            "academic": "0.00",
+            "extraApplied": "3.00",
+            "total": "3.00",
+            "place": null,
+            "tied": false,
+            "allotment": "NONE",
+            "exclusions": [
+              "NO_GRADES"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "limits": [
+    {
+      "name": "vision: 44 regional-order students give 17 scholarship places, 4 of them special",
+      "base": 44,
+      "scholarshipPercent": "40",
+      "specialPercent": "10",
+      "rounding": "FLOOR",
+      "scholarship": 17,
+      "special": 4
+    },
+    {
+      "name": "half up",
+      "base": 44,
+      "scholarshipPercent": "40",
+      "specialPercent": "10",
+      "rounding": "HALF_UP",
+      "scholarship": 18,
+      "special": 4
+    },
+    {
+      "name": "ceiling",
+      "base": 44,
+      "scholarshipPercent": "40",
+      "specialPercent": "10",
+      "rounding": "CEIL",
+      "scholarship": 18,
+      "special": 5
+    },
+    {
+      "name": "38 admitted",
+      "base": 38,
+      "scholarshipPercent": "40",
+      "specialPercent": "10",
+      "rounding": "FLOOR",
+      "scholarship": 15,
+      "special": 3
+    },
+    {
+      "name": "45% limit",
+      "base": 44,
+      "scholarshipPercent": "45",
+      "specialPercent": "10",
+      "rounding": "FLOOR",
+      "scholarship": 19,
+      "special": 4
+    },
+    {
+      "name": "nobody",
+      "base": 0,
+      "scholarshipPercent": "40",
+      "specialPercent": "10",
+      "rounding": "FLOOR",
+      "scholarship": 0,
+      "special": 0
+    }
+  ]
+}
