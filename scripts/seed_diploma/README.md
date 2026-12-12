@@ -25,6 +25,7 @@ python -m unittest discover -s scripts/seed_diploma  # offline tests (no stand n
 | `steps/w0b_5b_assist.py` | every AI purpose switched on (synthetic students only, DEC-10) |
 | `steps/w1f_1_journal.py` | wave 1f: topics of the last six held pairs per demo gradebook, the last one a violet «контрольне опитування» column with its legend meaning, and the 12-point default for the first school-component discipline on the stand |
 | `steps/w1_1a_control_periods.py` | lane 1-1a: one calendar period «Контрольний період 1» for the demo courses (semester start to the Friday of the eighth week, or the stand date), a sync of every demo group without КП columns, and one hand-set КП value with a reason in the first 4КІ1 gradebook |
+| `steps/w1_3b_claims.py` | lane 1-3b: one open claim code for the first enrolled 4КІ1 student without a demo account (the code stays out of the log; print a fresh slip on its «Код доступу» page) |
 | `steps/w1_5a_excuses.py` | two curator excuses (довідки) in 4КІ1: a medical one for `4КІ1/02` (`student2`) and a family one for `4КІ1/03`, on school days early in the semester |
 | `steps/w1_7a_coefficients.py` | rating coefficients of the demo cohorts (specialty × course of 4КІ1, 4КІ2, 3КІ1) in the active semester: 0.4 for general disciplines, 0.6 for professional ones; rows an admin stored stay |
 | `fake_core.py` | in-memory core for the offline tests |

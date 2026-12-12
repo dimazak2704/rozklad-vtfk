@@ -32,6 +32,15 @@ describe('кеш сторінок PWA (rozklad-pages)', () => {
     }
   });
 
+  it('не зберігає вхід студента за кодом з листка', () => {
+    for (const path of ['/claim', '/claim#7KD2MQX4PA', '/Claim', '//claim', '/claim/', '/claim?from=qr']) {
+      expect(isCachedPageNavigation(navigation(path)), path).toBe(false);
+    }
+    // схожі шляхи — звичайні сторінки
+    expect(isCachedPageNavigation(navigation('/claims-help'))).toBe(true);
+    expect(isCachedPageNavigation(navigation('/admin/students/1/claim'))).toBe(true);
+  });
+
   it('не зберігає API, сервіс входу і повернення після входу', () => {
     for (const path of ['/api/public/orders/1/file', '/auth/login', '/login/callback?code=1&state=2', '/login/silent.html']) {
       expect(isCachedPageNavigation(navigation(path)), path).toBe(false);

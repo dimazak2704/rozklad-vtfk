@@ -116,6 +116,7 @@ class FakeCore:
         self.batch_sizes: list[int] = []
         self.groups_without_gradebooks: set[str] = set()     # codes the timetable has no pairs for
         # AI purpose switches with core's DEC-10 defaults; the list version is the sum of (row version + 1)
+        self.claims: dict[str, dict] = {}                     # student id -> latest claim (lane 1-3b), as core keeps
         self.assist_purposes: dict[str, dict] = {
             purpose: {"enabled": purpose in ASSIST_DEFAULT_ON, "version": 0} for purpose in ASSIST_PURPOSES}
         self.calendar_periods: list[dict] = []
@@ -188,6 +189,8 @@ class FakeCore:
             (("GET", f"/api/admin/students/{uid}"), self._student_detail),
             (("POST", f"/api/admin/students/{uid}/memberships"), self._change_membership),
             (("PUT", f"/api/admin/students/{uid}/account"), self._link_account),
+            (("GET", f"/api/admin/students/{uid}/claim-code"), self._claim_status),
+            (("POST", f"/api/admin/students/{uid}/claim-code"), self._issue_claim),
             (("POST", f"/api/admin/journal/semesters/{uid}/gradebooks"), self._create_gradebooks),
             (("GET", "/api/admin/journal/gradebooks"), self._list_gradebooks),
             (("GET", f"/api/me/journal/gradebooks/{uid}"), self._read_gradebook),
@@ -405,6 +408,28 @@ class FakeCore:
             student.account_id = account
             student.version += 1
         return self._detail(student)
+
+    # ------------------------------------------------------------------ claim codes (lane 1-3b)
+    def _claim_status(self, student_id, query, body):
+        student = self._student(student_id)
+        group = next((g["code"] for g in self.groups.values()
+                      if any(span.covers(self.today) and span.group_id == g["id"] for span in student.spans)), None)
+        return {"studentId": student.id, "lastName": student.last_name, "firstName": student.first_name,
+                "middleName": student.middle_name, "groupCode": group, "claim": self.claims.get(student.id)}
+
+    def _issue_claim(self, student_id, query, body):
+        status = self._claim_status(student_id, query, body)
+        if status["groupCode"] is None:
+            self._fail(422, "STUDENT_NOT_STUDYING")
+        if (status["claim"] or {}).get("state") == "USED":
+            self._fail(409, "STUDENT_ALREADY_SIGNED_IN")
+        claim = {"claimId": _id(), "studentId": student_id, "state": "OPEN",
+                 "expiresAt": f"{self.today + timedelta(days=3)}T08:00:00Z",
+                 "createdAt": f"{self.today}T08:00:00Z", "createdBy": "admin", "version": 0, "usageChecked": True}
+        self.claims[student_id] = claim
+        return {"claimId": claim["claimId"], "studentId": student_id, "code": "7KD2MQX4PA",
+                "formattedCode": "7KD2M-QX4PA", "studentName": f"{status['lastName']} {status['firstName']}",
+                "groupCode": status["groupCode"], "expiresAt": claim["expiresAt"], "version": 0}
 
     def _list_assignments(self, group_id, query, body):
         if query.get("semesterId") != self.semester["id"]:

@@ -57,7 +57,9 @@ public class GoogleLoginHandlers {
             "identity_conflict");
     /** Codes the allowlist has already written to the journal. */
     private static final Set<String> RECORDED = Set.of("not_allowed", "domain_mismatch", "disabled", "revoked",
-            "identity_conflict", "email_unverified");
+            "identity_conflict", "email_unverified", "claim_invalid", "claim_conflict", "claim_domain");
+    /** Refusals of a claim code (ROADMAP §5.8), each with its own message on the sign-in page. */
+    static final Set<String> CLAIM = Set.of("claim_invalid", "claim_conflict", "claim_domain");
 
     private final LoginAttempts attempts;
     private final Clock clock;
@@ -137,7 +139,7 @@ public class GoogleLoginHandlers {
             redirect.sendRedirect(request, response, reauthReturn.get());
             return;
         }
-        redirect.sendRedirect(request, response,
-                NOT_ALLOWED.contains(code) ? "/login?error=not_allowed" : "/login?error=google");
+        String error = CLAIM.contains(code) ? code : NOT_ALLOWED.contains(code) ? "not_allowed" : "google";
+        redirect.sendRedirect(request, response, "/login?error=" + error);
     }
 }
