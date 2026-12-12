@@ -318,7 +318,7 @@ const retryUnlessNotFound = (failures: number, error: unknown) => !(isApiError(e
 export function useStudentGrades(semesterId?: Uuid) {
   return useQuery({
     queryKey: studentKeys.grades(semesterId),
-    queryFn: ({ signal }) => api.get<StudentGradesDto>('/student/me/grades', { semesterId }, { signal, auth: 'required' }),
+    queryFn: ({ signal }) => api.get<StudentGradesDto>('/student/me/grades', { semesterId }, { signal }),
     retry: retryUnlessNotFound,
   });
 }
@@ -327,7 +327,7 @@ export function useStudentGradebook(gradebookId: Uuid | undefined) {
   return useQuery({
     queryKey: studentKeys.gradebook(gradebookId ?? ''),
     queryFn: ({ signal }) =>
-      api.get<StudentGradebookDto>(`/student/me/grades/${encodeURIComponent(gradebookId ?? '')}`, undefined, { signal, auth: 'required' }),
+      api.get<StudentGradebookDto>(`/student/me/grades/${encodeURIComponent(gradebookId ?? '')}`, undefined, { signal }),
     enabled: Boolean(gradebookId),
     retry: retryUnlessNotFound,
   });
@@ -340,7 +340,7 @@ export function useStudentExplain(gradebookId: Uuid, columnId: Uuid | null) {
       api.get<StudentExplainDto>(
         `/student/me/grades/${encodeURIComponent(gradebookId)}/columns/${encodeURIComponent(columnId ?? '')}/explain`,
         undefined,
-        { signal, auth: 'required' },
+        { signal },
       ),
     enabled: columnId !== null,
     retry: retryUnlessNotFound,
@@ -350,7 +350,7 @@ export function useStudentExplain(gradebookId: Uuid, columnId: Uuid | null) {
 export function useStudentAbsences(semesterId?: Uuid) {
   return useQuery({
     queryKey: studentKeys.absences(semesterId),
-    queryFn: ({ signal }) => api.get<StudentAbsencesDto>('/student/me/absences', { semesterId }, { signal, auth: 'required' }),
+    queryFn: ({ signal }) => api.get<StudentAbsencesDto>('/student/me/absences', { semesterId }, { signal }),
     retry: retryUnlessNotFound,
   });
 }
@@ -358,7 +358,7 @@ export function useStudentAbsences(semesterId?: Uuid) {
 export function useStudentSchedule(from: IsoDate | null, to: IsoDate | null) {
   return useQuery({
     queryKey: studentKeys.schedule(from ?? '', to ?? ''),
-    queryFn: ({ signal }) => api.get<StudentScheduleDto>('/student/me/schedule', { from, to }, { signal, auth: 'required' }),
+    queryFn: ({ signal }) => api.get<StudentScheduleDto>('/student/me/schedule', { from, to }, { signal }),
     enabled: Boolean(from && to),
     placeholderData: keepPreviousData,
     retry: retryUnlessNotFound,
@@ -376,7 +376,7 @@ export function useMarkCabinetSeen() {
 export function useCalendarToken() {
   return useQuery({
     queryKey: studentKeys.calendarToken(),
-    queryFn: ({ signal }) => api.get<CalendarTokenStateDto>('/student/me/calendar-token', undefined, { signal, auth: 'required' }),
+    queryFn: ({ signal }) => api.get<CalendarTokenStateDto>('/student/me/calendar-token', undefined, { signal }),
     retry: retryUnlessNotFound,
   });
 }

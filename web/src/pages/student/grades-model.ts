@@ -51,7 +51,7 @@ export function cellText(column: StudentColumnDto, marks: readonly StudentMarkDt
 export function visibleEntries(columns: readonly StudentColumnDto[]): StudentColumnDto[] {
   return columns
     .filter((c) => c.kind === 'CONTROL_PERIOD' || (c.cell && (c.cell.grade !== null || c.cell.markId !== null || c.cell.comment)))
-    .filter((c) => c.kind !== 'CONTROL_PERIOD' || c.controlPeriod?.value !== null || c.cell?.grade !== null)
+    .filter((c) => c.kind !== 'CONTROL_PERIOD' || (c.controlPeriod?.value ?? c.cell?.grade ?? null) !== null)
     .sort((a, b) => {
       const byDate = (b.date ?? '9999').localeCompare(a.date ?? '9999');
       if (byDate !== 0) return byDate;

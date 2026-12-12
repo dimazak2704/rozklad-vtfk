@@ -89,7 +89,7 @@ describe('«Сьогодні» студента', { timeout: 20_000 }, () => {
 
   it('розклад групи не завантажився — один рядок помилки під заголовком, заголовок лишається', async () => {
     at('2026-11-10T08:00:00Z');
-    server.use(http.get(apiPath('/public/schedule/group/:id'), () => problem({ status: 500, detail: 'Збій.' })));
+    server.use(http.get(apiPath('/student/me/schedule'), () => problem({ status: 500, detail: 'Збій.' })));
     renderWithProviders(<TodayPage />, { route: '/s' });
     expect(await screen.findByRole('alert', {}, WAIT)).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'Сьогодні' })).toBeInTheDocument();
