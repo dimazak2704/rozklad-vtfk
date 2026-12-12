@@ -24,32 +24,36 @@ describe('GET /me/journal/now', () => {
   it('посеред пари віддає поточну пару одним списком: стовпець журналу, студенти групи й їхні клітинки', async () => {
     setMockStandTime(MONDAY_10);
     const now = await api.get<JournalNowDto>('/me/journal/now');
-    expect(now.state).toBe('CURRENT');
-    expect(now.pair).toMatchObject({ date: '2026-11-30', number: 2, startsAt: '09:40', endsAt: '10:40', discipline: { shortName: 'СТП' } });
-    expect(now.pair?.lessons).toEqual([expect.objectContaining({ gradebookId: demoGradebookId('СТП'), role: 'OWNER', writable: true, readOnlyReason: null })]);
+    expect(now.date).toBe('2026-11-30');
+    expect(now.pair).toMatchObject({ date: '2026-11-30', pair: 2, startsAt: '09:40', endsAt: '10:40', state: 'CURRENT' });
+    expect(now.pair?.targets).toEqual([
+      expect.objectContaining({ gradebookId: demoGradebookId('СТП'), role: 'OWNER', writable: true, readOnlyReason: null, discipline: expect.objectContaining({ shortName: 'СТП' }) }),
+    ]);
     // у групі на дату пари: студент, переведений з групи раніше, у список не потрапляє
     expect(now.pair?.students.length).toBeGreaterThan(20);
-    expect(now.pair?.students.map((s) => s.position)).toEqual([...now.pair!.students.map((s) => s.position)].sort((a, b) => a - b));
-    expect(now.pair?.marks.map((m) => m.code)).toEqual(expect.arrayContaining(['н', 'в']));
+    expect(now.pair?.students.map((s) => s.number)).toEqual(now.pair!.students.map((_, i) => i + 1));
+    expect(now.marks.map((m) => m.code)).toEqual(expect.arrayContaining(['н', 'в']));
+    expect(now.marks.some((m) => m.foreign)).toBe(false);
   });
 
   it('до своєї пари віддає наступну, ще закриту для запису (чужа 1 пара — не моя)', async () => {
     setMockStandTime('2026-11-30T07:00:00Z');
     const now = await api.get<JournalNowDto>('/me/journal/now');
-    expect(now.state).toBe('NEXT');
-    expect(now.pair?.number).toBe(2);
-    expect(now.pair?.lessons[0]).toMatchObject({ writable: false, readOnlyReason: 'PAIR_NOT_STARTED' });
+    expect(now.pair).toMatchObject({ state: 'NEXT', pair: 2 });
+    expect(now.pair?.targets[0]).toMatchObject({ writable: false, readOnlyReason: 'PAIR_NOT_STARTED' });
   });
 
   it('після останньої пари дня шукає наступний день з моїми парами', async () => {
     setMockStandTime('2026-11-30T09:00:00Z');
     const now = await api.get<JournalNowDto>('/me/journal/now');
-    expect(now).toMatchObject({ state: 'NEXT', pair: { date: '2026-12-01', number: 3 } });
+    expect(now).toMatchObject({ pair: { date: '2026-12-01', pair: 3, state: 'NEXT' } });
   });
 
-  it('у канікули на два тижні вперед пар немає — NONE без пари', async () => {
+  it('у канікули на два тижні вперед пар немає — без пари, але з позначками', async () => {
     setMockStandTime('2026-12-30T12:00:00Z');
-    expect(await api.get<JournalNowDto>('/me/journal/now')).toMatchObject({ state: 'NONE', pair: null });
+    const now = await api.get<JournalNowDto>('/me/journal/now');
+    expect(now).toMatchObject({ date: '2026-12-30', pair: null });
+    expect(now.marks.length).toBeGreaterThan(0);
   });
 
   it('з columnId відкриває саме цю пару, і пару заміни теж; чужий стовпець — 404', async () => {
@@ -57,7 +61,8 @@ describe('GET /me/journal/now', () => {
     const km = await api.get<GradebookDto>(`/me/journal/gradebooks/${demoGradebookId('КМ')}`);
     const substitute = km.columns.find((c) => c.date === '2026-11-12' && c.kind === 'LESSON') as GradebookColumnDto;
     const now = await api.get<JournalNowDto>('/me/journal/now', { columnId: substitute.id });
-    expect(now).toMatchObject({ state: 'CURRENT', pair: { date: '2026-11-12', lessons: [{ role: 'SUBSTITUTE', columnId: substitute.id }] } });
+    // минула пара заміни: відкривається за посиланням, стан — PAST
+    expect(now).toMatchObject({ pair: { date: '2026-11-12', state: 'PAST', targets: [{ role: 'SUBSTITUTE', columnId: substitute.id }] } });
 
     const foreign = km.columns.find((c) => c.date === '2026-11-30' && c.kind === 'LESSON') as GradebookColumnDto;
     expect((await failure(api.get('/me/journal/now', { columnId: foreign?.id ?? 'unknown' }))).status).toBe(404);
@@ -74,19 +79,22 @@ describe('GET /me/journal/now', () => {
     });
     expect(response.results[0]?.status).toBe('APPLIED');
     const after = await api.get<JournalNowDto>('/me/journal/now');
-    const absent = before.pair!.marks.find((m) => m.code === 'н')!;
-    expect(after.pair!.students[0]?.entry?.markId).toBe(absent.id);
-    expect(after.pair!.lessons[0]!.revision).toBeGreaterThan(before.pair!.lessons[0]!.revision);
+    const absent = before.marks.find((m) => m.code === 'н')!;
+    expect(after.pair!.students[0]?.entry).toMatchObject({ markId: absent.id, markCode: 'н' });
+    expect(after.pair!.targets[0]!.revision).toBeGreaterThan(before.pair!.targets[0]!.revision);
+    expect(after.pair!.targets[0]!.entryCount).toBe(before.pair!.targets[0]!.entryCount + (row.entry ? 0 : 1));
   });
 });
 
 describe('GET /me/journal/today', () => {
-  it('мої пари сьогодні з кількістю студентів і пропусків', async () => {
+  it('мої пари сьогодні зі станом і тим, чи відмітку вже зроблено', async () => {
     setMockStandTime(MONDAY_10);
     const today = await api.get<JournalTodayDto>('/me/journal/today');
     expect(today.date).toBe('2026-11-30');
-    const now = await api.get<JournalNowDto>('/me/journal/now');
-    expect(today.pairs).toEqual([expect.objectContaining({ number: 2, studentCount: now.pair!.students.length, absentCount: 0, discipline: expect.objectContaining({ shortName: 'СТП' }) })]);
+    expect(today.pairs).toEqual([
+      expect.objectContaining({ pair: 2, state: 'CURRENT', targets: [expect.objectContaining({ discipline: expect.objectContaining({ shortName: 'СТП' }) })] }),
+    ]);
+    expect(typeof today.pairs[0]?.attendanceTaken).toBe('boolean');
   });
 });
 
@@ -102,7 +110,7 @@ describe('buildNow: потік', () => {
       } as unknown as GradebookColumnDto;
       const summary = { id, role: 'OWNER', group: { id: `g-${code}`, code, course: 4 }, discipline: { id: 'd', shortName: 'СТП', name: 'СТП', color: null } } as unknown as GradebookSummaryDto;
       const detail = {
-        gradebook: summary, columns: [column], entries: [], marks: [], revision: 1,
+        gradebook: summary, columns: [column], entries: [], marks: [], log: [], revision: 1,
         students: students.map((name, i) => ({
           student: { id: `${code}-${name}`, lastName: name, firstName: 'І', middleName: null, fullName: name, shortName: name },
           position: i + 1, memberFrom: '2026-09-01', memberTo: null, memberships: [{ from: '2026-09-01', to: null }], status: 'STUDYING', subgroups: [],
@@ -111,7 +119,7 @@ describe('buildNow: потік', () => {
       return { summary, detail };
     };
     const now = buildNow([gb('4КІ2', ['Ярема', 'Бойко']), gb('4КІ1', ['Антонюк'])], new Date('2026-11-30T08:00:00Z'), 't1', null);
-    expect(now?.pair?.lessons.map((l) => l.group.code)).toEqual(['4КІ2', '4КІ1']);
-    expect(now?.pair?.students.map((s) => `${s.group.code} ${s.student.lastName}`)).toEqual(['4КІ1 Антонюк', '4КІ2 Ярема', '4КІ2 Бойко']);
+    expect(now?.pair?.targets.map((t) => t.group.code)).toEqual(['4КІ1', '4КІ2']);
+    expect(now?.pair?.students.map((s) => `${s.groupCode} ${s.number} ${s.student.lastName}`)).toEqual(['4КІ1 1 Антонюк', '4КІ2 1 Ярема', '4КІ2 2 Бойко']);
   });
 });

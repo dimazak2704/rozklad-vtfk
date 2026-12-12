@@ -9,21 +9,33 @@
 import { getResponse, http, HttpResponse, type RequestHandler } from 'msw';
 import type {
   JournalNowDto,
-  JournalNowLessonDto,
-  JournalNowPairDto,
-  JournalNowStudentDto,
   JournalTodayDto,
-  JournalTodayPairDto,
+  NowEntryDto,
+  NowPairDto,
+  NowPairState,
+  NowStudentDto,
+  PairTargetDto,
+  TodayPairDto,
 } from '@/api/attendance';
-import type { GradebookColumnDto, GradebookDto, GradebookMarkDto, GradebookStudentDto, GradebookSummaryDto, IsoDate, MeDto, Uuid } from '@/api/types';
+import type {
+  GradebookColumnDto,
+  GradebookDto,
+  GradebookEntryDto,
+  GradebookMarkDto,
+  GradebookStudentDto,
+  GradebookSummaryDto,
+  IsoDate,
+  MeDto,
+  Uuid,
+} from '@/api/types';
 import { addDays, compareIsoDates, kyivClock, timeToMinutes } from '@/lib/date';
 import { ACTIVE_SEMESTER } from '../fixtures';
-import { apiPath, notFound, problem } from '../kit';
+import { apiPath, notFound } from '../kit';
 import { handlers as gradebookHandlers } from './gradebook';
 import { handlers as meHandlers } from './me';
 import { mockNow } from './meta';
 
-/** Наступну пару шукаємо на два тижні вперед (канікули, практика). */
+/** Наступну пару шукаємо на два тижні вперед (канікули, практика), як NowService.LOOKAHEAD_DAYS. */
 const LOOKAHEAD_DAYS = 14;
 
 /** Журнал разом з його рядком списку (роль). */
@@ -55,7 +67,7 @@ function isMyLesson(source: NowSource, column: GradebookColumnDto, teacherId: Uu
   return column.lesson?.teacher?.id === teacherId && (source.summary.role === 'OWNER' || source.summary.role === 'SUBSTITUTE');
 }
 
-/** Мої пари дати, за номером пари. */
+/** Мої пари дати, за номером пари; стовпці пари — за кодом групи, далі підгрупою. */
 export function pairsOn(sources: readonly NowSource[], date: IsoDate, teacherId: Uuid): PairSlot[] {
   const slots = new Map<number, PairSlot>();
   for (const source of sources) {
@@ -67,62 +79,103 @@ export function pairsOn(sources: readonly NowSource[], date: IsoDate, teacherId:
       slots.set(number, slot);
     }
   }
+  for (const slot of slots.values()) {
+    slot.items.sort((a, b) => a.source.summary.group.code.localeCompare(b.source.summary.group.code, 'uk') || a.column.subgroupNumber - b.column.subgroupNumber);
+  }
   return [...slots.values()].sort((a, b) => a.number - b.number);
 }
 
-function lessonOf({ source, column }: PairSlot['items'][number]): JournalNowLessonDto {
+/** Стан пари щодо моменту (PairClock): минула, іде, перша попереду, пізніша. */
+function statesOf(slots: readonly PairSlot[], today: IsoDate, minutes: number): NowPairState[] {
+  let nextSeen = false;
+  return slots.map((slot) => {
+    const order = compareIsoDates(slot.date, today);
+    let state: NowPairState;
+    if (order < 0) state = 'PAST';
+    else if (order > 0 || minutes < timeToMinutes(slot.startsAt)) state = 'NEXT';
+    else state = minutes >= timeToMinutes(slot.endsAt) ? 'PAST' : 'CURRENT';
+    if (state === 'NEXT') {
+      if (nextSeen) state = 'LATER';
+      nextSeen = true;
+    }
+    return state;
+  });
+}
+
+function targetOf({ source, column }: PairSlot['items'][number], log: GradebookDto['log']): PairTargetDto {
   return {
     gradebookId: source.summary.id,
     columnId: column.id,
     group: source.summary.group,
+    discipline: source.summary.discipline,
     subgroupNumber: column.subgroupNumber,
-    role: source.summary.role === 'SUBSTITUTE' ? 'SUBSTITUTE' : 'OWNER',
+    role: source.summary.role,
+    lessonKind: column.lesson?.lessonKind ?? null,
+    online: column.lesson?.online ?? false,
+    topic: log.find((entry) => entry.columnId === column.id)?.topic ?? null,
+    revision: source.detail.revision,
+    columnVersion: column.version,
+    entryCount: source.detail.entries.filter((e) => e.columnId === column.id).length,
     writable: column.writable,
     readOnlyReason: column.readOnlyReason,
-    revision: source.detail.revision,
   };
 }
 
-function studentsOf(slot: PairSlot): JournalNowStudentDto[] {
-  const rows: JournalNowStudentDto[] = [];
+function entryOf(entry: GradebookEntryDto | undefined, marks: readonly GradebookMarkDto[]): NowEntryDto | null {
+  if (!entry) return null;
+  return {
+    id: entry.id,
+    grade: entry.grade,
+    markId: entry.markId,
+    markCode: entry.markId ? (marks.find((m) => m.id === entry.markId)?.code ?? null) : null,
+    comment: entry.comment,
+    labelId: entry.labelId,
+    version: entry.version,
+    updatedAt: entry.updatedAt,
+  };
+}
+
+function studentsOf(slot: PairSlot): NowStudentDto[] {
+  const rows: NowStudentDto[] = [];
   for (const { source, column } of slot.items) {
     const entries = new Map(source.detail.entries.filter((e) => e.columnId === column.id).map((e) => [e.studentId, e]));
-    for (const student of source.detail.students) {
-      if (!isMemberOn(student, slot.date)) continue;
-      const subgroup = subgroupOn(student, slot.date);
-      if (column.subgroupNumber > 0 && subgroup !== column.subgroupNumber) continue;
+    const members = source.detail.students
+      .filter((student) => isMemberOn(student, slot.date))
+      .filter((student) => column.subgroupNumber === 0 || subgroupOn(student, slot.date) === column.subgroupNumber)
+      .sort((a, b) => a.position - b.position);
+    members.forEach((student, index) => {
       rows.push({
         student: student.student,
         gradebookId: source.summary.id,
         columnId: column.id,
-        group: source.summary.group,
-        subgroupNumber: subgroup,
-        position: student.position,
-        entry: entries.get(student.student.id) ?? null,
+        groupId: source.summary.group.id,
+        groupCode: source.summary.group.code,
+        subgroupNumber: subgroupOn(student, slot.date),
+        number: index + 1,
+        entry: entryOf(entries.get(student.student.id), source.detail.marks),
       });
-    }
+    });
   }
-  return rows.sort((a, b) => a.group.code.localeCompare(b.group.code, 'uk') || a.position - b.position);
+  return rows.sort((a, b) => a.groupCode.localeCompare(b.groupCode, 'uk') || a.number - b.number);
 }
 
-function marksOf(slot: PairSlot): GradebookMarkDto[] {
+/** Позначки, які я можу ставити: коледжу, далі свої (без чужих, що лише показуються в журналі). */
+function marksOf(sources: readonly NowSource[]): GradebookMarkDto[] {
   const marks = new Map<Uuid, GradebookMarkDto>();
-  for (const { source } of slot.items) for (const mark of source.detail.marks) if (!marks.has(mark.id)) marks.set(mark.id, mark);
-  return [...marks.values()].sort((a, b) => a.position - b.position);
+  for (const source of sources) for (const mark of source.detail.marks) if (!mark.foreign && !marks.has(mark.id)) marks.set(mark.id, mark);
+  const scopeOrder = (mark: GradebookMarkDto) => (mark.scope === 'COLLEGE' ? 0 : 1);
+  return [...marks.values()].sort((a, b) => scopeOrder(a) - scopeOrder(b) || a.position - b.position);
 }
 
-function toPair(slot: PairSlot): JournalNowPairDto {
-  const first = slot.items[0] as PairSlot['items'][number];
+function toPair(slot: PairSlot, state: NowPairState): NowPairDto {
   return {
     date: slot.date,
-    number: slot.number,
+    pair: slot.number,
     startsAt: slot.startsAt,
     endsAt: slot.endsAt,
-    discipline: first.source.summary.discipline,
-    lessonKind: first.column.lesson?.lessonKind ?? null,
-    lessons: slot.items.map(lessonOf),
+    state,
+    targets: slot.items.map((item) => targetOf(item, item.source.detail.log)),
     students: studentsOf(slot),
-    marks: marksOf(slot),
   };
 }
 
@@ -132,46 +185,46 @@ function toPair(slot: PairSlot): JournalNowPairDto {
  */
 export function buildNow(sources: readonly NowSource[], now: Date, teacherId: Uuid, columnId: Uuid | null): JournalNowDto | null {
   const clock = kyivClock(now);
-  const serverTime = now.toISOString();
+  const base = { serverTime: now.toISOString(), date: clock.date, marks: marksOf(sources) };
   if (columnId) {
     for (const source of sources) {
       const column = source.detail.columns.find((c) => c.id === columnId);
       if (!column || !isMyLesson(source, column, teacherId)) continue;
-      const slot = pairsOn(sources, column.date, teacherId).find((s) => s.number === column.pair);
-      if (!slot) return null;
-      const started = compareIsoDates(slot.date, clock.date) < 0 || (slot.date === clock.date && clock.minutes >= timeToMinutes(slot.startsAt));
-      return { state: started ? 'CURRENT' : 'NEXT', serverTime, pair: toPair(slot) };
+      const slots = pairsOn(sources, column.date, teacherId);
+      const index = slots.findIndex((s) => s.number === column.pair);
+      if (index < 0) return null;
+      const state = statesOf(slots, clock.date, clock.minutes)[index] as NowPairState;
+      return { ...base, pair: toPair(slots[index] as PairSlot, state) };
     }
     return null;
   }
-  for (let offset = 0; offset <= LOOKAHEAD_DAYS; offset += 1) {
-    const date = addDays(clock.date, offset);
-    for (const slot of pairsOn(sources, date, teacherId)) {
-      if (offset === 0 && timeToMinutes(slot.endsAt) <= clock.minutes) continue;
-      const current = offset === 0 && timeToMinutes(slot.startsAt) <= clock.minutes;
-      return { state: current ? 'CURRENT' : 'NEXT', serverTime, pair: toPair(slot) };
-    }
-  }
-  return { state: 'NONE', serverTime, pair: null };
+  const slots: PairSlot[] = [];
+  for (let offset = 0; offset <= LOOKAHEAD_DAYS; offset += 1) slots.push(...pairsOn(sources, addDays(clock.date, offset), teacherId));
+  const states = statesOf(slots, clock.date, clock.minutes);
+  const current = states.indexOf('CURRENT');
+  const chosen = current >= 0 ? current : states.indexOf('NEXT');
+  if (chosen < 0) return { ...base, pair: null };
+  return { ...base, pair: toPair(slots[chosen] as PairSlot, states[chosen] as NowPairState) };
 }
 
-/** Мої пари дати з кількістю студентів і пропусків. */
+/** Мої пари сьогодні; `attendanceTaken` — у кожному стовпці пари вже є клітинка. */
 export function buildToday(sources: readonly NowSource[], now: Date, teacherId: Uuid): JournalTodayDto {
-  const date = kyivClock(now).date;
-  const pairs = pairsOn(sources, date, teacherId).map((slot): JournalTodayPairDto => {
-    const pair = toPair(slot);
-    const absenceIds = new Set(pair.marks.filter((m) => m.absence).map((m) => m.id));
+  const clock = kyivClock(now);
+  const slots = pairsOn(sources, clock.date, teacherId);
+  const states = statesOf(slots, clock.date, clock.minutes);
+  const pairs = slots.map((slot, index): TodayPairDto => {
+    const targets = slot.items.map((item) => targetOf(item, item.source.detail.log));
     return {
-      number: pair.number,
-      startsAt: pair.startsAt,
-      endsAt: pair.endsAt,
-      discipline: pair.discipline,
-      lessons: pair.lessons,
-      studentCount: pair.students.length,
-      absentCount: pair.students.filter((s) => s.entry?.markId != null && absenceIds.has(s.entry.markId)).length,
+      date: slot.date,
+      pair: slot.number,
+      startsAt: slot.startsAt,
+      endsAt: slot.endsAt,
+      state: states[index] as NowPairState,
+      targets,
+      attendanceTaken: targets.every((target) => target.entryCount > 0),
     };
   });
-  return { date, pairs };
+  return { serverTime: now.toISOString(), date: clock.date, pairs };
 }
 
 // ───────────────────────── Читання журналів мока ─────────────────────────
@@ -184,13 +237,16 @@ async function call<T>(handlers: RequestHandler[], origin: string, path: string,
   return { ok: true, body: (await response.json()) as T };
 }
 
-/** Мої журнали семестру (OWNER, SUBSTITUTE) з усім вмістом, як їх бачить веб. */
-async function loadSources(request: Request): Promise<{ sources: NowSource[]; teacherId: Uuid } | Response> {
+/**
+ * Мої журнали семестру (OWNER, SUBSTITUTE) з усім вмістом, як їх бачить веб. Обліковий запис без викладача пар не
+ * має (`teacherId: null`), як у NowService.
+ */
+async function loadSources(request: Request): Promise<{ sources: NowSource[]; teacherId: Uuid | null } | Response> {
   const origin = new URL(request.url).origin;
   const me = await call<MeDto>(meHandlers, origin, '/me', request);
   if (!me.ok) return me.response;
   const teacherId = me.body.teacher?.id;
-  if (!teacherId) return problem({ status: 422, code: 'teacher-not-linked', detail: 'Ваш обліковий запис ще не повʼязаний з викладачем.' });
+  if (!teacherId) return { sources: [], teacherId: null };
   const list = await call<GradebookSummaryDto[]>(gradebookHandlers, origin, `/me/journal/gradebooks?semesterId=${ACTIVE_SEMESTER.id}`, request);
   if (!list.ok) return list.response;
   const sources: NowSource[] = [];
@@ -207,8 +263,13 @@ export const handlers = [
   http.get(apiPath('/me/journal/now'), async ({ request }) => {
     const loaded = await loadSources(request);
     if (loaded instanceof Response) return loaded;
-    const columnId = new URL(request.url).searchParams.get('columnId');
-    const now = buildNow(loaded.sources, mockNow(), loaded.teacherId, columnId || null);
+    const columnId = new URL(request.url).searchParams.get('columnId') || null;
+    const moment = mockNow();
+    if (loaded.teacherId === null) {
+      if (columnId) return notFound('Цієї пари немає серед ваших пар.');
+      return HttpResponse.json({ serverTime: moment.toISOString(), date: kyivClock(moment).date, pair: null, marks: [] } satisfies JournalNowDto);
+    }
+    const now = buildNow(loaded.sources, moment, loaded.teacherId, columnId);
     if (!now) return notFound('Цієї пари немає серед ваших пар.');
     return HttpResponse.json(now);
   }),
@@ -216,6 +277,8 @@ export const handlers = [
   http.get(apiPath('/me/journal/today'), async ({ request }) => {
     const loaded = await loadSources(request);
     if (loaded instanceof Response) return loaded;
-    return HttpResponse.json(buildToday(loaded.sources, mockNow(), loaded.teacherId));
+    const moment = mockNow();
+    if (loaded.teacherId === null) return HttpResponse.json({ serverTime: moment.toISOString(), date: kyivClock(moment).date, pairs: [] } satisfies JournalTodayDto);
+    return HttpResponse.json(buildToday(loaded.sources, moment, loaded.teacherId));
   }),
 ];
