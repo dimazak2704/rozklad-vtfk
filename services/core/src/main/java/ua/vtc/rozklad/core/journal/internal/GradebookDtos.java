@@ -218,13 +218,15 @@ public final class GradebookDtos {
 
     /** Fields of a cell op that may be absent (unchanged) or {@code null} (cleared). */
     public enum OpField {
-        BASE_VERSION, GRADE, MARK_CODE, COMMENT, LABEL_ID, OVERRIDE_REASON
+        BASE_VERSION, GRADE, MARK_CODE, COMMENT, LABEL_ID, OVERRIDE_REASON, COMMENT_PUBLIC
     }
 
     /**
      * One cell op. An absent field stays as it is; {@code null} clears it; {@code clear: true} deletes the cell.
      * {@code baseVersion}: the version the client saw ({@code null}: no cell then; absent: no check); a mismatch is
-     * CONFLICT. A mutable bean (not a record) so the presence of each field is known.
+     * CONFLICT. {@code commentPublic}: the student sees the comment (DEC-16); absent keeps the flag, {@code null} or
+     * {@code false} hides the comment; a cell without a comment never keeps it. A mutable bean (not a record) so the
+     * presence of each field is known.
      */
     public static final class EntryOp {
 
@@ -240,6 +242,7 @@ public final class GradebookDtos {
         private String comment;
         private UUID labelId;
         private String overrideReason;
+        private Boolean commentPublic;
         private boolean clear;
         private final Set<OpField> present = EnumSet.noneOf(OpField.class);
 
@@ -341,6 +344,15 @@ public final class GradebookDtos {
         public void setOverrideReason(String overrideReason) {
             this.overrideReason = overrideReason;
             present.add(OpField.OVERRIDE_REASON);
+        }
+
+        public Boolean getCommentPublic() {
+            return commentPublic;
+        }
+
+        public void setCommentPublic(Boolean commentPublic) {
+            this.commentPublic = commentPublic;
+            present.add(OpField.COMMENT_PUBLIC);
         }
 
         public boolean isClear() {

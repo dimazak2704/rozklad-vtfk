@@ -21,7 +21,8 @@ import ua.vtc.rozklad.core.shared.text.UkrainianText;
 /**
  * Довідник міток журналу. {@code owner} null works with the college's labels (ADMIN), a teacher id with that
  * teacher's own labels. A name is unique case-insensitively among the labels a teacher sees, the same rule as for
- * mark codes (§11.6), so a legend never shows two labels with one name.
+ * mark codes (§11.6), so a legend never shows two labels with one name. A label is hidden from students unless it is
+ * flagged {@code visibleToStudent} (DEC-16).
  */
 @Service
 @Transactional(readOnly = true)
@@ -63,6 +64,7 @@ public class LabelService {
         checkName(owner, null, name);
         JournalLabel label = new JournalLabel(owner, request.target(), name, request.meaning().strip());
         label.setColorToken(request.colorToken());
+        label.setVisibleToStudent(Boolean.TRUE.equals(request.visibleToStudent()));
         label.setActive(request.active() == null || request.active());
         int last = owner == null ? labels.maxCollegePosition() : labels.maxOwnPosition(owner);
         label.setPosition(request.position() != null ? request.position()
@@ -82,6 +84,9 @@ public class LabelService {
         label.setName(name);
         label.setMeaning(request.meaning().strip());
         label.setColorToken(request.colorToken());
+        if (request.visibleToStudent() != null) {
+            label.setVisibleToStudent(request.visibleToStudent());
+        }
         if (request.active() != null) {
             label.setActive(request.active());
         }

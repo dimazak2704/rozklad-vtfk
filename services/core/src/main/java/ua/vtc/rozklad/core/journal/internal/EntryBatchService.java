@@ -55,7 +55,8 @@ import ua.vtc.rozklad.core.shared.error.FieldErrors;
 /**
  * Writes cells in batches (design §5, §11.4, §11.8, §11.9). Every op is checked on its own: the column exists and
  * the caller may write it now, the student belongs to it on its date, {@code baseVersion} matches the stored cell,
- * the grade is on the scale, the mark and the label are known to the caller. Results: APPLIED, DUPLICATE (the
+ * the grade is on the scale, the mark and the label are known to the caller, a public comment has a comment
+ * (DEC-16: a comment is hidden from the student unless {@code commentPublic}). Results: APPLIED, DUPLICATE (the
  * account already applied this {@code opId}: the first result again), CONFLICT (with the current cell), REJECTED
  * (with a code). An atomic batch (a paste) with any CONFLICT or REJECTED saves nothing: 422
  * {@code GRADEBOOK_BATCH_REJECTED} with the results. Every applied op leaves an audit row and its {@code opId};
@@ -67,6 +68,8 @@ import ua.vtc.rozklad.core.shared.error.FieldErrors;
 public class EntryBatchService {
 
     static final String BATCH_REJECTED = "Пакет відхилено: частину клітинок записати не можна, нічого не збережено.";
+    /** An op makes a comment public in a cell that has no comment (DEC-16). */
+    static final String COMMENT_PUBLIC_WITHOUT_COMMENT = "COMMENT_PUBLIC_WITHOUT_COMMENT";
 
     private static final Map<String, String> READ_ONLY_DETAILS = Map.of(
             JournalProblems.READ_ONLY_ROLE, "Цей стовпець ви можете лише переглядати.",
@@ -296,7 +299,7 @@ public class EntryBatchService {
         }
         CellValues before = current == null ? null : values(current, batch.markById());
         Values next = current == null ? Values.EMPTY : new Values(current.getGrade(), current.getMarkId(),
-                current.getComment(), current.getLabelId(), current.getOverrideReason());
+                current.getComment(), current.isCommentPublic(), current.getLabelId(), current.getOverrideReason());
         if (op.isClear()) {
             next = Values.EMPTY;
         } else {
@@ -314,6 +317,7 @@ public class EntryBatchService {
         Integer grade = values.grade();
         UUID markId = values.markId();
         String comment = values.comment();
+        boolean commentPublic = values.commentPublic();
         UUID labelId = values.labelId();
         String overrideReason = values.overrideReason();
         if (op.has(OpField.GRADE)) {
@@ -350,6 +354,15 @@ public class EntryBatchService {
             }
             comment = text.isEmpty() ? null : text;
         }
+        if (op.has(OpField.COMMENT_PUBLIC)) {
+            commentPublic = Boolean.TRUE.equals(op.getCommentPublic());
+            if (commentPublic && comment == null) {
+                return reject(op, COMMENT_PUBLIC_WITHOUT_COMMENT,
+                        "Студент може бачити лише коментар: спершу напишіть його.");
+            }
+        }
+        // без коментаря нічого показувати студентові: прапорець не тримаємо
+        commentPublic = commentPublic && comment != null;
         if (op.has(OpField.LABEL_ID)) {
             labelId = op.getLabelId();
             if (labelId != null && !batch.cellLabels().containsKey(labelId)) {
@@ -364,7 +377,7 @@ public class EntryBatchService {
             }
             overrideReason = text.isEmpty() ? null : text;
         }
-        return new Change(new Values(grade, markId, comment, labelId, overrideReason), null);
+        return new Change(new Values(grade, markId, comment, commentPublic, labelId, overrideReason), null);
     }
 
     private Outcome write(GradebookAccess access, Batch batch, EntryOp op, String key, JournalEntry current,
@@ -383,11 +396,11 @@ public class EntryBatchService {
                 : new JournalEntry(access.gradebookId(), op.getColumnId(), op.getStudentId());
         CellValues after = new CellValues(next.grade(), next.markId() == null ? null
                 : batch.markById().get(next.markId()).getCode(), next.comment(), next.labelId(),
-                next.overrideReason());
+                next.overrideReason(), next.commentPublic());
         boolean changed = !after.equals(before);
         if (changed) {
-            entry.set(next.grade(), next.markId(), next.comment(), next.labelId(), next.overrideReason(),
-                    access.actor());
+            entry.set(next.grade(), next.markId(), next.comment(), next.commentPublic(), next.labelId(),
+                    next.overrideReason(), access.actor());
             if (current == null) {
                 entries.save(entry);
                 batch.cells().put(key, entry);
@@ -406,7 +419,7 @@ public class EntryBatchService {
     private static CellValues values(JournalEntry entry, Map<UUID, JournalMark> markById) {
         JournalMark mark = entry.getMarkId() == null ? null : markById.get(entry.getMarkId());
         return new CellValues(entry.getGrade(), mark == null ? null : mark.getCode(), entry.getComment(),
-                entry.getLabelId(), entry.getOverrideReason());
+                entry.getLabelId(), entry.getOverrideReason(), entry.isCommentPublic());
     }
 
     private static Change reject(EntryOp op, String code, String detail) {
@@ -418,9 +431,10 @@ public class EntryBatchService {
     }
 
     /** What a cell holds while an op is applied. */
-    private record Values(Integer grade, UUID markId, String comment, UUID labelId, String overrideReason) {
+    private record Values(Integer grade, UUID markId, String comment, boolean commentPublic, UUID labelId,
+                          String overrideReason) {
 
-        static final Values EMPTY = new Values(null, null, null, null, null);
+        static final Values EMPTY = new Values(null, null, null, false, null, null);
 
         boolean empty() {
             return grade == null && markId == null && comment == null && labelId == null;

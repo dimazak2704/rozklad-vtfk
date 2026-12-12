@@ -11,7 +11,8 @@ import java.util.UUID;
  *
  * @param hours   the mark's {@code absence_hours}, otherwise the hours of a pair (setting
  *                {@code accounting.hoursPerPair})
- * @param excused always {@code false} until excuses arrive (lane 1-9)
+ * @param excused the absence mark is an excused one (DEC-14); a pair held in several columns is excused when any of
+ *                them is. Curator excuse ranges are applied by the curator module, not here
  */
 public record StudentAbsence(UUID studentId, LocalDate date, int pair, UUID disciplineId, int hours,
                              boolean excused) {
