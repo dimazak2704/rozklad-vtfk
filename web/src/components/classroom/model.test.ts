@@ -183,9 +183,10 @@ describe('хід створення', () => {
     expect(runSummary(current)).toMatchObject({
       finished: true,
       created: 1,
-      failed: 2,
+      failed: 1,
+      stopped: 1,
     });
-    expect(runSentence(current)).toBe('Створено 1 клас, 2 не вдалося.');
+    expect(runSentence(current)).toBe('Створено 1 клас, 1 не вдалося, 1 не створено.');
     expect(runSentence(run().map((r) => ({ ...r, status: 'existing' as const })))).toBe('3\u00a0класи уже були.');
   });
 });

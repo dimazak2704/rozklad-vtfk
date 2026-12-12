@@ -263,6 +263,8 @@ export interface RunSummary {
   created: number;
   existing: number;
   failed: number;
+  /** Not tried: stopped by the teacher or after Google refused the rest. */
+  stopped: number;
   finished: boolean;
 }
 
@@ -274,7 +276,8 @@ export function runSummary(run: readonly RunRow[]): RunSummary {
     total: run.length,
     created: count('created'),
     existing: count('existing'),
-    failed: count('failed', 'stopped'),
+    failed: count('failed'),
+    stopped: count('stopped'),
     finished: done === run.length,
   };
 }
@@ -287,6 +290,8 @@ export function runSentence(run: readonly RunRow[]): string {
   if (s.created > 0) parts.push(s.created === 1 ? 'Створено 1 клас' : `Створено ${s.created}\u00a0${plural(s.created, CLASS_ACC)}`);
   if (s.existing > 0) parts.push(s.existing === 1 ? '1 клас уже був' : `${s.existing}\u00a0${plural(s.existing, CLASS_ACC)} уже були`);
   if (s.failed > 0) parts.push(s.failed === 1 ? '1 не вдалося' : `${s.failed} не вдалося`);
+  // зупинені не пробували створювати: це не помилка, їх можна створити пізніше
+  if (s.stopped > 0) parts.push(`${s.stopped} не створено`);
   if (parts.length === 0) return 'Нічого не створено.';
   const sentence = parts.join(', ');
   return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.`;

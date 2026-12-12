@@ -73,6 +73,64 @@ describe('сторінка «Класруми»', () => {
     expect(screen.queryByRole('button', { name: 'Створити відсутні' })).not.toBeInTheDocument();
   });
 
+  it('другий клік подвійного натискання влучає в ту саму кнопку, а не в «Зупинити», і нічого не дублює', async () => {
+    const user = userEvent.setup();
+    const creates: string[] = [];
+    const listen = ({ request }: { request: Request }) => {
+      if (request.method === 'POST' && new URL(request.url).pathname.endsWith('/me/classroom/create')) creates.push(request.url);
+    };
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.post(apiPath('/me/classroom/create'), async () => {
+        await gate;
+      }),
+    );
+    server.events.on('request:start', listen);
+    try {
+      renderPage();
+      await user.click(await screen.findByRole('button', { name: 'Створити відсутні' }));
+      const dialog = await screen.findByRole('dialog');
+      const start = within(dialog).getByRole('button', { name: /^Створити 2\sкласи$/ });
+      await user.click(start);
+      // браузер шле другий клік у ту саму точку: там має стояти та сама кнопка, що вже чекає
+      const footerButtons = within(dialog).getAllByRole('button');
+      expect(footerButtons.at(-1)).toBe(start);
+      await user.click(start);
+      release();
+      expect(await within(dialog).findByText('Створено 2 класи.')).toBeInTheDocument();
+      expect(creates).toHaveLength(2);
+      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    } finally {
+      server.events.removeListener('request:start', listen);
+    }
+  });
+
+  it('«Зупинити» лишає решту нествореною, а не помилкою', async () => {
+    const user = userEvent.setup();
+    // перший клас «створюється», доки вчитель не натисне «Зупинити»; далі запит іде до звичайного мока
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.post(apiPath('/me/classroom/create'), async () => {
+        await gate;
+      }),
+    );
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Створити відсутні' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /^Створити 2\sкласи$/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Зупинити' }));
+    release();
+    expect(await within(dialog).findByText('Створено 1 клас, 1 не створено.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Ви зупинили створення');
+    expect(within(dialog).queryByText('Не вдалося')).not.toBeInTheDocument();
+  });
+
   it('квота Google зупиняє решту з поясненням, помилка рядка — лише свій рядок', async () => {
     const user = userEvent.setup();
     const [first, second] = mockOwnClassroomGradebooks().filter((g) => !g.linked);

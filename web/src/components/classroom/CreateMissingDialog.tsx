@@ -33,7 +33,12 @@ export function CreateMissingDialog({ open, onOpenChange, rows, demo }: CreateMi
 
   useEffect(() => () => controller.current?.abort(), []);
 
+  const started = useRef(false);
+
   const start = async () => {
+    // подвійне натискання не запускає другий прохід (обидва кліки можуть прийти до перемальовування)
+    if (started.current) return;
+    started.current = true;
     setPhase('running');
     const abort = new AbortController();
     controller.current = abort;
@@ -75,29 +80,33 @@ export function CreateMissingDialog({ open, onOpenChange, rows, demo }: CreateMi
   const summary = runSummary(run);
   const running = phase === 'running';
 
+  // «Зупинити» стає на місце «Скасувати», а головна кнопка лишається на своєму місці й чекає: другий клік подвійного
+  // натискання влучає в неї (вона нічого не робить), а не в «Зупинити»
   const footer =
-    phase === 'preview' ? (
-      <>
-        <Button variant="secondary" onClick={() => onOpenChange(false)}>
-          Скасувати
-        </Button>
-        <Button variant="primary" onClick={() => void start()} disabled={rows.length === 0}>
-          {createLabel(rows.length)}
-        </Button>
-      </>
-    ) : running ? (
-      <Button
-        variant="secondary"
-        onClick={() => {
-          stopRequested.current = true;
-        }}
-      >
-        Зупинити
-      </Button>
-    ) : (
+    phase === 'done' ? (
       <Button variant="primary" onClick={() => onOpenChange(false)}>
         Готово
       </Button>
+    ) : (
+      <>
+        {running ? (
+          <Button
+            variant="secondary"
+            onClick={() => {
+              stopRequested.current = true;
+            }}
+          >
+            Зупинити
+          </Button>
+        ) : (
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>
+            Скасувати
+          </Button>
+        )}
+        <Button variant="primary" onClick={() => void start()} disabled={rows.length === 0} loading={running} loadingLabel="Створюємо класи">
+          {createLabel(rows.length)}
+        </Button>
+      </>
     );
 
   return (
