@@ -1,13 +1,17 @@
 import { Command } from 'cmdk';
-import { DoorOpen, History, Monitor, Moon, Search, Sun, UserRound, Users, type LucideIcon } from 'lucide-react';
+import { BookOpen, DoorOpen, GraduationCap, History, Monitor, Moon, NotebookTabs, Search, Sun, UserRound, Users, type LucideIcon } from 'lucide-react';
 import { Dialog as RadixDialog } from 'radix-ui';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { usePublicSearch } from '@/api/meta';
+import { useJournalToday } from '@/api/attendance';
+import { usePublicSearch, useTelegramEnabled } from '@/api/meta';
+import { isTelegramBound, useMyTelegram } from '@/api/my-telegram';
+import { searchTerm, usePrivateSearch, type SearchAudience, type SearchHitDto } from '@/api/search';
 import type { EntityType } from '@/api/types';
 import { ACTIVE_ROUTES, isNavVisible, paths, routeAvailable, type AppRoute, type LayoutKind } from '@/app/routes';
 import { useNavContext } from '@/app/useNavContext';
 import { useRouteFeatures } from '@/app/useRouteFeatures';
+import { useCurrentUser } from '@/auth/useCurrentUser';
 import { routeForPath } from '@/hooks/useBackLink';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { cn } from '@/lib/cn';
@@ -15,10 +19,12 @@ import { fuzzyFilter, groupCodeVariants, isFullGroupCode } from '@/lib/search';
 import { useCommandStore } from '@/stores/commands';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useThemeStore } from '@/stores/theme';
+import { Avatar } from '../ui/Avatar';
 import { KbdCombo } from '../ui/Kbd';
 import { Plate } from '../ui/Plate';
 import { useReturnFocus } from '../ui/returnFocus';
 import { Spinner } from '../ui/Spinner';
+import { quickActions } from './CommandPaletteActions';
 
 const ENTITY_ICON: Record<EntityType, LucideIcon> = { GROUP: Users, TEACHER: UserRound, ROOM: DoorOpen };
 
@@ -44,6 +50,7 @@ function Item({
   value,
   onSelect,
   icon: Icon,
+  leading,
   children,
   sublabel,
   hint,
@@ -51,6 +58,8 @@ function Item({
   value: string;
   onSelect: () => void;
   icon?: LucideIcon;
+  /** Замість значка: аватар людини. */
+  leading?: ReactNode;
   /** Головне (код групи, прізвище, назва сторінки): ніколи не обрізається. */
   children: ReactNode;
   /** Уточнення приглушене; обрізається першим, а на телефоні переходить на другий рядок. */
@@ -66,7 +75,7 @@ function Item({
         'data-[selected=true]:bg-selected data-[selected=true]:text-primary',
       )}
     >
-      {Icon ? <Icon aria-hidden="true" className="size-4 shrink-0 text-muted group-data-[selected=true]:text-accent" /> : null}
+      {leading ?? (Icon ? <Icon aria-hidden="true" className="size-4 shrink-0 text-muted group-data-[selected=true]:text-accent" /> : null)}
       <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-baseline sm:gap-2">
         <span className="shrink-0">{children}</span>
         {sublabel ? <span className="min-w-0 truncate text-caption text-muted">{sublabel}</span> : null}
@@ -76,13 +85,27 @@ function Item({
   );
 }
 
+const PLACEHOLDER: Record<SearchAudience | 'guest', string> = {
+  staff: 'Журнал, студент, група, викладач або сторінка',
+  student: 'Дисципліна, група, викладач або сторінка',
+  guest: 'Група, викладач, аудиторія або сторінка',
+};
+
+const NOTHING_HINT: Record<SearchAudience | 'guest', string> = {
+  staff: 'Спробуйте прізвище студента, код групи (4КІ1) чи назву дисципліни.',
+  student: 'Спробуйте назву дисципліни, код групи (4КІ1) або прізвище викладача.',
+  guest: 'Спробуйте код групи (4КІ1), прізвище або номер аудиторії.',
+};
+
 const GROUP_HEADING =
   '[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-caption [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-muted';
 
 /**
  * Командна палітра (Ctrl/⌘+K): розклад групи/викладача/аудиторії, сторінки, дії сторінки, тема.
- * На телефоні це ж вікно відкриває вкладка «Пошук». Код вантажиться лише при першому відкритті
- * (див. CommandPaletteHost).
+ * Для персоналу ще й приватний пошук (P-06): свої журнали, студенти в межах доступу, викладачі з фото; для студента —
+ * власні дисципліни (інших студентів палітра студента не знаходить). Швидкі дії: перекличка на поточній парі, журнал
+ * наступної пари, підключення Telegram. На телефоні це ж вікно відкриває вкладка «Пошук». Код вантажиться лише при
+ * першому відкритті (див. CommandPaletteHost).
  */
 export function CommandPalette() {
   const open = useCommandStore((state) => state.open);
@@ -105,9 +128,7 @@ export function CommandPalette() {
           {...returnFocus}
         >
           <RadixDialog.Title className="sr-only">Пошук і команди</RadixDialog.Title>
-          <Command label="Пошук і команди" shouldFilter={false} loop>
-            {open ? <PaletteBody key={initialQuery} initialQuery={initialQuery} onClose={() => setOpen(false)} /> : null}
-          </Command>
+          {open ? <PaletteBody key={initialQuery} initialQuery={initialQuery} onClose={() => setOpen(false)} /> : null}
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>
@@ -122,6 +143,12 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
   const [query, setQuery] = useState(initialQuery);
   const debounced = useDebouncedValue(query, 180);
   const search = usePublicSearch(debounced, 8);
+  const { user, isAdmin, isTeacher, isStudent } = useCurrentUser();
+  const audience: SearchAudience | null = isStudent ? 'student' : isAdmin || isTeacher ? 'staff' : null;
+  const privateSearch = usePrivateSearch(audience, user?.id ?? null, debounced);
+  const today = useJournalToday(Boolean(isTeacher));
+  const telegramEnabled = useTelegramEnabled();
+  const telegram = useMyTelegram({ enabled: telegramEnabled && Boolean(isTeacher || isStudent) });
   const commands = useCommandStore((state) => state.commands);
   const recent = useFavoritesStore((state) => state.recent);
   const favorites = useFavoritesStore((state) => state.favorites);
@@ -178,8 +205,30 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
     (t) => [t.label, 'тема', 'оформлення'],
   );
 
+  const privateTerm = searchTerm(trimmed);
+  // старі влучання, поки запит закороткий, не показуємо: «к» після «ко» — це вже інший пошук
+  const privateHits: SearchHitDto[] = privateTerm ? (privateSearch.data ?? []) : [];
+  const gradebookHits = privateHits.filter((hit) => hit.type === 'GRADEBOOK');
+  const studentHits = privateHits.filter((hit) => hit.type === 'STUDENT');
+  const disciplineHits = privateHits.filter((hit) => hit.type === 'DISCIPLINE');
+  const teacherHits = privateHits.filter((hit) => hit.type === 'TEACHER');
+  const privateTeacherIds = new Set(teacherHits.map((hit) => hit.id));
+  const quick = useMemo(() => {
+    const all = quickActions({
+      isTeacher: Boolean(isTeacher),
+      isStudent: Boolean(isStudent),
+      today: today.data,
+      telegramEnabled,
+      telegramBound: telegram.data ? isTelegramBound(telegram.data) : undefined,
+    });
+    return trimmed ? fuzzyFilter(all, trimmed, (action) => [action.label, ...action.keywords]) : all;
+  }, [isTeacher, isStudent, today.data, telegramEnabled, telegram.data, trimmed]);
+
   const groupResults = results.filter((result) => result.type === 'GROUP');
-  const teacherResults = results.filter((result) => result.type === 'TEACHER');
+  // персоналу викладачів дає приватний пошук (точний збіг початку слова, з фото); публічний нечіткий список
+  // лишається гостям і студентам, а персоналу — лише поки приватний ще не відповів або впав
+  const privateAnswered = audience === 'staff' && privateTerm !== null && privateSearch.isSuccess && !privateSearch.isPlaceholderData;
+  const teacherResults = results.filter((result) => result.type === 'TEACHER' && !privateAnswered && !privateTeacherIds.has(result.id));
   const roomResults = results.filter((result) => result.type === 'ROOM');
   const renderResult = (result: (typeof results)[number]) => (
     <Item
@@ -193,10 +242,26 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
     </Item>
   );
 
-  const searching = trimmed.length > 0 && (search.isFetching || debounced !== query);
+  const renderHit = (hit: SearchHitDto, icon: LucideIcon, main: ReactNode) => (
+    <Item
+      key={`${hit.type}-${hit.id}`}
+      value={`${hit.type}-${hit.id}`}
+      icon={icon}
+      leading={hit.type === 'STUDENT' || hit.type === 'TEACHER' ? <Avatar name={hit.label} src={hit.avatarUrl} size="sm" /> : undefined}
+      onSelect={() => go(hit.url)}
+      sublabel={hit.type === 'GRADEBOOK' ? undefined : hit.sublabel}
+      hint={hit.hint ?? undefined}
+    >
+      {main}
+    </Item>
+  );
+
+  const searching = trimmed.length > 0 && (search.isFetching || (privateTerm !== null && privateSearch.isFetching) || debounced !== query);
   const nothing =
     trimmed.length > 0 &&
     !searching &&
+    privateHits.length === 0 &&
+    quick.length === 0 &&
     results.length === 0 &&
     directCodes.length === 0 &&
     pages.length === 0 &&
@@ -204,14 +269,38 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
     localTargets.length === 0 &&
     themes.length === 0;
 
+  // cmdk без власного фільтра лишав виділеним рядок з попереднього набору (Enter відкривав не верхній результат):
+  // коли змінюється перший рядок списку, виділення переходить на нього
+  const firstValue =
+    quick[0] !== undefined ? `quick-${quick[0].id}`
+    : gradebookHits[0] ? `GRADEBOOK-${gradebookHits[0].id}`
+    : studentHits[0] ? `STUDENT-${studentHits[0].id}`
+    : disciplineHits[0] ? `DISCIPLINE-${disciplineHits[0].id}`
+    : directCodes[0] ? `code-${directCodes[0]}`
+    : groupResults[0] ? `${groupResults[0].type}-${groupResults[0].id}`
+    : teacherHits[0] ? `TEACHER-${teacherHits[0].id}`
+    : teacherResults[0] ? `${teacherResults[0].type}-${teacherResults[0].id}`
+    : roomResults[0] ? `${roomResults[0].type}-${roomResults[0].id}`
+    : localTargets[0] ? `recent-${localTargets[0].type}-${localTargets[0].id}`
+    : actions[0] ? `cmd-${actions[0].scope}-${actions[0].id}`
+    : pages[0] ? `page-${pages[0].id}`
+    : trimmed && themes[0] ? `theme-${themes[0].id}`
+    : '';
+  const [selected, setSelected] = useState(firstValue);
+  const [shownFirst, setShownFirst] = useState(firstValue);
+  if (shownFirst !== firstValue) {
+    setShownFirst(firstValue);
+    setSelected(firstValue);
+  }
+
   return (
-    <>
+    <Command label="Пошук і команди" shouldFilter={false} loop value={selected} onValueChange={setSelected}>
       <div className="flex items-center gap-3 border-b border-separator px-4">
         <Search aria-hidden="true" className="size-[1.125rem] text-muted" />
         <Command.Input
           value={query}
           onValueChange={setQuery}
-          placeholder="Група, викладач, аудиторія або сторінка"
+          placeholder={PLACEHOLDER[audience ?? 'guest']}
           className="h-14 w-full bg-transparent text-body text-primary outline-none placeholder:text-muted"
         />
         {searching ? <Spinner size="sm" className="text-muted" label="Шукаємо" /> : null}
@@ -219,7 +308,51 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
       <Command.List label="Результати пошуку" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
         {nothing ? (
           <p className="px-3 py-8 text-center text-ui text-secondary">
-            Нічого не знайшли за «{trimmed}». Спробуйте код групи (4КІ1), прізвище або номер аудиторії.
+            Нічого не знайшли за «{trimmed}». {NOTHING_HINT[audience ?? 'guest']}
+          </p>
+        ) : null}
+
+        {quick.length > 0 ? (
+          <Command.Group heading="Швидкі дії" className={GROUP_HEADING}>
+            {quick.map((action) => (
+              <Item key={`quick-${action.id}`} value={`quick-${action.id}`} icon={action.icon} onSelect={() => go(action.to)} sublabel={action.sublabel}>
+                {action.label}
+              </Item>
+            ))}
+          </Command.Group>
+        ) : null}
+
+        {gradebookHits.length > 0 ? (
+          <Command.Group heading="Журнали" className={GROUP_HEADING}>
+            {gradebookHits.map((hit) =>
+              renderHit(
+                hit,
+                NotebookTabs,
+                <span className="flex min-w-0 items-baseline gap-2">
+                  {hit.sublabel ? (
+                    <Plate size="sm">
+                      {hit.sublabel}
+                    </Plate>
+                  ) : null}
+                  <span className="min-w-0 truncate">{hit.label}</span>
+                </span>,
+              ),
+            )}
+          </Command.Group>
+        ) : null}
+        {studentHits.length > 0 ? (
+          <Command.Group heading="Студенти" className={GROUP_HEADING}>
+            {studentHits.map((hit) => renderHit(hit, GraduationCap, <span className="font-semibold">{hit.label}</span>))}
+          </Command.Group>
+        ) : null}
+        {disciplineHits.length > 0 ? (
+          <Command.Group heading="Мої дисципліни" className={GROUP_HEADING}>
+            {disciplineHits.map((hit) => renderHit(hit, BookOpen, hit.label))}
+          </Command.Group>
+        ) : null}
+        {privateSearch.isError && privateTerm ? (
+          <p className="px-3 py-2 text-caption text-muted">
+            {audience === 'student' ? 'Пошук дисциплін зараз недоступний.' : 'Пошук журналів і студентів зараз недоступний.'} Сторінки й розклад шукаються як завжди.
           </p>
         ) : null}
 
@@ -242,8 +375,9 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
             {groupResults.map(renderResult)}
           </Command.Group>
         ) : null}
-        {teacherResults.length > 0 ? (
+        {teacherHits.length > 0 || teacherResults.length > 0 ? (
           <Command.Group heading="Викладачі" className={GROUP_HEADING}>
+            {teacherHits.map((hit) => renderHit(hit, UserRound, <span className="font-semibold">{hit.label}</span>))}
             {teacherResults.map(renderResult)}
           </Command.Group>
         ) : null}
@@ -316,6 +450,6 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
           </Command.Group>
         ) : null}
       </Command.List>
-    </>
+    </Command>
   );
 }
