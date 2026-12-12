@@ -209,6 +209,27 @@ class StudyCalendarTest {
         });
     }
 
+    /** A control period (КП) is an INFO period the journal reads: it never shows in the day note. */
+    @Test
+    void aControlPeriodLeavesTheDayNoteAlone() {
+        GroupScope group = new GroupScope(UUID.randomUUID(), 4);
+        LocalDate monday = LocalDate.of(2026, 11, 16);
+        PeriodKindInfo controlPeriod = new PeriodKindInfo(PeriodKind.CONTROL_PERIOD_ID, "КП", "Контрольний період",
+                null, PeriodEffect.INFO, false);
+        StudyCalendar withKp = calendar(List.of(
+                new StudyPeriod(controlPeriod, "КП1", CalendarFixtures.STARTS, monday.plusDays(4), null,
+                        PeriodScope.ALL, Set.of(), Set.of()),
+                new StudyPeriod(CalendarFixtures.customKind("Р", "Резерв", PeriodEffect.INFO), "Резерв часу",
+                        monday.plusDays(1), monday.plusDays(1), null, PeriodScope.ALL, Set.of(), Set.of())));
+
+        assertThat(withKp.day(monday, group)).satisfies(day -> {
+            assertThat(day.studyDay()).isTrue();
+            assertThat(day.note()).isNull();
+        });
+        assertThat(withKp.day(monday.plusDays(1), group).note()).isEqualTo("Резерв часу");
+        assertThat(CalendarFixtures.customKind("Р", "Резерв", PeriodEffect.INFO).publicNote()).isTrue();
+    }
+
     @Test
     void studyDatesSkipWeekendsAndHolidays() {
         assertThat(calendar.studyDates(LocalDate.of(2026, 10, 19), LocalDate.of(2026, 11, 2))).containsExactly(
