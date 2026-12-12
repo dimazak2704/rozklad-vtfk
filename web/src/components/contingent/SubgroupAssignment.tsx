@@ -8,7 +8,8 @@ import { useLoadItems } from '@/api/load';
 import type { DisciplineRef, IsoDate, Uuid } from '@/api/types';
 import { DateInput } from '@/components/calendar/DateInput';
 import { FormAlert } from '@/components/catalog/FormParts';
-import { Button, buttonClass, EmptyState, ErrorState, notify, Panel, RadioGroup, Select, SkeletonText } from '@/components/ui';
+import { Button, buttonClass, EmptyState, ErrorState, notify, Panel, RadioGroup, SegmentedControl, Select, SkeletonText } from '@/components/ui';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { formatNumericDate, isIsoDate, todayInKyiv } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
 import { trackFinal } from '@/lib/undo/actions';
@@ -19,6 +20,8 @@ import { assignmentErrors, clampDate, draftItems, halfSplit, withChoice, type Su
 const DEFAULT_SPLIT = 'default';
 const NONE = 'none';
 const LABEL = 'flex flex-col gap-1 text-caption font-[650] text-primary';
+/** Вужче 640 px рядок студента складається: імʼя зверху, під ним перемикач на всю ширину. */
+export const STACKED_QUERY = '(max-width: 639.98px)';
 
 interface SubgroupAssignmentProps {
   group: CatalogGroup;
@@ -28,7 +31,8 @@ interface SubgroupAssignmentProps {
 /**
  * Розподіл групи на підгрупи в семестрі: таблиця з перемикачем у кожному рядку (стрілки — вибір, Tab — наступний
  * студент). Типовий поділ діє для всіх поділених дисциплін; для окремої дисципліни можна задати інший.
- * Зміна діє з дати: попередній рядок закривається напередодні, історія лишається.
+ * Зміна діє з дати: попередній рядок закривається напередодні, історія лишається. На телефоні — список: імʼя, під
+ * ним перемикач підгрупи на всю ширину (широка таблиця з радіокнопками там не вміщалася).
  */
 export function SubgroupAssignment({ group, semester }: SubgroupAssignmentProps) {
   const [from, setFrom] = useState<IsoDate>(() => clampDate(todayInKyiv(), semester.startsOn, semester.endsOn));
@@ -40,6 +44,7 @@ export function SubgroupAssignment({ group, semester }: SubgroupAssignmentProps)
   const assignments = useStudentSubgroups(group.id, semester.id);
   const load = useLoadItems(semester.id, group.id);
   const assign = useAssignStudentSubgroups(group.id, semester.id);
+  const stacked = useMediaQuery(STACKED_QUERY);
 
   const numbers = group.subgroups.map((s) => s.number).sort((a, b) => a - b);
   const splitDisciplines = useMemo(() => {
@@ -177,6 +182,30 @@ export function SubgroupAssignment({ group, semester }: SubgroupAssignmentProps)
             title={`На ${validFrom ? formatNumericDate(validFrom) : 'цю дату'} у ${group.code} нікого немає.`}
             description="Додайте студентів або вставте список групи з таблиці."
           />
+        ) : stacked ? (
+          <ul aria-label={`Підгрупи студентів ${group.code}`} className="flex flex-col divide-y divide-separator">
+            {students.map(({ student }) => {
+              const value = valueOf(student.id);
+              const changed = draft.has(student.id);
+              const was = current(student.id);
+              const selected = value === null ? (disciplineId === null ? NONE : '') : String(value);
+              return (
+                <li key={student.id} className={changed ? 'flex flex-col gap-2 bg-change-subtle px-4 py-3' : 'flex flex-col gap-2 px-4 py-3'}>
+                  <span className="flex flex-col">
+                    <span className="text-ui text-primary">{student.fullName}</span>
+                    {changed ? <span className="text-caption text-secondary">було: {was === null ? 'без поділу' : `${was} підгрупа`}</span> : null}
+                  </span>
+                  <SegmentedControl<string>
+                    aria-label={`Підгрупа: ${student.shortName}`}
+                    stretch
+                    value={selected}
+                    onValueChange={(next) => setDraft((d) => withChoice(d, student.id, next === NONE ? null : Number(next), was))}
+                    options={options}
+                  />
+                </li>
+              );
+            })}
+          </ul>
         ) : (
           <table className="w-full border-collapse text-ui">
             <caption className="sr-only">Підгрупи студентів {group.code}</caption>
@@ -229,7 +258,7 @@ export function SubgroupAssignment({ group, semester }: SubgroupAssignmentProps)
           {counts.map(({ n, count }) => `${n} підгрупа: ${count}`).join(' · ')}
           {draft.size > 0 ? <span className="font-semibold text-primary"> · змінено {countLabel(draft.size, STUDENT_FORMS)}</span> : null}
         </p>
-        <span className="flex gap-2">
+        <span className="flex w-full gap-2 sm:w-auto [&>*]:flex-1 sm:[&>*]:flex-none">
           <Button
             variant="ghost"
             iconStart={<Undo2 aria-hidden="true" className="size-4" />}
