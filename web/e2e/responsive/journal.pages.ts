@@ -134,7 +134,7 @@ export const pages: ResponsivePage[] = [
         await page.getByRole('button', { name: 'Ще дії з журналом' }).click();
         await page.getByRole('menuitem', { name: 'Підсумкові' }).or(page.getByRole('button', { name: 'Підсумкові' })).click();
         const sheet = page.getByRole('dialog', { name: 'Підсумкові за семестр' });
-        await sheet.getByRole('button', { name: /^2/ }).click();
+        await sheet.getByRole('list', { name: 'Підсумкові студентів' }).getByRole('button').nth(1).click();
         return sheet;
       },
     },

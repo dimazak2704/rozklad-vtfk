@@ -5,7 +5,8 @@
  * - GET/PUT …/final-formula — формула журналу з версією (`useCollege` — знову типова коледжу); ADMIN — з причиною;
  * - POST …/close — закрити відомість (власник чи ADMIN): блокер у чек-листі — 422 `FINALS_CHECKLIST_BLOCKED`;
  * - POST …/reopen — відкрити знову (лише ADMIN, причина, `If-Match`);
- * - POST /api/__mock/journal/gradebooks/{id}/close-finals — «інша вкладка» закриває відомість (e2e відмови запису).
+ * - POST /api/__mock/journal/gradebooks/{id}/close-finals[?quiet] — «інша вкладка» закриває відомість (e2e відмови
+ *   запису); `quiet` — без події `journal.changed`, щоб запис дійшов до замка.
  *
  * Після закриття журнал відмовляє в записі (409 `FINALS_LOCKED`, handlers/gradebook.ts). Розрахунок — той самий
  * `computeFinal`, що показує попередній перегляд формули (як `WeightedAverageCalculator` у core).
@@ -276,12 +277,13 @@ function reopenFinals(id: Uuid, request: Request, body: FinalsReopenRequest): Re
 }
 
 /** Лише мок: відомість закриває «інша вкладка» (власник з іншого пристрою), щоб e2e побачив відмову запису. */
-function closeFromElsewhere(id: Uuid): Response {
+/** `quiet` — без `journal.changed`: подія ще не дійшла, і наступний запис наштовхується на замок (409). */
+function closeFromElsewhere(id: Uuid, quiet: boolean): Response {
   const input = mockFinalsInput(id);
   const finals = finalsOf(id);
   if (!finals.closed) {
     finals.closed = { at: mockNow().toISOString(), by: input.actor };
-    mockFinalsChanged(id, { closed: null }, { closed: finals.closed.at }, null);
+    if (!quiet) mockFinalsChanged(id, { closed: null }, { closed: finals.closed.at }, null);
   }
   return HttpResponse.json({ closed: finals.closed, revision: mockFinalsInput(id).revision });
 }
@@ -301,5 +303,7 @@ export const handlers = [
     reopenFinals(String(params.id), request, await readJson<FinalsReopenRequest>(request)),
   ),
 
-  http.post(apiPath('/__mock/journal/gradebooks/:id/close-finals'), ({ params }) => closeFromElsewhere(String(params.id))),
+  http.post(apiPath('/__mock/journal/gradebooks/:id/close-finals'), ({ params, request }) =>
+    closeFromElsewhere(String(params.id), new URL(request.url).searchParams.has('quiet')),
+  ),
 ];
