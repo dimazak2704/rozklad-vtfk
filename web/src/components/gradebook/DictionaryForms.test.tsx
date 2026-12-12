@@ -52,7 +52,7 @@ describe('«Поважна причина» в позначці', () => {
       http.put(apiPath('/me/journal/marks/:id'), async ({ request }) => {
         const body = (await request.json()) as GradebookMarkRequest;
         bodies.push(body);
-        return HttpResponse.json({ ...TEST_MARK_ABSENT, ...body } as GradebookMarkDto);
+        return HttpResponse.json({ ...TEST_MARK_ABSENT, ...body });
       }),
     );
     const user = userEvent.setup();

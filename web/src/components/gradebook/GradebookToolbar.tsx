@@ -20,13 +20,15 @@ export interface GradebookToolbarProps {
   status: string | null;
   /** Фільтр «Семестр / КП1 / КП2» (ControlPeriodRange); немає КП — немає фільтра. */
   range?: ReactNode;
+  /** Пошук студента й щільність (GridViewBar); лише над сіткою, не над списком на телефоні. */
+  view?: ReactNode;
 }
 
 /**
  * Дії над сіткою журналу: скасувати й повернути, коментар, мітка, історія клітинки; решта — у «⋯». Кожна
  * кнопка має клавішу (Ctrl+Z, Ctrl+Y, Shift+F2), підказка її називає.
  */
-export function GradebookToolbar({ undoLabel, redoLabel, onUndo, onRedo, onComment, onHistory, labels, more, status, range }: GradebookToolbarProps) {
+export function GradebookToolbar({ undoLabel, redoLabel, onUndo, onRedo, onComment, onHistory, labels, more, status, range, view }: GradebookToolbarProps) {
   return (
     <div role="toolbar" aria-label="Дії з журналом" className="flex flex-wrap items-center gap-2">
       <IconButton
@@ -61,7 +63,8 @@ export function GradebookToolbar({ undoLabel, redoLabel, onUndo, onRedo, onComme
       <span role="status" aria-live="polite" className="ms-1 text-caption text-secondary">
         {status}
       </span>
-      <div className="ms-auto flex items-center gap-2">
+      <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
+        {view}
         {range}
         <MoreMenu items={more} label="Ще дії з журналом" />
       </div>
@@ -73,9 +76,10 @@ export function GradebookToolbar({ undoLabel, redoLabel, onUndo, onRedo, onComme
  * Дії журналу для перегляду (куратор, вузький екран): лише «⋯» з експортом CSV, друком і налаштуваннями — читати
  * й вивантажувати журнал може кожен, хто його бачить (§11.11).
  */
-export function GradebookReadActions({ more, range }: { more: readonly MoreMenuItem[]; range?: ReactNode }) {
+export function GradebookReadActions({ more, range, view }: { more: readonly MoreMenuItem[]; range?: ReactNode; view?: ReactNode }) {
   return (
-    <div role="toolbar" aria-label="Дії з журналом для перегляду" className="flex items-center justify-end gap-2">
+    <div role="toolbar" aria-label="Дії з журналом для перегляду" className="flex flex-wrap items-center justify-end gap-2">
+      {view}
       {range}
       <MoreMenu items={more} label="Ще дії з журналом" />
     </div>

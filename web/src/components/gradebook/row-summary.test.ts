@@ -38,7 +38,7 @@ describe('підсумок рядка', () => {
     const columns = [
       testColumn(0, { state: 'HIDDEN' }),
       testColumn(1, { state: 'ORPHANED' }),
-      testColumn(2, { kind: 'CUSTOM' }),
+      testColumn(2, { kind: 'MODULE' }),
       testColumn(3),
       testColumn(4),
     ];
@@ -101,7 +101,7 @@ describe('правила підсвітки', () => {
   });
 
   it('минулі години — лише пари до сьогодні включно', () => {
-    const columns = [testColumn(0), testColumn(1, { kind: 'CUSTOM' }), testColumn(2), testColumn(9)];
+    const columns = [testColumn(0), testColumn(1, { kind: 'MODULE' }), testColumn(2), testColumn(9)];
     expect(passedLessonHours(columns, '2026-09-03', 2)).toBe(4);
   });
 });

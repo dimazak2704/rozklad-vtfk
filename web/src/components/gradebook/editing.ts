@@ -51,7 +51,7 @@ export function applyPatch(value: CellValue | null, patch: CellPatch | null): Ce
   if (patch === null) return null;
   const next: CellValue = { ...(value ?? EMPTY_VALUE), ...patch };
   // як core: без коментаря показувати студентові нічого
-  if (next.comment === null) next.commentPublic = false;
+  if (next.comment === null && next.commentPublic) next.commentPublic = false;
   return isEmptyValue(next) ? null : next;
 }
 

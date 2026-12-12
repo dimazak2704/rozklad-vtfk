@@ -1,5 +1,5 @@
 import { Eye } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import {
   downloadGradebookCsv,
@@ -23,8 +23,24 @@ import { ControlPeriodRange } from '@/components/gradebook/ControlPeriodRange';
 import { cellsCount, cellValueOf, planField, planLabel, rectSize, type GridSnapshot } from '@/components/gradebook/editing';
 import { CommentDialog, ConflictDialog, PastePreviewDialog, ReasonDialog, RejectedPanel } from '@/components/gradebook/GradebookDialogs';
 import { GradebookColumnList } from '@/components/gradebook/GradebookColumnList';
-import { GradebookGrid, type GridColumnActions, type GridSelection, type GridWriteRequest } from '@/components/gradebook/GradebookGrid';
-import { GradebookLegend } from '@/components/gradebook/GradebookLegend';
+import { GradebookGrid, type GridColumnActions, type GridReveal, type GridSelection, type GridSummary, type GridWriteRequest } from '@/components/gradebook/GradebookGrid';
+import { GradebookLegend, type HighlightLegendItem } from '@/components/gradebook/GradebookLegend';
+import { useGradebookView } from '@/components/gradebook/gradebook-view';
+import { GridViewBar } from '@/components/gradebook/GridViewBar';
+import {
+  HIGHLIGHT_TEXT,
+  highlightRules,
+  nextSort,
+  parseSort,
+  passedLessonHours,
+  searchStudents,
+  sortParam,
+  sortStudents,
+  statsByStudent,
+  type HighlightRule,
+  type RowStats,
+  type SummaryKey,
+} from '@/components/gradebook/row-summary';
 import { GradebookReadActions, GradebookToolbar } from '@/components/gradebook/GradebookToolbar';
 import { GradeScaleDialog } from '@/components/gradebook/GradeScaleDialog';
 import {
@@ -44,6 +60,7 @@ import {
   scaleText,
   studentShort,
   topicEditable,
+  UNSATISFACTORY_MAX,
 } from '@/components/gradebook/grid-model';
 import { GroupGradebooksDrawer } from '@/components/gradebook/GroupGradebooksDrawer';
 import { LabelMenu } from '@/components/gradebook/LabelMenu';
@@ -109,7 +126,58 @@ export default function GradebookPage() {
   const spans = useMemo(() => (data ? controlPeriodSpans(data.columns, data.controlPeriods) : []), [data]);
   const span = parseRange(params.get('range'), spans);
   const columns = useMemo(() => (data ? rangeColumns(gridColumns(data.columns, filter), span) : []), [data, filter, span]);
-  const students = useMemo(() => (data ? gridStudents(data.students, filter) : []), [data, filter]);
+  const listed = useMemo(() => (data ? gridStudents(data.students, filter) : []), [data, filter]);
+  // ── підсумки рядків (J-08): за стовпцями на екрані, сортування — у адресі (?sort=absences-desc) ──
+  const unsatisfactoryMax = UNSATISFACTORY_MAX[scale?.scale ?? 'FIVE'];
+  const entryMap = useMemo(() => (data ? entriesByKey(data.entries) : new Map<string, never>()), [data]);
+  const stats = useMemo(
+    () => (data ? statsByStudent(listed, columns, entryMap, data.marks, data.hoursPerPair, unsatisfactoryMax) : new Map<Uuid, RowStats>()),
+    [data, listed, columns, entryMap, unsatisfactoryMax],
+  );
+  const sort = parseSort(params.get('sort'));
+  const sortKey = sortParam(sort);
+  // рядки сітки й знімок для запису — в одному порядку: виділення рахується за позицією рядка
+  const students = useMemo(() => sortStudents(listed, stats, parseSort(sortKey)), [listed, stats, sortKey]);
+  const passedHours = useMemo(() => (data ? passedLessonHours(columns, clock.date, data.hoursPerPair) : 0), [data, columns, clock.date]);
+  const rules = useMemo(() => {
+    const map = new Map<Uuid, HighlightRule[]>();
+    for (const row of listed) {
+      const found = highlightRules(stats.get(row.student.id), unsatisfactoryMax, passedHours);
+      if (found.length > 0) map.set(row.student.id, found);
+    }
+    return map;
+  }, [listed, stats, unsatisfactoryMax, passedHours]);
+  const highlights = useMemo<HighlightLegendItem[]>(() => {
+    const present = new Set([...rules.values()].flat());
+    const threshold = scale?.scale === 'FIVE' || !scale ? '3,00' : String(unsatisfactoryMax + 1);
+    return (['risk', 'absences'] as const)
+      .filter((rule) => present.has(rule))
+      .map((rule) => ({ key: rule, swatch: HIGHLIGHT_TEXT[rule].swatch, sample: HIGHLIGHT_TEXT[rule].sample, text: HIGHLIGHT_TEXT[rule].text(threshold) }));
+  }, [rules, scale, unsatisfactoryMax]);
+  const density = useGradebookView((state) => state.density);
+  const setDensity = useGradebookView((state) => state.setDensity);
+
+  // ── пошук (Ctrl+F) і `?student=` (посилання з картки куратора чи кабінету): рядок підсвічено й прокручено ──
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [search, setSearch] = useState<{ query: string; index: number; token: number }>({ query: '', index: 0, token: 0 });
+  const matches = useMemo(() => searchStudents(students, search.query), [students, search.query]);
+  const linkedStudent = params.get('student');
+  const linked = linkedStudent && students.some((row) => row.student.id === linkedStudent) ? linkedStudent : null;
+  const marked = useMemo(() => new Set<Uuid>(matches.length > 0 ? matches : linked ? [linked] : []), [matches, linked]);
+  const matchIndex = matches.length > 0 ? Math.min(search.index, matches.length - 1) : 0;
+  const revealed = matches[matchIndex] ?? (search.query.trim() === '' ? linked : null);
+  const reveal = useMemo<GridReveal | null>(() => (revealed ? { studentId: revealed, token: search.token } : null), [revealed, search.token]);
+  const onSort = useCallback(
+    (key: SummaryKey) => setParams((previous) => {
+      const next = new URLSearchParams(previous);
+      const value = sortParam(nextSort(parseSort(previous.get('sort')), key));
+      if (value === null) next.delete('sort');
+      else next.set('sort', value);
+      return next;
+    }, { replace: true }),
+    [setParams],
+  );
+  const summaryProps = useMemo<GridSummary>(() => ({ stats, sort: parseSort(sortKey), onSort, rules }), [stats, sortKey, onSort, rules]);
   const legend = useMemo(() => (data ? legendOf(data, columns, students) : { marks: [], labels: [] }), [data, columns, students]);
   const shows = useMemo(
     () => ({
@@ -118,6 +186,7 @@ export default function GradebookPage() {
       changed: columns.some((c) => c.lesson?.origin === 'CHANGE' && c.state !== 'ORPHANED'),
       outside: columns.some((c) => students.some((s) => cellScope(s, c) !== 'ok')),
       comments: Boolean(data?.entries.some((e) => e.comment)),
+      publicComments: Boolean(data?.entries.some((e) => e.comment && e.commentPublic)),
       controlPeriods: columns.some((c) => c.kind === 'CONTROL_PERIOD'),
     }),
     [columns, students, data, clock],
@@ -161,6 +230,11 @@ export default function GradebookPage() {
     return fromUrl >= 0 ? fromUrl : initialColumn(columns, clock);
   })();
 
+  const closeSearch = () => {
+    setSearch((previous) => ({ query: '', index: 0, token: previous.token + 1 }));
+    refocusGrid();
+  };
+
   const { write } = writer;
   const onWrite = useCallback(
     (request: GridWriteRequest) => {
@@ -183,6 +257,16 @@ export default function GradebookPage() {
       enabled: canEdit,
     },
     { keys: 'mod+shift+z', handler: () => (writer.canRedo ? void redo() : false), enabled: canEdit },
+    {
+      keys: 'mod+f',
+      handler: () => {
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      },
+      description: 'Знайти студента в журналі',
+      group: 'Журнал',
+      enabled: !narrow && Boolean(data),
+    },
   ]);
 
   // ── те, що вибрано в сітці ──
@@ -319,6 +403,21 @@ export default function GradebookPage() {
   const note = summary ? ROLE_NOTE[summary.role] : undefined;
   const writableSelection = Boolean(rect && activeColumn && activeRow && activeColumn.kind !== 'CONTROL_PERIOD');
   const range = <ControlPeriodRange spans={spans} value={span?.id ?? null} onChange={(id) => setParam('range', id)} />;
+  const view = narrow ? undefined : (
+    <GridViewBar
+      query={search.query}
+      onQueryChange={(query) => setSearch((previous) => ({ query, index: 0, token: previous.token + 1 }))}
+      matches={matches.length}
+      current={matchIndex}
+      onStep={(step) =>
+        setSearch((previous) => ({ ...previous, index: (matchIndex + step + matches.length) % matches.length, token: previous.token + 1 }))
+      }
+      onClose={closeSearch}
+      inputRef={searchRef}
+      density={density}
+      onDensityChange={setDensity}
+    />
+  );
   const editing = useMemo(
     () => ({
       pendingKeys: writer.pendingKeys,
@@ -403,9 +502,10 @@ export default function GradebookPage() {
                 more={more}
                 status={writer.pendingKeys.size > 0 ? 'Зберігаємо…' : null}
                 range={range}
+                view={view}
               />
             ) : (
-              <GradebookReadActions more={more} range={range} />
+              <GradebookReadActions more={more} range={range} view={view} />
             )}
             {writer.rejected ? <RejectedPanel gradebook={data} rejected={writer.rejected} onDismiss={writer.dismissRejected} /> : null}
             {narrow ? (
@@ -432,9 +532,13 @@ export default function GradebookPage() {
                 onSelectionChange={setSelection}
                 flash={live.flash}
                 remote={live.last}
+                summary={summaryProps}
+                density={density}
+                marked={marked}
+                reveal={reveal}
               />
             )}
-            <GradebookLegend legend={legend} shows={shows} />
+            <GradebookLegend legend={legend} shows={shows} highlights={narrow ? [] : highlights} />
           </div>
         )}
       </PageErrorScope>
