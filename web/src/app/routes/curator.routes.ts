@@ -1,5 +1,6 @@
 /**
- * «Моя група» куратора (ROADMAP C-01…C-03, лейн 1-5b): огляд групи, пропуски в годинах і довідки; правила порогів
+ * «Моя група» куратора (ROADMAP C-01…C-06, лейни 1-5b, 2-5b): огляд, студенти й ризики, картка студента, оцінки,
+ * пропуски в годинах і довідки; правила порогів
  * для адміністратора. Куратор — похідна роль (DEC-05): пункт меню видно, лише коли профіль має
  * `extensions.curatedGroups`. На телефоні — у «Ще», поки 2-1b не додасть перемикач «Мої журнали | Моя група».
  */
@@ -53,11 +54,41 @@ export const routes: readonly AppRoute[] = [
     page: () => import('@/pages/curator/CuratorAttendancePage'),
   },
   {
+    id: 'curator-students',
+    parent: 'curator-overview',
+    path: '/me/curator/:groupId/students',
+    title: 'Студенти групи',
+    description: 'Хто з групи в ризику і чому: двійки, «на», низький середній, пропуски.',
+    layout: 'teacher',
+    roles: TEACHER_ROLES,
+    page: () => import('@/pages/curator/CuratorStudentsPage'),
+  },
+  {
+    id: 'curator-student',
+    parent: 'curator-students',
+    path: '/me/curator/:groupId/students/:studentId',
+    title: 'Картка студента',
+    description: 'Причини ризику, пропуски, оцінки за дисциплінами, мітки й нотатки куратора.',
+    layout: 'teacher',
+    roles: TEACHER_ROLES,
+    page: () => import('@/pages/curator/CuratorStudentPage'),
+  },
+  {
+    id: 'curator-grades',
+    parent: 'curator-overview',
+    path: '/me/curator/:groupId/grades',
+    title: 'Оцінки групи',
+    description: 'Середні бали групи за всіма дисциплінами у шкалі кожного журналу й у пʼятибальній.',
+    layout: 'teacher',
+    roles: TEACHER_ROLES,
+    page: () => import('@/pages/curator/CuratorGradesPage'),
+  },
+  {
     id: 'admin-curator-rules',
     parent: 'admin',
     path: '/admin/curator-rules',
     title: 'Пороги пропусків',
-    description: 'Пороги годин без поважної причини для кураторів і параметри ризиків.',
+    description: 'Пороги годин без поважної причини для кураторів і правила ризиків з живим підрахунком.',
     layout: 'admin',
     roles: ADMIN_ROLES,
     page: () => import('@/pages/curator/CuratorRulesPage'),

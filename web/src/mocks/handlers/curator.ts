@@ -436,6 +436,33 @@ function validateRules(body: Partial<WireRulesUpdate>): FieldErrorDto[] {
   return errors;
 }
 
+// ───────────────────────── Для мок-API успішності й ризиків (curator-insight.ts, лейн 2-5b) ─────────────────────────
+
+/** Те, що мок успішності, ризиків і картки бере з цього модуля: доступ, семестр, години й рівні пропусків. */
+export const curatorMockKit = {
+  accessibleGroup,
+  semesterFrom,
+  semesterRef,
+  asOfIn,
+  wireGroup,
+  wireStudent,
+  isAdmin,
+  rules: () => rulesStore.get(),
+  thresholds,
+  /** Години пропусків кожного студента групи до `asOf`, години для рівня й рівень за поточними правилами. */
+  hoursByStudent(group: GroupDto, semester: SemesterDto, asOf: IsoDate) {
+    const perStudent = byStudent(resolvedAbsences(group, semester, asOf));
+    return (studentId: Uuid) => {
+      const items = perStudent.get(studentId) ?? [];
+      const measuredHours = measured(items);
+      return { hours: sum(items), measuredHours, level: levelOf(measuredHours) };
+    };
+  },
+  /** Рівень для чернетки правил (живий підрахунок адміністратора). */
+  levelFor: (measuredHours: number, warnHours: number, criticalHours: number): WireLevel =>
+    measuredHours >= criticalHours ? 'CRITICAL' : measuredHours >= warnHours ? 'WARN' : 'NONE',
+};
+
 // ───────────────────────── Обробники ─────────────────────────
 
 /** Профіль із `extensions.curatedGroups` для персоналу (§5.2); студентові — як є. */

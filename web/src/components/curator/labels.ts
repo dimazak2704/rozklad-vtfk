@@ -12,6 +12,11 @@ export const curatorPages = {
   home: '/me/curator',
   overview: (groupId: string) => `/me/curator/${encodeURIComponent(groupId)}`,
   attendance: (groupId: string) => `/me/curator/${encodeURIComponent(groupId)}/attendance`,
+  grades: (groupId: string) => `/me/curator/${encodeURIComponent(groupId)}/grades`,
+  students: (groupId: string) => `/me/curator/${encodeURIComponent(groupId)}/students`,
+  student: (groupId: string, studentId: string) => `/me/curator/${encodeURIComponent(groupId)}/students/${encodeURIComponent(studentId)}`,
+  /** Рядок студента в журналі дисципліни (`?student=` підсвічує рядок, 2-1b). */
+  journal: (gradebookId: string, studentId: string) => `/me/journal/${encodeURIComponent(gradebookId)}?student=${encodeURIComponent(studentId)}`,
 } as const;
 
 export const EXCUSE_KIND_LABEL: Readonly<Record<ExcuseKind, string>> = {

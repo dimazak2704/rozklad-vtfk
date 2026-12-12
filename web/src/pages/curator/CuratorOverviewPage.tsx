@@ -6,6 +6,7 @@ import { usePublicMeta } from '@/api/meta';
 import { AttendanceHeatmap } from '@/components/curator/AttendanceHeatmap';
 import { curatorPages, hoursShort, levelWord, scopeWords } from '@/components/curator/labels';
 import { OverviewFacts } from '@/components/curator/OverviewFacts';
+import { CuratorTabs } from '@/components/curator/CuratorTabs';
 import { useCuratorDialogs } from '@/components/curator/useCuratorDialogs';
 import { Button, EmptyState, ErrorState, LoadingRegion, PageErrorScope, PageHeader, Section, Skeleton } from '@/components/ui';
 import { cn } from '@/lib/cn';
@@ -40,6 +41,7 @@ export default function CuratorOverviewPage() {
           ) : undefined
         }
       />
+      {groupId ? <CuratorTabs groupId={groupId} /> : null}
       <PageErrorScope queries={[meta, overview]}>
         {meta.isError || overview.isError ? null : loading ? (
           <OverviewSkeleton />
