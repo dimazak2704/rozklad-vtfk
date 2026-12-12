@@ -95,8 +95,9 @@ scripts/dev-stack.sh up                 # інфраструктура, збір
 scripts/dev-stack.sh seed                # реальні дані коледжу через API (~3 хв)
 ```
 
-Стенд працює без бота, як курсова: листи потрапляють у Mailpit (http://127.0.0.1:8025). З ботом (диплом):
-`scripts/dev-stack.sh up --telegram` і `TELEGRAM_BOT_TOKEN` у `.env`.
+Курсовий стенд працює без бота: листи потрапляють у Mailpit (http://127.0.0.1:8025). З ботом:
+`scripts/dev-stack.sh up --telegram` і `TELEGRAM_BOT_TOKEN` у `.env`. Дипломний стенд запускає бота сам, якщо в `.env`
+є `TELEGRAM_CHAT_ALLOWLIST`; без бота — `up --no-telegram`.
 
 | Що | Адреса |
 |---|---|

@@ -16,7 +16,7 @@ PC (Windows 11 + Git Bash + Docker Desktop); the server setup is in `docs/DEPLOY
 | core | 8081 | heap 512 MB, limit 900 MB | domain, SSE `/api/events/stream`, Swagger `/swagger-ui.html` |
 | scheduler | 8082 | 512 / 900 MB | Timefold |
 | importer | 8083 | 384 / 900 MB | parsers (Apache POI, PDFBox), AI with `ANTHROPIC_API_KEY` |
-| notification | 8084 | 384 / 900 MB | e-mail (to Mailpit), documents (LibreOffice), Telegram bot only with `--telegram` |
+| notification | 8084 | 384 / 900 MB | e-mail (to Mailpit), documents (LibreOffice), Telegram bot (coursework: only with `--telegram`; diploma: unless `--no-telegram`) |
 | gateway | **8080** | 256 / 512 MB | the only entry point for clients: `http://localhost:8080/api/...` |
 | web | 8088 | — | nginx with the SPA, `/api` → gateway, `/auth` → auth; every sign-in goes through it (also from `npm run dev` on 5180) |
 
@@ -44,7 +44,7 @@ can be changed with `CORE_HEAP`, `CORE_MEM_LIMIT`, … in the shell or `.env`. T
 
 ```bash
 scripts/dev-stack.sh up                 # infra + build jars and images + 6 services + web, waits until healthy
-scripts/dev-stack.sh up --telegram      # the same with the Telegram bot (the diploma); default: off, as in the coursework
+scripts/dev-stack.sh up --telegram      # the same with the Telegram bot (coursework default: off; diploma: on, see below)
 scripts/dev-stack.sh up --no-build      # start from the images already built
 scripts/dev-stack.sh up --no-web        # without the nginx SPA on :8088 (then nobody can sign in)
 scripts/dev-stack.sh up --google-mock   # automated tests only: a fake Google (mock-oauth2-server, :8090)
@@ -65,12 +65,14 @@ scripts/dev-stack.sh seed-diploma       # synthetic diploma demo data (scripts/s
 
 A fresh demo database: `reset-data --yes`, `up --no-build`, `seed` (a living one: §5, «A living stand»).
 
-**Telegram.** Off by default, as in the coursework: `up` adds `infra/docker-compose.no-telegram.yml`
+**Telegram.** The coursework stand runs without the bot by default: `up` adds `infra/docker-compose.no-telegram.yml`
 (`TELEGRAM_ENABLED=false` and an empty token for notification and core), notifications go by e-mail to Mailpit
-(http://127.0.0.1:8025) and to the cabinet, and the web app hides the bot. `up --telegram` (or `TELEGRAM=on`) sets
-`TELEGRAM_ENABLED=true` and starts the bot with the token from `.env` (the diploma). One bot token can be polled by one
-process only: stop any other copy (server, IDE run) first. `--no-telegram` is still accepted and changes nothing. To
-switch the running stack later: `scripts/dev-stack.sh up --no-build [--telegram]`.
+(http://127.0.0.1:8025) and to the cabinet, and the web app hides the bot. The diploma stand (any project other than
+`rozklad`) runs the bot by default when `.env` sets `TELEGRAM_CHAT_ALLOWLIST`, and never without it (§«Diploma stand»).
+`up --telegram` / `up --no-telegram` (or `TELEGRAM=on` / `TELEGRAM=off`) override the default; with the bot on, `up`
+sets `TELEGRAM_ENABLED=true` and starts the bot with the token from `.env`. One bot token can be polled by one process
+only: stop any other copy (server, IDE run) first, or start this stand with `--no-telegram`. To switch the running
+stack later: `scripts/dev-stack.sh up --no-build [--telegram|--no-telegram]`.
 
 **Stand time («машина часу»).** `up --time 2026-11-20T10:00` starts core, importer and notification as if it
 were Friday 20.11.2026 10:00 in Kyiv, and the time ticks on from there: the site shows the second pair as
@@ -173,8 +175,9 @@ Docker has it now). Guards in the script:
 * `reset-data` and `reset-auth` print the project first.
 * Notification enforces `TELEGRAM_CHAT_ALLOWLIST` (diploma ROADMAP §5.6): queued messages to any other chat fail
   without a retry, and the bot neither replies nor converses there. `up` starts a project other than `rozklad`
-  without Telegram (as with `--no-telegram`, and it says why) whenever `.env` leaves the allowlist empty. `config`
-  prints whether Telegram can start.
+  with Telegram by default when `.env` sets the allowlist (`--no-telegram` or `TELEGRAM=off` turns it off), and
+  without Telegram (as with `--no-telegram`, and it says why) whenever `.env` leaves it empty. `config` prints which
+  applies.
 
 Switching stands:
 

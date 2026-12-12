@@ -22,6 +22,7 @@ EOF
 cat >"$sandbox/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "docker $*" >>"$STUB_LOG"
+[[ $1 == compose ]] && echo "env TELEGRAM_ENABLED=${TELEGRAM_ENABLED-}" >>"$STUB_LOG"
 case $1 in
   ps) [[ $* == *com.docker.compose.project* && $* == *--format* ]] && printf '%b' "${STUB_RUNNING_PROJECTS:-}"; exit 0 ;;
   compose) exit "${STUB_COMPOSE_EXIT:-0}" ;;
@@ -39,7 +40,7 @@ run() {
   local -a vars=()
   while [[ $1 == *=* ]]; do vars+=("$1"); shift; done
   : >"$STUB_LOG"
-  out=$(cd "$sandbox/repo" && env -u ROZKLAD_PROJECT -u ROZKLAD_IMAGE_TAG -u ROZKLAD_SUBNET -u ROZKLAD_IP_RANGE \
+  out=$(cd "$sandbox/repo" && env -u ROZKLAD_PROJECT -u TELEGRAM -u ROZKLAD_IMAGE_TAG -u ROZKLAD_SUBNET -u ROZKLAD_IP_RANGE \
     -u ROZKLAD_GATEWAY -u ROZKLAD_WEB_IP -u ROZKLAD_GATEWAY_HOST_PORT -u API_URL PATH="$sandbox/bin:$PATH" "${vars[@]}" bash scripts/dev-stack.sh "$@" 2>&1)
   code=$?
 }
@@ -121,6 +122,41 @@ run STUB_BRANCH=diploma STUB_RUNNING_PROJECTS='rozklad-diploma\nkness\nrozkladx\
 check "own and unrelated projects do not block up" 99 ""
 grep -q -- '^docker compose -p rozklad-diploma --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.no-telegram.yml --profile infra up -d' \
   "$STUB_LOG" || { echo "FAIL up did not start the infrastructure of rozklad-diploma"; failures=$((failures + 1)); }
+
+# Telegram defaults: the diploma stand with an allowlist runs the bot, flags override, the coursework stand does not
+no_telegram_file() { grep -q -- '-f infra/docker-compose.no-telegram.yml' "$STUB_LOG"; }
+check_telegram() { # check_telegram <name> on|off
+  local enabled=false file=present ok=1
+  [[ $2 == on ]] && enabled=true
+  no_telegram_file || file=absent
+  [[ $2 == on && $file == present ]] && ok=0
+  [[ $2 == off && $file == absent ]] && ok=0
+  grep -q "^env TELEGRAM_ENABLED=$enabled\$" "$STUB_LOG" || ok=0
+  if ((!ok)); then
+    echo "FAIL $1: expected telegram $2"
+    failures=$((failures + 1))
+  else
+    echo "ok   $1"
+  fi
+}
+check_telegram "diploma stand without an allowlist runs without the bot" off
+diploma_env
+echo 'TELEGRAM_CHAT_ALLOWLIST=-100' >>"$sandbox/repo/.env"
+run STUB_BRANCH=diploma STUB_COMPOSE_EXIT=99 up --no-build
+check_telegram "diploma stand with an allowlist runs the bot by default" on
+run STUB_BRANCH=diploma STUB_COMPOSE_EXIT=99 up --no-build --no-telegram
+check_telegram "--no-telegram switches the diploma bot off" off
+run STUB_BRANCH=diploma TELEGRAM=off STUB_COMPOSE_EXIT=99 up --no-build
+check_telegram "TELEGRAM=off switches the diploma bot off" off
+run STUB_BRANCH=diploma STUB_COMPOSE_EXIT=99 config
+check "config shows the diploma bot default" 0 "on unless up --no-telegram or TELEGRAM=off"
+run STUB_BRANCH=develop ROZKLAD_PROJECT=rozklad ROZKLAD_IMAGE_TAG=dev ROZKLAD_SUBNET=172.29.0.0/16 \
+  ROZKLAD_IP_RANGE=172.29.1.0/24 ROZKLAD_GATEWAY=172.29.0.1 ROZKLAD_WEB_IP=172.29.2.2 STUB_COMPOSE_EXIT=99 up --no-build
+check_telegram "coursework stand runs without the bot by default" off
+run STUB_BRANCH=develop ROZKLAD_PROJECT=rozklad ROZKLAD_IMAGE_TAG=dev ROZKLAD_SUBNET=172.29.0.0/16 \
+  ROZKLAD_IP_RANGE=172.29.1.0/24 ROZKLAD_GATEWAY=172.29.0.1 ROZKLAD_WEB_IP=172.29.2.2 STUB_COMPOSE_EXIT=99 up --no-build --telegram
+check_telegram "--telegram switches the coursework bot on" on
+diploma_env
 
 mkdir -p "$sandbox/repo/scripts/seed_diploma"
 printf 'import os, sys\nprint("runner", *sys.argv[1:], os.environ.get("API_URL"))\n' \

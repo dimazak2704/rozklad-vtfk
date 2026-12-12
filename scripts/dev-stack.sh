@@ -2,7 +2,7 @@
 # Local stack of «Розклад ВТФК» in Docker: infrastructure, the Java services, the sign-in service auth and
 # the web container (nginx: SPA, /api, /auth) (docs/RUNNING.md).
 #
-#   scripts/dev-stack.sh up [--telegram] [--no-build] [--no-web] [--google-mock] [--time 2026-11-20T10:00]
+#   scripts/dev-stack.sh up [--telegram|--no-telegram] [--no-build] [--no-web] [--google-mock] [--time 2026-11-20T10:00]
 #                           [--lan[=192.168.1.20]] [--real-mail]
 #                                  build jars and images, start everything detached, wait until healthy;
 #                                  --time starts core, importer and notification at that Kyiv date-time ("stand
@@ -34,11 +34,12 @@
 # checkout sets rozklad-diploma with its own image tag and subnet in .env (docs/RUNNING.md «Diploma stand»).
 # Only one stand runs at a time: `up` refuses while another rozklad* project has running containers.
 #
-# Telegram: off by default, as in the coursework (letters land in Mailpit, http://127.0.0.1:8025). --telegram
-# (or TELEGRAM=on) switches the bot on (TELEGRAM_ENABLED=true) and polls the bot of TELEGRAM_BOT_TOKEN from .env;
-# one token can be polled by one process only. --no-telegram is still accepted and changes nothing.
-# A stand other than the coursework one starts Telegram only when .env sets TELEGRAM_CHAT_ALLOWLIST, which
-# notification enforces (diploma ROADMAP §5.6): see telegram_block_reason.
+# Telegram: the coursework stand runs without the bot by default (letters land in Mailpit, http://127.0.0.1:8025).
+# Another stand (the diploma one) runs it by default when .env sets TELEGRAM_CHAT_ALLOWLIST, which notification
+# enforces (diploma ROADMAP §5.6), and never without it: see telegram_default and telegram_block_reason.
+# --telegram / --no-telegram (or TELEGRAM=on/off) override the default. With the bot on, notification polls the
+# bot of TELEGRAM_BOT_TOKEN from .env (TELEGRAM_ENABLED=true); one token can be polled by one process only, so use
+# --no-telegram when another copy runs the bot.
 #
 # Ports: ROZKLAD_GATEWAY_HOST_PORT (shell, else .env, else 8080) is the host port of the gateway, for a machine
 # where 8080 is taken; the script's own checks and seeds use it.
@@ -312,7 +313,7 @@ stop_google_mock() {
 }
 
 cmd_up() {
-  local build=1 web=1 telegram=${TELEGRAM:-off} google_mock=0 time_flag=0 stand_time="" lan=0 lan_ip="" real_mail=0
+  local build=1 web=1 telegram=${TELEGRAM:-$(telegram_default)} google_mock=0 time_flag=0 stand_time="" lan=0 lan_ip="" real_mail=0
   while (($#)); do
     case $1 in
       --google-mock) google_mock=1 ;;
@@ -557,10 +558,22 @@ telegram_block_reason() {
   fi
 }
 
+# Telegram of `up` without --telegram/--no-telegram and TELEGRAM: off on the coursework stand (develop's default),
+# on for another stand that may start the bot (the diploma stand with TELEGRAM_CHAT_ALLOWLIST in .env).
+telegram_default() {
+  if [[ $project != "$coursework_project" && -z $(telegram_block_reason) ]]; then echo on; else echo off; fi
+}
+
 telegram_status() {
   local blocked
   blocked=$(telegram_block_reason)
-  if [[ -n $blocked ]]; then echo "always off ($blocked)"; else echo "off unless up --telegram or TELEGRAM=on"; fi
+  if [[ -n $blocked ]]; then
+    echo "always off ($blocked)"
+  elif [[ $(telegram_default) == on ]]; then
+    echo "on unless up --no-telegram or TELEGRAM=off"
+  else
+    echo "off unless up --telegram or TELEGRAM=on"
+  fi
 }
 
 cmd_config() {

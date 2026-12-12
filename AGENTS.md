@@ -16,7 +16,7 @@ mvn -pl services/core -am verify              # one service with its dependencie
 mvn -pl services/core verify -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test='SomeIT#method'
 mvn verify                                    # everything (Testcontainers: Docker must run)
 cd web && npm run lint && npm test && npm run build && npm run e2e
-scripts/dev-stack.sh up [--telegram] [--no-build]  # the whole stack in Docker (bot off unless --telegram); status | logs <svc> | down [--all]
+scripts/dev-stack.sh up [--telegram|--no-telegram] [--no-build]  # the whole stack in Docker (coursework: bot off unless --telegram; diploma with TELEGRAM_CHAT_ALLOWLIST: on unless --no-telegram); status | logs <svc> | down [--all]
 ```
 
 On Windows use `http://127.0.0.1:8080` for the gateway: `localhost` may resolve to `::1`, where WSL can hold the port.
