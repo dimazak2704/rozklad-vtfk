@@ -12,8 +12,10 @@ labels and curator notes of group members; wave 1f: the pair topic PUT with the 
 only, pinning counted for gradebooks with grades); lane 1-1a: calendar periods of the control period (КП) kind, the
 gradebook sync that makes «КП<n>» columns for the groups of the period's courses, the read's ``controlPeriods`` and
 ``derived`` (a half-up mean of the period's pair grades, or the hand-set value) and the computation GET/PUT with its
-``version``, ``baseVersion`` and reason rules; lane 3-1a (``fake_finals``): the finals, the close and the retake.
-Every write is recorded in ``writes`` so a test can assert that a
+``version``, ``baseVersion`` and reason rules; lane 3-1a (``fake_finals``): the finals, the close and the retake;
+lane 3-8a: the Classroom settings' provider and, for the demo teachers
+``TEACHER`` (curator of 4КІ1) and ``TEACHER2`` (owner of every 4КІ1 gradebook here), «Мої класи» with an idempotent
+create. Every write is recorded in ``writes`` so a test can assert that a
 second run writes nothing.
 """
 from __future__ import annotations
@@ -43,6 +45,9 @@ ASSIST_PURPOSES = ("STUDENT_LIST_LAYOUT", "PROGRAM_TOPICS", "SHEETS_COLUMN_ALIGN
 DISCIPLINES = (("СТП", "PRACTICE", False), ("НДКС", "LECTURE", False), ("Ін. мова", "PRACTICE", True))
 ASSIST_DEFAULT_ON = {"STUDENT_LIST_LAYOUT", "PROGRAM_TOPICS", "SHEETS_COLUMN_ALIGN", "REPORT_INTENT"}
 CONTROL_PERIOD_KIND = "a1000000-0000-4000-8000-000000000016"
+# lane 3-8a: the demo teachers; TEACHER2 owns the 4КІ1 gradebooks, TEACHER is the group's curator (reads only)
+TEACHER_ACCOUNTS = ("TEACHER", "TEACHER2")
+CLASSROOM_OWNER = "TEACHER2"
 
 
 def _id() -> str:
@@ -136,9 +141,14 @@ class FakeCore(FakeFinals, FakeTopics):
         self.journal_labels: dict[str, dict] = {}
         self.group_labels: dict[str, dict] = {}
         self.notes: dict[str, dict] = {}
+        # lane 3-8a: the provider of the Classroom settings and the demo classes by gradebook id
+        self.classroom_provider = "FAKE"
+        self.classroom_links: dict[str, dict] = {}
 
     # ------------------------------------------------------------------ the client interface
-    def account(self, key: str) -> "AccountClient":
+    def account(self, key: str) -> "AccountClient | TeacherClient":
+        if key in TEACHER_ACCOUNTS:
+            return TeacherClient(self, key)
         return AccountClient(self, STUDENT_ACCOUNTS[key])
 
     def get(self, path: str):
@@ -224,6 +234,8 @@ class FakeCore(FakeFinals, FakeTopics):
             (("POST", f"/api/me/curator/groups/{uid}/students/{uid}/notes"), self._create_note),
             (("GET", "/api/admin/rating/coefficients"), self._coefficients),
             (("PUT", "/api/admin/rating/coefficients"), self._update_coefficients),
+            (("GET", "/api/admin/classroom/settings"),
+             lambda query, body: {"provider": self.classroom_provider, "version": 0}),
             *self._topic_routes(uid),
             *self._finals_routes(uid),
         )
@@ -863,3 +875,39 @@ class AccountClient:
         if path != "/api/me":
             raise ApiError("GET", path, 403, '{"status":403}')
         return self.core.me(self.account_id)
+
+
+class TeacherClient:
+    """A demo teacher (lane 3-8a): only «Мої класи» and its create, the way core answers them on the fake provider."""
+
+    def __init__(self, core: FakeCore, key: str):
+        self.core = core
+        self.key = key
+
+    def _rows(self) -> list[dict]:
+        group = self.core.groups["4КІ1"]
+        return [{"gradebookId": gid, "group": {"id": group["id"], "code": group["code"]},
+                 "role": "OWNER" if self.key == CLASSROOM_OWNER else "CURATOR",
+                 "canManage": self.key == CLASSROOM_OWNER, "link": copy.deepcopy(self.core.classroom_links.get(gid))}
+                for gid, gradebook in self.core.gradebooks.items() if gradebook["groupId"] == group["id"]]
+
+    def get(self, path: str):
+        if urlsplit(path).path != "/api/me/classroom":
+            raise ApiError("GET", path, 403, '{"status":403}')
+        return {"provider": self.core.classroom_provider, "demo": True, "rows": self._rows()}
+
+    def post(self, path: str, body=None):
+        if path != "/api/me/classroom/create" or self.key != CLASSROOM_OWNER:
+            raise ApiError("POST", path, 403, '{"status":403}')
+        self.core.writes.append(("POST", path))
+        results = []
+        for gid in body["gradebookIds"]:
+            if gid in self.core.classroom_links:
+                results.append({"gradebookId": gid, "status": "ALREADY_LINKED"})
+                continue
+            self.core.classroom_links[gid] = {"courseId": str(100000000000 + len(self.core.classroom_links)),
+                                              "demo": True}
+            results.append({"gradebookId": gid, "status": "CREATED"})
+        count = {status: sum(r["status"] == status for r in results) for status in ("CREATED", "ALREADY_LINKED")}
+        return {"created": count["CREATED"], "linked": 0, "alreadyLinked": count["ALREADY_LINKED"], "failed": 0,
+                "results": results}
