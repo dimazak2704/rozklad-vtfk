@@ -1,0 +1,7 @@
+# Security matrix rows of lane 3-5a «Sheets migration backend» (A-01; ROADMAP §5.3, checked by SecurityMatrixIT).
+# Cells: 401 | 403 | pass (the security chain lets the request through; ownership is checked by the service).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+POST,/api/me/journal/gradebooks/{id}/migration/apply,401,403,pass,pass,403,403
+GET,/api/me/journal/gradebooks/{id}/migration/imports,401,403,pass,pass,403,403
+POST,/api/me/journal/gradebooks/{id}/migration/imports/{importId}/undo,401,403,pass,pass,403,403
+POST,/api/me/journal/gradebooks/{id}/migration/preview,401,403,pass,pass,403,403
