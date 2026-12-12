@@ -84,7 +84,7 @@ export function ClassroomBoard({ overview, journalHref, manage, exportGroup = nu
           </h2>
           {overview.provider === 'FAKE' ? <p className="text-caption font-[550] text-change">{DEMO_NOTE}</p> : null}
         </div>
-        {exportGroup || (group && overview.sendAvailable) ? (
+        {exportGroup || (group && overview.canSend) ? (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
             {exportGroup ? (
               <div className="flex flex-col gap-1.5">
@@ -92,7 +92,7 @@ export function ClassroomBoard({ overview, journalHref, manage, exportGroup = nu
                 <DownloadMenu formats={EXPORT_FORMATS} busy={busyFormat} onDownload={(format) => void download(format)} />
               </div>
             ) : null}
-            {group && overview.sendAvailable ? (
+            {group && overview.canSend ? (
               <Button
                 variant="ghost"
                 className="self-end"
@@ -123,7 +123,7 @@ export function ClassroomBoard({ overview, journalHref, manage, exportGroup = nu
         onOpenChange={(open) => (!open ? setUnlinkRow(null) : undefined)}
         tone="danger"
         title="Відвʼязати клас від журналу?"
-        objectName={unlinkRow?.link?.courseName}
+        objectName={unlinkRow?.link?.name}
         description="Клас лишиться в Google Classroom разом з учасниками й завданнями, журнал лише перестане показувати його код. Привʼязати його знову можна будь-коли."
         confirmLabel="Відвʼязати"
         onConfirm={async () => {

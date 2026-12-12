@@ -25,11 +25,11 @@ describe('мок Google Classroom', () => {
     const { status, body } = await call<ClassroomOverviewDto>('/me/classroom');
     expect(status).toBe(200);
     expect(body.provider).toBe('FAKE');
-    expect(body.sendAvailable).toBe(false);
+    expect(body.canSend).toBe(false);
     expect(body.rows.length).toBeGreaterThan(1);
     expect(body.rows.every((r) => r.canManage && r.role === 'OWNER')).toBe(true);
     expect(body.rows.filter((r) => r.link).length).toBe(1);
-    expect(body.rows[0]?.proposedName).toMatch(/ · \S+ · 2026\/27$/);
+    expect(body.rows[0]?.plannedName).toMatch(/ · \S+ · 2026\/27$/);
   });
 
   it('створення: другий раз нічого не створює, коди 7 символів', async () => {
@@ -139,10 +139,11 @@ describe('мок Google Classroom', () => {
     const groupId = groupNamed('4КІ1').id;
     expect((await post('/me/classroom/send', { groupId })).body).toEqual({
       capability: false,
+      codes: 0,
       chats: 0,
     });
     setMockClassroomSend(true);
-    expect((await post('/me/classroom/send', { groupId })).body).toEqual({
+    expect((await post('/me/classroom/send', { groupId })).body).toMatchObject({
       capability: true,
       chats: 3,
     });
@@ -190,6 +191,6 @@ describe('мок Google Classroom', () => {
       ).status,
     ).toBe(422);
     const overview = await call<ClassroomOverviewDto>('/me/classroom');
-    expect(overview.body.rows[0]?.proposedName).toMatch(/^\S+ — /);
+    expect(overview.body.rows[0]?.plannedName).toMatch(/^\S+ — /);
   });
 });

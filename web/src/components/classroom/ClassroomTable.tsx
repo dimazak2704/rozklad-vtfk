@@ -73,12 +73,12 @@ function CourseCell({ row }: { row: ClassroomRowDto }) {
           rel="noopener noreferrer"
           className="text-ui font-medium text-pretty break-words text-primary underline decoration-[var(--border-color-control)] underline-offset-[3px] hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         >
-          {link.courseName}
+          {link.name}
           <ExternalLink aria-hidden="true" className="ms-1.5 inline size-3.5 -translate-y-px align-baseline text-muted" />
           <span className="sr-only">(нова вкладка)</span>
         </a>
       ) : (
-        <span className="text-ui font-medium text-pretty break-words text-primary">{link.courseName}</span>
+        <span className="text-ui font-medium text-pretty break-words text-primary">{link.name}</span>
       )}
       {curator ? <span className="text-caption text-secondary">{curator}</span> : null}
     </span>
@@ -149,7 +149,7 @@ export function ClassroomTable({ rows, caption, showGroup, journalHref, onLink, 
                 {showGroup ? <td className="py-3 pe-4 font-semibold text-primary figures">{row.group.code}</td> : null}
                 <th scope="row" className="py-3 pe-4 text-start font-normal">
                   <span className="flex items-baseline gap-2">
-                    <span aria-hidden="true" className="size-2 shrink-0 translate-y-[-1px] rounded-full bg-[var(--line-dot)]" {...lineAttr(row.discipline)} />
+                    <span aria-hidden="true" className="size-2 shrink-0 translate-y-[-1px] rounded-full bg-[var(--line-dot)]" {...lineAttr({ ...row.discipline, color: null })} />
                     <span className="text-pretty text-primary">{row.discipline.name}</span>
                   </span>
                 </th>
@@ -195,7 +195,7 @@ export function ClassroomTable({ rows, caption, showGroup, journalHref, onLink, 
               <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <span className="flex items-baseline gap-2">
-                    <span aria-hidden="true" className="size-2 shrink-0 translate-y-[-1px] rounded-full bg-[var(--line-dot)]" {...lineAttr(row.discipline)} />
+                    <span aria-hidden="true" className="size-2 shrink-0 translate-y-[-1px] rounded-full bg-[var(--line-dot)]" {...lineAttr({ ...row.discipline, color: null })} />
                     <span className="text-cell text-pretty text-primary">{row.discipline.name}</span>
                   </span>
                   <span className="text-caption text-secondary">

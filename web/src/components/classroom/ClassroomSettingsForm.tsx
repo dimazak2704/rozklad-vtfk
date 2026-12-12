@@ -43,7 +43,7 @@ const defaults = (settings: ClassroomSettingsDto): FormValues => ({
   nameTemplate: settings.nameTemplate,
   sectionTemplate: settings.sectionTemplate,
   addCurator: settings.addCurator,
-  provider: settings.provider ?? SERVER,
+  provider: settings.providerOverride ?? SERVER,
 });
 
 const request = (values: FormValues, version: number): ClassroomSettingsRequest => ({
@@ -157,10 +157,10 @@ export function ClassroomSettingsForm({ settings }: { settings: ClassroomSetting
                 options={[
                   {
                     value: SERVER,
-                    label: `Як налаштовано на сервері (зараз: ${PROVIDER_LABEL[settings.effectiveProvider]})`,
+                    label: `Як налаштовано на сервері (зараз: ${PROVIDER_LABEL[settings.configuredProvider]})`,
                   },
                   ...PROVIDERS.map((provider) => {
-                    const ready = settings.availableProviders.includes(provider);
+                    const ready = settings.providers.some((p) => p.provider === provider && p.ready);
                     return {
                       value: provider,
                       label: PROVIDER_LABEL[provider],

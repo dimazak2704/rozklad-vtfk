@@ -43,7 +43,7 @@ export const COURSE_STATE_KIND: Readonly<Record<ClassroomCourseState, StatusKind
 export const NO_CLASS_LABEL = 'Класу ще немає';
 
 /** Що сталося з куратором; `null` — нема що казати (вимкнено чи куратор сам власник). */
-export function curatorLine(state: ClassroomCuratorState): string | null {
+export function curatorLine(state: ClassroomCuratorState | null): string | null {
   switch (state) {
     case 'ADDED':
       return 'Куратора додано співвикладачем.';
@@ -52,6 +52,7 @@ export function curatorLine(state: ClassroomCuratorState): string | null {
     case 'FAILED':
       return 'Куратора не вдалося додати співвикладачем.';
     case 'SKIPPED':
+    case null:
       return null;
   }
 }
@@ -96,9 +97,12 @@ export function createLabel(count: number): string {
   return count === 1 ? 'Створити клас' : `Створити ${count}\u00a0${plural(count, CLASS_ACC)}`;
 }
 
-/** Викладачі журналу одним рядком. */
-export function teachersLine(row: Pick<ClassroomRowDto, 'teachers'>): string {
-  return row.teachers.length === 0 ? '—' : row.teachers.map((t) => t.shortName).join(', ');
+/**
+ * Викладач класу одним рядком: власник привʼязаного класу. Рядок без класу показує «—»: ядро не читає власників
+ * непривʼязаних журналів (зайвий запит заради однієї колонки).
+ */
+export function teachersLine(row: Pick<ClassroomRowDto, 'link'>): string {
+  return row.link?.teacher?.shortName ?? '—';
 }
 
 // ───────────────────────── Шаблон назви ─────────────────────────
@@ -180,7 +184,7 @@ export interface RunRow {
 export function startRun(rows: readonly ClassroomRowDto[]): RunRow[] {
   return rows.map((row) => ({
     gradebookId: row.gradebookId,
-    name: row.proposedName,
+    name: row.plannedName,
     status: 'waiting',
     code: null,
     message: null,
@@ -205,7 +209,7 @@ export function fromResult(row: RunRow, result: ClassroomCreateResultDto | undef
         ...row,
         status: 'created',
         code: result.link?.enrollmentCode ?? null,
-        name: result.link?.courseName ?? row.name,
+        name: result.link?.name ?? row.name,
         message: null,
       };
     case 'LINKED_EXISTING':
@@ -214,7 +218,7 @@ export function fromResult(row: RunRow, result: ClassroomCreateResultDto | undef
         ...row,
         status: 'existing',
         code: result.link?.enrollmentCode ?? null,
-        name: result.link?.courseName ?? row.name,
+        name: result.link?.name ?? row.name,
         message: null,
       };
     case 'FAILED':

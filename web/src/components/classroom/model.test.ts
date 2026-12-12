@@ -20,12 +20,15 @@ import {
 
 const link = {
   courseId: '1',
-  courseName: 'X',
+  name: 'X',
   enrollmentCode: 'abc1def',
   alternateLink: null,
   state: 'ACTIVE',
   curatorState: 'SKIPPED',
   provider: 'FAKE',
+  demo: true,
+  createdBySystem: true,
+  teacher: null,
   createdAt: '2026-09-01T00:00:00Z',
   createdBy: 'k',
   version: 0,
@@ -34,17 +37,15 @@ const link = {
 function row(id: string, linked: boolean, canManage = true): ClassroomRowDto {
   return {
     gradebookId: id,
-    group: { id: 'g', code: '4КІ1', course: 4 },
+    group: { id: 'g', code: '4КІ1' },
     discipline: {
       id: `d${id}`,
       shortName: id,
       name: `Дисципліна ${id}`,
-      color: null,
     },
-    teachers: [],
     role: canManage ? 'OWNER' : 'VIEWER',
     canManage,
-    proposedName: `Дисципліна ${id} · 4КІ1 · 2026/27`,
+    plannedName: `Дисципліна ${id} · 4КІ1 · 2026/27`,
     link: linked ? { ...link } : null,
   };
 }

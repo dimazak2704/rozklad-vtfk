@@ -17,7 +17,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
-import type { DisciplineRef, GradebookRole, GroupRef, IsoInstant, Nullable, SemesterRef, TeacherRef, Uuid } from './types';
+import type { IsoInstant, Nullable, Uuid } from './types';
 
 /** Стан класу, як його повідомляє Google (`Course.courseState`); `UNKNOWN` — значення, якого клієнт не знає. */
 export type ClassroomCourseState = 'ACTIVE' | 'ARCHIVED' | 'PROVISIONED' | 'DECLINED' | 'SUSPENDED' | 'UNKNOWN';
@@ -26,45 +26,77 @@ export type ClassroomCuratorState = 'ADDED' | 'INVITED' | 'SKIPPED' | 'FAILED';
 /** Хто говорить з Google: демо в памʼяті, сервісний акаунт Workspace, власний доступ викладача (3-8c). */
 export type ClassroomProvider = 'FAKE' | 'DOMAIN' | 'TEACHER';
 
-/** Клас, привʼязаний до журналу. */
+/** Викладач-власник класу (той, від чийого імені його створено). */
+export interface ClassroomTeacherDto {
+  id: Uuid;
+  shortName: string;
+}
+
+/** Клас, привʼязаний до журналу (`ClassroomDtos.LinkDto` ядра). */
 export interface ClassroomLinkDto {
   courseId: string;
-  courseName: string;
+  name: string;
   /** `null`, поки Google не дав коду (клас ще не активний). */
   enrollmentCode: Nullable<string>;
   alternateLink: Nullable<string>;
   state: ClassroomCourseState;
-  curatorState: ClassroomCuratorState;
   provider: ClassroomProvider;
+  /** Клас демо-провайдера («демо-Classroom»). */
+  demo: boolean;
+  /** Клас створила система (має псевдонім), а не привʼязав викладач. */
+  createdBySystem: boolean;
+  /** `null` для привʼязаного наявного класу: куратора система не додавала. */
+  curatorState: Nullable<ClassroomCuratorState>;
+  teacher: Nullable<ClassroomTeacherDto>;
   createdAt: IsoInstant;
   createdBy: string;
   /** Для `If-Match` при відвʼязуванні. */
   version: number;
 }
 
+/** Моє відношення до журналу: класом керує лише власник, решта читає. */
+export type ClassroomRowRole = 'OWNER' | 'CURATOR' | 'VIEWER' | 'ADMIN';
+
+export interface ClassroomGroupDto {
+  id: Uuid;
+  code: string;
+}
+
+export interface ClassroomDisciplineDto {
+  id: Uuid;
+  name: string;
+  shortName: string;
+}
+
 /** Рядок сторінки «Класруми»: журнал і його клас (або `null`). */
 export interface ClassroomRowDto {
   gradebookId: Uuid;
-  group: GroupRef;
-  discipline: DisciplineRef;
-  /** Власники журналу, за абеткою. */
-  teachers: TeacherRef[];
+  group: ClassroomGroupDto;
+  discipline: ClassroomDisciplineDto;
   /** Моя роль у журналі. */
-  role: GradebookRole;
+  role: ClassroomRowRole;
   /** Чи можу я створити, привʼязати чи відвʼязати клас (лише власник журналу). */
   canManage: boolean;
   /** Назва, яку отримає новий клас за шаблоном коледжу. */
-  proposedName: string;
+  plannedName: string;
   link: Nullable<ClassroomLinkDto>;
 }
 
+export interface ClassroomSemesterDto {
+  id: Uuid;
+  name: string;
+  /** Навчальний рік, напр. `2026/2027`. */
+  years: Nullable<string>;
+}
+
 export interface ClassroomOverviewDto {
-  semester: SemesterRef;
-  /** Група, коли сторінка показує журнали групи. */
-  group: Nullable<GroupRef>;
+  semester: ClassroomSemesterDto;
   provider: ClassroomProvider;
+  demo: boolean;
   /** Чи можна надіслати коди групі через бота (до 4-4b — ні). */
-  sendAvailable: boolean;
+  canSend: boolean;
+  /** Група, коли сторінка показує журнали групи. */
+  group: Nullable<ClassroomGroupDto>;
   rows: ClassroomRowDto[];
 }
 
@@ -74,14 +106,18 @@ export type ClassroomCreateStatus = 'CREATED' | 'LINKED_EXISTING' | 'ALREADY_LIN
 export interface ClassroomCreateResultDto {
   gradebookId: Uuid;
   status: ClassroomCreateStatus;
-  link: Nullable<ClassroomLinkDto>;
   /** Код помилки рядка (`CLASSROOM_OWNER_EMAIL`, `CLASSROOM_PERMISSION_DENIED`, …). */
   code: Nullable<string>;
   /** Українське пояснення помилки рядка. */
   message: Nullable<string>;
+  link: Nullable<ClassroomLinkDto>;
 }
 
 export interface ClassroomCreateResponseDto {
+  created: number;
+  linked: number;
+  alreadyLinked: number;
+  failed: number;
   results: ClassroomCreateResultDto[];
 }
 
@@ -89,7 +125,6 @@ export interface ClassroomCreateResponseDto {
 export interface ClassroomCourseDto {
   courseId: string;
   name: string;
-  section: Nullable<string>;
   enrollmentCode: Nullable<string>;
   alternateLink: Nullable<string>;
   state: ClassroomCourseState;
@@ -98,37 +133,51 @@ export interface ClassroomCourseDto {
 }
 
 export interface ClassroomCoursesDto {
+  provider: ClassroomProvider;
+  demo: boolean;
   courses: ClassroomCourseDto[];
 }
 
 export interface ClassroomSendResultDto {
   capability: boolean;
-  /** Скільки чатів отримають коди. */
+  /** Скільки кодів надіслано. */
+  codes: number;
+  /** Скільки чатів отримали коди. */
   chats: number;
 }
 
-/** Налаштування класів коледжу (адміністратор, DEC-31). */
+export interface ClassroomProviderStateDto {
+  provider: ClassroomProvider;
+  /** Чи налаштовано цей спосіб на сервері (ключі, домен). */
+  ready: boolean;
+}
+
+/** Налаштування класів коледжу (адміністратор, DEC-31; `ClassroomDtos.SettingsDto` ядра). */
 export interface ClassroomSettingsDto {
+  version: number;
+  nameTemplate: string;
+  sectionTemplate: string;
+  addCurator: boolean;
+  /** Що діє зараз. */
+  provider: ClassroomProvider;
+  /** Вибір адміністратора; `null` — як налаштовано на сервері. */
+  providerOverride: Nullable<ClassroomProvider>;
+  /** Що налаштовано на сервері (`app.classroom.provider`). */
+  configuredProvider: ClassroomProvider;
+  providers: ClassroomProviderStateDto[];
+  placeholders: string[];
+  example: { name: string; section: string };
+  updatedBy: Nullable<string>;
+  updatedAt: Nullable<IsoInstant>;
+}
+
+export interface ClassroomSettingsRequest {
+  version: number;
   nameTemplate: string;
   sectionTemplate: string;
   addCurator: boolean;
   /** Вибір адміністратора; `null` — як налаштовано на сервері. */
   provider: Nullable<ClassroomProvider>;
-  /** Що діє зараз. */
-  effectiveProvider: ClassroomProvider;
-  /** Способи, налаштовані на сервері (ключі, домен). */
-  availableProviders: ClassroomProvider[];
-  version: number;
-  updatedAt: Nullable<IsoInstant>;
-  updatedBy: Nullable<string>;
-}
-
-export interface ClassroomSettingsRequest {
-  nameTemplate: string;
-  sectionTemplate: string;
-  addCurator: boolean;
-  provider: Nullable<ClassroomProvider>;
-  version: number;
 }
 
 export type ClassroomExportFormat = 'xlsx' | 'pdf';
@@ -155,11 +204,15 @@ export function useClassroomOverview(groupId: Uuid | null) {
   });
 }
 
-/** Журнали групи для адміністратора; без групи запиту немає (увесь коледж — сотні рядків). */
+/**
+ * Журнали групи для адміністратора; без групи запиту немає (увесь коледж — сотні рядків). Читає той самий
+ * `GET /me/classroom?groupId`, що й куратор: ядро дає адміністратору всі журнали групи, і привʼязані, і ні
+ * (`GET /admin/classroom` перелічує лише привʼязані класи).
+ */
 export function useAdminClassroom(groupId: Uuid | null) {
   return useQuery({
     queryKey: classroomKeys.admin(groupId),
-    queryFn: ({ signal }) => api.get<ClassroomOverviewDto>('/admin/classroom', groupId ? { groupId } : undefined, { signal }),
+    queryFn: ({ signal }) => api.get<ClassroomOverviewDto>('/me/classroom', groupId ? { groupId } : undefined, { signal }),
     staleTime: 30_000,
     enabled: groupId !== null,
   });

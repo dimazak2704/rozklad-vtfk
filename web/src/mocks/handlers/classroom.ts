@@ -18,10 +18,11 @@ import type {
   ClassroomOverviewDto,
   ClassroomProvider,
   ClassroomRowDto,
+  ClassroomRowRole,
   ClassroomSettingsDto,
   ClassroomSettingsRequest,
 } from '@/api/classroom';
-import type { DisciplineRef, FieldErrorDto, GradebookRole, GroupRef, TeacherRef, Uuid } from '@/api/types';
+import type { DisciplineRef, FieldErrorDto, GroupRef, TeacherRef, Uuid } from '@/api/types';
 import { DEV_ROLES } from '@/auth/devUser';
 import { DEFAULT_NAME_TEMPLATE, DEFAULT_SECTION_TEMPLATE, renderTemplate, templateProblem, yearsLabel } from '@/components/classroom/model';
 import { ACADEMIC_YEAR, ACTIVE_SEMESTER, findGroup, groupNamed, teacherNamed, teacherRef, TEMPLATE_LESSONS } from '../fixtures';
@@ -81,7 +82,7 @@ const isOwner = (gradebook: MockGradebook) => gradebook.owners.some((t) => t.id 
 const isCurator = (groupId: Uuid) => mockCuratedGroups().some((g) => g.id === groupId);
 const teachesGroup = (groupId: Uuid) => gradebooks().some((g) => g.group.id === groupId && isOwner(g));
 
-function roleOf(gradebook: MockGradebook): GradebookRole | null {
+function roleOf(gradebook: MockGradebook): ClassroomRowRole | null {
   if (isOwner(gradebook)) return 'OWNER';
   if (isAdmin()) return 'ADMIN';
   if (isCurator(gradebook.group.id)) return 'CURATOR';
@@ -117,6 +118,10 @@ interface StoredCourse {
 
 interface StoredLink {
   course: StoredCourse;
+  /** Викладач, від чийого імені створено клас. */
+  teacher: TeacherRef | null;
+  /** Створений системою (з псевдонімом), а не привʼязаний наявний. */
+  createdBySystem: boolean;
   curatorState: ClassroomLinkDto['curatorState'];
   provider: ClassroomProvider;
   createdAt: string;
@@ -181,6 +186,8 @@ function seedState(): ClassroomState {
     const name = renderTemplate(DEFAULT_NAME_TEMPLATE, nameValues(gradebook));
     links.set(gradebook.id, {
       course: fakeCourse(gradebook.id, name, gradebook.group.code),
+      teacher: gradebook.owners[0] ?? null,
+      createdBySystem: true,
       curatorState,
       provider: 'FAKE',
       createdAt: '2026-09-02T07:40:00Z',
@@ -249,12 +256,15 @@ function pageFlag(name: string): string | null {
 function linkDto(link: StoredLink): ClassroomLinkDto {
   return {
     courseId: link.course.courseId,
-    courseName: link.course.name,
+    name: link.course.name,
     enrollmentCode: link.course.enrollmentCode,
     alternateLink: link.course.alternateLink,
     state: link.course.state,
-    curatorState: link.curatorState,
     provider: link.provider,
+    demo: link.provider === 'FAKE',
+    createdBySystem: link.createdBySystem,
+    curatorState: link.curatorState,
+    teacher: link.teacher ? { id: link.teacher.id, shortName: link.teacher.shortName } : null,
     createdAt: link.createdAt,
     createdBy: link.createdBy,
     version: link.version,
@@ -266,27 +276,27 @@ function rowDto(gradebook: MockGradebook): ClassroomRowDto {
   const link = state().links.get(gradebook.id);
   return {
     gradebookId: gradebook.id,
-    group: gradebook.group,
-    discipline: gradebook.discipline,
-    teachers: gradebook.owners,
+    group: { id: gradebook.group.id, code: gradebook.group.code },
+    discipline: { id: gradebook.discipline.id, name: gradebook.discipline.name, shortName: gradebook.discipline.shortName },
     role,
     canManage: isOwner(gradebook),
-    proposedName: proposedName(gradebook),
+    plannedName: proposedName(gradebook),
     link: link ? linkDto(link) : null,
   };
 }
 
 function overview(rows: MockGradebook[], group: GroupRef | null): ClassroomOverviewDto {
+  const provider = settingsStore.get().provider;
   return {
     semester: {
       id: ACTIVE_SEMESTER.id,
       name: ACTIVE_SEMESTER.name,
-      startsOn: ACTIVE_SEMESTER.startsOn,
-      endsOn: ACTIVE_SEMESTER.endsOn,
+      years: ACADEMIC_YEAR.name,
     },
-    group,
-    provider: settingsStore.get().provider ?? 'FAKE',
-    sendAvailable: state().sendAvailable,
+    provider,
+    demo: provider === 'FAKE',
+    canSend: state().sendAvailable,
+    group: group ? { id: group.id, code: group.code } : null,
     rows: rows.map(rowDto),
   };
 }
@@ -352,8 +362,10 @@ function createOne(gradebook: MockGradebook): ClassroomCreateResultDto | Respons
   const curatorState: StoredLink['curatorState'] = !settingsStore.get().addCurator || isCurator(gradebook.group.id) ? 'SKIPPED' : 'ADDED';
   const link: StoredLink = {
     course: fakeCourse(gradebook.id, name, proposedSection(gradebook) || null),
+    teacher: KRENTSIN,
+    createdBySystem: true,
     curatorState,
-    provider: settingsStore.get().provider ?? 'FAKE',
+    provider: settingsStore.get().provider,
     createdAt: mockNow().toISOString(),
     createdBy: 'krentsin',
     version: 0,
@@ -368,6 +380,16 @@ function createOne(gradebook: MockGradebook): ClassroomCreateResultDto | Respons
   };
 }
 
+function courseDto(course: StoredCourse): Omit<ClassroomCourseDto, 'linkedGradebookId'> {
+  return {
+    courseId: course.courseId,
+    name: course.name,
+    enrollmentCode: course.enrollmentCode,
+    alternateLink: course.alternateLink,
+    state: course.state,
+  };
+}
+
 function teacherCourses(): ClassroomCourseDto[] {
   const current = state();
   const linked: ClassroomCourseDto[] = [...current.links.entries()]
@@ -376,11 +398,11 @@ function teacherCourses(): ClassroomCourseDto[] {
       return gradebook !== undefined && isOwner(gradebook);
     })
     .map(([gradebookId, link]) => ({
-      ...link.course,
+      ...courseDto(link.course),
       linkedGradebookId: gradebookId,
     }));
   const loose = current.looseCourses.map((course) => ({
-    ...course,
+    ...courseDto(course),
     linkedGradebookId: null,
   }));
   return [...loose, ...linked].sort((a, b) => UK.compare(a.name, b.name));
@@ -396,15 +418,22 @@ function ifMatchVersion(request: Request): number | null {
 // ───────────────────────── Налаштування ─────────────────────────
 
 const settingsStore = createMockStore<ClassroomSettingsDto>(() => ({
+  version: 0,
   nameTemplate: DEFAULT_NAME_TEMPLATE,
   sectionTemplate: DEFAULT_SECTION_TEMPLATE,
   addCurator: true,
-  provider: null,
-  effectiveProvider: 'FAKE',
-  availableProviders: ['FAKE'],
-  version: 0,
-  updatedAt: null,
+  provider: 'FAKE',
+  providerOverride: null,
+  configuredProvider: 'FAKE',
+  providers: [
+    { provider: 'FAKE', ready: true },
+    { provider: 'DOMAIN', ready: false },
+    { provider: 'TEACHER', ready: false },
+  ],
+  placeholders: ['{discipline}', '{group}', '{years}'],
+  example: { name: 'Проєктування ІС · 4КІ1 · 2026/27', section: '4КІ1' },
   updatedBy: null,
+  updatedAt: null,
 }));
 
 function requireAdmin(): void {
@@ -449,7 +478,8 @@ export const handlers = [
 
   http.get(apiPath('/me/classroom/courses'), () => {
     requireStaff();
-    return HttpResponse.json({ courses: teacherCourses() });
+    const provider = settingsStore.get().provider;
+    return HttpResponse.json({ provider, demo: provider === 'FAKE', courses: teacherCourses() });
   }),
 
   http.post(apiPath('/me/classroom/create'), async ({ request }) => {
@@ -485,7 +515,14 @@ export const handlers = [
       if (flag === 'row') current.failures.delete(gradebook.id);
       results.push(result);
     }
-    return HttpResponse.json({ results });
+    const count = (status: ClassroomCreateResultDto['status']) => results.filter((r) => r.status === status).length;
+    return HttpResponse.json({
+      created: count('CREATED'),
+      linked: count('LINKED_EXISTING'),
+      alreadyLinked: count('ALREADY_LINKED'),
+      failed: count('FAILED'),
+      results,
+    });
   }),
 
   http.post(apiPath('/me/classroom/link'), async ({ request }) => {
@@ -528,8 +565,10 @@ export const handlers = [
     current.looseCourses = current.looseCourses.filter((c) => c !== stored);
     current.links.set(gradebook.id, {
       course: stored,
-      curatorState: 'SKIPPED',
-      provider: settingsStore.get().provider ?? 'FAKE',
+      teacher: KRENTSIN,
+      createdBySystem: false,
+      curatorState: null,
+      provider: settingsStore.get().provider,
       createdAt: mockNow().toISOString(),
       createdBy: 'krentsin',
       version: 0,
@@ -571,11 +610,12 @@ export const handlers = [
         detail: 'Ви не викладаєте в цій групі.',
       });
     }
-    if (!state().sendAvailable) return HttpResponse.json({ capability: false, chats: 0 });
+    if (!state().sendAvailable) return HttpResponse.json({ capability: false, codes: 0, chats: 0 });
     if (!rows.some((g) => state().links.get(g.id)?.course.enrollmentCode)) {
       return businessRule('CLASSROOM_NO_CODES', 'У групи ще немає класів з кодом: спершу створіть класи.');
     }
-    return HttpResponse.json({ capability: true, chats: 3 });
+    const codes = rows.filter((g) => state().links.get(g.id)?.course.enrollmentCode).length;
+    return HttpResponse.json({ capability: true, codes, chats: 3 });
   }),
 
   http.delete(apiPath('/me/classroom/:gradebookId'), ({ request, params }) => {
@@ -608,12 +648,26 @@ export const handlers = [
 
   http.get(apiPath('/admin/classroom'), ({ request }) => {
     requireAdmin();
+    // як `ClassroomDtos.AdminOverviewDto` ядра: лише привʼязані класи та їхня кількість по групах
     const groupId = new URL(request.url).searchParams.get('groupId');
-    if (groupId) {
-      const { rows, group } = groupRows(groupId);
-      return HttpResponse.json(overview(rows, group));
+    const linked = gradebooks().filter((g) => state().links.has(g.id) && (!groupId || g.group.id === groupId));
+    const perGroup = new Map<Uuid, { id: Uuid; code: string; linked: number }>();
+    for (const g of linked) {
+      const row = perGroup.get(g.group.id) ?? { id: g.group.id, code: g.group.code, linked: 0 };
+      row.linked += 1;
+      perGroup.set(g.group.id, row);
     }
-    return HttpResponse.json(overview(gradebooks(), null));
+    const provider = settingsStore.get().provider;
+    return HttpResponse.json({
+      semester: { id: ACTIVE_SEMESTER.id, name: ACTIVE_SEMESTER.name, years: ACADEMIC_YEAR.name },
+      provider,
+      demo: provider === 'FAKE',
+      groups: [...perGroup.values()].sort((a, b) => UK.compare(a.code, b.code)),
+      items: linked.map((g) => {
+        const row = rowDto(g);
+        return { gradebookId: row.gradebookId, group: row.group, discipline: row.discipline, link: row.link };
+      }),
+    });
   }),
 
   http.get(apiPath('/admin/classroom/settings'), () => {
@@ -643,7 +697,7 @@ export const handlers = [
       });
     }
     const provider = body.provider ?? null;
-    if (provider !== null && !current.availableProviders.includes(provider)) {
+    if (provider !== null && !current.providers.some((p) => p.provider === provider && p.ready)) {
       return businessRule('CLASSROOM_PROVIDER_NOT_READY', 'Цей спосіб підключення до Google Classroom не налаштовано на сервері.');
     }
     const saved: ClassroomSettingsDto = {
@@ -651,8 +705,8 @@ export const handlers = [
       nameTemplate: (body.nameTemplate ?? '').trim(),
       sectionTemplate: (body.sectionTemplate ?? '').trim(),
       addCurator: body.addCurator as boolean,
-      provider,
-      effectiveProvider: provider ?? 'FAKE',
+      provider: provider ?? current.configuredProvider,
+      providerOverride: provider,
       version: current.version + 1,
       updatedAt: mockNow().toISOString(),
       updatedBy: 'admin',

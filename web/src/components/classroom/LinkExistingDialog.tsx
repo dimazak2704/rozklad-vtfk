@@ -17,7 +17,7 @@ const linkable = (course: ClassroomCourseDto) => course.linkedGradebookId === nu
 function courseNote(course: ClassroomCourseDto): string {
   if (course.linkedGradebookId) return 'Уже привʼязаний до іншого журналу';
   if (!linkable(course)) return `${COURSE_STATE_LABEL[course.state]}: привʼязати можна лише активний клас`;
-  return [course.section, course.enrollmentCode ? `код ${course.enrollmentCode}` : null].filter(Boolean).join(' · ') || COURSE_STATE_LABEL[course.state];
+  return (course.enrollmentCode ? `код ${course.enrollmentCode}` : null) ?? COURSE_STATE_LABEL[course.state];
 }
 
 /**
