@@ -5,6 +5,7 @@ import { isApiError } from '@/api/errors';
 import type { OrderKind, OrderRowType, Uuid } from '@/api/types';
 import { DateInput } from '@/components/calendar/DateInput';
 import { Button, Field, IconButton, Input, Select, Textarea, notify } from '@/components/ui';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 
 /** Типи рядків розпорядження (DOMAIN §8); «за текстом» — сервер визначить тип сам. */
 const ROW_TYPES: ReadonlyArray<{ value: OrderRowType | 'AUTO'; label: string }> = [
@@ -20,15 +21,24 @@ const ROW_TYPES: ReadonlyArray<{ value: OrderRowType | 'AUTO'; label: string }> 
 
 type TextField = 'groupCode' | 'pairLabel' | 'fromDiscipline' | 'fromTeacher' | 'reasonText' | 'toDiscipline' | 'toTeacher' | 'roomText';
 
-const COLUMNS: ReadonlyArray<{ field: TextField; label: string; width: string }> = [
-  { field: 'groupCode', label: 'Група', width: 'w-20' },
-  { field: 'pairLabel', label: 'Пара', width: 'w-14' },
-  { field: 'fromDiscipline', label: 'За розкладом: дисципліна', width: 'w-28' },
-  { field: 'fromTeacher', label: 'За розкладом: викладач', width: 'w-32' },
-  { field: 'reasonText', label: 'Причина', width: 'w-24' },
-  { field: 'toDiscipline', label: 'По заміні: дисципліна', width: 'w-28' },
-  { field: 'toTeacher', label: 'По заміні: викладач', width: 'w-32' },
-  { field: 'roomText', label: 'Ауд', width: 'w-16' },
+/** `short` — підпис поля в картці рядка на телефоні, де розділ («За розкладом», «По заміні») уже над полями. */
+const COLUMNS: ReadonlyArray<{ field: TextField; label: string; short: string; width: string }> = [
+  { field: 'groupCode', label: 'Група', short: 'Група', width: 'w-20' },
+  { field: 'pairLabel', label: 'Пара', short: 'Пара', width: 'w-14' },
+  { field: 'fromDiscipline', label: 'За розкладом: дисципліна', short: 'Дисципліна', width: 'w-28' },
+  { field: 'fromTeacher', label: 'За розкладом: викладач', short: 'Викладач', width: 'w-32' },
+  { field: 'reasonText', label: 'Причина', short: 'Причина', width: 'w-24' },
+  { field: 'toDiscipline', label: 'По заміні: дисципліна', short: 'Дисципліна', width: 'w-28' },
+  { field: 'toTeacher', label: 'По заміні: викладач', short: 'Викладач', width: 'w-32' },
+  { field: 'roomText', label: 'Ауд', short: 'Аудиторія', width: 'w-16' },
+];
+
+/** Поля картки рядка на телефоні, згруплованими так, як читається аркуш. */
+const PHONE_GROUPS: ReadonlyArray<{ title: string | null; fields: readonly TextField[] }> = [
+  { title: null, fields: ['groupCode', 'pairLabel'] },
+  { title: 'За розкладом', fields: ['fromDiscipline', 'fromTeacher'] },
+  { title: 'По заміні', fields: ['toDiscipline', 'toTeacher'] },
+  { title: null, fields: ['reasonText', 'roomText'] },
 ];
 
 interface EditableRow extends OrderDraftRow {
@@ -85,6 +95,8 @@ const parseNumber = (text: string): number | null => (/^\d+$/.test(text.trim()) 
  */
 export function OrderDraftEditor({ jobId, version, draft, onDone }: { jobId: Uuid; version: number; draft: OrderDraft; onDone: () => void }) {
   const save = useSaveOrderDraft(jobId);
+  // десять колонок полів на телефоні — таблиця на 1 000 px; там кожен рядок — картка з полями у дві колонки
+  const phone = useMediaQuery('(max-width: 639.98px)');
   const [nextKey, setNextKey] = useState(draft.rows.length);
   const [rows, setRows] = useState<EditableRow[]>(() =>
     draft.rows.map((row, index) => ({ ...row, key: index, chosenType: row.rowType, typeChosen: false })),
@@ -158,7 +170,7 @@ export function OrderDraftEditor({ jobId, version, draft, onDone }: { jobId: Uui
   };
 
   return (
-    <section data-save-region aria-label="Звірка рядків розпорядження" className="flex flex-col gap-3">
+    <section data-save-region aria-label="Звірка рядків розпорядження" className="flex min-w-0 flex-col gap-3">
       <p className="text-ui text-secondary">
         Порівняйте кожен рядок з фото: виправте групу, пару, прізвища й аудиторії, видаліть зайве. Тип «За текстом» сервер
         визначить за правилами розпорядження («Вичит.» без заміни — вичитано, діапазон пар — блок); коли ви правите текст
@@ -193,70 +205,127 @@ export function OrderDraftEditor({ jobId, version, draft, onDone }: { jobId: Uui
           <Input value={signatoryName} onChange={(event) => setSignatoryName(event.target.value)} maxLength={200} />
         </Field>
       </fieldset>
-      <div className="overflow-x-auto rounded-tag border border-default">
-        <table className="w-full min-w-[64rem] border-collapse text-caption">
-          <caption className="sr-only">Рядки розпорядження для звірки</caption>
-          <thead>
-            <tr className="bg-sunken text-start">
-              <th scope="col" className="px-2 py-1.5 text-start font-semibold">
-                №
-              </th>
-              {COLUMNS.map((column) => (
-                <th key={column.field} scope="col" className="px-1 py-1.5 text-start font-semibold">
-                  {column.label}
-                </th>
-              ))}
-              <th scope="col" className="px-1 py-1.5 text-start font-semibold">
-                Тип
-              </th>
-              <th scope="col" className="px-1 py-1.5">
-                <span className="sr-only">Дії</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, index) => (
-              <tr key={row.key} className="border-t border-separator align-top">
-                <td className="px-2 py-1.5 text-muted figures">{index + 1}</td>
-                {COLUMNS.map((column) => {
-                  const error = errors[`rows[${index}].${column.field}`];
-                  return (
-                    <td key={column.field} className="px-1 py-1">
-                      <Input
-                        size="sm"
-                        className={column.width}
-                        aria-label={`${column.label}, рядок ${index + 1}`}
-                        aria-invalid={error ? true : undefined}
-                        title={error}
-                        value={row[column.field] ?? ''}
-                        onChange={(event) => updateText(row, column.field, event.target.value)}
-                      />
-                    </td>
-                  );
-                })}
-                <td className="px-1 py-1">
+      {phone ? (
+        <ol aria-label="Рядки розпорядження для звірки" className="flex flex-col gap-3">
+          {rows.map((row, index) => (
+            <li key={row.key}>
+              <fieldset className="flex min-w-0 flex-col gap-2.5 rounded-panel border border-default bg-surface p-3">
+                <legend className="sr-only">Рядок {index + 1}</legend>
+                <div className="flex items-center justify-between gap-2">
+                  <p aria-hidden="true" className="text-ui font-semibold text-primary figures">
+                    Рядок {index + 1}
+                  </p>
+                  <IconButton
+                    label={`Видалити рядок ${index + 1}`}
+                    icon={<Trash2 aria-hidden="true" className="size-4" />}
+                    onClick={() => setRows((current) => current.filter((item) => item.key !== row.key))}
+                  />
+                </div>
+                {PHONE_GROUPS.map((group) => (
+                  <div key={group.fields.join()} className="flex flex-col gap-1">
+                    {group.title ? <p className="text-caption font-semibold text-secondary">{group.title}</p> : null}
+                    <div className="grid grid-cols-2 gap-2">
+                      {group.fields.map((field) => {
+                        const column = COLUMNS.find((c) => c.field === field);
+                        if (!column) return null;
+                        const error = errors[`rows[${index}].${field}`];
+                        return (
+                          <label key={field} className="flex min-w-0 flex-col gap-1 text-caption text-secondary">
+                            <span aria-hidden="true">{column.short}</span>
+                            <Input
+                              aria-label={`${column.label}, рядок ${index + 1}`}
+                              aria-invalid={error ? true : undefined}
+                              title={error}
+                              value={row[field] ?? ''}
+                              onChange={(event) => updateText(row, field, event.target.value)}
+                            />
+                            {error ? <span className="text-danger">{error}</span> : null}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+                <label className="flex flex-col gap-1 text-caption text-secondary">
+                  <span aria-hidden="true">Тип</span>
                   <Select<OrderRowType | 'AUTO'>
-                    size="sm"
                     aria-label={`Тип, рядок ${index + 1}`}
                     value={row.chosenType}
                     onValueChange={(value) => update(row.key, { chosenType: value, typeChosen: value !== 'AUTO' })}
                     options={ROW_TYPES}
-                    className="w-36"
                   />
-                </td>
-                <td className="px-1 py-1">
-                  <IconButton
-                    label={`Видалити рядок ${index + 1}`}
-                    size="sm"
-                    icon={<Trash2 aria-hidden="true" className="size-4" />}
-                    onClick={() => setRows((current) => current.filter((item) => item.key !== row.key))}
-                  />
-                </td>
+                </label>
+              </fieldset>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        // relative: скриті <select> полів «Тип» (position: absolute) лишаються в прокрутці, а не розтягують сторінку
+        <div className="relative overflow-x-auto rounded-tag border border-default">
+          <table className="w-full min-w-[64rem] border-collapse text-caption">
+            <caption className="sr-only">Рядки розпорядження для звірки</caption>
+            <thead>
+              <tr className="bg-sunken text-start">
+                <th scope="col" className="px-2 py-1.5 text-start font-semibold">
+                  №
+                </th>
+                {COLUMNS.map((column) => (
+                  <th key={column.field} scope="col" className="px-1 py-1.5 text-start font-semibold">
+                    {column.label}
+                  </th>
+                ))}
+                <th scope="col" className="px-1 py-1.5 text-start font-semibold">
+                  Тип
+                </th>
+                <th scope="col" className="px-1 py-1.5">
+                  <span className="sr-only">Дії</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {rows.map((row, index) => (
+                <tr key={row.key} className="border-t border-separator align-top">
+                  <td className="px-2 py-1.5 text-muted figures">{index + 1}</td>
+                  {COLUMNS.map((column) => {
+                    const error = errors[`rows[${index}].${column.field}`];
+                    return (
+                      <td key={column.field} className="px-1 py-1">
+                        <Input
+                          size="sm"
+                          className={column.width}
+                          aria-label={`${column.label}, рядок ${index + 1}`}
+                          aria-invalid={error ? true : undefined}
+                          title={error}
+                          value={row[column.field] ?? ''}
+                          onChange={(event) => updateText(row, column.field, event.target.value)}
+                        />
+                      </td>
+                    );
+                  })}
+                  <td className="px-1 py-1">
+                    <Select<OrderRowType | 'AUTO'>
+                      size="sm"
+                      aria-label={`Тип, рядок ${index + 1}`}
+                      value={row.chosenType}
+                      onValueChange={(value) => update(row.key, { chosenType: value, typeChosen: value !== 'AUTO' })}
+                      options={ROW_TYPES}
+                      className="w-36"
+                    />
+                  </td>
+                  <td className="px-1 py-1">
+                    <IconButton
+                      label={`Видалити рядок ${index + 1}`}
+                      size="sm"
+                      icon={<Trash2 aria-hidden="true" className="size-4" />}
+                      onClick={() => setRows((current) => current.filter((item) => item.key !== row.key))}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <Button size="sm" variant="ghost" className="self-start" onClick={addRow} iconStart={<Plus aria-hidden="true" className="size-4" />}>
         Додати рядок
       </Button>

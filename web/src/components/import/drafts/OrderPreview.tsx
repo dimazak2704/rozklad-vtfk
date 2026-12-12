@@ -1,7 +1,9 @@
 import { TriangleExclamationPoint } from 'lucide-react';
 import type { OrderDraft, OrderDraftRow } from '@/api/import';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { formatLongDate, isIsoDate } from '@/lib/date';
 import { cn } from '@/lib/cn';
+import { phoneRowText } from './phone-text';
 
 const CELL = 'border border-[var(--border-color-strong)] px-1.5 py-1 align-top';
 
@@ -11,6 +13,8 @@ const CELL = 'border border-[var(--border-color-strong)] px-1.5 py-1 align-top';
  * темній темі, щоб його було легко звірити з фото.
  */
 export function OrderPreview({ draft }: { draft: OrderDraft }) {
+  // вісім колонок аркуша на телефоні — це прокрутка вбік у кожному рядку; там три колонки, решта — реченням
+  const phone = useMediaQuery('(max-width: 639.98px)');
   const changes = draft.rows.filter((row) => row.section === 'CHANGES');
   const rooms = draft.rows.filter((row) => row.section === 'ROOM_CHANGES');
   const title = draft.kind === 'AMENDMENT' ? `ДОПОВНЕННЯ до розпорядження №${draft.parentNumber ?? '—'}` : `РОЗПОРЯДЖЕННЯ №${draft.number ?? '—'}`;
@@ -27,7 +31,11 @@ export function OrderPreview({ draft }: { draft: OrderDraft }) {
           ))}
         </ul>
       ) : null}
-      <article data-theme="light" aria-label={`Розпізнане ${title}`} className="overflow-x-auto rounded-tag border border-default bg-surface px-5 py-5 text-primary">
+      <article
+        data-theme="light"
+        aria-label={`Розпізнане ${title}`}
+        className="overflow-x-auto rounded-tag border border-default bg-surface px-3 py-4 text-primary sm:px-5 sm:py-5"
+      >
         <header className="mb-3 flex flex-col items-center gap-0.5 text-center">
           <p className="text-heading font-bold tracking-[0.06em]">{title}</p>
           <p className="text-ui font-semibold">По коледжу про деякі зміни в розкладі занять</p>
@@ -36,42 +44,7 @@ export function OrderPreview({ draft }: { draft: OrderDraft }) {
             {draft.weekdayLabel ?? '—'} - {draft.parityLabel ?? '—'}
           </p>
         </header>
-        <table className="w-full min-w-[40rem] border-collapse text-caption">
-          <caption className="sr-only">Рядки розпорядження</caption>
-          <thead>
-            <tr>
-              <th rowSpan={2} scope="col" className={cn(CELL, 'w-14 font-semibold')}>
-                Група
-              </th>
-              <th rowSpan={2} scope="col" className={cn(CELL, 'w-10 font-semibold')}>
-                Пара
-              </th>
-              <th colSpan={2} scope="colgroup" className={cn(CELL, 'font-semibold')}>
-                За розкладом
-              </th>
-              <th rowSpan={2} scope="col" className={cn(CELL, 'w-16 font-semibold')}>
-                Причина заміни
-              </th>
-              <th colSpan={2} scope="colgroup" className={cn(CELL, 'font-semibold')}>
-                По заміні
-              </th>
-              <th rowSpan={2} scope="col" className={cn(CELL, 'w-12 font-semibold')}>
-                Ауд
-              </th>
-            </tr>
-            <tr>
-              <th scope="col" className={cn(CELL, 'font-normal text-secondary')}>дисципліна</th>
-              <th scope="col" className={cn(CELL, 'font-normal text-secondary')}>викладач</th>
-              <th scope="col" className={cn(CELL, 'font-normal text-secondary')}>дисципліна</th>
-              <th scope="col" className={cn(CELL, 'font-normal text-secondary')}>викладач</th>
-            </tr>
-          </thead>
-          <tbody>
-            {changes.map((row, index) => (
-              <OrderRow key={index} row={row} />
-            ))}
-          </tbody>
-        </table>
+        {phone ? <PhoneRows rows={changes} /> : <SheetTable rows={changes} />}
         <p className="mt-3 text-center text-ui font-semibold tracking-[0.04em]">ЗАМІНА АУДИТОРІЙ</p>
         {rooms.length > 0 ? (
           <ul className="mt-1 flex flex-col gap-0.5 text-caption">
@@ -97,6 +70,99 @@ export function OrderPreview({ draft }: { draft: OrderDraft }) {
         </p>
       </article>
     </div>
+  );
+}
+
+/** Таблиця аркуша — як у документі коледжу: «За розкладом / Причина / По заміні». */
+function SheetTable({ rows }: { rows: readonly OrderDraftRow[] }) {
+  return (
+    <table className="w-full min-w-[40rem] border-collapse text-caption">
+      <caption className="sr-only">Рядки розпорядження</caption>
+      <thead>
+        <tr>
+          <th rowSpan={2} scope="col" className={cn(CELL, 'w-14 font-semibold')}>
+            Група
+          </th>
+          <th rowSpan={2} scope="col" className={cn(CELL, 'w-10 font-semibold')}>
+            Пара
+          </th>
+          <th colSpan={2} scope="colgroup" className={cn(CELL, 'font-semibold')}>
+            За розкладом
+          </th>
+          <th rowSpan={2} scope="col" className={cn(CELL, 'w-16 font-semibold')}>
+            Причина заміни
+          </th>
+          <th colSpan={2} scope="colgroup" className={cn(CELL, 'font-semibold')}>
+            По заміні
+          </th>
+          <th rowSpan={2} scope="col" className={cn(CELL, 'w-12 font-semibold')}>
+            Ауд
+          </th>
+        </tr>
+        <tr>
+          <th scope="col" className={cn(CELL, 'font-normal text-secondary')}>дисципліна</th>
+          <th scope="col" className={cn(CELL, 'font-normal text-secondary')}>викладач</th>
+          <th scope="col" className={cn(CELL, 'font-normal text-secondary')}>дисципліна</th>
+          <th scope="col" className={cn(CELL, 'font-normal text-secondary')}>викладач</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row, index) => (
+          <OrderRow key={index} row={row} />
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** Три колонки замість восьми: група, пара і зміна реченням, під нею причина й аудиторія. */
+function PhoneRows({ rows }: { rows: readonly OrderDraftRow[] }) {
+  return (
+    <table className="w-full table-fixed border-collapse text-caption">
+      <caption className="sr-only">Рядки розпорядження</caption>
+      <colgroup>
+        <col className="w-14" />
+        <col className="w-11" />
+        <col />
+      </colgroup>
+      <thead>
+        <tr>
+          <th scope="col" className={cn(CELL, 'font-semibold')}>
+            Група
+          </th>
+          <th scope="col" className={cn(CELL, 'font-semibold')}>
+            Пара
+          </th>
+          <th scope="col" className={cn(CELL, 'font-semibold')}>
+            Зміна
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row, index) => {
+          const { from, to } = phoneRowText(row);
+          const details = [row.reasonText, row.roomText ? `ауд. ${row.roomText}` : null].filter(Boolean).join(' · ');
+          return (
+            <tr key={index} className={row.rowType === 'BLOCK' ? 'hatch' : undefined}>
+              <th scope="row" className={cn(CELL, 'text-start font-semibold break-words')}>
+                {row.groupCode}
+              </th>
+              <td className={cn(CELL, 'figures')}>{row.pairLabel}</td>
+              <td className={cn(CELL, 'break-words')}>
+                <span className={cn(row.rowType === 'ADDITIONAL' && !row.fromDiscipline && 'font-semibold text-secondary')}>{from}</span>
+                {to ? (
+                  <>
+                    {' → '}
+                    <span className={cn(row.rowType === 'CANCELLATION' && 'font-semibold text-cancel')}>{to}</span>
+                  </>
+                ) : null}
+                {details ? <span className="block text-secondary">{details}</span> : null}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 

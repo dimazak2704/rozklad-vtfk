@@ -1,4 +1,4 @@
-import { Cpu, Play } from 'lucide-react';
+import { Cpu, Play, SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { isApiError } from '@/api/errors';
@@ -29,10 +29,12 @@ import {
   validateForm,
   type GenerationFormState,
 } from '@/components/generation/model';
+import { OpenOnComputer } from '@/components/phone/OpenOnComputer';
 import { publishedVersion } from '@/components/timetable/model/versions';
 import { Button, EmptyState, LoadingRegion, notify, PageErrorBanner, PageHeader, Skeleton } from '@/components/ui';
 import { useRegisterCommands } from '@/stores/commands';
 import { useHotkeys } from '@/hooks/useHotkeys';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/lib/cn';
 
 /**
@@ -55,6 +57,10 @@ export default function GenerationPage() {
   const [draft, setDraft] = useState<GenerationFormState | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [loadProblems, setLoadProblems] = useState<readonly LoadProblemDto[]>([]);
+  // DEC-18: на телефоні генератор — для читання (хід, результат, історія); пів сотні полів параметрів
+  // ховаються за кнопкою, а не зникають зовсім
+  const phone = useMediaQuery('(max-width: 767.98px)');
+  const [phoneFormOpen, setPhoneFormOpen] = useState(false);
   useGenerationLiveUpdates(selectedJobId);
 
   const published = publishedVersion(versions.data ?? []);
@@ -184,7 +190,19 @@ export default function GenerationPage() {
   // фокуса теж): поки вона йде, форма однаково заблокована, а «Зупинити» й графіки мають бути під рукою.
   // На широкому колонки лишаються на своїх місцях
   const resultFirst = Boolean(job.data);
-  const formColumn = (
+  const formHidden = phone && !phoneFormOpen;
+  const phoneNote = formHidden ? (
+    <OpenOnComputer
+      action={
+        <Button size="sm" variant="ghost" onClick={() => setPhoneFormOpen(true)} iconStart={<SlidersHorizontal aria-hidden="true" className="size-4" />}>
+          Показати параметри
+        </Button>
+      }
+    >
+      Вибір груп, ваги правил і запуск генерації зручніші там: тут видно хід, результат і попередні запуски.
+    </OpenOnComputer>
+  ) : null;
+  const formColumn = formHidden ? null : (
     <div data-generation-form className={cn('min-w-0', resultFirst && 'lg:col-start-1 lg:row-start-1')}>
       {!formReady ? (
         <LoadingRegion label="Завантажуємо параметри…" className="flex flex-col gap-3 rounded-panel border border-default bg-surface p-4">
@@ -214,6 +232,7 @@ export default function GenerationPage() {
   return (
     <div className="flex flex-col gap-6 pb-(--toast-reserve)">
       {header}
+      {phoneNote}
       <div className="grid items-start gap-6 lg:grid-cols-[22rem_minmax(0,1fr)] 2xl:grid-cols-[26rem_minmax(0,1fr)]">
         {resultFirst ? null : formColumn}
 

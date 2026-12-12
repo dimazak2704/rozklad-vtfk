@@ -61,8 +61,10 @@ The main audience is students, parents and teachers who just want *the schedule 
                           grouped by «Без даних студентів» / «З даними студентів» (DEC-10), today's usage per purpose
 /admin/changes            Absences → affected lessons → ranked options → confirmations (main daily screen)
 /admin/orders             Order drafts by date, preview in college layout, publish, amend, archive + search
-/admin/timetable          Base timetable editor (grid, drag & drop, conflicts, versions, diff, publish)
-/admin/generation         Generator: params, live progress, before/after metrics, apply as draft
+/admin/timetable          Base timetable editor (grid, drag & drop, conflicts, versions, diff, publish); on a phone
+                          a read-only version summary first, the day-by-day grid behind «Переглянути сітку по днях»
+/admin/generation         Generator: params, live progress, before/after metrics, apply as draft; on a phone the
+                          progress, result and history, the parameters behind «Показати параметри»
 /admin/load               Load (навантаження) per group/semester with weekly pattern visualisation
 /admin/accounting         Plan/fact/forecast, «вичитано» alerts with one-click actions, teacher stats
 /admin/import             Upload Excel/DOCX/PDF/photos, review drafts, resolve mappings, apply
@@ -93,6 +95,15 @@ Admin layout: compact left sidebar (icons + labels, collapsible), top bar with d
 (Розклад · Заміни · Дзвінки; search is an icon in the header). Every role has a bottom tab bar on phones (at most four tabs plus «Ще»,
 `web/DESIGN.md` §9): teacher «Сьогодні · Журнал · Розклад · Ще», dispatcher «Сьогодні · Заміни · Журнали · Ще» below
 1024 px instead of the old side drawer, student «Сьогодні · …»; dialogs open as bottom sheets below 768 px.
+
+Admin on phones (DEC-18, lane 1-8): every admin page works from 360 px, without sideways scrolling of the page.
+Four wide tools keep their full form for a computer and show a read-only summary on a phone, with one quiet line
+«Відкрийте на компʼютері.» (`components/phone/OpenOnComputer`) that says what is there: the timetable editor
+(version summary; the day grid on demand), the generator (progress and result; parameters on demand), the
+calendar's semester graph (the week list below 1024 px) and the load table (a list below 768 px). Everything else is
+fully usable on a phone: import drafts switch to phone layouts (one day of the timetable at a time, order rows in three
+columns, an order row editor as one card per row, curriculum and calendar periods as lists), «Заміни» drills down
+absences → pairs → options below 760 px of its own width, and the order sheet scales to the screen.
 
 ## 2. Visual direction — anti «AI slop» rules
 
