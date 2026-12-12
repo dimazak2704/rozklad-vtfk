@@ -58,7 +58,7 @@ export function CellPreview({ preview, stale }: CellPreviewProps) {
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-w-0 flex-col gap-3">
       <ul aria-label="Що означають кольори" className="flex flex-wrap gap-x-4 gap-y-1.5">
         {LEGEND.filter((item) => used.has(item.state)).map((item) => (
           <li key={item.state} className="inline-flex items-center gap-2 text-caption text-secondary">
@@ -77,7 +77,7 @@ export function CellPreview({ preview, stale }: CellPreviewProps) {
         aria-busy={stale || undefined}
         tabIndex={overflows ? 0 : undefined}
         className={cn(
-          'max-h-[min(36rem,70dvh)] overflow-auto rounded-panel border border-default bg-surface transition-opacity duration-150',
+          'relative max-h-[min(36rem,70dvh)] max-w-full min-w-0 overflow-auto rounded-panel border border-default bg-surface transition-opacity duration-150',
           'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
           stale && 'opacity-60',
         )}

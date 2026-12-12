@@ -43,7 +43,7 @@ export function SheetDropzone({ file, onFile, onProblem, disabled }: SheetDropzo
         id={inputId}
         type="file"
         accept={SHEETS_ACCEPT}
-        aria-label="Файл старого журналу"
+        aria-label="Вибрати файл журналу"
         className="sr-only"
         tabIndex={-1}
         onChange={(event) => {
