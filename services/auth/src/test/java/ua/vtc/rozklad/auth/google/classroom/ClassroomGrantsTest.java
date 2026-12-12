@@ -77,7 +77,7 @@ class ClassroomGrantsTest {
         assertThat(started.authorizationUrl()).startsWith("http://127.0.0.1:1/google/authorize?");
         assertThat(query).containsEntry("response_type", "code").containsEntry("client_id", "client-id")
                 .containsEntry("access_type", "offline").containsEntry("include_granted_scopes", "true")
-                .containsEntry("prompt", "consent").containsEntry("code_challenge_method", "S256")
+                .doesNotContainKey("prompt").containsEntry("code_challenge_method", "S256")
                 .containsEntry("hd", DOMAIN).containsEntry("login_hint", "teacher@" + DOMAIN)
                 .containsEntry("redirect_uri", "http://localhost:8088/auth/google/classroom/callback");
         assertThat(query.get("scope")).contains("classroom.courses").contains("classroom.rosters").contains("openid");
@@ -85,6 +85,22 @@ class ClassroomGrantsTest {
         assertThat(query.get("code_challenge")).isEqualTo(ClassroomGrants.challenge(started.pending().verifier()));
         assertThat(started.pending().returnTo()).isEqualTo("http://localhost:5180/me/profile?tab=security");
         assertThat(started.pending().accountId()).isEqualTo(accountId);
+    }
+
+    @Test
+    void realGoogleIsAskedForConsentAgainSoItIssuesARefreshToken() {
+        AuthServerProperties server = PropertiesFixture.dev();
+        GoogleSignIn realGoogle = new GoogleSignIn(new GoogleProperties("client-id", "secret", DOMAIN, false, false,
+                null, null, null, null, null), server);
+        ClassroomGrants real = new ClassroomGrants(realGoogle, new ClassroomGrantProperties(null, null, null,
+                Duration.ofMinutes(10), Duration.ofSeconds(5)), cipher, store, accounts, transactions,
+                Clock.fixed(NOW, ZoneOffset.UTC), server, oauth, idTokens);
+
+        String url = real.start(accountId, null).authorizationUrl();
+
+        assertThat(url).startsWith("https://accounts.google.com/o/oauth2/v2/auth?").contains("prompt=consent")
+                .contains("access_type=offline");
+        assertThat(real.status(accountId).demo()).isFalse();
     }
 
     @Test

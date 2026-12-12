@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
@@ -36,7 +37,8 @@ import ua.vtc.rozklad.auth.google.GoogleSignIn;
  * The teacher's own Google grant for Classroom (diploma I-01, ROADMAP 3-8c, DEC-44 provider {@code teacher}).
  * <ul>
  *   <li>{@link #start}: an incremental consent for {@link #SCOPES} with {@code access_type=offline},
- *       {@code include_granted_scopes=true}, {@code prompt=consent} (so Google returns a refresh token), PKCE,
+ *       {@code include_granted_scopes=true}, {@code prompt=consent} (so Google returns a refresh token; left out
+ *       for the development mock, which answers it with its interactive page and always issues one), PKCE,
  *       {@code hd} = the college domain and {@code login_hint} = the account's e-mail. TEACHER and ADMIN only.</li>
  *   <li>{@link #complete}: Google's redirect. The grant is kept only for a Workspace account ({@code hd} present and,
  *       when a college domain is configured, equal to it): Google allows active classes only for Workspace
@@ -91,6 +93,7 @@ public class ClassroomGrants {
     private final SecureRandom random = new SecureRandom();
     private final Map<UUID, CachedToken> tokenCache = new ConcurrentHashMap<>();
 
+    @Autowired
     public ClassroomGrants(GoogleSignIn google, ClassroomGrantProperties properties, GrantCipher cipher,
             ClassroomGrantStore store, AccountRepository accounts, TransactionTemplate transactions, Clock clock,
             AuthServerProperties server) {
@@ -162,11 +165,15 @@ public class ClassroomGrants {
                 .queryParam("scope", String.join(" ", requestedScopes()))
                 .queryParam("access_type", "offline")
                 .queryParam("include_granted_scopes", "true")
-                .queryParam("prompt", "consent")
                 .queryParam("state", pending.state())
                 .queryParam("nonce", pending.nonce())
                 .queryParam("code_challenge", challenge(pending.verifier()))
                 .queryParam("code_challenge_method", "S256");
+        if (!demo()) {
+            // без prompt=consent Google не видає refresh token повторно; mock на prompt відповідає інтерактивною
+            // сторінкою входу, а refresh token видає завжди
+            url.queryParam("prompt", "consent");
+        }
         String domain = google.properties().domain();
         if (domain != null) {
             url.queryParam("hd", domain);
@@ -313,7 +320,7 @@ public class ClassroomGrants {
             log.info("Classroom consent of account {} refused: unverified e-mail", accountId);
             return Outcome.FAILED;
         }
-        if (!hasClassroomScopes(tokens.scope())) {
+        if (!hasClassroomScopes(grantedScopes(tokens))) {
             log.info("Classroom consent of account {} refused: Classroom scopes not granted", accountId);
             return Outcome.SCOPES;
         }
@@ -331,7 +338,7 @@ public class ClassroomGrants {
     private Optional<ClassroomGrantStore.StoredGrant> save(UUID accountId, ConsentIdTokens.Identity identity,
             GoogleOAuthClient.TokenResponse tokens) {
         GrantCipher.Sealed sealed = cipher.seal(accountId, tokens.refreshToken());
-        String scopes = String.join(" ", scopes(tokens.scope()));
+        String scopes = String.join(" ", scopes(grantedScopes(tokens)));
         var googleIdentity = new ClassroomGrantStore.GoogleIdentity(identity.subject(), identity.email(),
                 identity.hostedDomain());
         Optional<ClassroomGrantStore.StoredGrant> previous = transactions.execute(status -> {
@@ -415,6 +422,14 @@ public class ClassroomGrants {
 
     private static List<String> requestedScopes() {
         return List.of("openid", "email", SCOPE_COURSES, SCOPE_ROSTERS);
+    }
+
+    /**
+     * The scopes a consent granted. Google always lists them; RFC 6749 §5.1 lets a server leave {@code scope} out
+     * when it granted exactly what was asked (the development mock does), so absent means the requested scopes.
+     */
+    private static String grantedScopes(GoogleOAuthClient.TokenResponse tokens) {
+        return tokens.scope() != null ? tokens.scope() : String.join(" ", requestedScopes());
     }
 
     static boolean hasClassroomScopes(String granted) {

@@ -18,6 +18,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import ua.vtc.rozklad.auth.config.AuthServerProperties;
@@ -49,6 +50,7 @@ public class GrantCipher {
     /** Every key that may open a row, by id (the current one first). */
     private final Map<String, Key> openers = new LinkedHashMap<>();
 
+    @Autowired
     public GrantCipher(ClassroomGrantProperties properties, AuthServerProperties server) {
         this(properties.tokenKey(), properties.previousTokenKey(), server.secure());
     }
