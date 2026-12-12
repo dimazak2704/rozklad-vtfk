@@ -27,4 +27,13 @@ public interface AiExtractionPort {
     }
 
     AiProvider provider();
+
+    /**
+     * Prepares the provider client after start-up without a paid call (connection, TLS, the SDK's classes), so the
+     * first real call someone waits for is not the slow one. Never throws; adapters without a remote do nothing.
+     *
+     * @param models the model ids the assist purposes use
+     */
+    default void warmUp(java.util.Collection<String> models) {
+    }
 }

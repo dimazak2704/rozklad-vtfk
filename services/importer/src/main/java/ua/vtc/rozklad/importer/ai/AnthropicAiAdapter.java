@@ -36,26 +36,37 @@ import org.slf4j.LoggerFactory;
  * The stop reason is checked before the content is read; only text after the last fallback switch point counts, and
  * every billed attempt ({@code usage.iterations}) is reported with its model. Nothing of the documents or the API key
  * is logged.
- * Interactive calls ({@link AiPurpose#interactive()}: the bot waits 20 s for an absence, core 10 s for an assist
- * answer) use a short timeout and no retries, so a stalled API falls back to the rule-based answer in time; document
- * reading keeps the client's long timeout and retries.
+ * Interactive calls ({@link AiPurpose#interactive()}) are not retried: the bot's absence text gives up after the
+ * short interactive timeout (the bot waits 20 s), an assist answer for core after the assist timeout (core waits
+ * 30 s; the first call of a schema after a deploy is slow at the provider); document reading keeps the client's
+ * long timeout. {@link #warmUp} reads the model list entries (free) once after start-up.
  */
 public class AnthropicAiAdapter implements AiExtractionPort {
 
     private static final Logger log = LoggerFactory.getLogger(AnthropicAiAdapter.class);
 
+    /** The warm-up request must not hold anything up for long. */
+    static final Duration WARM_UP_TIMEOUT = Duration.ofSeconds(10);
+
     private final AnthropicClient client;
     private final AnthropicClient interactiveClient;
+    private final AnthropicClient assistClient;
     private final AnthropicClient documentClient;
 
     public AnthropicAiAdapter(AnthropicClient client) {
         this(client, ua.vtc.rozklad.importer.config.AiProperties.DEFAULT_INTERACTIVE_TIMEOUT);
     }
 
+    /** One short timeout for every interactive call, the bot's and core's (tests, the eval). */
     public AnthropicAiAdapter(AnthropicClient client, Duration interactiveTimeout) {
+        this(client, interactiveTimeout, interactiveTimeout);
+    }
+
+    public AnthropicAiAdapter(AnthropicClient client, Duration interactiveTimeout, Duration assistTimeout) {
         this.client = client;
         // той самий пул з'єднань, інші тайм-аут і кількість повторів
         this.interactiveClient = client.withOptions(options -> options.timeout(interactiveTimeout).maxRetries(0));
+        this.assistClient = client.withOptions(options -> options.timeout(assistTimeout).maxRetries(0));
         // документ без повторів: повтор після тайм-ауту — ще один оплачений прогін до max_tokens, якого бюджет
         // не бачить (кожна втрачена спроба записується як FAILED з оцінкою, див. AiCallLostException)
         this.documentClient = client.withOptions(options -> options.maxRetries(0));
@@ -85,7 +96,24 @@ public class AnthropicAiAdapter implements AiExtractionPort {
         return response(message);
     }
 
-    private AnthropicClient clientFor(AiRequest request) {
+    @Override
+    public void warmUp(java.util.Collection<String> models) {
+        for (String model : new java.util.TreeSet<>(models)) {
+            long started = System.nanoTime();
+            try {
+                // Models API безкоштовний: прогріває з'єднання, TLS і класи SDK без оплачуваного виклику
+                client.models().withOptions(options -> options.timeout(WARM_UP_TIMEOUT).maxRetries(0)).retrieve(model);
+                log.info("AI warm-up: model {} reachable ({} ms)", model, (System.nanoTime() - started) / 1_000_000);
+            } catch (RuntimeException e) {
+                log.warn("AI warm-up for model {} failed: {}", model, e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    AnthropicClient clientFor(AiRequest request) {
+        if (request.purpose().assist()) {
+            return assistClient;
+        }
         if (request.purpose().interactive()) {
             return interactiveClient;
         }

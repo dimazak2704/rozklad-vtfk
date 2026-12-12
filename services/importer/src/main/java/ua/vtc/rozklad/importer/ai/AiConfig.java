@@ -58,7 +58,7 @@ public class AiConfig {
         log.info("AI extraction via Anthropic: text model {}, vision model {}, per purpose {}, server-side "
                 + "refusal fallback for {}", properties.modelText(), properties.modelVision(), properties.purposes(),
                 properties.serverFallbackModels());
-        return new ClosingAnthropicAdapter(client, properties.interactiveTimeout());
+        return new ClosingAnthropicAdapter(client, properties.interactiveTimeout(), properties.assistTimeout());
     }
 
     /** Closes the SDK client (HTTP pool) together with the context. */
@@ -66,8 +66,8 @@ public class AiConfig {
 
         private final AnthropicClient client;
 
-        ClosingAnthropicAdapter(AnthropicClient client, Duration interactiveTimeout) {
-            super(client, interactiveTimeout);
+        ClosingAnthropicAdapter(AnthropicClient client, Duration interactiveTimeout, Duration assistTimeout) {
+            super(client, interactiveTimeout, assistTimeout);
             this.client = client;
         }
 
