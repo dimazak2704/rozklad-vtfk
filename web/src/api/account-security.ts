@@ -8,9 +8,10 @@
  * - `PUT /api/account/avatar/visibility {hidden, version}` → `AccountAvatarDto`; застаріла `version` → 409;
  * - `DELETE /api/account/avatar` → 204 (збережене фото видалено; Google дасть його знову при наступному вході);
  * - `GET /api/account/sessions` → `AccountSessionsDto`;
- * - `DELETE /api/account/sessions/{id}` → 204; чужа чи вже завершена — 404;
- * - `POST /api/account/sessions/revoke-others` → `{revoked}`; сесія цього браузера лишається;
- * - `GET /api/account/sign-ins` → `SignInEventDto[]` (нові спершу).
+ * - `DELETE /api/account/sessions/{id}` → 204; чужа чи вже завершена — 404 `session-not-found`, сесія цього
+ *   браузера — 409 `session-current` (її завершує «Вийти»);
+ * - `POST /api/account/sessions/revoke-others` → `RevokeOthersDto`; сесія цього браузера лишається;
+ * - `GET /api/account/sign-ins` → `SignInsDto` (нові спершу, за 30 днів; сирого `User-Agent` сервіс не зберігає).
  *
  * Саме фото — `GET /auth/avatars/{accountId}?v&sig` (permitAll, підпис HMAC, ROADMAP §5.5): звичайний `<img src>`,
  * без токена й без Blob.
@@ -28,8 +29,10 @@ export interface AccountAvatarDto {
   hidden: boolean;
   /** Підписана адреса фото; `null`, коли фото немає або воно сховане. */
   url: string | null;
-  /** Версія облікового запису для `PUT …/visibility` (оптимістичне блокування). */
+  /** Версія фото для `PUT …/visibility` (оптимістичне блокування; 0, поки нічого не збережено). */
   version: number;
+  /** Остання зміна фото чи видимості; `null`, якщо не було. */
+  updatedAt?: string | null;
 }
 
 export interface AvatarVisibilityRequest {
@@ -37,19 +40,25 @@ export interface AvatarVisibilityRequest {
   version: number;
 }
 
-export type SignInMethod = 'PASSWORD' | 'GOOGLE' | 'CLAIM';
+export type SignInMethod = 'PASSWORD' | 'GOOGLE';
 
 export interface AccountSessionDto {
   id: string;
   /** Сесія цього браузера (за cookie сесії входу). */
   current: boolean;
-  /** `User-Agent` браузера, з якого увійшли; `null`, якщо невідомо. */
-  userAgent: string | null;
-  /** Замаскована адреса мережі («193.110.12.x»); `null`, якщо невідомо. */
-  ipHint: string | null;
+  /** Як увійшли; `null` — сесія, старша за цю можливість. */
   method: SignInMethod | null;
+  /** Грубо з `User-Agent`: «Chrome», «Safari»…; `null`, якщо невідомо. */
+  browser: string | null;
+  /** «Android», «iOS», «iPadOS», «Windows», «macOS»…; `null`, якщо невідомо. */
+  os: string | null;
+  /** Мережа входу («198.51.100.0/24»); `null`, якщо невідома. */
+  network: string | null;
   signedInAt: string;
+  /** Останній запит до сервісу входу (тихе оновлення токена SPA теж). */
   lastActiveAt: string;
+  /** Коли сесія завершиться без активності або щонайпізніше. */
+  expiresAt?: string | null;
 }
 
 export interface AccountSessionsDto {
@@ -58,18 +67,23 @@ export interface AccountSessionsDto {
   accessTokenTtlSeconds: number;
 }
 
-export type SignInOutcome = 'SUCCESS' | 'FAILURE' | 'THROTTLED';
-
 export interface SignInEventDto {
   at: string;
-  method: SignInMethod;
-  outcome: SignInOutcome;
-  userAgent: string | null;
-  ipHint: string | null;
+  /** `PASSWORD` або `GOOGLE`. */
+  method: string;
+  /** `SUCCESS` або причина відмови (`BAD_CREDENTIALS`, `LOCKED`, `THROTTLED`, …). */
+  outcome: string;
+  /** Мережа спроби («198.51.100.0/24»); `null`, якщо невідома. */
+  network: string | null;
+}
+
+export interface SignInsDto {
+  items: SignInEventDto[];
 }
 
 export interface RevokeOthersDto {
   revoked: number;
+  accessTokenTtlSeconds: number;
 }
 
 /** Ключі TanStack Query (інший сервіс, тож не перетинаються з `qk`). */
@@ -135,8 +149,7 @@ export function useOwnAvatarUrl(enabled = true): string | null {
 export function useSetAvatarVisibility() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (request: AvatarVisibilityRequest) =>
-      authRequest<AccountAvatarDto>('/avatar/visibility', { method: 'PUT', body: request }),
+    mutationFn: (request: AvatarVisibilityRequest) => authRequest<AccountAvatarDto>('/avatar/visibility', { method: 'PUT', body: request }),
     onSuccess: (avatar) => client.setQueryData(accountSecurityKeys.avatar(), avatar),
     // 409: хтось змінив обліковий запис (інша вкладка) — беремо свіжу версію
     onError: (error) => {
@@ -194,7 +207,7 @@ export function useRevokeOtherSessions() {
 export function useSignInHistory(enabled = true) {
   return useQuery({
     queryKey: accountSecurityKeys.signIns(),
-    queryFn: ({ signal }) => authRequest<SignInEventDto[]>('/sign-ins', { method: 'GET', signal }),
+    queryFn: ({ signal }) => authRequest<SignInsDto>('/sign-ins', { method: 'GET', signal }),
     enabled,
     staleTime: 60_000,
     retry: retryTransient,

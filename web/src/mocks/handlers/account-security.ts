@@ -5,7 +5,8 @@
  * окремим полем і українське `detail`.
  *
  * Фото мока — абстрактний візерунок SVG (не людина). Без фото: `sessionStorage.setItem('rozklad.mockAvatar',
- * 'none')` і перезавантаження. Сесії — три вигадані пристрої (поточний, телефон, компʼютер в іншій мережі).
+ * 'none')` і перезавантаження. Сесії — три вигадані пристрої (поточний, телефон, компʼютер в іншій мережі); мережі —
+ * адреси з документаційних і приватних діапазонів.
  */
 import { http, HttpResponse } from 'msw';
 import type {
@@ -13,7 +14,9 @@ import type {
   AccountSessionDto,
   AccountSessionsDto,
   AvatarVisibilityRequest,
+  RevokeOthersDto,
   SignInEventDto,
+  SignInsDto,
 } from '@/api/account-security';
 import { nowMs } from '@/lib/clock';
 import { readJson } from '../kit';
@@ -24,12 +27,6 @@ export const MOCK_AVATAR_STORAGE_KEY = 'rozklad.mockAvatar';
 /** Ідентифікатор фіктивного облікового запису мока. */
 export const MOCK_ACCOUNT_ID = '00000000-0000-4000-8000-00000000a001';
 export const MOCK_ACCESS_TOKEN_TTL_SECONDS = 900;
-
-const UA = {
-  mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  iphone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
-  windows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0',
-} as const;
 
 function storage(): Storage | null {
   try {
@@ -58,17 +55,40 @@ const avatarStore = createMockStore<AvatarState>(() => ({
   photoVersion: 1,
 }));
 
+function session(
+  id: string,
+  current: boolean,
+  browser: string,
+  os: string,
+  network: string,
+  method: AccountSessionDto['method'],
+  signedIn: number,
+  lastActive: number,
+): AccountSessionDto {
+  return {
+    id,
+    current,
+    method,
+    browser,
+    os,
+    network,
+    signedInAt: minutesAgo(signedIn),
+    lastActiveAt: minutesAgo(lastActive),
+    expiresAt: new Date(nowMs() + 30 * 24 * 60 * 60_000).toISOString(),
+  };
+}
+
 const sessionStore = createMockStore<AccountSessionDto[]>(() => [
-  { id: 'sess-current', current: true, userAgent: UA.mac, ipHint: '127.0.0.x', method: 'PASSWORD', signedInAt: minutesAgo(50), lastActiveAt: minutesAgo(0) },
-  { id: 'sess-phone', current: false, userAgent: UA.iphone, ipHint: '10.20.31.x', method: 'GOOGLE', signedInAt: minutesAgo(26 * 60), lastActiveAt: minutesAgo(3 * 60) },
-  { id: 'sess-home', current: false, userAgent: UA.windows, ipHint: '193.110.12.x', method: 'PASSWORD', signedInAt: minutesAgo(4 * 24 * 60), lastActiveAt: minutesAgo(2 * 24 * 60) },
+  session('00000000-0000-4000-8000-0000000c0001', true, 'Chrome', 'macOS', '127.0.0.0/24', 'PASSWORD', 50, 0),
+  session('00000000-0000-4000-8000-0000000c0002', false, 'Safari', 'iOS', '10.20.31.0/24', 'GOOGLE', 26 * 60, 3 * 60),
+  session('00000000-0000-4000-8000-0000000c0003', false, 'Firefox', 'Windows', '198.51.100.0/24', 'PASSWORD', 4 * 24 * 60, 2 * 24 * 60),
 ]);
 
 const signInStore = createMockStore<SignInEventDto[]>(() => [
-  { at: minutesAgo(50), method: 'PASSWORD', outcome: 'SUCCESS', userAgent: UA.mac, ipHint: '127.0.0.x' },
-  { at: minutesAgo(52), method: 'PASSWORD', outcome: 'FAILURE', userAgent: UA.mac, ipHint: '127.0.0.x' },
-  { at: minutesAgo(26 * 60), method: 'GOOGLE', outcome: 'SUCCESS', userAgent: UA.iphone, ipHint: '10.20.31.x' },
-  { at: minutesAgo(4 * 24 * 60), method: 'PASSWORD', outcome: 'SUCCESS', userAgent: UA.windows, ipHint: '193.110.12.x' },
+  { at: minutesAgo(50), method: 'PASSWORD', outcome: 'SUCCESS', network: '127.0.0.0/24' },
+  { at: minutesAgo(52), method: 'PASSWORD', outcome: 'BAD_CREDENTIALS', network: '127.0.0.0/24' },
+  { at: minutesAgo(26 * 60), method: 'GOOGLE', outcome: 'SUCCESS', network: '10.20.31.0/24' },
+  { at: minutesAgo(4 * 24 * 60), method: 'PASSWORD', outcome: 'SUCCESS', network: '198.51.100.0/24' },
 ]);
 
 function authProblem(status: number, code: string, detail: string): Response {
@@ -82,7 +102,7 @@ function avatarDto(request: Request): AccountAvatarDto {
   const state = avatarStore.get();
   const origin = new URL(request.url).origin;
   const url = state.hasPhoto && !state.hidden ? `${origin}/auth/avatars/${MOCK_ACCOUNT_ID}?v=${state.photoVersion}&sig=mock` : null;
-  return { hasPhoto: state.hasPhoto, hidden: state.hidden, url, version: state.version };
+  return { hasPhoto: state.hasPhoto, hidden: state.hidden, url, version: state.version, updatedAt: null };
 }
 
 /** Абстрактне «фото» 256×256: кола й смуги у спокійних тонах, без облич і без тексту. */
@@ -102,11 +122,13 @@ export const handlers = [
   http.put(`${BASE}/avatar/visibility`, async ({ request }) => {
     const body = await readJson<Partial<AvatarVisibilityRequest>>(request);
     if (typeof body.hidden !== 'boolean' || typeof body.version !== 'number') {
-      return authProblem(400, 'validation', 'Вкажіть, чи показувати фото, і версію облікового запису.');
+      return typeof body.hidden !== 'boolean'
+        ? authProblem(400, 'hidden-required', 'Не вказано, показувати фото чи приховати.')
+        : authProblem(400, 'version-required', 'Не вказано версію. Оновіть сторінку й спробуйте ще раз.');
     }
     const state = avatarStore.get();
     if (body.version !== state.version) {
-      return authProblem(409, 'stale-version', 'Обліковий запис щойно змінився в іншій вкладці. Ми оновили дані — спробуйте ще раз.');
+      return authProblem(409, 'avatar-version-conflict', 'Обліковий запис щойно змінився в іншій вкладці. Ми оновили дані — спробуйте ще раз.');
     }
     avatarStore.set({ ...state, hidden: body.hidden, version: state.version + 1, photoVersion: state.photoVersion + 1 });
     return HttpResponse.json<AccountAvatarDto>(avatarDto(request));
@@ -134,8 +156,8 @@ export const handlers = [
   http.delete(`${BASE}/sessions/:id`, ({ params }) => {
     const sessions = sessionStore.get();
     const target = sessions.find((session) => session.id === params.id);
-    if (!target) return authProblem(404, 'session-not-found', 'Цієї сесії вже немає.');
-    if (target.current) return authProblem(409, 'current-session', 'Щоб завершити сесію цього пристрою, натисніть «Вийти».');
+    if (!target) return authProblem(404, 'session-not-found', 'Сеанс не знайдено: можливо, він уже завершився.');
+    if (target.current) return authProblem(409, 'session-current', 'Це ваш поточний сеанс. Щоб завершити його, натисніть «Вийти».');
     sessionStore.set(sessions.filter((session) => session.id !== params.id));
     return new HttpResponse(null, { status: 204 });
   }),
@@ -144,8 +166,8 @@ export const handlers = [
     const sessions = sessionStore.get();
     const kept = sessions.filter((session) => session.current);
     sessionStore.set(kept);
-    return HttpResponse.json({ revoked: sessions.length - kept.length });
+    return HttpResponse.json<RevokeOthersDto>({ revoked: sessions.length - kept.length, accessTokenTtlSeconds: MOCK_ACCESS_TOKEN_TTL_SECONDS });
   }),
 
-  http.get(`${BASE}/sign-ins`, () => HttpResponse.json<SignInEventDto[]>(signInStore.get())),
+  http.get(`${BASE}/sign-ins`, () => HttpResponse.json<SignInsDto>({ items: signInStore.get() })),
 ];

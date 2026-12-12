@@ -1,62 +1,58 @@
 /**
- * Чисті функції розділу «Безпека»: як назвати пристрій за `User-Agent`, як сказати «коли» людською мовою і як
- * пояснити строк уже виданого токена після «Вийти на інших пристроях».
+ * Чисті функції розділу «Безпека»: як назвати пристрій за грубим «браузер · система» від сервісу входу, як сказати
+ * «коли» людською мовою і як пояснити строк уже виданого токена після «Вийти на інших пристроях».
  */
-import type { SignInMethod } from '@/api/account-security';
 import { COLLEGE_TIME_ZONE } from '@/lib/date';
 
 export type DeviceKind = 'phone' | 'tablet' | 'computer';
 
 export interface DeviceInfo {
   kind: DeviceKind;
-  /** «Chrome у macOS», «Safari на iPhone», «Невідомий браузер». */
+  /** «Chrome у macOS», «Safari на iPhone», «Невідомий пристрій». */
   label: string;
 }
 
-/** Порядок важливий: Edge і Opera містять «Chrome», Chrome містить «Safari». */
-const BROWSERS: ReadonlyArray<[RegExp, string]> = [
-  [/EdgiOS|EdgA?\//, 'Edge'],
-  [/OPR\/|Opera/, 'Opera'],
-  [/SamsungBrowser\//, 'Samsung Internet'],
-  [/YaBrowser\//, 'Яндекс Браузер'],
-  [/FxiOS|Firefox\//, 'Firefox'],
-  [/CriOS|Chrome\//, 'Chrome'],
-  [/Safari\//, 'Safari'],
-];
-
-function systemOf(ua: string): { name: string | null; kind: DeviceKind } {
-  if (/iPad/.test(ua)) return { name: 'iPad', kind: 'tablet' };
-  if (/iPhone|iPod/.test(ua)) return { name: 'iPhone', kind: 'phone' };
-  if (/Android/.test(ua)) return { name: 'Android', kind: /Mobile/.test(ua) ? 'phone' : 'tablet' };
-  if (/Windows/.test(ua)) return { name: 'Windows', kind: 'computer' };
-  if (/Mac OS X|Macintosh/.test(ua)) return { name: 'macOS', kind: 'computer' };
-  if (/CrOS/.test(ua)) return { name: 'ChromeOS', kind: 'computer' };
-  if (/Linux/.test(ua)) return { name: 'Linux', kind: 'computer' };
-  return { name: null, kind: 'computer' };
-}
-
-/** Назва пристрою для рядка сесії. Деталі версій не потрібні: людина впізнає «Safari на iPhone». */
-export function describeDevice(userAgent: string | null | undefined): DeviceInfo {
-  const ua = userAgent?.trim() ?? '';
-  if (!ua) return { kind: 'computer', label: 'Невідомий пристрій' };
-  const browser = BROWSERS.find(([pattern]) => pattern.test(ua))?.[1] ?? null;
-  const system = systemOf(ua);
-  if (!browser && !system.name) return { kind: system.kind, label: 'Невідомий браузер' };
-  if (!browser) return { kind: system.kind, label: `Браузер ${system.kind === 'computer' ? 'у' : 'на'} ${system.name}` };
-  if (!system.name) return { kind: system.kind, label: browser };
-  // «на iPhone / Android-телефоні», але «у Windows / macOS»
-  const preposition = system.kind === 'computer' ? 'у' : 'на';
-  return { kind: system.kind, label: `${browser} ${preposition} ${system.name}` };
-}
-
-const METHOD_TEXT: Record<SignInMethod, string> = {
-  PASSWORD: 'паролем',
-  GOOGLE: 'через Google',
-  CLAIM: 'за кодом доступу',
+/** Системи телефонів і планшетів; людина впізнає «iPhone», а не «iOS». Android без уточнення — телефон. */
+const MOBILE_SYSTEMS: Readonly<Record<string, { name: string; kind: DeviceKind }>> = {
+  iOS: { name: 'iPhone', kind: 'phone' },
+  iPadOS: { name: 'iPad', kind: 'tablet' },
+  Android: { name: 'Android', kind: 'phone' },
 };
 
-export function methodText(method: SignInMethod | null | undefined): string | null {
-  return method ? METHOD_TEXT[method] : null;
+const BROWSER_NAMES: Readonly<Record<string, string>> = { 'Yandex Browser': 'Яндекс Браузер' };
+
+/**
+ * Назва пристрою для рядка сесії з `browser` і `os` сервісу входу (сирого `User-Agent` він не зберігає).
+ * «на iPhone / Android», але «у Windows / macOS».
+ */
+export function describeDevice(browser: string | null | undefined, os: string | null | undefined): DeviceInfo {
+  const browserName = browser?.trim() ? (BROWSER_NAMES[browser.trim()] ?? browser.trim()) : null;
+  const system = os?.trim() || null;
+  const mobile = system ? MOBILE_SYSTEMS[system] : undefined;
+  const kind: DeviceKind = mobile?.kind ?? 'computer';
+  const systemName = mobile?.name ?? system;
+  const preposition = mobile ? 'на' : 'у';
+  if (browserName && systemName) return { kind, label: `${browserName} ${preposition} ${systemName}` };
+  if (browserName) return { kind, label: browserName };
+  if (systemName) return { kind, label: `Браузер ${preposition} ${systemName}` };
+  return { kind, label: 'Невідомий пристрій' };
+}
+
+const METHOD_TEXT: Readonly<Record<string, string>> = {
+  PASSWORD: 'паролем',
+  GOOGLE: 'через Google',
+};
+
+/** Спосіб входу; невідомий сервісу код — без тексту, щоб не вигадувати. */
+export function methodText(method: string | null | undefined): string | null {
+  return (method && METHOD_TEXT[method]) || null;
+}
+
+/** Результат спроби: успіх — без слова; призупинення — окремо; будь-яка інша відмова — «невдала спроба». */
+export function outcomeText(outcome: string): string | null {
+  if (outcome === 'SUCCESS') return null;
+  if (outcome === 'LOCKED' || outcome === 'THROTTLED') return 'спроби призупинено';
+  return 'невдала спроба';
 }
 
 const dayFormat = new Intl.DateTimeFormat('uk-UA', { timeZone: COLLEGE_TIME_ZONE, day: '2-digit', month: '2-digit' });

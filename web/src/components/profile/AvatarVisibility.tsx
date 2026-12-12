@@ -63,24 +63,32 @@ export function AvatarVisibility({ student }: AvatarVisibilityProps) {
       <ProfileRow
         label="Фото"
         action={
-          <Switch
-            label="Показувати фото"
-            labelPosition="start"
-            checked={!hidden}
-            disabled={setVisibility.isPending}
-            onCheckedChange={toggle}
-            className="gap-4"
-          />
+          // перемикач — головне в рядку, тож одразу під реченням; видалення — тихіше, під ним
+          <div className="flex flex-col items-stretch gap-1 sm:items-end">
+            <Switch
+              label="Показувати фото"
+              labelPosition="start"
+              checked={!hidden}
+              disabled={setVisibility.isPending}
+              onCheckedChange={toggle}
+              className="gap-4"
+            />
+            {data.hasPhoto ? (
+              <Button
+                variant="link"
+                size="sm"
+                className="min-h-11 self-start text-caption sm:min-h-0 sm:self-end"
+                onClick={() => setConfirmDelete(true)}
+              >
+                Видалити збережене фото
+              </Button>
+            ) : null}
+          </div>
         }
       >
         <span className="text-secondary" aria-live="polite">
           {sentence}
         </span>
-        {data.hasPhoto ? (
-          <Button variant="link" size="sm" className="mt-1 flex min-h-11 sm:min-h-0" onClick={() => setConfirmDelete(true)}>
-            Видалити збережене фото
-          </Button>
-        ) : null}
       </ProfileRow>
       <ConfirmDialog
         open={confirmDelete}

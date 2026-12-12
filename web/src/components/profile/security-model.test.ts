@@ -1,26 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { describeDevice, isActiveNow, methodText, sessionsCountText, tokenTtlText, whenText } from './security-model';
+import { describeDevice, isActiveNow, methodText, outcomeText, sessionsCountText, tokenTtlText, whenText } from './security-model';
 
-describe('назва пристрою за User-Agent', () => {
+describe('назва пристрою з «браузер · система» сервісу входу', () => {
   it.each([
-    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'Chrome у macOS', 'computer'],
-    ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1', 'Safari на iPhone', 'phone'],
-    ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1', 'Chrome на iPhone', 'phone'],
-    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0', 'Edge у Windows', 'computer'],
-    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0', 'Firefox у Windows', 'computer'],
-    ['Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/25.0 Chrome/121.0 Mobile Safari/537.36', 'Samsung Internet на Android', 'phone'],
-    ['Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Chrome на Android', 'tablet'],
-    ['Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1', 'Safari на iPad', 'tablet'],
-    ['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 OPR/115.0', 'Opera у Linux', 'computer'],
-  ])('%s → %s', (ua, label, kind) => {
-    expect(describeDevice(ua)).toEqual({ label, kind });
+    ['Chrome', 'macOS', 'Chrome у macOS', 'computer'],
+    ['Safari', 'iOS', 'Safari на iPhone', 'phone'],
+    ['Chrome', 'iOS', 'Chrome на iPhone', 'phone'],
+    ['Edge', 'Windows', 'Edge у Windows', 'computer'],
+    ['Samsung Internet', 'Android', 'Samsung Internet на Android', 'phone'],
+    ['Safari', 'iPadOS', 'Safari на iPad', 'tablet'],
+    ['Yandex Browser', 'Linux', 'Яндекс Браузер у Linux', 'computer'],
+    ['Telegram', 'Android', 'Telegram на Android', 'phone'],
+  ])('%s · %s → %s', (browser, os, label, kind) => {
+    expect(describeDevice(browser, os)).toEqual({ label, kind });
   });
 
-  it('порожній чи незнайомий User-Agent — без вигадок', () => {
-    expect(describeDevice(null)).toEqual({ kind: 'computer', label: 'Невідомий пристрій' });
-    expect(describeDevice('   ')).toEqual({ kind: 'computer', label: 'Невідомий пристрій' });
-    expect(describeDevice('curl/8.4.0')).toEqual({ kind: 'computer', label: 'Невідомий браузер' });
-    expect(describeDevice('SomeApp (Windows NT 10.0)')).toEqual({ kind: 'computer', label: 'Браузер у Windows' });
+  it('чого сервіс не знає — того не вигадуємо', () => {
+    expect(describeDevice(null, null)).toEqual({ kind: 'computer', label: 'Невідомий пристрій' });
+    expect(describeDevice('  ', undefined)).toEqual({ kind: 'computer', label: 'Невідомий пристрій' });
+    expect(describeDevice('Firefox', null)).toEqual({ kind: 'computer', label: 'Firefox' });
+    expect(describeDevice(null, 'Windows')).toEqual({ kind: 'computer', label: 'Браузер у Windows' });
+    expect(describeDevice(null, 'iOS')).toEqual({ kind: 'phone', label: 'Браузер на iPhone' });
   });
 });
 
@@ -73,7 +73,15 @@ describe('тексти', () => {
   it('спосіб входу', () => {
     expect(methodText('GOOGLE')).toBe('через Google');
     expect(methodText('PASSWORD')).toBe('паролем');
-    expect(methodText('CLAIM')).toBe('за кодом доступу');
+    expect(methodText('PASSWORD_CHANGE')).toBeNull();
     expect(methodText(null)).toBeNull();
+  });
+
+  it('результат спроби входу', () => {
+    expect(outcomeText('SUCCESS')).toBeNull();
+    expect(outcomeText('LOCKED')).toBe('спроби призупинено');
+    expect(outcomeText('THROTTLED')).toBe('спроби призупинено');
+    expect(outcomeText('BAD_CREDENTIALS')).toBe('невдала спроба');
+    expect(outcomeText('DOMAIN_MISMATCH')).toBe('невдала спроба');
   });
 });

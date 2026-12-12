@@ -87,7 +87,9 @@ describe('фото в «Безпеці»', () => {
     const toggle = await screen.findByRole('switch', { name: 'Показувати фото' }, WAIT);
     expect(toggle).toBeChecked();
     expect(screen.getByText(/Ваші викладачі, куратор і диспетчер бачать фото/)).toBeInTheDocument();
-    await waitFor(() => expect(headerAvatar(container).querySelector('img')).toHaveAttribute('src', expect.stringMatching(/\/auth\/avatars\/.+\?v=1&sig=/)));
+    await waitFor(() =>
+      expect(headerAvatar(container).querySelector('img')).toHaveAttribute('src', expect.stringMatching(/\/auth\/avatars\/.+\?v=1&sig=/)),
+    );
 
     await user.click(toggle);
     await waitFor(() => expect(toggle).not.toBeChecked());
@@ -123,7 +125,7 @@ describe('фото в «Безпеці»', () => {
         reads += 1;
         return HttpResponse.json({ hasPhoto: true, hidden: false, url: null, version: reads === 1 ? 3 : 4 });
       }),
-      http.put(`${ACCOUNT}/avatar/visibility`, () => problem(409, 'stale-version', 'Обліковий запис щойно змінився.')),
+      http.put(`${ACCOUNT}/avatar/visibility`, () => problem(409, 'avatar-version-conflict', 'Обліковий запис щойно змінився.')),
     );
     const user = userEvent.setup();
     renderSecurity();
@@ -165,7 +167,7 @@ describe('пристрої в «Безпеці»', () => {
     expect(within(rows[0]!).getByText('Цей пристрій')).toBeInTheDocument();
     expect(within(rows[0]!).queryByRole('button')).not.toBeInTheDocument();
     expect(rows[1]).toHaveTextContent('Safari на iPhone');
-    expect(rows[1]).toHaveTextContent(/Остання дія 3 год тому\. Вхід .+ через Google, мережа 10\.20\.31\.x\./);
+    expect(rows[1]).toHaveTextContent(/Остання дія 3 год тому\. Вхід .+ через Google, мережа 10\.20\.31\.0\/24\./);
     expect(rows[2]).toHaveTextContent('Firefox у Windows');
     expect(within(rows[2]!).getByRole('button', { name: 'Завершити сесію: Firefox у Windows' })).toBeInTheDocument();
   });
@@ -219,7 +221,18 @@ describe('пристрої в «Безпеці»', () => {
     server.use(
       http.get(`${ACCOUNT}/sessions`, () =>
         HttpResponse.json({
-          sessions: [{ id: 's1', current: true, userAgent: null, ipHint: null, method: null, signedInAt: new Date().toISOString(), lastActiveAt: new Date().toISOString() }],
+          sessions: [
+            {
+              id: 's1',
+              current: true,
+              method: null,
+              browser: null,
+              os: null,
+              network: null,
+              signedInAt: new Date().toISOString(),
+              lastActiveAt: new Date().toISOString(),
+            },
+          ],
           accessTokenTtlSeconds: 900,
         }),
       ),
@@ -252,10 +265,13 @@ describe('пристрої в «Безпеці»', () => {
     server.use(
       http.get(`${ACCOUNT}/sign-ins`, () => {
         asked += 1;
-        return HttpResponse.json([
-          { at: new Date().toISOString(), method: 'PASSWORD', outcome: 'FAILURE', userAgent: null, ipHint: '127.0.0.x' },
-          { at: new Date().toISOString(), method: 'GOOGLE', outcome: 'SUCCESS', userAgent: null, ipHint: null },
-        ]);
+        return HttpResponse.json({
+          items: [
+            { at: new Date().toISOString(), method: 'PASSWORD', outcome: 'BAD_CREDENTIALS', network: '127.0.0.0/24' },
+            { at: new Date().toISOString(), method: 'GOOGLE', outcome: 'SUCCESS', network: null },
+            { at: new Date().toISOString(), method: 'PASSWORD', outcome: 'LOCKED', network: null },
+          ],
+        });
       }),
     );
     const user = userEvent.setup();
@@ -266,7 +282,8 @@ describe('пристрої в «Безпеці»', () => {
     const list = await screen.findByRole('list', { name: 'Останні входи' });
     expect(asked).toBe(1);
     const items = within(list).getAllByRole('listitem');
-    expect(items[0]).toHaveTextContent(/щойно, невдала спроба, паролем, Невідомий пристрій, мережа 127\.0\.0\.x/);
-    expect(items[1]).toHaveTextContent(/щойно, через Google, Невідомий пристрій$/);
+    expect(items[0]).toHaveTextContent(/^щойно, невдала спроба, паролем, мережа 127\.0\.0\.0\/24$/);
+    expect(items[1]).toHaveTextContent(/^щойно, через Google$/);
+    expect(items[2]).toHaveTextContent(/^щойно, спроби призупинено, паролем$/);
   });
 });

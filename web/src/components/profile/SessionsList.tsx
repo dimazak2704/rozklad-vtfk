@@ -1,19 +1,16 @@
 import { Laptop, Smartphone, Tablet } from 'lucide-react';
 import { useState } from 'react';
-import {
-  useAccountSessions,
-  useRevokeOtherSessions,
-  useRevokeSession,
-  useSignInHistory,
-  type AccountSessionDto,
-  type SignInEventDto,
-} from '@/api/account-security';
+import { useAccountSessions, useRevokeOtherSessions, useRevokeSession, useSignInHistory, type AccountSessionDto } from '@/api/account-security';
 import { Badge, Button, ConfirmDialog, ErrorState, notify, Skeleton } from '@/components/ui';
 import { now as clockNow } from '@/lib/clock';
 import { ProfileRow } from './ProfileRows';
-import { describeDevice, isActiveNow, methodText, sessionsCountText, tokenTtlText, whenText, type DeviceKind } from './security-model';
+import { describeDevice, isActiveNow, methodText, outcomeText, sessionsCountText, tokenTtlText, whenText, type DeviceKind } from './security-model';
 
-const DEVICE_ICON: Record<DeviceKind, typeof Laptop> = { computer: Laptop, phone: Smartphone, tablet: Tablet };
+const DEVICE_ICON: Record<DeviceKind, typeof Laptop> = {
+  computer: Laptop,
+  phone: Smartphone,
+  tablet: Tablet,
+};
 
 /** Поточна сесія — першою, далі за останньою дією. */
 function ordered(sessions: readonly AccountSessionDto[]): AccountSessionDto[] {
@@ -24,10 +21,11 @@ function ordered(sessions: readonly AccountSessionDto[]): AccountSessionDto[] {
 }
 
 function sessionCaption(session: AccountSessionDto, now: Date): string {
-  const activity = session.current || isActiveNow(session.lastActiveAt, now) ? 'Активна зараз.' : `Остання дія ${whenText(session.lastActiveAt, now)}.`;
+  const activity =
+    session.current || isActiveNow(session.lastActiveAt, now) ? 'Активна зараз.' : `Остання дія ${whenText(session.lastActiveAt, now)}.`;
   const method = methodText(session.method);
   const signedIn = `Вхід ${whenText(session.signedInAt, now)}${method ? ` ${method}` : ''}`;
-  return `${activity} ${signedIn}${session.ipHint ? `, мережа ${session.ipHint}` : ''}.`;
+  return `${activity} ${signedIn}${session.network ? `, мережа ${session.network}` : ''}.`;
 }
 
 interface SessionRowProps {
@@ -38,7 +36,7 @@ interface SessionRowProps {
 }
 
 function SessionRow({ session, now, revoking, onRevoke }: SessionRowProps) {
-  const device = describeDevice(session.userAgent);
+  const device = describeDevice(session.browser, session.os);
   const Icon = DEVICE_ICON[device.kind];
   return (
     <li className="flex min-w-0 items-start gap-3 py-3 first:pt-0 last:pb-0" data-session={session.current ? 'current' : 'other'}>
@@ -71,12 +69,6 @@ function SessionRow({ session, now, revoking, onRevoke }: SessionRowProps) {
   );
 }
 
-const OUTCOME_TEXT: Record<SignInEventDto['outcome'], string | null> = {
-  SUCCESS: null,
-  FAILURE: 'Невдала спроба',
-  THROTTLED: 'Спроби призупинено',
-};
-
 /** «Останні входи»: розкривається на вимогу й лише тоді питає сервіс. */
 function SignInHistory() {
   const [open, setOpen] = useState(false);
@@ -87,33 +79,42 @@ function SignInHistory() {
       <summary className="inline-flex min-h-11 cursor-pointer items-center rounded-control text-ui font-[650] text-accent underline-offset-2 select-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus sm:min-h-9">
         Останні входи
       </summary>
-      <div className="pt-2">
-        {history.isPending ? (
-          <div className="flex flex-col gap-2" aria-busy="true">
-            <Skeleton className="h-4 w-72 max-w-full" />
-            <Skeleton className="h-4 w-60 max-w-full" />
-          </div>
-        ) : history.isError ? (
-          <ErrorState error={history.error} onRetry={() => void history.refetch()} size="sm" title="Не вдалося отримати історію входів" className="py-0" />
-        ) : history.data.length === 0 ? (
-          <p className="text-caption text-muted">Входів ще не було записано.</p>
-        ) : (
-          <ul aria-label="Останні входи" className="flex flex-col gap-2">
-            {history.data.slice(0, 10).map((event) => {
-              const outcome = OUTCOME_TEXT[event.outcome];
-              const method = methodText(event.method);
-              return (
-                <li key={`${event.at}-${event.outcome}-${event.method}`} className="text-caption break-words text-secondary">
-                  <span className="figures text-primary">{whenText(event.at, now)}</span>
-                  {outcome ? <span className="font-[650] text-danger">, {outcome.toLowerCase()}</span> : null}
-                  {method ? `, ${method}` : ''}, {describeDevice(event.userAgent).label}
-                  {event.ipHint ? `, мережа ${event.ipHint}` : ''}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+      {/* закритий список нічого не малює: інакше «завантаження» висіло б, поки запит вимкнений */}
+      {open ? (
+        <div className="pt-2">
+          {history.isPending ? (
+            <div className="flex flex-col gap-2" aria-busy="true">
+              <Skeleton className="h-4 w-72 max-w-full" />
+              <Skeleton className="h-4 w-60 max-w-full" />
+            </div>
+          ) : history.isError ? (
+            <ErrorState
+              error={history.error}
+              onRetry={() => void history.refetch()}
+              size="sm"
+              title="Не вдалося отримати історію входів"
+              className="py-0"
+            />
+          ) : history.data.items.length === 0 ? (
+            <p className="text-caption text-muted">За останні 30 днів входів не записано.</p>
+          ) : (
+            <ul aria-label="Останні входи" className="flex flex-col gap-2">
+              {history.data.items.slice(0, 10).map((event, index) => {
+                const outcome = outcomeText(event.outcome);
+                const method = methodText(event.method);
+                return (
+                  <li key={`${event.at}-${index}`} className="text-caption break-words text-secondary">
+                    <span className="figures text-primary">{whenText(event.at, now)}</span>
+                    {outcome ? <span className="font-[650] text-danger">, {outcome}</span> : null}
+                    {method ? `, ${method}` : ''}
+                    {event.network ? `, мережа ${event.network}` : ''}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      ) : null}
     </details>
   );
 }
@@ -147,7 +148,13 @@ export function SessionsList() {
   if (sessions.isError) {
     return (
       <ProfileRow label="Пристрої">
-        <ErrorState error={sessions.error} onRetry={() => void sessions.refetch()} size="sm" title="Не вдалося отримати список пристроїв" className="py-0" />
+        <ErrorState
+          error={sessions.error}
+          onRetry={() => void sessions.refetch()}
+          size="sm"
+          title="Не вдалося отримати список пристроїв"
+          className="py-0"
+        />
       </ProfileRow>
     );
   }
@@ -158,7 +165,7 @@ export function SessionsList() {
   const ttl = tokenTtlText(sessions.data.accessTokenTtlSeconds);
 
   const revoke = (session: AccountSessionDto) => {
-    const label = describeDevice(session.userAgent).label;
+    const label = describeDevice(session.browser, session.os).label;
     revokeOne.mutate(session.id, {
       onSuccess: () => notify.success(`Сесію завершено: ${label}`),
       onError: (error) => notify.error(error, 'Не вдалося завершити сесію'),
@@ -205,7 +212,8 @@ export function SessionsList() {
         onConfirm={async () => {
           const result = await revokeOthers.mutateAsync();
           const count = result?.revoked ?? others.length;
-          setRevokedNote(`Завершили ${sessionsCountText(count)} на інших пристроях. ${ttl}`);
+          const ttlAfter = tokenTtlText(result?.accessTokenTtlSeconds ?? sessions.data.accessTokenTtlSeconds);
+          setRevokedNote(`Завершили ${sessionsCountText(count)} на інших пристроях. ${ttlAfter}`);
           notify.success('Вийшли на інших пристроях');
         }}
       />
