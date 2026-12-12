@@ -176,6 +176,8 @@ export const topicEditable = (column: GradebookColumnDto): boolean =>
 export const COLUMN_KIND_LABEL: Record<GradebookColumnKind, string> = {
   LESSON: 'Пара',
   CONTROL_PERIOD: 'Контрольний період',
+  SEMESTER_FINAL: 'Підсумкова за семестр',
+  EXAM: 'Екзамен',
   MODULE: 'Модуль',
   CONTROL: 'Контрольна робота',
   LAB: 'Лабораторна робота',
@@ -191,6 +193,7 @@ export const READ_ONLY_REASON_TEXT: Readonly<Record<string, string>> = {
   SUBSTITUTE_EXPIRED: 'Строк, коли заміна може вносити оцінки, минув.',
   COLUMN_HIDDEN: 'Стовпець приховано.',
   OTHER_SUBGROUP: 'Це пара іншої підгрупи: оцінки ставить її викладач.',
+  FINALS_LOCKED: 'Відомість закрито: оцінки вже не змінюються. Відкрити її знову може адміністратор.',
 };
 
 /** Колір довідника → клас тексту (`bg-current` на позначці бере той самий колір). */
@@ -261,10 +264,13 @@ export function parseSubgroupFilter(raw: string | null, subgroups: readonly numb
   return Number.isInteger(value) && subgroups.includes(value) ? value : 0;
 }
 
-/** Стовпці сітки: без прихованих, за датою, місцем у дні й підгрупою; у фільтрі — свої й усієї групи. */
+/**
+ * Стовпці сітки: без прихованих і без підсумкової семестру (її сітка закріплює праворуч окремо), за датою, місцем у
+ * дні й підгрупою; у фільтрі — свої й усієї групи.
+ */
 export function gridColumns(columns: readonly GradebookColumnDto[], filter: SubgroupFilter): GradebookColumnDto[] {
   return columns
-    .filter((column) => column.state !== 'HIDDEN')
+    .filter((column) => column.state !== 'HIDDEN' && column.kind !== 'SEMESTER_FINAL')
     .filter((column) => filter === 0 || column.subgroupNumber === 0 || column.subgroupNumber === filter)
     .sort((a, b) => compareIsoDates(a.date, b.date) || a.position - b.position || a.subgroupNumber - b.subgroupNumber);
 }

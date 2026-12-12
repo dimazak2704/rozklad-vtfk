@@ -24,6 +24,7 @@ import { ACTIVE_SEMESTER, groupNamed, teacherNamed } from '../fixtures';
 import { apiPath } from '../kit';
 import { DEMO_TRANSFER_FROM } from './contingent';
 import {
+  DEMO_FINAL_REASON,
   DEMO_OVERRIDE_REASON,
   demoGradebookId,
   LABEL_MADE_UP_ID,
@@ -666,7 +667,11 @@ describe('хвиля 1: КП, шкала журналу, жива зміна (la
     expect(kp1).toMatchObject({ kind: 'CONTROL_PERIOD', date: '2026-10-31' });
     const values = (stp.derived ?? []).filter((d) => d.columnId === kp1.id);
     expect(values.length).toBeGreaterThan(10);
-    expect(values.filter((d) => d.overridden)).toEqual([expect.objectContaining({ status: 'OVERRIDDEN', value: 10, reason: DEMO_OVERRIDE_REASON })]);
+    expect(values.filter((d) => d.overridden)).toEqual([
+      expect.objectContaining({ status: 'OVERRIDDEN', value: 10, reason: DEMO_OVERRIDE_REASON }),
+      // приклад підсумкової (3-1b): другий студент — КП1 4, КП2 5
+      expect.objectContaining({ status: 'OVERRIDDEN', value: 4, reason: DEMO_FINAL_REASON, studentId: stp.students[1]?.student.id }),
+    ]);
     expect(values.every((d) => d.status !== 'NO_GRADES')).toBe(true);
   });
 

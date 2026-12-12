@@ -244,8 +244,20 @@ export type GradeScale = 'FIVE' | 'TWELVE' | 'HUNDRED';
  */
 export type ColumnColour = 'red' | 'orange' | 'yellow' | 'green' | 'teal' | 'blue' | 'violet' | 'pink';
 
-/** Вид стовпця: LESSON — з пари розкладу; решта — власні стовпці викладача. */
-export type GradebookColumnKind = 'LESSON' | 'CONTROL_PERIOD' | 'MODULE' | 'CONTROL' | 'LAB' | 'COURSE_PROJECT' | 'OTHER';
+/**
+ * Вид стовпця: LESSON — з пари розкладу; CONTROL_PERIOD і SEMESTER_FINAL рахуються самі (КП, підсумкова семестру —
+ * lane 3-1a); EXAM — оцінка за екзамен; решта — власні стовпці викладача.
+ */
+export type GradebookColumnKind =
+  | 'LESSON'
+  | 'CONTROL_PERIOD'
+  | 'SEMESTER_FINAL'
+  | 'EXAM'
+  | 'MODULE'
+  | 'CONTROL'
+  | 'LAB'
+  | 'COURSE_PROJECT'
+  | 'OTHER';
 
 /** ORPHANED — пари вже немає, а дані є: лише читання, «Перенести на іншу пару» чи «Видалити». */
 export type GradebookColumnState = 'ACTIVE' | 'ORPHANED' | 'HIDDEN';
@@ -550,7 +562,7 @@ export type ControlPeriodSkipReason = 'MARK_IGNORED' | 'NO_VALUE';
 /** Чому стовпець не береться в КП (`ControlPeriodCalculator.Exclusion` у core). */
 export type ControlPeriodExclusion = 'CONTROL_PERIOD' | 'HIDDEN' | 'OUTSIDE_PERIOD' | 'KIND_EXCLUDED' | 'NOT_COUNTED' | 'UNTICKED' | 'NOT_TICKED';
 /** Види стовпців, які КП може брати (сам КП — ні). */
-export type ControlPeriodSourceKind = Exclude<GradebookColumnKind, 'CONTROL_PERIOD'>;
+export type ControlPeriodSourceKind = Exclude<GradebookColumnKind, 'CONTROL_PERIOD' | 'SEMESTER_FINAL' | 'EXAM'>;
 
 /** Стовпець, який викладач позначив сам: `included` true — додати, false — прибрати з «усіх оцінок періоду». */
 export interface ControlPeriodMarkedColumn {
@@ -756,6 +768,20 @@ export interface GradebookEntryBatchResponse {
   /** Ревізія журналу після пакета (не змінюється, якщо нічого не застосовано). */
   revision: number;
   results: GradebookEntryOpResult[];
+  /**
+   * Підказки до записаного (J-13, lane 3-1a): оцінка на скасованій парі, студент в академвідпустці… Запис уже
+   * відбувся; це не відмова. Відсутнє — підказок немає.
+   */
+  warnings?: GradebookEntryWarning[];
+}
+
+/** Підказка до однієї записаної клітинки: код і речення українською. */
+export interface GradebookEntryWarning {
+  opId: Nullable<Uuid>;
+  columnId: Uuid;
+  studentId: Uuid;
+  code: string;
+  detail: string;
 }
 
 /**
