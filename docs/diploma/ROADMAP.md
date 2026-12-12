@@ -220,7 +220,7 @@ wave's contract owner named in the wave), `services/core/src/test/java/.../suppo
    (body) or `If-Match` (ETag); stale → 409 ProblemDetail; each has a test. Named cases: topic-plan PUT and paste-apply
    (gradebook-level `topic_plan_version`), lesson log PUT (row version), final formula PUT (gradebook and college),
    rating scheme, coefficients (per row), extra-types catalogue (catalogue version), curator rule set, AI purpose
-   settings, avatar visibility (account version), notification preferences, excuses, notes, debts, claims.
+   settings, avatar visibility (avatar row version), notification preferences, excuses, notes, debts, claims.
 3. SQL budgets asserted in ITs for every read endpoint (numbers in the lane).
 4. Privacy: generated synthetic names only. Real college files (the 4КІ1 Sheets journal, real group lists, anything
    reachable through the owner's logged-in browser) may be opened only to study a format, in the session scratchpad;

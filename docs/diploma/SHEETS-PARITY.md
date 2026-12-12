@@ -21,11 +21,11 @@ line (never renumber); an item that moves to another lane keeps its id.
 | SP-09 | КП average formula | 1-1b | `parity/kp-average.spec.ts` | [x] 1 |
 | SP-10 | Several teachers see changes live | 1-1b | `parity/live-refresh.spec.ts` | [x] 1 |
 | SP-11 | Attendance from the phone | 1-2b | `parity/phone-roll-call.spec.ts` | [x] 1 |
-| SP-12 | Row average and absence count columns | 2-1b | `parity/row-average.spec.ts` | [ ] |
-| SP-13 | Ctrl+F search | 2-1b | `parity/search.spec.ts` | [ ] |
-| SP-14 | Cell comments | 2-1b | `parity/comments.spec.ts` | [ ] |
-| SP-15 | «Вивантажити у Sheets» read-only (group XLSX) | 2-7a, 2-1b | `parity/export-sheets.spec.ts` | [ ] |
-| SP-16 | Grade from the phone | 2-2 | `parity/phone-grading.spec.ts` | [ ] |
+| SP-12 | Row average and absence count columns | 2-1b | `parity/row-average.spec.ts` | [x] 2 |
+| SP-13 | Ctrl+F search | 2-1b | `parity/search.spec.ts` | [x] 2 |
+| SP-14 | Cell comments | 2-1b | `parity/comments.spec.ts` | [x] 2 |
+| SP-15 | «Вивантажити у Sheets» read-only (group XLSX) | 2-7a, 2-1b | `parity/export-sheets.spec.ts` | [x] 2 |
+| SP-16 | Grade from the phone | 2-2 | `parity/phone-grading.spec.ts` | [x] 2 |
 | SP-17 | Semester final formula | 3-1b | `parity/finals.spec.ts` | [ ] |
 | SP-18 | Lock the sheet after the session | 3-1b | `parity/lock.spec.ts` | [ ] |
 | SP-19 | Bring an old Sheets journal in | 3-5b (Later) | `parity/sheets-import.spec.ts` | [ ] |
