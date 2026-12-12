@@ -56,7 +56,9 @@ export default defineConfig({
     // лише свій сервер з моками: чужий dev-сервер на тому ж порту (без моків чи з ролями) дав би хибні результати
     reuseExistingServer: false,
     timeout: 60_000,
-    // змінні процесу важливіші за .env*-файли: локальний VITE_DEV_AUTH_ROLES не зробить тести «залогіненими»
-    env: { VITE_USE_MOCKS: '1', VITE_DEV_AUTH_ROLES: '', VITE_MOCK_DELAY: 'real' },
+    // змінні процесу важливіші за .env*-файли: локальний VITE_DEV_AUTH_ROLES не зробить тести «залогіненими»;
+    // сервіс входу — адреса, де нікого немає: інакше з піднятим стендом (.env.development → :8088) /login відкрив би
+    // справжню сторінку входу, а тести на моках залежали б від того, чи працює стенд
+    env: { VITE_USE_MOCKS: '1', VITE_DEV_AUTH_ROLES: '', VITE_MOCK_DELAY: 'real', VITE_OIDC_AUTHORITY: 'http://127.0.0.1:9/auth' },
   },
 });
