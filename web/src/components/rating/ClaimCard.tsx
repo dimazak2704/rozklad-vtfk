@@ -51,7 +51,8 @@ export function ClaimCard({ claim, actionable, onApprove, onReject }: ClaimCardP
       if (Math.abs(moveX) < SLOP_PX) return;
       state.active = true;
       setDragging(true);
-      event.currentTarget.setPointerCapture(event.pointerId);
+      // палець може вийти за картку — події все одно йдуть сюди
+      event.currentTarget.setPointerCapture?.(event.pointerId);
     }
     setDx(moveX);
   };
@@ -60,7 +61,7 @@ export function ClaimCard({ claim, actionable, onApprove, onReject }: ClaimCardP
     drag.current = null;
     if (!state?.active) return;
     setDragging(false);
-    const share = dx / state.width;
+    const share = state.width > 0 ? dx / state.width : 0;
     if (event.type === 'pointerup' && share >= COMMIT_SHARE) {
       setLeaving('right');
       setDx(state.width);
