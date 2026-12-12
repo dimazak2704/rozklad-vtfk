@@ -89,7 +89,7 @@ class JournalSseRelayIT {
 
         write(fixture.ownerJwt(), false, null).andExpect(status().isOk());
 
-        String expected = "data:{\"gradebookId\":\"%s\",\"revision\":%d}".formatted(fixture.gradebookId,
+        String expected = "data: {\"gradebookId\":\"%s\",\"revision\":%d}".formatted(fixture.gradebookId,
                 before + 1);
         await().atMost(WAIT).untilAsserted(() -> {
             assertThat(content(substitute)).contains("event:journal.changed", expected);

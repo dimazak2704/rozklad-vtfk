@@ -60,6 +60,7 @@ class NowServiceIT {
     private static final Instant EVENING = Instant.parse("2026-11-20T17:00:00Z");
     private static final LocalDate MONDAY = LocalDate.of(2026, 11, 23);
     private static final String ABSENT_MARK = "b1000000-0000-4000-8000-000000000001";
+    private static final String LATE_MARK = "b1000000-0000-4000-8000-000000000002";
 
     @Autowired
     private WebApplicationContext context;
@@ -105,26 +106,34 @@ class NowServiceIT {
         now(fixture.ownerJwt(), null).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.date").value("2026-11-20"))
-                .andExpect(jsonPath("$.pair.pair").value(2))
+                .andExpect(jsonPath("$.pair.number").value(2))
                 .andExpect(jsonPath("$.pair.state").value("CURRENT"))
-                .andExpect(jsonPath("$.pair.startsAt").value("09:40:00"))
-                .andExpect(jsonPath("$.pair.endsAt").value("10:40:00"))
-                .andExpect(jsonPath("$.pair.targets", hasSize(1)))
-                .andExpect(jsonPath("$.pair.targets[0].columnId").value(second.getId().toString()))
-                .andExpect(jsonPath("$.pair.targets[0].gradebookId").value(fixture.gradebookId.toString()))
-                .andExpect(jsonPath("$.pair.targets[0].role").value("OWNER"))
-                .andExpect(jsonPath("$.pair.targets[0].writable").value(true))
-                .andExpect(jsonPath("$.pair.targets[0].readOnlyReason").value(nullValue()))
-                .andExpect(jsonPath("$.pair.targets[0].group.code").value("4КІ1"))
-                .andExpect(jsonPath("$.pair.targets[0].discipline.shortName").value("СТП"))
-                .andExpect(jsonPath("$.pair.targets[0].entryCount").value(1))
+                .andExpect(jsonPath("$.pair.startsAt").value("09:40"))
+                .andExpect(jsonPath("$.pair.endsAt").value("10:40"))
+                .andExpect(jsonPath("$.pair.lessons", hasSize(1)))
+                .andExpect(jsonPath("$.pair.lessons[0].columnId").value(second.getId().toString()))
+                .andExpect(jsonPath("$.pair.lessons[0].gradebookId").value(fixture.gradebookId.toString()))
+                .andExpect(jsonPath("$.pair.lessons[0].role").value("OWNER"))
+                .andExpect(jsonPath("$.pair.lessons[0].writable").value(true))
+                .andExpect(jsonPath("$.pair.lessons[0].readOnlyReason").value(nullValue()))
+                .andExpect(jsonPath("$.pair.lessons[0].group.code").value("4КІ1"))
+                .andExpect(jsonPath("$.pair.lessons[0].discipline.shortName").value("СТП"))
+                .andExpect(jsonPath("$.pair.lessons[0].entryCount").value(1))
                 .andExpect(jsonPath("$.pair.students", hasSize(3)))
-                .andExpect(jsonPath("$.pair.students[*].number", contains(1, 2, 3)))
+                .andExpect(jsonPath("$.pair.students[*].position", contains(1, 2, 3)))
+                .andExpect(jsonPath("$.pair.students[*].student.id", contains(students.get(2).toString(),
+                        students.get(1).toString(), students.get(0).toString())))
                 .andExpect(jsonPath("$.pair.students[1].student.id").value(students.get(1).toString()))
-                .andExpect(jsonPath("$.pair.students[1].entry.markCode").value("н"))
+                .andExpect(jsonPath("$.pair.students[1].entry.markId").value(ABSENT_MARK))
                 .andExpect(jsonPath("$.pair.students[1].entry.version").value(0))
                 .andExpect(jsonPath("$.pair.students[0].entry").value(nullValue()))
-                .andExpect(jsonPath("$.marks[?(@.code == 'н')].absence", contains(true)));
+                .andExpect(jsonPath("$.pair.students[1].entry.columnId").value(second.getId().toString()))
+                .andExpect(jsonPath("$.pair.students[1].group.code").value("4КІ1"))
+                .andExpect(jsonPath("$.state").value("CURRENT"))
+                .andExpect(jsonPath("$.pair.discipline.shortName").value("СТП"))
+                .andExpect(jsonPath("$.pair.lessonKind").value("LECTURE"))
+                .andExpect(jsonPath("$.pair.marks[?(@.code == 'н')].absence", contains(true)))
+                .andExpect(jsonPath("$.pair.marks[?(@.code == 'н')].foreign", contains(false)));
     }
 
     @Test
@@ -132,10 +141,11 @@ class NowServiceIT {
         clock.stopAt(BETWEEN_PAIRS);
 
         now(fixture.ownerJwt(), null).andExpect(status().isOk())
-                .andExpect(jsonPath("$.pair.pair").value(3))
+                .andExpect(jsonPath("$.pair.number").value(3))
+                .andExpect(jsonPath("$.state").value("NEXT"))
                 .andExpect(jsonPath("$.pair.state").value("NEXT"))
-                .andExpect(jsonPath("$.pair.targets[0].writable").value(false))
-                .andExpect(jsonPath("$.pair.targets[0].readOnlyReason").value("PAIR_NOT_STARTED"))
+                .andExpect(jsonPath("$.pair.lessons[0].writable").value(false))
+                .andExpect(jsonPath("$.pair.lessons[0].readOnlyReason").value("PAIR_NOT_STARTED"))
                 .andExpect(jsonPath("$.pair.students", hasSize(3)));
     }
 
@@ -143,7 +153,7 @@ class NowServiceIT {
     void afterTheLastPairNowLooksAheadAndWithNothingAheadThereIsNoPair() throws Exception {
         clock.stopAt(EVENING);
         now(fixture.ownerJwt(), null).andExpect(jsonPath("$.pair").value(nullValue()))
-                .andExpect(jsonPath("$.marks").isNotEmpty());
+                .andExpect(jsonPath("$.state").value("NONE"));
 
         fixture.lesson(MONDAY, 1, 0, fixture.owner, null);
         now(fixture.ownerJwt(), null).andExpect(jsonPath("$.pair.date").value("2026-11-23"))
@@ -167,11 +177,12 @@ class NowServiceIT {
         fixture.subgroup(students.get(2), 1);
 
         now(fixture.ownerJwt(), null).andExpect(status().isOk())
-                .andExpect(jsonPath("$.pair.targets", hasSize(2)))
-                .andExpect(jsonPath("$.pair.targets[*].group.code", contains("4КІ1", "4КІ2")))
-                .andExpect(jsonPath("$.pair.targets[0].subgroupNumber").value(1))
-                .andExpect(jsonPath("$.pair.students[*].groupCode", contains("4КІ1", "4КІ1", "4КІ2")))
-                .andExpect(jsonPath("$.pair.students[*].number", contains(1, 2, 1)))
+                .andExpect(jsonPath("$.pair.lessons", hasSize(2)))
+                .andExpect(jsonPath("$.pair.lessons[*].group.code", contains("4КІ1", "4КІ2")))
+                .andExpect(jsonPath("$.pair.lessons[0].subgroupNumber").value(1))
+                .andExpect(jsonPath("$.pair.students[*].group.code", contains("4КІ1", "4КІ1", "4КІ2")))
+                // номер у журналі групи за весь семестр: Зразкова 1, (Прикладний 2 — інша підгрупа), Тестенко 3
+                .andExpect(jsonPath("$.pair.students[*].position", contains(1, 3, 1)))
                 .andExpect(jsonPath("$.pair.students[*].subgroupNumber", contains(1, 1, null)))
                 .andExpect(jsonPath("$.pair.students[2].student.id").value(guest.toString()))
                 .andExpect(jsonPath("$.pair.students[2].columnId").value(streamed.getId().toString()))
@@ -199,10 +210,11 @@ class NowServiceIT {
         now(fixture.substituteJwt(), null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.pair").value(nullValue()));
         now(fixture.substituteJwt(), substituted.getId()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("CURRENT"))
                 .andExpect(jsonPath("$.pair.state").value("PAST"))
-                .andExpect(jsonPath("$.pair.targets", hasSize(1)))
-                .andExpect(jsonPath("$.pair.targets[0].role").value("SUBSTITUTE"))
-                .andExpect(jsonPath("$.pair.targets[0].writable").value(true))
+                .andExpect(jsonPath("$.pair.lessons", hasSize(1)))
+                .andExpect(jsonPath("$.pair.lessons[0].role").value("SUBSTITUTE"))
+                .andExpect(jsonPath("$.pair.lessons[0].writable").value(true))
                 .andExpect(jsonPath("$.pair.students", hasSize(3)));
 
         // чужа пара не видна ні заміні, ні власнику, ні сторонньому: 404, а не 403
@@ -211,7 +223,36 @@ class NowServiceIT {
         now(fixture.strangerJwt(), second.getId()).andExpect(status().isNotFound());
         now(fixture.strangerJwt(), null).andExpect(jsonPath("$.pair").value(nullValue()));
         // власник не бачить пари, яку веде заміна
-        today(fixture.ownerJwt()).andExpect(jsonPath("$.pairs[*].pair", contains(2, 3)));
+        today(fixture.ownerJwt()).andExpect(jsonPath("$.pairs[*].number", contains(2, 3)));
+    }
+
+    @Test
+    void anotherTeachersMarkInARosterCellIsListedAsForeign() throws Exception {
+        JournalColumn substituted = fixture.lesson(JournalFixture.TODAY, 1, 0, fixture.substitute, Ids.newId());
+        UUID ownMark = Ids.newId();
+        Timestamp at = Timestamp.from(JournalFixture.NOW);
+        jdbc.update("""
+                INSERT INTO journal_mark (id, scope, owner_teacher_id, code, meaning, average_mode, position,
+                                          created_at, updated_at)
+                VALUES (?, 'TEACHER', ?, 'хв', 'Хворів', 'IGNORE', 100, ?, ?)""", ownMark, fixture.owner.getId(),
+                at, at);
+        try {
+            jdbc.update("""
+                    INSERT INTO journal_entry (id, gradebook_id, column_id, student_id, mark_id, updated_by,
+                                               created_at, updated_at, version)
+                    VALUES (?, ?, ?, ?, ?, 'Вигаданко О.П.', ?, ?, 0)""", Ids.newId(), fixture.gradebookId,
+                    substituted.getId(), students.get(0), ownMark, at, at);
+
+            now(fixture.substituteJwt(), substituted.getId()).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.pair.marks[?(@.code == 'хв')].foreign", contains(true)))
+                    .andExpect(jsonPath("$.pair.marks[?(@.code == 'н')].foreign", contains(false)));
+            // власник бачить свою позначку як свою
+            now(fixture.ownerJwt(), null)
+                    .andExpect(jsonPath("$.pair.marks[?(@.code == 'хв')].foreign", contains(false)));
+        } finally {
+            jdbc.update("DELETE FROM journal_entry WHERE mark_id = ?", ownMark);
+            jdbc.update("DELETE FROM journal_mark WHERE id = ?", ownMark);
+        }
     }
 
     @Test
@@ -227,7 +268,7 @@ class NowServiceIT {
     void anAccountWithoutATeacherHasNoPairs() throws Exception {
         now(TestJwts.admin(), null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.pair").value(nullValue()))
-                .andExpect(jsonPath("$.marks").isEmpty());
+                .andExpect(jsonPath("$.state").value("NONE"));
         today(TestJwts.admin()).andExpect(jsonPath("$.pairs").isEmpty());
         now(TestJwts.admin(), second.getId()).andExpect(status().isNotFound());
     }
@@ -236,7 +277,7 @@ class NowServiceIT {
     void anOrphanedOrHiddenColumnIsNoPair() throws Exception {
         jdbc.update("UPDATE journal_column SET state = 'HIDDEN' WHERE id = ?", second.getId());
 
-        now(fixture.ownerJwt(), null).andExpect(jsonPath("$.pair.pair").value(3));
+        now(fixture.ownerJwt(), null).andExpect(jsonPath("$.pair.number").value(3));
         now(fixture.ownerJwt(), second.getId()).andExpect(status().isNotFound());
     }
 
@@ -248,11 +289,14 @@ class NowServiceIT {
 
         today(fixture.ownerJwt()).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(jsonPath("$.pairs[*].pair", contains(1, 2, 3)))
+                .andExpect(jsonPath("$.pairs[*].number", contains(1, 2, 3)))
                 .andExpect(jsonPath("$.pairs[*].state", contains("PAST", "CURRENT", "NEXT")))
                 .andExpect(jsonPath("$.pairs[*].attendanceTaken", contains(true, false, false)))
-                .andExpect(jsonPath("$.pairs[2].targets[0].readOnlyReason").value("PAIR_NOT_STARTED"))
-                .andExpect(jsonPath("$.pairs[0].targets[0].entryCount").value(1));
+                .andExpect(jsonPath("$.pairs[*].studentCount", contains(3, 3, 3)))
+                .andExpect(jsonPath("$.pairs[*].absentCount", contains(1, 0, 0)))
+                .andExpect(jsonPath("$.pairs[0].discipline.shortName").value("СТП"))
+                .andExpect(jsonPath("$.pairs[2].lessons[0].readOnlyReason").value("PAIR_NOT_STARTED"))
+                .andExpect(jsonPath("$.pairs[0].lessons[0].entryCount").value(1));
     }
 
     @Test
@@ -290,10 +334,11 @@ class NowServiceIT {
 
     @Test
     void theRollCallRoundTripsThroughTheBatchEndpointWithTheVersionsItRead() throws Exception {
-        cell(second, students.get(0));
+        // у списку пари студенти за прізвищем: Зразкова (2), Прикладний (1), Тестенко (0)
+        cell(second, students.get(2));
         JsonNode pair = json.readTree(now(fixture.ownerJwt(), null).andReturn().getResponse()
                 .getContentAsString()).get("pair");
-        JsonNode target = pair.get("targets").get(0);
+        JsonNode target = pair.get("lessons").get(0);
         JsonNode marked = pair.get("students").get(0);
         JsonNode empty = pair.get("students").get(1);
         String ops = """
@@ -310,11 +355,11 @@ class NowServiceIT {
                 .andExpect(jsonPath("$.results[*].status", contains("APPLIED", "APPLIED")));
 
         now(fixture.ownerJwt(), null)
-                .andExpect(jsonPath("$.pair.students[0].entry.markCode").value("в"))
+                .andExpect(jsonPath("$.pair.students[0].entry.markId").value(LATE_MARK))
                 .andExpect(jsonPath("$.pair.students[0].entry.version").value(1))
-                .andExpect(jsonPath("$.pair.students[1].entry.markCode").value("н"))
-                .andExpect(jsonPath("$.pair.targets[0].revision").value(target.get("revision").asLong() + 1))
-                .andExpect(jsonPath("$.pair.targets[0].entryCount").value(2));
+                .andExpect(jsonPath("$.pair.students[1].entry.markId").value(ABSENT_MARK))
+                .andExpect(jsonPath("$.pair.lessons[0].revision").value(target.get("revision").asLong() + 1))
+                .andExpect(jsonPath("$.pair.lessons[0].entryCount").value(2));
     }
 
     private ResultActions now(JwtRequestPostProcessor jwt, UUID columnId) throws Exception {
@@ -355,7 +400,7 @@ class NowServiceIT {
         jdbc.update("""
                 INSERT INTO journal_entry (id, gradebook_id, column_id, student_id, mark_id, updated_by, created_at,
                                            updated_at, version)
-                VALUES (?, ?, ?, ?, ?::uuid, 'Кренцін М.Д.', ?, ?, 0)""", Ids.newId(), column.getGradebookId(),
+                VALUES (?, ?, ?, ?, ?::uuid, 'Вигаданко О.П.', ?, ?, 0)""", Ids.newId(), column.getGradebookId(),
                 column.getId(), student, ABSENT_MARK, at, at);
     }
 }
