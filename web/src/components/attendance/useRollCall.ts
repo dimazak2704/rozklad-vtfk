@@ -190,7 +190,7 @@ export function useRollCall({ owner, marks, post = postRollCallBatch }: UseRollC
         gradebookId: student.gradebookId,
         columnId: student.columnId,
         studentId: student.student.id,
-        base: { version: student.entry?.version ?? null, markCode: student.entry?.markCode ?? null },
+        base: { version: student.entry?.version ?? null, markCode: markCodeResolver(marksRef.current)(student.entry ?? null) },
         markCode,
         offline: !onlineSnapshot(),
       });

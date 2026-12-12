@@ -89,19 +89,21 @@ export function invalidateFor(queryClient: QueryClient, event: ServerEvent): voi
 
 /**
  * Журнал змінився (ROADMAP §5.9): перечитати його, якщо в кеші старіша ревізія (чи його там немає), і пару
- * відмітки, де він є. Подія з ревізією, яку ми вже маємо (власний запис, повтор), нічого не перечитує.
+ * відмітки, де він є. Подія з ревізією, яку ми вже маємо (власний запис, повтор), нічого не перечитує — крім
+ * структурної зміни з `reason` (позначка, мітка, шкала, стовпці; lane 1-2a): її ревізія може не зрости.
  */
 function invalidateForJournal(queryClient: QueryClient, data: ServerEventMap['journal.changed']): void {
   const { gradebookId, revision } = data ?? {};
   if (typeof gradebookId !== 'string' || typeof revision !== 'number' || !Number.isFinite(revision)) return;
   const cached = queryClient.getQueryData<{ revision?: unknown }>(qk.gradebook.detail(gradebookId));
   const cachedRevision = typeof cached?.revision === 'number' ? cached.revision : null;
-  if (cachedRevision === null || cachedRevision < revision) {
+  const structural = typeof (data as { reason?: unknown }).reason === 'string';
+  if (structural || cachedRevision === null || cachedRevision < revision) {
     void queryClient.invalidateQueries({ queryKey: qk.gradebook.detail(gradebookId), exact: true });
     void queryClient.invalidateQueries({ queryKey: ['gradebook', 'history', gradebookId] });
     void queryClient.invalidateQueries({ queryKey: ['gradebook', 'list'] });
   }
-  invalidateNowOnJournalChange(queryClient, gradebookId, revision);
+  invalidateNowOnJournalChange(queryClient, gradebookId, revision, structural);
 }
 
 /**

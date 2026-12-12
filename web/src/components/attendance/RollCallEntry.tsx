@@ -5,11 +5,13 @@ import { pairToMark } from './roll-call-model';
 import { buttonClass } from '@/components/ui';
 
 function sentence(pair: TodayPairDto): string {
-  const target = pair.targets[0];
-  const what = [target?.discipline.shortName, [...new Set(pair.targets.map((t) => t.group.code))].join(', ')].filter(Boolean).join(', ');
-  if (pair.state === 'CURRENT') return `Зараз ${pair.pair} пара — ${what}${pair.attendanceTaken ? '' : ', присутність ще не відмічено'}.`;
-  if (pair.state === 'NEXT') return `Далі ${pair.pair} пара${pair.startsAt ? ` о ${pair.startsAt}` : ''} — ${what}.`;
-  return `${pair.pair} пара — ${what}: присутність не відмічено.`;
+  const what = [pair.discipline.shortName, [...new Set(pair.lessons.map((lesson) => lesson.group.code))].join(', ')].join(', ');
+  if (pair.state === 'CURRENT') {
+    const taken = pair.absentCount > 0 ? `, відсутніх: ${pair.absentCount}` : ', усі присутні';
+    return `Зараз ${pair.number} пара — ${what}${pair.attendanceTaken ? taken : ', присутність ще не відмічено'}.`;
+  }
+  if (pair.state === 'NEXT') return `Далі ${pair.number} пара${pair.startsAt ? ` о ${pair.startsAt}` : ''} — ${what}.`;
+  return `${pair.number} пара — ${what}: присутність не відмічено.`;
 }
 
 /**
@@ -20,7 +22,7 @@ export function RollCallEntry() {
   const today = useJournalToday();
   const pair = today.data ? pairToMark(today.data.pairs) : null;
   if (!pair) return null;
-  const columnId = pair.targets[0]?.columnId;
+  const columnId = pair.lessons[0]?.columnId;
   // поточну й наступну пару сторінка знаходить сама; минулу — лише за стовпцем
   const to = pair.state !== 'PAST' || !columnId ? '/me/journal/now' : `/me/journal/now?columnId=${encodeURIComponent(columnId)}`;
   return (

@@ -33,11 +33,14 @@ export { attendanceKeys, invalidateNowOnJournalChange } from './attendance-keys'
 
 // ───────────────────────── DTO (lane 1-2a, NowDtos) ─────────────────────────
 
+/** Що знайшов `now`: пара йде (чи вже була — для пари за `columnId`), ще попереду, або пар немає (`pair: null`). */
+export type NowState = 'CURRENT' | 'NEXT' | 'NONE';
+
 /** PAST — минула; CURRENT — іде (пара сьогодні без дзвінків — увесь день); NEXT — перша попереду; LATER — після неї. */
 export type NowPairState = 'PAST' | 'CURRENT' | 'NEXT' | 'LATER';
 
 /** Один стовпець пари: куди йдуть клітинки (журнал групи чи підгрупи і стовпець LESSON у ньому). */
-export interface PairTargetDto {
+export interface NowLessonDto {
   gradebookId: Uuid;
   columnId: Uuid;
   group: GroupRef;
@@ -50,27 +53,15 @@ export interface PairTargetDto {
   online: boolean;
   /** Тема пари з журналу занять; null — не записана. */
   topic: Nullable<string>;
+  /** Чи можна писати зараз. */
+  writable: boolean;
+  /** Чому не можна: `PAIR_NOT_STARTED`, `SUBSTITUTE_EXPIRED`, `OTHER_SUBGROUP`. */
+  readOnlyReason: Nullable<string>;
   /** Ревізія журналу на момент читання: подія `journal.changed` з більшою — перечитати. */
   revision: number;
   columnVersion: number;
   /** Скільки клітинок уже в стовпці. */
   entryCount: number;
-  /** Чи можна писати зараз. */
-  writable: boolean;
-  /** Чому не можна: `PAIR_NOT_STARTED`, `SUBSTITUTE_EXPIRED`, … */
-  readOnlyReason: Nullable<string>;
-}
-
-/** Клітинка, як її потребує відмітка; `version` — `baseVersion` наступної дії. */
-export interface NowEntryDto {
-  id: Uuid;
-  grade: Nullable<number>;
-  markId: Nullable<Uuid>;
-  markCode: Nullable<string>;
-  comment: Nullable<string>;
-  labelId: Nullable<Uuid>;
-  version: number;
-  updatedAt: IsoInstant;
 }
 
 /** Студент спільного списку і клітинка його стовпця. */
@@ -78,50 +69,58 @@ export interface NowStudentDto {
   student: StudentRef;
   gradebookId: Uuid;
   columnId: Uuid;
-  groupId: Uuid;
-  groupCode: string;
+  group: GroupRef;
   /** Підгрупа студента на дату пари (null — не призначено). */
   subgroupNumber: Nullable<number>;
-  /** Номер у своїй групі в межах цієї пари (з 1). */
-  number: number;
-  /** Клітинка (null — порожня: присутній без оцінки). */
-  entry: Nullable<NowEntryDto>;
+  /** Номер у журналі групи (як `GradebookStudentDto.position`). */
+  position: number;
+  /** Клітинка (null — порожня: присутній без оцінки); `version` — `baseVersion` наступної дії. */
+  entry: Nullable<GradebookEntryDto>;
 }
 
 export interface NowPairDto {
   date: IsoDate;
   /** Номер пари. */
-  pair: number;
+  number: number;
   /** null — для пари немає дзвінка (тоді запис відкритий увесь день). */
   startsAt: Nullable<IsoTime>;
   endsAt: Nullable<IsoTime>;
   state: NowPairState;
+  /** Дисципліна першого стовпця (потік має одну дисципліну). */
+  discipline: DisciplineRef;
+  lessonKind: Nullable<LessonKind>;
   /** Стовпці пари: за кодом групи, далі підгрупою. */
-  targets: PairTargetDto[];
-  /** Студенти всіх стовпців: за кодом групи, далі за порядком у списку. */
+  lessons: NowLessonDto[];
+  /** Студенти всіх стовпців: за кодом групи, далі за номером у журналі. */
   students: NowStudentDto[];
+  /** Позначки, які може ставити викладач (коледжу, далі свої), потім чужі з клітинок списку (`foreign`). */
+  marks: GradebookMarkDto[];
 }
 
 /** GET /api/me/journal/now?columnId — поточна пара, інакше наступна; з `columnId` — саме ця пара (чужа — 404). */
 export interface JournalNowDto {
+  state: NowState;
   /** Момент сервера: відлік рахуємо від нього, а не від годинника телефона. */
   serverTime: IsoInstant;
   /** Сьогодні за Києвом. */
   date: IsoDate;
-  /** null — пар попереду немає (або обліковий запис не повʼязаний з викладачем). */
+  /** null — пар попереду немає (`state: NONE`, також для облікового запису без викладача). */
   pair: Nullable<NowPairDto>;
-  /** Позначки, які може ставити викладач: коледжу, далі свої (неактивні теж, з прапорцем). */
-  marks: GradebookMarkDto[];
 }
 
 /** Пара сьогодні. `attendanceTaken` — у кожному стовпці вже є хоч одна клітинка. */
 export interface TodayPairDto {
   date: IsoDate;
-  pair: number;
+  number: number;
   startsAt: Nullable<IsoTime>;
   endsAt: Nullable<IsoTime>;
   state: NowPairState;
-  targets: PairTargetDto[];
+  discipline: DisciplineRef;
+  lessonKind: Nullable<LessonKind>;
+  lessons: NowLessonDto[];
+  studentCount: number;
+  /** Скільки студентів з позначкою пропуску. */
+  absentCount: number;
   attendanceTaken: boolean;
 }
 
@@ -202,19 +201,9 @@ export function postRollCallBatch(gradebookId: Uuid, body: GradebookEntryBatchRe
 
 // ───────────────────────── Зміни кешу ─────────────────────────
 
-/** Клітинка журналу після пакета → клітинка відмітки (код позначки — за довідником пари). */
-export function toNowEntry(entry: GradebookEntryDto, marks: readonly GradebookMarkDto[]): NowEntryDto {
-  const markCode = entry.markId ? (marks.find((mark) => mark.id === entry.markId)?.code ?? null) : null;
-  return {
-    id: entry.id,
-    grade: entry.grade,
-    markId: entry.markId,
-    markCode,
-    comment: entry.comment,
-    labelId: entry.labelId,
-    version: entry.version,
-    updatedAt: entry.updatedAt,
-  };
+/** Код позначки клітинки за довідником пари (null — порожня чи без позначки). */
+export function entryMarkCode(entry: GradebookEntryDto | null | undefined, marks: readonly GradebookMarkDto[]): string | null {
+  return entry?.markId ? (marks.find((mark) => mark.id === entry.markId)?.code ?? null) : null;
 }
 
 /**
@@ -226,27 +215,27 @@ export function applyResultsToNow(view: JournalNowView, gradebookId: Uuid, respo
   const pair = view.now.pair;
   if (!pair) return view;
   const opsById = new Map(ops.map((op) => [op.opId, op]));
-  const cells = new Map<string, NowEntryDto | null>();
+  const cells = new Map<string, GradebookEntryDto | null>();
   for (const result of response.results) {
     const op = opsById.get(result.opId);
     if (!op) continue;
     const key = `${op.columnId}:${op.studentId}`;
     if (result.status === 'APPLIED' || result.status === 'DUPLICATE') {
-      cells.set(key, result.entry ? toNowEntry(result.entry, view.now.marks) : null);
+      cells.set(key, result.entry ?? null);
     } else if (result.status === 'CONFLICT') {
-      cells.set(key, result.current ? toNowEntry(result.current, view.now.marks) : null);
+      cells.set(key, result.current ?? null);
     }
   }
-  const touchesPair = pair.targets.some((target) => target.gradebookId === gradebookId);
+  const touchesPair = pair.lessons.some((lesson) => lesson.gradebookId === gradebookId);
   if (cells.size === 0 && !touchesPair) return view;
   const students = pair.students.map((row) => {
     const key = `${row.columnId}:${row.student.id}`;
     return row.gradebookId === gradebookId && cells.has(key) ? { ...row, entry: cells.get(key) ?? null } : row;
   });
-  const targets = pair.targets.map((target) =>
-    target.gradebookId === gradebookId && response.revision > target.revision ? { ...target, revision: response.revision } : target,
+  const lessons = pair.lessons.map((lesson) =>
+    lesson.gradebookId === gradebookId && response.revision > lesson.revision ? { ...lesson, revision: response.revision } : lesson,
   );
-  return { ...view, now: { ...view.now, pair: { ...pair, students, targets } } };
+  return { ...view, now: { ...view.now, pair: { ...pair, students, lessons } } };
 }
 
 /** Знімок пари після запису: офлайн-перезавантаження має показати вже збережене. */

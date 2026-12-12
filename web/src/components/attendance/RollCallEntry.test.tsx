@@ -32,8 +32,8 @@ describe('«Відмітити присутність» у «Мій розкла
     const last = today.pairs.filter((pair) => !pair.attendanceTaken).at(-1)!;
     renderWithProviders(<RollCallEntry />);
     const link = await screen.findByRole('link', { name: 'Відмітити присутність' }, TIMEOUT);
-    expect(link).toHaveAttribute('href', `/me/journal/now?columnId=${last.targets[0]!.columnId}`);
-    expect(screen.getByText(new RegExp(`^${last.pair} пара — .+: присутність не відмічено\\.$`))).toBeInTheDocument();
+    expect(link).toHaveAttribute('href', `/me/journal/now?columnId=${last.lessons[0]!.columnId}`);
+    expect(screen.getByText(new RegExp(`^${last.number} пара — .+: присутність не відмічено\\.$`))).toBeInTheDocument();
   });
 
   it('без пар сьогодні чи з помилкою сервера блоку немає', async () => {

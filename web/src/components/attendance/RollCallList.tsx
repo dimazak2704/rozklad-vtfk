@@ -79,7 +79,7 @@ function Row({ row, marks, onTap, onPick }: { row: RollCallRow } & Omit<RollCall
         }}
       >
         {/* назва кнопки — те, що видно (номер, імʼя, підгрупа, значок), і стан словами для читача екрана */}
-        <span className="figures w-5 shrink-0 text-end text-caption text-muted">{student.number}</span>{' '}
+        <span className="figures w-5 shrink-0 text-end text-caption text-muted">{student.position}</span>{' '}
         <span className="flex min-w-0 flex-1 flex-col">
           <span className={cn('truncate text-cell', row.markCode === null ? 'text-primary' : 'text-secondary', !row.writable && 'text-disabled')}>
             {name}
@@ -130,9 +130,9 @@ function Row({ row, marks, onTap, onPick }: { row: RollCallRow } & Omit<RollCall
 export function RollCallList({ rows, marks, onTap, onPick }: RollCallListProps) {
   const groups = new Map<string, RollCallRow[]>();
   for (const row of rows) {
-    const list = groups.get(row.student.groupCode) ?? [];
+    const list = groups.get(row.student.group.code) ?? [];
     list.push(row);
-    groups.set(row.student.groupCode, list);
+    groups.set(row.student.group.code, list);
   }
   const several = groups.size > 1;
   return (

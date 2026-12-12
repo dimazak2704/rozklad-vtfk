@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { NowPairDto, NowStudentDto, PairTargetDto, TodayPairDto } from '@/api/attendance';
+import type { NowLessonDto, NowPairDto, NowStudentDto, TodayPairDto } from '@/api/attendance';
 import type { GradebookMarkDto } from '@/api/types';
 import type { QueuedOp } from '@/lib/offline';
 import {
@@ -37,11 +37,11 @@ const mark = (code: string, extra: Partial<GradebookMarkDto> = {}): GradebookMar
 });
 const MARKS = [mark('н'), mark('в', { absence: false, colorToken: 'change' }), mark('зв', { absence: true })];
 
-const target = (columnId: string, extra: Partial<PairTargetDto> = {}): PairTargetDto => ({
+const target = (columnId: string, extra: Partial<NowLessonDto> = {}): NowLessonDto => ({
   gradebookId: `gb-${columnId}`,
   columnId,
-  group: { id: 'g1', code: '4КІ1' } as PairTargetDto['group'],
-  discipline: { id: 'd1', name: 'Сучасні технології проєктування', shortName: 'СТП' } as PairTargetDto['discipline'],
+  group: { id: 'g1', code: '4КІ1' } as NowLessonDto['group'],
+  discipline: { id: 'd1', name: 'Сучасні технології проєктування', shortName: 'СТП' } as NowLessonDto['discipline'],
   subgroupNumber: 0,
   role: 'OWNER',
   lessonKind: null,
@@ -55,27 +55,41 @@ const target = (columnId: string, extra: Partial<PairTargetDto> = {}): PairTarge
   ...extra,
 });
 
-const student = (id: string, columnId: string, markCode: string | null = null, number = 1): NowStudentDto => ({
-  student: { id, lastName: 'Студент', firstName: id, fullName: `Студент ${id}`, shortName: `Студент ${id[0]}.` } as NowStudentDto['student'],
+const student = (id: string, columnId: string, markCode: string | null = null, position = 1): NowStudentDto => ({
+  student: { id, lastName: 'Студент', firstName: id, middleName: null, fullName: `Студент ${id}`, shortName: `Студент ${id[0]}.` },
   gradebookId: `gb-${columnId}`,
   columnId,
-  groupId: 'g1',
-  groupCode: '4КІ1',
+  group: { id: 'g1', code: '4КІ1', course: 4 },
   subgroupNumber: null,
-  number,
+  position,
   entry: markCode
-    ? { id: `e-${id}`, grade: null, markId: `mark-${markCode}`, markCode, comment: null, labelId: null, version: 2, updatedAt: '2026-11-30T07:45:00Z' }
+    ? {
+        id: `e-${id}`,
+        columnId,
+        studentId: id,
+        grade: null,
+        markId: `mark-${markCode}`,
+        comment: null,
+        labelId: null,
+        overrideReason: null,
+        version: 2,
+        updatedAt: '2026-11-30T07:45:00Z',
+        updatedBy: 'Кренцін М. Д.',
+      }
     : null,
 });
 
 const pair = (extra: Partial<NowPairDto> = {}): NowPairDto => ({
   date: '2026-11-30',
-  pair: 2,
+  number: 2,
   startsAt: '09:40',
   endsAt: '10:40',
   state: 'CURRENT',
-  targets: [target('c1')],
+  discipline: target('c1').discipline,
+  lessonKind: null,
+  lessons: [target('c1')],
   students: [student('s1', 'c1'), student('s2', 'c1', 'н', 2), student('s3', 'c1', 'зв', 3)],
+  marks: MARKS,
   ...extra,
 });
 
@@ -143,8 +157,9 @@ describe('рядки списку', () => {
     expect(row?.markCode).toBe('в');
   });
 
-  it('без черги — що на сервері', () => {
+  it('без черги — що на сервері (код за довідником пари; невідома позначка — без коду)', () => {
     expect(buildRows(pair(), [], kyiv('10:00')).map((row) => row.markCode)).toEqual([null, 'н', 'зв']);
+    expect(buildRows(pair({ marks: [mark('н')] }), [], kyiv('10:00')).map((row) => row.markCode)).toEqual([null, 'н', null]);
   });
 
   it('дії інших пар не належать цій', () => {
@@ -156,7 +171,7 @@ describe('рядки списку', () => {
   it('«Усі присутні» прибирає лише пропуски у відкритих для запису рядках', () => {
     const rows = buildRows(pair({ students: [...pair().students, student('s4', 'c1', 'в', 4)] }), [], kyiv('10:00'));
     expect(absentRows(rows, MARKS).map((row) => row.student.student.id)).toEqual(['s2', 's3']);
-    const closed = buildRows(pair({ targets: [target('c1', { writable: false, readOnlyReason: 'SUBSTITUTE_EXPIRED' })] }), [], kyiv('10:00'));
+    const closed = buildRows(pair({ lessons: [target('c1', { writable: false, readOnlyReason: 'SUBSTITUTE_EXPIRED' })] }), [], kyiv('10:00'));
     expect(absentRows(closed, MARKS)).toEqual([]);
   });
 });
@@ -254,11 +269,22 @@ describe('інше', () => {
   });
 
   it('яку пару пропонувати відмітити в «Мій розклад»', () => {
-    const today = (number: number, state: TodayPairDto['state'], attendanceTaken = false) =>
-      ({ date: '2026-11-30', pair: number, startsAt: null, endsAt: null, state, targets: [], attendanceTaken }) as TodayPairDto;
-    expect(pairToMark([today(1, 'PAST'), today(2, 'CURRENT'), today(3, 'NEXT')])?.pair).toBe(2);
-    expect(pairToMark([today(1, 'PAST', true), today(3, 'NEXT')])?.pair).toBe(3);
-    expect(pairToMark([today(1, 'PAST'), today(2, 'PAST', true)])?.pair).toBe(1);
+    const today = (number: number, state: TodayPairDto['state'], attendanceTaken = false): TodayPairDto => ({
+      date: '2026-11-30',
+      number,
+      startsAt: null,
+      endsAt: null,
+      state,
+      discipline: target('c1').discipline,
+      lessonKind: null,
+      lessons: [],
+      studentCount: 0,
+      absentCount: 0,
+      attendanceTaken,
+    });
+    expect(pairToMark([today(1, 'PAST'), today(2, 'CURRENT'), today(3, 'NEXT')])?.number).toBe(2);
+    expect(pairToMark([today(1, 'PAST', true), today(3, 'NEXT')])?.number).toBe(3);
+    expect(pairToMark([today(1, 'PAST'), today(2, 'PAST', true)])?.number).toBe(1);
     expect(pairToMark([today(1, 'PAST', true)])).toBeNull();
     expect(pairToMark([])).toBeNull();
   });

@@ -63,15 +63,25 @@ describe('invalidateFor: journal.changed', () => {
 
   it('пару відмітки й «сьогодні» перечитує лише тоді, коли там цей журнал зі старшою ревізією', () => {
     const target = (gradebookId: string, revision: number) => ({ gradebookId, revision });
-    const view = (targets: unknown[]) => ({ now: { pair: { targets } }, source: 'network', receivedAt: 0 }) as unknown as JournalNowView;
+    const view = (lessons: unknown[]) => ({ now: { pair: { lessons } }, source: 'network', receivedAt: 0 }) as unknown as JournalNowView;
     const keys = invalidatedKeys((client) => {
       client.setQueryData(qk.gradebook.detail(GB), { revision: 9 });
       client.setQueryData(attendanceKeys.now(null), view([target(GB, 3)]));
       client.setQueryData(attendanceKeys.now('col-x'), view([target('other', 1)]));
-      client.setQueryData(attendanceKeys.today(), { pairs: [{ targets: [target(GB, 9)] }] });
+      client.setQueryData(attendanceKeys.today(), { pairs: [{ lessons: [target(GB, 9)] }] });
       invalidateFor(client, event(9));
     });
     expect(keys).toEqual([attendanceKeys.now(null)]);
+  });
+
+  it('структурна зміна (`reason`) перечитує журнал і пару навіть з тією самою ревізією', () => {
+    const view = { now: { pair: { lessons: [{ gradebookId: GB, revision: 5 }] } }, source: 'network', receivedAt: 0 } as unknown as JournalNowView;
+    const keys = invalidatedKeys((client) => {
+      client.setQueryData(qk.gradebook.detail(GB), { revision: 5 });
+      client.setQueryData(attendanceKeys.now(null), view);
+      invalidateFor(client, { type: 'journal.changed', data: { gradebookId: GB, revision: 5, reason: 'MARK_EDITED' } } as never);
+    });
+    expect(keys).toEqual(expect.arrayContaining([qk.gradebook.detail(GB), attendanceKeys.now(null)]));
   });
 
   it('подія без чисел (зламаний сервер) нічого не робить', () => {

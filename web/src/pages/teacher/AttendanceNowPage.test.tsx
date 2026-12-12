@@ -163,7 +163,7 @@ describe('Перекличка: поточна пара', () => {
     const { list } = await openPage();
     const now = await api.get<JournalNowDto>('/me/journal/now');
     const student = now.pair!.students[0]!;
-    const late = now.marks.find((mark) => mark.code === 'в')!;
+    const late = now.pair!.marks.find((mark) => mark.code === 'в')!;
     // інший викладач поставив «в», а на екрані ще порожня клітинка
     await api.post<GradebookEntryBatchResponse>(`/me/journal/gradebooks/${student.gradebookId}/entries/batch`, {
       atomic: false,

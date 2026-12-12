@@ -2,7 +2,7 @@
  * Чисті правила сторінки відмітки (ROADMAP 1-2b): цикл дотику, що показати в рядку (значення з черги важливіше
  * за серверне), чи можна писати зараз, стан значка синхронізації й речення про час пари.
  */
-import type { JournalNowView, NowPairDto, NowStudentDto, PairTargetDto, TodayPairDto } from '@/api/attendance';
+import { entryMarkCode, type JournalNowView, type NowLessonDto, type NowPairDto, type NowStudentDto, type TodayPairDto } from '@/api/attendance';
 import type { GradebookColorToken, GradebookMarkDto } from '@/api/types';
 import { formatDayMonth, formatShortWeekdayDate, formatWeekdayDate, timeToMinutes } from '@/lib/date';
 import { intendedMarkCode, opKey, type QueuedOp } from '@/lib/offline';
@@ -32,7 +32,7 @@ export type RowIssue = 'conflict' | 'rejected';
 
 export interface RollCallRow {
   student: NowStudentDto;
-  target: PairTargetDto | null;
+  lesson: NowLessonDto | null;
   /** Що бачить викладач: його останній вибір із черги або те, що на сервері. */
   markCode: string | null;
   /** Чекає надсилання (або відповіді сервера). */
@@ -43,10 +43,10 @@ export interface RollCallRow {
 }
 
 /** Чи можна писати в стовпець зараз. «Пара ще не почалася» зі знімка перевіряємо за годинником: вона могла вже початися. */
-export function isWritableNow(target: PairTargetDto | null, pair: Pick<NowPairDto, 'date' | 'startsAt'>, serverNow: Date): boolean {
-  if (!target) return false;
-  if (target.writable) return true;
-  if (target.readOnlyReason !== 'PAIR_NOT_STARTED' || !pair.startsAt) return false;
+export function isWritableNow(lesson: NowLessonDto | null, pair: Pick<NowPairDto, 'date' | 'startsAt'>, serverNow: Date): boolean {
+  if (!lesson) return false;
+  if (lesson.writable) return true;
+  if (lesson.readOnlyReason !== 'PAIR_NOT_STARTED' || !pair.startsAt) return false;
   const moment = kyivParts(serverNow);
   return moment.date > pair.date || (moment.date === pair.date && moment.minutes >= timeToMinutes(pair.startsAt));
 }
@@ -69,17 +69,17 @@ export function kyivParts(moment: Date): { date: string; minutes: number } {
 /** Рядки списку: значення з черги цього облікового запису накладаються на серверні клітинки. */
 export function buildRows(pair: NowPairDto, ops: readonly QueuedOp[], serverNow: Date): RollCallRow[] {
   const byKey = new Map(ops.map((op) => [op.key, op]));
-  const targets = new Map(pair.targets.map((target) => [target.columnId, target]));
+  const lessons = new Map(pair.lessons.map((lesson) => [lesson.columnId, lesson]));
   return pair.students.map((student) => {
     const op = byKey.get(opKey(student.columnId, student.student.id));
-    const target = targets.get(student.columnId) ?? null;
+    const lesson = lessons.get(student.columnId) ?? null;
     return {
       student,
-      target,
-      markCode: op ? intendedMarkCode(op) : (student.entry?.markCode ?? null),
+      lesson,
+      markCode: op ? intendedMarkCode(op) : entryMarkCode(student.entry, pair.marks),
       pending: op?.state === 'queued',
       issue: op?.state === 'conflict' ? 'conflict' : op?.state === 'rejected' ? 'rejected' : null,
-      writable: isWritableNow(target, pair, serverNow),
+      writable: isWritableNow(lesson, pair, serverNow),
     };
   });
 }
@@ -87,7 +87,7 @@ export function buildRows(pair: NowPairDto, ops: readonly QueuedOp[], serverNow:
 /** Дії черги, що належать саме цій парі (інші пари можуть чекати свого надсилання окремо). */
 export function opsOfPair(pair: NowPairDto | null, ops: readonly QueuedOp[]): QueuedOp[] {
   if (!pair) return [];
-  const columns = new Set(pair.targets.map((target) => target.columnId));
+  const columns = new Set(pair.lessons.map((lesson) => lesson.columnId));
   return ops.filter((op) => columns.has(op.columnId));
 }
 
@@ -179,8 +179,8 @@ export function pairTimeSentence(pair: Pick<NowPairDto, 'date' | 'startsAt' | 'e
 }
 
 /** «4КІ1», «4КІ1, підгрупа 2», «4КІ1, 4КІ2» — хто на парі. */
-export function groupsLine(targets: readonly PairTargetDto[]): string {
-  const parts = targets.map((target) => (target.subgroupNumber > 0 ? `${target.group.code}, підгрупа ${target.subgroupNumber}` : target.group.code));
+export function groupsLine(lessons: readonly NowLessonDto[]): string {
+  const parts = lessons.map((lesson) => (lesson.subgroupNumber > 0 ? `${lesson.group.code}, підгрупа ${lesson.subgroupNumber}` : lesson.group.code));
   return [...new Set(parts)].join('; ');
 }
 

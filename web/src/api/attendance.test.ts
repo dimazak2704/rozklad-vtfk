@@ -14,6 +14,7 @@ import {
   applyResultsToNow,
   attendanceKeys,
   canUseSnapshot,
+  entryMarkCode,
   fetchJournalNow,
   type JournalNowView,
   nowSnapshotKey,
@@ -63,7 +64,7 @@ describe('відповідь пакета в кеші', () => {
   async function setup() {
     const view = await fetchJournalNow(OWNER, null);
     const student = view.now.pair!.students[0]!;
-    const late = view.now.marks.find((mark) => mark.code === 'в')!;
+    const late = view.now.pair!.marks.find((mark) => mark.code === 'в')!;
     const op: GradebookEntryOp = { opId: 'op-1', columnId: student.columnId, studentId: student.student.id, baseVersion: null, markCode: 'в' };
     const entry = {
       id: 'entry-1',
@@ -83,11 +84,12 @@ describe('відповідь пакета в кеші', () => {
 
   it('APPLIED ставить клітинку з кодом позначки і піднімає ревізію журналу', async () => {
     const { view, student, op, entry } = await setup();
-    const revision = view.now.pair!.targets[0]!.revision + 5;
+    const revision = view.now.pair!.lessons[0]!.revision + 5;
     const response: GradebookEntryBatchResponse = { revision, results: [{ opId: 'op-1', status: 'APPLIED', entry }] };
     const next = applyResultsToNow(view, student.gradebookId, response, [op]);
-    expect(next.now.pair!.students[0]!.entry).toMatchObject({ markCode: 'в', version: 0 });
-    expect(next.now.pair!.targets[0]!.revision).toBe(revision);
+    expect(next.now.pair!.students[0]!.entry).toEqual(entry);
+    expect(entryMarkCode(next.now.pair!.students[0]!.entry, next.now.pair!.marks)).toBe('в');
+    expect(next.now.pair!.lessons[0]!.revision).toBe(revision);
     expect(next.now.pair!.students[1]).toBe(view.now.pair!.students[1]);
   });
 
@@ -99,7 +101,7 @@ describe('відповідь пакета в кеші', () => {
       { revision: 0, results: [{ opId: 'op-1', status: 'CONFLICT', current: entry }] } as unknown as GradebookEntryBatchResponse,
       [op],
     );
-    expect(conflict.now.pair!.students[0]!.entry?.markCode).toBe('в');
+    expect(conflict.now.pair!.students[0]!.entry?.markId).toBe(entry.markId);
     const rejected = applyResultsToNow(
       view,
       student.gradebookId,
@@ -121,10 +123,10 @@ describe('відповідь пакета в кеші', () => {
 
     applyRollCallResults(queryClient, OWNER, student.gradebookId, response, [op]);
 
-    expect(queryClient.getQueryData<JournalNowView>(attendanceKeys.now(null))?.now.pair!.students[0]!.entry?.markCode).toBe('в');
+    expect(queryClient.getQueryData<JournalNowView>(attendanceKeys.now(null))?.now.pair!.students[0]!.entry?.markId).toBe(entry.markId);
     expect(queryClient.getQueryData<GradebookDto>(qk.gradebook.detail(student.gradebookId))).not.toBe(gradebook);
     await expect
-      .poll(async () => (await loadSnapshot<{ now: JournalNowView['now'] }>(OWNER, nowSnapshotKey(null)))?.data.now.pair?.students[0]?.entry?.markCode)
-      .toBe('в');
+      .poll(async () => (await loadSnapshot<{ now: JournalNowView['now'] }>(OWNER, nowSnapshotKey(null)))?.data.now.pair?.students[0]?.entry?.markId)
+      .toBe(entry.markId);
   });
 });

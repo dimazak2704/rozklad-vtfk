@@ -56,16 +56,15 @@ function Loading() {
 
 /** Шапка пари: дисципліна, хто на парі, тема; день — лише коли пара не сьогодні. */
 function PairSummary({ pair, today }: { pair: NowPairDto; today: string }) {
-  const first = pair.targets[0];
-  const topic = pair.targets.find((target) => target.topic)?.topic ?? null;
+  const topic = pair.lessons.find((lesson) => lesson.topic)?.topic ?? null;
   return (
     <section aria-labelledby="rc-pair" className="flex flex-col gap-1">
       {pair.date !== today ? <p className="text-caption text-secondary">{formatWeekdayDate(pair.date)}</p> : null}
       <h2 id="rc-pair" className="text-title text-balance text-primary">
-        {first?.discipline.name ?? 'Пара'}
+        {pair.discipline.name}
       </h2>
       <p className="text-ui text-secondary">
-        <span className="figures">{groupsLine(pair.targets)}</span>
+        <span className="figures">{groupsLine(pair.lessons)}</span>
         {topic ? <span className="block text-pretty">{topic}</span> : null}
       </p>
     </section>
@@ -86,12 +85,12 @@ export default function AttendanceNowPage() {
   const today = useJournalToday(owner !== null);
   const view: JournalNowView | undefined = query.data;
   const pair = view?.now.pair ?? null;
-  const marks = useMemo(() => view?.now.marks ?? [], [view]);
+  const marks = useMemo(() => view?.now.pair?.marks ?? [], [view]);
   const rollCall = useRollCall({ owner, marks });
   const { realNow } = useNow();
   const [picking, setPicking] = useState<RollCallRow | null>(null);
 
-  useDocumentTitle(pair ? `${TITLE} — ${pair.pair} пара` : TITLE);
+  useDocumentTitle(pair ? `${TITLE} — ${pair.number} пара` : TITLE);
 
   // звʼязок повернувся, а на екрані збережений список: перечитати
   const { refetch } = query;
@@ -134,18 +133,18 @@ export default function AttendanceNowPage() {
   const status = syncStatus(pairOps, { online: rollCall.online, flushing: rollCall.flushing, savedOnce: rollCall.savedOnce });
   const offlineLine = fromSnapshot ? `Немає звʼязку — показуємо список, збережений о ${formatInstantTime(new Date(now.receivedAt).toISOString())}` : undefined;
 
-  const otherPairs = (today.data?.pairs ?? []).filter((item) => !pair || item.pair !== pair.pair || item.date !== pair.date);
+  const otherPairs = (today.data?.pairs ?? []).filter((item) => !pair || item.number !== pair.number || item.date !== pair.date);
   const more: MoreMenuItem[] = [
     ...otherPairs.map((item) => ({
-      label: `${item.pair} пара · ${item.targets[0]?.discipline.shortName ?? ''}${item.attendanceTaken ? '' : ', не відмічено'}`,
-      to: `/me/journal/now?columnId=${encodeURIComponent(item.targets[0]?.columnId ?? '')}`,
+      label: `${item.number} пара · ${item.discipline.shortName}${item.attendanceTaken ? '' : ', не відмічено'}`,
+      to: `/me/journal/now?columnId=${encodeURIComponent(item.lessons[0]?.columnId ?? '')}`,
     })),
-    ...(pair && pair.targets[0]
+    ...(pair && pair.lessons[0]
       ? [
           {
             label: 'Відкрити журнал',
             icon: <NotebookTabs aria-hidden="true" />,
-            to: `/me/journal/${pair.targets[0].gradebookId}`,
+            to: `/me/journal/${pair.lessons[0].gradebookId}`,
             separatorBefore: otherPairs.length > 0,
           },
         ]
@@ -175,7 +174,7 @@ export default function AttendanceNowPage() {
   const absent = absentRows(rows, marks);
   const time = pairTimeSentence(pair, serverNow);
   const anyWritable = rows.some((row) => row.writable);
-  const reason = pair.targets.find((target) => !target.writable)?.readOnlyReason ?? null;
+  const reason = pair.lessons.find((lesson) => !lesson.writable)?.readOnlyReason ?? null;
   const decisions = pairOps.filter((op) => op.state !== 'queued');
 
   const tap = (row: RollCallRow) => {
@@ -203,7 +202,7 @@ export default function AttendanceNowPage() {
         <StickySubHeader
           title={
             <span className="figures">
-              {pair.pair} пара{pair.startsAt && pair.endsAt ? <span className="font-[550] text-secondary">{`, ${pair.startsAt}–${pair.endsAt}`}</span> : null}
+              {pair.number} пара{pair.startsAt && pair.endsAt ? <span className="font-[550] text-secondary">{`, ${pair.startsAt}–${pair.endsAt}`}</span> : null}
             </span>
           }
         >
