@@ -199,3 +199,18 @@ ITs (Testcontainers PostgreSQL, real HTTP): `DiscoveryIT`, `AuthorizationCodeFlo
 `GoogleLoginIT` (in-process mock provider), `InternalAccountsApiIT`, `LastAdminIT`, `AccountSchemaIT`,
 `ServerDemoAccountsIT`, `BootstrapAdminIT`, `ForwardedForIT`, `OwnPasswordIT`, `OwnInitialPasswordIT` (Google mock: fresh, stale and foreign sessions). The resource servers have `TokenIssuerTest` (unknown `kid`, wrong issuer, missing
 audience). `web/e2e-real/auth.spec.ts` and `google.spec.ts` drive the real page.
+
+## Wave 1: first sign-in by claim code
+
+`V1_203__claim_ticket` adds `claim_ticket` (code hash, prepared account, student hint, group code, optional e-mail
+domain, expiry, state) and widens `login_attempt` with method `CLAIM` and outcomes `CLAIM_STARTED`, `CLAIM_INVALID`,
+`CLAIM_CONFLICT`. Core opens tickets through `/auth/internal/accounts/claim-tickets` (`rozklad-core`, scope
+`accounts.manage`; idempotent by id and hash; opening one revokes the account's other open tickets). The browser API
+`/auth/claim/**` has its own anonymous filter chain: `POST /auth/claim/start {code}` checks the `Origin`, throttles per
+network prefix and globally (`app.auth.claims.*`), and keeps the ticket in the sign-in session for 30 min; `GET
+/auth/login` then goes straight to Google. The Google allowlist has a claim branch: the e-mail must be verified and in
+the student domain; a free Google `sub` is bound to the prepared account (created as a STUDENT without a password if it
+does not exist yet) and the ticket is used in the same transaction. Refusals land on `/login?error=claim_invalid|
+claim_conflict|claim_domain`. The code is never logged (`ClaimFlowIT` captures the log). Inside Telegram, Instagram or
+Facebook the web `/login` and `/claim` pages first offer to open the system browser, because Google refuses embedded
+views.

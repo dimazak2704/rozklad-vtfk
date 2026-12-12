@@ -28,17 +28,30 @@ The main audience is students, parents and teachers who just want *the schedule 
 /about                    About the system (methodology requires an «about» page) + Telegram bot link *(bot)*
 /privacy                  Privacy policy (linked from the footer, the sign-in page and Google's consent screen)
 /invite/:token            Teacher registration by invite
-/login                    → sign-in service /auth/login (code + PKCE). After login: ADMIN → /admin, TEACHER → /me
+/login                    → sign-in service /auth/login (code + PKCE). After login: ADMIN → /admin, TEACHER → /me.
+                          Inside Telegram, Instagram or Facebook it first offers to open the system browser (Android:
+                          one button; iPhone: «Скопіювати посилання» with a Safari hint), because Google refuses
+                          embedded views
+/claim                    First sign-in by the code on a slip (diploma): reads #CODE once, «Ви — … з …?», then Google;
+                          the same in-app browser hint first; phone first, no site chrome
 /login/callback           OIDC callback (the code is exchanged here, then the role decides where to go)
 
 /me                       Teacher cabinet: my day/week, my substitutions (confirm/decline), report absence,
 /me/absences              preferences (unwanted slots grid), connect Telegram (deep link + QR) *(bot)*.
 /me/preferences           /me?change={id} (link in e-mails) scrolls to that request and highlights it
-/me/notifications         «Сповіщення»: which e-mails about my substitutions reach the corporate mailbox
-                          (one switch per kind + a master switch, applied at once), the address read-only with
-                          what to do when it is missing or unverified, a test letter; beside it (right column on
-                          desktop, first on a phone) my Telegram *(bot)*: which account is linked, «Відвʼязати» with
-                          a confirmation, then the usual link to bind again. Without the bot the page is e-mail only
+/me/notifications         «Сповіщення»: one table of kinds × channels (застосунок, Telegram *(bot)*, пошта), «одразу /
+                          раз на день» and quiet hours; a switch applies at once with «Скасувати»; below 768 px a list
+                          with a sentence per kind; a change from another tab is shown. The e-mail address and the
+                          test letter stay on the page. Students have the same page at /s/notifications
+/me/profile               «Профіль» (diploma; /s/profile for students): who I am and my roles, a readiness ring with
+                          the next step, password (staff), Telegram *(bot)*: QR on a computer, «Відкрити Telegram» on
+                          a phone; theme, sign-out
+/me/journal/now           «Перекличка» (diploma): the current or next pair, tap cycles «н» → «в» → present, long press
+                          or «⋯» for all marks, «Усі присутні» with undo; offline queue «N не синхронізовано» and a
+                          conflict choice «Залишити моє / Як у журналі»
+/me/curator               «Моя група» (diploma, curators only): four facts, «Потребують уваги», the absence matrix by
+/me/curator/:groupId      months or disciplines (cards below 768 px), a student's absences pair by pair and «Додати
+                          довідку»
 /me/journal               «Журнал» (diploma): my gradebooks of the semester grouped by group, with a role badge
 /me/journal/:gradebookId  (Мій журнал / Заміна / Куратор). The gradebook: an ARIA grid (sticky names and date + pair
                           header rows, roving cell, column virtualization over 60 columns), «Уся група / Підгрупа N»
@@ -70,8 +83,16 @@ The main audience is students, parents and teachers who just want *the schedule 
 /admin/import             Upload Excel/DOCX/PDF/photos, review drafts, resolve mappings, apply
 /admin/catalog/*          Groups, teachers, rooms, disciplines (+aliases): list with search/filter/sort, forms
 /admin/students           Students (diploma): a group's roster with search, the student card (membership history,
-                          dated funding, subgroups) in a side drawer, «Підгрупи» per semester; /admin/students/paste
-                          pastes a group list from Sheets with a dry-run preview of every row
+                          dated funding, subgroups) in a side drawer, «Підгрупи» per semester; the «Доступ» column
+                          and «Надати доступ групі» with a plan first; the card grants, disables and re-enables
+                          access and links to «Код доступу» (/admin/students/:id/claim: create, print the A4 slip
+                          with a QR, revoke); «⋯ → Завантажити файл» opens /admin/students/import (xlsx/xls/csv or
+                          pasted rows, «Ми зрозуміли так» with a role chip per column, a dry run per group, then all
+                          or nothing; /admin/students/paste opens the same page)
+/admin/curator-rules      «Пороги пропусків» (diploma): warn/critical hours, per semester or worst month, risk values
+/admin/rating             «Рейтинг» (diploma): the formula as settings with a live five-student example, the
+                          invariant error beside the field; discipline coefficients per semester × specialty × course
+                          (steppers on phones, paste from Sheets, copy from the previous semester)
 /admin/calendar           Semesters, parity overrides, bell profiles, periods (holidays, practice, study modes)
 /admin/period-kinds       Period kinds (code, colour, effect, note template)
 /admin/telegram           Bot status, chat bindings, binding codes/deep links, delivery log *(bot; route `feature`)*

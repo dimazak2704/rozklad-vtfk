@@ -55,6 +55,13 @@ Problems: `type` `urn:rozklad:auth:<code>`, the same `code` as a property, Ukrai
 check counts in the sign-in lockout of the account's identifier and network (`login_attempt.method = PASSWORD_CHANGE`);
 so does a first-password attempt (`PASSWORD_SET`; one without a fresh Google sign-in is a failure).
 
+**First sign-in by claim code** (diploma, wave 1, `docs/modules/auth.md`; anonymous, browser only, `Origin` must be a
+web origin, else 403 `claim-origin`): `POST /auth/claim/start {code}` → 200 `{studentHint, groupCode, expiresAt}`
+(`no-store`; the ticket is kept in this browser's sign-in session for 30 min, and `GET /auth/login` then goes straight to
+Google), 400 `claim-malformed`, 404 `claim-not-found`, 410 `claim-gone` + `claimState`, 409 `claim-signed-in`, 429
+`claim-throttled` (`Retry-After: 300`); `POST /auth/claim/cancel` → 204. The code travels in the body only (never a URL
+or a log). Core issues tickets through `/auth/internal/accounts/claim-tickets` (`rozklad-core`, `accounts.manage`).
+
 **Google re-authentication** (browser navigation, not an API call): `GET /auth/oauth2/authorization/google?reauth_return=<url>`
 with `<url>` an absolute address on one of the SPA origins (`AUTH_WEB_ORIGINS`; anything else is ignored and the
 sign-in is a plain one). It sends Google `prompt=select_account` and `max_age=0`; after a successful Google sign-in
@@ -150,7 +157,22 @@ semesterId?, orderRef?, text}` → `BulkResult` (422 `STUDENT_PASTE_INVALID` + `
 `StudentDto` has `accountId` (nullable, wave 0b). `PUT /api/admin/students/{id}/account {accountId, version}` links an
 existing STUDENT account of `auth` → `StudentDetailDto`; 400 missing field or unknown account (`errors[accountId]`),
 404 unknown student, 409 `ACCOUNT_IS_STAFF` (ADMIN or TEACHER role) \| `ACCOUNT_LINKED_ELSEWHERE` \| stale `version`,
-422 `ACCOUNT_NOT_STUDENT`, 503 `auth` down; linking the same account again changes nothing. Unlinking arrives with 1-3a.
+422 `ACCOUNT_NOT_STUDENT`, 503 `auth` down; linking the same account again changes nothing.
+Wave 1 (details: `docs/CHANGELOG-CONTRACTS.md` «Diploma wave 1», `docs/modules/contingent.md`): student accounts
+`GET|POST /api/admin/groups/{groupId}/student-accounts[?dryRun]` (states `NONE|GRANTED|SIGNED_IN|DISABLED`, a plan with an
+`action` per student) and `POST|DELETE /api/admin/students/{id}/account`; claim codes `GET|POST|DELETE
+/api/admin/students/{id}/claim-code` (POST is the only answer that carries the code); roster import
+`POST /api/admin/students/import/preview` (multipart `file` or `text`), `POST …/import/apply?dryRun`,
+`GET …/import/template.xlsx`.
+
+Curator (diploma, wave 1): `/api/me/curator/groups`, `/api/me/curator/groups/{groupId}/overview|attendance|excuses`,
+`/api/me/curator/students/{studentId}/absences` (TEACHER, ADMIN; the group's curator or any ADMIN, anyone else 404),
+excuses with `If-Match`; `GET/PUT /api/admin/curator/rules` (ADMIN). Shapes: `docs/CHANGELOG-CONTRACTS.md` «Diploma
+wave 1».
+
+Rating (diploma, wave 1, ADMIN): `GET/PUT /api/admin/rating/scheme` `{scheme, conversion, fivePointMax, version, …}`
+(409 `RATING_SCHEME_CHANGED`), `GET/PUT /api/admin/rating/coefficients?semesterId&specialtyId&course` (only the listed
+rows change; 409 `RATING_COEFFICIENT_CHANGED`).
 
 Reports (diploma, `docs/modules/reports.md`): three families with the same endpoints, `/api/admin/reports` (ADMIN),
 `/api/me/reports` (TEACHER, ADMIN; curator and own-teacher scopes) and `/api/student/me/documents` (STUDENT, own
@@ -189,6 +211,13 @@ through the column PUT (colour-only body: `kind`, `version`, `colour`, `colourMe
 `PUT /api/me/journal/columns/{cid}/log {topic, version|null, reason?}` and `GradebookDto.log[] {columnId, topic,
 version, updatedAt, updatedBy}`; group view `GET /api/me/journal/groups/{groupId}/gradebooks?semesterId` (role
 `VIEWER`, read only); subgroup write rule (`OTHER_SUBGROUP`, `GradebookDto.writeSubgroups`).
+
+Journal, wave 1 (details: `docs/CHANGELOG-CONTRACTS.md` «Diploma wave 1»): control periods (КП) — builtin period kind,
+`GET/PUT /api/me/journal/columns/{cid}/computation`, `GradebookDto.derived/controlPeriods/range`, `?range=all|kp<N>`,
+a batch grade in a КП column needs `overrideReason` (`OVERRIDE_REASON_REQUIRED`); `GET /api/me/journal/now[?columnId]`
+and `/api/me/journal/today` (roll call); visibility: op and `GradebookEntryDto.commentPublic`, `MarkDto.excused`,
+`LabelDto.visibleToStudent`, sources `IMPORT`, `AI_ASSISTED`. `PeriodKindDto.publicNote` (false only for КП: no
+public day note, bot or order note).
 
 Timetable:
 | Method & path | Notes |
@@ -276,7 +305,9 @@ SSE: `GET /api/events/stream` (ADMIN, TEACHER, STUDENT) → events `change.updat
 of the related DTO; both absence events carry `AbsenceDto.Summary` without reason or comment.
 Diploma event names (core `SseEventTypes`, web `ServerEventMap`): `inbox.changed {unread}` (since wave 0b, to the
 addressed account only, relayed from notification), `documents.ready {jobId}` (since wave 0b, to the requester of a
-report job when it is DONE or FAILED); `journal.changed {gradebookId, revision}` is reserved for wave 1.
+report job when it is DONE or FAILED); `journal.changed {gradebookId, revision, reason?}` (wave 1) after a committed
+journal write to every reader of the gradebook (owners, fresh substitutes, the curator, VIEWERs), the author's other tabs
+included; ids and a number only.
 The server ends a stream when the access token it was opened with expires (at most 30 min); the client
 reconnects with a fresh token. Staff (an account with ADMIN or TEACHER) and students have separate pools:
 429 (`too-many-requests`) above 10 streams of one staff account or 3 of one student, 503 (`service-unavailable`)
@@ -294,7 +325,8 @@ the coursework JSON is unchanged. `student` (wave 0b, STUDENT accounts linked to
 `{id, groupId?, groupCode?, subgroups:[{disciplineId?, number}]}` for today: `groupId`/`groupCode` are `null` when the
 student studies in no group today (before enrolment, academic leave, expelled); `subgroups` are today's assignments in the
 semester that contains today, the default one (`disciplineId: null`) first. One SQL statement; the whole `/api/me` of a
-student is at most 3. Planned: `curatedGroups` `[{id, code}]`. Everything else under `/api/me/**` stays TEACHER and ADMIN only; the student's own data lives under
+student is at most 3. `curatedGroups` `[{id, code}]` (wave 1): the active groups a teacher-linked account curates; absent
+otherwise. Everything else under `/api/me/**` stays TEACHER and ADMIN only; the student's own data lives under
 `/api/student/**` (STUDENT only). Server code resolves the caller's student with `contingent.CurrentStudent`: no caller
 → 401, a non-student or an unlinked STUDENT account → 403 `ACCOUNT_NOT_LINKED_TO_STUDENT`.
 
@@ -312,7 +344,9 @@ an inactive teacher reports nothing himself: 422 `TEACHER_INACTIVE`);
 ## 4. Core — internal (service roles, client credentials)
 
 Per service account: `changes/{id}/reply`, `absences`, `teachers/{id}` and `mail-recipients` → SERVICE_NOTIFICATION (the notification service: e-mail and, when enabled, the bot);
-`catalog/snapshot` → SERVICE_IMPORTER; `/api/internal/notify/**` (diploma internals for notification) →
+`catalog/snapshot` → SERVICE_IMPORTER; `/api/internal/notify/**` (diploma internals for notification, e.g. wave 1
+`GET /api/internal/notify/students/by-account/{accountId}` → `{studentId, accountId, firstName, groupId, groupCode,
+enrolled, accountActive}`, 404 when no student is linked; fixture `testdata/contracts/notify/student-by-account.json`) →
 SERVICE_NOTIFICATION; any other `/api/internal/**` → 403. The plain SERVICE role and core's own SERVICE_CORE open
 none of them.
 
@@ -370,8 +404,8 @@ run); one apply step `calendar` → `POST /api/admin/import/calendar-periods` wi
 ## 6. Notification (role ADMIN unless stated)
 
 Diploma access: STUDENT may call `/api/notify/bindings/me/**`, `/api/notify/preferences/me` and
-`/api/notify/inbox/**` (`GET /api/notify/bindings/me` answers a student 422 `teacher-not-linked` until student chats
-arrive in wave 1). `/api/internal/**` of notification (documents, binding counts) is SERVICE_CORE only.
+`/api/notify/inbox/**` (wave 1: a student binds and unlinks only his own private chat; a STUDENT account core links to
+no student → 422 `student-not-linked`). `/api/internal/**` of notification (documents, binding counts) is SERVICE_CORE only.
 
 Notification preferences (wave 0b, ADMIN, TEACHER, STUDENT; own settings):
 `GET /api/notify/preferences/me` → `PreferencesDto {version, channels:[{channel: INAPP|TELEGRAM|EMAIL, available, enabled,
@@ -394,11 +428,12 @@ multipart part `file` (DOCX or XLSX, detected from the bytes, ≤ 20 MB) → `ap
 | Method & path | Notes |
 |---|---|
 | `GET /api/notify/bot` | `{username, link, mode: POLLING\|WEBHOOK, connected}` (+ `problem`, `enabled`: false while the bot is switched off, `TELEGRAM_ENABLED`) |
-| `GET /api/notify/bindings` · `DELETE /api/notify/bindings/{id}` | `[{id, type: GROUP_CHAT\|TEACHER\|ADMIN_CHAT\|SUBSCRIBER, chatId(masked), title, groupId?, teacherId?, createdAt}]` (+ `groupCode`, `digestEnabled`, `telegramAccount`) |
-| `PATCH /api/notify/bindings/{id}` `{digestEnabled}` (round 7) | 200 `BindingDto`; morning schedule at 07:30 for GROUP_CHAT/SUBSCRIBER only, else 422 `digest-not-supported`; 404 unknown; 400 `errors[digestEnabled]`; 409 `TELEGRAM_DISABLED` while the bot is off |
-| `POST /api/notify/bindings/codes` `{type, groupId?, teacherId?}` (ADMIN; TEACHER may create own TEACHER code) | `{code, deepLink, expiresAt}`; TEACHER and ADMIN_CHAT codes expire in 15 min, others in 24 h; 409 `TELEGRAM_DISABLED` while the bot is off |
-| `GET /api/notify/bindings/me` (TEACHER, ADMIN with a linked teacher) | `{teacherId, teacherName, bound, binding?: BindingDto, botUsername, botLink}`; 422 `teacher-not-linked` |
-| `DELETE /api/notify/bindings/me` (TEACHER, ADMIN with a linked teacher) | 204: the caller's own TEACHER chat is unlinked (also when none); 422 `teacher-not-linked` |
+| `GET /api/notify/bindings` · `DELETE /api/notify/bindings/{id}` | `[{id, type: GROUP_CHAT\|TEACHER\|ADMIN_CHAT\|SUBSCRIBER\|STUDENT, chatId(masked), title, groupId?, teacherId?, createdAt}]` (+ `groupCode`, `digestEnabled`, `telegramAccount`, `studentId` for STUDENT chats) |
+| `PATCH /api/notify/bindings/{id}` `{digestEnabled}` (round 7) | 200 `BindingDto`; morning schedule at 07:30 for GROUP_CHAT/SUBSCRIBER/STUDENT only, else 422 `digest-not-supported`; 404 unknown; 400 `errors[digestEnabled]`; 409 `TELEGRAM_DISABLED` while the bot is off |
+| `POST /api/notify/bindings/codes` `{type, groupId?, teacherId?}` (ADMIN; TEACHER may create own TEACHER code) | `{code, deepLink, expiresAt}`; TEACHER and ADMIN_CHAT codes expire in 15 min, others in 24 h; `type=STUDENT` → 403 for everybody; 409 `TELEGRAM_DISABLED` while the bot is off |
+| `POST /api/notify/bindings/me/code` `{teacherId?, studentId?}` (ADMIN, TEACHER, STUDENT; wave 1) | `BindingCodeDto` for the caller's own private chat: TEACHER for a teacher, STUDENT for a student (15 min); another person's id → 403; 422 `student-not-enrolled` \| `teacher-not-linked`; 409 `TELEGRAM_DISABLED` |
+| `GET /api/notify/bindings/me` (TEACHER, ADMIN with a linked teacher, STUDENT) | `{teacherId, teacherName, bound, binding?: BindingDto, botUsername, botLink, audience: TEACHER\|STUDENT, studentId, studentName, groupCode}` (teacher fields `null` for a student and vice versa); 422 `teacher-not-linked` \| `student-not-linked` |
+| `DELETE /api/notify/bindings/me` (TEACHER, ADMIN with a linked teacher, STUDENT) | 204: the caller's own TEACHER or STUDENT chat is unlinked (also when none); 422 `teacher-not-linked` |
 | `GET /api/notify/deliveries?orderId&status` | delivery log |
 | `POST /api/notify/test` | sends a test message to `TELEGRAM_OWNER_CHAT_ID` → `DeliveryDto`; 503 `TELEGRAM_DISABLED` while the bot is off, 422 `owner-chat-missing`, 502 when Telegram refuses the message |
 | `GET /api/notify/email/me` (TEACHER, ADMIN; the account is the token's `sub`) | `{channel:{enabled, reason?}, address?, addressStatus: VERIFIED\|UNVERIFIED\|MISSING, verifiedBy?: GOOGLE\|TRUSTED_DOMAIN, enabled, version?, kinds:[{kind, audience: TEACHER\|ADMIN, label, description, enabled, defaultEnabled, switchable}]}`: own e-mail settings; teacher kinds for an account linked to a teacher, dispatcher kinds for ADMIN; a kind's `enabled` is the person's choice and is kept while the master `enabled` is off (a letter goes only when both are on); 503 core down |

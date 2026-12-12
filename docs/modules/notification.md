@@ -717,3 +717,18 @@ checks size (20 MB), kind and availability, then returns the PDF or one page PNG
 conversion, so core caches pages per job. The image adds `libreoffice-calc-nogui`, fontconfig and Carlito/Caladea; a
 fontconfig file maps Times New Roman → Liberation Serif, Arial → Liberation Sans, Calibri → Carlito, and the build
 fails if `fc-match` disagrees. `LibreOfficeConversionIT` runs only with `SOFFICE_PATH`.
+
+## 14. Diploma (wave 1): student chats
+
+`V100__chat_binding_student` adds `BindingType.STUDENT`: private chats only, a personal 15-minute code, the student's
+own group morning schedule allowed and on by default. A student gets a code only for himself through
+`POST /api/notify/bindings/me/code` (`/api/notify/bindings/codes` with `type=STUDENT` is 403 for everybody); a code
+used in a group chat or in another person's private chat is refused (`RejectReason.OTHER_PERSON`) and, in a group,
+revoked. One student, one chat: a new chat replaces the old one, which is told. The chat's title is
+`Студент · <group>` (no name stored). The bot greets the student by first name; `/stop` (in the private command menu)
+removes the chat's STUDENT and SUBSCRIBER bindings. Routing (ROADMAP §5.6): `TelegramTargetPolicy` lets a personal kind
+into a STUDENT chat only for the same account; `RoutedDeliveryCheck` asks core
+(`GET /api/internal/notify/students/by-account/{accountId}`, cached 1 min; shared fixture
+`testdata/contracts/notify/student-by-account.json`) right before sending whether the student is still linked,
+enrolled and active, and retargets the chat after a group transfer. With `TELEGRAM_ENABLED=false` nothing of this is
+queued or shown.

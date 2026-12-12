@@ -148,3 +148,13 @@ snapshot security), `PeriodKindApiIT` (builtin seed, kind CRUD and validation, p
 `PeriodKindLessonsIT` (timetable package: a new SUSPEND kind removes pairs, shows its block and note; effect change dry run
 and apply; 409 for live changes in the kind and import dry runs), `CalendarTimeZoneIT` (times and dates under
 Europe/Kyiv), `DemoSeedIT` (demo SQL against the real schema incl. the legacy-kind trigger, rolled back).
+
+## Wave 1: the builtin control-period kind
+
+`V1_290__calendar_control_period_kind` adds `period_kind.public_note` and the builtin kind «КП» «Контрольний період»
+(fixed id `a1000000-0000-4000-8000-000000000016`, `PeriodKind.CONTROL_PERIOD_ID`, effect INFO, position 160, no note
+template; seeded as «КПР» when a dispatcher kind already used the code). Its effect and the missing template are
+enforced (400 `effect` / `noteTemplate`), a КП period with an `orderNote` is refused (400 `orderNote`), and new custom
+kinds default to position 170. A CHECK keeps `public_note OR note_template IS NULL`. `CalendarQueries.periodsOn`,
+`orderNotes` and the public day note skip kinds with `public_note = false`, so КП never appears on `/g/…`, in the bot
+or in orders; the journal finds the kind by id and builds its columns (`docs/modules/journal.md`).

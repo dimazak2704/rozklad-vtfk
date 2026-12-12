@@ -5,7 +5,7 @@
  * запису (`StudentBulkService` dryRun) окремо для кожної знайденої групи. Людина виправляє ролі стовпців, сервер
  * перевіряє ще раз із тим самим файлом (`suggestionId`), і лише тоді зберігає.
  *
- * Контракт (лінія 1-6b описує його для 1-6a; `docs/diploma/handoff/1-6b.md`):
+ * Контракт (`docs/CHANGELOG-CONTRACTS.md`, «Diploma wave 1», roster import):
  * - `POST /api/admin/students/import/preview` (multipart): `file` або `text`, `enrolledOn`, `groupId?`,
  *   `orderRef?` → `RosterImportPreviewDto` (`dryRun: true`). 413 `ROSTER_FILE_TOO_LARGE`, 422
  *   `ROSTER_FORMAT_UNSUPPORTED` (ODS та інше), 422 `ROSTER_EMPTY`, 400 з `errors[]` за полями.

@@ -166,3 +166,30 @@ Membership changes, subgroup changes and a paste go to the undo journal as final
   writes through `DisciplineSubgroups`.
 - Cells and student labels of the journal reference students without cascade: deleting a student who has them is
   409 (the journal's data never disappears silently).
+
+## Wave 1: student accounts, claim codes, roster import
+
+Contract shapes and codes: `docs/CHANGELOG-CONTRACTS.md` «Diploma wave 1».
+
+**Accounts (DEC-15, DEC-20, `V2_104`).** `GET|POST /api/admin/groups/{groupId}/student-accounts[?dryRun]` gives the
+access state of today's roster (`NONE|GRANTED|SIGNED_IN|DISABLED`) and plans or runs «Надати доступ групі» with one
+`action` per student (`CREATE`, `LINK`, `ENABLE`, `KEEP`, `KEEP_DISABLED`, `DISABLE`, `NO_EMAIL`, `STAFF_EMAIL`,
+`EMAIL_IN_USE`, `FAILED`); one refusal never stops the group. `POST|DELETE /api/admin/students/{id}/account` grants or
+disables one account (the link is kept; `account_disabled_by = ADMIN`). The account id is
+`UUID.nameUUIDFromBytes("rozklad:student-account:" + studentId)`, so a retry or two admins at once make one account.
+Accounts are created through `identity.AccountProvisioning` (auth `POST /internal/accounts/batch`, chunks of 200).
+`AccountLifecycleJob` (nightly `0 55 3 * * *` Kyiv) disables an account 30 days (`app.contingent.account-grace`) after
+the last membership ended and re-enables only the accounts it disabled itself.
+
+**Claim codes (DEC-21, DEC-34, `V2_102`).** `GET|POST|DELETE /api/admin/students/{id}/claim-code`: a one-time code of 10
+Crockford base32 characters (printed `XXXXX-XXXXX`; O→0, I/L→1) valid 72 h (`app.contingent.claims.lifetime`), stored as
+SHA-256 only and handed to auth as a ticket; a new code revokes the previous one. The POST answer is the only place the
+code appears. Facade `StudentClaims` (`issue`, `revoke`, `current`) does not check the caller: a later curator lane must.
+The sign-in side is in `docs/modules/auth.md`.
+
+**Roster import (S-10).** `POST /api/admin/students/import/preview` reads xlsx/xls/csv (≤ 20 MB) or pasted text, finds the
+header, the data rows and the groups on the sheet by rules, asks AI help only when the rules are unsure (purpose
+`STUDENT_LIST_LAYOUT`, masked table shape only: no names, record-book numbers or e-mails), and returns the mapping with a
+dry run of the bulk enrolment per group. `POST …/import/apply?dryRun` writes all groups or nothing (409
+`ROSTER_IMPORT_CHANGED` when the mapping changed, 404 `ROSTER_IMPORT_EXPIRED`). `GET …/import/template.xlsx` is the
+blank list. The web page `/admin/students/import` replaced the old paste page.

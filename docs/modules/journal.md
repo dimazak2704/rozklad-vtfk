@@ -316,8 +316,6 @@ student labels; subgroups; CSV), `ModularityTests`, `ArchitectureRulesTest`.
 - A BLOCK has no single original lesson, so a block of the same discipline does not move columns either.
 - An orphaned column cannot be moved to another pair yet («Перенести на іншу пару»): only deleted.
 - No hide / unhide of columns; HIDDEN exists in the schema only.
-- `JournalEntriesChanged` is published (0b-1); the SSE relay `journal.changed` comes with lane 1-2a; until then clients
-  refetch with `If-None-Match`.
 - `pendingAttendance` treats a pair without any cell as not marked: a pair where everybody was present and nothing
   was written looks pending until the roll call records presence (1-2a/1-2b).
 - The batch has no statement budget test (the design's «≤ 8 + inserts»); it reads a fixed number of queries.
@@ -325,3 +323,40 @@ student labels; subgroups; CSV), `ModularityTests`, `ArchitectureRulesTest`.
 - The fact-parity check against `AccountingQueries` (§4) is not asserted yet.
 - The sync reads 4 statements before writing, one more than the design's «≤ 3»: the advisory lock that keeps
   gradebook creation and sync of one group from deadlocking.
+
+## Wave 1: control periods, now/today, live relay, visibility
+
+Contract shapes and codes: `docs/CHANGELOG-CONTRACTS.md` «Diploma wave 1».
+
+**Control periods (КП, `internal/controlperiod/`, `V2_205`).** A period of the builtin calendar kind «КП»
+(`PeriodKind.CONTROL_PERIOD_ID`) gets one whole-group `CONTROL_PERIOD` column per gradebook of the group at the period's
+last day (position 900 + number, outside the row average). `ControlPeriodSync` runs inside `ColumnSync.sync` for the
+whole semester of the group on every `ScheduleChanged` (one statement when nothing changed): it renumbers and re-anchors
+on a move (settings and overrides stay), detaches (ORPHANED, read only, last bounds kept) when the period is deleted or
+no longer covers the group, and re-attaches when it covers it again. A teacher cannot create a КП column, may only
+recolour it, and may delete it only once detached. Values are computed on read by the pure `ControlPeriodCalculator`
+(shared cases: `testdata/control-periods.json`): the mean of the included grades with HALF_UP|FLOOR|CEIL to 0 or 1
+decimals, a mark counts by its `average_mode` («н» ignored, «на» 0), fewer than `minGrades` → «н/а». A hand-set value
+is the КП column's own cell with `override_reason`; the batch rejects a КП grade without a reason
+(`OVERRIDE_REASON_REQUIRED`) just like the computation PUT. `?range=kp<N>` cuts columns, cells, log and derived values to
+the КП bounds; the range is part of the ETag. Facade `ControlPeriods.valuesOf(gradebookIds)` (three statements).
+`GradeAverages.lastControlPeriod` still reads the stored КП cell (an override); moving it onto `ControlPeriods` is
+deferred until a consumer needs it, because it adds statements to budgeted reads.
+
+**Now and today (`internal/now/`).** `GET /api/me/journal/now[?columnId]` picks the caller's current pair, else the
+next one today (state CURRENT|NEXT|NONE), with the students of every group of a stream and the subgroups, their gradebook
+positions, the cells in the grid's `GradebookEntryDto` shape and the marks; `/today` lists the day's pairs. The web
+roll call (`/me/journal/now`) writes through the ordinary batch and queues offline.
+
+**Live relay.** After a committed write `JournalSseRelay` sends `journal.changed {gradebookId, revision, reason?}` to
+every account of `JournalQueries.readersOf`: owners, substitutes while their access lasts, the curator, and VIEWERs (the
+group's teachers in the semester while `teachers_see_group_journals` is on). The author's own tabs get it too; the
+saving tab ignores a revision it already holds.
+
+**Visibility to students (`V2_207`, DEC-16).** `journal_entry.comment_public` (only with a comment), `journal_mark.excused`
+(absence marks only), `journal_label.visible_to_student`; all default to hidden. The batch op takes `commentPublic`,
+`GradebookEntryDto` returns it, and the audit keeps it so a restore brings it back. `JournalQueries.absenceHours` /
+`studentAbsences` mark a pair excused when any of its columns carries an excused mark (curator excuses are applied in
+`curator`). `StudentJournalQueries` (`studentGradebooks`, `studentEntries`, `studentAbsences`) is the student read: own
+cells only, columns dated up to today inside the student's membership and subgroup, comments and labels only when
+visible, no names and no `updatedBy` (`StudentJournalQueriesShapeTest`).
