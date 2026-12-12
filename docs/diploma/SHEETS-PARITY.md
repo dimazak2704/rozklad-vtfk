@@ -18,9 +18,9 @@ line (never renumber); an item that moves to another lane keeps its id.
 | SP-06 | Frozen names and header | phase 1a | `parity/frozen.spec.ts` (0b-6b) | [x] 0b |
 | SP-07 | Change history of a cell | phase 1a | `parity/history.spec.ts` (0b-6b) | [x] 0b |
 | SP-08 | Print the sheet | phase 1a | `parity/print.spec.ts` (0b-6b) | [x] 0b |
-| SP-09 | КП average formula | 1-1b | `parity/kp-average.spec.ts` | [ ] |
-| SP-10 | Several teachers see changes live | 1-1b | `parity/live-refresh.spec.ts` | [ ] |
-| SP-11 | Attendance from the phone | 1-2b | `parity/phone-roll-call.spec.ts` | [ ] |
+| SP-09 | КП average formula | 1-1b | `parity/kp-average.spec.ts` | [x] 1 |
+| SP-10 | Several teachers see changes live | 1-1b | `parity/live-refresh.spec.ts` | [x] 1 |
+| SP-11 | Attendance from the phone | 1-2b | `parity/phone-roll-call.spec.ts` | [x] 1 |
 | SP-12 | Row average and absence count columns | 2-1b | `parity/row-average.spec.ts` | [ ] |
 | SP-13 | Ctrl+F search | 2-1b | `parity/search.spec.ts` | [ ] |
 | SP-14 | Cell comments | 2-1b | `parity/comments.spec.ts` | [ ] |
