@@ -45,6 +45,10 @@ public class ClassroomGateways {
         this.clock = clock;
         log.info("Google Classroom provider: {}{}", properties.configuredProvider(),
                 properties.configuredProvider() == ClassroomProvider.FAKE ? " (демо-Classroom)" : "");
+        if (properties.configuredProvider() == ClassroomProvider.DOMAIN && !properties.domainConfigured()) {
+            log.warn("Classroom provider DOMAIN needs app.classroom.domain and app.classroom.sa-key-file: "
+                    + "creating classes answers CLASSROOM_NOT_CONFIGURED until both are set");
+        }
     }
 
     public boolean ready(ClassroomProvider provider) {
