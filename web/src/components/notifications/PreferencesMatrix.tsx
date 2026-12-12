@@ -68,6 +68,8 @@ function MatrixBody({ prefs, telegram, curator, footer }: PreferencesMatrixProps
   const columns = matrixColumns(prefs, { telegram });
   const groups = matrixGroups(prefs, columns, { curator });
   const masters = columns.filter((column) => column.switchable);
+  // стовпець «Коли» в усіх таблицях однаковий, щоб канали стояли один під одним
+  const digest = hasDigestChoice(groups.flatMap((group) => group.kinds));
   // повторний вибір того самого не зберігаємо і «Скасувати» на нього не пропонуємо
   const save = (patch: NotifyPreferencePatch) => {
     if (changesSomething(prefs, patch)) saveRaw(patch);
@@ -127,7 +129,7 @@ function MatrixBody({ prefs, telegram, curator, footer }: PreferencesMatrixProps
       ) : (
         groups.map((group) =>
           table ? (
-            <MatrixTable key={group.audience} group={group} groups={groups.length} columns={columns} onSave={save} />
+            <MatrixTable key={group.audience} group={group} groups={groups.length} digest={digest} columns={columns} onSave={save} />
           ) : (
             <MatrixList key={group.audience} group={group} groups={groups.length} prefs={prefs} columns={columns} onSave={save} />
           ),
@@ -160,9 +162,8 @@ function GroupHeading({ id, group, groups }: { id: string; group: MatrixGroup; g
   );
 }
 
-function MatrixTable({ group, groups, columns, onSave }: Omit<GroupProps, 'prefs'>) {
+function MatrixTable({ group, groups, digest, columns, onSave }: Omit<GroupProps, 'prefs'> & { digest: boolean }) {
   const headingId = useId();
-  const digest = hasDigestChoice(group.kinds);
   return (
     <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-3">
       <GroupHeading id={headingId} group={group} groups={groups} />
@@ -217,9 +218,10 @@ function MatrixTable({ group, groups, columns, onSave }: Omit<GroupProps, 'prefs
                       options={digestOptions(kind)}
                       onValueChange={(mode: NotifyDigestMode) => onSave({ kind: kind.kind, digestMode: mode })}
                     />
-                  ) : (
+                  ) : kind.digestMode !== 'IMMEDIATE' ? (
+                    // один режим, і він не «одразу» (щоденне зведення): кажемо словом; «Одразу» — норма, мовчимо
                     <span className="text-caption text-secondary">{DIGEST_LABEL[kind.digestMode]}</span>
-                  )}
+                  ) : null}
                 </td>
               ) : null}
             </tr>
@@ -365,7 +367,7 @@ function QuietHours({ value, summary, onSave }: { value: QuietHoursDto; summary:
               aria-describedby={invalid ? errorId : undefined}
               onChange={(event) => setFrom(event.target.value)}
               onBlur={commit}
-              className="w-32"
+              className="w-36"
             />
           </div>
           <div className="flex flex-col gap-1.5">
@@ -380,7 +382,7 @@ function QuietHours({ value, summary, onSave }: { value: QuietHoursDto; summary:
               aria-describedby={invalid ? errorId : undefined}
               onChange={(event) => setTo(event.target.value)}
               onBlur={commit}
-              className="w-32"
+              className="w-36"
             />
           </div>
           {invalid ? (

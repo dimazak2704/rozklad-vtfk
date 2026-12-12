@@ -40,12 +40,14 @@ describe('матриця від 640 px — таблиця', () => {
     renderMatrix();
     const table = await screen.findByRole('table', { name: 'Викладачу' }, WAIT);
     const headers = within(table).getAllByRole('columnheader').map((th) => th.textContent);
-    expect(headers).toEqual(['Сповіщення', 'У застосунку', 'Telegram', 'Пошта']);
+    // «Коли» в кожній таблиці, бо вибір режиму є хоч в одній групі: стовпці стоять один під одним
+    expect(headers).toEqual(['Сповіщення', 'У застосунку', 'Telegram', 'Пошта', 'Коли']);
     expect(within(table).getByRole('rowheader', { name: /Вам поставили заміну/ })).toBeInTheDocument();
     expect(within(table).getByText('Вам поставили заміну — Telegram: завжди, вимкнути не можна')).toBeInTheDocument();
-    // у таблиці диспетчера є вибір режиму — стовпець «Коли»
+    // вибір режиму — лише там, де режимів кілька; «Одразу» без вибору не пишемо
     const admin = screen.getByRole('table', { name: 'Диспетчеру' });
-    expect(within(admin).getByRole('columnheader', { name: 'Коли' })).toBeInTheDocument();
+    expect(within(admin).getAllByRole('combobox')).toHaveLength(1);
+    expect(within(table).queryByText('Одразу')).not.toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'Куратору' })).not.toBeInTheDocument();
     expect(screen.queryByText('Нові оцінки')).not.toBeInTheDocument();
   });

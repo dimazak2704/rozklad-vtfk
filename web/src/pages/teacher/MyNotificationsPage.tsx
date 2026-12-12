@@ -9,7 +9,7 @@ import { ErrorState, PageHeader, Skeleton } from '@/components/ui';
 
 /**
  * «Сповіщення» кабінету (P-03): матриця «що й куди надсилати» — види рядками, застосунок, Telegram і пошта
- * стовпцями, тихі години й режим «одразу / раз на день». Праворуч (на телефоні — після матриці) мій Telegram:
+ * стовпцями, тихі години й режим «одразу / раз на день». Праворуч (на телефоні — перед матрицею, коротко) мій Telegram:
  * чий акаунт привʼязано, відвʼязати, підключити знову; і адреса для листів з тестовим листом. Без бота (курсова)
  * про Telegram на сторінці ані слова.
  */
@@ -23,7 +23,7 @@ export default function MyNotificationsPage() {
     <div className="flex flex-col gap-8">
       <PageHeader title="Сповіщення" size="headline" />
       <div className="grid min-w-0 items-start gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <section aria-label="Що й куди надсилати" className="min-w-0">
+        <section aria-label="Що й куди надсилати" className="order-last min-w-0 lg:order-first">
           <PreferencesMatrix
             telegram={telegram}
             curator={curatedGroupsOf(me.data).length > 0}
