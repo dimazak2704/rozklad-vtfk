@@ -30,7 +30,9 @@ python -m unittest discover -s scripts/seed_diploma  # offline tests (no stand n
 | `steps/w1_7a_coefficients.py` | rating coefficients of the demo cohorts (specialty × course of 4КІ1, 4КІ2, 3КІ1) in the active semester: 0.4 for general disciplines, 0.6 for professional ones; rows an admin stored stay |
 | `steps/w2_1a_topics.py` | lane 2-1a: synthetic program topics for every discipline of the demo gradebooks, plans copied from them (admin, reason «демо-дані»), topics accepted up to three weeks before the stand date with at least four suggestions left, so the «Теми пар» panel shows ghost topics |
 | `steps/w2_5a_notes.py` | lane 2-5a: the college STUDENT label «Староста» (created once if missing) on `4КІ1/01` (`student1`) in every 4КІ1 gradebook, and one demo curator note each for `4КІ1/02` and `4КІ1/03` |
+| `steps/w3_1a_closed_semester.py` | lane 3-1a: one closed statement of 4КІ1 (the first discipline with an exam, else a credit, that neither Кренцін nor Непийвода teaches; memberships cannot be back-dated, so it is a discipline of the active semester): unsatisfactory finals for `4КІ1/02..04`, satisfactory exam grades or hand-set finals with a reason for the rest, closed by the admin with «демо-дані» (three debts), and the debt of `4КІ1/03` liquidated by a retake |
 | `fake_core.py` | in-memory core for the offline tests |
+| `fake_finals.py` | the finals, close and retake endpoints mixed into `fake_core.FakeCore` (lane 3-1a), and `finals_core()` with the teachers, the closed statement's lock and the final's reason for the step's own test |
 
 ## Adding a step (later lanes)
 

@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import fake_core  # noqa: E402
+import fake_finals  # noqa: E402
 import framework  # noqa: E402
 import roster  # noqa: E402
 import run as cli  # noqa: E402
@@ -210,6 +211,8 @@ class JournalStepTest(unittest.TestCase):
         for (_, column_id, _), entry in self.core.entries.items():
             group_id, column = columns[column_id]
             self.assertIn(group_id, demo_groups)
+            if column["kind"] in fake_finals.SYSTEM:
+                continue  # іспит і підсумкова закритої відомості (крок 3-1a), не пари
             self.assertEqual((column["kind"], column["state"]), ("LESSON", "ACTIVE"))
             self.assertLessEqual(date.fromisoformat(column["date"]), fake_core.TODAY)
 

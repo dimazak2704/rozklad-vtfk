@@ -12,7 +12,8 @@ labels and curator notes of group members; wave 1f: the pair topic PUT with the 
 only, pinning counted for gradebooks with grades); lane 1-1a: calendar periods of the control period (КП) kind, the
 gradebook sync that makes «КП<n>» columns for the groups of the period's courses, the read's ``controlPeriods`` and
 ``derived`` (a half-up mean of the period's pair grades, or the hand-set value) and the computation GET/PUT with its
-``version``, ``baseVersion`` and reason rules. Every write is recorded in ``writes`` so a test can assert that a
+``version``, ``baseVersion`` and reason rules; lane 3-1a (``fake_finals``): the finals, the close and the retake.
+Every write is recorded in ``writes`` so a test can assert that a
 second run writes nothing.
 """
 from __future__ import annotations
@@ -26,6 +27,7 @@ from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 
 from client import ApiError
+from fake_finals import FakeFinals
 from fake_topics import FakeTopics
 
 SEMESTER_START = date(2026, 9, 1)
@@ -84,7 +86,7 @@ class Student:
         return {"LEAVE": "ACADEMIC_LEAVE", "EXPEL": "EXPELLED"}.get(earlier[-1].end_reason, "GRADUATED")
 
 
-class FakeCore(FakeTopics):
+class FakeCore(FakeFinals, FakeTopics):
     """``get``/``post``/``put`` like ``seed_demo.Client``; ``account(key)`` gives the client of a demo account."""
 
     def __init__(self, today: date = TODAY, groups: tuple[str, ...] = ("4КІ1", "4КІ2", "3КІ1", "1КІ1"),
@@ -223,6 +225,7 @@ class FakeCore(FakeTopics):
             (("GET", "/api/admin/rating/coefficients"), self._coefficients),
             (("PUT", "/api/admin/rating/coefficients"), self._update_coefficients),
             *self._topic_routes(uid),
+            *self._finals_routes(uid),
         )
 
     # ------------------------------------------------------------------ assist
