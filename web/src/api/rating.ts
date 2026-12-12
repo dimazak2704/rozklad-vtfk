@@ -96,12 +96,7 @@ export interface CoefficientsFilter {
   course: number;
 }
 
-/** Bounds of a coefficient (validated on both sides). */
-export const COEFFICIENT_MIN = 0.01;
-export const COEFFICIENT_MAX = 10;
-
-/** Problem code of a formula that breaks an invariant (400). */
-export const RATING_SCHEME_INVALID = 'RATING_SCHEME_INVALID';
+export { COEFFICIENT_MAX, COEFFICIENT_MIN, RATING_SCHEME_INVALID } from '@/components/rating/constants';
 
 // ───────────────────────── Keys ─────────────────────────
 
