@@ -15,6 +15,7 @@ import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.Session;
@@ -43,13 +44,15 @@ public class SignInSessions {
     private final JdbcClient jdbc;
     private final Clock clock;
     private final AuthServerProperties properties;
+    private final ApplicationEventPublisher events;
 
     public SignInSessions(FindByIndexNameSessionRepository<? extends Session> sessions, JdbcClient jdbc, Clock clock,
-            AuthServerProperties properties) {
+            AuthServerProperties properties, ApplicationEventPublisher events) {
         this.sessions = Repository.of(sessions);
         this.jdbc = jdbc;
         this.clock = clock;
         this.properties = properties;
+        this.events = events;
     }
 
     /**
@@ -121,7 +124,8 @@ public class SignInSessions {
 
     /**
      * Ends every session of the account except the current one ({@code null}: none came with the request, so all
-     * end).
+     * end). Then publishes {@link OtherSessionsRevoked}, so other features (the Classroom grant) can end what they hold
+     * for the account.
      *
      * @return how many ended
      */
@@ -138,6 +142,7 @@ public class SignInSessions {
             ended++;
         }
         log.info("account {} ended {} other sign-in sessions", accountId, ended);
+        events.publishEvent(new OtherSessionsRevoked(accountId, ended));
         return ended;
     }
 

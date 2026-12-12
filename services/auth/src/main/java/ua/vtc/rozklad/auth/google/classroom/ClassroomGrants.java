@@ -21,8 +21,9 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.event.EventListener;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
@@ -32,6 +33,7 @@ import ua.vtc.rozklad.auth.account.AccountRepository;
 import ua.vtc.rozklad.auth.account.Roles;
 import ua.vtc.rozklad.auth.config.AuthServerProperties;
 import ua.vtc.rozklad.auth.google.GoogleSignIn;
+import ua.vtc.rozklad.auth.session.OtherSessionsRevoked;
 
 /**
  * The teacher's own Google grant for Classroom (diploma I-01, ROADMAP 3-8c, DEC-44 provider {@code teacher}).
@@ -211,8 +213,22 @@ public class ClassroomGrants {
         return new Disconnected(revokeStored(removed.get()));
     }
 
-    /** Sign-out everywhere: the same as {@link #disconnect}, quietly. */
-    public void revokeOnSignOutEverywhere(UUID accountId) {
+    /**
+     * Sign-out everywhere («Вийти на інших пристроях», P-05) also ends the grant: someone who suspects a stolen session
+     * should not leave the system able to act in their Google Classroom. The same as {@link #disconnect}, quietly; a
+     * failure is logged and never reaches the sign-out's answer.
+     */
+    @EventListener
+    void onOtherSessionsRevoked(OtherSessionsRevoked event) {
+        try {
+            revokeOnSignOutEverywhere(event.accountId());
+        } catch (RuntimeException unexpected) {
+            log.error("Classroom grant of account {} was not revoked at sign-out everywhere", event.accountId(),
+                    unexpected);
+        }
+    }
+
+    void revokeOnSignOutEverywhere(UUID accountId) {
         boolean told = disconnect(accountId).revokedAtGoogle();
         if (!told) {
             log.warn("Classroom grant of account {} removed at sign-out everywhere; Google was not reachable to revoke it",

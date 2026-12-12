@@ -272,8 +272,8 @@ same Google account already holds a working grant. `GoogleOAuthClient` is plain 
 Own endpoints (TEACHER, ADMIN): `GET|DELETE /api/account/google-classroom`, `POST /api/account/google-classroom/start`.
 For core only: `POST /internal/google/classroom-token {accountId}` → `{accessToken, expiresAt}` (own chain: `sub =
 rozklad-core` and `SERVICE_CORE`; shared fixtures `testdata/contracts/auth/classroom-token*.json`). Access tokens are
-cached per account until 60 s before expiry. `SignOutEverywhereRevocation` deletes and revokes the caller's grant after
-a successful `POST /api/account/sessions/revoke-others`. The mock OIDC server answers the consent with its login page
+cached per account until 60 s before expiry. `SignInSessions.revokeOthers` publishes `OtherSessionsRevoked`, and
+`ClassroomGrants` then deletes and revokes the caller's grant (a failure is logged, the sign-out answer stays). The mock OIDC server answers the consent with its login page
 and always issues refresh tokens. Setup of the real Google: `docs/GOOGLE_SIGNIN.md` «Google Classroom». Tests:
 `GrantCipherTest`, `ClassroomGrantIT`.
 
