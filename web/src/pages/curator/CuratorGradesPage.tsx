@@ -102,7 +102,7 @@ function CellValue({ cell, scale }: { cell: GradeCellDto; scale: GradeDiscipline
 
 function GradesTable({ data, groupId, averageBelow }: { data: GroupGradesDto; groupId: string; averageBelow: number }) {
   return (
-    <div className="min-w-0 overflow-x-auto rounded-panel border border-separator">
+    <div className="relative max-w-full min-w-0 overflow-x-auto rounded-panel border border-separator">
       <table className="w-full border-collapse text-cell">
         <caption className="sr-only">Середні бали студентів за дисциплінами</caption>
         <thead>
@@ -137,10 +137,11 @@ function GradesTable({ data, groupId, averageBelow }: { data: GroupGradesDto; gr
                       <Link
                         to={curatorPages.journal(d.gradebookId, row.student.id)}
                         title={cellTitle(d, cell)}
-                        aria-label={`${row.student.shortName}, ${cellTitle(d, cell)}. Відкрити журнал`}
                         className="inline-flex min-h-11 min-w-12 items-center justify-end rounded-control px-1.5 outline-none hover-fine:bg-active focus-visible:outline-2 focus-visible:outline-focus"
                       >
+                        <span className="sr-only">{`${row.student.shortName}, ${d.shortName}, середній `}</span>
                         <CellValue cell={cell} scale={d.scale} />
+                        <span className="sr-only">. Відкрити журнал</span>
                       </Link>
                     ) : (
                       <span className="text-muted" title="Не в цьому журналі (інша підгрупа)">
@@ -199,7 +200,6 @@ function GradesAccordion({ data, groupId, averageBelow }: { data: GroupGradesDto
                     {cell ? (
                       <Link
                         to={curatorPages.journal(d.gradebookId, row.student.id)}
-                        aria-label={`${cellTitle(d, cell)}. Відкрити журнал`}
                         className="flex min-h-11 items-center gap-3 rounded-control px-2 outline-none hover-fine:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
                       >
                         <span className="min-w-0 flex-1 text-ui text-secondary">
@@ -207,6 +207,7 @@ function GradesAccordion({ data, groupId, averageBelow }: { data: GroupGradesDto
                           <span className="text-muted">{` · ${SCALE_SHORT[d.scale]}`}</span>
                         </span>
                         <CellValue cell={cell} scale={d.scale} />
+                        <span className="sr-only">. Відкрити журнал</span>
                       </Link>
                     ) : (
                       <span className="flex min-h-11 items-center gap-3 px-2 text-ui text-muted">
