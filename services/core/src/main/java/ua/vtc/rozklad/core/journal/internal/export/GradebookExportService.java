@@ -13,6 +13,8 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import ua.vtc.rozklad.core.calendar.CalendarQueries;
 import ua.vtc.rozklad.core.calendar.SemesterInfo;
 import ua.vtc.rozklad.core.catalog.CatalogQueries;
@@ -41,8 +43,8 @@ import ua.vtc.rozklad.core.shared.time.TimeConfig;
  *       {@code GRADEBOOKS_NOT_FOUND}. The ETag is a hash of the reads' ETags; a match skips the rendering.</li>
  * </ul>
  * Statements: the read's budget per gradebook plus the semester's title; a group adds its list and the group.
- * The service holds no transaction of its own: each read is one, and no database connection waits while the PDF
- * converter works.
+ * The data is gathered in one read-only transaction (one connection, shared lookups); the rendering and the PDF
+ * conversion run after it, so no database connection waits while the converter works.
  */
 @Service
 public class GradebookExportService {
@@ -56,15 +58,20 @@ public class GradebookExportService {
     private final CurrentUserService currentUser;
     private final GradebookPdfConverter pdf;
     private final Clock clock;
+    private final TransactionTemplate readOnly;
 
+    @SuppressWarnings("java:S107") // вивантаження збирає дані з журналу, календаря, каталогу й конвертера
     public GradebookExportService(GradebookReadService reads, CalendarQueries calendar, CatalogQueries catalog,
-                                  CurrentUserService currentUser, GradebookPdfConverter pdf, Clock clock) {
+                                  CurrentUserService currentUser, GradebookPdfConverter pdf, Clock clock,
+                                  PlatformTransactionManager transactions) {
         this.reads = reads;
         this.calendar = calendar;
         this.catalog = catalog;
         this.currentUser = currentUser;
         this.pdf = pdf;
         this.clock = clock;
+        this.readOnly = new TransactionTemplate(transactions);
+        this.readOnly.setReadOnly(true);
     }
 
     /** The formats of one gradebook. */
@@ -109,14 +116,18 @@ public class GradebookExportService {
      *         {@code CONVERTER_UNAVAILABLE}, 502 {@code CONVERSION_FAILED}; 422 {@code EXPORT_TOO_LARGE}
      */
     public ExportFile gradebook(UUID gradebookId, Format format, String ifNoneMatch) {
-        GradebookRead read = reads.read(gradebookId, ifNoneMatch, GradebookReadService.RANGE_ALL);
-        if (read.body() == null) {
-            return new ExportFile(null, format.mediaType(), null, read.etag());
+        Gathered data = readOnly.execute(status -> {
+            GradebookRead read = reads.read(gradebookId, ifNoneMatch, GradebookReadService.RANGE_ALL);
+            return read.body() == null ? new Gathered(read.etag(), List.of(), null)
+                    : new Gathered(read.etag(), List.of(read.body()),
+                    semesterTitle(read.body().gradebook().semesterId()));
+        });
+        if (data.gradebooks().isEmpty()) {
+            return new ExportFile(null, format.mediaType(), null, data.etag());
         }
-        GradebookDto gradebook = read.body();
+        GradebookDto gradebook = data.gradebooks().getFirst();
         LocalDateTime now = now();
-        GradebookSheet sheet = GradebookSheet.of(gradebook, semesterTitle(gradebook.gradebook().semesterId()),
-                now);
+        GradebookSheet sheet = GradebookSheet.of(gradebook, data.semester(), now);
         byte[] content = switch (format) {
             case XLSX -> GradebookXlsx.render(List.of(sheet), GradebookSheet.DATE_TIME.format(now));
             case DOCX -> GradebookPrintDocument.docx(sheet);
@@ -124,7 +135,7 @@ public class GradebookExportService {
         };
         String name = gradebook.gradebook().group().code() + " " + GradebookSheet.sheetName(gradebook);
         return new ExportFile(fileName(name, format.extension()), format.mediaType(), requireSize(content),
-                read.etag());
+                data.etag());
     }
 
     /**
@@ -133,6 +144,23 @@ public class GradebookExportService {
      * @param semesterId null: the active semester
      */
     public ExportFile group(UUID groupId, UUID semesterId, String ifNoneMatch) {
+        GroupData data = readOnly.execute(status -> gather(groupId, semesterId));
+        String etag = data.gathered().etag();
+        if (ifNoneMatch != null && matches(ifNoneMatch, etag)) {
+            return new ExportFile(null, Format.XLSX.mediaType(), null, etag);
+        }
+        LocalDateTime now = now();
+        String semesterTitle = data.gathered().semester();
+        List<GradebookSheet> sheets = data.gathered().gradebooks().stream()
+                .map(gradebook -> GradebookSheet.of(gradebook, semesterTitle, now)).toList();
+        byte[] content = GradebookXlsx.render(sheets, GradebookSheet.DATE_TIME.format(now));
+        String name = data.groupCode() + " журнали" + (semesterTitle == null ? "" : " " + semesterTitle);
+        return new ExportFile(fileName(name, Format.XLSX.extension()), Format.XLSX.mediaType(),
+                requireSize(content), etag);
+    }
+
+    /** The group's gradebooks the caller may export, read in the caller's transaction, with their ETag. */
+    private GroupData gather(UUID groupId, UUID semesterId) {
         Optional<SemesterInfo> semester = semesterId == null ? calendar.activeSemester()
                 : Optional.of(calendar.semester(semesterId)
                 .orElseThrow(() -> NotFoundException.of("Семестр", semesterId)));
@@ -159,17 +187,15 @@ public class GradebookExportService {
             etags.add(read.etag());
         }
         String etag = "\"g-" + sha256(String.join("|", etags)).substring(0, 24) + "\"";
-        if (ifNoneMatch != null && matches(ifNoneMatch, etag)) {
-            return new ExportFile(null, Format.XLSX.mediaType(), null, etag);
-        }
-        LocalDateTime now = now();
-        String semesterTitle = semester.map(GradebookExportService::title).orElse(null);
-        List<GradebookSheet> sheets = gradebooks.stream()
-                .map(gradebook -> GradebookSheet.of(gradebook, semesterTitle, now)).toList();
-        byte[] content = GradebookXlsx.render(sheets, GradebookSheet.DATE_TIME.format(now));
-        String name = group.code() + " журнали" + (semesterTitle == null ? "" : " " + semesterTitle);
-        return new ExportFile(fileName(name, Format.XLSX.extension()), Format.XLSX.mediaType(),
-                requireSize(content), etag);
+        return new GroupData(new Gathered(etag, gradebooks, semester.map(GradebookExportService::title)
+                .orElse(null)), group.code());
+    }
+
+    /** What one transaction read: the ETag, the gradebooks (none: not modified) and the semester's title. */
+    private record Gathered(String etag, List<GradebookDto> gradebooks, String semester) {
+    }
+
+    private record GroupData(Gathered gathered, String groupCode) {
     }
 
     private LocalDateTime now() {
