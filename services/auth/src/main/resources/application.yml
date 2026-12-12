@@ -141,6 +141,13 @@ app:
       concurrent-password-checks: ${AUTH_PASSWORD_CHECK_CONCURRENCY:4}
     password:
       min-length: ${AUTH_PASSWORD_MIN_LENGTH:8}
+    # фото облікових записів (диплом, ROADMAP §5.5): HMAC підписаних адрес /auth/avatars/{id}?v&sig — той самий
+    # ключ, що в core (AVATAR_URL_KEY). Порожньо: з http-видавцем — ключ розробки (той самий, що типово в core),
+    # з https-видавцем фото вимкнено; ключ розробки чи короткий ключ з https-видавцем не пройде AvatarGuard.
+    # Фото береться лише з *.googleusercontent.com (claim picture з ID token Google), 2 с, до 512 КБ, 256 px
+    avatars:
+      url-key: ${AVATAR_URL_KEY:}
+      previous-url-key: ${AVATAR_URL_KEY_PREVIOUS:}
     # вхід через Google (docs/GOOGLE_SIGNIN.md); порожній client-id = кнопки Google немає
     google:
       client-id: ${AUTH_GOOGLE_CLIENT_ID:}

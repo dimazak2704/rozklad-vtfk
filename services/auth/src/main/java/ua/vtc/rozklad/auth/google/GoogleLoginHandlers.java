@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -35,6 +36,7 @@ import ua.vtc.rozklad.auth.config.AuthServerProperties;
 import ua.vtc.rozklad.auth.login.ClientAddress;
 import ua.vtc.rozklad.auth.login.LoginAttempts;
 import ua.vtc.rozklad.auth.session.SessionAttributes;
+import ua.vtc.rozklad.auth.session.SignInSessions;
 
 /**
  * After Google: a success becomes the same principal as a password sign-in (D9: a {@link User} named by the
@@ -67,9 +69,12 @@ public class GoogleLoginHandlers {
     private final SecurityContextRepository contexts = new DelegatingSecurityContextRepository(
             new RequestAttributeSecurityContextRepository(), new HttpSessionSecurityContextRepository());
     private final RedirectStrategy redirect = new DefaultRedirectStrategy();
+    private final SignInSessions sessions;
 
-    public GoogleLoginHandlers(LoginAttempts attempts, Clock clock, AuthServerProperties properties) {
+    public GoogleLoginHandlers(LoginAttempts attempts, Clock clock, AuthServerProperties properties,
+            SignInSessions sessions) {
         this.attempts = attempts;
+        this.sessions = sessions;
         this.clock = clock;
         String web = properties.publicWebUrl().toString();
         this.defaultTarget = (web.endsWith("/") ? web.substring(0, web.length() - 1) : web) + "/login";
@@ -90,6 +95,7 @@ public class GoogleLoginHandlers {
             // доказ свіжого входу через Google саме цим браузером (для «Встановити пароль»): лише з сервера
             session.setAttribute(SessionAttributes.GOOGLE_AUTHENTICATED_AT, now);
             session.setAttribute(SessionAttributes.GOOGLE_ACCOUNT_ID, normalised.getName());
+            sessions.started(request, UUID.fromString(normalised.getName()), SignInSessions.Method.GOOGLE);
             Optional<String> reauthReturn = GoogleReauth.returnOf(request);
             if (reauthReturn.isPresent()) {
                 log.info("google re-authentication of account {} finished", normalised.getName());

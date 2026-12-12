@@ -17,6 +17,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.BadCredentialsException;
 import ua.vtc.rozklad.auth.account.AccountRepository;
+import ua.vtc.rozklad.auth.session.SignInSessions;
 import ua.vtc.rozklad.auth.support.PropertiesFixture;
 
 /** A refusal of a busy server is not a failure of the identifier; a wrong password is. */
@@ -27,7 +28,7 @@ class LoginOutcomeHandlersTest {
     private final AccountRepository accounts = mock(AccountRepository.class);
     private final LoginAttempts attempts = mock(LoginAttempts.class);
     private final LoginOutcomeHandlers handlers = new LoginOutcomeHandlers(accounts, attempts,
-            mock(LoginDevices.class), Clock.fixed(NOW, ZoneOffset.UTC), PropertiesFixture.dev());
+            mock(LoginDevices.class), Clock.fixed(NOW, ZoneOffset.UTC), PropertiesFixture.dev(), mock(SignInSessions.class));
 
     @Test
     void aBusyPasswordCheckIsThrottledAndNotCountedAsAFailure() throws Exception {

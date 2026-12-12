@@ -29,15 +29,20 @@ import ua.vtc.rozklad.auth.config.AuthServerProperties;
 
 /**
  * The person's own account API under {@code /api/**} (filter chain 2 of DESIGN §4.1, beside the internal API;
- * their paths do not overlap): stateless, bearer JWT of this service, only staff ({@link Roles#STAFF}: ADMIN or
- * TEACHER) with an account id as {@code sub}. Service tokens get 403; a student gets 403 {@code student-google-only}
- * (students sign in with Google only and have no password to manage, DEC-07). No CSRF: the request is authorised by the
+ * their paths do not overlap): stateless, bearer JWT of this service with an account id as {@code sub}. The password
+ * endpoints ({@link #PASSWORD_PATHS}) are for staff only ({@link Roles#STAFF}: ADMIN or TEACHER): a student gets 403
+ * {@code student-google-only} (students sign in with Google only and have no password to manage, DEC-07). The rest
+ * (avatar, sessions, sign-in history; diploma P-02, P-05) is for every person, students included. Service tokens get
+ * 403 everywhere. No CSRF: the request is authorised by the
  * {@code Authorization} header, which a cross-site form cannot send; the sign-in cookie that may come along only
  * says which session to keep. CORS is for the Vite origins of development ({@code AUTH_CORS_ORIGINS}); with
  * credentials, so that cookie comes along there too. On the server the SPA is on the same origin.
  */
 @Configuration(proxyBeanMethods = false)
 public class OwnAccountSecurityConfig {
+
+    /** The endpoints that manage a password of one's own: staff only. */
+    static final String[] PASSWORD_PATHS = {"/api/account/password", "/api/account/initial-password"};
 
     // S4502 (CSRF) і S5876 (фіксація сесії): ланцюжок лише для bearer-JWT, причини — у Javadoc і коментарі нижче
     @SuppressWarnings({"java:S4502", "java:S5876"})
@@ -46,7 +51,9 @@ public class OwnAccountSecurityConfig {
     SecurityFilterChain ownAccountChain(HttpSecurity http, AuthServerProperties properties) throws Exception {
         http
                 .securityMatcher("/api/**")
-                .authorizeHttpRequests(authorize -> authorize.anyRequest().access(staffOnly()))
+                .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers(PASSWORD_PATHS).access(staffOnly())
+                        .anyRequest().access(person()))
                 // без захисту від фіксації: інакше SessionManagementFilter після bearer-автентифікації міняє id сесії
                 // входу, чий cookie прийшов разом із запитом (Set-Cookie у відповіді API), а сервіс бачить новий id,
                 // якого ще немає в БД, і видаляє цю сесію разом з іншими. Сесію тут ніхто не автентифікує
@@ -97,6 +104,20 @@ public class OwnAccountSecurityConfig {
         };
     }
 
+    /** Any person signed in to the SPA: an account id as {@code sub} and at least one role of a person. */
+    static AuthorizationManager<RequestAuthorizationContext> person() {
+        return (authentication, context) -> {
+            var auth = authentication.get();
+            boolean allowed = auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof Jwt jwt
+                    && isAccountId(jwt.getSubject()) && hasPersonRole(jwt.getClaim("roles"));
+            return new AuthorizationDecision(allowed);
+        };
+    }
+
+    static boolean hasPersonRole(Object roles) {
+        return roles instanceof Collection<?> list && list.stream().anyMatch(Roles.ALL::contains);
+    }
+
     static boolean isAccountId(String subject) {
         if (subject == null) {
             return false;
@@ -118,7 +139,7 @@ public class OwnAccountSecurityConfig {
         if (!properties.corsOrigins().isEmpty()) {
             var config = new CorsConfiguration();
             config.setAllowedOrigins(List.copyOf(properties.corsOrigins()));
-            config.setAllowedMethods(List.of("GET", "POST"));
+            config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE"));
             config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
             config.setAllowCredentials(true);
             config.setMaxAge(Duration.ofHours(1));

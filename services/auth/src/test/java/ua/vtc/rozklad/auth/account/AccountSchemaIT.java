@@ -36,12 +36,13 @@ class AccountSchemaIT {
         List<String> versions = jdbc.sql("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank")
                 .query(String.class).list();
         assertThat(versions).containsExactly("1.001", "1.002", "1.100", "1.101", "1.102", "1.103", "1.104", "1.105",
-                "1.200", "1.203");
+                "1.200", "1.201", "1.202", "1.203");
         assertThat(jdbc.sql("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND "
                 + "table_name IN ('account', 'account_role', 'federated_identity', 'login_attempt', "
                 + "'oauth2_authorization', 'oauth2_registered_client', 'oauth2_authorization_consent', "
-                + "'spring_session', 'spring_session_attributes', 'login_device', 'login_gate', 'claim_ticket')")
-                .query(Long.class).single()).isEqualTo(12);
+                + "'spring_session', 'spring_session_attributes', 'login_device', 'login_gate', 'claim_ticket', "
+                + "'account_avatar', 'authorization_meta')")
+                .query(Long.class).single()).isEqualTo(14);
     }
 
     @Test
