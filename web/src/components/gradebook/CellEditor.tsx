@@ -16,6 +16,11 @@ export interface CellEditorProps {
   error: string | null;
   /** Що можна ввести за шкалою журналу: «Оцінка 1–12 або позначка». Видно, поки немає підказок і помилки. */
   hint?: string | null;
+  /**
+   * Клітинку, поки поле відкрите, змінив хтось інший (жива зміна, J-06): що там тепер. Видно над підказкою;
+   * Enter запише набране поверх, Esc лишить чуже.
+   */
+  conflict?: string | null;
   /** Де стоїть поле: над клітинкою, ширше за неї. Курсор при відкритті — у кінці тексту. */
   style: { left: number; top: number; width: number; height: number };
 }
@@ -24,11 +29,12 @@ export interface CellEditorProps {
  * Редактор клітинки поверх сітки: поле з підказками позначок (ARIA combobox). Клавіші обробляє сітка
  * (Enter, Tab, Esc, стрілки); тут — лише поле, список і помилка під ним.
  */
-export function CellEditor({ label, value, onChange, onKeyDown, onBlur, suggestions, highlighted, onPick, error, hint = null, style }: CellEditorProps) {
+export function CellEditor({ label, value, onChange, onKeyDown, onBlur, suggestions, highlighted, onPick, error, hint = null, conflict = null, style }: CellEditorProps) {
   const input = useRef<HTMLInputElement>(null);
   const listId = useId();
   const errorId = useId();
   const hintId = useId();
+  const conflictId = useId();
   const open = suggestions.length > 0;
   const active = open ? suggestions[Math.min(highlighted, suggestions.length - 1)] : undefined;
 
@@ -51,7 +57,7 @@ export function CellEditor({ label, value, onChange, onKeyDown, onBlur, suggesti
         aria-activedescendant={active ? `${listId}-${active.id}` : undefined}
         aria-autocomplete="list"
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : hint && !open ? hintId : undefined}
+        aria-describedby={error ? errorId : conflict ? conflictId : hint && !open ? hintId : undefined}
         data-editing="true"
         autoComplete="off"
         spellCheck={false}
@@ -62,7 +68,7 @@ export function CellEditor({ label, value, onChange, onKeyDown, onBlur, suggesti
         className={cn(
           // поле у фокусі з блимаючою акцентною кареткою (base.css: caret-color): видно, що набране йде сюди
           'block w-full rounded-[4px] border-2 bg-raised px-1.5 text-center text-ui font-[600] text-primary shadow-popover outline-none figures',
-          error ? 'border-danger' : 'border-accent',
+          error ? 'border-danger' : conflict ? 'border-change' : 'border-accent',
         )}
         style={{ height: style.height }}
       />
@@ -91,6 +97,15 @@ export function CellEditor({ label, value, onChange, onKeyDown, onBlur, suggesti
             </li>
           ))}
         </ul>
+      ) : null}
+      {conflict && !error ? (
+        <p
+          id={conflictId}
+          role="status"
+          className="absolute bottom-full left-0 mb-1 w-64 rounded-control border border-change bg-raised px-2 py-1.5 text-caption text-primary shadow-popover"
+        >
+          {conflict}
+        </p>
       ) : null}
       {hint && !open && !error ? (
         <p id={hintId} className="absolute top-full left-0 mt-1 w-max max-w-64 rounded-control border border-default bg-raised px-2 py-1 text-caption text-secondary shadow-popover">

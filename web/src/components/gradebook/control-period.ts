@@ -121,7 +121,7 @@ export function exclusionOf(rules: Pick<ControlPeriodRules, 'mode' | 'includeKin
   if (rules.mode === 'EXPLICIT') return ticked === true ? null : 'NOT_TICKED';
   if (ticked !== undefined) return ticked ? null : 'UNTICKED';
   if ((bounds.startsOn !== null && compareIsoDates(column.date, bounds.startsOn) < 0) || compareIsoDates(column.date, bounds.endsOn) > 0) return 'OUTSIDE_PERIOD';
-  if (!rules.includeKinds.includes(column.kind as ControlPeriodSourceKind)) return 'KIND_EXCLUDED';
+  if (!rules.includeKinds.includes(column.kind)) return 'KIND_EXCLUDED';
   return column.countsInAverage ? null : 'NOT_COUNTED';
 }
 
@@ -390,4 +390,31 @@ export function candidateColumns(columns: readonly GradebookColumnDto[], span: P
   const marked = new Set(rules.marked.map((item) => item.columnId));
   const inPeriod = sorted.filter((column) => inSpan(span, column) || marked.has(column.id));
   return { inPeriod, outside: sorted.filter((column) => !inPeriod.includes(column)) };
+}
+
+// ───────────────────────── Джерела словами ─────────────────────────
+
+/** Підпис стовпця-джерела: «12.09 пара 2», «12.09 пара 2, пг1» або «Модуль 1 (20.10)». */
+export function sourceLabel(column: Pick<GradebookColumnDto, 'kind' | 'date' | 'pair' | 'title' | 'shortTitle'> & { subgroupNumber?: number }): string {
+  const day = formatNumericDay(column.date);
+  if (column.kind !== 'LESSON') return `${column.shortTitle ?? column.title ?? SOURCE_KIND_LABEL[column.kind as ControlPeriodSourceKind] ?? 'Стовпець'} (${day})`;
+  const subgroup = column.subgroupNumber ? `, пг${column.subgroupNumber}` : '';
+  return `${day} пара ${column.pair ?? ''}${subgroup}`;
+}
+
+/** «12.09» з ISO-дати. */
+const formatNumericDay = (iso: IsoDate): string => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+
+/** «1.09–31.10»: межі періоду коротко. */
+export function periodText(startsOn: IsoDate | null, endsOn: IsoDate): string {
+  const day = (iso: IsoDate) => `${Number(iso.slice(8, 10))}.${iso.slice(5, 7)}`;
+  return startsOn ? `${day(startsOn)}–${day(endsOn)}` : `до ${day(endsOn)}`;
+}
+
+/** Правила одним реченням для картки шапки: «Усі оцінки періоду, до найближчого цілого, від 2 оцінок». */
+export function rulesText(rules: Pick<ControlPeriodRules, 'mode' | 'rounding' | 'decimals' | 'minGrades' | 'marked'>): string {
+  const what = rules.mode === 'EXPLICIT' ? 'Лише позначені стовпці' : rules.marked.length > 0 ? 'Оцінки періоду з поправками' : 'Усі оцінки періоду';
+  const how = `${ROUNDING_LABEL[rules.rounding].toLowerCase()}${rules.decimals > 0 ? ', один знак' : ''}`;
+  const min = rules.minGrades > 1 ? `, від ${rules.minGrades} оцінок` : '';
+  return `${what}, ${how}${min}`;
 }

@@ -1,0 +1,42 @@
+/*
+ * Жива зміна журналу (J-06, lane 1-1b): клітинку, яку щойно змінив хтось інший, ледь тоноване тло підсвічує й тихо
+ * сходить — один раз, як «arrival wash» (DESIGN §6, пункт 6). Анімується лише opacity шару під текстом.
+ * Без руху (`prefers-reduced-motion: reduce`) — рамка кольору зміни на кілька секунд, без анімації.
+ */
+.gb-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: var(--background-color-change-subtle);
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gb-flash {
+    animation: gb-flash-wash 1600ms var(--ease-out) backwards;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gb-flash {
+    opacity: 1;
+    background-color: transparent;
+    box-shadow: inset 0 0 0 2px var(--border-color-change);
+  }
+}
+
+@keyframes gb-flash-wash {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* текст клітинки над шаром підсвітки */
+.gb-flash ~ * {
+  position: relative;
+  z-index: 1;
+}

@@ -1,6 +1,6 @@
 import { ChevronRight } from 'lucide-react';
 import { Link } from 'react-router';
-import { useGroupGradebooks } from '@/api/gradebook';
+import { useGradebookLinkPrefetch, useGroupGradebooks } from '@/api/gradebook';
 import type { GradebookSummaryDto, Uuid } from '@/api/types';
 import { Badge, Drawer, DrawerContent, EmptyState, ErrorState, LoadingRegion, Skeleton } from '@/components/ui';
 import { formatTeacherName } from '@/lib/teacher-name';
@@ -24,6 +24,7 @@ const UK = new Intl.Collator('uk');
  */
 export function GroupGradebooksDrawer({ open, onOpenChange, group, semesterId, currentId }: GroupGradebooksDrawerProps) {
   const query = useGroupGradebooks(group.id, semesterId, open);
+  const prefetch = useGradebookLinkPrefetch();
   const list = [...(query.data ?? [])].sort((a, b) => UK.compare(a.discipline.name, b.discipline.name));
 
   return (
@@ -59,6 +60,7 @@ export function GroupGradebooksDrawer({ open, onOpenChange, group, semesterId, c
                   <li key={gradebook.id}>
                     <Link
                       to={`/me/journal/${gradebook.id}`}
+                      {...(here ? {} : prefetch(gradebook.id))}
                       aria-current={here ? 'page' : undefined}
                       onClick={() => onOpenChange(false)}
                       className="flex min-h-14 items-center gap-3 rounded-control px-2 py-2.5 outline-none hover-fine:bg-hover focus-visible:outline-2 focus-visible:outline-focus"

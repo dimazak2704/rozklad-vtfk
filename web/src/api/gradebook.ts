@@ -7,7 +7,7 @@
  * потребує `reason` — у тілі чи в `?reason` для DELETE, інакше 400 на `reason`.
  */
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './client';
 import { gradebookQuery, prefetchGradebook } from './gradebook-query';
 import { useServerEvent } from './live';
@@ -141,14 +141,25 @@ export function changedCells(before: Pick<GradebookDto, 'entries' | 'derived'>, 
   return changed;
 }
 
+/** Скільки клітинка лишається позначеною після чужої зміни (підсвітка сходить за 1,6 с; без руху — рамка). */
+export const REMOTE_FLASH_MS = 4000;
+
+/** Що повертає живе оновлення: `flash` — щойно змінені клітинки (зникає за REMOTE_FLASH_MS), `last` — остання зміна. */
+export interface GradebookLive {
+  flash: RemoteGradebookChange | null;
+  last: RemoteGradebookChange | null;
+}
+
 /**
  * Живе оновлення журналу (ROADMAP §5.9, J-06): подія `journal.changed` з новішою ревізією, ніж у кеші, перечитує
  * журнал і каже, які клітинки змінились (сітка їх підсвічує, а відкритий редактор попереджає про чужу зміну).
  * Власні записи вже підняли ревізію в кеші, тож їхня подія нічого не робить; сервер автору її й не шле.
  */
-export function useGradebookLive(gradebookId: Uuid | null | undefined): RemoteGradebookChange | null {
+export function useGradebookLive(gradebookId: Uuid | null | undefined): GradebookLive {
   const queryClient = useQueryClient();
-  const [change, setChange] = useState<RemoteGradebookChange | null>(null);
+  const [live, setLive] = useState<GradebookLive>({ flash: null, last: null });
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   useServerEvent('journal.changed', (event) => {
     if (!gradebookId || event.gradebookId !== gradebookId) return;
     const key = qk.gradebook.detail(gradebookId);
@@ -160,10 +171,14 @@ export function useGradebookLive(gradebookId: Uuid | null | undefined): RemoteGr
       const after = queryClient.getQueryData<GradebookDto>(key);
       if (!before || !after || after === before) return;
       const keys = changedCells(before, after);
-      if (keys.size > 0) setChange({ keys, at: Date.now() });
+      if (keys.size === 0) return;
+      const change = { keys, at: Date.now() };
+      setLive({ flash: change, last: change });
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setLive((current) => (current.flash === change ? { ...current, flash: null } : current)), REMOTE_FLASH_MS);
     });
   });
-  return change;
+  return live;
 }
 
 export interface GradebookHistoryQuery {

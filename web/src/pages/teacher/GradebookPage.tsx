@@ -9,17 +9,22 @@ import {
   useDeleteGradebookColumn,
   useDeleteStudentLabel,
   useGradebook,
+  useGradebookLive,
 } from '@/api/gradebook';
 import type { GradebookColumnDto, GradebookDto, Uuid } from '@/api/types';
 import { CellHistoryDrawer } from '@/components/gradebook/CellHistoryDrawer';
 import { ColumnColourDialog } from '@/components/gradebook/ColumnColourDialog';
 import { ColumnDialog } from '@/components/gradebook/ColumnDialog';
+import { controlPeriodSpans, parseRange, rangeColumns } from '@/components/gradebook/control-period';
+import { ControlPeriodDialog } from '@/components/gradebook/ControlPeriodDialog';
+import { ControlPeriodRange } from '@/components/gradebook/ControlPeriodRange';
 import { cellsCount, cellValueOf, planField, planLabel, rectSize, type GridSnapshot } from '@/components/gradebook/editing';
 import { CommentDialog, ConflictDialog, PastePreviewDialog, ReasonDialog, RejectedPanel } from '@/components/gradebook/GradebookDialogs';
 import { GradebookColumnList } from '@/components/gradebook/GradebookColumnList';
 import { GradebookGrid, type GridColumnActions, type GridSelection, type GridWriteRequest } from '@/components/gradebook/GradebookGrid';
 import { GradebookLegend } from '@/components/gradebook/GradebookLegend';
 import { GradebookReadActions, GradebookToolbar } from '@/components/gradebook/GradebookToolbar';
+import { GradeScaleDialog } from '@/components/gradebook/GradeScaleDialog';
 import {
   cellCaption,
   cellScope,
@@ -80,12 +85,17 @@ export default function GradebookPage() {
   const summary = data?.gradebook;
   const role = summary?.role;
   // куратор і викладач групи з іншої дисципліни (D-F2) лише дивляться; писати — власник, заміна, адміністратор
-  const canEdit = Boolean(role && !isReadOnlyRole(role)) && !narrow;
+  const canWrite = Boolean(role && !isReadOnlyRole(role));
+  // оцінки — лише в сітці; на телефоні пишуть теми пар і свої значення КП (D-F3)
+  const canEdit = canWrite && !narrow;
+  const live = useGradebookLive(gradebookId);
   const scale = data ? gradeScaleOf(data) : null;
   const canEditColumns = role === 'OWNER' || role === 'ADMIN';
 
   const filter = parseSubgroupFilter(params.get('sub'), summary?.split ? summary.subgroups : []);
-  const columns = useMemo(() => (data ? gridColumns(data.columns, filter) : []), [data, filter]);
+  const spans = useMemo(() => (data ? controlPeriodSpans(data.columns, data.controlPeriods) : []), [data]);
+  const span = parseRange(params.get('range'), spans);
+  const columns = useMemo(() => (data ? rangeColumns(gridColumns(data.columns, filter), span) : []), [data, filter, span]);
   const students = useMemo(() => (data ? gridStudents(data.students, filter) : []), [data, filter]);
   const legend = useMemo(() => (data ? legendOf(data, columns, students) : { marks: [], labels: [] }), [data, columns, students]);
   const shows = useMemo(
@@ -112,6 +122,9 @@ export default function GradebookPage() {
   const [topicFor, setTopicFor] = useState<{ columnId: Uuid; reason: string | null } | null>(null);
   const [colourFor, setColourFor] = useState<{ columnId: Uuid; reason: string | null } | null>(null);
   const [groupOpen, setGroupOpen] = useState(false);
+  const [scaleOpen, setScaleOpen] = useState(false);
+  /** Розрахунок КП: стовпець і студент, чий розклад показати першим (null — відкрили зі стовпця). */
+  const [controlPeriod, setControlPeriod] = useState<{ columnId: Uuid; studentId: Uuid | null } | null>(null);
   const [exporting, setExporting] = useState(false);
   const deleteColumn = useDeleteGradebookColumn(gradebookId ?? '');
   const createStudentLabel = useCreateStudentLabel(gradebookId ?? '');
@@ -245,9 +258,10 @@ export default function GradebookPage() {
   const { withReason } = writer;
   const openTopic = useCallback((column: GradebookColumnDto) => withReason((reason) => setTopicFor({ columnId: column.id, reason })), [withReason]);
   const openColour = useCallback((column: GradebookColumnDto) => withReason((reason) => setColourFor({ columnId: column.id, reason })), [withReason]);
+  const openControlPeriod = useCallback((column: GradebookColumnDto, studentId: Uuid | null) => setControlPeriod({ columnId: column.id, studentId }), []);
   const columnActions = useMemo<GridColumnActions>(
-    () => ({ onTopic: canEdit ? openTopic : undefined, onColour: canEdit && canEditColumns ? openColour : undefined }),
-    [canEdit, canEditColumns, openTopic, openColour],
+    () => ({ onTopic: canEdit ? openTopic : undefined, onColour: canEdit && canEditColumns ? openColour : undefined, onControlPeriod: openControlPeriod }),
+    [canEdit, canEditColumns, openTopic, openColour, openControlPeriod],
   );
 
   const customColumn = activeColumn && activeColumn.kind !== 'LESSON' ? activeColumn : null;
@@ -264,6 +278,8 @@ export default function GradebookPage() {
         ]
       : []),
     ...(canEdit && activeColumn && topicEditable(activeColumn) ? [{ label: 'Тема пари…', onSelect: () => openTopic(activeColumn) }] : []),
+    ...(activeColumn?.kind === 'CONTROL_PERIOD' ? [{ label: 'Як рахується КП…', onSelect: () => openControlPeriod(activeColumn, activeRow?.student.id ?? null) }] : []),
+    ...(data?.scale && (role === 'OWNER' || role === 'ADMIN') ? [{ label: 'Шкала оцінок…', onSelect: () => setScaleOpen(true) }] : []),
     ...(summary ? [{ label: 'Інші журнали групи', onSelect: () => setGroupOpen(true), separatorBefore: true }] : []),
     { label: exporting ? 'Завантажуємо CSV…' : 'Завантажити CSV', onSelect: () => void onExport(), disabled: exporting },
     { label: 'Друк (A4, альбомна)', href: gradebookId ? `/me/journal/${gradebookId}/print${filter > 0 ? `?sub=${filter}` : ''}` : undefined },
@@ -272,7 +288,8 @@ export default function GradebookPage() {
 
   const teachers = summary?.teachers.map((t) => formatTeacherName(t, 'grid')).join(', ');
   const note = summary ? ROLE_NOTE[summary.role] : undefined;
-  const writableSelection = Boolean(rect && activeColumn && activeRow);
+  const writableSelection = Boolean(rect && activeColumn && activeRow && activeColumn.kind !== 'CONTROL_PERIOD');
+  const range = <ControlPeriodRange spans={spans} value={span?.id ?? null} onChange={(id) => setParam('range', id)} />;
   const editing = useMemo(
     () => ({
       pendingKeys: writer.pendingKeys,
@@ -356,9 +373,10 @@ export default function GradebookPage() {
                 }
                 more={more}
                 status={writer.pendingKeys.size > 0 ? 'Зберігаємо…' : null}
+                range={range}
               />
             ) : (
-              <GradebookReadActions more={more} />
+              <GradebookReadActions more={more} range={range} />
             )}
             {writer.rejected ? <RejectedPanel gradebook={data} rejected={writer.rejected} onDismiss={writer.dismissRejected} /> : null}
             {narrow ? (
@@ -369,6 +387,8 @@ export default function GradebookPage() {
                 clock={clock}
                 index={selectedIndex}
                 onIndexChange={(index) => setParam('col', columns[index]?.id ?? null)}
+                onEditTopic={canWrite ? openTopic : undefined}
+                onControlPeriod={openControlPeriod}
               />
             ) : (
               <GradebookGrid
@@ -381,6 +401,8 @@ export default function GradebookPage() {
                 editing={canEdit ? editing : undefined}
                 columnActions={columnActions}
                 onSelectionChange={setSelection}
+                flash={live.flash}
+                remote={live.last}
               />
             )}
             <GradebookLegend legend={legend} shows={shows} />
@@ -454,6 +476,18 @@ export default function GradebookPage() {
               reason={colourFor.reason}
               onClose={() => setColourFor(null)}
             />
+          ) : null}
+          {controlPeriod && data.columns.some((c) => c.id === controlPeriod.columnId) ? (
+            <ControlPeriodDialog
+              gradebook={data}
+              columnId={controlPeriod.columnId}
+              studentId={controlPeriod.studentId}
+              withReason={writer.withReason}
+              onClose={() => setControlPeriod(null)}
+            />
+          ) : null}
+          {scaleOpen && data.scale ? (
+            <GradeScaleDialog gradebookId={data.gradebook.id} scale={data.scale} withReason={writer.withReason} onClose={() => setScaleOpen(false)} />
           ) : null}
           <GroupGradebooksDrawer
             open={groupOpen}
