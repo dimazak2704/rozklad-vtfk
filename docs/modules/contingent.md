@@ -52,11 +52,40 @@ btree_gist in the repo for an exclusion constraint.
 | `POST /api/admin/students/{id}/memberships` | `{action: ENROLL\|TRANSFER\|LEAVE\|EXPEL\|RETURN, groupId?, date, orderRef?}` → `StudentDetailDto`; `groupId` required (400) for ENROLL, TRANSFER, RETURN |
 | `POST /api/admin/students/{id}/funding`, `DELETE /{id}/funding/{fundingId}` | `{funding, validFrom}`; a record on the same date is replaced |
 | `POST /api/admin/students/bulk?dryRun=` | `{groupId, enrolledOn, semesterId?, orderRef?, text}` → `BulkResult {dryRun, canApply, group, enrolledOn, created, updated, unchanged, errors, rows:[{line, action: CREATE\|UPDATE\|UNCHANGED\|ERROR, studentId?, lastName, firstName, middleName, recordBookNo, email, funding, subgroup, changes[], errors:[{column, message}]}]}`; the real run with any row error is 422 `STUDENT_PASTE_INVALID` with the same `rows`, nothing saved |
+| `POST /api/admin/students/import/preview` | multipart `file` (xlsx, xls, csv; ≤ 20 MB) or `text` (pasted rows), `enrolledOn`, `groupId?`, `semesterId?`, `orderRef?` → `ImportPreview {suggestionId, version: 1, dryRun, mapping {sheet, sheets, headerRow, firstDataRow, lastDataRow, nameOrder, columns:[{index, header, samples, role, confidence}]}, mappingSource RULES\|AI\|DEMO, confidence, missingRoles, warnings, bulk:[{groupCode, group, rows, result: BulkResult, problem}], canApply, format, ai {mode, asked, failure {code, message, retryable}}, issues:[{row, message, blocking}]}`. See «Group-list import» below |
+| `POST /api/admin/students/import/apply?dryRun=` | `{suggestionId, version, overrides:[{index, role}], groupId?, enrolledOn, orderRef?, semesterId?, sheet?, headerRow?, firstDataRow?, lastDataRow?, nameOrder?, askAi?}` → `ImportPreview`; a dry run answers with `version + 1`, a save needs the latest. 404 `ROSTER_IMPORT_EXPIRED`, 409 `ROSTER_IMPORT_CHANGED`, 422 `ROSTER_MAPPING_INVALID` (`errors[{field: overrides}]`) or `ROSTER_IMPORT_INVALID`, 400 `overrides[i].index` |
+| `GET /api/admin/students/import/template.xlsx` | the empty list template (`no-store`) |
 | `GET /api/admin/groups/{id}/students?on=` | roster on the date (today by default): `[{student, membership}]` in roster order |
 | `POST /api/admin/groups/{id}/students` | `{…StudentRequest fields, enrolledOn, funding?, orderRef?}` → 201, `Location: /api/admin/students/{id}` |
 | `GET/PUT /api/admin/groups/{id}/student-subgroups?semesterId=` | `PUT {from?, items:[{studentId, disciplineId?, subgroupNumber?}]}` (≤ 500); `from` defaults to the semester start; `subgroupNumber` null removes the student from the split from then. Errors per item: `items[i].studentId` (unknown, not in the group in the semester, repeated), `items[i].disciplineId`, `items[i].subgroupNumber` (no such subgroup); `from` outside the semester |
 
 `/student-subgroups` is not `/subgroups`: that path is the catalog's list of the group's subgroups.
+
+### Group-list import (S-10, lane 1-6a)
+
+`internal.roster`: any Excel/CSV list of a group (or rows pasted from a table) becomes one `StudentBulkService` dry
+run per group, then one save.
+
+- `RosterWorkbookReader`: xlsx/xls (POI; very hidden sheets skipped, formulas read as cached values, at most
+  20 sheets × 2 000 rows × 40 columns) and csv (UTF-8 or windows-1251, delimiter guessed). Limits: 20 MB file, a pre-check unzip (entry ≤ 8 MB, total ≤ 32 MB,
+  ≤ 500 entries) before POI, POI's inflate ratio 0.01, 60 000 cells, 2 000 000 characters, 500 characters a cell.
+  ODS and other packages are 422 `ROSTER_FORMAT_UNSUPPORTED` with «save as .xlsx» (DEC-38); password-protected,
+  damaged or zip-bomb files are 422 `ROSTER_FILE_UNREADABLE`; empty is 422 `ROSTER_EMPTY`; too large 413.
+- `LayoutDetector`: header synonyms first (confidence 0.95 a column), cell shapes otherwise (0.8; split name parts
+  0.7), the header row, the first and last data rows, the name order, and «Ім'я по батькові» in one cell is left
+  unmarked (`missingRoles: [FIRST_NAME]`). Several sheets: the one with the most students; a sheet named after a
+  group (`4КІ2`) names its rows. Title rows with a group code (`Група 4КІ2`) and a `GROUP` column split one sheet into
+  groups; a code that is not in the catalog is a `bulk[i].problem`.
+- Below confidence 0.75 the AI is asked through the SPI `contingent.RosterLayoutAdvisor` (implemented by
+  `assist.internal.roster.AssistRosterLayoutAdvisor`, purpose `STUDENT_LIST_LAYOUT`). `ShapeMasker` sends at most 30
+  rows × 20 columns × 6 sheets of shapes: `[S1]` for a full name, `[NAME]`, `[RECORD_BOOK]`, `[EMAIL]`, `[PHONE]`,
+  `[DATE]`, `[NUMBER]`, `[TEXT]`, no file name, sheet names only when they are plain words; a header row goes verbatim
+  only when no cell looks like a name and no word is in the target groups' rosters. The facade masks and checks it
+  again. An answer that does not fit the file (unknown sheet, column or row outside it, a column twice, no student)
+  is dropped for the rules (`ai.failure.code = AI_LAYOUT_UNUSABLE`). AI off, failing or not needed: `RULES`.
+- Imports live in memory 30 minutes after their last use (3 per admin, 20 in all) and only for the admin who started
+  them. Every dry run increments `version` and records a fingerprint of the layout, group, date, semester and the
+  matched students' versions; the save re-checks inside one transaction and answers 409 when anything changed.
 
 ### Student accounts (wave 0b)
 
