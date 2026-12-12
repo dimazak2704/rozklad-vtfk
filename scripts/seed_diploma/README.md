@@ -24,6 +24,7 @@ python -m unittest discover -s scripts/seed_diploma  # offline tests (no stand n
 | `steps/w0b_7_journal.py` | a semester of «н», «в» and grades 1..5 up to the stand date, reason «демо-дані» |
 | `steps/w0b_5b_assist.py` | every AI purpose switched on (synthetic students only, DEC-10) |
 | `steps/w1f_1_journal.py` | wave 1f: topics of the last six held pairs per demo gradebook, the last one a violet «контрольне опитування» column with its legend meaning, and the 12-point default for the first school-component discipline on the stand |
+| `steps/w1_5a_excuses.py` | two curator excuses (довідки) in 4КІ1: a medical one for `4КІ1/02` (`student2`) and a family one for `4КІ1/03`, on school days early in the semester |
 | `fake_core.py` | in-memory core for the offline tests |
 
 ## Adding a step (later lanes)
