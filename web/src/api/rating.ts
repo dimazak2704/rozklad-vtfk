@@ -1,93 +1,145 @@
 /**
  * Rating configuration (diploma R-01, lanes 1-7a backend and 1-7b web): the college's rating formula as a
- * versioned record (`GET/PUT /api/admin/rating/scheme`) and the discipline coefficients of one semester,
- * specialty and course (`GET/PUT /api/admin/rating/coefficients?semesterId&specialtyId&course`, a version per row).
- * Both are ADMIN only. Stale writes are 409 `stale-data`; a formula that breaks an invariant (academic part below
- * 90 % of the total, the special-success limit above the scholarship limit, …) is 400 `RATING_SCHEME_INVALID`
- * with field errors.
+ * versioned record (`GET/PUT /api/admin/rating/scheme`) and the discipline coefficients of one semester, specialty
+ * and course (`GET/PUT /api/admin/rating/coefficients?semesterId&specialtyId&course`, a version per row). Both are
+ * ADMIN only.
+ *
+ * Mirrors core `rating/internal/RatingDtos` and `rating/RatingScheme`. Errors: a formula that breaks an invariant
+ * is 400 with field errors under `scheme.` (`scheme.academicMax`, `scheme.limits.specialPercent`, …); a stale
+ * write is 409 `stale-data` with code `RATING_SCHEME_CHANGED` or `RATING_COEFFICIENT_CHANGED`.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
-import type { IsoInstant, Nullable, Uuid } from './types';
+import type { DisciplineRef, GroupRef, IsoInstant, Nullable, StudentFunding, Uuid } from './types';
 
 // ───────────────────────── Types ─────────────────────────
 
-/** How «зар» (credit without a grade) counts: left out of the average (DEC-13 default) or as the top grade. */
+/** How a discipline with «на» counts: as 0 with its coefficient (college practice) or left out. */
+export type NotCertifiedPolicy = 'ZERO' | 'EXCLUDE';
+/** How a credit counts: «зар»/«нз» left out (DEC-13) or «зар» as 5 and «нз» as 0. */
 export type CreditPolicy = 'EXCLUDE' | 'AS_MAX';
+/** What the limits are counted from: every eligible-funding student (44 → 17 and 4) or the admitted ones. */
+export type LimitBase = 'ELIGIBLE' | 'ADMITTED';
+/** How a share becomes a whole number of places: 40 % of 44 = 17,6 places. */
+export type LimitRounding = 'FLOOR' | 'HALF_UP' | 'CEIL';
+/** What orders equal totals after the total: the academic part, then extra points counting those above the cap. */
+export type TieBreak = 'ACADEMIC' | 'EXTRA_RAW';
 
-/** Rounding of the scholarship limits: «40 % of 44» is 17,6 places. The college rounds down (DEC-13). */
-export type LimitRounding = 'FLOOR' | 'HALF_UP' | 'CEILING';
-
-/** Order on equal rating scores, first key first. */
-export type TieBreakKey = 'ACADEMIC' | 'EXTRA_OVERFLOW' | 'FEWER_LOW_GRADES';
-
-export interface RatingAdmissionDto {
-  /** A student with «на» in any discipline is not admitted to the rating. */
-  excludeNotAttested: boolean;
-  /** A student with a final grade of 2 is not admitted. */
-  excludeFailing: boolean;
+export interface RatingAdmission {
+  /** Fundings that take part (regional order by default). */
+  fundings: StudentFunding[];
+  excludeNotCertified: boolean;
+  /** A five-point grade of 2 or less, or «нз», keeps the student out. */
+  excludeUnsatisfactory: boolean;
+  /** A discipline without a result keeps the student out. */
+  excludeMissing: boolean;
 }
 
-export interface RatingLimitsDto {
-  /** Share of budget (regional order) students who get the scholarship, %. */
+export interface RatingLimits {
   scholarshipPercent: number;
-  /** Share for special success, % — inside the scholarship share. */
   specialPercent: number;
+  /** The special places are part of the scholarship places (4 of 17). */
+  specialInsideScholarship: boolean;
   rounding: LimitRounding;
+  base: LimitBase;
 }
 
-/** GET /api/admin/rating/scheme. */
-export interface RatingSchemeDto {
-  /** Version of the whole record (409 when stale). */
-  version: number;
-  /** Top grade of the scale the average is taken in (5; other scales convert by the journal's table). Read-only. */
-  scaleMax: number;
-  /** Points for the academic part (the average scaled to it): 90. */
+/** The formula (core `RatingScheme`). Amounts are BigDecimals on the server, JSON numbers here. */
+export interface RatingScheme {
   academicMax: number;
-  /** Cap of extra points: 10. */
   extraCap: number;
-  /** Cap of the rating score: 100. */
   totalCap: number;
-  /** «на» counts as 0 and its coefficient stays in the denominator. */
-  notAttestedAsZero: boolean;
-  creditPolicy: CreditPolicy;
-  admission: RatingAdmissionDto;
-  limits: RatingLimitsDto;
-  tieBreak: TieBreakKey[];
+  notCertified: NotCertifiedPolicy;
+  credit: CreditPolicy;
+  admission: RatingAdmission;
+  limits: RatingLimits;
+  tieBreak: TieBreak[];
+  /** Decimals shown in lists and documents (0–4); scores are compared unrounded. */
+  decimals: number;
+}
+
+/** Grades `from..to` (inclusive) count as `value` of five. */
+export interface ConversionBand {
+  from: number;
+  to: number;
+  value: number;
+}
+
+/** The journal's 12/100 → 5 table (core `journal.RatingConversion`); edited in the journal settings, read only here. */
+export interface RatingConversion {
+  twelve: ConversionBand[];
+  hundred: ConversionBand[];
+}
+
+/** GET/PUT /api/admin/rating/scheme. */
+export interface RatingSchemeDto {
+  scheme: RatingScheme;
+  conversion: RatingConversion;
+  /** The scale every grade is on when it enters the formula (5). */
+  fivePointMax: number;
+  version: number;
   updatedAt: Nullable<IsoInstant>;
   updatedBy: Nullable<string>;
 }
 
-/** PUT /api/admin/rating/scheme: the whole record with the version it was read at. */
-export type RatingSchemeUpdate = Omit<RatingSchemeDto, 'scaleMax' | 'updatedAt' | 'updatedBy'>;
+/** PUT /api/admin/rating/scheme: the whole formula with the version it was read at. */
+export interface RatingSchemeUpdate {
+  scheme: RatingScheme;
+  version: number;
+}
 
-/** Where a row's coefficient comes from: set for this semester, carried over from the previous one, or 1,0. */
-export type CoefficientSource = 'SET' | 'PREVIOUS' | 'DEFAULT';
+export interface SemesterView {
+  id: Uuid;
+  name: string;
+}
 
-export interface RatingCoefficientRowDto {
-  disciplineId: Uuid;
-  disciplineName: string;
-  /** Decimal, two digits at most (BigDecimal on the server). */
+export interface SpecialtyView {
+  id: Uuid;
+  code: string;
+  letters: string;
+  name: string;
+}
+
+/** One discipline of a cohort. */
+export interface RatingCoefficientRow {
+  discipline: DisciplineRef;
+  /** The stored coefficient, otherwise the default. */
   coefficient: number;
-  /** Row version; `null` — no row stored yet (the default or the previous semester's value is shown). */
+  stored: boolean;
+  /** Row version; `null` when not stored (send it back as is). */
   version: Nullable<number>;
-  source: CoefficientSource;
+  /** The coefficient in `previous`; `null` when it had none. */
+  previousCoefficient: Nullable<number>;
+  /** The cohort has a gradebook of it this semester. */
+  inGradebooks: boolean;
+  updatedAt: Nullable<IsoInstant>;
+  updatedBy: Nullable<string>;
 }
 
-/** GET /api/admin/rating/coefficients?semesterId&specialtyId&course: the disciplines of that load, by name. */
+/** GET/PUT /api/admin/rating/coefficients: every discipline of the cohort's gradebooks plus every stored one, by name. */
 export interface RatingCoefficientsDto {
-  semesterId: Uuid;
-  specialtyId: Uuid;
+  semester: SemesterView;
+  specialty: SpecialtyView;
   course: number;
-  rows: RatingCoefficientRowDto[];
+  /** The specialty's groups of that course. */
+  groups: GroupRef[];
+  /** The latest earlier semester with coefficients for this specialty and course; `null` without one. */
+  previous: Nullable<SemesterView>;
+  /** What a discipline without a row weighs (1). */
+  defaultCoefficient: number;
+  rows: RatingCoefficientRow[];
 }
 
-/**
- * PUT /api/admin/rating/coefficients?semesterId&specialtyId&course: only the changed rows, each with the version
- * it was read at (`null` for a row not stored yet). All rows are written or none.
- */
+/** One change: `coefficient: null` removes the row, so the discipline weighs the default again. */
+export interface RatingCoefficientChange {
+  disciplineId: Uuid;
+  coefficient: Nullable<number>;
+  version: Nullable<number>;
+}
+
+/** PUT /api/admin/rating/coefficients: only the listed disciplines change, all or none. */
 export interface RatingCoefficientsUpdate {
-  rows: Array<{ disciplineId: Uuid; coefficient: number; version: Nullable<number> }>;
+  rows: RatingCoefficientChange[];
 }
 
 export interface CoefficientsFilter {
@@ -96,7 +148,13 @@ export interface CoefficientsFilter {
   course: number;
 }
 
-export { COEFFICIENT_MAX, COEFFICIENT_MIN, RATING_SCHEME_INVALID } from '@/components/rating/constants';
+export {
+  COEFFICIENT_MAX,
+  COEFFICIENT_MIN,
+  COEFFICIENT_SCALE,
+  RATING_COEFFICIENT_CHANGED,
+  RATING_SCHEME_CHANGED,
+} from '@/components/rating/constants';
 
 // ───────────────────────── Keys ─────────────────────────
 
@@ -115,7 +173,7 @@ export function useRatingScheme() {
   });
 }
 
-/** Saves the whole formula. Errors stay with the caller (the form shows field errors and the 409 sentence). */
+/** Saves the whole formula. Errors stay with the caller (field errors and the 409 sentence on the form). */
 export function useSaveRatingScheme() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -146,6 +204,6 @@ export function useSaveRatingCoefficients() {
       api.put<RatingCoefficientsDto>('/admin/rating/coefficients', body, {
         query: { semesterId: filter.semesterId, specialtyId: filter.specialtyId, course: filter.course },
       }),
-    onSuccess: (saved) => queryClient.setQueryData(ratingKeys.coefficients(saved), saved),
+    onSuccess: (saved, { filter }) => queryClient.setQueryData(ratingKeys.coefficients(filter), saved),
   });
 }

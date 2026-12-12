@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import type { RatingCoefficientRowDto } from '@/api/rating';
+import type { RatingCoefficientRow } from '@/api/rating';
 import { normalizeName, parseCoefficient, parsePastedCoefficients } from './paste';
 
-const row = (id: string, name: string): RatingCoefficientRowDto => ({
-  disciplineId: id,
-  disciplineName: name,
+const row = (id: string, name: string, shortName = name.slice(0, 4)): RatingCoefficientRow => ({
+  discipline: { id, shortName, name, color: null },
   coefficient: 1,
+  stored: false,
   version: null,
-  source: 'DEFAULT',
+  previousCoefficient: null,
+  inGradebooks: true,
+  updatedAt: null,
+  updatedBy: null,
 });
 
 const ROWS = [row('d1', 'Комп’ютерні мережі'), row('d2', 'Основи програмування'), row('d3', 'Фізична культура')];
@@ -22,9 +25,11 @@ describe('parseCoefficient', () => {
   it('accepts a comma or a point and checks bounds and digits', () => {
     expect(parseCoefficient('0,6')).toEqual({ value: 0.6 });
     expect(parseCoefficient(' 1.25 ')).toEqual({ value: 1.25 });
-    expect(parseCoefficient('0,333')).toEqual({ error: 'Не більше двох знаків після коми.' });
-    expect(parseCoefficient('0')).toEqual({ error: 'Коефіцієнт — від 0,01 до 10.' });
-    expect(parseCoefficient('11')).toEqual({ error: 'Коефіцієнт — від 0,01 до 10.' });
+    expect(parseCoefficient('0,333')).toEqual({ value: 0.333 });
+    expect(parseCoefficient('0,3333')).toEqual({ error: 'Не більше трьох знаків після коми.' });
+    expect(parseCoefficient('0')).toEqual({ error: 'Коефіцієнт — більше 0 і не більше 10.' });
+    expect(parseCoefficient('10')).toEqual({ value: 10 });
+    expect(parseCoefficient('11')).toEqual({ error: 'Коефіцієнт — більше 0 і не більше 10.' });
     expect(parseCoefficient('-1')).toEqual({ error: '«-1» — не число.' });
     expect(parseCoefficient('багато')).toEqual({ error: '«багато» — не число.' });
   });
@@ -61,8 +66,13 @@ describe('parsePastedCoefficients', () => {
   });
 
   it('does not take a first row with a bad number for a header', () => {
-    const result = parsePastedCoefficients('Фізична культура\t0,333', ROWS);
-    expect(result.problems).toEqual([{ line: 1, text: 'Фізична культура\t0,333', message: 'Не більше двох знаків після коми.' }]);
+    const result = parsePastedCoefficients('Фізична культура\t0,3333', ROWS);
+    expect(result.problems).toEqual([{ line: 1, text: 'Фізична культура\t0,3333', message: 'Не більше трьох знаків після коми.' }]);
+  });
+
+  it('matches the short name of a discipline too', () => {
+    const rows = [row('d9', 'Комп’ютерна схемотехніка', 'КС')];
+    expect(parsePastedCoefficients('кс\t0,6', rows).values).toEqual([{ disciplineId: 'd9', disciplineName: 'Комп’ютерна схемотехніка', coefficient: 0.6 }]);
   });
 
   it('applies one column of numbers in the order of the list, after a header cell', () => {

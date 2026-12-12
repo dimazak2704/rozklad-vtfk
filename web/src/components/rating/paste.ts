@@ -4,8 +4,8 @@
  * - one column of numbers, applied to the disciplines in the order the page lists them.
  * Nothing is saved here: the page puts the values into the draft and the admin saves them.
  */
-import type { RatingCoefficientRowDto } from '@/api/rating';
-import { COEFFICIENT_MAX, COEFFICIENT_MIN } from './constants';
+import type { RatingCoefficientRow } from '@/api/rating';
+import { COEFFICIENT_MAX, COEFFICIENT_SCALE } from './constants';
 import { countLabel } from '@/lib/labels';
 
 export interface PastedValue {
@@ -39,18 +39,18 @@ export function normalizeName(name: string): string {
 
 const NUMBER = /^\d+(?:[.,]\d+)?$/;
 
-/** A coefficient cell: a number in bounds with at most two digits after the comma, or the reason it is not. */
+/** A coefficient cell: above 0, at most 10, at most three digits after the comma, or the reason it is not. */
 export function parseCoefficient(raw: string): { value: number } | { error: string } {
   const text = raw.trim().replace(/\s/g, '');
   if (!NUMBER.test(text)) return { error: `«${raw.trim()}» — не число.` };
   const [, part = ''] = text.split(/[.,]/);
-  if (part.length > 2) return { error: 'Не більше двох знаків після коми.' };
+  if (part.length > COEFFICIENT_SCALE) return { error: 'Не більше трьох знаків після коми.' };
   const value = Number(text.replace(',', '.'));
-  if (value < COEFFICIENT_MIN || value > COEFFICIENT_MAX) return { error: 'Коефіцієнт — від 0,01 до 10.' };
+  if (value <= 0 || value > COEFFICIENT_MAX) return { error: 'Коефіцієнт — більше 0 і не більше 10.' };
   return { value };
 }
 
-export function parsePastedCoefficients(text: string, rows: readonly RatingCoefficientRowDto[]): PasteResult {
+export function parsePastedCoefficients(text: string, rows: readonly RatingCoefficientRow[]): PasteResult {
   const lines = text
     .replace(/\r\n?/g, '\n')
     .split('\n')
@@ -63,8 +63,8 @@ export function parsePastedCoefficients(text: string, rows: readonly RatingCoeff
 
 type Line = { line: number; cells: string[]; raw: string };
 
-function byName(lines: Line[], rows: readonly RatingCoefficientRowDto[]): PasteResult {
-  const index = new Map(rows.map((row) => [normalizeName(row.disciplineName), row]));
+function byName(lines: Line[], rows: readonly RatingCoefficientRow[]): PasteResult {
+  const index = new Map(rows.flatMap((row) => [[normalizeName(row.discipline.shortName), row], [normalizeName(row.discipline.name), row]] as const));
   const seen = new Map<string, number>();
   const values: PastedValue[] = [];
   const problems: PasteProblem[] = [];
@@ -89,19 +89,19 @@ function byName(lines: Line[], rows: readonly RatingCoefficientRowDto[]): PasteR
       problems.push({ line: entry.line, text: entry.raw, message: `«${name}» немає серед дисциплін цього курсу.` });
       return;
     }
-    const earlier = seen.get(row.disciplineId);
+    const earlier = seen.get(row.discipline.id);
     if (earlier !== undefined) {
-      problems.push({ line: entry.line, text: entry.raw, message: `«${row.disciplineName}» уже є в рядку ${earlier}.` });
+      problems.push({ line: entry.line, text: entry.raw, message: `«${row.discipline.name}» уже є в рядку ${earlier}.` });
       return;
     }
-    seen.set(row.disciplineId, entry.line);
-    values.push({ disciplineId: row.disciplineId, disciplineName: row.disciplineName, coefficient: parsed.value });
+    seen.set(row.discipline.id, entry.line);
+    values.push({ disciplineId: row.discipline.id, disciplineName: row.discipline.name, coefficient: parsed.value });
   });
 
   return { mode: 'names', values, problems };
 }
 
-function byOrder(lines: Line[], rows: readonly RatingCoefficientRowDto[]): PasteResult {
+function byOrder(lines: Line[], rows: readonly RatingCoefficientRow[]): PasteResult {
   const values: PastedValue[] = [];
   const problems: PasteProblem[] = [];
   // a header cell above a column of numbers («Коефіцієнт»)
@@ -119,7 +119,7 @@ function byOrder(lines: Line[], rows: readonly RatingCoefficientRowDto[]): Paste
     const row = rows[position]!;
     const parsed = parseCoefficient(entry.cells.find((c) => c !== '') ?? '');
     if ('error' in parsed) problems.push({ line: entry.line, text: entry.raw, message: parsed.error });
-    else values.push({ disciplineId: row.disciplineId, disciplineName: row.disciplineName, coefficient: parsed.value });
+    else values.push({ disciplineId: row.discipline.id, disciplineName: row.discipline.name, coefficient: parsed.value });
   });
   return { mode: 'order', values, problems };
 }
