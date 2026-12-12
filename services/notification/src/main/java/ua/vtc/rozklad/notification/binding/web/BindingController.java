@@ -69,7 +69,7 @@ public class BindingController {
         return MyBindingDto.of(myBinding.of(self(jwt)), telegram);
     }
 
-    @PostMapping("/me/codes")
+    @PostMapping("/me/code")
     @Operation(summary = "Одноразовий код для мого Telegram (викладач або студент, 15 хв); чужий teacherId чи "
             + "studentId — 403; студент поза групою чи з вимкненим обліковим записом — 422 student-not-enrolled")
     public BindingCodeDto createMyCode(@RequestBody(required = false) MyCodeRequest request,
@@ -142,7 +142,7 @@ public class BindingController {
     public record BindingUpdate(@NotNull(message = "Вкажіть, чи надсилати ранковий розклад.") Boolean digestEnabled) {
     }
 
-    /** {@code POST /api/notify/bindings/me/codes}: optional, only checked against the caller. */
+    /** {@code POST /api/notify/bindings/me/code}: optional, only checked against the caller. */
     public record MyCodeRequest(UUID teacherId, UUID studentId) {
     }
 

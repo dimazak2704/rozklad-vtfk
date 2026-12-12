@@ -16,7 +16,7 @@ import ua.vtc.rozklad.notification.web.NotFoundException;
 /**
  * {@code POST /api/notify/bindings/codes}: validates the target against core and the caller's
  * rights, then issues a code. ADMIN: any type but STUDENT (a student mints his own code through
- * {@code POST /api/notify/bindings/me/codes}). TEACHER: only a TEACHER code for himself — the
+ * {@code POST /api/notify/bindings/me/code}). TEACHER: only a TEACHER code for himself — the
  * teacher is resolved from his own token ({@code GET /api/me} on core), never trusted from the body.
  */
 @Service
@@ -57,7 +57,7 @@ public class BindingCodeRequests {
                 yield BindingTarget.teacher(teacher.id(), teacher.label());
             }
             case ADMIN_CHAT -> BindingTarget.adminChat();
-            // особистий чат студента прив'язує лише сам студент (POST /api/notify/bindings/me/codes)
+            // особистий чат студента прив'язує лише сам студент (POST /api/notify/bindings/me/code)
             case STUDENT -> throw new ForbiddenOperationException(
                     "Код для Telegram студента створює лише сам студент у своєму профілі.");
         };

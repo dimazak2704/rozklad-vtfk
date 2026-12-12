@@ -201,7 +201,7 @@ public class ChatBindings {
                 .orElseThrow(() -> new NotFoundException("Прив’язку не знайдено."));
         if (!binding.getType().canGetDigest()) {
             throw new BusinessRuleException("digest-not-supported",
-                    "Ранковий розклад надсилається лише в чати груп, студентам і підписникам.");
+                    "Ранковий розклад надсилається лише в чати груп і підписникам.");
         }
         if (binding.isDigestEnabled() != enabled) {
             binding.setDigestEnabled(enabled, now());
