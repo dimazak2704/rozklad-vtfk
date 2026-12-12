@@ -5,7 +5,7 @@
 # Never overwrites a value you have set. It fills:
 #   - required secrets (database, RabbitMQ, Redis, client secrets of the sign-in service) that are
 #     missing, empty or "change-me";
-#   - optional ones (first admin password, demo password, Telegram webhook secret) that are missing or
+#   - optional ones (first admin password, demo password, Telegram webhook secret, avatar URL key) that are missing or
 #     "change-me"; an empty optional value means "off" and is kept.
 # It also creates the token signing key of auth, infra/deploy/secrets/auth-signing-key.pem (RSA 2048,
 # PKCS#8), when it is missing, and then gives AUTH_SIGNING_KEY_ID a new value. The directory gets mode
@@ -26,7 +26,7 @@ required=(
   NOTIFICATION_DB_PASSWORD AUTH_DB_PASSWORD RABBIT_PASSWORD REDIS_PASSWORD
   NOTIFICATION_CLIENT_SECRET IMPORTER_CLIENT_SECRET CORE_AUTH_CLIENT_SECRET AUTH_SIGNING_KEY_ID
 )
-optional=(AUTH_BOOTSTRAP_ADMIN_PASSWORD DEMO_TEACHER_PASSWORD TELEGRAM_WEBHOOK_SECRET)
+optional=(AUTH_BOOTSTRAP_ADMIN_PASSWORD DEMO_TEACHER_PASSWORD TELEGRAM_WEBHOOK_SECRET AVATAR_URL_KEY)
 signing_key="$ROZKLAD_DEPLOY_DIR/secrets/auth-signing-key.pem"
 
 # 32 characters from [A-Za-z0-9]: safe in URLs, JDBC, YAML and shell without quoting

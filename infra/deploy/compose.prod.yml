@@ -198,6 +198,9 @@ services:
       AUTH_BOOTSTRAP_ADMIN_EMAIL: ${AUTH_BOOTSTRAP_ADMIN_EMAIL:-}
       AUTH_BOOTSTRAP_ADMIN_PASSWORD: ${AUTH_BOOTSTRAP_ADMIN_PASSWORD:-}
       AUTH_BOOTSTRAP_FORCE: ${AUTH_BOOTSTRAP_FORCE:-false}
+      # signed account photo URLs (diploma); empty = no photos; the previous key is accepted while rotating
+      AVATAR_URL_KEY: ${AVATAR_URL_KEY:-}
+      AVATAR_URL_KEY_PREVIOUS: ${AVATAR_URL_KEY_PREVIOUS:-}
       # demo teachers krentsin and nepyivoda for the defense; empty = off
       DEMO_TEACHER_PASSWORD: ${DEMO_TEACHER_PASSWORD:-}
       AUTH_GOOGLE_CLIENT_ID: ${AUTH_GOOGLE_CLIENT_ID:-}
@@ -232,6 +235,8 @@ services:
       # core → notification / importer (shared.http.ServiceRestClients); the localhost defaults are wrong here
       APP_SERVICES_NOTIFICATION_URL: http://notification:8084
       APP_SERVICES_IMPORTER_URL: http://importer:8083
+      # signs account photo URLs with the same key as auth (diploma); empty = no photos
+      AVATAR_URL_KEY: ${AVATAR_URL_KEY:-}
       # tells the web app whether the bot runs (features.telegram of /api/public/meta); the same switch as notification
       TELEGRAM_ENABLED: ${TELEGRAM_ENABLED:-false}
       # -Xmx in JAVA_TOOL_OPTIONS wins over -XX:MaxRAMPercentage=75 of the image entrypoint

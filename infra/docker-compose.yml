@@ -146,8 +146,10 @@ services:
       # для блокування входу. ROZKLAD_WEB_IP — та сама адреса в мережі іншого проєкту (diploma: 172.30.2.2)
       AUTH_TRUSTED_PROXIES: ${ROZKLAD_WEB_IP:-172.29.2.2}/32
       JAVA_TOOL_OPTIONS: -Xmx${AUTH_HEAP:-256m}
-      # diploma (pre-declared, no value = not set in the container): signs avatar URLs, same key as core
+      # diploma (pre-declared, no value = not set in the container): signs avatar URLs, same key as core;
+      # the previous key is still accepted while rotating
       AVATAR_URL_KEY:
+      AVATAR_URL_KEY_PREVIOUS:
     mem_limit: ${AUTH_MEM_LIMIT:-512m}
     ports:
       - "127.0.0.1:8085:8085"
@@ -296,6 +298,11 @@ services:
       JAVA_TOOL_OPTIONS: -Xmx${NOTIFICATION_HEAP:-384m}
       # diploma (pre-declared, no value = not set = no restriction): Telegram chat ids the stand may message
       TELEGRAM_CHAT_ALLOWLIST:
+      # student digests: quiet time after the last edit (code PT30M), evening send time (19:00), queue poll (PT1M);
+      # the diploma stand shortens the debounce (dev-stack.sh)
+      STUDENT_DIGEST_DEBOUNCE:
+      STUDENT_DIGEST_EVENING:
+      STUDENT_DIGEST_POLL:
     mem_limit: ${NOTIFICATION_MEM_LIMIT:-900m}
     ports:
       - "127.0.0.1:8084:8084"
