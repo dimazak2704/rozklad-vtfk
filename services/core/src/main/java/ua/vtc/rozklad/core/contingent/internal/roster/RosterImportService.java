@@ -587,9 +587,10 @@ public class RosterImportService {
      */
     private String fingerprint(Effective effective, List<RosterExtractor.Section> sections, Set<UUID> matched) {
         PreviewParams params = effective.params();
+        // номер наказу не змінює перевірки: його можна дописати перед збереженням
         StringBuilder text = new StringBuilder(effective.layout().fingerprint()).append('|')
                 .append(id(effective.chosen())).append('|').append(params.enrolledOn()).append('|')
-                .append(params.semesterId()).append('|').append(params.orderRef());
+                .append(params.semesterId());
         Map<UUID, Long> versions = new TreeMap<>();
         for (RosterExtractor.Section section : sections) {
             text.append('|').append(section.group().id()).append(':').append(section.students().size());

@@ -175,6 +175,7 @@ class ImporterAssistClientTest {
         assertThat(ImporterAssistClient.timedOut(new RuntimeException(new java.net.SocketTimeoutException()))).isTrue();
         assertThat(ImporterAssistClient.timedOut(new RuntimeException(new java.net.http.HttpTimeoutException("t"))))
                 .isTrue();
+        assertThat(ImporterAssistClient.timedOut(new java.net.http.HttpConnectTimeoutException("c"))).isTrue();
         assertThat(ImporterAssistClient.timedOut(new RuntimeException(new java.net.ConnectException()))).isFalse();
     }
 

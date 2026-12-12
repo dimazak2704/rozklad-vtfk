@@ -66,10 +66,12 @@ public final class RosterImportDtos {
             @Min(1) @Max(RosterWorkbookReader.MAX_ROWS) Integer firstDataRow,
             @Min(0) @Max(RosterWorkbookReader.MAX_ROWS) Integer lastDataRow,
             NameOrder nameOrder,
-            boolean askAi) {
+            Boolean askAi) {
 
         public ApplyRequest {
             overrides = overrides == null ? List.of() : overrides;
+            // Jackson 3 refuses a missing primitive: the 1-6b body has no askAi
+            askAi = Boolean.TRUE.equals(askAi);
         }
 
         /** The 1-6b body: roles, group, date and order only. */

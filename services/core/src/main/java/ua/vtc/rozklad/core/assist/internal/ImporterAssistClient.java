@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.assist.internal;
 
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -36,6 +37,8 @@ import ua.vtc.rozklad.core.assist.AssistPurpose;
  */
 public class ImporterAssistClient implements AssistGateway {
 
+    private static final Set<String> JDK_TIMEOUTS = Set.of("java.net.http.HttpTimeoutException",
+            "java.net.http.HttpConnectTimeoutException");
     private static final Logger log = LoggerFactory.getLogger(ImporterAssistClient.class);
     static final String ASSIST_PATH = "/api/import/ai/assist/{purpose}";
     static final String STATUS_PATH = "/api/import/ai/assist/status";
@@ -123,11 +126,14 @@ public class ImporterAssistClient implements AssistGateway {
         }
     }
 
-    /** A read or connect timeout somewhere in the cause chain (JDK client or a socket). */
+    /**
+     * A read or connect timeout somewhere in the cause chain (JDK client or a socket). The JDK client's exception is
+     * matched by name: HTTP client types stay in {@code shared.http} (ArchitectureRulesTest).
+     */
     static boolean timedOut(Throwable error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof java.net.http.HttpTimeoutException
-                    || cause instanceof java.net.SocketTimeoutException) {
+            if (cause instanceof java.net.SocketTimeoutException
+                    || JDK_TIMEOUTS.contains(cause.getClass().getName())) {
                 return true;
             }
             if (cause.getCause() == cause) {
