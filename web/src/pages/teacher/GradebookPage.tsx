@@ -23,6 +23,7 @@ import { ControlPeriodRange } from '@/components/gradebook/ControlPeriodRange';
 import { cellsCount, cellValueOf, planField, planLabel, rectSize, type GridSnapshot } from '@/components/gradebook/editing';
 import { CommentDialog, ConflictDialog, PastePreviewDialog, ReasonDialog, RejectedPanel } from '@/components/gradebook/GradebookDialogs';
 import { GradebookColumnList } from '@/components/gradebook/GradebookColumnList';
+import { LessonLogPanel } from '@/components/gradebook/topics/LessonLogPanel';
 import { GradebookGrid, type GridColumnActions, type GridReveal, type GridSelection, type GridSummary, type GridWriteRequest } from '@/components/gradebook/GradebookGrid';
 import { GradebookLegend, type HighlightLegendItem } from '@/components/gradebook/GradebookLegend';
 import { useGradebookView } from '@/components/gradebook/gradebook-view';
@@ -116,7 +117,8 @@ export default function GradebookPage() {
   const role = summary?.role;
   // куратор і викладач групи з іншої дисципліни (D-F2) лише дивляться; писати — власник, заміна, адміністратор
   const canWrite = Boolean(role && !isReadOnlyRole(role));
-  // оцінки — лише в сітці; на телефоні пишуть теми пар і свої значення КП (D-F3)
+  // панель інструментів сітки (скасувати, коментар, мітка) — лише на широкому екрані; телефон ставить оцінки
+  // через аркуш стовпця (writer у GradebookColumnList), куратор і VIEWER лишаються лише з переглядом
   const canEdit = canWrite && !narrow;
   const live = useGradebookLive(gradebookId);
   const scale = data ? gradeScaleOf(data) : null;
@@ -205,6 +207,7 @@ export default function GradebookPage() {
   const [topicFor, setTopicFor] = useState<{ columnId: Uuid; reason: string | null } | null>(null);
   const [colourFor, setColourFor] = useState<{ columnId: Uuid; reason: string | null } | null>(null);
   const [groupOpen, setGroupOpen] = useState(false);
+  const [topicsOpen, setTopicsOpen] = useState(false);
   const [scaleOpen, setScaleOpen] = useState(false);
   /** Розрахунок КП: стовпець і студент, чий розклад показати першим (null — відкрили зі стовпця). */
   const [controlPeriod, setControlPeriod] = useState<{ columnId: Uuid; studentId: Uuid | null } | null>(null);
@@ -389,7 +392,13 @@ export default function GradebookPage() {
     ...(canEdit && activeColumn && topicEditable(activeColumn) ? [{ label: 'Тема пари…', onSelect: () => openTopic(activeColumn) }] : []),
     ...(activeColumn?.kind === 'CONTROL_PERIOD' ? [{ label: 'Як рахується КП…', onSelect: () => openControlPeriod(activeColumn, activeRow?.student.id ?? null) }] : []),
     ...(data?.scale && (role === 'OWNER' || role === 'ADMIN') ? [{ label: 'Шкала оцінок…', onSelect: () => setScaleOpen(true) }] : []),
-    ...(summary ? [{ label: 'Інші журнали групи', onSelect: () => setGroupOpen(true), separatorBefore: true }] : []),
+    ...(summary
+      ? [
+          { label: 'Теми пар', onSelect: () => setTopicsOpen(true), separatorBefore: true },
+          { label: 'План тем', to: `/me/journal/${summary.id}/plan` },
+          { label: 'Інші журнали групи', onSelect: () => setGroupOpen(true) },
+        ]
+      : []),
     exportItem('xlsx', true),
     exportItem('group'),
     exportItem('docx'),
@@ -518,6 +527,7 @@ export default function GradebookPage() {
                 onIndexChange={(index) => setParam('col', columns[index]?.id ?? null)}
                 onEditTopic={canWrite ? openTopic : undefined}
                 onControlPeriod={openControlPeriod}
+                writer={canWrite ? writer : undefined}
               />
             ) : (
               <GradebookGrid
@@ -623,6 +633,7 @@ export default function GradebookPage() {
           {scaleOpen && data.scale ? (
             <GradeScaleDialog gradebookId={data.gradebook.id} scale={data.scale} withReason={writer.withReason} onClose={() => setScaleOpen(false)} />
           ) : null}
+          <LessonLogPanel gradebook={data} open={topicsOpen} onOpenChange={setTopicsOpen} withReason={writer.withReason} />
           <GroupGradebooksDrawer
             open={groupOpen}
             onOpenChange={setGroupOpen}

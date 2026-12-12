@@ -51,10 +51,11 @@ describe('нижні вкладки з реєстру', () => {
     expect(tabs.more.find((item) => item.id === 'admin-catalog-groups')).toMatchObject({ label: 'Довідники', activePrefix: '/admin/catalog' });
   });
 
-  it('студент: «Сьогодні · Розклад» — розклад коледжу з телефона, як «Розклад коледжу» в шапці', () => {
+  it('студент (DEC-17): «Сьогодні · Оцінки · Пропуски · Ще», розклад коледжу — першим у «Ще»', () => {
     const tabs = buildTabs('student', navFor('student', { roles: ['STUDENT'] }));
-    expect(tabs.primary.at(-1)).toMatchObject({ id: 'college-schedule', label: 'Розклад', path: '/' });
-    expect(tabs.primary[0]).toMatchObject({ path: '/s' });
+    expect(tabs.primary.map((item) => item.label)).toEqual(['Сьогодні', 'Оцінки', 'Пропуски']);
+    expect(tabs.more[0]).toMatchObject({ id: 'college-schedule', label: 'Розклад', path: '/' });
+    expect(tabs.hasMore).toBe(true);
   });
 
   it('публічний сайт без «Ще»: три вкладки й нічого схованого', () => {

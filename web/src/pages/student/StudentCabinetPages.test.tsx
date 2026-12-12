@@ -19,12 +19,12 @@ async function grades(): Promise<StudentGradesDto> {
   return (await fetch(apiPath('/student/me/grades'))).json() as Promise<StudentGradesDto>;
 }
 
-function renderDetail(gradebookId: string) {
+function renderDetail(gradebookId: string, search = '') {
   return renderWithProviders(
     <Routes>
       <Route path="/s/grades/:gradebookId" element={<GradeDetailPage />} />
     </Routes>,
-    { route: `/s/grades/${gradebookId}` },
+    { route: `/s/grades/${gradebookId}${search}` },
   );
 }
 
@@ -97,6 +97,18 @@ describe('сторінка дисципліни і «Як вийшла оцін�
     await user.click(gradeRow!);
     const dialog = await screen.findByRole('dialog', {}, WAIT);
     expect(await within(dialog).findByText(/рахується в середній бал/, {}, WAIT)).toBeInTheDocument();
+  });
+
+  it('посилання сповіщення з ?column= підсвічує саме цей запис', async () => {
+    const list = await grades();
+    const gradebookId = list.disciplines[0]!.gradebookId;
+    const book = (await (await fetch(apiPath(`/student/me/grades/${gradebookId}`))).json()) as StudentGradebookDto;
+    const target = book.columns.find((column) => column.kind !== 'CONTROL_PERIOD' && column.cell?.grade != null)!;
+    renderDetail(gradebookId, `?column=${target.id}`);
+    const all = await screen.findByRole('region', { name: 'Усі оцінки' }, WAIT);
+    const current = all.querySelectorAll('li[aria-current="true"]');
+    expect(current).toHaveLength(1);
+    expect(current[0]).toHaveAttribute('data-entry', target.id);
   });
 
   it('чужий журнал — сторінка 404 без натяку, що журнал існує', async () => {

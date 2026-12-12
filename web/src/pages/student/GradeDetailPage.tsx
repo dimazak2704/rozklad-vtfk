@@ -1,6 +1,6 @@
 import { HelpCircle } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { useParams } from 'react-router';
+import { useEffect, useMemo, useState } from 'react';
+import { useParams, useSearchParams } from 'react-router';
 import { isNotFound, type StudentColumnDto, type StudentGradebookDto, useStudentGradebook } from '@/api/student';
 import { useDocumentTitle } from '@/components/public/useDocumentTitle';
 import { EmptyState, LoadingRegion, PageErrorScope, PageHeader, Skeleton } from '@/components/ui';
@@ -17,6 +17,9 @@ import { cellText, formatNumber, isUnsatisfactory, summarySentence, visibleEntri
  */
 export default function GradeDetailPage() {
   const { gradebookId } = useParams();
+  const [params] = useSearchParams();
+  // ?column= з посилання сповіщення («Нові оцінки»): цей запис підсвічено й прокручено до нього
+  const highlight = params.get('column');
   const query = useStudentGradebook(gradebookId);
   const [open, setOpen] = useState<StudentColumnDto | null>(null);
   useDocumentTitle(query.data ? `${query.data.discipline.name} — оцінки` : null);
@@ -38,7 +41,7 @@ export default function GradeDetailPage() {
             ))}
           </LoadingRegion>
         ) : query.data ? (
-          <Entries data={query.data} onOpen={setOpen} />
+          <Entries data={query.data} onOpen={setOpen} highlight={highlight} />
         ) : null}
       </PageErrorScope>
       {query.data ? (
@@ -64,8 +67,14 @@ function entryKind(column: StudentColumnDto): string | null {
   return lessonKindShown(column.lessonKind);
 }
 
-function Entries({ data, onOpen }: { data: StudentGradebookDto; onOpen: (column: StudentColumnDto) => void }) {
+function Entries({ data, onOpen, highlight }: { data: StudentGradebookDto; onOpen: (column: StudentColumnDto) => void; highlight: string | null }) {
   const entries = useMemo(() => visibleEntries(data.columns), [data.columns]);
+  const highlighted = highlight && entries.some((column) => column.id === highlight) ? highlight : null;
+  useEffect(() => {
+    if (!highlighted) return;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    document.querySelector(`[data-entry="${CSS.escape(highlighted)}"]`)?.scrollIntoView?.({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+  }, [highlighted]);
   const periods = data.columns.filter((c) => c.kind === 'CONTROL_PERIOD' && c.controlPeriod);
   if (entries.length === 0) {
     return <EmptyState align="start" title="Оцінок з цієї дисципліни ще немає." description="Вони зʼявляться тут одразу після того, як викладач їх поставить." />;
@@ -101,7 +110,12 @@ function Entries({ data, onOpen }: { data: StudentGradebookDto; onOpen: (column:
             const kind = entryKind(column);
             const grade = column.kind === 'CONTROL_PERIOD' ? (column.controlPeriod?.value ?? null) : (column.cell?.grade ?? null);
             return (
-              <li key={column.id} className="border-b border-separator last:border-b-0">
+              <li
+                key={column.id}
+                data-entry={column.id}
+                aria-current={column.id === highlighted ? 'true' : undefined}
+                className={`border-b border-separator last:border-b-0 ${column.id === highlighted ? 'rounded-control bg-selected motion-safe:animate-[live-flash_2.4s_var(--ease-out)]' : ''}`}
+              >
                 <button
                   type="button"
                   onClick={() => onOpen(column)}

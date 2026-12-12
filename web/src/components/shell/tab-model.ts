@@ -29,12 +29,15 @@ export interface TabModel {
 }
 
 /**
- * Посилання вкладок, яких немає в реєстрі макета: у кабінетах викладача й студента «Розклад» веде на розклад
- * коледжу (`/`, публічний макет), як «Розклад коледжу» в шапці. DEC-17: «Сьогодні · Журнал · Розклад · Ще».
+ * Посилання вкладок, яких немає в реєстрі макета: «Розклад» веде на розклад коледжу (`/`, публічний макет), як
+ * «Розклад коледжу» в шапці. DEC-17: викладач «Сьогодні · Журнал · Розклад · Ще»; студент «Сьогодні · Оцінки ·
+ * Пропуски · Ще» — свої пари він бачить у «Сьогодні», а розклад коледжу лежить першим у «Ще».
  */
 const COLLEGE_SCHEDULE: TabItem & { order: number } = { id: 'college-schedule', path: '/', label: 'Розклад', icon: CalendarRange, order: 50 };
 const EXTRA_PRIMARY: Partial<Record<TabLayout, Array<TabItem & { order: number }>>> = {
   teacher: [COLLEGE_SCHEDULE],
+};
+const EXTRA_MORE: Partial<Record<TabLayout, TabItem[]>> = {
   student: [COLLEGE_SCHEDULE],
 };
 
@@ -68,7 +71,8 @@ export function buildTabs(layout: TabLayout, visible: readonly NavRoute[]): TabM
     .map((entry) => entry.item);
   const primary = primaryAll.slice(0, MAX_PRIMARY_TABS);
   const overflow = primaryAll.slice(MAX_PRIMARY_TABS);
-  const more = [...overflow, ...visible.filter((route) => route.nav.tab === 'more').map(toItem)];
+  const extraMore = own.length === 0 ? [] : (EXTRA_MORE[layout] ?? []);
+  const more = [...overflow, ...extraMore, ...visible.filter((route) => route.nav.tab === 'more').map(toItem)];
   const cabinet = layout !== 'public';
   // без жодної вкладки (людина без доступу до кабінету) «Ще» теж не потрібне
   return { primary, more, hasMore: primary.length > 0 && (cabinet || more.length > 0) };

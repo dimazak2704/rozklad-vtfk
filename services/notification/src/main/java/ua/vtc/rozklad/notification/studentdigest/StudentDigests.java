@@ -48,7 +48,6 @@ import ua.vtc.rozklad.notification.text.WebLinks;
 public class StudentDigests {
 
     static final String INBOX_LINK = "/s/grades";
-    static final String TELEGRAM_LINK = "/s/grades?from=tg";
 
     private static final Logger log = LoggerFactory.getLogger(StudentDigests.class);
     private static final ZoneId ZONE = InfrastructureConfig.KYIV;
@@ -182,13 +181,33 @@ public class StudentDigests {
         boolean anything = false;
         if (route.channel(Channel.INAPP).verdict() == Verdict.SEND) {
             anything |= inbox.write(digest.accountId(), KIND.name(), StudentDigestTexts.title(digest.groupCode(), items),
-                    StudentDigestTexts.plain(items), INBOX_LINK, key + ":inbox");
+                    StudentDigestTexts.plain(items), link(items), key + ":inbox");
         }
         String html = StudentDigestTexts.html(digest.groupCode(), items,
-                links.line(TELEGRAM_LINK, "Відкрити мої оцінки"));
+                links.line(withQuery(link(items), "from=tg"), "Відкрити мої оцінки"));
         anything |= !telegram.enqueue(route, html, key).isEmpty();
         queue.close(batch.studentId(), batch.lastChangeAt(), sentUntil, now);
         return anything;
+    }
+
+    /**
+     * Where the digest opens: one discipline → its page, one cell → that entry highlighted ({@code ?column=}, the
+     * student cabinet's grade page); several disciplines → the list of grades.
+     */
+    static String link(List<DigestItem> items) {
+        List<java.util.UUID> gradebooks = items.stream().map(DigestItem::gradebookId).filter(Objects::nonNull)
+                .distinct().toList();
+        if (gradebooks.size() != 1 || items.stream().anyMatch(item -> item.gradebookId() == null)) {
+            return INBOX_LINK;
+        }
+        String page = INBOX_LINK + "/" + gradebooks.getFirst();
+        List<java.util.UUID> columns = items.stream().map(DigestItem::columnId).filter(Objects::nonNull).distinct()
+                .toList();
+        return columns.size() == 1 ? page + "?column=" + columns.getFirst() : page;
+    }
+
+    private static String withQuery(String link, String query) {
+        return link + (link.contains("?") ? "&" : "?") + query;
     }
 
     private void retry(StudentDigestQueue.Batch batch) {

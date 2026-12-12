@@ -53,6 +53,22 @@ class StudentDigestTextsTest {
     }
 
     @Test
+    void theLinkOpensTheDisciplineAndHighlightsASingleCell() {
+        UUID column = UUID.randomUUID();
+        DigestItem one = new DigestItem(BOOK, "Бази даних", column, null, LocalDate.of(2026, 11, 20), "GRADE", "5",
+                false, AT);
+        DigestItem sameColumn = new DigestItem(BOOK, "Бази даних", column, null, LocalDate.of(2026, 11, 20), "GRADE",
+                "4", false, AT);
+        DigestItem other = new DigestItem(UUID.randomUUID(), "Алгоритми", UUID.randomUUID(), null, null, "GRADE", "12",
+                false, AT);
+
+        assertThat(StudentDigests.link(List.of(one))).isEqualTo("/s/grades/" + BOOK + "?column=" + column);
+        assertThat(StudentDigests.link(List.of(one, sameColumn))).isEqualTo("/s/grades/" + BOOK + "?column=" + column);
+        assertThat(StudentDigests.link(List.of(one, grade("Бази даних", null, "3")))).isEqualTo("/s/grades/" + BOOK);
+        assertThat(StudentDigests.link(List.of(one, other))).isEqualTo("/s/grades");
+    }
+
+    @Test
     void anUndatedColumnIsNamedByItsTitle() {
         DigestItem module = new DigestItem(BOOK, "Алгоритми", UUID.randomUUID(), "Модуль 1", null, "GRADE", "зар.", false,
                 AT);

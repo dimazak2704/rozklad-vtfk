@@ -8,7 +8,6 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { api } from './client';
-import type { ReportCatalogEntryDto } from './reports';
 import type { AccountingStatus, DisciplineRef, GroupRef, IsoDate, TeacherRef } from './types';
 
 /** Години одного дня місяця; `pairs` — номери пар за порядком. */
@@ -74,22 +73,7 @@ export interface TeacherTimesheetDto {
 /** Код 403, коли обліковий запис не повʼязано з викладачем. */
 export const NOT_LINKED_TO_TEACHER = 'ACCOUNT_NOT_LINKED_TO_TEACHER';
 
-/**
- * Опис звіту `teacher-timesheet` (як `TeacherTimesheetBuilder.DEFINITION`): сторінка формує документ без
- * каталогу, бо параметри їй відомі — місяць сторінки й сам викладач.
- */
-export const TIMESHEET_REPORT: ReportCatalogEntryDto = {
-  kind: 'teacher-timesheet',
-  title: 'Табель викладача',
-  description: 'Години, проведені викладачем за місяць, по днях і групах, як в обліку годин.',
-  scope: 'TEACHER',
-  formats: ['xlsx', 'docx', 'pdf'],
-  params: [
-    { name: 'teacherId', type: 'TEACHER', required: false, label: 'Викладач' },
-    { name: 'month', type: 'MONTH', required: false, label: 'Місяць' },
-  ],
-  async: false,
-};
+export { TIMESHEET_REPORT } from './timesheet-report';
 
 export const timesheetKeys = {
   all: ['timesheet'] as const,

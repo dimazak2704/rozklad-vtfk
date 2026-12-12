@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@/test/render';
 import { StudentLayout } from './StudentLayout';
 
+const live = vi.hoisted(() => ({ useLiveConnection: vi.fn() }));
+vi.mock('@/api/live', async (importOriginal) => ({ ...(await importOriginal<object>()), useLiveConnection: live.useLiveConnection }));
+
 vi.mock('@/auth/useCurrentUser', () => ({
   useCurrentUser: () => ({
     status: 'authenticated',
@@ -29,6 +32,11 @@ function renderAt(path: string) {
 }
 
 describe('StudentLayout', () => {
+  it('відкриває потік подій кабінету: дзвіночок студента оновлюється одразу (inbox.changed)', () => {
+    renderAt('/s');
+    expect(live.useLiveConnection).toHaveBeenCalledWith(true);
+  });
+
   it('шапка кабінету студента, вміст сторінки й нижні вкладки, без підвалу сайту', () => {
     renderAt('/s');
     expect(screen.getByRole('heading', { name: 'Сторінка студента' })).toBeInTheDocument();

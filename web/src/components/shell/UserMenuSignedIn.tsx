@@ -3,6 +3,7 @@ import { DropdownMenu } from 'radix-ui';
 import { Component, lazy, Suspense, useCallback, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useOwnPasswordInfo } from '@/api/account';
+import { useOwnAvatarUrl } from '@/api/account-security';
 import { MOCK_API } from '@/api/client';
 import { ACTIVE_ROUTES } from '@/app/routes';
 import { useCurrentUser } from '@/auth/useCurrentUser';
@@ -95,6 +96,8 @@ export function UserMenuSignedIn({ variant }: UserMenuSignedInProps) {
   }, []);
   // dev без сервісу входу (VITE_DEV_AUTH_ROLES, мок-API) токенів не має: оновлювати нічого
   useReopenAfterGoogle(staff, reopen, !isDevBypass && !MOCK_API);
+  // власне фото з сервісу входу (P-02); dev-обхід без мок-API не має сесії auth — лише ініціали
+  const avatarSrc = useOwnAvatarUrl(status === 'authenticated' && (!isDevBypass || MOCK_API));
   const changePasswordOpen = (open: boolean) => {
     setPasswordOpen(open);
     if (!open) setReturnedFromGoogle(false);
@@ -129,7 +132,7 @@ export function UserMenuSignedIn({ variant }: UserMenuSignedInProps) {
               variant === 'block' ? 'h-11 w-full gap-2.5 px-2 text-start' : '-m-1 size-11 justify-center rounded-full',
             )}
           >
-            <Avatar name={user.name} />
+            <Avatar name={user.name} src={avatarSrc} />
             {variant === 'block' ? (
               <>
                 <span className="flex min-w-0 flex-1 flex-col">
@@ -151,7 +154,7 @@ export function UserMenuSignedIn({ variant }: UserMenuSignedInProps) {
             className={cn(POPOVER, 'min-w-60')}
           >
             <div className="flex items-center gap-2.5 px-2.5 py-2">
-              <Avatar name={user.name} size="lg" />
+              <Avatar name={user.name} src={avatarSrc} size="lg" />
               <div className="flex min-w-0 flex-col">
                 <TruncatedText className="truncate text-ui font-[650]">{user.name}</TruncatedText>
                 <span className="truncate text-caption text-muted">

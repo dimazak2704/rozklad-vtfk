@@ -29,7 +29,7 @@ export type MeStudentWire = NonNullable<NonNullable<MeProfile['extensions']>['st
 export type MeSubgroupAssignment = MeStudentWire['subgroups'][number];
 /**
  * Студент, з яким повʼязаний обліковий запис, для інтерфейсу (`studentOf`): `subgroups` — номери для показу
- * («1 підгрупа»), `subgroupAssignments` — призначення з дисциплінами, за якими фільтруються пари (`mySubgroupDay`).
+ * («1 підгрупа»), `subgroupAssignments` — призначення з дисциплінами, за якими кабінет студента фільтрує пари.
  */
 export type MeStudent = Omit<MeStudentWire, 'subgroups'> & { subgroups: number[]; subgroupAssignments: MeSubgroupAssignment[] };
 /** Група, де людина куратор (`extensions.curatedGroups`, DEC-05). */

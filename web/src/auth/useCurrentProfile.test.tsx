@@ -73,7 +73,7 @@ describe('useCurrentProfile', () => {
       groupId: GROUP,
       groupCode: '4КІ1',
       subgroups: [1, 2],
-      // для фільтра пар лишаються й поділи дисциплін: англійська своя (mySubgroupDay)
+      // для фільтра пар лишаються й поділи дисциплін: англійська своя
       subgroupAssignments: [
         { disciplineId: null, number: 2 },
         { disciplineId: null, number: 1 },

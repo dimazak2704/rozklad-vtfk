@@ -449,6 +449,8 @@ export interface GradebookStudentLabelDto {
 export interface GradebookLessonLogDto {
   columnId: Uuid;
   topic: Nullable<string>;
+  /** Тема плану, з якої прийнято запис (J-02); null — тема написана вручну. */
+  planItemId?: Nullable<Uuid>;
   version: number;
   updatedAt: Nullable<IsoInstant>;
   updatedBy: Nullable<string>;
@@ -678,6 +680,10 @@ export interface GradebookLessonLogRequest {
   topic: Nullable<string>;
   version: Nullable<number>;
   reason?: Nullable<string>;
+  /** Прив'язати запис до теми плану (J-02). */
+  planItemId?: Nullable<Uuid>;
+  /** Зняти прив'язку до теми плану, лишивши текст. */
+  unlinkPlanItem?: boolean;
 }
 
 /**

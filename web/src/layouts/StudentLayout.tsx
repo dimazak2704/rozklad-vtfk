@@ -1,4 +1,7 @@
 import { Outlet } from 'react-router';
+import { MOCK_API } from '@/api/client';
+import { useLiveConnection } from '@/api/live';
+import { useCurrentUser } from '@/auth/useCurrentUser';
 import { BottomTabBar } from '@/components/shell/BottomTabBar';
 import { PublicHeader } from '@/components/shell/PublicHeader';
 import { SkipLink } from '@/components/shell/SkipLink';
@@ -10,6 +13,10 @@ import { cn } from '@/lib/cn';
  * Шапка та сама, що на сайті, з розділами кабінету; від 1024 px розділи в шапці, вкладок немає.
  */
 export function StudentLayout() {
+  const { status, isDevBypass } = useCurrentUser();
+  // один потік подій на вкладку: дзвіночок отримує inbox.changed одразу, а не з опитуванням раз на 60 с
+  useLiveConnection(status === 'authenticated' && (!isDevBypass || MOCK_API));
+
   return (
     <div className="flex min-h-dvh flex-col [--sticky-top:var(--header-height)]">
       <SkipLink />
