@@ -92,7 +92,7 @@ public class StudentBotViews {
                 text.append("Оцінок поки немає.");
             }
             for (SummaryDiscipline discipline : summary.grades()) {
-                text.append(b(escape(nullToEmpty(discipline.disciplineName()))));
+                text.append(b(nullToEmpty(discipline.disciplineName())));
                 if (notBlank(discipline.average())) {
                     text.append(" · середній ").append(escape(discipline.average()));
                 }

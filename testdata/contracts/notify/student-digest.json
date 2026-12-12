@@ -1,0 +1,27 @@
+{
+  "studentId": "5a1d0000-0000-4000-8000-000000000001",
+  "accountId": "ac000000-0000-4000-8000-000000000001",
+  "groupCode": "4КІ1",
+  "items": [
+    {
+      "gradebookId": "9b000000-0000-4000-8000-000000000001",
+      "disciplineName": "Бази даних",
+      "columnId": "c0100000-0000-4000-8000-000000000001",
+      "columnTitle": "Лаб. 3",
+      "lessonDate": "2026-11-20",
+      "kind": "GRADE",
+      "value": "5",
+      "changedAt": "2026-11-20T09:15:00Z"
+    },
+    {
+      "gradebookId": "9b000000-0000-4000-8000-000000000001",
+      "disciplineName": "Бази даних",
+      "columnId": "c0100000-0000-4000-8000-000000000002",
+      "columnTitle": null,
+      "lessonDate": "2026-11-21",
+      "kind": "ABSENCE",
+      "value": "н",
+      "changedAt": "2026-11-21T08:40:00Z"
+    }
+  ]
+}

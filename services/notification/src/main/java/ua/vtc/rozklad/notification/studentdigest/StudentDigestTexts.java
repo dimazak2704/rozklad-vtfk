@@ -41,8 +41,8 @@ final class StudentDigestTexts {
     static String html(String groupCode, List<DigestItem> items, String link) {
         List<String> lines = new ArrayList<>();
         lines(items).forEach((discipline, values) ->
-                lines.add(b(escape(discipline)) + " — " + escape(String.join(", ", values))));
-        return "📊 " + b(escape(title(groupCode, items))) + "\n\n" + String.join("\n", capped(lines)) + link;
+                lines.add(b(discipline) + " — " + escape(String.join(", ", values))));
+        return "📊 " + b(title(groupCode, items)) + "\n\n" + String.join("\n", capped(lines)) + link;
     }
 
     /** Values per discipline, in the order of the lessons (undated columns last). */

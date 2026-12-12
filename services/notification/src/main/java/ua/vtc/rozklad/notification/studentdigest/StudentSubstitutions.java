@@ -110,7 +110,7 @@ public class StudentSubstitutions {
     }
 
     static String html(String groupCode, LocalDate date, List<Item> rows) {
-        StringBuilder text = new StringBuilder("🔁 ").append(Html.b(Html.escape(title(groupCode, date))));
+        StringBuilder text = new StringBuilder("🔁 ").append(Html.b(title(groupCode, date)));
         for (Item row : rows) {
             text.append("\n\n").append(OrderTexts.describe(row, false));
         }
