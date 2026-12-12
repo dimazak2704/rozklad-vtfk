@@ -60,26 +60,23 @@ web/
 
 ## Як додати або наповнити сторінку
 
-1. Маршрут уже є в `src/app/routes/*.routes.ts` (усі шляхи з UI.md §1 + `/admin/catalog/structure`). Відкрийте файл
-   сторінки, наприклад `src/pages/public/GroupSchedulePage.tsx`, і **замініть його вміст** — залиште
-   `export default function GroupSchedulePage()`. Роутер не чіпайте.
-2. Новий маршрут (якщо справді потрібен) — один запис у файлі свого розділу `src/app/routes/<area>.routes.ts`
+1. Новий маршрут (якщо справді потрібен) — один запис у файлі свого розділу `src/app/routes/<area>.routes.ts`
    (новий розділ — новий файл, UI.md §6): `id`, `path`, `title`, `description`,
    `layout` (`public | teacher | admin | student | bare`), `roles`, `page: () => import(...)`, за потреби `nav`.
    Бічна панель, нижні вкладки, палітра й заголовок вкладки підхоплять його самі. Сторінка, що існує лише з
    можливістю сервера (`features` у `/api/public/meta`, зараз — `telegram`), має `feature: 'telegram'`: без неї її
    немає в бічній панелі й палітрі (`routeAvailable`, `useRouteFeatures`), а пряма адреса показує «Такої сторінки
    немає» (`app/FeatureGate.tsx`). Чи працює бот, у компонентах — `useTelegramEnabled()` з `api/meta.ts`.
-3. Каркас сторінки: `PageHeader` (єдиний h1) → `Section`/`Panel` → вміст. Параметри — `useParams()`,
+2. Каркас сторінки: `PageHeader` (єдиний h1) → `Section`/`Panel` → вміст. Параметри — `useParams()`,
    робоча дата адмінки — `useWorkingDate()` (синхронізована з `?date=`), стан подання — у query-параметрах.
-4. Дані — хуки з `src/api/<область>.ts` (правила — `web/src/api/README.md`). Стани: `Skeleton`/`LoadingRegion`
+3. Дані — хуки з `src/api/<область>.ts` (правила — `web/src/api/README.md`). Стани: `Skeleton`/`LoadingRegion`
    під час завантаження, `ErrorState` з `onRetry`, `EmptyState` з поясненням і дією.
-5. Дії сторінки в палітрі: `useRegisterCommands([...])`; клавіші: `useHotkeys([{ keys, handler, description,
+4. Дії сторінки в палітрі: `useRegisterCommands([...])`; клавіші: `useHotkeys([{ keys, handler, description,
    group }])` — описані з'являються в довідці «?». На публічних сторінках розкладу запамʼятовуйте ціль:
    `useFavoritesStore.getState().rememberView({ type, id, label, url })` (головна відкриває останню групу).
-6. Підтвердження небезпечних дій: `await confirm({ title, objectName, tone: 'danger' })`; результат —
+5. Підтвердження небезпечних дій: `await confirm({ title, objectName, tone: 'danger' })`; результат —
    `notify.success(...)`, оптимістичні правки — `notify.undo(...)`.
-7. Перед здачею: `npm run build && npm run lint && npm test`, і огляд сторінки на 360 та 1440 px в обох темах.
+6. Перед здачею: `npm run build && npm run lint && npm test`, і огляд сторінки на 360 та 1440 px в обох темах.
 
 ## Каталог компонентів
 
