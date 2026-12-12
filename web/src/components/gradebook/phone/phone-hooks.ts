@@ -2,17 +2,19 @@ import { useEffect, useRef, useState, type TouchEvent } from 'react';
 import type { CellShown } from './phone-shared';
 import { swipeDirection } from './phone-model';
 
-/** Рядок для читача екрана: «5, «н» — відсутній, ще не записано». */
-export function cellSpoken({ entry, mark, label, pending, failed }: CellShown): string {
-  const parts: string[] = [];
-  if (entry?.grade !== null && entry?.grade !== undefined) parts.push(String(entry.grade));
-  if (mark) parts.push(`«${mark.code}» — ${mark.meaning}`);
-  if (parts.length === 0) parts.push('порожньо');
-  if (label) parts.push(`мітка «${label.name}»`);
-  if (entry?.comment) parts.push(`коментар: ${entry.comment}`);
-  if (failed) parts.push('не записано');
-  else if (pending) parts.push('ще не записано');
-  return parts.join(', ');
+/**
+ * Імʼя рядка-кнопки для читача екрана: спершу те, що видно, в тому ж порядку (хто чи коли, мітка й коментар клітинки,
+ * значення), далі пояснення й дія. Так голосове керування («натисни Гуменюк») і читач екрана кажуть одне й те саме.
+ */
+export function cellRowLabel(who: string, { entry, mark, label, pending, failed }: CellShown): string {
+  const note = [label?.name, entry?.comment].filter(Boolean).join(', ');
+  const value: string[] = [];
+  if (failed) value.push('не записано');
+  if (entry?.grade !== null && entry?.grade !== undefined) value.push(String(entry.grade));
+  if (mark) value.push(`«${mark.code}» — ${mark.meaning}`);
+  if (value.length === 0) value.push('порожньо');
+  if (pending && !failed) value.push('ще не записано');
+  return `${who}${note ? `, ${note}` : ''}: ${value.join(', ')}. Змінити`;
 }
 
 /**

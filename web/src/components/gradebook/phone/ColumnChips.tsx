@@ -69,7 +69,7 @@ export function ColumnChips({ chips, index, onIndexChange }: ColumnChipsProps) {
           >
             <span aria-hidden="true" className={cn('figures text-ui leading-5', !selected && chip.future && 'text-muted')}>
               {chip.title}
-            </span>
+            </span>{' '}
             <span aria-hidden="true" className={cn('text-meta leading-4', selected ? 'text-on-accent' : 'text-secondary')}>
               {chip.caption}
             </span>

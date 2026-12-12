@@ -152,7 +152,9 @@ export function columnChip(column: GradebookColumnDto, ref: GradebookControlPeri
     title = column.shortTitle ?? column.title ?? 'Стовпець';
     caption = dayMonth(column.date);
   }
-  const parts = [column.kind === 'LESSON' ? `${formatShortWeekdayDate(column.date)}, ${caption}` : `${title}, ${caption}`];
+  // спершу видимий текст чипа (title, caption), щоб голосове керування знаходило чип за тим, що на ньому написано
+  const parts = [`${title}, ${caption}`];
+  if (column.kind === 'LESSON') parts.push(formatShortWeekdayDate(column.date).split(',')[0] ?? '');
   if (today) parts.push('сьогодні');
   if (orphaned) parts.push('пари немає');
   else if (future) parts.push('попереду');

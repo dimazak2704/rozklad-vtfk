@@ -179,7 +179,7 @@ describe('phone-model: карусель і свайп', () => {
   it('чип пари: дата, номер пари, сьогодні; власний стовпець і КП — своєю назвою', () => {
     const today = columnChip(column(), undefined, CLOCK);
     expect(today).toMatchObject({ title: '19.11', caption: '3 пара', today: true, future: true });
-    expect(today.label).toBe('Чт, 19.11, 3 пара, сьогодні, попереду');
+    expect(today.label).toBe('19.11, 3 пара, Чт, сьогодні, попереду');
     const past = columnChip(column({ date: '2026-11-12', subgroupNumber: 2 }), undefined, CLOCK);
     expect(past).toMatchObject({ title: '12.11', caption: '3 пара · 2 пг', today: false, future: false });
     expect(columnChip(column({ kind: 'MODULE', title: 'Модуль 1', shortTitle: 'М1', pair: null }), undefined, CLOCK)).toMatchObject({ title: 'М1', caption: '19.11' });

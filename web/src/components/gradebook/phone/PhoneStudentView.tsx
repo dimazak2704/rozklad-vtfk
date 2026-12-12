@@ -8,8 +8,8 @@ import { formatShortWeekdayDate, type KyivClock } from '@/lib/date';
 import { controlCell, controlCellText, controlPeriodLabel, derivedByKey } from '../control-period';
 import { averageText, COLUMN_KIND_LABEL, type GradeScaleRange, UNSATISFACTORY_MAX } from '../grid-model';
 import { gradesText, pairsText, studentAbsences, studentSummary, studentTimeline } from './phone-model';
-import { cellSpoken, useSwipe } from './phone-hooks';
-import { CellValueText, type CellShown } from './phone-shared';
+import { cellRowLabel, useSwipe } from './phone-hooks';
+import { CellNote, CellValueText, type CellShown } from './phone-shared';
 
 export interface PhoneStudentViewProps {
   gradebook: GradebookDto;
@@ -116,10 +116,8 @@ export function PhoneStudentView(props: PhoneStudentViewProps) {
                 <span className="text-ui text-primary">
                   <span className="figures">{day}</span>
                   <span className="text-secondary"> · {what}</span>
-                </span>
-                {column.kind !== 'CONTROL_PERIOD' && shown(student, column).entry?.comment ? (
-                  <span className="text-caption text-secondary [overflow-wrap:anywhere]">{shown(student, column).entry?.comment}</span>
-                ) : null}
+                </span>{' '}
+                {column.kind !== 'CONTROL_PERIOD' ? <CellNote {...shown(student, column)} /> : null}
               </span>
             );
             if (column.kind === 'CONTROL_PERIOD') {
@@ -134,8 +132,8 @@ export function PhoneStudentView(props: PhoneStudentViewProps) {
                     aria-label={`${day}, ${what}: ${value.overridden ? `своє значення ${text}` : value.tooFew ? 'н/а, замало оцінок' : text || 'оцінок немає'}. Як вийшло`}
                     className={ROW_BUTTON}
                   >
-                    {left}
-                    {value.overridden ? <span className="shrink-0 text-caption text-change">своє</span> : null}
+                    {left}{' '}
+                    {value.overridden ? <span className="shrink-0 text-caption text-change">своє значення </span> : null}
                     <span className={cn('shrink-0 text-end text-cell font-[650] figures', value.tooFew ? 'text-muted' : 'text-primary')}>{text || '—'}</span>
                   </button>
                 </li>
@@ -146,13 +144,13 @@ export function PhoneStudentView(props: PhoneStudentViewProps) {
             return (
               <li key={column.id} className={cn('relative isolate', landed.has(key) && 'anim-arrive')}>
                 {tappable ? (
-                  <button type="button" aria-label={`${day}, ${what}: ${cellSpoken(cell)}. Змінити`} onClick={() => onOpenCell(student, column)} className={ROW_BUTTON}>
-                    {left}
+                  <button type="button" aria-label={cellRowLabel(`${day}, ${what}`, cell)} onClick={() => onOpenCell(student, column)} className={ROW_BUTTON}>
+                    {left}{' '}
                     <CellValueText {...cell} />
                   </button>
                 ) : (
                   <div className={ROW}>
-                    {left}
+                    {left}{' '}
                     <CellValueText {...cell} />
                   </div>
                 )}

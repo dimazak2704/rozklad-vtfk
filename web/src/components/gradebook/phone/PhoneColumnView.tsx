@@ -10,8 +10,8 @@ import { controlCell, controlCellText, controlPeriodLabel, derivedByKey, periodT
 import { cellScope, columnLabel, isFutureColumn, SCOPE_TEXT, studentLabelIds, tokenText, topicEditable } from '../grid-model';
 import { ColumnChips } from './ColumnChips';
 import { columnChip, OTHER_SUBGROUP_TEXT } from './phone-model';
-import { cellSpoken, useSwipe } from './phone-hooks';
-import { CellValueText, type CellShown } from './phone-shared';
+import { cellRowLabel, useSwipe } from './phone-hooks';
+import { CellNote, CellValueText, type CellShown } from './phone-shared';
 
 export interface PhoneColumnViewProps {
   gradebook: GradebookDto;
@@ -145,12 +145,12 @@ export function PhoneColumnView(props: PhoneColumnViewProps) {
                   type="button"
                   disabled={!onControlPeriod || scope !== 'ok'}
                   onClick={() => onControlPeriod?.(column, row.student.id)}
-                  aria-label={`${row.student.shortName}: ${value.overridden ? `своє значення ${text}` : value.tooFew ? 'н/а, замало оцінок' : text || 'оцінок немає'}. Як вийшло`}
+                  aria-label={`${row.position} ${row.student.shortName}: ${value.overridden ? `своє значення ${text}` : value.tooFew ? 'н/а, замало оцінок' : text || 'оцінок немає'}. Як вийшло`}
                   className={cn(ROW_BUTTON, highlighted && 'bg-selected')}
                 >
-                  <span className="w-5 shrink-0 text-end text-caption text-muted figures">{row.position}</span>
-                  <span className="min-w-0 flex-1 truncate text-ui text-primary">{row.student.shortName}</span>
-                  {value.overridden ? <span className="shrink-0 text-caption text-change">своє</span> : null}
+                  <span className="w-5 shrink-0 text-end text-caption text-muted figures">{row.position}</span>{' '}
+                  <span className="min-w-0 flex-1 truncate text-ui text-primary">{row.student.shortName}</span>{' '}
+                  {value.overridden ? <span className="shrink-0 text-caption text-change">своє значення </span> : null}
                   <span className={cn('w-10 shrink-0 text-end text-cell figures', value.tooFew ? 'text-muted' : 'text-primary')}>
                     {scope !== 'ok' ? '' : text || '—'}
                   </span>
@@ -166,7 +166,7 @@ export function PhoneColumnView(props: PhoneColumnViewProps) {
           const tappable = reason === null;
           const body = (
             <>
-              <span className="w-5 shrink-0 text-end text-caption text-muted figures">{row.position}</span>
+              <span className="w-5 shrink-0 text-end text-caption text-muted figures">{row.position}</span>{' '}
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="flex items-center gap-1.5 text-ui text-primary">
                   <span className="truncate">{row.student.shortName}</span>
@@ -175,20 +175,9 @@ export function PhoneColumnView(props: PhoneColumnViewProps) {
                       <span className="sr-only">{l.name}</span>
                     </span>
                   ))}
-                </span>
-                {scope === 'ok' && (cell.entry?.comment || cell.label) ? (
-                  <span className="text-caption text-secondary [overflow-wrap:anywhere]">
-                    {cell.label ? (
-                      <span className="inline-flex items-center gap-1">
-                        <span aria-hidden="true" className={cn('size-2 rounded-full bg-current', tokenText(cell.label.colorToken))} />
-                        {cell.label.name}
-                      </span>
-                    ) : null}
-                    {cell.label && cell.entry?.comment ? ' · ' : null}
-                    {cell.entry?.comment}
-                  </span>
-                ) : null}
-              </span>
+                </span>{' '}
+                {scope === 'ok' ? <CellNote {...cell} /> : null}
+              </span>{' '}
               {scope !== 'ok' ? (
                 <span className="shrink-0 text-caption text-muted">{SCOPE_TEXT[scope]}</span>
               ) : reason === OTHER_SUBGROUP_TEXT && !cell.entry ? (
@@ -209,7 +198,7 @@ export function PhoneColumnView(props: PhoneColumnViewProps) {
               {tappable ? (
                 <button
                   type="button"
-                  aria-label={`${row.position} ${row.student.shortName}: ${cellSpoken(cell)}. Змінити`}
+                  aria-label={cellRowLabel(`${row.position} ${row.student.shortName}`, cell)}
                   onClick={() => onOpenCell(row, column)}
                   className={cn(ROW_BUTTON, highlighted && 'bg-selected')}
                 >
