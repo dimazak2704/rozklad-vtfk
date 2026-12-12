@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.journal.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -16,10 +17,12 @@ import ua.vtc.rozklad.core.contingent.StudentRef;
 import ua.vtc.rozklad.core.contingent.StudentStatus;
 import ua.vtc.rozklad.core.journal.ColumnKind;
 import ua.vtc.rozklad.core.journal.ColumnState;
+import ua.vtc.rozklad.core.journal.ControlPeriodStatus;
 import ua.vtc.rozklad.core.journal.DictionaryScope;
 import ua.vtc.rozklad.core.journal.GradebookRole;
 import ua.vtc.rozklad.core.journal.MarkAverageMode;
 import ua.vtc.rozklad.core.journal.internal.DictionaryDtos.MarkDto;
+import ua.vtc.rozklad.core.journal.internal.GradebookDtos.DerivedValueDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookColumnDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookDto;
 import ua.vtc.rozklad.core.journal.internal.GradebookDtos.GradebookEntryDto;
@@ -53,6 +56,20 @@ class GradebookCsvTest {
                         + "1;Тестенко Олег Ігорович;5 в;11;\r\n"
                         + "2;\"'=Шкідлива Ніна\";в;;\r\n");
         assertThat(GradebookCsv.fileName(gradebook)).isEqualTo("4КІ1 СТП_1.csv");
+    }
+
+    @Test
+    void aControlPeriodCellShowsItsValueAsTheGridDoes() {
+        UUID column = UUID.randomUUID();
+        UUID student = UUID.randomUUID();
+
+        assertThat(GradebookCsv.controlPeriod(null)).isEmpty();
+        assertThat(GradebookCsv.controlPeriod(new DerivedValueDto(column, student, new BigDecimal("4.3"),
+                ControlPeriodStatus.COMPUTED, false, null))).isEqualTo("4,3");
+        assertThat(GradebookCsv.controlPeriod(new DerivedValueDto(column, student, new BigDecimal("3"),
+                ControlPeriodStatus.OVERRIDDEN, true, "Перескладання"))).isEqualTo("3");
+        assertThat(GradebookCsv.controlPeriod(new DerivedValueDto(column, student, null,
+                ControlPeriodStatus.TOO_FEW_GRADES, false, null))).isEqualTo("н/а");
     }
 
     @Test
