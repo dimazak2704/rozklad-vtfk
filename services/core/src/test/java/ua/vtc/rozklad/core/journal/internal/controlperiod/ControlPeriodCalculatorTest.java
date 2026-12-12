@@ -100,6 +100,21 @@ class ControlPeriodCalculatorTest {
     }
 
     @Test
+    void theFinalAndTheExamAreNeverSourcesEvenWhenTicked() {
+        Column semesterFinal = column(ColumnKind.SEMESTER_FINAL, ColumnState.ACTIVE, ENDS, false);
+        Column exam = column(ColumnKind.EXAM, ColumnState.ACTIVE, ENDS, false);
+        Column lesson = column(ColumnKind.LESSON, ColumnState.ACTIVE, STARTS, true);
+        ControlPeriodSettings settings = new ControlPeriodSettings(SourceMode.EXPLICIT, Set.of(), Rounding.HALF_UP,
+                0, 1, STARTS, ENDS, Map.of(semesterFinal.id(), true, exam.id(), true, lesson.id(), true));
+
+        Sources sources = ControlPeriodCalculator.sources(settings, List.of(semesterFinal, exam, lesson));
+
+        assertThat(sources.included()).containsExactly(lesson);
+        assertThat(sources.excluded()).containsExactly(Map.entry(semesterFinal.id(), Exclusion.FINAL),
+                Map.entry(exam.id(), Exclusion.FINAL));
+    }
+
+    @Test
     void explicitModeLeavesOutWhatIsNotTicked() {
         Column ticked = column(ColumnKind.OTHER, ColumnState.ACTIVE, ENDS.plusDays(30), false);
         Column inside = column(ColumnKind.LESSON, ColumnState.ACTIVE, STARTS, true);
@@ -138,7 +153,9 @@ class ControlPeriodCalculatorTest {
                 ControlPeriodSettings.MIN_GRADES_MAX + 1, STARTS, ENDS, Map.of()))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(ControlPeriodSettings.defaults(STARTS, ENDS).includeKinds())
-                .doesNotContain(ColumnKind.CONTROL_PERIOD).hasSize(ColumnKind.values().length - 1);
+                .as("the КП never counts itself, the final or the exam")
+                .doesNotContain(ColumnKind.CONTROL_PERIOD, ColumnKind.SEMESTER_FINAL, ColumnKind.EXAM)
+                .hasSize(ColumnKind.values().length - 3);
     }
 
     @Test
