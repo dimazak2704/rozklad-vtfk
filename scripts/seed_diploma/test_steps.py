@@ -345,7 +345,9 @@ class JournalWave1fStepTest(unittest.TestCase):
                     and date.fromisoformat(c["date"]) <= fake_core.TODAY]
             held.sort(key=lambda c: (c["date"], c["pair"], c["subgroupNumber"]))
             last = held[-JOURNAL_1F.module.TOPICS_PER_GRADEBOOK:]
-            self.assertEqual(set(gradebook["log"]), {c["id"] for c in last})
+            # теми, прийняті з плану тем (крок 2-1a), — окремо: тут лише теми пар хвилі 1f
+            typed = {column_id for column_id, item in gradebook["log"].items() if not item.get("planItemId")}
+            self.assertEqual(typed, {c["id"] for c in last})
             self.assertEqual(gradebook["log"][last[-1]["id"]]["topic"], "Контрольне опитування")
             self.assertTrue(all(item["topic"] for item in gradebook["log"].values()))
             coloured = [c for c in gradebook["columns"] if c.get("colour")]
