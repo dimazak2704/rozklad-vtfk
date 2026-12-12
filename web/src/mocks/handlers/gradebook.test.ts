@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { api } from '@/api/client';
 import { ApiError } from '@/api/errors';
 import type {
+  ControlPeriodComputationDto,
+  ControlPeriodComputationRequest,
   GradebookAuditDto,
   GradebookColumnDto,
   GradebookDto,
@@ -12,6 +14,7 @@ import type {
   GradebookLabelDto,
   GradebookLessonLogDto,
   GradebookMarkDto,
+  GradebookScaleDto,
   GradebookStudentLabelDto,
   GradebookSummaryDto,
   Page,
@@ -20,7 +23,17 @@ import type {
 import { ACTIVE_SEMESTER, groupNamed, teacherNamed } from '../fixtures';
 import { apiPath } from '../kit';
 import { DEMO_TRANSFER_FROM } from './contingent';
-import { demoGradebookId, LABEL_MADE_UP_ID, LABEL_REMOTE_ID, MARK_ABSENT_ID, MARK_LATE_ID, setMockGradebookViewer } from './gradebook';
+import {
+  DEMO_OVERRIDE_REASON,
+  demoGradebookId,
+  LABEL_MADE_UP_ID,
+  LABEL_REMOTE_ID,
+  MARK_ABSENT_ID,
+  MARK_LATE_ID,
+  REMOTE_EDITOR,
+  setMockGradebookViewer,
+  simulateRemoteEdit,
+} from './gradebook';
 import { setMockStandTime } from './meta';
 
 async function failure(request: Promise<unknown>): Promise<ApiError> {
@@ -573,14 +586,15 @@ describe('хвиля 1f: шкала, колір стовпця, тема пар�
     expect(cleared).toMatchObject({ topic: null, version: 1 });
   });
 
-  it('тема: перегляд групи — 403; майбутня пара — 422; адміністратор без причини — 400; немає стовпця — 404', async () => {
+  it('тема: перегляд групи — 403; майбутню пару планують наперед; адміністратор без причини — 400; немає стовпця — 404', async () => {
     const gradebook = await load(STP());
     const held = lessonAt(gradebook, '2026-11-09');
     const future = gradebook.columns.find((c) => c.kind === 'LESSON' && c.date > '2026-11-19') as GradebookColumnDto;
     setMockGradebookViewer({ teacherId: teacherNamed('Стець').id, admin: false });
     expect(await failure(api.put(`/me/journal/columns/${held.id}/log`, { topic: 'Чужа тема', version: null }))).toMatchObject({ status: 403 });
     owner();
-    expect(await failure(api.put(`/me/journal/columns/${future.id}/log`, { topic: 'Наперед', version: null }))).toMatchObject({ status: 422, code: 'PAIR_NOT_STARTED' });
+    // тему вказують і до початку пари (`LessonLogService.TOPIC_ALLOWED` у core), оцінки — ні
+    expect(await api.put<GradebookLessonLogDto>(`/me/journal/columns/${future.id}/log`, { topic: 'Наперед', version: null })).toMatchObject({ topic: 'Наперед' });
     setMockGradebookViewer({ teacherId: null, admin: true });
     expect((await failure(api.put(`/me/journal/columns/${held.id}/log`, { topic: 'Без причини', version: null }))).status).toBe(400);
     expect((await failure(api.put('/me/journal/columns/no-such-column/log', { topic: 'x', version: null }))).status).toBe(404);
@@ -619,5 +633,111 @@ describe('хвиля 1f: шкала, колір стовпця, тема пар�
     setMockGradebookViewer({ teacherId: teacherNamed('Прокопчук').id, admin: false });
     const own = await batch(id, [op({ columnId: first.id, studentId: studentOfFirst, grade: 10 })]);
     expect(own.results[0]?.status).toBe('APPLIED');
+  });
+});
+
+describe('хвиля 1: КП, шкала журналу, жива зміна (lane 1-1b)', () => {
+  const owner = () => setMockGradebookViewer({ teacherId: teacherNamed('Кренцін').id, admin: false });
+  const kpColumn = (gradebook: GradebookDto, number: number) => {
+    const ref = gradebook.controlPeriods?.find((item) => item.number === number);
+    return gradebook.columns.find((c) => c.id === ref?.columnId) as GradebookColumnDto;
+  };
+  const computation = (columnId: string) => api.get<ControlPeriodComputationDto>(`/me/journal/columns/${columnId}/computation`);
+  const request = (dto: ControlPeriodComputationDto, patch: Partial<ControlPeriodComputationRequest> = {}): ControlPeriodComputationRequest => ({
+    version: dto.version,
+    mode: dto.mode,
+    includeKinds: dto.includeKinds,
+    rounding: dto.rounding,
+    decimals: dto.decimals,
+    minGrades: dto.minGrades,
+    marked: dto.columns.flatMap((c) => (c.ticked === null ? [] : [{ columnId: c.id, included: c.ticked }])),
+    overrides: null,
+    ...patch,
+  });
+
+  it('читання журналу: КП1 і КП2 у controlPeriods, значення КП у derived; своє значення — з причиною', async () => {
+    owner();
+    const stp = await load(STP());
+    expect(stp.controlPeriods?.map((ref) => [ref.number, ref.range, ref.startsOn, ref.endsOn])).toEqual([
+      [1, 'kp1', ACTIVE_SEMESTER.startsOn, '2026-10-31'],
+      [2, 'kp2', '2026-11-01', ACTIVE_SEMESTER.endsOn],
+    ]);
+    const kp1 = kpColumn(stp, 1);
+    expect(kp1).toMatchObject({ kind: 'CONTROL_PERIOD', date: '2026-10-31' });
+    const values = (stp.derived ?? []).filter((d) => d.columnId === kp1.id);
+    expect(values.length).toBeGreaterThan(10);
+    expect(values.filter((d) => d.overridden)).toEqual([expect.objectContaining({ status: 'OVERRIDDEN', value: 10, reason: DEMO_OVERRIDE_REASON })]);
+    expect(values.every((d) => d.status !== 'NO_GRADES')).toBe(true);
+  });
+
+  it('розрахунок: розклад студента збігається з derived, джерела — пари періоду, решта з причиною', async () => {
+    owner();
+    const stp = await load(STP());
+    const kp1 = kpColumn(stp, 1);
+    const dto = await computation(kp1.id);
+    expect(dto).toMatchObject({ number: 1, editable: true, writeNeedsReason: false, mode: 'PERIOD_AUTO', minGrades: 2, scale: 'TWELVE' });
+    expect(dto.overridable.length).toBe(dto.students.length);
+    const late = dto.columns.find((c) => c.date > '2026-10-31' && c.kind === 'LESSON');
+    expect(late).toMatchObject({ included: false, exclusion: 'OUTSIDE_PERIOD', ticked: null });
+    expect(dto.columns.find((c) => c.kind === 'CONTROL_PERIOD')).toMatchObject({ included: false, exclusion: 'CONTROL_PERIOD' });
+    const computed = dto.students.find((s) => s.status === 'COMPUTED');
+    expect(computed?.used.length).toBeGreaterThanOrEqual(2);
+    const derived = stp.derived?.find((d) => d.columnId === kp1.id && d.studentId === computed?.studentId);
+    expect(derived?.value).toBe(computed?.value);
+  });
+
+  it('PUT …/computation: позначка стовпця й правила з версією; застаріла — 409; своє значення без причини — 422; куратор — 403', async () => {
+    owner();
+    const stp = await load(STP());
+    const kp1 = kpColumn(stp, 1);
+    const before = await computation(kp1.id);
+    const late = before.columns.find((c) => c.date > '2026-10-31' && c.kind === 'LESSON') as ControlPeriodComputationDto['columns'][number];
+    const saved = await api.put<ControlPeriodComputationDto>(`/me/journal/columns/${kp1.id}/computation`, request(before, { marked: [{ columnId: late.id, included: true }], rounding: 'FLOOR' }));
+    expect(saved.version).toBe(before.version + 1);
+    expect(saved.columns.find((c) => c.id === late.id)).toMatchObject({ included: true, ticked: true });
+    expect(saved.rounding).toBe('FLOOR');
+    expect(await failure(api.put(`/me/journal/columns/${kp1.id}/computation`, request(before)))).toMatchObject({ status: 409 });
+
+    const student = saved.students.find((s) => s.override === null) as ControlPeriodComputationDto['students'][number];
+    const noReason = request(saved, { overrides: [{ studentId: student.studentId, grade: 11, reason: ' ', baseVersion: student.entryVersion }] });
+    expect(await failure(api.put(`/me/journal/columns/${kp1.id}/computation`, noReason))).toMatchObject({ status: 422, code: 'OVERRIDE_REASON_REQUIRED' });
+    const withReason = request(saved, { overrides: [{ studentId: student.studentId, grade: 11, reason: 'Захистив проєкт', baseVersion: student.entryVersion }] });
+    const overridden = await api.put<ControlPeriodComputationDto>(`/me/journal/columns/${kp1.id}/computation`, withReason);
+    expect(overridden.students.find((s) => s.studentId === student.studentId)).toMatchObject({ status: 'OVERRIDDEN', value: 11, override: { grade: 11, reason: 'Захистив проєкт' } });
+    const cleared = overridden.students.find((s) => s.studentId === student.studentId) as ControlPeriodComputationDto['students'][number];
+    const removed = await api.put<ControlPeriodComputationDto>(
+      `/me/journal/columns/${kp1.id}/computation`,
+      request(overridden, { overrides: [{ studentId: student.studentId, grade: null, reason: null, baseVersion: cleared.entryVersion }] }),
+    );
+    expect(removed.students.find((s) => s.studentId === student.studentId)?.override).toBeNull();
+
+    setMockGradebookViewer({ teacherId: groupNamed('4КІ1').curator?.id as string, admin: false });
+    const asCurator = await computation(kp1.id);
+    expect(asCurator).toMatchObject({ editable: false, overridable: [] });
+    expect(await failure(api.put(`/me/journal/columns/${kp1.id}/computation`, request(asCurator)))).toMatchObject({ status: 403 });
+    expect((await failure(computation('no-such-column'))).status).toBe(404);
+  });
+
+  it('PUT …/grade-scale: власник — поки немає оцінок; адміністратор — з причиною й лише якщо оцінки вміщаються', async () => {
+    owner();
+    const stp = await load(STP());
+    const locked = await failure(api.put(`/me/journal/gradebooks/${STP()}/grade-scale`, { gradeScale: 'FIVE', version: stp.scale?.version }));
+    expect(locked).toMatchObject({ status: 422, code: 'SCALE_LOCKED' });
+    setMockGradebookViewer({ teacherId: null, admin: true });
+    expect((await failure(api.put(`/me/journal/gradebooks/${STP()}/grade-scale`, { gradeScale: 'HUNDRED', version: stp.scale?.version }))).status).toBe(400);
+    const outside = await failure(api.put(`/me/journal/gradebooks/${STP()}/grade-scale`, { gradeScale: 'FIVE', version: stp.scale?.version, reason: 'Помилка шкали' }));
+    expect(outside).toMatchObject({ status: 422, code: 'GRADES_OUT_OF_NEW_SCALE' });
+    const hundred = await api.put<GradebookScaleDto>(`/me/journal/gradebooks/${STP()}/grade-scale`, { gradeScale: 'HUNDRED', version: stp.scale?.version, reason: 'Шкільний компонент' });
+    expect(hundred).toMatchObject({ scale: 'HUNDRED', min: 0, max: 100, source: 'GRADEBOOK', changeable: true });
+    expect(await failure(api.put(`/me/journal/gradebooks/${STP()}/grade-scale`, { gradeScale: 'TWELVE', version: stp.scale?.version, reason: 'Ще раз' }))).toMatchObject({ status: 409 });
+  });
+
+  it('жива зміна з «іншої вкладки»: клітинка іншого викладача, ревізія росте', async () => {
+    owner();
+    const stp = await load(STP());
+    const change = simulateRemoteEdit(STP());
+    expect(change.revision).toBe(stp.revision + 1);
+    const after = await load(STP());
+    expect(after.entries.find((e) => e.columnId === change.columnId && e.studentId === change.studentId)).toMatchObject({ grade: change.grade, updatedBy: REMOTE_EDITOR });
   });
 });

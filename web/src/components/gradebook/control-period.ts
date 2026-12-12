@@ -7,13 +7,15 @@
  * знаком — 4,5, як `BigDecimal` з `HALF_UP` у core, а не 4,4.
  */
 import type {
-  ControlPeriodBreakdownDto,
-  ControlPeriodConfigDto,
+  ControlPeriodComputationDto,
+  ControlPeriodExclusion,
   ControlPeriodMarkedColumn,
   ControlPeriodRounding,
   ControlPeriodSkipReason,
   ControlPeriodSourceKind,
+  ControlPeriodSourceMode,
   ControlPeriodStatus,
+  ControlPeriodStudentDto,
   GradebookColumnDto,
   GradebookControlPeriodRef,
   GradebookDerivedDto,
@@ -65,9 +67,6 @@ export const SKIP_LABEL: Readonly<Record<ControlPeriodSkipReason, string>> = {
 export const MIN_GRADES_MIN = 1;
 export const MIN_GRADES_MAX = 50;
 
-/** Чому стовпець не береться в КП (`ControlPeriodCalculator.Exclusion` у core). */
-export type ControlPeriodExclusion = 'CONTROL_PERIOD' | 'HIDDEN' | 'OUTSIDE_PERIOD' | 'KIND_EXCLUDED' | 'NOT_COUNTED' | 'UNTICKED' | 'NOT_TICKED';
-
 export const EXCLUSION_LABEL: Readonly<Record<ControlPeriodExclusion, string>> = {
   CONTROL_PERIOD: 'інший КП',
   HIDDEN: 'стовпець приховано',
@@ -79,11 +78,31 @@ export const EXCLUSION_LABEL: Readonly<Record<ControlPeriodExclusion, string>> =
 };
 
 /** Що з налаштування визначає джерела й значення (без версії). */
-export type ControlPeriodRules = Pick<ControlPeriodConfigDto, 'sourceMode' | 'includeKinds' | 'rounding' | 'decimals' | 'minGrades' | 'marked'>;
+export interface ControlPeriodRules {
+  mode: ControlPeriodSourceMode;
+  includeKinds: ControlPeriodSourceKind[];
+  rounding: ControlPeriodRounding;
+  decimals: number;
+  minGrades: number;
+  /** Позначки викладача: поправки до PERIOD_AUTO або весь перелік EXPLICIT. */
+  marked: ControlPeriodMarkedColumn[];
+}
 
 /** Типові налаштування нового КП (як `ControlPeriodSettings.defaults` у core): усе з періоду, до цілого, від однієї оцінки. */
 export function defaultRules(): ControlPeriodRules {
-  return { sourceMode: 'PERIOD_AUTO', includeKinds: [...SOURCE_KINDS], rounding: 'HALF_UP', decimals: 0, minGrades: 1, marked: [] };
+  return { mode: 'PERIOD_AUTO', includeKinds: [...SOURCE_KINDS], rounding: 'HALF_UP', decimals: 0, minGrades: 1, marked: [] };
+}
+
+/** Правила з відповіді сервера: позначки — стовпці з власним вибором викладача (`ticked`). */
+export function rulesOf(computation: Pick<ControlPeriodComputationDto, 'mode' | 'includeKinds' | 'rounding' | 'decimals' | 'minGrades' | 'columns'>): ControlPeriodRules {
+  return {
+    mode: computation.mode,
+    includeKinds: [...computation.includeKinds],
+    rounding: computation.rounding,
+    decimals: computation.decimals,
+    minGrades: computation.minGrades,
+    marked: computation.columns.flatMap((column) => (column.ticked === null ? [] : [{ columnId: column.id, included: column.ticked }])),
+  };
 }
 
 /** Межі періоду для правил: з календаря, інакше з дат стовпців (`controlPeriodSpans`). */
@@ -95,11 +114,11 @@ export interface PeriodBounds {
 type SourceColumn = Pick<GradebookColumnDto, 'id' | 'kind' | 'state' | 'date' | 'countsInAverage'>;
 
 /** Чому стовпець не джерело КП; null — джерело. Порядок перевірок — як у core. */
-export function exclusionOf(rules: Pick<ControlPeriodRules, 'sourceMode' | 'includeKinds' | 'marked'>, bounds: PeriodBounds, column: SourceColumn): ControlPeriodExclusion | null {
+export function exclusionOf(rules: Pick<ControlPeriodRules, 'mode' | 'includeKinds' | 'marked'>, bounds: PeriodBounds, column: SourceColumn): ControlPeriodExclusion | null {
   if (column.kind === 'CONTROL_PERIOD') return 'CONTROL_PERIOD';
   if (column.state === 'HIDDEN') return 'HIDDEN';
   const ticked = rules.marked.find((item) => item.columnId === column.id)?.included;
-  if (rules.sourceMode === 'EXPLICIT') return ticked === true ? null : 'NOT_TICKED';
+  if (rules.mode === 'EXPLICIT') return ticked === true ? null : 'NOT_TICKED';
   if (ticked !== undefined) return ticked ? null : 'UNTICKED';
   if ((bounds.startsOn !== null && compareIsoDates(column.date, bounds.startsOn) < 0) || compareIsoDates(column.date, bounds.endsOn) > 0) return 'OUTSIDE_PERIOD';
   if (!rules.includeKinds.includes(column.kind as ControlPeriodSourceKind)) return 'KIND_EXCLUDED';
@@ -118,7 +137,7 @@ export function sourceColumns<T extends SourceColumn>(rules: ControlPeriodRules,
  */
 export function toggleSource(rules: ControlPeriodRules, bounds: PeriodBounds, column: SourceColumn, on: boolean): ControlPeriodRules {
   const rest = rules.marked.filter((item) => item.columnId !== column.id);
-  if (rules.sourceMode === 'EXPLICIT') return { ...rules, marked: on ? [...rest, { columnId: column.id, included: true }] : rest };
+  if (rules.mode === 'EXPLICIT') return { ...rules, marked: on ? [...rest, { columnId: column.id, included: true }] : rest };
   const automatic = exclusionOf({ ...rules, marked: rest }, bounds, column) === null;
   return { ...rules, marked: automatic === on ? rest : [...rest, { columnId: column.id, included: on }] };
 }
@@ -127,11 +146,11 @@ export function toggleSource(rules: ControlPeriodRules, bounds: PeriodBounds, co
  * Інший спосіб вибору. До EXPLICIT — позначено те, що й так бралося (видно, що змінилось лише спосіб); назад до
  * PERIOD_AUTO — поправки прибрано.
  */
-export function switchMode<T extends SourceColumn>(rules: ControlPeriodRules, bounds: PeriodBounds, columns: readonly T[], mode: ControlPeriodRules['sourceMode']): ControlPeriodRules {
-  if (mode === rules.sourceMode) return rules;
-  if (mode === 'PERIOD_AUTO') return { ...rules, sourceMode: mode, marked: [] };
+export function switchMode<T extends SourceColumn>(rules: ControlPeriodRules, bounds: PeriodBounds, columns: readonly T[], mode: ControlPeriodSourceMode): ControlPeriodRules {
+  if (mode === rules.mode) return rules;
+  if (mode === 'PERIOD_AUTO') return { ...rules, mode, marked: [] };
   const marked: ControlPeriodMarkedColumn[] = sourceColumns(rules, bounds, columns).map((column) => ({ columnId: column.id, included: true }));
-  return { ...rules, sourceMode: mode, marked };
+  return { ...rules, mode, marked };
 }
 
 /** Однакові правила (порядок поправок і видів не важить). */
@@ -143,7 +162,7 @@ export function sameRules(a: ControlPeriodRules, b: ControlPeriodRules): boolean
       .sort()
       .join(',');
   return (
-    a.sourceMode === b.sourceMode &&
+    a.mode === b.mode &&
     a.rounding === b.rounding &&
     a.decimals === b.decimals &&
     a.minGrades === b.minGrades &&
@@ -165,7 +184,14 @@ export interface ControlPeriodInput {
   override?: { grade: number; reason: string | null } | null;
 }
 
-export type ControlPeriodResult = Omit<ControlPeriodBreakdownDto, 'studentId'>;
+/** КП студента, як `ControlPeriodCalculator.Result` у core. */
+export type ControlPeriodResult = Pick<ControlPeriodStudentDto, 'status' | 'value' | 'computed' | 'average' | 'used' | 'skipped'> & { overrideReason: string | null };
+
+/** Результат сервера для студента в тому самому вигляді. */
+export function resultOf(student: ControlPeriodStudentDto): ControlPeriodResult {
+  const { status, value, computed, average, used, skipped } = student;
+  return { status, value, computed, average, used, skipped, overrideReason: student.override?.reason ?? null };
+}
 
 /**
  * КП одного студента (`ControlPeriodCalculator.compute` у core): оцінка — сама, позначка без оцінки — за своїм
@@ -291,34 +317,39 @@ export interface ControlPeriodSpan {
   /** «КП1». */
   label: string;
   column: GradebookColumnDto;
+  /** КП з календаря (номер, назва періоду, межі); null — сервер не віддав, межі з дат стовпців. */
+  ref: GradebookControlPeriodRef | null;
   /** Перший день періоду; null — з початку семестру. */
   from: IsoDate | null;
   to: IsoDate;
 }
 
 /** Назва КП у сітці: «КП1» з номера періоду, інакше коротка назва стовпця. */
-export function controlPeriodLabel(column: Pick<GradebookColumnDto, 'shortTitle' | 'title'> & { controlPeriod?: GradebookControlPeriodRef | null }, fallbackNumber = 1): string {
-  if (column.controlPeriod) return `КП${column.controlPeriod.number}`;
+export function controlPeriodLabel(column: Pick<GradebookColumnDto, 'shortTitle' | 'title'>, ref: Pick<GradebookControlPeriodRef, 'number'> | undefined, fallbackNumber = 1): string {
+  if (ref) return `КП${ref.number}`;
   return column.shortTitle ?? column.title ?? `КП${fallbackNumber}`;
 }
 
 /**
- * Періоди КП журналу за датою стовпців КП: межі з календаря (`controlPeriod`), а без них — КП1 від початку
- * семестру до своєї дати, кожен наступний — від дня після попереднього.
+ * Періоди КП журналу за датою стовпців КП: межі з календаря (`GradebookDto.controlPeriods`), а без них — КП1 від
+ * початку семестру до своєї дати, кожен наступний — від дня після попереднього.
  */
-export function controlPeriodSpans(columns: readonly GradebookColumnDto[]): ControlPeriodSpan[] {
+export function controlPeriodSpans(columns: readonly GradebookColumnDto[], refs: readonly GradebookControlPeriodRef[] = []): ControlPeriodSpan[] {
+  const byColumn = new Map(refs.map((ref) => [ref.columnId, ref]));
   const periods = columns
     .filter((column) => column.kind === 'CONTROL_PERIOD' && column.state !== 'HIDDEN')
     .sort((a, b) => compareIsoDates(a.date, b.date) || a.position - b.position);
   return periods.map((column, index) => {
     const previous = periods[index - 1];
-    const bounds = column.controlPeriod;
+    const ref = byColumn.get(column.id);
+    const previousEnd = previous ? (byColumn.get(previous.id)?.endsOn ?? previous.date) : null;
     return {
-      id: `kp${bounds?.number ?? index + 1}`,
-      label: controlPeriodLabel(column, index + 1),
+      id: ref?.range ?? `kp${index + 1}`,
+      label: controlPeriodLabel(column, ref, index + 1),
       column,
-      from: bounds?.startsOn ?? (previous ? addDays(previous.controlPeriod?.endsOn ?? previous.date, 1) : null),
-      to: bounds?.endsOn ?? column.date,
+      ref: ref ?? null,
+      from: ref?.startsOn ?? (previousEnd ? addDays(previousEnd, 1) : null),
+      to: ref?.endsOn ?? column.date,
     };
   });
 }
