@@ -64,7 +64,9 @@ function DisciplineRow({ row }: { row: DisciplineGradesDto }) {
           </span>
         </span>
         {periods.length > 0 ? (
-          <span className="hidden shrink-0 gap-3 sm:flex" aria-label="Контрольні періоди">
+          <span className="hidden shrink-0 gap-3 sm:flex">
+            {/* aria-label на звичайному span читачі екрана ігнорують: контекст — прихованим текстом */}
+            <span className="sr-only">Контрольні періоди:</span>
             {periods.map((p) => (
               <span key={p.columnId} className="flex flex-col items-center text-caption text-secondary">
                 {p.title}
@@ -74,7 +76,8 @@ function DisciplineRow({ row }: { row: DisciplineGradesDto }) {
           </span>
         ) : null}
         <span className="flex w-14 shrink-0 flex-col items-end">
-          <span className="figures text-title text-primary" aria-label={`Середній бал ${formatNumber(summary.average)}`}>
+          <span className="figures text-title text-primary">
+            <span className="sr-only">Середній бал </span>
             {formatNumber(summary.average)}
           </span>
           {periods.length > 0 ? (

@@ -5,7 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover';
 import { Tooltip } from '../ui/Tooltip';
 import { BellButton } from './BellButton';
 import { bellLabel } from './inbox-model';
-import { NotificationPanel } from './NotificationPanel';
+import { MarkAllReadButton, NotificationPanel } from './NotificationPanel';
 
 /** Вужче 768 px панель дзвіночка — шторка знизу (як усі діалоги на телефоні, DESIGN §11.5). */
 const PHONE = '(max-width: 767.98px)';
@@ -24,15 +24,14 @@ export function NotificationBellMenu({ unread, inboxPath, className }: Notificat
   const phone = useMediaQuery(PHONE);
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  const panel = <NotificationPanel inboxPath={inboxPath} unread={unread} onClose={close} />;
-
   if (phone) {
+    // заголовок шторки видимий, «Прочитати все» і ✕ — у тому ж рядку; власний рядок панелі тут зайвий
     return (
       <>
         <BellButton unread={unread} className={className} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} />
         <Drawer open={open} onOpenChange={setOpen}>
-          <DrawerContent title="Сповіщення" titleClassName="sr-only" aria-describedby={undefined}>
-            {open ? panel : null}
+          <DrawerContent title="Сповіщення" actions={open ? <MarkAllReadButton unread={unread} /> : null} aria-describedby={undefined}>
+            {open ? <NotificationPanel inboxPath={inboxPath} unread={unread} onClose={close} header={false} /> : null}
           </DrawerContent>
         </Drawer>
       </>
@@ -47,7 +46,7 @@ export function NotificationBellMenu({ unread, inboxPath, className }: Notificat
         </PopoverTrigger>
       </Tooltip>
       <PopoverContent width="lg" align="end" aria-label="Сповіщення" className="p-1.5">
-        {panel}
+        <NotificationPanel inboxPath={inboxPath} unread={unread} onClose={close} />
       </PopoverContent>
     </Popover>
   );

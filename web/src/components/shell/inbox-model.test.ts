@@ -100,6 +100,21 @@ describe('свіжі сповіщення', () => {
     expect([...third.fresh].sort()).toEqual(['c', 'd']);
   });
 
+  it('«Показати старіші» не підсвічує старішу сторінку, а нове згори — так', () => {
+    const first = nextFreshState(EMPTY_FRESH, ['c', 'b']);
+    const older = nextFreshState(first, ['c', 'b', 'a', 'z']);
+    expect([...older.fresh]).toEqual([]);
+    expect(older.known?.has('z')).toBe(true);
+    // ще одне прийшло згори, коли старіша сторінка вже показана
+    const arrived = nextFreshState(older, ['d', 'c', 'b', 'a', 'z']);
+    expect([...arrived.fresh]).toEqual(['d']);
+  });
+
+  it('порожній перший знімок: перше нове — свіже', () => {
+    const empty = nextFreshState(EMPTY_FRESH, []);
+    expect([...nextFreshState(empty, ['a']).fresh]).toEqual(['a']);
+  });
+
   it('список ще не завантажено — стан не міняється', () => {
     expect(nextFreshState(EMPTY_FRESH, undefined)).toBe(EMPTY_FRESH);
   });

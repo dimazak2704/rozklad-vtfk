@@ -1,4 +1,4 @@
-import { useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useDeleteNote, useSaveNote, type NoteDto } from '@/api/curator';
 import { isApiError, STALE_DATA_MESSAGE } from '@/api/errors';
 import type { Uuid } from '@/api/types';
@@ -25,14 +25,24 @@ function NoteForm({
   note,
   onDone,
   inputRef,
+  onMountFocus,
 }: {
   groupId: Uuid;
   studentId: Uuid;
   note?: NoteDto;
   onDone?: () => void;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
+  /** Поставити фокус у поле, щойно форма змонтувалась (вкладку відкрили кнопкою «Додати нотатку»). */
+  onMountFocus?: () => void;
 }) {
   const save = useSaveNote(groupId);
+  const mountFocus = useRef(onMountFocus);
+  useEffect(() => {
+    // вміст вкладки Radix монтується на кадр пізніше за перемикання: фокус ставимо саме тут
+    if (!mountFocus.current) return;
+    inputRef?.current?.focus();
+    mountFocus.current();
+  }, [inputRef]);
   const [body, setBody] = useState(note?.body ?? '');
   const [error, setError] = useState<string | null>(null);
   const trimmed = body.trim();
@@ -90,14 +100,27 @@ function NoteForm({
  * Особисті нотатки куратора про студента (DEC-22): нові першими, змінити чи видалити можна свою.
  * Нотатки лишаються з групою після зміни куратора.
  */
-export function NotesPanel({ groupId, studentId, notes, inputRef }: { groupId: Uuid; studentId: Uuid; notes: NoteDto[]; inputRef?: RefObject<HTMLTextAreaElement | null> }) {
+export function NotesPanel({
+  groupId,
+  studentId,
+  notes,
+  inputRef,
+  onMountFocus,
+}: {
+  groupId: Uuid;
+  studentId: Uuid;
+  notes: NoteDto[];
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
+  /** Є — поле нової нотатки отримує фокус при монтуванні, а колбек повідомляє, що фокус поставлено. */
+  onMountFocus?: () => void;
+}) {
   const [editing, setEditing] = useState<Uuid | null>(null);
   const remove = useDeleteNote(groupId);
   const fallbackRef = useRef<HTMLTextAreaElement | null>(null);
 
   return (
     <div className="flex flex-col gap-6">
-      <NoteForm groupId={groupId} studentId={studentId} inputRef={inputRef ?? fallbackRef} />
+      <NoteForm groupId={groupId} studentId={studentId} inputRef={inputRef ?? fallbackRef} onMountFocus={onMountFocus} />
       {notes.length === 0 ? (
         <p className="text-ui text-secondary text-pretty">Нотаток ще немає. Запишіть, про що домовились зі студентом чи батьками.</p>
       ) : (

@@ -52,10 +52,13 @@ export default function CuratorStudentPage() {
     setParams(next, { replace: true });
   };
 
+  // кнопка в шапці зникає на вкладці нотаток: фокус переходить у поле, щойно воно змонтується,
+  // інакше він падає на <body> і набране після кліку губиться
+  const [focusNote, setFocusNote] = useState(false);
+
   const addNote = () => {
+    setFocusNote(true);
     setTab('notes');
-    // поле зʼявляється після перемикання вкладки
-    requestAnimationFrame(() => noteInput.current?.focus());
   };
 
   return (
@@ -105,7 +108,13 @@ export default function CuratorStudentPage() {
                 <GradesTab data={data} />
               </TabsContent>
               <TabsContent value="notes" className="outline-none">
-                <NotesPanel groupId={groupId} studentId={data.student.id} notes={data.notes} inputRef={noteInput} />
+                <NotesPanel
+                  groupId={groupId}
+                  studentId={data.student.id}
+                  notes={data.notes}
+                  inputRef={noteInput}
+                  onMountFocus={focusNote ? () => setFocusNote(false) : undefined}
+                />
               </TabsContent>
             </Tabs>
           ) : null}

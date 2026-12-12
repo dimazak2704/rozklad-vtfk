@@ -101,7 +101,8 @@ class StudentDigestTextsTest {
     @Test
     void retriesWaitLongerEachTimeUpToTheCap() {
         StudentDigestProperties properties = new StudentDigestProperties(Duration.ofMinutes(30), LocalTime.of(19, 0),
-                Duration.ofMinutes(1), 50, 12, Duration.ofMinutes(2), Duration.ofHours(1), Duration.ofDays(7));
+                Duration.ofMinutes(1), 50, 12, Duration.ofMinutes(2), Duration.ofHours(1), Duration.ofDays(7),
+                Duration.ofMinutes(2));
 
         assertThat(properties.backoff(1)).isEqualTo(Duration.ofMinutes(2));
         assertThat(properties.backoff(3)).isEqualTo(Duration.ofMinutes(8));

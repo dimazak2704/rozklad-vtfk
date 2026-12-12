@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { syncClock } from '@/lib/clock';
 import { renderWithProviders } from '@/test/render';
+import { splitHeaderNav } from './header-nav';
 import { PublicHeader } from './PublicHeader';
 
 vi.mock('@/auth/useCurrentUser', () => ({
@@ -66,17 +67,17 @@ describe('шапка кабінету: розділи, що не вміщуют�
   // підпис посилання — перший рядок (другий, жирний і невидимий, лише тримає ширину)
   const linkLabels = () => within(sections()).getAllByRole('link').map((link) => link.querySelector('span > span')?.textContent);
 
-  it('понад пʼять розділів: у рядку основні, решта — у меню «Інші розділи»', () => {
+  it('понад пʼять розділів від 1024 px: основні й наступні за порядком на чотири місця, решта — у меню «Інші розділи»', () => {
     renderWithProviders(<PublicHeader layout="teacher" />, { route: '/me' });
     const links = linkLabels();
-    expect(links).toEqual(['Сьогодні', 'Журнал', 'Розклад коледжу']);
+    expect(links).toEqual(['Сьогодні', 'Журнал', 'Відсутності', 'Побажання', 'Розклад коледжу']);
     expect(within(sections()).getByRole('button', { name: 'Інші розділи' })).toBeInTheDocument();
   });
 
   it('відкритий розділ з меню видно в рядку, позначеним', () => {
     renderWithProviders(<PublicHeader layout="teacher" />, { route: '/me/timesheet' });
     const links = linkLabels();
-    expect(links).toEqual(['Сьогодні', 'Журнал', 'Табель', 'Розклад коледжу']);
+    expect(links).toEqual(['Сьогодні', 'Журнал', 'Відсутності', 'Табель', 'Розклад коледжу']);
     expect(within(sections()).getByRole('link', { name: 'Табель' })).toHaveAttribute('aria-current', 'page');
   });
 
@@ -86,3 +87,24 @@ describe('шапка кабінету: розділи, що не вміщуют�
   });
 });
 
+describe('splitHeaderNav: місця в шапці', () => {
+  const route = (id: string, tab?: 'primary' | 'more') => ({ id, nav: { tab } });
+  const nav = [route('today', 'primary'), route('journal', 'primary'), route('absence'), route('wishes'), route('notify'), route('group'), route('timesheet')];
+  const ids = (list: readonly { id: string }[]) => list.map((r) => r.id);
+
+  it('вміщується — усе в рядку, без меню', () => {
+    expect(splitHeaderNav(nav.slice(0, 5), null, 5)).toEqual({ inline: nav.slice(0, 5), overflow: [] });
+  });
+
+  it('від 1280 px шість місць: пʼять розділів і меню з рештою', () => {
+    const { inline, overflow } = splitHeaderNav(nav, null, 6);
+    expect(ids(inline)).toEqual(['today', 'journal', 'absence', 'wishes', 'notify']);
+    expect(ids(overflow)).toEqual(['group', 'timesheet']);
+  });
+
+  it('відкритий розділ з меню займає місце, решта зсувається в меню', () => {
+    const { inline, overflow } = splitHeaderNav(nav, 'timesheet', 5);
+    expect(ids(inline)).toEqual(['today', 'journal', 'absence', 'timesheet']);
+    expect(ids(overflow)).toEqual(['wishes', 'notify', 'group']);
+  });
+});

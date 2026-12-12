@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router';
 import { navFor, type LayoutKind } from '@/app/routes';
 import { useNavContext } from '@/app/useNavContext';
 import { useCurrentUser } from '@/auth/useCurrentUser';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useScrolled } from '@/hooks/useScrolled';
 import { useClockState } from '@/lib/clock';
 import { cn } from '@/lib/cn';
@@ -10,6 +11,7 @@ import { useCommandStore } from '@/stores/commands';
 import { IconButton } from '../ui/IconButton';
 import { MoreMenu } from '../ui/MoreMenu';
 import { activeNavId } from './activeSection';
+import { HEADER_SLOTS, splitHeaderNav } from './header-nav';
 import { NotificationBell } from './NotificationBell';
 import { SearchTrigger } from './SearchTrigger';
 import { StandTimeBadge } from './StandClock';
@@ -22,13 +24,6 @@ const CABINETS = {
   teacher: { home: '/me', label: 'Кабінет викладача' },
   student: { home: '/s', label: 'Кабінет студента' },
 } as const;
-
-/**
- * Скільки розділів кабінету вміщується в шапку поруч з «Розклад коледжу», пошуком, дзвіночком, аватаром і (на
- * стенді) годинником уже від 1024 px. Більше — і в рядку лишаються основні розділи (`nav.tab: 'primary'`) та
- * відкритий зараз, а решта переходить у меню «⋯» після них, як «Ще» в нижній панелі телефона.
- */
-const MAX_INLINE = 5;
 
 const LINK = [
   'nav-link relative inline-flex h-10 items-center rounded-control px-3 text-ui whitespace-nowrap transition-colors duration-150',
@@ -68,9 +63,8 @@ export function PublicHeader({ layout = 'public' }: { layout?: Extract<LayoutKin
   const cabinet = CABINETS[layout];
   const { pathname } = useLocation();
   const activeId = activeNavId(nav, pathname);
-  const collapse = nav.length > MAX_INLINE;
-  const inline = collapse ? nav.filter((route) => route.nav.tab === 'primary' || route.id === activeId) : nav;
-  const overflow = collapse ? nav.filter((route) => !inline.includes(route)) : [];
+  const wide = useMediaQuery('(min-width: 80rem)');
+  const { inline, overflow } = splitHeaderNav(nav, activeId, wide ? HEADER_SLOTS.xl : HEADER_SLOTS.lg);
   const scrolled = useScrolled();
   const openSearch = useCommandStore((state) => state.setOpen);
   const onHome = layout === 'public' && pathname === '/';

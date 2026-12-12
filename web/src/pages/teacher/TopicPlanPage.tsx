@@ -147,9 +147,8 @@ export default function TopicPlanPage() {
         back={{ to: `/me/journal/${id}`, label: summary ? summary.discipline.shortName : 'Журнал групи' }}
         meta={
           summary ? (
-            <span className="flex flex-wrap gap-x-2">
-              <span>{summary.discipline.name}</span>
-              <span className="font-[650] text-primary">· {summary.group.code}</span>
+            <span>
+              {summary.discipline.name} · <span className="font-[650] whitespace-nowrap text-primary">{summary.group.code}</span>
             </span>
           ) : undefined
         }

@@ -36,7 +36,7 @@ public class RoutedDeliveryCheck implements OutboundRelevance {
     static final String UNKNOWN_KIND = "Невідомий вид сповіщення.";
     static final String BINDING_GONE = "Прив’язку чату видалено.";
     static final String ACCOUNT_GONE = "Обліковий запис адресата не знайдено або вимкнено.";
-    static final String STUDENT_GONE = "Обліковий запис більше не пов’язаний зі студентом цього чату.";
+    public static final String STUDENT_GONE = "Обліковий запис більше не пов’язаний зі студентом цього чату.";
     static final String NOT_ENROLLED = "Студент зараз не навчається в жодній групі.";
 
     /** Short: a disabled account must stop getting messages soon, while a burst of messages asks core once. */
@@ -91,6 +91,23 @@ public class RoutedDeliveryCheck implements OutboundRelevance {
         }
         Addressee addressee = new Addressee(message.getAccountId(), account.get().teacherId(), studentId);
         return TelegramTargetPolicy.refusal(kind.get(), binding.get(), addressee);
+    }
+
+    /**
+     * Why a student's chat may no longer show that student's data (the bot menu's answers, which are not routed
+     * messages): core links the binding's account to another student or none ({@link #STUDENT_GONE}), or has
+     * switched the account off ({@link #ACCOUNT_GONE}). Empty when the chat is still the student's. Core unreachable:
+     * throws, like {@link #obsoleteReason}.
+     */
+    public Optional<String> studentChatRefusal(ChatBinding binding) {
+        if (binding.getType() != BindingType.STUDENT || binding.getAccountId() == null) {
+            return Optional.of(STUDENT_GONE);
+        }
+        Optional<LinkedStudent> student = student(binding.getAccountId());
+        if (student.isEmpty() || !binding.getStudentId().equals(student.get().studentId())) {
+            return Optional.of(STUDENT_GONE);
+        }
+        return student.get().accountActive() ? Optional.empty() : Optional.of(ACCOUNT_GONE);
     }
 
     /** The student core links to the account now (cached as briefly as the account itself); empty when none. */

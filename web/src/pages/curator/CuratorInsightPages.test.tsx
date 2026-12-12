@@ -93,7 +93,9 @@ describe('картка студента', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Додати нотатку' }));
     const field = await screen.findByRole('textbox', { name: /Нова нотатка/ }, WAIT);
-    await userEvent.type(field, 'Демо-дані: домовились про консультацію');
+    // кнопка шапки зникла, тож фокус має бути вже в полі: набране одразу після кліку не губиться
+    await waitFor(() => expect(field).toHaveFocus(), WAIT);
+    await userEvent.keyboard('Демо-дані: домовились про консультацію');
     await userEvent.click(screen.getAllByRole('button', { name: 'Додати нотатку' }).at(-1) as HTMLElement);
     const notes = await screen.findByRole('list', { name: 'Нотатки куратора' }, WAIT);
     expect(await within(notes).findByText('Демо-дані: домовились про консультацію', {}, WAIT)).toBeInTheDocument();

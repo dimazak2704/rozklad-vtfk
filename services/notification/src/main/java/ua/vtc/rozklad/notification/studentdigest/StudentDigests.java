@@ -109,7 +109,10 @@ public class StudentDigests {
     private boolean send(StudentDigestQueue.Batch batch) {
         StudentDigest digest;
         try {
-            Optional<StudentDigest> found = core.studentDigest(batch.studentId(), batch.since());
+            // подію штампують після запису клітинок: сама правка трохи старша, тож питаємо з запасом,
+            // а вже надіслане відсіює sent_until
+            Optional<StudentDigest> found = core.studentDigest(batch.studentId(),
+                    batch.since().minus(properties.lookback()));
             if (found.isEmpty()) {
                 log.info("Student digest dropped: core knows no student {}", batch.studentId());
                 transactions.executeWithoutResult(tx -> queue.drop(batch.studentId(), clock.instant()));

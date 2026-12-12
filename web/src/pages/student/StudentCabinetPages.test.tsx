@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw';
 import { Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { StudentGradebookDto, StudentGradesDto } from '@/api/student';
+import { ConfirmDialogHost } from '@/components/ui/ConfirmDialogHost';
 import { MOCK_OVERRIDE_REASON, MOCK_PUBLIC_COMMENT } from '@/mocks/handlers/student';
 import { apiPath, conflict, problem } from '@/mocks/kit';
 import { server } from '@/mocks/server';
@@ -53,6 +54,9 @@ describe('«Оцінки»', { timeout: 20_000 }, () => {
     renderWithProviders(<GradesPage />, { route: '/s/grades' });
     const link = await screen.findByRole('link', { name: new RegExp(first.discipline.name) }, WAIT);
     expect(link).toHaveAttribute('href', `/s/grades/${first.gradebookId}`);
+    // число в посиланні читається з контекстом (прихований текст, бо aria-label на span не діє)
+    if (first.summary.average !== null) expect(link).toHaveAccessibleName(/Середній бал\s*\d/);
+    expect(link.querySelector('span[aria-label]:not([role])')).toBeNull();
   });
 
   it('порожній семестр — пояснення замість списку', async () => {
@@ -141,6 +145,43 @@ describe('календар (ICS)', { timeout: 20_000 }, () => {
     await user.click(await screen.findByRole('button', { name: 'Підключити календар' }, WAIT));
     expect(await screen.findByTestId('calendar-url', {}, WAIT)).toHaveTextContent(/\/api\/public\/ics\/.+\.ics$/);
     expect(screen.getByRole('link', { name: 'Додати в календар' }).getAttribute('href')).toMatch(/^webcal:\/\//);
+  });
+
+  it('«Нова адреса» і «Вимкнути» на підключеному календарі спершу питають, бо стара адреса ламається одразу', async () => {
+    let issued = 0;
+    let revoked = 0;
+    server.use(
+      http.get(apiPath('/student/me/calendar-token'), () => HttpResponse.json({ active: true, issuedAt: '2026-11-10T08:00:00Z', version: 3 })),
+      http.post(apiPath('/student/me/calendar-token'), () => {
+        issued += 1;
+        return HttpResponse.json({ token: 't', path: '/api/public/ics/t.ics', issuedAt: '2026-11-20T08:00:00Z', version: 4 });
+      }),
+      http.delete(apiPath('/student/me/calendar-token'), () => {
+        revoked += 1;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <CalendarCard />
+        <ConfirmDialogHost />
+      </>,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Вимкнути' }, WAIT));
+    const off = await screen.findByRole('alertdialog', { name: 'Вимкнути календар?' }, WAIT);
+    expect(off).toHaveTextContent('перестане працювати одразу');
+    await user.click(within(off).getByRole('button', { name: 'Не зараз' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(revoked).toBe(0);
+
+    await user.click(screen.getByRole('button', { name: 'Нова адреса' }));
+    const fresh = await screen.findByRole('alertdialog', { name: 'Створити нову адресу календаря?' }, WAIT);
+    expect(fresh).toHaveTextContent('підключити знову');
+    await user.click(within(fresh).getByRole('button', { name: 'Створити нову' }));
+    expect(await screen.findByTestId('calendar-url', {}, WAIT)).toHaveTextContent('/api/public/ics/t.ics');
+    expect(issued).toBe(1);
+    expect(revoked).toBe(0);
   });
 
   it('конфлікт версії — повідомлення, адреса не показана', async () => {

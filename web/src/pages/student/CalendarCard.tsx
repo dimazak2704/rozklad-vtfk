@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { calendarFeedUrl, type IssuedCalendarTokenDto, useCalendarToken, useIssueCalendarToken, useRevokeCalendarToken, webcalUrl } from '@/api/student';
 import { Button, ErrorState, notify, Skeleton, buttonClass } from '@/components/ui';
 import { formatInstant } from '@/lib/date';
+import { confirm } from '@/stores/confirm';
 
 /**
  * Subscribe to my timetable in a phone calendar (ICS). The address is a secret shown once, right after it is made;
@@ -30,6 +31,22 @@ export function CalendarCard() {
       },
       onError: () => notify.error('Не вдалося вимкнути календар. Спробуйте ще раз.'),
     });
+
+  // підключену адресу телефон уже тримає: нова чи вимкнена ламає підписку одразу, тож спершу питаємо
+  const replace = () =>
+    void confirm({
+      title: 'Створити нову адресу календаря?',
+      description: 'Стара адреса перестане працювати одразу. Календар на телефоні доведеться підключити знову.',
+      confirmLabel: 'Створити нову',
+      tone: 'danger',
+    }).then((yes) => (yes ? create() : undefined));
+  const switchOff = () =>
+    void confirm({
+      title: 'Вимкнути календар?',
+      description: 'Адреса перестане працювати одразу, і розклад зникне з календаря на телефоні.',
+      confirmLabel: 'Вимкнути',
+      tone: 'danger',
+    }).then((yes) => (yes ? disable() : undefined));
 
   const url = issued ? calendarFeedUrl(issued.path) : null;
   const copy = async () => {
@@ -73,10 +90,10 @@ export function CalendarCard() {
             Календар підключено{state.data.issuedAt ? ` ${formatInstant(state.data.issuedAt)}` : ''}. Заміни зʼявляються в ньому самі.
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={create} disabled={busy}>
+            <Button variant="secondary" onClick={replace} disabled={busy}>
               Нова адреса
             </Button>
-            <Button variant="ghost" onClick={disable} disabled={busy}>
+            <Button variant="ghost" onClick={switchOff} disabled={busy}>
               Вимкнути
             </Button>
           </div>

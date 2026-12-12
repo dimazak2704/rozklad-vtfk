@@ -59,6 +59,8 @@ class StudentDigestIT extends IntegrationTest {
     private static final UUID BOOK = UUID.fromString("9b000000-0000-4000-8000-0000000002a1");
     private static final UUID COLUMN = UUID.fromString("c0100000-0000-4000-8000-0000000002a1");
     private static final LocalDate LESSON = LocalDate.of(2026, 10, 19);
+    private static final String NOT_A_STUDENT =
+            "Цей розділ — для студентів, які підключили Telegram у профілі на сайті.";
 
     @Autowired
     private PlatformEventsListener platform;
@@ -125,6 +127,46 @@ class StudentDigestIT extends IntegrationTest {
         clock.advance(Duration.ofHours(1));
         assertThat(digests.sendDue()).isZero();
         assertThat(core.notifyCallsInTransaction()).isZero();
+    }
+
+    @Test
+    void theEditThatOpenedTheBatchIsInTheDigestThoughCoreStampsTheEventAfterIt() {
+        // core writes the cell first and stamps the event a moment later (a ticking clock)
+        Instant written = clock.instant();
+        clock.advance(Duration.ofMillis(40));
+        edited(clock.instant());
+        core.setDigest(STUDENT, ACCOUNT, "4КІ1", List.of(grade("5", written)));
+
+        clock.advance(Duration.ofMinutes(31));
+        assertThat(digests.sendDue()).isEqualTo(1);
+        worker.drain();
+
+        assertThat(telegram.sentTo(PHONE)).singleElement().satisfies(sent -> assertThat(sent.text())
+                .contains("<b>Бази даних</b> — 5 (19.10)"));
+    }
+
+    @Test
+    void theLookbackDoesNotRepeatWhatTheLastDigestAlreadyTold() {
+        Instant first = clock.instant();
+        edited(first);
+        clock.advance(Duration.ofMinutes(31));
+        // a second edit lands just before the worker reads core; its event is handled only after the digest
+        Instant late = clock.instant();
+        core.setDigest(STUDENT, ACCOUNT, "4КІ1", List.of(grade("4", first),
+                new DigestItem(UUID.randomUUID(), "Алгоритми", UUID.randomUUID(), null, LESSON, "GRADE", "12", false,
+                        late)));
+        assertThat(digests.sendDue()).isEqualTo(1);
+        clock.advance(Duration.ofMillis(40));
+        edited(clock.instant());
+
+        clock.advance(Duration.ofMinutes(31));
+        assertThat(digests.sendDue()).as("both values were told already").isZero();
+        worker.drain();
+
+        assertThat(telegram.sentTo(PHONE)).singleElement().satisfies(sent -> assertThat(sent.text())
+                .contains("Алгоритми").contains("Бази даних"));
+        assertThat(jdbc.queryForObject("SELECT pending FROM student_digest_queue WHERE student_id = ?",
+                Boolean.class, STUDENT)).isFalse();
     }
 
     @Test
@@ -302,6 +344,33 @@ class StudentDigestIT extends IntegrationTest {
         core.setStudentNotifyUnavailable(true);
         say(PHONE, "/grades");
         assertThat(telegram.lastSentTo(PHONE).text()).startsWith("😕 Не вдалося отримати ваші дані.");
+    }
+
+    @Test
+    void theMenuRefusesAChatWhoseAccountCoreNoLongerLinksOrHasSwitchedOff() {
+        core.setBotSummary(new StudentBotSummary(STUDENT, ACCOUNT, LESSON, new Group(CoreFixtures.GROUP_4KI1, "4КІ1"),
+                new BotToday(true, null, List.of()), null, List.of(new BotGrade(BOOK, "Бази даних", "FIVE",
+                        new java.math.BigDecimal("4.50"), 2, null, 0, 0)), new BotAbsences(3, 6, 2, 4)));
+        say(PHONE, "/grades");
+        assertThat(telegram.lastSentTo(PHONE).text()).contains("середній 4,5");
+
+        // the account is switched off (expelled or graduated): refused, the chat stays for a re-enabled account
+        core.linkStudent(new LinkedStudent(STUDENT, ACCOUNT, "Ліна", CoreFixtures.GROUP_4KI1, "4КІ1", true, false));
+        flushCaches();
+        say(PHONE, "/grades");
+        assertThat(telegram.lastSentTo(PHONE).text()).isEqualTo(NOT_A_STUDENT);
+        say(PHONE, "/absences");
+        assertThat(telegram.lastSentTo(PHONE).text()).isEqualTo(NOT_A_STUDENT);
+        assertThat(bindings.studentBinding(PHONE)).isPresent();
+
+        // an admin corrected a mistaken claim: the account now belongs to another student; the old chat is unbound
+        core.linkStudent(new LinkedStudent(OTHER_STUDENT, ACCOUNT, "Тарас", CoreFixtures.GROUP_4KI1, "4КІ1", true,
+                true));
+        flushCaches();
+        say(PHONE, "📅 Сьогодні");
+        assertThat(telegram.lastSentTo(PHONE).text()).isEqualTo(NOT_A_STUDENT);
+        assertThat(bindings.studentBinding(PHONE)).isEmpty();
+        assertThat(telegram.sentTo(PHONE)).noneMatch(sent -> sent.text().contains("6 годин"));
     }
 
     private void edited(Instant at) {

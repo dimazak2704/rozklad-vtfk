@@ -41,6 +41,8 @@ export interface DrawerContentProps extends Omit<ComponentProps<typeof Vaul.Cont
   titleClassName?: string;
   /** Сховати кнопку «Закрити». За замовчуванням вона є завжди: свайп і Esc знає не кожен. */
   hideClose?: boolean;
+  /** Дії в рядку заголовка перед «Закрити» (наприклад «Прочитати все»): заголовок, дії й хрестик — один рядок. */
+  actions?: ReactNode;
 }
 
 /**
@@ -55,6 +57,7 @@ export function DrawerContent({
   side: requestedSide = 'bottom',
   titleClassName,
   hideClose = false,
+  actions,
   className,
   children,
   onOpenAutoFocus,
@@ -94,6 +97,7 @@ export function DrawerContent({
             <Vaul.Title className={cn('text-title font-semibold', titleClassName)}>{title}</Vaul.Title>
             {description ? <Vaul.Description className="text-ui text-secondary">{description}</Vaul.Description> : null}
           </div>
+          {actions ? <div className="-mt-1 flex shrink-0 items-center gap-1">{actions}</div> : null}
           {!hideClose ? (
             <Vaul.Close asChild>
               <IconButton label="Закрити" icon={<X aria-hidden="true" className="size-4" />} hideTooltip className="-me-2 -mt-1" />

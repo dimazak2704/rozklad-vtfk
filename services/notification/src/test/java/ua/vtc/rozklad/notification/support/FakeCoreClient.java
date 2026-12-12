@@ -232,7 +232,8 @@ public class FakeCoreClient implements CoreClient {
             return Optional.empty();
         }
         return Optional.of(digest(studentId, digest.accountId(), digest.groupCode(),
-                digest.items().stream().filter(item -> !item.changedAt().isBefore(since)).toList()));
+                // як справжній core: лише клітинки, записані строго після since
+                digest.items().stream().filter(item -> item.changedAt().isAfter(since)).toList()));
     }
 
     @Override

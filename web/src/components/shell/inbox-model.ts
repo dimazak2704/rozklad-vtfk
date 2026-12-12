@@ -88,8 +88,10 @@ export function groupInboxByDay(items: readonly InboxItemDto[], today: IsoDate):
 }
 
 /**
- * Які сповіщення нові з моменту першого показу списку. Перший знімок — «відомі» (без підсвічування), кожен
- * наступний додає до свіжих лише id, яких ще не бачили. Повертає новий стан або той самий об'єкт, якщо нічого не змінилося.
+ * Які сповіщення нові з моменту першого показу списку. Перший знімок — «відомі» (без підсвічування). Список іде
+ * «новіші спершу», тож свіжі — лише невідомі id перед першим уже відомим (прийшли згори). Невідомі id після нього —
+ * старіша сторінка («Показати старіші»): їх запам'ятовуємо, але не підсвічуємо. Повертає новий стан або той самий
+ * об'єкт, якщо нічого не змінилося.
  */
 export interface FreshState {
   known: ReadonlySet<string> | null;
@@ -104,8 +106,10 @@ export function nextFreshState(state: FreshState, ids: readonly string[] | undef
   const known = state.known;
   const unseen = ids.filter((id) => !known.has(id));
   if (unseen.length === 0) return state;
+  const firstKnown = ids.findIndex((id) => known.has(id));
+  const arrived = firstKnown < 0 ? unseen : ids.slice(0, firstKnown).filter((id) => !known.has(id));
   return {
     known: new Set([...known, ...unseen]),
-    fresh: new Set([...state.fresh, ...unseen]),
+    fresh: arrived.length === 0 ? state.fresh : new Set([...state.fresh, ...arrived]),
   };
 }

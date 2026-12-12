@@ -21,6 +21,8 @@ import ua.vtc.rozklad.notification.core.StudentNotifyDtos.BotLesson;
 import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentBotSummary;
 import ua.vtc.rozklad.notification.core.UpstreamRejectedException;
 import ua.vtc.rozklad.notification.core.UpstreamUnavailableException;
+import ua.vtc.rozklad.notification.preference.RoutedDeliveryCheck;
+import ua.vtc.rozklad.notification.shared.ChatIds;
 import ua.vtc.rozklad.notification.text.Plurals;
 import ua.vtc.rozklad.notification.text.UaDates;
 import ua.vtc.rozklad.notification.text.WebLinks;
@@ -28,7 +30,8 @@ import ua.vtc.rozklad.notification.text.WebLinks;
 /**
  * What the student's menu shows in his private chat (diploma S-03, lane 2-4a): today's pairs of his subgroup, the
  * semester summary per discipline, the semester's absences, where to change notifications. One person's data: only for a chat bound
- * to a student's account ({@code BindingType.STUDENT}); the student comes from that binding, never from the message.
+ * to a student's account ({@code BindingType.STUDENT}); the student comes from that binding, never from the message,
+ * and core must still link the binding's account to that student with the account on (as for routed pushes).
  * Deep links carry {@code ?from=tg}.
  */
 @Component
@@ -45,14 +48,16 @@ public class StudentBotViews {
     /** Lazy: the menu collects the items that use these views. */
     private final ObjectProvider<BotMenu> menu;
     private final WebLinks links;
+    private final RoutedDeliveryCheck students;
 
     StudentBotViews(ChatBindings bindings, CoreClient core, BotReplies replies,
-                    ObjectProvider<BotMenu> menu, WebLinks links) {
+                    ObjectProvider<BotMenu> menu, WebLinks links, RoutedDeliveryCheck students) {
         this.bindings = bindings;
         this.core = core;
         this.replies = replies;
         this.menu = menu;
         this.links = links;
+        this.students = students;
     }
 
     /** «Сьогодні» of a student: his subgroup's pairs, a published substitution marked. */
@@ -157,13 +162,18 @@ public class StudentBotViews {
     }
 
     private Optional<StudentBotSummary> summary(long chatId) {
-        Optional<UUID> student = studentOf(chatId);
-        if (student.isEmpty()) {
+        Optional<ChatBinding> binding = bindings.studentBinding(chatId);
+        if (binding.isEmpty()) {
             send(chatId, NOT_A_STUDENT);
             return Optional.empty();
         }
         try {
-            Optional<StudentBotSummary> summary = core.studentBotSummary(student.get());
+            if (!stillTheStudents(binding.get())) {
+                send(chatId, NOT_A_STUDENT);
+                return Optional.empty();
+            }
+            Optional<StudentBotSummary> summary = core.studentBotSummary(binding.get().getStudentId())
+                    .filter(found -> binding.get().getAccountId().equals(found.accountId()));
             if (summary.isEmpty()) {
                 send(chatId, NOT_A_STUDENT);
             }
@@ -173,6 +183,23 @@ public class StudentBotViews {
             send(chatId, UNAVAILABLE);
             return Optional.empty();
         }
+    }
+
+    /**
+     * Core still links the chat's account to its student and the account is on (the check of routed pushes). A chat
+     * left over from a corrected link loses its binding; a switched-off account only gets refused, so switching it
+     * back on restores the chat.
+     */
+    private boolean stillTheStudents(ChatBinding binding) {
+        Optional<String> refusal = students.studentChatRefusal(binding);
+        if (refusal.isEmpty()) {
+            return true;
+        }
+        if (RoutedDeliveryCheck.STUDENT_GONE.equals(refusal.get())) {
+            bindings.unlinkStudent(binding.getStudentId());
+        }
+        log.info("Student menu refused in chat {}: {}", ChatIds.mask(binding.getChatId()), refusal.get());
+        return false;
     }
 
     private Optional<UUID> studentOf(long chatId) {
