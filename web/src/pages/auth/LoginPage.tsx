@@ -1,12 +1,14 @@
 import { LogIn } from 'lucide-react';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router';
 import { isSilentRenewError, loginErrorText } from '@/auth/authErrors';
 import { isSafeReturnPath, postLoginPath } from '@/auth/postLogin';
 import { clearRejectedToken } from '@/auth/rejectedToken';
 import { useCurrentUser } from '@/auth/useCurrentUser';
+import { OpenInBrowser } from '@/components/auth/OpenInBrowser';
 import { BrandMark } from '@/components/shell/Wordmark';
 import { Button } from '@/components/ui/Button';
+import { cameFromTelegram, detectInAppBrowser } from '@/lib/inAppBrowser';
 import { AuthTransition } from './AuthTransition';
 import { useSlowTransition } from './useSlowTransition';
 
@@ -15,6 +17,9 @@ import { useSlowTransition } from './useSlowTransition';
  * на сторінку входу коледжу /auth/login, тож показує мить переходу: знак, рядок і кільце, без великої розмітки.
  * Якщо перехід затягнувся (понад 3 с) — пропонує спробувати ще раз; якщо сервер входу недоступний — пояснює.
  * Після повернення диспетчер потрапляє в /admin, викладач — у /me, або на сторінку, з якої прийшли.
+ *
+ * У вбудованому вікні Telegram, Instagram чи Facebook (або за посиланням бота з `?from=tg`) сторінка спершу
+ * пропонує відкрити себе в браузері (ROADMAP §5.6): Google там вхід не пускає. «Продовжити тут» веде на вхід як завжди.
  */
 export default function LoginPage() {
   const { status, roles, signIn, error } = useCurrentUser();
@@ -28,9 +33,13 @@ export default function LoginPage() {
   );
   const [attempt, setAttempt] = useState(0);
   const started = useRef(rejected ? 0 : -1);
+  const inApp = useMemo(() => detectInAppBrowser(), []);
+  const [stayHere, setStayHere] = useState(false);
+  // підказку показуємо до першої спроби входу; після відмови сервера важливіша причина відмови
+  const offerBrowser = !stayHere && !rejected && (inApp.kind !== null || cameFromTelegram(params.toString()));
 
   // поки сторінка входу не відкрилася, а помилки немає — чекаємо; затягнулося — пропонуємо ще раз
-  const slow = useSlowTransition(!failure && status !== 'authenticated', attempt);
+  const slow = useSlowTransition(!offerBrowser && !failure && status !== 'authenticated', attempt);
 
   const begin = useEffectEvent(() => {
     signIn(safeReturn).catch((cause: unknown) => setFailure(loginErrorText(cause)));
@@ -38,10 +47,10 @@ export default function LoginPage() {
 
   useEffect(() => {
     // один запуск на спробу (StrictMode у dev викликає ефект двічі)
-    if (status !== 'anonymous' || started.current === attempt) return;
+    if (status !== 'anonymous' || offerBrowser || started.current === attempt) return;
     started.current = attempt;
     begin();
-  }, [status, attempt]);
+  }, [status, attempt, offerBrowser]);
 
   if (status === 'authenticated') return <Navigate to={postLoginPath(roles, safeReturn)} replace />;
 
@@ -52,6 +61,10 @@ export default function LoginPage() {
     setFailure(null);
     setAttempt((value) => value + 1);
   };
+
+  if (offerBrowser && !problem) {
+    return <OpenInBrowser info={inApp} href={window.location.href} onContinue={() => setStayHere(true)} />;
+  }
 
   if (!problem) {
     return (

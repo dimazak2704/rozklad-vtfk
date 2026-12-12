@@ -6,6 +6,11 @@
  * ДЕМО-дані: 25 ЗГЕНЕРОВАНИХ студентів 4КІ1 (fixtures/students.ts). Один переведений з 4КІ2 з 05.10.2026, одна
  * в академвідпустці з 02.11.2026; типовий поділ — за абеткою навпіл, один студент перейшов з 2-ї підгрупи в 1-шу
  * з 12.10.2026. Номери наказів і заліковок вигадані.
+ *
+ * Доступ до кабінету (lane 1-3a, `StudentAccountService`): `/student-accounts` групи (стан і «Надати доступ групі»
+ * з dryRun), `POST|DELETE /admin/students/{id}/account`. Демо: у більшості студентів 4КІ1 є вигаданий e-mail
+ * `…@student.vtc.example`; двоє без e-mail, в одного — пошта працівника (домен коледжу `@vtc.vn.ua` мок вважає
+ * службовим, DEC-15); п'ятеро вже входили, двоє ще ні, одному доступ вимкнув адміністратор.
  */
 import { http, HttpResponse } from 'msw';
 import type {
@@ -35,6 +40,14 @@ import type {
   SubgroupAssignmentRequest,
   Uuid,
 } from '@/api/types';
+import type {
+  GroupAccountsDto,
+  GroupAccountStatesDto,
+  StudentAccountAction,
+  StudentAccountDto,
+  StudentAccountRowDto,
+  StudentAccountState,
+} from '@/api/contingent';
 import { addDays, compareIsoDates, formatNumericDate, isIsoDate, todayInKyiv } from '@/lib/date';
 import { ACTIVE_SEMESTER, disciplineRef, findDiscipline, findGroup, generatedStudents, groupNamed, groupRef, SEMESTERS } from '../fixtures';
 import { mockId } from '../ids';
@@ -57,6 +70,14 @@ interface StudentRecord {
   version: number;
 }
 
+/** Обліковий запис студента в сервісі входу (у моку — поруч із контингентом). */
+interface AccountRecord {
+  accountId: Uuid;
+  state: Exclude<StudentAccountState, 'NONE'>;
+  /** Хто вимкнув: адміністратора групове надання не перекриває, автоматичне (DEC-20) — вмикає знову. */
+  disabledBy: 'ADMIN' | 'LIFECYCLE' | null;
+}
+
 interface FundingRecord extends FundingDto {
   studentId: Uuid;
 }
@@ -66,6 +87,7 @@ interface ContingentState {
   memberships: Map<Uuid, MembershipDto & { studentId: Uuid }>;
   funding: FundingRecord[];
   subgroups: SubgroupAssignmentDto[];
+  accounts: Map<Uuid, AccountRecord>;
   /** Росте з кожною зміною контингенту: частина ETag журналу (§11.4). */
   stamp: number;
 }
@@ -77,6 +99,14 @@ export const DEMO_TRANSFER_FROM = '2026-10-05';
 export const DEMO_LEAVE_FROM = '2026-11-02';
 /** Перехід студента з 2-ї підгрупи в 1-шу. */
 export const DEMO_SUBGROUP_MOVE_FROM = '2026-10-12';
+/** Індекси згенерованих студентів 4КІ1 без e-mail і з поштою працівника (доступ їм не надати). */
+const DEMO_NO_EMAIL: readonly number[] = [10, 17];
+const DEMO_STAFF_EMAIL_INDEX = 13;
+/** Домен коледжу: пошта з ним — службова (DEC-15), студентові доступ за нею не дають. */
+const STAFF_EMAIL_DOMAIN = '@vtc.vn.ua';
+
+/** Id запису студента, як у core: той самий для повторних спроб і двох адміністраторів одночасно. */
+const studentAccountId = (studentId: Uuid): Uuid => mockId('student-account', studentId);
 
 const UK = new Intl.Collator('uk');
 const NAME_MAX = 100;
@@ -119,14 +149,14 @@ function seed(): ContingentState {
       firstName: person.firstName,
       middleName: person.middleName,
       recordBookNo: `КІ-23-${String(index + 1).padStart(3, '0')}`,
-      email: null,
+      email: DEMO_NO_EMAIL.includes(index) ? null : index === DEMO_STAFF_EMAIL_INDEX ? 'nepyivoda@vtc.vn.ua' : `ki23-${String(index + 1).padStart(3, '0')}@student.vtc.example`,
       needsReview: false,
       note: null,
       createdAt: '2026-08-28T09:00:00Z',
       version: 0,
     }),
   );
-  const state: ContingentState = { students: new Map(), memberships: new Map(), funding: [], subgroups: [], stamp: 0 };
+  const state: ContingentState = { students: new Map(), memberships: new Map(), funding: [], subgroups: [], accounts: new Map(), stamp: 0 };
   const sorted = [...people].sort(compareStudents);
   const transferred = people[24] as StudentRecord;
   const onLeave = sorted.filter((s) => s !== transferred)[7] as StudentRecord;
@@ -157,6 +187,11 @@ function seed(): ContingentState {
         endOrderRef: leave ? '№ 240-к від 30.10.2026' : null,
       });
     }
+  });
+  // доступ: перші п'ятеро вже входили, двоє ще ні, одному вимкнув адміністратор
+  people.slice(0, 8).forEach((student, index) => {
+    const accountState = index < 5 ? 'SIGNED_IN' : index < 7 ? 'GRANTED' : 'DISABLED';
+    state.accounts.set(student.id, { accountId: studentAccountId(student.id), state: accountState, disabledBy: accountState === 'DISABLED' ? 'ADMIN' : null });
   });
   // типовий поділ: перша половина списку — 1 підгрупа, друга — 2
   const half = Math.ceil(sorted.length / 2);
@@ -844,6 +879,103 @@ function bulkImport(body: BulkStudentsRequest, dryRun: boolean): BulkStudentsRes
   };
 }
 
+// ───────────────────────── Доступ до кабінету ─────────────────────────
+
+const ACCOUNT_ACTIONS: readonly StudentAccountAction[] = [
+  'CREATE',
+  'LINK',
+  'ENABLE',
+  'KEEP',
+  'KEEP_DISABLED',
+  'DISABLE',
+  'NO_EMAIL',
+  'STAFF_EMAIL',
+  'EMAIL_IN_USE',
+  'FAILED',
+];
+
+const isStaffEmail = (email: string) => email.toLowerCase().endsWith(STAFF_EMAIL_DOMAIN);
+const accountStateOf = (studentId: Uuid): StudentAccountState => state().accounts.get(studentId)?.state ?? 'NONE';
+
+/** Що групове надання зробить зі студентом (як `StudentAccountService.plan`). */
+function planAccount(student: StudentRecord): StudentAccountAction {
+  const account = state().accounts.get(student.id);
+  if (account?.state === 'DISABLED') return account.disabledBy === 'ADMIN' ? 'KEEP_DISABLED' : 'ENABLE';
+  if (account) return 'KEEP';
+  if (!student.email) return 'NO_EMAIL';
+  if (isStaffEmail(student.email)) return 'STAFF_EMAIL';
+  return 'CREATE';
+}
+
+function applyAccount(student: StudentRecord, action: StudentAccountAction): void {
+  if (action === 'CREATE') state().accounts.set(student.id, { accountId: studentAccountId(student.id), state: 'GRANTED', disabledBy: null });
+  if (action === 'ENABLE') {
+    const account = state().accounts.get(student.id) as AccountRecord;
+    state().accounts.set(student.id, { ...account, state: 'GRANTED', disabledBy: null });
+  }
+}
+
+function groupRoster(groupId: Uuid): StudentRecord[] {
+  return groupMembers(groupId, today(), today()).map(({ student }) => student);
+}
+
+function grantGroup(group: GroupDto, dryRun: boolean): GroupAccountsDto {
+  const counts = Object.fromEntries(ACCOUNT_ACTIONS.map((a) => [a, 0])) as Record<StudentAccountAction, number>;
+  const students = groupRoster(group.id).map((student): StudentAccountRowDto => {
+    const action = planAccount(student);
+    if (!dryRun) applyAccount(student, action);
+    counts[action] += 1;
+    return {
+      studentId: student.id,
+      lastName: student.lastName,
+      firstName: student.firstName,
+      middleName: student.middleName,
+      email: student.email,
+      accountId: state().accounts.get(student.id)?.accountId ?? null,
+      accountState: accountStateOf(student.id),
+      action,
+    };
+  });
+  return { groupId: group.id, groupCode: group.code, dryRun, counts, students };
+}
+
+function accountDto(student: StudentRecord, action: StudentAccountAction): StudentAccountDto {
+  return {
+    studentId: student.id,
+    accountId: state().accounts.get(student.id)?.accountId ?? null,
+    accountState: accountStateOf(student.id),
+    action,
+    version: student.version,
+  };
+}
+
+/** `POST /admin/students/{id}/account`: створити, увімкнути (і вимкнений адміністратором) або лишити. */
+function grantStudent(student: StudentRecord): StudentAccountDto {
+  if (studentStatus(student.id) !== 'STUDYING') {
+    throw rule('STUDENT_NOT_STUDYING', `${studentShortName(student)} зараз не навчається: доступ дають лише тим, хто в групі.`);
+  }
+  const account = state().accounts.get(student.id);
+  if (account && account.state !== 'DISABLED') return accountDto(student, 'KEEP');
+  if (account) {
+    state().accounts.set(student.id, { ...account, state: 'GRANTED', disabledBy: null });
+    return accountDto(student, 'ENABLE');
+  }
+  if (!student.email) throw rule('STUDENT_EMAIL_REQUIRED', `У картці ${studentShortName(student)} немає e-mail: студент входить через Google з цією поштою.`);
+  if (isStaffEmail(student.email)) {
+    throw problem({ status: 409, slug: 'conflict', code: 'ACCOUNT_IS_STAFF', detail: `${student.email} — пошта працівника коледжу. Вкажіть пошту студента.` });
+  }
+  applyAccount(student, 'CREATE');
+  state().students.set(student.id, { ...student, version: student.version + 1 });
+  return accountDto(getStudent(student.id), 'CREATE');
+}
+
+/** `DELETE /admin/students/{id}/account`: вимкнути, привʼязку лишити; без запису — `NONE`. */
+function disableStudent(student: StudentRecord): StudentAccountDto {
+  const account = state().accounts.get(student.id);
+  if (account) state().accounts.set(student.id, { ...account, state: 'DISABLED', disabledBy: 'ADMIN' });
+  return accountDto(student, 'DISABLE');
+}
+
 // ───────────────────────── Обробники ─────────────────────────
 
 const SORTS: Readonly<Record<string, (a: StudentRecord, b: StudentRecord) => number>> = {
@@ -919,6 +1051,7 @@ export const handlers = [
     for (const [id, m] of s.memberships) if (m.studentId === student.id) s.memberships.delete(id);
     s.funding = s.funding.filter((f) => f.studentId !== student.id);
     s.subgroups = s.subgroups.filter((r) => r.studentId !== student.id);
+    s.accounts.delete(student.id);
     touch();
     return new HttpResponse(null, { status: 204 });
   }),
@@ -983,6 +1116,31 @@ export const handlers = [
     if (body.funding) setFunding(student.id, body.funding, body.enrolledOn);
     return HttpResponse.json(toDetail(student), { status: 201, headers: { Location: `/api/admin/students/${student.id}` } });
   }),
+
+  http.get(apiPath('/admin/groups/:id/student-accounts'), ({ params }) => {
+    const group = requireGroup(String(params.id));
+    const body: GroupAccountStatesDto = {
+      groupId: group.id,
+      groupCode: group.code,
+      students: groupRoster(group.id).map((student) => ({
+        studentId: student.id,
+        accountId: state().accounts.get(student.id)?.accountId ?? null,
+        accountState: accountStateOf(student.id),
+      })),
+    };
+    return HttpResponse.json(body);
+  }),
+
+  http.post(apiPath('/admin/groups/:id/student-accounts'), ({ params, request }) => {
+    const group = requireGroup(String(params.id));
+    // як у core: без параметра — лише план
+    const dryRun = new URL(request.url).searchParams.get('dryRun') !== 'false';
+    return HttpResponse.json(grantGroup(group, dryRun));
+  }),
+
+  http.post(apiPath('/admin/students/:id/account'), ({ params }) => HttpResponse.json(grantStudent(getStudent(String(params.id))))),
+
+  http.delete(apiPath('/admin/students/:id/account'), ({ params }) => HttpResponse.json(disableStudent(getStudent(String(params.id))))),
 
   http.get(apiPath('/admin/groups/:id/student-subgroups'), ({ params, request }) => {
     const group = requireGroup(String(params.id));

@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LoginPage from './LoginPage';
 
 const signIn = vi.hoisted(() => vi.fn<(returnTo?: string) => Promise<void>>());
@@ -11,9 +11,9 @@ vi.mock('@/auth/useCurrentUser', () => ({
   useCurrentUser: () => ({ status: 'anonymous', roles: [], error: auth.error, signIn }),
 }));
 
-function renderLogin() {
+function renderLogin(entry = '/login?returnTo=%2Fadmin') {
   render(
-    <MemoryRouter initialEntries={['/login?returnTo=%2Fadmin']}>
+    <MemoryRouter initialEntries={[entry]}>
       <LoginPage />
     </MemoryRouter>,
   );
@@ -74,6 +74,78 @@ describe('LoginPage', () => {
       expect(signIn).toHaveBeenLastCalledWith('/admin');
       // нова спроба знову дає повні 3 с, тож підказка ховається
       expect(screen.queryByText('Сторінка входу відкривається довше, ніж зазвичай.')).toBeNull();
+    });
+  });
+
+  describe('вбудоване вікно Telegram (ROADMAP §5.6)', () => {
+    const TELEGRAM_ANDROID =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 7; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36 Telegram-Android/11.5.3';
+    const IPHONE_SAFARI =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
+
+    beforeEach(() => {
+      auth.error = null;
+      signIn.mockReset();
+      signIn.mockReturnValue(new Promise(() => undefined));
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      delete (window as { TelegramWebviewProxy?: unknown }).TelegramWebviewProxy;
+    });
+
+    it('Android: не веде на вхід одразу, а пропонує браузер intent-посиланням; «Продовжити тут» — звичайний вхід', async () => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(TELEGRAM_ANDROID);
+      renderLogin();
+      expect(await screen.findByRole('heading', { name: 'Відкрийте в браузері' })).toBeInTheDocument();
+      expect(screen.getByText(/Telegram відкрив сторінку у своєму вікні/)).toBeInTheDocument();
+      const open = screen.getByRole('link', { name: 'Відкрити в браузері' });
+      expect(open.getAttribute('href')).toMatch(/^intent:\/\/.+#Intent;scheme=https?;end$/);
+      expect(signIn).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Продовжити тут' }));
+      await vi.waitFor(() => expect(signIn).toHaveBeenCalledWith('/admin'));
+      expect(screen.getByRole('status')).toHaveTextContent('Відкриваємо сторінку входу…');
+    });
+
+    it('iPhone з мостом TelegramWebviewProxy: копіює посилання без позначки бота й підказує Safari', async () => {
+      const user = userEvent.setup();
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_SAFARI);
+      (window as { TelegramWebviewProxy?: unknown }).TelegramWebviewProxy = { postEvent: () => undefined };
+      const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+      renderLogin('/login?from=tg');
+      await user.click(await screen.findByRole('button', { name: 'Скопіювати посилання' }));
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(writeText.mock.calls[0]?.[0]).not.toContain('from=tg');
+      expect(await screen.findByRole('button', { name: 'Посилання скопійовано' })).toBeInTheDocument();
+      expect(screen.getByText(/вставте посилання в адресний рядок/)).toBeInTheDocument();
+      expect(signIn).not.toHaveBeenCalled();
+    });
+
+    it('буфер обміну заборонений — поле з посиланням для ручного копіювання', async () => {
+      const user = userEvent.setup();
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_SAFARI);
+      (window as { TelegramWebviewProxy?: unknown }).TelegramWebviewProxy = {};
+      vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new DOMException('denied', 'NotAllowedError'));
+      renderLogin();
+      await user.click(await screen.findByRole('button', { name: 'Скопіювати посилання' }));
+      expect(await screen.findByRole('textbox', { name: 'Скопіюйте посилання вручну' })).toHaveValue(window.location.href);
+    });
+
+    it('лише ?from=tg у звичайному вікні: головна дія — «Увійти», підказка про браузер поруч', async () => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_SAFARI);
+      renderLogin(`/login?returnTo=${encodeURIComponent('/s?from=tg')}`);
+      expect(await screen.findByRole('heading', { name: 'Вхід до розкладу' })).toBeInTheDocument();
+      expect(screen.getByText(/Якщо сторінка відкрилася всередині Telegram/)).toBeInTheDocument();
+      expect(signIn).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole('button', { name: 'Увійти' }));
+      await vi.waitFor(() => expect(signIn).toHaveBeenCalledWith('/s?from=tg'));
+    });
+
+    it('після відмови сервера (rejected=1) пояснює відмову, а не показує підказку', async () => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(TELEGRAM_ANDROID);
+      renderLogin('/login?rejected=1');
+      expect(await screen.findByRole('heading', { name: 'Сторінка входу не відкрилася' })).toBeInTheDocument();
+      expect(screen.queryByText('Відкрийте в браузері')).toBeNull();
     });
   });
 });

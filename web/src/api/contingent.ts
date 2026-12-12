@@ -165,3 +165,131 @@ export function useAssignStudentSubgroups(groupId: Uuid, semesterId: Uuid) {
     },
   });
 }
+
+// ───────────────────────── Доступ студентів до кабінету (S-01, core lane 1-3a) ─────────────────────────
+
+/**
+ * Стан облікового запису студента: `NONE` — немає, `GRANTED` — створено, студент ще не входив, `SIGNED_IN` —
+ * уже входив, `DISABLED` — вимкнено (адміністратором або через 30 днів після виходу з групи, DEC-20).
+ */
+export type StudentAccountState = 'NONE' | 'GRANTED' | 'SIGNED_IN' | 'DISABLED';
+
+/**
+ * Що надання доступу робить (план) чи зробило зі студентом: `CREATE` — новий запис за e-mail з контингенту,
+ * `LINK` — привʼязати наявний студентський запис з цим e-mail, `ENABLE` — увімкнути вимкнений автоматично,
+ * `KEEP` — уже має робочий доступ, `KEEP_DISABLED` — вимкнений адміністратором (групове надання його не вмикає),
+ * `DISABLE` — вимкнено (`DELETE`), `NO_EMAIL`, `STAFF_EMAIL` (e-mail працівника, DEC-15), `EMAIL_IN_USE`
+ * (e-mail іншого облікового запису), `FAILED` — сервіс входу відмовив (`problem` — його код).
+ */
+export type StudentAccountAction =
+  | 'CREATE'
+  | 'LINK'
+  | 'ENABLE'
+  | 'KEEP'
+  | 'KEEP_DISABLED'
+  | 'DISABLE'
+  | 'NO_EMAIL'
+  | 'STAFF_EMAIL'
+  | 'EMAIL_IN_USE'
+  | 'FAILED';
+
+export interface StudentAccountStateDto {
+  studentId: Uuid;
+  accountId: Uuid | null;
+  accountState: StudentAccountState;
+}
+
+/** `GET /admin/groups/{groupId}/student-accounts`: стан доступу кожного зі списку групи на сьогодні. */
+export interface GroupAccountStatesDto {
+  groupId: Uuid;
+  groupCode: string;
+  students: StudentAccountStateDto[];
+}
+
+export interface StudentAccountRowDto extends StudentAccountStateDto {
+  lastName: string;
+  firstName: string;
+  middleName: string | null;
+  email: string | null;
+  action: StudentAccountAction;
+  /** Код відмови сервісу входу, лише для `FAILED`. */
+  problem?: string;
+}
+
+/** `POST /admin/groups/{groupId}/student-accounts?dryRun=`: план (dryRun) чи результат «Надати доступ групі». */
+export interface GroupAccountsDto {
+  groupId: Uuid;
+  groupCode: string;
+  dryRun: boolean;
+  /** Кожна дія, нулі теж. */
+  counts: Record<StudentAccountAction, number>;
+  students: StudentAccountRowDto[];
+}
+
+/** `POST|DELETE /admin/students/{id}/account`. */
+export interface StudentAccountDto {
+  studentId: Uuid;
+  accountId: Uuid | null;
+  accountState: StudentAccountState;
+  action: StudentAccountAction;
+  /** Версія рядка студента після зміни. */
+  version: number;
+}
+
+/** Ключі доступу — під `qk.contingent.all`, тож будь-яка зміна контингенту оновлює й їх. */
+export const contingentAccountKeys = {
+  all: [...qk.contingent.all, 'accounts'] as const,
+  group: (groupId: Uuid) => [...qk.contingent.all, 'accounts', 'group', groupId] as const,
+  plan: (groupId: Uuid) => [...qk.contingent.all, 'accounts', 'plan', groupId] as const,
+};
+
+/** Стан доступу списку групи. Сервіс входу недоступний — 503: сторінка показує список без стану. */
+export function useGroupAccountStates(groupId: Uuid | null | undefined) {
+  return useQuery({
+    queryKey: contingentAccountKeys.group(groupId ?? ''),
+    queryFn: ({ signal }) => api.get<GroupAccountStatesDto>(`/admin/groups/${groupId}/student-accounts`, undefined, { signal }),
+    enabled: Boolean(groupId),
+    retry: false,
+  });
+}
+
+/**
+ * План «Надати доступ групі» (dryRun, нічого не змінює). Не кешується між відкриттями шторки: кожне відкриття
+ * показує свіжий план.
+ */
+export function useGroupAccountsPlan(groupId: Uuid, enabled = true) {
+  return useQuery({
+    queryKey: contingentAccountKeys.plan(groupId),
+    queryFn: ({ signal }) => api.post<GroupAccountsDto>(`/admin/groups/${groupId}/student-accounts`, undefined, { query: { dryRun: true }, signal }),
+    enabled,
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+  });
+}
+
+function onAccountsChanged(queryClient: QueryClient): void {
+  // стани доступу й картки (привʼязка змінює версію рядка студента)
+  void queryClient.invalidateQueries({ queryKey: qk.contingent.all });
+}
+
+/** Надати доступ групі по-справжньому. Конфлікт одного студента групу не зупиняє: він приходить рядком. */
+export function useGrantGroupAccounts(groupId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<GroupAccountsDto>(`/admin/groups/${groupId}/student-accounts`, undefined, { query: { dryRun: false } }),
+    onSuccess: () => onAccountsChanged(queryClient),
+    // 409 ACCOUNT_LINKED_ELSEWHERE відкочує все: план більше не правдивий
+    onError: () => void queryClient.invalidateQueries({ queryKey: contingentAccountKeys.all }),
+  });
+}
+
+/** Надати (створити, привʼязати чи знову увімкнути) або вимкнути доступ одному студентові. */
+export function useStudentAccount(studentId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (grant: boolean) =>
+      grant ? api.post<StudentAccountDto>(`/admin/students/${studentId}/account`) : api.delete<StudentAccountDto>(`/admin/students/${studentId}/account`),
+    onSuccess: () => onAccountsChanged(queryClient),
+  });
+}

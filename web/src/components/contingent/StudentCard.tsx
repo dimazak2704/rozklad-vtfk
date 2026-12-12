@@ -1,13 +1,15 @@
-import { ArrowLeftRight, Pencil, Plus, Trash } from 'lucide-react';
+import { ArrowLeftRight, KeyRound, Pencil, Plus, Trash } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { useDeleteStudent, useSetFunding, useDeleteFunding, useStudent } from '@/api/contingent';
+import { useDeleteStudent, useSetFunding, useDeleteFunding, useGroupAccountStates, useStudent, useStudentAccount } from '@/api/contingent';
 import { qk } from '@/api/queryKeys';
-import type { FundingDto, StudentDetailDto, StudentStatus, SubgroupAssignmentDto, Uuid } from '@/api/types';
+import type { FundingDto, StudentDetailDto, StudentDto, StudentStatus, SubgroupAssignmentDto, Uuid } from '@/api/types';
 import { DeleteDialog } from '@/components/catalog/DeleteDialog';
 import { EmptyValue } from '@/components/catalog/FormParts';
 import { Button, Drawer, DrawerContent, ErrorState, IconButton, MoreMenu, notify, SkeletonText, StatusText, type StatusKind } from '@/components/ui';
 import { formatNumericDate } from '@/lib/date';
+import { confirm } from '@/stores/confirm';
 import { track } from '@/lib/undo/actions';
+import { ACCOUNT_STATE, ACCOUNT_STATE_HINT } from './account-labels';
 import { FundingDialog } from './FundingDialog';
 import { FUNDING_LABEL, actionsFor, membershipEnd, membershipStart, newestFirst, STATUS_LABEL } from './labels';
 import { MembershipDialog } from './MembershipDialog';
@@ -106,8 +108,8 @@ function StudentCardBody({ detail, onDeleted }: { detail: StudentDetailDto; onDe
             {student.funding ? ` · ${FUNDING_LABEL[student.funding].toLocaleLowerCase('uk')}` : ''}
           </span>
         </span>
-        <span className="flex items-center gap-1">
-          <Button size="sm" variant="secondary" iconStart={<Pencil aria-hidden="true" className="size-4" />} onClick={() => setDialog('edit')}>
+        <span className="flex w-full items-center gap-1 sm:w-auto">
+          <Button size="sm" variant="secondary" className="flex-1 sm:flex-none" iconStart={<Pencil aria-hidden="true" className="size-4" />} onClick={() => setDialog('edit')}>
             Редагувати
           </Button>
           <MoreMenu
@@ -117,12 +119,15 @@ function StudentCardBody({ detail, onDeleted }: { detail: StudentDetailDto; onDe
         </span>
       </div>
 
-      <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-1.5">
+      {/* на телефоні підпис над значенням: довгий e-mail не тисне колонку до кількох літер */}
+      <dl className="grid grid-cols-1 gap-x-3 gap-y-0.5 sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-y-1.5 [&>div>dd]:mb-1.5 sm:[&>div>dd]:mb-0">
         <Fact term="№ залікової">{student.recordBookNo ?? <EmptyValue />}</Fact>
         <Fact term="E-mail">{student.email ?? <EmptyValue />}</Fact>
         {student.note ? <Fact term="Примітка">{student.note}</Fact> : null}
         {student.needsReview ? <Fact term="Позначка">Дані треба перевірити</Fact> : null}
       </dl>
+
+      <AccessSection student={student} onEdit={() => setDialog('edit')} />
 
       <CardSection
         title="Навчання"
@@ -206,6 +211,72 @@ function StudentCardBody({ detail, onDeleted }: { detail: StudentDetailDto; onDe
         successMessage={(name) => `Видалено студента ${name}`}
       />
     </>
+  );
+}
+
+/**
+ * Доступ до кабінету студента (S-01). Стан читається зі списку групи (той самий запит, що й колонка «Доступ»);
+ * студент поза групою — стану не видно, але дати чи вимкнути доступ можна, сервер відповість новим станом.
+ */
+function AccessSection({ student, onEdit }: { student: StudentDto; onEdit: () => void }) {
+  const states = useGroupAccountStates(student.group?.id);
+  const change = useStudentAccount(student.id);
+  const fromGroup = states.data?.students.find((row) => row.studentId === student.id)?.accountState;
+  // відповідь на щойно зроблену зміну правдивіша за список, який ще оновлюється
+  const state = change.data?.accountState ?? fromGroup;
+  const active = state === 'GRANTED' || state === 'SIGNED_IN';
+
+  const grant = () =>
+    change.mutate(true, {
+      onSuccess: (result) => notify.success(result.action === 'LINK' ? `${student.shortName}: привʼязано наявний запис` : `${student.shortName}: доступ надано`),
+      onError: (error) => notify.error(error, 'Не вдалося надати доступ'),
+    });
+  const disable = () =>
+    void confirm({
+      title: 'Вимкнути доступ до кабінету?',
+      objectName: student.fullName,
+      description: 'Студент вийде з усіх пристроїв і не зможе увійти, доки ви не ввімкнете доступ знову. Оцінки й історія лишаються.',
+      confirmLabel: 'Вимкнути доступ',
+      tone: 'danger',
+      onConfirm: () => change.mutateAsync(false).then(() => notify.success(`${student.shortName}: доступ вимкнено`)),
+    });
+
+  return (
+    <CardSection
+      title="Доступ до кабінету"
+      action={
+        active ? (
+          <Button size="sm" variant="ghost" onClick={disable} disabled={change.isPending}>
+            Вимкнути
+          </Button>
+        ) : student.email ? (
+          <Button size="sm" variant="ghost" iconStart={<KeyRound aria-hidden="true" className="size-4" />} onClick={grant} loading={change.isPending}>
+            {state === 'DISABLED' ? 'Увімкнути' : 'Надати доступ'}
+          </Button>
+        ) : null
+      }
+    >
+      {state ? (
+        <div className="flex flex-col gap-1">
+          <StatusText kind={ACCOUNT_STATE[state].kind}>{ACCOUNT_STATE[state].label}</StatusText>
+          <p className="text-ui text-secondary">{ACCOUNT_STATE_HINT[state]}</p>
+        </div>
+      ) : states.isPending && student.group ? (
+        <SkeletonText lines={2} />
+      ) : states.isError ? (
+        <p className="text-ui text-secondary">Стан доступу зараз не дізнатися: сервіс входу не відповідає.</p>
+      ) : !student.group ? (
+        <p className="text-ui text-secondary">Студент зараз не в групі. Доступ вимикається сам через 30 днів після виходу з групи.</p>
+      ) : null}
+      {!student.email && !active ? (
+        <p className="text-ui text-secondary">
+          Щоб надати доступ, потрібен e-mail студента.{' '}
+          <Button size="sm" variant="link" onClick={onEdit}>
+            Додати e-mail
+          </Button>
+        </p>
+      ) : null}
+    </CardSection>
   );
 }
 

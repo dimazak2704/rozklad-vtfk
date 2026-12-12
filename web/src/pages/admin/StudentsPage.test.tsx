@@ -187,3 +187,102 @@ describe('підгрупи групи', () => {
     expect(screen.queryByText(/змінено/)).not.toBeInTheDocument();
   });
 });
+
+describe('доступ студентів до кабінету (S-01)', () => {
+  it('колонка «Доступ» і підсумок реченням; «Надати доступ групі» — план, потім запуск', { timeout: 20_000 }, async () => {
+    const user = userEvent.setup();
+    renderPage(`/admin/students?group=${group.id}`);
+    const table = await screen.findByRole('table', { name: 'Студенти 4КІ1' });
+    expect(await within(table).findByRole('columnheader', { name: 'Доступ' })).toBeInTheDocument();
+    expect(await screen.findByText('Доступ до кабінету мають 7 з 24, уже входили 5, вимкнено 1.')).toBeInTheDocument();
+    expect(within(table).getAllByText('Користується')).toHaveLength(5);
+    expect(within(table).getAllByText('Без доступу')).toHaveLength(16);
+
+    await user.click(screen.getByRole('button', { name: 'Надати доступ групі' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Доступ до кабінету: 4КІ1' });
+    expect(await within(dialog).findByText(/Доступ отримають 13\sстудентів\. Уже мали — 7\. Без доступу лишаться 3\sстуденти: дані треба виправити\./)).toBeInTheDocument();
+    // спершу ті, кому потрібна дія людини
+    const attention = within(dialog).getByRole('region', { name: 'Потрібна ваша увага' });
+    expect(within(attention).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(attention).getByText(/пошта працівника/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('region', { name: 'Отримають доступ' })).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Надати доступ: 13' }));
+    expect(await within(dialog).findByText(/Готово: доступ отримали 13\sстудентів/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('region', { name: 'Отримали доступ' })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Готово' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await screen.findByText('Доступ до кабінету мають 20 з 24, уже входили 5, вимкнено 1.')).toBeInTheDocument();
+    expect(within(table).getAllByText('Доступ надано')).toHaveLength(15);
+  });
+
+  it('з плану — у картку студента без e-mail; там «Додати e-mail»', { timeout: 20_000 }, async () => {
+    const user = userEvent.setup();
+    renderPage(`/admin/students?group=${group.id}`);
+    await user.click(await screen.findByRole('button', { name: 'Надати доступ групі' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Доступ до кабінету: 4КІ1' });
+    const attention = await within(dialog).findByRole('region', { name: 'Потрібна ваша увага' });
+    const noEmail = within(attention).getAllByRole('listitem').find((item) => item.textContent?.includes('Немає e-mail'))!;
+    await user.click(within(noEmail).getByRole('button', { name: /^Картка:/ }));
+    const card = await screen.findByRole('dialog', { name: /.+/ });
+    const access = await within(card).findByRole('region', { name: 'Доступ до кабінету' });
+    expect(within(access).getByText('Без доступу')).toBeInTheDocument();
+    expect(within(access).getByRole('button', { name: 'Додати e-mail' })).toBeInTheDocument();
+    expect(within(access).queryByRole('button', { name: 'Надати доступ' })).toBeNull();
+  });
+
+  it('конфлікт під час запуску (409): нічого не збережено, план перепитано', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(apiPath('/admin/groups/:id/student-accounts'), ({ request }) =>
+        new URL(request.url).searchParams.get('dryRun') === 'false'
+          ? HttpResponse.json(
+              { status: 409, code: 'ACCOUNT_LINKED_ELSEWHERE', detail: 'Обліковий запис щойно привʼязали до іншого студента.' },
+              { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+            )
+          : undefined,
+      ),
+    );
+    renderPage(`/admin/students?group=${group.id}`);
+    await user.click(await screen.findByRole('button', { name: 'Надати доступ групі' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Доступ до кабінету: 4КІ1' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Надати доступ: 13' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Нічого не збережено; ось оновлений план.');
+    expect(within(dialog).getByRole('button', { name: 'Надати доступ: 13' })).toBeInTheDocument();
+  });
+
+  it('сервіс входу недоступний (503): список є, стан — ні, з повтором; план пояснює', async () => {
+    const user = userEvent.setup();
+    const unavailable = () =>
+      HttpResponse.json({ status: 503, detail: 'Сервіс входу недоступний.' }, { status: 503, headers: { 'Content-Type': 'application/problem+json' } });
+    server.use(http.get(apiPath('/admin/groups/:id/student-accounts'), unavailable), http.post(apiPath('/admin/groups/:id/student-accounts'), unavailable));
+    renderPage(`/admin/students?group=${group.id}`);
+    const table = await screen.findByRole('table', { name: 'Студенти 4КІ1' });
+    await waitFor(() => expect(within(table).getAllByRole('rowheader')).toHaveLength(24));
+    expect(await screen.findByText('Стан доступу зараз не дізнатися: сервіс входу не відповідає.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Спробувати ще раз' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Надати доступ групі' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Доступ до кабінету: 4КІ1' });
+    expect(await within(dialog).findByText(/Сервіс входу зараз недоступний/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Надати доступ' })).toBeDisabled();
+  });
+
+  it('картка: вимкнути доступ — з підтвердженням; потім «Увімкнути»', { timeout: 20_000 }, async () => {
+    const user = userEvent.setup();
+    const states = await api.get<{ students: Array<{ studentId: string; accountState: string }> }>(`/admin/groups/${group.id}/student-accounts`);
+    const signedIn = states.students.find((s) => s.accountState === 'SIGNED_IN')!;
+    const detail = await api.get<StudentDetailDto>(`/admin/students/${signedIn.studentId}`);
+    renderPage(`/admin/students?group=${group.id}&student=${signedIn.studentId}`);
+    const card = await screen.findByRole('dialog', { name: detail.student.fullName });
+    const access = await within(card).findByRole('region', { name: 'Доступ до кабінету' });
+    expect(await within(access).findByText('Користується')).toBeInTheDocument();
+
+    await user.click(within(access).getByRole('button', { name: 'Вимкнути' }));
+    const confirmDialog = await screen.findByRole('alertdialog', { name: 'Вимкнути доступ до кабінету?' });
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Вимкнути доступ' }));
+    expect(await within(access).findByText('Вимкнено')).toBeInTheDocument();
+    await user.click(within(access).getByRole('button', { name: 'Увімкнути' }));
+    expect(await within(access).findByText('Доступ надано')).toBeInTheDocument();
+  });
+});
