@@ -21,6 +21,7 @@ import ua.vtc.rozklad.auth.account.Account;
 import ua.vtc.rozklad.auth.account.AccountRepository;
 import ua.vtc.rozklad.auth.config.AuthServerProperties;
 import ua.vtc.rozklad.auth.session.GoogleSignInMark;
+import ua.vtc.rozklad.auth.session.SignInSessions;
 import ua.vtc.rozklad.auth.session.SessionAttributes;
 
 /**
@@ -39,10 +40,12 @@ public class LoginOutcomeHandlers {
     private final LoginDevices devices;
     private final Clock clock;
     private final String defaultTarget;
+    private final SignInSessions sessions;
 
     public LoginOutcomeHandlers(AccountRepository accounts, LoginAttempts attempts, LoginDevices devices, Clock clock,
-            AuthServerProperties properties) {
+            AuthServerProperties properties, SignInSessions sessions) {
         this.accounts = accounts;
+        this.sessions = sessions;
         this.attempts = attempts;
         this.devices = devices;
         this.clock = clock;
@@ -67,6 +70,8 @@ public class LoginOutcomeHandlers {
                 request.getSession().setAttribute(SessionAttributes.AUTHENTICATED_AT, now.toEpochMilli());
                 // останній вхід цієї сесії — паролем: попередній вхід через Google більше нічого не доводить
                 GoogleSignInMark.clear(request.getSession(false));
+                // опис сесії для «Активні сеанси» (після зміни id сесії під час входу)
+                sessions.started(request, accountId, SignInSessions.Method.PASSWORD);
                 log.info("password sign-in succeeded for account {}", accountId);
                 super.onAuthenticationSuccess(request, response, authentication);
             }

@@ -23,9 +23,12 @@ public class AccountQueries {
                    a.password_hash IS NOT NULL AS has_password, a.last_login_at, a.created_at, a.updated_at,
                    (SELECT coalesce(array_agg(r.role ORDER BY r.role), '{}') FROM account_role r
                      WHERE r.account_id = a.id) AS roles,
-                   f.email_at_link AS google_email, f.linked_at AS google_linked_at
+                   f.email_at_link AS google_email, f.linked_at AS google_linked_at,
+                   CASE WHEN av.image IS NOT NULL THEN av.version END AS avatar_version,
+                   coalesce(av.hidden, false) AS avatar_hidden
               FROM account a
               LEFT JOIN federated_identity f ON f.account_id = a.id AND f.provider = 'google'
+              LEFT JOIN account_avatar av ON av.account_id = a.id
             """;
 
     /** {@code :role} held and {@code :excludeRole} not held; a {@code null} parameter does not filter. */
@@ -119,7 +122,9 @@ public class AccountQueries {
                 new AccountDto.Google(linkedAt != null, rs.getString("google_email"), linkedAt),
                 instant(rs, "last_login_at"),
                 instant(rs, "created_at"),
-                instant(rs, "updated_at"));
+                instant(rs, "updated_at"),
+                rs.getObject("avatar_version", Long.class),
+                rs.getBoolean("avatar_hidden"));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

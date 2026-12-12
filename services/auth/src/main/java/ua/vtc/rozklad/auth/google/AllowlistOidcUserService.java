@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import ua.vtc.rozklad.auth.account.Account;
+import ua.vtc.rozklad.auth.avatar.AvatarService;
 import ua.vtc.rozklad.auth.claim.ClaimProperties;
 import ua.vtc.rozklad.auth.claim.ClaimSession;
 import ua.vtc.rozklad.auth.login.ClientAddress;
@@ -41,16 +42,18 @@ public class AllowlistOidcUserService implements OAuth2UserService<OidcUserReque
     private final LoginAttempts attempts;
     private final Clock clock;
     private final ClaimProperties claims;
+    private final AvatarService avatars;
 
     @Autowired
     public AllowlistOidcUserService(GoogleAllowlist allowlist, LoginAttempts attempts, Clock clock,
-            ClaimProperties claims) {
-        this(new OidcUserService(), allowlist, attempts, clock, claims);
+            ClaimProperties claims, AvatarService avatars) {
+        this(new OidcUserService(), allowlist, attempts, clock, claims, avatars);
     }
 
     AllowlistOidcUserService(OAuth2UserService<OidcUserRequest, OidcUser> delegate, GoogleAllowlist allowlist,
-            LoginAttempts attempts, Clock clock, ClaimProperties claims) {
+            LoginAttempts attempts, Clock clock, ClaimProperties claims, AvatarService avatars) {
         this.delegate = delegate;
+        this.avatars = avatars;
         this.allowlist = allowlist;
         this.attempts = attempts;
         this.clock = clock;
@@ -73,6 +76,8 @@ public class AllowlistOidcUserService implements OAuth2UserService<OidcUserReque
         }
         Account account = decision.account();
         log.info("google sign-in accepted for account {}", account.id());
+        // фото з claim picture (лише з хоста фото Google, без жодних облікових даних); збій не заважає входу
+        avatars.refreshFromGoogle(account.id(), identity.picture());
         List<SimpleGrantedAuthority> authorities = account.roles().stream().sorted()
                 .map(role -> new SimpleGrantedAuthority("ROLE_" + role)).toList();
         return new GoogleAccountUser(account.id(), authorities, google.getIdToken(), google.getUserInfo());
