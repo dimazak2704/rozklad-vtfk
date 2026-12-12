@@ -97,6 +97,8 @@ describe('картка студента', () => {
     await userEvent.click(screen.getAllByRole('button', { name: 'Додати нотатку' }).at(-1) as HTMLElement);
     const notes = await screen.findByRole('list', { name: 'Нотатки куратора' }, WAIT);
     expect(await within(notes).findByText('Демо-дані: домовились про консультацію', {}, WAIT)).toBeInTheDocument();
+    // щойно додана нотатка не позначена «змінено», хоч core і повертає час зміни, рівний створенню
+    expect(within(notes).queryByText(/змінено/)).toBeNull();
   });
 
   it('зміна нотатки, яку вже змінив хтось інший, — пояснення 409 у формі', SLOW, async () => {

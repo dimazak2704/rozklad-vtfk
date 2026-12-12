@@ -209,7 +209,7 @@ function seedNotes(): NoteRecord[] {
   const note = (index: number, body: string, createdAt: string): NoteRecord[] => {
     const member = members[index];
     if (!member) return [];
-    return [{ id: mockId('curator-note', `${member.student.id}/${createdAt}`), groupId: group.id, studentId: member.student.id, body, createdBy: CURATOR_NAME, createdAt, updatedBy: null, updatedAt: null, version: 0 }];
+    return [{ id: mockId('curator-note', `${member.student.id}/${createdAt}`), groupId: group.id, studentId: member.student.id, body, createdBy: CURATOR_NAME, createdAt, updatedBy: CURATOR_NAME, updatedAt: createdAt, version: 0 }];
   };
   return [
     ...note(2, 'Демо-дані: поговорив з батьками 12.11, обіцяли довідку з лікарні.', '2026-11-12T13:40:00Z'),
@@ -433,8 +433,9 @@ export const handlers = [
       body: (body.body as string).trim(),
       createdBy: DEV_ROLES.includes('ADMIN') && !DEV_ROLES.includes('TEACHER') ? meFor(DEV_ROLES).username : CURATOR_NAME,
       createdAt: now,
-      updatedBy: null,
-      updatedAt: null,
+      // як у core: новий запис уже має «змінив» і «коли» — ті самі, що й створення, версія 0
+      updatedBy: DEV_ROLES.includes('ADMIN') && !DEV_ROLES.includes('TEACHER') ? meFor(DEV_ROLES).username : CURATOR_NAME,
+      updatedAt: now,
       version: 0,
     };
     noteStore.set([...noteStore.get(), note]);

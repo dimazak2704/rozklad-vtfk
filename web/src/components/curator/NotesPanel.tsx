@@ -112,7 +112,8 @@ export function NotesPanel({ groupId, studentId, notes, inputRef }: { groupId: U
                     <p className="text-ui whitespace-pre-line text-pretty break-words text-primary">{note.body}</p>
                     <p className="text-caption text-muted">
                       {[note.createdBy, formatInstant(note.createdAt)].filter(Boolean).join(', ')}
-                      {note.updatedAt ? ` · змінено ${formatInstant(note.updatedAt)}` : ''}
+                      {/* новий запис уже має час зміни, рівний створенню: «змінено» — лише після правки (версія > 0) */}
+                      {note.version > 0 && note.updatedAt ? ` · змінено ${formatInstant(note.updatedAt)}` : ''}
                     </p>
                   </div>
                   {note.mine ? (
