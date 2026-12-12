@@ -35,7 +35,7 @@ export function MarkPickerSheet({ open, onOpenChange, studentName, current, mark
     return (
       <li key={code ?? 'present'}>
         <button type="button" className={ROW} aria-current={selected ? 'true' : undefined} onClick={() => pick(code)}>
-          <span aria-hidden="true" className={cn('figures w-8 shrink-0 text-center text-heading font-semibold', tone)}>
+          <span aria-hidden="true" className={cn('figures w-10 shrink-0 text-center text-heading font-semibold', tone)}>
             {glyph}
           </span>
           <span className="min-w-0 flex-1 text-ui font-[550] text-primary">{meaning}</span>
@@ -46,7 +46,8 @@ export function MarkPickerSheet({ open, onOpenChange, studentName, current, mark
   };
   return (
     <Drawer open={open} onOpenChange={onOpenChange} direction="right">
-      <DrawerContent side="right" title={studentName} description="Оберіть позначку для цієї пари">
+      {/* after:hidden — смуга vaul на 200 % праворуч від бічної шторки (для перетягування) давала б горизонтальну прокрутку самої шторки */}
+      <DrawerContent side="right" title={studentName} description="Оберіть позначку для цієї пари" className="after:hidden!">
         <ul className="flex flex-col gap-0.5" aria-label="Позначки">
           {item(null, '—', 'Присутній', 'text-muted')}
           {options.map((mark) => item(mark.code, mark.code, mark.meaning, MARK_TONE[mark.colorToken ?? 'neutral']))}

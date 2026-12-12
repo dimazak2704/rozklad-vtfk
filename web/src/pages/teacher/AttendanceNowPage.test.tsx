@@ -64,7 +64,7 @@ async function openPage(route = '/me/journal/now') {
 }
 
 // hidden: поки відкрита шторка, Radix ховає решту сторінки від читачів екрана
-const rowsOf = (list: HTMLElement) => within(list).getAllByRole('button', { name: /^\d+\. /, hidden: true });
+const rowsOf = (list: HTMLElement) => within(list).getAllByRole('button', { name: /^\d+ /, hidden: true });
 /** Озвучувана область нижньої панелі зі значком синхронізації. */
 const status = () => document.querySelector('[data-sync-state]')?.closest<HTMLElement>('[aria-live]') ?? document.body;
 

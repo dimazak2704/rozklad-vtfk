@@ -45,6 +45,7 @@ function Row({ row, marks, onTap, onPick }: { row: RollCallRow } & Omit<RollCall
     }, LONG_PRESS_MS);
   };
 
+  const subgroup = student.subgroupNumber !== null && student.subgroupNumber > 0 ? student.subgroupNumber : null;
   const status = [stateWord(row, marks), row.pending ? 'ще не збережено' : null, row.issue ? 'потребує рішення' : null].filter(Boolean).join(', ');
 
   return (
@@ -52,7 +53,6 @@ function Row({ row, marks, onTap, onPick }: { row: RollCallRow } & Omit<RollCall
       <button
         type="button"
         disabled={!row.writable}
-        aria-label={`${student.number}. ${student.student.fullName}: ${status}`}
         className={cn(
           'flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-control px-2 text-start outline-none select-none [-webkit-touch-callout:none]',
           'transition-colors duration-150 hover-fine:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus',
@@ -78,18 +78,20 @@ function Row({ row, marks, onTap, onPick }: { row: RollCallRow } & Omit<RollCall
           onTap(row);
         }}
       >
-        <span aria-hidden="true" className="figures w-5 shrink-0 text-end text-caption text-muted">
-          {student.number}
-        </span>
-        <span aria-hidden="true" className="flex min-w-0 flex-1 flex-col">
+        {/* назва кнопки — те, що видно (номер, імʼя, підгрупа, значок), і стан словами для читача екрана */}
+        <span className="figures w-5 shrink-0 text-end text-caption text-muted">{student.number}</span>{' '}
+        <span className="flex min-w-0 flex-1 flex-col">
           <span className={cn('truncate text-cell', row.markCode === null ? 'text-primary' : 'text-secondary', !row.writable && 'text-disabled')}>
             {name}
           </span>
-          {student.subgroupNumber !== null && student.subgroupNumber > 0 ? (
-            <span className="text-caption text-muted">підгрупа {student.subgroupNumber}</span>
+          {subgroup ? (
+            <>
+              {' '}
+              <span className="text-caption text-muted">підгрупа {subgroup}</span>
+            </>
           ) : null}
-        </span>
-        <span aria-hidden="true" className="relative grid size-11 shrink-0 place-items-center">
+        </span>{' '}
+        <span className="relative grid size-11 shrink-0 place-items-center">
           {row.markCode !== null ? (
             <span
               key={row.markCode}
@@ -99,11 +101,12 @@ function Row({ row, marks, onTap, onPick }: { row: RollCallRow } & Omit<RollCall
             </span>
           ) : null}
           {row.issue ? (
-            <CircleAlert className="absolute -top-0.5 -right-0.5 size-4 rounded-full bg-canvas text-danger" />
+            <CircleAlert aria-hidden="true" className="absolute -top-0.5 -right-0.5 size-4 rounded-full bg-canvas text-danger" />
           ) : row.pending ? (
-            <span className="absolute top-0.5 right-0.5 size-2.5 rounded-full border-2 border-canvas bg-[var(--fill-change)]" />
+            <span aria-hidden="true" className="absolute top-0.5 right-0.5 size-2.5 rounded-full border-2 border-canvas bg-[var(--fill-change)]" />
           ) : null}
         </span>
+        <span className="sr-only">: {status}</span>
       </button>
       {row.writable ? (
         <IconButton
