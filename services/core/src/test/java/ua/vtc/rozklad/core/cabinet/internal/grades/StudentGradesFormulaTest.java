@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import ua.vtc.rozklad.core.calendar.SemesterInfo;
 import ua.vtc.rozklad.core.journal.ColumnKind;
 import ua.vtc.rozklad.core.journal.ControlPeriodStatus;
 import ua.vtc.rozklad.core.journal.StudentAbsence;
@@ -48,8 +47,8 @@ class StudentGradesFormulaTest {
 
     @Test
     void asOfIsTodayClampedIntoTheSemester() {
-        SemesterInfo semester = new SemesterInfo(UUID.randomUUID(), "I семестр", 1, "2026/2027",
-                LocalDate.of(2026, 9, 1), LocalDate.of(2026, 12, 30), null, null, 17, null, true);
+        GradesDtos.SemesterDto semester = new GradesDtos.SemesterDto(UUID.randomUUID(), "I семестр",
+                LocalDate.of(2026, 9, 1), LocalDate.of(2026, 12, 30), true);
 
         assertThat(StudentGradesService.asOf(semester, LocalDate.of(2026, 8, 20))).isEqualTo(semester.startsOn());
         assertThat(StudentGradesService.asOf(semester, DAY)).isEqualTo(DAY);

@@ -12,8 +12,6 @@ import java.util.TreeMap;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ua.vtc.rozklad.core.calendar.CalendarQueries;
-import ua.vtc.rozklad.core.calendar.SemesterInfo;
 import ua.vtc.rozklad.core.cabinet.internal.grades.GradesDtos.AbsenceDto;
 import ua.vtc.rozklad.core.cabinet.internal.grades.GradesDtos.AbsencesDto;
 import ua.vtc.rozklad.core.cabinet.internal.grades.GradesDtos.DisciplineAbsencesDto;
@@ -46,16 +44,16 @@ public class StudentAbsencesService {
     private final CurrentStudent currentStudent;
     private final StudentJournalQueries journal;
     private final CuratorQueries curator;
-    private final CalendarQueries calendar;
+    private final CabinetSemesters semesters;
     private final CatalogQueries catalog;
     private final Clock clock;
 
     StudentAbsencesService(CurrentStudent currentStudent, StudentJournalQueries journal, CuratorQueries curator,
-                           CalendarQueries calendar, CatalogQueries catalog, Clock clock) {
+                           CabinetSemesters semesters, CatalogQueries catalog, Clock clock) {
         this.currentStudent = currentStudent;
         this.journal = journal;
         this.curator = curator;
-        this.calendar = calendar;
+        this.semesters = semesters;
         this.catalog = catalog;
         this.clock = clock;
     }
@@ -69,16 +67,16 @@ public class StudentAbsencesService {
      */
     public AbsencesDto absences(UUID semesterId) {
         UUID studentId = currentStudent.requireStudentId();
-        SemesterInfo semester = StudentGradesService.semester(calendar, semesterId);
+        SemesterDto semester = semesters.resolve(semesterId);
         LocalDate today = StudentGradesService.today(clock);
         LocalDate asOf = StudentGradesService.asOf(semester, today);
         if (today.isBefore(semester.startsOn())) {
-            return new AbsencesDto(SemesterDto.of(semester), asOf, new HoursDto(0, 0, 0, 0), List.of(), List.of(),
+            return new AbsencesDto(semester, asOf, new HoursDto(0, 0, 0, 0), List.of(), List.of(),
                     List.of(), List.of());
         }
         StudentAttendance attendance = journal.studentAttendance(studentId, semester.startsOn(), asOf);
         if (attendance.absences().isEmpty()) {
-            return new AbsencesDto(SemesterDto.of(semester), asOf, new HoursDto(0, 0, 0, 0), List.of(), List.of(),
+            return new AbsencesDto(semester, asOf, new HoursDto(0, 0, 0, 0), List.of(), List.of(),
                     List.of(), List.of());
         }
         List<ExcuseRange> excuses = attendance.groupIds().isEmpty() ? List.of()
@@ -112,7 +110,7 @@ public class StudentAbsencesService {
         List<ExcuseDto> excuseRows = excuses.stream()
                 .sorted(Comparator.comparing(ExcuseRange::from))
                 .map(range -> new ExcuseDto(range.from(), range.to(), range.reason())).toList();
-        return new AbsencesDto(SemesterDto.of(semester), asOf, total.dto(), List.copyOf(disciplineRows),
+        return new AbsencesDto(semester, asOf, total.dto(), List.copyOf(disciplineRows),
                 List.copyOf(monthRows), List.copyOf(items), excuseRows);
     }
 

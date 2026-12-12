@@ -6,7 +6,6 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import ua.vtc.rozklad.contracts.LessonKind;
-import ua.vtc.rozklad.core.calendar.SemesterInfo;
 import ua.vtc.rozklad.core.catalog.DisciplineRef;
 import ua.vtc.rozklad.core.catalog.GroupRef;
 import ua.vtc.rozklad.core.curator.ExcuseReason;
@@ -31,11 +30,6 @@ public final class GradesDtos {
 
     /** The semester a read covers. */
     public record SemesterDto(UUID id, String name, LocalDate startsOn, LocalDate endsOn, boolean active) {
-
-        static SemesterDto of(SemesterInfo semester) {
-            return new SemesterDto(semester.id(), semester.name(), semester.startsOn(), semester.endsOn(),
-                    semester.active());
-        }
     }
 
     /** A discipline: its id, short and full name and colour token ({@code null} when unset). */

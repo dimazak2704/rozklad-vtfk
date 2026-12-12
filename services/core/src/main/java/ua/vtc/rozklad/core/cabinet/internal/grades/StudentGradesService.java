@@ -13,8 +13,6 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ua.vtc.rozklad.core.calendar.CalendarQueries;
-import ua.vtc.rozklad.core.calendar.SemesterInfo;
 import ua.vtc.rozklad.core.cabinet.internal.grades.GradesDtos.BreakdownDto;
 import ua.vtc.rozklad.core.cabinet.internal.grades.GradesDtos.ColumnDto;
 import ua.vtc.rozklad.core.cabinet.internal.grades.GradesDtos.ControlPeriodDto;
@@ -57,15 +55,15 @@ public class StudentGradesService {
 
     private final CurrentStudent currentStudent;
     private final StudentJournalQueries journal;
-    private final CalendarQueries calendar;
+    private final CabinetSemesters semesters;
     private final CatalogQueries catalog;
     private final Clock clock;
 
-    StudentGradesService(CurrentStudent currentStudent, StudentJournalQueries journal, CalendarQueries calendar,
+    StudentGradesService(CurrentStudent currentStudent, StudentJournalQueries journal, CabinetSemesters semesters,
                          CatalogQueries catalog, Clock clock) {
         this.currentStudent = currentStudent;
         this.journal = journal;
-        this.calendar = calendar;
+        this.semesters = semesters;
         this.catalog = catalog;
         this.clock = clock;
     }
@@ -79,7 +77,7 @@ public class StudentGradesService {
      */
     public GradesDto grades(UUID semesterId) {
         UUID studentId = currentStudent.requireStudentId();
-        SemesterInfo semester = semester(calendar, semesterId);
+        SemesterDto semester = semesters.resolve(semesterId);
         List<StudentGradebook> books = journal.studentGradebooks(studentId, semester.id());
         Map<UUID, DisciplineRef> disciplines = books.isEmpty() ? Map.of()
                 : catalog.disciplineRefs(books.stream().map(book -> book.gradebook().disciplineId()).distinct()
@@ -99,7 +97,7 @@ public class StudentGradesService {
         items.sort(Comparator.comparing((DisciplineGradesDto item) -> item.discipline().name(), UkrainianOrder.NATURAL)
                 .thenComparing(DisciplineGradesDto::memberFrom)
                 .thenComparing(DisciplineGradesDto::gradebookId));
-        return new GradesDto(SemesterDto.of(semester), asOf(semester, today(clock)), List.copyOf(items));
+        return new GradesDto(semester, asOf(semester, today(clock)), List.copyOf(items));
     }
 
     /**
@@ -150,16 +148,8 @@ public class StudentGradesService {
                 explanation.countedValue(), breakdown);
     }
 
-    /** The semester asked for, otherwise the active one. */
-    static SemesterInfo semester(CalendarQueries calendar, UUID semesterId) {
-        if (semesterId != null) {
-            return calendar.semester(semesterId).orElseThrow(CabinetProblems::semesterNotFound);
-        }
-        return calendar.activeSemester().orElseThrow(CabinetProblems::noSemester);
-    }
-
     /** Today clamped into the semester. */
-    static LocalDate asOf(SemesterInfo semester, LocalDate today) {
+    static LocalDate asOf(SemesterDto semester, LocalDate today) {
         if (today.isBefore(semester.startsOn())) {
             return semester.startsOn();
         }
