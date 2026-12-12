@@ -1,10 +1,11 @@
 import { CircleExclamationPoint } from 'lucide-react';
-import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { cancelClaim, displayClaimCode, goneState, normaliseClaimCode, startClaim, type ClaimStartDto } from '@/api/claims';
 import { isApiError } from '@/api/errors';
 import { STUDENT_HOME } from '@/auth/postLogin';
 import { useCurrentUser } from '@/auth/useCurrentUser';
+import { OpenInBrowser } from '@/components/auth/OpenInBrowser';
 import { takeFragmentCode } from '@/components/claims/claim-fragment';
 import { GoogleG } from '@/components/claims/GoogleG';
 import { BrandMark } from '@/components/shell/Wordmark';
@@ -12,6 +13,7 @@ import { Button } from '@/components/ui/Button';
 import { Field } from '@/components/ui/Field';
 import { Input } from '@/components/ui/Input';
 import { formatInstant } from '@/lib/date';
+import { detectInAppBrowser } from '@/lib/inAppBrowser';
 
 type Step =
   | { kind: 'enter'; error?: string; note?: string }
@@ -60,7 +62,13 @@ export default function ClaimPage() {
   const [fromLink] = useState(() => takeFragmentCode());
   const { status, user } = useCurrentUser();
   const [value, setValue] = useState(() => (fromLink ? displayClaimCode(fromLink) : ''));
-  const [step, setStep] = useState<Step>(() => (normaliseClaimCode(fromLink) ? { kind: 'checking' } : { kind: 'enter' }));
+  const inApp = useMemo(() => detectInAppBrowser(), []);
+  const [stayHere, setStayHere] = useState(false);
+  // вбудоване вікно Telegram чи Instagram: Google звідти не пускає, тож спершу пропонуємо браузер (ROADMAP §5.6)
+  const offerBrowser = inApp.kind !== null && !stayHere;
+  const [step, setStep] = useState<Step>(() =>
+    normaliseClaimCode(fromLink) && inApp.kind === null ? { kind: 'checking' } : { kind: 'enter' },
+  );
   const started = useRef(false);
 
   const check = async (code: string) => {
@@ -79,11 +87,11 @@ export default function ClaimPage() {
   });
 
   useEffect(() => {
-    // один запит на відкриття (StrictMode у dev викликає ефект двічі)
-    if (started.current) return;
+    // один запит на відкриття (StrictMode у dev викликає ефект двічі); у вбудованому вікні — лише після «Продовжити тут»
+    if (started.current || offerBrowser) return;
     started.current = true;
     checkFromLink();
-  }, []);
+  }, [offerBrowser]);
 
   const checkNewLink = useEffectEvent(() => {
     const raw = takeFragmentCode();
@@ -114,6 +122,14 @@ export default function ClaimPage() {
         </Link>
       </Frame>
     );
+  }
+
+  if (offerBrowser) {
+    // код уже прибрано з адреси: у посиланні для браузера він знову у фрагменті, який не йде на сервер. Android-intent
+    // фрагмент не переносить — тоді студент набере код з листка вручну
+    const code = normaliseClaimCode(fromLink);
+    const href = `${window.location.origin}/claim${code ? `#${code}` : ''}`;
+    return <OpenInBrowser info={inApp} href={href} onContinue={() => setStayHere(true)} title="Вхід за кодом" />;
   }
 
   if (step.kind === 'confirm' || step.kind === 'leaving') {

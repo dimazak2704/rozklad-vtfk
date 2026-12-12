@@ -1,12 +1,14 @@
 import { ArrowLeftRight, KeyRound, Pencil, Plus, Trash } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import { useClaimStatus } from '@/api/claims';
 import { useDeleteStudent, useSetFunding, useDeleteFunding, useGroupAccountStates, useStudent, useStudentAccount } from '@/api/contingent';
 import { qk } from '@/api/queryKeys';
 import type { FundingDto, StudentDetailDto, StudentDto, StudentStatus, SubgroupAssignmentDto, Uuid } from '@/api/types';
 import { DeleteDialog } from '@/components/catalog/DeleteDialog';
 import { EmptyValue } from '@/components/catalog/FormParts';
-import { Button, Drawer, DrawerContent, ErrorState, IconButton, MoreMenu, notify, SkeletonText, StatusText, type StatusKind } from '@/components/ui';
-import { formatNumericDate } from '@/lib/date';
+import { Button, buttonClass, Drawer, DrawerContent, ErrorState, IconButton, MoreMenu, notify, SkeletonText, StatusText, type StatusKind } from '@/components/ui';
+import { formatInstant, formatNumericDate } from '@/lib/date';
 import { confirm } from '@/stores/confirm';
 import { track } from '@/lib/undo/actions';
 import { ACCOUNT_STATE, ACCOUNT_STATE_HINT } from './account-labels';
@@ -225,6 +227,10 @@ function AccessSection({ student, onEdit }: { student: StudentDto; onEdit: () =>
   // відповідь на щойно зроблену зміну правдивіша за список, який ще оновлюється
   const state = change.data?.accountState ?? fromGroup;
   const active = state === 'GRANTED' || state === 'SIGNED_IN';
+  // код доступу (1-3b) — для студента групи, який ще не входив; запис у сервісі входу з'являється лише після входу
+  const canClaim = Boolean(student.group) && state !== undefined && state !== 'SIGNED_IN' && state !== 'DISABLED';
+  const claim = useClaimStatus(student.id, { enabled: canClaim });
+  const openClaim = state === 'NONE' && claim.data?.claim?.state === 'OPEN' ? claim.data.claim : null;
 
   const grant = () =>
     change.mutate(true, {
@@ -256,7 +262,12 @@ function AccessSection({ student, onEdit }: { student: StudentDto; onEdit: () =>
         ) : null
       }
     >
-      {state ? (
+      {openClaim ? (
+        <div className="flex flex-col gap-1">
+          <StatusText kind="pending">Очікує входу за кодом</StatusText>
+          <p className="text-ui text-secondary">Код дійсний до {formatInstant(openClaim.expiresAt)}. Обліковий запис зʼявиться, щойно студент увійде за ним.</p>
+        </div>
+      ) : state ? (
         <div className="flex flex-col gap-1">
           <StatusText kind={ACCOUNT_STATE[state].kind}>{ACCOUNT_STATE[state].label}</StatusText>
           <p className="text-ui text-secondary">{ACCOUNT_STATE_HINT[state]}</p>
@@ -275,6 +286,13 @@ function AccessSection({ student, onEdit }: { student: StudentDto; onEdit: () =>
             Додати e-mail
           </Button>
         </p>
+      ) : null}
+      {canClaim ? (
+        <div>
+          <Link to={`/admin/students/${student.id}/claim`} className={buttonClass({ variant: 'ghost', size: 'sm' })}>
+            Код доступу
+          </Link>
+        </div>
       ) : null}
     </CardSection>
   );

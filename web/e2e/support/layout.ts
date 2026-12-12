@@ -137,7 +137,10 @@ export async function scrollToBottom(page: Page, timeout = 5_000): Promise<void>
           const doc = document.documentElement;
           window.scrollTo({ top: doc.scrollHeight, behavior: 'instant' });
           await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-          return Math.ceil(window.scrollY + window.innerHeight) >= doc.scrollHeight - 1;
+          const height = doc.scrollHeight;
+          // virtualised lists measure their last rows a moment later (ResizeObserver): the end must hold still
+          await new Promise<void>((resolve) => setTimeout(resolve, 150));
+          return doc.scrollHeight === height && Math.ceil(window.scrollY + window.innerHeight) >= doc.scrollHeight - 1;
         }),
       { message: 'the page did not stay scrolled to its end', timeout, intervals: [0, 100, 250, 500] },
     )

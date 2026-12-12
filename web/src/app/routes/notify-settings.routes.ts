@@ -11,11 +11,11 @@ export const rank = 55;
 export const routes: readonly AppRoute[] = [
   {
     id: 's-notifications',
-    // «‹ Назад» веде на «Сьогодні»: профіль (s-profile) додає інший лейн цієї хвилі
-    parent: 's-today',
+    // «‹ Назад» веде в профіль: звідти студент приходить сюди («Що надсилати»)
+    parent: 's-profile',
     path: '/s/notifications',
     title: 'Сповіщення',
-    description: 'Що надсилати мені про оцінки, заміни й борги: у застосунок і в Telegram, одразу чи раз на день.',
+    description: 'Що надсилати мені про оцінки, заміни й борги, куди й коли: одразу чи раз на день.',
     layout: 'student',
     roles: STUDENT_ROLES,
     page: () => import('@/pages/student/StudentNotificationsPage'),

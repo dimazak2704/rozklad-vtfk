@@ -46,10 +46,10 @@ export const routes: readonly AppRoute[] = [
     parent: 'me',
     path: '/me/notifications',
     title: 'Сповіщення',
-    description: 'Які листи про мої заміни приходять на корпоративну пошту; адреса й тестовий лист.',
+    description: 'Які сповіщення й куди надсилати, тихі години; адреса пошти й тестовий лист.',
     layout: 'teacher',
     roles: TEACHER_ROLES,
     page: () => import('@/pages/teacher/MyNotificationsPage'),
-    nav: { label: 'Сповіщення', icon: Bell, order: 4, tab: 'more', header: true, keywords: ['пошта', 'e-mail', 'листи'] },
+    nav: { label: 'Сповіщення', icon: Bell, order: 4, tab: 'more', header: true, keywords: ['пошта', 'e-mail', 'листи', 'telegram', 'тихі години'] },
   },
 ];

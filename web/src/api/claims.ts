@@ -148,8 +148,9 @@ export function goneState(error: ApiError): ClaimState | null {
   return claimStates.get(error) ?? null;
 }
 
-export function useClaimStatus(studentId: Uuid) {
+export function useClaimStatus(studentId: Uuid, { enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
+    enabled,
     queryKey: claimsKeys.status(studentId),
     queryFn: ({ signal }) => api.get<ClaimStatusDto>(`/admin/students/${studentId}/claim-code`, undefined, { signal }),
     // стан коду міняє студент на іншому пристрої: щоразу свіжий

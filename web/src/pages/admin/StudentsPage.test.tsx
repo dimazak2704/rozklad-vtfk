@@ -229,6 +229,20 @@ describe('доступ студентів до кабінету (S-01)', () => {
     expect(within(access).getByText('Без доступу')).toBeInTheDocument();
     expect(within(access).getByRole('button', { name: 'Додати e-mail' })).toBeInTheDocument();
     expect(within(access).queryByRole('button', { name: 'Надати доступ' })).toBeNull();
+    // без e-mail чи Google-пошти студент входить за кодом з листка (1-3b)
+    expect(within(access).getByRole('link', { name: 'Код доступу' })).toHaveAttribute('href', expect.stringMatching(/^\/admin\/students\/.+\/claim$/));
+  });
+
+  it('картка: виданий код — «Очікує входу за кодом» замість «Без доступу»', { timeout: 20_000 }, async () => {
+    const states = await api.get<{ students: Array<{ studentId: string; accountState: string }> }>(`/admin/groups/${group.id}/student-accounts`);
+    const none = states.students.find((s) => s.accountState === 'NONE')!;
+    await api.post(`/admin/students/${none.studentId}/claim-code`);
+    const detail = await api.get<StudentDetailDto>(`/admin/students/${none.studentId}`);
+    renderPage(`/admin/students?group=${group.id}&student=${none.studentId}`);
+    const card = await screen.findByRole('dialog', { name: detail.student.fullName });
+    const access = await within(card).findByRole('region', { name: 'Доступ до кабінету' });
+    expect(await within(access).findByText('Очікує входу за кодом')).toBeInTheDocument();
+    expect(within(access).queryByText('Без доступу')).toBeNull();
   });
 
   it('конфлікт під час запуску (409): нічого не збережено, план перепитано', async () => {
@@ -277,6 +291,8 @@ describe('доступ студентів до кабінету (S-01)', () => {
     const card = await screen.findByRole('dialog', { name: detail.student.fullName });
     const access = await within(card).findByRole('region', { name: 'Доступ до кабінету' });
     expect(await within(access).findByText('Користується')).toBeInTheDocument();
+    // уже входив — код доступу не потрібен
+    expect(within(access).queryByRole('link', { name: 'Код доступу' })).toBeNull();
 
     await user.click(within(access).getByRole('button', { name: 'Вимкнути' }));
     const confirmDialog = await screen.findByRole('alertdialog', { name: 'Вимкнути доступ до кабінету?' });

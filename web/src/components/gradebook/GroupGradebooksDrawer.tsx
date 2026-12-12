@@ -31,13 +31,10 @@ export function GroupGradebooksDrawer({ open, onOpenChange, group, semesterId, c
     // шторку відкривають з меню «⋯» (чи шторки дій на телефоні), і фокус лишався на кнопці меню за шторкою:
     // autoFocus переносить його всередину, на «Закрити», як у діалогах; одна Esc закриває шторку
     <Drawer direction="right" autoFocus open={open} onOpenChange={onOpenChange}>
-      {/* md:after:hidden — фон-продовження vaul (::after на 200 % ширини праворуч, для пружини свайпу) на планшеті й десктопі не потрібен:
-          праворуч від шторки край екрана, а шар робив шторку ширшою за себе (перевірка переповнення, lane 1-1b) */}
       <DrawerContent
         side="right"
         title={`Журнали групи ${group.code}`}
         description="Чужі журнали відкриваються лише для перегляду."
-        className="md:after:hidden"
       >
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-4">
           {query.isError ? (

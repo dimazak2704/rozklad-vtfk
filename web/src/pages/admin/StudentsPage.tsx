@@ -1,4 +1,4 @@
-import { ClipboardPaste, KeyRound, Plus, Search } from 'lucide-react';
+import { ClipboardPaste, FileUp, KeyRound, Plus, Search } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { activeSemesterOf, useSemesters } from '@/api/calendar';
@@ -60,6 +60,8 @@ export default function StudentsPage() {
 
   const openNew = () => setCreating(true);
   const openPaste = () => void navigate(groupId ? `/admin/students/paste?group=${groupId}` : '/admin/students/paste');
+  // файл .xlsx/.xls/.csv з будь-якою шапкою (1-6b): та сама сторінка імпорту, вкладка «Файл»
+  const openImport = () => void navigate(groupId ? `/admin/students/import?group=${groupId}` : '/admin/students/import');
   useHotkeys([
     { keys: 'n', handler: openNew, description: 'Новий студент', group: 'Студенти', enabled: !creating && studentId === null },
     { keys: '/', handler: () => searchRef.current?.focus(), description: 'Пошук студента', group: 'Студенти' },
@@ -67,6 +69,7 @@ export default function StudentsPage() {
   useRegisterCommands([
     { id: 'new-student', label: 'Додати студента', group: 'Студенти', icon: Plus, shortcut: 'n', perform: openNew },
     { id: 'paste-students', label: 'Вставити список групи з таблиці', group: 'Студенти', icon: ClipboardPaste, perform: openPaste },
+    { id: 'import-students', label: 'Завантажити список групи файлом', group: 'Студенти', icon: FileUp, perform: openImport },
   ]);
 
   const openStudent = (id: string | null) => table.set({ student: id, page: table.page > 0 ? table.page : null });
@@ -83,7 +86,10 @@ export default function StudentsPage() {
             </Button>
           </Tooltip>
         }
-        more={[{ label: 'Вставити список з таблиці', icon: <ClipboardPaste aria-hidden="true" className="size-4" />, onSelect: openPaste }]}
+        more={[
+          { label: 'Завантажити файл', icon: <FileUp aria-hidden="true" className="size-4" />, onSelect: openImport },
+          { label: 'Вставити список з таблиці', icon: <ClipboardPaste aria-hidden="true" className="size-4" />, onSelect: openPaste },
+        ]}
       />
 
       <div className="flex flex-wrap items-end gap-3">

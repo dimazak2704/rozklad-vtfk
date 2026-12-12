@@ -39,6 +39,34 @@ describe('Вхід за кодом (/claim)', () => {
     expect(signIn).toHaveBeenCalledWith('/s');
   });
 
+  it('iPhone у Telegram: спершу «Відкрийте в браузері»; посилання несе код у фрагменті, перевірки ще немає', async () => {
+    const user = userEvent.setup();
+    const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE);
+    (window as { TelegramWebviewProxy?: unknown }).TelegramWebviewProxy = { postEvent: () => undefined };
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    const start = vi.fn();
+    server.events.on('request:start', ({ request }) => {
+      if (request.url.includes('/claim/start')) start();
+    });
+    try {
+      openAt(`/claim#${DEMO_CLAIM_CODES.open}`);
+      expect(window.location.hash).toBe('');
+      expect(await screen.findByRole('heading', { level: 1, name: 'Відкрийте в браузері' })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Скопіювати посилання' }));
+      expect(writeText.mock.calls[0]?.[0]).toMatch(new RegExp(`/claim#${DEMO_CLAIM_CODES.open}$`));
+      expect(start).not.toHaveBeenCalled();
+
+      // «Продовжити тут» — звичайна перевірка коду
+      await user.click(screen.getByRole('button', { name: 'Продовжити тут' }));
+      expect(await screen.findByRole('heading', { level: 1, name: /^Ви — .+ з 4КІ1\?$/ })).toBeInTheDocument();
+    } finally {
+      server.events.removeAllListeners();
+      vi.restoreAllMocks();
+      delete (window as { TelegramWebviewProxy?: unknown }).TelegramWebviewProxy;
+    }
+  });
+
   it('набраний вручну код у нижньому регістрі з пробілами приймається; «Ні, це не я» забуває його', async () => {
     const user = userEvent.setup();
     let cancelled = 0;

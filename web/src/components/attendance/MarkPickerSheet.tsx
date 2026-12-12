@@ -46,8 +46,7 @@ export function MarkPickerSheet({ open, onOpenChange, studentName, current, mark
   };
   return (
     <Drawer open={open} onOpenChange={onOpenChange} direction="right">
-      {/* after:hidden — смуга vaul на 200 % праворуч від бічної шторки (для перетягування) давала б горизонтальну прокрутку самої шторки */}
-      <DrawerContent side="right" title={studentName} description="Оберіть позначку для цієї пари" className="after:hidden!">
+      <DrawerContent side="right" title={studentName} description="Оберіть позначку для цієї пари">
         <ul className="flex flex-col gap-0.5" aria-label="Позначки">
           {item(null, '—', 'Присутній', 'text-muted')}
           {options.map((mark) => item(mark.code, mark.code, mark.meaning, MARK_TONE[mark.colorToken ?? 'neutral']))}

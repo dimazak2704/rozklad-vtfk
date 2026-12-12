@@ -77,7 +77,9 @@ export function DrawerContent({
         className={cn(
           'fixed z-50 flex flex-col border-default bg-raised text-primary shadow-dialog focus-visible:outline-none',
           side === 'bottom' && 'inset-x-0 bottom-0 max-h-[85dvh] rounded-t-dialog border-t pb-[env(safe-area-inset-bottom)]',
-          side === 'right' && 'inset-y-0 end-0 w-full max-w-[min(25rem,100vw)] border-s sm:rounded-s-dialog',
+          // after:hidden! — смуга vaul (::after на 200 % ширини праворуч, для пружини свайпу) робила бічну шторку ширшою за
+          // себе: праворуч і так край екрана, а перевірка переповнення бачила горизонтальну прокрутку (1-1b, 1-2b)
+          side === 'right' && 'inset-y-0 end-0 w-full max-w-[min(25rem,100vw)] border-s after:hidden! sm:rounded-s-dialog',
           side === 'left' && 'inset-y-0 start-0 w-full max-w-xs border-e',
           className,
         )}
