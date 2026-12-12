@@ -1,0 +1,13 @@
+# Security matrix rows of lane 2-3b «Cabinet schedule, ICS, notify internals» (ROADMAP §5.3, SecurityMatrixIT).
+# Cells: 401 | 403 | pass (the security chain lets the request through).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/student/me/schedule,401,pass,403,403,403,403
+GET,/api/student/me/news,401,pass,403,403,403,403
+POST,/api/student/me/seen/{area},401,pass,403,403,403,403
+GET,/api/student/me/calendar-token,401,pass,403,403,403,403
+POST,/api/student/me/calendar-token,401,pass,403,403,403,403
+DELETE,/api/student/me/calendar-token,401,pass,403,403,403,403
+GET,/api/public/ics/{token}.ics,pass,pass,pass,pass,pass,pass
+GET,/api/internal/notify/students/{studentId}/digest,401,403,403,403,pass,403
+GET,/api/internal/notify/students/{studentId}/bot-summary,401,403,403,403,pass,403
+GET,/api/internal/notify/substitutions/{changeId}/students,401,403,403,403,pass,403
