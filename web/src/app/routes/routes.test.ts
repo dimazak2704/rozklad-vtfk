@@ -31,6 +31,7 @@ describe('макети маршрутів', () => {
     expect(navFor('teacher').filter((route) => route.nav.tab === 'more').map((route) => route.id)).toEqual([
       'curator-home',
       'me-absence-report',
+      'curator-claims',
       'me-absences',
       'me-preferences',
       'me-notifications',
