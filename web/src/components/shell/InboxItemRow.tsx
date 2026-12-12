@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { isSafeInboxLink, type InboxItemDto } from '@/api/inbox';
 import type { IsoDate } from '@/api/types';
 import { cn } from '@/lib/cn';
+import { formatInstantTime } from '@/lib/date';
 import { inboxTimeLabel } from './inbox-model';
 
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
@@ -37,7 +38,7 @@ export interface InboxItemRowProps {
   fresh?: boolean;
   /** Натиснули рядок: позначити прочитаним (і закрити панель, якщо це панель). */
   onOpen: (item: InboxItemDto) => void;
-  /** `compact` — у панелі дзвіночка (тіло в один рядок); `full` — на сторінці «Вхідні» (до двох рядків). */
+  /** `compact` — у панелі дзвіночка (тіло в один рядок, час із днем); `full` — на сторінці «Вхідні» (до двох рядків, лише час). */
   density?: 'compact' | 'full';
 }
 
@@ -52,7 +53,8 @@ const ROW = cn(
  */
 export function InboxItemRow({ item, today, fresh = false, onOpen, density = 'full' }: InboxItemRowProps) {
   const slideRef = useSlideIn<HTMLLIElement>(fresh);
-  const time = inboxTimeLabel(item.createdAt, today);
+  // на сторінці день уже в заголовку групи — лише час; у панелі без груп — «вчора, 09:40» чи дата
+  const time = density === 'full' ? formatInstantTime(item.createdAt) : inboxTimeLabel(item.createdAt, today);
   const unread = !item.read;
   const face: ReactNode = (
     <>

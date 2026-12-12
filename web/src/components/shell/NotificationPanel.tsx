@@ -6,8 +6,7 @@ import { EmptyState } from '../ui/EmptyState';
 import { ErrorState } from '../ui/ErrorState';
 import { LoadingRegion, Skeleton } from '../ui/Skeleton';
 import { InboxItemRow } from './InboxItemRow';
-import { useFreshInboxIds, useOpenInboxItem } from './inbox-hooks';
-import { unreadSentence } from './inbox-model';
+import { useFreshInboxIds, useOpenInboxItem } from './inbox-list-hooks';
 
 /** Скільки останніх сповіщень у панелі дзвіночка; решта — на сторінці «Вхідні». */
 const PANEL_LIMIT = 8;
@@ -48,15 +47,11 @@ export function NotificationPanel({ inboxPath, unread, onClose }: NotificationPa
   const items = inbox.data?.pages[0]?.items;
   const fresh = useFreshInboxIds(items);
   const today = todayInKyiv();
-  const sentence = unreadSentence(unread);
 
   return (
     <div className="flex flex-col">
       <div className="flex min-h-11 items-center gap-3 px-3">
-        <p className="min-w-0 flex-1 text-ui font-[650] text-primary">
-          Сповіщення
-          {sentence ? <span className="ms-2 font-[550] text-muted">{sentence}</span> : null}
-        </p>
+        <p className="min-w-0 flex-1 text-ui font-[650] text-primary">Сповіщення</p>
         {unread > 0 ? (
           <Button variant="ghost" size="sm" loading={markAll.isPending} loadingLabel="Позначаємо…" onClick={() => markAll.mutate()}>
             Прочитати все

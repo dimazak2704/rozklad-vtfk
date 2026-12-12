@@ -1,7 +1,7 @@
 import { Settings2 } from 'lucide-react';
 import { useInbox, useInboxUnreadCount, useMarkAllInboxRead } from '@/api/inbox';
 import { useCurrentUser } from '@/auth/useCurrentUser';
-import { useFreshInboxIds, useOpenInboxItem } from '@/components/shell/inbox-hooks';
+import { useFreshInboxIds, useOpenInboxItem } from '@/components/shell/inbox-list-hooks';
 import { InboxItemRow } from '@/components/shell/InboxItemRow';
 import { groupInboxByDay, notificationSettingsPathFor, unreadSentence } from '@/components/shell/inbox-model';
 import { Button, EmptyState, ErrorState, LoadingRegion, PageHeader, Skeleton, type MoreMenuItem } from '@/components/ui';
@@ -56,7 +56,7 @@ export default function InboxPage() {
     : [];
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+    <div className="flex w-full max-w-3xl flex-col gap-6">
       <PageHeader
         title="Вхідні"
         meta={unreadSentence(unread) ?? undefined}

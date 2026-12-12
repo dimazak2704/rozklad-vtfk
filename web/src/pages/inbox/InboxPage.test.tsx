@@ -45,7 +45,7 @@ describe('InboxPage', () => {
     // сід мока: два сповіщення 20.11 і одне 19.11 — дві групи днів
     const days = await screen.findAllByRole('heading', { level: 2 });
     expect(days).toHaveLength(2);
-    const first = screen.getByRole('region', { name: days[0]!.textContent! });
+    const first = screen.getByRole('region', { name: days[0]!.textContent });
     expect(within(first).getAllByRole('listitem')).toHaveLength(2);
 
     await user.click(within(first).getByRole('link', { name: /Заміна на 3-й парі/ }));

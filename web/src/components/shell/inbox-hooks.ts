@@ -1,8 +1,19 @@
-/** Хуки центру сповіщень (P-04) для дзвіночка, панелі, нижньої панелі й сторінки «Вхідні». */
-import { useCallback, useState } from 'react';
-import { isSafeInboxLink, useInboxUnreadCount, useMarkInboxRead, type InboxItemDto } from '@/api/inbox';
+/**
+ * Лічильник дзвіночка для оболонки (шапка, нижня панель): він вантажиться з першою сторінкою кожного кабінету, тож
+ * не тягне модуль `api/inbox` (а з ним потік SSE і нескінченні списки) у стартовий код. Ключ, адреса й інтервал ті
+ * самі, що в `useInboxUnreadCount` (api/inbox.ts): кеш спільний, тож «прочитано» й подія `inbox.changed` оновлюють і
+ * дзвіночок. Збіг ключа й інтервалу перевіряє inbox-hooks.test.ts.
+ */
+import { useQuery } from '@tanstack/react-query';
+import { api } from '@/api/client';
+import type { InboxUnreadDto } from '@/api/inbox';
 import { useCurrentUser } from '@/auth/useCurrentUser';
-import { EMPTY_FRESH, inboxPathFor, nextFreshState } from './inbox-model';
+import { inboxPathFor } from './inbox-model';
+
+/** = `inboxKeys.unread()`. */
+export const UNREAD_COUNT_KEY = ['notify', 'inbox', 'unread'] as const;
+/** = `INBOX_POLL_MS`: резервне опитування, коли подія SSE загубилась (DEC-04). */
+export const UNREAD_POLL_MS = 60_000;
 
 /**
  * Непрочитані сповіщення людини, що увійшла (лічильник з `/api/notify/inbox/unread-count`): сервер — істина,
@@ -12,37 +23,13 @@ import { EMPTY_FRESH, inboxPathFor, nextFreshState } from './inbox-model';
 export function useUnreadInbox(): { unread: number; inboxPath: string | null } {
   const { status, roles } = useCurrentUser();
   const inboxPath = status === 'authenticated' ? inboxPathFor(roles ?? []) : null;
-  const count = useInboxUnreadCount({ enabled: inboxPath !== null });
+  const count = useQuery({
+    queryKey: UNREAD_COUNT_KEY,
+    enabled: inboxPath !== null,
+    queryFn: ({ signal }) => api.get<InboxUnreadDto>('/notify/inbox/unread-count', undefined, { signal }),
+    refetchInterval: UNREAD_POLL_MS,
+    refetchOnWindowFocus: true,
+  });
   const unread = inboxPath !== null ? Math.max(0, count.data?.unread ?? 0) : 0;
   return { unread, inboxPath };
-}
-
-/**
- * Які сповіщення прийшли після першого показу списку (для «в'їзду» нового рядка). Перший знімок нічого не
- * підсвічує: людина відкрила панель — усе вже там.
- */
-export function useFreshInboxIds(items: readonly InboxItemDto[] | undefined): ReadonlySet<string> {
-  const [state, setState] = useState(EMPTY_FRESH);
-  const next = nextFreshState(
-    state,
-    items?.map((item) => item.id),
-  );
-  // коригування стану під час рендера (дозволений шаблон React): без зайвого кадру без підсвічування
-  if (next !== state) setState(next);
-  return next.fresh;
-}
-
-/**
- * Натиснули сповіщення: непрочитане позначаємо одразу (оптимістично), перехід робить саме посилання. `afterNavigate`
- * (закрити панель) — лише коли є куди йти: сповіщення без посилання просто стає прочитаним на місці.
- */
-export function useOpenInboxItem(afterNavigate?: () => void): (item: InboxItemDto) => void {
-  const { mutate } = useMarkInboxRead();
-  return useCallback(
-    (item: InboxItemDto) => {
-      if (!item.read) mutate(item.id);
-      if (isSafeInboxLink(item.link)) afterNavigate?.();
-    },
-    [mutate, afterNavigate],
-  );
 }
