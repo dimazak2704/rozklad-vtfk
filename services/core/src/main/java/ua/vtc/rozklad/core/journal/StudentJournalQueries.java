@@ -1,5 +1,6 @@
 package ua.vtc.rozklad.core.journal;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -15,7 +16,11 @@ import java.util.UUID;
  * {@code commentPublic}, a label only when it is {@code visibleToStudent}; a cell that holds nothing else the student
  * may see is left out entirely. No names of people are returned.
  *
- * <p>Each call reads a fixed number of statements (at most four) whatever the size of the journal.
+ * <p>Control period (КП) values are computed on read with the grid's rules ({@link ControlPeriods}) from the
+ * student's own cells, so the student sees the number the teacher sees; a hand-set value wins.
+ *
+ * <p>Each call reads a fixed number of statements (at most three, plus the setting of hours per pair for absences)
+ * whatever the size of the journal.
  */
 public interface StudentJournalQueries {
 
@@ -37,4 +42,20 @@ public interface StudentJournalQueries {
      * (the rules of {@link JournalQueries#studentAbsences}). Empty for an unknown semester or one not started yet.
      */
     List<StudentAbsence> studentAbsences(UUID studentId, UUID semesterId);
+
+    /**
+     * The student's absences in {@code [from, to]} (the rules of {@link JournalQueries#studentAbsences}) with the
+     * groups the student belonged to on some day of the range (read only when there are absences: the groups serve
+     * the curator's excuses).
+     *
+     * @throws IllegalArgumentException {@code to} before {@code from}
+     */
+    StudentAttendance studentAttendance(UUID studentId, LocalDate from, LocalDate to);
+
+    /**
+     * «Як вийшла оцінка» for one column of the gradebook: empty when the gradebook is not the student's (as
+     * {@link #studentEntries}) or the column is not one the student sees there (another subgroup's, hidden, dated
+     * after today, outside the membership, unknown). Two statements.
+     */
+    Optional<StudentColumnExplanation> explain(UUID studentId, UUID gradebookId, UUID columnId);
 }

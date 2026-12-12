@@ -15,13 +15,17 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.contracts.LessonKind;
@@ -36,6 +40,10 @@ import ua.vtc.rozklad.core.journal.JournalQueries;
 import ua.vtc.rozklad.core.journal.LabelTarget;
 import ua.vtc.rozklad.core.journal.MarkAverageMode;
 import ua.vtc.rozklad.core.journal.StudentAbsence;
+import ua.vtc.rozklad.core.journal.StudentAttendance;
+import ua.vtc.rozklad.core.journal.StudentColumnExplanation;
+import ua.vtc.rozklad.core.journal.StudentColumnExplanation.Counting;
+import ua.vtc.rozklad.core.journal.StudentControlPeriod;
 import ua.vtc.rozklad.core.journal.StudentGradebook;
 import ua.vtc.rozklad.core.journal.StudentGradebookEntries;
 import ua.vtc.rozklad.core.journal.StudentGradebookEntries.Cell;
@@ -45,13 +53,20 @@ import ua.vtc.rozklad.core.journal.StudentGradebookEntries.Mark;
 import ua.vtc.rozklad.core.journal.StudentGradebookEntries.StudentLabel;
 import ua.vtc.rozklad.core.journal.StudentJournalQueries;
 import ua.vtc.rozklad.core.journal.internal.GradebookAccess.EffectiveScale;
+import ua.vtc.rozklad.core.journal.internal.StudentColumnRow.KpConfig;
+import ua.vtc.rozklad.core.journal.internal.StudentColumnRow.Meta;
+import ua.vtc.rozklad.core.journal.internal.controlperiod.ControlPeriodSettings;
+import ua.vtc.rozklad.core.journal.internal.controlperiod.Rounding;
+import ua.vtc.rozklad.core.journal.internal.controlperiod.SourceMode;
 import ua.vtc.rozklad.core.shared.time.TimeConfig;
 
 /**
- * {@link StudentJournalQueries} on PostgreSQL. SQL narrows to the student, the gradebook (or the semester), shown
- * states and dates up to today; the membership spans and the subgroup on each column's date are applied in memory
- * from the student's own rows, the same rules as {@link CellRules#inColumn}. Visibility flags are applied in SQL
- * (a hidden label is never joined) and in the mapping (a hidden comment is never copied).
+ * {@link StudentJournalQueries} on PostgreSQL. SQL narrows to the student, the gradebook (or the semester); the
+ * membership spans, the subgroup on each column's date, the shown states and the dates up to today are applied in
+ * memory from the student's own rows, the same rules as {@link CellRules#inColumn}. Visibility flags are applied in
+ * SQL (a hidden label is never joined) and in the mapping (a hidden comment is never copied). Control period (КП)
+ * values are computed from the student's own cells in every column (hidden and future ones included, as the grid
+ * does) by {@link StudentControlPeriodView}; the configuration of a КП is joined to its column.
  */
 @Service
 @Transactional(readOnly = true)
@@ -63,12 +78,21 @@ class StudentJournalQueriesService implements StudentJournalQueries {
                 AS discipline_scale,
             (SELECT js.default_grade_scale FROM journal_setting js) AS college_scale""";
 
-    /** One row per membership span of the student in a gradebook's group that overlaps the semester. */
+    /**
+     * One row per membership span of the student in a gradebook's group that overlaps the semester, each with the
+     * student's subgroup assignments of the semester ({@code group|discipline|number|from|to}, comma-separated; the
+     * same on every row).
+     */
     private static final String SPANS = """
             SELECT g.id AS id, g.semester_id AS semester_id, g.group_id AS group_id,
                    g.discipline_id AS discipline_id, g.revision AS revision, %s,
                    greatest(sm.valid_from, s.starts_on) AS member_from,
-                   least(coalesce(sm.valid_to, s.ends_on), s.ends_on) AS member_to
+                   least(coalesce(sm.valid_to, s.ends_on), s.ends_on) AS member_to,
+                   (SELECT string_agg(ss.group_id::text || '|' || coalesce(ss.discipline_id::text, '') || '|'
+                                      || ss.subgroup_number || '|' || to_char(ss.valid_from, 'YYYY-MM-DD') || '|'
+                                      || coalesce(to_char(ss.valid_to, 'YYYY-MM-DD'), ''), ',')
+                    FROM student_subgroup ss
+                    WHERE ss.student_id = :studentId AND ss.semester_id = g.semester_id) AS subgroups
             FROM gradebook g
                      JOIN semester s ON s.id = g.semester_id
                      JOIN student_membership sm ON sm.group_id = g.group_id AND sm.student_id = :studentId
@@ -76,55 +100,68 @@ class StudentJournalQueriesService implements StudentJournalQueries {
             ORDER BY g.discipline_id, g.id, sm.valid_from
             """;
 
-    private static final String SUBGROUPS = """
-            SELECT ss.group_id AS group_id, ss.discipline_id AS discipline_id, ss.subgroup_number AS number,
-                   ss.valid_from AS valid_from, ss.valid_to AS valid_to
-            FROM student_subgroup ss
-            WHERE ss.student_id = :studentId AND ss.semester_id = :semesterId
-            """;
-
-    /** The student's cells in shown columns of the semester up to today, for the summaries. */
-    private static final String SEMESTER_CELLS = """
-            SELECT e.gradebook_id AS gradebook_id, c.kind AS kind, c.state AS state, c.counts_in_average AS counts,
-                   coalesce(c.slot_date, c.anchor_date) AS day, c.position AS position,
-                   c.subgroup_number AS subgroup, e.grade AS grade, e.mark_id AS mark_id,
-                   m.average_mode AS average_mode, m.numeric_value AS numeric_value
-            FROM journal_entry e
-                     JOIN journal_column c ON c.id = e.column_id
-                     JOIN gradebook g ON g.id = e.gradebook_id
-                     LEFT JOIN journal_mark m ON m.id = e.mark_id
-            WHERE e.student_id = :studentId AND g.semester_id = :semesterId AND c.state <> 'HIDDEN'
-              AND coalesce(c.slot_date, c.anchor_date) <= :today
-            """;
+    /** The configuration of a КП column ({@code cfg}), {@code NULL}s for other columns. */
+    private static final String CONFIG = """
+            cfg.number AS cfg_number, cfg.starts_on AS cfg_starts_on, cfg.ends_on AS cfg_ends_on,
+            cfg.detached AS cfg_detached, cfg.source_mode AS cfg_mode,
+            array_to_string(cfg.include_kinds, ',') AS cfg_kinds, cfg.rounding AS cfg_rounding,
+            cfg.decimals AS cfg_decimals, cfg.min_grades AS cfg_min_grades,
+            CASE WHEN cfg.column_id IS NOT NULL THEN
+                (SELECT string_agg(src.source_column_id::text || ':' || src.included::text, ',')
+                 FROM control_period_source src WHERE src.column_id = cfg.column_id) END AS cfg_marked""";
 
     /**
-     * Shown columns of the gradebook up to today with the student's own cell, its mark, the visible labels of the
-     * cell and the column, and the pair's topic. Hidden labels are not joined at all.
+     * The columns of the student's gradebooks in the semester that hold a cell of the student, and every КП column
+     * of them (a computed КП has no cell), for the summaries.
+     */
+    private static final String SEMESTER_COLUMNS = """
+            SELECT c.id AS id, c.gradebook_id AS gradebook_id, c.kind AS kind, c.state AS state,
+                   coalesce(c.slot_date, c.anchor_date) AS day, c.position AS position,
+                   c.subgroup_number AS subgroup, c.counts_in_average AS counts,
+                   e.id IS NOT NULL AS has_cell, e.grade AS grade, e.mark_id AS mark_id,
+                   e.override_reason AS override_reason, m.average_mode AS average_mode,
+                   m.numeric_value AS numeric_value, %s
+            FROM journal_column c
+                     JOIN gradebook g ON g.id = c.gradebook_id
+                     LEFT JOIN journal_entry e ON e.column_id = c.id AND e.student_id = :studentId
+                     LEFT JOIN journal_mark m ON m.id = e.mark_id
+                     LEFT JOIN control_period_config cfg ON cfg.column_id = c.id
+            WHERE g.semester_id = :semesterId
+              AND g.group_id IN (SELECT sm.group_id FROM student_membership sm WHERE sm.student_id = :studentId)
+              AND (e.id IS NOT NULL OR c.kind = 'CONTROL_PERIOD')
+            ORDER BY c.gradebook_id, day, c.position, c.subgroup_number, c.id
+            """.formatted(CONFIG);
+
+    /**
+     * Every column of the gradebook with the student's own cell, its mark, the visible labels of the cell and the
+     * column, the pair's topic and a КП's configuration. Hidden labels are not joined at all.
      */
     private static final String COLUMNS = """
-            SELECT c.id AS id, c.kind AS kind, c.state AS state, coalesce(c.slot_date, c.anchor_date) AS day,
+            SELECT c.id AS id, c.gradebook_id AS gradebook_id, c.kind AS kind, c.state AS state,
+                   coalesce(c.slot_date, c.anchor_date) AS day,
                    c.slot_pair AS pair, c.subgroup_number AS subgroup, c.lesson_kind AS lesson_kind,
                    c.title AS title, c.short_title AS short_title, c.position AS position,
                    c.counts_in_average AS counts, ll.topic AS topic,
                    cl.id AS column_label_id, cl.target AS column_label_target, cl.name AS column_label_name,
                    cl.meaning AS column_label_meaning, cl.color_token AS column_label_color,
-                   e.grade AS grade, e.mark_id AS mark_id, e.comment AS comment, e.comment_public AS comment_public,
-                   e.updated_at AS updated_at,
+                   e.id IS NOT NULL AS has_cell, e.grade AS grade, e.mark_id AS mark_id, e.comment AS comment,
+                   e.comment_public AS comment_public, e.updated_at AS updated_at,
+                   e.override_reason AS override_reason,
                    m.code AS mark_code, m.meaning AS mark_meaning, m.absence AS mark_absence,
                    m.excused AS mark_excused, m.average_mode AS average_mode, m.numeric_value AS numeric_value,
                    m.color_token AS mark_color,
                    el.id AS cell_label_id, el.target AS cell_label_target, el.name AS cell_label_name,
-                   el.meaning AS cell_label_meaning, el.color_token AS cell_label_color
+                   el.meaning AS cell_label_meaning, el.color_token AS cell_label_color, %s
             FROM journal_column c
                      LEFT JOIN lesson_log ll ON ll.column_id = c.id
                      LEFT JOIN journal_label cl ON cl.id = c.label_id AND cl.visible_to_student
                      LEFT JOIN journal_entry e ON e.column_id = c.id AND e.student_id = :studentId
                      LEFT JOIN journal_mark m ON m.id = e.mark_id
                      LEFT JOIN journal_label el ON el.id = e.label_id AND el.visible_to_student
-            WHERE c.gradebook_id = :gradebookId AND c.state <> 'HIDDEN'
-              AND coalesce(c.slot_date, c.anchor_date) <= :today
+                     LEFT JOIN control_period_config cfg ON cfg.column_id = c.id
+            WHERE c.gradebook_id = :gradebookId
             ORDER BY day, c.position, c.subgroup_number, c.id
-            """;
+            """.formatted(CONFIG);
 
     private static final String STUDENT_LABELS = """
             SELECT l.id AS id, l.target AS target, l.name AS name, l.meaning AS meaning, l.color_token AS color,
@@ -139,6 +176,13 @@ class StudentJournalQueriesService implements StudentJournalQueries {
     private static final String SEMESTER = "SELECT s.starts_on AS starts_on, s.ends_on AS ends_on FROM semester s "
             + "WHERE s.id = :semesterId";
 
+    private static final String GROUPS = """
+            SELECT sm.group_id AS group_id
+            FROM student_membership sm
+            WHERE sm.student_id = :studentId AND sm.valid_from <= :to AND (sm.valid_to IS NULL OR sm.valid_to >= :from)
+            ORDER BY sm.valid_from DESC, sm.group_id
+            """;
+
     private final EntityManager entityManager;
     private final JournalQueries journalQueries;
     private final Clock clock;
@@ -149,88 +193,65 @@ class StudentJournalQueriesService implements StudentJournalQueries {
         this.clock = clock;
     }
 
+    /** {@inheritDoc} Two statements: the spans with the subgroups, the columns with the student's cells. */
     @Override
     public List<StudentGradebook> studentGradebooks(UUID studentId, UUID semesterId) {
         Objects.requireNonNull(studentId, "studentId");
         Objects.requireNonNull(semesterId, "semesterId");
-        Map<UUID, Membership> memberships = memberships(rows(entityManager.createNativeQuery(
+        Memberships memberships = memberships(studentId, rows(entityManager.createNativeQuery(
                         SPANS.formatted(SCALES, "g.semester_id = :semesterId"), Tuple.class)
                 .setParameter("studentId", studentId)
                 .setParameter("semesterId", semesterId)));
-        if (memberships.isEmpty()) {
+        if (memberships.byGradebook().isEmpty()) {
             return List.of();
         }
-        List<SubgroupRow> subgroups = subgroups(studentId, semesterId);
-        Map<UUID, List<GradeAverages.Cell>> cells = new LinkedHashMap<>();
-        for (Tuple row : rows(entityManager.createNativeQuery(SEMESTER_CELLS, Tuple.class)
+        Map<UUID, List<StudentColumnRow>> byGradebook = new LinkedHashMap<>();
+        for (Tuple row : rows(entityManager.createNativeQuery(SEMESTER_COLUMNS, Tuple.class)
                 .setParameter("studentId", studentId)
-                .setParameter("semesterId", semesterId)
-                .setParameter("today", today()))) {
-            Membership membership = memberships.get(uuid(row.get("gradebook_id")));
-            LocalDate day = date(row.get("day"));
-            if (membership == null || !membership.sees(day, (int) number(row.get("subgroup")), subgroups)) {
-                continue;
-            }
-            String mode = text(row.get("average_mode"));
-            Object grade = row.get("grade");
-            cells.computeIfAbsent(membership.gradebook().id(), id -> new ArrayList<>()).add(new GradeAverages.Cell(
-                    ColumnKind.valueOf(text(row.get("kind"))), ColumnState.valueOf(text(row.get("state"))),
-                    bool(row.get("counts")), day, (int) number(row.get("position")),
-                    grade == null ? null : (int) number(grade), uuid(row.get("mark_id")),
-                    mode == null ? null : MarkAverageMode.valueOf(mode), decimal(row.get("numeric_value"))));
+                .setParameter("semesterId", semesterId))) {
+            StudentColumnRow column = columnRow(row, Meta.NONE);
+            byGradebook.computeIfAbsent(column.gradebookId(), id -> new ArrayList<>()).add(column);
         }
-        List<StudentGradebook> result = new ArrayList<>(memberships.size());
-        for (Membership membership : memberships.values()) {
+        LocalDate today = today();
+        List<StudentGradebook> result = new ArrayList<>(memberships.byGradebook().size());
+        for (Membership membership : memberships.byGradebook().values()) {
             GradebookRef gradebook = membership.gradebook();
-            GradeAverages.Summary summary = GradeAverages.summarize(
-                    cells.getOrDefault(gradebook.id(), List.of()), gradebook.gradeScale());
-            result.add(new StudentGradebook(gradebook, membership.from(), membership.to(), summary.average(),
-                    summary.gradedCount(), summary.lastControlPeriod(), summary.twos(), summary.notCertified()));
+            List<StudentColumnRow> rows = byGradebook.getOrDefault(gradebook.id(), List.of());
+            Predicate<StudentColumnRow> visible = visible(membership, memberships.subgroups(), today);
+            Summary summary = summarize(rows, visible, gradebook.gradeScale());
+            result.add(new StudentGradebook(gradebook, membership.from(), membership.to(), summary.averages().average(),
+                    summary.averages().gradedCount(), summary.averages().lastControlPeriod(),
+                    summary.averages().twos(), summary.averages().notCertified(), summary.controlPeriods()));
         }
         return result;
     }
 
+    /** {@inheritDoc} Three statements: the spans with the subgroups, the columns, the student labels. */
     @Override
     public Optional<StudentGradebookEntries> studentEntries(UUID studentId, UUID gradebookId) {
         Objects.requireNonNull(studentId, "studentId");
         Objects.requireNonNull(gradebookId, "gradebookId");
-        Map<UUID, Membership> memberships = memberships(rows(entityManager.createNativeQuery(
-                        SPANS.formatted(SCALES, "g.id = :gradebookId"), Tuple.class)
-                .setParameter("studentId", studentId)
-                .setParameter("gradebookId", gradebookId)));
-        Membership membership = memberships.get(gradebookId);
-        if (membership == null) {
+        Optional<GradebookView> found = gradebookView(studentId, gradebookId);
+        if (found.isEmpty()) {
             return Optional.empty();
         }
-        GradebookRef gradebook = membership.gradebook();
-        List<SubgroupRow> subgroups = subgroups(studentId, gradebook.semesterId());
-        LocalDate today = today();
+        GradebookView view = found.get();
+        GradebookRef gradebook = view.membership().gradebook();
         List<Column> columns = new ArrayList<>();
         List<Cell> cells = new ArrayList<>();
         Map<UUID, Mark> marks = new LinkedHashMap<>();
         Map<UUID, Label> labels = new LinkedHashMap<>();
-        for (Tuple row : rows(entityManager.createNativeQuery(COLUMNS, Tuple.class)
-                .setParameter("studentId", studentId)
-                .setParameter("gradebookId", gradebookId)
-                .setParameter("today", today))) {
-            LocalDate day = date(row.get("day"));
-            int subgroup = (int) number(row.get("subgroup"));
-            if (!membership.sees(day, subgroup, subgroups)) {
+        for (Tuple row : view.tuples()) {
+            if (!view.visible().test(view.rows().get(uuid(row.get("id"))))) {
                 continue;
             }
-            UUID columnId = uuid(row.get("id"));
+            Column column = column(row);
+            columns.add(column);
             Label columnLabel = label(row, "column_label_");
             if (columnLabel != null) {
                 labels.putIfAbsent(columnLabel.id(), columnLabel);
             }
-            String lessonKind = text(row.get("lesson_kind"));
-            Object pair = row.get("pair");
-            columns.add(new Column(columnId, ColumnKind.valueOf(text(row.get("kind"))), day,
-                    pair == null ? null : (int) number(pair), subgroup,
-                    lessonKind == null ? null : LessonKind.valueOf(lessonKind), text(row.get("title")),
-                    text(row.get("short_title")), (int) number(row.get("position")), bool(row.get("counts")),
-                    columnLabel == null ? null : columnLabel.id(), text(row.get("topic"))));
-            cell(row, columnId).ifPresent(cell -> {
+            cell(row, column.id()).ifPresent(cell -> {
                 cells.add(cell);
                 if (cell.markId() != null) {
                     marks.putIfAbsent(cell.markId(), mark(row, cell.markId()));
@@ -246,13 +267,14 @@ class StudentJournalQueriesService implements StudentJournalQueries {
                 .setParameter("studentId", studentId)
                 .setParameter("groupId", gradebook.groupId())
                 .setParameter("gradebookId", gradebookId)
-                .setParameter("today", today))) {
+                .setParameter("today", view.today()))) {
             Label label = label(row, "");
             labels.putIfAbsent(label.id(), label);
             studentLabels.add(new StudentLabel(label.id(), date(row.get("valid_from")), date(row.get("valid_to"))));
         }
+        Summary summary = summarize(view.rows().values(), view.visible(), gradebook.gradeScale());
         return Optional.of(new StudentGradebookEntries(gradebook, columns, cells, List.copyOf(marks.values()),
-                List.copyOf(labels.values()), studentLabels));
+                List.copyOf(labels.values()), studentLabels, summary.averages(), summary.controlPeriods()));
     }
 
     @Override
@@ -269,6 +291,187 @@ class StudentJournalQueriesService implements StudentJournalQueries {
         LocalDate today = today();
         LocalDate to = end.isAfter(today) ? today : end;
         return to.isBefore(from) ? List.of() : journalQueries.studentAbsences(studentId, from, to);
+    }
+
+    /**
+     * {@inheritDoc} The absences, then (only when there are any) the groups: at most two statements, and the hours per
+     * pair when a mark has none.
+     */
+    @Override
+    public StudentAttendance studentAttendance(UUID studentId, LocalDate from, LocalDate to) {
+        Objects.requireNonNull(studentId, "studentId");
+        Objects.requireNonNull(from, "from");
+        Objects.requireNonNull(to, "to");
+        if (to.isBefore(from)) {
+            throw new IllegalArgumentException("The range ends before it starts: " + from + " – " + to);
+        }
+        List<StudentAbsence> absences = journalQueries.studentAbsences(studentId, from, to);
+        if (absences.isEmpty()) {
+            return new StudentAttendance(List.of(), List.of());
+        }
+        // групи потрібні лише для довідок куратора, тож без пропусків їх не читаємо
+        Set<UUID> groups = new LinkedHashSet<>();
+        for (Tuple row : rows(entityManager.createNativeQuery(GROUPS, Tuple.class)
+                .setParameter("studentId", studentId)
+                .setParameter("from", from)
+                .setParameter("to", to))) {
+            groups.add(uuid(row.get("group_id")));
+        }
+        return new StudentAttendance(List.copyOf(groups), absences);
+    }
+
+    /** {@inheritDoc} Two statements: the spans with the subgroups, the columns. */
+    @Override
+    public Optional<StudentColumnExplanation> explain(UUID studentId, UUID gradebookId, UUID columnId) {
+        Objects.requireNonNull(studentId, "studentId");
+        Objects.requireNonNull(gradebookId, "gradebookId");
+        Objects.requireNonNull(columnId, "columnId");
+        Optional<GradebookView> found = gradebookView(studentId, gradebookId);
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        GradebookView view = found.get();
+        StudentColumnRow target = view.rows().get(columnId);
+        if (target == null || !view.visible().test(target)) {
+            return Optional.empty();
+        }
+        Tuple row = view.tuples().stream().filter(tuple -> columnId.equals(uuid(tuple.get("id")))).findFirst()
+                .orElseThrow();
+        Column column = column(row);
+        Cell cell = cell(row, columnId).orElse(null);
+        Mark mark = cell == null || cell.markId() == null ? null : mark(row, cell.markId());
+        GradebookRef gradebook = view.membership().gradebook();
+        if (target.controlPeriod()) {
+            StudentControlPeriodView periods = new StudentControlPeriodView(view.rows().values());
+            return Optional.of(new StudentColumnExplanation(gradebook, column, cell, mark, Counting.CONTROL_PERIOD,
+                    null, periods.breakdown(target, view.visible())));
+        }
+        BigDecimal value = cell == null ? null : GradeAverages.averageValue(target.asAverageCell()).orElse(null);
+        Counting counting;
+        if (cell == null) {
+            counting = Counting.EMPTY;
+        } else if (!target.counts()) {
+            counting = Counting.COLUMN_NOT_COUNTED;
+        } else if (value != null) {
+            counting = Counting.COUNTED;
+        } else if (target.grade() == null && target.markMode() == MarkAverageMode.IGNORE) {
+            counting = Counting.MARK_IGNORED;
+        } else {
+            counting = Counting.NO_VALUE;
+        }
+        return Optional.of(new StudentColumnExplanation(gradebook, column, cell, mark, counting,
+                counting == Counting.COUNTED ? value : null, null));
+    }
+
+    /** The student's membership in the gradebook's group and every column of it with the student's cell. */
+    private Optional<GradebookView> gradebookView(UUID studentId, UUID gradebookId) {
+        Memberships memberships = memberships(studentId, rows(entityManager.createNativeQuery(
+                        SPANS.formatted(SCALES, "g.id = :gradebookId"), Tuple.class)
+                .setParameter("studentId", studentId)
+                .setParameter("gradebookId", gradebookId)));
+        Membership membership = memberships.byGradebook().get(gradebookId);
+        if (membership == null) {
+            return Optional.empty();
+        }
+        LocalDate today = today();
+        List<Tuple> tuples = rows(entityManager.createNativeQuery(COLUMNS, Tuple.class)
+                .setParameter("studentId", studentId)
+                .setParameter("gradebookId", gradebookId));
+        Map<UUID, StudentColumnRow> rows = new LinkedHashMap<>();
+        for (Tuple tuple : tuples) {
+            String lessonKind = text(tuple.get("lesson_kind"));
+            Object pair = tuple.get("pair");
+            Meta meta = new Meta(pair == null ? null : (int) number(pair),
+                    lessonKind == null ? null : LessonKind.valueOf(lessonKind), text(tuple.get("title")),
+                    text(tuple.get("short_title")));
+            StudentColumnRow row = columnRow(tuple, meta);
+            rows.put(row.id(), row);
+        }
+        return Optional.of(new GradebookView(membership, tuples, rows,
+                visible(membership, memberships.subgroups(), today), today));
+    }
+
+    /**
+     * The row summary and the КП values over what the student sees: shown columns up to today, of their group
+     * while they were in it and of their subgroup on the column's date.
+     */
+    private static Summary summarize(Collection<StudentColumnRow> rows, Predicate<StudentColumnRow> visible,
+                                     GradeScale scale) {
+        StudentControlPeriodView periods = new StudentControlPeriodView(rows);
+        List<GradeAverages.Cell> cells = new ArrayList<>();
+        List<StudentControlPeriod> controlPeriods = new ArrayList<>();
+        for (StudentColumnRow row : rows) {
+            if (!visible.test(row)) {
+                continue;
+            }
+            GradeAverages.Cell cell = row.asAverageCell();
+            if (cell != null) {
+                cells.add(cell);
+            }
+            if (row.controlPeriod()) {
+                controlPeriods.add(periods.value(row));
+            }
+        }
+        controlPeriods.sort(StudentControlPeriodView.ORDER);
+        GradeAverages.Summary averages = GradeAverages.summarize(cells, scale);
+        return new Summary(new GradeAverages.Summary(averages.average(), averages.gradedCount(),
+                StudentControlPeriodView.latestValue(controlPeriods), averages.twos(), averages.notCertified()),
+                List.copyOf(controlPeriods));
+    }
+
+    private static Predicate<StudentColumnRow> visible(Membership membership, List<SubgroupRow> subgroups,
+                                                       LocalDate today) {
+        return row -> row.state() != ColumnState.HIDDEN && !row.day().isAfter(today)
+                && membership.sees(row.day(), row.subgroup(), subgroups);
+    }
+
+    private static StudentColumnRow columnRow(Tuple row, Meta meta) {
+        Object grade = row.get("grade");
+        String mode = text(row.get("average_mode"));
+        return new StudentColumnRow(uuid(row.get("id")), uuid(row.get("gradebook_id")),
+                ColumnKind.valueOf(text(row.get("kind"))), ColumnState.valueOf(text(row.get("state"))),
+                date(row.get("day")), (int) number(row.get("position")), (int) number(row.get("subgroup")),
+                bool(row.get("counts")), bool(row.get("has_cell")), grade == null ? null : (int) number(grade),
+                uuid(row.get("mark_id")), mode == null ? null : MarkAverageMode.valueOf(mode),
+                decimal(row.get("numeric_value")), text(row.get("override_reason")), config(row), meta);
+    }
+
+    /** The КП configuration joined to the row; {@code null} for other columns. */
+    private static KpConfig config(Tuple row) {
+        if (row.get("cfg_number") == null) {
+            return null;
+        }
+        Map<UUID, Boolean> marked = new LinkedHashMap<>();
+        String pairs = text(row.get("cfg_marked"));
+        if (pairs != null && !pairs.isBlank()) {
+            for (String pair : pairs.split(",")) {
+                int colon = pair.indexOf(':');
+                marked.put(UUID.fromString(pair.substring(0, colon)), Boolean.parseBoolean(pair.substring(colon + 1)));
+            }
+        }
+        Set<ColumnKind> kinds = EnumSet.noneOf(ColumnKind.class);
+        String kindText = text(row.get("cfg_kinds"));
+        if (kindText != null && !kindText.isBlank()) {
+            for (String kind : kindText.split(",")) {
+                kinds.add(ColumnKind.valueOf(kind.strip()));
+            }
+        }
+        ControlPeriodSettings settings = new ControlPeriodSettings(SourceMode.valueOf(text(row.get("cfg_mode"))),
+                kinds, Rounding.valueOf(text(row.get("cfg_rounding"))), (int) number(row.get("cfg_decimals")),
+                (int) number(row.get("cfg_min_grades")), date(row.get("cfg_starts_on")), date(row.get("cfg_ends_on")),
+                marked);
+        return new KpConfig((int) number(row.get("cfg_number")), bool(row.get("cfg_detached")), settings);
+    }
+
+    private static Column column(Tuple row) {
+        String lessonKind = text(row.get("lesson_kind"));
+        Object pair = row.get("pair");
+        Label columnLabel = label(row, "column_label_");
+        return new Column(uuid(row.get("id")), ColumnKind.valueOf(text(row.get("kind"))), date(row.get("day")),
+                pair == null ? null : (int) number(pair), (int) number(row.get("subgroup")),
+                lessonKind == null ? null : LessonKind.valueOf(lessonKind), text(row.get("title")),
+                text(row.get("short_title")), (int) number(row.get("position")), bool(row.get("counts")),
+                columnLabel == null ? null : columnLabel.id(), text(row.get("topic")));
     }
 
     /**
@@ -309,25 +512,35 @@ class StudentJournalQueriesService implements StudentJournalQueries {
                 text(row.get(prefix + "meaning")), text(row.get(colorColumn)));
     }
 
-    /** The spans of each gradebook folded into one membership (a student who left and came back has several). */
-    private static Map<UUID, Membership> memberships(List<Tuple> rows) {
+    /**
+     * The spans of each gradebook folded into one membership (a student who left and came back has several) and
+     * the student's subgroup assignments of the semester.
+     */
+    private static Memberships memberships(UUID studentId, List<Tuple> rows) {
         Map<UUID, Membership> memberships = new LinkedHashMap<>();
         for (Tuple row : rows) {
             Span span = new Span(date(row.get("member_from")), date(row.get("member_to")));
             memberships.merge(uuid(row.get("id")), new Membership(gradebook(row), List.of(span)),
                     (kept, next) -> kept.with(span));
         }
-        return memberships;
+        List<SubgroupRow> subgroups = rows.isEmpty() ? List.of()
+                : subgroups(studentId, text(rows.getFirst().get("subgroups")));
+        return new Memberships(memberships, subgroups);
     }
 
-    private List<SubgroupRow> subgroups(UUID studentId, UUID semesterId) {
-        return rows(entityManager.createNativeQuery(SUBGROUPS, Tuple.class)
-                .setParameter("studentId", studentId)
-                .setParameter("semesterId", semesterId)).stream()
-                .map(row -> new SubgroupRow(uuid(row.get("group_id")), new SubgroupSpan(studentId,
-                        uuid(row.get("discipline_id")), (int) number(row.get("number")),
-                        date(row.get("valid_from")), date(row.get("valid_to")))))
-                .toList();
+    /** {@code group|discipline|number|from|to} rows of {@link #SPANS}. */
+    static List<SubgroupRow> subgroups(UUID studentId, String aggregated) {
+        if (aggregated == null || aggregated.isBlank()) {
+            return List.of();
+        }
+        List<SubgroupRow> rows = new ArrayList<>();
+        for (String item : aggregated.split(",")) {
+            String[] parts = item.split("\\|", -1);
+            rows.add(new SubgroupRow(UUID.fromString(parts[0]), new SubgroupSpan(studentId,
+                    parts[1].isEmpty() ? null : UUID.fromString(parts[1]), Integer.parseInt(parts[2]),
+                    LocalDate.parse(parts[3]), parts[4].isEmpty() ? null : LocalDate.parse(parts[4]))));
+        }
+        return List.copyOf(rows);
     }
 
     private static GradebookRef gradebook(Tuple row) {
@@ -354,6 +567,18 @@ class StudentJournalQueriesService implements StudentJournalQueries {
         return query.getResultList();
     }
 
+    /** The row summary (its {@code lastControlPeriod} computed) and the КП values the student sees. */
+    private record Summary(GradeAverages.Summary averages, List<StudentControlPeriod> controlPeriods) {
+    }
+
+    /** One gradebook read for the student: the membership, the column rows (raw and parsed) and what is visible. */
+    private record GradebookView(Membership membership, List<Tuple> tuples, Map<UUID, StudentColumnRow> rows,
+                                 Predicate<StudentColumnRow> visible, LocalDate today) {
+    }
+
+    private record Memberships(Map<UUID, Membership> byGradebook, List<SubgroupRow> subgroups) {
+    }
+
     /** A membership span clipped to the semester. */
     private record Span(LocalDate from, LocalDate to) {
 
@@ -363,7 +588,7 @@ class StudentJournalQueriesService implements StudentJournalQueries {
     }
 
     /** A subgroup assignment of the student with the group it belongs to. */
-    private record SubgroupRow(UUID groupId, SubgroupSpan span) {
+    record SubgroupRow(UUID groupId, SubgroupSpan span) {
     }
 
     /** The student in one gradebook's group: the spans inside the semester. */

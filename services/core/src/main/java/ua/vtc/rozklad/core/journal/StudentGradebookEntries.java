@@ -12,12 +12,20 @@ import ua.vtc.rozklad.contracts.LessonKind;
  * One gradebook as its student sees it ({@link StudentJournalQueries#studentEntries}): the columns the student sees
  * in grid order (date, position, subgroup), the student's own cells in them, and the legend of the marks and labels
  * those cells, columns and student labels use. Hidden comments and labels are already removed.
+ *
+ * @param summary        the student's row summary over the cells listed here ({@link GradeAverages}), the same
+ *                       numbers as {@link StudentJournalQueries#studentGradebooks}; its {@code lastControlPeriod}
+ *                       is the computed value of the latest КП listed
+ * @param controlPeriods the student's value of every КП column listed, by date and number
  */
 public record StudentGradebookEntries(GradebookRef gradebook, List<Column> columns, List<Cell> cells,
-                                      List<Mark> marks, List<Label> labels, List<StudentLabel> studentLabels) {
+                                      List<Mark> marks, List<Label> labels, List<StudentLabel> studentLabels,
+                                      GradeAverages.Summary summary, List<StudentControlPeriod> controlPeriods) {
 
     public StudentGradebookEntries {
         Objects.requireNonNull(gradebook, "gradebook");
+        Objects.requireNonNull(summary, "summary");
+        controlPeriods = List.copyOf(controlPeriods);
         columns = List.copyOf(columns);
         cells = List.copyOf(cells);
         marks = List.copyOf(marks);
