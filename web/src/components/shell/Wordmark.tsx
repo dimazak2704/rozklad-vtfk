@@ -48,12 +48,14 @@ interface WordmarkProps {
   /** Бік підказки «На головну»: у згорнутій бічній панелі — праворуч, як у її пунктів. */
   tooltipSide?: 'bottom' | 'right';
   className?: string;
+  /** Клас назви «Розклад ВТФК»: тісна шапка ховає її на найвужчих телефонах, лишаючи знак. */
+  textClassName?: string;
 }
 
 /**
  * Словесний знак — один скрізь: знак-лінія і «Розклад ВТФК» (14/700). Посилання на головну свого розділу.
  */
-export function Wordmark({ to = '/', compact = false, tooltipSide = 'bottom', className }: WordmarkProps) {
+export function Wordmark({ to = '/', compact = false, tooltipSide = 'bottom', className, textClassName }: WordmarkProps) {
   return (
     <Tooltip content="На головну" side={tooltipSide} align="start">
       <Link
@@ -68,7 +70,7 @@ export function Wordmark({ to = '/', compact = false, tooltipSide = 'bottom', cl
       >
         <BrandMark />
         {compact ? null : (
-          <span aria-hidden="true" className="text-[0.9375rem] leading-5 font-bold tracking-[-0.005em] whitespace-nowrap text-primary">
+          <span aria-hidden="true" className={cn('text-[0.9375rem] leading-5 font-bold tracking-[-0.005em] whitespace-nowrap text-primary', textClassName)}>
             Розклад ВТФК
           </span>
         )}
