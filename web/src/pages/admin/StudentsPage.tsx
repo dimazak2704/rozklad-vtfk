@@ -1,12 +1,14 @@
-import { ClipboardPaste, Plus, Search } from 'lucide-react';
+import { ClipboardPaste, KeyRound, Plus, Search } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { activeSemesterOf, useSemesters } from '@/api/calendar';
 import { useCatalogOptions } from '@/api/catalog';
-import { useGroupStudents, useStudents, useStudentSubgroups } from '@/api/contingent';
+import { useGroupAccountStates, useGroupStudents, useStudents, useStudentSubgroups, type StudentAccountState } from '@/api/contingent';
 import type { GroupStudentDto, StudentDto } from '@/api/types';
 import { useTableUrlState } from '@/components/catalog/useTableUrlState';
 import { EmptyValue } from '@/components/catalog/FormParts';
+import { ACCOUNT_STATE, accessSummary } from '@/components/contingent/account-labels';
+import { GroupAccessDialog } from '@/components/contingent/GroupAccessDialog';
 import { FUNDING_LABEL, membershipStart, STUDENT_FORMS, subgroupOn } from '@/components/contingent/labels';
 import { StudentCard, StudentStatusText } from '@/components/contingent/StudentCard';
 import { StudentFormDialog } from '@/components/contingent/StudentForm';
@@ -22,6 +24,7 @@ import {
   Panel,
   SegmentedControl,
   Skeleton,
+  StatusText,
   Tooltip,
   type DataTableColumn,
 } from '@/components/ui';
@@ -39,7 +42,8 @@ type View = 'list' | 'subgroups';
 /**
  * Студенти: список групи на сьогодні з пошуком, підгрупою й фінансуванням; без групи — пошук серед усіх
  * (там видно й тих, хто в академвідпустці чи відрахований). Картка студента — у шторці праворуч;
- * «Підгрупи» — розподіл групи в активному семестрі.
+ * «Підгрупи» — розподіл групи в активному семестрі. У списку групи — стан доступу до кабінету студента й
+ * «Надати доступ групі» з планом перед запуском (S-01).
  */
 export default function StudentsPage() {
   const navigate = useNavigate();
@@ -168,9 +172,20 @@ interface RosterProps {
   onPaste: () => void;
 }
 
+/** «Користується» — словом і знаком; поки стан не прийшов, клітинка порожня, без мерехтіння «—». */
+function AccountStateText({ state }: { state: StudentAccountState | undefined }) {
+  if (!state) return null;
+  const { label, kind } = ACCOUNT_STATE[state];
+  return <StatusText kind={kind}>{label}</StatusText>;
+}
+
 /** Список групи на сьогодні за абеткою; пошук — на місці, без запиту. */
 function GroupRoster({ groupId, groupCode, semesterId, query, onOpen, onAdd, onPaste }: RosterProps) {
   const roster = useGroupStudents(groupId);
+  const accounts = useGroupAccountStates(groupId);
+  const [granting, setGranting] = useState(false);
+  const accountOf = useMemo(() => new Map((accounts.data?.students ?? []).map((row) => [row.studentId, row.accountState])), [accounts.data]);
+  const summary = accounts.data ? accessSummary(accounts.data.students) : null;
   const subgroups = useStudentSubgroups(groupId, semesterId);
   const today = todayInKyiv();
   const numbered = useMemo(() => (roster.data ?? []).map((row, index) => ({ ...row, index: index + 1 })), [roster.data]);
@@ -197,13 +212,19 @@ function GroupRoster({ groupId, groupCode, semesterId, query, onOpen, onAdd, onP
           </span>
         ),
       },
-      { id: 'record', header: '№ залікової', hideBelow: 'md', width: '9rem', cell: (r) => r.student.recordBookNo ?? <EmptyValue /> },
+      { id: 'record', header: '№ залікової', hideBelow: 'lg', width: '9rem', cell: (r) => r.student.recordBookNo ?? <EmptyValue /> },
       {
         id: 'funding',
         header: 'Фінансування',
         hideBelow: 'sm',
         width: '9rem',
         cell: (r) => (r.student.funding ? FUNDING_LABEL[r.student.funding] : <EmptyValue />),
+      },
+      {
+        id: 'account',
+        header: 'Доступ',
+        width: '11rem',
+        cell: (r) => (accounts.isError ? <EmptyValue /> : <AccountStateText state={accountOf.get(r.student.id)} />),
       },
       ...(anySplit
         ? [
@@ -217,16 +238,49 @@ function GroupRoster({ groupId, groupCode, semesterId, query, onOpen, onAdd, onP
           ]
         : []),
     ],
-    [anySplit, subgroups.data, today],
+    [anySplit, subgroups.data, today, accountOf, accounts.isError],
   );
 
   return (
     <>
       {roster.data ? (
-        <p className="-mt-2 text-ui text-secondary">
-          Сьогодні в {groupCode} {countLabel(roster.data.length, STUDENT_FORMS)}. Хто у відпустці чи відрахований — знайдіть без вибору групи.
-        </p>
+        <div className="-mt-2 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex min-w-0 flex-col gap-1 text-ui text-secondary">
+            <p>
+              Сьогодні в {groupCode} {countLabel(roster.data.length, STUDENT_FORMS)}. Хто у відпустці чи відрахований — знайдіть без вибору групи.
+            </p>
+            {summary ? <p>{summary}</p> : null}
+            {accounts.isError ? (
+              <p className="flex flex-wrap items-center gap-x-2">
+                Стан доступу зараз не дізнатися: сервіс входу не відповідає.
+                <Button size="sm" variant="ghost" className="-ms-2" onClick={() => void accounts.refetch()} loading={accounts.isFetching}>
+                  Спробувати ще раз
+                </Button>
+              </p>
+            ) : null}
+          </div>
+          {roster.data.length > 0 ? (
+            <Button
+              variant="secondary"
+              className="w-full shrink-0 sm:w-auto"
+              iconStart={<KeyRound aria-hidden="true" className="size-4" />}
+              onClick={() => setGranting(true)}
+            >
+              Надати доступ групі
+            </Button>
+          ) : null}
+        </div>
       ) : null}
+      <GroupAccessDialog
+        groupId={groupId}
+        groupCode={groupCode}
+        open={granting}
+        onOpenChange={setGranting}
+        onOpenStudent={(id) => {
+          setGranting(false);
+          onOpen(id);
+        }}
+      />
       <Panel flush>
         <DataTable
           caption={`Студенти ${groupCode}`}
@@ -240,6 +294,7 @@ function GroupRoster({ groupId, groupCode, semesterId, query, onOpen, onAdd, onP
           mobileRow={(r) => ({
             title: `${r.index}. ${r.student.fullName}`,
             caption: [r.student.funding ? FUNDING_LABEL[r.student.funding] : null, r.student.recordBookNo].filter(Boolean).join(' · '),
+            status: <AccountStateText state={accountOf.get(r.student.id)} />,
           })}
           empty={
             query.trim() ? (
