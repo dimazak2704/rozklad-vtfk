@@ -18,6 +18,15 @@ def write_csv(body: str) -> Path:
     return Path(file.name)
 
 
+class UrlForTest(unittest.TestCase):
+    def test_a_path_the_gateway_keeps_private_goes_to_core_itself(self):
+        self.assertEqual(seed_demo.url_for("/api/admin/import/journal/disciplines/d1/topic-plan"),
+                         seed_demo.CORE_URL + "/api/admin/import/journal/disciplines/d1/topic-plan")
+
+    def test_every_other_path_goes_through_the_gateway(self):
+        self.assertEqual(seed_demo.url_for("/api/admin/groups"), seed_demo.API + "/api/admin/groups")
+
+
 class InitialsMatchTest(unittest.TestCase):
 
     def test_two_initials_must_fit_first_name_and_patronymic(self):

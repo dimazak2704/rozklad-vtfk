@@ -3,11 +3,19 @@ package ua.vtc.rozklad.notification.config;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.concurrent.SimpleAsyncTaskScheduler;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.scheduling.support.CronTrigger;
@@ -64,5 +72,33 @@ class SchedulingConfigTest {
         config.standTimeThreadPoolScheduler(stand).customize(pool);
 
         assertThat(pool.getClock()).isSameAs(stand);
+    }
+
+    /** A fixed-delay job of the real application's kind (initial delay, then a fixed delay). */
+    static class Ticker {
+        final CountDownLatch ran = new CountDownLatch(2);
+
+        @Scheduled(fixedDelay = 50, initialDelay = 20, timeUnit = TimeUnit.MILLISECONDS)
+        void tick() {
+            ran.countDown();
+        }
+    }
+
+    @ParameterizedTest(name = "virtual threads: {0}")
+    @ValueSource(booleans = {true, false})
+    void underAStandTimeInThePastFixedDelayJobsRunRightAway(boolean virtualThreads) {
+        Clock stand = StandClock.create(Clock.system(InfrastructureConfig.KYIV),
+                LocalDateTime.now(InfrastructureConfig.KYIV).minusDays(22).withNano(0).toString(), null, false);
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(TaskSchedulingAutoConfiguration.class))
+                .withPropertyValues("spring.threads.virtual.enabled=" + virtualThreads)
+                .withBean(Clock.class, () -> stand)
+                .withUserConfiguration(SchedulingConfig.class)
+                .withBean(Ticker.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(Ticker.class).ran.await(Duration.ofSeconds(5).toMillis(),
+                            TimeUnit.MILLISECONDS)).as("two ticks within 5 s").isTrue();
+                });
     }
 }

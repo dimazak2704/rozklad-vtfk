@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { syncClock } from '@/lib/clock';
 import { renderWithProviders } from '@/test/render';
@@ -60,3 +60,29 @@ describe('шапка кабінету: права група не стискає
     expect(classes(wordmarkText())).toContain('max-[439.98px]:hidden');
   });
 });
+
+describe('шапка кабінету: розділи, що не вміщуються', () => {
+  const sections = () => screen.getByRole('navigation', { name: 'Кабінет викладача' });
+  // підпис посилання — перший рядок (другий, жирний і невидимий, лише тримає ширину)
+  const linkLabels = () => within(sections()).getAllByRole('link').map((link) => link.querySelector('span > span')?.textContent);
+
+  it('понад пʼять розділів: у рядку основні, решта — у меню «Інші розділи»', () => {
+    renderWithProviders(<PublicHeader layout="teacher" />, { route: '/me' });
+    const links = linkLabels();
+    expect(links).toEqual(['Сьогодні', 'Журнал', 'Розклад коледжу']);
+    expect(within(sections()).getByRole('button', { name: 'Інші розділи' })).toBeInTheDocument();
+  });
+
+  it('відкритий розділ з меню видно в рядку, позначеним', () => {
+    renderWithProviders(<PublicHeader layout="teacher" />, { route: '/me/timesheet' });
+    const links = linkLabels();
+    expect(links).toEqual(['Сьогодні', 'Журнал', 'Табель', 'Розклад коледжу']);
+    expect(within(sections()).getByRole('link', { name: 'Табель' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('публічна шапка з трьома розділами меню не має', () => {
+    renderWithProviders(<PublicHeader />, { route: '/zaminy' });
+    expect(within(screen.getByRole('navigation', { name: 'Розділи сайту' })).queryByRole('button', { name: 'Інші розділи' })).toBeNull();
+  });
+});
+

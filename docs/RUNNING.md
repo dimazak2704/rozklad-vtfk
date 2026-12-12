@@ -225,6 +225,9 @@ is published on 127.0.0.1 only, and `X-Forwarded-For` sent there is ignored). Te
 username for a while (`Забагато спроб…`); a successful sign-in resets the count. A browser that already signed in as
 that username keeps its own count (device cookie `RZ_DEVICE`), so others' failures do not lock it.
 
+The seeds call the gateway (`API_URL`), except paths the gateway keeps private (`/api/admin/import/**`, the
+importer's apply calls): those go to core on its own published port, `CORE_URL` (default `http://127.0.0.1:8081`).
+
 **Google.** «Увійти через Google» uses the real Google client from `.env` (`AUTH_GOOGLE_CLIENT_ID`,
 `AUTH_GOOGLE_CLIENT_SECRET`; setup in `docs/GOOGLE_SIGNIN.md`). Only addresses that have access in «Доступи»
 (`/admin/access`) get in; others see «Цієї адреси немає у списку доступу…». Without the client the button is not

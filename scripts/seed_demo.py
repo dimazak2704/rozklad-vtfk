@@ -44,6 +44,15 @@ import rozklad_auth
 
 ROOT = Path(__file__).resolve().parent.parent
 API = os.environ.get("API_URL", "http://localhost:8080")
+# The gateway hides these paths from outside (gateway PrivatePathFilter); the seed reaches core on its own port,
+# which the local stack publishes on 127.0.0.1 only.
+CORE_URL = os.environ.get("CORE_URL", "http://127.0.0.1:8081")
+PRIVATE_PREFIXES = ("/api/admin/import/",)
+
+
+def url_for(path: str) -> str:
+    """Where a seed call goes: core itself for a path the gateway keeps private, else the gateway."""
+    return (CORE_URL if path.startswith(PRIVATE_PREFIXES) else API) + path
 SEMESTER_I = "I семестр 2026/2027"
 VERSION_NAME = "Розклад 2025/26 (імпорт з Excel)"
 EFFECTIVE_FROM = "2026-09-01"
@@ -79,7 +88,7 @@ class Client:
 
     def call(self, method: str, path: str, body=None, *, raw: bytes | None = None, content_type: str | None = None,
              expect_json: bool = True):
-        url = API + path
+        url = url_for(path)
         headers = {"Authorization": f"Bearer {self._token()}", "Accept": "application/json"}
         data = raw
         if body is not None:

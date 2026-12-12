@@ -229,7 +229,7 @@ describe('phone-model: студент', () => {
   it('хронологія: новіші зверху, без пар попереду', () => {
     const items = studentTimeline(gradebook, columns, a, CLOCK);
     expect(items.map((item) => item.column.id)).toEqual(['m1', 'p2', 'p1']);
-    expect(items[0]?.value).toEqual({ grade: 4, markCode: 'н', comment: null, labelId: null });
+    expect(items[0]?.value).toEqual({ grade: 4, markCode: 'н', comment: null, commentPublic: false, labelId: null });
   });
 
   it('відмінки: пара/пари/пар, оцінка/оцінки/оцінок', () => {

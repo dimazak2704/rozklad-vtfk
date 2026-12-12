@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { mockId } from '../../src/mocks/ids';
 import type { ResponsivePage } from './model';
 
@@ -97,8 +97,13 @@ export const pages: ResponsivePage[] = [
       run: async (page) => {
         // на телефоні параметри відкриваються шторкою знизу, ширше — панеллю поруч зі списком
         await page.getByRole('button', { name: /Список групи/ }).first().click();
-        const sheet = page.getByRole('dialog');
-        return (await sheet.isVisible().catch(() => false)) ? sheet : page.getByRole('main');
+        // шторка зʼявляється з анімацією: на телефоні чекаємо її, а не беремо main, який вона робить aria-hidden
+        if ((page.viewportSize()?.width ?? 0) < 768) {
+          const sheet = page.getByRole('dialog', { name: 'Список групи' });
+          await expect(sheet).toBeVisible();
+          return sheet;
+        }
+        return page.getByRole('main');
       },
     },
   },

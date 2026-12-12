@@ -8,6 +8,7 @@ import { useClockState } from '@/lib/clock';
 import { cn } from '@/lib/cn';
 import { useCommandStore } from '@/stores/commands';
 import { IconButton } from '../ui/IconButton';
+import { MoreMenu } from '../ui/MoreMenu';
 import { activeNavId } from './activeSection';
 import { NotificationBell } from './NotificationBell';
 import { SearchTrigger } from './SearchTrigger';
@@ -21,6 +22,13 @@ const CABINETS = {
   teacher: { home: '/me', label: 'Кабінет викладача' },
   student: { home: '/s', label: 'Кабінет студента' },
 } as const;
+
+/**
+ * Скільки розділів кабінету вміщується в шапку поруч з «Розклад коледжу», пошуком, дзвіночком, аватаром і (на
+ * стенді) годинником уже від 1024 px. Більше — і в рядку лишаються основні розділи (`nav.tab: 'primary'`) та
+ * відкритий зараз, а решта переходить у меню «⋯» після них, як «Ще» в нижній панелі телефона.
+ */
+const MAX_INLINE = 5;
 
 const LINK = [
   'nav-link relative inline-flex h-10 items-center rounded-control px-3 text-ui whitespace-nowrap transition-colors duration-150',
@@ -60,6 +68,9 @@ export function PublicHeader({ layout = 'public' }: { layout?: Extract<LayoutKin
   const cabinet = CABINETS[layout];
   const { pathname } = useLocation();
   const activeId = activeNavId(nav, pathname);
+  const collapse = nav.length > MAX_INLINE;
+  const inline = collapse ? nav.filter((route) => route.nav.tab === 'primary' || route.id === activeId) : nav;
+  const overflow = collapse ? nav.filter((route) => !inline.includes(route)) : [];
   const scrolled = useScrolled();
   const openSearch = useCommandStore((state) => state.setOpen);
   const onHome = layout === 'public' && pathname === '/';
@@ -80,11 +91,16 @@ export function PublicHeader({ layout = 'public' }: { layout?: Extract<LayoutKin
         <Wordmark to={cabinet?.home ?? '/'} className="-ms-1 px-1" textClassName={crowded ? 'max-[439.98px]:hidden' : undefined} />
         <nav aria-label={cabinet?.label ?? 'Розділи сайту'} className="ms-6 hidden lg:block">
           <ul className="flex items-center gap-1">
-            {nav.map((route) => (
+            {inline.map((route) => (
               <li key={route.id}>
                 <HeaderLink to={route.path} label={route.nav.label} active={route.id === activeId} />
               </li>
             ))}
+            {overflow.length > 0 ? (
+              <li className="relative">
+                <MoreMenu label="Інші розділи" align="start" items={overflow.map((route) => ({ label: route.nav.label, to: route.path }))} />
+              </li>
+            ) : null}
             {cabinet ? (
               <li>
                 <HeaderLink to="/" label="Розклад коледжу" active={false} />

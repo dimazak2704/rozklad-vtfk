@@ -6,16 +6,6 @@ import { loginWithMockRoles } from './support/mock-auth';
 test.describe.configure({ timeout: 90_000 });
 // справжні смуги прокрутки (типовий headless Chromium їх ховає), щоб було що компенсувати
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
-// на macOS смуга накладна (ширина 0): стилізована смуга завжди класична й займає місце, як у Windows
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    document.addEventListener('DOMContentLoaded', () => {
-      const style = document.createElement('style');
-      style.textContent = '::-webkit-scrollbar{width:15px;height:15px}::-webkit-scrollbar-thumb{background:#8888}';
-      document.head.append(style);
-    });
-  });
-});
 
 test.describe('блокування прокрутки модальним меню чи вікном', () => {
   test.skip(({ isMobile }) => isMobile, 'На телефоні смуга прокрутки накладна: ширини, яку компенсують, немає');
@@ -28,6 +18,15 @@ test.describe('блокування прокрутки модальним мен
       margin: getComputedStyle(document.body).marginRight,
       locked: document.body.hasAttribute('data-scroll-locked'),
     }));
+
+  /**
+   * Компенсувати є що, лише коли смуга займає місце (Windows, Linux). На macOS смуга накладна, ширина 0, а
+   * scrollbar-gutter під заблокованою прокруткою теж 0: перевірка там нічого не показала б, тож пропускаємо.
+   */
+  async function requireClassicScrollbar(page: Page): Promise<void> {
+    const width = await page.evaluate(() => window.innerWidth - document.documentElement.clientWidth);
+    test.skip(width === 0, 'Смуга прокрутки накладна (macOS): місця під неї немає, компенсувати нічого');
+  }
 
   async function expectNoShift(page: Page, open: () => Promise<void>): Promise<void> {
     const before = await edges(page);
@@ -44,8 +43,7 @@ test.describe('блокування прокрутки модальним мен
     await expect(page.getByRole('heading', { name: 'Навантаження', level: 1 })).toBeVisible({ timeout: 30_000 });
     const rowMenu = page.locator('tbody button[aria-haspopup="menu"]').first();
     await expect(rowMenu).toBeVisible({ timeout: 30_000 });
-    // смуга прокрутки справді є: інакше перевірка нічого б не показала
-    expect(await page.evaluate(() => window.innerWidth - document.documentElement.clientWidth)).toBeGreaterThan(0);
+    await requireClassicScrollbar(page);
 
     await expectNoShift(page, () => rowMenu.click());
     await expectNoShift(page, () => page.getByRole('button', { name: 'Додати навантаження' }).click());
@@ -56,7 +54,7 @@ test.describe('блокування прокрутки модальним мен
     await page.goto('/');
     await expect(page.getByRole('button', { name: 'Тема: як у системі' })).toBeVisible({ timeout: 30_000 });
     await page.setViewportSize({ width: 1440, height: 600 });
-    expect(await page.evaluate(() => window.innerWidth - document.documentElement.clientWidth)).toBeGreaterThan(0);
+    await requireClassicScrollbar(page);
     await expectNoShift(page, () => page.getByRole('button', { name: 'Тема: як у системі' }).click());
   });
 });

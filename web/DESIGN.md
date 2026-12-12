@@ -867,6 +867,8 @@ groups changes by group and states each one in one sentence (for example «1 п�
 - **Below 1024 the admin has no sidebar drawer:** the role tab bar («Сьогодні · Заміни · Журнали · Ще») is
   the navigation, and «Ще» lists every other sidebar item grouped like the sidebar (§11.11).
 - **Teacher cabinet:** the same shell, with Сьогодні, Журнал, Відсутності, Побажання, Сповіщення in the header.
+  More than five sections (a curator's «Моя група», «Табель») do not fit next to the tools from 1024 px: the row keeps
+  the primary ones (`nav.tab: 'primary'`) and the open one, the rest go into «⋯ Інші розділи» right after them.
 
 **Role tab bars below 1024 (DEC-17):** the bar is built from the route registry (`nav.tab: 'primary' | 'more'`,
 filtered by roles and `nav.when`), never hard-coded in a layout. At most 4 primary tabs plus «Ще»; extra
