@@ -1,11 +1,12 @@
 import { ChevronRight } from 'lucide-react';
 import { useMemo } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useGradebookLinkPrefetch, useGradebooks } from '@/api/gradebook';
+import { curatedGroupsOf, useMe } from '@/api/me';
 import { usePublicMeta } from '@/api/meta';
 import type { GradebookSummaryDto } from '@/api/types';
-import { groupGradebooks, ROLE_LABEL, ROLE_TONE } from '@/components/gradebook/grid-model';
-import { Badge, EmptyState, LoadingRegion, PageErrorScope, PageHeader, Skeleton } from '@/components/ui';
+import { gradebooksForView, groupGradebooks, ROLE_LABEL, ROLE_TONE, type GradebookListView as View } from '@/components/gradebook/grid-model';
+import { Badge, EmptyState, LoadingRegion, PageErrorScope, PageHeader, SegmentedControl, Skeleton } from '@/components/ui';
 import { STUDENT_FORMS } from '@/components/contingent/labels';
 import { lineAttr } from '@/lib/discipline-color';
 import { countLabel } from '@/lib/labels';
@@ -19,14 +20,51 @@ export default function MyGradebooksPage() {
   const meta = usePublicMeta();
   const semester = meta.data?.semester ?? null;
   const list = useGradebooks(semester?.id);
-  const sections = useMemo(() => groupGradebooks(list.data ?? []), [list.data]);
+  const me = useMe();
+  const [params, setParams] = useSearchParams();
+  const curated = useMemo(() => new Set(curatedGroupsOf(me.data).map((g) => g.id)), [me.data]);
+  const all = list.data ?? [];
+  const isCurator = curated.size > 0 || all.some((g) => g.role === 'CURATOR');
+  const hasOwn = all.some((g) => g.role !== 'CURATOR');
+  // куратор без власних журналів одразу бачить свою групу; інакше — вибір у адресі (?view=group)
+  const view: View = isCurator && (params.get('view') === 'group' || !hasOwn) ? 'group' : 'mine';
+  const shown = useMemo(() => (isCurator ? gradebooksForView(list.data ?? [], view, curated) : (list.data ?? [])), [list.data, view, curated, isCurator]);
+  const sections = useMemo(() => groupGradebooks(shown), [shown]);
   // вимкнений запит (ще немає семестру) у TanStack Query 5 лишається «pending», тож для списку — isLoading
   const loading = meta.isPending || list.isLoading;
   const failed = meta.isError || list.isError;
 
   return (
     <div className="flex flex-col gap-8">
-      <PageHeader title="Журнал" size="headline" meta={semester ? <span>{semester.name}</span> : undefined} />
+      <PageHeader
+        title="Журнал"
+        size="headline"
+        meta={semester ? <span>{semester.name}</span> : undefined}
+        controls={
+          isCurator && hasOwn ? (
+            <SegmentedControl<View>
+              aria-label="Які журнали показати"
+              size="sm"
+              value={view}
+              onValueChange={(next) =>
+                setParams(
+                  (previous) => {
+                    const updated = new URLSearchParams(previous);
+                    if (next === 'group') updated.set('view', 'group');
+                    else updated.delete('view');
+                    return updated;
+                  },
+                  { replace: true },
+                )
+              }
+              options={[
+                { value: 'mine', label: 'Мої журнали' },
+                { value: 'group', label: 'Моя група' },
+              ]}
+            />
+          ) : undefined
+        }
+      />
       <PageErrorScope queries={[meta, list]}>
         {failed ? null : loading ? (
           <LoadingRegion label="Завантажуємо журнали…">
@@ -47,9 +85,19 @@ export default function MyGradebooksPage() {
           <div className="flex flex-col gap-10">
             {sections.map((section) => (
               <section key={section.code} aria-labelledby={`gradebooks-${section.code}`} className="flex flex-col gap-2">
-                <h2 id={`gradebooks-${section.code}`} className="font-display text-title font-semibold text-primary">
-                  {section.code}
-                </h2>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                  <h2 id={`gradebooks-${section.code}`} className="font-display text-title font-semibold text-primary">
+                    {section.code}
+                  </h2>
+                  {view === 'group' && section.gradebooks[0] ? (
+                    <Link
+                      to={`/me/curator/${section.gradebooks[0].group.id}`}
+                      className="inline-flex min-h-11 items-center text-ui text-accent underline-offset-4 hover-fine:underline sm:min-h-0"
+                    >
+                      Картка групи
+                    </Link>
+                  ) : null}
+                </div>
                 <ul className="flex flex-col">
                   {section.gradebooks.map((gradebook) => (
                     <GradebookRow key={gradebook.id} gradebook={gradebook} />

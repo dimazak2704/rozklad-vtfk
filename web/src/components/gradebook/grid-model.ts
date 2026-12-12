@@ -235,6 +235,18 @@ export function groupGradebooks(list: readonly GradebookSummaryDto[]): Gradebook
 // ───────────────────────── Фільтр підгрупи ─────────────────────────
 
 /** 0 — уся група; N — підгрупа N. */
+/** Вид списку журналів куратора: «Мої журнали» чи «Моя група». */
+export type GradebookListView = 'mine' | 'group';
+
+/**
+ * Журнали куратора за видом (J-09): «Мої журнали» — де я веду пари чи замінюю; «Моя група» — усі журнали груп,
+ * де я куратор (хоч би яка моя роль у журналі). `curated` — id груп кураторства; порожньо — з ролі CURATOR.
+ */
+export function gradebooksForView(list: readonly GradebookSummaryDto[], view: GradebookListView, curated: ReadonlySet<string>): GradebookSummaryDto[] {
+  const groups = curated.size > 0 ? curated : new Set(list.filter((g) => g.role === 'CURATOR').map((g) => g.group.id));
+  return view === 'group' ? list.filter((g) => groups.has(g.group.id)) : list.filter((g) => g.role !== 'CURATOR');
+}
+
 export type SubgroupFilter = number;
 
 /** Номер підгрупи студента на дату; null — поза поділом. */
