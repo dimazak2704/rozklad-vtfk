@@ -35,6 +35,12 @@ export function summarySentence(summary: StudentSummaryDto): string {
   return `Середній ${formatNumber(summary.average)} з ${summary.gradedCount} ${plural(summary.gradedCount, GRADE_FORMS)}`;
 }
 
+/** The list caption next to the big average: «10 оцінок» / «Оцінок ще немає». */
+export function countSentence(summary: StudentSummaryDto): string {
+  if (summary.gradedCount === 0) return 'Оцінок ще немає';
+  return `${summary.gradedCount} ${plural(summary.gradedCount, GRADE_FORMS)}`;
+}
+
 /** What a cell shows: a grade, a mark code or nothing. */
 export function cellText(column: StudentColumnDto, marks: readonly StudentMarkDto[]): string | null {
   if (column.kind === 'CONTROL_PERIOD') {

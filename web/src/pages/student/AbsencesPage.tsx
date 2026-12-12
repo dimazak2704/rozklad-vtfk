@@ -77,7 +77,7 @@ function Absences({ data }: { data: StudentAbsencesDto }) {
               <span className="min-w-0 flex-1 text-ui text-primary [overflow-wrap:anywhere]">{row.discipline.name}</span>
               <span className="flex shrink-0 flex-col items-end">
                 <span className="figures text-ui text-primary">{row.hours.hours}&nbsp;год</span>
-                {row.hours.excusedHours > 0 ? <span className="text-caption text-secondary">поважні {row.hours.excusedHours}</span> : null}
+                {row.hours.excusedHours > 0 ? <span className="text-caption text-secondary">поважні: {row.hours.excusedHours}</span> : null}
               </span>
             </li>
           ))}

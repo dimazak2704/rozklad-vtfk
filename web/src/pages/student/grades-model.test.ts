@@ -4,6 +4,7 @@ import {
   absencesByDay,
   cellText,
   changesSentence,
+  countSentence,
   countingSentence,
   formatNumber,
   hoursSentence,
@@ -156,5 +157,12 @@ describe('день кабінету', () => {
   it('речення про зміни дня; без змін — нічого', () => {
     expect(changesSentence(day)).toBe('1 зміна у розкладі цього дня');
     expect(changesSentence({ ...day, lessons: [] })).toBeNull();
+  });
+});
+
+describe('підпис рядка дисципліни', () => {
+  it('кількість оцінок без повтору середнього', () => {
+    expect(countSentence({ average: 4, gradedCount: 10, twos: 0, notCertified: 0, lastControlPeriod: null })).toBe('10 оцінок');
+    expect(countSentence({ average: null, gradedCount: 0, twos: 0, notCertified: 0, lastControlPeriod: null })).toBe('Оцінок ще немає');
   });
 });

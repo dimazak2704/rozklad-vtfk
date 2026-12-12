@@ -3,7 +3,7 @@ import { useStudentExplain } from '@/api/student';
 import type { Uuid } from '@/api/types';
 import { Dialog, DialogContent, ErrorState, LoadingRegion, Skeleton } from '@/components/ui';
 import { formatDateRange, formatShortWeekdayDate } from '@/lib/date';
-import { LESSON_KIND_LABEL } from '@/lib/labels';
+import { lessonKindShown } from '@/lib/labels';
 import { countingSentence, formatNumber, SOURCE_NOTE } from './grades-model';
 
 interface ExplainSheetProps {
@@ -46,7 +46,7 @@ export function ExplainSheet({ gradebookId, columnId, title, marks, onClose }: E
 
 function sourceLabel(source: ExplainSourceDto): string {
   const when = source.date ? formatShortWeekdayDate(source.date) : 'без дати';
-  const what = source.title ?? (source.lessonKind ? LESSON_KIND_LABEL[source.lessonKind].toLowerCase() : null);
+  const what = source.title ?? lessonKindShown(source.lessonKind)?.toLowerCase() ?? null;
   return what ? `${when} · ${what}` : when;
 }
 

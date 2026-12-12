@@ -5,7 +5,7 @@ import { isNotFound, type StudentColumnDto, type StudentGradebookDto, useStudent
 import { useDocumentTitle } from '@/components/public/useDocumentTitle';
 import { EmptyState, LoadingRegion, PageErrorScope, PageHeader, Skeleton } from '@/components/ui';
 import { formatShortWeekdayDate } from '@/lib/date';
-import { LESSON_KIND_LABEL } from '@/lib/labels';
+import { lessonKindShown } from '@/lib/labels';
 import NotFoundPage from '@/pages/system/NotFoundPage';
 import { ExplainSheet } from './ExplainSheet';
 import { cellText, formatNumber, isUnsatisfactory, summarySentence, visibleEntries } from './grades-model';
@@ -61,8 +61,7 @@ function entryTitle(column: StudentColumnDto): string {
 
 function entryKind(column: StudentColumnDto): string | null {
   if (column.title && column.kind !== 'CONTROL_PERIOD') return column.title;
-  if (column.lessonKind && column.lessonKind !== 'MIXED') return LESSON_KIND_LABEL[column.lessonKind];
-  return null;
+  return lessonKindShown(column.lessonKind);
 }
 
 function Entries({ data, onOpen }: { data: StudentGradebookDto; onOpen: (column: StudentColumnDto) => void }) {

@@ -5,7 +5,7 @@ import { type DisciplineGradesDto, useMarkCabinetSeen, useStudentGrades } from '
 import { useDocumentTitle } from '@/components/public/useDocumentTitle';
 import { EmptyState, LoadingRegion, PageErrorScope, PageHeader, Skeleton } from '@/components/ui';
 import { lineAttr } from '@/lib/discipline-color';
-import { formatNumber, isUnsatisfactory, summarySentence } from './grades-model';
+import { countSentence, formatNumber, isUnsatisfactory } from './grades-model';
 
 const TITLE = 'Оцінки';
 
@@ -59,8 +59,8 @@ function DisciplineRow({ row }: { row: DisciplineGradesDto }) {
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="text-cell text-primary [overflow-wrap:anywhere]">{row.discipline.name}</span>
           <span className="text-caption text-secondary">
-            {summarySentence(summary)}
-            {summary.twos > 0 ? <span className="font-semibold text-danger"> · двійок: {summary.twos}</span> : null}
+            {countSentence(summary)}
+            {summary.twos > 0 ? <span className="font-semibold whitespace-nowrap text-danger"> · двійок: {summary.twos}</span> : null}
           </span>
         </span>
         {periods.length > 0 ? (
