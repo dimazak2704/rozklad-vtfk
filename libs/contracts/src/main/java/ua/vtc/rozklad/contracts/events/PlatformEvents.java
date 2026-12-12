@@ -13,10 +13,12 @@ public final class PlatformEvents {
 
     public static final String INBOX_CHANGED = "inbox.changed";
     public static final String RATING_SNAPSHOT_PUBLISHED = "rating.snapshot.published";
+    public static final String JOURNAL_ENTRIES_CHANGED = "journal.entries.changed";
 
     private static final Map<Class<? extends PlatformEvent>, String> ROUTING_KEYS = Map.of(
             InboxChanged.class, INBOX_CHANGED,
-            RatingSnapshotPublished.class, RATING_SNAPSHOT_PUBLISHED);
+            RatingSnapshotPublished.class, RATING_SNAPSHOT_PUBLISHED,
+            JournalEntriesChanged.class, JOURNAL_ENTRIES_CHANGED);
 
     private static final Map<String, Class<? extends PlatformEvent>> TYPES = ROUTING_KEYS.entrySet().stream()
             .collect(Collectors.toUnmodifiableMap(Map.Entry::getValue, Map.Entry::getKey));
@@ -55,8 +57,16 @@ public final class PlatformEvents {
          */
         public static final String CORE_INBOX_RELAY_PREFIX = "core.q.inbox-relay.";
 
+        /**
+         * Notification's durable queue of platform events (student digests), with its DLQ
+         * {@code notification.q.platform.dlq}. Separate from {@code notification.q.events}, so the coursework consumer
+         * keeps reading only {@link RozkladEvent}s.
+         */
+        public static final String NOTIFICATION_PLATFORM = "notification.q.platform";
+
         private static final Map<String, List<String>> BINDINGS = Map.of(
-                CORE_INBOX_RELAY_PREFIX, List.of(INBOX_CHANGED));
+                CORE_INBOX_RELAY_PREFIX, List.of(INBOX_CHANGED),
+                NOTIFICATION_PLATFORM, List.of(JOURNAL_ENTRIES_CHANGED));
 
         private Queues() {
         }

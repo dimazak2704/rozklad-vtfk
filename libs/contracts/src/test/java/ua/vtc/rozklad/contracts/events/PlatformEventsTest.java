@@ -25,13 +25,18 @@ class PlatformEventsTest {
     private static final UUID ACCOUNT = UUID.fromString("0190f0a0-0000-7000-8000-0000000000a1");
     private static final UUID SNAPSHOT = UUID.fromString("0190f0a0-0000-7000-8000-0000000000b1");
     private static final UUID STUDENT = UUID.fromString("0190f0a0-0000-7000-8000-0000000000c1");
+    private static final UUID GRADEBOOK = UUID.fromString("0190f0a0-0000-7000-8000-0000000000d1");
+    private static final UUID GROUP = UUID.fromString("0190f0a0-0000-7000-8000-0000000000e1");
+    private static final UUID COLUMN = UUID.fromString("0190f0a0-0000-7000-8000-0000000000f1");
 
     private final JsonMapper mapper = JsonMapper.builder().build();
 
     static List<PlatformEvent> samples() {
         return List.of(
                 new InboxChanged(EventEnvelope.create(CLOCK), ACCOUNT, 3),
-                new RatingSnapshotPublished(EventEnvelope.create(CLOCK), SNAPSHOT, List.of(STUDENT)));
+                new RatingSnapshotPublished(EventEnvelope.create(CLOCK), SNAPSHOT, List.of(STUDENT)),
+                new JournalEntriesChanged(EventEnvelope.create(CLOCK), GRADEBOOK, GROUP, List.of(STUDENT),
+                        List.of(COLUMN)));
     }
 
     @Test
@@ -61,6 +66,8 @@ class PlatformEventsTest {
         assertThat(PlatformEvents.routingKeys().values()).containsAll(bound);
         assertThat(PlatformEvents.Queues.bindings(PlatformEvents.Queues.CORE_INBOX_RELAY_PREFIX))
                 .containsExactly(PlatformEvents.INBOX_CHANGED);
+        assertThat(PlatformEvents.Queues.bindings(PlatformEvents.Queues.NOTIFICATION_PLATFORM))
+                .containsExactly(PlatformEvents.JOURNAL_ENTRIES_CHANGED);
         assertThatThrownBy(() -> PlatformEvents.Queues.bindings("core.q.nope"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
@@ -125,5 +132,49 @@ class PlatformEventsTest {
         assertThat(event.studentIds()).containsExactly(STUDENT);
         assertThat(new RatingSnapshotPublished(EventEnvelope.create(CLOCK), SNAPSHOT, null).studentIds()).isEmpty();
         assertThatThrownBy(() -> event.studentIds().add(STUDENT)).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void journalEntriesChangedCarriesIdsOnly() {
+        JournalEntriesChanged event = new JournalEntriesChanged(EventEnvelope.create(CLOCK), GRADEBOOK, GROUP,
+                List.of(STUDENT), List.of(COLUMN));
+
+        JsonNode json = mapper.readTree(mapper.writeValueAsString(event));
+
+        // DEC-09: no grade, mark, comment or name ever travels on the bus
+        assertThat(json.propertyNames()).containsExactlyInAnyOrder("eventId", "occurredAt", "version",
+                "gradebookId", "groupId", "studentIds", "columnIds");
+        assertThat(json.get("studentIds").get(0).asString()).isEqualTo(STUDENT.toString());
+        assertThat(json.get("columnIds").get(0).asString()).isEqualTo(COLUMN.toString());
+    }
+
+    @Test
+    void journalEntriesChangedReadsTheDocumentedPayload() {
+        String json = """
+                {"eventId":"8b9c0d1e-2f3a-4b8c-9d0e-1f2a3b4c5d6e","occurredAt":"2026-11-20T08:00:00Z","version":1,
+                 "gradebookId":"0190f0a0-0000-7000-8000-0000000000d1","groupId":"0190f0a0-0000-7000-8000-0000000000e1",
+                 "studentIds":["0190f0a0-0000-7000-8000-0000000000c1"],"columnIds":[],"revision":7}
+                """;
+
+        JournalEntriesChanged event = mapper.readValue(json, JournalEntriesChanged.class);
+
+        assertThat(event.gradebookId()).isEqualTo(GRADEBOOK);
+        assertThat(event.studentIds()).containsExactly(STUDENT);
+        assertThat(event.columnIds()).isEmpty();
+    }
+
+    @Test
+    void journalEntriesChangedNeedsItsGradebookAndGroupAndCopiesItsLists() {
+        EventEnvelope envelope = EventEnvelope.create(CLOCK);
+        List<UUID> students = new ArrayList<>(List.of(STUDENT));
+        JournalEntriesChanged event = new JournalEntriesChanged(envelope, GRADEBOOK, GROUP, students, null);
+        students.clear();
+
+        assertThat(event.studentIds()).containsExactly(STUDENT);
+        assertThat(event.columnIds()).isEmpty();
+        assertThatThrownBy(() -> new JournalEntriesChanged(envelope, null, GROUP, List.of(), List.of()))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> new JournalEntriesChanged(envelope, GRADEBOOK, null, List.of(), List.of()))
+                .isInstanceOf(NullPointerException.class);
     }
 }

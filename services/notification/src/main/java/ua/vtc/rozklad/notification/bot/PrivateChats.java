@@ -10,6 +10,7 @@ import ua.vtc.rozklad.notification.bot.BotUpdate.ChatMessage;
 import ua.vtc.rozklad.notification.bot.menu.BotAudience;
 import ua.vtc.rozklad.notification.bot.menu.BotMenu;
 import ua.vtc.rozklad.notification.bot.menu.BotMenuItem;
+import ua.vtc.rozklad.notification.bot.menu.StudentBotViews;
 import ua.vtc.rozklad.notification.config.TelegramProperties;
 import ua.vtc.rozklad.notification.shared.ChatIds;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup;
@@ -41,10 +42,12 @@ public class PrivateChats {
     private final BindingFlow binding;
     private final TelegramProperties telegram;
     private final BotMenu menu;
+    private final StudentBotViews studentViews;
 
     public PrivateChats(ChatAccess access, ChatBindings bindings, DialogStore dialogs, BotReplies replies,
                         ScheduleViews views, MyGroupFlow myGroup, SearchFlow search, AbsenceFlow absence,
-                        BindingFlow binding, TelegramProperties telegram, BotMenu menu) {
+                        BindingFlow binding, TelegramProperties telegram, BotMenu menu,
+                        StudentBotViews studentViews) {
         this.access = access;
         this.bindings = bindings;
         this.dialogs = dialogs;
@@ -56,6 +59,7 @@ public class PrivateChats {
         this.binding = binding;
         this.telegram = telegram;
         this.menu = menu;
+        this.studentViews = studentViews;
     }
 
     public void onMessage(ChatMessage message) {
@@ -106,7 +110,7 @@ public class PrivateChats {
             case "start" -> greet(chatId);
             case "help" -> replies.send(chatId, BotTexts.help(isTeacher(chatId), telegram.botUsername()),
                     menu.keyboard(chatId));
-            case "today" -> views.today(chatId);
+            case "today" -> today(chatId);
             case "tomorrow" -> views.tomorrow(chatId);
             case "group", "mygroup" -> myGroup.open(chatId);
             case "find", "search" -> search.start(chatId);
@@ -128,6 +132,15 @@ public class PrivateChats {
         }
     }
 
+    /** «Сьогодні»: a student's own day (his subgroup, substitutions marked), otherwise the chat's schedule. */
+    private void today(long chatId) {
+        if (menu.audienceOf(chatId) == BotAudience.STUDENT) {
+            studentViews.today(chatId);
+        } else {
+            views.today(chatId);
+        }
+    }
+
     /** A menu item opens only for its audiences; for anybody else its text is ordinary text. */
     private Optional<BotMenuItem> visibleItem(long chatId, Optional<BotMenuItem> item) {
         return item.filter(found -> found.audiences().contains(menu.audienceOf(chatId)));
@@ -135,7 +148,7 @@ public class PrivateChats {
 
     private void onMenu(long chatId, MenuAction action) {
         switch (action) {
-            case TODAY -> views.today(chatId);
+            case TODAY -> today(chatId);
             case TOMORROW -> views.tomorrow(chatId);
             case MY_GROUP -> myGroup.open(chatId);
             case FIND -> search.start(chatId);

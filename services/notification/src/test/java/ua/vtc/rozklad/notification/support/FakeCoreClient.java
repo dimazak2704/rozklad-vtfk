@@ -5,6 +5,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.DigestItem;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentBotSummary;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.StudentDigest;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SubstitutionStudent;
+import ua.vtc.rozklad.notification.core.StudentNotifyDtos.SubstitutionStudents;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -54,6 +59,14 @@ public class FakeCoreClient implements CoreClient {
     private final AtomicInteger mailRecipientCallsInTransaction = new AtomicInteger();
     private final java.util.Map<UUID, LinkedStudent> students = new java.util.concurrent.ConcurrentHashMap<>();
     private final AtomicInteger studentCalls = new AtomicInteger();
+    /** Journal cells per student as core holds them now (the digest endpoint filters them by {@code since}). */
+    private final java.util.Map<UUID, StudentDigest> digests = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<UUID, SubstitutionStudents> substitutionStudents =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<UUID, StudentBotSummary> botSummaries = new java.util.concurrent.ConcurrentHashMap<>();
+    private final AtomicInteger digestCalls = new AtomicInteger();
+    private final AtomicInteger notifyCallsInTransaction = new AtomicInteger();
+    private volatile boolean studentNotifyUnavailable;
     private volatile boolean unavailable;
     private volatile boolean mailRecipientsUnavailable;
     private volatile RuntimeException replyFailure;
@@ -79,6 +92,12 @@ public class FakeCoreClient implements CoreClient {
         mailRecipients.clear();
         students.clear();
         studentCalls.set(0);
+        digests.clear();
+        substitutionStudents.clear();
+        botSummaries.clear();
+        digestCalls.set(0);
+        notifyCallsInTransaction.set(0);
+        studentNotifyUnavailable = false;
         mailRecipientCalls.set(0);
         mailRecipientCallsInTransaction.set(0);
         mailRecipientsUnavailable = false;
@@ -136,6 +155,72 @@ public class FakeCoreClient implements CoreClient {
         studentCalls.incrementAndGet();
         available();
         return Optional.ofNullable(students.get(accountId));
+    }
+
+    /** Core's current cells of a student (replaces what was there): corrected values change, deleted ones go. */
+    public void setDigest(UUID studentId, UUID accountId, String groupCode, List<DigestItem> items) {
+        digests.put(studentId, new StudentDigest(studentId, accountId, groupCode, items));
+    }
+
+    /** Core no longer knows the student (404). */
+    public void forgetDigest(UUID studentId) {
+        digests.remove(studentId);
+    }
+
+    public void setSubstitutionStudents(UUID changeId, LocalDate date, List<SubstitutionStudent> reached) {
+        substitutionStudents.put(changeId, new SubstitutionStudents(changeId, date, reached));
+    }
+
+    public void setBotSummary(StudentBotSummary summary) {
+        botSummaries.put(summary.studentId(), summary);
+    }
+
+    /** Only the student notify endpoints fail (digest, substitution students, bot summary). */
+    public void setStudentNotifyUnavailable(boolean value) {
+        studentNotifyUnavailable = value;
+    }
+
+    public int digestCalls() {
+        return digestCalls.get();
+    }
+
+    /** Student notify reads made while a transaction was open (must stay 0: no HTTP under a row lock). */
+    public int notifyCallsInTransaction() {
+        return notifyCallsInTransaction.get();
+    }
+
+    private void studentNotify() {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            notifyCallsInTransaction.incrementAndGet();
+        }
+        available();
+        if (studentNotifyUnavailable) {
+            throw new UpstreamUnavailableException("core", "test: student notify unavailable", null);
+        }
+    }
+
+    @Override
+    public Optional<StudentDigest> studentDigest(UUID studentId, java.time.Instant since) {
+        digestCalls.incrementAndGet();
+        studentNotify();
+        StudentDigest digest = digests.get(studentId);
+        if (digest == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new StudentDigest(studentId, digest.accountId(), digest.groupCode(),
+                digest.items().stream().filter(item -> !item.changedAt().isBefore(since)).toList()));
+    }
+
+    @Override
+    public Optional<SubstitutionStudents> substitutionStudents(UUID changeId) {
+        studentNotify();
+        return Optional.ofNullable(substitutionStudents.get(changeId));
+    }
+
+    @Override
+    public Optional<StudentBotSummary> studentBotSummary(UUID studentId) {
+        studentNotify();
+        return Optional.ofNullable(botSummaries.get(studentId));
     }
 
     /** Only the mail-recipients endpoint fails (the rest of core answers). */
