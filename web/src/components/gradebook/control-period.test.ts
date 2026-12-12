@@ -3,6 +3,7 @@ import { entryKey } from '@/api/gradebook';
 import type { GradebookColumnDto, GradebookControlPeriodRef, GradebookEntryDto, GradebookMarkDto, Uuid } from '@/api/types';
 import {
   breakdownText,
+  byRosterOrder,
   computeControlPeriod,
   controlCell,
   controlCellText,
@@ -257,5 +258,13 @@ describe('the КП cell and words', () => {
     expect(sourceLabel(column('x', '2026-09-12'))).toBe('12.09 пара 2');
     expect(sourceLabel({ ...column('x', '2026-09-12'), subgroupNumber: 1 })).toBe('12.09 пара 2, пг1');
     expect(sourceLabel(column('m', '2026-10-20', { kind: 'MODULE', shortTitle: 'М1' }))).toBe('М1 (20.10)');
+  });
+});
+
+describe('the КП dialog list', () => {
+  it('follows the rows of the gradebook, not the server order by id; strangers go last', () => {
+    const roster = [{ student: { id: 'c' } }, { student: { id: 'a' } }, { student: { id: 'b' } }];
+    const students = [{ studentId: 'a' }, { studentId: 'b' }, { studentId: 'x' }, { studentId: 'c' }];
+    expect(byRosterOrder(students, roster).map((s) => s.studentId)).toEqual(['c', 'a', 'b', 'x']);
   });
 });

@@ -37,6 +37,7 @@ import {
   overrideText,
   periodText,
   ROUNDING_HINT,
+  byRosterOrder,
   ROUNDING_LABEL,
   rulesOf,
   rulesProblem,
@@ -156,7 +157,9 @@ function ControlPeriodEditor({ formId, onStatus, gradebook, computation, focus, 
   const save = useSaveControlPeriod(gradebook.gradebook.id, computation.columnId);
   const [rules, setRules] = useState<ControlPeriodRules>(() => rulesOf(computation));
   const [drafts, setDrafts] = useState<ReadonlyMap<Uuid, Draft>>(new Map());
-  const [selected, setSelected] = useState<Uuid | null>(() => focus ?? computation.students.find((s) => s.used.length > 0)?.studentId ?? computation.students[0]?.studentId ?? null);
+  // сервер віддає студентів у порядку id; показуємо в порядку журналу (номер у списку групи)
+  const ordered = useMemo(() => byRosterOrder(computation.students, gradebook.students), [computation.students, gradebook.students]);
+  const [selected, setSelected] = useState<Uuid | null>(() => focus ?? ordered.find((s) => s.used.length > 0)?.studentId ?? ordered[0]?.studentId ?? null);
   const [error, setError] = useState<string | null>(null);
   const [draftError, setDraftError] = useState<DraftError | null>(null);
   // з клітинки — спершу розклад студента, налаштування згорнуті; зі стовпця — налаштування видно одразу
@@ -345,7 +348,7 @@ function ControlPeriodEditor({ formId, onStatus, gradebook, computation, focus, 
           Студенти{dirty && changedCount > 0 ? <span className="font-normal text-secondary"> · зміниться в {changedCount}</span> : null}
         </h3>
         <ul className="flex flex-col">
-          {computation.students.map((student) => {
+          {ordered.map((student) => {
             const result = preview.get(student.studentId);
             const who = names.get(student.studentId);
             const value = result ? valueText(result, rules.decimals) : '';

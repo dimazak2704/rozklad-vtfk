@@ -391,3 +391,9 @@ export function periodText(startsOn: IsoDate | null, endsOn: IsoDate): string {
   const day = (iso: IsoDate) => `${Number(iso.slice(8, 10))}.${iso.slice(5, 7)}`;
   return startsOn ? `${day(startsOn)}–${day(endsOn)}` : `до ${day(endsOn)}`;
 }
+
+/** Студенти КП у порядку рядків журналу; кого в журналі немає — у кінці, як прийшли. */
+export function byRosterOrder<T extends { studentId: Uuid }>(students: readonly T[], roster: readonly { student: { id: Uuid } }[]): T[] {
+  const position = new Map(roster.map((row, index) => [row.student.id, index]));
+  return [...students].sort((a, b) => (position.get(a.studentId) ?? roster.length) - (position.get(b.studentId) ?? roster.length));
+}
