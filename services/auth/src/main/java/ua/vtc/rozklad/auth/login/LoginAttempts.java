@@ -291,10 +291,11 @@ public class LoginAttempts {
      * {@code PASSWORD_SET}: a Google-only account setting its first password, whose proof is a fresh Google
      * re-authentication of this browser's session ({@code BAD_CREDENTIALS} = that proof was missing or stale; V1_104).
      */
-    public enum Method { PASSWORD, GOOGLE, PASSWORD_CHANGE, PASSWORD_SET }
+    /** {@code CLAIM}: a code entered on {@code /claim} (ROADMAP §5.8); never counted by the password lockout. */
+    public enum Method { PASSWORD, GOOGLE, PASSWORD_CHANGE, PASSWORD_SET, CLAIM }
 
     public enum Outcome {
         SUCCESS, BAD_CREDENTIALS, LOCKED, THROTTLED, DISABLED, REVOKED, NOT_ALLOWED, DOMAIN_MISMATCH,
-        EMAIL_UNVERIFIED, IDENTITY_CONFLICT, PROVIDER_ERROR
+        EMAIL_UNVERIFIED, IDENTITY_CONFLICT, PROVIDER_ERROR, CLAIM_STARTED, CLAIM_INVALID, CLAIM_CONFLICT
     }
 }

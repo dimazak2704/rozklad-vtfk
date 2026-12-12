@@ -4,6 +4,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +20,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import ua.vtc.rozklad.auth.account.Account;
+import ua.vtc.rozklad.auth.claim.ClaimProperties;
+import ua.vtc.rozklad.auth.claim.ClaimSession;
 import ua.vtc.rozklad.auth.login.ClientAddress;
 import ua.vtc.rozklad.auth.login.LoginAttempts;
 
@@ -36,18 +40,21 @@ public class AllowlistOidcUserService implements OAuth2UserService<OidcUserReque
     private final GoogleAllowlist allowlist;
     private final LoginAttempts attempts;
     private final Clock clock;
+    private final ClaimProperties claims;
 
     @Autowired
-    public AllowlistOidcUserService(GoogleAllowlist allowlist, LoginAttempts attempts, Clock clock) {
-        this(new OidcUserService(), allowlist, attempts, clock);
+    public AllowlistOidcUserService(GoogleAllowlist allowlist, LoginAttempts attempts, Clock clock,
+            ClaimProperties claims) {
+        this(new OidcUserService(), allowlist, attempts, clock, claims);
     }
 
     AllowlistOidcUserService(OAuth2UserService<OidcUserRequest, OidcUser> delegate, GoogleAllowlist allowlist,
-            LoginAttempts attempts, Clock clock) {
+            LoginAttempts attempts, Clock clock, ClaimProperties claims) {
         this.delegate = delegate;
         this.allowlist = allowlist;
         this.attempts = attempts;
         this.clock = clock;
+        this.claims = claims;
     }
 
     @Override
@@ -55,12 +62,14 @@ public class AllowlistOidcUserService implements OAuth2UserService<OidcUserReque
         OidcUser google = delegate.loadUser(request);
         GoogleIdentity identity = GoogleIdentity.of(google.getIdToken());
         Instant now = clock.instant();
-        GoogleAllowlist.Decision decision = allowlist.decide(identity, now);
+        // код активації з /claim цієї сесії (якщо є) використовується одним входом через Google, хоч би чим той скінчився
+        Optional<UUID> claim = pendingClaim(now);
+        GoogleAllowlist.Decision decision = allowlist.decide(identity, now, claim);
         attempts.record(LoginAttempts.Method.GOOGLE, LoginAttempts.hash(identity.email()), decision.accountId(),
                 clientAddress(), decision.outcome(), now);
         if (!decision.allowed()) {
             log.info("google sign-in refused: {}", decision.outcome());
-            throw new OAuth2AuthenticationException(new OAuth2Error(errorCode(decision.outcome())));
+            throw new OAuth2AuthenticationException(new OAuth2Error(errorCode(decision.outcome(), claim.isPresent())));
         }
         Account account = decision.account();
         log.info("google sign-in accepted for account {}", account.id());
@@ -71,6 +80,18 @@ public class AllowlistOidcUserService implements OAuth2UserService<OidcUserReque
 
     static String errorCode(LoginAttempts.Outcome outcome) {
         return outcome.name().toLowerCase(Locale.ROOT);
+    }
+
+    /** With a claim code a wrong Google account gets its own message («увійдіть акаунтом коледжу»). */
+    static String errorCode(LoginAttempts.Outcome outcome, boolean claim) {
+        return claim && outcome == LoginAttempts.Outcome.DOMAIN_MISMATCH ? "claim_domain" : errorCode(outcome);
+    }
+
+    private Optional<UUID> pendingClaim(Instant now) {
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
+            return ClaimSession.take(attributes.getRequest(), claims.pendingLifetime(), now);
+        }
+        return Optional.empty();
     }
 
     private static ClientAddress clientAddress() {
