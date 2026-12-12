@@ -41,8 +41,9 @@ import ua.vtc.rozklad.core.journal.StudentAbsence;
 
 /**
  * The curator's daily summaries and threshold alerts for notification (C-07, lane 3-3a). A fixed number of
- * statements for the whole college, whatever the number of groups: the curated groups, the date's journal cells
- * ({@link JournalDayActivity}), the excuses of the absent students, the undelivered alerts and the students' names.
+ * statements for the whole college, whatever the number of groups: the curated groups with their undelivered
+ * alerts, the date's journal cells ({@link JournalDayActivity}, with the hours of a pair), the excuses of the absent
+ * students and the students' names.
  * Whether the date is a study day is notification's question (it skips non-study and empty days, DEC-20).
  */
 @Service
@@ -68,15 +69,15 @@ public class CuratorDigestService {
 
     @Transactional(readOnly = true)
     public CuratorDigestsDto digests(LocalDate date, boolean alertsOnly) {
-        List<CuratedTarget> targets = alerts.curatedGroups();
+        CuratorAlertStore.Snapshot snapshot = alerts.curatedGroupsWithPending();
+        List<CuratedTarget> targets = snapshot.groups();
         if (targets.isEmpty()) {
             return new CuratorDigestsDto(date, clock.instant(), alertsOnly, List.of());
         }
         Map<UUID, CuratedTarget> byGroup = new LinkedHashMap<>();
         targets.forEach(target -> byGroup.put(target.groupId(), target));
 
-        Map<UUID, List<PendingAlert>> pending = alerts.pending().stream()
-                .filter(alert -> byGroup.containsKey(alert.groupId()))
+        Map<UUID, List<PendingAlert>> pending = snapshot.alerts().stream()
                 .collect(Collectors.groupingBy(PendingAlert::groupId));
 
         Map<UUID, List<Counted>> absences = new HashMap<>();

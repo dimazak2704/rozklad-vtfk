@@ -80,12 +80,12 @@ class CuratorAlertStore {
 
     /** Inserts the alert unless the same crossing is stored; {@code delivered} stores it as told. @return inserted */
     boolean insert(UUID studentId, UUID groupId, UUID semesterId, Reached reached, boolean delivered, Instant now) {
-        return entityManager.createNativeQuery("""
+        return entityManager.createNativeQuery(("""
                         INSERT INTO curator_alert (id, student_id, group_id, semester_id, kind, threshold, period_key,
                                                    level, measured_hours, raised_at, acked_at)
                         VALUES (:id, :student, :group, :semester, :kind, :threshold, :period, :level, :hours, :now,
-                                CASE WHEN :delivered THEN :now END)
-                        ON CONFLICT ON CONSTRAINT uq_curator_alert DO NOTHING""")
+                                %s)
+                        ON CONFLICT ON CONSTRAINT uq_curator_alert DO NOTHING""").formatted(delivered ? ":now" : "NULL"))
                 .setParameter("id", Ids.newId())
                 .setParameter("student", studentId)
                 .setParameter("group", groupId)
@@ -96,7 +96,6 @@ class CuratorAlertStore {
                 .setParameter("level", reached.level().name())
                 .setParameter("hours", reached.measuredHours())
                 .setParameter("now", now)
-                .setParameter("delivered", delivered)
                 .executeUpdate() == 1;
     }
 
@@ -110,21 +109,37 @@ class CuratorAlertStore {
                 .executeUpdate();
     }
 
-    /** Undelivered alerts of every group, oldest first. */
-    List<PendingAlert> pending() {
+    /** The curated groups with their undelivered alerts, oldest first. */
+    record Snapshot(List<CuratedTarget> groups, List<PendingAlert> alerts) {
+    }
+
+    /** {@link #curatedGroups()} and the undelivered alerts of those groups in one statement. */
+    Snapshot curatedGroupsWithPending() {
         @SuppressWarnings("unchecked")
         List<Tuple> rows = entityManager.createNativeQuery("""
-                        SELECT a.id AS id, a.student_id AS student_id, a.group_id AS group_id, a.threshold AS threshold,
+                        SELECT sg.id AS id, sg.code AS code, t.id AS teacher_id, t.account_id AS account_id,
+                               a.id AS alert_id, a.student_id AS student_id, a.threshold AS threshold,
                                a.period_key AS period, a.level AS level, a.measured_hours AS hours,
                                a.raised_at AS raised_at
-                        FROM curator_alert a
-                        WHERE a.acked_at IS NULL
-                        ORDER BY a.group_id, a.raised_at, a.id""", Tuple.class)
+                        FROM student_group sg JOIN teacher t ON t.id = sg.curator_teacher_id
+                             LEFT JOIN curator_alert a ON a.group_id = sg.id AND a.acked_at IS NULL
+                        WHERE sg.active AND t.active AND t.account_id IS NOT NULL
+                        ORDER BY sg.code, sg.id, a.raised_at, a.id""", Tuple.class)
                 .getResultList();
-        return rows.stream().map(row -> new PendingAlert(uuid(row.get("id")), uuid(row.get("student_id")),
-                uuid(row.get("group_id")), ((Number) row.get("threshold")).intValue(), (String) row.get("period"),
-                AbsenceLevel.valueOf((String) row.get("level")), ((Number) row.get("hours")).intValue(),
-                instant(row.get("raised_at")))).toList();
+        java.util.Map<UUID, CuratedTarget> groups = new java.util.LinkedHashMap<>();
+        List<PendingAlert> alerts = new java.util.ArrayList<>();
+        for (Tuple row : rows) {
+            UUID groupId = uuid(row.get("id"));
+            groups.computeIfAbsent(groupId, id -> new CuratedTarget(id, (String) row.get("code"),
+                    uuid(row.get("teacher_id")), uuid(row.get("account_id"))));
+            if (row.get("alert_id") != null) {
+                alerts.add(new PendingAlert(uuid(row.get("alert_id")), uuid(row.get("student_id")), groupId,
+                        ((Number) row.get("threshold")).intValue(), (String) row.get("period"),
+                        AbsenceLevel.valueOf((String) row.get("level")), ((Number) row.get("hours")).intValue(),
+                        instant(row.get("raised_at"))));
+            }
+        }
+        return new Snapshot(List.copyOf(groups.values()), List.copyOf(alerts));
     }
 
     /** Marks the alerts delivered; already delivered and unknown ids are left alone. @return newly marked rows */
