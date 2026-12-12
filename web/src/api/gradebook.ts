@@ -13,6 +13,7 @@ import { gradebookQuery, prefetchGradebook } from './gradebook-query';
 import { useServerEvent } from './live';
 import { qk } from './queryKeys';
 import { saveBlob } from '@/lib/download';
+import { downloadFile, type SaveOutcome } from '@/lib/files';
 import type {
   ControlPeriodComputationDto,
   ControlPeriodComputationRequest,
@@ -519,4 +520,32 @@ export function useDeleteMyLabel() {
 export async function downloadGradebookCsv(gradebookId: Uuid, fallbackName: string): Promise<void> {
   const file = await api.file(`${base(gradebookId)}/export.csv`, undefined, { timeoutMs: 60_000 });
   saveBlob(file, file.name || fallbackName);
+}
+
+/** Формати вивантаження журналу (J-07, lane 2-7a): Excel для роботи й Google Таблиць, Word і PDF для архіву. */
+export type GradebookExportFormat = 'xlsx' | 'docx' | 'pdf';
+
+/** GET /api/me/journal/gradebooks/{id}/export.{xlsx|docx|pdf} — файл журналу (ETag = ревізія). */
+export const gradebookExportUrl = (gradebookId: Uuid, format: GradebookExportFormat): string => `${base(gradebookId)}/export.${format}`;
+
+/**
+ * GET /api/me/journal/groups/{groupId}/export.xlsx?semesterId — усі доступні мені журнали групи, аркуш на
+ * дисципліну (викладач — свої, куратор — усі групи, адміністратор — усі). Це шлях «вивантажити у Sheets».
+ */
+export const groupExportUrl = (groupId: Uuid): string => `/me/journal/groups/${groupId}/export.xlsx`;
+
+/** Документ формується довше за звичайний запит (PDF — через конвертер). */
+const EXPORT_TIMEOUT_MS = 120_000;
+
+/**
+ * Завантажити журнал файлом через `lib/files.ts` (Bearer, Web Share на телефоні, iOS — у новій вкладці). Назва —
+ * від сервера, `fallbackName` — якщо її немає.
+ */
+export function downloadGradebookExport(gradebookId: Uuid, format: GradebookExportFormat, fallbackName: string): Promise<SaveOutcome> {
+  return downloadFile(gradebookExportUrl(gradebookId, format), fallbackName, { timeoutMs: EXPORT_TIMEOUT_MS });
+}
+
+/** Excel усієї групи за семестр (аркуш на дисципліну). */
+export function downloadGroupExport(groupId: Uuid, semesterId: Uuid, fallbackName: string): Promise<SaveOutcome> {
+  return downloadFile(groupExportUrl(groupId), fallbackName, { query: { semesterId }, timeoutMs: EXPORT_TIMEOUT_MS });
 }

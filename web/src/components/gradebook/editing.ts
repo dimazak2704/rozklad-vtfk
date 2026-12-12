@@ -19,6 +19,8 @@ export interface CellValue {
   markCode: string | null;
   comment: string | null;
   labelId: Uuid | null;
+  /** Коментар бачить студент (DEC-16); без коментаря завжди false. Відсутнє — false. */
+  commentPublic?: boolean;
 }
 
 /** Які поля змінити; відсутнє поле лишається як є. */
@@ -39,7 +41,7 @@ const lower = (text: string) => text.toLocaleLowerCase('uk');
 export function cellValueOf(entry: GradebookEntryDto | undefined, marks: ReadonlyMap<Uuid, GradebookMarkDto>): CellValue | null {
   if (!entry) return null;
   const markCode = entry.markId ? (marks.get(entry.markId)?.code ?? null) : null;
-  return { grade: entry.grade, markCode, comment: entry.comment, labelId: entry.labelId };
+  return { grade: entry.grade, markCode, comment: entry.comment, labelId: entry.labelId, commentPublic: Boolean(entry.commentPublic && entry.comment) };
 }
 
 const isEmptyValue = (value: CellValue) => value.grade === null && value.markCode === null && value.comment === null && value.labelId === null;
@@ -48,6 +50,8 @@ const isEmptyValue = (value: CellValue) => value.grade === null && value.markCod
 export function applyPatch(value: CellValue | null, patch: CellPatch | null): CellValue | null {
   if (patch === null) return null;
   const next: CellValue = { ...(value ?? EMPTY_VALUE), ...patch };
+  // як core: без коментаря показувати студентові нічого
+  if (next.comment === null && next.commentPublic) next.commentPublic = false;
   return isEmptyValue(next) ? null : next;
 }
 
@@ -57,6 +61,7 @@ export function sameValue(a: CellValue | null, b: CellValue | null): boolean {
     a.grade === b.grade &&
     lower(a.markCode ?? '') === lower(b.markCode ?? '') &&
     (a.comment ?? null) === (b.comment ?? null) &&
+    Boolean(a.commentPublic && a.comment) === Boolean(b.commentPublic && b.comment) &&
     (a.labelId ?? null) === (b.labelId ?? null)
   );
 }
@@ -385,7 +390,7 @@ export function planFillRect(snapshot: GridSnapshot, rect: CellRect, text: strin
 }
 
 /** Інше поле (коментар, мітка) у клітинки виділення, куди можна писати; незмінні пропускаються. */
-export function planField(snapshot: GridSnapshot, rect: CellRect, patch: Pick<CellPatch, 'comment' | 'labelId'>): ChangePlan {
+export function planField(snapshot: GridSnapshot, rect: CellRect, patch: Pick<CellPatch, 'comment' | 'labelId' | 'commentPublic'>): ChangePlan {
   const changes: CellChange[] = [];
   const problems: CellProblem[] = [];
   for (let row = rect.top; row <= rect.bottom; row += 1) {

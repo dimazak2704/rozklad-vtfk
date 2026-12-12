@@ -1,7 +1,7 @@
 import { CircleExclamationPoint } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { GradebookDto, GradebookEntryDto } from '@/api/types';
-import { Button, Dialog, DialogContent, Field, Input, Textarea } from '@/components/ui';
+import { Button, Checkbox, Dialog, DialogContent, Field, Input, Textarea } from '@/components/ui';
 import { cellText, cellCaption, auditMoment } from './grid-model';
 import { cellsCount, valueText, type CellProblem, type CellValue } from './editing';
 import type { FailedWrite, RejectedWrite } from './useGradebookWriter';
@@ -164,15 +164,20 @@ interface CommentDialogProps {
   /** «Студент01 І., 01.09 пара 1» або «12 клітинок». */
   target: string;
   initial: string;
-  onSave: (comment: string | null) => void;
+  /** Коментар уже видно студентові (для однієї клітинки; для виділення — false). */
+  initialPublic?: boolean;
+  /** `commentPublic` — показати коментар студентові (DEC-16); без тексту завжди false. */
+  onSave: (comment: string | null, commentPublic: boolean) => void;
   onClose: () => void;
 }
 
 /** Коментар до клітинки (чи всіх виділених): видно кутом у сітці й словами під нею. Порожній — прибрати. */
-export function CommentDialog({ open, target, initial, onSave, onClose }: CommentDialogProps) {
+export function CommentDialog({ open, target, initial, initialPublic = false, onSave, onClose }: CommentDialogProps) {
   const formId = useId();
   const [text, setText] = useState(initial);
+  const [shown, setShown] = useState(initialPublic);
   const tooLong = text.trim().length > COMMENT_MAX;
+  const empty = text.trim() === '';
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
       {open ? (
@@ -197,12 +202,20 @@ export function CommentDialog({ open, target, initial, onSave, onClose }: Commen
             onSubmit={(event) => {
               event.preventDefault();
               if (tooLong) return;
-              onSave(text.trim() || null);
+              onSave(text.trim() || null, shown && !empty);
             }}
           >
             <Field label="Текст коментаря" hint={`До ${COMMENT_MAX} символів`} error={tooLong ? `Не більше ${COMMENT_MAX} символів` : undefined}>
               <Textarea value={text} onChange={(event) => setText(event.target.value)} rows={3} autoFocus />
             </Field>
+            <Checkbox
+              className="mt-2"
+              label="Коментар бачить студент"
+              description={empty ? 'Спершу напишіть коментар.' : shown ? 'Студент побачить його у «Моїх оцінках».' : 'Інакше коментар бачите лише ви й інші викладачі журналу.'}
+              checked={shown && !empty}
+              disabled={empty}
+              onCheckedChange={(value) => setShown(value === true)}
+            />
           </form>
         </DialogContent>
       ) : null}

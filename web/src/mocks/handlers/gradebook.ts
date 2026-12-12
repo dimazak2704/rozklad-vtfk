@@ -1256,6 +1256,7 @@ function applyOp(ctx: BatchContext, op: GradebookEntryOp): { result: GradebookEn
     next = null;
   } else {
     let { grade, markId, comment, labelId, overrideReason } = current ?? { grade: null, markId: null, comment: null, labelId: null, overrideReason: null };
+    let commentPublic = current?.commentPublic ?? false;
     if (has(op, 'grade')) {
       const value = op.grade ?? null;
       const { min, max } = GRADE_SCALE_BOUNDS[ctx.gradebook.gradeScale];
@@ -1279,6 +1280,14 @@ function applyOp(ctx: BatchContext, op: GradebookEntryOp): { result: GradebookEn
       if (text.length > COMMENT_MAX) return { result: rejected(op.opId, 'COMMENT_TOO_LONG', `Коментар — не більше ${COMMENT_MAX} символів.`) };
       comment = text || null;
     }
+    // як `EntryBatchService` у core: показати можна лише коментар, без нього прапорець не тримається (DEC-16)
+    if (has(op, 'commentPublic')) {
+      commentPublic = op.commentPublic === true;
+      if (commentPublic && comment === null) {
+        return { result: rejected(op.opId, 'COMMENT_PUBLIC_WITHOUT_COMMENT', 'Студент може бачити лише коментар: спершу напишіть його.') };
+      }
+    }
+    commentPublic = commentPublic && comment !== null;
     if (has(op, 'labelId')) {
       if (op.labelId && !visibleLabels(ctx.viewer).some((l) => l.id === op.labelId && l.target === 'CELL' && l.active)) {
         return { result: rejected(op.opId, 'LABEL_UNKNOWN', 'Такої мітки клітинки немає.') };
@@ -1306,6 +1315,7 @@ function applyOp(ctx: BatchContext, op: GradebookEntryOp): { result: GradebookEn
           grade,
           markId,
           comment,
+          commentPublic,
           labelId,
           overrideReason,
           version: current ? current.version + 1 : 0,
@@ -1597,6 +1607,25 @@ function gradebookStudentLabels(gradebook: StoredGradebook): GradebookStudentLab
 }
 
 /** CSV як у core (`GradebookCsv`): BOM, «;», CRLF, «19.10 п.1», клітинка — «5 в». */
+const EXPORT_TYPES = {
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pdf: 'application/pdf',
+} as const;
+
+/** Файл вивантаження: тип, назва в `Content-Disposition` і ETag ревізії, як у core (вміст — заглушка моку). */
+function exportFile(name: string, format: keyof typeof EXPORT_TYPES, revision: number): Response {
+  const safe = name.replace(/[\\/:*?"<>|]/g, '_');
+  return new HttpResponse(new Blob([`MSW: ${safe}`], { type: EXPORT_TYPES[format] }), {
+    headers: {
+      'Content-Type': EXPORT_TYPES[format],
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`,
+      ETag: `"r${revision}"`,
+      'Cache-Control': 'no-cache, private',
+    },
+  });
+}
+
 export function gradebookCsv(gradebook: GradebookDto): string {
   const codes = new Map(gradebook.marks.map((m) => [m.id, m.code]));
   const cells = new Map(gradebook.entries.map((e) => [key(e.columnId, e.studentId), e]));
@@ -1653,6 +1682,7 @@ function saveMark(id: Uuid | null, body: GradebookMarkRequest): Response {
   }
   if (mode !== 'VALUE' && body.numericValue != null) errors.push({ field: 'numericValue', message: 'Число вказують лише для режиму «своє значення».' });
   if (!body.absence && body.absenceHours != null) errors.push({ field: 'absenceHours', message: 'Години вказують лише для позначки пропуску.' });
+  if (!body.absence && body.excused === true) errors.push({ field: 'excused', message: 'Поважною може бути лише позначка пропуску.' });
   if (body.colorToken && !COLOR_TOKENS.includes(body.colorToken)) errors.push({ field: 'colorToken', message: 'Невідомий колір' });
   // код унікальний без огляду на регістр серед того, що бачить викладач (§11.6)
   const clash = visibleMarks(viewer).find((m) => m.id !== id && m.code.toLocaleLowerCase('uk') === code.toLocaleLowerCase('uk'));
@@ -1672,6 +1702,8 @@ function saveMark(id: Uuid | null, body: GradebookMarkRequest): Response {
     meaning: body.meaning.trim(),
     absence: body.absence ?? false,
     absenceHours: body.absence ? (body.absenceHours ?? null) : null,
+    // як `MarkService.apply` у core: відсутній прапорець у PUT лишає попередній
+    excused: Boolean(body.absence) && (body.excused ?? current?.excused ?? false),
     averageMode: mode,
     numericValue: mode === 'VALUE' ? (body.numericValue ?? null) : null,
     colorToken: body.colorToken ?? null,
@@ -1711,6 +1743,7 @@ function saveLabel(id: Uuid | null, body: GradebookLabelRequest): Response {
     name,
     meaning: body.meaning.trim(),
     colorToken: body.colorToken ?? null,
+    visibleToStudent: body.visibleToStudent ?? current?.visibleToStudent ?? false,
     active: body.active ?? true,
     position: body.position ?? current?.position ?? 100 + state().labels.length,
     version: current ? current.version + 1 : 0,
@@ -1960,6 +1993,23 @@ export const handlers = [
         'Cache-Control': 'no-store',
       },
     });
+  }),
+
+  // J-07 (lane 2-7a): справжній XLSX/DOCX/PDF формує core; мок віддає файл з тими ж заголовками й назвою
+  http.get(apiPath('/me/journal/gradebooks/:id/export.:format'), ({ params }) => {
+    const format = String(params.format);
+    if (!(format in EXPORT_TYPES)) throw notFound('Такого формату вивантаження немає.');
+    const { gradebook } = access(String(params.id));
+    return exportFile(`${gradebook.group.code} ${gradebook.discipline.shortName}.${format}`, format as keyof typeof EXPORT_TYPES, gradebook.revision);
+  }),
+  http.get(apiPath('/me/journal/groups/:groupId/export.xlsx'), ({ params, request }) => {
+    // як `GradebookExportController`: викладач — свої дисципліни групи, куратор — усі; чужа група — 404
+    const semesterId = new URL(request.url).searchParams.get('semesterId') ?? ACTIVE_SEMESTER.id;
+    const viewer = viewerStore.get();
+    const readable = [...state().gradebooks.values()].filter((g) => g.group.id === String(params.groupId) && g.semesterId === semesterId && roleOf(g, viewer, false) !== null);
+    const first = readable[0];
+    if (!first) throw notFound('Журналів цієї групи для вас немає.');
+    return exportFile(`${first.group.code} журнал.xlsx`, 'xlsx', Math.max(...readable.map((g) => g.revision)));
   }),
 
   // як `JournalHistoryService.restore` у core: атомарний пакет з однієї дії, відмова — 422 GRADEBOOK_BATCH_REJECTED

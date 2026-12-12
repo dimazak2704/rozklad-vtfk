@@ -6,7 +6,9 @@ import './column-colours.css';
 interface GradebookLegendProps {
   legend: Legend;
   /** Чи є на екрані стовпці без пари, майбутні пари, пари за розпорядженням і клітинки поза підгрупою. */
-  shows: { orphaned: boolean; future: boolean; changed: boolean; outside: boolean; comments: boolean; controlPeriods?: boolean };
+  shows: { orphaned: boolean; future: boolean; changed: boolean; outside: boolean; comments: boolean; publicComments?: boolean; controlPeriods?: boolean };
+  /** Правила підсвітки рядків, що діють зараз (J-08): що означає кожен колір рядка. */
+  highlights?: readonly HighlightLegendItem[];
   className?: string;
 }
 
@@ -14,7 +16,16 @@ interface GradebookLegendProps {
  * Ключ до сітки: що означає кожна позначка й мітка на екрані (значення мітки завжди видно, §3), і як
  * читати штрихування, сірий текст, жовте тло й сірі клітинки. Лише те, що справді є в сітці зараз.
  */
-export function GradebookLegend({ legend, shows, className }: GradebookLegendProps) {
+export interface HighlightLegendItem {
+  key: string;
+  /** Клас тла зразка (те саме тло, що й у рядка сітки). */
+  swatch: string;
+  /** Знак у зразку, щоб правило читалося не лише кольором. */
+  sample: string;
+  text: string;
+}
+
+export function GradebookLegend({ legend, shows, highlights = [], className }: GradebookLegendProps) {
   const states: Array<{ key: string; swatch: string; sample?: string; text: string }> = [];
   if (shows.changed) states.push({ key: 'changed', swatch: 'bg-change-subtle', text: 'пара за розпорядженням: заміна, додаткова, перенесена' });
   if (shows.orphaned) states.push({ key: 'orphaned', swatch: 'hatch bg-surface', text: 'пари вже немає, а оцінки лишилися — лише перегляд' });
@@ -29,6 +40,7 @@ export function GradebookLegend({ legend, shows, className }: GradebookLegendPro
     });
   }
   const colours = legend.colours ?? [];
+  for (const rule of highlights) states.push({ key: `highlight-${rule.key}`, swatch: rule.swatch, sample: rule.sample, text: rule.text });
   const empty = legend.marks.length === 0 && legend.labels.length === 0 && colours.length === 0 && states.length === 0 && !shows.comments;
   if (empty) return null;
 
@@ -94,6 +106,14 @@ export function GradebookLegend({ legend, shows, className }: GradebookLegendPro
               кутик — до клітинки є коментар: наведіть, виберіть клітинку чи довго торкніться, щоб прочитати
             </li>
           ) : null}
+          {shows.publicComments ? (
+            <li className="flex items-center gap-1.5">
+              <span aria-hidden="true" className="relative h-4 w-6 shrink-0 rounded-[3px] border border-separator bg-surface">
+                <CommentCorner shared />
+              </span>
+              більший синій кутик — коментар бачить студент
+            </li>
+          ) : null}
         </ul>
       ) : null}
     </section>
@@ -120,12 +140,20 @@ export function LabelBadge({ label, title, decorative = false }: { label: Gradeb
   );
 }
 
-/** Кут клітинки з коментарем, як у таблицях. */
-export function CommentCorner({ className }: { className?: string }) {
+/**
+ * Кут клітинки з коментарем, як у таблицях. `shared` — коментар бачить студент: кут більший і акцентний, тож
+ * відрізняється не лише кольором (WCAG 1.4.1).
+ */
+export function CommentCorner({ className, shared = false }: { className?: string; shared?: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className={cn('pointer-events-none absolute top-0 right-0 size-2 bg-current text-primary [clip-path:polygon(0_0,100%_0,100%_100%)]', className)}
+      data-comment={shared ? 'public' : 'private'}
+      className={cn(
+        'pointer-events-none absolute top-0 right-0 bg-current [clip-path:polygon(0_0,100%_0,100%_100%)]',
+        shared ? 'size-3 text-accent' : 'size-2 text-primary',
+        className,
+      )}
     />
   );
 }

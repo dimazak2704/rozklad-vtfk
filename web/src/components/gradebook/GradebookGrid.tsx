@@ -83,6 +83,7 @@ import {
   type GradeScaleRange,
   type GridPosition,
 } from './grid-model';
+import { SUMMARY_KEYS, SUMMARY_TEXT, summaryText, type HighlightRule, type RowStats, type SummaryKey, type SummarySort } from './row-summary';
 import { enforceScale } from './scale-plan';
 import './column-colours.css';
 import './gradebook-live.css';
@@ -91,6 +92,10 @@ import './gradebook-live.css';
 export const COLUMN_WIDTH = 56;
 export const NAME_WIDTH = 240;
 const ROW_HEIGHT = 40;
+/** Щільний вигляд (J-08): більше рядків на екрані, клітинки ті самі. */
+const COMPACT_ROW_HEIGHT = 32;
+/** Закріплені праворуч стовпці підсумку (J-08). */
+export const SUMMARY_COLUMN_WIDTH = 56;
 const DATE_ROW_HEIGHT = 28;
 const PAIR_ROW_HEIGHT = 44;
 const HEADER_HEIGHT = DATE_ROW_HEIGHT + PAIR_ROW_HEIGHT;
@@ -108,9 +113,12 @@ const posAttr = (position: GridPosition) => `${position.row}:${position.col}`;
 const NO_LABELS: readonly Uuid[] = [];
 const NO_KEYS: ReadonlySet<string> = new Set();
 const NO_DERIVED: ReadonlyMap<string, GradebookDerivedDto> = new Map();
+const NO_MARKED: ReadonlySet<Uuid> = new Set();
+const NO_RULES: readonly HighlightRule[] = [];
 
 /** Прокрутка, за якої стовпець `col` видно біля правого краю (з одним стовпцем запасу). */
-const startOffset = (clientWidth: number, col: number) => (clientWidth > 0 ? Math.max(0, NAME_WIDTH + (col + 2) * COLUMN_WIDTH - clientWidth) : 0);
+const startOffset = (clientWidth: number, col: number, rightEdge = 0) =>
+  clientWidth > 0 ? Math.max(0, NAME_WIDTH + (col + 2) * COLUMN_WIDTH + rightEdge - clientWidth) : 0;
 
 interface Dictionaries {
   marks: ReadonlyMap<Uuid, GradebookMarkDto>;
@@ -168,6 +176,23 @@ export interface GridFlash {
   at: number;
 }
 
+/** Підсумки рядків (J-08): закріплені стовпці праворуч із сортуванням і підсвіткою за правилами. */
+export interface GridSummary {
+  stats: ReadonlyMap<Uuid, RowStats>;
+  sort: SummarySort | null;
+  onSort: (key: SummaryKey) => void;
+  /** Правила, за якими підсвічено рядок (перше дає тло); немає — рядок звичайний. */
+  rules: ReadonlyMap<Uuid, readonly HighlightRule[]>;
+}
+
+/** Студент, до якого прокрутити й чий рядок зробити активним; новий `token` — новий запит (пошук, `?student=`). */
+export interface GridReveal {
+  studentId: Uuid;
+  token: number;
+}
+
+export type GridDensity = 'comfortable' | 'compact';
+
 export interface GradebookGridProps {
   gradebook: GradebookDto;
   /** Стовпці й студенти вже відфільтровані за підгрупою (grid-model). */
@@ -183,6 +208,11 @@ export interface GradebookGridProps {
   flash?: GridFlash | null;
   /** Остання чужа зміна (`useGradebookLive().last`): відкритий редактор її клітинки попереджає. */
   remote?: GridFlash | null;
+  summary?: GridSummary;
+  density?: GridDensity;
+  /** Рядки, знайдені пошуком чи відкриті за `?student=`: підсвічені. */
+  marked?: ReadonlySet<Uuid>;
+  reveal?: GridReveal | null;
 }
 
 interface EditorState {
@@ -208,13 +238,30 @@ const isPrintable = (event: KeyboardEvent) => event.key.length === 1 && !event.c
  * Рядок 0 — шапка пар: Enter відкриває картку пари. Понад 60 стовпців у DOM лише видимі (`@tanstack/react-virtual`),
  * клітинка у фокусі — завжди. Під сіткою — рядок про вибрану клітинку: хто, що, коментар, хто змінив.
  */
-export function GradebookGrid({ gradebook, columns, students, clock, label, editing, columnActions, onSelectionChange, flash = null, remote = null }: GradebookGridProps) {
+export function GradebookGrid({
+  gradebook,
+  columns,
+  students,
+  clock,
+  label,
+  editing,
+  columnActions,
+  onSelectionChange,
+  flash = null,
+  remote = null,
+  summary,
+  density = 'comfortable',
+  marked = NO_MARKED,
+  reveal = null,
+}: GradebookGridProps) {
   // useVirtualizer повертає функції, які компілятор React не може безпечно мемоізувати: компонент без нього
   'use no memo';
   const scrollRef = useRef<HTMLDivElement>(null);
   const focusPending = useRef(false);
   const scrolledToStart = useRef(false);
   const virtualize = columns.length > VIRTUALIZE_AFTER;
+  const rowHeight = density === 'compact' ? COMPACT_ROW_HEIGHT : ROW_HEIGHT;
+  const summaryWidth = summary ? SUMMARY_KEYS.length * SUMMARY_COLUMN_WIDTH : 0;
   // годинник тикає щокілька секунд: сітка перемальовується, лише коли змінилась хвилина
   const today = clock.date;
   const minutes = clock.minutes;
@@ -363,14 +410,30 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
         return;
       }
       scrolledToStart.current = true;
-      const offset = startOffset(element.clientWidth, startCol);
+      const offset = startOffset(element.clientWidth, startCol, summaryWidth);
       // віртуалізатор тримає власну позицію прокрутки: з ним — через нього
       if (virtualize) virtualizer.scrollToOffset(offset);
       else element.scrollLeft = offset;
     };
     frame = requestAnimationFrame(apply);
     return () => cancelAnimationFrame(frame);
-  }, [startCol, virtualize, virtualizer]);
+  }, [startCol, virtualize, virtualizer, summaryWidth]);
+
+  // пошук і `?student=`: рядок студента стає активним і прокручується в середину, фокус лишається, де був
+  const revealToken = reveal?.token ?? 0;
+  const revealId = reveal?.studentId ?? null;
+  useEffect(() => {
+    if (!revealId) return;
+    const index = students.findIndex((row) => row.student.id === revealId);
+    const element = scrollRef.current;
+    if (index < 0 || !element) return;
+    setAnchor(null);
+    setActive((previous) => ({ row: index + 1, col: previous.col }));
+    const top = HEADER_HEIGHT + index * rowHeight;
+    element.scrollTop = Math.max(0, top - Math.max(HEADER_HEIGHT, (element.clientHeight - rowHeight) / 2));
+    // рядок і стовпці підсумку не змінюються: лише токен запиту
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealToken, revealId]);
 
   useLayoutEffect(() => {
     if (!focusPending.current) return;
@@ -380,7 +443,7 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
 
   const pageRows = () => {
     const height = scrollRef.current?.clientHeight ?? 0;
-    return height > HEADER_HEIGHT ? Math.max(1, Math.floor((height - HEADER_HEIGHT) / ROW_HEIGHT) - 1) : DEFAULT_PAGE_ROWS;
+    return height > HEADER_HEIGHT ? Math.max(1, Math.floor((height - HEADER_HEIGHT) / rowHeight) - 1) : DEFAULT_PAGE_ROWS;
   };
 
   const moveTo = (next: GridPosition, extend = false) => {
@@ -740,7 +803,7 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
     editor && remote && remote.at >= editor.since && remote.keys.has(editorKey)
       ? `${entries.get(editorKey)?.updatedBy ? `${entries.get(editorKey)?.updatedBy as string} щойно змінив` : 'Щойно змінено'}: тепер «${textAt(snapshot, editor.row, editor.col) || 'порожньо'}». Enter — записати своє, Esc — лишити.`
       : null;
-  const totalWidth = NAME_WIDTH + columns.length * COLUMN_WIDTH;
+  const totalWidth = NAME_WIDTH + columns.length * COLUMN_WIDTH + summaryWidth;
 
   // нотатка: закріплена дотиком, під мишею, або на клітинці у фокусі (клавіатура), поки редактор закрито
   const focusNote =
@@ -757,7 +820,7 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
   const noteEditable = Boolean(editing?.onComment && noteOnCurrent && noteRow && noteColumn && cellBlocker(noteRow, noteColumn) === null);
 
   // рамка активної клітинки й виділення поверх сітки: видно завжди, не лише з клавіатури (як у таблицях)
-  const frame = current.row > 0 && activeColumn && !editor ? { left: NAME_WIDTH + current.col * COLUMN_WIDTH, top: HEADER_HEIGHT + (current.row - 1) * ROW_HEIGHT } : null;
+  const frame = current.row > 0 && activeColumn && !editor ? { left: NAME_WIDTH + current.col * COLUMN_WIDTH, top: HEADER_HEIGHT + (current.row - 1) * rowHeight } : null;
 
   return (
     <div className="flex flex-col gap-2">
@@ -768,8 +831,9 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
         aria-readonly={editing && columns.some((column) => column.writable) ? undefined : 'true'}
         aria-multiselectable={editing ? 'true' : undefined}
         aria-rowcount={students.length + 2}
-        aria-colcount={columns.length + 1}
+        aria-colcount={columns.length + 1 + (summary ? SUMMARY_KEYS.length : 0)}
         data-readonly={editing ? undefined : 'true'}
+        data-density={density}
         onKeyDown={onKeyDown}
         onMouseDown={onMouseDown}
         onMouseOver={onMouseOver}
@@ -785,7 +849,7 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
           if (!scrollRef.current?.contains(event.relatedTarget)) setGridFocused(false);
         }}
         className="relative max-h-[calc(100dvh-17rem)] min-h-64 overflow-auto overscroll-x-contain rounded-panel border border-default bg-surface"
-        style={{ scrollPaddingTop: HEADER_HEIGHT, scrollPaddingLeft: NAME_WIDTH }}
+        style={{ scrollPaddingTop: HEADER_HEIGHT, scrollPaddingLeft: NAME_WIDTH, scrollPaddingRight: summaryWidth }}
       >
         <div className="relative" style={{ width: totalWidth }}>
           <div role="rowgroup" className="sticky top-0 z-20 bg-surface">
@@ -796,6 +860,15 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
               {visible.map((item, position) => (
                 <DateHeader key={item.column.id} item={item} labelled={position === 0 || item.dayStart} />
               ))}
+              {summary ? (
+                <div
+                  aria-hidden="true"
+                  className="sticky right-0 z-10 ms-auto flex shrink-0 items-end justify-center border-s border-separator bg-surface pb-0.5 text-meta text-secondary"
+                  style={{ width: summaryWidth }}
+                >
+                  Підсумок
+                </div>
+              ) : null}
             </div>
             <div role="row" aria-rowindex={2} className="relative flex border-b border-default" style={{ height: PAIR_ROW_HEIGHT }}>
               <div
@@ -821,6 +894,7 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
                   onColour={columnActions?.onColour}
                 />
               ))}
+              {summary ? <SummaryHeaders firstIndex={columns.length + 2} sort={summary.sort} onSort={summary.onSort} /> : null}
             </div>
           </div>
           <div role="rowgroup">
@@ -842,6 +916,11 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
                 failedKeys={editing?.failedKeys ?? NO_KEYS}
                 editable={Boolean(editing)}
                 onFocus={onCellFocus}
+                height={rowHeight}
+                stats={summary ? summary.stats.get(row.student.id) : undefined}
+                summaryIndex={summary ? columns.length + 2 : 0}
+                rules={summary?.rules.get(row.student.id) ?? NO_RULES}
+                marked={marked.has(row.student.id)}
               />
             ))}
           </div>
@@ -852,9 +931,9 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
               className="pointer-events-none absolute z-[5] border border-accent"
               style={{
                 left: NAME_WIDTH + rect.left * COLUMN_WIDTH,
-                top: HEADER_HEIGHT + (rect.top - 1) * ROW_HEIGHT,
+                top: HEADER_HEIGHT + (rect.top - 1) * rowHeight,
                 width: (rect.right - rect.left + 1) * COLUMN_WIDTH,
-                height: (rect.bottom - rect.top + 1) * ROW_HEIGHT,
+                height: (rect.bottom - rect.top + 1) * rowHeight,
               }}
             />
           ) : null}
@@ -863,7 +942,7 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
               aria-hidden="true"
               data-testid="active-cell-frame"
               className={cn('pointer-events-none absolute z-[5] rounded-[3px] border-2', editing ? 'border-accent' : 'border-strong')}
-              style={{ left: frame.left, top: frame.top, width: COLUMN_WIDTH, height: ROW_HEIGHT }}
+              style={{ left: frame.left, top: frame.top, width: COLUMN_WIDTH, height: rowHeight }}
             />
           ) : null}
           {editor && editorRow && editorColumn ? (
@@ -891,9 +970,9 @@ export function GradebookGrid({ gradebook, columns, students, clock, label, edit
               conflict={editorConflict}
               style={{
                 left: NAME_WIDTH + editor.col * COLUMN_WIDTH,
-                top: HEADER_HEIGHT + (editor.row - 1) * ROW_HEIGHT,
+                top: HEADER_HEIGHT + (editor.row - 1) * rowHeight,
                 width: Math.max(COLUMN_WIDTH, EDITOR_WIDTH),
-                height: ROW_HEIGHT,
+                height: rowHeight,
               }}
             />
           ) : null}
@@ -1078,7 +1157,18 @@ interface StudentRowProps {
   failedKeys: ReadonlySet<string>;
   editable: boolean;
   onFocus: (position: GridPosition) => void;
+  height: number;
+  /** Підсумок рядка; undefined — стовпців підсумку немає. */
+  stats: RowStats | undefined;
+  /** `aria-colindex` першого стовпця підсумку. */
+  summaryIndex: number;
+  rules: readonly HighlightRule[];
+  /** Знайдений пошуком чи відкритий за `?student=`. */
+  marked: boolean;
 }
+
+/** Тло назви рядка за першим правилом підсвітки (J-08). */
+const RULE_BACKGROUND: Readonly<Record<HighlightRule, string>> = { risk: 'bg-danger-subtle', absences: 'bg-change-subtle' };
 
 const StudentRow = memo(function StudentRow({
   row,
@@ -1096,22 +1186,36 @@ const StudentRow = memo(function StudentRow({
   failedKeys,
   editable,
   onFocus,
+  height,
+  stats,
+  summaryIndex,
+  rules,
+  marked,
 }: StudentRowProps) {
   const { student } = row;
+  const rule = rules[0];
   return (
-    <div role="row" aria-rowindex={rowNumber + 2} className="relative flex" style={{ height: ROW_HEIGHT }}>
+    <div
+      role="row"
+      aria-rowindex={rowNumber + 2}
+      data-student={student.id}
+      data-marked={marked || undefined}
+      data-rule={rule}
+      className="relative flex"
+      style={{ height }}
+    >
       <div
         role="rowheader"
         aria-colindex={1}
         className={cn(
           'sticky left-0 z-10 flex shrink-0 items-center gap-2 border-e border-b border-separator px-3',
-          // рядок клітинки у фокусі підсвічений, як номер рядка в таблицях
-          activeCol >= 0 ? 'bg-selected' : 'bg-surface',
+          // рядок клітинки у фокусі підсвічений, як номер рядка в таблицях; далі — знайдений і правило підсвітки
+          activeCol >= 0 ? 'bg-selected' : marked ? 'bg-accent-subtle' : rule ? RULE_BACKGROUND[rule] : 'bg-surface',
         )}
         data-active-row={activeCol >= 0 || undefined}
         style={{ width: NAME_WIDTH }}
       >
-        {activeCol >= 0 ? <span aria-hidden="true" className="absolute inset-y-1 left-0 w-[3px] rounded-full bg-accent" /> : null}
+        {activeCol >= 0 || marked ? <span aria-hidden="true" className="absolute inset-y-1 left-0 w-[3px] rounded-full bg-accent" /> : null}
         <span className={cn('w-5 shrink-0 text-end text-caption figures', activeCol >= 0 ? 'font-[700] text-accent' : 'text-muted')}>{row.position}</span>
         <span className="min-w-0 truncate text-ui text-primary" title={student.fullName}>
           {student.shortName}
@@ -1144,9 +1248,86 @@ const StudentRow = memo(function StudentRow({
           />
         );
       })}
+      {stats ? <SummaryCells stats={stats} firstIndex={summaryIndex} rules={rules} /> : null}
     </div>
   );
 });
+
+/** Що підсвічує правило в клітинці підсумку: жирне число кольору правила (не лише колір рядка). */
+const RULE_CELL: Readonly<Partial<Record<SummaryKey, { rule: HighlightRule; className: string }>>> = {
+  average: { rule: 'risk', className: 'font-[750] text-danger' },
+  absences: { rule: 'absences', className: 'font-[750] text-change' },
+};
+
+/** Клітинки підсумку рядка: закріплені праворуч, лише для читання. */
+function SummaryCells({ stats, firstIndex, rules }: { stats: RowStats; firstIndex: number; rules: readonly HighlightRule[] }) {
+  return (
+    <div className="sticky right-0 z-10 ms-auto flex shrink-0 border-s border-default bg-surface" data-summary="row">
+      {SUMMARY_KEYS.map((key, offset) => {
+        const flagged = RULE_CELL[key] && rules.includes(RULE_CELL[key].rule) ? RULE_CELL[key].className : null;
+        const text = summaryText(stats, key);
+        const excused = key === 'absences' && stats.excusedHours > 0 ? `, з них з поважної причини ${stats.excusedHours}` : '';
+        return (
+          <div
+            key={key}
+            role="gridcell"
+            aria-colindex={firstIndex + offset}
+            aria-readonly="true"
+            aria-label={`${SUMMARY_TEXT[key].full}: ${text === '—' ? 'немає' : text}${excused}`}
+            data-summary={key}
+            title={excused ? `${SUMMARY_TEXT[key].full}: ${text}${excused}` : undefined}
+            className={cn('flex items-center justify-center border-b border-separator text-ui figures', flagged ?? (text === '—' ? 'text-muted' : 'text-primary'))}
+            style={{ width: SUMMARY_COLUMN_WIDTH }}
+          >
+            {text}
+            {excused ? <span aria-hidden="true" className="ms-0.5 text-meta text-muted">*</span> : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const SORT_ARIA: Readonly<Record<SummarySort['direction'], 'ascending' | 'descending'>> = { asc: 'ascending', desc: 'descending' };
+
+/** Заголовки підсумку: кнопка сортує (перший напрямок → протилежний → порядок списку). */
+function SummaryHeaders({ firstIndex, sort, onSort }: { firstIndex: number; sort: SummarySort | null; onSort: (key: SummaryKey) => void }) {
+  return (
+    <div className="sticky right-0 z-10 ms-auto flex shrink-0 border-s border-default bg-surface" data-summary="header">
+      {SUMMARY_KEYS.map((key, offset) => {
+        const sorted = sort?.key === key ? sort.direction : null;
+        return (
+          <div
+            key={key}
+            role="columnheader"
+            aria-colindex={firstIndex + offset}
+            aria-sort={sorted ? SORT_ARIA[sorted] : undefined}
+            aria-label={SUMMARY_TEXT[key].full}
+            className="p-0.5"
+            style={{ width: SUMMARY_COLUMN_WIDTH }}
+          >
+            <button
+              type="button"
+              title={`${SUMMARY_TEXT[key].full}: сортувати`}
+              aria-label={`${SUMMARY_TEXT[key].full}${sorted ? (sorted === 'asc' ? ', за зростанням' : ', за спаданням') : ''}: сортувати`}
+              onClick={() => onSort(key)}
+              className={cn(
+                'flex size-full flex-col items-center justify-center rounded-[6px] text-meta leading-tight font-[650] outline-none',
+                'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                sorted ? 'bg-selected text-accent' : 'text-secondary hover-fine:bg-hover',
+              )}
+            >
+              <span className="text-center">{SUMMARY_TEXT[key].short}</span>
+              <span aria-hidden="true" className="text-meta">
+                {sorted === 'asc' ? '↑' : sorted === 'desc' ? '↓' : '\u00a0'}
+              </span>
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 interface GridCellProps {
   item: PlacedColumn;
@@ -1219,7 +1400,7 @@ function GridCell({ item, row, rowNumber, entry, kp, flashAt, dictionaries, acti
               </span>
             </>
           ) : null}
-          {entry.comment ? <CommentCorner /> : null}
+          {entry.comment ? <CommentCorner shared={Boolean(entry.commentPublic)} /> : null}
         </>
       ) : null}
     </div>
@@ -1309,7 +1490,7 @@ function ActiveCellLine({ row, column, entries, derived, periodRef, dictionaries
     parts.push(mark ? `${text} (${mark.meaning.toLowerCase()})` : text);
     const label = entry.labelId ? dictionaries.labels.get(entry.labelId) : undefined;
     if (label) parts.push(`${label.name}: ${label.meaning.toLowerCase()}`);
-    if (entry.comment) parts.push(`коментар: ${entry.comment}`);
+    if (entry.comment) parts.push(`${entry.commentPublic ? 'коментар для студента' : 'коментар'}: ${entry.comment}`);
     if (entry.updatedBy) parts.push(`змінено: ${entry.updatedBy}`);
   }
   if (topic) parts.push(`тема: ${topic}`);

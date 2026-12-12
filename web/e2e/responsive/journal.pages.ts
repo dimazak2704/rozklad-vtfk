@@ -65,6 +65,37 @@ export const pages: ResponsivePage[] = [
       },
     },
   },
+  // куратор: «Моя група» (lane 2-1b) — журнали групи кураторства з посиланням на картку групи
+  { path: '/me/journal?view=group', name: 'gradebooks-my-group', role: 'TEACHER', heading: 'Журнал', dark: true },
+  // підсумки рядків, сортування за пропусками й щільний вигляд (J-08, lane 2-1b); на телефоні — список стовпця
+  {
+    path: `${gradebookPath()}?sort=absences-desc`,
+    name: 'gradebook-summaries',
+    role: 'TEACHER',
+    heading: 'Сучасні технології проєктування',
+    dark: true,
+    landscape: true,
+    a11yExclude: ['[role="grid"]'],
+  },
+  // коментар, який бачить студент (S-05, lane 2-1b): діалог коментаря з прапорцем
+  {
+    path: gradebookPath(),
+    name: 'gradebook-public-comment',
+    role: 'TEACHER',
+    heading: 'Сучасні технології проєктування',
+    a11yExclude: ['[role="grid"]'],
+    open: {
+      name: 'comment-dialog',
+      run: async (page) => {
+        const grid = page.getByRole('grid');
+        // на телефоні коментар пишуть у шторці оцінки (lane 2-2): тут лише сітка
+        if (!(await grid.isVisible())) return page.getByRole('list', { name: /^Студенти: / });
+        await grid.locator('[role="gridcell"][tabindex="0"]').click();
+        await page.keyboard.press('Shift+F2');
+        return page.getByRole('dialog', { name: 'Коментар' });
+      },
+    },
+  },
   // друк перевіряється й на телефоні (UI.md §6.3)
   { path: `${gradebookPath()}/print`, name: 'gradebook-print', role: 'TEACHER', heading: 'Сучасні технології проєктування, 4КІ1' },
 ];

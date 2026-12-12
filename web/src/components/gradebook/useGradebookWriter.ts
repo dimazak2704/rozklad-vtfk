@@ -93,7 +93,8 @@ interface Pending {
   value: CellValue | null;
 }
 
-function toOp(change: CellChange, baseVersion: number | null): GradebookEntryOp {
+/** Зміна клітинки → дія пакета; відсутні в `patch` поля сервер лишає як є. */
+export function toOp(change: CellChange, baseVersion: number | null): GradebookEntryOp {
   const base = { opId: crypto.randomUUID(), columnId: change.columnId, studentId: change.studentId, baseVersion };
   if (change.patch === null) return { ...base, clear: true };
   const op: GradebookEntryOp = { ...base };
@@ -101,6 +102,8 @@ function toOp(change: CellChange, baseVersion: number | null): GradebookEntryOp 
   if (patch.grade !== undefined) op.grade = patch.grade;
   if (patch.markCode !== undefined) op.markCode = patch.markCode;
   if (patch.comment !== undefined) op.comment = patch.comment;
+  // прапорець без коментаря core відхиляє: прибраний коментар сам знімає показ студентові
+  if (patch.commentPublic !== undefined && (patch.commentPublic === false || patch.comment !== null)) op.commentPublic = patch.commentPublic;
   if (patch.labelId !== undefined) op.labelId = patch.labelId;
   return op;
 }
@@ -123,6 +126,7 @@ export function withPending(gradebook: GradebookDto, pending: ReadonlyMap<string
       grade: value.grade,
       markId: value.markCode ? (markByCode(gradebook.marks, value.markCode)?.id ?? null) : null,
       comment: value.comment,
+      commentPublic: Boolean(value.commentPublic && value.comment),
       labelId: value.labelId,
       overrideReason: current?.overrideReason ?? null,
       version: current?.version ?? -1,

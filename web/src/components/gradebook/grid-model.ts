@@ -235,6 +235,18 @@ export function groupGradebooks(list: readonly GradebookSummaryDto[]): Gradebook
 // ───────────────────────── Фільтр підгрупи ─────────────────────────
 
 /** 0 — уся група; N — підгрупа N. */
+/** Вид списку журналів куратора: «Мої журнали» чи «Моя група». */
+export type GradebookListView = 'mine' | 'group';
+
+/**
+ * Журнали куратора за видом (J-09): «Мої журнали» — де я веду пари чи замінюю; «Моя група» — усі журнали груп,
+ * де я куратор (хоч би яка моя роль у журналі). `curated` — id груп кураторства; порожньо — з ролі CURATOR.
+ */
+export function gradebooksForView(list: readonly GradebookSummaryDto[], view: GradebookListView, curated: ReadonlySet<string>): GradebookSummaryDto[] {
+  const groups = curated.size > 0 ? curated : new Set(list.filter((g) => g.role === 'CURATOR').map((g) => g.group.id));
+  return view === 'group' ? list.filter((g) => groups.has(g.group.id)) : list.filter((g) => g.role !== 'CURATOR');
+}
+
 export type SubgroupFilter = number;
 
 /** Номер підгрупи студента на дату; null — поза поділом. */
@@ -340,7 +352,7 @@ export function cellAriaLabel({ student, column, entry, scope, future, marks, la
   const extra: string[] = [];
   const label = entry?.labelId ? labels.get(entry.labelId) : undefined;
   if (label) extra.push(`мітка «${label.name}»`);
-  if (entry?.comment) extra.push(`коментар: ${entry.comment}`);
+  if (entry?.comment) extra.push(`${entry.commentPublic ? 'коментар бачить студент' : 'коментар'}: ${entry.comment}`);
   if (column.state === 'ORPHANED') extra.push('пари вже немає');
   else if (future) extra.push('пара ще попереду');
   const value = values.length > 0 ? values.join(', ') : 'порожньо';
