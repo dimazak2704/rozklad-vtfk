@@ -70,4 +70,22 @@ test.describe('«Моя група» куратора (моки)', () => {
     await expect(page).toHaveURL(/by=discipline/);
     await expect(page.getByRole('list', { name: 'Довідки' }).getByRole('listitem')).toHaveCount(2);
   });
+  test('куратор на телефоні фільтрує «ризик», відкриває картку й додає нотатку (2-5b)', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'phone-360', 'сценарій телефона 360 px');
+    await page.goto('/me/curator');
+    await page.getByRole('navigation', { name: 'Розділи групи' }).getByRole('link', { name: 'Студенти' }).click();
+    await page.getByRole('radio', { name: /^Ризик/ }).click();
+    await expect(page).toHaveURL(/filter=risk/);
+    const list = page.getByRole('list', { name: 'Студенти групи' });
+    await expect(list.getByText(/поріг —/).first()).toBeVisible({ timeout: 30_000 });
+    await expectNoHorizontalOverflow(page);
+
+    await list.getByRole('link').first().click();
+    await expect(page.getByRole('list', { name: 'Причини ризику' })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Додати нотатку' }).click();
+    await page.getByRole('textbox', { name: /Нова нотатка/ }).fill('Демо-дані: зустріч з батьками в четвер');
+    await page.getByRole('button', { name: 'Додати нотатку' }).click();
+    await expect(page.getByRole('list', { name: 'Нотатки куратора' }).getByText('Демо-дані: зустріч з батьками в четвер')).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+  });
 });

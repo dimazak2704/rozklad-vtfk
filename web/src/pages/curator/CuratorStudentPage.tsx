@@ -18,7 +18,6 @@ import {
   PageHeader,
   Section,
   Skeleton,
-  StickySubHeader,
   Tabs,
   TabsContent,
   TabsList,
@@ -65,7 +64,7 @@ export default function CuratorStudentPage() {
         title={data ? data.student.fullName : 'Картка студента'}
         size="headline"
         meta={data ? <span>{`${data.group.code} · ${data.semester.name}`}</span> : undefined}
-        primaryAction={data ? <Button variant="primary" onClick={addNote}>Додати нотатку</Button> : undefined}
+        primaryAction={data && tab !== 'notes' ? <Button variant="primary" onClick={addNote}>Додати нотатку</Button> : undefined}
       />
       {notFound ? (
         <EmptyState
@@ -89,7 +88,8 @@ export default function CuratorStudentPage() {
             <EmptyState title="Зараз немає навчального семестру." description="Картка зʼявиться, коли диспетчер почне семестр." />
           ) : data ? (
             <Tabs value={tab} onValueChange={setTab} className="flex min-w-0 flex-col gap-6">
-              <StickySubHeader label="Розділи картки">
+              {/* вкладки прилипають під шапкою макета (`--sticky-top`), тло суцільне — як StickySubHeader */}
+              <div className="sticky top-(--sticky-top) z-20 -mt-2 bg-canvas pt-2">
                 <TabsList aria-label="Розділи картки">
                   <TabsTrigger value="overview">Огляд</TabsTrigger>
                   <TabsTrigger value="grades">Оцінки</TabsTrigger>
@@ -97,7 +97,7 @@ export default function CuratorStudentPage() {
                     Нотатки
                   </TabsTrigger>
                 </TabsList>
-              </StickySubHeader>
+              </div>
               <TabsContent value="overview" className="flex flex-col gap-8 outline-none">
                 <OverviewTab data={data} groupId={groupId} />
               </TabsContent>
