@@ -268,6 +268,28 @@ describe('шкала оцінок журналу (D-F1)', () => {
   });
 });
 
+describe('шкала оцінок: застаріла версія', () => {
+  it('журнал щойно змінився (409): пояснення в діалозі, шкала не змінена', async () => {
+    setMockGradebookViewer({ teacherId: null, admin: true });
+    server.use(
+      http.put(apiPath('/me/journal/gradebooks/:id/grade-scale'), () => HttpResponse.json({ status: 409, title: 'Conflict', detail: 'Версія застаріла.' }, { status: 409 })),
+    );
+    const user = userEvent.setup();
+    renderGradebook();
+    await screen.findByRole('grid', {}, { timeout: 5000 });
+    await user.click(screen.getByRole('button', { name: 'Ще дії з журналом' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Шкала оцінок…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Шкала оцінок' });
+    await user.click(within(dialog).getByRole('radio', { name: /^100 балів/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+    const reason = await screen.findByRole('dialog', { name: 'Причина змін' });
+    await user.type(within(reason).getByRole('textbox'), 'Рішення циклової комісії');
+    await user.click(within(reason).getByRole('button', { name: 'Записати' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Журнал щойно змінився');
+    expect(screen.getByText(/шкала 1–12/)).toBeInTheDocument();
+  });
+});
+
 describe('телефон', () => {
   it('стовпець КП: значення студентів і шторка «як вийшло» з рядка', async () => {
     asPhone();

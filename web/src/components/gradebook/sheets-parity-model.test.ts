@@ -105,6 +105,10 @@ describe('тема пари (D-F3) і роль перегляду (D-F2)', () =>
     expect(topicEditable(testColumn(0, { writable: false, readOnlyReason: 'READ_ONLY_ROLE' }))).toBe(false);
     expect(topicEditable(testColumn(0, { state: 'ORPHANED' }))).toBe(false);
     expect(topicEditable(testColumn(0, { kind: 'MODULE', pair: null, lesson: null }))).toBe(false);
+    // a topic is planned before the pair starts and kept on a hidden column (core LessonLogService.TOPIC_ALLOWED)
+    expect(topicEditable(testColumn(0, { writable: false, readOnlyReason: 'PAIR_NOT_STARTED' }))).toBe(true);
+    expect(topicEditable(testColumn(0, { writable: false, readOnlyReason: 'COLUMN_HIDDEN' }))).toBe(true);
+    expect(topicEditable(testColumn(0, { writable: false, readOnlyReason: 'COLUMN_ORPHANED' }))).toBe(false);
   });
 
   it('перегляд і куратор — лише читання; невідома роль не ламає бейдж', () => {
