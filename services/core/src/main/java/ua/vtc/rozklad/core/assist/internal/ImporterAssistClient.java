@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.assist.internal;
 
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -20,8 +21,11 @@ import ua.vtc.rozklad.core.assist.AssistMode;
 import ua.vtc.rozklad.core.assist.AssistPurpose;
 
 /**
- * The importer's assist API over HTTP with core's {@code SERVICE_CORE} token (a {@link RestClient} from
- * {@code ServiceRestClients}, 10 s). Wire contract (docs/diploma/handoff/0b-5b.md):
+ * The importer's assist API over HTTP with core's {@code SERVICE_CORE} token ({@link RestClient}s from
+ * {@code ServiceRestClients}: AI calls with {@code app.assist.timeout}, 30 s; the mode request with
+ * {@code app.assist.status-timeout}, 5 s). A call that runs out of time is {@code AI_UNAVAILABLE} with
+ * {@code retryable: true} and {@code Retry-After} (the first call after a deploy is the slow one). Wire contract
+ * (docs/diploma/handoff/0b-5b.md):
  * <pre>
  * POST /api/import/ai/assist/{PURPOSE}
  *   {"input": &lt;masked JSON&gt;, "guard": {"salt": "…", "hashes": ["32 hex", …], "allowlist": ["[S1]", "[NAME]", …]}}
@@ -33,15 +37,28 @@ import ua.vtc.rozklad.core.assist.AssistPurpose;
  */
 public class ImporterAssistClient implements AssistGateway {
 
+    private static final Set<String> JDK_TIMEOUTS = Set.of("java.net.http.HttpTimeoutException",
+            "java.net.http.HttpConnectTimeoutException");
     private static final Logger log = LoggerFactory.getLogger(ImporterAssistClient.class);
     static final String ASSIST_PATH = "/api/import/ai/assist/{purpose}";
     static final String STATUS_PATH = "/api/import/ai/assist/status";
 
     private final RestClient importer;
+    private final RestClient statusClient;
     private final JsonMapper json;
 
+    /** One client for AI calls and the mode request (tests). */
     public ImporterAssistClient(RestClient importer, JsonMapper json) {
+        this(importer, importer, json);
+    }
+
+    /**
+     * @param importer     AI calls (long read timeout)
+     * @param statusClient the provider-mode request (short read timeout)
+     */
+    public ImporterAssistClient(RestClient importer, RestClient statusClient, JsonMapper json) {
         this.importer = Objects.requireNonNull(importer, "importer");
+        this.statusClient = Objects.requireNonNull(statusClient, "statusClient");
         this.json = Objects.requireNonNull(json, "json");
     }
 
@@ -73,7 +90,7 @@ public class ImporterAssistClient implements AssistGateway {
 
     @Override
     public AssistMode status() {
-        String answer = exchange("status", () -> importer.get()
+        String answer = exchange("status", () -> statusClient.get()
                 .uri(STATUS_PATH)
                 .accept(MediaType.APPLICATION_JSON)
                 .retrieve()
@@ -93,13 +110,37 @@ public class ImporterAssistClient implements AssistGateway {
             return body == null ? "" : body;
         } catch (RestClientResponseException e) {
             throw mapStatus(what, e);
-        } catch (ResourceAccessException | OAuth2AuthorizationException e) {
+        } catch (ResourceAccessException e) {
+            if (timedOut(e)) {
+                log.warn("Importer assist {} timed out", what);
+                throw AssistException.timedOut(e);
+            }
+            log.warn("Importer assist {} unreachable: {}", what, e.getClass().getSimpleName());
+            throw AssistException.unavailable(e);
+        } catch (OAuth2AuthorizationException e) {
             log.warn("Importer assist {} unreachable: {}", what, e.getClass().getSimpleName());
             throw AssistException.unavailable(e);
         } catch (RestClientException e) {
             log.warn("Importer assist {} failed: {}", what, e.getClass().getSimpleName());
             throw AssistException.unavailable(e);
         }
+    }
+
+    /**
+     * A read or connect timeout somewhere in the cause chain (JDK client or a socket). The JDK client's exception is
+     * matched by name: HTTP client types stay in {@code shared.http} (ArchitectureRulesTest).
+     */
+    static boolean timedOut(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.net.SocketTimeoutException
+                    || JDK_TIMEOUTS.contains(cause.getClass().getName())) {
+                return true;
+            }
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+        return false;
     }
 
     private AssistException mapStatus(String what, RestClientResponseException e) {
@@ -110,6 +151,8 @@ public class ImporterAssistClient implements AssistGateway {
             case 502 -> AssistException.answerInvalid();
             case 503 -> disabledProblem(e.getResponseBodyAsString())
                     ? AssistException.providerOff() : AssistException.unavailable(e);
+            // шлюз/проксі між сервісами не дочекався відповіді — те саме, що власний тайм-аут
+            case 504 -> AssistException.timedOut(e);
             default -> {
                 // 400/401/403/404: core і імпортер розійшлися в контракті чи токені — це помилка конфігурації
                 log.error("Importer assist {} answered HTTP {}", what, status);

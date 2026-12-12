@@ -254,6 +254,63 @@ class AnthropicAiAdapterTest {
         }
     }
 
+    /**
+     * Wave 1f: core's assist calls (roster layout) wait up to 30 s, so the importer gives up at its own assist
+     * timeout, without a retry, and answers with an error instead of a cut connection.
+     */
+    @Test
+    void assistCallsHaveTheirOwnTimeoutWithoutRetries() {
+        AnthropicClient retrying = AnthropicOkHttpClient.builder()
+                .apiKey("sk-ant-api03-test-only")
+                .baseUrl("http://127.0.0.1:" + server.getAddress().getPort())
+                .maxRetries(2)
+                .timeout(Duration.ofSeconds(30))
+                .build();
+        try {
+            AnthropicAiAdapter split = new AnthropicAiAdapter(retrying, Duration.ofMillis(300),
+                    Duration.ofMillis(1500));
+            AiRequest layout = new AiRequest(AiPurpose.STUDENT_LIST_LAYOUT, "claude-haiku-5-5", "система",
+                    List.of(), "{\"sheets\":[]}", AiSchemas.order(), 1000, "low");
+            responseBody = message("end_turn", "{}");
+            split.complete(layout);
+            calls.set(0);
+
+            delayMillis = 700;
+            assertThat(split.complete(layout).stop()).as("longer than the interactive timeout is fine")
+                    .isEqualTo(AiResponse.Stop.COMPLETE);
+            delayMillis = 4000;
+            long start = System.nanoTime();
+            assertThatThrownBy(() -> split.complete(layout)).isInstanceOf(RuntimeException.class);
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(3500));
+            assertThat(calls.get()).as("no retry of an assist call").isEqualTo(2);
+        } finally {
+            retrying.close();
+        }
+    }
+
+    @Test
+    void warmUpAsksTheFreeModelsApiAndNeverThrows() {
+        java.util.List<String> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        server.createContext("/v1/models", exchange -> {
+            asked.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath());
+            byte[] body = (asked.size() == 1
+                    ? "{\"type\":\"model\",\"id\":\"claude-haiku-5-5\",\"display_name\":\"Haiku\","
+                            + "\"created_at\":\"2026-01-01T00:00:00Z\"}"
+                    : "{\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"x\"}}")
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(asked.size() == 1 ? 200 : 500, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+
+        adapter.warmUp(List.of("claude-sonnet-5-5", "claude-haiku-5-5", "claude-haiku-5-5"));
+
+        assertThat(asked).containsExactly("GET /v1/models/claude-haiku-5-5", "GET /v1/models/claude-sonnet-5-5");
+        assertThat(calls.get()).as("no paid call").isZero();
+    }
+
     private static AiRequest absenceRequest() {
         return new AiRequest(AiPurpose.ABSENCE_TEXT, "claude-haiku-5-5", "система", List.of(), "мене не буде",
                 AiSchemas.order(), 1000, "low");

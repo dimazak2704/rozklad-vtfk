@@ -9,7 +9,7 @@ import java.util.UUID;
  * is masked against the roster of the caller's scope before it leaves core (ROADMAP §5.7). The facade checks the
  * purpose switch and the provider; access to the data is the caller's job (it chose the scope and the input).
  * <p>
- * Never call it inside a database transaction: {@link #ask} waits for the importer (up to 10 s).
+ * Never call it inside a database transaction: {@link #ask} waits for the importer (up to 30 s, {@code app.assist.timeout}).
  */
 public interface AssistFacade {
 

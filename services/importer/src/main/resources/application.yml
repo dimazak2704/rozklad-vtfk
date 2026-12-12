@@ -91,6 +91,10 @@ app:
     max-retries: ${AI_MAX_RETRIES:2}
     # parse-absence: бот чекає 20 с, тож виклик здається раніше й без повторів (тоді — відповідь за правилами)
     interactive-timeout: ${AI_INTERACTIVE_TIMEOUT:10s}
+    # запити допомоги ШІ від core (core чекає 30 с): перший виклик схеми після деплою в провайдера довший (хвиля 1f)
+    assist-timeout: ${AI_ASSIST_TIMEOUT:25s}
+    # після старту безкоштовно прогріти з'єднання з провайдером (Models API), щоб перший запит не був повільним
+    warm-up: ${AI_WARM_UP:true}
     # без ключа: диплом-стенд відповідає на запити допомоги ШІ демо-зразками («Демо-ШІ», вартість 0); у prod заборонено
     demo-fallback: ${APP_AI_DEMO_FALLBACK:false}
     effort-text: ${AI_EFFORT_TEXT:low}

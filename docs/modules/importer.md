@@ -445,8 +445,11 @@ run the jar with `SERVER_PORT=18083 DB_NAME=importer_<name>` and a key from `.en
   `[UPPER_CASE]` placeholders can be allowlisted. Its normal form and hash are byte-for-byte core's `NameText` /
   `RosterHashes`.
 - `GET /api/import/ai/usage` adds `mode`, `provider` and today's `purposes[]` (for the admin page `/admin/ai`).
-- Timeout: core reads for 10 s and the importer's interactive client gives up after 10 s too; if live calls time out
-  on a stand, lower `AI_INTERACTIVE_TIMEOUT` (for example `8s`).
+- Timeout: assist calls have their own client, `AI_ASSIST_TIMEOUT` (25 s, no retries), under core's 30 s, so core
+  gets an error answer instead of a cut connection. The bot's calls keep `AI_INTERACTIVE_TIMEOUT` (10 s).
+- Warm-up (`AiWarmUp`, `AI_WARM_UP=true`): after start-up, when a provider can call, a background thread asks the
+  free Models API for `model-text` and every assist purpose's model (connection, TLS, SDK classes); never a paid
+  call, failures are only logged.
 
 ## 12. Diploma (wave 1f): models and prompts per purpose (D-F4)
 
@@ -465,4 +468,4 @@ run the jar with `SERVER_PORT=18083 DB_NAME=importer_<name>` and a key from `.en
 - Eval: 47 masked cases in `src/test/resources/ai-eval/cases`; `AiEvalSetTest` runs them on the fake provider in CI,
   `AiLiveEvalTest` with `-Dai.live=true` on the real API (`-Dai.eval.regrade` regrades stored answers at no cost).
 - The first call of a purpose with a new output schema can take up to ~8 s (grammar compilation, cached by the API
-  for about a day); core's `app.assist.timeout` is 10 s.
+  for about a day); core's `app.assist.timeout` is 30 s.

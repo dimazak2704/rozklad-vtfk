@@ -54,7 +54,7 @@ public enum AiPurpose {
     }
 
     /**
-     * Someone waits for the answer (the bot gives up after 20 s, core after 10 s): a short timeout and no retries.
+     * Someone waits for the answer (the bot gives up after 20 s, core after 30 s): its own timeout and no retries.
      */
     public boolean interactive() {
         return kind != Kind.IMPORT;

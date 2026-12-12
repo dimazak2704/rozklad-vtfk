@@ -27,9 +27,8 @@ import ua.vtc.rozklad.importer.ai.AiPurpose;
  * @param effortVision output effort for photos and scans (orders, curriculum)
  * @param maxTokens    output token cap per call (thinking included)
  * @param prices       USD per million tokens by model id; {@code defaultPrice} for unknown models
- * @param interactiveTimeout timeout of a call someone waits for (parse-absence from the bot, which
- *                     gives up after 20 s) and of the assist API (core waits 10 s); such calls are not retried.
- *                     Default {@link #DEFAULT_INTERACTIVE_TIMEOUT}
+ * @param interactiveTimeout timeout of a call someone waits for in the bot (parse-absence: the bot gives up
+ *                     after 20 s); such calls are not retried. Default {@link #DEFAULT_INTERACTIVE_TIMEOUT}
  * @param demoFallback with provider {@code anthropic} and no key: answer the assist purposes with the labelled
  *                     deterministic demo samples instead of refusing (diploma stand, DEC-35; refused in production)
  * @param purposes     model, effort and token cap per purpose (D-F4, chosen by the eval in {@code docs/diploma/AI-EVAL.md});
@@ -37,6 +36,9 @@ import ua.vtc.rozklad.importer.ai.AiPurpose;
  * @param serverFallbackModels models whose requests carry the server-side refusal fallback
  *                     ({@code fallbacks: "default"}, beta {@code server-side-fallback-2026-07-01}); Haiku 5.5 has no
  *                     server-side fallback and must not be listed. Default {@link #DEFAULT_SERVER_FALLBACK_MODELS}
+ * @param assistTimeout timeout of an assist call for core (not retried). Core waits 30 s; the first call of a
+ *                     schema after a deploy needs up to ~10 s at the provider alone (AI-EVAL.md «Cold start»), so
+ *                     10 s failed it (wave 1f). Default {@link #DEFAULT_ASSIST_TIMEOUT}
  */
 @Validated
 @ConfigurationProperties("app.ai")
@@ -57,11 +59,13 @@ public record AiProperties(
         Duration interactiveTimeout,
         boolean demoFallback,
         Map<AiPurpose, @Valid PurposeSettings> purposes,
-        List<String> serverFallbackModels) {
+        List<String> serverFallbackModels,
+        Duration assistTimeout) {
 
     public static final String PROVIDER_ANTHROPIC = "anthropic";
     public static final String PROVIDER_FAKE = "fake";
     public static final Duration DEFAULT_INTERACTIVE_TIMEOUT = Duration.ofSeconds(10);
+    public static final Duration DEFAULT_ASSIST_TIMEOUT = Duration.ofSeconds(25);
     public static final List<String> DEFAULT_SERVER_FALLBACK_MODELS = List.of("claude-sonnet-5-5", "claude-opus-5-5");
     /** Output effort levels of the Messages API. */
     public static final String EFFORT_PATTERN = "low|medium|high|xhigh|max";
@@ -74,6 +78,18 @@ public record AiProperties(
                 new EnumMap<>(purposes));
         serverFallbackModels = serverFallbackModels == null ? DEFAULT_SERVER_FALLBACK_MODELS
                 : List.copyOf(serverFallbackModels);
+        assistTimeout = assistTimeout == null ? DEFAULT_ASSIST_TIMEOUT : assistTimeout;
+    }
+
+    /** Settings with the default assist timeout (tests, older call sites). */
+    public AiProperties(String apiKey, String provider, String baseUrl, String modelText, String modelVision,
+                        BigDecimal dailyBudgetUsd, Duration timeout, int maxRetries, String effortText,
+                        String effortVision, long maxTokens, Map<String, ModelPrice> prices, ModelPrice defaultPrice,
+                        Duration interactiveTimeout, boolean demoFallback, Map<AiPurpose, PurposeSettings> purposes,
+                        List<String> serverFallbackModels) {
+        this(apiKey, provider, baseUrl, modelText, modelVision, dailyBudgetUsd, timeout, maxRetries, effortText,
+                effortVision, maxTokens, prices, defaultPrice, interactiveTimeout, demoFallback, purposes,
+                serverFallbackModels, null);
     }
 
     /** Settings without per-purpose overrides and with the default fallback models (tests, older call sites). */
@@ -82,7 +98,7 @@ public record AiProperties(
                         String effortVision, long maxTokens, Map<String, ModelPrice> prices, ModelPrice defaultPrice,
                         Duration interactiveTimeout, boolean demoFallback) {
         this(apiKey, provider, baseUrl, modelText, modelVision, dailyBudgetUsd, timeout, maxRetries, effortText,
-                effortVision, maxTokens, prices, defaultPrice, interactiveTimeout, demoFallback, null, null);
+                effortVision, maxTokens, prices, defaultPrice, interactiveTimeout, demoFallback, null, null, null);
     }
 
     /**
@@ -132,7 +148,7 @@ public record AiProperties(
     public String toString() {
         return "AiProperties[apiKey=" + (apiKey != null && !apiKey.isBlank() ? "***" : "<empty>") + ", provider=" + provider
                 + ", modelText=" + modelText + ", modelVision=" + modelVision + ", dailyBudgetUsd=" + dailyBudgetUsd
-                + ", demoFallback=" + demoFallback + ", purposes=" + purposes + ", serverFallbackModels="
+                + ", demoFallback=" + demoFallback + ", assistTimeout=" + assistTimeout + ", purposes=" + purposes + ", serverFallbackModels="
                 + serverFallbackModels + "]";
     }
 }
