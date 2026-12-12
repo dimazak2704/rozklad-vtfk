@@ -1,0 +1,7 @@
+# Security matrix rows of lane 2-3a «Student reads» (ROADMAP §5.3, SecurityMatrixIT).
+# Cells: 401 | 403 | pass (the security chain lets the request through; the cabinet answers for the linked student).
+method,path,guest,STUDENT,TEACHER,ADMIN,SERVICE_NOTIFICATION,SERVICE_IMPORTER
+GET,/api/student/me/grades,401,pass,403,403,403,403
+GET,/api/student/me/grades/{gradebookId},401,pass,403,403,403,403
+GET,/api/student/me/grades/{gradebookId}/columns/{columnId}/explain,401,pass,403,403,403,403
+GET,/api/student/me/absences,401,pass,403,403,403,403

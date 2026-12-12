@@ -12,15 +12,16 @@ import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 
 /**
- * What a student's journal read may carry as text (DEC-16): codes, legends, titles, the pair topic and a public
- * comment, never a person's name or an author ({@code updatedBy}). A new text component has to be added here on
+ * What a student's journal read may carry as text (DEC-16): codes, legends, titles, the pair topic, a public
+ * comment and the reason of a hand-set КП value (part of «як вийшла оцінка»), never a person's name or an author
+ * ({@code updatedBy}). A new text component has to be added here on
  * purpose.
  */
 class StudentJournalQueriesShapeTest {
 
     private static final Set<String> ALLOWED_TEXT = Set.of("Column.title", "Column.shortTitle", "Column.topic",
             "Cell.comment", "Mark.code", "Mark.meaning", "Mark.colorToken", "Label.name", "Label.meaning",
-            "Label.colorToken");
+            "Label.colorToken", "Source.title", "Source.shortTitle", "ControlPeriodBreakdown.overrideReason");
 
     @Test
     void theOnlyTextComponentsAreTheAllowedOnes() {
@@ -38,7 +39,8 @@ class StudentJournalQueriesShapeTest {
         }
 
         assertThat(records).contains(StudentGradebook.class, StudentGradebookEntries.class, StudentAbsence.class,
-                GradebookRef.class, StudentGradebookEntries.Cell.class);
+                GradebookRef.class, StudentGradebookEntries.Cell.class, StudentControlPeriod.class,
+                StudentColumnExplanation.class, StudentAttendance.class);
         assertThat(textual).isEqualTo(new TreeSet<>(ALLOWED_TEXT));
     }
 
