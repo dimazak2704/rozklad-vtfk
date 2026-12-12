@@ -345,3 +345,315 @@ export function useSaveCuratorRules() {
 
 // Чисті функції — у curator-levels.ts (без залежностей від інтерфейсу: їх імпортує й мок-сервер)
 export { compareByRisk, hoursLevel } from './curator-levels';
+
+// ───────────────────────── Успішність, ризики, картка, нотатки, мітки (C-04…C-06, лейни 2-5a/2-5b) ─────────────────────────
+
+/** Дисципліна у відповідях куратора — без кольору каталогу. */
+export type CuratorDiscipline = Pick<DisciplineRef, 'id' | 'shortName' | 'name'>;
+// Форма відповідей — як `CuratorInsightDtos` у core; рівень пропусків перекладаємо в `HoursLevel`, решта — як є.
+
+export type GradeScale = 'FIVE' | 'TWELVE' | 'HUNDRED';
+export type RiskRule = 'TWOS' | 'NOT_CERTIFIED' | 'AVERAGE' | 'ABSENCES' | 'DEBTS';
+export const RISK_RULES: readonly RiskRule[] = ['TWOS', 'NOT_CERTIFIED', 'AVERAGE', 'ABSENCES', 'DEBTS'];
+
+/** Стовпець зведення: журнал дисципліни групи у своїй шкалі. */
+export interface GradeDisciplineDto {
+  gradebookId: Uuid;
+  disciplineId: Uuid;
+  shortName: string;
+  name: string;
+  scale: GradeScale;
+}
+
+/** Клітинка зведення: середній у шкалі журналу і в п'ятибальній, останній КП, двійки й «на». */
+export interface GradeCellDto {
+  average: Nullable<number>;
+  averageFive: Nullable<number>;
+  gradedCount: number;
+  lastControlPeriod: Nullable<number>;
+  twos: number;
+  notCertified: number;
+}
+
+export interface GradesRowDto {
+  student: CuratorStudent;
+  active: boolean;
+  /** У порядку `disciplines`; null — студент не в цьому журналі (інша підгрупа). */
+  cells: Array<GradeCellDto | null>;
+  averageFive: Nullable<number>;
+  twos: number;
+  notCertified: number;
+}
+
+/** `GET /api/me/curator/groups/{groupId}/grades?semesterId` (ETag). */
+export interface GroupGradesDto {
+  group: GroupRef;
+  semester: SemesterRef;
+  asOf: IsoDate;
+  disciplines: GradeDisciplineDto[];
+  rows: GradesRowDto[];
+  disciplineAverages: Array<number | null>;
+  averageFive: Nullable<number>;
+}
+
+/** Причина ризику з готовим реченням сервера: «СТП: 2 незадовільні оцінки (поріг — 2)». */
+export interface RiskReasonDto {
+  rule: RiskRule;
+  discipline: Nullable<CuratorDiscipline>;
+  value: number;
+  threshold: number;
+  text: string;
+}
+
+export interface LabelChipDto {
+  id: Uuid;
+  labelId: Uuid;
+  name: string;
+  colorToken: Nullable<string>;
+  groupWide: boolean;
+}
+
+export interface StudentRiskDto {
+  student: CuratorStudent;
+  active: boolean;
+  atRisk: boolean;
+  reasons: RiskReasonDto[];
+  measuredHours: number;
+  level: HoursLevel;
+  noteCount: number;
+  labels: LabelChipDto[];
+}
+
+export interface RiskRulesInfo {
+  version: number;
+  thresholds: CuratorThresholds;
+  risk: CuratorRiskParams;
+  /** Борги ще не рахуються (до 4-2a): правило «борги» не застосовується. */
+  debtsKnown: boolean;
+}
+
+/** `GET /api/me/curator/groups/{groupId}/risks?semesterId` — усі студенти семестру, «ризик» = `atRisk`. */
+export interface GroupRisksDto {
+  group: GroupRef;
+  semester: SemesterRef;
+  asOf: IsoDate;
+  rules: RiskRulesInfo;
+  students: number;
+  atRisk: number;
+  byRule: Partial<Record<RiskRule, number>>;
+  rows: StudentRiskDto[];
+}
+
+export interface NoteDto {
+  id: Uuid;
+  studentId: Uuid;
+  groupId: Uuid;
+  body: string;
+  createdBy: Nullable<string>;
+  createdAt: string;
+  updatedBy: Nullable<string>;
+  updatedAt: Nullable<string>;
+  /** Мою нотатку можу змінити; адміністратор — будь-яку. */
+  mine: boolean;
+  version: number;
+}
+
+export interface LabelOptionDto {
+  id: Uuid;
+  name: string;
+  meaning: Nullable<string>;
+  colorToken: Nullable<string>;
+  visibleToStudent: boolean;
+  own: boolean;
+}
+
+export interface StudentLabelDto {
+  id: Uuid;
+  student: CuratorStudent;
+  labelId: Uuid;
+  name: string;
+  meaning: Nullable<string>;
+  colorToken: Nullable<string>;
+  visibleToStudent: boolean;
+  /** У всіх журналах групи (ставить куратор); false — мітка одного журналу, лише для читання. */
+  groupWide: boolean;
+  discipline: Nullable<CuratorDiscipline>;
+  validFrom: Nullable<IsoDate>;
+  validTo: Nullable<IsoDate>;
+  editable: boolean;
+  version: number;
+}
+
+export interface GroupLabelsDto {
+  group: GroupRef;
+  semester: SemesterRef;
+  options: LabelOptionDto[];
+  items: StudentLabelDto[];
+}
+
+/** `GET /api/me/curator/students/{studentId}?semesterId` (no-store). */
+export interface StudentCardDto {
+  student: CuratorStudent;
+  group: GroupRef;
+  semester: SemesterRef;
+  asOf: IsoDate;
+  thresholds: CuratorThresholds;
+  attendance: { hours: AbsenceHours; measuredHours: number; level: HoursLevel };
+  grades: Array<{ discipline: GradeDisciplineDto; grades: GradeCellDto | null }>;
+  risk: { atRisk: boolean; reasons: RiskReasonDto[]; debtsKnown: boolean };
+  labels: StudentLabelDto[];
+  notes: NoteDto[];
+}
+
+export interface LabelAssignRequest {
+  studentId: Uuid;
+  labelId: Uuid;
+  semesterId?: Uuid;
+  validFrom: Nullable<IsoDate>;
+  validTo: Nullable<IsoDate>;
+}
+
+/** `POST /api/admin/curator/rules/preview` — скільки студентів зачеплять правила, нічого не зберігаючи. */
+export interface RulesPreviewDto {
+  semester: Nullable<SemesterRef>;
+  asOf: Nullable<IsoDate>;
+  groups: number;
+  students: number;
+  atRisk: number;
+  byRule: Partial<Record<RiskRule, number>>;
+  debtsKnown: boolean;
+}
+
+type WireLevelOf<T> = Omit<T, 'level'> & { level: 'NONE' | 'WARN' | 'CRITICAL' };
+type WireRisks = Omit<GroupRisksDto, 'rows' | 'rules'> & {
+  rows: Array<WireLevelOf<StudentRiskDto>>;
+  rules: Omit<RiskRulesInfo, 'thresholds'> & { thresholds: CuratorThresholds };
+};
+type WireCard = Omit<StudentCardDto, 'attendance'> & { attendance: WireLevelOf<StudentCardDto['attendance']> };
+
+const toLevel = (level: 'NONE' | 'WARN' | 'CRITICAL'): HoursLevel => (level === 'NONE' ? 'OK' : level);
+export const risksFromWire = (dto: WireRisks): GroupRisksDto => ({ ...dto, rows: dto.rows.map((row) => ({ ...row, level: toLevel(row.level) })) });
+export const cardFromWire = (dto: WireCard): StudentCardDto => ({ ...dto, attendance: { ...dto.attendance, level: toLevel(dto.attendance.level) } });
+
+export const insightPaths = {
+  grades: (groupId: Uuid) => `${groupPath(groupId)}/grades`,
+  risks: (groupId: Uuid) => `${groupPath(groupId)}/risks`,
+  card: (studentId: Uuid) => `/me/curator/students/${encodeURIComponent(studentId)}`,
+  notes: (groupId: Uuid, studentId: Uuid) => `${groupPath(groupId)}/students/${encodeURIComponent(studentId)}/notes`,
+  note: (groupId: Uuid, noteId: Uuid) => `${groupPath(groupId)}/notes/${encodeURIComponent(noteId)}`,
+  labels: (groupId: Uuid) => `${groupPath(groupId)}/labels`,
+  label: (groupId: Uuid, id: Uuid) => `${groupPath(groupId)}/labels/${encodeURIComponent(id)}`,
+  rulesPreview: '/admin/curator/rules/preview',
+} as const;
+
+export const insightKeys = {
+  grades: (groupId: Uuid, semesterId: Uuid) => ['curator', 'group', groupId, 'grades', semesterId] as const,
+  risks: (groupId: Uuid, semesterId: Uuid) => ['curator', 'group', groupId, 'risks', semesterId] as const,
+  card: (groupId: Uuid, studentId: Uuid, semesterId: Uuid) => ['curator', 'group', groupId, 'card', studentId, semesterId] as const,
+  labels: (groupId: Uuid, semesterId: Uuid) => ['curator', 'group', groupId, 'labels', semesterId] as const,
+  preview: (draft: unknown) => ['curator', 'rules', 'preview', draft] as const,
+};
+
+export function useCuratorGrades(groupId: Uuid | undefined, semesterId: Uuid | undefined) {
+  return useQuery({
+    queryKey: insightKeys.grades(groupId ?? '', semesterId ?? ''),
+    queryFn: ({ signal }) => api.get<GroupGradesDto>(insightPaths.grades(groupId as Uuid), { semesterId }, { signal }),
+    enabled: Boolean(groupId && semesterId),
+  });
+}
+
+export function useCuratorRisks(groupId: Uuid | undefined, semesterId: Uuid | undefined) {
+  return useQuery({
+    queryKey: insightKeys.risks(groupId ?? '', semesterId ?? ''),
+    queryFn: ({ signal }) => api.get<WireRisks>(insightPaths.risks(groupId as Uuid), { semesterId }, { signal }).then(risksFromWire),
+    enabled: Boolean(groupId && semesterId),
+  });
+}
+
+/** Картка студента; ключ під групою, тож зміна нотатки, мітки чи довідки групи її перечитує. */
+export function useStudentCard(groupId: Uuid | undefined, studentId: Uuid | undefined, semesterId: Uuid | undefined) {
+  return useQuery({
+    queryKey: insightKeys.card(groupId ?? '', studentId ?? '', semesterId ?? ''),
+    queryFn: ({ signal }) => api.get<WireCard>(insightPaths.card(studentId as Uuid), { semesterId }, { signal }).then(cardFromWire),
+    enabled: Boolean(groupId && studentId && semesterId),
+  });
+}
+
+export function useGroupLabels(groupId: Uuid | undefined, semesterId: Uuid | undefined) {
+  return useQuery({
+    queryKey: insightKeys.labels(groupId ?? '', semesterId ?? ''),
+    queryFn: ({ signal }) => api.get<GroupLabelsDto>(insightPaths.labels(groupId as Uuid), { semesterId }, { signal }),
+    enabled: Boolean(groupId && semesterId),
+    staleTime: 60_000,
+  });
+}
+
+export type SaveNoteVariables = { id?: undefined; studentId: Uuid; body: string } | { id: Uuid; version: number; body: string };
+
+/** Нова нотатка (POST) або зміна своєї (PUT з `If-Match`). Помилки (поле, 409) показує форма. */
+export function useSaveNote(groupId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: SaveNoteVariables): Promise<NoteDto> =>
+      variables.id === undefined
+        ? api.post<NoteDto>(insightPaths.notes(groupId, variables.studentId), { body: variables.body })
+        : api.put<NoteDto>(insightPaths.note(groupId, variables.id), { body: variables.body }, { headers: ifMatch(variables.version) }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: curatorKeys.group(groupId) }),
+  });
+}
+
+export function useDeleteNote(groupId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (note: Pick<NoteDto, 'id' | 'version'>) => api.delete(insightPaths.note(groupId, note.id), { headers: ifMatch(note.version) }),
+    onSuccess: () => notify.success('Нотатку видалено'),
+    onError: (error) => {
+      if (isApiError(error) && error.status === 409) notify.error(STALE_DATA_MESSAGE);
+      else notify.error(error, 'Не вдалося видалити нотатку');
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: curatorKeys.group(groupId) }),
+  });
+}
+
+/** Мітка в усіх журналах групи. Після зміни перечитуємо групу куратора й журнали (легенда кожного журналу). */
+export function useAssignLabel(groupId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: LabelAssignRequest) => api.post<StudentLabelDto>(insightPaths.labels(groupId), body),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: curatorKeys.group(groupId) });
+      void queryClient.invalidateQueries({ queryKey: ['gradebook'] });
+    },
+  });
+}
+
+export function useRemoveLabel(groupId: Uuid, semesterId: Uuid | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (label: Pick<StudentLabelDto, 'id' | 'version'>) =>
+      api.delete(insightPaths.label(groupId, label.id), { headers: ifMatch(label.version), query: semesterId ? { semesterId } : undefined }),
+    onSuccess: () => notify.success('Мітку знято'),
+    onError: (error) => {
+      if (isApiError(error) && error.status === 409) notify.error(STALE_DATA_MESSAGE);
+      else notify.error(error, 'Не вдалося зняти мітку');
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: curatorKeys.group(groupId) });
+      void queryClient.invalidateQueries({ queryKey: ['gradebook'] });
+    },
+  });
+}
+
+/** Живий підрахунок для редактора правил: чернетка без версії, нічого не зберігає. Невалідну чернетку не шлемо. */
+export function useRulesPreview(draft: CuratorRuleSetRequest | null) {
+  return useQuery({
+    queryKey: insightKeys.preview(draft),
+    queryFn: ({ signal }) => {
+      const { version: _version, ...body } = rulesToWire(draft as CuratorRuleSetRequest);
+      return api.post<RulesPreviewDto>(insightPaths.rulesPreview, body, { signal });
+    },
+    enabled: draft !== null,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  });
+}
