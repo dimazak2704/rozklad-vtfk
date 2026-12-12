@@ -108,7 +108,7 @@ final class ExportSamples {
         return new GradebookDto(summary, List.of(student(S1, 1, "Тестенко", "Олег", StudentStatus.STUDYING),
                 student(S2, 2, "Прикладна", "Марія", StudentStatus.STUDYING),
                 student(S3, 3, "Зразковий", "Ігор", StudentStatus.EXPELLED)),
-                columns, entries, List.of(new LessonLogDto(PAIR1, "Вступ до UML", 0, Instant.EPOCH, "Вигаданий О.П.")),
+                columns, entries, List.of(new LessonLogDto(PAIR1, "Вступ до UML", null, 0, Instant.EPOCH, "Вигаданий О.П.")),
                 marks, labels, List.of(), false, 7, 2,
                 new GradeScaleDto(scale, scale.min(), scale.max(), GradeScaleSource.GRADEBOOK, true, false, 0),
                 List.of(), derived, periods, "all");

@@ -13,6 +13,7 @@ import ua.vtc.rozklad.core.cabinet.internal.CabinetProblems;
 import ua.vtc.rozklad.core.cabinet.internal.notify.NotifyDtos.BotAbsences;
 import ua.vtc.rozklad.core.cabinet.internal.notify.NotifyDtos.DigestEntry;
 import ua.vtc.rozklad.core.journal.ColumnKind;
+import ua.vtc.rozklad.core.journal.GradeAverages;
 import ua.vtc.rozklad.core.journal.GradeScale;
 import ua.vtc.rozklad.core.journal.GradebookRef;
 import ua.vtc.rozklad.core.journal.LabelTarget;
@@ -43,7 +44,7 @@ class NotifyUnitTest {
                 List.of(new StudentGradebookEntries.Mark(absent, "н", "Відсутність", true, false,
                         MarkAverageMode.IGNORE, null, null)),
                 List.of(new StudentGradebookEntries.Label(label, LabelTarget.CELL, "Перездача", null, null)),
-                List.of());
+                List.of(), GradeAverages.summarize(List.of()), List.of());
 
         List<DigestEntry> entries = StudentDigestService.entries(book, SINCE);
 

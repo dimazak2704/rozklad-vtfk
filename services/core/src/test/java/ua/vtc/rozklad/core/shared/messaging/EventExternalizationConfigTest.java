@@ -15,6 +15,9 @@ import ua.vtc.rozklad.contracts.GenerationStatus;
 import ua.vtc.rozklad.contracts.events.EventEnvelope;
 import ua.vtc.rozklad.contracts.events.GenerationCompleted;
 import ua.vtc.rozklad.contracts.events.GenerationProgress;
+import ua.vtc.rozklad.contracts.events.InboxChanged;
+import ua.vtc.rozklad.contracts.events.JournalEntriesChanged;
+import ua.vtc.rozklad.contracts.events.PlatformEvents;
 import ua.vtc.rozklad.contracts.events.RozkladEvents;
 import ua.vtc.rozklad.contracts.events.ScheduleChangeReason;
 import ua.vtc.rozklad.contracts.events.ScheduleChanged;
@@ -35,6 +38,17 @@ class EventExternalizationConfigTest {
         RoutingTarget target = configuration.determineTarget(event);
         assertThat(target.getTarget()).isEqualTo(RozkladEvents.EXCHANGE);
         assertThat(target.getKey()).isEqualTo("schedule.changed");
+    }
+
+    @Test
+    void routesTheJournalPlatformEventButNeverTheRelayedInboxHint() {
+        var journal = new JournalEntriesChanged(EventEnvelope.create(CLOCK), UUID.randomUUID(), UUID.randomUUID(),
+                List.of(UUID.randomUUID()), List.of(UUID.randomUUID()));
+        var inbox = new InboxChanged(EventEnvelope.create(CLOCK), UUID.randomUUID(), 1);
+
+        assertThat(configuration.supports(journal)).isTrue();
+        assertThat(configuration.determineTarget(journal).getKey()).isEqualTo(PlatformEvents.JOURNAL_ENTRIES_CHANGED);
+        assertThat(configuration.supports(inbox)).isFalse();
     }
 
     @Test

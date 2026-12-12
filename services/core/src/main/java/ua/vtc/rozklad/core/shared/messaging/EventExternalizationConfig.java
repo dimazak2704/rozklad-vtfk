@@ -12,7 +12,10 @@ import ua.vtc.rozklad.contracts.events.AbsenceCancelled;
 import ua.vtc.rozklad.contracts.events.AbsenceReported;
 import ua.vtc.rozklad.contracts.events.GenerationCancelRequested;
 import ua.vtc.rozklad.contracts.events.GenerationRequested;
+import ua.vtc.rozklad.contracts.events.JournalEntriesChanged;
 import ua.vtc.rozklad.contracts.events.OrderPublished;
+import ua.vtc.rozklad.contracts.events.PlatformEvent;
+import ua.vtc.rozklad.contracts.events.PlatformEvents;
 import ua.vtc.rozklad.contracts.events.RozkladEvent;
 import ua.vtc.rozklad.contracts.events.RozkladEvents;
 import ua.vtc.rozklad.contracts.events.ScheduleChanged;
@@ -50,12 +53,19 @@ public class EventExternalizationConfig {
             AbsenceCancelled.class,
             OrderPublished.class);
 
+    /**
+     * Platform events produced by core (diploma). Only these: {@code InboxChanged} arrives from notification and is
+     * relayed to SSE, it must never go back out.
+     */
+    public static final Set<Class<? extends PlatformEvent>> OUTBOUND_PLATFORM = Set.of(JournalEntriesChanged.class);
+
     @Bean
     EventExternalizationConfiguration eventExternalizationConfiguration() {
         return EventExternalizationConfiguration.externalizing()
-                .select(event -> OUTBOUND.contains(event.getClass()))
+                .select(event -> OUTBOUND.contains(event.getClass()) || OUTBOUND_PLATFORM.contains(event.getClass()))
                 .routeAll(event -> RoutingTarget.forTarget(RozkladEvents.EXCHANGE)
-                        .andKey(RozkladEvents.routingKey((RozkladEvent) event)))
+                        .andKey(event instanceof PlatformEvent platform ? PlatformEvents.routingKey(platform)
+                                : RozkladEvents.routingKey((RozkladEvent) event)))
                 .build();
     }
 

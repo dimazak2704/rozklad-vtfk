@@ -13,6 +13,7 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.modulith.events.EventExternalizationConfiguration;
 import org.springframework.modulith.events.RoutingTarget;
 import org.springframework.modulith.events.support.EventExternalizationTransport;
+import ua.vtc.rozklad.contracts.events.PlatformEvent;
 import ua.vtc.rozklad.contracts.events.RozkladEvent;
 
 /**
@@ -41,7 +42,9 @@ class ConfirmingRabbitTransport implements EventExternalizationTransport, AutoCl
 
     @Override
     public CompletableFuture<?> externalize(Object event, RoutingTarget target) {
-        String id = event instanceof RozkladEvent rozklad ? rozklad.eventId().toString() : UUID.randomUUID().toString();
+        String id = event instanceof RozkladEvent rozklad ? rozklad.eventId().toString()
+                : event instanceof PlatformEvent platform ? platform.eventId().toString()
+                : UUID.randomUUID().toString();
         CorrelationData correlation = new CorrelationData(id);
         Map<String, Object> headers = configuration.getHeadersFor(event);
         // збій з'єднання кидає виняток тут же: Modulith позначить публікацію FAILED

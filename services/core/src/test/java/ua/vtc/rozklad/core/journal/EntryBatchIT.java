@@ -111,6 +111,28 @@ class EntryBatchIT {
     }
 
     @Test
+    void aBatchStoresOneContractEventForNotificationAndARejectedOneNone() throws Exception {
+        batch(fixture.ownerJwt(), true, "PASTE", op(thursday, 0, "\"grade\":5"), op(thursday, 1, "\"grade\":13"))
+                .andExpect(status().isUnprocessableContent());
+        assertThat(contractEvents()).isEmpty();
+
+        batch(fixture.ownerJwt(), false, "GRID", op(thursday, 0, "\"grade\":5"), op(thursday, 1, "\"markCode\":\"Н\""))
+                .andExpect(status().isOk());
+
+        // одна подія на пакет, лише ідентифікатори (DEC-09): без значень оцінок
+        assertThat(contractEvents()).singleElement().satisfies(event -> assertThat(event)
+                .contains(students.get(0).toString(), students.get(1).toString(), thursday.getId().toString())
+                .doesNotContain("\"grade\""));
+    }
+
+    private List<String> contractEvents() {
+        return jdbc.queryForList("""
+                SELECT serialized_event FROM event_publication
+                WHERE event_type = 'ua.vtc.rozklad.contracts.events.JournalEntriesChanged'
+                  AND serialized_event LIKE ?""", String.class, "%" + fixture.gradebookId + "%");
+    }
+
+    @Test
     void anAtomicBatchWithOneBadOpSavesNothing() throws Exception {
         long revision = fixture.revision();
 
