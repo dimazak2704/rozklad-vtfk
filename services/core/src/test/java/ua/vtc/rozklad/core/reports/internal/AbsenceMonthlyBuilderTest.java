@@ -229,9 +229,9 @@ class AbsenceMonthlyBuilderTest {
         assertThat(table.widthMm()).isLessThanOrEqualTo(267);
         assertThat(table.rows()).hasSize(4);
         assertThat(table.rows().get(0).cells()).extracting(cell -> cell.value())
-                .containsExactly(BigDecimal.ONE, "Антонюк Дарина (з 12.10.2026)", null, null, null, null, null);
+                .containsExactly(BigDecimal.ONE, "Антонюк Дарина (у групі з 12.10.2026)", null, null, null, null, null);
         assertThat(table.rows().get(0).style()).isEqualTo(RowStyle.MUTED);
-        assertThat(table.rows().get(1).cells().get(1).value()).isEqualTo("Бондарчук Ярина Олегівна (вибув 20.10.2026)");
+        assertThat(table.rows().get(1).cells().get(1).value()).isEqualTo("Бондарчук Ярина Олегівна (у групі до 20.10.2026)");
         assertThat(table.rows().get(2).cells()).extracting(cell -> cell.value())
                 .containsExactly(new BigDecimal(3), "Ковальчишин Тарас", BigDecimal.TWO, new BigDecimal(4),
                         new BigDecimal(6), BigDecimal.TWO, new BigDecimal(4));

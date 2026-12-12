@@ -292,12 +292,16 @@ public class AbsenceMonthlyBuilder implements ReportBuilder {
     private static String membershipNote(Line line) {
         List<String> notes = new ArrayList<>();
         if (line.joined() != null) {
-            notes.add("з " + DAY.format(line.joined()));
+            notes.add("у групі з " + DAY.format(line.joined()));
         }
         if (line.left() != null) {
-            notes.add("вибув " + DAY.format(line.left()));
+            notes.add("до " + DAY.format(line.left()));
         }
-        return notes.isEmpty() ? "" : " (" + String.join(", ", notes) + ")";
+        if (notes.isEmpty()) {
+            return "";
+        }
+        String note = String.join(" ", notes);
+        return " (" + (note.startsWith("до") ? "у групі " + note : note) + ")";
     }
 
     private static void addDisciplines(List<Object> cells, List<DisciplineRef> order, List<DisciplineHours> hours) {

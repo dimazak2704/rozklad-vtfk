@@ -30,6 +30,7 @@ describe('макети маршрутів', () => {
     // «Моя група» (1-5b) — першою в «Ще», але лише кураторам (nav.when)
     expect(navFor('teacher').filter((route) => route.nav.tab === 'more').map((route) => route.id)).toEqual([
       'curator-home',
+      'me-absence-report',
       'me-absences',
       'me-preferences',
       'me-notifications',
