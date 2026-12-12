@@ -104,11 +104,14 @@ export interface SyncStatus {
 }
 
 export function syncStatus(ops: readonly QueuedOp[], options: { online: boolean; flushing: boolean; savedOnce: boolean }): SyncStatus {
-  const pending = ops.filter((op) => op.state === 'queued').length;
+  const queued = ops.filter((op) => op.state === 'queued');
+  const pending = queued.length;
   const decide = ops.length - pending;
+  // «чекає повтору» — лише коли спроба вже була невдалою; до першої спроби (пауза між дотиками) — «зберігаємо»
+  const failed = queued.some((op) => op.attempts > 0);
   let state: SyncState;
   if (pending > 0 && !options.online) state = 'offline';
-  else if (pending > 0 && options.flushing) state = 'saving';
+  else if (pending > 0 && (options.flushing || !failed)) state = 'saving';
   else if (pending > 0) state = 'waiting';
   else if (decide > 0) state = 'decide';
   else if (options.savedOnce) state = 'saved';
