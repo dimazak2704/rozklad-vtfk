@@ -167,7 +167,7 @@ public class FinalFormulaService {
         FinalFormula formula = validate(request, FormulaScope.COLLEGE);
         long version = store.lockCollege().orElse(0L);
         if (version != request.version()) {
-            throw new ObjectOptimisticLockingFailureException("final_formula", FinalsStore.COLLEGE_FORMULA_ID);
+            throw new ObjectOptimisticLockingFailureException("journal_final_setting", FinalsStore.COLLEGE_FORMULA_ID);
         }
         FinalFormula current = store.college();
         if (current.sameRules(formula)) {

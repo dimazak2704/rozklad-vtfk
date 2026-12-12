@@ -35,21 +35,27 @@ import ua.vtc.rozklad.core.journal.internal.controlperiod.Rounding;
 import ua.vtc.rozklad.core.shared.domain.Ids;
 
 /**
- * Rows of {@code final_formula}, {@code journal_debt}, {@code gradebook_close_log} and the closing columns of
- * {@code gradebook} (V2_208, V2_209), with native SQL like the КП store: small values of a gradebook rather than
- * aggregates. Each read is one statement whatever the number of gradebooks; writes run in the caller's transaction,
+ * Rows of {@code final_formula}, {@code journal_final_setting}, {@code journal_debt}, {@code gradebook_close_log}
+ * and the closing columns of {@code gradebook} (V2_208, V2_209), with native SQL like the КП store: small values of
+ * a gradebook rather than aggregates. Each read is one statement whatever the number of gradebooks; writes run in the caller's transaction,
  * under the gradebook's row lock.
  */
 @Component
 public class FinalsStore {
 
-    /** The college's formula row of V2_208. */
+    /** The college's formula row of V2_208 ({@code journal_final_setting}). */
     public static final UUID COLLEGE_FORMULA_ID = UUID.fromString("b3000000-0000-4000-8000-000000000001");
 
     private static final String FORMULA_COLUMNS = """
             %1$s.preset AS %1$s_preset, %1$s.kp_weights::text AS %1$s_weights, %1$s.exam_weight AS %1$s_exam,
             %1$s.rounding AS %1$s_rounding, %1$s.control_form AS %1$s_control, %1$s.version AS %1$s_version,
             %1$s.updated_by AS %1$s_by, %1$s.updated_at AS %1$s_at, %1$s.pinned AS %1$s_pinned""";
+
+    /** The college's formula: no control form and nothing pinned. */
+    private static final String COLLEGE_COLUMNS = """
+            col.preset AS col_preset, col.kp_weights::text AS col_weights, col.exam_weight AS col_exam,
+            col.rounding AS col_rounding, CAST(NULL AS varchar) AS col_control, col.version AS col_version,
+            col.updated_by AS col_by, col.updated_at AS col_at, CAST(NULL AS varchar) AS col_pinned""";
 
     /** The strongest control form of the gradebook's load items: an exam over a credit over none. */
     private static final String LOAD_CONTROL = """
@@ -78,9 +84,8 @@ public class FinalsStore {
             FROM gradebook g
                      JOIN semester s ON s.id = g.semester_id
                      LEFT JOIN final_formula own ON own.gradebook_id = g.id
-                     LEFT JOIN final_formula col ON col.scope = 'COLLEGE'
-            """.formatted(LOAD_CONTROL, FORMULA_COLUMNS.formatted("own"), FORMULA_COLUMNS.formatted("col"),
-            DEBT_JSON);
+                     LEFT JOIN journal_final_setting col ON true
+            """.formatted(LOAD_CONTROL, FORMULA_COLUMNS.formatted("own"), COLLEGE_COLUMNS, DEBT_JSON);
 
     private static final String DEBTS = """
             SELECT d.id AS id, d.gradebook_id AS gradebook_id, g.semester_id AS semester_id, g.group_id AS group_id,
@@ -152,8 +157,8 @@ public class FinalsStore {
     /** The college's formula (V2_208 inserts it; the defaults of DEC-24 if it were missing). */
     public FinalFormula college() {
         @SuppressWarnings("unchecked")
-        List<Tuple> rows = entityManager.createNativeQuery("SELECT " + FORMULA_COLUMNS.formatted("col")
-                        + " FROM final_formula col WHERE col.scope = 'COLLEGE'", Tuple.class)
+        List<Tuple> rows = entityManager.createNativeQuery("SELECT " + COLLEGE_COLUMNS
+                        + " FROM journal_final_setting col", Tuple.class)
                 .getResultList();
         return rows.isEmpty() ? FinalFormula.DEFAULT : formula(rows.getFirst(), "col", FormulaScope.COLLEGE);
     }
@@ -161,7 +166,7 @@ public class FinalsStore {
     /** Locks the college's formula row until the end of the transaction: its version, or empty without the row. */
     public Optional<Long> lockCollege() {
         List<?> rows = entityManager.createNativeQuery(
-                        "SELECT version FROM final_formula WHERE scope = 'COLLEGE' FOR UPDATE")
+                        "SELECT version FROM journal_final_setting FOR UPDATE")
                 .getResultList();
         return rows.isEmpty() ? Optional.empty() : Optional.of(number(rows.getFirst()));
     }
@@ -212,10 +217,9 @@ public class FinalsStore {
     /** Writes the college's formula; the caller holds {@link #lockCollege} and checked the version. */
     public void updateCollege(FinalFormula formula, String actor, Instant now) {
         int updated = entityManager.createNativeQuery("""
-                        UPDATE final_formula SET preset = :preset, kp_weights = CAST(:weights AS jsonb),
+                        UPDATE journal_final_setting SET preset = :preset, kp_weights = CAST(:weights AS jsonb),
                             exam_weight = :exam, rounding = :rounding, updated_by = :actor, updated_at = :now,
                             version = version + 1
-                        WHERE scope = 'COLLEGE'
                         """)
                 .setParameter("preset", formula.preset().name())
                 .setParameter("weights", weights(formula.kpWeights()))
@@ -226,10 +230,9 @@ public class FinalsStore {
                 .executeUpdate();
         if (updated == 0) {
             entityManager.createNativeQuery("""
-                            INSERT INTO final_formula (id, scope, preset, kp_weights, exam_weight, rounding,
+                            INSERT INTO journal_final_setting (id, preset, kp_weights, exam_weight, rounding,
                                 updated_by, created_at, updated_at, version)
-                            VALUES (:id, 'COLLEGE', :preset, CAST(:weights AS jsonb), :exam, :rounding, :actor, :now,
-                                    :now, 0)
+                            VALUES (:id, :preset, CAST(:weights AS jsonb), :exam, :rounding, :actor, :now, :now, 0)
                             """)
                     .setParameter("id", COLLEGE_FORMULA_ID)
                     .setParameter("preset", formula.preset().name())
@@ -248,9 +251,9 @@ public class FinalsStore {
      */
     public void saveOwn(UUID gradebookId, FinalFormula formula, String pinned, String actor, Instant now) {
         entityManager.createNativeQuery("""
-                        INSERT INTO final_formula (id, scope, gradebook_id, preset, kp_weights, exam_weight, rounding,
+                        INSERT INTO final_formula (id, gradebook_id, preset, kp_weights, exam_weight, rounding,
                             control_form, pinned, updated_by, created_at, updated_at, version)
-                        VALUES (:id, 'GRADEBOOK', :gradebookId, :preset, CAST(:weights AS jsonb), :exam, :rounding,
+                        VALUES (:id, :gradebookId, :preset, CAST(:weights AS jsonb), :exam, :rounding,
                                 :control, :pinned, :actor, :now, :now, 0)
                         ON CONFLICT (gradebook_id) DO UPDATE
                             SET preset = excluded.preset, kp_weights = excluded.kp_weights,

@@ -14,47 +14,62 @@ ALTER TABLE journal_column
 CREATE UNIQUE INDEX uq_journal_column_final ON journal_column (gradebook_id, kind)
     WHERE kind IN ('SEMESTER_FINAL', 'EXAM');
 
--- Формула підсумкової: одна коледжу (типова) і, за потреби, власна журналу. preset — як рахується семестрова
--- частина: середнє КП, зважене КП (kp_weights: [{"number": 1, "weight": 0.4}, …]) або середнє всіх оцінок. Коли
--- форма контролю — іспит, підсумкова = (1 − exam_weight) × семестрова частина + exam_weight × іспит. control_form
--- журналу (NULL — з навантаження) задає форму контролю, якщо навантаження її не знає або каже інакше. Закриття
--- відомості закріплює за журналом формулу й форму контролю, з якими рахувалися підсумкові (pinned: ROW — рядок
--- скопійовано з формули коледжу, CONTROL — до власної формули дописано форму контролю); відкриття це знімає.
+-- Формула підсумкової: типова коледжу (journal_final_setting, один рядок) і, за потреби, власна журналу
+-- (final_formula). preset — як рахується семестрова частина: середнє КП, зважене КП (kp_weights: [{"number": 1,
+-- "weight": 0.4}, …]) або середнє всіх оцінок. Коли форма контролю — іспит, підсумкова = (1 − exam_weight) ×
+-- семестрова частина + exam_weight × іспит. Налаштування коледжу — окрема таблиця без зовнішніх ключів: її рядок не
+-- залежить від журналів.
+CREATE TABLE journal_final_setting
+(
+    id          uuid          NOT NULL,
+    preset      varchar(16)   NOT NULL,
+    kp_weights  jsonb         NOT NULL DEFAULT '[]',
+    exam_weight numeric(4, 3) NOT NULL DEFAULT 0.5,
+    rounding    varchar(8)    NOT NULL DEFAULT 'HALF_UP',
+    updated_by  varchar(100),
+    created_at  timestamptz   NOT NULL,
+    updated_at  timestamptz   NOT NULL,
+    version     bigint        NOT NULL DEFAULT 0,
+    CONSTRAINT pk_journal_final_setting PRIMARY KEY (id),
+    CONSTRAINT ck_journal_final_setting_single CHECK (id = 'b3000000-0000-4000-8000-000000000001'),
+    CONSTRAINT ck_journal_final_setting_preset CHECK (preset IN ('KP_AVERAGE', 'KP_WEIGHTED', 'GRADES_AVERAGE')),
+    CONSTRAINT ck_journal_final_setting_weights CHECK (jsonb_typeof(kp_weights) = 'array'),
+    CONSTRAINT ck_journal_final_setting_exam_weight CHECK (exam_weight > 0 AND exam_weight <= 1),
+    CONSTRAINT ck_journal_final_setting_rounding CHECK (rounding IN ('HALF_UP', 'FLOOR', 'CEIL'))
+);
+
+-- Типова формула коледжу (DEC-24): середнє КП, округлення HALF_UP; з іспитом — 0,5 семестру + 0,5 іспиту.
+INSERT INTO journal_final_setting (id, preset, kp_weights, exam_weight, rounding, created_at, updated_at)
+VALUES ('b3000000-0000-4000-8000-000000000001', 'KP_AVERAGE', '[]', 0.5, 'HALF_UP', now(), now());
+
+-- Власна формула журналу. control_form (NULL — з навантаження) задає форму контролю, якщо навантаження її не знає
+-- або каже інакше. Закриття відомості закріплює за журналом формулу й форму контролю, з якими рахувалися підсумкові
+-- (pinned: ROW — рядок скопійовано з формули коледжу, CONTROL — до власної формули дописано форму контролю);
+-- відкриття це знімає.
 CREATE TABLE final_formula
 (
-    id           uuid         NOT NULL,
-    scope        varchar(16)  NOT NULL,
-    gradebook_id uuid,
-    preset       varchar(16)  NOT NULL,
-    kp_weights   jsonb        NOT NULL DEFAULT '[]',
+    id           uuid          NOT NULL,
+    gradebook_id uuid          NOT NULL,
+    preset       varchar(16)   NOT NULL,
+    kp_weights   jsonb         NOT NULL DEFAULT '[]',
     exam_weight  numeric(4, 3) NOT NULL DEFAULT 0.5,
-    rounding     varchar(8)   NOT NULL DEFAULT 'HALF_UP',
+    rounding     varchar(8)    NOT NULL DEFAULT 'HALF_UP',
     control_form varchar(16),
     pinned       varchar(8),
     updated_by   varchar(100),
-    created_at   timestamptz  NOT NULL,
-    updated_at   timestamptz  NOT NULL,
-    version      bigint       NOT NULL DEFAULT 0,
+    created_at   timestamptz   NOT NULL,
+    updated_at   timestamptz   NOT NULL,
+    version      bigint        NOT NULL DEFAULT 0,
     CONSTRAINT pk_final_formula PRIMARY KEY (id),
     CONSTRAINT fk_final_formula_gradebook FOREIGN KEY (gradebook_id) REFERENCES gradebook (id) ON DELETE CASCADE,
     CONSTRAINT uq_final_formula_gradebook UNIQUE (gradebook_id),
-    CONSTRAINT ck_final_formula_scope CHECK (scope IN ('COLLEGE', 'GRADEBOOK')),
-    CONSTRAINT ck_final_formula_scope_gradebook CHECK ((scope = 'COLLEGE') = (gradebook_id IS NULL)),
     CONSTRAINT ck_final_formula_preset CHECK (preset IN ('KP_AVERAGE', 'KP_WEIGHTED', 'GRADES_AVERAGE')),
     CONSTRAINT ck_final_formula_weights CHECK (jsonb_typeof(kp_weights) = 'array'),
     CONSTRAINT ck_final_formula_exam_weight CHECK (exam_weight > 0 AND exam_weight <= 1),
     CONSTRAINT ck_final_formula_rounding CHECK (rounding IN ('HALF_UP', 'FLOOR', 'CEIL')),
-    CONSTRAINT ck_final_formula_pinned CHECK (pinned IS NULL OR (scope = 'GRADEBOOK' AND pinned IN ('ROW', 'CONTROL'))),
-    CONSTRAINT ck_final_formula_control_form
-        CHECK (control_form IS NULL OR (scope = 'GRADEBOOK' AND control_form IN ('EXAM', 'CREDIT', 'NONE')))
+    CONSTRAINT ck_final_formula_pinned CHECK (pinned IS NULL OR pinned IN ('ROW', 'CONTROL')),
+    CONSTRAINT ck_final_formula_control_form CHECK (control_form IS NULL OR control_form IN ('EXAM', 'CREDIT', 'NONE'))
 );
-
--- одна формула коледжу
-CREATE UNIQUE INDEX uq_final_formula_college ON final_formula (scope) WHERE scope = 'COLLEGE';
-
--- Типова формула коледжу (DEC-24): середнє КП, округлення HALF_UP; з іспитом — 0,5 семестру + 0,5 іспиту.
-INSERT INTO final_formula (id, scope, preset, kp_weights, exam_weight, rounding, created_at, updated_at)
-VALUES ('b3000000-0000-4000-8000-000000000001', 'COLLEGE', 'KP_AVERAGE', '[]', 0.5, 'HALF_UP', now(), now());
 
 -- Закриття відомості (DEC-23): викладач закриває, адміністратор відкриває з причиною. Поки відомість закрита,
 -- клітинки, стовпці, формулу, шкалу й підгрупи журналу не змінити (409 FINALS_LOCKED); борги ліквідує перескладання.

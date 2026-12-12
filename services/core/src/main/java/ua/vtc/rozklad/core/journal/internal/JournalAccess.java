@@ -101,7 +101,7 @@ public class JournalAccess {
                     || coalesce((SELECT ds.version::text FROM discipline_grade_scale ds
                                  WHERE ds.discipline_id = g.discipline_id), '-')
                 UNION ALL
-                SELECT 'f' || coalesce((SELECT f.version::text FROM final_formula f WHERE f.scope = 'COLLEGE'), '-')
+                SELECT 'f' || coalesce((SELECT f.version::text FROM journal_final_setting f), '-')
                     || ':' || coalesce((SELECT string_agg(li.control_form, ',' ORDER BY li.control_form)
                                         FROM load_item li WHERE li.semester_id = g.semester_id
                                           AND li.group_id = g.group_id AND li.discipline_id = g.discipline_id),
