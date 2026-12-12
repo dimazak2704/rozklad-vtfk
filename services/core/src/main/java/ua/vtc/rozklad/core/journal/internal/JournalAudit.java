@@ -52,7 +52,10 @@ public class JournalAudit {
                 .clientOp(change.clientOpId()));
     }
 
-    /** The values of a cell as the audit keeps them: the mark by its code at the time. */
+    /**
+     * The values of a cell as the audit keeps them: the mark by its code at the time; {@code commentPublic} only
+     * when the student saw the comment, so rows of hidden comments keep the shape they had before V2_207.
+     */
     public static JsonNode snapshot(CellValues values) {
         if (values == null) {
             return null;
@@ -63,6 +66,9 @@ public class JournalAudit {
         node.put("comment", values.comment());
         node.put("labelId", values.labelId() == null ? null : values.labelId().toString());
         node.put("overrideReason", values.overrideReason());
+        if (values.commentPublic()) {
+            node.put("commentPublic", true);
+        }
         return node;
     }
 
@@ -75,7 +81,8 @@ public class JournalAudit {
         return new CellValues(intOrNull(node.get("grade")), textOrNull(node.get("markCode")),
                 textOrNull(node.get("comment")),
                 label == null || label.isNull() ? null : UUID.fromString(label.asString()),
-                textOrNull(node.get("overrideReason")));
+                textOrNull(node.get("overrideReason")),
+                node.path("commentPublic").asBoolean(false));
     }
 
     private static Integer intOrNull(JsonNode node) {
@@ -86,8 +93,14 @@ public class JournalAudit {
         return node == null || node.isNull() ? null : node.asString();
     }
 
-    /** What a cell holds; the mark by its code. */
-    public record CellValues(Integer grade, String markCode, String comment, UUID labelId, String overrideReason) {
+    /** What a cell holds; the mark by its code; {@code commentPublic}: the student sees the comment (DEC-16). */
+    public record CellValues(Integer grade, String markCode, String comment, UUID labelId, String overrideReason,
+                             boolean commentPublic) {
+
+        /** A cell whose comment (if any) the student does not see. */
+        public CellValues(Integer grade, String markCode, String comment, UUID labelId, String overrideReason) {
+            this(grade, markCode, comment, labelId, overrideReason, false);
+        }
     }
 
     /** One audited cell write. */

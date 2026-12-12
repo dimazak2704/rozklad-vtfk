@@ -99,7 +99,7 @@ class JournalQueriesService implements JournalQueries {
      */
     private static final String ABSENCES = """
             SELECT e.student_id AS student_id, c.slot_date AS day, c.slot_pair AS pair,
-                   g.discipline_id AS discipline_id, m.absence_hours AS hours
+                   g.discipline_id AS discipline_id, m.absence_hours AS hours, m.excused AS excused
             FROM journal_entry e
                      JOIN journal_mark m ON m.id = e.mark_id
                      JOIN journal_column c ON c.id = e.column_id
@@ -285,7 +285,8 @@ class JournalQueriesService implements JournalQueries {
 
     /**
      * One row per (student, date, pair): a stream or a merged subgroup pair that holds the absence in several
-     * columns counts once, with the most hours (then the first discipline by id).
+     * columns counts once, with the most hours (then the first discipline by id); it is excused when any of its
+     * columns holds an excused mark (a teacher of the pair knows the reason, DEC-14).
      */
     private List<StudentAbsence> absences(String filter, UUID subject, LocalDate from, LocalDate to) {
         requireRange(from, to);
@@ -299,11 +300,18 @@ class JournalQueriesService implements JournalQueries {
             Object own = row.get("hours");
             int hours = own == null ? pairHours.getAsInt() : (int) number(own);
             StudentAbsence absence = new StudentAbsence(uuid(row.get("student_id")), date(row.get("day")),
-                    (int) number(row.get("pair")), uuid(row.get("discipline_id")), hours, false);
+                    (int) number(row.get("pair")), uuid(row.get("discipline_id")), hours, bool(row.get("excused")));
             once.merge(absence.studentId() + "|" + absence.date() + "|" + absence.pair(), absence,
-                    (kept, next) -> next.hours() > kept.hours() ? next : kept);
+                    JournalQueriesService::once);
         }
         return List.copyOf(once.values());
+    }
+
+    private static StudentAbsence once(StudentAbsence kept, StudentAbsence next) {
+        StudentAbsence chosen = next.hours() > kept.hours() ? next : kept;
+        boolean excused = kept.excused() || next.excused();
+        return chosen.excused() == excused ? chosen : new StudentAbsence(chosen.studentId(), chosen.date(),
+                chosen.pair(), chosen.disciplineId(), chosen.hours(), excused);
     }
 
     private static List<PendingAttendance> pending(Query query) {

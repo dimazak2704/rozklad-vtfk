@@ -13,8 +13,9 @@ import ua.vtc.rozklad.core.shared.domain.BaseEntity;
 /**
  * Позначка журналу («н», «в», «на», власні позначки викладача). A college mark has no owner; a teacher's mark has
  * {@code ownerTeacherId}. {@code absence} marks count the pair's hours (or {@code absenceHours}) as missed;
- * {@code averageMode} says how the mark counts in an average. Builtin marks are seeded by {@code V2_200} and keep
- * their code.
+ * {@code averageMode} says how the mark counts in an average. An {@code excused} absence mark («нп») counts its hours
+ * as an excused absence (DEC-14); only an absence mark can be excused. Builtin marks are seeded by {@code V2_200} and
+ * keep their code.
  */
 @Entity
 @Table(name = "journal_mark")
@@ -38,6 +39,9 @@ public class JournalMark extends BaseEntity {
 
     @Column(name = "absence_hours")
     private Short absenceHours;
+
+    @Column(name = "excused", nullable = false)
+    private boolean excused;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "average_mode", nullable = false, length = 8)
@@ -105,10 +109,23 @@ public class JournalMark extends BaseEntity {
         return absenceHours == null ? null : absenceHours.intValue();
     }
 
-    /** {@code hours} null = the pair's hours; cleared when the mark is not an absence. */
+    /** {@code hours} null = the pair's hours; the hours and {@code excused} are cleared when it is not an absence. */
     public void setAbsence(boolean absence, Integer hours) {
         this.absence = absence;
         this.absenceHours = absence && hours != null ? hours.shortValue() : null;
+        this.excused = absence && excused;
+    }
+
+    public boolean isExcused() {
+        return excused;
+    }
+
+    /** An excused absence (DEC-14); only an absence mark can be excused. */
+    public void setExcused(boolean excused) {
+        if (excused && !absence) {
+            throw new IllegalStateException("only an absence mark can be excused");
+        }
+        this.excused = excused;
     }
 
     public MarkAverageMode getAverageMode() {

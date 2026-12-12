@@ -113,6 +113,7 @@ public class JournalHistoryService {
         } else {
             op = EntryOp.replacing(Ids.newId(), row.getColumnId(), row.getStudentId(), before.grade(),
                     before.markCode(), before.comment(), before.labelId(), before.overrideReason());
+            op.setCommentPublic(before.commentPublic());
         }
         EntryBatchResponse response = batches.run(access, scale, List.of(op), true, EntrySource.GRID,
                 JournalChangeSource.RESTORE, reason);

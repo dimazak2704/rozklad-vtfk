@@ -10,6 +10,10 @@ public enum JournalChangeSource {
     PHONE,
     /** The offline queue of the phone mode. */
     OFFLINE_SYNC,
+    /** An import (the Sheets journal migration). */
+    IMPORT,
+    /** Values accepted from an AI suggestion. */
+    AI_ASSISTED,
     /** A cell set back from its history. */
     RESTORE,
     /** An own column created, changed or deleted (with its cells). */
@@ -26,6 +30,8 @@ public enum JournalChangeSource {
             case PASTE -> PASTE;
             case PHONE -> PHONE;
             case OFFLINE_SYNC -> OFFLINE_SYNC;
+            case IMPORT -> IMPORT;
+            case AI_ASSISTED -> AI_ASSISTED;
         };
     }
 }

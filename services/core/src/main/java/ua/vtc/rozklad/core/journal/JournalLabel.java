@@ -11,7 +11,8 @@ import ua.vtc.rozklad.core.shared.domain.BaseEntity;
 
 /**
  * Мітка журналу: a coloured tag on a student, a cell or a column. {@code meaning} is required, so every colour in
- * a gradebook has a legend. College labels have no owner; a teacher's label has {@code ownerTeacherId}.
+ * a gradebook has a legend. College labels have no owner; a teacher's label has {@code ownerTeacherId}. A student
+ * sees a label in their own journal only when it is {@code visibleToStudent} (DEC-16).
  */
 @Entity
 @Table(name = "journal_label")
@@ -36,6 +37,9 @@ public class JournalLabel extends BaseEntity {
 
     @Column(name = "color_token", length = 16)
     private String colorToken;
+
+    @Column(name = "visible_to_student", nullable = false)
+    private boolean visibleToStudent;
 
     @Column(name = "active", nullable = false)
     private boolean active = true;
@@ -97,6 +101,14 @@ public class JournalLabel extends BaseEntity {
 
     public void setColorToken(String colorToken) {
         this.colorToken = colorToken;
+    }
+
+    public boolean isVisibleToStudent() {
+        return visibleToStudent;
+    }
+
+    public void setVisibleToStudent(boolean visibleToStudent) {
+        this.visibleToStudent = visibleToStudent;
     }
 
     public boolean isActive() {

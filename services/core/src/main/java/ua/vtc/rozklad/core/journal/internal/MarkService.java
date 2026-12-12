@@ -36,6 +36,7 @@ public class MarkService {
     static final String VALUE_REQUIRED = "Для режиму «своє значення» вкажіть число від 0 до 12.";
     static final String VALUE_FORBIDDEN = "Число вказують лише для режиму «своє значення».";
     static final String HOURS_FORBIDDEN = "Години вказують лише для позначки пропуску.";
+    static final String EXCUSED_FORBIDDEN = "Поважною причиною може бути лише позначка пропуску.";
     static final String COLLEGE_READ_ONLY = "Позначки коледжу змінює адміністратор.";
 
     private static final int POSITION_STEP = 10;
@@ -72,7 +73,7 @@ public class MarkService {
         validate(request);
         checkCode(owner, null, code);
         JournalMark mark = new JournalMark(owner, code, request.meaning().strip());
-        apply(request, mark);
+        apply(request, mark, false);
         mark.setActive(request.active() == null || request.active());
         int last = owner == null ? marks.maxCollegePosition() : marks.maxOwnPosition(owner);
         mark.setPosition(request.position() != null ? request.position()
@@ -94,7 +95,7 @@ public class MarkService {
         checkCode(owner, mark, code);
         mark.setCode(code);
         mark.setMeaning(request.meaning().strip());
-        apply(request, mark);
+        apply(request, mark, mark.isExcused());
         if (request.active() != null) {
             mark.setActive(request.active());
         }
@@ -102,7 +103,7 @@ public class MarkService {
             mark.setPosition(request.position());
         }
         marks.flush();
-        // the mark's hours or average mode may change the gradebooks that use it
+        // the mark's hours, average mode or excused flag may change the gradebooks that use it
         events.structureChanged(marks.findGradebooksUsing(mark.getId()), JournalStructureChanged.Reason.MARK_EDITED);
         return MarkDto.of(mark);
     }
@@ -132,11 +133,17 @@ public class MarkService {
         if (!absence(request) && request.absenceHours() != null) {
             errors.add("absenceHours", HOURS_FORBIDDEN);
         }
+        if (!absence(request) && Boolean.TRUE.equals(request.excused())) {
+            errors.add("excused", EXCUSED_FORBIDDEN);
+        }
         errors.throwIfAny();
     }
 
-    private static void apply(MarkRequest request, JournalMark mark) {
+    /** {@code excusedNow}: the flag kept when the request leaves it empty (an update; {@code false} on create). */
+    private static void apply(MarkRequest request, JournalMark mark, boolean excusedNow) {
         mark.setAbsence(absence(request), request.absenceHours());
+        boolean excused = request.excused() != null ? request.excused() : excusedNow;
+        mark.setExcused(excused && mark.isAbsence());
         mark.setAverage(mode(request), request.numericValue());
         mark.setColorToken(request.colorToken());
     }
