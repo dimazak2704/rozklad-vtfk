@@ -45,9 +45,10 @@ test.describe('SP-02 type grades with the keyboard, Tab and Enter move', () => {
     const before = (await cellAt(grid, row, col).textContent()) ?? '';
 
     await cellAt(grid, row, col).click();
-    await page.keyboard.type('99');
+    // 13 — поза шкалою й не повтор однієї цифри: «99» чи «55» журнал читає як опечатку й пропонує 9 чи 5 (3-1b, SP-17)
+    await page.keyboard.type('13');
     await page.keyboard.press('Enter');
-    // журнал не приймає 99: редактор одразу називає межі шкали журналу (1f-2), на сервер нічого не йде;
+    // журнал не приймає 13: редактор одразу називає межі шкали журналу (1f-2), на сервер нічого не йде;
     // Esc скасовує, у клітинці лишається попереднє
     await expect(page.getByRole('alert').filter({ hasText: /Оцінка в цьому журналі — від 1 до \d+\./ })).toBeVisible();
     await page.keyboard.press('Escape');

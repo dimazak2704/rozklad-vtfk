@@ -8,29 +8,48 @@ const NOW = new Date('2026-11-09T08:05:00Z');
 
 async function open(page: Page, path: string): Promise<void> {
   await page.clock.setFixedTime(NOW);
+  await recordAnimations(page);
   await page.goto(path);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 30_000 });
 }
 
-/** Анімації Web Animations API (не CSS-переходи) з їхніми ключовими кадрами transform. */
-function scriptedAnimations(page: Page): Promise<string[][]> {
-  return page.evaluate(() =>
-    document
-      .getAnimations()
-      .filter((animation) => animation.constructor.name === 'Animation')
-      .map((animation) => (animation.effect as KeyframeEffect).getKeyframes().map((frame) => String(frame.transform ?? frame.opacity))),
-  );
+declare global {
+  interface Window {
+    /** Ключові кадри transform (чи opacity) кожного виклику Element.animate від початку запису. */
+    __animations?: string[][];
+  }
 }
 
-async function nextWeekAnimations(page: Page): Promise<string[][]> {
+/**
+ * Записує кожен виклик Web Animations API (не CSS-переходи) з його ключовими кадрами transform. Запис, а не
+ * опитування getAnimations(): вхід триває 200 мс і починається лише тоді, коли дані тижня прийшли, тож під
+ * навантаженням вікно опитування його пропускало.
+ */
+async function recordAnimations(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const original = Element.prototype.animate;
+    window.__animations = [];
+    Element.prototype.animate = function animate(this: Element, keyframes, options) {
+      const frames = Array.isArray(keyframes) ? keyframes : [];
+      window.__animations?.push(frames.map((frame) => String(frame.transform ?? frame.opacity)));
+      return original.call(this, keyframes, options);
+    };
+  });
+}
+
+function recorded(page: Page): Promise<string[][]> {
+  return page.evaluate(() => window.__animations ?? []);
+}
+
+/** Гортає на наступний тиждень і чекає, доки його дані прийдуть і він стане на екран. */
+async function nextWeek(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    window.__animations = [];
+  });
+  const url = page.url();
   await page.getByRole('button', { name: /Наступний тиждень/ }).click();
-  // вхід триває 200 мс: збираємо все, що встигло запуститися за цей час
-  const seen: string[][] = [];
-  for (let i = 0; i < 10; i += 1) {
-    seen.push(...(await scriptedAnimations(page)));
-    await page.waitForTimeout(25);
-  }
-  return seen;
+  await expect(page).not.toHaveURL(url);
+  await page.waitForLoadState('networkidle');
 }
 
 test.describe('рух і деталі при наведенні', () => {
@@ -38,16 +57,16 @@ test.describe('рух і деталі при наведенні', () => {
     await open(page, '/g/4%D0%9A%D0%861?view=week');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(/4КІ1/);
     await page.waitForLoadState('networkidle');
-    const seen = await nextWeekAnimations(page);
-    expect(seen).toContainEqual(['translateX(8px)', 'none']);
+    await nextWeek(page);
+    await expect.poll(() => recorded(page)).toContainEqual(['translateX(8px)', 'none']);
   });
 
   test('без вподобання руху нічого не ковзає', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open(page, '/g/4%D0%9A%D0%861?view=week');
     await page.waitForLoadState('networkidle');
-    const seen = await nextWeekAnimations(page);
-    expect(seen).toEqual([]);
+    await nextWeek(page);
+    expect(await recorded(page)).toEqual([]);
   });
 
   test('мишею: смуга доріжки дня називає пару й час, код групи — групу повністю', async ({ page, isMobile }) => {

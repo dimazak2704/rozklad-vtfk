@@ -40,6 +40,11 @@ test.describe('кабінет викладача', () => {
     await page.goto('/me');
     const cards = page.getByRole('article', { name: /^Запит на заміну/ });
     await expect(cards).toHaveCount(2, { timeout: 30_000 });
+    // «зараз», підсумок дня й перекличка над запитами довантажуються пізніше й зсувають картки на ~500 px униз;
+    // спливне вікно «Не можу» закріплене за кнопкою (position: fixed), тож відкрите раніше поїхало б за край екрана
+    await expect(page.getByRole('region', { name: 'Перекличка' })).toBeVisible();
+    await expect(page.getByTestId('home-summary')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Стан навчального дня' })).toBeVisible();
     await cards.last().getByRole('button', { name: 'Не можу' }).click();
     await page.getByRole('textbox').last().fill('Маю пару в іншому корпусі');
     await page.getByRole('button', { name: 'Відмовитися' }).click();
