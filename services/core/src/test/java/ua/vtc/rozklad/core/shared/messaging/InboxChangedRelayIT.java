@@ -74,8 +74,8 @@ class InboxChangedRelayIT {
         publish(json.writeValueAsBytes(new InboxChanged(UUID.randomUUID(), Instant.now(), 1, STUDENT, 3)));
 
         await().atMost(WAIT).untilAsserted(() -> {
-            assertThat(content(phone)).contains("event:inbox.changed", "data:{\"unread\":3}");
-            assertThat(content(laptop)).contains("event:inbox.changed", "data:{\"unread\":3}");
+            assertThat(content(phone)).contains("event:inbox.changed", "data: {\"unread\":3}");
+            assertThat(content(laptop)).contains("event:inbox.changed", "data: {\"unread\":3}");
         });
         assertThat(content(other)).doesNotContain("inbox.changed");
         assertThat(content(teacher)).doesNotContain("inbox.changed");
@@ -89,7 +89,7 @@ class InboxChangedRelayIT {
         publish(json.writeValueAsBytes(new InboxChanged(UUID.randomUUID(), Instant.now(), 1, OTHER_STUDENT, 0)));
 
         await().atMost(WAIT).untilAsserted(() ->
-                assertThat(content(other)).contains("event:inbox.changed", "data:{\"unread\":0}"));
+                assertThat(content(other)).contains("event:inbox.changed", "data: {\"unread\":0}"));
         assertThat(content(other)).doesNotContain("broken");
     }
 

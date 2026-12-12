@@ -7,7 +7,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.EntityManagerFactory;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -16,8 +15,6 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import org.hibernate.SessionFactory;
-import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,6 +43,7 @@ import ua.vtc.rozklad.core.substitution.fixture.ScheduleFixture;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeCommands;
 import ua.vtc.rozklad.core.substitution.internal.change.CreateChangeRequest;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
+import ua.vtc.rozklad.core.support.StatementCounter;
 import ua.vtc.rozklad.core.support.TestClock;
 import ua.vtc.rozklad.core.support.TestJwts;
 import ua.vtc.rozklad.core.timetable.Lesson;
@@ -79,9 +77,6 @@ class JournalSyncIT {
 
     @Autowired
     private EntityManager entityManager;
-
-    @Autowired
-    private EntityManagerFactory entityManagerFactory;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -309,17 +304,12 @@ class JournalSyncIT {
         publication.publish(draftVersion(), ScheduleFixture.SEMESTER_START, "admin");
         gradebookService.createForSemester(semester.getId());
 
-        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-        boolean enabled = statistics.isStatisticsEnabled();
-        statistics.setStatisticsEnabled(true);
-        statistics.clear();
-        try {
-            SyncSummary summary = fullSync();
-            assertThat(summary.inserted() + summary.relinked() + summary.deleted()).isZero();
-            assertThat(statistics.getPrepareStatementCount()).isLessThanOrEqualTo(UNCHANGED_SYNC_BUDGET);
-        } finally {
-            statistics.setStatisticsEnabled(enabled);
-        }
+        // counted on this thread only: the journal.changed relay of the creation reads readers on its own thread
+        SyncSummary[] summary = new SyncSummary[1];
+        long statements = StatementCounter.count(() -> summary[0] = fullSync());
+
+        assertThat(summary[0].inserted() + summary[0].relinked() + summary[0].deleted()).isZero();
+        assertThat(statements).isLessThanOrEqualTo(UNCHANGED_SYNC_BUDGET);
     }
 
     /**
