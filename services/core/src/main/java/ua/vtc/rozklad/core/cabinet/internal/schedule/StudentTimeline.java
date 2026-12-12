@@ -1,7 +1,9 @@
 package ua.vtc.rozklad.core.cabinet.internal.schedule;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -11,14 +13,26 @@ import ua.vtc.rozklad.core.contingent.Subgroups;
 
 /**
  * Where one student studies over a date range: the group spans and the subgroup assignments (each tied to the group
- * it was made in and clipped to its semester). Pure: {@link StudentTimelineReader} loads it with one statement.
+ * it was made in and clipped to its semester), plus what the schedule page needs in the same read: when each change
+ * of those groups in the range was last written and when the student last opened the schedule. Pure:
+ * {@link StudentTimelineReader} loads it with one statement.
+ *
+ * @param changeStamps   {@code updated_at} of every change of the student's groups dated in the range, by change id
+ * @param scheduleSeenAt the student's SCHEDULE mark ({@code cabinet_seen}); {@code null}: never opened
  */
-public record StudentTimeline(UUID studentId, List<GroupSpan> groups, List<GroupSubgroupSpan> subgroups) {
+public record StudentTimeline(UUID studentId, List<GroupSpan> groups, List<GroupSubgroupSpan> subgroups,
+                              Map<UUID, Instant> changeStamps, Instant scheduleSeenAt) {
 
     public StudentTimeline {
         Objects.requireNonNull(studentId, "studentId");
         groups = List.copyOf(groups);
         subgroups = List.copyOf(subgroups);
+        changeStamps = Map.copyOf(changeStamps);
+    }
+
+    /** A timeline without change stamps and seen mark (tests, callers that need neither). */
+    public StudentTimeline(UUID studentId, List<GroupSpan> groups, List<GroupSubgroupSpan> subgroups) {
+        this(studentId, groups, subgroups, Map.of(), null);
     }
 
     /** The group the student is in on the date; empty on leave, after expulsion or before enrolment. */

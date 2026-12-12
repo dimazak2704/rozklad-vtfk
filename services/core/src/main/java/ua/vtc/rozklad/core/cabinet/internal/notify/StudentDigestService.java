@@ -37,7 +37,7 @@ import ua.vtc.rozklad.core.journal.StudentJournalQueries;
 /**
  * The student's digest: cells written after {@code since}, built only from {@link StudentJournalQueries}, so every
  * visibility rule of the student's own view holds (hidden columns, private comments and labels never appear, other
- * students' cells never leave the journal). Statements: the student (1), the gradebooks of the active semester (≤ 4,
+ * students' cells never leave the journal). Statements: the student (1), the active semester and its gradebooks (1 + ≤ 4,
  * skipped when the caller names the gradebooks), each gradebook's entries (≤ 4 each) and the names (≤ 2).
  */
 @Service
