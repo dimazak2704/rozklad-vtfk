@@ -3,7 +3,8 @@
 It keeps the rules the seed relies on, as core implements them: paged student search over name, record book number
 and e-mail; status on a date derived from membership spans (EXPEL/LEAVE end the span the day before); the default
 subgroup assignment only for members; group PUT with optimistic ``version``; the account link with ``version`` and
-the 409/422 cases of lane 0b-2b; gradebook columns writable only from their date on; batch ops with ``opId``
+the 409/422 cases of lane 0b-2b; lane 1-7a: rating coefficients per semester × specialty × course with a version
+per row; gradebook columns writable only from their date on; batch ops with ``opId``
 dedup, ``baseVersion: null`` conflicts and the reason required for ADMIN; wave 1f: the pair topic PUT with the row
 ``version``, the colour-only column PUT with the column ``version`` and the discipline default scale (stored rows
 only, pinning counted for gradebooks with grades). Every write is recorded in ``writes`` so a test can assert that a
@@ -111,6 +112,8 @@ class FakeCore:
         # AI purpose switches with core's DEC-10 defaults; the list version is the sum of (row version + 1)
         self.assist_purposes: dict[str, dict] = {
             purpose: {"enabled": purpose in ASSIST_DEFAULT_ON, "version": 0} for purpose in ASSIST_PURPOSES}
+        # lane 1-7a: rating coefficients by (semester, specialty, course, discipline id)
+        self.coefficients: dict[tuple[str, str, int, str], dict] = {}
 
     # ------------------------------------------------------------------ the client interface
     def account(self, key: str) -> "AccountClient":
@@ -182,6 +185,8 @@ class FakeCore:
             (("PUT", f"/api/admin/journal/discipline-grade-scales/{uid}"), self._set_discipline_scale),
             (("GET", "/api/admin/assist/purposes"), self._assist_purposes),
             (("PUT", "/api/admin/assist/purposes"), self._update_assist_purposes),
+            (("GET", "/api/admin/rating/coefficients"), self._coefficients),
+            (("PUT", "/api/admin/rating/coefficients"), self._update_coefficients),
         )
 
     # ------------------------------------------------------------------ assist
@@ -202,6 +207,55 @@ class FakeCore:
                 row["enabled"] = item["enabled"]
                 row["version"] += 1
         return self._assist_purposes(query, None)
+
+    # ------------------------------------------------------------------ rating coefficients (lane 1-7a)
+    def _cohort(self, query) -> tuple[str, str, int]:
+        if query.get("semesterId") != self.semester["id"]:
+            self._fail(404)
+        course = int(query["course"])
+        if not any(g["specialtyId"] == query["specialtyId"] for g in self.groups.values()):
+            self._fail(404)
+        return query["semesterId"], query["specialtyId"], course
+
+    def _coefficients(self, query, body):
+        semester, specialty, course = self._cohort(query)
+        groups = {g["id"] for g in self.groups.values() if g["specialtyId"] == specialty and g["course"] == course}
+        taught = {self.discipline_ids[g["discipline"]]: g["discipline"] for g in self.gradebooks.values()
+                  if g["groupId"] in groups}
+        names = {discipline_id: name for name, discipline_id in self.discipline_ids.items()}
+        stored = {key[3]: row for key, row in self.coefficients.items() if key[:3] == (semester, specialty, course)}
+        rows = []
+        for discipline_id in sorted(set(taught) | set(stored), key=lambda d: names[d]):
+            row = stored.get(discipline_id)
+            rows.append({"discipline": {"id": discipline_id, "name": names[discipline_id]},
+                         "coefficient": 1.0 if row is None else row["coefficient"], "stored": row is not None,
+                         "version": None if row is None else row["version"],
+                         "inGradebooks": discipline_id in taught})
+        return {"semester": {"id": semester}, "specialty": {"id": specialty}, "course": course,
+                "defaultCoefficient": 1.0, "rows": rows}
+
+    def _update_coefficients(self, query, body):
+        semester, specialty, course = self._cohort(query)
+        if len(body["rows"]) > 300:
+            self._fail(400)
+        for change in body["rows"]:
+            key = (semester, specialty, course, change["disciplineId"])
+            row = self.coefficients.get(key)
+            if (None if row is None else row["version"]) != change.get("version"):
+                self._fail(409, "RATING_COEFFICIENT_CHANGED")
+            value = change.get("coefficient")
+            if value is not None and not 0 < value <= 10:
+                self._fail(400)
+        for change in body["rows"]:
+            key = (semester, specialty, course, change["disciplineId"])
+            row = self.coefficients.get(key)
+            if change.get("coefficient") is None:
+                self.coefficients.pop(key, None)
+            elif row is None:
+                self.coefficients[key] = {"coefficient": change["coefficient"], "version": 0}
+            elif row["coefficient"] != change["coefficient"]:
+                row.update(coefficient=change["coefficient"], version=row["version"] + 1)
+        return self._coefficients(query, None)
 
     @staticmethod
     def _fail(status: int, code: str = ""):

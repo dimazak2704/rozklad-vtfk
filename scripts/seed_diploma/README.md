@@ -24,6 +24,7 @@ python -m unittest discover -s scripts/seed_diploma  # offline tests (no stand n
 | `steps/w0b_7_journal.py` | a semester of «н», «в» and grades 1..5 up to the stand date, reason «демо-дані» |
 | `steps/w0b_5b_assist.py` | every AI purpose switched on (synthetic students only, DEC-10) |
 | `steps/w1f_1_journal.py` | wave 1f: topics of the last six held pairs per demo gradebook, the last one a violet «контрольне опитування» column with its legend meaning, and the 12-point default for the first school-component discipline on the stand |
+| `steps/w1_7a_coefficients.py` | rating coefficients of the demo cohorts (specialty × course of 4КІ1, 4КІ2, 3КІ1) in the active semester: 0.4 for general disciplines, 0.6 for professional ones; rows an admin stored stay |
 | `fake_core.py` | in-memory core for the offline tests |
 
 ## Adding a step (later lanes)
