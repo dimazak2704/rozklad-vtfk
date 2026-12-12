@@ -100,6 +100,7 @@ describe('КП у сітці', () => {
     const { grid, cells } = await kpCells();
     expect(within(grid).getByRole('button', { name: /^КП1, 1\.09–31\.10: середнє оцінок періоду$/ })).toBeInTheDocument();
     expect(within(grid).getByRole('button', { name: /^КП2/ })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Умовні позначення' })).toHaveTextContent('КП — середнє оцінок періоду');
     const first = cells.find((cell) => cell.getAttribute('aria-label')?.includes('КП1'));
     expect(first).toHaveAttribute('aria-label', expect.stringMatching(/КП1: своє значення 10$/));
     expect(first).toHaveTextContent('10');
@@ -151,7 +152,7 @@ describe('КП у сітці', () => {
     await user.dblClick(kp1(cells)[1] as HTMLElement);
     const dialog = await screen.findByRole('dialog', { name: /^КП1/ });
     await user.click(within(dialog).getByRole('button', { name: /^Як рахувати/ }));
-    await user.click(within(dialog).getByRole('radio', { name: 'Завжди вгору' }));
+    await user.click(within(dialog).getByRole('radio', { name: 'Вгору' }));
     expect(dialog).toHaveTextContent('4,1 → 5');
     const save = within(dialog).getByRole('button', { name: 'Зберегти' });
     expect(save).toBeEnabled();
@@ -161,7 +162,7 @@ describe('КП у сітці', () => {
     await user.dblClick(kp1(cells)[1] as HTMLElement);
     const again = await screen.findByRole('dialog', { name: /^КП1/ });
     await user.click(within(again).getByRole('button', { name: /^Як рахувати/ }));
-    expect(within(again).getByRole('radio', { name: 'Завжди вгору' })).toBeChecked();
+    expect(within(again).getByRole('radio', { name: 'Вгору' })).toBeChecked();
   });
 
   it('своє значення без причини не зберігається; з причиною — видно в сітці', async () => {
@@ -173,7 +174,11 @@ describe('КП у сітці', () => {
     await user.dblClick(target);
     const dialog = await screen.findByRole('dialog', { name: /^КП1/ });
     await user.click(within(dialog).getByRole('button', { name: 'Поставити своє значення' }));
+    // no value yet: the error sits under the value field, nothing is sent
+    await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+    expect(await within(dialog).findByText(/вкажіть своє значення або натисніть «Не змінювати»/)).toBeInTheDocument();
     const value = within(dialog).getByRole('spinbutton', { name: 'Своє значення' });
+    expect(value).toHaveAccessibleDescription(/вкажіть своє значення/);
     await user.clear(value);
     await user.type(value, '12');
     await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
@@ -199,7 +204,7 @@ describe('КП: помилки збереження', () => {
     await user.dblClick(kp1(cells)[1] as HTMLElement);
     const dialog = await screen.findByRole('dialog', { name: /^КП1/ });
     await user.click(within(dialog).getByRole('button', { name: /^Як рахувати/ }));
-    await user.click(within(dialog).getByRole('radio', { name: 'Завжди вниз' }));
+    await user.click(within(dialog).getByRole('radio', { name: 'Вниз' }));
     await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Розрахунок щойно змінив хтось інший');
     expect(screen.getByRole('dialog', { name: /^КП1/ })).toBeInTheDocument();

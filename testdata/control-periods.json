@@ -1,0 +1,168 @@
+{
+  "description": "Control period (КП) values of one student (core journal ControlPeriodCalculator; the web's live preview in the КП dialog should follow the same rules). Sources: PERIOD_AUTO takes every column dated inside the period whose kind is in includeKinds and that counts in averages; a teacher's untick (marked false) removes a column, a tick (marked true) adds one from anywhere; EXPLICIT takes only the ticked columns. CONTROL_PERIOD and HIDDEN columns never count, ticked or not; an ORPHANED pair still counts. A grade counts as itself (a mark beside it is ignored); a mark alone counts by its averageMode (IGNORE: skipped, ZERO: 0, VALUE: numericValue); a comment or label alone is skipped. average = exact mean shown to 2 decimals HALF_UP (null without values); computed = exact mean rounded once to `decimals` with `rounding` (null with fewer values than minGrades, status TOO_FEW_GRADES «н/а — замало оцінок»; null without values, status NO_GRADES). An override wins: status OVERRIDDEN, value = the override, computed and average stay. Decimal values are strings; `used` lists the counted columns in column order, `skipped` the source columns whose cell added nothing.",
+  "period": {"startsOn": "2026-09-01", "endsOn": "2026-10-31"},
+  "defaults": {"mode": "PERIOD_AUTO", "includeKinds": ["LESSON", "MODULE", "CONTROL", "LAB", "COURSE_PROJECT", "OTHER"], "rounding": "HALF_UP", "decimals": 0, "minGrades": 1},
+  "marks": {
+    "absent": {"code": "н", "averageMode": "IGNORE", "numericValue": null},
+    "notCertified": {"code": "на", "averageMode": "ZERO", "numericValue": null},
+    "halfPoint": {"code": "зп", "averageMode": "VALUE", "numericValue": "3.5"}
+  },
+  "columns": [
+    {"id": "l1", "kind": "LESSON", "state": "ACTIVE", "date": "2026-09-08", "countsInAverage": true},
+    {"id": "l2", "kind": "LESSON", "state": "ACTIVE", "date": "2026-09-15", "countsInAverage": true},
+    {"id": "l3", "kind": "LESSON", "state": "ORPHANED", "date": "2026-09-22", "countsInAverage": true},
+    {"id": "l4", "kind": "LESSON", "state": "HIDDEN", "date": "2026-09-29", "countsInAverage": true},
+    {"id": "lab", "kind": "LAB", "state": "ACTIVE", "date": "2026-10-06", "countsInAverage": false},
+    {"id": "m1", "kind": "MODULE", "state": "ACTIVE", "date": "2026-10-20", "countsInAverage": true},
+    {"id": "kp0", "kind": "CONTROL_PERIOD", "state": "ACTIVE", "date": "2026-10-31", "countsInAverage": false},
+    {"id": "out", "kind": "LESSON", "state": "ACTIVE", "date": "2026-11-10", "countsInAverage": true}
+  ],
+  "cases": [
+    {
+      "name": "the breakdown example: (5+4+3+4)/4 = 4,00 -> 4",
+      "cells": {"l1": {"grade": 5}, "l2": {"grade": 4}, "l3": {"grade": 3}, "m1": {"grade": 4}},
+      "expected": {"status": "COMPUTED", "value": "4", "computed": "4", "average": "4.00", "used": ["l1", "l2", "l3", "m1"], "skipped": {}}
+    },
+    {
+      "name": "half up to an integer",
+      "cells": {"l1": {"grade": 5}, "l2": {"grade": 4}},
+      "expected": {"status": "COMPUTED", "value": "5", "computed": "5", "average": "4.50", "used": ["l1", "l2"], "skipped": {}}
+    },
+    {
+      "name": "floor",
+      "settings": {"rounding": "FLOOR"},
+      "cells": {"l1": {"grade": 5}, "l2": {"grade": 4}},
+      "expected": {"status": "COMPUTED", "value": "4", "computed": "4", "average": "4.50", "used": ["l1", "l2"], "skipped": {}}
+    },
+    {
+      "name": "ceil",
+      "settings": {"rounding": "CEIL"},
+      "cells": {"l1": {"grade": 4}, "l2": {"grade": 4}, "m1": {"grade": 5}},
+      "expected": {"status": "COMPUTED", "value": "5", "computed": "5", "average": "4.33", "used": ["l1", "l2", "m1"], "skipped": {}}
+    },
+    {
+      "name": "one decimal, half up",
+      "settings": {"decimals": 1},
+      "cells": {"l1": {"grade": 5}, "l2": {"grade": 4}, "m1": {"grade": 4}},
+      "expected": {"status": "COMPUTED", "value": "4.3", "computed": "4.3", "average": "4.33", "used": ["l1", "l2", "m1"], "skipped": {}}
+    },
+    {
+      "name": "one decimal, floor of two thirds",
+      "settings": {"decimals": 1, "rounding": "FLOOR"},
+      "cells": {"l1": {"grade": 5}, "l2": {"grade": 5}, "m1": {"grade": 4}},
+      "expected": {"status": "COMPUTED", "value": "4.6", "computed": "4.6", "average": "4.67", "used": ["l1", "l2", "m1"], "skipped": {}}
+    },
+    {
+      "name": "an absence is skipped and listed",
+      "cells": {"l1": {"grade": 5}, "l2": {"mark": "absent"}},
+      "expected": {"status": "COMPUTED", "value": "5", "computed": "5", "average": "5.00", "used": ["l1"], "skipped": {"l2": "MARK_IGNORED"}}
+    },
+    {
+      "name": "«на» counts as 0",
+      "cells": {"l1": {"grade": 5}, "l2": {"mark": "notCertified"}},
+      "expected": {"status": "COMPUTED", "value": "3", "computed": "3", "average": "2.50", "used": ["l1", "l2"], "skipped": {}}
+    },
+    {
+      "name": "a VALUE mark counts its value",
+      "cells": {"l1": {"grade": 4}, "l2": {"mark": "halfPoint"}},
+      "expected": {"status": "COMPUTED", "value": "4", "computed": "4", "average": "3.75", "used": ["l1", "l2"], "skipped": {}}
+    },
+    {
+      "name": "a grade beside a mark counts the grade",
+      "cells": {"l1": {"grade": 2, "mark": "absent"}},
+      "expected": {"status": "COMPUTED", "value": "2", "computed": "2", "average": "2.00", "used": ["l1"], "skipped": {}}
+    },
+    {
+      "name": "a comment alone adds nothing",
+      "cells": {"l1": {"grade": 4}, "l2": {"comment": true}},
+      "expected": {"status": "COMPUTED", "value": "4", "computed": "4", "average": "4.00", "used": ["l1"], "skipped": {"l2": "NO_VALUE"}}
+    },
+    {
+      "name": "hidden, not counted, outside the period and other КП never count",
+      "cells": {"l1": {"grade": 5}, "l4": {"grade": 1}, "lab": {"grade": 1}, "out": {"grade": 1}, "kp0": {"grade": 1}},
+      "expected": {"status": "COMPUTED", "value": "5", "computed": "5", "average": "5.00", "used": ["l1"], "skipped": {}}
+    },
+    {
+      "name": "an orphaned pair still counts",
+      "cells": {"l1": {"grade": 4}, "l3": {"grade": 2}},
+      "expected": {"status": "COMPUTED", "value": "3", "computed": "3", "average": "3.00", "used": ["l1", "l3"], "skipped": {}}
+    },
+    {
+      "name": "too few grades: н/а",
+      "settings": {"minGrades": 3},
+      "cells": {"l1": {"grade": 5}, "l2": {"grade": 4}, "l3": {"mark": "absent"}},
+      "expected": {"status": "TOO_FEW_GRADES", "value": null, "computed": null, "average": "4.50", "used": ["l1", "l2"], "skipped": {"l3": "MARK_IGNORED"}}
+    },
+    {
+      "name": "exactly the minimum is enough",
+      "settings": {"minGrades": 2},
+      "cells": {"l1": {"grade": 5}, "l2": {"grade": 4}},
+      "expected": {"status": "COMPUTED", "value": "5", "computed": "5", "average": "4.50", "used": ["l1", "l2"], "skipped": {}}
+    },
+    {
+      "name": "nothing to count",
+      "cells": {"out": {"grade": 5}},
+      "expected": {"status": "NO_GRADES", "value": null, "computed": null, "average": null, "used": [], "skipped": {}}
+    },
+    {
+      "name": "an override wins and keeps the computed value",
+      "cells": {"l1": {"grade": 5}, "l2": {"grade": 4}},
+      "override": {"grade": 3, "reason": "Перескладання модуля"},
+      "expected": {"status": "OVERRIDDEN", "value": "3", "computed": "5", "average": "4.50", "used": ["l1", "l2"], "skipped": {}}
+    },
+    {
+      "name": "an override without grades",
+      "cells": {},
+      "override": {"grade": 4, "reason": "Індивідуальний графік"},
+      "expected": {"status": "OVERRIDDEN", "value": "4", "computed": null, "average": null, "used": [], "skipped": {}}
+    },
+    {
+      "name": "an override over too few grades",
+      "settings": {"minGrades": 3},
+      "cells": {"l1": {"grade": 2}},
+      "override": {"grade": 3, "reason": "Довідка"},
+      "expected": {"status": "OVERRIDDEN", "value": "3", "computed": null, "average": "2.00", "used": ["l1"], "skipped": {}}
+    },
+    {
+      "name": "an unticked column leaves PERIOD_AUTO",
+      "settings": {"marked": {"l2": false}},
+      "cells": {"l1": {"grade": 5}, "l2": {"grade": 2}},
+      "expected": {"status": "COMPUTED", "value": "5", "computed": "5", "average": "5.00", "used": ["l1"], "skipped": {}}
+    },
+    {
+      "name": "a ticked column outside the period joins",
+      "settings": {"marked": {"out": true}},
+      "cells": {"l1": {"grade": 5}, "out": {"grade": 3}},
+      "expected": {"status": "COMPUTED", "value": "4", "computed": "4", "average": "4.00", "used": ["l1", "out"], "skipped": {}}
+    },
+    {
+      "name": "a ticked column that does not count in averages joins",
+      "settings": {"marked": {"lab": true}},
+      "cells": {"l1": {"grade": 5}, "lab": {"grade": 3}},
+      "expected": {"status": "COMPUTED", "value": "4", "computed": "4", "average": "4.00", "used": ["l1", "lab"], "skipped": {}}
+    },
+    {
+      "name": "a ticked hidden column still never counts",
+      "settings": {"marked": {"l4": true}},
+      "cells": {"l1": {"grade": 5}, "l4": {"grade": 1}},
+      "expected": {"status": "COMPUTED", "value": "5", "computed": "5", "average": "5.00", "used": ["l1"], "skipped": {}}
+    },
+    {
+      "name": "the kinds filter",
+      "settings": {"includeKinds": ["LESSON"]},
+      "cells": {"l1": {"grade": 5}, "m1": {"grade": 1}},
+      "expected": {"status": "COMPUTED", "value": "5", "computed": "5", "average": "5.00", "used": ["l1"], "skipped": {}}
+    },
+    {
+      "name": "EXPLICIT takes only the ticked columns",
+      "settings": {"mode": "EXPLICIT", "marked": {"m1": true, "out": true}},
+      "cells": {"l1": {"grade": 5}, "m1": {"grade": 3}, "out": {"grade": 4}},
+      "expected": {"status": "COMPUTED", "value": "4", "computed": "4", "average": "3.50", "used": ["m1", "out"], "skipped": {}}
+    },
+    {
+      "name": "the 12-point scale works the same",
+      "cells": {"l1": {"grade": 12}, "l2": {"grade": 11}},
+      "expected": {"status": "COMPUTED", "value": "12", "computed": "12", "average": "11.50", "used": ["l1", "l2"], "skipped": {}}
+    }
+  ]
+}

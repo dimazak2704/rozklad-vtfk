@@ -46,9 +46,9 @@ export const SOURCE_KIND_LABEL: Readonly<Record<ControlPeriodSourceKind, string>
 };
 
 export const ROUNDING_LABEL: Readonly<Record<ControlPeriodRounding, string>> = {
-  HALF_UP: 'До найближчого',
-  FLOOR: 'Завжди вниз',
-  CEIL: 'Завжди вгору',
+  HALF_UP: 'Звичайне',
+  FLOOR: 'Вниз',
+  CEIL: 'Вгору',
 };
 
 /** Приклад округлення на 4,5 — щоб різниця була видна без пояснень. */
@@ -153,6 +153,13 @@ export function switchMode<T extends SourceColumn>(rules: ControlPeriodRules, bo
   return { ...rules, mode, marked };
 }
 
+/** Чого бракує правилам, щоб їх можна було зберегти (core відповість 400 тим самим): null — усе гаразд. */
+export function rulesProblem(rules: Pick<ControlPeriodRules, 'mode' | 'includeKinds' | 'marked'>): string | null {
+  if (rules.mode === 'EXPLICIT' && !rules.marked.some((item) => item.included)) return 'Позначте хоча б один стовпець, з якого рахувати КП.';
+  if (rules.mode === 'PERIOD_AUTO' && rules.includeKinds.length === 0) return 'Оберіть хоча б один вид стовпців.';
+  return null;
+}
+
 /** Однакові правила (порядок поправок і видів не важить). */
 export function sameRules(a: ControlPeriodRules, b: ControlPeriodRules): boolean {
   const kinds = (rules: ControlPeriodRules) => [...rules.includeKinds].sort().join(',');
@@ -186,12 +193,6 @@ export interface ControlPeriodInput {
 
 /** КП студента, як `ControlPeriodCalculator.Result` у core. */
 export type ControlPeriodResult = Pick<ControlPeriodStudentDto, 'status' | 'value' | 'computed' | 'average' | 'used' | 'skipped'> & { overrideReason: string | null };
-
-/** Результат сервера для студента в тому самому вигляді. */
-export function resultOf(student: ControlPeriodStudentDto): ControlPeriodResult {
-  const { status, value, computed, average, used, skipped } = student;
-  return { status, value, computed, average, used, skipped, overrideReason: student.override?.reason ?? null };
-}
 
 /**
  * КП одного студента (`ControlPeriodCalculator.compute` у core): оцінка — сама, позначка без оцінки — за своїм
@@ -354,11 +355,6 @@ export function controlPeriodSpans(columns: readonly GradebookColumnDto[], refs:
   });
 }
 
-/** Межі періоду стовпця КП для правил. */
-export function boundsOf(span: Pick<ControlPeriodSpan, 'from' | 'to'>): PeriodBounds {
-  return { startsOn: span.from, endsOn: span.to };
-}
-
 /** Чи стовпець у періоді (сам КП — так, інші КП — ні). */
 export function inSpan(span: Pick<ControlPeriodSpan, 'from' | 'to' | 'column'>, column: GradebookColumnDto): boolean {
   if (column.id === span.column.id) return true;
@@ -376,21 +372,6 @@ export function rangeColumns<T extends GradebookColumnDto>(columns: readonly T[]
   return span ? columns.filter((column) => inSpan(span, column)) : [...columns];
 }
 
-/**
- * Стовпці для переліку джерел у розрахунку: усі, крім КП, за датою — спершу ті, що в періоді чи позначені
- * вручну; решта (поза періодом) — окремим списком, щоб додати стовпець з іншого місяця.
- */
-export function candidateColumns(columns: readonly GradebookColumnDto[], span: Pick<ControlPeriodSpan, 'from' | 'to' | 'column'>, rules: Pick<ControlPeriodRules, 'marked'>): {
-  inPeriod: GradebookColumnDto[];
-  outside: GradebookColumnDto[];
-} {
-  const sorted = columns
-    .filter((column) => column.kind !== 'CONTROL_PERIOD' && column.state !== 'HIDDEN')
-    .sort((a, b) => compareIsoDates(a.date, b.date) || a.position - b.position || a.subgroupNumber - b.subgroupNumber);
-  const marked = new Set(rules.marked.map((item) => item.columnId));
-  const inPeriod = sorted.filter((column) => inSpan(span, column) || marked.has(column.id));
-  return { inPeriod, outside: sorted.filter((column) => !inPeriod.includes(column)) };
-}
 
 // ───────────────────────── Джерела словами ─────────────────────────
 
@@ -409,12 +390,4 @@ const formatNumericDay = (iso: IsoDate): string => `${iso.slice(8, 10)}.${iso.sl
 export function periodText(startsOn: IsoDate | null, endsOn: IsoDate): string {
   const day = (iso: IsoDate) => `${Number(iso.slice(8, 10))}.${iso.slice(5, 7)}`;
   return startsOn ? `${day(startsOn)}–${day(endsOn)}` : `до ${day(endsOn)}`;
-}
-
-/** Правила одним реченням для картки шапки: «Усі оцінки періоду, до найближчого цілого, від 2 оцінок». */
-export function rulesText(rules: Pick<ControlPeriodRules, 'mode' | 'rounding' | 'decimals' | 'minGrades' | 'marked'>): string {
-  const what = rules.mode === 'EXPLICIT' ? 'Лише позначені стовпці' : rules.marked.length > 0 ? 'Оцінки періоду з поправками' : 'Усі оцінки періоду';
-  const how = `${ROUNDING_LABEL[rules.rounding].toLowerCase()}${rules.decimals > 0 ? ', один знак' : ''}`;
-  const min = rules.minGrades > 1 ? `, від ${rules.minGrades} оцінок` : '';
-  return `${what}, ${how}${min}`;
 }

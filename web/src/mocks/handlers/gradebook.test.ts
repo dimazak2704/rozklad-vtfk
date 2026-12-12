@@ -718,6 +718,25 @@ describe('хвиля 1: КП, шкала журналу, жива зміна (la
     expect((await failure(computation('no-such-column'))).status).toBe(404);
   });
 
+  it('PUT …/computation: помилки як у core (1-1a) — без джерел 400, поза шкалою й чужий студент 422', async () => {
+    owner();
+    const stp = await load(STP());
+    const kp1 = kpColumn(stp, 1);
+    const before = await computation(kp1.id);
+    const url = `/me/journal/columns/${kp1.id}/computation`;
+    const noTicks = await failure(api.put(url, request(before, { mode: 'EXPLICIT', marked: [] })));
+    expect(noTicks.status).toBe(400);
+    expect(noTicks.fieldErrors()).toHaveProperty('marked');
+    const noKinds = await failure(api.put(url, request(before, { includeKinds: [] })));
+    expect(noKinds.status).toBe(400);
+    expect(noKinds.fieldErrors()).toHaveProperty('includeKinds');
+    const student = before.students.find((s) => s.override === null) as ControlPeriodComputationDto['students'][number];
+    const tooHigh = request(before, { overrides: [{ studentId: student.studentId, grade: 13, reason: 'Так', baseVersion: student.entryVersion }] });
+    expect(await failure(api.put(url, tooHigh))).toMatchObject({ status: 422, code: 'GRADE_OUT_OF_SCALE' });
+    const stranger = request(before, { overrides: [{ studentId: 'no-such-student', grade: 5, reason: 'Так', baseVersion: null }] });
+    expect(await failure(api.put(url, stranger))).toMatchObject({ status: 422, code: 'STUDENT_NOT_IN_GRADEBOOK' });
+  });
+
   it('PUT …/grade-scale: власник — поки немає оцінок; адміністратор — з причиною й лише якщо оцінки вміщаються', async () => {
     owner();
     const stp = await load(STP());

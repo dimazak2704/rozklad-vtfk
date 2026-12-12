@@ -105,6 +105,7 @@ export default function GradebookPage() {
       changed: columns.some((c) => c.lesson?.origin === 'CHANGE' && c.state !== 'ORPHANED'),
       outside: columns.some((c) => students.some((s) => cellScope(s, c) !== 'ok')),
       comments: Boolean(data?.entries.some((e) => e.comment)),
+      controlPeriods: columns.some((c) => c.kind === 'CONTROL_PERIOD'),
     }),
     [columns, students, data, clock],
   );

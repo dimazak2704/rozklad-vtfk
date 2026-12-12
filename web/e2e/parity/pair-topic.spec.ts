@@ -37,7 +37,8 @@ test.describe('SP-23 the topic of a pair lives in its column header', () => {
     if (isPhoneProject(info)) {
       await page.getByRole('combobox', { name: 'Стовпець журналу' }).click();
       await page.getByRole('option').first().click();
-      await expect(page.getByText(/^Тема:/)).toBeVisible();
+      // inside the page: the footer theme switch «Тема: …» matches the same words once its menu chunk loads
+      await expect(page.getByRole('main').getByText(/^Тема:/)).toBeVisible();
       return;
     }
     await expect(page.locator('[role="grid"] [data-topic="true"]').first()).toHaveAccessibleName(/; тема: Вступ\. Мета й зміст курсу$/);

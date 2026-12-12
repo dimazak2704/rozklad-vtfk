@@ -14,6 +14,7 @@ import {
   overrideText,
   parseRange,
   periodText,
+  rulesProblem,
   rangeColumns,
   rulesOf,
   sameRules,
@@ -159,6 +160,13 @@ describe('sources of a control period', () => {
     const fewer = toggleSource(explicit, period, module, false);
     expect(sourceColumns(fewer, period, all).map((c) => c.id)).toEqual(['lesson']);
     expect(switchMode(fewer, period, all, 'PERIOD_AUTO')).toMatchObject({ mode: 'PERIOD_AUTO', marked: [] });
+  });
+
+  it('refuses rules that would count nothing, as core does with 400', () => {
+    expect(rulesProblem(rules())).toBeNull();
+    expect(rulesProblem(rules({ includeKinds: [] }))).toMatch(/хоча б один вид/);
+    expect(rulesProblem(rules({ mode: 'EXPLICIT', marked: [{ columnId: 'a', included: false }] }))).toMatch(/хоча б один стовпець/);
+    expect(rulesProblem(rules({ mode: 'EXPLICIT', marked: [{ columnId: 'a', included: true }] }))).toBeNull();
   });
 
   it('reads the rules of a computation and compares them regardless of order', () => {

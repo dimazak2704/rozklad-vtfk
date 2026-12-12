@@ -1049,7 +1049,7 @@ function saveComputation(columnId: string, body: ControlPeriodComputationRequest
   const { gradebook, column, kp, role, viewer } = controlPeriodOf(columnId);
   if (role !== 'OWNER' && role !== 'ADMIN') return notOwner('Налаштування КП змінює власник журналу.');
   if (kp.detached) {
-    return problem({ status: 422, slug: 'business-rule', code: 'CONTROL_PERIOD_DETACHED', detail: 'Періоду цього КП уже немає в календарі: стовпець лише для перегляду.' });
+    return problem({ status: 422, slug: 'business-rule', code: 'COLUMN_ORPHANED', detail: 'Періоду цього КП уже немає в календарі: стовпець лише для перегляду.' });
   }
   const reason = requireReason(role, body.reason);
   const errors: FieldErrorDto[] = [];
@@ -1066,21 +1066,32 @@ function saveComputation(columnId: string, body: ControlPeriodComputationRequest
   const known = new Set([...gradebook.columns.values()].filter((c) => c.kind !== 'CONTROL_PERIOD').map((c) => c.id));
   const marked = body.marked ?? [];
   if (marked.some((m) => !known.has(m.columnId))) errors.push({ field: 'marked', message: 'Такого стовпця в журналі немає.' });
+  if (new Set(marked.map((m) => m.columnId)).size !== marked.length) errors.push({ field: 'marked', message: 'Стовпець позначено двічі.' });
+  if (body.mode === 'EXPLICIT' && !marked.some((m) => m.included)) errors.push({ field: 'marked', message: 'Позначте хоча б один стовпець.' });
+  if (body.mode === 'PERIOD_AUTO' && Array.isArray(body.includeKinds) && body.includeKinds.length === 0) {
+    errors.push({ field: 'includeKinds', message: 'Оберіть хоча б один вид стовпців.' });
+  }
+  const changes = body.overrides ?? [];
+  if (new Set(changes.map((c) => c.studentId)).size !== changes.length) errors.push({ field: 'overrides', message: 'Студента вказано двічі.' });
   if (errors.length > 0) throw badRequest('Перевірте налаштування КП.', errors);
   if (body.version !== kp.version) return staleData();
 
   const overrides: ControlPeriodOverrideChange[] = body.overrides ?? [];
   const allowed = new Set(overridableStudents(gradebook, role, viewer, kp.endsOn));
+  const members = new Set(gradebookStudents(gradebook).map((row) => row.student.id));
   const { max, min } = GRADE_SCALE_BOUNDS[gradebook.gradeScale];
   for (const change of overrides) {
+    if (!members.has(change.studentId)) {
+      return problem({ status: 422, slug: 'business-rule', code: 'STUDENT_NOT_IN_GRADEBOOK', detail: 'Цього студента немає в журналі.' });
+    }
     if (!allowed.has(change.studentId)) {
-      return problem({ status: 422, slug: 'business-rule', code: 'OTHER_SUBGROUP', detail: 'Цей студент в іншій підгрупі: його КП змінює викладач тієї підгрупи.' });
+      return problem({ status: 403, slug: 'forbidden', code: 'OTHER_SUBGROUP', detail: 'Цей студент в іншій підгрупі: його КП змінює викладач тієї підгрупи.' });
     }
     if (change.grade !== null && !change.reason?.trim()) {
       return problem({ status: 422, slug: 'business-rule', code: 'OVERRIDE_REASON_REQUIRED', detail: 'Своє значення КП ставлять лише з причиною.' });
     }
     if (change.grade !== null && (!Number.isInteger(change.grade) || change.grade < min || change.grade > max)) {
-      throw badRequest('Перевірте налаштування КП.', [{ field: 'overrides', message: `Оцінка — ціле число від ${min} до ${max}.` }]);
+      return problem({ status: 422, slug: 'business-rule', code: 'GRADE_OUT_OF_SCALE', detail: `Оцінка в цьому журналі — ціле число від ${min} до ${max}.` });
     }
     if ((change.reason?.trim().length ?? 0) > OVERRIDE_REASON_MAX) {
       throw badRequest('Перевірте налаштування КП.', [{ field: 'overrides', message: 'Причина — не більше 300 символів.' }]);

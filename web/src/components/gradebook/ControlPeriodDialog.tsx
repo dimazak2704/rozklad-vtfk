@@ -39,6 +39,7 @@ import {
   ROUNDING_HINT,
   ROUNDING_LABEL,
   rulesOf,
+  rulesProblem,
   sameRules,
   SKIP_LABEL,
   SOURCE_KIND_LABEL,
@@ -122,6 +123,13 @@ export function ControlPeriodDialog({ gradebook, columnId, studentId, withReason
   );
 }
 
+/** Помилка свого значення: у кого й під яким полем. */
+interface DraftError {
+  studentId: Uuid;
+  field: 'grade' | 'reason';
+  message: string;
+}
+
 interface EditorStatus {
   dirty: boolean;
   pending: boolean;
@@ -150,7 +158,7 @@ function ControlPeriodEditor({ formId, onStatus, gradebook, computation, focus, 
   const [drafts, setDrafts] = useState<ReadonlyMap<Uuid, Draft>>(new Map());
   const [selected, setSelected] = useState<Uuid | null>(() => focus ?? computation.students.find((s) => s.used.length > 0)?.studentId ?? computation.students[0]?.studentId ?? null);
   const [error, setError] = useState<string | null>(null);
-  const [draftError, setDraftError] = useState<string | null>(null);
+  const [draftError, setDraftError] = useState<DraftError | null>(null);
   // з клітинки — спершу розклад студента, налаштування згорнуті; зі стовпця — налаштування видно одразу
   const [settingsOpen, setSettingsOpen] = useState(focus === null && computation.editable);
 
@@ -207,7 +215,7 @@ function ControlPeriodEditor({ formId, onStatus, gradebook, computation, focus, 
     });
   };
 
-  const overrideChanges = (): ControlPeriodOverrideChange[] | string => {
+  const overrideChanges = (): ControlPeriodOverrideChange[] | DraftError => {
     const changes: ControlPeriodOverrideChange[] = [];
     for (const [id, draft] of drafts) {
       const student = computation.students.find((s) => s.studentId === id);
@@ -217,16 +225,25 @@ function ControlPeriodEditor({ formId, onStatus, gradebook, computation, focus, 
         continue;
       }
       const who = names.get(id);
-      if (draft.grade === null) return `${who ? studentShort(who) : 'Студент'}: вкажіть своє значення або скасуйте його.`;
-      if (!draft.reason.trim()) return `${who ? studentShort(who) : 'Студент'}: своє значення КП ставлять лише з причиною.`;
+      const name = who ? studentShort(who) : 'Студент';
+      if (draft.grade === null) return { studentId: id, field: 'grade', message: `${name}: вкажіть своє значення або натисніть «Не змінювати».` };
+      if (!draft.reason.trim()) return { studentId: id, field: 'reason', message: `${name}: своє значення КП ставлять лише з причиною.` };
       changes.push({ studentId: id, grade: draft.grade, reason: draft.reason.trim(), baseVersion });
     }
     return changes;
   };
 
   const submit = () => {
+    const problem = changedRules ? rulesProblem(rules) : null;
+    if (problem) {
+      setSettingsOpen(true);
+      setError(problem);
+      return;
+    }
     const overrides = overrideChanges();
-    if (typeof overrides === 'string') {
+    if (!Array.isArray(overrides)) {
+      // показати студента, в якого помилка: його розклад і поле
+      setSelected(overrides.studentId);
       setDraftError(overrides);
       return;
     }
@@ -254,7 +271,7 @@ function ControlPeriodEditor({ formId, onStatus, gradebook, computation, focus, 
             return;
           }
           if (failure instanceof ApiError && failure.code === 'OVERRIDE_REASON_REQUIRED') {
-            setDraftError(failure.message);
+            setDraftError({ studentId: selected ?? '', field: 'reason', message: failure.message });
             return;
           }
           setError(failure instanceof Error ? failure.message : 'КП не збережено.');
@@ -289,7 +306,7 @@ function ControlPeriodEditor({ formId, onStatus, gradebook, computation, focus, 
           scale={scale}
           onDraft={(patch) => setDraft(current.studentId, patch)}
           onDropDraft={() => dropDraft(current.studentId)}
-          error={draftError}
+          error={draftError && draftError.studentId === current.studentId ? draftError : null}
         />
       ) : null}
 
@@ -310,7 +327,15 @@ function ControlPeriodEditor({ formId, onStatus, gradebook, computation, focus, 
             <span className="text-caption font-normal text-secondary">{settingsOpen ? 'Згорнути' : changedRules ? 'Змінено, не збережено' : 'Змінити'}</span>
           </button>
           {settingsOpen ? (
-            <RulesForm rules={rules} columns={computation.columns} bounds={bounds} onChange={setRules} />
+            <RulesForm
+              rules={rules}
+              columns={computation.columns}
+              bounds={bounds}
+              onChange={(next) => {
+                setError(null);
+                setRules(next);
+              }}
+            />
           ) : null}
         </section>
       ) : null}
@@ -378,7 +403,7 @@ interface BreakdownProps {
   scale: { min: number; max: number };
   onDraft: (patch: Partial<Draft>) => void;
   onDropDraft: () => void;
-  error: string | null;
+  error: DraftError | null;
 }
 
 /**
@@ -436,10 +461,15 @@ function Breakdown({ student, name, result, savedValue, rules, columns, canOverr
       {canOverride ? (
         editing ? (
           <div className="flex flex-col gap-3 border-t border-separator pt-3">
-            <Field label="Своє значення" hint={`Ціле число від ${scale.min} до ${scale.max}.`}>
+            <Field label="Своє значення" hint={`Ціле число від ${scale.min} до ${scale.max}.`} error={error?.field === 'grade' ? error.message : null}>
               <NumberInput value={draft.grade} onValueChange={(grade) => onDraft({ grade })} min={scale.min} max={scale.max} step={1} className="max-w-40" />
             </Field>
-            <Field label="Причина" required hint={`Її видно в історії клітинки. Не більше ${OVERRIDE_REASON_MAX} символів.`} error={error}>
+            <Field
+              label="Причина"
+              required
+              hint={`Її видно в історії клітинки. Не більше ${OVERRIDE_REASON_MAX} символів.`}
+              error={error?.field === 'reason' ? error.message : null}
+            >
               <Textarea value={draft.reason} maxLength={OVERRIDE_REASON_MAX} rows={2} onChange={(event) => onDraft({ reason: event.target.value })} />
             </Field>
             <div>
@@ -479,7 +509,7 @@ function Breakdown({ student, name, result, savedValue, rules, columns, canOverr
       ) : null}
       {error && !editing ? (
         <p role="alert" className="text-caption text-danger">
-          {error}
+          {error.message}
         </p>
       ) : null}
     </section>
@@ -495,10 +525,12 @@ interface RulesFormProps {
 
 /** Що брати й як округлювати; перелік стовпців — галочками, з поясненням, чому стовпець не береться. */
 function RulesForm({ rules, columns, bounds, onChange }: RulesFormProps) {
+  const minId = useId();
   const candidates = columns.filter((c) => c.kind !== 'CONTROL_PERIOD' && c.state !== 'HIDDEN');
   const inPeriod = candidates.filter((c) => c.date >= bounds.startsOn && c.date <= bounds.endsOn);
   const outside = candidates.filter((c) => !inPeriod.includes(c));
   const [showOutside, setShowOutside] = useState(() => outside.some((c) => exclusionOf(rules, bounds, c) === null));
+  const problem = rulesProblem(rules);
   const row = (column: ControlPeriodSourceColumnDto) => {
     const exclusion = exclusionOf(rules, bounds, column);
     return (
@@ -551,7 +583,7 @@ function RulesForm({ rules, columns, bounds, onChange }: RulesFormProps) {
           options={(['HALF_UP', 'FLOOR', 'CEIL'] as const).map((value) => ({ value, label: ROUNDING_LABEL[value] }))}
         />
       </div>
-      <div className="flex flex-wrap items-end gap-4">
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
         <div className="flex flex-col gap-2">
           <span className="text-caption text-secondary">Значення</span>
           <SegmentedControl
@@ -565,8 +597,13 @@ function RulesForm({ rules, columns, bounds, onChange }: RulesFormProps) {
             ]}
           />
         </div>
-        <Field label="Найменше оцінок" hint="Менше — «н/а».">
+        <div className="flex flex-col gap-2">
+          <span id={`${minId}-label`} className="text-caption text-secondary">
+            Найменше оцінок · менше — «н/а»
+          </span>
           <NumberInput
+            aria-labelledby={`${minId}-label`}
+            size="sm"
             value={rules.minGrades}
             onValueChange={(value) => onChange({ ...rules, minGrades: Math.min(MIN_GRADES_MAX, Math.max(MIN_GRADES_MIN, value ?? MIN_GRADES_MIN)) })}
             min={MIN_GRADES_MIN}
@@ -574,8 +611,9 @@ function RulesForm({ rules, columns, bounds, onChange }: RulesFormProps) {
             step={1}
             className="max-w-32"
           />
-        </Field>
+        </div>
       </div>
+      {problem ? <p className="text-caption text-danger">{problem}</p> : null}
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-1 text-caption text-secondary">Стовпці періоду</legend>
         {inPeriod.length > 0 ? <ul className="flex flex-col gap-2">{inPeriod.map(row)}</ul> : <p className="text-caption text-secondary">У періоді ще немає стовпців.</p>}
