@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { isApiError } from '@/api/errors';
 import { useCreateGradebooks, useJournalHealth, useSyncGradebook, type JournalHealthDto, type JournalHealthScope } from '@/api/journal-health';
@@ -65,7 +66,7 @@ function JournalHealth({ scope }: { scope: JournalHealthScope }) {
         />
       ) : (
         <PageErrorScope queries={[health]}>
-          {health.isPending ? <HealthSkeleton /> : health.data ? <HealthBody dto={health.data} scope={scope} show={show} onShowAll={() => setShow('all')} /> : null}
+          {health.isPending ? <HealthSkeleton /> : health.data ? <HealthBody key={show} dto={health.data} scope={scope} show={show} onShowAll={() => setShow('all')} /> : null}
         </PageErrorScope>
       )}
     </div>
@@ -95,11 +96,21 @@ interface HealthBodyProps {
   onShowAll: () => void;
 }
 
+/**
+ * Скільки журналів малюємо одразу; решта — за «Показати ще». У диспетчера коледжу їх сотні (на стенді 623), і
+ * сторінка з усіма рядками важила б десятки тисяч вузлів і понад 150 000 px висоти.
+ */
+const ROWS_AT_ONCE = 40;
+
 function HealthBody({ dto, scope, show, onShowAll }: HealthBodyProps) {
   const sync = useSyncGradebook();
   const create = useCreateGradebooks();
   const { title, detail } = summary(dto);
   const rows = visibleRows(dto, show);
+  // батько дає `key={show}`, тож перемикач «Потребують уваги / Усі» знову починає з першої порції
+  const [limit, setLimit] = useState(ROWS_AT_ONCE);
+  const shown = rows.slice(0, limit);
+  const more = Math.min(ROWS_AT_ONCE, rows.length - shown.length);
   const busy = sync.isPending ? (sync.variables ?? null) : create.isPending ? 'create' : null;
   const anyBar = dto.rows.some((row) => row.ledger !== null);
 
@@ -156,7 +167,7 @@ function HealthBody({ dto, scope, show, onShowAll }: HealthBodyProps) {
             {show === 'all' ? 'Усі журнали' : 'Журнали, що потребують уваги'}
           </h2>
           <ul className="flex flex-col border-t border-separator">
-            {rows.map((row) => (
+            {shown.map((row) => (
               <HealthRow
                 key={row.gradebookId ?? `${row.group.id}|${row.discipline.id}`}
                 row={row}
@@ -169,6 +180,14 @@ function HealthBody({ dto, scope, show, onShowAll }: HealthBodyProps) {
               />
             ))}
           </ul>
+          {more > 0 ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-5">
+              <Button variant="secondary" size="sm" onClick={() => setLimit((current) => current + ROWS_AT_ONCE)}>
+                {`Показати ще ${more}`}
+              </Button>
+              <span className="text-caption text-muted">{`Показано ${shown.length} з ${rows.length}`}</span>
+            </div>
+          ) : null}
         </section>
       )}
     </div>

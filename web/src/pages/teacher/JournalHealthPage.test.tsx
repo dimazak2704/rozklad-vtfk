@@ -208,4 +208,25 @@ describe('«Стан журналів» диспетчера', () => {
     await waitFor(() => expect(success).toHaveBeenCalledWith('Створено журналів: 1'));
     success.mockRestore();
   });
+
+  it('сотні журналів диспетчера — порціями по 40 з «Показати ще», перемикач починає знову з першої', async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 45 }, (_, i) =>
+      row({ gradebookId: `gb-${i}`, group: { id: `g${i}`, code: `${(i % 4) + 1}КІ${i}`, course: (i % 4) + 1 } }),
+    );
+    server.use(http.get(apiPath('/admin/reports/reconciliation'), () => HttpResponse.json(health([...many, CLEAN]))));
+    renderWithProviders(<AdminJournalHealthPage />, { route: '/admin/journal-health' });
+
+    const rowsShown = () => screen.getAllByRole('list', { name: /^Що виправити: / });
+    await screen.findByRole('button', { name: 'Показати ще 5' }, WAIT);
+    expect(rowsShown()).toHaveLength(40);
+    expect(screen.getByText('Показано 40 з 45')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Показати ще 5' }));
+    expect(rowsShown()).toHaveLength(45);
+    expect(screen.queryByText(/^Показано \d+ з \d+$/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: 'Усі' }));
+    expect(await screen.findByRole('button', { name: 'Показати ще 6' }, WAIT)).toBeInTheDocument();
+    expect(screen.getByText('Показано 40 з 46')).toBeInTheDocument();
+  });
 });
