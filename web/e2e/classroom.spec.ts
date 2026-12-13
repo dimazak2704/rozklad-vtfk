@@ -12,14 +12,14 @@ async function expectNoHorizontalScroll(page: Page): Promise<void> {
   expect(overflow).toBeLessThanOrEqual(0);
 }
 
-test.describe('«Класруми» (I-01, демо-Classroom)', () => {
+test.describe('«Google Classroom» (I-01, демо-Classroom)', () => {
   test.beforeEach(async ({ page }) => {
     await loginWithMockRoles(page, 'TEACHER');
   });
 
   test('викладач створює класи для всіх своїх журналів, повторне створення нічого не додає', async ({ page }) => {
     await page.goto('/me/classroom');
-    await expect(page.getByRole('heading', { level: 1, name: 'Класруми' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('heading', { level: 1, name: 'Google Classroom' })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('classroom-summary')).toHaveText('Класи є в 1 з 3 журналів.');
     await expect(page.getByText(/^Демо-Classroom/)).toBeVisible();
 

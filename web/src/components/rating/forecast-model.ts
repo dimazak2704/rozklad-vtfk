@@ -17,7 +17,7 @@ import {
 } from '@/api/rating';
 import type { GradeScale, Uuid } from '@/api/types';
 import type { StatusKind } from '@/components/ui';
-import { EXCLUSION_LABEL } from './labels';
+import { STUDENT_EXCLUSION_LABEL } from './labels';
 
 // ───────────────────────── Numbers ─────────────────────────
 
@@ -185,10 +185,10 @@ function safeLocalStorage(): Storage | null {
 
 // ───────────────────────── Sentences ─────────────────────────
 
-/** «Не в рейтингу: є «на», є двійка або «нз».» — `null` when admitted. */
+/** «Зараз ви не потрапляєте до рейтингу: у вас є «на».» — `null` when admitted. */
 export function exclusionSentence(exclusions: readonly RatingExclusion[]): string | null {
   if (exclusions.length === 0) return null;
-  return `Зараз ви не потрапляєте до рейтингу: ${exclusions.map((e) => EXCLUSION_LABEL[e]).join(', ')}.`;
+  return `Зараз ви не потрапляєте до рейтингу: ${exclusions.map((e) => STUDENT_EXCLUSION_LABEL[e]).join(', ')}.`;
 }
 
 /** «До цілі 80 бракує 7,6 бала.» / «Ви вище цілі 80 на 2,4 бала.» */
@@ -202,7 +202,7 @@ export function targetSentence(total: number, target: number, decimals = 2): str
 /** What the shortest path says above its steps. */
 export function pathSentence(path: PathDto): string {
   if (path.blockers.length > 0) {
-    return `Оцінками цього не виправити: ${path.blockers.map((e) => EXCLUSION_LABEL[e]).join(', ')}.`;
+    return `Оцінками цього не виправити: ${path.blockers.map((e) => STUDENT_EXCLUSION_LABEL[e]).join(', ')}.`;
   }
   if (path.steps.length === 0) return path.reachable ? 'Ціль досягнута: підтягувати нічого не треба.' : 'Навіть найвищі оцінки не дотягують до цієї цілі.';
   const count = path.steps.length;

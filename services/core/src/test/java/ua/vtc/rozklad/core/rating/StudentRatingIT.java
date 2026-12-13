@@ -289,6 +289,24 @@ class StudentRatingIT {
     }
 
     @Test
+    void aStudentHasAtMostTenClaimsOfASemesterWaitingAtOnce() throws Exception {
+        UUID first = null;
+        for (int i = 0; i < 10; i++) {
+            UUID id = submit(volunteering, "Акція " + i, "2026-10-20");
+            first = first == null ? id : first;
+        }
+        mvc.perform(claim(volunteering, "Одинадцята", "2026-10-20", null).with(meJwt()))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value(ExtraProblems.TOO_MANY_OPEN))
+                .andExpect(jsonPath("$.max").value(10));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM rating_extra_claim", Integer.class)).isEqualTo(10);
+
+        // a decision frees a place
+        approve(first);
+        submit(volunteering, "Одинадцята", "2026-10-20");
+    }
+
+    @Test
     void aStudentOutsideEveryGroupOrWithoutALinkedStudentCannotClaim() throws Exception {
         fixture.leave(me, LocalDate.of(2026, 11, 1));
         mvc.perform(claim(volunteering, "Акція", "2026-10-20", null).with(meJwt()))

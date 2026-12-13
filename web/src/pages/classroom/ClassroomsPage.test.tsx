@@ -35,7 +35,7 @@ function renderPage(route = '/me/classroom') {
 const summary = () => screen.findByTestId('classroom-summary');
 const table = async () => screen.findByRole('table', { name: /^Класи/ });
 
-describe('сторінка «Класруми»', () => {
+describe('сторінка «Google Classroom»', () => {
   it('мої журнали: речення, демо-позначка, таблиця з кодом і станом', async () => {
     renderPage();
     expect(await summary()).toHaveTextContent('Класи є в 1 з 3 журналів.');

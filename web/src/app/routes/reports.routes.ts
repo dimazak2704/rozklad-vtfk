@@ -21,6 +21,7 @@ export const routes: readonly AppRoute[] = [
     page: () => import('@/pages/teacher/AbsenceReportPage'),
     nav: {
       label: 'Звіт про пропуски',
+      tabLabel: 'Пропуски',
       icon: FileSpreadsheet,
       order: 1.8,
       tab: 'more',

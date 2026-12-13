@@ -10,6 +10,7 @@ import {
   gradeText,
   hasTries,
   nudgeGrade,
+  exclusionSentence,
   pathSentence,
   readTarget,
   simulationRequest,
@@ -161,7 +162,16 @@ describe('shortest path sentence', () => {
     expect(pathSentence(path({ steps: [step, step] }))).toBe('Досить підтягнути 2 дисципліни — і буде 80,25.');
     expect(pathSentence(path({ steps: [step], reachable: false, total: 78 }))).toBe('Навіть після цього буде 78,00 — до цілі не вистачить.');
     expect(pathSentence(path({ reachable: false }))).toBe('Навіть найвищі оцінки не дотягують до цієї цілі.');
-    expect(pathSentence(path({ blockers: ['FUNDING'] }))).toMatch(/^Оцінками цього не виправити: /);
+    expect(pathSentence(path({ blockers: ['FUNDING'] }))).toBe('Оцінками цього не виправити: ви навчаєтеся не за бюджетом.');
+  });
+});
+
+describe('exclusion sentence', () => {
+  it('speaks to the student in the second person', () => {
+    expect(exclusionSentence([])).toBeNull();
+    expect(exclusionSentence(['NOT_CERTIFIED', 'MISSING'])).toBe(
+      'Зараз ви не потрапляєте до рейтингу: у вас є «на», не всі ваші оцінки виставлені.',
+    );
   });
 });
 

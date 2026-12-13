@@ -132,7 +132,7 @@ only when a teacher presses «Підключити».
 5. **Core settings.** `CLASSROOM_PROVIDER=teacher` makes core create classes with the teacher's grant;
    `CLASSROOM_PROVIDER=domain` uses a Workspace service account instead (`CLASSROOM_DOMAIN`, `CLASSROOM_SA_KEY_FILE`,
    `CLASSROOM_ADMIN_EMAIL`, set up by the college's Workspace admin); the default `fake` is the «демо-Classroom» of the
-   stand. The admin may override the provider on the «Класруми» settings page.
+   stand. The admin may override the provider on the «Google Classroom» settings page.
 
 Only Google Workspace accounts of the college can own active classes; a personal Gmail is refused with an
 explanation. «Відключити» and «Вийти на інших пристроях» revoke the grant at Google too; classes already created stay.

@@ -46,8 +46,16 @@ describe('підсумок «Стану журналів»', () => {
     expect(summary(dto([healthRow({ issues: [] })])).title).toBe('Журнал у порядку');
     expect(summary(dto([healthRow({ issues: [] }), healthRow({ issues: [] })])).title).toBe(`Усі 2${NBSP}журнали у порядку`);
     const broken = summary(dto([healthRow(), healthRow({ issues: [] })], { emptyPairs: 5, orphanColumns: 1, outOfSync: 1, behindPlan: 1 }));
-    expect(broken.title).toBe(`Потребують уваги 1 з 2${NBSP}журналів`);
+    expect(broken.title).toBe(`Потребує уваги 1 з 2${NBSP}журналів`);
     expect(broken.detail).toBe(`5${NBSP}пар без відмітки, 1${NBSP}стовпець без пари, 1 не збігається з розкладом, 1 відстає від плану.`);
+  });
+
+  it('дієслово узгоджене з числом, великі числа — з розрядами', () => {
+    const rows = [healthRow(), healthRow(), healthRow({ issues: [] })];
+    expect(summary(dto(rows)).title).toBe(`Потребують уваги 2 з 3${NBSP}журналів`);
+    const admin = summary(dto(rows, { rows: 1623, rowsWithIssues: 1021, emptyPairs: 10502 }));
+    expect(admin.title).toBe(`Потребує уваги 1${NBSP}021 з 1${NBSP}623${NBSP}журналів`);
+    expect(admin.detail).toBe(`10${NBSP}502${NBSP}пари без відмітки.`);
   });
 
   it('фільтр «Потребують уваги» лишає рядки з проблемами', () => {

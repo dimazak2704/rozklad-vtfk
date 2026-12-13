@@ -97,11 +97,12 @@ export function studentSummary(home: StudentHomeDto): SummaryPart[] {
     const lead = parts.length === 0;
     if (absences.unexcusedHours === 0) {
       parts.push({
-        text: lead ? 'Пропусків без поважної причини в семестрі немає' : 'пропусків без поважної причини немає',
+        text: lead ? 'Пропусків без поважної причини в семестрі немає' : 'пропусків без поважної причини в семестрі немає',
       });
     } else {
       const hours = `${absences.unexcusedHours}\u00a0год`;
-      const base = `${lead ? 'Без' : 'без'} поважної причини пропущено ${hours}`;
+      // the DTO counts from the semester's first day (from…to): say so in both branches
+      const base = `${lead ? 'За' : 'за'} семестр без поважної причини пропущено ${hours}`;
       if (absences.level === 'NONE') {
         parts.push({ text: base, to: '/s/absences' });
       } else {

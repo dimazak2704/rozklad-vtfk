@@ -18,7 +18,7 @@ function renderPage(route: string) {
   );
 }
 
-describe('«Класруми» адміністратора', () => {
+describe('«Google Classroom» адміністратора', () => {
   it('без групи — підказка обрати групу; з групою — класи групи лише для перегляду', async () => {
     const { unmount } = renderPage('/admin/classroom');
     expect(await screen.findByText('Оберіть групу, щоб побачити класи її журналів.')).toBeInTheDocument();

@@ -167,7 +167,7 @@ function GrantState({ data, live }: { data: ClassroomGrantDto; live: boolean }) 
               {data.demo ? <Badge tone="neutral">демо-Google</Badge> : null}
             </span>
             {data.googleEmail ? <span className="text-primary [overflow-wrap:anywhere]">{data.googleEmail}</span> : null}
-            <span>Класи для ваших журналів створюються одним натисканням на сторінці «Класруми».</span>
+            <span>Класи для ваших журналів створюються одним натисканням на сторінці «Google Classroom».</span>
           </span>
         </p>
       );

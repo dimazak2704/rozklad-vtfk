@@ -35,7 +35,7 @@ export interface ClassroomBoardProps {
 }
 
 /**
- * Тіло «Класрумів»: речення-підсумок, демо-позначка, експорт і надсилання для групи, таблиця (картки на телефоні),
+ * Тіло «Google Classroom»: речення-підсумок, демо-позначка, експорт і надсилання для групи, таблиця (картки на телефоні),
  * діалоги «Привʼязати наявний» і «Відвʼязати». Спільне для кабінету викладача й адмінки.
  */
 export function ClassroomBoard({ overview, journalHref, manage, exportGroup = null, emptyTitle, emptyDescription }: ClassroomBoardProps) {

@@ -178,3 +178,26 @@ export function exportName(result: AskResultDto, options: AskOptions | null, tod
   const code = options?.groups.find((g) => g.id === result.dsl.scope.groupId)?.code ?? '';
   return `Питання ${code} ${today}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
+
+/**
+ * The group the example questions name: the first curated group, else the first group the person teaches. `null`
+ * (an admin without classes) — the examples name no group, so a tap never asks about a group the person cannot read.
+ */
+export function exampleGroup(curated: ReadonlyArray<{ code: string }>, owned: ReadonlyArray<{ role: string; group: { code: string } }> | undefined): string | null {
+  const first = curated[0];
+  if (first) return first.code;
+  const codes = (owned ?? []).filter((row) => row.role === 'OWNER').map((row) => row.group.code);
+  return codes.sort((a, b) => a.localeCompare(b, 'uk'))[0] ?? null;
+}
+
+/** Three tappable example questions (with the group when one is known). */
+export function exampleQuestions(group: string | null): string[] {
+  if (group === null) {
+    return ['хто має більше 20 год пропусків за жовтень', 'середній бал по дисциплінах', 'топ 5 за пропусками без поважної причини минулого тижня'];
+  }
+  return [
+    `хто має більше 20 год пропусків у ${group} за жовтень`,
+    `середній бал ${group} по дисциплінах`,
+    `топ 5 за пропусками без поважної причини в ${group} минулого тижня`,
+  ];
+}

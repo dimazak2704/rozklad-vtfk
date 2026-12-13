@@ -90,7 +90,7 @@ The main audience is students, parents and teachers who just want *the schedule 
                           on phones a card swipes right or left
 /me/ask                   «Питання» (wave 3, A-03; «Ще» 4.7): a question, its reading as chips that can be changed in
                           place, the table and Excel/CSV
-/me/classroom             «Класруми» (wave 3, I-01): gradebooks of the group with their Google Classroom class, code
+/me/classroom             «Google Classroom» (wave 3, I-01): gradebooks of the group with their Google Classroom class, code
                           copy, «Створити відсутні» with a plan first, link an existing class, the curator's list as
                           XLSX/PDF; ADMIN /admin/classroom with the name template and a live example
 /me/journal/:id/print     The gradebook on A4 landscape sheets (25 columns per sheet, names on each), no site chrome

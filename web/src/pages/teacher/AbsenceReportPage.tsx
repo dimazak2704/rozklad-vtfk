@@ -28,7 +28,7 @@ interface GroupOption {
 /**
  * «Пропуски групи за місяць» (D-01): куратор (або адміністратор — будь-яка група) бачить, хто скільки пропустив,
  * поважні й неповажні, за дисциплінами, і завантажує звіт у XLSX, DOCX чи PDF. Група й місяць — у адресі
- * (`?group=…&month=2026-10`), тож посилання можна переслати. Від 768 px — таблиця з колонкою на дисципліну,
+ * (`?group=…&month=2026-10`), тож посилання можна переслати. Від 1024 px — таблиця з колонкою на дисципліну,
  * вужче — список студентів зі смужкою годин (спершу ті, хто пропустив найбільше без причини).
  */
 export default function AbsenceReportPage() {
@@ -196,13 +196,14 @@ const legend = (report: GroupAbsenceReportDto) =>
     .join('; ');
 
 /**
- * ≥ 768: студенти за абеткою, одразу за іменем — разом зі смужкою, далі колонка на дисципліну; широка таблиця
- * прокручується в собі, імʼя лишається на місці.
+ * ≥ 1024: студенти за абеткою, одразу за іменем — разом зі смужкою, далі колонка на дисципліну; широка таблиця
+ * прокручується в собі, імʼя лишається на місці. На 768 дванадцять дисциплін не вміщалися й ховалися за прокруткою,
+ * тому планшет отримує список, як телефон.
  */
 function StudentsTable({ report, max }: { report: GroupAbsenceReportDto; max: number }) {
   const caption = `Пропуски ${report.group.code}: години студентів за дисциплінами`;
   return (
-    <div className="hidden md:block">
+    <div className="hidden lg:block">
       <div role="region" aria-label={caption} tabIndex={0} className="max-w-full overflow-x-auto overscroll-x-contain rounded-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
         <table className="w-full border-collapse text-ui">
           <caption className="sr-only">{caption}</caption>
@@ -211,7 +212,7 @@ function StudentsTable({ report, max }: { report: GroupAbsenceReportDto; max: nu
               <th scope="col" className="sticky start-0 z-10 min-w-48 bg-canvas py-2 pe-4 text-start font-[inherit]">
                 Студент
               </th>
-              <th scope="col" className="min-w-56 py-2 pe-6 text-start font-[inherit]">
+              <th scope="col" className="min-w-40 py-2 pe-6 text-start font-[inherit]">
                 Разом
               </th>
               {report.disciplines.map((d) => (
@@ -235,7 +236,8 @@ function StudentsTable({ report, max }: { report: GroupAbsenceReportDto; max: nu
                   <td className="py-2.5 pe-6">
                     {line.hours.total > 0 ? (
                       <span className="flex flex-col gap-1">
-                        <span className="flex items-baseline justify-between gap-3">
+                        {/* the split goes under the hours: beside them it took ~200 px from the discipline columns */}
+                        <span className="flex flex-col">
                           <span className="figures font-semibold text-primary">{hours(line.hours.total)}</span>
                           <span className="text-caption whitespace-nowrap text-secondary">{splitWords(line.hours)}</span>
                         </span>
@@ -263,7 +265,7 @@ function StudentsTable({ report, max }: { report: GroupAbsenceReportDto; max: nu
                 Разом
               </th>
               <td className="py-3 pe-6">
-                <span className="flex items-baseline justify-between gap-3">
+                <span className="flex flex-col">
                   <span className="figures">{hours(report.totals.hours.total)}</span>
                   <span className="text-caption font-normal whitespace-nowrap text-secondary">{splitWords(report.totals.hours)}</span>
                 </span>
@@ -282,13 +284,13 @@ function StudentsTable({ report, max }: { report: GroupAbsenceReportDto; max: nu
   );
 }
 
-/** < 768: спершу ті, хто пропустив найбільше без причини; студенти без пропусків — одним рядком під списком. */
+/** < 1024: спершу ті, хто пропустив найбільше без причини; студенти без пропусків — одним рядком під списком. */
 function StudentsList({ report, max }: { report: GroupAbsenceReportDto; max: number }) {
   const ordered = byMissed(report.students);
   const missed = ordered.filter((line) => line.hours.total > 0);
   const clean = report.students.filter((line) => line.hours.total === 0);
   return (
-    <div className="md:hidden">
+    <div className="lg:hidden">
       <ul className="flex flex-col" aria-label={`Пропуски ${report.group.code} за студентами`}>
         {missed.map((line) => {
           const note = membershipNote(line);

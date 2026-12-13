@@ -68,7 +68,7 @@ export interface ClassroomDisciplineDto {
   shortName: string;
 }
 
-/** Рядок сторінки «Класруми»: журнал і його клас (або `null`). */
+/** Рядок сторінки «Google Classroom»: журнал і його клас (або `null`). */
 export interface ClassroomRowDto {
   gradebookId: Uuid;
   group: ClassroomGroupDto;

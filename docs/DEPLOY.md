@@ -364,6 +364,9 @@ Set by hand in `infra/deploy/.env`:
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`, `TELEGRAM_BOT_USERNAME` | only with `TELEGRAM_ENABLED=true`: from @BotFather / your chat (section 10) |
 | `ANTHROPIC_API_KEY` | from console.anthropic.com; empty disables AI import |
 | `AUTH_GOOGLE_*` | optional: Google sign-in (`docs/GOOGLE_SIGNIN.md`); empty = password sign-in only |
+| `CLASSROOM_PROVIDER` | Google Classroom (diploma): `fake` (default, demo classes, no Google calls), `teacher` or `domain` |
+| `GOOGLE_CLASSROOM_TOKEN_KEY` | `teacher` provider: `openssl rand -base64 32`; empty = teachers cannot connect Google Classroom. Rotate through `GOOGLE_CLASSROOM_TOKEN_KEY_PREVIOUS` |
+| `CLASSROOM_DOMAIN`, `CLASSROOM_SA_KEY_FILE`, `CLASSROOM_ADMIN_EMAIL` | `domain` provider: the Workspace domain, `/run/secrets/classroom-sa.json` (put the service account key in `infra/deploy/secrets/`, mode 644, and uncomment the `core` volume in `compose.prod.yml`), optionally a Workspace admin who adds curators directly |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | letters to the corporate mailboxes (section 10a), the only push channel of the coursework; empty `MAIL_HOST` = no e-mail |
 | `MAIL_STARTTLS`, `MAIL_SSL`, `MAIL_REPLY_TO`, `MAIL_TRUSTED_DOMAINS` | defaults `true`, `false`, none, `vtc.vn.ua` (section 10a) |
 | `MAIL_RECIPIENT_ALLOWLIST` | empty; for a trial run, your own addresses: only they get letters, the rest FAIL unsent (section 10a) |

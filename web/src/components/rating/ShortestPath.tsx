@@ -48,7 +48,8 @@ export function ShortestPath({ target, totalCap, onTarget, path, onApply }: Shor
           <p className="text-body text-primary text-pretty" aria-live="polite" data-testid="path-sentence">
             {pathSentence(path)}
           </p>
-          {path.steps.length > 0 ? (
+          {/* with a blocker the grades would raise the score but never bring the student into the rating */}
+          {path.blockers.length === 0 && path.steps.length > 0 ? (
             <>
               <ol className="flex flex-col" aria-label="Що підтягнути">
                 {path.steps.map((step) => (

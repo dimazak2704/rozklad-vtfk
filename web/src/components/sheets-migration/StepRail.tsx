@@ -11,7 +11,7 @@ interface StepRailProps {
 
 /**
  * Where the teacher is in the four steps. The steps really are a sequence, so they carry numbers; a passed step is
- * a button back. On phones only the current step keeps its label.
+ * a button back. On phones only the current step shows its label; the others stay in the accessible names.
  */
 export function StepRail({ current, reachable, onStep }: StepRailProps) {
   const currentIndex = current === 'done' ? WIZARD_STEPS.length : WIZARD_STEPS.findIndex((s) => s.step === current);
@@ -33,7 +33,7 @@ export function StepRail({ current, reachable, onStep }: StepRailProps) {
               {passed ? <Check className="size-3.5" /> : index + 1}
             </span>
           );
-          const text = <span className={cn('text-ui', active ? 'font-[650] text-primary' : 'hidden text-secondary sm:inline')}>{label}</span>;
+          const text = <span className={cn('text-ui', active ? 'font-[650] text-primary' : 'sr-only text-secondary sm:not-sr-only')}>{label}</span>;
           return (
             <li key={step} className={cn('flex min-w-0 items-center gap-1 sm:gap-2', active && 'flex-1 sm:flex-none')} aria-current={active ? 'step' : undefined}>
               {canGo ? (

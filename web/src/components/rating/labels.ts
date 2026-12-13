@@ -49,6 +49,15 @@ export const EXCLUSION_LABEL: Record<Exclusion, string> = {
   NO_GRADES: 'немає оцінок, що рахуються',
 };
 
+/** The same reasons said to the student («Зараз ви не потрапляєте до рейтингу: …»). */
+export const STUDENT_EXCLUSION_LABEL: Record<Exclusion, string> = {
+  FUNDING: 'ви навчаєтеся не за бюджетом',
+  NOT_CERTIFIED: 'у вас є «на»',
+  UNSATISFACTORY: 'у вас є двійка або «нз»',
+  MISSING: 'не всі ваші оцінки виставлені',
+  NO_GRADES: 'у вас немає оцінок, що рахуються',
+};
+
 export const ALLOTMENT_LABEL: Record<Allotment, string | null> = {
   SPECIAL: 'Стипендія за особливі успіхи',
   REGULAR: 'Стипендія',

@@ -356,6 +356,18 @@ class ClassroomIT {
     }
 
     @Test
+    void aCourseTheTeacherDoesNotTeachIsNotLinked() throws Exception {
+        // the owner's class exists and courses.get finds it, but Pohosian does not teach it
+        String othersCourse = result(json(create(owner(), stp)), stp).path("link").path("courseId").asString();
+        assertThat(othersCourse).isNotBlank();
+
+        link(pohosian(), vp, othersCourse).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("CLASSROOM_COURSE_NOT_FOUND"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM classroom_link WHERE gradebook_id = ?", Integer.class,
+                vp)).isZero();
+    }
+
+    @Test
     void sendingCodesHasNoCapabilityYet() throws Exception {
         mvc.perform(post(PATH + "/send").with(curator()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"groupId\": \"%s\"}".formatted(group.getId())))

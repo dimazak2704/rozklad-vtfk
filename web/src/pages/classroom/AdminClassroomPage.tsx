@@ -19,7 +19,7 @@ import {
 } from '@/components/ui';
 
 /**
- * «Класруми» адміністратора (I-01): класи журналів обраної групи (лише перегляд і експорт для куратора) і вкладка
+ * «Google Classroom» адміністратора (I-01): класи журналів обраної групи (лише перегляд і експорт для куратора) і вкладка
  * «Налаштування» з шаблоном назви та живим прикладом. Вкладка й група — в адресі (`?tab=settings`, `?group=<id>`).
  */
 export default function AdminClassroomPage() {
@@ -42,7 +42,7 @@ export default function AdminClassroomPage() {
 
   return (
     <div className="flex flex-col gap-8">
-      <PageHeader title="Класруми" size="headline" />
+      <PageHeader title="Google Classroom" size="headline" />
       <Tabs value={tab} onValueChange={(value) => update({ tab: value === 'settings' ? 'settings' : null })}>
         <TabsList aria-label="Розділи класрумів">
           <TabsTrigger value="classes">Класи</TabsTrigger>

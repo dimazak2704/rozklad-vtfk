@@ -33,6 +33,13 @@ public interface RatingExtraClaimRepository extends JpaRepository<RatingExtraCla
     /** Every claim in one status, newest first. */
     List<RatingExtraClaim> findByStatusOrderByCreatedAtDescIdDesc(ClaimStatus status, Limit limit);
 
+    /** How many claims of the student in the semester are in the status (the cap on open claims). */
+    long countByStudentIdAndSemesterIdAndStatus(UUID studentId, UUID semesterId, ClaimStatus status);
+
+    /** Serializes the student's submissions until the end of the transaction, so the cap cannot race. */
+    @Query(value = "select 1 from pg_advisory_xact_lock(hashtextextended(:key, 0))", nativeQuery = true)
+    Integer acquireAdvisoryLock(String key);
+
     /** Points and counts of the student's claims in the semester by status: {@code [status, sum, count]}. */
     @Query("""
             select c.status, sum(c.points), count(c) from RatingExtraClaim c

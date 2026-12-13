@@ -11,7 +11,7 @@ import { Button, PageErrorScope, PageHeader, SegmentedControl, Skeleton } from '
 const OWN = 'own';
 
 /**
- * «Класруми» (I-01): класи Google Classroom біля журналів. Викладач бачить свої журнали й одним натисканням створює
+ * «Google Classroom» (I-01): класи Google Classroom біля журналів. Викладач бачить свої журнали й одним натисканням створює
  * класи для тих, що ще без класу; куратор перемикається на журнали своєї групи (`?group=<id>`), бачить коди всіх
  * дисциплін і вивантажує список для групи. Код — «квиток», що копіюється одним дотиком.
  */
@@ -55,7 +55,8 @@ export default function ClassroomsPage() {
         value={view}
         onValueChange={setView}
         options={[
-          { value: OWN, label: 'Мої журнали' },
+          // own and the curated groups' gradebooks together (ClassroomService.list), hence not «Мої журнали»
+          { value: OWN, label: 'Усі мої' },
           ...curated.map((g) => ({
             value: g.id,
             label: <span className="figures">{`Група ${g.code}`}</span>,
@@ -83,7 +84,7 @@ export default function ClassroomsPage() {
 
   return (
     <div className="flex flex-col gap-8">
-      <PageHeader title="Класруми" size="headline" controls={switcher} primaryAction={createButton} />
+      <PageHeader title="Google Classroom" size="headline" controls={switcher} primaryAction={createButton} />
       <PageErrorScope queries={[overview]}>
         {overview.isPending ? (
           <div className="flex flex-col gap-4" aria-busy="true" aria-label="Завантажуємо класи">

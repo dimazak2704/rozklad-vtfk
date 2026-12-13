@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AskOptions, AskResultDto, AskResultRow, QueryDsl } from '@/api/ask';
-import { cellText, chipsFor, emptyDsl, exportName, exportTable, resultSentence, withGroup, withoutStudent } from './model';
+import { cellText, chipsFor, emptyDsl, exampleGroup, exampleQuestions, exportName, exportTable, resultSentence, withGroup, withoutStudent } from './model';
 
 const OPTIONS: AskOptions = {
   groups: [
@@ -104,5 +104,21 @@ describe('результат', () => {
     });
     expect(exportName(r, OPTIONS, '2026-12-12')).toBe('Питання 4КІ1 2026-12-12');
     expect(exportName(r, null, '2026-12-12')).toBe('Питання 2026-12-12');
+  });
+});
+
+describe('example questions', () => {
+  const row = (code: string, role = 'OWNER') => ({ role, group: { code } });
+
+  it('name the curated group first, then the first group the person teaches', () => {
+    expect(exampleGroup([{ code: '3КІ2' }], [row('1КІ1')])).toBe('3КІ2');
+    expect(exampleGroup([], [row('4КІ3'), row('2КІ1', 'CURATOR'), row('4КІ2')])).toBe('4КІ2');
+    expect(exampleQuestions('4КІ2')[1]).toBe('середній бал 4КІ2 по дисциплінах');
+  });
+
+  it('name no group when the person neither curates nor teaches one', () => {
+    expect(exampleGroup([], undefined)).toBeNull();
+    expect(exampleGroup([], [row('2КІ1', 'SUBSTITUTE')])).toBeNull();
+    expect(exampleQuestions(null).join(' ')).not.toMatch(/КІ/);
   });
 });

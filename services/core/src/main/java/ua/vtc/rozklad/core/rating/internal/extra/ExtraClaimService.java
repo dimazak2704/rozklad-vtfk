@@ -62,6 +62,11 @@ public class ExtraClaimService {
 
     /** The curator's queue shows at most this many claims, newest first. */
     static final int QUEUE_LIMIT = 200;
+    /**
+     * At most this many claims of one student and semester wait for the curator at once: each may carry a 5 MB
+     * file, so an endless stream of claims would grow the database and bury the curator's queue.
+     */
+    static final int OPEN_CLAIMS_MAX = 10;
     /** Who an admin's decision is attributed to (as the curator's views name an admin). */
     static final String ADMIN_ACTOR = "Адміністратор";
 
@@ -102,7 +107,7 @@ public class ExtraClaimService {
      * @param file the evidence bytes; {@code null} or empty without a file
      * @throws ua.vtc.rozklad.core.shared.error.FieldValidationException 400 for the form fields
      * @throws org.springframework.web.ErrorResponseException 422 outside a semester, after the deadline, without a
-     *         group; 413/422 for the file
+     *         group, with {@link #OPEN_CLAIMS_MAX} claims waiting; 413/422 for the file
      */
     @Transactional
     public Saved submit(UUID typeId, String title, LocalDate achievedOn, byte[] file, String fileName) {
@@ -138,6 +143,11 @@ public class ExtraClaimService {
             throw ExtraProblems.noGroup();
         }
         EvidenceSanitizer.Clean clean = hasFile ? EvidenceSanitizer.clean(file, fileName) : null;
+        claims.acquireAdvisoryLock("rating:claims:" + studentId);
+        if (claims.countByStudentIdAndSemesterIdAndStatus(studentId, semester.id(), ClaimStatus.SUBMITTED)
+                >= OPEN_CLAIMS_MAX) {
+            throw ExtraProblems.tooManyOpen(OPEN_CLAIMS_MAX);
+        }
 
         RatingExtraClaim claim = claims.save(new RatingExtraClaim(studentId, groupId, semester.id(), type.getId(),
                 type.getPoints(), cleanTitle, achievedOn));

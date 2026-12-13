@@ -33,6 +33,8 @@ public final class ExtraProblems {
     public static final String OUTSIDE_SEMESTER = "RATING_CLAIM_OUTSIDE_SEMESTER";
     /** 422: the student studies in no group today, so no curator can decide. */
     public static final String NO_GROUP = "RATING_CLAIM_NO_GROUP";
+    /** 422: the student has {@link ExtraClaimService#OPEN_CLAIMS_MAX} claims of the semester waiting already. */
+    public static final String TOO_MANY_OPEN = "RATING_CLAIM_TOO_MANY_OPEN";
     /** 413: the evidence file is larger than 5 MB. */
     public static final String EVIDENCE_TOO_LARGE = "RATING_EVIDENCE_TOO_LARGE";
     /** 422: the evidence is not a JPEG, PNG or PDF, or cannot be read. */
@@ -99,6 +101,14 @@ public final class ExtraProblems {
     public static ErrorResponseException noGroup() {
         return problem(HttpStatus.UNPROCESSABLE_CONTENT, ProblemTypes.BUSINESS_RULE, "Порушено правило", NO_GROUP,
                 "Ви зараз не навчаєтеся в жодній групі, тому заявку нікому розглянути. Зверніться до відділення.");
+    }
+
+    public static ErrorResponseException tooManyOpen(int max) {
+        ErrorResponseException error = problem(HttpStatus.UNPROCESSABLE_CONTENT, ProblemTypes.BUSINESS_RULE,
+                "Порушено правило", TOO_MANY_OPEN, ("За цей семестр на розгляді вже %d ваших заявок. Дочекайтеся "
+                        + "рішення куратора, тоді подайте нову.").formatted(max));
+        error.getBody().setProperty("max", max);
+        return error;
     }
 
     public static ErrorResponseException noSemester() {

@@ -15,13 +15,15 @@ import {
   type QueryDsl,
 } from '@/api/ask';
 import { isApiError } from '@/api/errors';
+import { useGradebooks } from '@/api/gradebook';
 import { curatedGroupsOf, useMe } from '@/api/me';
+import { usePublicMeta } from '@/api/meta';
 import { AiBadge } from '@/components/ai/AiBadge';
 import { Button, EmptyState, ErrorState, Input, PageHeader, ResponsiveTable, Skeleton, notify, type ResponsiveTableColumn } from '@/components/ui';
 import { saveFile } from '@/lib/files';
 import { todayInKyiv } from '@/lib/date';
 import { cn } from '@/lib/cn';
-import { cellText, chipsFor, exportName, exportTable, metricUnit, resultSentence, rowKey } from './model';
+import { cellText, chipsFor, exampleGroup, exampleQuestions, exportName, exportTable, metricUnit, resultSentence, rowKey } from './model';
 import { QueryChip } from './QueryChip';
 import { csvBlob, xlsxBlob } from './table-files';
 
@@ -154,15 +156,14 @@ function QuestionForm({ initial, onAsk, error }: { initial: string; onAsk: (text
   );
 }
 
-/** Без питання: три приклади з першою групою людини — натиск питає одразу. */
+/** Без питання: три приклади з першою групою людини (куратор, далі викладач) — натиск питає одразу. */
 function Examples({ onAsk }: { onAsk: (text: string) => void }) {
   const me = useMe();
-  const group = curatedGroupsOf(me.data)[0]?.code ?? '4КІ1';
-  const examples = [
-    `хто має більше 20 год пропусків у ${group} за жовтень`,
-    `середній бал ${group} по дисциплінах`,
-    `топ 5 за пропусками без поважної причини в ${group} минулого тижня`,
-  ];
+  const curated = curatedGroupsOf(me.data);
+  const semesterId = usePublicMeta().data?.semester?.id ?? null;
+  // the taught groups only when no curated group answers (the list is shared with «Журнал»)
+  const owned = useGradebooks(curated.length === 0 ? semesterId : null);
+  const examples = exampleQuestions(exampleGroup(curated, owned.data));
   return (
     <section aria-labelledby="ask-examples" className="flex max-w-3xl flex-col gap-2">
       <h2 id="ask-examples" className="text-ui text-secondary">

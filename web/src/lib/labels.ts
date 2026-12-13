@@ -213,8 +213,16 @@ export function plural(count: number, forms: readonly [one: string, few: string,
   return forms[2];
 }
 
+const countFormat = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 0 });
+
+/** «10 502» — розряди через нерозривний пробіл, як пишуть українською. */
+export function formatCount(count: number): string {
+  return countFormat.format(count);
+}
+
+/** «1 пара», «10 502 пари». */
 export function countLabel(count: number, forms: readonly [string, string, string]): string {
-  return `${count}\u00a0${plural(count, forms)}`;
+  return `${formatCount(count)}\u00a0${plural(count, forms)}`;
 }
 
 export const PAIR_FORMS = ['пара', 'пари', 'пар'] as const;

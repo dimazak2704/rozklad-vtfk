@@ -1,6 +1,6 @@
 import { CalendarDays } from 'lucide-react';
 import { describe, expect, it } from 'vitest';
-import { navFor, type AppRoute, type NavContext, type NavRoute } from '@/app/routes';
+import { ACTIVE_ROUTES, navFor, type AppRoute, type NavContext, type NavRoute } from '@/app/routes';
 import type { Role } from '@/api/types';
 import { buildTabs, MAX_PRIMARY_TABS, profilePath, type TabLayout } from './tab-model';
 
@@ -38,7 +38,7 @@ describe('нижні вкладки з реєстру', () => {
     const tabs = buildTabs('teacher', navFor('teacher', { roles: ['TEACHER'] }));
     expect(tabs.primary.map((item) => item.label)).toEqual(['Сьогодні', 'Журнал', 'Розклад']);
     expect(tabs.primary.map((item) => item.path)).toEqual(['/me', '/me/journal', '/']);
-    expect(tabs.more.map((item) => item.label)).toEqual(['Відсутності', 'Побажання', 'Сповіщення', 'Табель', 'Стан журналів', 'Класруми', 'Питання', 'Вхідні']);
+    expect(tabs.more.map((item) => item.label)).toEqual(['Відсутності', 'Побажання', 'Сповіщення', 'Табель', 'Стан журналів', 'Google Classroom', 'Питання', 'Вхідні']);
     expect(tabs.hasMore).toBe(true);
   });
 
@@ -96,4 +96,16 @@ describe('profilePath', () => {
     expect(profilePath([staffProfile], ['SERVICE'])).toBeNull();
     expect(profilePath([{ path: '/me/profile', roles: ['ADMIN'] }], ['TEACHER'])).toBeNull();
   });
+});
+
+describe('підписи нижніх вкладок', () => {
+  // ≈ 90 px на 360 px: довша назва обрізається («Звіт про проп…»), тож такій сторінці потрібен `tabLabel`;
+  // 13 літер («Розпорядження») — ще вміщається, широкі «ж», «ш» на межі, тому «Стан журналів» має свій
+  const MAX_TAB_LABEL = 13;
+  it.each(ACTIVE_ROUTES.filter((r) => r.nav?.tab).map((r) => ({ id: r.id, label: r.nav!.tabLabel ?? r.nav!.label })))(
+    '$id: «$label» вміщається на вкладці',
+    ({ label }) => {
+      expect(label.length).toBeLessThanOrEqual(MAX_TAB_LABEL);
+    },
+  );
 });

@@ -254,6 +254,13 @@ public class ClassroomService {
             if (course.state() != CourseState.ACTIVE && course.state() != CourseState.PROVISIONED) {
                 throw ClassroomProblems.courseNotLinkable();
             }
+            // courses.get also answers for a course the actor only studies in or can see in the domain: link only
+            // a course the actor teaches (the picker's list), or its code would go to the group and, with the
+            // domain provider, the admin's rights would add the curator to someone else's course
+            String courseId = course.id();
+            if (gateway.teacherCourses(actor).stream().noneMatch(own -> own.id().equals(courseId))) {
+                throw ClassroomProblems.courseNotFound();
+            }
             curator = coTeacher(gateway, actor, setting, group, teacher, course.id());
         } catch (ClassroomGatewayException e) {
             throw ClassroomProblems.gateway(e, List.of());

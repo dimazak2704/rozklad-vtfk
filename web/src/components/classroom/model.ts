@@ -1,5 +1,5 @@
 /**
- * Чиста логіка сторінки «Класруми» (I-01): речення-підсумок, стани класу словами, шаблон назви з живим прикладом і
+ * Чиста логіка сторінки «Google Classroom» (I-01): речення-підсумок, стани класу словами, шаблон назви з живим прикладом і
  * хід «Створити відсутні» рядок за рядком. Без React, щоб перевіряти юніт-тестами.
  */
 import type { ClassroomCourseState, ClassroomCreateResultDto, ClassroomCuratorState, ClassroomProvider, ClassroomRowDto } from '@/api/classroom';

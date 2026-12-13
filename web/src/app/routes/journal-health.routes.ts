@@ -21,6 +21,7 @@ export const routes: readonly AppRoute[] = [
     page: () => import('@/pages/teacher/JournalHealthPage'),
     nav: {
       label: 'Стан журналів',
+      tabLabel: 'Стан',
       icon: ClipboardCheck,
       order: 4.6,
       tab: 'more',
@@ -38,6 +39,7 @@ export const routes: readonly AppRoute[] = [
     page: () => import('@/pages/teacher/JournalHealthPage').then((module) => ({ default: module.AdminJournalHealthPage })),
     nav: {
       label: 'Стан журналів',
+      tabLabel: 'Стан',
       icon: ClipboardCheck,
       section: 'Щодня',
       order: 3.6,

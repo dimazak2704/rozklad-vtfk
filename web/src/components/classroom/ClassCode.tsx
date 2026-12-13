@@ -44,7 +44,7 @@ export function ClassCode({ code, subject, size = 'md', className }: ClassCodePr
   const head = code.slice(0, 3);
   const tail = code.slice(3);
   return (
-    <span className={cn('inline-flex items-center gap-2', className)}>
+    <span className={cn('inline-flex items-center gap-2 whitespace-nowrap', className)}>
       <Tooltip content={copied ? 'Скопійовано' : 'Скопіювати код'}>
         <button
           type="button"
@@ -58,7 +58,7 @@ export function ClassCode({ code, subject, size = 'md', className }: ClassCodePr
             copied && 'border-[var(--text-color-add)]',
           )}
         >
-          <span className={cn('figures font-semibold tracking-[0.06em]', size === 'lg' ? 'text-[1.375rem] leading-7' : 'text-[1.0625rem] leading-6')}>
+          <span className={cn('figures font-semibold tracking-[0.06em] whitespace-nowrap', size === 'lg' ? 'text-[1.375rem] leading-7' : 'text-[1.0625rem] leading-6')}>
             {head}
             <span aria-hidden="true" className="mx-[0.18em] inline-block w-[0.2em]" />
             {tail}

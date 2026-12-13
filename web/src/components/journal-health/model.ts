@@ -11,7 +11,7 @@ import type {
   JournalHealthScope,
 } from '@/api/journal-health';
 import { formatShortWeekdayDate } from '@/lib/date';
-import { countLabel } from '@/lib/labels';
+import { countLabel, formatCount, plural } from '@/lib/labels';
 
 const JOURNAL_FORMS = ['журнал', 'журнали', 'журналів'] as const;
 const JOURNAL_FORMS_GEN = ['журналу', 'журналів', 'журналів'] as const;
@@ -19,6 +19,7 @@ const COLUMN_FORMS = ['стовпець', 'стовпці', 'стовпців'] 
 const EMPTY_PAIR_FORMS = ['пара без відмітки', 'пари без відмітки', 'пар без відмітки'] as const;
 const ENTRY_FORMS = ['запис', 'записи', 'записів'] as const;
 const LAG_FORMS = ['пара без теми', 'пари без теми', 'пар без теми'] as const;
+const NEED_FORMS = ['Потребує', 'Потребують', 'Потребують'] as const;
 
 /** Підсумок угорі: одне речення й пояснення (DESIGN §2.4 «Say it in a sentence»). */
 export function summary(dto: JournalHealthDto): { title: string; detail: string | null } {
@@ -33,11 +34,11 @@ export function summary(dto: JournalHealthDto): { title: string; detail: string 
   const parts: string[] = [];
   if (totals.emptyPairs > 0) parts.push(countLabel(totals.emptyPairs, EMPTY_PAIR_FORMS));
   if (totals.orphanColumns > 0) parts.push(`${countLabel(totals.orphanColumns, COLUMN_FORMS)} без пари`);
-  if (totals.outOfSync > 0) parts.push(`${totals.outOfSync} не збігається з розкладом`);
+  if (totals.outOfSync > 0) parts.push(`${formatCount(totals.outOfSync)} не збігається з розкладом`);
   if (totals.topicLagPairs > 0) parts.push(countLabel(totals.topicLagPairs, LAG_FORMS));
-  if (totals.behindPlan > 0) parts.push(`${totals.behindPlan} відстає від плану`);
+  if (totals.behindPlan > 0) parts.push(`${formatCount(totals.behindPlan)} відстає від плану`);
   return {
-    title: `Потребують уваги ${totals.rowsWithIssues} з ${countLabel(totals.rows, JOURNAL_FORMS_GEN)}`,
+    title: `${plural(totals.rowsWithIssues, NEED_FORMS)} уваги ${formatCount(totals.rowsWithIssues)} з ${countLabel(totals.rows, JOURNAL_FORMS_GEN)}`,
     detail: parts.length > 0 ? `${capitalize(parts.join(', '))}.` : null,
   };
 }

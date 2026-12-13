@@ -226,6 +226,22 @@ class ProductionSecrets(unittest.TestCase):
         self.assertTrue(self.env("auth").get("AUTH_ISSUER", "").startswith("https://"))
         self.assertNotIn("AUTH_PRODUCTION", render(DEV)["services"]["auth"].get("environment") or {})
 
+    def test_google_classroom_settings_reach_auth_and_core(self):
+        # the production file lists every variable: a value set only in deploy/.env must still reach the container
+        services = render(PROD, PROD_ENV, GOOGLE_CLASSROOM_TOKEN_KEY="probe-key",
+                          GOOGLE_CLASSROOM_TOKEN_KEY_PREVIOUS="probe-old", CLASSROOM_PROVIDER="domain",
+                          CLASSROOM_DOMAIN="college.test", CLASSROOM_SA_KEY_FILE="/run/secrets/classroom-sa.json",
+                          CLASSROOM_ADMIN_EMAIL="admin@college.test")["services"]
+        auth = services["auth"].get("environment") or {}
+        core = services["core"].get("environment") or {}
+        self.assertEqual("probe-key", auth.get("GOOGLE_CLASSROOM_TOKEN_KEY"))
+        self.assertEqual("probe-old", auth.get("GOOGLE_CLASSROOM_TOKEN_KEY_PREVIOUS"))
+        self.assertEqual(("domain", "college.test", "/run/secrets/classroom-sa.json", "admin@college.test"),
+                         tuple(core.get(k) for k in ("CLASSROOM_PROVIDER", "CLASSROOM_DOMAIN",
+                                                     "CLASSROOM_SA_KEY_FILE", "CLASSROOM_ADMIN_EMAIL")))
+        self.assertEqual("fake", self.env("core").get("CLASSROOM_PROVIDER"))
+        self.assertNotIn("GOOGLE_CLASSROOM_TOKEN_KEY", self.env("core"))
+
     def test_edge_containers_hold_no_secrets(self):
         for name in ("caddy", "web"):
             self.assertNotIn("change-me", (self.env(name) or {}).values(), name)

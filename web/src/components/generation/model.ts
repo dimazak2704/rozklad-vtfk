@@ -11,7 +11,7 @@ import type {
   TimetableVersionDto,
   Uuid,
 } from '@/api/types';
-import { countLabel, plural } from '@/lib/labels';
+import { countLabel, formatCount, plural } from '@/lib/labels';
 import { withFixedRules } from './priorities';
 
 export type ScopeMode = 'all' | 'courses' | 'groups';
@@ -393,7 +393,7 @@ export function outcomeDraftSentence(outcome: GenerationOutcomeDto | null | unde
   if (kept + added === 0) return null;
   const parts = [
     // без базової (fromScratch) групи поза вибором стоять, як в опублікованій, а нові пари — уся чернетка вибору
-    kept > 0 ? `${kept} — ${hasBase ? 'закріплені чи поза вибором, стоять, як у базовій' : 'поза вибором, стоять, як в опублікованій'}` : null,
+    kept > 0 ? `${formatCount(kept)} — ${hasBase ? 'закріплені чи поза вибором, стоять, як у базовій' : 'поза вибором, стоять, як в опублікованій'}` : null,
     added > 0 ? `${countLabel(added, NEW_PAIR_FORMS)} з навантаження${hasBase ? ` — у базовій ${added === 1 ? 'її' : 'їх'} не було` : ''}` : null,
   ].filter(Boolean);
   return `Ще ${countLabel(kept + added, PAIR_FORMS)} чернетки: ${parts.join('; ')}.`;

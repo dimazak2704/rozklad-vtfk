@@ -73,7 +73,7 @@ describe('підсумок куратора', () => {
 describe('підсумок студента', () => {
   it('пари з часом і поріг пропусків червоним з переходом на «Пропуски»', () => {
     const parts = studentSummary(student());
-    expect(summaryText(parts)).toBe('Сьогодні 2\u00a0пари, з 08:30 до 12:00, без поважної причини пропущено 22\u00a0год — це понад поріг 20\u00a0год.');
+    expect(summaryText(parts)).toBe('Сьогодні 2\u00a0пари, з 08:30 до 12:00, за семестр без поважної причини пропущено 22\u00a0год — це понад поріг 20\u00a0год.');
     expect(parts.at(-1)).toMatchObject({ to: '/s/absences', tone: 'danger' });
   });
 
@@ -81,9 +81,12 @@ describe('підсумок студента', () => {
     const critical = student({ absences: { ...student().absences!, unexcusedHours: 44, level: 'CRITICAL' } });
     expect(summaryText(studentSummary(critical))).toContain('понад поріг 40\u00a0год');
     const calm = studentSummary(student({ absences: { ...student().absences!, unexcusedHours: 6, level: 'NONE' } }));
-    expect(calm.at(-1)).toEqual({ text: 'без поважної причини пропущено 6\u00a0год', to: '/s/absences' });
+    expect(calm.at(-1)).toEqual({ text: 'за семестр без поважної причини пропущено 6\u00a0год', to: '/s/absences' });
     expect(summaryText(studentSummary(student({ studyDay: false, pairs: 0, absences: { ...student().absences!, unexcusedHours: 0, level: 'NONE' } })))).toBe(
       'Пропусків без поважної причини в семестрі немає.',
+    );
+    expect(summaryText(studentSummary(student({ studyDay: false, pairs: 0, absences: { ...student().absences!, unexcusedHours: 2, level: 'NONE' } })))).toBe(
+      'За семестр без поважної причини пропущено 2\u00a0год.',
     );
     expect(studentSummary(student({ pairs: 0, absences: null }))).toEqual([]);
   });

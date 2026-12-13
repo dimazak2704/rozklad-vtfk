@@ -78,7 +78,7 @@ describe('«Стан журналів» викладача', () => {
     server.use(http.get(apiPath('/me/reports/reconciliation'), () => HttpResponse.json(health([row(), CLEAN]))));
     renderWithProviders(<JournalHealthPage />, { route: '/me/journal/health' });
 
-    expect(await screen.findByRole('heading', { name: /Потребують уваги 1 з 2.журналів/ }, WAIT)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Потребує уваги 1 з 2.журналів/ }, WAIT)).toBeInTheDocument();
     expect(screen.getByText(/^5.пар без відмітки\.$/)).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /План 64.год, проведено 34, з них без відмітки 10, за розкладом ще 30\./ })).toBeInTheDocument();
     // типово — лише журнали з проблемами
