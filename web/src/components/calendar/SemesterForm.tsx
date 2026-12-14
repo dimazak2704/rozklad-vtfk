@@ -151,7 +151,7 @@ export function SemesterFormDialog({ semester, open, onOpenChange, onSaved }: Se
             <Controller
               control={form.control}
               name="weeksCount"
-              render={({ field }) => <NumberInput value={field.value} onValueChange={field.onChange} min={1} max={53} />}
+              render={({ field }) => <NumberInput value={field.value} onValueChange={field.onChange} min={1} max={53} emptyValue={spanWeeks} />}
             />
           </Field>
         </div>
