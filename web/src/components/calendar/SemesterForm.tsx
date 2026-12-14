@@ -125,10 +125,10 @@ export function SemesterFormDialog({ semester, open, onOpenChange, onSaved }: Se
               />
             )}
           />
-          <Field label="Навчальний рік" error={errors.academicYear?.message} hint={derivedYear ? `Порожньо — ${derivedYear}` : 'Наприклад, 2026/2027'}>
+          <Field label="Навчальний рік" error={errors.academicYear?.message}>
             <Input {...form.register('academicYear')} placeholder={derivedYear || '2026/2027'} autoComplete="off" inputMode="numeric" />
           </Field>
-          <Field label="Назва" error={errors.name?.message} hint="Порожньо — складемо автоматично">
+          <Field label="Назва" error={errors.name?.message}>
             <Input {...form.register('name')} placeholder={year ? `${ROMAN[number]} семестр ${year}` : 'I семестр 2026/2027'} autoComplete="off" />
           </Field>
         </div>
