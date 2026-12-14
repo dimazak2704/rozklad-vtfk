@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { useBellProfiles, useSaveSemester, type CalendarSemester } from '@/api/calendar';
 import { applyServerErrors, blankToNull } from '@/components/catalog/forms';
 import { FormAlert, FormDialog } from '@/components/catalog/FormParts';
-import { Field, Input, NumberInput, RadioGroup, SegmentedControl, Select, notify } from '@/components/ui';
+import { Field, Input, RadioGroup, SegmentedControl, Select, notify } from '@/components/ui';
 import { DateInput } from './DateInput';
 import { diffDays, isIsoDate, startOfWeek } from '@/lib/date';
 
@@ -17,7 +17,6 @@ const semesterSchema = z
     startsOn: z.string().refine(isIsoDate, 'Вкажіть дату початку'),
     endsOn: z.string().refine(isIsoDate, 'Вкажіть дату кінця'),
     firstWeekParity: z.enum(['NUMERATOR', 'DENOMINATOR']),
-    weeksCount: z.number().int('Ціле число').min(1, 'Від 1').max(53, 'До 53').nullable(),
     bellProfileId: z.string().nullable(),
   })
   .refine((v) => !isIsoDate(v.startsOn) || !isIsoDate(v.endsOn) || v.endsOn > v.startsOn, {
@@ -26,7 +25,7 @@ const semesterSchema = z
   });
 
 type SemesterValues = z.infer<typeof semesterSchema>;
-const FIELDS = ['number', 'academicYear', 'name', 'startsOn', 'endsOn', 'firstWeekParity', 'weeksCount', 'bellProfileId'] as const;
+const FIELDS = ['number', 'academicYear', 'name', 'startsOn', 'endsOn', 'firstWeekParity', 'bellProfileId'] as const;
 const DEFAULT_PROFILE = 'default';
 const ROMAN = { '1': 'I', '2': 'II' } as const;
 
@@ -52,7 +51,6 @@ export function SemesterFormDialog({ semester, open, onOpenChange, onSaved }: Se
       startsOn: semester?.startsOn ?? '',
       endsOn: semester?.endsOn ?? '',
       firstWeekParity: semester?.firstWeekParity ?? 'NUMERATOR',
-      weeksCount: semester?.weeksCount ?? null,
       bellProfileId: semester?.bellProfileId ?? null,
     },
   });
@@ -76,7 +74,8 @@ export function SemesterFormDialog({ semester, open, onOpenChange, onSaved }: Se
           startsOn: values.startsOn,
           endsOn: values.endsOn,
           firstWeekParity: values.firstWeekParity,
-          weeksCount: values.weeksCount,
+          // навчальні тижні рахуються з дат і графіка, ручне число більше не задаємо
+          weeksCount: null,
           bellProfileId: values.bellProfileId,
           version: semester?.version,
         },
@@ -132,7 +131,7 @@ export function SemesterFormDialog({ semester, open, onOpenChange, onSaved }: Se
             <Input {...form.register('name')} placeholder={year ? `${ROMAN[number]} семестр ${year}` : 'I семестр 2026/2027'} autoComplete="off" />
           </Field>
         </div>
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Перший день" required error={errors.startsOn?.message}>
             <Controller
               control={form.control}
@@ -145,13 +144,6 @@ export function SemesterFormDialog({ semester, open, onOpenChange, onSaved }: Se
               control={form.control}
               name="endsOn"
               render={({ field }) => <DateInput value={field.value} onChange={field.onChange} onBlur={field.onBlur} name={field.name} />}
-            />
-          </Field>
-          <Field label="Навчальних тижнів" error={errors.weeksCount?.message} hint="Порожньо — за датами">
-            <Controller
-              control={form.control}
-              name="weeksCount"
-              render={({ field }) => <NumberInput value={field.value} onValueChange={field.onChange} min={1} max={53} emptyValue={spanWeeks} />}
             />
           </Field>
         </div>
