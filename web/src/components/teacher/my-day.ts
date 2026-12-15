@@ -1,5 +1,6 @@
 /** Мій день як речення: що я веду і коли наступна пара. Чиста логіка без React — для тестів. */
-import type { AbsenceDto, BellSlotDto, ChangeDto, DayDto, IsoDate, LessonView } from '@/api/types';
+import type { AbsenceDto, BellSlotDto, ChangeDto, DayDto, IsoDate, LessonView, Uuid } from '@/api/types';
+import { changeSideOf, changeSideRoom } from '@/lib/change-sides';
 import type { ProvisionalState } from '@/lib/schedule';
 import {
   addDays,
@@ -13,6 +14,7 @@ import {
 } from '@/lib/date';
 import { WEEKDAY_ACCUSATIVE } from '@/lib/labels';
 import { roomLabel } from '@/lib/schedule';
+import { changeJoinNote, changeRoom, changeSubgroup } from './change-text';
 
 /** «СТП, 4КІ2, ауд. 304» — що саме веде викладач. */
 export function lessonPhrase(lesson: Pick<LessonView, 'discipline' | 'group' | 'room'>): string {
@@ -155,20 +157,23 @@ export function assignmentPairs(assignments: readonly ChangeDto[]): number[] {
 }
 
 /** «заміна: СТП, 4КІ1, ауд. 14» — пара із заміни так само, як власна пара в реченні «зараз». */
-export function assignmentPhrase(change: ChangeDto): string {
-  return `заміна: ${changeParts(change)}`;
+export function assignmentPhrase(change: ChangeDto, teacherId?: Uuid | null): string {
+  return `заміна: ${changeParts(change, teacherId)}`;
 }
 
 /** «СТП, 4КІ1, ауд. 14» — що саме вестиму за заміною: нова дисципліна й аудиторія, а якщо їх не міняли — давні. */
-function changeParts(change: ChangeDto): string {
+function changeParts(change: ChangeDto, teacherId?: Uuid | null): string {
   const discipline = (change.new.discipline ?? change.original.discipline)?.shortName;
-  const room = roomLabel((change.new.room ?? change.original.room)?.name);
-  return [discipline, change.group.code, room].filter(Boolean).join(', ');
+  const subgroup = changeSubgroup(change, teacherId);
+  const join = changeJoinNote(change);
+  const group =
+    change.secondSubgroup && subgroup > 0 ? `${change.group.code} (${subgroup}\u00a0п/г)` : join ? `${change.group.code} (${join})` : change.group.code;
+  return [discipline, group, changeRoom(change, teacherId)].filter(Boolean).join(', ');
 }
 
 /** «запит на заміну: СТП, 4КІ2 — чекає вашої відповіді» — пара з запиту, коли «зараз» саме про неї. */
-export function requestPhrase(change: ChangeDto): string {
-  return `запит на заміну: ${changeParts(change)}\u00a0— чекає вашої відповіді`;
+export function requestPhrase(change: ChangeDto, teacherId?: Uuid | null): string {
+  return `запит на заміну: ${changeParts(change, teacherId)}\u00a0— чекає вашої відповіді`;
 }
 
 /** «Ще чекає вашої відповіді запит на заміну — 3 пара: СТП, 4КІ2.» — запит на пізнішу пару сьогодні. */
@@ -219,8 +224,10 @@ function assignedKind(change: ChangeDto): LessonView['kind'] {
  * «Заміна», закреслене «замість кого», група й аудиторія. BLOCK — одне заняття на кілька пар, решта — по одному на пару.
  * Час — з дзвінків дня; без них — null (клітинка покаже пару без часу).
  */
-export function assignmentLessons(change: ChangeDto, bells?: readonly BellSlotDto[]): LessonView[] {
+export function assignmentLessons(change: ChangeDto, bells?: readonly BellSlotDto[], teacherId?: Uuid | null): LessonView[] {
   const discipline = change.new.discipline ?? change.original.discipline;
+  // пара всієї групи, поділена на підгрупи: у моєму розкладі — лише моя підгрупа з моєю аудиторією
+  const mine = changeSideOf(change, teacherId);
   if (!discipline) return [];
   const block = change.kind === 'BLOCK';
   const pairs = block ? [change.pairFrom] : assignmentPairs([change]);
@@ -232,10 +239,10 @@ export function assignmentLessons(change: ChangeDto, bells?: readonly BellSlotDt
       startsAt: bells?.find((slot) => slot.pair === pair)?.startsAt ?? null,
       endsAt: bells?.find((slot) => slot.pair === last)?.endsAt ?? null,
       discipline,
-      teacher: change.new.teacher,
-      room: change.new.room ?? change.original.room,
+      teacher: mine.parties.teacher,
+      room: changeSideRoom(change, mine),
       group: change.group,
-      subgroup: change.subgroup,
+      subgroup: change.secondSubgroup ? mine.subgroup : change.subgroup,
       kind: assignedKind(change),
       online: false,
       original: { discipline: change.original.discipline, teacher: change.original.teacher, room: change.original.room, pair: null },
@@ -255,16 +262,19 @@ export function withAssignments<T extends { days: DayDto[] }>(
   schedule: T,
   changes: readonly ChangeDto[],
   bellsByDate: ReadonlyMap<IsoDate, readonly BellSlotDto[]> = new Map(),
+  teacherId: Uuid | null = null,
 ): T {
   let touched = false;
   const days = schedule.days.map((day) => {
     const known = new Set(day.lessons.map((lesson) => lesson.changeId).filter(Boolean));
-    const extra = confirmedAssignments(changes, day.date)
-      .filter((change) => !known.has(change.id))
-      .flatMap((change) => assignmentLessons(change, bellsByDate.get(day.date)));
+    const assigned = confirmedAssignments(changes, day.date).filter((change) => !known.has(change.id));
+    const extra = assigned.flatMap((change) => assignmentLessons(change, bellsByDate.get(day.date), teacherId));
     if (extra.length === 0) return day;
     touched = true;
-    return { ...day, lessons: [...day.lessons, ...extra].sort((a, b) => a.pair - b.pair || a.subgroup - b.subgroup) };
+    // обʼєднання підгруп, де пару всієї групи веду я, викладач іншої підгрупи: моєї пари підгрупи вже не буде
+    const joined = new Set(assigned.map((change) => change.joinLessonId).filter(Boolean));
+    const own = day.lessons.filter((lesson) => !joined.has(lesson.id));
+    return { ...day, lessons: [...own, ...extra].sort((a, b) => a.pair - b.pair || a.subgroup - b.subgroup) };
   });
   return touched ? { ...schedule, days } : schedule;
 }

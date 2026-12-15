@@ -28,6 +28,19 @@ const gridName = (teacher: Parameters<typeof formatTeacherName>[0]) => formatTea
 const substituted = monday.lessons[1]!;
 
 describe('LessonCell', () => {
+  it('пара вичитаної дисципліни («Вичит.») — «Вичитано» тоном скасування, а не «Пари не буде»', () => {
+    const finished = { ...monday.lessons[0]!, kind: 'CANCELLED' as const, reasonText: 'Вичит.', changeId: 'c-finished' };
+    renderWithProviders(<LessonCell lesson={finished} />);
+    const cell = screen.getByRole('button', { name: /пара/ });
+    expect(within(cell).getByText('Вичитано')).toBeInTheDocument();
+    expect(within(cell).queryByText('Пари не буде')).not.toBeInTheDocument();
+    expect(cell).toHaveAccessibleName(/Вичитано, пари не буде\.$/);
+    cleanup();
+    // звичайне скасування — як і було
+    renderWithProviders(<LessonCell lesson={{ ...finished, reasonText: 'Відп.' }} />);
+    expect(screen.getByText('Пари не буде')).toBeInTheDocument();
+  });
+
   it('показує заміну поверх розкладу: новий предмет, бейдж і закреслений оригінал', () => {
     renderWithProviders(<LessonCell lesson={substituted} />);
     const cell = screen.getByRole('button', { name: /2 пара/ });

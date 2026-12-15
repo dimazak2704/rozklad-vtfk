@@ -11,11 +11,10 @@ import { useNow } from '@/hooks/useNow';
 import { cn } from '@/lib/cn';
 import { formatDayMonth, formatInstantTime } from '@/lib/date';
 import { ChangeTimeline } from '../ChangeTimeline';
-import { reasonWords } from '../format';
+import { newSideText, originalSideText, reasonWords } from '../format';
 import { lessonIsOver, noticeAnswer, pendingInfo, type LessonState } from '../model';
 import { StateText } from '../StateBadge';
 import { ReasonPicker } from './ReasonPicker';
-import type { TeacherLabel } from '../teacher-label';
 import { useTeacherLabel } from '../useTeacherLabel';
 
 /**
@@ -99,11 +98,6 @@ function useRequestDelivery(teacherId: string | undefined, enabled: boolean): Re
 
 /** Де чекаємо відповіді: канал називаємо лише тоді, коли знаємо його напевно. */
 const CHANNEL: Record<RequestDelivery, string> = { sent: ' в Telegram', cabinet: ' в кабінеті', noTelegram: '', botOff: '', unknown: '' };
-
-/** «СТП · Кренцін М. Д.» — сторона зміни без висячих розділювачів. */
-function side(part: ChangeDto['original'], name: TeacherLabel): string {
-  return [part.discipline?.shortName, part.teacher ? name(part.teacher) : null].filter(Boolean).join(' · ') || '—';
-}
 
 const WORD: Record<LessonState, string> = {
   uncovered: 'Потрібне рішення',
@@ -219,16 +213,16 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
 
       {change.kind !== 'CANCEL' ? (
         <p className="flex flex-wrap items-baseline gap-x-2 text-cell">
-          <s className="text-muted decoration-[var(--fill-muted)]">{side(change.original, name)}</s>
+          <s className="text-muted decoration-[var(--fill-muted)]">{originalSideText(change, name)}</s>
           <span aria-hidden="true" className="text-muted">
             →
           </span>
           <span className="sr-only">замінено на</span>
-          <span className="font-[650] text-primary">{side(change.new, name)}</span>
+          <span className="font-[650] text-primary">{newSideText(change, name)}</span>
         </p>
       ) : (
         <p className="text-cell">
-          <s className="text-muted decoration-[var(--fill-cancel)]">{side(change.original, name)}</s>{' '}
+          <s className="text-muted decoration-[var(--fill-cancel)]">{originalSideText(change, name)}</s>{' '}
           <span className="font-[650] text-cancel">— пари не буде</span>
         </p>
       )}

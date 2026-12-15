@@ -40,7 +40,8 @@ import ua.vtc.rozklad.core.timetable.Lesson;
 import ua.vtc.rozklad.core.timetable.LessonRepository;
 
 /**
- * Applies the confirmed changes of a published order to the dated lessons (DOMAIN §7). All
+ * Applies the confirmed changes of a published order to the dated lessons (DOMAIN §7). A finished
+ * discipline («Вичит.») also cancels its later lessons of the semester ({@link FinishedDisciplineLessons}). All
  * effects are planned first, then every replaced lesson is cancelled and only then the new lessons
  * are checked and inserted, so two changes may hand pairs over to each other within one slot.
  * Slot conflicts and absent substitutes are re-checked in code ({@code conflicts[]}) and slots once
@@ -60,11 +61,12 @@ class ChangeApplier implements ChangePublication {
     private final AbsentSubstitutes absentSubstitutes;
     private final SubstitutionCalendar calendar;
     private final ReplacedLessons replacedLessons;
+    private final FinishedDisciplineLessons finishedDisciplines;
 
     ChangeApplier(ChangeRepository changes, LessonRepository lessons, ChangeEffectPlanner planner,
                   DatedSlotChecker checker, ChangeWorkflow workflow, ChangeNotifications notifications,
                   CatalogLookup catalog, AbsentSubstitutes absentSubstitutes, SubstitutionCalendar calendar,
-                  ReplacedLessons replacedLessons) {
+                  ReplacedLessons replacedLessons, FinishedDisciplineLessons finishedDisciplines) {
         this.changes = changes;
         this.lessons = lessons;
         this.planner = planner;
@@ -75,6 +77,7 @@ class ChangeApplier implements ChangePublication {
         this.absentSubstitutes = absentSubstitutes;
         this.calendar = calendar;
         this.replacedLessons = replacedLessons;
+        this.finishedDisciplines = finishedDisciplines;
     }
 
     @Override
@@ -100,14 +103,25 @@ class ChangeApplier implements ChangePublication {
                 .sorted(Comparator.comparing(GroupDay::groupId).thenComparing(GroupDay::date))
                 .forEach(groupDay -> lessons.lockGroupDay(groupDay.groupId(), groupDay.date()));
 
-        List<Planned> plans = toApply.stream().map(change -> new Planned(change, planner.plan(change))).toList();
+        Set<UUID> finishedLater = new HashSet<>();
+        List<Planned> plans = toApply.stream().map(change -> {
+            ChangeEffect effect = planner.plan(change);
+            return new Planned(change, effect, laterLessons(change, effect, finishedLater));
+        }).toList();
         Set<UUID> teacherIds = new HashSet<>();
+        Set<LocalDate> dates = new HashSet<>();
         for (Planned plan : plans) {
             for (Lesson lesson : plan.effect().cancelled()) {
                 if (lesson.isScheduled()) {
                     lesson.cancel();
                 }
                 teacherIds.add(lesson.getTeacherId());
+            }
+            // «Вичит.» знімає й наступні пари дисципліни до кінця семестру
+            for (Lesson lesson : plan.later()) {
+                lesson.cancel();
+                teacherIds.add(lesson.getTeacherId());
+                dates.add(lesson.getDate());
             }
         }
         List<PlannedLesson> created = plans.stream().flatMap(plan -> plan.effect().created().stream()).toList();
@@ -121,10 +135,13 @@ class ChangeApplier implements ChangePublication {
             throw ConflictException.schedule(conflicts);
         }
         insertLessons(plans);
-        // блок не має одного оригіналу: скасовані ним заняття записуємо окремо
+        // блок не має одного оригіналу, а «Вичит.» скасовує й пізніші пари: ці заняття записуємо окремо
         plans.stream().filter(plan -> plan.change().getKind() == ChangeKind.BLOCK)
                 .forEach(plan -> replacedLessons.record(plan.change().getId(),
                         plan.effect().cancelled().stream().map(Lesson::getId).toList()));
+        plans.stream().filter(plan -> !plan.later().isEmpty())
+                .forEach(plan -> replacedLessons.record(plan.change().getId(),
+                        plan.later().stream().map(Lesson::getId).toList()));
         try {
             lessons.checkSlotConstraintsNow();
         } catch (DataIntegrityViolationException clash) {
@@ -136,17 +153,28 @@ class ChangeApplier implements ChangePublication {
             change.setOrderId(orderId);
             workflow.moveTo(change, ChangeStatus.APPLIED, actor, "Застосовано опублікованим розпорядженням");
             teacherIds.add(change.getOrigTeacherId());
-            teacherIds.add(change.getNewTeacherId());
+            // обидва викладачі пари, поділеної на підгрупи, отримують розпорядження й оновлений розклад
+            teacherIds.addAll(change.assignedTeacherIds());
         }
         created.forEach(lesson -> teacherIds.add(lesson.teacherId()));
         changes.flush();
         notifications.pushUpdates(toApply);
 
         teacherIds.remove(null);
+        toApply.forEach(change -> dates.add(change.getDate()));
         return new AppliedChanges(toApply.stream().map(Change::getId).toList(),
                 toApply.stream().map(Change::getGroupId).collect(Collectors.toSet()),
-                teacherIds,
-                toApply.stream().map(Change::getDate).collect(Collectors.toSet()));
+                teacherIds, dates);
+    }
+
+    /**
+     * The later lessons a finished discipline takes off the rest of the semester (DOMAIN §7, «Вичит.»); its
+     * original is the one lesson its effect cancels. Other kinds decide about their own date only.
+     */
+    private List<Lesson> laterLessons(Change change, ChangeEffect effect, Set<UUID> taken) {
+        return change.getKind() == ChangeKind.DISCIPLINE_FINISHED
+                ? finishedDisciplines.laterLessons(effect.cancelled().getFirst(), taken)
+                : List.of();
     }
 
     /**
@@ -225,7 +253,8 @@ class ChangeApplier implements ChangePublication {
         lessons.saveAll(inserted);
     }
 
-    private record Planned(Change change, ChangeEffect effect) {
+    /** {@code later}: lessons after the change's date it cancels too (a finished discipline only). */
+    private record Planned(Change change, ChangeEffect effect, List<Lesson> later) {
     }
 
     private record GroupDay(UUID groupId, LocalDate date) {

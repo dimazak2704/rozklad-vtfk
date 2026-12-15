@@ -8,6 +8,7 @@ import { notify } from '@/components/ui';
 import { useElementRegistry } from '@/hooks/useElementRegistry';
 import { useNow } from '@/hooks/useNow';
 import { now as clockNow } from '@/lib/clock';
+import { changeHasTeacher } from '@/lib/change-sides';
 import { formatDayMonth, relativeDayLabel, todayInKyiv } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
 import { awaitingAnswer, changePassed, isUnansweredNotice, mostUrgent, REPLY_UNDO_MS } from './change-text';
@@ -141,7 +142,8 @@ export function SubstitutionRequests({ teacherId }: { teacherId: Uuid }) {
   const [fresh, setFresh] = useState<ReadonlySet<Uuid>>(new Set());
 
   useServerEvent('change.updated', (change) => {
-    if (change.new.teacher?.id !== teacherId) return;
+    // пару, поділену на підгрупи, ведуть двоє: запит — кожному з них
+    if (!changeHasTeacher(change, teacherId)) return;
     const request = change.status === 'PENDING_CONFIRMATION';
     const notice = isUnansweredNotice(change, todayInKyiv()) && change.history.length === 1;
     if (!request && !notice) return;
@@ -184,6 +186,7 @@ export function SubstitutionRequests({ teacherId }: { teacherId: Uuid }) {
               <li key={change.id} id={`change-${change.id}`} ref={cards.register(change.id)} className="scroll-mt-(--sticky-top)">
                 <SubstitutionCard
                   change={change}
+                  teacherId={teacherId}
                   primary={change.id === urgent}
                   fresh={fresh.has(change.id) || change.id === linked}
                   onConfirm={() => answer(change, 'CONFIRM')}

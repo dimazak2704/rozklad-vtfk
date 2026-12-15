@@ -5,7 +5,7 @@ import { useGridNames } from '@/components/schedule/grid-names';
 import { GridNamesProvider } from '@/components/schedule/GridNames';
 import { now as clockNow } from '@/lib/clock';
 import { formatDateRange, formatInstant, parseIsoDate } from '@/lib/date';
-import { capitalize, PARITY_LABEL, weekdayName } from '@/lib/labels';
+import { capitalize, isFinishedLesson, PARITY_LABEL, weekdayName } from '@/lib/labels';
 import { lessonCounterpart, lessonsByPair, pairRange, roomLabel, rowTimes, type Perspective } from '@/lib/schedule';
 import { loadedQrCode, loadQrCode, type QrCodeProps } from '../qr-code';
 import { changeSummary } from '../schedule/schedule-utils';
@@ -58,6 +58,7 @@ function PrintQr(props: QrCodeProps) {
 
 function PrintedLesson({ lesson, perspective }: { lesson: LessonView; perspective: Perspective }) {
   const cancelled = lesson.kind === 'CANCELLED';
+  const finished = isFinishedLesson(lesson);
   const changed = lesson.kind !== 'REGULAR';
   const names = useGridNames();
   const counterpart = lessonCounterpart(lesson, perspective, names);
@@ -73,8 +74,8 @@ function PrintedLesson({ lesson, perspective }: { lesson: LessonView; perspectiv
       </span>
       {changed ? (
         <span className="text-meta font-semibold">
-          {cancelled ? 'ПАРИ НЕ БУДЕ' : `ЗМІНА: ${changeSummary(lesson, names)}`}
-          {lesson.reasonText ? ` (${lesson.reasonText})` : ''}
+          {cancelled ? (finished ? 'ВИЧИТАНО' : 'ПАРИ НЕ БУДЕ') : `ЗМІНА: ${changeSummary(lesson, names)}`}
+          {lesson.reasonText && !finished ? ` (${lesson.reasonText})` : ''}
         </span>
       ) : null}
     </div>

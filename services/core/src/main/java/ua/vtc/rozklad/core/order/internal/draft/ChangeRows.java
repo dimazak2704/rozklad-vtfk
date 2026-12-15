@@ -29,7 +29,8 @@ import ua.vtc.rozklad.core.timetable.LessonRepository;
 /**
  * Resolves the texts of confirmed changes for the order: disciplines by short name («СТП»),
  * teachers by display name («Кренцін», «Крисак Л.»), rooms by name; finds the pair a swapped
- * lesson leaves and the pairs that stay «За розкладом» around a block.
+ * lesson leaves and the pairs that stay «За розкладом» around a block. A pair joined from both subgroups prints
+ * both subgroups on its left side («Ін.мова | Крисак Л./Харченко О.»).
  */
 @Component
 public class ChangeRows {
@@ -56,22 +57,41 @@ public class ChangeRows {
         }
         Map<UUID, StudentGroup> groupsById = byId(groups.findAllById(ids(changes.stream().map(Change::getGroupId))),
                 StudentGroup::getId);
-        Map<UUID, Teacher> teachersById = byId(teachers.findAllById(ids(changes.stream()
-                .flatMap(change -> Stream.of(change.getOrigTeacherId(), change.getNewTeacherId())))), Teacher::getId);
-        Map<UUID, Discipline> disciplinesById = byId(disciplines.findAllById(ids(changes.stream()
-                .flatMap(change -> Stream.of(change.getOrigDisciplineId(), change.getNewDisciplineId())))),
-                Discipline::getId);
-        Map<UUID, Lesson> swapped = byId(lessons.findAllById(ids(changes.stream().map(Change::getSwapLessonId))),
-                Lesson::getId);
+        // the second lesson of a swap, merge or join; for a join also its original (which subgroup prints first)
+        Map<UUID, Lesson> swapped = byId(lessons.findAllById(ids(changes.stream()
+                .flatMap(change -> Stream.of(change.getSwapLessonId(),
+                        change.joinsSubgroups() ? change.getOriginalLessonId() : null)))), Lesson::getId);
+        Map<UUID, Teacher> teachersById = byId(teachers.findAllById(ids(Stream.concat(changes.stream()
+                .flatMap(change -> Stream.of(change.getOrigTeacherId(), change.getNewTeacherId(),
+                        change.getSecondTeacherId())), swapped.values().stream().map(Lesson::getTeacherId)))),
+                Teacher::getId);
+        Map<UUID, Discipline> disciplinesById = byId(disciplines.findAllById(ids(Stream.concat(changes.stream()
+                .flatMap(change -> Stream.of(change.getOrigDisciplineId(), change.getNewDisciplineId())),
+                swapped.values().stream().map(Lesson::getDisciplineId)))), Discipline::getId);
         Map<UUID, Room> roomsById = byId(rooms.findAllById(ids(Stream.concat(changes.stream()
-                        .flatMap(change -> Stream.of(change.getOrigRoomId(), change.getNewRoomId())),
+                        .flatMap(change -> Stream.of(change.getOrigRoomId(), change.getNewRoomId(),
+                                change.getSecondRoomId())),
                 swapped.values().stream().map(Lesson::getRoomId)))), Room::getId);
 
         List<ChangeRow> rows = new ArrayList<>(changes.size());
         for (Change change : changes) {
             StudentGroup group = Objects.requireNonNull(groupsById.get(change.getGroupId()), "group");
-            Lesson moved = change.getSwapLessonId() == null ? null : swapped.get(change.getSwapLessonId());
+            Lesson moved = change.getSwapLessonId() == null || change.joinsSubgroups() ? null
+                    : swapped.get(change.getSwapLessonId());
             UUID roomId = roomOf(change, moved);
+            String fromDiscipline = shortName(disciplinesById.get(change.getOrigDisciplineId()));
+            String fromTeacher = displayName(teachersById.get(change.getOrigTeacherId()));
+            Lesson joined = change.joinsSubgroups() ? swapped.get(change.getJoinLessonId()) : null;
+            if (joined != null) {
+                // обидві підгрупи на одному рядку, як у наказі: «Ін.мова | Крисак Л./Харченко О.»
+                Lesson original = swapped.get(change.getOriginalLessonId());
+                boolean joinedFirst = original != null && joined.getSubgroupNumber() < original.getSubgroupNumber();
+                String joinedDiscipline = shortName(disciplinesById.get(joined.getDisciplineId()));
+                String joinedTeacher = displayName(teachersById.get(joined.getTeacherId()));
+                fromDiscipline = joinedFirst ? joinedText(joinedDiscipline, fromDiscipline)
+                        : joinedText(fromDiscipline, joinedDiscipline);
+                fromTeacher = joinedFirst ? joinedText(joinedTeacher, fromTeacher) : joinedText(fromTeacher, joinedTeacher);
+            }
             rows.add(new ChangeRow(
                     change.getId(),
                     change.getKind(),
@@ -80,16 +100,45 @@ public class ChangeRows {
                     change.getSubgroupNumber(),
                     change.getPairFrom(),
                     change.getPairTo(),
-                    shortName(disciplinesById.get(change.getOrigDisciplineId())),
-                    displayName(teachersById.get(change.getOrigTeacherId())),
+                    fromDiscipline,
+                    fromTeacher,
                     change.printedReason(),
                     shortName(disciplinesById.get(change.getNewDisciplineId())),
-                    displayName(teachersById.get(change.getNewTeacherId())),
-                    roomId == null ? null : roomsById.get(roomId).getName(),
+                    bySubgroup(change, displayName(teachersById.get(change.getNewTeacherId())),
+                            displayName(teachersById.get(change.getSecondTeacherId()))),
+                    bySubgroup(change, roomId == null ? null : roomsById.get(roomId).getName(),
+                            change.getSecondRoomId() == null ? null : roomsById.get(change.getSecondRoomId()).getName()),
                     moved == null ? null : moved.getPairNumber(),
                     change.getKind() == ChangeKind.BLOCK ? pairsAsScheduled(change, changes) : List.of()));
         }
         return rows;
+    }
+
+    /**
+     * A pair split into subgroups prints both on one row, as the college does: «Гарболінська/Прокопчук»,
+     * «11/12» (a subgroup without a room leaves its side empty: «11/»; one room for both prints once, like merged
+     * subgroup rows). Other changes print the first value.
+     */
+    static String bySubgroup(Change change, String first, String second) {
+        if (!change.splitsSubgroups()) {
+            return first;
+        }
+        if (first == null && second == null) {
+            return null;
+        }
+        if (Objects.equals(first, second)) {
+            return first;
+        }
+        return (first == null ? "" : first) + "/" + (second == null ? "" : second);
+    }
+
+    /**
+     * Values of both subgroups of a pair joined into one whole-group pair: «Ін.мова» when they are the same,
+     * «Крисак Л./Харченко О.» otherwise (a missing side is left out).
+     */
+    static String joinedText(String first, String second) {
+        List<String> values = Stream.of(first, second).filter(Objects::nonNull).distinct().toList();
+        return values.isEmpty() ? null : String.join("/", values);
     }
 
     /** Room of the resulting lesson: none for a cancel, the partner's room for merged subgroups. */

@@ -140,8 +140,8 @@ export function MyNow({ teacherId, today, days: published, bells }: MyNowProps) 
   const focusPair = status.kind === 'in-pair' ? status.current.pair : status.next.pair;
   const focus = [
     ...lessons.filter((lesson) => lesson.pair === focusPair).map(lessonPhrase),
-    ...assignments.filter((c) => c.pairFrom <= focusPair && focusPair <= c.pairTo).map(assignmentPhrase),
-    ...requests.filter((c) => c.pairFrom <= focusPair && focusPair <= c.pairTo).map(requestPhrase),
+    ...assignments.filter((c) => c.pairFrom <= focusPair && focusPair <= c.pairTo).map((c) => assignmentPhrase(c, teacherId)),
+    ...requests.filter((c) => c.pairFrom <= focusPair && focusPair <= c.pairTo).map((c) => requestPhrase(c, teacherId)),
   ];
   // запит на пару після тієї, про яку речення: відлік уже веде до неї, тож кажемо, що це за пара
   const laterRequest = requests.find((c) => c.pairFrom > focusPair);
