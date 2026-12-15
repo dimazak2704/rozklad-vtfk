@@ -1,11 +1,13 @@
 package ua.vtc.rozklad.core.order;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import jakarta.persistence.EntityManager;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -402,7 +404,8 @@ class OrderPublicationIT {
         assertThat(published.number()).isEqualTo(35);
         assertThat(published.title()).isEqualTo("РОЗПОРЯДЖЕННЯ №35");
         assertThat(published.revision()).isEqualTo(2);
-        assertThat(published.publishedAt()).isEqualTo(main.publishedAt());
+        // PostgreSQL rounds to microseconds, the clock on Linux gives nanoseconds
+        assertThat(published.publishedAt()).isCloseTo(main.publishedAt(), within(1, ChronoUnit.MICROS));
         assertThat(published.publishedBy()).isEqualTo("admin");
         assertThat(published.correctedBy()).isEqualTo("dispatcher");
         assertThat(published.correctedAt()).isAfterOrEqualTo(main.publishedAt());
