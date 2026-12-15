@@ -295,6 +295,47 @@ class AccessServiceIT {
     }
 
     @Test
+    void aDispatcherIsGrantedAndMayAlsoTeach() {
+        AccessDto granted = tx(() -> access.grant(new GrantRequest("dispatcher@vtc.vn.ua", "Диспетчерська",
+                Set.of("DISPATCHER"), null), "admin"));
+
+        assertThat(granted.roles()).containsExactly("DISPATCHER");
+        assertThat(granted.teacher()).isNull();
+        assertThat(access.list(null, "DISPATCHER", null)).extracting(AccessDto::id).containsExactly(granted.id());
+
+        // одна людина — і диспетчер, і викладач: панель диспетчера плюс власний кабінет
+        AccessDto teaching = tx(() -> access.update(granted.id(),
+                new UpdateRequest(Set.of("DISPATCHER", "TEACHER"), null, teacher), "admin"));
+        assertThat(teaching.roles()).containsExactly("DISPATCHER", "TEACHER");
+        assertThat(teaching.teacher().id()).isEqualTo(teacher);
+        assertThat(teacherRepository.findById(teacher).orElseThrow().getAccountId()).isEqualTo(granted.id());
+    }
+
+    @Test
+    void aDispatcherWithoutTheTeacherRoleCannotBeLinkedToATeacher() {
+        assertThatThrownBy(() -> tx(() -> access.grant(new GrantRequest("d@vtc.vn.ua", "Д", Set.of("DISPATCHER"),
+                teacher), "admin"))).isInstanceOf(BusinessRuleException.class)
+                .extracting("code").isEqualTo("TEACHER_ROLE_REQUIRED");
+        AccessDto granted = tx(() -> access.grant(new GrantRequest("dispatcher@vtc.vn.ua", "Диспетчерська",
+                Set.of("DISPATCHER"), null), "admin"));
+        assertThatThrownBy(() -> tx(() -> access.update(granted.id(),
+                new UpdateRequest(Set.of("DISPATCHER"), null, teacher), "admin")))
+                .isInstanceOf(BusinessRuleException.class).extracting("code").isEqualTo("TEACHER_ROLE_REQUIRED");
+        assertThat(teacherRepository.findById(teacher).orElseThrow().getAccountId()).isNull();
+    }
+
+    @Test
+    void theLastAdminCannotBeTurnedIntoADispatcher() {
+        // диспетчер, що може увійти, не рахується адміністратором
+        UUID dispatcher = auth.existingUser("dyspetcher", PASSWORD, true);
+        auth.grantRole(dispatcher, "DISPATCHER");
+
+        assertConflict(() -> tx(() -> access.update(admin.id(), new UpdateRequest(Set.of("DISPATCHER"), null, null),
+                "admin")), "LAST_ADMIN");
+        assertThat(auth.user(admin.id()).orElseThrow().roles()).containsExactly("ADMIN");
+    }
+
+    @Test
     void anUnreachableSignInServiceIs503() {
         auth.goDown();
 

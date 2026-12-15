@@ -12,6 +12,10 @@ import ua.vtc.rozklad.contracts.OrderStatus;
  * Full snapshot of an order (розпорядження): all fields of core's {@code OrderDto} plus the data
  * notification needs for distribution. Also the request body of
  * {@code POST /api/documents/orders/render}. Nullable: number (drafts), parentId (main orders).
+ *
+ * <p>Additive (corrections): {@code revision} is 1 for the first publication and grows each time the order is
+ * corrected under the same number ({@code null} from an older producer means 1); {@code correction} is set only on
+ * a corrected order and names the rows that differ from the previous version, so receivers tell only those.
  */
 public record OrderPayload(
         UUID id,
@@ -30,7 +34,19 @@ public record OrderPayload(
         String signatoryName,
         String semesterName,
         List<AffectedGroup> affectedGroups,
-        List<AffectedTeacher> affectedTeachers) {
+        List<AffectedTeacher> affectedTeachers,
+        Integer revision,
+        Correction correction) {
+
+    /** The payload of a first publication (revision 1, no correction): the shape before corrections existed. */
+    public OrderPayload(UUID id, Integer number, LocalDate date, OrderKind kind, UUID parentId, OrderStatus status,
+                        String title, String weekdayLabel, String parityLabel, List<Item> items,
+                        List<Item> roomChanges, List<String> notes, String signatoryPosition, String signatoryName,
+                        String semesterName, List<AffectedGroup> affectedGroups,
+                        List<AffectedTeacher> affectedTeachers) {
+        this(id, number, date, kind, parentId, status, title, weekdayLabel, parityLabel, items, roomChanges, notes,
+                signatoryPosition, signatoryName, semesterName, affectedGroups, affectedTeachers, null, null);
+    }
 
     public OrderPayload {
         Objects.requireNonNull(id, "id");
@@ -60,6 +76,24 @@ public record OrderPayload(
 
         public Item {
             Objects.requireNonNull(rowType, "rowType");
+        }
+    }
+
+    /** {@code true} when this is a re-publication of a corrected order (revision 2 or later). */
+    public boolean corrected() {
+        return correction != null;
+    }
+
+    /**
+     * What a correction changed against the previous version: {@code added} are rows of this version that were not
+     * in the previous one (new or changed rows, as printed now), {@code removed} are rows of the previous version
+     * that are gone or were changed (as printed before). A changed row is in both lists.
+     */
+    public record Correction(List<Item> added, List<Item> removed) {
+
+        public Correction {
+            added = EventLists.copy(added);
+            removed = EventLists.copy(removed);
         }
     }
 

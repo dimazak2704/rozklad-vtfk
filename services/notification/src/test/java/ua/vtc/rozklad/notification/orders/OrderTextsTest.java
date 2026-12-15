@@ -24,6 +24,48 @@ class OrderTextsTest {
     }
 
     @Test
+    void groupMessageOfACorrectionShowsOnlyWhatChanged() {
+        String text = OrderTexts.correctionForGroup(Order35.corrected(), "4КІ1",
+                OrderRows.correctedForGroup(Order35.corrected(), "4КІ1"));
+        assertThat(text).isEqualTo("""
+                ✏️ <b>4КІ1</b> · Виправлено розпорядження №35
+                Зміни на понеділок, 19 жовтня · знаменник
+
+                🔁 <b>2 пара</b>: <b>НДКС · Непийвода</b>, ауд. 12
+                      замість <s>СТП · Кренцін</s> · взаємна заміна
+
+                🚪 <b>3 пара</b>: аудиторія <b>12</b>
+
+                🚫 Більше не діє: <s>🔁 2 пара: НДКС · Непийвода, ауд. 6 замість СТП · Кренцін · взаємна заміна</s>
+
+                <i>Виправлене розпорядження повністю — на зображенні.</i>""");
+    }
+
+    @Test
+    void teacherHearsOnlyHisRowsOfACorrection() {
+        OrderRows.Corrected rows = OrderRows.correctedForTeacher(Order35.corrected(), "Непийвода");
+
+        assertThat(OrderTexts.correctionForTeacher(Order35.corrected(), rows))
+                .startsWith("✏️ <b>Ваші зміни у виправленому розпорядженні №35</b>\nНа понеділок, 19 жовтня · знаменник")
+                .contains("<b>4КІ1, 2 пара</b>: <b>НДКС · Непийвода</b>, ауд. 12")
+                .doesNotContain("3 пара");
+        assertThat(OrderTexts.correctedPlain(rows)).containsExactly(
+                "🔁 4КІ1, 2 пара: НДКС · Непийвода, ауд. 12 замість СТП · Кренцін · взаємна заміна",
+                "Більше не діє: 🔁 4КІ1, 2 пара: НДКС · Непийвода, ауд. 6 замість СТП · Кренцін · взаємна заміна");
+        assertThat(OrderRows.correctedForTeacher(Order35.payload(), "Непийвода").isEmpty())
+                .as("a first publication is not a correction").isTrue();
+    }
+
+    @Test
+    void adminSummaryOfACorrectionCountsTheChangedRows() {
+        assertThat(OrderTexts.adminSummary(Order35.corrected(), 1, 2, List.of(), true, false, ""))
+                .startsWith("📄 <b>Опубліковано виправлене розпорядження №35</b>")
+                .contains("Виправлено рядків: нових чи змінених 2, вилучених 1");
+        assertThat(OrderTexts.pictureCaption(Order35.corrected()))
+                .isEqualTo("Розпорядження №35 (виправлене) на 19.10.2026");
+    }
+
+    @Test
     void everyRowTypeHasItsOwnWording() {
         assertThat(OrderTexts.describe(Order35.row("1ТК1", "1-4", OrderRowType.BLOCK, "ЗУ", "Ємельяненко", null,
                 null, null, "204", null), false)).isEqualTo("📌 <b>1–4 пари</b>: <b>ЗУ · Ємельяненко</b>, ауд. 204");

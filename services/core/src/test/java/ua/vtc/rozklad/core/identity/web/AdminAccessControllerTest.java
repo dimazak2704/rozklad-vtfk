@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -17,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,8 +26,10 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.AccessDto;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.AccessStatus;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.GoogleDto;
@@ -37,7 +41,10 @@ import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
 import ua.vtc.rozklad.core.support.TestJwts;
 import ua.vtc.rozklad.core.support.WebSliceTestConfiguration;
 
-/** {@code /api/admin/access}: ADMIN only, validation, the 409 codes and the one-time password link. */
+/**
+ * {@code /api/admin/access}: ADMIN changes, DISPATCHER only reads; validation, the 409 codes and the one-time
+ * password link.
+ */
 @WebMvcTest(AdminAccessController.class)
 @Import(WebSliceTestConfiguration.class)
 class AdminAccessControllerTest {
@@ -47,6 +54,8 @@ class AdminAccessControllerTest {
             "Кренцін Микола Дмитрович", List.of("TEACHER"), AccessStatus.ACTIVE, false, new GoogleDto(false), false,
             null, new TeacherDto(UUID.fromString("01a1b8ff-0000-7000-8000-000000000001"), "Кренцін М.Д.",
             "Кренцін Микола Дмитрович"));
+
+    private static final UUID DISPATCHER_ID = UUID.fromString("a0000000-0000-4000-8000-000000000021");
 
     @Autowired
     private MockMvc mockMvc;
@@ -81,6 +90,33 @@ class AdminAccessControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(header().string("Location", org.hamcrest.Matchers.endsWith(ACCOUNT.toString())))
                 .andExpect(jsonPath("$.id").value(ACCOUNT.toString()));
+    }
+
+    @Test
+    void anAdminGrantsTheDispatcherRole() throws Exception {
+        AccessDto dispatcher = new AccessDto(ACCOUNT, null, "dispatcher@vtc.vn.ua", "Диспетчерська",
+                List.of("DISPATCHER"), AccessStatus.ACTIVE, false, new GoogleDto(false), false, null, null);
+        given(access.grant(any(), eq("admin"))).willReturn(dispatcher);
+
+        mockMvc.perform(post("/api/admin/access").with(TestJwts.admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"dispatcher@vtc.vn.ua","displayName":"Диспетчерська","roles":["DISPATCHER"]}"""))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.roles[0]").value("DISPATCHER"));
+        verify(access).grant(argThat(request -> request.roles().equals(Set.of("DISPATCHER"))), eq("admin"));
+    }
+
+    @Test
+    void anUnknownRoleIs400() throws Exception {
+        mockMvc.perform(post("/api/admin/access").with(TestJwts.admin()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"a@vtc.vn.ua\",\"displayName\":\"А\",\"roles\":[\"SUPERADMIN\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].message").value("Невідома роль"));
+        mockMvc.perform(patch("/api/admin/access/{id}", ACCOUNT).with(TestJwts.admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"roles\":[\"SUPERADMIN\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].message").value("Невідома роль"));
+        verifyNoInteractions(access);
     }
 
     @Test
@@ -163,6 +199,44 @@ class AdminAccessControllerTest {
                 .andExpect(status().isOk());
         verify(access).update(eq(ACCOUNT), argThat(request -> "krentsin@vtc.vn.ua".equals(request.email())
                 && request.roles() == null), eq("admin"));
+    }
+
+    @Test
+    void aDispatcherReadsTheAccessListButChangesNothing() throws Exception {
+        given(access.list(null, null, null)).willReturn(List.of(GRANTED));
+
+        mockMvc.perform(get("/api/admin/access").with(dispatcher()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].email").value("krentsin@vtc.vn.ua"));
+
+        forbidden(post("/api/admin/access").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"a@vtc.vn.ua\",\"displayName\":\"А\",\"roles\":[\"DISPATCHER\"]}"));
+        forbidden(patch("/api/admin/access/{id}", ACCOUNT).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"roles\":[\"TEACHER\"]}"));
+        forbidden(post("/api/admin/access/{id}/revoke", ACCOUNT));
+        forbidden(post("/api/admin/access/{id}/restore", ACCOUNT));
+        forbidden(delete("/api/admin/access/{id}/google", ACCOUNT));
+        forbidden(post("/api/admin/access/{id}/password-link", ACCOUNT));
+        verify(access).list(null, null, null);
+        verifyNoMoreInteractions(access);
+    }
+
+    @Test
+    void aDispatcherCannotMakeHimselfAnAdmin() throws Exception {
+        forbidden(patch("/api/admin/access/{id}", DISPATCHER_ID).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"roles\":[\"ADMIN\"]}"));
+        verifyNoInteractions(access);
+    }
+
+    private void forbidden(MockHttpServletRequestBuilder request) throws Exception {
+        mockMvc.perform(request.with(dispatcher()))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.title").value("Доступ заборонено"));
+    }
+
+    private static JwtRequestPostProcessor dispatcher() {
+        return TestJwts.user(DISPATCHER_ID, "dispatcher", "DISPATCHER");
     }
 
     @Test

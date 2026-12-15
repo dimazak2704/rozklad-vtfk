@@ -6,6 +6,7 @@ import { EmailStatusLine } from '@/components/notifications/EmailStatusLine';
 import { EMAIL_LOG_PARAMS } from '@/components/notifications/labels';
 import { MailServerCard } from '@/components/notifications/MailServerCard';
 import { PageHeader, Panel, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
+import { useCurrentUser } from '@/auth/useCurrentUser';
 
 type Section = 'mine' | 'log';
 
@@ -13,9 +14,12 @@ type Section = 'mine' | 'log';
  * Сповіщення на пошту для диспетчера: під заголовком — чи йдуть листи; «Мої листи» — перемикачі
  * (диспетчерські й, якщо обліковий запис повʼязаний з викладачем, про мої заміни) з поштовим сервером
  * і останніми листами праворуч; «Журнал листів» — усі листи з фільтрами в адресі.
+ * Диспетчер змінює тут лише свої листи (як і адміністратор); журнал і поштовий сервер — лише для читання для обох.
  */
 export default function NotificationsPage() {
   const status = useEmailStatus();
+  // адресу змінюють у «Доступах», а там змінює лише адміністратор
+  const { canManageSystem } = useCurrentUser();
   const [params, setParams] = useSearchParams();
   const section: Section = params.get('tab') === 'log' ? 'log' : 'mine';
 
@@ -53,7 +57,7 @@ export default function NotificationsPage() {
                 audiences={['ADMIN', 'TEACHER']}
                 addressHint={
                   <>
-                    Адресу змінюють у{' '}
+                    {canManageSystem ? 'Адресу змінюють у' : 'Адресу змінює адміністратор у'}{' '}
                     <Link to="/admin/access" className="font-[650] text-accent underline-offset-2 hover-fine:underline">
                       «Доступах»
                     </Link>

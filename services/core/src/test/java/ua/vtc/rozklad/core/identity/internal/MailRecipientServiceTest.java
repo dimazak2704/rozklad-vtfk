@@ -20,7 +20,10 @@ import ua.vtc.rozklad.core.catalog.TeacherRepository;
 import ua.vtc.rozklad.core.identity.internal.MailRecipientService.MailRecipientDto;
 import ua.vtc.rozklad.core.shared.security.Roles;
 
-/** Who an e-mail reaches: the teacher's account, an account, every admin; facts from auth, no filtering. */
+/**
+ * Who an e-mail reaches: the teacher's account, an account, every holder of an office role; facts from auth, no
+ * filtering.
+ */
 class MailRecipientServiceTest {
 
     private final TeacherRepository teachers = mock(TeacherRepository.class);
@@ -95,7 +98,7 @@ class MailRecipientServiceTest {
         given(teachers.findAllByAccountIdIn(anyCollection())).willReturn(List.of(teacher));
         identity.revoke(dispatcher);
 
-        List<MailRecipientDto> admins = service.admins();
+        List<MailRecipientDto> admins = service.withRole(Roles.ADMIN);
 
         assertThat(admins).extracting(MailRecipientDto::accountId)
                 .containsExactlyInAnyOrder(dispatcher, spare, teachingAdmin)
@@ -113,12 +116,32 @@ class MailRecipientServiceTest {
     }
 
     @Test
+    void withRoleDispatcherPicksOnlyDispatchers() {
+        UUID admin = identity.usableAdmin("spare");
+        UUID dispatcher = identity.grantedByEmail("dispatcher@vtc.vn.ua", Set.of(Roles.DISPATCHER));
+        UUID teachingDispatcher = identity.grantedByEmail("teaching.dispatcher@vtc.vn.ua",
+                Set.of(Roles.DISPATCHER, Roles.TEACHER));
+        identity.revoke(dispatcher);
+
+        List<MailRecipientDto> dispatchers = service.withRole(Roles.DISPATCHER);
+
+        assertThat(dispatchers).extracting(MailRecipientDto::accountId)
+                .containsExactlyInAnyOrder(dispatcher, teachingDispatcher)
+                .doesNotContain(admin, krentsinAccount);
+        // відкликаного диспетчера теж повертаємо: фільтрує notification
+        assertThat(dispatchers).filteredOn(d -> d.accountId().equals(dispatcher)).singleElement()
+                .satisfies(d -> assertThat(d.revoked()).isTrue());
+        assertThat(service.withRole(Roles.ADMIN)).extracting(MailRecipientDto::accountId)
+                .doesNotContain(dispatcher, teachingDispatcher);
+    }
+
+    @Test
     void authDownIs503() {
         identity.goDown();
 
         assertThatThrownBy(() -> service.forTeacher(krentsin.getId()))
                 .isInstanceOfSatisfying(ErrorResponseException.class,
                         problem -> assertThat(problem.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
-        assertThatThrownBy(service::admins).isInstanceOf(ErrorResponseException.class);
+        assertThatThrownBy(() -> service.withRole(Roles.ADMIN)).isInstanceOf(ErrorResponseException.class);
     }
 }

@@ -100,6 +100,11 @@ public class TeacherService {
     @Transactional
     public void delete(UUID id) {
         Teacher teacher = find(id);
+        if (teacher.getAccountId() != null) {
+            // прив'язку до облікового запису змінює лише адміністратор у «Доступах», не видаленням з довідника
+            throw new ConflictException(("Викладач «%s» має обліковий запис. Спершу відв'яжіть його в «Доступах» "
+                    + "або позначте викладача неактивним.").formatted(teacher.getShortName()));
+        }
         deleteOrConflict(teachers, teacher, () -> ("Викладача «%s» не можна видалити: у нього є заняття, навантаження, "
                 + "кураторство або заміни. Позначте його неактивним.").formatted(teacher.getShortName()));
     }

@@ -41,7 +41,11 @@ export type ReasonCode = 'ABSENT' | 'MUTUAL' | 'FINISHED' | 'BUSINESS_TRIP' | 'O
 export type AbsenceReasonCategory = 'SICK_LEAVE' | 'VACATION' | 'BUSINESS_TRIP' | 'PERSONAL' | 'OTHER';
 export type AbsenceSource = 'WEB' | 'BOT' | 'ADMIN';
 export type AbsenceStatus = 'ACTIVE' | 'CANCELLED';
-export type OrderKind = 'ORDER' | 'AMENDMENT';
+/**
+ * ORDER — основне розпорядження; AMENDMENT — доповнення з власним номером (лише давні й паперові);
+ * CORRECTION — чернетка виправлення опублікованого розпорядження під тим самим номером (номера не має, `parentId`).
+ */
+export type OrderKind = 'ORDER' | 'AMENDMENT' | 'CORRECTION';
 export type OrderStatus = 'DRAFT' | 'PUBLISHED';
 export type OrderRowType =
   | 'REPLACEMENT'
@@ -92,7 +96,11 @@ export type ApprovalMode = 'NOTIFY' | 'CONFIRM' | 'AUTO';
 export type ConflictKind = 'TEACHER' | 'GROUP' | 'ROOM' | 'CAPACITY' | 'ROOM_TYPE' | 'SHIFT' | 'UNAVAILABLE';
 export type ConflictSeverity = 'HARD' | 'SOFT';
 export type EntityType = 'GROUP' | 'TEACHER' | 'ROOM';
-export type Role = 'ADMIN' | 'TEACHER' | 'SERVICE';
+/**
+ * ADMIN — усе, разом із системою (налаштування, Telegram, пошта, доступи); DISPATCHER — уся щоденна робота й
+ * планування, а систему лише переглядає; TEACHER — свій кабінет. Обліковий запис може мати кілька ролей.
+ */
+export type Role = 'ADMIN' | 'DISPATCHER' | 'TEACHER' | 'SERVICE';
 export type ShiftNumber = 1 | 2;
 export type ReplyDecision = 'CONFIRM' | 'DECLINE';
 

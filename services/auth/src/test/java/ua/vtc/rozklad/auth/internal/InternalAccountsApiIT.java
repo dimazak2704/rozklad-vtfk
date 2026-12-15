@@ -254,6 +254,43 @@ class InternalAccountsApiIT {
     }
 
     @Test
+    void aDispatcherIsAHumanRoleForCreatePatchAndTheRoleFilter() {
+        UUID id = UUID.randomUUID();
+        String username = "dispatcher" + suffix();
+
+        HttpResponse<String> created = put(path(id), """
+                {"username":"%s","displayName":"Диспетчерська","roles":["DISPATCHER"],"password":"%s"}"""
+                .formatted(username, STRONG), "admin");
+
+        assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+        assertThat(OidcClient.json(created.body()).path("roles").valueStream().map(JsonNode::asString).toList())
+                .containsExactly("DISPATCHER");
+        assertThat(OidcClient.signIn(browsers.open(), username, STRONG).accessClaims().path("roles").toString())
+                .contains("DISPATCHER").doesNotContain("ADMIN");
+
+        HttpResponse<String> patched = patch(id, "{\"roles\":[\"TEACHER\",\"DISPATCHER\"]}");
+        assertThat(patched.statusCode()).as(patched.body()).isEqualTo(200);
+        assertThat(OidcClient.json(patched.body()).path("roles").valueStream().map(JsonNode::asString).toList())
+                .containsExactlyInAnyOrder("DISPATCHER", "TEACHER");
+
+        TestAccounts.Created admin = accounts.admin();
+        JsonNode dispatchers = OidcClient.json(core.get("/auth/internal/accounts?role=DISPATCHER&q=" + username,
+                "Authorization", bearer).body());
+        JsonNode notAnAdmin = OidcClient.json(core.get("/auth/internal/accounts?role=ADMIN&q=" + username,
+                "Authorization", bearer).body());
+        JsonNode adminIsNoDispatcher = OidcClient.json(core.get("/auth/internal/accounts?role=DISPATCHER&q="
+                + admin.username(), "Authorization", bearer).body());
+        assertThat(dispatchers.valueStream().map(n -> n.path("id").asString()).toList())
+                .containsExactly(id.toString());
+        assertThat(notAnAdmin.isEmpty()).isTrue();
+        assertThat(adminIsNoDispatcher.isEmpty()).isTrue();
+        assertProblem(core.get("/auth/internal/accounts?role=FOO", "Authorization", bearer), 400, "validation");
+        assertProblem(put(path(UUID.randomUUID()), """
+                {"username":"x%s","displayName":"Роль","roles":["SUPERADMIN"]}""".formatted(suffix()), null), 400,
+                "validation");
+    }
+
+    @Test
     void unknownAccountsAre404AndDeletesAndUnbindsAreIdempotent() {
         UUID unknown = UUID.randomUUID();
         assertProblem(patch(unknown, "{\"displayName\":\"X\"}"), 404, "not-found");

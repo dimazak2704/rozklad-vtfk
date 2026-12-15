@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import ua.vtc.rozklad.importer.web.SupportedDate;
 
-/** CONTRACTS §5 {@code POST /api/import/ai/parse-absence} (ADMIN or SERVICE — the Telegram bot). */
+/** CONTRACTS §5 {@code POST /api/import/ai/parse-absence} (ADMIN, DISPATCHER or SERVICE — the Telegram bot). */
 @RestController
 @Tag(name = "ШІ", description = "Облік витрат на розпізнавання")
 public class ParseAbsenceController {

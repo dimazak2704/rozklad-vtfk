@@ -23,7 +23,16 @@ export interface CurrentUserState {
   status: AuthStatus;
   user: CurrentUser | null;
   roles: Role[];
+  /** Лише ADMIN (суворо): керує системою. Для панелі диспетчера дивіться `isOffice`. */
   isAdmin: boolean;
+  isDispatcher: boolean;
+  /** Працівник навчальної частини (ADMIN або DISPATCHER): панель диспетчера, архів, листи диспетчерської. */
+  isOffice: boolean;
+  /**
+   * Може змінювати систему: налаштування, Telegram, пошту, доступи (лише ADMIN). DISPATCHER бачить ці сторінки
+   * лише для перегляду; сервер однаково відповідає 403 на зміну.
+   */
+  canManageSystem: boolean;
   isTeacher: boolean;
   /** Чи має користувач хоча б одну з ролей. */
   hasRole: (...roles: Role[]) => boolean;
@@ -39,6 +48,15 @@ function displayName(profile: Record<string, unknown>, fallback: string): string
   if (name) return name;
   const parts = [profile.given_name, profile.family_name].filter((p): p is string => typeof p === 'string' && p !== '');
   return parts.length > 0 ? parts.join(' ') : fallback;
+}
+
+type RoleFlags = Pick<CurrentUserState, 'isAdmin' | 'isDispatcher' | 'isOffice' | 'canManageSystem' | 'isTeacher'>;
+
+/** Прапорці ролей з одного списку — однаково для dev-користувача й токена. */
+export function roleFlags(roles: readonly Role[]): RoleFlags {
+  const isAdmin = roles.includes('ADMIN');
+  const isDispatcher = roles.includes('DISPATCHER');
+  return { isAdmin, isDispatcher, isOffice: isAdmin || isDispatcher, canManageSystem: isAdmin, isTeacher: roles.includes('TEACHER') };
 }
 
 /**
@@ -69,8 +87,7 @@ export function useCurrentUser(): CurrentUserState {
         status: 'authenticated',
         user,
         roles: devRoles,
-        isAdmin: DEV_ROLES.includes('ADMIN'),
-        isTeacher: DEV_ROLES.includes('TEACHER'),
+        ...roleFlags(DEV_ROLES),
         hasRole: (...roles) => roles.some((r) => DEV_ROLES.includes(r)),
         signIn: () => Promise.resolve(),
         signOut: () => {
@@ -102,8 +119,7 @@ export function useCurrentUser(): CurrentUserState {
       status,
       user,
       roles,
-      isAdmin: roles.includes('ADMIN'),
-      isTeacher: roles.includes('TEACHER'),
+      ...roleFlags(roles),
       hasRole: (...wanted) => wanted.some((r) => roles.includes(r)),
       signIn,
       signOut,

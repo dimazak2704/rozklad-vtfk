@@ -1,5 +1,6 @@
 package ua.vtc.rozklad.core.substitution.internal.change;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.endsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -19,6 +20,7 @@ import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -92,6 +94,19 @@ class AdminChangeControllerTest {
                 .andExpect(jsonPath("$.printedReason").value("Відп."));
     }
 
+    /** Substitutions are the dispatcher's daily work: he creates them in his own name. */
+    @Test
+    void dispatcherCreatesAChangeAsHimself() throws Exception {
+        given(commands.create(any(), eq("dispatcher")))
+                .willReturn(ChangeDtos.sample(ChangeStatus.PENDING_CONFIRMATION));
+
+        mockMvc.perform(post("/api/admin/changes").with(TestJwts.dispatcher())
+                        .contentType(MediaType.APPLICATION_JSON).content(REPLACE_TEACHER))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING_CONFIRMATION"));
+        verify(commands).create(any(), eq("dispatcher"));
+    }
+
     @Test
     void kindSpecificFieldsAreValidatedPerField() throws Exception {
         String withoutTeacher = """
@@ -156,6 +171,57 @@ class AdminChangeControllerTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.conflicts[0].kind").value("TEACHER"))
                 .andExpect(jsonPath("$.conflicts[0].message").value("Непийвода М.В. уже має 2 пару: група 4КІ2 (НДКС)"));
+    }
+
+    /** Only warnings (a room too small): the same 409 shape, each conflict marked SOFT for the «save anyway» button. */
+    @Test
+    void unacceptedWarningsAre409WithSoftConflicts() throws Exception {
+        given(commands.create(any(), any())).willThrow(new ConflictException(ChangeCommands.UNACCEPTED_WARNINGS,
+                List.of(ConflictDto.soft(ConflictKind.CAPACITY, "Аудиторія 304 розрахована на 10 місць, а в групі 4КІ1 — 25 студентів",
+                        List.of(), LocalDate.of(2026, 10, 19), 2))));
+
+        mockMvc.perform(post("/api/admin/changes").with(TestJwts.admin())
+                        .contentType(MediaType.APPLICATION_JSON).content(REPLACE_TEACHER))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type").value("urn:rozklad:problem:schedule-conflict"))
+                .andExpect(jsonPath("$.conflicts[0].kind").value("CAPACITY"))
+                .andExpect(jsonPath("$.conflicts[0].severity").value("SOFT"));
+    }
+
+    /** {@code acceptWarnings} is optional: absent means not accepted, {@code true} reaches the command (single, batch, edit). */
+    @Test
+    void acceptWarningsIsReadFromEveryChangeRequest() throws Exception {
+        ArgumentCaptor<CreateChangeRequest> created = ArgumentCaptor.forClass(CreateChangeRequest.class);
+        given(commands.create(created.capture(), eq("admin"))).willReturn(ChangeDtos.sample(ChangeStatus.CONFIRMED));
+        String accepted = REPLACE_TEACHER.replace("\"reasonCode\"", "\"acceptWarnings\":true,\"reasonCode\"");
+
+        mockMvc.perform(post("/api/admin/changes").with(TestJwts.admin())
+                        .contentType(MediaType.APPLICATION_JSON).content(REPLACE_TEACHER))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/admin/changes").with(TestJwts.admin())
+                        .contentType(MediaType.APPLICATION_JSON).content(accepted))
+                .andExpect(status().isCreated());
+        assertThat(created.getAllValues())
+                .extracting(CreateChangeRequest::warningsAccepted).containsExactly(false, true);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<CreateChangeRequest>> batch = ArgumentCaptor.forClass(List.class);
+        given(commands.createAll(batch.capture(), eq("admin"))).willReturn(List.of(ChangeDtos.sample(ChangeStatus.CONFIRMED),
+                ChangeDtos.sample(ChangeStatus.CONFIRMED)));
+        mockMvc.perform(post("/api/admin/changes/batch").with(TestJwts.admin())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"changes\":[" + accepted + "," + REPLACE_TEACHER + "]}"))
+                .andExpect(status().isCreated());
+        assertThat(batch.getValue())
+                .extracting(CreateChangeRequest::warningsAccepted).containsExactly(true, false);
+
+        ArgumentCaptor<UpdateChangeRequest> edited = ArgumentCaptor.forClass(UpdateChangeRequest.class);
+        given(commands.update(eq(ChangeDtos.ID), edited.capture(), eq("admin"))).willReturn(ChangeDtos.sample(ChangeStatus.CONFIRMED));
+        mockMvc.perform(put("/api/admin/changes/{id}", ChangeDtos.ID).with(TestJwts.admin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"newRoomId\":\"%s\",\"reasonCode\":\"ABSENT\",\"version\":3,\"acceptWarnings\":true}"
+                                .formatted(ChangeDtos.ID)))
+                .andExpect(status().isOk());
+        assertThat(edited.getValue().warningsAccepted()).isTrue();
     }
 
     @Test

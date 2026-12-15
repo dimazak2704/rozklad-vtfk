@@ -119,9 +119,13 @@ teacher gets 403 on `/api/me/*`.
 * **Validation on create** — the lesson must belong to the requested group/date/pair and still be
   SCHEDULED; dates of ADDITIONAL/BLOCK must be study days of a semester without a holiday or practice
   of the group (422); one open decision per lesson (409; a block may cover a lesson whose other
-  decision only cancels it — order №35 has «1ТК1 1-4 ЗУ» and «1ТК1 1 Пари не буде»); hard conflicts of
-  the lessons the change would create (409 `conflicts[]`, `DatedSlotChecker`): teacher, cohort,
-  exclusive room or `maxParallel`, capacity, required room type, UNAVAILABLE (only for a teacher who takes
+  decision only cancels it — order №35 has «1ТК1 1-4 ЗУ» and «1ТК1 1 Пари не буде»); conflicts of
+  the lessons the change would create (409 `conflicts[]`, `DatedSlotChecker`). SOFT (owner's rule, 15.12.2026):
+  capacity < group size and a room of another type than the load item requires — without `acceptWarnings: true`
+  they refuse the change with 409 `schedule-conflict` listing only them (`severity: SOFT`), with it the change is
+  saved; `requestConfirmation` of a DRAFT/DECLINED change and publication (`ChangeApplier`) do not block on them,
+  and a `PUT` that keeps the room does not ask again. HARD, refused with or without the flag (the response lists the
+  soft ones too): teacher, cohort, exclusive room or `maxParallel`, UNAVAILABLE (only for a teacher who takes
   the pair: a teacher who keeps his own pair — ROOM_CHANGE, the partner of MERGE_SUBGROUPS, DISCIPLINE_FINISHED
   without a substitute — is never refused because of his own grid, also at publication); pending/confirmed
   changes count as occupying their slots, and a lesson another open change takes away (its original or
@@ -132,8 +136,9 @@ teacher gets 403 on `/api/me/*`.
 * **Substitute's room** (round 7, DOMAIN §5/§7) — REPLACE_DISCIPLINE without `newRoomId`: `ChangeCommands.create`
   asks `effect.SubstituteRooms.usualFreeRoom(lesson, teacherId, disciplineId, ownChangeId)`: the substitute's usual
   room for the discipline in the group (`TeacherRoomQueries.published` → `TeacherRooms.forGroup`) when it differs
-  from the lesson's room and `DatedSlotChecker.roomConflicts` finds it free (occupancy with open changes, capacity,
-  room type); then it becomes `newRoomId`. Otherwise `newRoomId` stays null and the lesson keeps its room — there is
+  from the lesson's room and `DatedSlotChecker.roomConflicts` finds no conflict at all (occupancy with open changes,
+  and the soft capacity and room type warnings too: the automatic choice takes only a room that fits); then it
+  becomes `newRoomId`. Otherwise `newRoomId` stays null and the lesson keeps its room — there is
   no warning field on `ChangeDto`, `new.room` shows the result. Online lessons keep their room. A given `newRoomId`
   wins. The recommender's `suggestedRoom` takes the room from the same `TeacherRooms.forGroup` (one statement for
   the whole pool) and counts its occupancy the way `roomConflicts` does (every lesson in the room that is not
@@ -233,8 +238,8 @@ teacher gets 403 on `/api/me/*`.
   «304/309»), a single subgroup is marked «Крисак Л. (п.)». Order: course, group code (Ukrainian
   collation), pair. Texts: discipline short name, teacher display name, room name; reasons «Відп.»,
   «Зв.зам.», «Вичит.», «Відр.», OTHER = free text; BLOCK/ADDITIONAL/ROOM_CHANGE have none.
-* **Header**: `title` «РОЗПОРЯДЖЕННЯ» (draft) → «РОЗПОРЯДЖЕННЯ №35»; amendment «ДОПОВНЕННЯ до
-  розпорядження №35» (it takes the next number of the semester); `OrderDto.subtitle` «По коледжу про
+* **Header**: `title` «РОЗПОРЯДЖЕННЯ» (draft) → «РОЗПОРЯДЖЕННЯ №35»; a correction keeps «РОЗПОРЯДЖЕННЯ №35»;
+  amendment «ДОПОВНЕННЯ до розпорядження №35» (it takes the next number of the semester); `OrderDto.subtitle` «По коледжу про
   деякі зміни в розкладі занять», `OrderDto.dateLabel` «На 19 жовтня 2026 р.».
 * **Publication** (one transaction): numbering lock (`pg_advisory_xact_lock` per semester) → the draft
   must equal the rows rebuilt from the current confirmed changes (otherwise 409 «Чернетка застаріла»)
@@ -243,10 +248,21 @@ teacher gets 403 on `/api/me/*`.
   `change_id`), `SET CONSTRAINTS … IMMEDIATE`, changes → APPLIED with `order_id` → number = max + 1 →
   `order.published` (full `OrderPayload` with `semesterName`, `affectedGroups`, `affectedTeachers`),
   `schedule.changed` (ORDER_PUBLISHED), SSE `order.published` and `schedule.changed`.
-* **Amendments**: after the main order of a date is published, newly confirmed changes go into one
-  draft amendment with only these rows; an amendment without rows is not published (422
-  `AMENDMENT_EMPTY`). With nothing new, `GET /draft` returns the latest published document; an amendment draft
-  whose changes were all cancelled or declined meanwhile is deleted then (a draft is only a view).
+* **Corrections** (DOMAIN §8, owner 15.12.2026): after an order the system published, newly confirmed changes
+  of the date go into one draft of kind CORRECTION (`parent_id` = the order, no number). Its rows are rebuilt from
+  every change the order applied plus the confirmed ones (`OrderDrafts.correctionChanges`), so the dispatcher sees
+  the whole corrected document. With nothing confirmed and no edited notes, `GET /draft` drops the correction draft
+  and returns the published order. Publishing (`OrderPublication.publishCorrection`): the stale check as above →
+  `OrderCorrections.between(order, draft)` (a multiset diff of printed rows per section) → nothing confirmed, no
+  differing row and the same notes → 422 `CORRECTION_EMPTY` → `ChangePublication.apply` with the order's id →
+  the current version goes to `order_revision` → the order takes the draft's rows, notes and signatory,
+  `revision + 1`, `corrected_at/by` → the draft is deleted → `order.published` with the same id and number,
+  `revision` and `correction {added, removed}`; `affectedGroups/Teachers` = the applied changes plus the changes
+  behind the differing rows. `GET /api/admin/orders/{id}/revisions` lists the earlier versions.
+  Chains are not collapsed: a reverting change prints its own row next to the row it reverts.
+* **Amendments** (legacy): only after an **imported** paper order do newly confirmed changes still go into a
+  draft amendment with only these rows (422 `AMENDMENT_EMPTY` without rows). A legacy amendment draft after an order
+  the system published is deleted by the next `GET /draft`. Published amendments keep rendering everywhere.
 * **Statement budget**: the conflict check, the SSE views of the applied changes and the absent-substitute
   check read once per order (load items, preferences, calendar, absences of the date), not per row:
   `OrderPublicationIT.publicationReadsWithABoundedNumberOfStatements`, order №35 ≤ 100 statements (89 measured,
@@ -298,7 +314,8 @@ A stored setting of a wrong type fails loudly (IllegalStateException), it is nev
 Migrations: `V1_501` (`change.swap_lesson_id`, `change.reminded_at`), `V1_601`
 (`order_document.notes_edited`, one draft amendment per date), `V1_505` (`approval_mode` NOTIFY,
 `change.teacher_answer`), `V1_805` (the stored default `substitution.approvalMode` CONFIRM written by `system`
-becomes NOTIFY; a value an administrator chose stays).
+becomes NOTIFY; a value an administrator chose stays), `V1_620` (kind CORRECTION, one correction draft per order,
+`order_document.revision/corrected_at/corrected_by`, table `order_revision`).
 
 ## 8. How to test
 

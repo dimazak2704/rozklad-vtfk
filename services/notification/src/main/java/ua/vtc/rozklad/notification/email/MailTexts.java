@@ -91,6 +91,9 @@ public class MailTexts {
      * The leading emoji of an order row ({@code OrderTexts.plain}, the Telegram wording) and the tone it stands
      * for. A letter draws the tone as a coloured rule instead: emoji read as chat-bot output in a letter.
      */
+    /** Prefix of a teacher's row a correction took out of the order (the same words as in Telegram). */
+    private static final String NO_LONGER = "Більше не діє: ";
+
     private static final List<Marker> ORDER_MARKERS = List.of(new Marker("🔁", Tone.CHANGE, "заміна — "),
             new Marker("👥", Tone.CHANGE, null), new Marker("❌", Tone.CANCEL, null),
             new Marker("🏁", Tone.CANCEL, null), new Marker("➕", Tone.ADD, null), new Marker("🚪", Tone.ROOM, null),
@@ -601,6 +604,9 @@ public class MailTexts {
     private MailContent order(OrderMail mail, String settings) {
         String label = (mail.amendment() ? "Доповнення" : "Розпорядження")
                 + (mail.number() == null ? "" : " №" + mail.number());
+        if (mail.corrected()) {
+            return correctedOrder(mail, label, settings);
+        }
         String parity = notBlank(mail.parityLabel()) ? mail.parityLabel().toLowerCase(UK) : null;
         int count = mail.rows().size();
         String preheader = count + " " + Plurals.of(count, "рядок", "рядки", "рядків") + " для вас"
@@ -615,11 +621,37 @@ public class MailTexts {
     }
 
     /**
+     * A corrected order: the subject says «Виправлено», the rows are only the teacher's rows that are new, changed
+     * or no longer hold (those start with «Більше не діє:» and read as cancelled).
+     */
+    private MailContent correctedOrder(OrderMail mail, String label, String settings) {
+        String parity = notBlank(mail.parityLabel()) ? mail.parityLabel().toLowerCase(UK) : null;
+        int count = mail.rows().size();
+        String preheader = count + " " + Plurals.of(count, "рядок змінено", "рядки змінено", "рядків змінено")
+                + " для вас" + (parity == null ? "" : ", " + parity);
+        return new MailContent("Виправлено " + label.toLowerCase(UK) + " на " + UaDates.dayMonth(mail.date())
+                + ": ваші зміни", preheader, Tone.CHANGE,
+                (parity == null ? label : label + " · " + parity) + " · виправлено",
+                "Розпорядження на " + UaDates.weekdayDayMonthAccusative(mail.date()) + " виправили. Що змінилося для вас:",
+                null, null, null, List.of(), null, mail.rows().stream().map(MailTexts::orderRow).toList(), List.of(),
+                new Link("Усі заміни на " + UaDates.dayMonth(mail.date()), links.changes(mail.date())),
+                List.of(new Link("Виправлене розпорядження у PDF", links.orderPdf(mail.orderId()))), FOOTER_TEACHER,
+                settings);
+    }
+
+    /**
      * An order row without its Telegram emoji; the emoji's meaning becomes the row's tone, and a word where the row
      * text alone does not say it («4КІ1, 2 пара: заміна — Комп’ютерні мережі…»), so colour is never the only sign.
      */
     static Row orderRow(String row) {
         String text = row == null ? "" : row.strip();
+        if (text.startsWith(NO_LONGER)) {
+            // рядок, який виправлення вилучило з розпорядження: читається як скасований, група й пара лишаються першими
+            String inner = orderRow(text.substring(NO_LONGER.length())).text();
+            int colon = inner.indexOf(": ");
+            return new Row(colon > 0 ? inner.substring(0, colon + 2) + "більше не діє — " + inner.substring(colon + 2)
+                    : "Більше не діє — " + inner, null, Tone.CANCEL);
+        }
         for (Marker marker : ORDER_MARKERS) {
             if (text.startsWith(marker.emoji())) {
                 String rest = text.substring(marker.emoji().length());

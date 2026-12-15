@@ -25,7 +25,9 @@ import ua.vtc.rozklad.core.shared.security.CurrentUser;
 import ua.vtc.rozklad.core.shared.web.Created;
 
 /**
- * «Доступи» (ADMIN, DESIGN §1.5): who may sign in and with which role. Errors: 400 validation, 404 unknown
+ * «Доступи» (DESIGN §1.5): who may sign in and with which role (ADMIN, DISPATCHER or TEACHER). Only ADMIN may change
+ * anything here; DISPATCHER may only read ({@code GET}), so a dispatcher can never grant, revoke or re-role an
+ * account (the rule is in {@code SecurityConfig}). Errors: 400 validation, 404 unknown
  * account, 409 {@code code} = {@code EMAIL_TAKEN} | {@code TEACHER_ALREADY_LINKED} | {@code LAST_ADMIN} |
  * {@code ACCOUNT_REVOKED}, 422 {@code code} = {@code TEACHER_INACTIVE} | {@code TEACHER_ROLE_REQUIRED} |
  * {@code SELF_REVOKE}, 503 sign-in service down.

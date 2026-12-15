@@ -2,7 +2,9 @@ package ua.vtc.rozklad.core.identity.web;
 
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -23,7 +25,10 @@ import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
 import ua.vtc.rozklad.core.support.TestJwts;
 import ua.vtc.rozklad.core.support.WebSliceTestConfiguration;
 
-/** {@code /api/admin/teachers/{id}/account}: ADMIN only, validation and ProblemDetail errors. */
+/**
+ * {@code /api/admin/teachers/{id}/account}: ADMIN changes, DISPATCHER only reads; validation and ProblemDetail
+ * errors.
+ */
 @WebMvcTest(AdminTeacherAccountController.class)
 @Import(WebSliceTestConfiguration.class)
 class AdminTeacherAccountControllerTest {
@@ -57,6 +62,26 @@ class AdminTeacherAccountControllerTest {
         mockMvc.perform(put("/api/admin/teachers/{id}/account", TEACHER).with(TestJwts.teacher())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"krentsin\"}"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void aDispatcherSeesTheLinkButCannotChangeIt() throws Exception {
+        given(accounts.get(TEACHER)).willReturn(new TeacherAccountDto(TEACHER, "Кренцін М.Д.", true,
+                TestJwts.KRENTSIN_ID, "krentsin", true));
+        var dispatcher = TestJwts.user(UUID.fromString("a0000000-0000-4000-8000-000000000021"), "dispatcher",
+                "DISPATCHER");
+
+        mockMvc.perform(get("/api/admin/teachers/{id}/account", TEACHER).with(dispatcher))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("krentsin"));
+        mockMvc.perform(put("/api/admin/teachers/{id}/account", TEACHER).with(dispatcher)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"krentsin\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        mockMvc.perform(delete("/api/admin/teachers/{id}/account", TEACHER).with(dispatcher))
+                .andExpect(status().isForbidden());
+        verify(accounts).get(TEACHER);
+        verifyNoMoreInteractions(accounts);
     }
 
     @Test

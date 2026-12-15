@@ -32,9 +32,14 @@ public record PublicChangesDto(
 
     /**
      * {@code imported} (additive): a paper order imported as text; it has no DOCX/PDF/PNG and
-     * {@code publishedAt} is when it was imported, not when the college issued it.
+     * {@code publishedAt} is when it was imported, not when the college issued it. {@code correctedAt} (additive):
+     * when the order was last corrected under its number, {@code null} when never; the rows are the corrected ones.
      */
-    public record PublishedOrder(UUID id, Integer number, Instant publishedAt, boolean imported) {
+    public record PublishedOrder(UUID id, Integer number, Instant publishedAt, boolean imported, Instant correctedAt) {
+
+        public PublishedOrder(UUID id, Integer number, Instant publishedAt, boolean imported) {
+            this(id, number, publishedAt, imported, null);
+        }
     }
 
     public record GroupChanges(ChangeGroup group, List<ChangeView> items) {

@@ -17,7 +17,10 @@ interface PublishDialogProps {
   onOpenChange: (open: boolean) => void;
   order: OrderDto;
   parentNumber: number | null;
-  /** Номер, який, найімовірніше, присвоїть сервер (останній у семестрі + 1); null — ще рахуємо. */
+  /**
+   * Номер, який, найімовірніше, присвоїть сервер (останній у семестрі + 1); у виправленні — номер розпорядження,
+   * яке виправляють (він не змінюється); null — ще рахуємо.
+   */
   nextNumber: number | null;
   /** Що з дати не потрапить у документ (панель core на дату). */
   leftOut: LeftOut;
@@ -41,7 +44,8 @@ export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNum
   const [stale, setStale] = useState(false);
   const refreshing = useIsFetching({ queryKey: qk.admin.orders.draft(order.date) }) > 0;
   const rows = order.items.length + order.roomChanges.length;
-  const kind = order.kind === 'AMENDMENT' ? 'доповнення' : 'розпорядження';
+  const correction = order.kind === 'CORRECTION';
+  const kind = correction ? 'виправлення' : order.kind === 'AMENDMENT' ? 'доповнення' : 'розпорядження';
   const numberText = nextNumber !== null ? `№${nextNumber}` : null;
   const leftOutSentence = leftOutText(leftOut);
   // пари без рішення чи відмови — групи можуть лишитися без викладача: червоне; лише очікування — бурштинове
@@ -84,7 +88,11 @@ export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNum
     >
       <DialogContent
         title={`Опублікувати ${kind}?`}
-        description="Після публікації документ не змінюється: нові зміни підуть окремим доповненням."
+        description={
+          correction
+            ? 'Розпорядження лишається під тим самим номером і датою; попередня версія зберігається в історії.'
+            : 'Нові зміни на цю дату після публікації підуть у виправлення цього ж розпорядження під тим самим номером.'
+        }
         footer={
           <>
             <Button variant="secondary" onClick={close} disabled={busy}>
@@ -96,7 +104,11 @@ export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNum
               onClick={() => void publish()}
               iconStart={<Send aria-hidden="true" className="size-4" />}
             >
-              {numberText ? `Опублікувати ${numberText}` : 'Опублікувати'}
+              {correction
+                ? `Опублікувати виправлення${numberText ? ` ${numberText}` : ''}`
+                : numberText
+                  ? `Опублікувати ${numberText}`
+                  : 'Опублікувати'}
             </Button>
           </>
         }
@@ -104,7 +116,7 @@ export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNum
         <div className="flex flex-col gap-4">
           <div className="flex items-center gap-4 rounded-panel border border-default bg-sunken px-4 py-3">
             <span className="flex flex-col">
-              <span className="text-caption text-muted">Буде присвоєно</span>
+              <span className="text-caption text-muted">{correction ? 'Номер лишається' : 'Буде присвоєно'}</span>
               {numberText ? (
                 <span className="font-condensed text-display leading-none font-bold text-primary figures">{numberText}</span>
               ) : (
@@ -113,7 +125,12 @@ export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNum
             </span>
             <span className="flex min-w-0 flex-col text-ui text-secondary">
               <span className="font-semibold text-primary">
-                {order.kind === 'AMENDMENT' ? `Доповнення до №${parentNumber ?? '—'}` : 'Розпорядження'} на {formatLongDate(order.date)}
+                {correction
+                  ? 'Виправлене розпорядження'
+                  : order.kind === 'AMENDMENT'
+                    ? `Доповнення до №${parentNumber ?? '—'}`
+                    : 'Розпорядження'}{' '}
+                на {formatLongDate(order.date)}
               </span>
               <span>
                 {countLabel(rows, ROWS)}
@@ -125,12 +142,22 @@ export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNum
 
           <ul className="flex flex-col gap-1.5 text-ui text-secondary">
             <li>Підтверджені заміни внесуться в розклад груп і викладачів.</li>
-            {telegram ? (
+            {correction ? (
+              <>
+                <li>Документ (DOCX, PDF, зображення) перегенерується, на сайті буде виправлена версія.</li>
+                <li>
+                  {telegram
+                    ? 'Лише групи й викладачі нових, змінених чи вилучених рядків отримають «Виправлено розпорядження» з цими рядками.'
+                    : 'Лише викладачі нових, змінених чи вилучених рядків отримають лист «Виправлено розпорядження» з цими рядками.'}
+                </li>
+                <li>Виправлення не скасовується: наступні зміни підуть у нове виправлення.</li>
+              </>
+            ) : telegram ? (
               <li>Групи з привʼязаним чатом отримають свої рядки й зображення в Telegram.</li>
             ) : (
               <li>Викладачі з цими змінами отримають свої рядки листом, студенти побачать зміни на сайті.</li>
             )}
-            <li>Номер — наскрізний у семестрі, тому скасувати публікацію не можна.</li>
+            {correction ? null : <li>Номер — наскрізний у семестрі, тому скасувати публікацію не можна.</li>}
           </ul>
 
           {leftOutSentence ? (
@@ -146,7 +173,9 @@ export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNum
               ) : (
                 <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
               )}
-              <span>{leftOutSentence} — у цей документ не потраплять, лише в доповнення.</span>
+              <span>
+                {leftOutSentence} — у {correction ? 'цю версію' : 'цей документ'} не потраплять, лише в наступне виправлення.
+              </span>
             </p>
           ) : null}
 

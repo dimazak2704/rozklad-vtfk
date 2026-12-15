@@ -26,20 +26,21 @@ export function isSafeReturnPath(path: unknown): path is string {
 /** Куди може зайти користувач з цими ролями. */
 export function canAccessPath(path: string, roles: readonly Role[]): boolean {
   const pathname = path.split(/[?#]/)[0] ?? '/';
-  if (pathname === '/admin' || pathname.startsWith('/admin/')) return roles.includes('ADMIN');
-  if (pathname === '/me' || pathname.startsWith('/me/')) return roles.includes('TEACHER') || roles.includes('ADMIN');
+  const office = roles.includes('ADMIN') || roles.includes('DISPATCHER');
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) return office;
+  if (pathname === '/me' || pathname.startsWith('/me/')) return office || roles.includes('TEACHER');
   return true;
 }
 
 /**
  * Куди вести після входу: на сторінку, з якої прийшли (якщо вона дозволена), інакше
- * ADMIN → /admin, TEACHER → /me, решта → на головну.
+ * ADMIN чи DISPATCHER → /admin (і тоді, коли є ще роль викладача), TEACHER → /me, решта → на головну.
  */
 export function postLoginPath(roles: readonly Role[], returnTo?: unknown): string {
   if (isSafeReturnPath(returnTo) && returnTo !== '/' && !returnTo.startsWith('/login') && !returnTo.startsWith('/auth/')) {
     if (canAccessPath(returnTo, roles)) return returnTo;
   }
-  if (roles.includes('ADMIN')) return '/admin';
+  if (roles.includes('ADMIN') || roles.includes('DISPATCHER')) return '/admin';
   if (roles.includes('TEACHER')) return '/me';
   return '/';
 }

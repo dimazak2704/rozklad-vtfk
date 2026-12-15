@@ -4,7 +4,7 @@ import { PublicLayout } from '@/layouts/PublicLayout';
 import { RootLayout } from '@/layouts/RootLayout';
 import { RouteErrorPage } from '@/pages/system/RouteErrorPage';
 import { FeatureGate } from './FeatureGate';
-import { routesFor, type AppRoute } from './routes';
+import { OFFICE_ROLES, routesFor, TEACHER_ROLES, type AppRoute } from './routes';
 
 /** Запис реєстру → маршрут React Router з лінивим завантаженням сторінки. */
 function toRouteObject(route: AppRoute): RouteObject {
@@ -68,7 +68,7 @@ export const routeTree: RouteObject[] = [
       },
       {
         element: (
-          <RoleGate roles={['TEACHER', 'ADMIN']}>
+          <RoleGate roles={TEACHER_ROLES}>
             <Outlet />
           </RoleGate>
         ),
@@ -82,7 +82,7 @@ export const routeTree: RouteObject[] = [
       },
       {
         element: (
-          <RoleGate roles={['ADMIN']}>
+          <RoleGate roles={OFFICE_ROLES}>
             <Outlet />
           </RoleGate>
         ),

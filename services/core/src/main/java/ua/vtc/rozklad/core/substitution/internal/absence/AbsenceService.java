@@ -144,7 +144,7 @@ public class AbsenceService {
                 actorAccount(source, actorAccountId, teacher)));
         absences.flush();
         AbsenceDto dto = toDto(absence, teacher);
-        sse.sendToRole(Roles.ADMIN, SseEventTypes.ABSENCE_CREATED, AbsenceDto.Summary.of(dto));
+        sse.sendToAnyRole(Roles.OFFICE, SseEventTypes.ABSENCE_CREATED, AbsenceDto.Summary.of(dto));
         return dto;
     }
 
@@ -231,7 +231,7 @@ public class AbsenceService {
     private AbsenceDto announceUpdate(Absence absence) {
         absences.flush();
         AbsenceDto dto = toDto(absence, catalog.teacher(absence.getTeacherId()));
-        sse.sendToRole(Roles.ADMIN, ABSENCE_UPDATED, AbsenceDto.Summary.of(dto));
+        sse.sendToAnyRole(Roles.OFFICE, ABSENCE_UPDATED, AbsenceDto.Summary.of(dto));
         return dto;
     }
 

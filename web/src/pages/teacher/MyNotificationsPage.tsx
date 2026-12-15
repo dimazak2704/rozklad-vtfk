@@ -14,7 +14,7 @@ import { cn } from '@/lib/cn';
  * спершу короткий стан Telegram, потім перемикачі листів. Без бота (курсова) колонки Telegram немає: лише пошта.
  */
 export default function MyNotificationsPage() {
-  const { isAdmin } = useCurrentUser();
+  const { isOffice } = useCurrentUser();
   const me = useMe();
   const telegram = useTelegramEnabled();
   const teacher = me.data?.teacher ?? null;
@@ -49,7 +49,7 @@ export default function MyNotificationsPage() {
             audiences={['TEACHER']}
             emptyNote="Листів про заміни немає: обліковий запис ще не повʼязаний з викладачем. Зверніться до диспетчера."
             footer={
-              isAdmin ? (
+              isOffice ? (
                 <>
                   Листи диспетчера —{' '}
                   <Link to="/admin/notifications" className="font-[650] text-accent underline-offset-2 hover:underline">

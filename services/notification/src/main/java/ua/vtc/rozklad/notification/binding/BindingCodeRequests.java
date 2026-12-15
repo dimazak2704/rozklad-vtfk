@@ -15,8 +15,9 @@ import ua.vtc.rozklad.notification.web.NotFoundException;
 
 /**
  * {@code POST /api/notify/bindings/codes}: validates the target against core and the caller's
- * rights, then issues a code. ADMIN: any type. TEACHER: only a TEACHER code for himself — the
- * teacher is resolved from his own token ({@code GET /api/me} on core), never trusted from the body.
+ * rights, then issues a code. ADMIN: any type. TEACHER and DISPATCHER: only a TEACHER code for himself — the
+ * teacher is resolved from his own token ({@code GET /api/me} on core), never trusted from the body. A dispatcher
+ * may read the Telegram admin but not change it, so he cannot bind group or admin chats.
  */
 @Service
 public class BindingCodeRequests {
@@ -77,6 +78,7 @@ public class BindingCodeRequests {
     /** Authenticated caller of the web API. */
     public record Caller(String username, Set<String> roles, String bearerToken) {
 
+        /** ADMIN only: a DISPATCHER takes the teacher's own path. */
         public boolean isAdmin() {
             return roles.contains("ADMIN");
         }

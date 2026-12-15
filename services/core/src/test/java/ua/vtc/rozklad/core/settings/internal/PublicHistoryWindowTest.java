@@ -101,7 +101,7 @@ class PublicHistoryWindowTest {
     @Test
     void staffAndTheBotSeeTheWholeArchive() {
         days(7);
-        for (Set<String> roles : java.util.List.of(Set.of("ADMIN"), Set.of("TEACHER"),
+        for (Set<String> roles : java.util.List.of(Set.of("ADMIN"), Set.of("DISPATCHER"), Set.of("TEACHER"),
                 Set.of("SERVICE", "SERVICE_NOTIFICATION"))) {
             signedIn(roles);
 

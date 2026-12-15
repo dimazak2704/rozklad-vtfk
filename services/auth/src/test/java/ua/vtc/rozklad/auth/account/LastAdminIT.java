@@ -44,6 +44,21 @@ class LastAdminIT {
     }
 
     @Test
+    void aDispatcherIsNotAnAdminForTheLastAdminRule() {
+        UUID admin = accounts.admin().id();
+        // увімкнений диспетчер з паролем не рахується адміністратором: останнього адміна не можна ні
+        // понизити до диспетчера, ні відкликати, ні видалити
+        UUID dispatcher = accounts.create(Roles.DISPATCHER).id();
+
+        asLastAdmin(admin, id -> refused(() -> administration.update(id,
+                new AccountAdministration.AccountPatch(null, null, null, Set.of(Roles.DISPATCHER)), "test")));
+        asLastAdmin(admin, id -> refused(() -> administration.revoke(id, "test")));
+        asLastAdmin(admin, id -> refused(() -> administration.delete(id, "test")));
+        // а самого диспетчера можна відкликати й тоді, коли адмін лишився один
+        asLastAdmin(admin, id -> administration.revoke(dispatcher, "test"));
+    }
+
+    @Test
     void googleIsTheOnlyCredentialOfTheLastAdmin() {
         UUID admin = accounts.admin().id();
         asLastAdmin(admin, id -> {

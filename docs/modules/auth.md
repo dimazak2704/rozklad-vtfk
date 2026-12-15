@@ -42,7 +42,7 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
 ## Tokens
 
 - **Access token** (JWT, RS256, `kid` of the signing key): `iss`, `sub` = account id (UUID; for services the
-  client id), `aud` = `[<client>, rozklad-api]`, `roles` (flat list: `ADMIN`, `TEACHER`, `SERVICE`, `SERVICE_NOTIFICATION`, `SERVICE_IMPORTER`),
+  client id), `aud` = `[<client>, rozklad-api]`, `roles` (flat list: `ADMIN`, `DISPATCHER`, `TEACHER`, `SERVICE`, `SERVICE_NOTIFICATION`, `SERVICE_IMPORTER`),
   `preferred_username` (username, else e-mail; services: `service-account-<client>`), `scope`. Lifetimes:
   SPA 15 min in development, 5 min on the server (`AUTH_ACCESS_TOKEN_TTL`); services 5 min.
 - **ID token:** `sub`, `preferred_username`, `name`, `email`, `sid`; no roles.
@@ -108,20 +108,22 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
 ## Accounts
 
 - `account` (id = `sub`, username and e-mail unique in lower case, display name, BCrypt hash or none,
-  `enabled`, `disabled_reason` `REVOKED`/`DEMO_OFF`, `demo`), `account_role`, `federated_identity`.
+  `enabled`, `disabled_reason` `REVOKED`/`DEMO_OFF`, `demo`), `account_role` (`ADMIN`, `DISPATCHER`, `TEACHER`;
+  `Roles.HUMAN`, CHECK widened by V1_106; an account may hold several), `federated_identity`. `auth` stores the roles
+  only: what a DISPATCHER may do (the office's work, a read-only system area) is enforced by the resource servers.
 - **Revocation is sticky:** a revoked account comes back only through «Повернути доступ»
   (`POST …/enable` with `clearRevocation=true`); invites and password links never enable it. Revoke deletes
   the account's sessions and authorizations; so does a new password (`PUT …/password`, the bootstrap repair).
 - **Usable admin:** an enabled ADMIN with a password or a Google binding. A change that would leave no usable
-  admin is refused (`last-admin`).
+  admin is refused (`last-admin`). A DISPATCHER never counts: turning the last admin into `[DISPATCHER]` is refused.
 - **Internal API** (`/auth/internal/accounts`, only a token with `sub=rozklad-core` and scope
-  `accounts.manage`): `GET /{id}`, `GET ?username=|email=|ids=|q=&role=&enabled=` (search, pages), `PUT /{id}` (idempotent create with the id core
+  `accounts.manage`): `GET /{id}`, `GET ?username=|email=|ids=|q=&role=&enabled=` (search, pages; `role` ∈ `Roles.HUMAN`, else 400), `PUT /{id}` (idempotent create with the id core
   chose), `PATCH /{id}`, `PUT /{id}/password`, `POST /{id}/revoke`, `POST /{id}/enable`,
   `DELETE /{id}/federated/google`, `DELETE /{id}`. Errors are RFC 9457 problems with stable types
   (`username-taken`, `email-taken`, `last-admin`, `account-revoked`, `password-rejected` with `reason`).
   `X-Actor` names the admin for the audit columns.
 - **Own password** (`selfservice`, CONTRACTS §0.1): `GET/POST /auth/api/account/password`, filter chain 2 beside the
-  internal API (stateless bearer of this service, only people with `ADMIN`/`TEACHER`, no CSRF; CORS with credentials
+  internal API (stateless bearer of this service, only people with `ADMIN`/`DISPATCHER`/`TEACHER`, no CSRF; CORS with credentials
   for `AUTH_CORS_ORIGINS` only). The SPA calls it from «Змінити пароль» in the account menu. The current password is
   checked like a sign-in: recorded in `login_attempt` as `PASSWORD_CHANGE` under the account's identifier and network,
   counted in the per-identifier lockout and the global gate (not the network throttle). The new one passes

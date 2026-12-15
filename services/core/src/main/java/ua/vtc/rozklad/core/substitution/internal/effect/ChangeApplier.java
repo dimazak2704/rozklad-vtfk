@@ -44,8 +44,9 @@ import ua.vtc.rozklad.core.timetable.LessonRepository;
  * discipline («Вичит.») also cancels its later lessons of the semester ({@link FinishedDisciplineLessons}). All
  * effects are planned first, then every replaced lesson is cancelled and only then the new lessons
  * are checked and inserted, so two changes may hand pairs over to each other within one slot.
- * Slot conflicts and absent substitutes are re-checked in code ({@code conflicts[]}) and slots once
- * more by the deferred database constraints.
+ * Hard slot conflicts and absent substitutes are re-checked in code ({@code conflicts[]}) and slots once
+ * more by the deferred database constraints; the soft room warnings (capacity, room type) were accepted
+ * when the change was made and do not block publication.
  */
 @Service
 @Transactional(propagation = Propagation.MANDATORY)
@@ -125,8 +126,9 @@ class ChangeApplier implements ChangePublication {
             }
         }
         List<PlannedLesson> created = plans.stream().flatMap(plan -> plan.effect().created().stream()).toList();
+        // лише жорсткі: замалу аудиторію чи не той тип диспетчер уже прийняв, коли створював зміну (DOMAIN §7)
         List<ConflictDto> conflicts = new ArrayList<>(checker.check(plans.stream().map(Planned::effect).toList(),
-                null, false));
+                null, false).stream().filter(ConflictDto::isHard).toList());
         // день міг закритися (практика, свято) уже після підтвердження: пара на такий день не ставиться
         conflicts.addAll(onDaysWithoutClasses(plans));
         // замінника могли зареєструвати відсутнім уже після підтвердження (DOMAIN §7)

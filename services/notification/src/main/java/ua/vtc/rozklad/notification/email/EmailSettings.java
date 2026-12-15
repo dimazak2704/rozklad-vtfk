@@ -22,13 +22,14 @@ import ua.vtc.rozklad.notification.web.TooManyRequestsException;
 /**
  * {@code /api/notify/email/me}: the caller's own e-mail settings, always taken from his token (no account id is
  * accepted from the request). Teacher kinds are offered to an account linked to a teacher, dispatcher kinds to
- * the role ADMIN; kinds that need the bot are listed only while it is on ({@link EmailKinds}). The address is read
- * fresh from core: the person sees his own address unmasked.
+ * the roles ADMIN and DISPATCHER; kinds that need the bot are listed only while it is on ({@link EmailKinds}). The
+ * address is read fresh from core: the person sees his own address unmasked.
  */
 @Service
 public class EmailSettings {
 
     static final String ADMIN = "ADMIN";
+    static final String DISPATCHER = "DISPATCHER";
     static final String TEACHER = "TEACHER";
 
     private final EmailRecipients recipients;
@@ -120,7 +121,7 @@ public class EmailSettings {
             throw new TooManyRequestsException("email-test-limit",
                     "Забагато тестових листів. Спробуйте за годину.");
         }
-        notices.toAccount(EmailKind.TEST, accountId, new TestMail(clock.instant(), tokenRoles.contains(ADMIN)),
+        notices.toAccount(EmailKind.TEST, accountId, new TestMail(clock.instant(), office(tokenRoles)),
                 "test:" + accountId + ":" + UUID.randomUUID());
     }
 
@@ -143,17 +144,26 @@ public class EmailSettings {
                 .orElse(new MailAddresses.Verification(null, MailAddresses.Status.MISSING, null));
     }
 
-    /** Teacher kinds for an account linked to a teacher (by core, else by the token role), admin kinds for ADMIN. */
+    /**
+     * Teacher kinds for an account linked to a teacher (by core, else by the token role), dispatcher kinds for
+     * ADMIN or DISPATCHER (by the token or by core).
+     */
     private static Set<EmailAudience> audiences(Optional<MailRecipient> me, Set<String> tokenRoles) {
         Set<EmailAudience> audiences = EnumSet.noneOf(EmailAudience.class);
         boolean teacher = me.map(recipient -> recipient.teacherId() != null).orElse(tokenRoles.contains(TEACHER));
         if (teacher) {
             audiences.add(EmailAudience.TEACHER);
         }
-        if (tokenRoles.contains(ADMIN) || me.map(recipient -> recipient.hasRole(ADMIN)).orElse(false)) {
+        if (office(tokenRoles) || me.map(recipient -> recipient.hasRole(ADMIN) || recipient.hasRole(DISPATCHER))
+                .orElse(false)) {
             audiences.add(EmailAudience.ADMIN);
         }
         return audiences;
+    }
+
+    /** The dispatcher's office: the role ADMIN or DISPATCHER. */
+    private static boolean office(Set<String> roles) {
+        return roles.contains(ADMIN) || roles.contains(DISPATCHER);
     }
 
     /** The settings page of one account; {@code version} is null until the account saved once. */

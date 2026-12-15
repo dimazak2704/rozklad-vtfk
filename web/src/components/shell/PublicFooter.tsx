@@ -20,10 +20,10 @@ const LINK = [
  * Усередині кабінету чи панелі посилання на них самих теж немає.
  */
 function AccountLink() {
-  const { status, isAdmin, isTeacher } = useCurrentUser();
+  const { status, isOffice, isTeacher } = useCurrentUser();
   const { pathname } = useLocation();
   if (status !== 'authenticated') return null;
-  const to = isTeacher ? '/me' : isAdmin ? '/admin' : null;
+  const to = isTeacher ? '/me' : isOffice ? '/admin' : null;
   if (!to || pathname === to || pathname.startsWith(`${to}/`)) return null;
   return (
     <li>

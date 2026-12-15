@@ -2,6 +2,8 @@
  * Мок-API «Доступів» (core `/api/admin/access`) і посилань для пароля (`/password/:token`). Правила — як у core
  * і сервісі входу: роль «Викладач» разом з викладачем, одна адреса — один доступ, хоча б один адміністратор,
  * який може увійти, власний доступ не відкликати, відкликаний доступ повертає лише «Повернути доступ».
+ * Змінює доступи лише ADMIN: фіктивний користувач без ADMIN (sessionStorage `rozklad.mockRoles`, як-от `DISPATCHER`)
+ * отримує 403 на кожну зміну, як від core, — так e2e перевіряє інтерфейс, а не поблажливий мок.
  */
 import { http, HttpResponse } from 'msw';
 import type { AccessDto, AccessRole, AccessStatus, AccessTeacher, GrantAccessRequest, UpdateAccessRequest } from '@/api/access';
@@ -9,16 +11,20 @@ import type { AcceptInviteRequest, InviteInfoDto, IsoInstant, Uuid } from '@/api
 import { TEACHERS } from '../fixtures';
 import { mockId } from '../ids';
 import { apiPath, badRequest, businessRule, notFound, passwordProblem, problem, readJson } from '../kit';
+import { adminOnly } from '../session-roles';
 import { createMockStore } from '../store';
 
 /** Фіксовані id демо-акаунтів (ті самі, що в сервісі входу й handlers/me.ts). */
 export const MOCK_ADMIN_ID: Uuid = 'a0000000-0000-4000-8000-000000000001';
 const KRENTSIN_ID: Uuid = 'a0000000-0000-4000-8000-000000000002';
 const NEPYIVODA_ID: Uuid = 'a0000000-0000-4000-8000-000000000003';
+/** Диспетчерка навчальної частини: панель і планування, систему лише переглядає. */
+export const MOCK_DISPATCHER_ID: Uuid = mockId('account', 'dispatcher');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME_RE = /^[a-z][a-z0-9._-]{2,49}$/;
-const ROLES: readonly AccessRole[] = ['ADMIN', 'TEACHER'];
+const ROLES: readonly AccessRole[] = ['ADMIN', 'DISPATCHER', 'TEACHER'];
+const forbidden = () => adminOnly('Змінювати доступи може лише адміністратор.');
 
 interface MockAccount extends Omit<AccessDto, 'teacher'> {
   teacherId: Uuid | null;
@@ -62,7 +68,7 @@ function account(init: Partial<MockAccount> & Pick<MockAccount, 'id' | 'displayN
   };
 }
 
-/** Демо: адміністратор і два викладачі з паролем, доступ за e-mail через Google, один відкликаний. */
+/** Демо: адміністратор, диспетчерка, два викладачі з паролем, доступ за e-mail через Google, один відкликаний. */
 const accessState = createMockStore<AccessState>(() => {
   const day = 86_400_000;
   const ago = (days: number) => new Date(Date.now() - days * day).toISOString();
@@ -76,6 +82,14 @@ const accessState = createMockStore<AccessState>(() => {
       hasPassword: true,
       demo: true,
       lastLoginAt: ago(0),
+    }),
+    account({
+      id: MOCK_DISPATCHER_ID,
+      email: 'yarosh@vtc.vn.ua',
+      displayName: 'О. В. Ярош',
+      roles: ['DISPATCHER'],
+      google: { linked: true },
+      lastLoginAt: ago(2),
     }),
     account({
       id: KRENTSIN_ID,
@@ -193,6 +207,8 @@ export const handlers = [
   }),
 
   http.post(apiPath('/admin/access'), async ({ request }) => {
+    const denied = forbidden();
+    if (denied) return denied;
     const state = accessState.get();
     const body = await readJson<Partial<GrantAccessRequest>>(request);
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
@@ -219,6 +235,8 @@ export const handlers = [
   }),
 
   http.patch(apiPath('/admin/access/:id'), async ({ params, request }) => {
+    const denied = forbidden();
+    if (denied) return denied;
     const state = accessState.get();
     const current = state.accounts.get(String(params.id));
     if (!current) return notFound('Обліковий запис не знайдено.');
@@ -260,6 +278,8 @@ export const handlers = [
   }),
 
   http.post(apiPath('/admin/access/:id/revoke'), ({ params }) => {
+    const denied = forbidden();
+    if (denied) return denied;
     const state = accessState.get();
     const current = state.accounts.get(String(params.id));
     if (!current) return notFound('Обліковий запис не знайдено.');
@@ -272,6 +292,8 @@ export const handlers = [
   }),
 
   http.post(apiPath('/admin/access/:id/restore'), ({ params }) => {
+    const denied = forbidden();
+    if (denied) return denied;
     const state = accessState.get();
     const current = state.accounts.get(String(params.id));
     if (!current) return notFound('Обліковий запис не знайдено.');
@@ -281,6 +303,8 @@ export const handlers = [
   }),
 
   http.delete(apiPath('/admin/access/:id/google'), ({ params }) => {
+    const denied = forbidden();
+    if (denied) return denied;
     const state = accessState.get();
     const current = state.accounts.get(String(params.id));
     if (!current) return notFound('Обліковий запис не знайдено.');
@@ -291,6 +315,8 @@ export const handlers = [
   }),
 
   http.post(apiPath('/admin/access/:id/password-link'), ({ params, request }) => {
+    const denied = forbidden();
+    if (denied) return denied;
     const state = accessState.get();
     const current = state.accounts.get(String(params.id));
     if (!current) return notFound('Обліковий запис не знайдено.');

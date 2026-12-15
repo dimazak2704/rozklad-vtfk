@@ -2,7 +2,7 @@
  * Команди розпоряджень: чернетка на дату, примітки, публікація з номером, архів із пошуком.
  * Публікація вносить у розклад саме ті зміни, що були в чернетці (що бачив диспетчер — те й публікує).
  */
-import type { OrderStatus, Page, Uuid } from '@/api/types';
+import type { OrderItemDto, OrderRevisionDto, OrderStatus, Page, Uuid } from '@/api/types';
 import { compareIsoDates, formatNumericDate, isIsoDate, isoWeekday } from '@/lib/date';
 import { matchScore } from '@/lib/search';
 import { findGroupByCode } from '../../fixtures';
@@ -11,7 +11,7 @@ import { badRequest, businessRule, conflict, paginate, problem } from '../../kit
 import { currentSettings } from '../settings';
 import { recordOrderDeliveries } from '../telegram';
 import { applyChanges } from './change-commands';
-import { buildDraft, isWithinActiveSemester, itemsFromChanges, nextOrderNumber, orderTitle, toSummary } from './orders';
+import { buildDraft, correctionRows, isWithinActiveSemester, itemsFromChanges, nextOrderNumber, orderTitle, toSummary } from './orders';
 import { getOrder, world } from './state';
 import { ADMIN_ACTOR, changesOn, type OrderRecord } from './world';
 
@@ -61,7 +61,7 @@ export function updateNotes(id: Uuid, notes: unknown, version: unknown): OrderRe
   const cleaned = (notes as string[]).map((note) => note.trim());
   if (cleaned.length > MAX_NOTES) errors.push({ field: 'notes', message: `Не більше ${MAX_NOTES} приміток` });
   if (errors.length > 0) throw badRequest('Перевірте примітки.', errors);
-  const next = { ...order, notes: cleaned, version: order.version + 1 };
+  const next = { ...order, notes: cleaned, version: order.version + 1, notesEdited: true };
   world().orders.set(id, next);
   return next;
 }
@@ -70,6 +70,7 @@ export function updateNotes(id: Uuid, notes: unknown, version: unknown): OrderRe
 export function publishOrder(id: Uuid, now: Date): OrderRecord {
   const order = getOrder(id);
   if (order.status === 'PUBLISHED') throw businessRule('ORDER_ALREADY_PUBLISHED', 'Розпорядження вже опубліковане.');
+  if (order.kind === 'CORRECTION') return publishCorrection(order, now);
   // як core: публікується лише те, що бачив диспетчер; рядки, складені з поточних підтверджених змін, мають збігтися
   const fresh = itemsFromChanges(changesOn(world(), order.date).filter((c) => c.status === 'CONFIRMED'));
   if (JSON.stringify(fresh.items) !== JSON.stringify(order.items) || JSON.stringify(fresh.roomChanges) !== JSON.stringify(order.roomChanges)) {
@@ -114,6 +115,96 @@ export function publishOrder(id: Uuid, now: Date): OrderRecord {
   });
   recordOrderDeliveries(id, [...groupIds]);
   return published;
+}
+
+/** Рядок як надрукований (без id): так порівнюють версії, як OrderCorrections у core. */
+function printedKey(item: OrderItemDto): string {
+  const { id: _id, ...printed } = item;
+  return JSON.stringify(printed);
+}
+
+/** Рядки `rows`, яких немає в `other` (повтори рахуються). */
+function missingFrom(other: readonly OrderItemDto[], rows: readonly OrderItemDto[]): OrderItemDto[] {
+  const left = new Map<string, number>();
+  for (const row of other) left.set(printedKey(row), (left.get(printedKey(row)) ?? 0) + 1);
+  return rows.filter((row) => {
+    const count = left.get(printedKey(row)) ?? 0;
+    if (count === 0) return true;
+    left.set(printedKey(row), count - 1);
+    return false;
+  });
+}
+
+/**
+ * Як OrderPublication.publishCorrection у core: виправлення публікується в те саме розпорядження (номер і дата
+ * лишаються, `revision` + 1), попередня версія йде в історію, нові підтверджені зміни → APPLIED, а про виправлення
+ * дізнаються лише групи рядків, що зʼявилися, змінилися чи зникли.
+ */
+function publishCorrection(draft: OrderRecord, now: Date): OrderRecord {
+  const main = getOrder(draft.parentId ?? '');
+  const confirmed = changesOn(world(), draft.date).filter((c) => c.status === 'CONFIRMED');
+  const fresh = correctionRows(main, confirmed);
+  if (JSON.stringify(fresh.items) !== JSON.stringify(draft.items) || JSON.stringify(fresh.roomChanges) !== JSON.stringify(draft.roomChanges)) {
+    throw conflict(STALE_DRAFT);
+  }
+  const before = [...main.items, ...main.roomChanges];
+  const after = [...draft.items, ...draft.roomChanges];
+  const added = missingFrom(before, after);
+  const removed = missingFrom(after, before);
+  if (confirmed.length === 0 && added.length + removed.length === 0 && JSON.stringify(main.notes) === JSON.stringify(draft.notes)) {
+    throw businessRule('CORRECTION_EMPTY', 'У виправленні нічого не змінено — публікувати нічого.');
+  }
+  const earlier: OrderRevisionDto = {
+    revision: main.revision,
+    title: main.title,
+    items: main.items.map((item) => ({ ...item })),
+    roomChanges: main.roomChanges.map((item) => ({ ...item })),
+    notes: [...main.notes],
+    signatoryPosition: main.signatoryPosition,
+    signatoryName: main.signatoryName,
+    publishedAt: main.correctedAt ?? main.publishedAt ?? now.toISOString(),
+    publishedBy: main.correctedAt ? main.correctedBy : main.publishedBy,
+    replacedAt: now.toISOString(),
+    replacedBy: ADMIN_ACTOR,
+  };
+  world().revisions.set(main.id, [earlier, ...(world().revisions.get(main.id) ?? [])]);
+  const corrected: OrderRecord = {
+    ...main,
+    items: draft.items,
+    roomChanges: draft.roomChanges,
+    notes: draft.notes,
+    signatoryPosition: draft.signatoryPosition,
+    signatoryName: draft.signatoryName,
+    revision: main.revision + 1,
+    correctedAt: now.toISOString(),
+    correctedBy: ADMIN_ACTOR,
+    version: main.version + 1,
+  };
+  world().orders.set(main.id, corrected);
+  world().orders.delete(draft.id);
+
+  const applied = applyChanges(confirmed.map((c) => c.id), main.id, main.number ?? 0, now);
+  const groupIds = new Set<Uuid>(applied.map((change) => change.group.id));
+  const teacherIds = new Set<Uuid>();
+  for (const change of applied) {
+    for (const teacher of [change.original.teacher, change.new.teacher]) if (teacher) teacherIds.add(teacher.id);
+  }
+  for (const item of [...added, ...removed]) {
+    const group = findGroupByCode(item.groupCode);
+    if (group) groupIds.add(group.id);
+  }
+  emitServerEvent('order.published', toSummary(corrected));
+  if (applied.length > 0) {
+    emitServerEvent('schedule.changed', { dates: [main.date], groupIds: [...groupIds], teacherIds: [...teacherIds], reason: 'ORDER_PUBLISHED' });
+  }
+  recordOrderDeliveries(main.id, [...groupIds]);
+  return corrected;
+}
+
+/** GET …/{id}/revisions: попередні версії, найновіша першою (порожньо — не виправляли). */
+export function orderRevisions(id: Uuid): OrderRevisionDto[] {
+  getOrder(id);
+  return world().revisions.get(id) ?? [];
 }
 
 const STATUSES: readonly OrderStatus[] = ['DRAFT', 'PUBLISHED'];

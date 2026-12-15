@@ -15,6 +15,7 @@ public final class TestJwts {
     public static final UUID ADMIN_ID = UUID.fromString("a0000000-0000-4000-8000-000000000001");
     public static final UUID KRENTSIN_ID = UUID.fromString("a0000000-0000-4000-8000-000000000002");
     public static final UUID NEPYIVODA_ID = UUID.fromString("a0000000-0000-4000-8000-000000000003");
+    public static final UUID DISPATCHER_ID = UUID.fromString("a0000000-0000-4000-8000-000000000004");
     public static final UUID NOTIFICATION_SERVICE_ID = UUID.fromString("a0000000-0000-4000-8000-000000000011");
     public static final UUID IMPORTER_SERVICE_ID = UUID.fromString("a0000000-0000-4000-8000-000000000012");
 
@@ -23,6 +24,11 @@ public final class TestJwts {
 
     public static JwtRequestPostProcessor admin() {
         return user(ADMIN_ID, "admin", "ADMIN");
+    }
+
+    /** The office without the system area: settings, access and Telegram admin are read-only for him. */
+    public static JwtRequestPostProcessor dispatcher() {
+        return user(DISPATCHER_ID, "dispatcher", "DISPATCHER");
     }
 
     public static JwtRequestPostProcessor teacher() {

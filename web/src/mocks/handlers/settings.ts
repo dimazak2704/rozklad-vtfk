@@ -14,6 +14,7 @@ import type { ApprovalMode, FieldErrorDto, IsoDate, SettingsDto } from '@/api/ty
 import { addDays } from '@/lib/date';
 import { ACTIVE_BELL_PROFILE, BELL_PROFILES } from '../fixtures';
 import { apiPath, badRequest, problem, readJson } from '../kit';
+import { adminOnly } from '../session-roles';
 import { createMockStore } from '../store';
 
 /** Назва з затвердження таблиці розкладу (R2: «Директор Вінницького технічного фахового коледжу»). */
@@ -117,6 +118,9 @@ export const handlers = [
   http.get(apiPath('/admin/settings'), () => HttpResponse.json(settings.get())),
 
   http.put(apiPath('/admin/settings'), async ({ request }) => {
+    // як у core: диспетчер налаштування лише бачить
+    const denied = adminOnly('Змінювати налаштування може лише адміністратор.');
+    if (denied) return denied;
     const body = await readJson<Partial<Record<keyof SettingsDto, unknown>>>(request);
     const errors = validateSettings(body);
     if (typeof body.version !== 'number') errors.push({ field: 'version', message: 'Оновіть сторінку: бракує версії налаштувань' });

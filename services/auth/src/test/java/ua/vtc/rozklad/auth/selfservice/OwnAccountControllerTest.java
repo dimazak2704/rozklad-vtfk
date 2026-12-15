@@ -99,6 +99,14 @@ class OwnAccountControllerTest {
     }
 
     @Test
+    void aDispatcherMayChangeTheirsToo() throws Exception {
+        mockMvc.perform(post("/api/account/password").with(person("DISPATCHER"))
+                        .contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isNoContent());
+        verify(passwords).change(eq(ID), any(), any(), any(), isNull());
+    }
+
+    @Test
     void theStatusTellsWhetherThereIsAPasswordToChange() throws Exception {
         given(passwords.info(eq(ID), any())).willReturn(new OwnPasswordService.Info(
                 OwnPasswordService.Status.NO_PASSWORD, 8, 64, true));

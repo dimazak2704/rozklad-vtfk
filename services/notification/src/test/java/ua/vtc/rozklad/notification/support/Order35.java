@@ -82,6 +82,25 @@ public final class Order35 {
                         new AffectedTeacher(TEACHER_KRYSAK, "Крисак Л.")));
     }
 
+    /**
+     * №35 corrected under its number (revision 2): 4КІ1's pair 2 moves from room 6 to room 12 (a changed row) and
+     * 4КІ1 gets a room change at pair 3 (a new row); only 4КІ1, Кренцін and Непийвода are affected.
+     */
+    public static OrderPayload corrected() {
+        Item before = items().stream().filter(item -> "4КІ1".equals(item.groupCode())).findFirst().orElseThrow();
+        Item moved = new Item(UUID.randomUUID(), "4КІ1", "2", OrderRowType.REPLACEMENT, "СТП", "Кренцін", "Зв.зам.",
+                "НДКС", "Непийвода", "12", CHANGE_4KI1);
+        Item roomChange = new Item(UUID.randomUUID(), "4КІ1", "3", OrderRowType.ROOM_CHANGE, null, null, null, null,
+                null, "12", UUID.randomUUID());
+        List<Item> rows = items().stream().map(item -> item == before ? moved : item).toList();
+        return new OrderPayload(ORDER_ID, 35, DATE, OrderKind.ORDER, null, OrderStatus.PUBLISHED, "РОЗПОРЯДЖЕННЯ №35",
+                "ПОНЕДІЛОК", "ЗНАМЕННИК", rows, List.of(roomChange), NOTES, "Заступник директора з НР",
+                "Микола ПОЛІЩУК", "I семестр 2026/2027", List.of(new AffectedGroup(GROUP_4KI1, "4КІ1")),
+                List.of(new AffectedTeacher(TEACHER_KRENTSIN, "Кренцін"),
+                        new AffectedTeacher(TEACHER_NEPYIVODA, "Непийвода")),
+                2, new OrderPayload.Correction(List.of(moved, roomChange), List.of(before)));
+    }
+
     public static Item row(String group, String pair, OrderRowType type, String fromDiscipline, String fromTeacher,
                            String reason, String toDiscipline, String toTeacher, String room, UUID changeId) {
         return new Item(UUID.nameUUIDFromBytes((group + pair + type).getBytes(java.nio.charset.StandardCharsets.UTF_8)),

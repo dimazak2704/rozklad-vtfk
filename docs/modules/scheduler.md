@@ -274,7 +274,7 @@ problems of the run.
   way, not as a shortened SOLVED result. Single instance assumed.
 * Finished jobs and processed event ids are purged after 30 days (03:40 Kyiv).
 
-## 6. REST (role ADMIN)
+## 6. REST (roles ADMIN and DISPATCHER; the actuator stays ADMIN's)
 
 | Method & path | Response |
 |---|---|

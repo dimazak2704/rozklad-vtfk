@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.order.internal.publish;
 
 import java.time.Clock;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -22,11 +23,14 @@ import ua.vtc.rozklad.core.catalog.StudentGroupRepository;
 import ua.vtc.rozklad.core.catalog.TeacherRepository;
 import ua.vtc.rozklad.core.order.OrderDocument;
 import ua.vtc.rozklad.core.order.OrderDocumentRepository;
+import ua.vtc.rozklad.core.order.OrderRevision;
+import ua.vtc.rozklad.core.order.OrderRevisionRepository;
 import ua.vtc.rozklad.core.order.internal.draft.ChangeRows;
 import ua.vtc.rozklad.core.order.internal.draft.OrderDrafts;
 import ua.vtc.rozklad.core.order.internal.draft.OrderRowComposer;
 import ua.vtc.rozklad.core.order.internal.draft.OrderTexts;
 import ua.vtc.rozklad.core.order.internal.numbering.OrderNumberingService;
+import ua.vtc.rozklad.core.order.internal.view.OrderCorrections;
 import ua.vtc.rozklad.core.order.internal.view.OrderDto;
 import ua.vtc.rozklad.core.order.internal.view.OrderViews;
 import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
@@ -47,15 +51,24 @@ import ua.vtc.rozklad.core.substitution.ChangeRepository;
  * published), and {@code order.published} with the full payload plus {@code schedule.changed}
  * go to the outbox. A draft whose rows no longer match the confirmed changes is stale (409):
  * only what the dispatcher has seen gets published.
+ *
+ * <p>A correction draft is published into its order ({@link #publishCorrection}): no new number, the confirmed
+ * changes are applied with the order's id, the printed version before it is kept in {@code order_revision}, the
+ * order takes the new rows and {@code order.published} carries the whole corrected order (same id and number,
+ * {@code revision} + 1) with the rows that differ, so only those groups and teachers are told.
  */
 @Service
 @Transactional
 public class OrderPublication {
 
+    static final String NOTHING_TO_CORRECT = "У виправленні нічого не змінено — публікувати нічого.";
+
     static final String STALE_DRAFT = "Чернетка застаріла: після її формування змінилися підтверджені зміни. "
             + "Оновіть чернетку, перевірте її і опублікуйте ще раз.";
 
     private final OrderDocumentRepository orders;
+    private final OrderRevisionRepository revisions;
+    private final OrderDrafts drafts;
     private final SemesterRepository semesters;
     private final ChangeRepository changes;
     private final ChangeRows rows;
@@ -67,12 +80,15 @@ public class OrderPublication {
     private final SseAfterCommit sse;
     private final Clock clock;
 
-    public OrderPublication(OrderDocumentRepository orders, SemesterRepository semesters, ChangeRepository changes,
+    public OrderPublication(OrderDocumentRepository orders, OrderRevisionRepository revisions, OrderDrafts drafts,
+                            SemesterRepository semesters, ChangeRepository changes,
                             ChangeRows rows, ChangePublication changePublication, OrderNumberingService numbering,
                             StudentGroupRepository groups,
                             TeacherRepository teachers, ApplicationEventPublisher events, SseAfterCommit sse,
                             Clock clock) {
         this.orders = orders;
+        this.revisions = revisions;
+        this.drafts = drafts;
         this.semesters = semesters;
         this.changes = changes;
         this.rows = rows;
@@ -100,6 +116,9 @@ public class OrderPublication {
         // з нею замки рядків занять і змін
         changes.lockDecisionsOf(order.getDate());
         List<Change> confirmed = changes.findAllByDateAndStatusIn(order.getDate(), Set.of(ChangeStatus.CONFIRMED));
+        if (order.getKind() == OrderKind.CORRECTION) {
+            return publishCorrection(order, confirmed, semesterId, actor);
+        }
         if (!OrderDrafts.sameRows(order, OrderRowComposer.compose(rows.of(confirmed)))) {
             throw new ConflictException(STALE_DRAFT);
         }
@@ -117,9 +136,65 @@ public class OrderPublication {
         order.markPublished(number, clock.instant(), actor);
         orders.flush();
 
+        OrderPayload payload = OrderViews.toPayload(order, semesterName(semesterId), affectedGroups(applied.groupIds()),
+                affectedTeachers(applied.teacherIds()));
+        return announce(order, payload, applied);
+    }
+
+    /**
+     * Publishes the correction draft {@code draft} into its order. The draft must still match the changes the order
+     * applied plus the confirmed ones (else 409, like a stale draft) and differ from the published version
+     * (else 422 {@code CORRECTION_EMPTY}). Told are the groups and teachers of the newly applied changes and of the
+     * changes behind every row that was added, changed or removed.
+     */
+    private OrderDto publishCorrection(OrderDocument draft, List<Change> confirmed, UUID semesterId, String actor) {
+        OrderDocument order = orders.findWithItemsById(draft.getParentId())
+                .orElseThrow(() -> NotFoundException.of("Розпорядження", draft.getParentId()));
+        List<Change> behind = drafts.correctionChanges(order, confirmed);
+        if (!OrderDrafts.sameRows(draft, OrderRowComposer.compose(rows.of(behind)))) {
+            throw new ConflictException(STALE_DRAFT);
+        }
+        OrderCorrections.Difference difference = OrderCorrections.between(order, draft);
+        if (confirmed.isEmpty() && difference.isEmpty() && order.getNotes().equals(draft.getNotes())) {
+            throw new BusinessRuleException("CORRECTION_EMPTY", NOTHING_TO_CORRECT);
+        }
+        AppliedChanges applied = confirmed.isEmpty()
+                ? new AppliedChanges(List.of(), Set.of(), Set.of(), Set.of())
+                : changePublication.apply(confirmed.stream().map(Change::getId).toList(), order.getId(), actor);
+
+        revisions.save(OrderRevision.of(order, clock.instant(), actor));
+        order.applyCorrection(draft, clock.instant(), actor);
+        orders.delete(draft);
+        orders.flush();
+
+        Set<UUID> groupIds = new HashSet<>(applied.groupIds());
+        Set<UUID> teacherIds = new HashSet<>(applied.teacherIds());
+        Set<UUID> differing = difference.changeIds();
+        behind.stream().filter(change -> differing.contains(change.getId())).forEach(change -> {
+            groupIds.add(change.getGroupId());
+            teacherIds.addAll(teachersOf(change));
+        });
+        OrderPayload payload = OrderViews.toCorrectedPayload(order, semesterName(semesterId),
+                affectedGroups(groupIds), affectedTeachers(teacherIds), difference);
+        return announce(order, payload, applied);
+    }
+
+    /** Teachers whose lesson a change touches: the scheduled one and the assigned ones. */
+    private static Set<UUID> teachersOf(Change change) {
+        Set<UUID> teachers = new HashSet<>(change.assignedTeacherIds());
+        if (change.getOrigTeacherId() != null) {
+            teachers.add(change.getOrigTeacherId());
+        }
+        return teachers;
+    }
+
+    private String semesterName(UUID semesterId) {
         Semester semester = semesters.findById(semesterId).orElseThrow(() -> NotFoundException.of("Семестр", semesterId));
-        OrderPayload payload = OrderViews.toPayload(order, semester.getName(), affectedGroups(applied),
-                affectedTeachers(applied));
+        return semester.getName();
+    }
+
+    /** {@code order.published} and {@code schedule.changed} to the outbox, the SSE events after commit. */
+    private OrderDto announce(OrderDocument order, OrderPayload payload, AppliedChanges applied) {
         events.publishEvent(new OrderPublished(EventEnvelope.create(clock), payload));
         OrderDto dto = OrderViews.toDto(order);
         sse.broadcast(SseEventTypes.ORDER_PUBLISHED, new OrderDto.Summary(order.getId(), order.getNumber(),
@@ -135,18 +210,18 @@ public class OrderPublication {
         return dto;
     }
 
-    private List<OrderPayload.AffectedGroup> affectedGroups(AppliedChanges applied) {
+    private List<OrderPayload.AffectedGroup> affectedGroups(Set<UUID> groupIds) {
         Comparator<String> alphabetical = UkrainianText.collator();
-        return groups.findAllById(applied.groupIds()).stream()
+        return groups.findAllById(groupIds).stream()
                 .sorted(Comparator.comparingInt(StudentGroup::getCourse)
                         .thenComparing(StudentGroup::getCode, alphabetical))
                 .map(group -> new OrderPayload.AffectedGroup(group.getId(), group.getCode()))
                 .toList();
     }
 
-    private List<OrderPayload.AffectedTeacher> affectedTeachers(AppliedChanges applied) {
+    private List<OrderPayload.AffectedTeacher> affectedTeachers(Set<UUID> teacherIds) {
         Comparator<String> alphabetical = UkrainianText.collator();
-        return teachers.findAllById(applied.teacherIds()).stream()
+        return teachers.findAllById(teacherIds).stream()
                 .map(teacher -> new OrderPayload.AffectedTeacher(teacher.getId(), teacher.getShortName()))
                 .sorted(Comparator.comparing(OrderPayload.AffectedTeacher::name, alphabetical))
                 .toList();

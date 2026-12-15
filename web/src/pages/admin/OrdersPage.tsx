@@ -19,6 +19,7 @@ import { useFreshSources } from '@/components/admin-daily/dashboard/useFreshSour
 import { waitsForNetwork } from '@/components/admin-daily/network';
 import { OfflineState } from '@/components/admin-daily/OfflineState';
 import { DeliverySummary, MailDeliveryNote } from '@/components/admin-daily/orders/DeliverySummary';
+import { CorrectionChanges, OrderCorrections } from '@/components/admin-daily/orders/Correction';
 import { NotesEditor } from '@/components/admin-daily/orders/NotesEditor';
 import { useOrderFiles } from '@/components/admin-daily/orders/OrderFiles';
 import { OrderRows } from '@/components/admin-daily/orders/OrderRows';
@@ -61,6 +62,12 @@ function SheetSkeleton() {
       </div>
     </LoadingRegion>
   );
+}
+
+/** «Чернетка», «Чернетка доповнення», «Виправлення №35» — що зараз складають на дату. */
+function draftLabel(kind: OrderDto['kind'], correctedNumber: number | null): string {
+  if (kind === 'CORRECTION') return correctedNumber !== null ? `Виправлення №${correctedNumber}` : 'Виправлення';
+  return kind === 'AMENDMENT' ? 'Чернетка доповнення' : 'Чернетка';
 }
 
 /**
@@ -123,15 +130,31 @@ export default function OrdersPage() {
   const canPublish = Boolean(isDraft && order && !empty);
   const archived = Boolean(viewedId && order && order.date !== date);
 
+  // чернетка виправлення: номер не новий — це те саме опубліковане розпорядження
+  const correcting = isDraft && order?.kind === 'CORRECTION';
+  const correctedNumber = correcting ? (parent.data?.number ?? null) : null;
+
   const runPublish = async () => {
     if (!order) throw new Error('Немає чернетки');
+    const corrected = order.kind === 'CORRECTION';
     const published = await publish.mutateAsync(order.id);
     setViewed({ id: published.id, forDate: date });
     const title = `${published.kind === 'AMENDMENT' ? 'Доповнення' : 'Розпорядження'} №${published.number ?? '—'}`;
+    if (corrected) {
+      notify.success(`${title} виправлено`);
+      trackFinal(
+        `Виправлено: ${title.toLocaleLowerCase('uk')}`,
+        'Виправлення не скасовується: нові зміни на цю дату підуть у наступне виправлення того самого розпорядження',
+        telegram
+          ? 'Групи й викладачі змінених рядків отримали виправлення в Telegram.'
+          : 'Викладачі змінених рядків отримали виправлення листом, на сайті вже виправлений документ.',
+      );
+      return published;
+    }
     notify.success(`${title} опубліковано`);
     trackFinal(
       `Опубліковано: ${title.toLocaleLowerCase('uk')}`,
-      'Опубліковане розпорядження не скасовується: потрібне доповнення',
+      'Опубліковане розпорядження не скасовується: нові зміни на цю дату підуть у його виправлення під тим самим номером',
       telegram ? 'Викладачі й групи отримали його в Telegram.' : 'Викладачі отримали свої рядки листом, зміни вже на сайті.',
     );
     return published;
@@ -152,12 +175,16 @@ export default function OrdersPage() {
   const status = !order
     ? null
     : order.status === 'PUBLISHED'
-      ? `№${order.number ?? '—'} на ${formatWeekdayDateAfterNa(order.date)}${publishedAt ? ` · опубліковано ${formatInstant(publishedAt)}` : ''}`
-      : `${order.kind === 'AMENDMENT' ? 'Чернетка доповнення' : 'Чернетка'} на ${formatWeekdayDateAfterNa(order.date)}${rows > 0 ? ` · ${countLabel(rows, ROWS)}` : ''}`;
+      ? `№${order.number ?? '—'} на ${formatWeekdayDateAfterNa(order.date)}${publishedAt ? ` · опубліковано ${formatInstant(publishedAt)}` : ''}${order.correctedAt ? ` · виправлено ${formatInstant(order.correctedAt)}` : ''}`
+      : `${draftLabel(order.kind, correctedNumber)} на ${formatWeekdayDateAfterNa(order.date)}${rows > 0 ? ` · ${countLabel(rows, ROWS)}` : ''}`;
 
   const primary = canPublish ? (
     <Button variant="primary" onClick={() => setPublishOpen(true)} iconStart={<Send aria-hidden="true" className="size-4" />}>
-      {next.nextNumber !== null ? `Опублікувати №${next.nextNumber}` : 'Опублікувати'}
+      {correcting
+        ? `Опублікувати виправлення${correctedNumber !== null ? ` №${correctedNumber}` : ''}`
+        : next.nextNumber !== null
+          ? `Опублікувати №${next.nextNumber}`
+          : 'Опублікувати'}
     </Button>
   ) : (
     files.pdfButton
@@ -229,7 +256,7 @@ export default function OrdersPage() {
               ))}
               {draft.data && draftHasRows ? (
                 <Chip selected={isDraft} onToggle={() => setViewed(null)}>
-                  {draft.data.kind === 'AMENDMENT' ? 'Чернетка доповнення' : 'Чернетка'}
+                  {draftLabel(draft.data.kind, publishedOfDay.find((item) => item.id === draft.data?.parentId)?.number ?? null)}
                 </Chip>
               ) : null}
             </div>
@@ -243,6 +270,7 @@ export default function OrdersPage() {
             </p>
           ) : null}
           {waiting}
+          {correcting && parent.data ? <CorrectionChanges published={parent.data} correction={order} /> : null}
           {isDraft && empty ? (
             <p className="text-body text-secondary">Нових підтверджених змін після опублікованого документа ще немає.</p>
           ) : wide ? (
@@ -275,6 +303,7 @@ export default function OrdersPage() {
             </Section>
           ) : (
             <Section title={telegram ? 'Розсилка в Telegram' : 'Розсилка'} className="gap-3" headingLevel={2}>
+              <OrderCorrections order={order} />
               {order.imported ? (
                 <p className="text-ui text-secondary">Паперове розпорядження, внесене як текст: файлів і розсилки для нього немає.</p>
               ) : telegram ? (
@@ -314,7 +343,7 @@ export default function OrdersPage() {
           onOpenChange={setPublishOpen}
           order={order}
           parentNumber={parent.data?.number ?? null}
-          nextNumber={next.nextNumber}
+          nextNumber={correcting ? correctedNumber : next.nextNumber}
           leftOut={leftOut}
           onPublish={runPublish}
         />

@@ -1,8 +1,11 @@
 package ua.vtc.rozklad.notification.email;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import ua.vtc.rozklad.notification.config.MailChannelProperties;
@@ -21,6 +24,7 @@ import ua.vtc.rozklad.notification.core.RedisJsonCache;
 public class EmailRecipients {
 
     static final String ADMIN = "ADMIN";
+    static final String DISPATCHER = "DISPATCHER";
     private static final TypeReference<List<MailRecipient>> LIST = new TypeReference<>() {
     };
 
@@ -39,14 +43,27 @@ public class EmailRecipients {
         List<MailRecipient> found = switch (notice.getTarget()) {
             case TEACHER -> cached(MailRecipientQuery.teacher(notice.getTeacherId()));
             // хто сам зробив дію (власна відсутність диспетчера), листа про неї не отримує
-            case ADMINS -> cached(MailRecipientQuery.role(ADMIN)).stream()
-                    .filter(recipient -> recipient.hasRole(ADMIN))
+            case ADMINS -> office().stream()
                     .filter(recipient -> notice.getExceptAccountId() == null
                             || !notice.getExceptAccountId().equals(recipient.accountId()))
                     .toList();
             case ACCOUNT -> cached(MailRecipientQuery.account(notice.getAccountId()));
         };
         return found.stream().filter(MailRecipient::active).toList();
+    }
+
+    /**
+     * The dispatcher's office: accounts with the role ADMIN or DISPATCHER, each once (an account may hold both),
+     * in core's order (admins first).
+     */
+    private List<MailRecipient> office() {
+        Map<UUID, MailRecipient> byAccount = new LinkedHashMap<>();
+        Stream.concat(cached(MailRecipientQuery.role(ADMIN)).stream(),
+                        cached(MailRecipientQuery.role(DISPATCHER)).stream())
+                .filter(recipient -> recipient.hasRole(ADMIN) || recipient.hasRole(DISPATCHER))
+                .filter(recipient -> recipient.accountId() != null)
+                .forEach(recipient -> byAccount.putIfAbsent(recipient.accountId(), recipient));
+        return List.copyOf(byAccount.values());
     }
 
     /** The active accounts linked to a teacher (cached like an intent's people). */

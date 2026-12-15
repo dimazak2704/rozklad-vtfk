@@ -36,7 +36,10 @@ export interface OrderDto {
   kind: OrderKind;
   parentId: Nullable<Uuid>;
   status: OrderStatus;
-  /** «РОЗПОРЯДЖЕННЯ» (чернетка), «РОЗПОРЯДЖЕННЯ №35», «ДОПОВНЕННЯ до розпорядження №35» (власний номер — `number`). */
+  /**
+   * «РОЗПОРЯДЖЕННЯ» (чернетка), «РОЗПОРЯДЖЕННЯ №35», «ДОПОВНЕННЯ до розпорядження №35» (власний номер — `number`);
+   * у чернетці виправлення — заголовок розпорядження, яке виправляють («РОЗПОРЯДЖЕННЯ №35»).
+   */
   title: string;
   weekdayLabel: string;
   parityLabel: string;
@@ -54,6 +57,31 @@ export interface OrderDto {
   version: number;
   /** Імпортоване паперове розпорядження (лише текст): файлів DOCX/PDF/PNG немає. */
   imported: boolean;
+  /** 1 — перша публікація; кожне опубліковане виправлення під тим самим номером додає 1. */
+  revision: number;
+  /** Коли й хто востаннє виправив розпорядження; null — не виправляли. */
+  correctedAt: Nullable<IsoInstant>;
+  correctedBy: Nullable<string>;
+}
+
+/** Рядок попередньої версії: як його тоді надрукували; `id` — null, бо такого рядка в розпорядженні вже немає. */
+export type PrintedOrderItem = Omit<OrderItemDto, 'id'> & { id: Nullable<Uuid> };
+
+/** GET /api/admin/orders/{id}/revisions — попередні версії виправленого розпорядження, найновіша першою. */
+export interface OrderRevisionDto {
+  revision: number;
+  title: string;
+  items: PrintedOrderItem[];
+  roomChanges: PrintedOrderItem[];
+  notes: string[];
+  signatoryPosition: Nullable<string>;
+  signatoryName: Nullable<string>;
+  /** Коли ця версія вийшла (перша публікація чи попереднє виправлення) і хто її опублікував. */
+  publishedAt: IsoInstant;
+  publishedBy: Nullable<string>;
+  /** Коли й хто замінив її виправленням. */
+  replacedAt: IsoInstant;
+  replacedBy: Nullable<string>;
 }
 
 /** GET /api/admin/orders/numbering?semesterId — наступний номер = max(останній + 1, перший). */

@@ -34,9 +34,9 @@ import ua.vtc.rozklad.notification.web.FieldValidationException;
 import ua.vtc.rozklad.notification.web.NotFoundException;
 
 /**
- * Order documents (CONTRACTS §6): published orders are public, drafts are rendered for ADMIN from
- * the posted {@code OrderPayload}. A visitor opens only orders of core's public history window
- * ({@link PublicHistoryGate}); signed-in staff (ADMIN, TEACHER token) open every published order, so the
+ * Order documents (CONTRACTS §6): published orders are public, drafts are rendered for ADMIN and DISPATCHER
+ * from the posted {@code OrderPayload}. A visitor opens only orders of core's public history window
+ * ({@link PublicHistoryGate}); signed-in staff (ADMIN, DISPATCHER, TEACHER token) open every published order, so the
  * answer varies by {@code Authorization} and staff answers are private to caches.
  */
 @RestController
@@ -48,7 +48,7 @@ public class DocumentsController {
 
     private static final List<String> REQUIRED = List.of("id", "date", "kind", "status");
 
-    private static final List<String> STAFF_AUTHORITIES = List.of("ROLE_ADMIN", "ROLE_TEACHER");
+    private static final List<String> STAFF_AUTHORITIES = List.of("ROLE_ADMIN", "ROLE_DISPATCHER", "ROLE_TEACHER");
 
     private final OrderDocuments documents;
     private final PublicHistoryGate history;
@@ -85,7 +85,7 @@ public class DocumentsController {
     }
 
     @PostMapping("/render")
-    @Operation(summary = "Попередній перегляд чернетки розпорядження (ADMIN)")
+    @Operation(summary = "Попередній перегляд чернетки розпорядження (ADMIN, DISPATCHER)")
     public ResponseEntity<byte[]> render(@RequestParam(defaultValue = "pdf") String format,
                                          @RequestBody JsonNode body) {
         // формат перевіряється до тіла, а тіло читається тут, щоб назвати обов'язкові поля, яких бракує

@@ -66,12 +66,14 @@ class GoogleLoginIT {
 
         assertThat(html).contains("Увійти через Google").contains("href=\"/auth/oauth2/authorization/google\"")
                 .contains("Використовуйте корпоративну пошту коледжу.");
-        // the password form is shown right under «або», not hidden behind an extra «Увійти з паролем» click
+        // login and password come first (the main action), then «або» and Google as the secondary way in
         assertThat(html).contains(">або</div>").contains("autocomplete=\"username\"")
                 .contains("autocomplete=\"current-password\"").contains(">Увійти</button>")
                 .doesNotContain("<details").doesNotContain("Увійти з паролем");
-        assertThat(html.indexOf("Увійти через Google")).isLessThan(html.indexOf(">або</div>"));
-        assertThat(html.indexOf(">або</div>")).isLessThan(html.indexOf("autocomplete=\"username\""));
+        assertThat(html.indexOf("autocomplete=\"username\"")).isLessThan(html.indexOf(">або</div>"));
+        assertThat(html.indexOf(">або</div>")).isLessThan(html.indexOf("Увійти через Google"));
+        assertThat(html).contains("auth-button auth-button--primary\">Увійти</button>")
+                .contains("auth-button auth-button--secondary\" href=\"/auth/oauth2/authorization/google\"");
         assertThat(browsers.open().get("/auth/login?error=throttled").body())
                 .contains("Забагато спроб. Спробуйте пізніше або, якщо ваш вхід прив")
                 .contains("язано до Google, увійдіть через Google.");

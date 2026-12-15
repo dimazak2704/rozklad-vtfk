@@ -5,7 +5,8 @@ import { http, HttpResponse } from 'msw';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeOption } from '@/api/admin-daily';
-import type { AbsenceDto, LessonOptionsDto, OrderDto, SettingsDto } from '@/api/types';
+import { api } from '@/api/client';
+import type { AbsenceDto, ChangeDto, Conflict, CreateChangeRequest, LessonOptionsDto, OrderDto, SettingsDto } from '@/api/types';
 import {
   DAY_PLAN,
   FIXTURE_LESSON,
@@ -16,13 +17,14 @@ import {
   OPTIONS_RECOMMENDED,
   TEACHER_AVAILABILITY,
 } from '@/mocks/fixtures/lesson-options';
-import { apiPath, problem } from '@/mocks/kit';
+import { apiPath, conflict, problem } from '@/mocks/kit';
 import { server } from '@/mocks/server';
 import { resetMockStores } from '@/mocks/store';
 import { useNavigate } from 'react-router';
 import ChangesPage from '@/pages/admin/ChangesPage';
 import DashboardPage from '@/pages/admin/DashboardPage';
 import OrdersPage from '@/pages/admin/OrdersPage';
+import { ConfirmDialogHost } from '@/components/ui/ConfirmDialogHost';
 import { renderWithProviders } from '@/test/render';
 import { OptionsPanel } from './changes/OptionsPanel';
 import type { ManualChoice } from './changes/useDecisionActions';
@@ -56,6 +58,9 @@ const ORDER: OrderDto = {
   publishedBy: 'admin',
   version: 1,
   imported: false,
+  revision: 1,
+  correctedAt: null,
+  correctedBy: null,
   weekdayLabel: 'ПОНЕДІЛОК',
   parityLabel: 'ЗНАМЕННИК',
   items: [
@@ -141,6 +146,14 @@ describe('аркуш розпорядження', () => {
   it('доповнення називає основне розпорядження', () => {
     renderWithProviders(<OrderSheet order={{ ...ORDER, kind: 'AMENDMENT', number: 37, parentId: 'o-35' }} parentNumber={35} />);
     expect(screen.getByRole('article', { name: /Доповнення №37 до розпорядження №35/ })).toBeInTheDocument();
+  });
+
+  it('виправлення друкується під номером розпорядження, яке виправляє', () => {
+    renderWithProviders(
+      <OrderSheet order={{ ...ORDER, kind: 'CORRECTION', status: 'DRAFT', number: null, parentId: 'o-35', publishedAt: null }} parentNumber={35} />,
+    );
+    const sheet = screen.getByRole('article', { name: /^Виправлення розпорядження №35 на 19\sжовтня\s2026 \(чернетка\)$/ });
+    expect(within(sheet).getByText(/РОЗПОРЯДЖЕННЯ/).closest('p')).toHaveTextContent(/№35$/);
   });
 });
 
@@ -714,6 +727,48 @@ describe('екран «Заміни»', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /4КІ1/, current: true })).toHaveFocus(), WAIT);
   });
 
+  it('варіант із самими попередженнями (замала аудиторія): питаємо й зберігаємо все одно з acceptWarnings', { timeout: 30_000 }, async () => {
+    const tooSmall: Conflict = {
+      kind: 'CAPACITY',
+      severity: 'SOFT',
+      message: 'Аудиторія 304 розрахована на 10 місць, а в групі 3Ф — 25 студентів',
+      lessonIds: [],
+      date: '2026-11-09',
+      pair: 1,
+    };
+    const posted: CreateChangeRequest[] = [];
+    server.use(
+      http.post(apiPath('/admin/changes'), async ({ request }) => {
+        posted.push((await request.clone().json()) as CreateChangeRequest);
+        return posted.length === 1 ? conflict('Зміну не збережено: є попередження.', [tooSmall]) : undefined;
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <ChangesPage />
+        <ConfirmDialogHost />
+      </>,
+      { route: '/admin/changes?date=2026-11-09' },
+    );
+
+    const list = await screen.findByRole('list', { name: 'Варіанти' }, WAIT);
+    await user.keyboard('1');
+    const chosen = await within(list).findByRole('button', { pressed: true }, WAIT);
+    await waitFor(() => expect(chosen).toHaveFocus(), WAIT);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(posted).toHaveLength(1), WAIT);
+
+    const ask = await screen.findByRole('alertdialog', { name: 'Зберегти все одно?' }, WAIT);
+    expect(ask).toHaveTextContent(tooSmall.message);
+    await user.click(within(ask).getByRole('button', { name: 'Зберегти все одно' }));
+
+    await waitFor(() => expect(within(screen.getByRole('button', { name: /3Ф/ })).getByText('Чекає відповіді')).toBeInTheDocument(), WAIT);
+    expect(posted).toHaveLength(2);
+    expect(posted[0]).not.toHaveProperty('acceptWarnings');
+    expect(posted[1]).toEqual({ ...posted[0], acceptWarnings: true });
+  });
+
   it('телефон: відсутні → пари → варіанти в шторці, і з кожного рівня є дорога назад', { timeout: 30_000 }, async () => {
     const width = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 });
@@ -768,6 +823,40 @@ describe('екран «Заміни»', () => {
     const documents = await screen.findByRole('group', { name: 'Документи на цю дату' }, WAIT);
     expect(within(documents).getByRole('button', { name: /Розпорядження №35/ })).toBeInTheDocument();
     expect(within(documents).queryByRole('button', { name: /Чернетка/ })).not.toBeInTheDocument();
+  });
+
+  it('після публікації нова підтверджена зміна відкриває виправлення того самого №36: що зміниться, кнопка без нового номера', { timeout: 20_000 }, async () => {
+    const draft = await api.get<OrderDto>('/admin/orders/draft', { date: '2026-11-09' });
+    await api.post<OrderDto>(`/admin/orders/${draft.id}/publish`);
+    const [pending] = await api.get<ChangeDto[]>('/admin/changes', { date: '2026-11-09', status: 'PENDING_CONFIRMATION' });
+    if (!pending) throw new Error('у демо-ранку немає заміни, що чекає підтвердження');
+    await api.post(`/admin/changes/${pending.id}/confirm`);
+
+    renderWithProviders(<OrdersPage />, { route: '/admin/orders?date=2026-11-09' });
+    const changes = await screen.findByRole('region', { name: 'Що змінює виправлення' }, WAIT);
+    expect(within(changes).getByRole('heading', { name: /^Виправлення розпорядження №36 · 1\sрядок$/ })).toBeInTheDocument();
+    expect(within(changes).getByRole('list', { name: 'Нові чи змінені рядки' }).children).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Опублікувати виправлення №36' })).toBeInTheDocument();
+    const documents = screen.getByRole('group', { name: 'Документи на цю дату' });
+    expect(within(documents).getByRole('button', { name: 'Виправлення №36' })).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: /^Виправлення розпорядження №36/ })).toBeInTheDocument();
+  });
+
+  it('виправлене розпорядження: той самий №36, коли виправлено і попередня версія', { timeout: 20_000 }, async () => {
+    const draft = await api.get<OrderDto>('/admin/orders/draft', { date: '2026-11-09' });
+    await api.post<OrderDto>(`/admin/orders/${draft.id}/publish`);
+    const [pending] = await api.get<ChangeDto[]>('/admin/changes', { date: '2026-11-09', status: 'PENDING_CONFIRMATION' });
+    if (!pending) throw new Error('у демо-ранку немає заміни, що чекає підтвердження');
+    await api.post(`/admin/changes/${pending.id}/confirm`);
+    const correction = await api.get<OrderDto>('/admin/orders/draft', { date: '2026-11-09' });
+    await api.post<OrderDto>(`/admin/orders/${correction.id}/publish`);
+
+    renderWithProviders(<OrdersPage />, { route: '/admin/orders?date=2026-11-09' });
+    expect(await screen.findByText(/^Виправлено .+ \(admin\): це версія 2\.$/, undefined, WAIT)).toBeInTheDocument();
+    expect(await screen.findByText(/^Версія 1 від .+ — замінена .+ \(admin\)$/, undefined, WAIT)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Опублікувати/ })).not.toBeInTheDocument();
+    const documents = screen.queryByRole('group', { name: 'Документи на цю дату' });
+    if (documents) expect(within(documents).getAllByRole('button')).toHaveLength(1);
   });
 
   it('без мережі — пояснення замість вічних силуетів', { timeout: 20_000 }, async () => {

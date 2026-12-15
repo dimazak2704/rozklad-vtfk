@@ -198,6 +198,11 @@ export interface CreateChangeRequest {
    * REPLACE_DISCIPLINE, без `secondTeacherId`; `subgroup` — не надсилати або підгрупа обраної пари (0 → 422).
    */
   joinLessonId?: Nullable<Uuid>;
+  /**
+   * Адитивно: диспетчер бачив попередження (`severity: 'SOFT'` — аудиторія замала чи не того типу) і зберігає все одно.
+   * Без нього зміну з самими попередженнями core відхиляє 409 з ними; жорсткі конфлікти відхиляють завжди.
+   */
+  acceptWarnings?: boolean;
 }
 
 export interface ChangeHistoryEntry {
@@ -294,6 +299,8 @@ export interface UpdateChangeRequest {
   /** До 100 символів. */
   reasonText?: Nullable<string>;
   version: number;
+  /** Адитивно: нову аудиторію з попередженнями (замала, не того типу) зберегти все одно. Ту саму — не треба. */
+  acceptWarnings?: boolean;
 }
 
 /** Види сповіщень панелі, які надсилає core (CHANGELOG-CONTRACTS, Dashboard). */

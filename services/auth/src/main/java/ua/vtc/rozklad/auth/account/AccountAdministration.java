@@ -90,7 +90,10 @@ public class AccountAdministration {
         return true;
     }
 
-    /** Profile and roles; {@code null} keeps a field. Removing ADMIN from the last usable admin is refused. */
+    /**
+     * Profile and roles; {@code null} keeps a field. Removing ADMIN from the last usable admin is refused, also when
+     * DISPATCHER takes its place: only ADMIN counts for that rule.
+     */
     @Transactional
     public void update(UUID id, AccountPatch patch, String actor) {
         Account account = require(id);

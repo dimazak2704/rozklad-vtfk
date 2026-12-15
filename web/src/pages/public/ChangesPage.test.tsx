@@ -125,6 +125,49 @@ describe('«Заміни»: розпорядження з доповненням
   });
 });
 
+describe('«Заміни»: виправлене розпорядження', () => {
+  it('рядки — уже виправлена версія, а в картці «Джерело» той самий номер і час виправлення', async () => {
+    server.use(
+      http.get(apiPath('/public/changes'), () =>
+        HttpResponse.json({
+          date: '2026-12-22',
+          parity: 'NUMERATOR',
+          studyDay: true,
+          weekdayLabel: 'Вівторок',
+          order: { id: 'order-43', number: 43, publishedAt: '2026-11-08T07:17:00Z', imported: false, correctedAt: '2026-11-08T09:30:00Z' },
+          amendments: [],
+          groups: [
+            {
+              group: { id: 'g-4ki3', code: '4КІ3', course: 4 },
+              items: [
+                {
+                  pairLabel: '2',
+                  rowType: 'CANCELLATION',
+                  from: { discipline: 'Прогр.', teacher: 'Непийвода' },
+                  reasonText: 'Відп.',
+                  to: { discipline: null, teacher: null },
+                  room: null,
+                  subgroupNote: null,
+                  orderNumber: 43,
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(<ChangesPage />, { route: '/changes?date=2026-12-22' });
+
+    expect(await screen.findByText('Пари не буде')).toBeInTheDocument();
+    // виправлення не доповнення: жодних позначок «з доповнення» на рядках
+    expect(screen.queryByText(/з доповнення/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Джерело' }));
+    expect(await screen.findByText(/опубліковано/)).toHaveTextContent(/^Розпорядження №43, опубліковано .+, виправлено .+\.$/);
+  });
+});
+
 describe('«Заміни» на дату без занять', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });

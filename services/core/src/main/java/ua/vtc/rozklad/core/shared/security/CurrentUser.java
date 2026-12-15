@@ -29,8 +29,18 @@ public record CurrentUser(UUID id, String username, Set<String> roles) {
         return roles.contains(role);
     }
 
+    /** The administrator only; a {@link Roles#DISPATCHER} is not an admin. */
     public boolean isAdmin() {
         return hasRole(Roles.ADMIN);
+    }
+
+    public boolean isDispatcher() {
+        return hasRole(Roles.DISPATCHER);
+    }
+
+    /** The office: {@link Roles#ADMIN} or {@link Roles#DISPATCHER}. */
+    public boolean isOffice() {
+        return roles.stream().anyMatch(Roles.OFFICE::contains);
     }
 
     public boolean isTeacher() {

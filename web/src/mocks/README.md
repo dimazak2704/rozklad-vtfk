@@ -16,7 +16,7 @@ SPA працює без бекенду й сервісу входу: Mock Servic
 - Ролі у вкладці змінюються без перезапуску: `sessionStorage.setItem('rozklad.mockRoles', 'TEACHER')` і
   перезавантаження; `''` — гість; `sessionStorage.removeItem('rozklad.mockRoles')` — знову ролі з `.env.mock`.
   Працює лише з моками (`src/auth/roles.ts → devRoles`); з реальним бекендом ролі дає токен.
-- Фіктивний ADMIN чи TEACHER шле `Authorization: Bearer mock-dev-staff` (`src/api/client.ts`): за цим заголовком мок
+- Фіктивний ADMIN, DISPATCHER чи TEACHER шле `Authorization: Bearer mock-dev-staff` (`src/api/client.ts`): за цим заголовком мок
   відрізняє персонал від гостя. Гостю давніші за `publicHistoryFrom` заміни, розклад і файли розпоряджень дають
   404 `history-not-public` (`handlers/meta.ts → historyNotPublic`); у тесті обробника персонал —
   `headers: { Authorization: 'Bearer …' }`.
@@ -38,6 +38,7 @@ src/mocks/
 ├── kit.ts         apiPath, problem/badRequest/notFound/conflict/businessRule, затримка, збої,
 │                  readJson, requiredParam, paginate
 ├── store.ts       createMockStore, createMockCollection, resetMockStores
+├── session-roles.ts  ролі з sessionStorage; adminOnly — 403 диспетчерові на зміни системи, як у core
 ├── events.ts      потік SSE і emitServerEvent
 ├── ids.ts         mockId(kind, key) — детермінований UUID
 ├── plan.ts        план годин за тижнями теорії групи (як core LoadPlan) і тижні теорії для обліку

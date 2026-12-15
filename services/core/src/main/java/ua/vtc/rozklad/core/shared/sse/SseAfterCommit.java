@@ -1,5 +1,6 @@
 package ua.vtc.rozklad.core.shared.sse;
 
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -27,6 +28,12 @@ public class SseAfterCommit {
 
     public void sendToRole(String role, String eventType, Object data) {
         afterCommit(() -> broadcaster.sendToRole(role, eventType, data));
+    }
+
+    /** See {@link SseBroadcaster#sendToAnyRole(Set, String, Object)}. */
+    public void sendToAnyRole(Set<String> roles, String eventType, Object data) {
+        Set<String> copy = Set.copyOf(roles);
+        afterCommit(() -> broadcaster.sendToAnyRole(copy, eventType, data));
     }
 
     public void broadcast(String eventType, Object data) {

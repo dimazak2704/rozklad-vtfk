@@ -5,7 +5,10 @@ import org.springframework.web.bind.annotation.RestController;
 import ua.vtc.rozklad.core.identity.CurrentUserService;
 import ua.vtc.rozklad.core.identity.UserProfile;
 
-/** {@code GET /api/me} (TEACHER or ADMIN): who am I and which teacher is my account. */
+/**
+ * {@code GET /api/me} (TEACHER, ADMIN or DISPATCHER): who am I, my roles, and which teacher is my account
+ * ({@code teacher} is {@code null} without a link).
+ */
 @RestController
 class MeController {
 

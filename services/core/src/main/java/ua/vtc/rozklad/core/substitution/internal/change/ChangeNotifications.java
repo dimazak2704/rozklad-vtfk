@@ -142,7 +142,7 @@ public class ChangeNotifications {
         for (int index = 0; index < changes.size(); index++) {
             Change change = changes.get(index);
             ChangeDto dto = dtos.get(index);
-            sse.sendToRole(Roles.ADMIN, SseEventTypes.CHANGE_UPDATED, dto);
+            sse.sendToAnyRole(Roles.OFFICE, SseEventTypes.CHANGE_UPDATED, dto);
             for (UUID teacher : change.assignedTeacherIds()) {
                 sse.sendToUser(teachers.get(teacher).getAccountId(), SseEventTypes.CHANGE_UPDATED, dto);
             }
