@@ -185,6 +185,12 @@ body.auth {
   margin-top: 2rem;
 }
 
+/* Google під формою — на всю ширину й тієї ж висоти, що «Увійти», лише другорядного кольору */
+.auth-providers .auth-button {
+  width: 100%;
+  min-height: 3rem;
+}
+
 /* ---------- Розділювач «або» між формою пароля і Google ---------- */
 .auth-divider {
   display: flex;
