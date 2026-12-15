@@ -362,6 +362,7 @@ Set by hand in `infra/deploy/.env`:
 | `ACME_EMAIL` | your real e-mail (Let's Encrypt refuses example.com) |
 | `TELEGRAM_ENABLED` | `false` for the coursework (no bot, e-mail is the channel); `true` only for the diploma (section 10) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`, `TELEGRAM_BOT_USERNAME` | only with `TELEGRAM_ENABLED=true`: from @BotFather / your chat (section 10) |
+| `TELEGRAM_ACCESS` | `BOUND_ONLY` (default): the bot answers only bound chats; `OPEN`: anyone can look up public timetables, teacher features still need a bound chat |
 | `ANTHROPIC_API_KEY` | from console.anthropic.com; empty disables AI import |
 | `AUTH_GOOGLE_*` | optional: Google sign-in (`docs/GOOGLE_SIGNIN.md`); empty = password sign-in only |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | letters to the corporate mailboxes (section 10a), the only push channel of the coursework; empty `MAIL_HOST` = no e-mail |
