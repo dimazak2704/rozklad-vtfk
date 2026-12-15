@@ -41,6 +41,20 @@ public interface LessonRepository extends JpaRepository<Lesson, UUID> {
     List<Lesson> lockGroupDay(UUID groupId, LocalDate date);
 
     /**
+     * Scheduled base-timetable lessons (origin TEMPLATE, not created by a change) of a group's discipline in a
+     * semester after {@code after}, locked ({@code SELECT … FOR UPDATE}) in date order: the pairs a finished
+     * discipline («Вичит.», DOMAIN §7) takes off the rest of the semester.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select l from Lesson l
+            where l.semesterId = :semesterId and l.groupId = :groupId and l.disciplineId = :disciplineId
+              and l.date > :after and l.status = ua.vtc.rozklad.core.timetable.LessonStatus.SCHEDULED
+              and l.origin = ua.vtc.rozklad.core.timetable.LessonOrigin.TEMPLATE and l.changeId is null
+            order by l.date, l.pairNumber, l.subgroupNumber, l.id""")
+    List<Lesson> lockTimetableLessonsAfter(UUID semesterId, UUID groupId, UUID disciplineId, LocalDate after);
+
+    /**
      * Teacher / room / cohort slot constraints are deferred to commit. Call this after the changes
      * of a transaction to check them now: a clash raises {@code DataIntegrityViolationException}
      * (SQLState 23P01) inside the service instead of at commit.

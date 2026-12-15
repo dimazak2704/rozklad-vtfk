@@ -88,6 +88,53 @@ describe('рішення дня поверх розкладу', () => {
     expect(cells[4]?.full).not.toContain('п/г');
   });
 
+  it('пара всієї групи, поділена на підгрупи: дві пари рішення дня — у кожного викладача своя підгрупа й аудиторія', () => {
+    const eng = { id: 'd-eng', shortName: 'Англ.', name: 'Англійська мова', color: null };
+    const room11 = { id: 'r-11', name: '11', type: 'CLASSROOM' } as ChangeDto['new']['room'];
+    const split: ChangeDto = {
+      ...openChange({
+        kind: 'REPLACE_DISCIPLINE',
+        originalLessonId: 'l-2-0',
+        pairFrom: 2,
+        pairTo: 2,
+        secondSubgroup: { discipline: eng, teacher: FIXTURE_TEACHERS.krysak, room: null },
+      }),
+      new: { discipline: eng, teacher: balun, room: room11 },
+    };
+    const group = dayCells(schedule([at(2)]), 'group', { ownerId: groupId, changes: [split] });
+    expect(group[1]).toMatchObject({ text: 'Англ.', decided: true, lessonIds: [] });
+    expect(group[1]?.full).toBe('1 п/г · Англ. · ауд. 11 · рішення дня, ще не в розпорядженні; 2 п/г · Англ. · рішення дня, ще не в розпорядженні');
+    // у 2 п/г — лише її пара
+    expect(dayCells(schedule([]), 'group', { ownerId: groupId, subgroup: 2, changes: [split] })[1]?.full).not.toContain('1 п/г');
+    // обидва викладачі зайняті на цій парі
+    expect(dayCells(schedule([]), 'teacher', { ownerId: balun.id, changes: [split] })[1]).toMatchObject({ text: '1М', decided: true });
+    expect(dayCells(schedule([]), 'teacher', { ownerId: krysak, changes: [split] })[1]?.full).toContain('2 п/г');
+  });
+
+  it('пари обох підгруп, обʼєднані в одну пару групи: обидві зникають, на їх місці — пара всієї групи', () => {
+    const tms = { id: 'd-tms', shortName: 'ТМС', name: 'Технологія машинобудування', color: null };
+    const join: ChangeDto = {
+      ...openChange({
+        kind: 'REPLACE_DISCIPLINE',
+        originalLessonId: 'l-2-1',
+        swapLessonId: 'l-2-2',
+        joinLessonId: 'l-2-2',
+        joinedOriginal: { discipline: FIXTURE_LESSON.discipline, teacher: FIXTURE_TEACHERS.krysak, room: null },
+        swapFromPair: 2,
+        pairFrom: 2,
+        pairTo: 2,
+        subgroup: 0,
+      }),
+      new: { discipline: tms, teacher: balun, room: null },
+    };
+    const lessons = [at(2, { subgroup: 1 }), at(2, { subgroup: 2 })];
+    const group = dayCells(schedule(lessons), 'group', { ownerId: groupId, changes: [join] });
+    expect(group[1]).toMatchObject({ text: 'ТМС', decided: true, lessonIds: [] });
+    expect(group[1]?.full).not.toContain('п/г');
+    // кожна підгрупа бачить пару групи
+    expect(dayCells(schedule(lessons), 'group', { ownerId: groupId, subgroup: 2, changes: [join] })[1]?.text).toBe('ТМС');
+  });
+
   it('збіг на парі, яку заміняють: будь-що, крім пари, з якою варіант і так працює', () => {
     const cell = { pair: 3, text: '1М', full: '1М', lessonIds: ['fx-lesson-3-sg2'], decided: false };
     expect(isClash(cell, null)).toBe(true);

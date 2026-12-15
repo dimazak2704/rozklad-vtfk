@@ -8,7 +8,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.contracts.ChangeStatus;
@@ -19,7 +21,8 @@ import ua.vtc.rozklad.core.timetable.Lesson;
 
 /**
  * The current decision about each lesson: the not cancelled change made for it, or a block that
- * covers its pair. A live decision (open or applied) wins over declined ones whatever their age: a
+ * covers its pair; the other subgroup's lesson that a change joins into one whole-group pair
+ * ({@code Change#getJoinLessonId}) is decided by that change. A live decision (open or applied) wins over declined ones whatever their age: a
  * declined change asked again is the decision even when a newer change was declined meanwhile.
  * Only a lesson whose changes are all declined needs a decision again (the newest decline is shown).
  */
@@ -45,7 +48,12 @@ public class LessonDecisions {
 
         LocalDate from = lessons.stream().map(Lesson::getDate).min(Comparator.naturalOrder()).orElseThrow();
         LocalDate to = lessons.stream().map(Lesson::getDate).max(Comparator.naturalOrder()).orElseThrow();
-        List<Change> blocks = changes.findAllByDateBetweenAndStatusIn(from, to, LIVE).stream()
+        List<Change> dated = changes.findAllByDateBetweenAndStatusIn(from, to, LIVE);
+        Set<UUID> ids = lessons.stream().map(Lesson::getId).collect(Collectors.toSet());
+        dated.stream()
+                .filter(change -> change.joinsSubgroups() && ids.contains(change.getJoinLessonId()))
+                .forEach(change -> decisions.merge(change.getJoinLessonId(), change, LessonDecisions::current));
+        List<Change> blocks = dated.stream()
                 .filter(change -> change.getKind() == ChangeKind.BLOCK)
                 .toList();
         for (Lesson lesson : lessons) {

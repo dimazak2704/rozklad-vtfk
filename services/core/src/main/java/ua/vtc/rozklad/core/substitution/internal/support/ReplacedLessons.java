@@ -11,11 +11,13 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /**
- * Lessons a block of pairs (BLOCK) cancelled when its order was published. Other kinds name the
- * lesson they replace in {@code original_lesson_id} / {@code swap_lesson_id}; a block replaces every
- * lesson of its cohort in its pairs, so the links are kept here (table {@code change_replaced_lesson}).
- * Views show the block as the reason of those cancelled lessons, refreshes keep them and teacher
- * statistics count them as missed pairs.
+ * Lessons a change cancelled beyond the one it names, when its order was published: every lesson of a
+ * block of pairs (BLOCK) in its cohort and pairs, and the later lessons of the semester a finished
+ * discipline (DISCIPLINE_FINISHED, «Вичит.») takes off. Other kinds name the lesson they replace in
+ * {@code original_lesson_id} / {@code swap_lesson_id}; these links are kept here (table
+ * {@code change_replaced_lesson}). Views show the change as the reason of those cancelled lessons and
+ * refreshes keep them; teacher statistics count a block's lessons as missed pairs (a finished discipline
+ * is not a miss).
  */
 @Repository
 public class ReplacedLessons {

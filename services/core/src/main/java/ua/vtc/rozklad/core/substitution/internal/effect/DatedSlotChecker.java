@@ -137,7 +137,8 @@ public class DatedSlotChecker {
                                 context.groupCode(other.getGroupId()), context.disciplineName(other.getDisciplineId())),
                         other.getId())));
         openAtSlot.stream()
-                .filter(change -> lesson.teacherId().equals(change.getNewTeacherId()))
+                // обидва викладачі пари, поділеної на підгрупи, уже обіцяні
+                .filter(change -> change.assigns(lesson.teacherId()))
                 .filter(change -> !context.sameStreamAsOriginal(lesson, change))
                 .forEach(change -> conflicts.add(hard(ConflictKind.TEACHER, lesson,
                         "%s уже призначений на %d пару в групі %s (зміна ще не опублікована)".formatted(teacher,
@@ -184,10 +185,10 @@ public class DatedSlotChecker {
                 .filter(other -> !other.isOnline())
                 .filter(other -> lesson.roomId().equals(other.getRoomId()) && !sameStream(lesson, other))
                 .toList();
-        // зміна, що переносить пару в цю аудиторію, займає її ще до публікації
+        // зміна, що переносить пару в цю аудиторію, займає її ще до публікації (поділена на підгрупи —
+        // кожною підгрупою, яку туди веде)
         List<Change> promised = openAtSlot.stream()
-                .filter(change -> lesson.roomId().equals(change.getNewRoomId())
-                        && !Objects.equals(change.getNewRoomId(), change.getOrigRoomId()))
+                .flatMap(change -> promisedRooms(change).filter(lesson.roomId()::equals).map(promisedRoom -> change))
                 .toList();
         List<PlannedLesson> planned = accepted.stream()
                 .filter(other -> !other.online())
@@ -211,6 +212,16 @@ public class DatedSlotChecker {
             conflicts.add(ConflictDto.hard(ConflictKind.ROOM, message,
                     occupants.stream().map(Lesson::getId).toList(), lesson.date(), lesson.pair()));
         }
+    }
+
+    /**
+     * Rooms an open change moves its lessons into: the new room, and for a split into subgroups the room of
+     * subgroup 2; the lesson's own room is already held by the lesson itself.
+     */
+    private static Stream<UUID> promisedRooms(Change change) {
+        return Stream.of(change.getNewRoomId(), change.getSecondRoomId())
+                .filter(Objects::nonNull)
+                .filter(room -> !room.equals(change.getOrigRoomId()));
     }
 
     private static void capacityConflict(PlannedLesson lesson, Context context, List<ConflictDto> conflicts) {

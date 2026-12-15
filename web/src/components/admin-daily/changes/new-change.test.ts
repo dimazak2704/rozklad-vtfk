@@ -2,8 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { LoadItem } from '@/api/load';
 import type { ChangeDto } from '@/api/types';
 import {
+  canJoin,
+  canSplit,
   defaultTeacherDiscipline,
+  isJoin,
+  joinPartner,
   lessonSelectable,
+  loadSplitTeachers,
   loadTeachers,
   newChangeLabel,
   newChangeRequest,
@@ -355,5 +360,180 @@ describe('«Інший викладач»: дисципліна за замов�
     expect(defaultTeacherDiscipline([STP] as never, lesson)).toBe('d-stp');
     expect(defaultTeacherDiscipline([], lesson)).toBe('d-dk');
     expect(defaultTeacherDiscipline([], null)).toBeNull();
+  });
+});
+
+describe('«Інший викладач»: поділ пари всієї групи на підгрупи', () => {
+  const split: NewChangeValues = {
+    ...base,
+    mode: 'teacher',
+    lesson: LESSON,
+    disciplineId: 'd-eng',
+    teacherId: 't-a',
+    roomId: 'r-11',
+    reasonCode: 'MUTUAL',
+    reasonText: '',
+    split: true,
+    secondTeacherId: 't-b',
+    secondRoomId: null,
+  };
+
+  it('дисципліна підгрупами — коли за навантаженням у неї є викладачі обох підгруп', () => {
+    expect(loadSplitTeachers(loadTeachers(load, 'g1', 'd-eng'))).toEqual({ first: 't-a', second: 't-b' });
+    expect(loadSplitTeachers(loadTeachers(load, 'g1', DK.id))).toBeNull();
+    expect(loadSplitTeachers([])).toBeNull();
+  });
+
+  it('обидві підгрупи в одного викладача — не поділ (core вимагає двох різних)', () => {
+    const teacher = { id: 't-a', shortName: 'А', displayName: 'А' };
+    const same = [
+      { subgroup: 1, teacher },
+      { subgroup: 2, teacher },
+    ] as Parameters<typeof loadSplitTeachers>[0];
+    expect(loadSplitTeachers(same)).toBeNull();
+  });
+
+  it('ділити можна лише пару всієї групи іншою дисципліною', () => {
+    expect(canSplit(split)).toBe(true);
+    expect(canSplit({ ...split, lesson: { ...LESSON, subgroup: 1 } })).toBe(false);
+    expect(canSplit({ ...split, disciplineId: STP.id })).toBe(false);
+    expect(canSplit({ ...split, mode: 'room' })).toBe(false);
+    expect(canSplit({ ...split, lesson: null })).toBe(false);
+  });
+
+  it('тіло запиту: REPLACE_DISCIPLINE, 1 підгрупа — new*, 2 підгрупа — second*', () => {
+    expect(newChangeRequest(split)).toEqual({
+      kind: 'REPLACE_DISCIPLINE',
+      date: '2026-11-20',
+      pairFrom: 3,
+      groupId: 'g1',
+      subgroup: 0,
+      originalLessonId: 'l-1',
+      absenceId: null,
+      newTeacherId: 't-a',
+      newDisciplineId: 'd-eng',
+      newRoomId: 'r-11',
+      secondTeacherId: 't-b',
+      secondRoomId: null,
+      reasonCode: 'MUTUAL',
+      reasonText: null,
+    });
+  });
+
+  it('без поділу (вимкнено чи пара підгрупи) — звичайна заміна без second*', () => {
+    const plain = newChangeRequest({ ...split, split: false, roomId: null });
+    expect(plain).toMatchObject({ kind: 'REPLACE_DISCIPLINE', newTeacherId: 't-a' });
+    expect(plain).not.toHaveProperty('secondTeacherId');
+    const subgroupLesson = newChangeRequest({ ...split, lesson: { ...LESSON, subgroup: 2 } });
+    expect(subgroupLesson).not.toHaveProperty('secondTeacherId');
+  });
+
+  it('обидва викладачі обовʼязкові й різні', () => {
+    expect(validateNewChange({ ...split, teacherId: null }).teacherId).toBe('Оберіть викладача 1 підгрупи');
+    expect(validateNewChange({ ...split, secondTeacherId: null }).secondTeacherId).toBe('Оберіть викладача 2 підгрупи');
+    expect(validateNewChange({ ...split, secondTeacherId: 't-a' }).secondTeacherId).toBe('Підгрупи мають вести різні викладачі');
+    expect(newChangeRequest({ ...split, secondTeacherId: 't-a' })).toBeNull();
+    expect(validateNewChange(split)).toEqual({});
+  });
+});
+
+describe('«Інший викладач»: пари обох підгруп → одна пара всієї групи', () => {
+  const ENG = { id: 'd-eng', shortName: 'Ін.мова', name: 'Іноземна мова', color: null };
+  const krysak = { id: 't-kr', shortName: 'Крисак Л.', displayName: 'Крисак Л.' };
+  const kharchenko = { id: 't-kh', shortName: 'Харченко О.', displayName: 'Харченко О.' };
+  const first = { id: 'l-1', pair: 3, subgroup: 1, discipline: ENG, teacher: krysak, room: null };
+  const second = { id: 'l-2', pair: 3, subgroup: 2, discipline: ENG, teacher: kharchenko, room: null };
+  const join: NewChangeValues = {
+    ...base,
+    mode: 'teacher',
+    lesson: first,
+    disciplineId: DK.id,
+    teacherId: 't-dk',
+    roomId: null,
+    reasonCode: 'MUTUAL',
+    reasonText: '',
+    join: true,
+    joinLesson: second,
+  };
+  const day = [
+    { ...first, kind: 'REGULAR' as const, changeId: null },
+    { ...second, kind: 'REGULAR' as const, changeId: null },
+    { id: 'l-3', pair: 4, subgroup: 2, kind: 'REGULAR' as const, changeId: null },
+  ];
+
+  it('пара іншої підгрупи — на тій самій парі, за розкладом і без рішення; для пари всієї групи її немає', () => {
+    expect(joinPartner(day, first)?.id).toBe('l-2');
+    expect(joinPartner(day, second)?.id).toBe('l-1');
+    expect(joinPartner(day, { ...first, subgroup: 0 })).toBeNull();
+    expect(joinPartner(day, null)).toBeNull();
+    expect(joinPartner([day[0]!, { ...day[1]!, changeId: 'c-1' }], first)).toBeNull();
+    expect(joinPartner([day[0]!, { ...day[1]!, kind: 'CANCELLED' }], first)).toBeNull();
+  });
+
+  it('обʼєднати можна лише пару підгрупи іншою дисципліною й лише з іншою підгрупою тієї самої пари', () => {
+    expect(canJoin(join)).toBe(true);
+    expect(canJoin({ ...join, disciplineId: ENG.id })).toBe(false);
+    expect(canJoin({ ...join, lesson: { ...first, subgroup: 0 } })).toBe(false);
+    expect(canJoin({ ...join, joinLesson: null })).toBe(false);
+    expect(canJoin({ ...join, joinLesson: { ...second, subgroup: 1 } })).toBe(false);
+    expect(canJoin({ ...join, joinLesson: { ...second, pair: 4 } })).toBe(false);
+    expect(canJoin({ ...join, mode: 'room' })).toBe(false);
+    // поділ і обʼєднання не перетинаються: поділ — лише для пари всієї групи
+    expect(canSplit(join)).toBe(false);
+    expect(isJoin({ ...join, join: false })).toBe(false);
+  });
+
+  it('тіло запиту: REPLACE_DISCIPLINE з joinLessonId, підгрупа обраної пари, без second*', () => {
+    expect(newChangeRequest(join)).toEqual({
+      kind: 'REPLACE_DISCIPLINE',
+      date: '2026-11-20',
+      pairFrom: 3,
+      groupId: 'g1',
+      subgroup: 1,
+      originalLessonId: 'l-1',
+      absenceId: null,
+      newTeacherId: 't-dk',
+      newDisciplineId: DK.id,
+      newRoomId: null,
+      joinLessonId: 'l-2',
+      reasonCode: 'MUTUAL',
+      reasonText: null,
+    });
+    expect(newChangeRequest({ ...join, roomId: 'r-11', reasonCode: 'OTHER', reasonText: ' Практика ' })).toMatchObject({
+      newRoomId: 'r-11',
+      reasonCode: 'OTHER',
+      reasonText: 'Практика',
+    });
+  });
+
+  it('без обʼєднання (вимкнено чи та сама дисципліна) — звичайна заміна підгрупи без joinLessonId', () => {
+    const plain = newChangeRequest({ ...join, join: false });
+    expect(plain).toMatchObject({ kind: 'REPLACE_DISCIPLINE', subgroup: 1 });
+    expect(plain).not.toHaveProperty('joinLessonId');
+    const same = newChangeRequest({ ...join, disciplineId: ENG.id });
+    expect(same).toMatchObject({ kind: 'REPLACE_TEACHER' });
+    expect(same).not.toHaveProperty('joinLessonId');
+  });
+
+  it('викладач і причина «Інше» обовʼязкові, як і для будь-якої заміни', () => {
+    expect(validateNewChange({ ...join, teacherId: null }).teacherId).toBe('Оберіть викладача');
+    expect(newChangeRequest({ ...join, teacherId: null })).toBeNull();
+    expect(validateNewChange({ ...join, reasonCode: 'OTHER', reasonText: ' ' }).reasonText).toBeDefined();
+    expect(validateNewChange(join)).toEqual({});
+  });
+
+  it('друга спроба після відмови від обʼєднання — теж для всієї групи', () => {
+    const declined = {
+      id: 'c-9',
+      kind: 'REPLACE_DISCIPLINE',
+      status: 'DECLINED',
+      date: '2026-11-20',
+      group: { id: 'g1', code: '3КІ2' },
+      originalLessonId: 'l-1',
+      joinLessonId: 'l-2',
+      new: { teacher: { id: 't-dk' } },
+    } as unknown as ChangeDto;
+    expect(prefillFromDeclined(declined)).toMatchObject({ mode: 'teacher', lessonId: 'l-1', join: true });
+    expect(prefillFromDeclined({ ...declined, joinLessonId: null })).not.toHaveProperty('join');
   });
 });

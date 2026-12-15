@@ -25,7 +25,12 @@ import ua.vtc.rozklad.core.substitution.ApprovalMode;
  * {@code null}. Round 7: {@code teacherAnswer}, the assigned teacher's answer in the current round
  * ({@code CONFIRM} = «Підтверджую» / «Добре», {@code DECLINE} = «Не можу», {@code null} = no answer yet);
  * with {@code approvalMode} NOTIFY and status APPLIED, {@code DECLINE} is an objection that needs an
- * amendment to the published order.
+ * amendment to the published order. {@code secondSubgroup}: a whole-group lesson split into subgroups
+ * (ЕУ → Ін.мова): {@code new} is subgroup 1's side and this subgroup 2's; {@code null} for other changes.
+ * {@code joinLessonId} / {@code joinedOriginal}: the reverse, a subgroup's pair joined with the other subgroup's pair
+ * into one whole-group pair of another discipline (Ін.мова «Крисак Л./Харченко О.» → ТМС): the other subgroup's
+ * lesson (also in {@code swapLessonId}) and its discipline, teacher and room; {@code subgroup} is then 0 and
+ * {@code original} is the chosen subgroup's lesson. Both {@code null} for other changes.
  */
 public record ChangeDto(
         UUID id,
@@ -56,7 +61,10 @@ public record ChangeDto(
         Instant createdAt,
         long version,
         Successor supersededBy,
-        ConfirmationDecision teacherAnswer) {
+        ConfirmationDecision teacherAnswer,
+        Parties secondSubgroup,
+        UUID joinLessonId,
+        Parties joinedOriginal) {
 
     public record Parties(DisciplineRef discipline, TeacherRef teacher, RoomRef room) {
     }

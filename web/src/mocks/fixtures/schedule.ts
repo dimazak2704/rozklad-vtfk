@@ -119,6 +119,16 @@ function belongsTo(lesson: LessonView, owner: ScheduleOwner): boolean {
   }
 }
 
+/**
+ * Як LessonViewAssembler у core: скасоване заняття, замість якого та сама зміна поставила інше в цьому ж розкладі,
+ * не показуємо — нове вже називає його «замість» (обʼєднання підгруп: у групи лишається одна пара всієї групи,
+ * а викладач іншої підгрупи, у чиєму розкладі нової пари немає, бачить свою скасовану).
+ */
+function withoutReplaced(lessons: LessonView[]): LessonView[] {
+  const placed = new Set(lessons.filter((lesson) => lesson.kind !== 'CANCELLED' && lesson.changeId).map((lesson) => lesson.changeId));
+  return placed.size === 0 ? lessons : lessons.filter((lesson) => lesson.kind !== 'CANCELLED' || !placed.has(lesson.changeId));
+}
+
 /** Порядок назв у примітці дня, як `note()` у core: вихідні й «не на парах», потім онлайн, потім позначки. */
 const NOTE_ORDER: Readonly<Record<PeriodEffect, number>> = { DAY_OFF: 0, SUSPEND: 0, ONLINE: 1, INFO: 2 };
 
@@ -195,7 +205,7 @@ export function buildSchedule(
       parity: parityOn(date),
       studyDay,
       note: owner.type === 'GROUP' ? groupDayNote(date, owner.id, options.periods ?? CALENDAR_PERIODS) : null,
-      lessons: studyDay ? lessonsOn(date, options).filter((lesson) => belongsTo(lesson, owner)) : [],
+      lessons: studyDay ? withoutReplaced(lessonsOn(date, options).filter((lesson) => belongsTo(lesson, owner))) : [],
       practices: dayPractices(date, owner, options.periods ?? CALENDAR_PERIODS),
     });
   }

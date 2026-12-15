@@ -35,6 +35,7 @@ import type {
   Uuid,
   Weekday,
 } from '@/api/types';
+import { bySubgroupText, changeSideRoom, changeSides } from '@/lib/change-sides';
 import { addDays, compareIsoDates, isIsoDate, isoWeekday, kyivClock, startOfWeek, timeToMinutes, todayInKyiv } from '@/lib/date';
 import {
   ACTIVE_BELL_PROFILE,
@@ -54,6 +55,7 @@ import {
   roomRef,
   scheduleOwner,
   scheduleRangeError,
+  SEMESTERS,
   SHIFT_WINDOWS,
   TEACHERS,
   teacherNamed,
@@ -68,7 +70,7 @@ import { mockId } from '../ids';
 import { apiPath, badRequest, notFound, passwordProblem, problem, readJson } from '../kit';
 import { createMockStore } from '../store';
 import { periods } from './calendar';
-import { ORDER_35_ID } from './admin-daily/orders';
+import { joinedFromText, ORDER_35_ID } from './admin-daily/orders';
 import { printedReason } from './admin-daily/printed';
 import { historyNotPublic, isStaffRequest, mockPublicHistoryFrom } from './meta';
 import { currentSettings } from './settings';
@@ -210,6 +212,9 @@ function createChange(seed: ChangeSeed): ChangeDto {
     version: 1,
     supersededBy: null,
     teacherAnswer: null,
+    secondSubgroup: null,
+    joinLessonId: null,
+    joinedOriginal: null,
   };
 }
 
@@ -500,7 +505,8 @@ export function changesForTeacher(teacherId: Uuid, now: Date): ChangeDto[] {
   const dates = [ORDER_35_DATE, ...demoDates(now).map((d) => d.date)];
   return dates
     .flatMap((date) => changesOn(date, now))
-    .filter((change) => change.new.teacher?.id === teacherId)
+    // поділену на підгрупи пару бачать обидва викладачі
+    .filter((change) => change.new.teacher?.id === teacherId || change.secondSubgroup?.teacher?.id === teacherId)
     .sort((a, b) => compareIsoDates(a.date, b.date) || a.pairFrom - b.pairFrom);
 }
 
@@ -516,6 +522,10 @@ export function replyToChange(
   const change = changesForTeacher(teacherId, now).find((c) => c.id === id);
   if (!change) throw notFound(`Запит на заміну з id ${id} не знайдено серед ваших.`);
   const base = baseChangesFor(change.date, now).find((c) => c.id === id) ?? change;
+  // як ChangeReplies у core: поділ на підгрупи диспетчер уже погодив з обома (AUTO) — відповідь будь-якого з двох 409
+  if (change.secondSubgroup) {
+    throw problem({ status: 409, detail: 'Пару, поділену на підгрупи, диспетчер погодив з обома викладачами — відповідь не потрібна.' });
+  }
   if (change.approvalMode === 'NOTIFY') {
     // як ChangeReplies у core: повтор тієї самої відповіді — та сама зміна, інша відповідь після відповіді — 409
     if (change.teacherAnswer === decision) return change;
@@ -614,8 +624,76 @@ function additionalLesson(date: IsoDate, change: ChangeDto): LessonView | null {
   };
 }
 
-/** Накладає опубліковані зміни дати на заняття всіх груп (ScheduleOptions.overlay). */
-export function applyChanges(date: IsoDate, lessons: LessonView[], changes: readonly ChangeDto[]): LessonView[] {
+/**
+ * Пара всієї групи, поділена на підгрупи (Зв.зам. дисципліною підгрупами): замість однієї — дві заміни, по одній на
+ * підгрупу, кожна зі своїм викладачем і аудиторією.
+ */
+function splitLessons(lesson: LessonView, change: ChangeDto): LessonView[] {
+  return changeSides(change).map((side) => {
+    const { subgroup, parties } = side;
+    const discipline = parties.discipline ?? change.new.discipline ?? lesson.discipline;
+    // 1 підгрупа без вказаної аудиторії — в аудиторії пари (як core), 2-га — лише у вказаній
+    const room = changeSideRoom(change, side);
+    return {
+      ...lesson,
+      id: mockId('lesson', `change:${change.id}:${subgroup}`),
+      subgroup,
+      kind: 'SUBSTITUTED' as const,
+      discipline,
+      teacher: parties.teacher ?? null,
+      room,
+      original: {
+        discipline: discipline.id !== lesson.discipline.id ? lesson.discipline : null,
+        teacher: lesson.teacher ?? null,
+        room: room?.id !== lesson.room?.id ? (lesson.room ?? null) : null,
+        pair: null,
+      },
+      reasonText: change.printedReason,
+      changeId: change.id,
+    };
+  });
+}
+
+/** Семестр, у якому лежить дата (null — поза семестрами). */
+function semesterOf(date: IsoDate) {
+  return SEMESTERS.find((s) => compareIsoDates(s.startsOn, date) <= 0 && compareIsoDates(date, s.endsOn) <= 0) ?? null;
+}
+
+/**
+ * «Вичит.» знімає дисципліну до кінця семестру (core FinishedDisciplineLessons): опублікована DISCIPLINE_FINISHED
+ * скасовує й усі пізніші (за датою) пари шаблону цієї групи й дисципліни в тому самому семестрі — для пари підгрупи
+ * лише цієї підгрупи, для пари всієї групи — усіх. Пару, яку вже взяла зміна свого дня, не чіпаємо: розпорядження
+ * на день іде перед «Вичит.». У розкладі вона — CANCELLED з причиною «Вичит.» і `changeId` зміни «вичитано».
+ */
+function withFinished(date: IsoDate, lessons: LessonView[], finished: readonly ChangeDto[]): LessonView[] {
+  const semester = semesterOf(date);
+  const ending = finished.filter(
+    (change) =>
+      change.kind === 'DISCIPLINE_FINISHED' &&
+      isVisible(change) &&
+      change.original.discipline !== null &&
+      compareIsoDates(change.date, date) < 0 &&
+      semester !== null &&
+      semesterOf(change.date)?.id === semester.id,
+  );
+  if (ending.length === 0) return lessons;
+  return lessons.map((lesson) => {
+    if (lesson.kind !== 'REGULAR' || lesson.changeId !== null) return lesson;
+    const change = ending.find(
+      (c) =>
+        c.group.id === lesson.group.id &&
+        c.original.discipline?.id === lesson.discipline.id &&
+        (c.subgroup === 0 || c.subgroup === lesson.subgroup),
+    );
+    return change ? { ...lesson, kind: 'CANCELLED' as const, reasonText: change.printedReason, changeId: change.id } : lesson;
+  });
+}
+
+/**
+ * Накладає опубліковані зміни дати на заняття всіх груп (ScheduleOptions.overlay); `finished` — опубліковані
+ * «Вичит.» інших дат, що знімають і пізніші пари дисципліни (див. `withFinished`).
+ */
+export function applyChanges(date: IsoDate, lessons: LessonView[], changes: readonly ChangeDto[], finished: readonly ChangeDto[] = []): LessonView[] {
   const result = [...lessons];
   for (const change of changes) {
     if (!isVisible(change)) continue;
@@ -624,17 +702,45 @@ export function applyChanges(date: IsoDate, lessons: LessonView[], changes: read
       if (extra) result.push(extra);
       continue;
     }
+    if (change.joinLessonId) {
+      applyJoin(result, change);
+      continue;
+    }
     const index = result.findIndex(
       (l) => l.kind === 'REGULAR' && l.group.id === change.group.id && l.subgroup === change.subgroup && l.pair === change.pairFrom,
     );
     // шаблон змінився і пари вже немає — зміна нічого не зачіпає
-    if (index >= 0) result[index] = changedLesson(result[index] as LessonView, change);
+    if (index < 0) continue;
+    if (change.secondSubgroup) result.splice(index, 1, ...splitLessons(result[index] as LessonView, change));
+    else result[index] = changedLesson(result[index] as LessonView, change);
   }
-  return result;
+  return withFinished(date, result, finished);
+}
+
+/**
+ * Обʼєднання підгруп (як ChangeEffectPlanner.join у core): обрана пара підгрупи стає однією парою всієї групи нової
+ * дисципліни й викладача (у вказаній аудиторії, інакше в аудиторії обраної пари), а пару іншої підгрупи скасовано.
+ * Скасовану розклад групи ховає поруч із новою парою (buildSchedule), а викладач іншої підгрупи бачить, що її немає.
+ */
+function applyJoin(result: LessonView[], change: ChangeDto): void {
+  const index = result.findIndex((l) => l.kind === 'REGULAR' && l.id === change.originalLessonId);
+  const joined = result.findIndex((l) => l.kind === 'REGULAR' && l.id === change.joinLessonId);
+  // шаблон змінився і пари вже немає — зміна нічого не зачіпає
+  if (index < 0 || joined < 0) return;
+  result[index] = { ...changedLesson(result[index] as LessonView, change), subgroup: 0 };
+  result[joined] = { ...(result[joined] as LessonView), kind: 'CANCELLED', reasonText: change.printedReason, changeId: change.id };
+}
+
+/** Опубліковані «Вичит.» усіх дат з демо-змінами раніше за `date`. */
+function finishedBefore(date: IsoDate, now: Date): ChangeDto[] {
+  return [ORDER_35_DATE, ...demoDates(now).map((d) => d.date)]
+    .filter((day) => compareIsoDates(day, date) < 0)
+    .flatMap((day) => changesOn(day, now))
+    .filter((change) => change.kind === 'DISCIPLINE_FINISHED');
 }
 
 export function publicOverlay(now: Date): (date: IsoDate, lessons: LessonView[]) => LessonView[] {
-  return (date, lessons) => applyChanges(date, lessons, changesOn(date, now));
+  return (date, lessons) => applyChanges(date, lessons, changesOn(date, now), finishedBefore(date, now));
 }
 
 // ───────────────────────── Зміни → рядки «Заміни» ─────────────────────────
@@ -654,10 +760,18 @@ const ROW_TYPE: Record<ChangeDto['kind'], OrderRowType> = {
 /** Рядок у форматі розпорядження: прізвища з ініціалом («Крисак Л.»), короткі назви дисциплін. */
 export function toChangeView(change: ChangeDto): ChangeView {
   const rowType = ROW_TYPE[change.kind];
-  const before = { discipline: change.original.discipline?.shortName ?? null, teacher: change.original.teacher?.displayName ?? null };
+  // обʼєднання підгруп — як у розпорядженні: обидві пари підгруп ліворуч («Крисак Л./Харченко О.»)
+  const before = joinedFromText(change, (teacher) => teacher?.displayName ?? null) ?? {
+    discipline: change.original.discipline?.shortName ?? null,
+    teacher: change.original.teacher?.displayName ?? null,
+  };
+  const second = change.secondSubgroup;
+  // поділена на підгрупи пара — як у розпорядженні: «Гарболінська/Прокопчук», «6/12»
   const after = {
     discipline: (change.new.discipline ?? change.original.discipline)?.shortName ?? null,
-    teacher: (change.new.teacher ?? change.original.teacher)?.displayName ?? null,
+    teacher: second
+      ? bySubgroupText(change.new.teacher?.displayName, second.teacher?.displayName)
+      : ((change.new.teacher ?? change.original.teacher)?.displayName ?? null),
   };
   return {
     pairLabel: change.pairTo && change.pairTo !== change.pairFrom ? `${change.pairFrom}-${change.pairTo}` : String(change.pairFrom),
@@ -665,7 +779,12 @@ export function toChangeView(change: ChangeDto): ChangeView {
     from: rowType === 'ADDITIONAL' ? { discipline: null, teacher: null } : before,
     reasonText: change.printedReason,
     to: rowType === 'CANCELLATION' || rowType === 'ROOM_CHANGE' ? { discipline: null, teacher: null } : after,
-    room: rowType === 'CANCELLATION' ? null : ((change.new.room ?? change.original.room)?.name ?? null),
+    room:
+      rowType === 'CANCELLATION'
+        ? null
+        : second
+          ? bySubgroupText(changeSideRoom(change, { subgroup: 1, parties: change.new })?.name, second.room?.name)
+          : ((change.new.room ?? change.original.room)?.name ?? null),
     subgroupNote: change.subgroup > 0 ? `${change.subgroup} підгрупа` : null,
     orderNumber: null,
     // як у core: зміна аудиторії називає заняття (уже в `from`) і аудиторію, що була за розкладом;

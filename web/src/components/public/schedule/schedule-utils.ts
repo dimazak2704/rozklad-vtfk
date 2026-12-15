@@ -3,7 +3,7 @@
  */
 import type { BellSlotDto, DayDto, IsoDate, LessonView, PublicRoomDto, RoomRef, ScheduleDto, SemesterRef } from '@/api/types';
 import { compareIsoDates, diffDays, formatWeekdayDate, startOfWeek } from '@/lib/date';
-import { capitalize, PARITY_LABEL, REASON_CODE_HINT, ROOM_TYPE_LABEL } from '@/lib/labels';
+import { capitalize, isFinishedLesson, PARITY_LABEL, REASON_CODE_HINT, ROOM_TYPE_LABEL } from '@/lib/labels';
 import { isChangedLesson, lessonCounterpart, roomLabel, vacatedPairs, type Perspective } from '@/lib/schedule';
 import { formatTeacherName, type TeacherNameOptions } from '@/lib/teacher-name';
 
@@ -166,7 +166,7 @@ export function changeSummary(lesson: LessonView, names: TeacherNameOptions = {}
       return before ? `${after || lesson.discipline.shortName} замість ${before}` : `${lesson.discipline.shortName}: заміна`;
     }
     case 'CANCELLED':
-      return `${lesson.discipline.shortName}: пари не буде`;
+      return `${lesson.discipline.shortName}: ${isFinishedLesson(lesson) ? 'вичитано' : 'пари не буде'}`;
     case 'ADDITIONAL':
       return `додаткова пара: ${who(lesson.discipline.shortName, lesson.teacher ? formatTeacherName(lesson.teacher, 'grid', names) : null)}`;
     case 'ROOM_CHANGED':
@@ -187,9 +187,11 @@ function lessonLine(lesson: LessonView, perspective: Perspective, names: Teacher
   const subgroup = lesson.subgroup > 0 ? ` (${lesson.subgroup} п/г)` : '';
   const online = lesson.online ? ', онлайн' : '';
   let note = '';
-  if (lesson.kind === 'CANCELLED') note = ' — пари не буде';
+  const finished = isFinishedLesson(lesson);
+  if (lesson.kind === 'CANCELLED') note = finished ? ' — вичитано, пари не буде' : ' — пари не буде';
   else if (lesson.kind !== 'REGULAR') note = ` — ${changeSummary(lesson, names)}`;
-  if (lesson.reasonText && lesson.kind !== 'REGULAR') note += ` (${lesson.reasonText})`;
+  // «(Вичит.)» після «вичитано» лише повторило б те саме
+  if (lesson.reasonText && lesson.kind !== 'REGULAR' && !finished) note += ` (${lesson.reasonText})`;
   const at = lesson.startsAt ? `, ${lesson.startsAt}` : '';
   return `${lesson.pair} пара${at} — ${parts}${subgroup}${online}${note}`;
 }

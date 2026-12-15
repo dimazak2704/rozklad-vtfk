@@ -3,7 +3,7 @@ import { memo } from 'react';
 import type { IsoDate, LessonView } from '@/api/types';
 import { cn } from '@/lib/cn';
 import { lineAttr } from '@/lib/discipline-color';
-import { LESSON_VIEW_KIND_LABEL } from '@/lib/labels';
+import { lessonStateLabel } from '@/lib/labels';
 import { pairOrdinalGenitive } from '@/lib/ordinal';
 import { LESSON_TONE, lessonCounterpart, lessonSummary, lessonTime, PROVISIONAL_TEXT, roomLabel, type Perspective, type ProvisionalState } from '@/lib/schedule';
 import { formatTeacherName } from '@/lib/teacher-name';
@@ -107,7 +107,7 @@ function LessonCellView({
   const stateWord = provisional
     ? PROVISIONAL_TEXT[provisional].word
     : tone === 'change' || tone === 'cancel' || tone === 'add' || tone === 'room'
-      ? LESSON_VIEW_KIND_LABEL[lesson.kind]
+      ? lessonStateLabel(lesson)
       : null;
   const title = lesson.discipline.name || lesson.discipline.shortName;
   // минула пара сьогодні «осідає»: назва вторинним чорнилом (контраст лишається AA), крапка на 40 %

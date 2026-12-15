@@ -24,6 +24,11 @@ CONTRACTS §1, §2 (timetable, generation, import apply), §7 (events). Deviatio
   original taken from the change row, and **ICS** subscriptions for groups and teachers. Both carry substitutions,
   so visitors get whole weeks from the Monday of the public history window (`settings.PublicHistory`, owner
   decision 14.11.2026); staff tokens get everything.
+- **Free rooms** («Вільні аудиторії», 15.12.2026): `internal.freerooms.FreeRoomQueryService` lists the active
+  rooms free at `(date, pair)` with one aggregate SQL over `room`, `building` and `lesson` (`FreeRoomReadRepository`),
+  plus the bell slots and the study day of the date from `CalendarQueries`. Dated lessons are the truth: SCHEDULED and
+  not online occupy (a published change has already cancelled or moved its lessons), a stream counts once, and a
+  room stays free while the groups there are fewer than `maxParallel`.
 - **Import apply** of a recognized timetable → DRAFT (source IMPORT), names resolved through catalog names and
   aliases with the normalization of DOMAIN §10.
 - **Generation orchestration**: builds the `ProblemSnapshot`, sends `generation.requested` (outbox), consumes
@@ -42,6 +47,7 @@ CONTRACTS §1, §2 (timetable, generation, import apply), §7 (events). Deviatio
 |---|---|
 | `GET /api/public/schedule/{group\|teacher\|room}/{id}?from&to` | `ScheduleDto`; default range = current week; ≤ 31 days else 400; a visitor's `from` before the Monday of the week of `publicHistoryFrom` → 404 `history-not-public`; `Cache-Control: no-cache, public` (staff: `private`) + `Vary: Authorization` + ETag (304) |
 | `GET /api/public/ics/{group\|teacher}/{id}.ics` | `text/calendar` of the current semester (scheduled lessons, UTC times); visitors from the Monday of the week of `publicHistoryFrom`, staff the whole semester; `Vary: Authorization` |
+| `GET /api/public/rooms/free?date&pair` | `FreeRoomsDto` (`PublicFreeRoomsController`, `internal.freerooms`): active rooms free at the pair with `freePlaces`; defaults today and the current or next pair; pair outside 1..8 or a malformed date → 400; a visitor's date before the Monday of the week of `publicHistoryFrom` → 404 `history-not-public`; `Vary: Authorization` |
 | `GET /api/admin/timetable/versions?semesterId` | versions with `lessonCount`, `hardConflicts`, `softWarnings`, `metrics` (active semester by default) |
 | `POST /api/admin/timetable/versions` | 201 draft (`copyFromVersionId` copies lessons) |
 | `GET` / `DELETE /api/admin/timetable/versions/{id}` | one version / delete a draft (204, 409 otherwise) |

@@ -3,7 +3,7 @@
  * (п'ятниця має інші дзвінки — такі клітинки показують свій час окремо).
  */
 import type { BellSlotDto, DayDto, LessonView, LessonViewKind } from '@/api/types';
-import { reasonInWords } from './labels';
+import { isFinishedLesson, reasonInWords } from './labels';
 import { formatTeacherName, type TeacherNameOptions } from './teacher-name';
 
 /** Чий це розклад — від цього залежить, що писати в клітинці. */
@@ -185,7 +185,7 @@ export function lessonSummary(lesson: LessonView, perspective: Perspective = 'gr
   if (lesson.subgroup > 0) parts.push(`${lesson.subgroup} підгрупа.`);
   switch (lesson.kind) {
     case 'CANCELLED':
-      parts.push('Пари не буде.');
+      parts.push(isFinishedLesson(lesson) ? 'Вичитано, пари не буде.' : 'Пари не буде.');
       break;
     case 'SUBSTITUTED': {
       const before = [lesson.original?.discipline?.shortName, lesson.original?.teacher ? formatTeacherName(lesson.original.teacher, 'grid', names) : null]
@@ -210,7 +210,8 @@ export function lessonSummary(lesson: LessonView, perspective: Perspective = 'gr
       break;
   }
   // те саме слово, що й на картці: «взаємна заміна», а не скорочення розпорядження «Зв.зам.»
-  if (lesson.reasonText) {
+  // «Вичитано» вже сказано словом стану — причина «години дисципліни вичитано» його лише повторила б
+  if (lesson.reasonText && !isFinishedLesson(lesson)) {
     const reason = reasonInWords(lesson.reasonText);
     parts.push(`Причина: ${reason}${/[.!?]$/.test(reason) ? '' : '.'}`);
   }

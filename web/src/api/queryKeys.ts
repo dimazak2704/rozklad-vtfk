@@ -22,6 +22,9 @@ export const qk = {
     groups: () => ['public', 'groups'] as const,
     teachers: () => ['public', 'teachers'] as const,
     rooms: () => ['public', 'rooms'] as const,
+    /** Вільні аудиторії: `date`/`pair` null — типові сервера (сьогодні, поточна чи наступна пара). */
+    freeRooms: (date: IsoDate | null, pair: number | null, viewer: PublicViewer) =>
+      ['public', 'free-rooms', date, pair, viewer] as const,
     bells: (date?: IsoDate) => ['public', 'bells', date ?? 'profiles'] as const,
     scheduleAll: ['public', 'schedule'] as const,
     /**

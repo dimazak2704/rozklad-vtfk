@@ -3,6 +3,7 @@
  * з накладеними рішеннями дня, що ще не стали парами (відкриті зміни). Чисті функції, щоб їх легко тестувати.
  */
 import type { ChangeDto, ChangeStatus, DisciplineRef, GroupRef, LessonView, RoomRef, ScheduleDto, Uuid } from '@/api/types';
+import { changeSideRoom, changeSides } from '@/lib/change-sides';
 
 /** Пар у смужці: 1–8, як у дзвінках коледжу; пізніша пара (рідко) розширює смужку. */
 export const DAY_PAIRS = 8;
@@ -80,15 +81,18 @@ function withOpenChanges(lessons: readonly LessonView[], changes: readonly Chang
       const discipline = change.new.discipline ?? change.original.discipline;
       // «вичитано» без нової дисципліни лише знімає пару
       if (!discipline || (change.kind === 'DISCIPLINE_FINISHED' && !change.new.discipline)) return [];
-      return Array.from({ length: change.pairTo - change.pairFrom + 1 }, (_, index) => ({
-        lessonId: null,
-        pair: change.pairFrom + index,
-        group: change.group,
-        subgroup: change.kind === 'MERGE_SUBGROUPS' ? 0 : change.subgroup,
-        discipline,
-        room: change.new.room ?? change.original.room,
-        teacherId: change.new.teacher?.id ?? change.original.teacher?.id ?? null,
-      }));
+      // пару всієї групи, поділену на підгрупи, ставимо двома: кожна підгрупа — зі своїм викладачем і аудиторією
+      return changeSides(change).flatMap((side) =>
+        Array.from({ length: change.pairTo - change.pairFrom + 1 }, (_, index) => ({
+          lessonId: null,
+          pair: change.pairFrom + index,
+          group: change.group,
+          subgroup: change.kind === 'MERGE_SUBGROUPS' ? 0 : side.subgroup,
+          discipline: side.parties.discipline ?? discipline,
+          room: changeSideRoom(change, side),
+          teacherId: side.parties.teacher?.id ?? change.original.teacher?.id ?? null,
+        })),
+      );
     });
   return [...kept, ...placed];
 }

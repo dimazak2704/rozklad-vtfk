@@ -4,7 +4,6 @@ import java.time.Clock;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
@@ -30,7 +29,9 @@ import ua.vtc.rozklad.core.substitution.internal.support.SubstitutionCalendar;
 /**
  * Integration events (transactional outbox) and SSE pushes of the change workflow. Events carry
  * no absence reasons or comments (DOMAIN §7); SSE goes to dispatchers and to the assigned teacher
- * after the transaction commits.
+ * after the transaction commits. The request and notice events name one teacher ({@code newTeacherId}): a
+ * split into subgroups never sends them (it is confirmed at once, {@link ChangeWorkflow#open}); its two teachers
+ * get the SSE update here and the published order ({@code affectedTeachers}).
  */
 @Component
 public class ChangeNotifications {
@@ -125,7 +126,10 @@ public class ChangeNotifications {
                 catalog.group(change.getGroupId()).getCode()));
     }
 
-    /** SSE {@code change.updated} with the fresh DTO for dispatchers and the assigned teacher. */
+    /**
+     * SSE {@code change.updated} with the fresh DTO for dispatchers and the assigned teacher (both teachers of a
+     * split into subgroups).
+     */
     public void pushUpdate(Change change) {
         pushUpdates(List.of(change));
     }
@@ -133,15 +137,14 @@ public class ChangeNotifications {
     /** {@link #pushUpdate} for several changes with one read of their views (order publication). */
     public void pushUpdates(List<Change> changes) {
         List<ChangeDto> dtos = views.toDtos(changes);
-        Map<UUID, Teacher> teachers = catalog.teachers(changes.stream().map(Change::getNewTeacherId)
-                .filter(Objects::nonNull).toList());
+        Map<UUID, Teacher> teachers = catalog.teachers(changes.stream()
+                .flatMap(change -> change.assignedTeacherIds().stream()).toList());
         for (int index = 0; index < changes.size(); index++) {
             Change change = changes.get(index);
             ChangeDto dto = dtos.get(index);
             sse.sendToRole(Roles.ADMIN, SseEventTypes.CHANGE_UPDATED, dto);
-            if (change.getNewTeacherId() != null) {
-                sse.sendToUser(teachers.get(change.getNewTeacherId()).getAccountId(), SseEventTypes.CHANGE_UPDATED,
-                        dto);
+            for (UUID teacher : change.assignedTeacherIds()) {
+                sse.sendToUser(teachers.get(teacher).getAccountId(), SseEventTypes.CHANGE_UPDATED, dto);
             }
         }
     }

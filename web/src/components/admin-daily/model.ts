@@ -22,6 +22,7 @@ import type {
   Uuid,
 } from '@/api/types';
 import type { BadgeTone } from '@/components/ui';
+import { changeTeachers, isJoinChange } from '@/lib/change-sides';
 import { compareIsoDates, kyivClock, timeToMinutes } from '@/lib/date';
 import { countLabel, durationLabel } from '@/lib/labels';
 import { gridTeacherName, withTeacherLabel, withTeacherLabels, type TeacherLabel } from './teacher-label';
@@ -564,7 +565,9 @@ export interface FeedItem {
 /** «4КІ1, 3 пара (ДК)»: число з «пара» й дисципліна не розриваються між рядками («3 / пара»). */
 function changeLine(change: ChangeDto): string {
   const discipline = change.original.discipline?.shortName ?? change.new.discipline?.shortName ?? '';
-  return `${change.group.code}, ${change.pairFrom}\u00a0пара${discipline ? `\u00a0(${discipline})` : ''}`;
+  // обʼєднання підгруп: пару міняють обидві підгрупи, а не лише та, яку обрали
+  const whole = isJoinChange(change) ? ', обидві підгрупи' : '';
+  return `${change.group.code}, ${change.pairFrom}\u00a0пара${discipline ? `\u00a0(${discipline})` : ''}${whole}`;
 }
 
 /** Події дня зі змін (історія станів), відсутностей і опублікованих розпоряджень — найновіші першими. */
@@ -593,7 +596,9 @@ export function buildFeed(
     change.history.forEach((entry, index) => {
       // хто веде пару: новий викладач, а коли зміна його не міняє (аудиторія, вичитана дисципліна) — свій
       const person = change.new.teacher ?? change.original.teacher;
-      const teacher = person ? name(person) : null;
+      // пара, поділена на підгрупи, — обидва викладачі: «Гарболінська І. В. / Прокопчук М. О.»
+      const split = changeTeachers(change);
+      const teacher = change.secondSubgroup && split.length > 1 ? split.map((t) => name(t)).join(' / ') : person ? name(person) : null;
       const who = teacher ? `${teacher} — ` : '';
       let kind: FeedKind | null = null;
       let text = '';

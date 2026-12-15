@@ -37,6 +37,14 @@ export interface ChangeInput {
   newTeacher?: TeacherRef | null;
   newDiscipline?: DisciplineRef | null;
   newRoom?: RoomRef | null;
+  /** Пара всієї групи, поділена на підгрупи: `new*` — 1 підгрупа, ці — 2 підгрупа (як secondTeacherId у core). */
+  secondTeacher?: TeacherRef | null;
+  secondRoom?: RoomRef | null;
+  /**
+   * Обʼєднання підгруп (як joinLessonId у core): пара іншої підгрупи на цій самій парі. Разом з `lesson` її заміняє
+   * одна пара всієї групи (`subgroup` 0) з `new*`.
+   */
+  joinLesson?: LessonView | null;
   reasonCode: ReasonCode;
   reasonText?: string | null;
   absenceId?: Uuid | null;
@@ -93,11 +101,12 @@ export function historyEntry(at: Date, actor: string, from: ChangeStatus | null,
   return { at: at.toISOString(), actor, from, to, comment };
 }
 
-export function createdComment(status: ChangeStatus, kind: ChangeKind, mode: ApprovalMode = 'AUTO', pairOver = false): string | null {
+export function createdComment(status: ChangeStatus, kind: ChangeKind, mode: ApprovalMode = 'AUTO', pairOver = false, split = false): string | null {
   if (status === 'PENDING_CONFIRMATION') return 'Створено, очікує підтвердження викладача';
   if (kind === 'CANCEL') return null;
   if (mode === 'NOTIFY') return 'Створено і підтверджено, викладачу надіслано повідомлення';
   if (pairOver) return 'Створено і підтверджено: пара вже минула, викладача не питали';
+  if (split) return 'Створено і підтверджено диспетчером для обох підгруп';
   return 'Підтверджено без запиту: режим «Автоматично»';
 }
 
@@ -115,11 +124,15 @@ export function makeChange(
   const merge = input.kind === 'MERGE_SUBGROUPS';
   const newTeacher = swap ? (swap.teacher ?? null) : (input.newTeacher ?? null);
   const span = { date: input.date, pairFrom: input.pairFrom, pairTo: input.pairTo ?? input.pairFrom };
+  // як ChangeWorkflow.open у core: поділ на підгрупи диспетчер погоджує з обома викладачами сам — завжди AUTO
+  // (запит чи повідомлення називає одного викладача, а половину поділу не підтвердиш і не відхилиш)
+  const split = Boolean(input.secondTeacher);
   // як у core: просити підтвердити пару, що вже минула, запізно — зміна підтверджується одразу, як в AUTO
-  const over = needsConfirmation(input.kind, newTeacher, options.mode) && lessonOver(span, options.at);
-  const mode: ApprovalMode = over ? 'AUTO' : options.mode;
+  const over = !split && needsConfirmation(input.kind, newTeacher, options.mode) && lessonOver(span, options.at);
+  const mode: ApprovalMode = over || split ? 'AUTO' : options.mode;
   const status: ChangeStatus = needsConfirmation(input.kind, newTeacher, mode) ? 'PENDING_CONFIRMATION' : 'CONFIRMED';
   const lesson = input.lesson;
+  const join = input.kind === 'REPLACE_DISCIPLINE' ? (input.joinLesson ?? null) : null;
   const reasonText = input.reasonText?.trim() || null;
   return {
     id: input.id,
@@ -143,7 +156,9 @@ export function makeChange(
             discipline: swap ? swap.discipline : (input.newDiscipline ?? lesson?.discipline ?? null),
             teacher: newTeacher,
             // переставлена пара йде в аудиторію звільненої пари; обʼєднана — до викладача іншої підгрупи
-            room: input.newRoom ?? (merge ? (swap?.room ?? null) : (lesson?.room ?? null)),
+            // поділена на підгрупи: як ChangeDto у core — лише вказані аудиторії; 1 підгрупа без вказаної йде в
+            // аудиторію пари (changeSideRoom), 2-га без вказаної — ще без аудиторії
+            room: input.newRoom ?? (input.secondTeacher ? null : merge ? (swap?.room ?? null) : (lesson?.room ?? null)),
           },
     reasonCode: input.reasonCode,
     reasonText,
@@ -152,12 +167,13 @@ export function makeChange(
     respondedAt: null,
     orderId: null,
     history: [
-      historyEntry(options.at, options.actor, null, status, createdComment(status, input.kind, changeApprovalMode(input.kind, newTeacher, mode), over)),
+      historyEntry(options.at, options.actor, null, status, createdComment(status, input.kind, changeApprovalMode(input.kind, newTeacher, mode), over, split)),
     ],
     approvalMode: mode === 'NOTIFY' ? changeApprovalMode(input.kind, newTeacher, mode) : mode,
     originalLessonId: lesson?.id ?? null,
-    swapLessonId: swap?.id ?? null,
-    swapFromPair: merge ? null : (swap?.pair ?? null),
+    // обʼєднання підгруп, як у core: пара іншої підгрупи — і в swapLessonId (день її теж ховає), пара та сама
+    swapLessonId: swap?.id ?? join?.id ?? null,
+    swapFromPair: merge ? null : (swap?.pair ?? join?.pair ?? null),
     printedReason: printedReason(input.kind, input.reasonCode, reasonText),
     responseComment: null,
     remindedAt: null,
@@ -166,6 +182,12 @@ export function makeChange(
     version: 0,
     supersededBy: null,
     teacherAnswer: null,
+    // як ChangeDto у core: друга підгрупа поділеної пари (та сама нова дисципліна), інакше null
+    secondSubgroup: input.secondTeacher
+      ? { discipline: input.newDiscipline ?? null, teacher: input.secondTeacher, room: input.secondRoom ?? null }
+      : null,
+    joinLessonId: join?.id ?? null,
+    joinedOriginal: join ? { discipline: join.discipline, teacher: join.teacher ?? null, room: join.room ?? null } : null,
   };
 }
 

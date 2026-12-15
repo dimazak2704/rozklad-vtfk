@@ -1,7 +1,7 @@
 import { useQueries } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { api } from '@/api/client';
-import { useMyChanges } from '@/api/me';
+import { useMe, useMyChanges } from '@/api/me';
 import { qk } from '@/api/queryKeys';
 import type { BellSlotDto, BellsDto, DayDto, IsoDate } from '@/api/types';
 import { confirmedAssignments, withAssignments } from './my-day';
@@ -21,6 +21,8 @@ export function useAssignedSchedule<T extends { days: DayDto[] }>(schedule: T | 
  */
 export function useAssignedScheduleState<T extends { days: DayDto[] }>(schedule: T | undefined): { data: T | undefined; pending: boolean } {
   const changes = useMyChanges();
+  // пару, поділену на підгрупи, ставимо в розклад моєю підгрупою
+  const teacherId = useMe().data?.teacher?.id ?? null;
   const dates = useMemo(() => {
     if (!schedule || !changes.data) return [];
     return schedule.days.map((day) => day.date).filter((date) => confirmedAssignments(changes.data, date).length > 0);
@@ -45,8 +47,8 @@ export function useAssignedScheduleState<T extends { days: DayDto[] }>(schedule:
     return map;
   }, [dates, slotsKey]);
   const data = useMemo(
-    () => (schedule && changes.data ? withAssignments(schedule, changes.data, bellsByDate) : schedule),
-    [schedule, changes.data, bellsByDate],
+    () => (schedule && changes.data ? withAssignments(schedule, changes.data, bellsByDate, teacherId) : schedule),
+    [schedule, changes.data, bellsByDate, teacherId],
   );
   const pending = changes.isPending || bells.some((query) => query.isPending);
   return { data, pending };

@@ -286,6 +286,14 @@ describe('контракт мок-API ↔ core', () => {
     await expectShape(await api.get(`/admin/generation/jobs/${jobId}`), `${CORE}timetable/internal/generation/GenerationJobDto.java`, 'GenerationJobDto');
     await expectShape(await api.get('/me'), `${CORE}identity/UserProfile.java`, 'UserProfile');
   });
+
+  it('вільні аудиторії — FreeRoomsDto', async () => {
+    const path = `${CORE}timetable/internal/freerooms/FreeRoomsDto.java`;
+    const free = await api.get<{ pairs: unknown[]; rooms: unknown[] }>('/public/rooms/free', { date: DAY, pair: 2 });
+    await expectShape(free, path, 'FreeRoomsDto');
+    await expectShape(first(free.pairs, 'пари дня'), path, 'PairSlotDto');
+    await expectShape(first(free.rooms, 'вільні аудиторії'), path, 'FreeRoomDto');
+  });
 });
 
 describe('контракт мок-API ↔ core: каталог, календар, навантаження, облік', () => {

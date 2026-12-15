@@ -18,9 +18,21 @@ public interface ChangeRepository extends JpaRepository<Change, UUID> {
 
     List<Change> findAllByDateBetweenAndStatusIn(LocalDate from, LocalDate to, Collection<ChangeStatus> statuses);
 
-    List<Change> findAllByNewTeacherIdAndStatusIn(UUID newTeacherId, Collection<ChangeStatus> statuses);
+    /** Changes with these statuses that give the teacher a pair (as the new teacher or a split's second one). */
+    @Query("""
+            select c from Change c
+            where (c.newTeacherId = :teacherId or c.secondTeacherId = :teacherId)
+              and c.status in :statuses
+            """)
+    List<Change> findAllAssignedToAndStatusIn(UUID teacherId, Collection<ChangeStatus> statuses);
 
-    List<Change> findAllByNewTeacherIdOrderByDateDescPairFromAsc(UUID newTeacherId);
+    /** Every change that gives the teacher a pair, newest date first («Мої заміни»). */
+    @Query("""
+            select c from Change c
+            where c.newTeacherId = :teacherId or c.secondTeacherId = :teacherId
+            order by c.date desc, c.pairFrom asc
+            """)
+    List<Change> findAllAssignedTo(UUID teacherId);
 
     List<Change> findAllByAbsenceId(UUID absenceId);
 

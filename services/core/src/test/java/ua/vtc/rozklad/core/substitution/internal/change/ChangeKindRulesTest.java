@@ -85,6 +85,48 @@ class ChangeKindRulesTest {
                 .containsExactlyInAnyOrder("originalLessonId", "newDisciplineId", "newTeacherId");
     }
 
+    @Test
+    void onlyAReplacementOfADisciplineIsSplitIntoSubgroups() {
+        assertThat(ChangeKindRules.check(split(ChangeKind.REPLACE_DISCIPLINE, ID, ID))).isEmpty();
+        assertThat(ChangeKindRules.check(split(ChangeKind.REPLACE_DISCIPLINE, ID, null))).isEmpty();
+        assertThat(ChangeKindRules.check(split(ChangeKind.REPLACE_TEACHER, ID, null))).containsExactly(
+                new Violation("secondTeacherId", "Поділити пару на підгрупи можна лише під час заміни дисципліни"));
+    }
+
+    @Test
+    void roomOfTheSecondSubgroupComesWithItsTeacher() {
+        assertThat(ChangeKindRules.check(split(ChangeKind.REPLACE_DISCIPLINE, null, ID))).containsExactly(
+                new Violation("secondRoomId", "Аудиторію 2-ї підгрупи вказують разом з її викладачем"));
+    }
+
+    @Test
+    void onlyAReplacementOfADisciplineJoinsTheOtherSubgroup() {
+        UUID original = UUID.randomUUID();
+        assertThat(ChangeKindRules.check(join(ChangeKind.REPLACE_DISCIPLINE, original, ID, null))).isEmpty();
+        assertThat(ChangeKindRules.check(join(ChangeKind.REPLACE_TEACHER, original, ID, null))).containsExactly(
+                new Violation("joinLessonId", "Приєднати пару іншої підгрупи можна лише під час заміни дисципліни"));
+    }
+
+    @Test
+    void aJoinedPairIsNotSplitAndJoinsAnotherLesson() {
+        UUID original = UUID.randomUUID();
+        assertThat(ChangeKindRules.check(join(ChangeKind.REPLACE_DISCIPLINE, original, ID, ID))).containsExactly(
+                new Violation("joinLessonId", "Пару не можна водночас поділити на підгрупи й об'єднати для всієї групи"));
+        assertThat(ChangeKindRules.check(join(ChangeKind.REPLACE_DISCIPLINE, original, original, null)))
+                .containsExactly(new Violation("joinLessonId", "Оберіть пару іншої підгрупи"));
+    }
+
+    private static CreateChangeRequest join(ChangeKind kind, UUID originalLessonId, UUID joinLessonId,
+                                            UUID secondTeacherId) {
+        return new CreateChangeRequest(kind, LocalDate.of(2026, 11, 5), 1, null, UUID.randomUUID(), null,
+                originalLessonId, ID, ID, null, null, ReasonCode.MUTUAL, null, null, secondTeacherId, null, joinLessonId);
+    }
+
+    private static CreateChangeRequest split(ChangeKind kind, UUID secondTeacherId, UUID secondRoomId) {
+        return new CreateChangeRequest(kind, LocalDate.of(2026, 12, 15), 2, null, UUID.randomUUID(), null, ID, ID, ID,
+                null, null, ReasonCode.MUTUAL, null, null, secondTeacherId, secondRoomId);
+    }
+
     private static CreateChangeRequest request(ChangeKind kind, int pairFrom, Integer pairTo, UUID originalLessonId,
                                                UUID newDisciplineId, UUID newTeacherId, UUID newRoomId,
                                                UUID swapLessonId, ReasonCode reasonCode) {

@@ -66,6 +66,8 @@ export interface NewChangePrefill {
   missingLessons?: number | null;
   /** Зміна з відмовою, яку нова заміняє: після створення нової її прибираємо. */
   replaces?: { changeId: Uuid; teacherId: Uuid | null } | null;
+  /** Зміна з відмовою обʼєднувала підгрупи: друга спроба теж для всієї групи. */
+  join?: boolean;
 }
 
 /**
@@ -88,7 +90,15 @@ export function prefillFromDeclined(change: ChangeDto): NewChangePrefill | null 
     };
   }
   if ((change.kind === 'REPLACE_TEACHER' || change.kind === 'REPLACE_DISCIPLINE') && change.originalLessonId) {
-    return { mode: 'teacher', groupId: change.group.id, disciplineId: null, date: change.date, lessonId: change.originalLessonId, replaces };
+    return {
+      mode: 'teacher',
+      groupId: change.group.id,
+      disciplineId: null,
+      date: change.date,
+      lessonId: change.originalLessonId,
+      replaces,
+      ...(change.joinLessonId ? { join: true } : {}),
+    };
   }
   return null;
 }
@@ -142,6 +152,70 @@ export function defaultTeacherDiscipline(
 }
 
 /**
+ * Хто веде підгрупи дисципліни за навантаженням: обидві підгрупи з різними викладачами — дисципліна йде підгрупами
+ * (Ін.мова); інакше null. Обидві підгрупи в одного викладача — це не поділ: core вимагає двох різних викладачів.
+ */
+export function loadSplitTeachers(assigned: LoadItem['teachers']): { first: Uuid; second: Uuid } | null {
+  const first = assigned.find((t) => t.subgroup === 1)?.teacher.id;
+  const second = assigned.find((t) => t.subgroup === 2)?.teacher.id;
+  return first && second && first !== second ? { first, second } : null;
+}
+
+/**
+ * Пару всієї групи можна поділити на підгрупи, лише коли її заміняє інша дисципліна (взаємна заміна «Зв.зам.»,
+ * REPLACE_DISCIPLINE): пару підгрупи не ділять, а та сама дисципліна — це вже інший викладач, не поділ.
+ */
+export function canSplit(values: Pick<NewChangeValues, 'mode' | 'disciplineId' | 'lesson'>): boolean {
+  return values.mode === 'teacher' && values.lesson !== null && values.lesson.subgroup === 0 && teacherChangeKind(values) === 'REPLACE_DISCIPLINE';
+}
+
+type JoinLesson = Pick<LessonView, 'id' | 'pair' | 'subgroup' | 'discipline' | 'teacher' | 'room'>;
+
+/**
+ * Пара іншої підгрупи на тій самій парі, з якою пару підгрупи можна обʼєднати (навпаки до поділу): теж за розкладом
+ * і ще без рішення. Для пари всієї групи — null.
+ */
+export function joinPartner<T extends Pick<LessonView, 'id' | 'pair' | 'subgroup' | 'kind' | 'changeId'>>(
+  lessons: readonly T[],
+  lesson: Pick<LessonView, 'id' | 'pair' | 'subgroup'> | null,
+): T | null {
+  if (!lesson || lesson.subgroup === 0) return null;
+  return (
+    lessons.find(
+      (other) =>
+        other.id !== lesson.id &&
+        other.pair === lesson.pair &&
+        other.subgroup > 0 &&
+        other.subgroup !== lesson.subgroup &&
+        lessonSelectable(other, 'teacher'),
+    ) ?? null
+  );
+}
+
+/**
+ * Пару підгрупи можна обʼєднати з парою іншої підгрупи в одну пару всієї групи, лише коли її заміняє інша
+ * дисципліна (REPLACE_DISCIPLINE, як у core) і пара іншої підгрупи на цій самій парі є.
+ */
+export function canJoin(values: Pick<NewChangeValues, 'mode' | 'disciplineId' | 'lesson' | 'joinLesson'>): boolean {
+  const { lesson, joinLesson } = values;
+  return (
+    values.mode === 'teacher' &&
+    lesson !== null &&
+    lesson.subgroup > 0 &&
+    Boolean(joinLesson) &&
+    joinLesson?.pair === lesson.pair &&
+    joinLesson.subgroup > 0 &&
+    joinLesson.subgroup !== lesson.subgroup &&
+    teacherChangeKind(values) === 'REPLACE_DISCIPLINE'
+  );
+}
+
+/** Обʼєднання підгруп увімкнено і воно можливе для цієї пари й дисципліни. */
+export function isJoin(values: NewChangeValues): boolean {
+  return Boolean(values.join) && canJoin(values);
+}
+
+/**
  * Пару можна змінити, лише якщо вона йде за розкладом і ще без рішення: інакше core відповість, що заняття
  * вже змінено чи скасовано. Додаткову пару теж можна перенести в іншу аудиторію.
  */
@@ -164,10 +238,23 @@ export interface NewChangeValues {
   lesson: Pick<LessonView, 'id' | 'pair' | 'subgroup' | 'discipline'> | null;
   reasonCode: ReasonCode;
   reasonText: string;
+  /**
+   * «Інший викладач»: пару всієї групи ділять на підгрупи — `teacherId` / `roomId` для 1 підгрупи, ці — для 2-ї.
+   * Діє лише разом із `canSplit`.
+   */
+  split?: boolean;
+  secondTeacherId?: Uuid | null;
+  secondRoomId?: Uuid | null;
+  /**
+   * «Інший викладач»: пару підгрупи обʼєднують з парою іншої підгрупи (`joinLesson`) в одну пару всієї групи;
+   * `roomId` — аудиторія цієї пари (без неї — аудиторія обраної пари). Діє лише разом із `canJoin`.
+   */
+  join?: boolean;
+  joinLesson?: JoinLesson | null;
 }
 
 export type NewChangeErrors = Partial<
-  Record<'groupId' | 'date' | 'pairs' | 'disciplineId' | 'teacherId' | 'roomId' | 'lesson' | 'reasonText', string>
+  Record<'groupId' | 'date' | 'pairs' | 'disciplineId' | 'teacherId' | 'secondTeacherId' | 'roomId' | 'lesson' | 'reasonText', string>
 >;
 
 export function validateNewChange(values: NewChangeValues): NewChangeErrors {
@@ -184,11 +271,21 @@ export function validateNewChange(values: NewChangeValues): NewChangeErrors {
   }
   if (!values.lesson) errors.lesson = 'Оберіть пару групи';
   if (values.mode === 'room' && !values.roomId) errors.roomId = 'Оберіть аудиторію';
-  if (values.mode === 'teacher') {
+  if (values.mode === 'teacher' && isSplit(values)) {
+    if (!values.teacherId) errors.teacherId = 'Оберіть викладача 1 підгрупи';
+    if (!values.secondTeacherId) errors.secondTeacherId = 'Оберіть викладача 2 підгрупи';
+    else if (values.secondTeacherId === values.teacherId) errors.secondTeacherId = 'Підгрупи мають вести різні викладачі';
+    if (values.reasonCode === 'OTHER' && !values.reasonText.trim()) errors.reasonText = 'Коротко вкажіть причину — вона піде в розпорядження';
+  } else if (values.mode === 'teacher') {
     if (!values.teacherId) errors.teacherId = 'Оберіть викладача';
     if (values.reasonCode === 'OTHER' && !values.reasonText.trim()) errors.reasonText = 'Коротко вкажіть причину — вона піде в розпорядження';
   }
   return errors;
+}
+
+/** Поділ на підгрупи увімкнено і він можливий для цієї пари й дисципліни. */
+export function isSplit(values: NewChangeValues): boolean {
+  return Boolean(values.split) && canSplit(values);
 }
 
 /** Вид зміни «Інший викладач»: своя дисципліна замінника — REPLACE_DISCIPLINE, та сама — REPLACE_TEACHER. */
@@ -246,6 +343,33 @@ export function newChangeRequest(values: NewChangeValues): CreateChangeRequest |
         reasonText: null,
       };
     case 'teacher': {
+      if (isJoin(values) && values.joinLesson) {
+        // пари обох підгруп → одна пара всієї групи іншої дисципліни; subgroup лишається обраної пари (як хоче core)
+        return {
+          ...base,
+          kind: 'REPLACE_DISCIPLINE',
+          newTeacherId: values.teacherId,
+          newDisciplineId: values.disciplineId,
+          newRoomId: values.roomId,
+          joinLessonId: values.joinLesson.id,
+          reasonCode: values.reasonCode,
+          reasonText: values.reasonCode === 'OTHER' ? values.reasonText.trim() || null : null,
+        };
+      }
+      if (isSplit(values)) {
+        // пара всієї групи → дисципліна підгрупами: 1 підгрупа — new*, 2 підгрупа — second*
+        return {
+          ...base,
+          kind: 'REPLACE_DISCIPLINE',
+          newTeacherId: values.teacherId,
+          newDisciplineId: values.disciplineId,
+          newRoomId: values.roomId,
+          secondTeacherId: values.secondTeacherId ?? null,
+          secondRoomId: values.secondRoomId ?? null,
+          reasonCode: values.reasonCode,
+          reasonText: values.reasonCode === 'OTHER' ? values.reasonText.trim() || null : null,
+        };
+      }
       const kind = teacherChangeKind(values);
       return {
         ...base,

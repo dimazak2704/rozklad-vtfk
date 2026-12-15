@@ -12,8 +12,12 @@ import { track } from '@/lib/undo/actions';
 import { reasonForOption } from '../model';
 import { useTeacherLabel } from '../useTeacherLabel';
 import {
+  canJoin,
+  canSplit,
   defaultTeacherDiscipline,
+  joinPartner,
   lessonSelectable,
+  loadSplitTeachers,
   loadTeachers,
   newChangeLabel,
   newChangeRequest,
@@ -45,7 +49,28 @@ export interface NewChangeFormState {
   /** null — причина за видом зміни. */
   reasonCode: ReasonCode | null;
   reasonText: string;
+  /**
+   * «Інший викладач» на пару всієї групи дисципліною підгрупами: null — як у навантаженні (ділиться — ділимо),
+   * true / false — диспетчер увімкнув чи вимкнув сам.
+   */
+  split: boolean | null;
+  /** Поділ: викладачі підгруп, обрані вручну (null — з навантаження; для 1 підгрупи без нього — «Хто проведе»). */
+  firstTeacherId: Uuid | null;
+  secondTeacherId: Uuid | null;
+  /** Поділ: аудиторія 2 підгрупи (1 підгрупи — `roomId`). */
+  secondRoomId: Uuid | null;
+  /**
+   * «Інший викладач» на пару підгрупи: обʼєднати з парою іншої підгрупи в одну пару всієї групи. null — як
+   * у навантаженні (нова дисципліна йде всій групі — обʼєднуємо), true / false — диспетчер обрав сам.
+   */
+  join: boolean | null;
 }
+
+/** Поділ на підгрупи рахуємо від пари, викладача й дисципліни: змінилося щось із них — вибір підгруп починаємо заново. */
+const SPLIT_RESET = { split: null, firstTeacherId: null, secondTeacherId: null, secondRoomId: null } as const;
+const SPLIT_SOURCES: ReadonlyArray<keyof NewChangeFormState> = ['mode', 'groupId', 'date', 'lessonId', 'teacherId', 'disciplineId'];
+/** Обʼєднання підгруп рахуємо від пари: інша пара — вибір починаємо заново (інший викладач вибору не скидає). */
+const JOIN_SOURCES: ReadonlyArray<keyof NewChangeFormState> = ['mode', 'groupId', 'date', 'lessonId'];
 
 function initialState(date: IsoDate, prefill: NewChangePrefill | null): NewChangeFormState {
   return {
@@ -61,6 +86,8 @@ function initialState(date: IsoDate, prefill: NewChangePrefill | null): NewChang
     lessonId: prefill?.lessonId ?? null,
     reasonCode: null,
     reasonText: '',
+    ...SPLIT_RESET,
+    join: prefill?.join ?? null,
   };
 }
 
@@ -159,15 +186,48 @@ export function useNewChangeForm({ open, date, semester, prefill, onCreated, onO
   const teacherKind = state.mode === 'teacher' ? teacherChangeKind(values) : null;
   const reasonCode: ReasonCode = state.reasonCode ?? reasonForOption(teacherKind, undefined);
   values.reasonCode = state.mode === 'teacher' ? reasonCode : 'OTHER';
-  const errors: NewChangeErrors = showErrors ? validateNewChange(values) : {};
 
   const availability = useTeacherAvailability(open && state.mode === 'teacher' && lesson ? lesson.id : null, '');
+
+  // пара всієї групи → дисципліна, що йде підгрупами (Ін.мова): кожна підгрупа зі своїм викладачем і аудиторією
+  const splitPossible = canSplit(values);
+  const splitLoad = splitPossible ? loadSplitTeachers(loadTeachers(load.data, state.groupId, values.disciplineId)) : null;
+  const split = splitPossible && (state.split ?? splitLoad !== null);
+  // з навантаження підставляємо лише вільного на цій парі (список і так дає обрати тільки вільних) і не того,
+  // хто вже відмовився; поки зайнятість не прийшла — нікого
+  const freeIds = new Set((availability.data ?? []).filter((item) => item.status === 'FREE').map((item) => item.teacher.id));
+  const fresh = (id: Uuid | null | undefined) => (id && id !== declinedId && freeIds.has(id) ? id : null);
+  if (split) {
+    values.split = true;
+    values.teacherId = state.firstTeacherId ?? fresh(splitLoad?.first) ?? (splitLoad ? null : state.teacherId);
+    values.secondTeacherId = state.secondTeacherId ?? fresh(splitLoad?.second);
+    values.secondRoomId = state.secondRoomId;
+  }
+
+  // пара підгрупи → дисципліна для всієї групи: пару іншої підгрупи на цій парі теж замінює ця пара (навпаки до поділу)
+  const partner = state.mode === 'teacher' && !split ? joinPartner(lessons, lesson) : null;
+  values.joinLesson = partner;
+  const joinPossible = canJoin(values);
+  // нова дисципліна за навантаженням іде всій групі — її пара для підгрупи зламала б когорту, тож обʼєднуємо самі
+  const joinFromLoad = joinPossible && loadTeachers(load.data, state.groupId, values.disciplineId).some((t) => t.subgroup === 0);
+  const join = joinPossible && (state.join ?? joinFromLoad);
+  if (join) values.join = true;
+  else if (state.mode === 'teacher' && !split) {
+    // аудиторію «Інший викладач» обирають лише для підгруп поділеної пари чи для обʼєднаної; інакше — та, що була в пари
+    values.roomId = null;
+  }
+  const errors: NewChangeErrors = showErrors ? validateNewChange(values) : {};
+
   const options = useNewChangeOptions({ open, groupId: state.groupId, groups: groups.data, teachers: teachers.data, load: load.data, availability: availability.data });
 
   const patch = (next: Partial<NewChangeFormState>) => {
     setFormError(null);
-    setState((prev) => ({ ...prev, ...next }));
+    const reset = SPLIT_SOURCES.some((key) => key in next) ? SPLIT_RESET : null;
+    const joinReset = JOIN_SOURCES.some((key) => key in next) ? { join: null } : null;
+    setState((prev) => ({ ...prev, ...reset, ...joinReset, ...next }));
   };
+  const setSplit = (on: boolean) => patch({ split: on, firstTeacherId: null, secondTeacherId: null, roomId: null, secondRoomId: null });
+  const setJoin = (on: boolean) => patch({ join: on, roomId: null });
   const setMode = (mode: NewChangeMode) =>
     patch({
       mode,
@@ -227,6 +287,17 @@ export function useNewChangeForm({ open, date, semester, prefill, onCreated, onO
     state,
     patch,
     setMode,
+    // поділ на підгрупи
+    split,
+    splitPossible,
+    splitFromLoad: splitLoad !== null,
+    setSplit,
+    // обʼєднання підгруп
+    join,
+    joinPossible,
+    joinFromLoad,
+    joinPartner: partner,
+    setJoin,
     values,
     errors,
     reasonCode,

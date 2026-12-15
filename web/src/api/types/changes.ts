@@ -186,6 +186,18 @@ export interface CreateChangeRequest {
   reasonCode: ReasonCode;
   reasonText?: Nullable<string>;
   absenceId?: Nullable<Uuid>;
+  /**
+   * Адитивно: пару всієї групи заміняє дисципліна, що йде підгрупами (ЕУ → Ін.мова). Лише з REPLACE_DISCIPLINE на
+   * пару всієї групи: `newTeacherId` / `newRoomId` — 1 підгрупа, ці — 2 підгрупа (без аудиторії — ще не призначено).
+   */
+  secondTeacherId?: Nullable<Uuid>;
+  secondRoomId?: Nullable<Uuid>;
+  /**
+   * Адитивно: навпаки до поділу — пару підгрупи (`originalLessonId`) обʼєднують з парою іншої підгрупи на цій самій
+   * парі (це її id) в одну пару всієї групи іншої дисципліни (Ін.мова «Крисак Л./Харченко О.» → ТМС, Довгань). Лише з
+   * REPLACE_DISCIPLINE, без `secondTeacherId`; `subgroup` — не надсилати або підгрупа обраної пари (0 → 422).
+   */
+  joinLessonId?: Nullable<Uuid>;
 }
 
 export interface ChangeHistoryEntry {
@@ -250,6 +262,19 @@ export interface ChangeDto {
    * публікації: потрібне доповнення до розпорядження.
    */
   teacherAnswer?: Nullable<ReplyDecision>;
+  /**
+   * Адитивно: пару всієї групи поділено на підгрупи (Зв.зам. дисципліною, що йде підгрупами): `new` — 1 підгрупа,
+   * це — 2 підгрупа. null (або поля немає в старішого core) — звичайна зміна.
+   */
+  secondSubgroup?: Nullable<ChangeParties>;
+  /**
+   * Адитивно: обʼєднання підгруп в одну пару всієї групи іншої дисципліни — заняття іншої підгрупи (воно ж
+   * `swapLessonId`). Тоді `subgroup` = 0, `original` — обрана пара підгрупи, `new` — пара всієї групи. null (або
+   * поля немає в старішого core) — звичайна зміна.
+   */
+  joinLessonId?: Nullable<Uuid>;
+  /** Адитивно: дисципліна, викладач і аудиторія пари іншої підгрупи, що її обʼєднано (поруч з `original`). */
+  joinedOriginal?: Nullable<ChangeParties>;
 }
 
 /** Зміна, що пізніше скасувала чи перепризначила пару застосованої зміни. */

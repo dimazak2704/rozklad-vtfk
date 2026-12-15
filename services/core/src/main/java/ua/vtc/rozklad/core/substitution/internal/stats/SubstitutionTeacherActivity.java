@@ -32,7 +32,11 @@ import ua.vtc.rozklad.core.timetable.LessonRepository;
  * lesson the block replaces is one missed pair). Moving one's own lesson (SWAP), extra pairs and
  * blocks are not substitutions; «Вичит.» without a replacement is not a miss. Merging subgroups
  * (MERGE_SUBGROUPS) is a missed pair of the absent teacher; the teacher who takes both subgroups
- * teaches one pair, his own, and it is not counted as a substitution.
+ * teaches one pair, his own, and it is not counted as a substitution. A whole-group pair split into subgroups
+ * (REPLACE_DISCIPLINE with a second teacher) is a substitution of each of its two teachers and one missed pair of
+ * the original teacher. The reverse, a subgroup pair joined with the other subgroup's pair into one whole-group pair of
+ * another discipline (REPLACE_DISCIPLINE with a joined lesson), is a missed pair of both subgroups' teachers and a
+ * substitution of the new teacher.
  * <p>
  * A later change may decide about a lesson an earlier change created (an amendment cancels or
  * re-assigns a substitute's pair). Then the earlier substitution did not happen, and the later
@@ -62,36 +66,39 @@ class SubstitutionTeacherActivity implements TeacherActivityProvider {
     public List<TeacherActivity> activityBetween(LocalDate from, LocalDate to) {
         List<Change> done = changes.findAllByDateBetweenAndStatusIn(from, to, DONE);
         ChangeLineage lineage = ChangeLineage.of(done, lessons);
-        Set<UUID> undone = new HashSet<>();
+        Set<ChangeLineage.Cover> undone = new HashSet<>();
         Set<UUID> notOwnPair = new HashSet<>();
+        Set<UUID> joinedNotOwnPair = new HashSet<>();
         for (Change change : done) {
-            Change source = lineage.sourceOf(change);
-            if (source == null) {
-                continue;
-            }
-            boolean substitute = ChangeLineage.takesOver(source)
-                    && Objects.equals(source.getNewTeacherId(), change.getOrigTeacherId());
-            if (substitute && change.getKind() != ChangeKind.ROOM_CHANGE) {
-                undone.add(source.getId());
-            }
-            if (substitute || EXTRA_PAIR.contains(source.getKind())) {
+            if (notOwnPair(change, lineage.sourceOf(change), change.getOrigTeacherId(), undone)) {
                 notOwnPair.add(change.getId());
+            }
+            // a pair joined from both subgroups also takes the other subgroup's lesson
+            if (notOwnPair(change, lineage.joinedSourceOf(change), lineage.joinedTeacherOf(change), undone)) {
+                joinedNotOwnPair.add(change.getId());
             }
         }
 
         Map<UUID, Counter> counters = new LinkedHashMap<>();
         for (Change change : done) {
             UUID original = change.getOrigTeacherId();
-            UUID assigned = change.getNewTeacherId();
-            boolean otherTeacher = assigned != null && !assigned.equals(original);
-            if (ChangeLineage.takesOver(change) && !undone.contains(change.getId())) {
-                Counter counter = counters.computeIfAbsent(assigned, id -> new Counter());
-                counter.substitutions++;
-                counter.substitutedPairs += change.pairCount();
+            // a split into subgroups is one substitution of each of its two teachers
+            for (UUID substitute : ChangeLineage.takingOver(change)) {
+                if (!undone.contains(new ChangeLineage.Cover(change.getId(), substitute))) {
+                    Counter counter = counters.computeIfAbsent(substitute, id -> new Counter());
+                    counter.substitutions++;
+                    counter.substitutedPairs += change.pairCount();
+                }
             }
-            if (LOSES_PAIR.contains(change.getKind()) && original != null && (assigned == null || otherTeacher)
+            // the original teacher keeps the pair when the change gives it (or one of its subgroups) back to him
+            if (LOSES_PAIR.contains(change.getKind()) && original != null && !change.assigns(original)
                     && !notOwnPair.contains(change.getId())) {
                 counters.computeIfAbsent(original, id -> new Counter()).missedPairs += change.pairCount();
+            }
+            UUID joined = lineage.joinedTeacherOf(change);
+            if (joined != null && !joined.equals(original) && !change.assigns(joined)
+                    && !joinedNotOwnPair.contains(change.getId())) {
+                counters.computeIfAbsent(joined, id -> new Counter()).missedPairs += change.pairCount();
             }
         }
         for (Lesson lesson : ownLessonsTakenByBlocks(done)) {
@@ -101,6 +108,21 @@ class SubstitutionTeacherActivity implements TeacherActivityProvider {
                 .map(entry -> new TeacherActivity(entry.getKey(), entry.getValue().substitutions,
                         entry.getValue().substitutedPairs, entry.getValue().missedPairs))
                 .toList();
+    }
+
+    /**
+     * The lesson a change takes from {@code teacher} came from an earlier change ({@code source}): a substitute's
+     * cover, which the change undoes (recorded in {@code undone}), or an extra pair. Then it is not his own pair.
+     */
+    private static boolean notOwnPair(Change change, Change source, UUID teacher, Set<ChangeLineage.Cover> undone) {
+        if (source == null) {
+            return false;
+        }
+        boolean substitute = teacher != null && ChangeLineage.takingOver(source).contains(teacher);
+        if (substitute && change.getKind() != ChangeKind.ROOM_CHANGE) {
+            undone.add(new ChangeLineage.Cover(source.getId(), teacher));
+        }
+        return substitute || EXTRA_PAIR.contains(source.getKind());
     }
 
     /**

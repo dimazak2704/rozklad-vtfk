@@ -167,6 +167,19 @@ export function reasonInWords(text: string): string {
   return code ? REASON_CODE_HINT[code].toLocaleLowerCase('uk') : text;
 }
 
+/**
+ * Пару зняла вичитана дисципліна: після публікації «Вичит.» core скасовує всі пізніші пари цієї дисципліни групи в
+ * семестрі (kind CANCELLED, reasonText «Вичит.»). Такої пари вже не буде ніколи, а не лише цього дня.
+ */
+export function isFinishedLesson(lesson: { kind: LessonViewKind; reasonText?: string | null }): boolean {
+  return lesson.kind === 'CANCELLED' && lesson.reasonText?.trim().toLocaleLowerCase('uk') === REASON_CODE_LABEL.FINISHED.toLocaleLowerCase('uk');
+}
+
+/** Слово стану заняття: «Заміна», «Пари не буде», а для пари вичитаної дисципліни — «Вичитано». */
+export function lessonStateLabel(lesson: { kind: LessonViewKind; reasonText?: string | null }): string {
+  return isFinishedLesson(lesson) ? 'Вичитано' : LESSON_VIEW_KIND_LABEL[lesson.kind];
+}
+
 export const ABSENCE_REASON_LABEL: Record<AbsenceReasonCategory, string> = {
   SICK_LEAVE: 'Лікарняний',
   VACATION: 'Відпустка',

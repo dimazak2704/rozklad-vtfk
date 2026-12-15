@@ -13,6 +13,11 @@ export interface NumberInputProps
   step?: number;
   /** Скільки знаків після коми дозволено (0 — лише цілі). */
   precision?: number;
+  /**
+   * Що означає порожнє поле (наприклад, тижні за датами). Показується сірим у полі, і −/+ з порожнього
+   * поля крокують від нього. Без нього перше натискання з порожнього поля ставить {@code min}.
+   */
+  emptyValue?: number | null;
   size?: ControlSize;
   /** Підписи кнопок для читачів екрана. */
   decrementLabel?: string;
@@ -49,6 +54,7 @@ export function NumberInput({
   max,
   step = 1,
   precision = 0,
+  emptyValue = null,
   size = 'md',
   decrementLabel = 'Зменшити',
   incrementLabel = 'Збільшити',
@@ -74,8 +80,9 @@ export function NumberInput({
   };
 
   const nudge = (direction: 1 | -1, multiplier = 1) => {
-    const base = parse(text) ?? value ?? min ?? 0;
-    commit(base + direction * step * multiplier);
+    const current = parse(text) ?? value ?? emptyValue;
+    // з порожнього поля перше натискання стає на min, а не одразу на min + step
+    commit(current === null ? (min ?? 0) : current + direction * step * multiplier);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -126,6 +133,7 @@ export function NumberInput({
         aria-valuenow={value ?? undefined}
         aria-valuemin={min}
         aria-valuemax={max}
+        placeholder={emptyValue === null ? undefined : formatNumber(emptyValue, precision)}
         {...props}
         {...a11y}
         value={text}

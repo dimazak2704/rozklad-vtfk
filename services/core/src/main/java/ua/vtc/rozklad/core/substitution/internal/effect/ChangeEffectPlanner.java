@@ -40,7 +40,10 @@ public class ChangeEffectPlanner {
 
     public ChangeEffect plan(Change change) {
         return switch (change.getKind()) {
-            case REPLACE_TEACHER, ROOM_CHANGE, REPLACE_DISCIPLINE -> replace(change, scheduledOriginal(change), true);
+            case REPLACE_DISCIPLINE -> change.splitsSubgroups() ? split(change, scheduledOriginal(change))
+                    : change.joinsSubgroups() ? join(change, scheduledOriginal(change))
+                    : replaceDiscipline(change, scheduledOriginal(change));
+            case REPLACE_TEACHER, ROOM_CHANGE -> replace(change, scheduledOriginal(change), true);
             case DISCIPLINE_FINISHED -> change.getNewDisciplineId() == null
                     ? new ChangeEffect(List.of(scheduledOriginal(change)), List.of())
                     : replace(change, scheduledOriginal(change), false);
@@ -58,6 +61,18 @@ public class ChangeEffectPlanner {
      * groups), so the stream's other groups may get the same substitute in the same slot; a
      * finished discipline leaves the stream.
      */
+    /**
+     * A whole-group change on a subgroup lesson was a join whose other lesson is gone (the timetable was
+     * refreshed after a decline cleared the link): applying it as a plain replacement would leave the other
+     * subgroup's lesson in place next to a whole-group one.
+     */
+    private ChangeEffect replaceDiscipline(Change change, Lesson original) {
+        if (change.getSubgroupNumber() == 0 && original.getSubgroupNumber() != 0) {
+            throw lessonGone();
+        }
+        return replace(change, original, true);
+    }
+
     private ChangeEffect replace(Change change, Lesson original, boolean keepStream) {
         UUID discipline = change.getNewDisciplineId() != null ? change.getNewDisciplineId()
                 : original.getDisciplineId();
@@ -69,6 +84,38 @@ public class ChangeEffectPlanner {
                 original.getPairNumber(), original.getGroupId(), original.getSubgroupNumber(), discipline, teacher,
                 room, original.getLessonKind(), original.isOnline(), stream, LessonOrigin.CHANGE);
         return new ChangeEffect(List.of(original), List.of(replacement));
+    }
+
+    /**
+     * A whole-group lesson replaced by a discipline taught in subgroups (ЕУ → Ін.мова): subgroup 1 with the
+     * new teacher, subgroup 2 with the second one. Subgroup 1 keeps the original room unless a new one is
+     * given; subgroup 2 has only the room given for it (one room cannot hold two classes). The lessons leave
+     * the original's stream.
+     */
+    private ChangeEffect split(Change change, Lesson original) {
+        UUID firstRoom = change.getNewRoomId() != null ? change.getNewRoomId() : original.getRoomId();
+        UUID secondRoom = change.getSecondRoomId();
+        PlannedLesson first = new PlannedLesson(original.getSemesterId(), original.getDate(), original.getPairNumber(),
+                original.getGroupId(), 1, change.getNewDisciplineId(), change.getNewTeacherId(), firstRoom,
+                original.getLessonKind(), original.isOnline(), null, LessonOrigin.CHANGE);
+        PlannedLesson second = new PlannedLesson(original.getSemesterId(), original.getDate(), original.getPairNumber(),
+                original.getGroupId(), 2, change.getNewDisciplineId(), change.getSecondTeacherId(), secondRoom,
+                original.getLessonKind(), original.isOnline(), null, LessonOrigin.CHANGE);
+        return new ChangeEffect(List.of(original), List.of(first, second));
+    }
+
+    /**
+     * The reverse of a split (Ін.мова «Крисак Л./Харченко О.» → ТМС, Довгань): both subgroup lessons of the pair are
+     * cancelled and one whole-group lesson of the new discipline and teacher takes their place, in the new room or
+     * else the original's. It leaves the original's stream.
+     */
+    private ChangeEffect join(Change change, Lesson original) {
+        Lesson joined = scheduled(change.getJoinLessonId(), change);
+        UUID room = change.getNewRoomId() != null ? change.getNewRoomId() : original.getRoomId();
+        PlannedLesson whole = new PlannedLesson(original.getSemesterId(), original.getDate(), original.getPairNumber(),
+                original.getGroupId(), 0, change.getNewDisciplineId(), change.getNewTeacherId(), room,
+                original.getLessonKind(), original.isOnline(), null, LessonOrigin.CHANGE);
+        return new ChangeEffect(List.of(original, joined), List.of(whole));
     }
 
     private ChangeEffect cancel(Change change) {

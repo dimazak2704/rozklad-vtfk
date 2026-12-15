@@ -43,9 +43,12 @@ public class ChangeQueries {
         return views.toDto(changes.findById(id).orElseThrow(() -> NotFoundException.of("Зміну", id)));
     }
 
-    /** «Мої заміни»: changes that assign the teacher, newest date first (drafts are never shown). */
+    /**
+     * «Мої заміни»: changes that assign the teacher, newest date first (drafts are never shown); the teacher of
+     * subgroup 2 of a split sees it too.
+     */
     public List<ChangeDto> assignedTo(UUID teacherId, ChangeStatus status) {
-        return views.toDtos(changes.findAllByNewTeacherIdOrderByDateDescPairFromAsc(teacherId).stream()
+        return views.toDtos(changes.findAllAssignedTo(teacherId).stream()
                 .filter(change -> change.getStatus() != ChangeStatus.DRAFT)
                 .filter(change -> status == null || change.getStatus() == status)
                 .toList());

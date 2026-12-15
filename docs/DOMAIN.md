@@ -115,7 +115,7 @@ All tables: `id uuid pk`; mutable aggregates also `created_at`, `updated_at time
 
 **substitution**
 - `absence(teacher_id, date_from, date_to, pairs smallint[] null (null=all day), reason_category SICK_LEAVE|VACATION|BUSINESS_TRIP|PERSONAL|OTHER, comment, source WEB|BOT|ADMIN, status ACTIVE|CANCELLED, created_by)`
-- `change(date, pair_from, pair_to, group_id, subgroup_number, kind REPLACE_TEACHER|REPLACE_DISCIPLINE|SWAP|CANCEL|ADDITIONAL|ROOM_CHANGE|BLOCK|DISCIPLINE_FINISHED|MERGE_SUBGROUPS, swap_lesson_id null (SWAP: moved lesson, MERGE_SUBGROUPS: the other subgroup's lesson), original_lesson_id null, orig_discipline_id, orig_teacher_id, orig_room_id, new_discipline_id, new_teacher_id, new_room_id, reason_code, reason_text, absence_id null, status DRAFT|PENDING_CONFIRMATION|CONFIRMED|DECLINED|CANCELLED|APPLIED, approval_mode AUTO|CONFIRM|NOTIFY, confirm_deadline, responded_at, response_comment, teacher_answer CONFIRM|DECLINE null, order_id null, reminded_at null, created_by)`
+- `change(date, pair_from, pair_to, group_id, subgroup_number, kind REPLACE_TEACHER|REPLACE_DISCIPLINE|SWAP|CANCEL|ADDITIONAL|ROOM_CHANGE|BLOCK|DISCIPLINE_FINISHED|MERGE_SUBGROUPS, swap_lesson_id null (SWAP: moved lesson, MERGE_SUBGROUPS: the other subgroup's lesson, REPLACE_DISCIPLINE: the other subgroup's lesson joined into one whole-group pair), original_lesson_id null, orig_discipline_id, orig_teacher_id, orig_room_id, new_discipline_id, new_teacher_id, new_room_id, second_teacher_id null, second_room_id null (a split into subgroups: subgroup 2's teacher and room), reason_code, reason_text, absence_id null, status DRAFT|PENDING_CONFIRMATION|CONFIRMED|DECLINED|CANCELLED|APPLIED, approval_mode AUTO|CONFIRM|NOTIFY, confirm_deadline, responded_at, response_comment, teacher_answer CONFIRM|DECLINE null, order_id null, reminded_at null, created_by)`
 - `change_replaced_lesson(change_id, lesson_id)` — the lessons a BLOCK replaces (§7)
 - `change_history(change_id, at, actor, from_status, to_status, comment)`
 - `teacher_preference(teacher_id, semester_id, weekday, pair_number, kind UNWANTED|UNAVAILABLE, note)`
@@ -380,6 +380,36 @@ subgroups keep the discipline's hours, P teaches one pair (his own, no substitut
 The order prints one row «Об'єднання підгруп: {дисц.} ({викладач}) — обидві підгрупи» (`row_type
 MERGE_SUBGROUPS`), the left side «{дисц.} | {відсутній} (п.)».
 
+**Splitting a pair into subgroups** (`REPLACE_DISCIPLINE` with `second_teacher_id`, real case 15.12.2026: 4КІ1,
+pair 2, ЕУ for the whole group became Ін.мова, subgroup 1 Гарболінська, subgroup 2 Прокопчук, «Зв.зам.»): only a
+whole-group lesson, only for a group that has subgroups 1 and 2, two different teachers. Subgroup 1 gets
+`new_teacher_id` and `new_room_id` (none = the lesson's own room, which the cancelled lesson frees), subgroup 2 gets
+`second_teacher_id` and `second_room_id` (none = no room assigned yet). Both rooms are checked as usual: one room
+holds both subgroups only if its `max_parallel` allows. On publication the whole-group lesson is cancelled and two
+subgroup lessons are created. Both teachers are assigned: busy for other decisions of the slot (H5 and the conflict
+check), checked against absences, listed in «Мої заміни», counted as one substitution each (the original teacher
+misses one pair), and both receive the published order. The dispatcher agrees the split with both teachers, so it is
+**confirmed at once (`approval_mode` AUTO) whatever `substitution.approvalMode` says**: a request or notice names one
+teacher, and half of a split cannot be confirmed or declined (a repeated request is 422 `CHANGE_SPLIT_SUBGROUPS`, an
+answer of either teacher 409). `PUT` edits subgroup 1's room and the reason; subgroup 2 stays as created (another
+teacher or room = cancel and create again). The order prints one row «Гарболінська/Прокопчук», «6/12».
+
+**Joining subgroups into one whole-group pair** — the reverse (`REPLACE_DISCIPLINE` of a subgroup's lesson with
+`swap_lesson_id` = the other subgroup's lesson; real cases, order №49 of 05.11.2026: «3КІ2 | 1 | Ін.мова | Крисак
+Л./Харченко О. | Зв.зам. | ТМС | Довгань», «2ОП1 | 5 | ІГС | Шидловська/Ткач | Зв.зам. | Укр.літ. | Єлісєєва»). The
+joined lesson is another subgroup's SCHEDULED lesson of the same group, date and pair, of any discipline and teacher
+(400 on `joinLessonId` for a whole-group original, another group, date or pair, or the same subgroup; 409 when it was
+already changed by a published order or another open decision is about it). The change is for the whole group
+(`subgroup_number` 0); it cannot also split the pair. On publication both subgroup lessons are cancelled and one
+whole-group lesson of the new discipline and teacher is created, in `new_room_id` or else the original's room (a
+too small room is the usual capacity conflict). Both subgroup teachers are freed and each misses one pair; the new
+teacher takes one substitution (none when he is one of the two). The joined lesson counts as decided by the change
+(an absence of its teacher shows this decision). Approval follows `substitution.approvalMode` as for any one-teacher
+change. The order prints one REPLACEMENT row for the whole group, the left side joined like merged subgroup rows
+(«Ін.мова | Крисак Л./Харченко О.», subgroup 1 first). Before this, the case could not be entered: a replacement keeps
+the original's cohort, MERGE_SUBGROUPS keeps the other subgroup's discipline and teacher, and «пари не буде» plus an
+additional pair conflicted because the pending cancel still holds the slot.
+
 **Approval** (`substitution.approvalMode`, college workflow 08.11.2026): one dispatcher (навчальна частина)
 picks every substitution; the substitute is **assigned first and informed afterwards**.
 - **NOTIFY** (default): a change with a new teacher is CONFIRMED at once (no deadline, no reminders) and the
@@ -431,6 +461,16 @@ CANCELLED, new lesson (origin CHANGE/ADDITIONAL/BLOCK) created, conflicts re-che
 are recorded with it (`change_replaced_lesson`), because a block has no single original. Every status change is
 written to `change_history` and pushed via SSE (`change.updated`).
 
+**«Вичит.» lasts until the end of the semester** (the college's workflow: 58 of 149 rows of real orders are
+«Вичит.», and a finished pair does not come back the next week). When an order with a DISCIPLINE_FINISHED change
+is published, its own pair is cancelled (or replaced, with a replacement) and so is every later pair of the base
+timetable of the same group and discipline until the end of the semester (from the next day on): a subgroup's
+lesson finishes only that subgroup's pairs, a whole-group lesson the pairs of every cohort. An order for a
+particular day goes before «Вичит.»: pairs created by changes and pairs another decision is about (open or declined)
+are left to it, and an ADDITIONAL pair of the discipline added later takes place. The cancelled pairs show the
+change and «Вичит.» as their reason; republications keep them cancelled. «Вичит.» cannot be withdrawn: an applied
+change is final and an amendment only adds rows, so a pair comes back as an ADDITIONAL change.
+
 **Reason codes** (short text in the order): `ABSENT` «Відп.», `MUTUAL` «Зв.зам.», `FINISHED` «Вичит.»,
 `BUSINESS_TRIP` «Відр.», `OTHER` (free short text). Absence category is private: sick leave is printed as «Відп.»
 by default; comments never leave the admin UI.
@@ -449,7 +489,9 @@ Table: `Група | Пара | За розкладом (дисципліна | 
 rows sorted by course, group code, pair. Row types: REPLACEMENT (all filled); CANCELLATION (right side =
 merged «Пари не буде»); ADDITIONAL (left = merged «ДОДАТКОВО»); BLOCK (pair «1-4», left side + room, e.g.
 ЗУ training day); FINISHED (reason «Вичит.», right side optional); AS_SCHEDULED (left = «За розкладом»);
-subgroups → two names / two rooms («304/309»), «(п.)» marks a one-subgroup lesson; MERGE_SUBGROUPS (right side
+subgroups → two names / two rooms («304/309»; a whole-group pair split into subgroups prints the same way,
+«Гарболінська/Прокопчук», a subgroup without a room leaves its side empty, «6/»; a pair joined from both subgroups
+into one whole-group pair joins its left side, «Ін.мова | Крисак Л./Харченко О.»), «(п.)» marks a one-subgroup lesson; MERGE_SUBGROUPS (right side
 merged «Об'єднання підгруп: Ін.мова (Можаровська) — обидві підгрупи»). Then the section
 «ЗАМІНА АУДИТОРІЙ» (group, pair, room), then notes (bold), then signature
 `{signatory_position}        {signatory_name}` (settings; e.g. «Заступник директора з НР» / «Микола ПОЛІЩУК»).
@@ -499,7 +541,7 @@ For semester S, group G, discipline D: `plan = Σ planned_hours(load items)`, `f
 already ended) × hoursPerPair`, `remaining = #future SCHEDULED × hoursPerPair`, `forecast = fact + remaining`,
 status FINISHED (fact ≥ plan) | WILL_OVERRUN (forecast > plan + 2) | WILL_UNDERRUN (forecast < plan − 2) | ON_TRACK,
 `forecastFinishDate` = date where the cumulative reaches plan. Suggested actions: overrun → DISCIPLINE_FINISHED
-changes for lessons after the finish date; underrun → ADDITIONAL lessons. Teacher stats per month: substitutions
+for the lessons after the finish date (one «Вичит.» on the first of them takes the rest off when published, §7); underrun → ADDITIONAL lessons. Teacher stats per month: substitutions
 done (count, hours) and lessons missed. Merged subgroups: the absent teacher misses one pair, the teacher who takes
 both subgroups is not counted as substituting (he teaches his own pair once); both subgroups keep the hours.
 

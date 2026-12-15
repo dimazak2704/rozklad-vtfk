@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
@@ -51,21 +52,28 @@ public class ChangeViews {
         if (changes.isEmpty()) {
             return List.of();
         }
+        // the second lesson of a swap, merge or join (a join shows its discipline, teacher and room)
+        Map<UUID, Lesson> swapLessons = lessons.findAllById(changes.stream().map(Change::getSwapLessonId)
+                        .filter(Objects::nonNull).toList()).stream()
+                .collect(Collectors.toMap(Lesson::getId, Function.identity()));
+        Map<UUID, Lesson> joined = changes.stream().filter(Change::joinsSubgroups)
+                .map(change -> swapLessons.get(change.getJoinLessonId())).filter(Objects::nonNull)
+                .collect(Collectors.toMap(Lesson::getId, Function.identity(), (first, second) -> first));
         Map<UUID, StudentGroup> groups = catalog.groups(changes.stream().map(Change::getGroupId).toList());
-        Map<UUID, Teacher> teachers = catalog.teachers(changes.stream()
-                .flatMap(change -> Stream.of(change.getOrigTeacherId(), change.getNewTeacherId())).toList());
-        Map<UUID, Discipline> disciplines = catalog.disciplines(changes.stream()
-                .flatMap(change -> Stream.of(change.getOrigDisciplineId(), change.getNewDisciplineId())).toList());
-        Map<UUID, Room> rooms = catalog.rooms(changes.stream()
-                .flatMap(change -> Stream.of(change.getOrigRoomId(), change.getNewRoomId())).toList());
+        Map<UUID, Teacher> teachers = catalog.teachers(Stream.concat(changes.stream()
+                .flatMap(change -> Stream.of(change.getOrigTeacherId(), change.getNewTeacherId(),
+                        change.getSecondTeacherId())), joined.values().stream().map(Lesson::getTeacherId)).toList());
+        Map<UUID, Discipline> disciplines = catalog.disciplines(Stream.concat(changes.stream()
+                .flatMap(change -> Stream.of(change.getOrigDisciplineId(), change.getNewDisciplineId())),
+                joined.values().stream().map(Lesson::getDisciplineId)).toList());
+        Map<UUID, Room> rooms = catalog.rooms(Stream.concat(changes.stream()
+                .flatMap(change -> Stream.of(change.getOrigRoomId(), change.getNewRoomId(),
+                        change.getSecondRoomId())), joined.values().stream().map(Lesson::getRoomId)).toList());
         Map<UUID, List<ChangeDto.HistoryEntry>> historyByChange = history
                 .findAllByChangeIdInOrderByAt(changes.stream().map(Change::getId).toList()).stream()
                 .collect(Collectors.groupingBy(ChangeHistory::getChangeId, Collectors.mapping(
                         entry -> new ChangeDto.HistoryEntry(entry.getAt(), entry.getActor(), entry.getFromStatus(),
                                 entry.getToStatus(), entry.getComment()), Collectors.toList())));
-        Map<UUID, Integer> swapPairs = lessons.findAllById(changes.stream().map(Change::getSwapLessonId)
-                        .filter(Objects::nonNull).toList()).stream()
-                .collect(Collectors.toMap(Lesson::getId, Lesson::getPairNumber));
         Map<UUID, ChangeDto.Successor> successors = successors(changes);
 
         return changes.stream().map(change -> new ChangeDto(
@@ -95,7 +103,8 @@ public class ChangeViews {
                 change.getApprovalMode(),
                 change.getOriginalLessonId(),
                 change.getSwapLessonId(),
-                change.getSwapLessonId() == null ? null : swapPairs.get(change.getSwapLessonId()),
+                change.getSwapLessonId() == null || !swapLessons.containsKey(change.getSwapLessonId()) ? null
+                        : swapLessons.get(change.getSwapLessonId()).getPairNumber(),
                 change.printedReason(),
                 change.getResponseComment(),
                 change.getRemindedAt(),
@@ -103,7 +112,20 @@ public class ChangeViews {
                 change.getCreatedAt(),
                 change.getVersion(),
                 successors.get(change.getId()),
-                change.getTeacherAnswer())).toList();
+                change.getTeacherAnswer(),
+                change.splitsSubgroups() ? new ChangeDto.Parties(
+                        CatalogLookup.ref(disciplines.get(change.getNewDisciplineId())),
+                        CatalogLookup.ref(teachers.get(change.getSecondTeacherId())),
+                        CatalogLookup.ref(rooms.get(change.getSecondRoomId()))) : null,
+                change.getJoinLessonId(),
+                joinedParties(joined.get(change.getJoinLessonId()), teachers, disciplines, rooms))).toList();
+    }
+
+    /** Discipline, teacher and room of the other subgroup's lesson a change joins; {@code null} without one. */
+    private static ChangeDto.Parties joinedParties(Lesson joined, Map<UUID, Teacher> teachers,
+                                                   Map<UUID, Discipline> disciplines, Map<UUID, Room> rooms) {
+        return joined == null ? null : new ChangeDto.Parties(CatalogLookup.ref(disciplines.get(joined.getDisciplineId())),
+                CatalogLookup.ref(teachers.get(joined.getTeacherId())), CatalogLookup.ref(rooms.get(joined.getRoomId())));
     }
 
     /**

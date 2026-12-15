@@ -57,8 +57,14 @@ export function sameTeacher(a: string | null | undefined, b: string | null | und
   return longer.startsWith(shorter);
 }
 
+/** Викладачі рядка: поділена на підгрупи пара й обʼєднані підгрупи друкують двох через «/». */
+function rowTeachers(text: string | null | undefined): string[] {
+  return (text ?? '').split('/').map((part) => part.trim()).filter(Boolean);
+}
+
 function rowMentions(item: ChangeView, teachers: readonly string[]): boolean {
-  return teachers.some((teacher) => sameTeacher(item.from.teacher, teacher) || sameTeacher(item.to.teacher, teacher));
+  const named = [...rowTeachers(item.from.teacher), ...rowTeachers(item.to.teacher)];
+  return teachers.some((teacher) => named.some((name) => sameTeacher(name, teacher)));
 }
 
 /** Групи з рядками, що проходять фільтр; для «лише моїх» з чужої групи лишаються рядки з моїми викладачами. */
