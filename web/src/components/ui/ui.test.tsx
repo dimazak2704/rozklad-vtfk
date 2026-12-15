@@ -65,6 +65,39 @@ describe('NumberInput', () => {
     expect(input).toHaveValue('0');
   });
 
+  it('з порожнього поля + ставить min, а не min + 1', async () => {
+    const user = userEvent.setup();
+    function Empty() {
+      const [value, setValue] = useState<number | null>(null);
+      return (
+        <Field label="Тижнів">
+          <NumberInput value={value} onValueChange={setValue} min={1} max={53} />
+        </Field>
+      );
+    }
+    renderWithProviders(<Empty />);
+    await user.click(screen.getByRole('button', { name: 'Збільшити' }));
+    expect(screen.getByRole('spinbutton', { name: 'Тижнів' })).toHaveValue('1');
+  });
+
+  it('з порожнього поля −/+ крокують від emptyValue, яке видно сірим', async () => {
+    const user = userEvent.setup();
+    function Derived() {
+      const [value, setValue] = useState<number | null>(null);
+      return (
+        <Field label="Тижнів">
+          <NumberInput value={value} onValueChange={setValue} min={1} max={53} emptyValue={17} />
+        </Field>
+      );
+    }
+    renderWithProviders(<Derived />);
+    const input = screen.getByRole('spinbutton', { name: 'Тижнів' });
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('placeholder', '17');
+    await user.click(screen.getByRole('button', { name: 'Збільшити' }));
+    expect(input).toHaveValue('18');
+  });
+
   it('між − і + лише число, без одиниць', () => {
     renderWithProviders(<Harness />);
     const input = screen.getByRole('spinbutton', { name: 'Годин' });

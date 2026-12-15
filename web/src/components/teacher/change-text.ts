@@ -3,6 +3,7 @@ import type { ChangeDto, IsoDate, Uuid } from '@/api/types';
 import type { BadgeTone } from '@/components/ui';
 import { compareIsoDates, formatDayMonth, formatWeekdayDate, isoWeekday, relativeDayLabel, timeToMinutes, todayInKyiv } from '@/lib/date';
 import { weekdayShort } from '@/lib/labels';
+import { changeSideOf, changeSideRoom, changeSides, isJoinChange, joinedText, originalSides } from '@/lib/change-sides';
 import { roomLabel } from '@/lib/schedule';
 
 /** Повна назва, поки вона коротка («Фізичне виховання»); довгу заміняє скорочення («СТП»). */
@@ -18,8 +19,29 @@ export function changeDisciplineName(change: ChangeDto): string | null {
   return discipline && discipline.name !== discipline.shortName ? discipline.name : null;
 }
 
-export function changeRoom(change: ChangeDto): string | null {
-  return roomLabel((change.new.room ?? change.original.room)?.name);
+/**
+ * Аудиторія пари, яку я веду. Пару всієї групи, поділену на підгрупи, кожна підгрупа має свою: беремо мою
+ * (за `teacherId`). 1 підгрупа без вказаної лишається в аудиторії пари, 2-й без вказаної аудиторію ще не призначено.
+ */
+export function changeRoom(change: ChangeDto, teacherId?: Uuid | null): string | null {
+  return roomLabel(changeSideRoom(change, changeSideOf(change, teacherId))?.name);
+}
+
+/** Моя підгрупа: для пари підгрупи — її номер, для поділеної на підгрупи — та, яку веду я; 0 — уся група. */
+export function changeSubgroup(change: ChangeDto, teacherId?: Uuid | null): number {
+  return change.secondSubgroup ? changeSideOf(change, teacherId).subgroup : change.subgroup;
+}
+
+/**
+ * Хто веде другу підгрупу поділеної пари: «2 підгрупа — Прокопчук М. О.». null — пару не ділили.
+ * Викладачу корисно знати колегу, з яким вони ділять групу.
+ */
+export function changePartner(change: ChangeDto, teacherId?: Uuid | null): string | null {
+  if (!change.secondSubgroup) return null;
+  const mine = changeSideOf(change, teacherId);
+  const other = changeSides(change).find((side) => side.subgroup !== mine.subgroup);
+  if (!other?.parties.teacher) return null;
+  return `${other.subgroup} підгрупа — ${other.parties.teacher.displayName}`;
 }
 
 /** Назва для рядка заміни: повна, якщо вміщається, інакше скорочення. */
@@ -29,10 +51,19 @@ export function changeDisciplineTitle(change: ChangeDto): string {
   return discipline.name && discipline.name.length <= TITLE_MAX ? discipline.name : discipline.shortName;
 }
 
-/** Кого (і що) я заміняю: «Паламарчук» або «КБ, Непийвода», коли дисципліна теж інша. */
+/**
+ * Кого (і що) я заміняю: «Паламарчук» або «КБ, Непийвода», коли дисципліна теж інша. Обʼєднання підгруп — обидві
+ * пари підгруп: «Ін.мова, Крисак Л. / Харченко О.» (однакова дисципліна — один раз).
+ */
 export function changeReplaced(change: ChangeDto): string | null {
-  const swapped = change.kind === 'REPLACE_DISCIPLINE' ? change.original.discipline?.shortName : null;
-  return [swapped, change.original.teacher?.displayName].filter(Boolean).join(', ') || null;
+  const sides = originalSides(change);
+  const swapped = change.kind === 'REPLACE_DISCIPLINE' ? joinedText(sides.map((side) => side.discipline?.shortName)) : null;
+  return [swapped, joinedText(sides.map((side) => side.teacher?.displayName))].filter(Boolean).join(', ') || null;
+}
+
+/** Обʼєднання підгруп: веду пару для всієї групи замість двох пар підгруп — «уся група» поруч із кодом групи. */
+export function changeJoinNote(change: ChangeDto): string | null {
+  return isJoinChange(change) ? 'уся група' : null;
 }
 
 /** «Сьогодні», «Завтра» або «Пт, 13 листопада» — коротко для колонки часу. */

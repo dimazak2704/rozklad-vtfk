@@ -98,7 +98,8 @@ public class ChangeReplies {
         // вже під замком, тож бачимо те, що встиг закомітити попередній власник (скасування, публікацію)
         changes.lockDecisionsOf(date);
         Change change = changes.findById(changeId).orElseThrow(() -> NotFoundException.of("Зміну", changeId));
-        if (!teacherId.equals(change.getNewTeacherId())) {
+        // обидва викладачі поділеної пари бачать її у кабінеті; така зміна вже підтверджена (AUTO), тож відповідь — 409
+        if (!change.assigns(teacherId)) {
             throw new AccessDeniedException("Заміна призначена іншому викладачу");
         }
         String text = comment == null || comment.isBlank() ? null : comment.strip();

@@ -243,22 +243,24 @@ class OptionsGatherer {
      */
     private CoverLedger coverLedger(LocalDate date, List<Change> open) {
         List<Change> done = changes.findAllByDateBetweenAndStatusIn(date.minusDays(COVER_DAYS), date, DONE);
-        Set<UUID> undone = ChangeLineage.of(done, lessons).undoneSubstitutions();
+        Set<ChangeLineage.Cover> undone = ChangeLineage.of(done, lessons).undoneCovers();
         Map<UUID, Double> burden = new HashMap<>();
         Map<UUID, Integer> count = new HashMap<>();
         Map<UUID, LocalDate> last = new HashMap<>();
-        Stream.concat(done.stream().filter(change -> !undone.contains(change.getId())),
+        Stream.concat(done.stream(),
                         open.stream().filter(change -> change.getStatus() == ChangeStatus.PENDING_CONFIRMATION))
-                .filter(ChangeLineage::takesOver)
-                .forEach(change -> {
-                    long age = ChronoUnit.DAYS.between(change.getDate(), date);
-                    double weight = change.getStatus() == ChangeStatus.PENDING_CONFIRMATION || age <= RECENT_COVER_DAYS
-                            ? 1.0 : 0.5;
-                    UUID teacher = change.getNewTeacherId();
-                    burden.merge(teacher, weight * change.pairCount(), Double::sum);
-                    count.merge(teacher, change.pairCount(), Integer::sum);
-                    last.merge(teacher, change.getDate(), (first, second) -> first.isAfter(second) ? first : second);
-                });
+                .forEach(change -> ChangeLineage.takingOver(change).stream()
+                        // a split into subgroups gives a cover to each of its two teachers
+                        .filter(teacher -> !undone.contains(new ChangeLineage.Cover(change.getId(), teacher)))
+                        .forEach(teacher -> {
+                            long age = ChronoUnit.DAYS.between(change.getDate(), date);
+                            double weight = change.getStatus() == ChangeStatus.PENDING_CONFIRMATION
+                                    || age <= RECENT_COVER_DAYS ? 1.0 : 0.5;
+                            burden.merge(teacher, weight * change.pairCount(), Double::sum);
+                            count.merge(teacher, change.pairCount(), Integer::sum);
+                            last.merge(teacher, change.getDate(),
+                                    (first, second) -> first.isAfter(second) ? first : second);
+                        }));
         return new CoverLedger(burden, count, last);
     }
 
@@ -373,10 +375,9 @@ class OptionsGatherer {
                 .filter(lesson -> lesson.getTeacherId() != null && !freed.contains(lesson.getId()))
                 .forEach(lesson -> pairs.computeIfAbsent(lesson.getTeacherId(), id -> new TreeSet<>())
                         .add(lesson.getPairNumber()));
-        open.stream().filter(change -> change.getNewTeacherId() != null)
-                .forEach(change -> IntStream.rangeClosed(change.getPairFrom(), change.getPairTo())
-                        .forEach(pair -> pairs.computeIfAbsent(change.getNewTeacherId(), id -> new TreeSet<>())
-                                .add(pair)));
+        open.forEach(change -> change.assignedTeacherIds().forEach(teacher ->
+                IntStream.rangeClosed(change.getPairFrom(), change.getPairTo())
+                        .forEach(pair -> pairs.computeIfAbsent(teacher, id -> new TreeSet<>()).add(pair))));
         return pairs.entrySet().stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, entry -> List.copyOf(entry.getValue())));
     }
@@ -394,7 +395,8 @@ class OptionsGatherer {
                 .filter(lesson -> stream == null || !stream.equals(lesson.getStreamId()))
                 .forEach(lesson -> busy.computeIfAbsent(lesson.getPairNumber(), pair -> new HashSet<>())
                         .add(lesson.getTeacherId()));
-        open.stream().filter(change -> change.getNewTeacherId() != null)
+        open.stream()
+                .filter(change -> !change.assignedTeacherIds().isEmpty())
                 .filter(change -> {
                     Lesson original = change.getOriginalLessonId() == null ? null
                             : dayById.get(change.getOriginalLessonId());
@@ -402,7 +404,7 @@ class OptionsGatherer {
                 })
                 .forEach(change -> IntStream.rangeClosed(change.getPairFrom(), change.getPairTo())
                         .forEach(pair -> busy.computeIfAbsent(pair, key -> new HashSet<>())
-                                .add(change.getNewTeacherId())));
+                                .addAll(change.assignedTeacherIds())));
         return busy;
     }
 

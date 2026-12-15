@@ -71,6 +71,51 @@ teacher gets 403 on `/api/me/*`.
   ROOM_CHANGE (lesson + room), DISCIPLINE_FINISHED (lesson, reason FINISHED, optional discipline +
   teacher), ADDITIONAL (date, pairs, discipline, teacher), BLOCK (date, pair range, discipline, optional
   teacher; replaces every lesson of the cohort in the range). Ranges only for BLOCK and ADDITIONAL.
+* **«Вичит.» lasts until the end of the semester** (DOMAIN §7) — when a DISCIPLINE_FINISHED change is applied
+  (`ChangeApplier` → `FinishedDisciplineLessons`), besides its own pair every later base-timetable lesson
+  (origin TEMPLATE, no `change_id`, still SCHEDULED, date after the change's) of the same group and discipline in
+  the original's semester is cancelled: for a subgroup lesson only that subgroup's, for a whole-group lesson those
+  of every cohort. Lessons another decision is about (DRAFT, PENDING, CONFIRMED or DECLINED change naming them as
+  original or swap lesson) and lessons created by changes are left alone; a later ADDITIONAL pair of the discipline
+  is published as usual. The rows are locked (`LessonRepository.lockTimetableLessonsAfter`, `FOR UPDATE`) before
+  the open decisions are read, the cancelled lessons are linked in `change_replaced_lesson` (views show the change
+  and its «Вичит.» as their reason, republications and calendar edits keep them cancelled) and their dates and
+  teachers go into `schedule.changed` / the order's affected teachers. A finished discipline is not a missed pair
+  in teacher statistics. Without a DISCIPLINE_FINISHED change the publication runs no extra statement.
+* **Split into subgroups** (DOMAIN §7, migration `V1_813`) — REPLACE_DISCIPLINE with `secondTeacherId`
+  (+ optional `secondRoomId`; `secondRoomId` alone or `secondTeacherId` on another kind → 400 from
+  `ChangeKindRules`). `ChangeCommands.splitIntoSubgroups`: a whole-group lesson only, the group has subgroups 1 and 2
+  (catalog or timetable), two different teachers (400 on `secondTeacherId`). `ChangeEffectPlanner.split` cancels the
+  lesson and plans subgroup 1 (new teacher, `newRoomId` or the lesson's room, which the cancelled lesson frees) and
+  subgroup 2 (second teacher, `secondRoomId` or none); `DatedSlotChecker` checks both as usual (two subgroups in one
+  room only within `maxParallel`). Every reader of «whom does the change assign» uses `Change.assignedTeacherIds()` /
+  `assigns(id)`: open-change promises in `DatedSlotChecker` (teacher and `secondRoomId`), `TeacherAvailability` and
+  `OptionsGatherer` busy maps and cover burden, `AbsentSubstitutes` (either teacher absent → 409 UNAVAILABLE),
+  `AffectedLessons`, `DailySubstitutionSummary.absentSubstitutes`, «Мої заміни»
+  (`ChangeRepository.findAllAssignedTo`), SSE `change.updated` to both teachers, `ChangeApplier` (both get the order
+  and `schedule.changed`), statistics (`ChangeLineage.takingOver`: one substitution each, undone per teacher).
+  The split is always AUTO (`ChangeWorkflow.open`): `substitution.confirmation-requested` / `details-changed` name one
+  teacher and notification keeps one request per change, so nobody is asked; «Нагадати» → 422
+  `CHANGE_SPLIT_SUBGROUPS`, an answer of either teacher → 409 (another teacher → 403). `PUT` keeps
+  `second_*` untouched. Order row (`ChangeRows.bySubgroup`): «Гарболінська/Прокопчук», «6/12» («6/» without a
+  room for subgroup 2, one value when both match). `ChangeDto.secondSubgroup` = subgroup 2's side. Test:
+  `SplitIntoSubgroupsIT`, `ChangeRowsTest`, `ChangeKindRulesTest`.
+* **Joining subgroups** (DOMAIN §7, migration `V1_814`) — the reverse: REPLACE_DISCIPLINE of a subgroup lesson with
+  `joinLessonId`, stored in `change.swap_lesson_id` (`Change.getJoinLessonId()` / `joinsSubgroups()`; the CHECK now
+  allows the column for REPLACE_DISCIPLINE with `subgroup_number = 0` and no second teacher). `ChangeKindRules`: 400
+  on `joinLessonId` for another kind, together with `secondTeacherId`, or equal to `originalLessonId`.
+  `ChangeCommands.joinSubgroups`: the original is a subgroup lesson, the joined one another subgroup's lesson of the
+  group-day at the same pair (400 on `joinLessonId`), still SCHEDULED (409); the cohort is 0 and the substitute's
+  usual room is not looked up. `ChangeEffectPlanner.join` cancels both lessons and plans one whole-group lesson
+  (`newRoomId` or the original's room, out of the stream). Everything that reads `getSwapLessonId()` as «the second
+  lesson the change decides about» covers the joined lesson unchanged: `requireNoCompetingDecision` (409 both ways),
+  `FreedLessons` / `DatedSlotChecker` (its teacher is free), `ChangeApplier` (one decision per lesson; its teacher
+  gets the order), `FinishedDisciplineLessons`, the schedule and materialization SQL. Added for the joined lesson:
+  `LessonDecisions` (decided by the join, read from the date's live changes it already loads, no new statement),
+  `ChangeLineage.joinedTeacherOf` / `joinedSourceOf` (same lesson read as the originals) and statistics (its teacher
+  misses one pair unless the change assigns him; a substitute's cover on it is undone). Order row
+  (`ChangeRows.joinedText`): subgroup 0, «Ін.мова | Крисак Л./Харченко О.» (subgroup 1 first, equal values once).
+  `ChangeDto.joinLessonId` + `joinedOriginal`. Test: `JoinSubgroupsIT`, `ChangeRowsTest`, `ChangeKindRulesTest`.
 * **Validation on create** — the lesson must belong to the requested group/date/pair and still be
   SCHEDULED; dates of ADDITIONAL/BLOCK must be study days of a semester without a holiday or practice
   of the group (422); one open decision per lesson (409; a block may cover a lesson whose other
@@ -261,7 +306,7 @@ becomes NOTIFY; a value an administrator chose stays).
 # unit + web slices of the area
 mvn -q -pl services/core -am test -Dtest='OptionRankerTest,DayPlannerTest,ChangeStatusMachineTest,ChangeKindRulesTest,ChangeTest,HoursLedgerTest,OrderRowComposerTest,OrderTextsTest,UkrainianTextTest,*ControllerTest,*ControllersTest' -Dsurefire.failIfNoSpecifiedTests=false
 # integration (Docker): lifecycle, order №35, numbering, absences → options → accounting
-mvn -q -pl services/core -am verify -Dit.test='ChangeLifecycleIT,OrderPublicationIT,OrderNumberingIT,SubstitutionFlowIT,OptionsGatheringIT,ManualDecisionsIT' -Dtest='None*' -Dsurefire.failIfNoSpecifiedTests=false -Dfailsafe.failIfNoSpecifiedTests=false
+mvn -q -pl services/core -am verify -Dit.test='ChangeLifecycleIT,OrderPublicationIT,DisciplineFinishedIT,OrderNumberingIT,SubstitutionFlowIT,OptionsGatheringIT,ManualDecisionsIT' -Dtest='None*' -Dsurefire.failIfNoSpecifiedTests=false -Dfailsafe.failIfNoSpecifiedTests=false
 # offline evaluation of the ranking on order №35 (excluded from the normal build, report in target/replay-order35.txt)
 python scripts/eval/export_replay_cases.py   # read-only, refreshes src/test/resources/replay/order35.json
 mvn -q -pl services/core -am test -Dtest=OptionRankerReplayTest -Dtest.excludedGroups= -Dsurefire.failIfNoSpecifiedTests=false
@@ -270,6 +315,9 @@ mvn -q -pl services/core -am test -Dtest=OptionRankerReplayTest -Dtest.excludedG
 `OrderPublicationIT` rebuilds the real order №35 of 19.10.2026: 34 orders already published since
 01.09 → the draft prints the exact rows and header, publication assigns №35, applies the lessons and
 sends `order.published` / `schedule.changed` through the outbox; the public endpoint shows the result.
+`DisciplineFinishedIT`: «Вичит.» cancels the discipline's later lessons (whole group: every cohort; subgroup:
+its own), leaves other disciplines, other groups and lessons with their own decision, and an extra pair after it
+still takes place; accounting's forecast drops with the cancelled pairs.
 Manual run: own database on the shared PostgreSQL, port 38081.
 
 ## 9. Known gaps
@@ -282,6 +330,11 @@ Manual run: own database on the shared PostgreSQL, port 38081.
   groups of the stream are exempt from the teacher check only through their original lesson.
 * Recommender v2: the fairness factors (cover burden) have no real history yet; on order №35 v2 reaches RD
   hit@3 5/9 and hit@1 2/9 (v1: 2/9 and 1/9), see CHANGELOG round 7. Weights are frozen until ≥ 30 new decisions.
+* «Вичит.» cannot be undone: APPLIED is final and an amendment only adds rows, so the cancelled later lessons are
+  not restored by deleting the row; a pair comes back as an ADDITIONAL change. A republished timetable keeps the
+  cancelled lessons (they hold their slots like every lesson an applied change cancelled, DOMAIN §6), so a new
+  version that puts another lesson into such a slot leaves it uncreated, and the finished discipline in a slot
+  that is new in that version is created again (accounting then shows it as an overrun).
 * Orders always print teacher display names; `showTeacherFullNames` is not applied here.
 * Reminders reach the dispatchers through SSE and letters; with the bot on (diploma), the admin Telegram chat depends on the notification
   service recognising a reminder (same change id, deadline before `occurredAt`).

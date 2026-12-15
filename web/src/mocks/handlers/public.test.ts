@@ -4,6 +4,7 @@ import type { ApiError } from '@/api/errors';
 import type {
   AcceptInviteResponse,
   BellsDto,
+  ChangeDto,
   InviteInfoDto,
   LessonView,
   PublicChangesDto,
@@ -13,7 +14,7 @@ import type {
   SettingsDto,
 } from '@/api/types';
 import { groupNamed, roomNamed, teacherNamed } from '../fixtures';
-import { orderNumberFor } from './public';
+import { applyChanges, orderNumberFor } from './public';
 
 const get = <T>(path: string, query?: Record<string, string | number>) => api.get<T>(path, query, { auth: false });
 /** Запит персоналу: мок вважає «увійшов» будь-який Bearer (core перевіряє ще й підпис і роль). */
@@ -290,5 +291,73 @@ describe('запрошення', () => {
     expect((await get<InviteInfoDto>('/public/invites/demo-expired')).valid).toBe(false);
     expect((await failure(api.post('/public/invites/demo-expired/accept', { username: 'palamarchuk', password: 'very-secret-1' }, { auth: false })))?.status).toBe(410);
     expect((await failure(get('/public/invites/no-such-token')))?.status).toBe(404);
+  });
+});
+
+describe('«Вичит.» знімає пізніші пари дисципліни до кінця семестру (як core FinishedDisciplineLessons)', () => {
+  const eng = { id: 'd-eng', shortName: 'Ін.мова', name: 'Іноземна мова', color: null };
+  const ek = { id: 'd-ek', shortName: 'Ек', name: 'Економіка', color: null };
+  const group = { id: 'g-1', code: '4КІ1', course: 4 };
+  const lesson = (id: string, patch: Partial<LessonView> = {}): LessonView =>
+    ({
+      id,
+      pair: 2,
+      startsAt: '09:40',
+      endsAt: '11:00',
+      discipline: eng,
+      teacher: null,
+      room: null,
+      group,
+      subgroup: 0,
+      kind: 'REGULAR',
+      online: false,
+      original: null,
+      reasonText: null,
+      changeId: null,
+      ...patch,
+    });
+  const finished = (patch: Partial<ChangeDto> = {}): ChangeDto =>
+    ({
+      id: 'c-finished',
+      kind: 'DISCIPLINE_FINISHED',
+      status: 'APPLIED',
+      date: '2026-11-09',
+      pairFrom: 2,
+      pairTo: 2,
+      group,
+      subgroup: 0,
+      original: { discipline: eng, teacher: null, room: null },
+      new: { discipline: null, teacher: null, room: null },
+      printedReason: 'Вичит.',
+      ...patch,
+    }) as ChangeDto;
+  const kinds = (lessons: LessonView[]) => lessons.map((l) => [l.id, l.kind, l.reasonText, l.changeId]);
+
+  it('пізніша пара тієї ж групи й дисципліни — CANCELLED «Вичит.» з changeId зміни; інші пари не чіпає', () => {
+    const later = [
+      lesson('eng'),
+      lesson('eng-sub2', { subgroup: 2, pair: 3 }),
+      lesson('ek', { discipline: ek, pair: 4 }),
+      lesson('other-group', { group: { ...group, id: 'g-2', code: '4КІ2' } }),
+      // пару вже взяла зміна свого дня — розпорядження на день іде перед «Вичит.»
+      lesson('decided', { pair: 5, kind: 'SUBSTITUTED', changeId: 'c-day' }),
+    ];
+    expect(kinds(applyChanges('2026-11-16', later, [], [finished()]))).toEqual([
+      ['eng', 'CANCELLED', 'Вичит.', 'c-finished'],
+      ['eng-sub2', 'CANCELLED', 'Вичит.', 'c-finished'],
+      ['ek', 'REGULAR', null, null],
+      ['other-group', 'REGULAR', null, null],
+      ['decided', 'SUBSTITUTED', null, 'c-day'],
+    ]);
+  });
+
+  it('лише пізніші дати того самого семестру, лише опубліковані, для підгрупи — лише її пари', () => {
+    const later = [lesson('sub1', { subgroup: 1 }), lesson('sub2', { subgroup: 2, pair: 3 })];
+    // «Вичит.» пари 1 підгрупи знімає лише пари 1 підгрупи
+    expect(kinds(applyChanges('2026-11-16', later, [], [finished({ subgroup: 1 })])).map((row) => row[1])).toEqual(['CANCELLED', 'REGULAR']);
+    // той самий день (core: date > дата зміни), ще не опублікована, наступний семестр — без змін
+    expect(applyChanges('2026-11-09', later, [], [finished()]).every((l) => l.kind === 'REGULAR')).toBe(true);
+    expect(applyChanges('2026-11-16', later, [], [finished({ status: 'CONFIRMED' })]).every((l) => l.kind === 'REGULAR')).toBe(true);
+    expect(applyChanges('2027-02-01', later, [], [finished()]).every((l) => l.kind === 'REGULAR')).toBe(true);
   });
 });

@@ -12,7 +12,11 @@ import ua.vtc.rozklad.core.shared.domain.ReasonCode;
 /**
  * {@code POST /api/admin/changes}. Which of the optional ids are required depends on the kind
  * ({@link ChangeKindRules}); {@code pairTo} defaults to {@code pairFrom}, {@code subgroup} to the
- * original lesson's cohort (0 = whole group).
+ * original lesson's cohort (0 = whole group). {@code secondTeacherId} / {@code secondRoomId}: a
+ * REPLACE_DISCIPLINE of a whole-group lesson by a discipline taught in subgroups (ЕУ → Ін.мова): subgroup 1
+ * gets {@code newTeacherId} / {@code newRoomId}, subgroup 2 these (no room = none assigned yet).
+ * {@code joinLessonId}: the reverse, a REPLACE_DISCIPLINE of one subgroup's lesson that also takes the other
+ * subgroup's lesson at the same pair (Ін.мова «Крисак Л./Харченко О.» → ТМС): one whole-group lesson replaces both.
  */
 @ValidChangeRequest
 public record CreateChangeRequest(
@@ -29,7 +33,28 @@ public record CreateChangeRequest(
         UUID swapLessonId,
         @NotNull ReasonCode reasonCode,
         @Size(max = 100) String reasonText,
-        UUID absenceId) {
+        UUID absenceId,
+        UUID secondTeacherId,
+        UUID secondRoomId,
+        UUID joinLessonId) {
+
+    /** A change without the split into subgroups. */
+    public CreateChangeRequest(ChangeKind kind, LocalDate date, Integer pairFrom, Integer pairTo, UUID groupId,
+                               Integer subgroup, UUID originalLessonId, UUID newDisciplineId, UUID newTeacherId,
+                               UUID newRoomId, UUID swapLessonId, ReasonCode reasonCode, String reasonText,
+                               UUID absenceId) {
+        this(kind, date, pairFrom, pairTo, groupId, subgroup, originalLessonId, newDisciplineId, newTeacherId,
+                newRoomId, swapLessonId, reasonCode, reasonText, absenceId, null, null, null);
+    }
+
+    /** A change that may split a whole-group pair into subgroups but joins none. */
+    public CreateChangeRequest(ChangeKind kind, LocalDate date, Integer pairFrom, Integer pairTo, UUID groupId,
+                               Integer subgroup, UUID originalLessonId, UUID newDisciplineId, UUID newTeacherId,
+                               UUID newRoomId, UUID swapLessonId, ReasonCode reasonCode, String reasonText,
+                               UUID absenceId, UUID secondTeacherId, UUID secondRoomId) {
+        this(kind, date, pairFrom, pairTo, groupId, subgroup, originalLessonId, newDisciplineId, newTeacherId,
+                newRoomId, swapLessonId, reasonCode, reasonText, absenceId, secondTeacherId, secondRoomId, null);
+    }
 
     public int lastPair() {
         return pairTo != null ? pairTo : pairFrom;

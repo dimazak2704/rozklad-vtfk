@@ -45,14 +45,17 @@ public class ChangeWorkflow {
      * request; the deadline is not later than the start of the pair); NOTIFY confirms at once and informs the
      * teacher (no deadline, no reminders); AUTO confirms at once without a message. A CONFIRM change for a pair
      * that is already over asks nobody: it is confirmed at once like AUTO (the dispatcher records what
-     * happened). One history entry records the creation.
+     * happened). One history entry records the creation. A split into subgroups (two teachers) is approved by
+     * the dispatcher for both teachers together, so it is confirmed at once like AUTO whatever the setting: one
+     * request per change could ask only one of them; both see it in the cabinet and get the published order.
      */
     public void open(Change change, String actor) {
-        ApprovalMode mode = change.getNewTeacherId() == null ? ApprovalMode.AUTO : switch (settings.approvalMode()) {
-            case AUTO -> ApprovalMode.AUTO;
-            case CONFIRM -> ApprovalMode.CONFIRM;
-            case NOTIFY -> ApprovalMode.NOTIFY;
-        };
+        ApprovalMode mode = change.getNewTeacherId() == null || change.splitsSubgroups() ? ApprovalMode.AUTO
+                : switch (settings.approvalMode()) {
+                    case AUTO -> ApprovalMode.AUTO;
+                    case CONFIRM -> ApprovalMode.CONFIRM;
+                    case NOTIFY -> ApprovalMode.NOTIFY;
+                };
         // просити підтвердити пару, що вже минула, запізно: диспетчер вносить її для обліку
         boolean lessonOver = mode == ApprovalMode.CONFIRM && window.lessonOver(change, clock.instant());
         if (lessonOver) {
@@ -69,6 +72,7 @@ public class ChangeWorkflow {
             case CONFIRM -> "Створено, очікує підтвердження викладача";
             case NOTIFY -> "Створено і підтверджено, викладачу надіслано повідомлення";
             case AUTO -> lessonOver ? "Створено і підтверджено: пара вже минула, викладача не питали"
+                    : change.splitsSubgroups() ? "Створено і підтверджено диспетчером для обох підгруп"
                     : "Створено і підтверджено";
         }));
         switch (mode) {
@@ -137,6 +141,10 @@ public class ChangeWorkflow {
         if (change.getNewTeacherId() == null) {
             throw new BusinessRuleException("CHANGE_WITHOUT_TEACHER",
                     "Ця зміна не призначає викладача, тому підтвердження не потрібне.");
+        }
+        if (change.splitsSubgroups()) {
+            throw new BusinessRuleException("CHANGE_SPLIT_SUBGROUPS",
+                    "Пару, поділену на підгрупи, диспетчер погоджує з обома викладачами сам: запит не надсилається.");
         }
         if (window.lessonOver(change, clock.instant())) {
             throw new BusinessRuleException("CHANGE_LESSON_OVER",

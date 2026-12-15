@@ -99,16 +99,19 @@ class DailySubstitutionSummary implements SubstitutionOverview {
                                                                           Map<UUID, List<Absence>> absencesByTeacher) {
         List<SubstitutionDaySummary.AbsentSubstitute> found = new ArrayList<>();
         for (Change change : dayChanges) {
-            if (!OPEN.contains(change.getStatus()) || !AbsentSubstitutes.hasSubstitute(change)) {
+            if (!OPEN.contains(change.getStatus())) {
                 continue;
             }
-            List<Absence> ofSubstitute = absencesByTeacher.getOrDefault(change.getNewTeacherId(), List.of());
-            IntStream.rangeClosed(change.getPairFrom(), change.getPairTo())
-                    .filter(pair -> ofSubstitute.stream().anyMatch(absence -> absence.covers(date, pair)))
-                    .findFirst()
-                    .ifPresent(pair -> found.add(new SubstitutionDaySummary.AbsentSubstitute(change.getId(),
-                            catalog.group(change.getGroupId()).getCode(), pair,
-                            catalog.teacher(change.getNewTeacherId()).getShortName())));
+            // a split into subgroups has two substitutes: either may be absent
+            for (UUID substitute : AbsentSubstitutes.substitutesOf(change)) {
+                List<Absence> ofSubstitute = absencesByTeacher.getOrDefault(substitute, List.of());
+                IntStream.rangeClosed(change.getPairFrom(), change.getPairTo())
+                        .filter(pair -> ofSubstitute.stream().anyMatch(absence -> absence.covers(date, pair)))
+                        .findFirst()
+                        .ifPresent(pair -> found.add(new SubstitutionDaySummary.AbsentSubstitute(change.getId(),
+                                catalog.group(change.getGroupId()).getCode(), pair,
+                                catalog.teacher(substitute).getShortName())));
+            }
         }
         return found;
     }

@@ -130,7 +130,8 @@ public class ChangeCommands {
             requireKnownSubgroup(group, change.getSubgroupNumber());
         }
         fillReplacement(change, request, groupDay);
-        if (change.getKind() == ChangeKind.REPLACE_DISCIPLINE && request.newRoomId() == null && original != null) {
+        if (change.getKind() == ChangeKind.REPLACE_DISCIPLINE && request.newRoomId() == null && original != null
+                && !change.joinsSubgroups() && !change.splitsSubgroups()) {
             // аудиторія належить викладачу: група йде до замінника, якщо його аудиторія вільна
             substituteRooms.usualFreeRoom(original, change.getNewTeacherId(), change.getNewDisciplineId(), null)
                     .ifPresent(room -> change.setReplacement(change.getNewDisciplineId(), change.getNewTeacherId(),
@@ -307,7 +308,11 @@ public class ChangeCommands {
         return changes.findById(id).orElseThrow(() -> NotFoundException.of("Зміну", id));
     }
 
+    /** The original lesson's cohort; a pair joined from both subgroups is for the whole group (0). */
     private static int cohortOf(CreateChangeRequest request, List<Lesson> groupDay) {
+        if (request.kind() == ChangeKind.REPLACE_DISCIPLINE && request.joinLessonId() != null) {
+            return 0;
+        }
         if (request.originalLessonId() != null) {
             return groupDay.stream().filter(lesson -> lesson.getId().equals(request.originalLessonId()))
                     .findFirst().map(Lesson::getSubgroupNumber)
@@ -352,16 +357,76 @@ public class ChangeCommands {
     }
 
     /**
+     * A whole-group lesson replaced by a discipline taught in subgroups (ЕУ → Ін.мова): subgroup 1 goes to
+     * {@code newTeacherId}, subgroup 2 to {@code secondTeacherId}. Only a whole-group lesson is split, the group
+     * must have subgroups 1 and 2, and the subgroups have different teachers (one teacher = no split).
+     */
+    private void splitIntoSubgroups(Change change, CreateChangeRequest request) {
+        if (change.getSubgroupNumber() != 0) {
+            throw FieldValidationException.of("secondTeacherId",
+                    "Поділити на підгрупи можна лише пару всієї групи.");
+        }
+        StudentGroup group = catalog.group(change.getGroupId());
+        if (!hasSubgroup(group, 1) || !hasSubgroup(group, 2)) {
+            throw FieldValidationException.of("secondTeacherId",
+                    "Група %s не ділиться на підгрупи 1 і 2.".formatted(group.getCode()));
+        }
+        UUID second = catalog.teacher(request.secondTeacherId(), "secondTeacherId").getId();
+        if (second.equals(change.getNewTeacherId())) {
+            throw FieldValidationException.of("secondTeacherId",
+                    "Підгрупи ведуть різні викладачі. Якщо викладач один, не діліть пару.");
+        }
+        UUID room = request.secondRoomId() == null ? null : catalog.room(request.secondRoomId(), "secondRoomId").getId();
+        change.setSecondSubgroup(second, room);
+    }
+
+    /**
+     * The reverse of a split: a subgroup's lesson replaced by a whole-group pair of another discipline takes the
+     * other subgroup's lesson at the same pair too (Ін.мова «Крисак Л./Харченко О.» → ТМС, Довгань). The joined
+     * lesson is another subgroup's lesson of the same group, date and pair, of any discipline and teacher, and still
+     * takes place; a decision about it already made is refused later ({@link #requireNoCompetingDecision}).
+     */
+    private void joinSubgroups(Change change, UUID joinLessonId, List<Lesson> groupDay) {
+        Lesson original = groupDay.stream().filter(lesson -> lesson.getId().equals(change.getOriginalLessonId()))
+                .findFirst().orElseThrow();
+        if (original.getSubgroupNumber() == 0) {
+            throw FieldValidationException.of("joinLessonId", "Ця пара вже для всієї групи, об'єднувати нічого.");
+        }
+        Lesson joined = groupDay.stream().filter(lesson -> lesson.getId().equals(joinLessonId)).findFirst()
+                .orElse(null);
+        if (joined == null) {
+            throw FieldValidationException.of("joinLessonId", lessons.existsById(joinLessonId)
+                    ? "Об'єднати можна лише з парою іншої підгрупи тієї самої групи в той самий день."
+                    : "Заняття не знайдено.");
+        }
+        if (joined.getPairNumber() != original.getPairNumber()) {
+            throw FieldValidationException.of("joinLessonId",
+                    "Об'єднати можна лише з парою іншої підгрупи на цій самій парі.");
+        }
+        if (joined.getSubgroupNumber() == 0 || joined.getSubgroupNumber() == original.getSubgroupNumber()) {
+            throw FieldValidationException.of("joinLessonId", "Оберіть пару іншої підгрупи.");
+        }
+        if (!joined.isScheduled()) {
+            throw new ConflictException("Пару іншої підгрупи вже скасовано або змінено опублікованим розпорядженням.");
+        }
+        change.setJoinLessonId(joined.getId());
+    }
+
+    /**
      * A pair without an original lesson (additional pair, block) may name a subgroup only if the
      * group has it: a subgroup of the catalog or one the group's timetable uses.
      */
     private void requireKnownSubgroup(StudentGroup group, int subgroup) {
-        if (subgroup == 0 || catalog.hasSubgroup(group.getId(), subgroup)
-                || lessons.existsByGroupIdAndSubgroupNumber(group.getId(), subgroup)) {
+        if (subgroup == 0 || hasSubgroup(group, subgroup)) {
             return;
         }
         throw FieldValidationException.of("subgroup", "У групи %s немає підгрупи %d.".formatted(group.getCode(),
                 subgroup));
+    }
+
+    private boolean hasSubgroup(StudentGroup group, int subgroup) {
+        return catalog.hasSubgroup(group.getId(), subgroup)
+                || lessons.existsByGroupIdAndSubgroupNumber(group.getId(), subgroup);
     }
 
     private void fillReplacement(Change change, CreateChangeRequest request, List<Lesson> groupDay) {
@@ -386,6 +451,17 @@ public class ChangeCommands {
                             "Дисципліна та сама. Для іншого викладача оберіть «Заміна викладача».");
                 }
                 change.setReplacement(discipline, catalog.teacher(request.newTeacherId(), "newTeacherId").getId(), room);
+                if (request.secondTeacherId() != null && request.joinLessonId() != null) {
+                    // ChangeKindRules відхиляє це на вході; тут — для викликів без валідації запиту
+                    throw FieldValidationException.of("joinLessonId",
+                            "Пару не можна водночас поділити на підгрупи й об'єднати для всієї групи");
+                }
+                if (request.secondTeacherId() != null) {
+                    splitIntoSubgroups(change, request);
+                }
+                if (request.joinLessonId() != null) {
+                    joinSubgroups(change, request.joinLessonId(), groupDay);
+                }
             }
             case ROOM_CHANGE -> {
                 // newRoomId обов'язковий для ROOM_CHANGE (ChangeKindRules), але без нього тут не впадемо з NPE

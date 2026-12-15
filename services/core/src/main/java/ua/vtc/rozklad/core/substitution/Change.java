@@ -9,7 +9,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Objects;
 import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.contracts.ChangeStatus;
 import ua.vtc.rozklad.contracts.ConfirmationDecision;
@@ -65,6 +67,13 @@ public class Change extends BaseEntity {
 
     @Column(name = "new_room_id")
     private UUID newRoomId;
+
+    /** Split into subgroups: the teacher of subgroup 2 (the new_* fields are subgroup 1's); else null. */
+    @Column(name = "second_teacher_id")
+    private UUID secondTeacherId;
+
+    @Column(name = "second_room_id")
+    private UUID secondRoomId;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "reason_code", length = 16)
@@ -199,6 +208,41 @@ public class Change extends BaseEntity {
         this.newRoomId = roomId;
     }
 
+    public UUID getSecondTeacherId() {
+        return secondTeacherId;
+    }
+
+    public UUID getSecondRoomId() {
+        return secondRoomId;
+    }
+
+    /**
+     * A whole-group lesson replaced by a discipline taught in subgroups: subgroup 1 gets the new teacher and
+     * room, subgroup 2 these ({@code roomId} null = no room assigned yet).
+     */
+    public void setSecondSubgroup(UUID teacherId, UUID roomId) {
+        this.secondTeacherId = teacherId;
+        this.secondRoomId = teacherId == null ? null : roomId;
+    }
+
+    /** The change splits a whole-group lesson into two subgroup lessons. */
+    public boolean splitsSubgroups() {
+        return secondTeacherId != null;
+    }
+
+    /**
+     * Every teacher the change assigns: the new one and, for a split into subgroups, the teacher of
+     * subgroup 2. Code that asks «whom does this change give a pair» reads this, not {@link #getNewTeacherId()}.
+     */
+    public List<UUID> assignedTeacherIds() {
+        return Stream.of(newTeacherId, secondTeacherId).filter(Objects::nonNull).toList();
+    }
+
+    /** {@code teacherId} gets a pair from this change (either subgroup of a split). */
+    public boolean assigns(UUID teacherId) {
+        return teacherId != null && (teacherId.equals(newTeacherId) || teacherId.equals(secondTeacherId));
+    }
+
     public ReasonCode getReasonCode() {
         return reasonCode;
     }
@@ -285,9 +329,31 @@ public class Change extends BaseEntity {
         this.orderId = orderId;
     }
 
-    /** SWAP: the later lesson of the group that moves into this change's slot. */
+    /**
+     * The second lesson the change takes off (column {@code swap_lesson_id}): SWAP, the lesson of the group that
+     * moves into this change's slot; MERGE_SUBGROUPS, the other subgroup's lesson the absent teacher's subgroup
+     * joins; REPLACE_DISCIPLINE, the other subgroup's lesson joined into one whole-group pair
+     * ({@link #getJoinLessonId()}). Code that asks «which lessons does the change decide about» reads this.
+     */
     public UUID getSwapLessonId() {
         return swapLessonId;
+    }
+
+    /**
+     * A pair taught in subgroups replaced by one whole-group pair of another discipline (Ін.мова «Крисак Л./Харченко
+     * О.» → ТМС): the other subgroup's lesson at the same pair, cancelled together with the original; else null.
+     */
+    public UUID getJoinLessonId() {
+        return joinsSubgroups() ? swapLessonId : null;
+    }
+
+    public void setJoinLessonId(UUID lessonId) {
+        this.swapLessonId = lessonId;
+    }
+
+    /** The change joins both subgroup lessons of its pair into one whole-group lesson (REPLACE_DISCIPLINE only). */
+    public boolean joinsSubgroups() {
+        return kind == ChangeKind.REPLACE_DISCIPLINE && swapLessonId != null;
     }
 
     public void setSwapLessonId(UUID swapLessonId) {

@@ -35,7 +35,9 @@ export function NewChangeDialog({ open, onOpenChange, date, semester, prefill, a
   const { state, patch, setMode, errors, formError, submit, reset, pending, declinedName } = form;
 
   const modeHint = NEW_CHANGE_MODES.find((m) => m.value === state.mode)?.hint;
-  const submitLabel = state.mode === 'teacher' ? assignLabel(approvalMode) : state.mode === 'additional' ? 'Додати пару' : 'Зберегти зміну';
+  // поділ на підгрупи core підтверджує одразу (AUTO) за будь-якого режиму: прохання нікому не йде
+  const submitLabel =
+    state.mode === 'teacher' ? assignLabel(form.split ? 'AUTO' : approvalMode) : state.mode === 'additional' ? 'Додати пару' : 'Зберегти зміну';
 
   return (
     <Dialog

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeView } from '@/api/types';
-import { changeRowText, movedPairHints, ROOM_CHANGE_TITLE, sortByPair } from './change-rows';
+import { changeRowText, isJoinRow, movedPairHints, ROOM_CHANGE_TITLE, sortByPair, splitTeacherText } from './change-rows';
+import { filterChangeGroups, myTargets, type ChangeGroup } from './changes-filter';
 
 const row = (patch: Partial<ChangeView>): ChangeView => ({
   pairLabel: '1',
@@ -69,5 +70,52 @@ describe('рядок публічних змін', () => {
     expect(movedPairHints([row({ pairLabel: '1' }), row({ pairLabel: '2' }), vacated]).size).toBe(0);
     expect(movedPairHints([row({ pairLabel: '1', subgroupNote: '1 підгрупа' }), vacated]).size).toBe(0);
     expect(movedPairHints([row({ pairLabel: '1-2' }), vacated]).size).toBe(0);
+  });
+});
+
+describe('пара всієї групи, поділена на підгрупи', () => {
+  // розпорядження друкує обох через «/», як core (ChangeRows.bySubgroup)
+  const split = row({ from: { discipline: 'ЕУ', teacher: 'Алексєєнко О. А.' }, to: { discipline: 'Ін.мова', teacher: 'Гарболінська І. В./Прокопчук М. О.' }, room: '11/12' });
+
+  it('підписуємо, хто яку підгрупу веде', () => {
+    expect(splitTeacherText(split)).toBe('Гарболінська І. В. (1\u00a0п.) / Прокопчук М. О. (2\u00a0п.)');
+    expect(changeRowText(split)).toEqual({
+      title: 'Ін.мова, Гарболінська І. В. (1\u00a0п.) / Прокопчук М. О. (2\u00a0п.)',
+      old: 'ЕУ, Алексєєнко О. А.',
+      oldRoom: null,
+    });
+  });
+
+  it('обʼєднані підгрупи, рядок однієї підгрупи й неповний поділ — як надруковано', () => {
+    expect(splitTeacherText({ ...split, rowType: 'MERGE_SUBGROUPS' })).toBeNull();
+    expect(splitTeacherText({ ...split, subgroupNote: '1 підгрупа' })).toBeNull();
+    expect(splitTeacherText({ ...split, to: { discipline: 'Ін.мова', teacher: 'Гарболінська І. В./' } })).toBeNull();
+    expect(splitTeacherText(row({}))).toBeNull();
+  });
+
+  it('«лише мої»: рядок знаходить кожного з двох викладачів', () => {
+    const groups = [{ group: { id: 'g', code: '4КІ1', course: 4 }, items: [split] }] as unknown as ChangeGroup[];
+    const filter = { query: '', courses: [], mineOnly: true };
+    const mine = (label: string) => myTargets([{ type: 'TEACHER', id: 't', label, url: '/t/t' }]);
+    expect(filterChangeGroups(groups, filter, mine('Прокопчук М.О.'))).toHaveLength(1);
+    expect(filterChangeGroups(groups, filter, mine('Гарболінська'))).toHaveLength(1);
+    expect(filterChangeGroups(groups, filter, mine('Крисак Л.'))).toHaveLength(0);
+  });
+});
+
+describe('пари обох підгруп, обʼєднані в одну пару всієї групи', () => {
+  // як ChangeRows у core: ліворуч обидві підгрупи через «/», праворуч — нова пара групи
+  const joined = row({ from: { discipline: 'Ін.мова', teacher: 'Крисак Л./Харченко О.' }, to: { discipline: 'ТМС', teacher: 'Довгань' }, room: '21' });
+
+  it('пара групи — головний рядок, а замість — обидва викладачі підгруп', () => {
+    expect(isJoinRow(joined)).toBe(true);
+    expect(changeRowText(joined)).toEqual({ title: 'ТМС, Довгань', old: 'Ін.мова, Крисак Л. / Харченко О.', oldRoom: null });
+  });
+
+  it('поділ, рядок підгрупи й звичайна заміна — не обʼєднання', () => {
+    expect(isJoinRow({ ...joined, to: { discipline: 'Ін.мова', teacher: 'А./Б.' } })).toBe(false);
+    expect(isJoinRow({ ...joined, subgroupNote: '1 підгрупа' })).toBe(false);
+    expect(isJoinRow({ ...joined, rowType: 'CANCELLATION' })).toBe(false);
+    expect(isJoinRow(row({}))).toBe(false);
   });
 });

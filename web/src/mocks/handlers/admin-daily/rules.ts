@@ -27,11 +27,14 @@ function byCreation(a: ChangeRecord, b: ChangeRecord): number {
   return b.createdAt.localeCompare(a.createdAt);
 }
 
-/** Остання зміна, створена для заняття (будь-якого стану). */
+/**
+ * Остання зміна, створена для заняття (будь-якого стану). Обʼєднання підгруп вирішує й про пару іншої підгрупи
+ * (`joinLessonId`), як LessonDecisions у core.
+ */
 export function latestChangeFor(world: World, lessonId: Uuid): ChangeRecord | null {
   let latest: ChangeRecord | null = null;
   for (const change of world.changes.values()) {
-    if (change.originalLessonId !== lessonId) continue;
+    if (change.originalLessonId !== lessonId && change.joinLessonId !== lessonId) continue;
     if (!latest || byCreation(change, latest) < 0) latest = change;
   }
   return latest;
@@ -103,7 +106,8 @@ export function teacherSlots(world: World, teacherId: Uuid, date: IsoDate): Map<
   }
   for (const change of world.changes.values()) {
     if (change.date !== date || !LIVE_STATUSES.has(change.status) || change.kind === 'CANCEL') continue;
-    if (change.new.teacher?.id !== teacherId) continue;
+    // поділена на підгрупи пара займає обох викладачів
+    if (change.new.teacher?.id !== teacherId && change.secondSubgroup?.teacher?.id !== teacherId) continue;
     const discipline = change.new.discipline?.shortName ?? change.original.discipline?.shortName ?? 'заняття';
     for (const pair of changePairs(change)) {
       slots.set(pair, { pair, label: `${discipline} у ${change.group.code} (заміна)`, lessonId: null });

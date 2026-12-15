@@ -19,7 +19,7 @@ import type {
   Uuid,
 } from '@/api/types';
 import { compareIsoDates, formatDateRange, formatNumericDate, isIsoDate } from '@/lib/date';
-import { CHANGE_KIND_LABEL } from '@/lib/labels';
+import { CHANGE_KIND_LABEL, CHANGE_STATUS_LABEL } from '@/lib/labels';
 import {
   ACTIVE_SEMESTER,
   disciplineRef,
@@ -218,7 +218,12 @@ export function cancelAbsence(id: Uuid, now: Date): void {
 interface Resolved {
   lesson: LessonView | null;
   swapLesson: LessonView | null;
+  /** Обʼєднання підгруп: пара іншої підгрупи на цій самій парі (joinLessonId). */
+  joinLesson: LessonView | null;
 }
+
+/** Як core (ChangeCommands.mismatch): дата, пара, група чи підгрупа запиту не збігаються з заняттям. */
+const LESSON_MISMATCH = 'Дата, пара, група або підгрупа не збігаються з вибраним заняттям.';
 
 function lessonOn(id: string | null | undefined, date: string, field: string, errors: FieldErrorDto[]): LessonView | null {
   if (!id) {
@@ -254,7 +259,7 @@ function teacherConflict(teacherId: Uuid, date: string, pair: number): Conflict 
 function resolveRequest(body: Partial<CreateChangeRequest>): Resolved & { errors: FieldErrorDto[] } {
   const errors: FieldErrorDto[] = [];
   const kind = body.kind;
-  const result: Resolved = { lesson: null, swapLesson: null };
+  const result: Resolved = { lesson: null, swapLesson: null, joinLesson: null };
   if (!kind || !CREATABLE_KINDS.includes(kind)) {
     errors.push({ field: 'kind', message: 'Цей вид зміни тут не створюється' });
     return { ...result, errors };
@@ -280,6 +285,16 @@ function resolveRequest(body: Partial<CreateChangeRequest>): Resolved & { errors
   if (body.absenceId && world().absences.get(body.absenceId)?.status !== 'ACTIVE') {
     errors.push({ field: 'absenceId', message: 'Відсутність не знайдено або скасовано' });
   }
+  if (body.joinLessonId) {
+    // як ChangeKindRules.joinRules у core: обʼєднати підгрупи можна лише заміною дисципліни і не разом з поділом
+    if (kind !== 'REPLACE_DISCIPLINE') {
+      errors.push({ field: 'joinLessonId', message: 'Приєднати пару іншої підгрупи можна лише під час заміни дисципліни' });
+    } else if (body.secondTeacherId) {
+      errors.push({ field: 'joinLessonId', message: "Пару не можна водночас поділити на підгрупи й об'єднати для всієї групи" });
+    } else if (body.joinLessonId === body.originalLessonId) {
+      errors.push({ field: 'joinLessonId', message: 'Оберіть пару іншої підгрупи' });
+    }
+  }
   if (errors.length > 0) return { ...result, errors };
   const date = body.date as string;
 
@@ -299,6 +314,18 @@ function resolveRequest(body: Partial<CreateChangeRequest>): Resolved & { errors
   if ((kind === 'REPLACE_DISCIPLINE' || kind === 'ADDITIONAL') && (!body.newDisciplineId || !findDiscipline(body.newDisciplineId))) {
     errors.push({ field: 'newDisciplineId', message: 'Оберіть дисципліну' });
   }
+  if (body.secondTeacherId || body.secondRoomId) {
+    // як ChangeKindRules у core: поділ на підгрупи — лише взаємна заміна пари всієї групи, двома різними викладачами
+    if (kind !== 'REPLACE_DISCIPLINE' || (result.lesson && result.lesson.subgroup !== 0)) {
+      errors.push({ field: 'secondTeacherId', message: 'Поділити на підгрупи можна лише пару всієї групи іншою дисципліною' });
+    } else if (!body.secondTeacherId || !findTeacher(body.secondTeacherId)) {
+      errors.push({ field: 'secondTeacherId', message: 'Оберіть викладача 2 підгрупи' });
+    } else if (body.secondTeacherId === body.newTeacherId) {
+      errors.push({ field: 'secondTeacherId', message: 'Підгрупи мають вести різні викладачі' });
+    }
+    if (body.secondRoomId && !findRoom(body.secondRoomId)) errors.push({ field: 'secondRoomId', message: 'Аудиторію не знайдено' });
+  }
+  if (body.joinLessonId && result.lesson && errors.length === 0) result.joinLesson = joinedLesson(body.joinLessonId, result.lesson, date, errors);
   if (kind === 'ROOM_CHANGE' && (!body.newRoomId || !findRoom(body.newRoomId))) {
     errors.push({ field: 'newRoomId', message: 'Оберіть аудиторію' });
   }
@@ -328,19 +355,53 @@ function resolveRequest(body: Partial<CreateChangeRequest>): Resolved & { errors
   return { ...result, errors };
 }
 
+/**
+ * Як ChangeCommands.joinSubgroups у core: пара іншої підгрупи тієї самої групи, дня й пари (будь-якої дисципліни й
+ * викладача). Пара всієї групи, чужа чи та сама підгрупа — помилка поля `joinLessonId`.
+ */
+function joinedLesson(id: Uuid, own: LessonView, date: string, errors: FieldErrorDto[]): LessonView | null {
+  const fail = (message: string) => {
+    errors.push({ field: 'joinLessonId', message });
+    return null;
+  };
+  if (own.subgroup === 0) return fail("Ця пара вже для всієї групи, об'єднувати нічого.");
+  const found = findTemplateLesson(id);
+  if (!found) return fail('Заняття не знайдено.');
+  if (found.date !== date || found.lesson.group.id !== own.group.id) {
+    return fail("Об'єднати можна лише з парою іншої підгрупи тієї самої групи в той самий день.");
+  }
+  if (found.lesson.pair !== own.pair) return fail("Об'єднати можна лише з парою іншої підгрупи на цій самій парі.");
+  if (found.lesson.subgroup === 0 || found.lesson.subgroup === own.subgroup) return fail('Оберіть пару іншої підгрупи.');
+  return found.lesson;
+}
+
 /** POST /api/admin/changes: перевірка, конфлікти й статус за режимом погодження. */
 export function createChange(body: Partial<CreateChangeRequest>, now: Date): ChangeRecord {
-  const { lesson, swapLesson, errors } = resolveRequest(body);
+  const { lesson, swapLesson, joinLesson, errors } = resolveRequest(body);
   if (errors.length > 0) throw badRequest('Перевірте дані зміни.', errors);
   const kind = body.kind as ChangeKind;
   const date = body.date as string;
   const pair = body.pairFrom as number;
+  // обʼєднання: subgroup — не надсилати або підгрупа обраної пари; 0 (уся група) core відхиляє як невідповідність
+  if (joinLesson && lesson && body.subgroup !== undefined && body.subgroup !== null && body.subgroup !== lesson.subgroup) {
+    throw businessRule('CHANGE_LESSON_MISMATCH', LESSON_MISMATCH);
+  }
 
   if (lesson) {
     const decision = decisionFor(world(), lesson.id);
     if (decision && isCovered(decision)) {
       throw conflict(
         `Для цієї пари вже є рішення: ${CHANGE_KIND_LABEL[decision.kind].toLocaleLowerCase('uk')}. Скасуйте його, щоб обрати інше.`,
+      );
+    }
+  }
+  if (joinLesson) {
+    // як requireNoCompetingDecision у core: про пару іншої підгрупи ще нічого не вирішено
+    const decision = decisionFor(world(), joinLesson.id);
+    if (decision && isCovered(decision)) {
+      if (decision.status === 'APPLIED') throw conflict('Пару іншої підгрупи вже скасовано або змінено опублікованим розпорядженням.');
+      throw conflict(
+        `Для цього заняття вже є рішення: ${CHANGE_KIND_LABEL[decision.kind].toLocaleLowerCase('uk')} («${CHANGE_STATUS_LABEL[decision.status]}»). Скасуйте його, щоб обрати інше.`,
       );
     }
   }
@@ -351,9 +412,12 @@ export function createChange(body: Partial<CreateChangeRequest>, now: Date): Cha
   if (mergeTeacher && isAbsent(world(), mergeTeacher.id, date, pair)) {
     conflicts.push({ kind: 'UNAVAILABLE', severity: 'HARD', message: `У ${mergeTeacher.shortName} на цю пару є відсутність`, lessonIds: [], date, pair });
   }
-  if (newTeacherId) {
-    const busy = teacherConflict(newTeacherId, date, pair);
-    if (busy) conflicts.push(busy);
+  for (const teacherId of [newTeacherId, body.secondTeacherId]) {
+    if (!teacherId) continue;
+    const busy = teacherConflict(teacherId, date, pair);
+    // обʼєднання може віддати пару групи викладачеві іншої підгрупи: його пара підгрупи й так скасовується
+    const ownJoined = busy?.kind === 'TEACHER' && joinLesson !== null && busy.lessonIds.length > 0 && busy.lessonIds.every((id) => id === joinLesson.id);
+    if (busy && !ownJoined) conflicts.push(busy);
   }
   if (kind === 'ADDITIONAL' && body.groupId && groupPairs(world(), body.groupId, date).includes(pair)) {
     conflicts.push({ kind: 'GROUP', severity: 'HARD', message: 'У групи на цій парі вже є заняття', lessonIds: [], date, pair });
@@ -365,20 +429,26 @@ export function createChange(body: Partial<CreateChangeRequest>, now: Date): Cha
   const newTeacher = body.newTeacherId ? findTeacher(body.newTeacherId) : undefined;
   const newDiscipline = body.newDisciplineId ? findDiscipline(body.newDisciplineId) : undefined;
   const newRoom = body.newRoomId ? findRoom(body.newRoomId) : undefined;
+  const secondTeacher = body.secondTeacherId ? findTeacher(body.secondTeacherId) : undefined;
+  const secondRoom = body.secondRoomId ? findRoom(body.secondRoomId) : undefined;
   const change = makeChange(
     {
       id: mockId('change', `${body.originalLessonId ?? body.groupId}@${now.toISOString()}#${world().changes.size}`),
       kind,
       date,
       group: group ? groupRef(group) : (lesson?.group as LessonView['group']),
-      subgroup: lesson?.subgroup ?? body.subgroup ?? 0,
+      // обʼєднання підгруп ставить одну пару всієї групи
+      subgroup: joinLesson ? 0 : (lesson?.subgroup ?? body.subgroup ?? 0),
       pairFrom: pair,
       pairTo: body.pairTo ?? null,
       lesson,
       swapLesson,
+      joinLesson,
       newTeacher: newTeacher ? teacherRef(newTeacher) : null,
       newDiscipline: newDiscipline ? disciplineRef(newDiscipline) : null,
       newRoom: newRoom ? roomRef(newRoom) : null,
+      secondTeacher: secondTeacher ? teacherRef(secondTeacher) : null,
+      secondRoom: secondRoom ? roomRef(secondRoom) : null,
       reasonCode: body.reasonCode as ReasonCode,
       reasonText: body.reasonText ?? null,
       absenceId: body.absenceId ?? null,
@@ -470,6 +540,9 @@ export function resendConfirmation(id: Uuid, now: Date): ChangeRecord {
   if (!change.new.teacher) {
     throw businessRule('CHANGE_WITHOUT_TEACHER', 'Ця зміна не призначає викладача, тому підтвердження не потрібне.');
   }
+  if (change.secondSubgroup) {
+    throw businessRule('CHANGE_SPLIT_SUBGROUPS', 'Пару, поділену на підгрупи, диспетчер погоджує з обома викладачами сам: запит не надсилається.');
+  }
   // порядок перевірок — як у ChangeWorkflow.requestConfirmation: спершу «пара минула», потім перехід стану
   if (lessonOver(change, now)) {
     throw businessRule('CHANGE_LESSON_OVER', 'Пара вже минула — просити викладача підтвердити заміну запізно.');
@@ -507,9 +580,12 @@ export function replyToChange(id: Uuid, teacherId: string | undefined, decision:
     throw badRequest('Невідома відповідь.', [{ field: 'decision', message: 'CONFIRM або DECLINE' }]);
   }
   const change = getChange(id);
-  if (!teacherId || change.new.teacher?.id !== teacherId) {
+  const assigned = change.new.teacher?.id === teacherId || change.secondSubgroup?.teacher?.id === teacherId;
+  if (!teacherId || !assigned) {
     throw problem({ status: 403, detail: 'Відповісти може лише викладач, якому запропоновано заміну.' });
   }
+  // як ChangeReplies у core: поділ на підгрупи вже підтверджено диспетчером (AUTO) — відповідь будь-якого з двох 409
+  if (change.secondSubgroup) throw conflict(`Заміна вже не очікує відповіді (статус «${CHANGE_STATUS_LABEL[change.status]}»).`);
   if (change.approvalMode === 'NOTIFY') return answerNotice(change, decision, comment, now);
   if (change.status !== 'PENDING_CONFIRMATION') throw conflict('Заміна вже не чекає підтвердження.');
   cancelSimulatedReply(id);

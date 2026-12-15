@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countLabel, durationLabel, lessonKindShown, PAIR_FORMS, PAIR_FORMS_ACC, PAIR_FORMS_GEN } from './labels';
+import { countLabel, durationLabel, isFinishedLesson, lessonKindShown, lessonStateLabel, PAIR_FORMS, PAIR_FORMS_ACC, PAIR_FORMS_GEN } from './labels';
 
 const nbsp = (text: string) => text.replace(/ /g, ' ');
 
@@ -14,6 +14,17 @@ describe('лічильні іменники у потрібному відмін
 
   it('після прийменника (родовий): «для 1 пари», «з 2 пар», «з 21 пари»', () => {
     expect([1, 2, 21, 5].map((n) => countLabel(n, PAIR_FORMS_GEN))).toEqual(['1 пари', '2 пар', '21 пари', '5 пар'].map(nbsp));
+  });
+});
+
+describe('слово стану заняття', () => {
+  it('скасована пара з причиною «Вичит.» — «Вичитано»; інші — за видом', () => {
+    expect(isFinishedLesson({ kind: 'CANCELLED', reasonText: 'Вичит.' })).toBe(true);
+    expect(lessonStateLabel({ kind: 'CANCELLED', reasonText: ' вичит. ' })).toBe('Вичитано');
+    expect(lessonStateLabel({ kind: 'CANCELLED', reasonText: 'Відп.' })).toBe('Пари не буде');
+    expect(lessonStateLabel({ kind: 'CANCELLED', reasonText: null })).toBe('Пари не буде');
+    // заміна з причиною «Вичит.» (вичитано й поставили іншу дисципліну) — це заміна
+    expect(lessonStateLabel({ kind: 'SUBSTITUTED', reasonText: 'Вичит.' })).toBe('Заміна');
   });
 });
 

@@ -1,18 +1,20 @@
 import { useId, useState } from 'react';
 import { useBells } from '@/api/meta';
-import type { ChangeDto } from '@/api/types';
+import type { ChangeDto, Uuid } from '@/api/types';
 import { Button, Popover, PopoverClose, PopoverContent, PopoverTrigger, Textarea } from '@/components/ui';
 import { useNow } from '@/hooks/useNow';
 import { cn } from '@/lib/cn';
 import { formatInstantTime, todayInKyiv } from '@/lib/date';
 import { lineAttr } from '@/lib/discipline-color';
 import { subgroupLabel } from '@/lib/labels';
-import { changeDay, changeDisciplineTitle, changePassed, changeReplaced, changeRoom, changeWhen, deadlineDay } from './change-text';
+import { changeDay, changeDisciplineTitle, changeJoinNote, changePartner, changePassed, changeReplaced, changeRoom, changeSubgroup, changeWhen, deadlineDay } from './change-text';
 
 const COMMENT_MAX = 500;
 
 interface SubstitutionCardProps {
   change: ChangeDto;
+  /** Хто відповідає: пару, поділену на підгрупи, показуємо з його підгрупою й аудиторією. */
+  teacherId?: Uuid | null;
   onConfirm: () => void;
   onDecline: (comment: string) => void;
   /** Прохання з найближчим строком: лише воно має заповнену кнопку, а строк стоїть першим рядком. */
@@ -27,7 +29,7 @@ interface SubstitutionCardProps {
  * повідомлення про призначену заміну (NOTIFY) — що викладач її бачив і проведе. «Не можу» — з необовʼязковим коментарем для диспетчера.
  * Будь-яку відповідь можна скасувати в сповіщенні протягом 8 с, тому підтверджувальних діалогів немає.
  */
-export function SubstitutionCard({ change, onConfirm, onDecline, primary = false, fresh = false }: SubstitutionCardProps) {
+export function SubstitutionCard({ change, teacherId = null, onConfirm, onDecline, primary = false, fresh = false }: SubstitutionCardProps) {
   const bells = useBells(change.date);
   const { now, clock } = useNow();
   const [comment, setComment] = useState('');
@@ -37,10 +39,14 @@ export function SubstitutionCard({ change, onConfirm, onDecline, primary = false
   const deadline = change.confirmDeadline ? new Date(change.confirmDeadline) : null;
   const overdue = deadline !== null && deadline.getTime() <= now.getTime();
   const discipline = change.new.discipline ?? change.original.discipline;
-  const room = changeRoom(change);
+  const room = changeRoom(change, teacherId);
   const replaced = changeReplaced(change);
   const notice = change.approvalMode === 'NOTIFY';
-  const subgroup = change.subgroup > 0 ? subgroupLabel(change.subgroup) : null;
+  const mySubgroup = changeSubgroup(change, teacherId);
+  // обʼєднання підгруп: пара для всієї групи замість двох пар підгруп — кажемо прямо, бо прийде вдвічі більше людей
+  const subgroup = mySubgroup > 0 ? subgroupLabel(mySubgroup) : changeJoinNote(change);
+  // пару групи поділено на підгрупи: хто веде іншу
+  const partner = changePartner(change, teacherId);
   // пара вже скінчилася: «Не можу» нічого не змінить, лишається тільки сказати, що бачили
   const past = changePassed(change, today, bells.data ? { bells: bells.data.slots, minutes: clock.minutes } : null);
 
@@ -126,6 +132,7 @@ export function SubstitutionCard({ change, onConfirm, onDecline, primary = false
           {replaced && room ? ' · ' : null}
           {room ? <span className="figures">{room}</span> : null}
         </p>
+        {partner ? <p className="text-caption text-secondary">{partner}</p> : null}
       </div>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:col-start-2 lg:col-start-auto">

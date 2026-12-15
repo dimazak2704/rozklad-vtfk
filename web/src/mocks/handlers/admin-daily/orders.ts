@@ -13,11 +13,13 @@ import type {
   Uuid,
   WeekParity,
 } from '@/api/types';
+import { bySubgroupText, changeSideRoom, changeSides } from '@/lib/change-sides';
 import { compareIsoDates, formatLongDate } from '@/lib/date';
 import { REASON_CODE_LABEL } from '@/lib/labels';
 import { ACTIVE_SEMESTER, CALENDAR_PERIODS, weekdayLabel } from '../../fixtures';
 import { activeSemester, parityOfDate } from '../calendar';
 import { mockId } from '../../ids';
+import { findTemplateLesson } from './lessons';
 import { changesOn, type ChangeRecord, type OrderRecord, type World } from './world';
 
 /** Рядок під заголовком, однаковий в усіх розпорядженнях коледжу (DOMAIN §8; core: OrderTexts.SUBTITLE). */
@@ -53,6 +55,36 @@ export function reasonLabel(change: Pick<ChangeRecord, 'reasonCode' | 'reasonTex
 function teacherText(teacher: TeacherRef | null | undefined, subgroupMark = false): string | null {
   if (!teacher) return null;
   return subgroupMark ? `${teacher.displayName} (п.)` : teacher.displayName;
+}
+
+/** Поділена на підгрупи пара — як ChangeRows у core: обидві сторони через «/» («Гарболінська/Прокопчук», «6/12»). */
+function bySubgroup(change: ChangeRecord, first: string | null, second: string | null): string | null {
+  return change.secondSubgroup ? bySubgroupText(first, second) : first;
+}
+
+/** Аудиторії підгруп поділеної пари: 1-ша без вказаної — аудиторія пари, 2-га — лише вказана («6/12», «6/»). */
+function splitRoomText(change: ChangeRecord): string | null {
+  const [first, second] = changeSides(change).map((side) => changeSideRoom(change, side)?.name ?? null);
+  return bySubgroupText(first, second);
+}
+
+/**
+ * Ліва сторона рядка обʼєднаних підгруп — як ChangeRows у core: обидві пари підгруп, 1 підгрупа першою, однакові
+ * значення один раз («Ін.мова | Крисак Л./Харченко О.»). null — зміна підгруп не обʼєднує.
+ */
+export function joinedFromText(
+  change: Pick<ChangeRecord, 'original' | 'joinedOriginal' | 'originalLessonId'>,
+  teacher: (ref: TeacherRef | null | undefined) => string | null = (ref) => teacherText(ref),
+): { discipline: string | null; teacher: string | null } | null {
+  const joined = change.joinedOriginal;
+  if (!joined) return null;
+  // DTO не каже, якої підгрупи `original`: беремо з заняття шаблону
+  const picked = change.originalLessonId ? findTemplateLesson(change.originalLessonId)?.lesson.subgroup : undefined;
+  const [first, second] = picked === 2 ? [joined, change.original] : [change.original, joined];
+  return {
+    discipline: bySubgroupText(first.discipline?.shortName, second.discipline?.shortName),
+    teacher: bySubgroupText(teacher(first.teacher), teacher(second.teacher)),
+  };
 }
 
 function pairLabelOf(from: number, to: number | null): string {
@@ -100,22 +132,26 @@ function rowsOf(change: ChangeRecord): { items: OrderItemDto[]; roomChanges: Ord
   const room = (change.new.room ?? change.original.room)?.name ?? null;
   switch (change.kind) {
     case 'REPLACE_TEACHER':
-    case 'REPLACE_DISCIPLINE':
+    case 'REPLACE_DISCIPLINE': {
+      // обʼєднання підгруп: один рядок для всієї групи, ліворуч — обидві пари підгруп
+      const joined = joinedFromText(change);
       return {
         items: [
           row({
             ...base,
+            ...(joined ? { fromDiscipline: joined.discipline, fromTeacher: joined.teacher } : {}),
             key: change.id,
             pairLabel: pairLabelOf(change.pairFrom, change.pairTo),
             rowType: 'REPLACEMENT',
             reasonText: reasonLabel(change),
             toDiscipline: (change.new.discipline ?? change.original.discipline)?.shortName ?? null,
-            toTeacher: teacherText(change.new.teacher),
-            roomText: room,
+            toTeacher: bySubgroup(change, teacherText(change.new.teacher), teacherText(change.secondSubgroup?.teacher)),
+            roomText: change.secondSubgroup ? splitRoomText(change) : room,
           }),
         ],
         roomChanges: [],
       };
+    }
     case 'MERGE_SUBGROUPS':
       // як ChangeRows у core: ліворуч — пара відсутнього (його підгрупа), праворуч — хто веде обидві
       return {

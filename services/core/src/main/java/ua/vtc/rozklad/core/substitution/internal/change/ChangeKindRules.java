@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.substitution.internal.change;
 
 import java.util.ArrayList;
 import java.util.List;
+import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.core.shared.domain.ReasonCode;
 
 /**
@@ -29,6 +30,16 @@ public final class ChangeKindRules {
                 && !request.pairTo().equals(request.pairFrom());
         if (request.pairFrom() != null && request.pairTo() != null && request.pairTo() < request.pairFrom()) {
             violations.add(new Violation("pairTo", "Остання пара не може бути раніше за першу"));
+        }
+        if (request.secondRoomId() != null && request.secondTeacherId() == null) {
+            violations.add(new Violation("secondRoomId", "Аудиторію 2-ї підгрупи вказують разом з її викладачем"));
+        }
+        if (request.secondTeacherId() != null && request.kind() != ChangeKind.REPLACE_DISCIPLINE) {
+            violations.add(new Violation("secondTeacherId",
+                    "Поділити пару на підгрупи можна лише під час заміни дисципліни"));
+        }
+        if (request.joinLessonId() != null) {
+            joinRules(request, violations);
         }
         switch (request.kind()) {
             case REPLACE_TEACHER -> {
@@ -103,6 +114,19 @@ public final class ChangeKindRules {
             }
         }
         return violations;
+    }
+
+    /** Joining the other subgroup's pair into one whole-group pair of another discipline (Ін.мова → ТМС). */
+    private static void joinRules(CreateChangeRequest request, List<Violation> violations) {
+        if (request.kind() != ChangeKind.REPLACE_DISCIPLINE) {
+            violations.add(new Violation("joinLessonId",
+                    "Приєднати пару іншої підгрупи можна лише під час заміни дисципліни"));
+        } else if (request.secondTeacherId() != null) {
+            violations.add(new Violation("joinLessonId",
+                    "Пару не можна водночас поділити на підгрупи й об'єднати для всієї групи"));
+        } else if (request.joinLessonId().equals(request.originalLessonId())) {
+            violations.add(new Violation("joinLessonId", "Оберіть пару іншої підгрупи"));
+        }
     }
 
     private static void require(Object value, String field, String message, List<Violation> violations) {

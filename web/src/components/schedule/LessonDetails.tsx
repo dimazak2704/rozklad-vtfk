@@ -7,7 +7,7 @@ import { useTeacherFullName } from '@/hooks/useTeacherNames';
 import { cn } from '@/lib/cn';
 import { formatWeekdayDate, nearestStudyDay, todayInKyiv } from '@/lib/date';
 import { lineAttr } from '@/lib/discipline-color';
-import { capitalize, ENTITY_SCHEDULE, LESSON_VIEW_KIND_LABEL, openScheduleHint, reasonInWords, ROOM_TYPE_LABEL, subgroupLabel } from '@/lib/labels';
+import { capitalize, ENTITY_SCHEDULE, lessonStateLabel, openScheduleHint, reasonInWords, ROOM_TYPE_LABEL, subgroupLabel } from '@/lib/labels';
 import { pairOrdinalGenitive, pairOrdinalLabel } from '@/lib/ordinal';
 import { LESSON_TONE, lessonTime, roomLabel } from '@/lib/schedule';
 import { ParityMark } from '../ui/ParityBadge';
@@ -138,7 +138,7 @@ export function LessonDetails({ lesson, date, context = 'standalone', onNavigate
     <div className="flex w-full max-w-full flex-col gap-3 sm:w-80">
       <div className="flex flex-col gap-1">
         {tone !== 'regular' && tone !== 'block' ? (
-          <span className={cn('text-meta font-semibold', STATE_WORD[tone])}>{LESSON_VIEW_KIND_LABEL[lesson.kind]}</span>
+          <span className={cn('text-meta font-semibold', STATE_WORD[tone])}>{lessonStateLabel(lesson)}</span>
         ) : null}
         <p className="flex items-start gap-2 text-heading font-bold text-primary">
           <span {...lineAttr(lesson.discipline)} className="mt-2 size-2 shrink-0 rounded-full bg-[var(--line-dot)]" aria-hidden="true" />

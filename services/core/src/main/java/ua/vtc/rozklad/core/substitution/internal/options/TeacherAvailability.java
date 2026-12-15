@@ -144,8 +144,9 @@ public class TeacherAvailability {
         Map<UUID, UUID> busyIn = new HashMap<>();
         atPair.stream().filter(other -> !freed.contains(other.getId()) && !other.getId().equals(lesson.getId()))
                 .forEach(other -> busyIn.putIfAbsent(other.getTeacherId(), other.getGroupId()));
-        open.stream().filter(change -> change.getNewTeacherId() != null && change.coversPair(pair))
-                .forEach(change -> busyIn.putIfAbsent(change.getNewTeacherId(), change.getGroupId()));
+        open.stream().filter(change -> change.coversPair(pair))
+                .forEach(change -> change.assignedTeacherIds()
+                        .forEach(teacher -> busyIn.putIfAbsent(teacher, change.getGroupId())));
         Set<UUID> absent = new HashSet<>();
         absences.findActiveOverlapping(lesson.getDate(), lesson.getDate(), null).stream()
                 .filter(absence -> absence.covers(lesson.getDate(), pair))
@@ -207,10 +208,9 @@ public class TeacherAvailability {
         day.stream().filter(other -> !freed.contains(other.getId()))
                 .forEach(other -> pairs.computeIfAbsent(other.getTeacherId(), id -> new TreeSet<>())
                         .add(other.getPairNumber()));
-        open.stream().filter(change -> change.getNewTeacherId() != null)
-                .forEach(change -> IntStream.rangeClosed(change.getPairFrom(), change.getPairTo())
-                        .forEach(other -> pairs.computeIfAbsent(change.getNewTeacherId(), id -> new TreeSet<>())
-                                .add(other)));
+        open.forEach(change -> change.assignedTeacherIds().forEach(teacher ->
+                IntStream.rangeClosed(change.getPairFrom(), change.getPairTo())
+                        .forEach(other -> pairs.computeIfAbsent(teacher, id -> new TreeSet<>()).add(other))));
         return pairs;
     }
 

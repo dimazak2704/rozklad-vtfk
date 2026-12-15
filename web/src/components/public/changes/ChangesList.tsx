@@ -14,7 +14,7 @@ import { GroupHint } from '../GroupHint';
 import { studyWeek } from '../schedule/schedule-params';
 import { reasonHint } from '../schedule/schedule-utils';
 import { ChangeLessonDetails } from './ChangeLessonDetails';
-import { changeRowText, movedPairHints, ROOM_CHANGE_TITLE, sortByPair } from './change-rows';
+import { changeRowText, isJoinRow, movedPairHints, ROOM_CHANGE_TITLE, sortByPair } from './change-rows';
 import { changeGroupKey, isMyGroup, type ChangeGroup } from './changes-filter';
 
 /** Слово стану над рядком — у кольорі стану, без «таблички». Звичайні рядки розпорядження — тихо. */
@@ -123,7 +123,7 @@ function ChangeRow({
         <span className={cn('text-cell font-[650] text-pretty', cancelled ? cn('text-secondary', 'line-through decoration-[var(--text-decoration-color-cancel)] decoration-2') : title === ROOM_CHANGE_TITLE ? 'font-[500] text-secondary' : 'text-primary')}>
           {cancelled ? <span className="sr-only">Було: </span> : null}
           {title}
-          {item.rowType === 'MERGE_SUBGROUPS' ? <span className="font-normal text-secondary"> — обидві підгрупи</span> : null}
+          {item.rowType === 'MERGE_SUBGROUPS' || isJoinRow(item) ? <span className="font-normal text-secondary"> — обидві підгрупи</span> : null}
         </span>
         {old ? (
           <span className="text-caption text-muted">

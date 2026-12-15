@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CalendarSemester } from '@/api/calendar';
 import { api } from '@/api/client';
 import type { LoadItem } from '@/api/load';
-import type { ChangeDto, CreateChangeRequest } from '@/api/types';
+import type { ChangeDto, CreateChangeRequest, PublicGroupDto, ScheduleDto, TeacherAvailabilityDto } from '@/api/types';
 import { replyToChange } from '@/mocks/handlers/admin-daily/change-commands';
 import { DISCIPLINES, GROUPS } from '@/mocks/fixtures';
 import { apiPath } from '@/mocks/kit';
@@ -13,7 +13,9 @@ import { server } from '@/mocks/server';
 import { resetMockStores } from '@/mocks/store';
 import ChangesPage from '@/pages/admin/ChangesPage';
 import { renderWithProviders } from '@/test/render';
+import { roomLabel } from '@/lib/schedule';
 import { formatTeacherName } from '@/lib/teacher-name';
+import { loadTeachers, teacherDisciplines } from './new-change';
 
 const NOW = new Date('2026-11-09T05:40:00Z');
 const WAIT = { timeout: 8_000 };
@@ -205,5 +207,293 @@ describe('«Нова зміна» — зміна без відсутності',
     await waitFor(() => expect(within(pairs).queryByRole('button', { name: /^7 пара/ })).not.toBeInTheDocument(), WAIT);
     expect(within(pairs).queryByRole('button', { name: /^8 пара/ })).not.toBeInTheDocument();
     expect(within(pairs).getByRole('button', { name: /^6 пара, \d{2}:\d{2}/ })).toBeInTheDocument();
+  });
+});
+
+/**
+ * Демо-дані для поділу: пара всієї групи 09.11 без рішення й дисципліна групи, що за навантаженням іде підгрупами,
+ * обидва викладачі якої вільні на цій парі; викладач 1 підгрупи не веде дисципліну пари і її власна дисципліна —
+ * саме ця (тож форма підставить її сама).
+ */
+async function splitScenario() {
+  const semester = (await api.get<CalendarSemester[]>('/admin/semesters')).find((s) => s.active) as CalendarSemester;
+  for (const g of await api.get<PublicGroupDto[]>('/public/groups')) {
+    const load = await api.get<LoadItem[]>('/admin/load', { semesterId: semester.id, groupId: g.id });
+    const schedule = await api.get<ScheduleDto>(`/public/schedule/group/${g.id}`, { from: '2026-11-09', to: '2026-11-09' });
+    for (const lesson of schedule.days.flatMap((day) => day.lessons)) {
+      if (lesson.kind !== 'REGULAR' || lesson.subgroup !== 0 || lesson.changeId !== null || lesson.pair < 3) continue;
+      const free = new Set(
+        (await api.get<TeacherAvailabilityDto[]>(`/admin/lessons/${lesson.id}/teacher-availability`, { q: '' }))
+          .filter((a) => a.status === 'FREE')
+          .map((a) => a.teacher.id),
+      );
+      for (const item of load) {
+        if (item.discipline.id === lesson.discipline.id) continue;
+        const assigned = loadTeachers(load, g.id, item.discipline.id);
+        const first = assigned.find((t) => t.subgroup === 1)?.teacher;
+        const second = assigned.find((t) => t.subgroup === 2)?.teacher;
+        if (!first || !second || first.id === second.id || !free.has(first.id) || !free.has(second.id)) continue;
+        const own = teacherDisciplines(load, g.id, first.id);
+        if (own[0]?.id !== item.discipline.id || own.some((d) => d.id === lesson.discipline.id)) continue;
+        return { group: g, lesson, discipline: item.discipline, first, second };
+      }
+    }
+  }
+  throw new Error('У демо-даних має бути пара всієї групи й дисципліна підгрупами з вільними викладачами');
+}
+
+describe('«Інший викладач»: пара всієї групи → дисципліна підгрупами', () => {
+  it('дисципліна за навантаженням іде підгрупами: два викладачі з навантаження, у запиті — second*', async () => {
+    const c = await splitScenario();
+    let posted: CreateChangeRequest | null = null;
+    server.use(
+      http.post(apiPath('/admin/changes'), async ({ request }) => {
+        posted = (await request.clone().json()) as CreateChangeRequest;
+      }),
+    );
+    const surname = (t: { shortName: string; displayName: string }) => formatTeacherName(t, 'grid').split(' ')[0] as string;
+
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    renderWithProviders(<ChangesPage />, { route: '/admin/changes?date=2026-11-09' });
+    await user.click(await screen.findByRole('button', { name: 'Нова зміна' }, WAIT));
+    const dialog = await screen.findByRole('dialog', { name: 'Нова зміна' });
+    await user.click(within(dialog).getByRole('radio', { name: 'Інший викладач' }));
+    await user.click(within(dialog).getByRole('combobox', { name: /Група/ }));
+    await user.click(await screen.findByRole('option', { name: new RegExp(`^${c.group.code}`) }, WAIT));
+
+    const lessons = await within(dialog).findByRole('radiogroup', { name: 'Пари групи' }, WAIT);
+    const lessonButton = within(lessons)
+      .getAllByRole('radio')
+      .find((radio) => radio.textContent?.startsWith(String(c.lesson.pair)) && radio.textContent.includes(c.lesson.discipline.shortName)) as HTMLElement;
+    await user.click(lessonButton);
+
+    // поки поділу немає — один «Хто проведе»; режим демо — CONFIRM, тож звичайна заміна — прохання
+    expect(within(dialog).queryByRole('checkbox', { name: 'Поділити на підгрупи' })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Надіслати прохання' })).toBeInTheDocument();
+    const who = within(dialog).getByRole('combobox', { name: /Хто проведе/ });
+    await waitFor(() => expect(who).toBeEnabled(), WAIT);
+    await user.click(who);
+    const options = await screen.findAllByRole('option', {}, WAIT);
+    await user.click(options.find((o) => o.textContent?.includes(surname(c.first))) as HTMLElement);
+
+    // своя дисципліна викладача йде підгрупами — поділ увімкнено, обидва викладачі з навантаження
+    const toggle = await within(dialog).findByRole('checkbox', { name: 'Поділити на підгрупи' }, WAIT);
+    expect(toggle).toBeChecked();
+    expect(within(dialog).queryByRole('combobox', { name: /Хто проведе/ })).not.toBeInTheDocument();
+    // поле, де був фокус, зникло: фокус — на прапорці поділу, а читач екрана чує, що сталося
+    await waitFor(() => expect(toggle).toHaveFocus(), WAIT);
+    const said = within(dialog).getByText(/^Пару поділено на підгрупи: /);
+    expect(said).toHaveAttribute('aria-live', 'polite');
+    expect(said).toHaveTextContent(c.discipline.shortName);
+    expect(within(dialog).getByRole('combobox', { name: 'Викладач 1 підгрупи' })).toHaveTextContent(surname(c.first));
+    expect(within(dialog).getByRole('combobox', { name: 'Викладач 2 підгрупи' })).toHaveTextContent(surname(c.second));
+    // 1 підгрупа без вказаної аудиторії лишається в аудиторії пари, 2-га — без аудиторії
+    // toHaveTextContent зводить нерозривний пробіл до звичайного
+    const lessonRoom = roomLabel(c.lesson.room?.name)?.replace(/\u00a0/g, ' ');
+    expect(within(dialog).getByRole('combobox', { name: 'Аудиторія 1 підгрупи' })).toHaveTextContent(lessonRoom ? `Як у пари: ${lessonRoom}` : 'Без аудиторії');
+    expect(within(dialog).getByRole('combobox', { name: 'Аудиторія 2 підгрупи' })).toHaveTextContent('Без аудиторії');
+
+    // поділ core підтверджує одразу і в режимі CONFIRM: прохання нікому не йде
+    await user.click(within(dialog).getByRole('button', { name: 'Призначити' }));
+    await waitFor(() => expect(posted).not.toBeNull(), WAIT);
+    expect(posted).toMatchObject({
+      kind: 'REPLACE_DISCIPLINE',
+      groupId: c.group.id,
+      subgroup: 0,
+      originalLessonId: c.lesson.id,
+      newDisciplineId: c.discipline.id,
+      newTeacherId: c.first.id,
+      newRoomId: null,
+      secondTeacherId: c.second.id,
+      secondRoomId: null,
+      // причина за замовчуванням — як для взаємної заміни («Зв.зам.»)
+      reasonCode: 'MUTUAL',
+    });
+  });
+
+  it('без поділу в навантаженні — прапорець вимкнений; увімкнений вручну вимагає двох різних викладачів', async () => {
+    const c = await splitScenario();
+    const posts: CreateChangeRequest[] = [];
+    server.use(
+      http.post(apiPath('/admin/changes'), async ({ request }) => {
+        posts.push((await request.clone().json()) as CreateChangeRequest);
+      }),
+    );
+    // навантаження без поділу: дисципліну веде лише 1 підгрупа
+    const semester = (await api.get<CalendarSemester[]>('/admin/semesters')).find((s) => s.active) as CalendarSemester;
+    const real = await api.get<LoadItem[]>('/admin/load', { semesterId: semester.id, groupId: c.group.id });
+    const unsplit = real.map((item) => ({ ...item, teachers: item.teachers.filter((t) => t.subgroup !== 2) }));
+    server.use(http.get(apiPath('/admin/load'), () => Response.json(unsplit)));
+    const surname = (t: { shortName: string; displayName: string }) => formatTeacherName(t, 'grid').split(' ')[0] as string;
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    renderWithProviders(<ChangesPage />, { route: '/admin/changes?date=2026-11-09' });
+    await user.click(await screen.findByRole('button', { name: 'Нова зміна' }, WAIT));
+    const dialog = await screen.findByRole('dialog', { name: 'Нова зміна' });
+    await user.click(within(dialog).getByRole('radio', { name: 'Інший викладач' }));
+    await user.click(within(dialog).getByRole('combobox', { name: /Група/ }));
+    await user.click(await screen.findByRole('option', { name: new RegExp(`^${c.group.code}`) }, WAIT));
+    const lessons = await within(dialog).findByRole('radiogroup', { name: 'Пари групи' }, WAIT);
+    await user.click(
+      within(lessons)
+        .getAllByRole('radio')
+        .find((radio) => radio.textContent?.startsWith(String(c.lesson.pair)) && radio.textContent.includes(c.lesson.discipline.shortName)) as HTMLElement,
+    );
+    const who = within(dialog).getByRole('combobox', { name: /Хто проведе/ });
+    await waitFor(() => expect(who).toBeEnabled(), WAIT);
+    await user.click(who);
+    await user.click((await screen.findAllByRole('option', {}, WAIT)).find((o) => o.textContent?.includes(surname(c.first))) as HTMLElement);
+
+    const toggle = await within(dialog).findByRole('checkbox', { name: 'Поділити на підгрупи' }, WAIT);
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    // 1 підгрупа — той, кого обрали; 2 підгрупу треба обрати
+    expect(within(dialog).getByRole('combobox', { name: 'Викладач 1 підгрупи' })).toHaveTextContent(surname(c.first));
+    expect(within(dialog).getByRole('combobox', { name: 'Викладач 2 підгрупи' })).toHaveTextContent('Оберіть викладача');
+    await user.click(within(dialog).getByRole('button', { name: /Надіслати|Призначити|Зберегти/ }));
+    expect(await within(dialog).findByText('Оберіть викладача 2 підгрупи')).toBeInTheDocument();
+    expect(posts).toEqual([]);
+
+    await user.click(within(dialog).getByRole('combobox', { name: 'Викладач 2 підгрупи' }));
+    await user.click((await screen.findAllByRole('option', {}, WAIT)).find((o) => o.textContent?.includes(surname(c.first))) as HTMLElement);
+    await user.click(within(dialog).getByRole('button', { name: /Надіслати|Призначити|Зберегти/ }));
+    expect(await within(dialog).findByText('Підгрупи мають вести різні викладачі')).toBeInTheDocument();
+    expect(posts).toEqual([]);
+  });
+
+  it('викладача підгрупи з навантаження, зайнятого на цій парі, не підставляємо', async () => {
+    const c = await splitScenario();
+    const real = await api.get<TeacherAvailabilityDto[]>(`/admin/lessons/${c.lesson.id}/teacher-availability`, { q: '' });
+    const busy = real.map((a) => (a.teacher.id === c.second.id ? { ...a, status: 'BUSY' as const } : a));
+    server.use(http.get(apiPath('/admin/lessons/:id/teacher-availability'), () => Response.json(busy)));
+    const surname = (t: { shortName: string; displayName: string }) => formatTeacherName(t, 'grid').split(' ')[0] as string;
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    renderWithProviders(<ChangesPage />, { route: '/admin/changes?date=2026-11-09' });
+    await user.click(await screen.findByRole('button', { name: 'Нова зміна' }, WAIT));
+    const dialog = await screen.findByRole('dialog', { name: 'Нова зміна' });
+    await user.click(within(dialog).getByRole('radio', { name: 'Інший викладач' }));
+    await user.click(within(dialog).getByRole('combobox', { name: /Група/ }));
+    await user.click(await screen.findByRole('option', { name: new RegExp(`^${c.group.code}`) }, WAIT));
+    const lessons = await within(dialog).findByRole('radiogroup', { name: 'Пари групи' }, WAIT);
+    await user.click(
+      within(lessons)
+        .getAllByRole('radio')
+        .find((radio) => radio.textContent?.startsWith(String(c.lesson.pair)) && radio.textContent.includes(c.lesson.discipline.shortName)) as HTMLElement,
+    );
+    const who = within(dialog).getByRole('combobox', { name: /Хто проведе/ });
+    await waitFor(() => expect(who).toBeEnabled(), WAIT);
+    await user.click(who);
+    await user.click((await screen.findAllByRole('option', {}, WAIT)).find((o) => o.textContent?.includes(surname(c.first))) as HTMLElement);
+
+    expect(await within(dialog).findByRole('checkbox', { name: 'Поділити на підгрупи' }, WAIT)).toBeChecked();
+    expect(within(dialog).getByRole('combobox', { name: 'Викладач 1 підгрупи' })).toHaveTextContent(surname(c.first));
+    expect(within(dialog).getByRole('combobox', { name: 'Викладач 2 підгрупи' })).toHaveTextContent('Оберіть викладача');
+  });
+});
+
+/**
+ * Демо-дані для обʼєднання підгруп: пари обох підгруп групи на одній парі 09.11 без рішення і вільний на цій парі
+ * викладач групи, чия власна дисципліна (перша з його дисциплін групи) за навантаженням іде всій групі.
+ */
+async function joinScenario() {
+  const semester = (await api.get<CalendarSemester[]>('/admin/semesters')).find((s) => s.active) as CalendarSemester;
+  for (const g of await api.get<PublicGroupDto[]>('/public/groups')) {
+    const load = await api.get<LoadItem[]>('/admin/load', { semesterId: semester.id, groupId: g.id });
+    const schedule = await api.get<ScheduleDto>(`/public/schedule/group/${g.id}`, { from: '2026-11-09', to: '2026-11-09' });
+    const lessons = schedule.days.flatMap((day) => day.lessons).filter((l) => l.kind === 'REGULAR' && l.changeId === null);
+    for (const lesson of lessons) {
+      if (lesson.subgroup !== 1) continue;
+      const partner = lessons.find((l) => l.pair === lesson.pair && l.subgroup === 2);
+      if (!partner) continue;
+      const free = (await api.get<TeacherAvailabilityDto[]>(`/admin/lessons/${lesson.id}/teacher-availability`, { q: '' })).filter(
+        (a) => a.status === 'FREE',
+      );
+      for (const { teacher } of free) {
+        const own = teacherDisciplines(load, g.id, teacher.id);
+        const discipline = own[0];
+        if (!discipline || own.some((d) => d.id === lesson.discipline.id)) continue;
+        if (!loadTeachers(load, g.id, discipline.id).some((t) => t.subgroup === 0 && t.teacher.id === teacher.id)) continue;
+        return { group: g, lesson, partner, discipline, teacher };
+      }
+    }
+  }
+  throw new Error('У демо-даних має бути пара двох підгруп і вільний викладач дисципліни всієї групи');
+}
+
+describe('«Інший викладач»: пари обох підгруп → одна пара всієї групи', () => {
+  async function openFor(c: Awaited<ReturnType<typeof joinScenario>>) {
+    const surname = formatTeacherName(c.teacher, 'grid').split(' ')[0] as string;
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    renderWithProviders(<ChangesPage />, { route: '/admin/changes?date=2026-11-09' });
+    await user.click(await screen.findByRole('button', { name: 'Нова зміна' }, WAIT));
+    const dialog = await screen.findByRole('dialog', { name: 'Нова зміна' });
+    await user.click(within(dialog).getByRole('radio', { name: 'Інший викладач' }));
+    await user.click(within(dialog).getByRole('combobox', { name: /Група/ }));
+    await user.click(await screen.findByRole('option', { name: new RegExp(`^${c.group.code}`) }, WAIT));
+    const lessons = await within(dialog).findByRole('radiogroup', { name: 'Пари групи' }, WAIT);
+    const radios = within(lessons).getAllByRole('radio');
+    // радіо пари 1 підгрупи: потрібна пара й дисципліна, і перша з однаковим текстом — у порядку підгруп
+    const button = radios.find((radio) => radio.textContent?.startsWith(String(c.lesson.pair)) && radio.textContent.includes(c.lesson.discipline.shortName)) as HTMLElement;
+    await user.click(button);
+    // пара підгрупи без вибору дисципліни — прапорця немає
+    expect(within(dialog).queryByRole('checkbox', { name: /Для всієї групи/ })).not.toBeInTheDocument();
+    const who = within(dialog).getByRole('combobox', { name: /Хто проведе/ });
+    await waitFor(() => expect(who).toBeEnabled(), WAIT);
+    await user.click(who);
+    await user.click((await screen.findAllByRole('option', {}, WAIT)).find((o) => o.textContent?.includes(surname)) as HTMLElement);
+    return { user, dialog };
+  }
+
+  it('дисципліна замінника йде всій групі: обʼєднання увімкнено, у запиті — joinLessonId пари іншої підгрупи', async () => {
+    const c = await joinScenario();
+    let posted: CreateChangeRequest | null = null;
+    server.use(
+      http.post(apiPath('/admin/changes'), async ({ request }) => {
+        posted = (await request.clone().json()) as CreateChangeRequest;
+      }),
+    );
+    const { user, dialog } = await openFor(c);
+    const toggle = await within(dialog).findByRole('checkbox', { name: 'Для всієї групи (обʼєднати підгрупи)' }, WAIT);
+    expect(toggle).toBeChecked();
+    // пояснення називає пару іншої підгрупи, яку теж буде замінено
+    expect(dialog).toHaveTextContent(`пару 2 підгрупи (${c.partner.discipline.shortName}`);
+    const lessonRoom = roomLabel(c.lesson.room?.name)?.replace(/\u00a0/g, ' ');
+    expect(within(dialog).getByRole('combobox', { name: 'Аудиторія для всієї групи' })).toHaveTextContent(lessonRoom ? `Як у пари: ${lessonRoom}` : 'Без аудиторії');
+
+    await user.click(within(dialog).getByRole('button', { name: /Надіслати|Призначити|Зберегти/ }));
+    await waitFor(() => expect(posted).not.toBeNull(), WAIT);
+    expect(posted).toEqual({
+      kind: 'REPLACE_DISCIPLINE',
+      date: '2026-11-09',
+      pairFrom: c.lesson.pair,
+      groupId: c.group.id,
+      subgroup: c.lesson.subgroup,
+      originalLessonId: c.lesson.id,
+      absenceId: null,
+      newTeacherId: c.teacher.id,
+      newDisciplineId: c.discipline.id,
+      newRoomId: null,
+      joinLessonId: c.partner.id,
+      reasonCode: 'MUTUAL',
+      reasonText: null,
+    });
+  });
+
+  it('вимкнене обʼєднання — звичайна заміна пари підгрупи без joinLessonId і без вибору аудиторії', async () => {
+    const c = await joinScenario();
+    let posted: CreateChangeRequest | null = null;
+    server.use(
+      http.post(apiPath('/admin/changes'), async ({ request }) => {
+        posted = (await request.clone().json()) as CreateChangeRequest;
+      }),
+    );
+    const { user, dialog } = await openFor(c);
+    const toggle = await within(dialog).findByRole('checkbox', { name: 'Для всієї групи (обʼєднати підгрупи)' }, WAIT);
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(within(dialog).queryByRole('combobox', { name: 'Аудиторія для всієї групи' })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: /Надіслати|Призначити|Зберегти/ }));
+    await waitFor(() => expect(posted).not.toBeNull(), WAIT);
+    expect(posted).toMatchObject({ kind: 'REPLACE_DISCIPLINE', subgroup: c.lesson.subgroup, originalLessonId: c.lesson.id, newRoomId: null });
+    expect(posted).not.toHaveProperty('joinLessonId');
   });
 });

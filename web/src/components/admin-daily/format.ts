@@ -2,6 +2,7 @@
 import type { AbsenceDto, AbsenceSource, ChangeDto, IsoDate, ReasonCode } from '@/api/types';
 import { formatDateRange, formatInstantTime, parseIsoDate, todayInKyiv } from '@/lib/date';
 import { countLabel, PAIR_FORMS_GEN, REASON_CODE_HINT } from '@/lib/labels';
+import { changeSideRoom, changeSides, isJoinChange, joinedText, originalSides } from '@/lib/change-sides';
 import { pairOrdinalGenitive } from '@/lib/ordinal';
 import { gridTeacherName, type TeacherLabel } from './teacher-label';
 
@@ -70,6 +71,60 @@ function partiesText(side: ChangeDto['new'], name: TeacherLabel): string {
 }
 
 /**
+ * Викладачі пари, поділеної на підгрупи: «Гарболінська І. В. (1 п.) / Прокопчук М. О. (2 п.)»; аудиторію — коли
+ * `rooms`: «… (1 п., ауд. 11)» (1 підгрупа без вказаної — в аудиторії пари). null — зміна не ділить пару.
+ */
+export function splitTeachersText(
+  change: Pick<ChangeDto, 'subgroup' | 'new' | 'original' | 'secondSubgroup'>,
+  name: TeacherLabel,
+  rooms = false,
+): string | null {
+  if (!change.secondSubgroup) return null;
+  return changeSides(change)
+    .map((side) => {
+      const { subgroup, parties } = side;
+      const room = rooms ? changeSideRoom(change, side) : null;
+      const note = [`${subgroup}${NBSP}п.`, room ? `ауд.${NBSP}${room.name}` : null].filter(Boolean).join(', ');
+      return `${parties.teacher ? name(parties.teacher) : 'Викладач'} (${note})`;
+    })
+    .join(' / ');
+}
+
+/** Що ставить рішення, для рядка «було → стало»: «СТП · Кренцін»; поділ на підгрупи — «Ін.мова · … (1 п.) / … (2 п.)». */
+export function newSideText(change: ChangeDto, name: TeacherLabel, separator = ' · '): string {
+  const split = splitTeachersText(change, name);
+  const teacher = split ?? (change.new.teacher ? name(change.new.teacher) : null);
+  // обʼєднання підгруп: нова пара — для всієї групи, а не для підгрупи, яку обрали
+  const whole = isJoinChange(change) ? 'уся група' : null;
+  return [change.new.discipline?.shortName, teacher, whole].filter(Boolean).join(separator) || '—';
+}
+
+/**
+ * Що було на парі, для рядка «було → стало»: «СТП · Кренцін». Обʼєднання підгруп — обидві пари підгруп, однакова
+ * дисципліна один раз: «Ін.мова · Крисак Л. / Харченко О.»; різні — кожна зі своїм викладачем: «Ін.мова · Крисак Л. /
+ * Фізв. · Олійник».
+ */
+export function originalSideText(change: Pick<ChangeDto, 'original' | 'joinedOriginal'>, name: TeacherLabel, separator = ' · '): string {
+  const sides = originalSides(change);
+  const disciplines = joinedText(sides.map((side) => side.discipline?.shortName));
+  const teachers = joinedText(sides.map((side) => (side.teacher ? name(side.teacher) : null)));
+  if (sides.length > 1 && new Set(sides.map((side) => side.discipline?.id ?? null)).size > 1) {
+    return sides.map((side) => [side.discipline?.shortName, side.teacher ? name(side.teacher) : null].filter(Boolean).join(separator)).join(' / ');
+  }
+  return [disciplines, teachers].filter(Boolean).join(separator) || '—';
+}
+
+/** Обʼєднання підгруп одним рядком: обидві пари підгруп → нова пара всієї групи. */
+function joinSummary(change: ChangeDto, name: TeacherLabel): string {
+  const sides = originalSides(change);
+  const disciplines = joinedText(sides.map((side) => side.discipline?.shortName)) ?? 'Пара';
+  const teachers = joinedText(sides.map((side) => (side.teacher ? name(side.teacher) : null)));
+  const before = teachers ? `${disciplines} (${teachers})` : disciplines;
+  const after = [change.new.discipline?.shortName, change.new.teacher ? name(change.new.teacher) : null].filter(Boolean).join(': ') || 'Пара';
+  return `${before} → ${after}${NBSP}— уся група`;
+}
+
+/**
  * Що буде з парою після рішення: «Михальчук О. І.», «Пари не буде», «Перенесено з 4-ї пари: …»,
  * «Інша аудиторія: 406 → 404». Ті самі слова, що на сторінці групи й на «Замінах».
  */
@@ -80,8 +135,14 @@ export function decisionSummary(change: ChangeDto, name: TeacherLabel = gridTeac
     case 'SWAP':
       // swapFromPair — пара, з якої переставили заняття на звільнене місце (pairFrom)
       return `${change.swapFromPair !== null ? `Перенесено з ${pairOrdinalGenitive(change.swapFromPair)}${NBSP}пари` : 'Перенесено'}: ${partiesText(change.new, name)}`;
-    case 'REPLACE_DISCIPLINE':
+    case 'REPLACE_DISCIPLINE': {
+      // поділ на підгрупи: «Ін.мова: Гарболінська І. В. (1 п.) / Прокопчук М. О. (2 п.)»
+      const split = splitTeachersText(change, name);
+      if (split) return `${change.new.discipline?.shortName ?? 'Пара'}: ${split}`;
+      // обʼєднання підгруп: «Ін.мова (Крисак Л. / Харченко О.) → ТМС: Довгань М. І. — уся група»
+      if (isJoinChange(change)) return joinSummary(change, name);
       return partiesText(change.new, name);
+    }
     case 'MERGE_SUBGROUPS':
       return `${change.new.teacher ? name(change.new.teacher) : 'Викладач'}: обидві підгрупи`;
     case 'ADDITIONAL':

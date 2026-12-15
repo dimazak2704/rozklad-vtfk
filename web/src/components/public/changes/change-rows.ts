@@ -15,6 +15,32 @@ function joined(discipline?: string | null, teacher?: string | null): string {
   return [discipline, teacher].filter(Boolean).join(', ');
 }
 
+/**
+ * Пару всієї групи поділили на підгрупи: розпорядження друкує обох викладачів через «/» («Гарболінська І. В./Прокопчук
+ * М. О.»), а ми підписуємо, хто яку підгрупу веде: «Гарболінська І. В. (1 п.) / Прокопчук М. О. (2 п.)». Рядок
+ * обʼєднаних підгруп чи однієї підгрупи пишемо як є.
+ */
+export function splitTeacherText(item: Pick<ChangeView, 'rowType' | 'subgroupNote' | 'to'>): string | null {
+  if (item.rowType !== 'REPLACEMENT' || item.subgroupNote) return null;
+  const parts = (item.to.teacher ?? '').split('/').map((part) => part.trim());
+  if (parts.length !== 2 || parts.some((part) => !part)) return null;
+  return parts.map((teacher, index) => `${teacher} (${index + 1}\u00a0п.)`).join(' / ');
+}
+
+/** Дві непорожні частини через «/» («Крисак Л./Харченко О.»), інакше null. */
+function subgroupParts(text: string | null | undefined): [string, string] | null {
+  const parts = (text ?? '').split('/').map((part) => part.trim());
+  return parts.length === 2 && parts.every(Boolean) ? (parts as [string, string]) : null;
+}
+
+/**
+ * Рядок обʼєднаних підгруп (навпаки до поділу): пари обох підгруп заміняє одна пара всієї групи іншої дисципліни.
+ * Розпорядження друкує ліворуч обох викладачів підгруп через «/» («Ін.мова | Крисак Л./Харченко О. → ТМС | Довгань»).
+ */
+export function isJoinRow(item: Pick<ChangeView, 'rowType' | 'subgroupNote' | 'from' | 'to'>): boolean {
+  return item.rowType === 'REPLACEMENT' && !item.subgroupNote && subgroupParts(item.from.teacher) !== null && subgroupParts(item.to.teacher) === null;
+}
+
 export interface ChangeRowText {
   /** Головний рядок: нове заняття; для скасування, блоку й зміни аудиторії — те, що було в розкладі. */
   title: string;
@@ -26,8 +52,10 @@ export interface ChangeRowText {
 
 export function changeRowText(item: ChangeView): ChangeRowText {
   const placeholder = item.rowType === 'ADDITIONAL' || item.from.discipline?.trim().toUpperCase() === ADDITIONAL_PLACEHOLDER;
-  const before = placeholder ? '' : joined(item.from.discipline, item.from.teacher);
-  const after = joined(item.to.discipline, item.to.teacher);
+  // обʼєднані підгрупи: «Крисак Л. / Харченко О.» — з пробілами, як у поділі
+  const fromTeacher = isJoinRow(item) ? (subgroupParts(item.from.teacher)?.join(' / ') ?? item.from.teacher) : item.from.teacher;
+  const before = placeholder ? '' : joined(item.from.discipline, fromTeacher);
+  const after = joined(item.to.discipline, splitTeacherText(item) ?? item.to.teacher);
   const cancelled = item.rowType === 'CANCELLATION';
   const roomChange = item.rowType === 'ROOM_CHANGE';
   const title = (cancelled || roomChange || !after ? before : after) || (roomChange ? ROOM_CHANGE_TITLE : '—');

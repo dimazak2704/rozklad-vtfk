@@ -79,8 +79,8 @@ public class AffectedLessons {
     /** Open changes that make the absent teacher a substitute at one of the absent pairs. */
     private List<AffectedLessonDto> substitutions(Absence absence) {
         Map<UUID, Change> byLesson = new LinkedHashMap<>();
-        changes.findAllByNewTeacherIdAndStatusIn(absence.getTeacherId(), OPEN).stream()
-                .filter(AbsentSubstitutes::hasSubstitute)
+        changes.findAllAssignedToAndStatusIn(absence.getTeacherId(), OPEN).stream()
+                .filter(change -> AbsentSubstitutes.substitutesOf(change).contains(absence.getTeacherId()))
                 .filter(change -> change.getOriginalLessonId() != null)
                 .filter(change -> IntStream.rangeClosed(change.getPairFrom(), change.getPairTo())
                         .anyMatch(pair -> absence.covers(change.getDate(), pair)))
