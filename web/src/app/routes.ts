@@ -156,13 +156,22 @@ export const ROUTES: readonly AppRoute[] = [
     nav: { label: 'Заміни', icon: ArrowLeftRight, order: 2, tab: true, header: true, keywords: ['зміни', 'розпорядження'] },
   },
   {
+    id: 'free-rooms',
+    path: '/free-rooms',
+    title: 'Вільні аудиторії',
+    description: 'Аудиторії, вільні на обраній парі дня, за корпусами, з типом і місткістю.',
+    layout: 'public',
+    page: () => import('@/pages/public/FreeRoomsPage'),
+    nav: { label: 'Аудиторії', icon: DoorOpen, order: 3, tab: true, header: true, keywords: ['вільні аудиторії', 'вільна аудиторія', 'кабінет', 'зал'] },
+  },
+  {
     id: 'bells',
     path: '/bells',
     title: 'Дзвінки',
     description: 'Розклад дзвінків профілю, що діє; сьогоднішній день виділено.',
     layout: 'public',
     page: () => import('@/pages/public/BellsPage'),
-    nav: { label: 'Дзвінки', icon: Clock3, order: 3, tab: true, header: true, keywords: ['пари', 'час'] },
+    nav: { label: 'Дзвінки', icon: Clock3, order: 4, tab: true, header: true, keywords: ['пари', 'час'] },
   },
   {
     id: 'about',
@@ -172,8 +181,8 @@ export const ROUTES: readonly AppRoute[] = [
     description: 'Що вміє система, як читати розклад і як увійти викладачам.',
     layout: 'public',
     page: () => import('@/pages/public/AboutPage'),
-    // у шапці лише три розділи; «Про систему» — у підвалі й палітрі команд
-    nav: { label: 'Про систему', icon: Info, order: 4, keywords: ['довідка', 'як читати'] },
+    // у шапці лише основні розділи; «Про систему» — у підвалі й палітрі команд
+    nav: { label: 'Про систему', icon: Info, order: 5, keywords: ['довідка', 'як читати'] },
   },
   {
     id: 'privacy',
@@ -183,7 +192,7 @@ export const ROUTES: readonly AppRoute[] = [
     description: 'Які дані збирає система, навіщо, де вони зберігаються і як їх видалити.',
     layout: 'public',
     page: () => import('@/pages/public/PrivacyPage'),
-    nav: { label: 'Конфіденційність', icon: ShieldCheck, order: 5, keywords: ['дані', 'cookies', 'приватність'] },
+    nav: { label: 'Конфіденційність', icon: ShieldCheck, order: 6, keywords: ['дані', 'cookies', 'приватність'] },
   },
   {
     id: 'invite',

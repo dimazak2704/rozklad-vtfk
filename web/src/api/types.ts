@@ -13,6 +13,7 @@
 
 export type * from './types/common';
 export type * from './types/public';
+export type * from './types/free-rooms';
 export type * from './types/catalog';
 export type * from './types/calendar';
 export type * from './types/load';
