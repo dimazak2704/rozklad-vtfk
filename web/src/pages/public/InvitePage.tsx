@@ -34,7 +34,8 @@ export default function InvitePage() {
   const invite = useInvite(token);
   // строк запрошення — справжній час (сервер не переводить його разом із часом стенда)
   const { realNow: now } = useNow();
-  const [created, setCreated] = useState<string | null>(null);
+  // логін і e-mail з відповіді сторінки на мить прийняття: після нього запрошення вже не показує адресу
+  const [created, setCreated] = useState<{ username: string; email: string | null } | null>(null);
   const [gone, setGone] = useState<string | null>(null);
 
   if (created) {
@@ -42,10 +43,17 @@ export default function InvitePage() {
       <Frame title="Обліковий запис створено">
         <p className="flex items-start gap-2.5 text-body text-primary" role="status">
           <CircleCheck aria-hidden="true" className="mt-1 size-5 shrink-0 text-add" />
-          <span>
-            Ваш логін — <span className="font-semibold">{created}</span>. Увійдіть із ним і паролем: відкриється кабінет з вашим
-            розкладом і запитами на заміну.
-          </span>
+          {created.email ? (
+            <span>
+              Входьте за e-mail <span className="font-semibold break-all">{created.email}</span> і паролем, який ви щойно задали:
+              відкриється кабінет з вашим розкладом і запитами на заміну.
+            </span>
+          ) : (
+            <span>
+              Ваш логін — <span className="font-semibold">{created.username}</span>. Увійдіть із ним і паролем: відкриється кабінет
+              з вашим розкладом і запитами на заміну.
+            </span>
+          )}
         </p>
         <LoginLink primary />
       </Frame>
@@ -113,13 +121,19 @@ export default function InvitePage() {
   return (
     <Frame title="Реєстрація викладача">
       <p className="text-body text-secondary">
-        Запрошення для <span className="font-[650] text-primary">{info.teacherName}</span> — придумайте логін і пароль.
+        Запрошення для <span className="font-[650] text-primary">{info.teacherName}</span> —{' '}
+        {info.email ? 'придумайте пароль.' : 'придумайте логін і пароль.'}
         Диспетчер пароля не бачить.
         <span className="mt-1 block text-caption text-muted">
           Посилання діє до <span className="figures">{formatInstant(info.expiresAt)}</span>.
         </span>
       </p>
-      <InviteForm token={token} onAccepted={setCreated} onGone={setGone} />
+      <InviteForm
+        token={token}
+        email={info.email ?? null}
+        onAccepted={(username) => setCreated({ username, email: info.email ?? null })}
+        onGone={setGone}
+      />
     </Frame>
   );
 }

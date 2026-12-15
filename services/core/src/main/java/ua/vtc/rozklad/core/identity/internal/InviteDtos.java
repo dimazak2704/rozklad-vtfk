@@ -67,14 +67,25 @@ public final class InviteDtos {
      * {@code GET /api/public/invites/{token}}: {@code valid} = status ACTIVE. {@code teacherName} is the name
      * of the person (the teacher, or the account of a password link). {@code username} is the account's
      * existing username for a password link (the page shows it read-only), otherwise {@code null}.
+     * {@code email} (additive): the address the person will sign in with, only while the link is valid and the
+     * account has one (for an invite: the teacher's account that the invite may still set up); the page then asks
+     * for no username. {@code null} otherwise.
      */
     public record InviteInfoDto(boolean valid, InviteStatus status, String teacherName, Instant expiresAt,
-                                InviteKind kind, String username) {
+                                InviteKind kind, String username, String email) {
+
+        public InviteInfoDto(boolean valid, InviteStatus status, String teacherName, Instant expiresAt,
+                             InviteKind kind, String username) {
+            this(valid, status, teacherName, expiresAt, kind, username, null);
+        }
     }
 
+    /**
+     * {@code username} is optional: blank (or absent) for an account with an e-mail, which keeps its username or gets
+     * one derived from the address. An explicit username is checked by the same rule as before.
+     */
     public record AcceptInviteRequest(
-            @NotBlank
-            @Pattern(regexp = "[A-Za-z][A-Za-z0-9._-]{2,49}",
+            @Pattern(regexp = "\\s*|[A-Za-z][A-Za-z0-9._-]{2,49}",
                     message = "Ім'я користувача — 3–50 латинських літер, цифр або «.», «_», «-»; починається з літери")
             String username,
             @NotBlank @Size(min = MIN_PASSWORD, max = MAX_PASSWORD,

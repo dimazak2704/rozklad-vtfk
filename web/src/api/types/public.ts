@@ -290,11 +290,14 @@ export interface InviteInfoDto {
   kind?: 'INVITE' | 'PASSWORD';
   /** Логін облікового запису для посилання пароля (сторінка показує його без змін); інакше null. */
   username?: Nullable<string>;
+  /** E-mail, з яким людина входитиме (лише поки посилання чинне); тоді логін не питаємо. */
+  email?: Nullable<string>;
 }
 
 /** POST /api/public/invites/{token}/accept → 201 */
 export interface AcceptInviteRequest {
-  username: string;
+  /** Без логіна (обліковий запис з e-mail) сервер лишає наявний або виводить його з адреси. */
+  username?: string;
   password: string;
 }
 

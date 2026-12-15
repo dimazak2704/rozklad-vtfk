@@ -48,18 +48,28 @@ export function newPasswordField(min: number = PASSWORD_MIN, max: number = PASSW
     .regex(SYMBOL, 'Додайте хоча б один символ, наприклад - ! _ або №');
 }
 
-export const inviteSchema = z
-  .object({
-    username: z
-      .string()
-      .trim()
-      .min(3, 'Щонайменше 3 символи')
-      .max(32, 'Не більше 32 символів')
-      .regex(/^[a-z]/, 'Почніть з латинської малої літери')
-      .regex(USERNAME_PATTERN, 'Лише латинські малі літери, цифри, крапка, дефіс і підкреслення'),
-    password: newPasswordField(),
-    confirm: z.string().min(1, 'Повторіть пароль'),
-  })
-  .refine((values) => values.password === values.confirm, { path: ['confirm'], error: 'Паролі не збігаються' });
+const usernameField = z
+  .string()
+  .trim()
+  .min(3, 'Щонайменше 3 символи')
+  .max(32, 'Не більше 32 символів')
+  .regex(/^[a-z]/, 'Почніть з латинської малої літери')
+  .regex(USERNAME_PATTERN, 'Лише латинські малі літери, цифри, крапка, дефіс і підкреслення');
 
-export type InviteFormValues = z.infer<typeof inviteSchema>;
+function credentialsSchema(username: z.ZodType<string, string>): z.ZodType<InviteFormValues, InviteFormValues> {
+  return z
+    .object({ username, password: newPasswordField(), confirm: z.string().min(1, 'Повторіть пароль') })
+    .refine((values) => values.password === values.confirm, { path: ['confirm'], error: 'Паролі не збігаються' });
+}
+
+export const inviteSchema = credentialsSchema(usernameField);
+
+/** Обліковий запис з e-mail: людина входить за адресою, логін не питаємо (сервер має свій). */
+export const passwordOnlySchema = credentialsSchema(z.string());
+
+/** Поля форми; з e-mail `username` лишається порожнім і на сервер не йде. */
+export interface InviteFormValues {
+  username: string;
+  password: string;
+  confirm: string;
+}

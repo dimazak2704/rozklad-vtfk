@@ -1,6 +1,6 @@
 import { renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { http } from 'msw';
+import { http, HttpResponse } from 'msw';
 import { Route, Routes, useLocation } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { apiPath, problem } from '@/mocks/kit';
@@ -123,6 +123,40 @@ describe('InviteForm', () => {
     await user.click(screen.getByRole('button', { name: 'Створити обліковий запис' }));
     expect(await screen.findByText('Цей логін уже зайнятий — оберіть інший')).toBeInTheDocument();
     expect(screen.getByLabelText(/^Логін/)).toHaveValue('krentsin');
+  });
+
+  it('з e-mail поля «Логін» немає: рядок про вхід за адресою, на сервер іде лише пароль', async () => {
+    const user = userEvent.setup();
+    const accepted: string[] = [];
+    let sent: unknown = null;
+    server.use(
+      http.post(apiPath('/public/invites/:token/accept'), async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json({ username: 'mykhailo.krentsin.dispatcher' }, { status: 201 });
+      }),
+    );
+    renderWithProviders(
+      <InviteForm token="demo" email="mykhailo.krentsin+dispatcher@vtc.vn.ua" onAccepted={(u) => accepted.push(u)} onGone={() => {}} />,
+    );
+    expect(screen.queryByLabelText(/^Логін/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Входите за e-mail/)).toHaveTextContent(
+      'Входите за e-mail mykhailo.krentsin+dispatcher@vtc.vn.ua і цим паролем.',
+    );
+    await user.type(screen.getByLabelText(/^Пароль/), 'secret-1234567');
+    await user.type(screen.getByLabelText(/Повторіть пароль/), 'secret-1234567');
+    await user.click(screen.getByRole('button', { name: 'Створити обліковий запис' }));
+    await waitFor(() => expect(accepted).toEqual(['mykhailo.krentsin.dispatcher']));
+    expect(sent).toEqual({ password: 'secret-1234567' });
+  });
+
+  it('без e-mail поле «Логін» лишається й перевіряється', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<InviteForm token="demo" email={null} onAccepted={() => {}} onGone={() => {}} />);
+    expect(screen.queryByText(/Входите за e-mail/)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText(/^Пароль/), 'secret-1234567');
+    await user.type(screen.getByLabelText(/Повторіть пароль/), 'secret-1234567');
+    await user.click(screen.getByRole('button', { name: 'Створити обліковий запис' }));
+    expect(await screen.findByText('Щонайменше 3 символи')).toBeInTheDocument();
   });
 
   it('успіх і прострочене запрошення (410) передає наверх', async () => {

@@ -5,13 +5,24 @@ import { useForm, useWatch } from 'react-hook-form';
 import { isApiError } from '@/api/errors';
 import { useAcceptInvite } from '@/api/public';
 import { Button, Field, IconButton, Input } from '@/components/ui';
-import { inviteSchema, type InviteFormValues } from './invite-schema';
+import { inviteSchema, passwordOnlySchema, type InviteFormValues } from './invite-schema';
 import { PasswordChecklist } from './PasswordChecklist';
 
 const FIELDS: ReadonlyArray<keyof InviteFormValues> = ['username', 'password', 'confirm'];
 
+/** Рядок замість поля «Логін»: людина з e-mail входить за адресою, логін їй не потрібен. */
+export function SignInByEmail({ email }: { email: string }) {
+  return (
+    <p className="text-ui text-secondary">
+      Входите за e-mail <span className="font-semibold break-all text-primary">{email}</span> і цим паролем.
+    </p>
+  );
+}
+
 interface InviteFormProps {
   token: string;
+  /** E-mail облікового запису: тоді логін не питаємо, людина входить за адресою. */
+  email?: string | null;
   /** Обліковий запис створено. */
   onAccepted: (username: string) => void;
   /** Сервер каже, що запрошення вже недійсне (410). */
@@ -19,15 +30,16 @@ interface InviteFormProps {
 }
 
 /**
- * Реєстрація за запрошенням: логін, пароль і повтор. Перевірка — zod на клієнті, остаточна — на сервері:
- * зайнятий логін (409) і помилки полів (400) показуються під полями, введене не губиться.
+ * Реєстрація за запрошенням: логін, пароль і повтор (з e-mail — лише пароль). Перевірка — zod на клієнті,
+ * остаточна — на сервері: зайнятий логін (409) і помилки полів (400) показуються під полями, введене не губиться.
  */
-export function InviteForm({ token, onAccepted, onGone }: InviteFormProps) {
+export function InviteForm({ token, email = null, onAccepted, onGone }: InviteFormProps) {
   const rulesId = useId();
   const accept = useAcceptInvite(token);
   const [showPassword, setShowPassword] = useState(false);
+  const fields = email ? FIELDS.filter((field) => field !== 'username') : FIELDS;
   const form = useForm<InviteFormValues>({
-    resolver: zodResolver(inviteSchema),
+    resolver: email ? zodResolver(passwordOnlySchema) : zodResolver(inviteSchema),
     defaultValues: { username: '', password: '', confirm: '' },
     mode: 'onTouched',
   });
@@ -36,7 +48,9 @@ export function InviteForm({ token, onAccepted, onGone }: InviteFormProps) {
 
   const submit = form.handleSubmit(async (values) => {
     try {
-      const result = await accept.mutateAsync({ username: values.username, password: values.password });
+      const result = await accept.mutateAsync(
+        email ? { password: values.password } : { username: values.username, password: values.password },
+      );
       onAccepted(result.username);
     } catch (error) {
       if (!isApiError(error)) {
@@ -49,14 +63,14 @@ export function InviteForm({ token, onAccepted, onGone }: InviteFormProps) {
       }
       const fieldErrors = error.fieldErrors();
       let mapped = false;
-      for (const field of FIELDS) {
+      for (const field of fields) {
         const message = fieldErrors[field];
         if (message) {
           form.setError(field, { message }, { shouldFocus: !mapped });
           mapped = true;
         }
       }
-      if (error.status === 409 && !mapped) {
+      if (error.status === 409 && !mapped && !email) {
         form.setError('username', { message: 'Цей логін уже зайнятий — оберіть інший' }, { shouldFocus: true });
         mapped = true;
       }
@@ -66,9 +80,13 @@ export function InviteForm({ token, onAccepted, onGone }: InviteFormProps) {
 
   return (
     <form noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
-      <Field label="Логін" required error={errors.username?.message} hint="Латиницею, наприклад kolesnyk.a">
-        <Input {...form.register('username')} autoComplete="username" autoCapitalize="none" spellCheck={false} inputMode="email" />
-      </Field>
+      {email ? (
+        <SignInByEmail email={email} />
+      ) : (
+        <Field label="Логін" required error={errors.username?.message} hint="Латиницею, наприклад kolesnyk.a">
+          <Input {...form.register('username')} autoComplete="username" autoCapitalize="none" spellCheck={false} inputMode="email" />
+        </Field>
+      )}
       <Field label="Пароль" required error={errors.password?.message}>
         <Input
           {...form.register('password')}

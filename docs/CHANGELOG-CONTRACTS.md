@@ -939,3 +939,10 @@ All changes are additive.
 | Notification texts | A corrected order goes only to the groups and teachers in `affected*` with just the `correction` rows: Telegram «✏️ <group> · Виправлено розпорядження №N», removed rows «🚫 Більше не діє: …»; letter `ORDER_TEACHER` subject «Виправлено розпорядження №N на {date}: ваші зміни»; admin summary «Опубліковано виправлене розпорядження №N» with the counts; the picture caption «Розпорядження №N (виправлене) на {date}». | Notify only the difference. |
 | `GET /api/public/changes` (additive) | `order.correctedAt?`. The rows are always those of the current version. | The public page shows the corrected order and says it was corrected. |
 | Cancelling an APPLIED change | Unchanged: 422 `CHANGE_ALREADY_APPLIED`; a new change on the lesson it created reverts it and goes into the correction of the same order. | The system's current rule for applied changes is kept. |
+
+## Sign-in by e-mail on invite and password pages (15.12.2026, branch feat/login-by-email)
+
+| Area | Decision | Why |
+|---|---|---|
+| `GET /api/public/invites/{token}` (additive) | `email?`: the account's address while the link is valid; for an invite only when the teacher's linked account can still be set up (not revoked, demo, office or in use); `null` when `auth` cannot be asked (the page then asks for a username as before). | Sign-in accepts «логін або e-mail»; the page shows the address instead of asking for a username. |
+| `POST /api/public/invites/{token}/accept` (backward-compatible) | `username` is optional. Blank or absent: the account keeps its username, or gets one derived from its e-mail (local part, lower case, `+` → `.`, only `[a-z0-9._-]`, `user` prefix if it does not start with a letter or is under 3 chars, ≤ 50, `-2`, `-3`, … while `auth` says it is taken). No e-mail → 400 `errors[username]` «Вкажіть ім'я користувача.». An explicit username is validated and handled exactly as before. | The username is technical for people who sign in by e-mail. |

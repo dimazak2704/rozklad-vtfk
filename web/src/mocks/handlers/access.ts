@@ -184,7 +184,21 @@ function linkInfo(link: PasswordLink, owner: MockAccount, now: Date): InviteInfo
     expiresAt: link.expiresAt,
     kind: 'PASSWORD',
     username: owner.username,
+    email: status === 'ACTIVE' ? owner.email : null,
   };
+}
+
+/** Як core: логін з частини адреси до @ (малі літери, «+» → «.»), зайнятий — з «-2», «-3», … */
+function usernameFromEmail(email: string, taken: (candidate: string) => boolean): string {
+  let base = email.slice(0, email.lastIndexOf('@')).toLowerCase().replaceAll('+', '.').replace(/[^a-z0-9._-]/g, '');
+  if (!/^[a-z]/.test(base)) base = `user${base}`;
+  if (base.length < 3) base = `user.${base}`;
+  base = base.slice(0, 50);
+  for (let attempt = 1; ; attempt += 1) {
+    const suffix = attempt === 1 ? '' : `-${attempt}`;
+    const candidate = base.slice(0, 50 - suffix.length) + suffix;
+    if (!taken(candidate)) return candidate;
+  }
 }
 
 export const handlers = [
@@ -350,14 +364,25 @@ export const handlers = [
     }
     if (!info.valid) return problem({ status: 410, slug: 'invite-gone', detail: 'Посилання вже недійсне. Попросіть нове.' });
     const body = await readJson<Partial<AcceptInviteRequest>>(request);
-    const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+    const requested = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
     const password = typeof body.password === 'string' ? body.password : '';
     const passwordError = passwordProblem(password);
+    const usernameError =
+      requested === ''
+        ? owner.email
+          ? null
+          : 'Вкажіть ім’я користувача.'
+        : USERNAME_RE.test(requested)
+          ? null
+          : 'Від 3 до 50 латинських літер, цифр або «.», «_», «-»';
     const errors = [
-      ...(USERNAME_RE.test(username) ? [] : [{ field: 'username', message: 'Від 3 до 50 латинських літер, цифр або «.», «_», «-»' }]),
+      ...(usernameError ? [{ field: 'username', message: usernameError }] : []),
       ...(passwordError ? [{ field: 'password', message: passwordError }] : []),
     ];
     if (errors.length > 0) return badRequest('Перевірте логін і пароль.', errors);
+    const taken = (candidate: string) => [...state.accounts.values()].some((a) => a.username === candidate);
+    const username =
+      requested || owner.username || usernameFromEmail(owner.email ?? '', taken);
     if (owner.username && owner.username !== username) {
       return problem({ status: 409, detail: `Ваше ім’я користувача — «${owner.username}». Вкажіть саме його.` });
     }

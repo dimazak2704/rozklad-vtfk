@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,6 +59,9 @@ import ua.vtc.rozklad.core.shared.time.StandClock;
  * does that.
  * Nor is an account the teacher already signs in with (422 {@code TEACHER_HAS_ACCOUNT}, at creation and at
  * acceptance) or a demo account (422 {@code INVITE_NOT_FOR_DEMO}).
+ * <p>
+ * People sign in with «логін або e-mail», so an account with an e-mail needs no username from its owner: when the
+ * request has none, the account keeps its username or gets one derived from the address ({@link EmailUsernames}).
  */
 @Service
 public class InviteService {
@@ -67,6 +71,8 @@ public class InviteService {
     /** SPA pages of the links: registration and a new password. */
     static final String INVITE_PATH = "/invite/{token}";
     static final String PASSWORD_PATH = "/password/{token}";
+    /** How many usernames derived from an e-mail ({@code base}, {@code base-2}, …) are tried before giving up. */
+    static final int DERIVED_USERNAME_ATTEMPTS = 100;
 
     private final InviteRepository invites;
     private final TeacherRepository teachers;
@@ -240,12 +246,33 @@ public class InviteService {
             if (account.revoked() && status == InviteStatus.ACTIVE) {
                 status = InviteStatus.REVOKED;
             }
-            return new InviteInfoDto(status == InviteStatus.ACTIVE, status, account.displayName(),
-                    invite.getExpiresAt(), InviteKind.PASSWORD, account.username());
+            boolean valid = status == InviteStatus.ACTIVE;
+            return new InviteInfoDto(valid, status, account.displayName(), invite.getExpiresAt(), InviteKind.PASSWORD,
+                    account.username(), valid ? account.email() : null);
         }
         Teacher teacher = teachers.findById(invite.getTeacherId()).orElseThrow(() -> new NotFoundException(NOT_FOUND));
-        return new InviteInfoDto(status == InviteStatus.ACTIVE, status, displayName(teacher), invite.getExpiresAt(),
-                InviteKind.INVITE, null);
+        boolean valid = status == InviteStatus.ACTIVE;
+        return new InviteInfoDto(valid, status, displayName(teacher), invite.getExpiresAt(), InviteKind.INVITE, null,
+                valid ? inviteEmail(invite, teacher) : null);
+    }
+
+    /**
+     * The e-mail the teacher will sign in with after accepting the invite: that of his linked account, when the
+     * invite can still set it up. An account the invite refuses (revoked, demo, office, already in use) is not
+     * described, so a forwarded link does not tell its address. When {@code auth} cannot be asked, {@code null}: the
+     * page then asks for a username as before, and accepting reports the outage itself.
+     */
+    private String inviteEmail(Invite invite, Teacher teacher) {
+        try {
+            return existingAccount(teacher)
+                    .filter(account -> !account.revoked() && !account.demo() && !office(account) && !usable(account))
+                    .map(Account::email)
+                    .orElse(null);
+        } catch (IdentityProviderException unavailable) {
+            log.warn("Could not read the account of invite {}; the page asks for a username", invite.getId(),
+                    unavailable);
+            return null;
+        }
     }
 
     /**
@@ -295,6 +322,7 @@ public class InviteService {
      * @throws ConflictException      username taken, or another username than the teacher's account (409)
      * @throws BusinessRuleException  {@code INVITE_NOT_FOR_ADMIN} (422): the teacher's account has the role ADMIN
      *                                or DISPATCHER
+     * @throws FieldValidationException no {@code rawUsername} for an account without an e-mail (400)
      */
     @Transactional(noRollbackFor = IdentityProblems.AccessRevokedException.class)
     public AcceptedInviteDto accept(String token, String rawUsername, String password) {
@@ -311,28 +339,37 @@ public class InviteService {
             }
             throw IdentityProblems.inviteGone(status);
         }
-        String username = rawUsername.strip().toLowerCase(Locale.ROOT);
-        if (password.equalsIgnoreCase(username)) {
+        String requested = rawUsername == null || rawUsername.isBlank() ? null
+                : rawUsername.strip().toLowerCase(Locale.ROOT);
+        if (requested != null && password.equalsIgnoreCase(requested)) {
             new FieldErrors().add("password", "Пароль не може збігатися з ім'ям користувача.").throwIfAny();
         }
         if (invite.isPasswordLink()) {
-            return acceptPasswordLink(invite, username, password, now);
+            return acceptPasswordLink(invite, requested, password, now);
         }
         Teacher teacher = teachers.findById(invite.getTeacherId()).orElseThrow(() -> new NotFoundException(NOT_FOUND));
         UUID userId;
+        String username;
         try {
             Optional<Account> existing = existingAccount(teacher);
             if (existing.isPresent() && existing.get().revoked()) {
                 throw accessRevoked(invite, now);
             }
-            userId = existing
-                    .map(account -> restore(account, username, password))
-                    .orElseGet(() -> createAccount(teacher, username, password));
+            if (existing.isPresent()) {
+                userId = existing.get().id();
+                username = restore(existing.get(), requested, password);
+            } else {
+                if (requested == null) {
+                    throw usernameRequired();
+                }
+                userId = createAccount(teacher, requested, password);
+                username = requested;
+            }
         } catch (AccountRevokedException revoked) {
             // відкликали між перевіркою і викликом: auth не вмикає такий запис (D11)
             throw accessRevoked(invite, now);
         } catch (UsernameTakenException taken) {
-            throw new ConflictException("Ім'я користувача «%s» уже зайняте. Виберіть інше.".formatted(username));
+            throw new ConflictException("Ім'я користувача «%s» уже зайняте. Виберіть інше.".formatted(requested));
         } catch (PasswordRejectedException rejected) {
             log.info("auth rejected the password of invite {}: {}", invite.getId(), rejected.reason());
             throw FieldValidationException.of("password", passwordRejected(rejected.reason()));
@@ -354,27 +391,24 @@ public class InviteService {
     }
 
     /**
-     * A password link: the account keeps its username (or gets the chosen one if it has none), gets the new
-     * password and is enabled; a revoked account is not (410, D11).
+     * A password link: the account keeps its username (or gets the chosen one, or one derived from its e-mail, if it
+     * has none), gets the new password and is enabled; a revoked account is not (410, D11).
      */
-    private AcceptedInviteDto acceptPasswordLink(Invite invite, String username, String password, Instant now) {
+    private AcceptedInviteDto acceptPasswordLink(Invite invite, String requested, String password, Instant now) {
         UUID accountId = invite.getAccountId();
+        String username;
         try {
             Account account = linkedAccount(invite);
             if (account.revoked()) {
                 throw accessRevoked(invite, now);
             }
-            if (account.username() == null) {
-                identityProvider.setUsername(accountId, username);
-            } else if (!account.username().equalsIgnoreCase(username)) {
-                throw new ConflictException("Ваше ім'я користувача — «%s». Вкажіть саме його."
-                        .formatted(account.username()));
-            }
+            username = resolveUsername(account, requested, () -> new ConflictException(
+                    "Ваше ім'я користувача — «%s». Вкажіть саме його.".formatted(account.username())));
             identityProvider.restoreAccess(accountId, password);
         } catch (AccountRevokedException revoked) {
             throw accessRevoked(invite, now);
         } catch (UsernameTakenException taken) {
-            throw new ConflictException("Ім'я користувача «%s» уже зайняте. Виберіть інше.".formatted(username));
+            throw new ConflictException("Ім'я користувача «%s» уже зайняте. Виберіть інше.".formatted(requested));
         } catch (PasswordRejectedException rejected) {
             log.info("auth rejected the password of link {}: {}", invite.getId(), rejected.reason());
             throw FieldValidationException.of("password", passwordRejected(rejected.reason()));
@@ -433,7 +467,8 @@ public class InviteService {
         return IdentityProblems.accessRevoked();
     }
 
-    private UUID restore(Account account, String username, String password) {
+    /** Gives the account access back; returns the username it signs in with. */
+    private String restore(Account account, String requested, String password) {
         if (office(account)) {
             // запрошення — посилання для викладача, яке довго живе й легко пересилається; пароль адміністратора
             // чи диспетчера змінює лише окреме посилання для пароля з «Доступів». Ім'я облікового запису не називаємо
@@ -449,17 +484,60 @@ public class InviteService {
             throw new BusinessRuleException("TEACHER_HAS_ACCOUNT", "Це запрошення не підходить до вашого облікового "
                     + "запису: ним уже користуються. Якщо ви забули пароль, зверніться до адміністратора.");
         }
-        if (account.username() == null) {
-            // доступ надали за e-mail у «Доступах»: викладач вибирає ім'я користувача тут
-            identityProvider.setUsername(account.id(), username);
-        } else if (!account.username().equalsIgnoreCase(username)) {
-            // власник посилання не має дізнатися логін: його й так знає справжній викладач
-            throw new ConflictException("Це запрошення не підходить до вказаного імені користувача. Вкажіть ім'я "
-                    + "свого облікового запису або зверніться до адміністратора.");
-        }
+        // власник посилання не має дізнатися логін: його й так знає справжній викладач
+        String username = resolveUsername(account, requested, () -> new ConflictException("Це запрошення не "
+                + "підходить до вказаного імені користувача. Вкажіть ім'я свого облікового запису або зверніться до "
+                + "адміністратора."));
         identityProvider.restoreAccess(account.id(), password);
         identityProvider.grantRole(account.id(), Roles.TEACHER);
-        return account.id();
+        return username;
+    }
+
+    /**
+     * The username the account signs in with after the link: its own (a different {@code requested} one →
+     * {@code mismatch}), else the requested one, else one derived from its e-mail. Without a requested username an
+     * account with no e-mail gets 400: there is nothing else to sign in with.
+     */
+    private String resolveUsername(Account account, String requested, Supplier<ConflictException> mismatch) {
+        if (requested == null && account.email() == null) {
+            throw usernameRequired();
+        }
+        if (account.username() != null) {
+            if (requested != null && !account.username().equalsIgnoreCase(requested)) {
+                throw mismatch.get();
+            }
+            return account.username();
+        }
+        if (requested != null) {
+            // доступ надали за e-mail у «Доступах», а людина сама вибрала ім'я користувача
+            identityProvider.setUsername(account.id(), requested);
+            return requested;
+        }
+        return assignUsernameFromEmail(account);
+    }
+
+    /**
+     * Sets the first free username derived from the account's e-mail: {@code base}, then {@code base-2},
+     * {@code base-3}, … ({@code auth} answers «taken» the same way as for a chosen username, so a race is safe too).
+     */
+    private String assignUsernameFromEmail(Account account) {
+        String base = EmailUsernames.base(account.email());
+        for (int attempt = 1; attempt <= DERIVED_USERNAME_ATTEMPTS; attempt++) {
+            String candidate = EmailUsernames.candidate(base, attempt);
+            try {
+                identityProvider.setUsername(account.id(), candidate);
+                log.info("Account {} got the username {} derived from its e-mail", account.id(), candidate);
+                return candidate;
+            } catch (UsernameTakenException taken) {
+                // наступний кандидат: base-2, base-3, …
+            }
+        }
+        throw new ConflictException("Не вдалося підібрати ім'я користувача за вашою адресою e-mail. Зверніться до "
+                + "адміністратора.");
+    }
+
+    private static FieldValidationException usernameRequired() {
+        return FieldValidationException.of("username", "Вкажіть ім'я користувача.");
     }
 
     private UUID createAccount(Teacher teacher, String username, String password) {

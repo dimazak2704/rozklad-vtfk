@@ -196,6 +196,52 @@ class InviteFlowIT {
     }
 
     @Test
+    void aTeacherInvitedByEmailSetsOnlyAPasswordAndGetsADerivedUsername() throws Exception {
+        identity.existingUser("mykhailo.krentsin.dispatcher", "someone-else", true);
+        String token = transaction.execute(status ->
+                withFakeIdentity.create(teacher, "mykhailo.krentsin+dispatcher@vtc.vn.ua", "admin")).token();
+
+        String email = transaction.execute(status -> withFakeIdentity.inspect(token).email());
+        assertThat(email).isEqualTo("mykhailo.krentsin+dispatcher@vtc.vn.ua");
+        String username = transaction.execute(status ->
+                withFakeIdentity.accept(token, null, "secret-password")).username();
+
+        assertThat(username).isEqualTo("mykhailo.krentsin.dispatcher-2");
+        UUID account = teacherRepository.findById(teacher).orElseThrow().getAccountId();
+        assertThat(identity.user(account)).hasValueSatisfying(user -> {
+            assertThat(user.username()).isEqualTo("mykhailo.krentsin.dispatcher-2");
+            assertThat(user.email()).isEqualTo("mykhailo.krentsin+dispatcher@vtc.vn.ua");
+            assertThat(user.password()).isEqualTo("secret-password");
+        });
+        mvc.perform(get("/api/public/invites/{token}", token))
+                .andExpect(jsonPath("$.status").value("USED"))
+                .andExpect(jsonPath("$.email").doesNotExist());
+    }
+
+    @Test
+    void withoutAnEmailTheUsernameIsRequiredAndAnExplicitOneIsStillChecked() throws Exception {
+        String token = createInvite();
+        mvc.perform(get("/api/public/invites/{token}", token))
+                .andExpect(jsonPath("$.valid").value(true))
+                .andExpect(jsonPath("$.email").doesNotExist());
+
+        for (String body : new String[] {"{\"password\":\"secret-password\"}",
+                "{\"username\":\"  \",\"password\":\"secret-password\"}"}) {
+            mvc.perform(post("/api/public/invites/{token}/accept", token)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("username"))
+                    .andExpect(jsonPath("$.errors[0].message").value("Вкажіть ім'я користувача."));
+        }
+        mvc.perform(post("/api/public/invites/{token}/accept", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"1krentsin\",\"password\":\"secret-password\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("username"));
+        mvc.perform(get("/api/public/invites/{token}", token)).andExpect(jsonPath("$.status").value("ACTIVE"));
+    }
+
+    @Test
     void onlyAdminsCreateInvites() throws Exception {
         mvc.perform(post("/api/admin/invites").with(TestJwts.teacher())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"teacherId\":\"%s\"}".formatted(teacher)))

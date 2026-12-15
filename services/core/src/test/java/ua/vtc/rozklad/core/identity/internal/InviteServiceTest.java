@@ -479,6 +479,147 @@ class InviteServiceTest {
                 .isInstanceOf(FieldValidationException.class);
     }
 
+    @Test
+    void anAccountWithAnEmailGetsAUsernameDerivedFromItWhenNoneIsGiven() {
+        UUID account = auth.grantedByEmail("mykhailo.krentsin+dispatcher@vtc.vn.ua", Set.of(Roles.TEACHER));
+        teacher.setAccountId(account);
+        String token = activeInvite();
+
+        assertThat(service.inspect(token).email()).isEqualTo("mykhailo.krentsin+dispatcher@vtc.vn.ua");
+        assertThat(service.accept(token, null, "secret-password").username())
+                .isEqualTo("mykhailo.krentsin.dispatcher");
+
+        assertThat(auth.user(account)).hasValueSatisfying(user -> {
+            assertThat(user.username()).isEqualTo("mykhailo.krentsin.dispatcher");
+            assertThat(user.password()).isEqualTo("secret-password");
+            assertThat(user.enabled()).isTrue();
+        });
+        assertThat(stored(token).status(NOW)).isEqualTo(InviteStatus.USED);
+    }
+
+    @Test
+    void aDerivedUsernameThatIsTakenGetsTheNextFreeSuffix() {
+        auth.existingUser("krentsin", "other", true);
+        auth.existingUser("krentsin-2", "other", true);
+        UUID account = auth.grantedByEmail("Krentsin@college.example", Set.of(Roles.TEACHER));
+        teacher.setAccountId(account);
+        String token = activeInvite();
+
+        assertThat(service.accept(token, "  ", "secret-password").username()).isEqualTo("krentsin-3");
+        assertThat(auth.user(account).orElseThrow().username()).isEqualTo("krentsin-3");
+    }
+
+    @Test
+    void anAccountThatHasAUsernameKeepsItWhenNoneIsGiven() {
+        UUID account = auth.existingUser("krentsin", "forgotten", false);
+        auth.setEmail(account, "krentsin@college.example");
+        teacher.setAccountId(account);
+        String token = activeInvite();
+
+        assertThat(service.accept(token, null, "new-password").username()).isEqualTo("krentsin");
+        assertThat(auth.user(account).orElseThrow().password()).isEqualTo("new-password");
+        assertThat(auth.count()).isEqualTo(1);
+    }
+
+    @Test
+    void withoutAnEmailTheUsernameIsStillRequired() {
+        String token = activeInvite();
+        assertThatThrownBy(() -> service.accept(token, null, "secret-password"))
+                .isInstanceOfSatisfying(FieldValidationException.class, error -> assertThat(error.getErrors())
+                        .singleElement().satisfies(field -> assertThat(field.toString()).contains("username")));
+        assertThat(service.inspect(token).email()).isNull();
+
+        // обліковий запис із логіном, але без e-mail: логін людина вводить сама, як і досі (і не дізнається його)
+        UUID account = auth.existingUser("krentsin", "forgotten", false);
+        teacher.setAccountId(account);
+        assertThatThrownBy(() -> service.accept(token, "", "secret-password"))
+                .isInstanceOf(FieldValidationException.class)
+                .hasMessageNotContaining("krentsin");
+        assertThat(auth.user(account).orElseThrow().password()).isEqualTo("forgotten");
+        assertThat(stored(token).status(NOW)).isEqualTo(InviteStatus.ACTIVE);
+        assertThat(auth.count()).isEqualTo(1);
+    }
+
+    @Test
+    void anExplicitUsernameStillWinsOverTheEmail() {
+        UUID account = auth.grantedByEmail("mykhailo.krentsin@vtc.vn.ua", Set.of(Roles.TEACHER));
+        teacher.setAccountId(account);
+        String token = activeInvite();
+
+        assertThat(service.accept(token, "Krentsin.M", "secret-password").username()).isEqualTo("krentsin.m");
+        assertThat(auth.user(account).orElseThrow().username()).isEqualTo("krentsin.m");
+    }
+
+    @Test
+    void anInviteDoesNotTellTheAddressOfAnAccountItCannotSetUp() {
+        UUID inUse = auth.grantedByEmail("krentsin@college.example", Set.of(Roles.TEACHER));
+        auth.linkGoogle(inUse);
+        teacher.setAccountId(inUse);
+        String token = activeInvite();
+        assertThat(service.inspect(token).email()).isNull();
+
+        UUID office = auth.grantedByEmail("zavuch@college.example", Set.of(Roles.ADMIN, Roles.TEACHER));
+        teacher.setAccountId(office);
+        assertThat(service.inspect(token).email()).isNull();
+
+        UUID granted = auth.grantedByEmail("new@college.example", Set.of(Roles.TEACHER));
+        teacher.setAccountId(granted);
+        stored(token).markUsed(NOW.minusSeconds(60));
+        assertThat(service.inspect(token).email()).isNull();
+    }
+
+    @Test
+    void anInvitePageStillOpensWhenTheSignInServiceIsDown() {
+        teacher.setAccountId(auth.grantedByEmail("krentsin@college.example", Set.of(Roles.TEACHER)));
+        String token = activeInvite();
+        auth.goDown();
+
+        assertThat(service.inspect(token)).satisfies(info -> {
+            assertThat(info.valid()).isTrue();
+            assertThat(info.email()).isNull();
+        });
+    }
+
+    @Test
+    void aPasswordLinkOfAnAccountWithAnEmailAsksNoUsername() {
+        UUID withUsername = auth.existingUser("zavuch", "old-password", true);
+        auth.setEmail(withUsername, "zavuch@college.example");
+        String first = passwordLink(withUsername);
+        assertThat(service.inspect(first)).satisfies(info -> {
+            assertThat(info.username()).isEqualTo("zavuch");
+            assertThat(info.email()).isEqualTo("zavuch@college.example");
+        });
+        assertThat(service.accept(first, null, "new-password").username()).isEqualTo("zavuch");
+        assertThat(auth.user(withUsername).orElseThrow().password()).isEqualTo("new-password");
+        assertThat(service.inspect(first).email()).as("a used link tells no address").isNull();
+
+        auth.existingUser("boss", "other", true);
+        UUID emailOnly = auth.grantedByEmail("Boss+Office@vtc.vn.ua", Set.of(Roles.ADMIN));
+        String second = passwordLink(emailOnly);
+        assertThat(service.accept(second, "", "new-password").username()).isEqualTo("boss.office");
+        assertThat(auth.user(emailOnly).orElseThrow().username()).isEqualTo("boss.office");
+    }
+
+    @Test
+    void aPasswordLinkWithoutAnEmailStillNeedsTheUsername() {
+        UUID account = auth.existingUser("zavuch", "old-password", true);
+        String token = passwordLink(account);
+
+        assertThatThrownBy(() -> service.accept(token, null, "new-password"))
+                .isInstanceOf(FieldValidationException.class);
+        assertThatThrownBy(() -> service.accept(token, "someone", "new-password"))
+                .isInstanceOf(ConflictException.class);
+        assertThat(service.accept(token, "zavuch", "new-password").username()).isEqualTo("zavuch");
+    }
+
+    private String passwordLink(UUID accountId) {
+        String token = InviteTokens.newToken();
+        Invite link = Invite.forAccount(accountId, InviteTokens.hash(token), NOW.plus(Duration.ofHours(24)), "admin");
+        given(invites.lockByTokenHash(InviteTokens.hash(token))).willReturn(Optional.of(link));
+        given(invites.findByTokenHash(InviteTokens.hash(token))).willReturn(Optional.of(link));
+        return token;
+    }
+
     private void assertGone(String token, InviteStatus status) {
         assertThatThrownBy(() -> service.accept(token, "krentsin", "secret-password"))
                 .isInstanceOfSatisfying(ErrorResponseException.class, error -> {

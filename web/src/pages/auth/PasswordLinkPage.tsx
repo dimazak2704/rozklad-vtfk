@@ -6,7 +6,8 @@ import { Link, useParams } from 'react-router';
 import { isApiError } from '@/api/errors';
 import { useAcceptInvite, useInvite } from '@/api/public';
 import { paths } from '@/app/routes';
-import { inviteSchema, type InviteFormValues } from '@/components/public/invite/invite-schema';
+import { SignInByEmail } from '@/components/public/invite/InviteForm';
+import { inviteSchema, passwordOnlySchema, type InviteFormValues } from '@/components/public/invite/invite-schema';
 import { PasswordChecklist } from '@/components/public/invite/PasswordChecklist';
 import { Button, ErrorState, Field, IconButton, Input, LoadingRegion, PageHeader, Skeleton, buttonClass } from '@/components/ui';
 import { formatInstant } from '@/lib/date';
@@ -32,13 +33,14 @@ function LoginLink({ primary = false }: { primary?: boolean }) {
 }
 
 /**
- * Пароль за одноразовим посиланням з «Доступів» (DESIGN §4.6): наявний логін показано без змін, а людина з
- * доступом лише за e-mail вибирає собі логін тут. Посилання діє один раз; новіше скасовує старе.
+ * Пароль за одноразовим посиланням з «Доступів» (DESIGN §4.6): людина з e-mail задає лише пароль і входить за
+ * адресою; без e-mail наявний логін показано без змін, а нового логіна людина вибирає тут. Посилання діє один
+ * раз; новіше скасовує старе.
  */
 export default function PasswordLinkPage() {
   const { token = '' } = useParams();
   const link = useInvite(token);
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<{ username: string; email: string | null } | null>(null);
   const [gone, setGone] = useState<string | null>(null);
 
   if (done) {
@@ -46,9 +48,15 @@ export default function PasswordLinkPage() {
       <Frame>
         <p className="flex items-start gap-2.5 text-body text-primary" role="status">
           <CircleCheck aria-hidden="true" className="mt-1 size-5 shrink-0 text-add" />
-          <span>
-            Пароль збережено. Ваш логін — <span className="font-semibold">{done}</span>.
-          </span>
+          {done.email ? (
+            <span>
+              Пароль збережено. Входьте за e-mail <span className="font-semibold break-all">{done.email}</span>.
+            </span>
+          ) : (
+            <span>
+              Пароль збережено. Ваш логін — <span className="font-semibold">{done.username}</span>.
+            </span>
+          )}
         </p>
         <LoginLink primary />
       </Frame>
@@ -114,7 +122,13 @@ export default function PasswordLinkPage() {
           Посилання діє до <span className="figures">{formatInstant(info.expiresAt)}</span>.
         </span>
       </p>
-      <PasswordForm token={token} username={info.username ?? null} onDone={setDone} onGone={setGone} />
+      <PasswordForm
+        token={token}
+        username={info.username ?? null}
+        email={info.email ?? null}
+        onDone={(username) => setDone({ username, email: info.email ?? null })}
+        onGone={setGone}
+      />
     </Frame>
   );
 }
@@ -123,16 +137,19 @@ interface PasswordFormProps {
   token: string;
   /** Наявний логін облікового запису; null — людина вибирає його тут. */
   username: string | null;
+  /** E-mail облікового запису: тоді логін не показуємо й не надсилаємо. */
+  email: string | null;
   onDone: (username: string) => void;
   onGone: (message: string) => void;
 }
 
-function PasswordForm({ token, username, onDone, onGone }: PasswordFormProps) {
+function PasswordForm({ token, username, email, onDone, onGone }: PasswordFormProps) {
   const rulesId = useId();
   const accept = useAcceptInvite(token);
   const [showPassword, setShowPassword] = useState(false);
+  const fields = email ? FIELDS.filter((field) => field !== 'username') : FIELDS;
   const form = useForm<InviteFormValues>({
-    resolver: zodResolver(inviteSchema),
+    resolver: email ? zodResolver(passwordOnlySchema) : zodResolver(inviteSchema),
     defaultValues: { username: username ?? '', password: '', confirm: '' },
     mode: 'onTouched',
   });
@@ -141,7 +158,9 @@ function PasswordForm({ token, username, onDone, onGone }: PasswordFormProps) {
 
   const submit = form.handleSubmit(async (values) => {
     try {
-      const result = await accept.mutateAsync({ username: values.username, password: values.password });
+      const result = await accept.mutateAsync(
+        email ? { password: values.password } : { username: values.username, password: values.password },
+      );
       onDone(result.username);
     } catch (error) {
       if (!isApiError(error)) {
@@ -154,13 +173,13 @@ function PasswordForm({ token, username, onDone, onGone }: PasswordFormProps) {
       }
       const fieldErrors = error.fieldErrors();
       let mapped = false;
-      for (const field of FIELDS) {
+      for (const field of fields) {
         if (fieldErrors[field]) {
           form.setError(field, { message: fieldErrors[field] }, { shouldFocus: !mapped });
           mapped = true;
         }
       }
-      if (error.status === 409 && !mapped && !username) {
+      if (error.status === 409 && !mapped && !username && !email) {
         form.setError('username', { message: error.message }, { shouldFocus: true });
         mapped = true;
       }
@@ -170,7 +189,9 @@ function PasswordForm({ token, username, onDone, onGone }: PasswordFormProps) {
 
   return (
     <form noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
-      {username ? (
+      {email ? (
+        <SignInByEmail email={email} />
+      ) : username ? (
         <Field label="Логін">
           <Input value={username} readOnly autoComplete="username" />
         </Field>
