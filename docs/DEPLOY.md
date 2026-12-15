@@ -791,7 +791,8 @@ and `caddy_data` (certificates, re-issued automatically) can be lost without har
   rolled out, so their security fixes reach the server; `--fresh` makes the server pull them although
   the commit tag is the same. The services restart once (a minute or two at night). GitHub pauses
   scheduled runs after 60 days without commits; Actions → Deploy shows it.
-- **Dependabot** (`.github/dependabot.yml`) opens weekly pull requests for Maven, npm, the base images
+- **Dependabot** (`.github/dependabot.yml`; version updates paused with `open-pull-requests-limit: 0` until the
+  defence, security updates still on) opens weekly pull requests for Maven, npm, the base images
   of the Dockerfiles, the images of the compose files and the actions. Third-party actions are pinned
   to a commit SHA (Dependabot updates the SHA), because the image job can push packages. PostgreSQL
   majors are ignored (a new major cannot read the data volume).
