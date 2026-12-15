@@ -4,7 +4,8 @@
 #
 # Runs on pull requests (feature branches are tested through their PR, once per push) and on pushes to
 # develop. For main the Deploy workflow calls this one (workflow_call) and rolls out only when it passes,
-# so main is tested exactly once.
+# unless a push to develop with the same tree (the same files) already passed here: then Deploy does not
+# run it again (its job "verified").
 name: CI
 
 on:
@@ -162,9 +163,9 @@ jobs:
         run: bash infra/deploy/tests/run.sh
 
   # One SonarCloud project for Java and TypeScript (sonar-project.properties). Pull requests get a PR
-  # analysis, pushes a branch analysis (develop; main through the Deploy workflow). The job waits for
-  # the quality gate and fails when it is red; only main requires it. Without SONAR_TOKEN (pull requests
-  # from forks, Dependabot) it is skipped, not failed.
+  # analysis, pushes a branch analysis (develop; main through the Deploy workflow when it runs CI). The
+  # job waits for the quality gate and fails when it is red; only main requires it. Without SONAR_TOKEN
+  # (pull requests from forks, Dependabot) it is skipped, not failed.
   sonar:
     name: SonarCloud
     needs: [backend, web]
