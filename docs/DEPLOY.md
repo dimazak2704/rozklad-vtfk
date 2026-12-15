@@ -784,6 +784,26 @@ and `caddy_data` (certificates, re-issued automatically) can be lost without har
   `ghcr.io/<owner>/rozklad/<service>:<commit-sha>` and `:latest`, then connects to the server over
   SSH and runs `infra/deploy/scripts/ci-entry.sh`, which runs `deploy.sh --pull-images --fresh` with
   that tag. A manual run on any branch other than `main` runs CI only.
+- **CI is not repeated for code that already passed it.** On a push to `main` the first job,
+  "Already tested on develop" (`verified`), takes the tree of the pushed commit (the exact contents of
+  every file) and looks through the last 30 successful CI runs of pushes to `develop`. If the head
+  commit of one of them has the same tree, is contained in the pushed commit (so an old run of a tree
+  that came back after a revert does not count) and every job of that run succeeded (none skipped, so the
+  SonarCloud quality gate passed too), CI is skipped and Deploy goes straight to the jars and images;
+  the run shows a notice with a link to the CI run it relied on. Merging `develop` into `main` creates a
+  new commit with the same tree whenever `main` has nothing of its own, so this is the usual case, and a
+  deploy takes minutes instead of a quarter of an hour. Otherwise CI runs here as before.
+  Only push runs on `develop` count: pull request runs test a merge ref that their `head_sha` does not
+  name, and a push to `develop` needs write access just like `main`. Any API error counts as "not
+  tested" and CI runs. A manual run of Deploy, the weekly rebuild included, always runs the whole CI,
+  so Actions → Deploy → Run workflow is also the way to force it. The jars, image and deploy jobs run
+  only when CI succeeded, or was skipped because `verified` succeeded with `ok=true`; a failed or
+  cancelled CI blocks the deploy; if `verified` itself fails, CI runs as usual. When CI is skipped, SonarCloud analyses
+  `develop` but not `main` for that push.
+  All seven images are still built on every deploy: the server pulls every service at the new commit
+  tag, and a Java jar depends on `libs/` and the parent POM, not only on its service directory, so
+  building only the changed images would need retagging and a dependency map; the layer cache keeps
+  unchanged images fast anyway.
 - **Weekly rebuild.** Every Monday at 02:23 UTC Deploy runs for the current `main` without a push.
   GitHub starts a schedule on the default branch (`develop`), which is never deployed, so that run
   only starts Deploy on `main` (job "Start the weekly rebuild on main", `gh workflow run` with the
