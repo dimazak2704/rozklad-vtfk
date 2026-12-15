@@ -293,6 +293,8 @@ services:
       TELEGRAM_OWNER_CHAT_ID: ${TELEGRAM_OWNER_CHAT_ID:-}
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-scheduler_vtfk_bot}
       TELEGRAM_MODE: ${TELEGRAM_MODE:-POLLING}
+      # BOUND_ONLY: the bot answers only bound chats; OPEN: anyone can look up public timetables
+      TELEGRAM_ACCESS: ${TELEGRAM_ACCESS:-BOUND_ONLY}
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
       # WEBHOOK mode registers this URL with Telegram (Caddy routes /api/* through the gateway)
       TELEGRAM_WEBHOOK_URL: ${TELEGRAM_WEBHOOK_URL:-https://${DOMAIN:?}/api/notify/telegram/webhook}
