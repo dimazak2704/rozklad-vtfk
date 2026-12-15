@@ -61,6 +61,30 @@ class AdminSettingsControllerTest {
                 .andExpect(jsonPath("$.fridayMaxPairs").value(3));
     }
 
+    /** Settings are the system area: a dispatcher sees them read-only, so he cannot change how the office works. */
+    @Test
+    void dispatcherReadsSettingsButCannotChangeThem() throws Exception {
+        given(settings.current()).willReturn(SystemSettings.DEFAULTS);
+        given(settings.version()).willReturn(3L);
+
+        mockMvc.perform(get("/api/admin/settings").with(TestJwts.dispatcher()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(3))
+                .andExpect(jsonPath("$.approvalMode").value("NOTIFY"));
+        mockMvc.perform(put("/api/admin/settings").with(TestJwts.dispatcher())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(withHistoryDays("7")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.type").value("urn:rozklad:problem:forbidden"));
+        verify(settings, never()).update(any(), anyLong(), any());
+    }
+
+    @Test
+    void teacherCannotReadSettings() throws Exception {
+        mockMvc.perform(get("/api/admin/settings").with(TestJwts.teacher()))
+                .andExpect(status().isForbidden());
+    }
+
     @Test
     void putSavesWithTheAdminAsActor() throws Exception {
         given(settings.current()).willReturn(SystemSettings.DEFAULTS);

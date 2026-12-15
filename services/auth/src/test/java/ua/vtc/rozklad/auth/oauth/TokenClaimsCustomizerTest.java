@@ -74,6 +74,19 @@ class TokenClaimsCustomizerTest {
     }
 
     @Test
+    void aDispatcherTokenCarriesTheDispatcherRole() {
+        when(accounts.findById(ID)).thenReturn(Optional.of(new Account(ID, "dispatcher", "dispatcher@vtc.vn.ua",
+                "Диспетчерська", "{bcrypt}x", true, null, false, Set.of("DISPATCHER", "TEACHER"), null)));
+        JwtEncodingContext context = context("rozklad-web", AuthorizationGrantType.AUTHORIZATION_CODE,
+                OAuth2TokenType.ACCESS_TOKEN, ID.toString());
+
+        customizer.customize(context);
+
+        assertThat(context.getClaims().build().<List<String>>getClaim("roles"))
+                .containsExactly("DISPATCHER", "TEACHER");
+    }
+
+    @Test
     void serviceTokensKeepTheServiceAccountActorNameAndGetClientRoles() {
         JwtEncodingContext context = context("rozklad-notification", AuthorizationGrantType.CLIENT_CREDENTIALS,
                 OAuth2TokenType.ACCESS_TOKEN, "rozklad-notification");

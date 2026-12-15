@@ -43,6 +43,7 @@ import ua.vtc.rozklad.core.order.internal.draft.OrderDrafts;
 import ua.vtc.rozklad.core.order.internal.publish.OrderPublication;
 import ua.vtc.rozklad.core.order.internal.view.OrderDto;
 import ua.vtc.rozklad.core.shared.domain.ReasonCode;
+import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
 import ua.vtc.rozklad.core.shared.error.ConflictDto;
 import ua.vtc.rozklad.core.shared.error.ConflictException;
 import ua.vtc.rozklad.core.shared.error.ConflictKind;
@@ -66,7 +67,7 @@ import ua.vtc.rozklad.core.timetable.LessonStatus;
 /**
  * The real order №35 of 19.10.2026 (DOMAIN §11) rebuilt from changes: the draft with the exact
  * college texts, publication with the 35th number of the semester, the lessons it applies, the
- * events it sends, an amendment, a stale draft and a conflict found at publication.
+ * events it sends, a correction under the same number, a stale draft and a conflict found at publication.
  */
 @CoreIntegrationTest
 class OrderPublicationIT {
@@ -101,6 +102,9 @@ class OrderPublicationIT {
 
     @Autowired
     private OrderDocumentRepository orders;
+
+    @Autowired
+    private OrderRevisionRepository revisions;
 
     @Autowired
     private TransactionTemplate transaction;
@@ -363,71 +367,193 @@ class OrderPublicationIT {
         assertThat(stats).doesNotContainKey(yemelianenko.getId());
     }
 
+    /**
+     * A change confirmed after №35 was published corrects №35 itself (DOMAIN §8, the college re-issues the order
+     * under its number): the correction draft shows every row of the order plus the new one, publishing it keeps
+     * the number, the earlier version is kept, and the event names only the new row and its group and teachers.
+     */
     @Test
-    void changeConfirmedAfterPublicationGoesIntoAnAmendment() {
+    void changeConfirmedAfterPublicationCorrectsTheOrderUnderItsNumber() {
+        EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ORDER_PUBLISHED);
         createOrder35Changes();
         OrderDto main = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
         changeCommands.create(new CreateChangeRequest(ChangeKind.ROOM_CHANGE, MONDAY, 3, null, ki41.getId(), null,
                 ki41Ndks.getId(), null, null, room12.getId(), null, ReasonCode.OTHER, null, null), "admin");
 
-        OrderDto amendment = drafts.draftFor(MONDAY);
+        OrderDto correction = drafts.draftFor(MONDAY);
 
-        assertThat(amendment.kind()).isEqualTo(OrderKind.AMENDMENT);
-        assertThat(amendment.parentId()).isEqualTo(main.id());
-        assertThat(amendment.title()).isEqualTo("ДОПОВНЕННЯ до розпорядження №35");
-        assertThat(amendment.items()).isEmpty();
-        assertThat(amendment.notes()).isEmpty();
-        assertThat(amendment.roomChanges()).extracting(OrderPublicationIT::printed)
+        assertThat(correction.kind()).isEqualTo(OrderKind.CORRECTION);
+        assertThat(correction.status()).isEqualTo(OrderStatus.DRAFT);
+        assertThat(correction.parentId()).isEqualTo(main.id());
+        assertThat(correction.number()).isNull();
+        assertThat(correction.title()).isEqualTo("РОЗПОРЯДЖЕННЯ №35");
+        assertThat(correction.items()).extracting(OrderPublicationIT::printed)
+                .as("the rows of №35 stay as printed").containsExactlyElementsOf(main.items().stream()
+                        .map(OrderPublicationIT::printed).toList());
+        assertThat(correction.notes()).isEqualTo(main.notes());
+        assertThat(correction.roomChanges()).extracting(OrderPublicationIT::printed)
                 .containsExactly("4КІ1 | 3 | ROOM_CHANGE |  |  |  |  |  | 12");
+        assertThat(drafts.draftFor(MONDAY).id()).as("refresh keeps the same correction").isEqualTo(correction.id());
 
-        OrderDto published = publication.publish(amendment.id(), "admin");
+        OrderDto published = publication.publish(correction.id(), "dispatcher");
 
-        assertThat(published.number()).isEqualTo(36);
-        assertThat(published.title()).isEqualTo("ДОПОВНЕННЯ до розпорядження №35");
-        assertThat(drafts.draftFor(MONDAY).id()).as("nothing new: the latest published document")
-                .isEqualTo(published.id());
-        // the order prints only group, pair and room; the site also names the lesson and its old room
-        visitorsLookOn(MONDAY);
-        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
-                .expectStatus().isOk()
-                .expectBody()
-                .jsonPath("$.groups[?(@.group.code == '4КІ1')].items[?(@.rowType == 'ROOM_CHANGE')].from.discipline")
-                .isEqualTo(List.of("НДКС"))
-                .jsonPath("$.groups[?(@.group.code == '4КІ1')].items[?(@.rowType == 'ROOM_CHANGE')].from.teacher")
-                .isEqualTo(List.of("Непийвода"))
-                .jsonPath("$.groups[?(@.group.code == '4КІ1')].items[?(@.rowType == 'ROOM_CHANGE')].previousRoom")
-                .isEqualTo(List.of("6"))
-                .jsonPath("$.groups[?(@.group.code == '4КІ1')].items[?(@.rowType == 'ROOM_CHANGE')].room")
-                .isEqualTo(List.of("12"));
+        assertThat(published.id()).isEqualTo(main.id());
+        assertThat(published.kind()).isEqualTo(OrderKind.ORDER);
+        assertThat(published.number()).isEqualTo(35);
+        assertThat(published.title()).isEqualTo("РОЗПОРЯДЖЕННЯ №35");
+        assertThat(published.revision()).isEqualTo(2);
+        assertThat(published.publishedAt()).isEqualTo(main.publishedAt());
+        assertThat(published.publishedBy()).isEqualTo("admin");
+        assertThat(published.correctedBy()).isEqualTo("dispatcher");
+        assertThat(published.correctedAt()).isAfterOrEqualTo(main.publishedAt());
+        assertThat(published.items()).hasSize(8);
+        assertThat(published.roomChanges()).extracting(OrderPublicationIT::printed)
+                .containsExactly("4КІ1 | 3 | ROOM_CHANGE |  |  |  |  |  | 12");
+        assertThat(orders.findById(correction.id())).as("the draft went into the order").isEmpty();
+        assertThat(orders.findBySemesterIdAndNumber(semester.getId(), 36)).as("no number of its own").isEmpty();
+        assertThat(revisions.findAllByOrderIdOrderByRevisionDesc(main.id())).singleElement().satisfies(earlier -> {
+            assertThat(earlier.getRevision()).isEqualTo(1);
+            assertThat(earlier.getItems()).hasSize(8);
+            assertThat(earlier.getRoomChanges()).isEmpty();
+            assertThat(earlier.getNotes()).isEqualTo(main.notes());
+            assertThat(earlier.getPublishedBy()).isEqualTo("admin");
+            assertThat(earlier.getReplacedBy()).isEqualTo("dispatcher");
+        });
+        assertThat(probe.await(OrderPublished.class, event -> event.order().id().equals(main.id())
+                && event.order().corrected(), 1, WAIT)).singleElement().satisfies(event -> {
+                    OrderPayload payload = event.order();
+                    assertThat(payload.number()).isEqualTo(35);
+                    assertThat(payload.revision()).isEqualTo(2);
+                    assertThat(payload.items()).hasSize(8);
+                    assertThat(payload.roomChanges()).hasSize(1);
+                    assertThat(payload.correction().added()).singleElement().satisfies(row -> {
+                        assertThat(row.groupCode()).isEqualTo("4КІ1");
+                        assertThat(row.id()).isEqualTo(published.roomChanges().getFirst().id());
+                    });
+                    assertThat(payload.correction().removed()).isEmpty();
+                    assertThat(payload.affectedGroups()).extracting(OrderPayload.AffectedGroup::code)
+                            .containsExactly("4КІ1");
+                    assertThat(payload.affectedTeachers()).extracting(OrderPayload.AffectedTeacher::name)
+                            .containsExactly("Непийвода М.В.");
+                });
+        assertThat(drafts.draftFor(MONDAY).id()).as("nothing new: the corrected order").isEqualTo(main.id());
         assertThat(lessons.findAllByGroupIdAndDateBetweenOrderByDateAscPairNumberAsc(ki41.getId(), MONDAY, MONDAY))
                 .filteredOn(lesson -> lesson.isScheduled() && lesson.getPairNumber() == 3)
                 .singleElement().satisfies(lesson -> {
                     assertThat(lesson.getRoomId()).isEqualTo(room12.getId());
                     assertThat(lesson.getTeacherId()).isEqualTo(nepyivoda.getId());
                 });
+        // the site shows the corrected order: the order prints only group, pair and room, the site also names
+        // the lesson and its old room
+        visitorsLookOn(MONDAY);
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.order.number").isEqualTo(35)
+                .jsonPath("$.order.correctedAt").isNotEmpty()
+                .jsonPath("$.amendments.length()").isEqualTo(0)
+                .jsonPath("$.groups[?(@.group.code == '4КІ1')].items[?(@.rowType == 'ROOM_CHANGE')].from.discipline")
+                .isEqualTo(List.of("НДКС"))
+                .jsonPath("$.groups[?(@.group.code == '4КІ1')].items[?(@.rowType == 'ROOM_CHANGE')].previousRoom")
+                .isEqualTo(List.of("6"))
+                .jsonPath("$.groups[?(@.group.code == '4КІ1')].items[?(@.rowType == 'ROOM_CHANGE')].orderNumber")
+                .isEqualTo(List.of(35));
     }
 
     /**
      * The change confirmed after publication was cancelled again: with nothing new the draft
-     * endpoint gives the published order back and the empty amendment draft is dropped (it could
-     * not be published anyway: AMENDMENT_EMPTY).
+     * endpoint gives the published order back and the empty correction draft is dropped.
      */
     @Test
-    void amendmentWithoutNewChangesGivesWayToThePublishedOrder() {
+    void correctionWithoutNewChangesGivesWayToThePublishedOrder() {
         createOrder35Changes();
         OrderDto main = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
         ChangeDto roomChange = changeCommands.create(new CreateChangeRequest(ChangeKind.ROOM_CHANGE, MONDAY, 3, null,
                 ki41.getId(), null, ki41Ndks.getId(), null, null, room12.getId(), null, ReasonCode.OTHER, null, null),
                 "admin");
-        OrderDto amendment = drafts.draftFor(MONDAY);
-        assertThat(amendment.kind()).isEqualTo(OrderKind.AMENDMENT);
+        OrderDto correction = drafts.draftFor(MONDAY);
+        assertThat(correction.kind()).isEqualTo(OrderKind.CORRECTION);
 
         changeCommands.cancel(roomChange.id(), "admin");
         OrderDto draft = drafts.draftFor(MONDAY);
 
         assertThat(draft.id()).isEqualTo(main.id());
         assertThat(draft.status()).isEqualTo(OrderStatus.PUBLISHED);
-        assertThat(orders.findById(amendment.id())).isEmpty();
+        assertThat(draft.revision()).isEqualTo(1);
+        assertThat(orders.findById(correction.id())).isEmpty();
+    }
+
+    /**
+     * Notes are printed too: the dispatcher may correct them in a correction draft. Notes as they were are no
+     * correction (422), new notes are published under the same number.
+     */
+    @Test
+    void notesOfACorrectionAreKeptAndNothingChangedIsNotPublished() {
+        createOrder35Changes();
+        OrderDto main = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        ChangeDto roomChange = changeCommands.create(new CreateChangeRequest(ChangeKind.ROOM_CHANGE, MONDAY, 3, null,
+                ki41.getId(), null, ki41Ndks.getId(), null, null, room12.getId(), null, ReasonCode.OTHER, null, null),
+                "admin");
+        OrderDto correction = drafts.draftFor(MONDAY);
+        correction = drafts.editNotes(correction.id(), main.notes(), correction.version());
+        changeCommands.cancel(roomChange.id(), "admin");
+
+        OrderDto kept = drafts.draftFor(MONDAY);
+        assertThat(kept.id()).as("an edited correction stays").isEqualTo(correction.id());
+        assertThatThrownBy(() -> publication.publish(kept.id(), "admin"))
+                .isInstanceOfSatisfying(BusinessRuleException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("CORRECTION_EMPTY"));
+
+        drafts.editNotes(kept.id(), List.of("Групи 4КІ з 01.09.26р. по 30.10.26 навчаються – дистанційно."),
+                orders.findById(kept.id()).orElseThrow().getVersion());
+        OrderDto published = publication.publish(kept.id(), "admin");
+
+        assertThat(published.number()).isEqualTo(35);
+        assertThat(published.revision()).isEqualTo(2);
+        assertThat(published.notes()).containsExactly("Групи 4КІ з 01.09.26р. по 30.10.26 навчаються – дистанційно.");
+        assertThat(published.items()).hasSize(8);
+    }
+
+    /** A change confirmed after the correction draft was built makes it stale (409), as for a first publication. */
+    @Test
+    void staleCorrectionIsNotPublished() {
+        replaceTeacher(ki12English, prokopchuk);
+        OrderDto main = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        replaceTeacher(m1English, prokopchuk);
+        OrderDto correction = drafts.draftFor(MONDAY);
+        ChangeDto late = cancel(f3English);
+
+        assertThatThrownBy(() -> publication.publish(correction.id(), "admin"))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Чернетка застаріла");
+        assertThat(changes.findById(late.id()).orElseThrow().getStatus()).isEqualTo(ChangeStatus.CONFIRMED);
+        assertThat(orders.findById(main.id()).orElseThrow().getRevision()).isEqualTo(1);
+
+        OrderDto published = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        assertThat(published.id()).isEqualTo(main.id());
+        assertThat(published.items()).hasSize(3);
+    }
+
+    /**
+     * A paper order imported as text has no changes behind its rows and the system never re-issues it: after it
+     * new changes still go into an amendment with its own number.
+     */
+    @Test
+    void afterAnImportedPaperOrderNewChangesGoIntoAnAmendment() {
+        transaction.executeWithoutResult(status -> {
+            OrderDocument paper = OrderDocument.mainOrder(semester.getId(), MONDAY, "РОЗПОРЯДЖЕННЯ №35");
+            paper.markPublished(35, clock.instant(), "admin");
+            paper.markImported();
+            entityManager.persist(paper);
+        });
+        replaceTeacher(ki12English, prokopchuk);
+
+        OrderDto amendment = drafts.draftFor(MONDAY);
+
+        assertThat(amendment.kind()).isEqualTo(OrderKind.AMENDMENT);
+        assertThat(amendment.title()).isEqualTo("ДОПОВНЕННЯ до розпорядження №35");
+        assertThat(amendment.items()).hasSize(1);
+        assertThat(publication.publish(amendment.id(), "admin").number()).isEqualTo(36);
     }
 
     /**
@@ -528,22 +654,29 @@ class OrderPublicationIT {
     }
 
     /**
-     * №35 gives 1КІ2's pair to Прокопчук, amendment №36 cancels that pair. The substitution stays
-     * APPLIED (history) but names the amendment that undid it, and the group sees the pair once,
-     * cancelled by the amendment (was: «У розпорядженні» in the cabinet and two CANCELLED rows).
+     * №35 gives 1КІ2's pair to Прокопчук, a correction of №35 cancels that pair (an applied change is final, the
+     * pair is taken back by a new change). The substitution stays APPLIED (history) and names the cancellation
+     * that undid it, both in №35, and the group sees the pair once, cancelled.
      */
     @Test
-    void amendmentCancellingASubstitutionIsNamedOnItAndTheGroupSeesOnePair() {
+    void correctionCancellingASubstitutionIsNamedOnItAndTheGroupSeesOnePair() {
         ChangeDto replacement = replaceTeacher(ki12English, prokopchuk);
-        publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        OrderDto main = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
         Lesson substituted = lessons.findAllByChangeIdIn(List.of(replacement.id())).getFirst();
+        assertThatThrownBy(() -> changeCommands.cancel(replacement.id(), "admin"))
+                .isInstanceOfSatisfying(BusinessRuleException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("CHANGE_ALREADY_APPLIED"));
         ChangeDto cancellation = cancel(substituted);
-        OrderDto amendment = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        OrderDto corrected = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
 
+        assertThat(corrected.id()).isEqualTo(main.id());
+        assertThat(corrected.items()).extracting(OrderPublicationIT::printed).containsExactly(
+                "1КІ2 | 2 | REPLACEMENT | Ін. мова | Крисак Л. | Відп. | Ін. мова | Прокопчук | 110",
+                "1КІ2 | 2 | CANCELLATION | Ін. мова | Прокопчук | Відп. | Пари не буде |  | ");
         ChangeDto after = changeViews.toDto(changes.findById(replacement.id()).orElseThrow());
         assertThat(after.status()).isEqualTo(ChangeStatus.APPLIED);
         assertThat(after.supersededBy())
-                .isEqualTo(new ChangeDto.Successor(cancellation.id(), ChangeKind.CANCEL, amendment.id()));
+                .isEqualTo(new ChangeDto.Successor(cancellation.id(), ChangeKind.CANCEL, main.id()));
         assertThat(changeViews.toDto(changes.findById(cancellation.id()).orElseThrow()).supersededBy()).isNull();
         visitorsLookOn(MONDAY);
         client.get().uri("/api/public/schedule/group/{id}?from={day}&to={day}", ki12.getId(), MONDAY, MONDAY)

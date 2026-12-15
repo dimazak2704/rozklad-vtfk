@@ -310,4 +310,39 @@ class EventJsonRoundTripTest {
         assertThat(mapper.readValue(mapper.writeValueAsString(objection), SubstitutionTeacherReplied.class)
                 .raisesObjection()).isTrue();
     }
+
+    /** {@code revision} and {@code correction} are additive: an order of the first schema reads as revision 1. */
+    @Test
+    void orderOfTheFirstSchemaIsNotACorrection() {
+        OrderPublished published = (OrderPublished) EventSamples.all().stream()
+                .filter(OrderPublished.class::isInstance).findFirst().orElseThrow();
+        ObjectNode json = (ObjectNode) mapper.readTree(mapper.writeValueAsString(published));
+        ObjectNode order = (ObjectNode) json.get("order");
+        order.remove("revision");
+        order.remove("correction");
+
+        OrderPublished old = mapper.readValue(json.toString(), OrderPublished.class);
+        assertThat(old.order().revision()).isNull();
+        assertThat(old.order().corrected()).isFalse();
+        assertThat(old.order().items()).isEqualTo(published.order().items());
+    }
+
+    /** A corrected order keeps its rows and carries the rows that differ from the previous version. */
+    @Test
+    void correctedOrderRoundTripsWithItsDifference() {
+        OrderPayload first = ((OrderPublished) EventSamples.all().stream()
+                .filter(OrderPublished.class::isInstance).findFirst().orElseThrow()).order();
+        OrderPayload.Item added = first.items().getFirst();
+        OrderPayload corrected = new OrderPayload(first.id(), first.number(), first.date(), first.kind(),
+                first.parentId(), first.status(), first.title(), first.weekdayLabel(), first.parityLabel(),
+                first.items(), first.roomChanges(), first.notes(), first.signatoryPosition(), first.signatoryName(),
+                first.semesterName(), first.affectedGroups(), first.affectedTeachers(), 2,
+                new OrderPayload.Correction(List.of(added), null));
+
+        OrderPayload read = mapper.readValue(mapper.writeValueAsString(corrected), OrderPayload.class);
+
+        assertThat(read).isEqualTo(corrected);
+        assertThat(read.corrected()).isTrue();
+        assertThat(read.correction().removed()).isEmpty();
+    }
 }

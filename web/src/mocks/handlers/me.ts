@@ -23,6 +23,7 @@ import { emitServerEvent } from '../events';
 import { bellSlots, buildSchedule, isStudyDay, scheduleRangeError, SEMESTERS } from '../fixtures';
 import { mockId } from '../ids';
 import { apiPath, badRequest, businessRule, notFound, problem, readJson, requiredParam } from '../kit';
+import { mockSessionRoles } from '../session-roles';
 import { createMockStore } from '../store';
 import { periods } from './calendar';
 import { publishedTemplateLessons } from './timetable';
@@ -221,7 +222,14 @@ async function reply(id: string, request: Request, decision: 'CONFIRM' | 'DECLIN
 }
 
 export const handlers = [
-  http.get(apiPath('/me'), () => HttpResponse.json(ME)),
+  // диспетчер з sessionStorage (e2e `rozklad.mockRoles=DISPATCHER`): без ролі викладача — обліковий запис без
+  // привʼязаного викладача, з нею — той самий krentsin. Решта сесій (ADMIN, TEACHER) отримують ME, як і раніше
+  http.get(apiPath('/me'), () => {
+    const roles = mockSessionRoles();
+    if (!roles?.includes('DISPATCHER')) return HttpResponse.json(ME);
+    const known = roles.filter((role): role is MeDto['roles'][number] => ['ADMIN', 'DISPATCHER', 'TEACHER'].includes(role));
+    return HttpResponse.json({ ...ME, roles: known, teacher: known.includes('TEACHER') ? ME.teacher : null } satisfies MeDto);
+  }),
 
   http.get(apiPath('/me/schedule'), ({ request }) => {
     const url = new URL(request.url);

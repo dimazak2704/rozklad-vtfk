@@ -25,6 +25,11 @@ import ua.vtc.rozklad.core.shared.domain.BaseEntity;
  * Розпорядження for a date (table {@code order_document}: {@code order} is reserved in SQL).
  * {@code number} is assigned on publication, sequential per semester; an AMENDMENT has a
  * {@code parentId}. Items are a denormalized text snapshot (the document of record).
+ *
+ * <p>A published main order is corrected under the same number (DOMAIN §8): its working copy is a DRAFT of kind
+ * CORRECTION ({@code parentId} = the order), and publishing it {@linkplain #applyCorrection replaces} the order's
+ * rows, notes and signature, adds one to {@code revision} and records who corrected it and when. The number,
+ * the date and the first publication stay.
  */
 @Entity
 @Table(name = "order_document")
@@ -81,6 +86,15 @@ public class OrderDocument extends BaseEntity {
     @Column(name = "imported", nullable = false)
     private boolean imported;
 
+    @Column(name = "revision", nullable = false)
+    private int revision = 1;
+
+    @Column(name = "corrected_at")
+    private Instant correctedAt;
+
+    @Column(name = "corrected_by", length = 100)
+    private String correctedBy;
+
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("section ASC, position ASC")
     private List<OrderItem> items = new ArrayList<>();
@@ -103,6 +117,20 @@ public class OrderDocument extends BaseEntity {
     public static OrderDocument amendment(UUID semesterId, LocalDate date, UUID parentId, String title) {
         return new OrderDocument(semesterId, date, OrderKind.AMENDMENT, Objects.requireNonNull(parentId, "parentId"),
                 title);
+    }
+
+    /**
+     * The working copy of a correction of a published main order: same date and title, the order's notes (they
+     * were printed, so they are not replaced by calendar notes) and no rows yet (the drafts module builds them).
+     */
+    public static OrderDocument correction(OrderDocument published) {
+        if (!published.isCorrectable()) {
+            throw new IllegalStateException("Only a published main order of the system can be corrected");
+        }
+        OrderDocument correction = new OrderDocument(published.semesterId, published.date, OrderKind.CORRECTION,
+                published.getId(), published.title);
+        correction.setNotes(published.notes);
+        return correction;
     }
 
     public UUID getSemesterId() {
@@ -131,6 +159,50 @@ public class OrderDocument extends BaseEntity {
 
     public boolean isDraft() {
         return status == OrderStatus.DRAFT;
+    }
+
+    /** A published main order the system made (not a paper one imported as text): it can be corrected. */
+    public boolean isCorrectable() {
+        return status == OrderStatus.PUBLISHED && kind == OrderKind.ORDER && !imported;
+    }
+
+    /**
+     * Publishes a correction: this published main order takes the rows, notes, signature and day labels of its
+     * correction draft, keeps its number, date and first publication, and its revision grows by one. The caller
+     * stores the previous version and deletes the draft.
+     */
+    public void applyCorrection(OrderDocument correction, Instant at, String by) {
+        if (!isCorrectable()) {
+            throw new IllegalStateException("Only a published main order of the system can be corrected");
+        }
+        if (correction.kind != OrderKind.CORRECTION || !getId().equals(correction.parentId) || !correction.isDraft()) {
+            throw new IllegalArgumentException("Not a correction draft of this order");
+        }
+        items.clear();
+        correction.items.forEach(item -> addItem(item.getSection(), item.content()));
+        this.notes = new ArrayList<>(correction.notes);
+        this.notesEdited = notesEdited || correction.notesEdited;
+        this.signatoryPosition = correction.signatoryPosition;
+        this.signatoryName = correction.signatoryName;
+        this.weekdayLabel = correction.weekdayLabel;
+        this.parityLabel = correction.parityLabel;
+        this.revision++;
+        this.correctedAt = Objects.requireNonNull(at, "at");
+        this.correctedBy = by;
+    }
+
+    /** 1 for the first publication; each published correction adds one. */
+    public int getRevision() {
+        return revision;
+    }
+
+    /** When the latest correction was published; {@code null} for an order never corrected. */
+    public Instant getCorrectedAt() {
+        return correctedAt;
+    }
+
+    public String getCorrectedBy() {
+        return correctedBy;
     }
 
     /** DRAFT → PUBLISHED with the next number of the semester (numbering lives in the service). */

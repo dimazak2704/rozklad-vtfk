@@ -249,6 +249,8 @@ export interface PublishedOrderRef {
   number: Nullable<number>;
   publishedAt: Nullable<IsoInstant>;
   imported: boolean;
+  /** Адитивно: коли розпорядження востаннє виправили під тим самим номером (рядки вже виправлені); null — не виправляли. */
+  correctedAt?: Nullable<IsoInstant>;
 }
 
 /** GET /api/public/changes?date= */

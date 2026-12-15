@@ -12,15 +12,15 @@ Specs: CONTRACTS §5 (endpoints), DOMAIN §10 (normalization), DOMAIN §11 (sour
 
 | Method & path | Role | Notes |
 |---|---|---|
-| `POST /api/import/jobs` multipart `file`, `kind`, `semesterId?`, `options?` (JSON text) | ADMIN | 202 + `Location`, job in `UPLOADED`; parsing is queued |
-| `GET /api/import/jobs?kind&status&page=0&size=20` | ADMIN | page `{items,page,size,total}`, newest first; items without `draft`/`report` |
-| `GET /api/import/jobs/{id}` | ADMIN | full `ImportJobDto` |
-| `PUT /api/import/jobs/{id}/mappings` `{mappings:[{type,raw,targetId?,createNew?,addAlias}]}` | ADMIN | merges decisions, re-matches against a fresh catalog, returns the job; `createNew` for a value the kind cannot create (an order; a group of a program/plan; a program discipline named only by its file) → 400 `errors[mappings[i].createNew]` |
-| `PUT /api/import/jobs/{id}/draft` (ORDER_DOCUMENT) `{version, …rows, notes}` | ADMIN | the reviewed rows replace the draft; AI-read orders cannot be applied before this; stale `version` → 409 |
-| `PUT /api/import/jobs/{id}/options` `{version, options}` | ADMIN | replaces the application parameters (groups, weekly hours, version name, calendar codes/groups/titles/rooms; `sheet`/`semesterNumber`/`academicYear` → 400, they decide how the file was read), rebuilds the report; stale `version` → 409 |
-| `POST /api/import/jobs/{id}/apply` optional body `{semesterId?}` | ADMIN | 202, job in `APPLYING` (or unchanged when already `APPLYING`/`APPLIED`); the semester is not needed for `ORDER_DOCUMENT` and `ACADEMIC_CALENDAR_XLSX` |
-| `POST /api/import/ai/parse-absence` `{text, teacherId?, today}` | ADMIN, SERVICE | rules first, AI only when unsure |
-| `GET /api/import/ai/usage` | ADMIN | today's calls/tokens/cost, daily budget, models |
+| `POST /api/import/jobs` multipart `file`, `kind`, `semesterId?`, `options?` (JSON text) | ADMIN, DISPATCHER | 202 + `Location`, job in `UPLOADED`; parsing is queued |
+| `GET /api/import/jobs?kind&status&page=0&size=20` | ADMIN, DISPATCHER | page `{items,page,size,total}`, newest first; items without `draft`/`report` |
+| `GET /api/import/jobs/{id}` | ADMIN, DISPATCHER | full `ImportJobDto` |
+| `PUT /api/import/jobs/{id}/mappings` `{mappings:[{type,raw,targetId?,createNew?,addAlias}]}` | ADMIN, DISPATCHER | merges decisions, re-matches against a fresh catalog, returns the job; `createNew` for a value the kind cannot create (an order; a group of a program/plan; a program discipline named only by its file) → 400 `errors[mappings[i].createNew]` |
+| `PUT /api/import/jobs/{id}/draft` (ORDER_DOCUMENT) `{version, …rows, notes}` | ADMIN, DISPATCHER | the reviewed rows replace the draft; AI-read orders cannot be applied before this; stale `version` → 409 |
+| `PUT /api/import/jobs/{id}/options` `{version, options}` | ADMIN, DISPATCHER | replaces the application parameters (groups, weekly hours, version name, calendar codes/groups/titles/rooms; `sheet`/`semesterNumber`/`academicYear` → 400, they decide how the file was read), rebuilds the report; stale `version` → 409 |
+| `POST /api/import/jobs/{id}/apply` optional body `{semesterId?}` | ADMIN, DISPATCHER | 202, job in `APPLYING` (or unchanged when already `APPLYING`/`APPLIED`); the semester is not needed for `ORDER_DOCUMENT` and `ACADEMIC_CALENDAR_XLSX` |
+| `POST /api/import/ai/parse-absence` `{text, teacherId?, today}` | ADMIN, DISPATCHER, SERVICE | rules first, AI only when unsure |
+| `GET /api/import/ai/usage` | ADMIN, DISPATCHER | today's calls/tokens/cost, daily budget, models |
 
 `ImportJobDto` = CONTRACTS shape `{id, kind, fileName, status, createdAt, summary, report, draft, ai?, error?}`
 plus additive `fileType, fileSize, updatedAt, createdBy, semesterId, options, mappings, result, canApply`.

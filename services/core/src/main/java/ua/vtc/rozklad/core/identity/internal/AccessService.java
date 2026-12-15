@@ -48,7 +48,10 @@ import ua.vtc.rozklad.core.shared.time.StandClock;
  * catalog teacher linked to nobody else, that nobody revokes themselves or the last admin, and that a revoked
  * access (D11) comes back only through {@link #restore}. Revoking also revokes the open invites of the teacher
  * and the open password links of the account, in the same transaction, before {@code auth} is asked; if
- * {@code auth} fails the transaction rolls back and the admin retries.
+ * {@code auth} fails the transaction rolls back and the admin retries. Roles are ADMIN, DISPATCHER and TEACHER;
+ * an account may hold several (DISPATCHER + TEACHER with a teacher gives the dispatcher panel and the own cabinet).
+ * Only ADMIN calls the changing methods (DISPATCHER only reads, enforced in {@code SecurityConfig}); the last-admin
+ * rule counts ADMIN only.
  */
 @Service
 public class AccessService {

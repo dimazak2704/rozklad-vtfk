@@ -347,6 +347,12 @@ export default function ChangesPage() {
         ) : order.publishedAt ? (
           <>
             , опубліковано <span className="figures">{formatInstant(order.publishedAt)}</span>
+            {/* виправлене під тим самим номером: рядки вище — уже виправлена версія */}
+            {order.correctedAt ? (
+              <>
+                , виправлено <span className="figures">{formatInstant(order.correctedAt)}</span>
+              </>
+            ) : null}
           </>
         ) : null}
         .

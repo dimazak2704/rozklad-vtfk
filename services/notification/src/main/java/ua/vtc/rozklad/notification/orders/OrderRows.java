@@ -22,20 +22,59 @@ public final class OrderRows {
 
     /** Changes and room changes of one group. */
     public static List<Item> forGroup(OrderPayload order, String groupCode) {
-        String code = normalizeGroup(groupCode);
-        return Stream.concat(order.items().stream(), order.roomChanges().stream())
-                .filter(item -> code.equals(normalizeGroup(item.groupCode())))
-                .toList();
+        return ofGroup(Stream.concat(order.items().stream(), order.roomChanges().stream()), groupCode);
     }
 
     /** Rows where the teacher is the replaced or the replacing one. */
     public static List<Item> forTeacher(OrderPayload order, String teacherName) {
+        return ofTeacher(Stream.concat(order.items().stream(), order.roomChanges().stream()), teacherName);
+    }
+
+    /**
+     * The rows of a corrected order that concern one group or one teacher: what is new or changed and what no
+     * longer holds. Only these are told, the rest of the order is as it was.
+     */
+    public record Corrected(List<Item> added, List<Item> removed) {
+
+        public Corrected {
+            added = List.copyOf(added);
+            removed = List.copyOf(removed);
+        }
+
+        public boolean isEmpty() {
+            return added.isEmpty() && removed.isEmpty();
+        }
+    }
+
+    /** {@link Corrected} rows of one group; empty when the order is not a correction. */
+    public static Corrected correctedForGroup(OrderPayload order, String groupCode) {
+        if (!order.corrected()) {
+            return new Corrected(List.of(), List.of());
+        }
+        return new Corrected(ofGroup(order.correction().added().stream(), groupCode),
+                ofGroup(order.correction().removed().stream(), groupCode));
+    }
+
+    /** {@link Corrected} rows of one teacher; empty when the order is not a correction. */
+    public static Corrected correctedForTeacher(OrderPayload order, String teacherName) {
+        if (!order.corrected()) {
+            return new Corrected(List.of(), List.of());
+        }
+        return new Corrected(ofTeacher(order.correction().added().stream(), teacherName),
+                ofTeacher(order.correction().removed().stream(), teacherName));
+    }
+
+    private static List<Item> ofGroup(Stream<Item> rows, String groupCode) {
+        String code = normalizeGroup(groupCode);
+        return rows.filter(item -> code.equals(normalizeGroup(item.groupCode()))).toList();
+    }
+
+    private static List<Item> ofTeacher(Stream<Item> rows, String teacherName) {
         Name teacher = Name.parse(teacherName);
         if (teacher == null) {
             return List.of();
         }
-        return Stream.concat(order.items().stream(), order.roomChanges().stream())
-                .filter(item -> mentions(item.fromTeacher(), teacher) || mentions(item.toTeacher(), teacher))
+        return rows.filter(item -> mentions(item.fromTeacher(), teacher) || mentions(item.toTeacher(), teacher))
                 .toList();
     }
 

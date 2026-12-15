@@ -5,6 +5,8 @@ import { useBindings, useBotStatus, useSendTestMessage } from '@/api/telegram';
 import { BindingCodeDialog } from '@/components/admin-daily/telegram/BindingCodeDialog';
 import { BindingsTable } from '@/components/admin-daily/telegram/BindingsTable';
 import { DeliveriesTable } from '@/components/admin-daily/telegram/DeliveriesTable';
+import { ReadOnlyNote } from '@/components/admin/ReadOnlyNote';
+import { useCurrentUser } from '@/auth/useCurrentUser';
 import { Button, notify, PageHeader, Panel, Skeleton, StatusDot, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type MoreMenuItem } from '@/components/ui';
 import { useHotkeys } from '@/hooks/useHotkeys';
 import { useRegisterCommands } from '@/stores/commands';
@@ -16,21 +18,29 @@ type Section = 'chats' | 'log';
  * Telegram: привʼязані чати груп, викладачів і диспетчерів, коди привʼязки з QR, журнал розсилки.
  * Стан бота — одним рядком під заголовком (на звʼязку чи ні); відкрити бота й тестове повідомлення —
  * у «⋯». Чати й журнал — вкладками однієї панелі, без окремої картки «Бот» з лічильниками.
+ * Диспетчер (без ролі адміністратора) бачить те саме лише для перегляду: без коду привʼязки, тестового
+ * повідомлення, відвʼязування й перемикача ранкового розкладу.
  */
 export default function TelegramPage() {
   const bindings = useBindings();
   const bot = useBotStatus();
   const test = useSendTestMessage();
+  const readOnly = !useCurrentUser().canManageSystem;
   const [codeOpen, setCodeOpen] = useState(false);
+  const openCode = () => {
+    if (!readOnly) setCodeOpen(true);
+  };
   const [params, setParams] = useSearchParams();
   // старі посилання «/admin/telegram#deliveries» (з розпорядження) відкривають журнал
   const { hash } = useLocation();
   const section: Section = params.get('tab') === 'log' || hash === '#deliveries' ? 'log' : 'chats';
 
-  useRegisterCommands([
-    { id: 'binding-code', label: 'Створити код привʼязки Telegram', group: 'Telegram', icon: KeyRound, shortcut: 'n', perform: () => setCodeOpen(true) },
-  ]);
-  useHotkeys([{ keys: 'n', handler: () => setCodeOpen(true), description: 'Новий код привʼязки', group: 'Telegram' }]);
+  useRegisterCommands(
+    readOnly
+      ? []
+      : [{ id: 'binding-code', label: 'Створити код привʼязки Telegram', group: 'Telegram', icon: KeyRound, shortcut: 'n', perform: openCode }],
+  );
+  useHotkeys(readOnly ? [] : [{ keys: 'n', handler: openCode, description: 'Новий код привʼязки', group: 'Telegram' }]);
 
   const sendTest = async () => {
     try {
@@ -51,7 +61,9 @@ export default function TelegramPage() {
 
   const more: MoreMenuItem[] = [
     ...(bot.data ? [{ label: 'Відкрити бота', icon: <ExternalLink aria-hidden="true" className="size-4" />, href: bot.data.link }] : []),
-    { label: 'Тестове повідомлення', icon: <Send aria-hidden="true" className="size-4" />, onSelect: () => void sendTest(), disabled: test.isPending },
+    ...(readOnly
+      ? []
+      : [{ label: 'Тестове повідомлення', icon: <Send aria-hidden="true" className="size-4" />, onSelect: () => void sendTest(), disabled: test.isPending }]),
   ];
 
   return (
@@ -60,14 +72,17 @@ export default function TelegramPage() {
         title="Telegram"
         meta={<BotLine status={bot.data} loading={bot.isPending} failed={bot.isError} />}
         primaryAction={
-          <Tooltip content="Створити код привʼязки чату" shortcut="n">
-            <Button variant="primary" onClick={() => setCodeOpen(true)} iconStart={<KeyRound aria-hidden="true" className="size-4" />}>
-              Код привʼязки
-            </Button>
-          </Tooltip>
+          readOnly ? undefined : (
+            <Tooltip content="Створити код привʼязки чату" shortcut="n">
+              <Button variant="primary" onClick={openCode} iconStart={<KeyRound aria-hidden="true" className="size-4" />}>
+                Код привʼязки
+              </Button>
+            </Tooltip>
+          )
         }
         more={more}
       />
+      {readOnly ? <ReadOnlyNote /> : null}
 
       <Tabs
         value={section}
@@ -89,7 +104,13 @@ export default function TelegramPage() {
         </TabsList>
         <TabsContent value="chats">
           <Panel>
-            <BindingsTable bindings={bindings.data} loading={bindings.isPending} error={bindings.error} onRetry={() => void bindings.refetch()} />
+            <BindingsTable
+              bindings={bindings.data}
+              loading={bindings.isPending}
+              error={bindings.error}
+              onRetry={() => void bindings.refetch()}
+              readOnly={readOnly}
+            />
           </Panel>
         </TabsContent>
         <TabsContent value="log">
@@ -99,7 +120,7 @@ export default function TelegramPage() {
         </TabsContent>
       </Tabs>
 
-      <BindingCodeDialog open={codeOpen} onOpenChange={setCodeOpen} />
+      {readOnly ? null : <BindingCodeDialog open={codeOpen} onOpenChange={setCodeOpen} />}
     </div>
   );
 }

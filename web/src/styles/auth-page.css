@@ -185,7 +185,7 @@ body.auth {
   margin-top: 2rem;
 }
 
-/* ---------- Розділювач «або» між Google і формою пароля ---------- */
+/* ---------- Розділювач «або» між формою пароля і Google ---------- */
 .auth-divider {
   display: flex;
   align-items: center;
@@ -211,8 +211,9 @@ body.auth {
   gap: 1rem;
 }
 
-/* під «або» форма стоїть ближче: розділювач уже відокремив її від Google */
-.auth-divider + .auth-form {
+/* під «або» блок стоїть ближче: розділювач уже відокремив його від форми */
+.auth-divider + .auth-form,
+.auth-divider + .auth-providers {
   margin-top: 0.75rem;
 }
 

@@ -71,7 +71,7 @@ public final class AccessDtos {
             @Size(max = 254, message = "E-mail задовгий") String email,
             @Size(max = 200, message = "Ім'я задовге") String displayName,
             @NotEmpty(message = "Виберіть роль")
-            Set<@Pattern(regexp = "ADMIN|TEACHER", message = "Невідома роль") String> roles,
+            Set<@Pattern(regexp = "ADMIN|DISPATCHER|TEACHER", message = "Невідома роль") String> roles,
             UUID teacherId) {
     }
 
@@ -80,7 +80,7 @@ public final class AccessDtos {
      * letters go to (it cannot be cleared; an account that signs in with Google keeps Google's address).
      */
     public record UpdateRequest(
-            Set<@Pattern(regexp = "ADMIN|TEACHER", message = "Невідома роль") String> roles,
+            Set<@Pattern(regexp = "ADMIN|DISPATCHER|TEACHER", message = "Невідома роль") String> roles,
             @Size(min = 1, max = 200, message = "Ім'я — від 1 до 200 символів") String displayName,
             UUID teacherId,
             @Email(message = "Перевірте адресу e-mail") @Size(max = 254, message = "E-mail задовгий") String email) {

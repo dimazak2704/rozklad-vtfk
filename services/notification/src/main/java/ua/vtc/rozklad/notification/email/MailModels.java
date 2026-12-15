@@ -89,12 +89,21 @@ public final class MailModels {
         }
     }
 
-    /** {@code rows}: the teacher's rows of the order, one plain line each. */
+    /**
+     * {@code rows}: the teacher's rows of the order, one plain line each. {@code corrected}: the order was corrected
+     * under its number and {@code rows} are only the teacher's rows that are new, changed or no longer hold (letters
+     * stored before corrections existed read as {@code false}).
+     */
     public record OrderMail(UUID orderId, Integer number, boolean amendment, LocalDate date, String parityLabel,
-                            List<String> rows) implements MailModel {
+                            List<String> rows, boolean corrected) implements MailModel {
 
         public OrderMail {
             rows = rows == null ? List.of() : List.copyOf(rows);
+        }
+
+        public OrderMail(UUID orderId, Integer number, boolean amendment, LocalDate date, String parityLabel,
+                         List<String> rows) {
+            this(orderId, number, amendment, date, parityLabel, rows, false);
         }
     }
 

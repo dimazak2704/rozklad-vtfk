@@ -489,6 +489,30 @@ class EmailFlowIT extends IntegrationTest {
                 "Немає відповіді на запит заміни: Кренцін М.Д., пн, 19 жовтня, 2 пара, 4КІ1");
     }
 
+    /**
+     * The dispatcher's office is the roles ADMIN and DISPATCHER: a refusal reaches a DISPATCHER account too, and an
+     * account holding both roles gets one letter, not two.
+     */
+    @Test
+    void aRefusalReachesEveryoneInTheOfficeOnce() {
+        String office = "office@vtc.vn.ua";
+        String both = "both@vtc.vn.ua";
+        core.addMailRecipient(person(UUID.fromString("77777777-7777-4777-8777-777777777777"), null, "Диспетчерка",
+                office, false, "DISPATCHER"));
+        core.addMailRecipient(person(UUID.fromString("88888888-8888-4888-8888-888888888888"), null, "Обидві ролі",
+                both, false, "ADMIN", "DISPATCHER"));
+
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, Instant.parse("2026-10-19T07:00:00Z")));
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.DECLINED, CoreFixtures.TEACHER_NEPYIVODA));
+        mailWorker.drain();
+
+        String subject = "Відмова від заміни: Непийвода М.В., пн, 19 жовтня, 2 пара, 4КІ1";
+        assertThat(single(DISPATCHER).subject()).isEqualTo(subject);
+        assertThat(single(office).subject()).isEqualTo(subject);
+        assertThat(single(office).unsubscribeUrl()).isEqualTo("http://localhost:5180/admin/notifications");
+        assertThat(mail.sentTo(both)).extracting(OutgoingMail::subject).containsExactly(subject);
+    }
+
     @Test
     void withTheBotOffTheDeadlineJobWritesLettersAndQueuesNothingForTelegram() {
         Instant deadline = Instant.parse("2026-10-19T06:30:00Z");

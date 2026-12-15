@@ -18,7 +18,7 @@ depends on nothing but `shared`).
   default bell profile exists and is active.
 - `PublicHistory` (owner decision 14.11.2026): the public history window. `from()` = today of core's `Clock` −
   `changesHistoryDays` (meta's `publicHistoryFrom`), `weekFrom()` its Monday; `fullArchive()` is true for a token
-  with ADMIN, TEACHER or SERVICE_NOTIFICATION (the bot limits its other chats itself); `requireDate(date)` (public
+  with ADMIN, DISPATCHER, TEACHER or SERVICE_NOTIFICATION (the bot limits its other chats itself); `requireDate(date)` (public
   changes) and `requireScheduleFrom(from)` (public schedules) throw `HistoryNotPublicException` (shared, 404
   `history-not-public` with `code` and `publicHistoryFrom`) for a visitor before the window; `scheduleLimit()` is the
   ICS start. Today and the current week are open without reading the settings, so the hot public requests cost no
@@ -46,7 +46,8 @@ wrong type is an error (500 + log), never silently replaced by the default.
 
 ## Endpoints
 
-`GET/PUT /api/admin/settings` (ADMIN) — the `SettingsDto` of CONTRACTS §2; PUT replaces all values
+`GET /api/admin/settings` (ADMIN, DISPATCHER), `PUT` (ADMIN only: settings are the system area, a dispatcher
+gets 403) — the `SettingsDto` of CONTRACTS §2; PUT replaces all values
 (`activeBellProfileId` may be `null`; a PUT without `changesHistoryDays`, `teacherMaxPairsPerDay` or `fridayMaxPairs`,
 from an older client, keeps the stored value); only changed keys get a new `updated_by`/`updated_at`. A `SystemSettings`
 built with the 9-argument constructor (callers that do not deal with generation) has the default daily limit and Friday

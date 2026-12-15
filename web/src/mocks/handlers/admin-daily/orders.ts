@@ -329,15 +329,18 @@ export function nextOrderNumber(world: World, semesterId: Uuid): number {
 }
 
 /**
- * Чернетка на дату: усі підтверджені (ще не внесені) зміни дати + примітки. Якщо основне розпорядження
- * вже опубліковано — чернетка стає доповненням до нього. Примітки, які диспетчер редагував, зберігаються.
+ * Чернетка на дату: усі підтверджені (ще не внесені) зміни дати + примітки. Якщо основне розпорядження системи
+ * вже опубліковано — це виправлення того самого розпорядження (усі його рядки й нові), а без нових змін — саме
+ * розпорядження; після паперового (імпортованого) — доповнення лише з новими рядками. Примітки, які диспетчер
+ * редагував, зберігаються.
  */
 export function buildDraft(world: World, date: IsoDate, settings: SettingsDto, now: Date): OrderRecord {
   const published = publishedOn(world, date);
   const main = published.find((o) => o.kind === 'ORDER') ?? null;
+  const confirmed = changesOn(world, date).filter((c) => c.status === 'CONFIRMED');
+  if (main && !main.imported) return buildCorrection(world, main, published, confirmed, settings, now);
   const id = mockId('order-draft', `${date}#${published.length}`);
   const existing = world.orders.get(id);
-  const confirmed = changesOn(world, date).filter((c) => c.status === 'CONFIRMED');
   const { items, roomChanges } = itemsFromChanges(confirmed);
   const draft: OrderRecord = {
     id,
@@ -362,13 +365,76 @@ export function buildDraft(world: World, date: IsoDate, settings: SettingsDto, n
     publishedBy: null,
     version: existing?.version ?? 0,
     imported: false,
+    revision: 1,
+    correctedAt: null,
+    correctedBy: null,
     semesterId: ACTIVE_SEMESTER.id,
     createdAt: existing?.createdAt ?? now.toISOString(),
+    notesEdited: existing?.notesEdited,
   };
-  // як @Version у core: читання чернетки без змін версію не рухає (інакше збережена щойно версія
-  // приміток застаріла б від першого ж перечитування), зміна рядків чи підпису — рухає
+  return keep(world, existing, draft);
+}
+
+/** Ідентифікатор чернетки виправлення розпорядження (одна на розпорядження, як у core). */
+export function correctionId(orderId: Uuid): Uuid {
+  return mockId('order-correction', orderId);
+}
+
+/**
+ * Рядки виправлення: надруковані рядки розпорядження й рядки нових підтверджених змін, у порядку коледжу.
+ * Core перебудовує всі рядки зі змін, які розпорядження внесло; у моку №35 надрукований без змін, тож беремо
+ * надруковане як є.
+ */
+export function correctionRows(main: OrderRecord, confirmed: readonly ChangeRecord[]): Pick<OrderRecord, 'items' | 'roomChanges'> {
+  const fresh = itemsFromChanges([...confirmed]);
+  return {
+    items: [...main.items, ...fresh.items].sort(compareRows),
+    roomChanges: [...main.roomChanges, ...fresh.roomChanges].sort(compareRows),
+  };
+}
+
+function buildCorrection(
+  world: World,
+  main: OrderRecord,
+  published: readonly OrderRecord[],
+  confirmed: readonly ChangeRecord[],
+  settings: SettingsDto,
+  now: Date,
+): OrderRecord {
+  const id = correctionId(main.id);
+  const existing = world.orders.get(id);
+  if (confirmed.length === 0 && !existing?.notesEdited) {
+    // нового нічого: показуємо останній опублікований документ дати, порожнє виправлення не тримаємо
+    world.orders.delete(id);
+    return published.at(-1) ?? main;
+  }
+  const draft: OrderRecord = {
+    ...main,
+    id,
+    number: null,
+    kind: 'CORRECTION',
+    parentId: main.id,
+    status: 'DRAFT',
+    ...correctionRows(main, confirmed),
+    notes: existing?.notes ?? main.notes,
+    signatoryPosition: settings.signatoryPosition,
+    signatoryName: settings.signatoryName,
+    publishedAt: null,
+    publishedBy: null,
+    version: existing?.version ?? 0,
+    createdAt: existing?.createdAt ?? now.toISOString(),
+    notesEdited: existing?.notesEdited,
+  };
+  return keep(world, existing, draft);
+}
+
+/**
+ * Як @Version у core: читання чернетки без змін версію не рухає (інакше збережена щойно версія приміток застаріла б
+ * від першого ж перечитування), зміна рядків чи підпису — рухає.
+ */
+function keep(world: World, existing: OrderRecord | undefined, draft: OrderRecord): OrderRecord {
   if (existing && JSON.stringify(existing) !== JSON.stringify(draft)) draft.version = existing.version + 1;
-  world.orders.set(id, draft);
+  world.orders.set(draft.id, draft);
   return draft;
 }
 
@@ -458,6 +524,9 @@ export function order35(): OrderRecord {
     publishedBy: 'admin',
     version: 1,
     imported: false,
+    revision: 1,
+    correctedAt: null,
+    correctedBy: null,
     semesterId: ACTIVE_SEMESTER.id,
     createdAt: '2026-10-16T11:05:00.000Z',
   };

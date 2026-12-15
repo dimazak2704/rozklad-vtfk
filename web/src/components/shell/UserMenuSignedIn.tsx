@@ -37,7 +37,7 @@ export interface UserMenuSignedInProps {
  * відкривається знову.
  */
 export function UserMenuSignedIn({ variant }: UserMenuSignedInProps) {
-  const { status, user, isAdmin, isTeacher, signOut, isDevBypass } = useCurrentUser();
+  const { status, user, isAdmin, isDispatcher, isOffice, isTeacher, signOut, isDevBypass } = useCurrentUser();
   const { pathname } = useLocation();
   const themeLabel = useThemeLabel();
   const [passwordOpen, setPasswordOpen] = useState(false);
@@ -45,7 +45,7 @@ export function UserMenuSignedIn({ variant }: UserMenuSignedInProps) {
   // вікно монтується з першим відкриттям і далі лишається змонтованим, щоб анімація закриття не обривалась
   const [passwordMounted, setPasswordMounted] = useState(false);
   if (passwordOpen && !passwordMounted) setPasswordMounted(true);
-  const staff = status === 'authenticated' && !!user && (isTeacher || isAdmin);
+  const staff = status === 'authenticated' && !!user && (isTeacher || isOffice);
   // стан пароля визначає назву пункту меню; той самий запит потім читає вікно
   const passwordInfo = useOwnPasswordInfo(staff);
   const passwordLabel = passwordInfo.data?.status === 'NO_PASSWORD' ? 'Встановити пароль' : 'Змінити пароль';
@@ -62,7 +62,8 @@ export function UserMenuSignedIn({ variant }: UserMenuSignedInProps) {
 
   if (!user) return null;
 
-  const roleLabel = isAdmin ? 'Диспетчер' : isTeacher ? 'Викладач' : 'Користувач';
+  // найширша з ролей: адміністратор, що ще й викладає, — «Адміністратор»
+  const roleLabel = isAdmin ? 'Адміністратор' : isDispatcher ? 'Диспетчер' : isTeacher ? 'Викладач' : 'Користувач';
   const inCabinet = pathname.startsWith('/me');
   const inAdmin = pathname.startsWith('/admin');
 
@@ -130,7 +131,7 @@ export function UserMenuSignedIn({ variant }: UserMenuSignedInProps) {
                 </DropdownMenu.Item>
               </>
             ) : null}
-            {isAdmin && !inAdmin ? (
+            {isOffice && !inAdmin ? (
               <>
                 {inCabinet || !isTeacher ? <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color-separator)]" /> : null}
                 <DropdownMenu.Item asChild className={ITEM}>
@@ -155,7 +156,7 @@ export function UserMenuSignedIn({ variant }: UserMenuSignedInProps) {
                 </DropdownMenu.SubContent>
               </DropdownMenu.Portal>
             </DropdownMenu.Sub>
-            {isTeacher || isAdmin ? (
+            {isTeacher || isOffice ? (
               <DropdownMenu.Item className={ITEM} onSelect={() => setPasswordOpen(true)}>
                 <KeyRound aria-hidden="true" className="size-4 text-muted" />
                 {passwordLabel}
@@ -169,7 +170,7 @@ export function UserMenuSignedIn({ variant }: UserMenuSignedInProps) {
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
-      {(isTeacher || isAdmin) && passwordMounted ? (
+      {(isTeacher || isOffice) && passwordMounted ? (
         <Suspense fallback={null}>
           <ChangePasswordDialog
             open={passwordOpen}

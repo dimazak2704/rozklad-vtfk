@@ -9,7 +9,7 @@ function side(discipline: string | null, teacher: string | null): string {
 }
 
 /** Що стало з парою — словами, як читають документ уголос. */
-function Change({ item }: { item: OrderItemDto }) {
+export function OrderRowChange({ item }: { item: Omit<OrderItemDto, 'id'> }) {
   const before = side(item.fromDiscipline, item.fromTeacher);
   const after = side(item.toDiscipline, item.toTeacher);
   switch (item.rowType) {
@@ -75,7 +75,7 @@ export function OrderRows({ order }: { order: OrderDto }) {
                 <span className="figures">{item.groupCode}</span>, <span className="figures">{item.pairLabel}</span> пара
               </span>
               <span className="text-cell">
-                <Change item={item} />
+                <OrderRowChange item={item} />
               </span>
               {item.reasonText || item.roomText ? (
                 <span className="text-caption text-muted">

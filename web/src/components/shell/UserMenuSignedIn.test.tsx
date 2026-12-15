@@ -9,7 +9,7 @@ import type * as SessionModule from '@/auth/session';
 import { renderWithProviders } from '@/test/render';
 import { UserMenuSignedIn } from './UserMenuSignedIn';
 
-const current = vi.hoisted(() => ({ isTeacher: true, isAdmin: false }));
+const current = vi.hoisted(() => ({ isTeacher: true, isAdmin: false, isDispatcher: false }));
 const renewSession = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
 vi.mock('@/auth/useCurrentUser', () => ({
@@ -17,6 +17,9 @@ vi.mock('@/auth/useCurrentUser', () => ({
     status: 'authenticated',
     user: { name: 'Кренцін Максим Дмитрович', username: 'krentsin' },
     isAdmin: current.isAdmin,
+    isDispatcher: current.isDispatcher,
+    isOffice: current.isAdmin || current.isDispatcher,
+    canManageSystem: current.isAdmin,
     isTeacher: current.isTeacher,
     isDevBypass: false,
     signOut: () => undefined,
@@ -52,6 +55,7 @@ describe('меню облікового запису', () => {
   beforeEach(() => {
     current.isTeacher = true;
     current.isAdmin = false;
+    current.isDispatcher = false;
     renewSession.mockReset();
     renewSession.mockImplementation(() => Promise.resolve());
     useThemeStore.getState().setPreference('system');
@@ -155,11 +159,32 @@ describe('меню облікового запису', () => {
     await waitFor(() => expect(statusReads).toBeGreaterThanOrEqual(2));
   });
 
-  it('диспетчер теж може змінити свій пароль', async () => {
+  it('адміністратор і диспетчер теж можуть змінити свій пароль', async () => {
     current.isTeacher = false;
     current.isAdmin = true;
     await openMenu();
     expect(screen.getByRole('menuitem', { name: 'Змінити пароль' })).toBeInTheDocument();
+  });
+
+  it('диспетчер без ролі адміністратора: пароль і «Панель диспетчера» поза панеллю', async () => {
+    current.isTeacher = false;
+    current.isDispatcher = true;
+    await openMenu('/');
+    expect(screen.getByRole('menuitem', { name: 'Змінити пароль' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Панель диспетчера' })).toHaveAttribute('href', '/admin');
+    expect(screen.queryByRole('menuitem', { name: 'Мій розклад' })).toBeNull();
+  });
+
+  it.each([
+    [{ isAdmin: true, isDispatcher: false, isTeacher: false }, 'Адміністратор'],
+    [{ isAdmin: false, isDispatcher: true, isTeacher: false }, 'Диспетчер'],
+    [{ isAdmin: false, isDispatcher: true, isTeacher: true }, 'Диспетчер'],
+    [{ isAdmin: true, isDispatcher: false, isTeacher: true }, 'Адміністратор'],
+    [{ isAdmin: false, isDispatcher: false, isTeacher: true }, 'Викладач'],
+  ])('роль під іменем: %o → «%s»', (roles, label) => {
+    Object.assign(current, roles);
+    renderWithProviders(<UserMenuSignedIn variant="block" />, { route: '/' });
+    expect(screen.getByRole('button', { name: `Кренцін Максим Дмитрович, ${label}. Обліковий запис` })).toBeInTheDocument();
   });
 
   it('обліковий запис без ролі персоналу пароля тут не змінює', async () => {

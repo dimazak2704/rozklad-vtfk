@@ -10,7 +10,7 @@ import ua.vtc.rozklad.core.settings.SettingsService;
 import ua.vtc.rozklad.core.settings.SystemSettings;
 import ua.vtc.rozklad.core.shared.security.CurrentUser;
 
-/** {@code GET/PUT /api/admin/settings} (ADMIN). */
+/** {@code GET /api/admin/settings} (ADMIN, DISPATCHER), {@code PUT} (ADMIN only: settings are the system area). */
 @RestController
 @RequestMapping("/api/admin/settings")
 class AdminSettingsController {

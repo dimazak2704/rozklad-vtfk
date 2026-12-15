@@ -30,7 +30,7 @@ import ua.vtc.rozklad.core.shared.time.StandClock;
 /**
  * Keeps open SSE connections and pushes realtime events to a user, a role or everybody. Sends a
  * {@value SseEventTypes#PING} every 25 s so proxies keep the connection and dead clients are
- * dropped. Only for ADMIN/TEACHER sessions; never put private data (absence reasons) into events.
+ * dropped. Only for ADMIN/DISPATCHER/TEACHER sessions; never put private data (absence reasons) into events.
  * <p>
  * A stream lives no longer than the access token it was opened with (at most 30 min): the roles are read
  * once, at subscribe, so a revoked account or a removed role stops receiving events when the token expires,
@@ -137,6 +137,11 @@ public class SseBroadcaster {
 
     public void sendToRole(String role, String eventType, Object data) {
         publish(subscriber -> subscriber.roles().contains(role), eventType, data);
+    }
+
+    /** To every subscriber holding at least one of {@code roles} (once, even with several of them). */
+    public void sendToAnyRole(Set<String> roles, String eventType, Object data) {
+        publish(subscriber -> subscriber.roles().stream().anyMatch(roles::contains), eventType, data);
     }
 
     public void broadcast(String eventType, Object data) {

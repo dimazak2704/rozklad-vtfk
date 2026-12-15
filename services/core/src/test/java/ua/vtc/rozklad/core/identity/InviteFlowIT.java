@@ -11,6 +11,7 @@ import static ua.vtc.rozklad.core.catalog.ApiTestSupport.read;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +31,7 @@ import ua.vtc.rozklad.core.identity.internal.FakeIdentityProvider;
 import ua.vtc.rozklad.core.identity.internal.IdentityProperties;
 import ua.vtc.rozklad.core.identity.internal.InviteService;
 import ua.vtc.rozklad.core.shared.AppProperties;
+import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
 import ua.vtc.rozklad.core.shared.error.ConflictException;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
 import ua.vtc.rozklad.core.support.TestJwts;
@@ -170,8 +172,35 @@ class InviteFlowIT {
     }
 
     @Test
+    void anInviteNeverTouchesADispatchersAccount() throws Exception {
+        String token = createInvite();
+        UUID dispatcher = identity.grantedByEmail("dispatcher@vtc.vn.ua", Set.of("DISPATCHER", "TEACHER"));
+        transaction.executeWithoutResult(status ->
+                teacherRepository.findById(teacher).orElseThrow().setAccountId(dispatcher));
+
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status ->
+                withFakeIdentity.accept(token, "krentsin", "secret-password")))
+                .isInstanceOfSatisfying(BusinessRuleException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("INVITE_NOT_FOR_ADMIN"));
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status ->
+                withFakeIdentity.create(teacher, "intruder@vtc.vn.ua", "admin")))
+                .isInstanceOfSatisfying(BusinessRuleException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("INVITE_NOT_FOR_ADMIN"));
+
+        assertThat(identity.user(dispatcher)).hasValueSatisfying(user -> {
+            assertThat(user.username()).isNull();
+            assertThat(user.password()).isNull();
+            assertThat(user.email()).isEqualTo("dispatcher@vtc.vn.ua");
+        });
+        mvc.perform(get("/api/public/invites/{token}", token)).andExpect(jsonPath("$.status").value("ACTIVE"));
+    }
+
+    @Test
     void onlyAdminsCreateInvites() throws Exception {
         mvc.perform(post("/api/admin/invites").with(TestJwts.teacher())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"teacherId\":\"%s\"}".formatted(teacher)))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/admin/invites").with(TestJwts.user(UUID.randomUUID(), "dispatcher", "DISPATCHER"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"teacherId\":\"%s\"}".formatted(teacher)))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/api/admin/invites").with(TestJwts.admin())

@@ -19,6 +19,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.ErrorResponseException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ua.vtc.rozklad.core.shared.security.CurrentUser;
+import ua.vtc.rozklad.core.shared.security.Roles;
 import ua.vtc.rozklad.core.shared.time.StandClock;
 
 /** Limits of the realtime stream: how long one lives and how many may be open. */
@@ -158,6 +159,41 @@ class SseBroadcasterTest {
                     assertThat(error.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("30");
                 });
         assertThat(broadcaster.subscriberCount()).isEqualTo(SseBroadcaster.MAX_STREAMS);
+    }
+
+    /**
+     * Office events go to ADMIN and DISPATCHER streams, not to teachers. A send reaches a stream that is already
+     * closed only if it is addressed to it, and drops it there: what is left was not addressed.
+     */
+    @Test
+    void anyRoleReachesEveryOfficeStreamButNoTeacher() {
+        SseEmitter admin = broadcaster.subscribe(user(1, Roles.ADMIN), IN_FIVE_MINUTES);
+        SseEmitter dispatcher = broadcaster.subscribe(user(2, Roles.DISPATCHER), IN_FIVE_MINUTES);
+        SseEmitter teachingDispatcher = broadcaster.subscribe(user(3, Roles.TEACHER, Roles.DISPATCHER),
+                IN_FIVE_MINUTES);
+        SseEmitter teacher = broadcaster.subscribe(teacher(4), IN_FIVE_MINUTES);
+        List.of(admin, dispatcher, teachingDispatcher, teacher).forEach(SseEmitter::complete);
+
+        broadcaster.sendToAnyRole(Roles.OFFICE, SseEventTypes.CHANGE_UPDATED, Map.of("id", "c"));
+
+        assertThat(broadcaster.subscriberCount()).as("only the teacher's stream was not addressed").isEqualTo(1);
+        broadcaster.sendToRole(Roles.TEACHER, SseEventTypes.CHANGE_UPDATED, Map.of("id", "c"));
+        assertThat(broadcaster.subscriberCount()).isZero();
+    }
+
+    @Test
+    void sendToRoleStillAddressesOneRoleOnly() {
+        SseEmitter admin = broadcaster.subscribe(user(1, Roles.ADMIN), IN_FIVE_MINUTES);
+        SseEmitter dispatcher = broadcaster.subscribe(user(2, Roles.DISPATCHER), IN_FIVE_MINUTES);
+        List.of(admin, dispatcher).forEach(SseEmitter::complete);
+
+        broadcaster.sendToRole(Roles.ADMIN, SseEventTypes.CHANGE_UPDATED, Map.of("id", "c"));
+
+        assertThat(broadcaster.subscriberCount()).as("the dispatcher's stream was not addressed").isEqualTo(1);
+    }
+
+    private static CurrentUser user(int number, String... roles) {
+        return new CurrentUser(new UUID(1, number), "user" + number, Set.of(roles));
     }
 
     private static CurrentUser teacher(int number) {

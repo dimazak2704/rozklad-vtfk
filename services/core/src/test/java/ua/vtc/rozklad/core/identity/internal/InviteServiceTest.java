@@ -268,6 +268,56 @@ class InviteServiceTest {
     }
 
     @Test
+    void anInviteNeverResetsThePasswordOfADispatcher() {
+        UUID account = auth.existingUser("dyspetcher", "Dispatcher-Password-2026", true);
+        auth.grantRole(account, Roles.DISPATCHER);
+        auth.grantRole(account, Roles.TEACHER);
+        teacher.setAccountId(account);
+        String token = activeInvite();
+
+        assertThatThrownBy(() -> service.accept(token, "dyspetcher", "attacker-password"))
+                .isInstanceOfSatisfying(BusinessRuleException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo("INVITE_NOT_FOR_ADMIN");
+                    assertThat(error.getMessage()).contains("посилання для пароля").doesNotContain("dyspetcher");
+                });
+        assertThat(auth.user(account)).hasValueSatisfying(user -> {
+            assertThat(user.password()).isEqualTo("Dispatcher-Password-2026");
+            assertThat(user.username()).isEqualTo("dyspetcher");
+        });
+        assertThat(stored(token).status(NOW)).isEqualTo(InviteStatus.ACTIVE);
+    }
+
+    @Test
+    void anInviteWithAnEmailNeverChangesTheAddressOfADispatcher() {
+        UUID account = auth.grantedByEmail("dispatcher@college.example", Set.of(Roles.DISPATCHER, Roles.TEACHER));
+        teacher.setAccountId(account);
+
+        assertThatThrownBy(() -> service.create(teacher.getId(), "intruder@college.example", "admin"))
+                .isInstanceOfSatisfying(BusinessRuleException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo("INVITE_NOT_FOR_ADMIN");
+                    assertThat(error.getMessage()).contains("адміністратора чи диспетчера").contains("«Доступах»");
+                });
+        assertThat(auth.user(account).orElseThrow().email()).isEqualTo("dispatcher@college.example");
+        org.mockito.Mockito.verify(invites, org.mockito.Mockito.never()).save(any(Invite.class));
+    }
+
+    @Test
+    void anInviteDoesNotGiveADispatcherGrantedByEmailAUsernameOrAPassword() {
+        UUID account = auth.grantedByEmail("dispatcher@college.example", Set.of(Roles.DISPATCHER));
+        teacher.setAccountId(account);
+        String token = activeInvite();
+
+        assertThatThrownBy(() -> service.accept(token, "intruder", "attacker-password"))
+                .isInstanceOfSatisfying(BusinessRuleException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("INVITE_NOT_FOR_ADMIN"));
+        assertThat(auth.user(account)).hasValueSatisfying(user -> {
+            assertThat(user.username()).isNull();
+            assertThat(user.password()).isNull();
+        });
+        assertThat(auth.byUsername("intruder")).isEmpty();
+    }
+
+    @Test
     void anInviteDoesNotGiveAnAdminGrantedByEmailAUsernameOrAPassword() {
         UUID account = auth.grantedByEmail("zavuch@college.example", Set.of(Roles.ADMIN));
         teacher.setAccountId(account);

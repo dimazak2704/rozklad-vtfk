@@ -31,6 +31,11 @@ public record ConflictDto(
         return new ConflictDto(kind, Severity.HARD, message, lessonIds, date, null, pair);
     }
 
+    /** A warning about a dated lesson: shown, and accepted by the dispatcher instead of blocking. */
+    public static ConflictDto soft(ConflictKind kind, String message, List<UUID> lessonIds, LocalDate date, int pair) {
+        return new ConflictDto(kind, Severity.SOFT, message, lessonIds, date, null, pair);
+    }
+
     public static ConflictDto hardInTemplate(ConflictKind kind, String message, List<UUID> lessonIds, int weekday,
                                              int pair) {
         return new ConflictDto(kind, Severity.HARD, message, lessonIds, null, weekday, pair);

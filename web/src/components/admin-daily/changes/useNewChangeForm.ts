@@ -1,11 +1,11 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useCancelChange, useCreateChange, useTeacherAvailability } from '@/api/admin-daily';
-import { isApiError } from '@/api/errors';
+import { isApiError, onlyWarnings } from '@/api/errors';
 import { useLoadItems } from '@/api/load';
 import { useBells } from '@/api/meta';
 import { usePublicGroups, usePublicSchedule, usePublicTeachers } from '@/api/public';
 import { qk } from '@/api/queryKeys';
-import type { ChangeDto, IsoDate, LessonView, ReasonCode, SemesterRef, Uuid } from '@/api/types';
+import type { ChangeDto, Conflict, IsoDate, LessonView, ReasonCode, SemesterRef, Uuid } from '@/api/types';
 import { notify } from '@/components/ui';
 import { formatShortWeekdayDate, isIsoDate, nearestStudyDay } from '@/lib/date';
 import { track } from '@/lib/undo/actions';
@@ -108,6 +108,8 @@ export function useNewChangeForm({ open, date, semester, prefill, onCreated, onO
   const [state, setState] = useState<NewChangeFormState>(() => initialState(date, prefill));
   const [showErrors, setShowErrors] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  // 409 лише з попередженнями (замала аудиторія, не той тип): диспетчер може зберегти все одно
+  const [warnings, setWarnings] = useState<Conflict[] | null>(null);
   const create = useCreateChange();
   const cancel = useCancelChange();
   const name = useTeacherLabel();
@@ -222,6 +224,8 @@ export function useNewChangeForm({ open, date, semester, prefill, onCreated, onO
 
   const patch = (next: Partial<NewChangeFormState>) => {
     setFormError(null);
+    // інший вибір — інша зміна: попередження стосувались попередньої
+    setWarnings(null);
     const reset = SPLIT_SOURCES.some((key) => key in next) ? SPLIT_RESET : null;
     const joinReset = JOIN_SOURCES.some((key) => key in next) ? { join: null } : null;
     setState((prev) => ({ ...prev, ...reset, ...joinReset, ...next }));
@@ -242,14 +246,17 @@ export function useNewChangeForm({ open, date, semester, prefill, onCreated, onO
     setState(initialState(date, prefill));
     setShowErrors(false);
     setFormError(null);
+    setWarnings(null);
   };
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  /** Зберігає зміну; `acceptWarnings` — диспетчер побачив попередження й натиснув «Зберегти все одно». */
+  const save = async (acceptWarnings: boolean) => {
     setShowErrors(true);
-    const body = newChangeRequest(values);
-    if (!body) return;
+    const request = newChangeRequest(values);
+    if (!request) return;
+    const body = acceptWarnings ? { ...request, acceptWarnings: true } : request;
     setFormError(null);
+    setWarnings(null);
     try {
       const created = await create.mutateAsync(body);
       const group = groups.data?.find((g) => g.id === created.group.id)?.code ?? created.group.code;
@@ -273,13 +280,22 @@ export function useNewChangeForm({ open, date, semester, prefill, onCreated, onO
       onOpenChange(false);
       reset();
     } catch (error) {
-      if (isApiError(error) && (error.conflicts.length > 0 || error.errors.length > 0)) {
+      const soft = acceptWarnings ? null : onlyWarnings(error);
+      if (soft) {
+        setWarnings(soft);
+      } else if (isApiError(error) && (error.conflicts.length > 0 || error.errors.length > 0)) {
         setFormError([...error.conflicts.map((c) => c.message), ...error.errors.map((e) => e.message)].join('; '));
       } else {
         notify.error(error, 'Не вдалося зберегти зміну');
       }
     }
   };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    return save(false);
+  };
+  const saveAnyway = () => save(true);
 
   const declinedName = declinedTeacher ? name(declinedTeacher) : null;
 
@@ -302,8 +318,10 @@ export function useNewChangeForm({ open, date, semester, prefill, onCreated, onO
     errors,
     reasonCode,
     formError,
+    warnings,
     pending: create.isPending,
     submit,
+    saveAnyway,
     reset,
     // розклад і дзвінки дня
     slots: bells.data?.slots,

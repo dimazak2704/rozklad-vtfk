@@ -32,6 +32,7 @@ import type {
   OptionDto,
   OrderDto,
   OrderNumberingDto,
+  OrderRevisionDto,
   OrderStatus,
   OrderSummaryDto,
   Page,
@@ -178,6 +179,15 @@ export function useOrder(id: Uuid | null) {
     queryKey: qk.admin.orders.detail(id ?? 'none'),
     queryFn: ({ signal }) => api.get<OrderDto>(`/admin/orders/${id ?? ''}`, undefined, { signal }),
     enabled: id !== null,
+  });
+}
+
+/** Попередні версії виправленого розпорядження (найновіша першою); для невиправленого — не питаємо. */
+export function useOrderRevisions(id: Uuid | null, enabled = true) {
+  return useQuery({
+    queryKey: qk.admin.orders.revisions(id ?? 'none'),
+    queryFn: ({ signal }) => api.get<OrderRevisionDto[]>(`/admin/orders/${id ?? ''}/revisions`, undefined, { signal }),
+    enabled: id !== null && enabled,
   });
 }
 

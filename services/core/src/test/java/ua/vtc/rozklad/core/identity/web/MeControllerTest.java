@@ -20,7 +20,7 @@ import ua.vtc.rozklad.core.identity.UserProfile;
 import ua.vtc.rozklad.core.support.TestJwts;
 import ua.vtc.rozklad.core.support.WebSliceTestConfiguration;
 
-/** {@code GET /api/me}: teachers and admins only. */
+/** {@code GET /api/me}: teachers, admins and dispatchers only. */
 @WebMvcTest(MeController.class)
 @Import(WebSliceTestConfiguration.class)
 class MeControllerTest {
@@ -55,6 +55,33 @@ class MeControllerTest {
         mockMvc.perform(get("/api/me").with(TestJwts.admin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.teacher").doesNotExist());
+    }
+
+    @Test
+    void aDispatcherWithoutTeacherGetsTheRoleAndNullTeacher() throws Exception {
+        UUID dispatcherId = UUID.randomUUID();
+        given(currentUser.profile()).willReturn(new UserProfile(dispatcherId, "dispatcher", List.of("DISPATCHER"),
+                null));
+
+        mockMvc.perform(get("/api/me").with(TestJwts.user(dispatcherId, "dispatcher", "DISPATCHER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.roles.length()").value(1))
+                .andExpect(jsonPath("$.roles[0]").value("DISPATCHER"))
+                .andExpect(jsonPath("$.teacher").doesNotExist());
+    }
+
+    @Test
+    void aDispatcherWhoTeachesSeesTheLinkedTeacher() throws Exception {
+        UUID dispatcherId = UUID.randomUUID();
+        UUID teacherId = UUID.randomUUID();
+        given(currentUser.profile()).willReturn(new UserProfile(dispatcherId, "dispatcher",
+                List.of("DISPATCHER", "TEACHER"), new TeacherRef(teacherId, "Кренцін М.Д.", "Кренцін")));
+
+        mockMvc.perform(get("/api/me").with(TestJwts.user(dispatcherId, "dispatcher", "DISPATCHER", "TEACHER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.roles[0]").value("DISPATCHER"))
+                .andExpect(jsonPath("$.roles[1]").value("TEACHER"))
+                .andExpect(jsonPath("$.teacher.id").value(teacherId.toString()));
     }
 
     @Test

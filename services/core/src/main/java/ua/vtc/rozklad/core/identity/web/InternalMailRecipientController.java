@@ -12,9 +12,9 @@ import ua.vtc.rozklad.core.shared.error.FieldValidationException;
 import ua.vtc.rozklad.core.shared.security.Roles;
 
 /**
- * {@code GET /api/internal/mail-recipients?teacherId|accountId|role=ADMIN} (SERVICE_NOTIFICATION): the accounts an
- * e-mail would reach. Exactly one parameter; only the role ADMIN can be listed, so the endpoint never hands out
- * every teacher's address at once.
+ * {@code GET /api/internal/mail-recipients?teacherId|accountId|role=ADMIN|DISPATCHER} (SERVICE_NOTIFICATION): the
+ * accounts an e-mail would reach. Exactly one parameter; only the office roles ADMIN and DISPATCHER can be listed, so
+ * the endpoint never hands out every teacher's address at once.
  */
 @RestController
 class InternalMailRecipientController {
@@ -39,9 +39,9 @@ class InternalMailRecipientController {
         if (accountId != null) {
             return recipients.forAccount(accountId);
         }
-        if (!Roles.ADMIN.equals(role)) {
-            throw FieldValidationException.of("role", "Підтримується лише role=ADMIN.");
+        if (!Roles.OFFICE.contains(role)) {
+            throw FieldValidationException.of("role", "Підтримується лише role=ADMIN або role=DISPATCHER.");
         }
-        return recipients.admins();
+        return recipients.withRole(role);
     }
 }

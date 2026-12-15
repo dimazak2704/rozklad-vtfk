@@ -8,7 +8,7 @@ import org.springframework.web.bind.annotation.RestController;
 import ua.vtc.rozklad.importer.ai.AiUsageRepository.DayTotals;
 import ua.vtc.rozklad.importer.config.AiProperties;
 
-/** CONTRACTS §5 {@code GET /api/import/ai/usage} (role ADMIN). */
+/** CONTRACTS §5 {@code GET /api/import/ai/usage} (role ADMIN or DISPATCHER). */
 @RestController
 @Tag(name = "ШІ", description = "Облік витрат на розпізнавання")
 public class AiUsageController {

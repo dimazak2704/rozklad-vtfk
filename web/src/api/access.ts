@@ -1,5 +1,5 @@
 /**
- * «Доступи» (core `/api/admin/access`, ADMIN): хто може увійти і з якою роллю. Обліковий запис живе в сервісі
+ * «Доступи» (core `/api/admin/access`; змінює лише ADMIN, DISPATCHER бачить список): хто може увійти і з якою роллю. Обліковий запис живе в сервісі
  * входу `auth`; доступ за e-mail — це запис без пароля, з яким людина входить через Google або за посиланням
  * для пароля. Помилки 409 мають `code`: EMAIL_TAKEN, EMAIL_FROM_GOOGLE, TEACHER_ALREADY_LINKED, LAST_ADMIN, ACCOUNT_REVOKED.
  */
@@ -7,7 +7,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import type { IsoInstant, Nullable, Uuid } from './types';
 
-export type AccessRole = 'ADMIN' | 'TEACHER';
+/** ADMIN — усе; DISPATCHER — щоденна робота й планування, систему лише переглядає; TEACHER — кабінет. */
+export type AccessRole = 'ADMIN' | 'DISPATCHER' | 'TEACHER';
 /** ACTIVE — може увійти; REVOKED — доступ відкликано (повертає лише «Повернути доступ»); DISABLED — вимкнено. */
 export type AccessStatus = 'ACTIVE' | 'REVOKED' | 'DISABLED';
 

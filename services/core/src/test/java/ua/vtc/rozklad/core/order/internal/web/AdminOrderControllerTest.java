@@ -160,6 +160,33 @@ class AdminOrderControllerTest {
     }
 
     @Test
+    void emptyCorrectionIs422() throws Exception {
+        given(publication.publish(ORDER_ID, "admin"))
+                .willThrow(new BusinessRuleException("CORRECTION_EMPTY", "У виправленні нічого не змінено."));
+
+        mockMvc.perform(post("/api/admin/orders/{id}/publish", ORDER_ID).with(TestJwts.admin()))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("CORRECTION_EMPTY"));
+    }
+
+    @Test
+    void revisionsListTheEarlierVersionsAndAreForStaffOnly() throws Exception {
+        OrderDto.Item row = new OrderDto.Item(null, "4КІ1", "2", OrderRowType.REPLACEMENT, "СТП", "Кренцін",
+                "Зв.зам.", "НДКС", "Непийвода", "6", UUID.randomUUID());
+        given(queries.revisions(ORDER_ID)).willReturn(List.of(new OrderDto.Revision(1, "РОЗПОРЯДЖЕННЯ №35",
+                List.of(row), List.of(), List.of(), "Заступник директора з НР", "Микола ПОЛІЩУК",
+                Instant.parse("2026-10-18T14:00:00Z"), "admin", Instant.parse("2026-10-19T06:30:00Z"), "dispatcher")));
+
+        mockMvc.perform(get("/api/admin/orders/{id}/revisions", ORDER_ID).with(TestJwts.admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].revision").value(1))
+                .andExpect(jsonPath("$[0].items[0].toTeacher").value("Непийвода"))
+                .andExpect(jsonPath("$[0].replacedBy").value("dispatcher"));
+        mockMvc.perform(get("/api/admin/orders/{id}/revisions", ORDER_ID).with(TestJwts.teacher()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void notesMustNotBeBlank() throws Exception {
         mockMvc.perform(put("/api/admin/orders/{id}/notes", ORDER_ID).with(TestJwts.admin())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"notes\":[\" \"]}"))
@@ -201,6 +228,6 @@ class AdminOrderControllerTest {
                 "ПОНЕДІЛОК", "ЗНАМЕННИК", List.of(row), List.of(), List.of(), "Заступник директора з НР",
                 "Микола ПОЛІЩУК", "По коледжу про деякі зміни в розкладі занять", "На 19 жовтня 2026 р.",
                 status == OrderStatus.PUBLISHED ? Instant.parse("2026-10-18T14:00:00Z") : null,
-                status == OrderStatus.PUBLISHED ? "admin" : null, 1, false);
+                status == OrderStatus.PUBLISHED ? "admin" : null, 1, false, 1, null, null);
     }
 }

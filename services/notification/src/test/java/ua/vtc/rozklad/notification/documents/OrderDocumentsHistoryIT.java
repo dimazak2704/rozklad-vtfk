@@ -64,6 +64,17 @@ class OrderDocumentsHistoryIT extends IntegrationTest {
                 .andExpect(status().isNotFound());
     }
 
+    /** A dispatcher is staff too: he opens the whole archive, and his answer is private to caches. */
+    @Test
+    void dispatcherOpensOldOrdersAsAPrivateAnswer() throws Exception {
+        UUID september = publish(5, LocalDate.of(2026, 9, 7));
+
+        mockMvc.perform(get("/api/documents/orders/" + september + ".pdf").with(roles("dispatcher", "DISPATCHER")))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "max-age=300, private"))
+                .andExpect(header().string(HttpHeaders.VARY, HttpHeaders.AUTHORIZATION));
+    }
+
     /** Today's order needs no window; an older one cannot be checked while core is down and is not served. */
     @Test
     void withCoreDownTodaysOrderIsServedAndAnOlderOneIsAnHonest503() throws Exception {

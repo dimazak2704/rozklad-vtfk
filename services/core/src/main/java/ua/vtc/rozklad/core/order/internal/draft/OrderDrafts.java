@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.core.order.internal.draft;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
@@ -33,7 +34,11 @@ import ua.vtc.rozklad.core.substitution.ChangeRepository;
  * Drafts of orders (DOMAIN §8). The draft of a date holds the rows of all CONFIRMED (not yet
  * applied) changes of the date, the notes of the calendar periods active on it (until the
  * dispatcher edits them) and the signature from the settings. Once the main order of the date
- * is published, newly confirmed changes go into an amendment («ДОПОВНЕННЯ до розпорядження №N»)
+ * is published, newly confirmed changes go into a correction of the same order («Виправлення»,
+ * the college re-issues the order under its number): its draft holds every row of the order, the
+ * rows of the changes it applied and the new ones, and starts with the order's printed notes. A
+ * paper order imported as text has no changes behind its rows and is never re-issued by the
+ * system, so after it new changes still go into an amendment («ДОПОВНЕННЯ до розпорядження №N»)
  * with only the new rows. Building a draft of one date is serialized by an advisory lock.
  */
 @Service
@@ -60,8 +65,8 @@ public class OrderDrafts {
     /**
      * {@code GET /api/admin/orders/draft?date=}: the draft of the date, created or refreshed. When
      * the date's order is published and nothing new is confirmed, the latest published document of
-     * the date is returned as it is: no empty amendment is created, and an amendment draft whose
-     * changes were all cancelled or declined meanwhile is dropped (it could not be published).
+     * the date is returned as it is: no empty correction or amendment is kept, unless the dispatcher
+     * already edited the notes of the correction (that edit is the correction).
      */
     public OrderDto draftFor(LocalDate date) {
         SemesterInfo semester = calendar.requireOrderDate(date);
@@ -75,20 +80,53 @@ public class OrderDrafts {
             return save(refresh(main, semester, confirmed));
         }
         OrderDocument main = existing.get();
+        return main.isCorrectable() ? correctionFor(main, semester, confirmed)
+                : amendmentFor(main, semester, confirmed);
+    }
+
+    /**
+     * The correction of a published order: every change the order applied plus the confirmed ones. A draft of
+     * an amendment left from before corrections is only a view of the same confirmed changes and is dropped.
+     */
+    private OrderDto correctionFor(OrderDocument main, SemesterInfo semester, List<Change> confirmed) {
+        orders.findFirstBySemesterIdAndDateAndKindAndStatus(semester.id(), main.getDate(), OrderKind.AMENDMENT,
+                OrderStatus.DRAFT).ifPresent(this::drop);
+        Optional<OrderDocument> draft = orders.findFirstBySemesterIdAndDateAndKindAndStatus(semester.id(),
+                main.getDate(), OrderKind.CORRECTION, OrderStatus.DRAFT);
+        if (confirmed.isEmpty() && draft.map(correction -> !correction.isNotesEdited()).orElse(true)) {
+            // нового нічого: виправлення без змін не публікується, а чернетка — лише вигляд підтверджених змін
+            draft.ifPresent(this::drop);
+            return OrderViews.toDto(latestPublished(semester, main.getDate()).orElse(main));
+        }
+        OrderDocument correction = draft.orElseGet(() -> OrderDocument.correction(main));
+        return save(refresh(correction, semester, correctionChanges(main, confirmed)));
+    }
+
+    /** Changes behind the rows of a correction of {@code main}: the ones it applied, then the confirmed ones. */
+    public List<Change> correctionChanges(OrderDocument main, List<Change> confirmed) {
+        List<Change> all = new ArrayList<>(changes.findAllByOrderId(main.getId()));
+        all.addAll(confirmed);
+        return all;
+    }
+
+    /** After a paper order imported as text: an amendment with only the new rows, as before corrections. */
+    private OrderDto amendmentFor(OrderDocument main, SemesterInfo semester, List<Change> confirmed) {
         Optional<OrderDocument> amendmentDraft = orders.findFirstBySemesterIdAndDateAndKindAndStatus(
-                semester.id(), date, OrderKind.AMENDMENT, OrderStatus.DRAFT);
+                semester.id(), main.getDate(), OrderKind.AMENDMENT, OrderStatus.DRAFT);
         if (confirmed.isEmpty()) {
             // нового нічого: порожнє доповнення не публікується (AMENDMENT_EMPTY), а чернетка — лише вигляд
             // підтверджених змін, тож її прибираємо і показуємо останній опублікований документ
-            amendmentDraft.ifPresent(empty -> {
-                orders.delete(empty);
-                orders.flush();
-            });
-            return OrderViews.toDto(latestPublished(semester, date).orElse(main));
+            amendmentDraft.ifPresent(this::drop);
+            return OrderViews.toDto(latestPublished(semester, main.getDate()).orElse(main));
         }
-        OrderDocument amendment = amendmentDraft.orElseGet(() -> OrderDocument.amendment(semester.id(), date,
-                main.getId(), OrderTexts.amendmentTitle(main.getNumber())));
+        OrderDocument amendment = amendmentDraft.orElseGet(() -> OrderDocument.amendment(semester.id(),
+                main.getDate(), main.getId(), OrderTexts.amendmentTitle(main.getNumber())));
         return save(refresh(amendment, semester, confirmed));
+    }
+
+    private void drop(OrderDocument draft) {
+        orders.delete(draft);
+        orders.flush();
     }
 
     /**
@@ -124,7 +162,10 @@ public class OrderDrafts {
         orders.flush();
     }
 
-    /** Rows rebuilt from the confirmed changes (kept as they are when nothing changed). */
+    /**
+     * Rows rebuilt from the changes (kept as they are when nothing changed): the confirmed ones, for a correction
+     * also the ones the order already applied.
+     */
     OrderDocument refresh(OrderDocument order, SemesterInfo semester, List<Change> confirmed) {
         OrderRowComposer.Rows composed = OrderRowComposer.compose(rows.of(confirmed));
         if (!sameRows(order, composed)) {

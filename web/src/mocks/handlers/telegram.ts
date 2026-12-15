@@ -34,6 +34,7 @@ import {
 import { mockTelegramEnabled } from '../features';
 import { mockId } from '../ids';
 import { apiPath, badRequest, businessRule, notFound, paginate, problem, readJson } from '../kit';
+import { adminOnly } from '../session-roles';
 import { createMockCollection, createMockStore } from '../store';
 
 export const BOT_USERNAME = 'scheduler_vtfk_bot';
@@ -300,6 +301,8 @@ const DELIVERY_STATUSES: readonly DeliveryStatus[] = ['QUEUED', 'SENT', 'FAILED'
 const BOT_OFF_DETAIL = 'Telegram-бот вимкнено: сповіщення надходять листами й у кабінет.';
 
 /** Як BindingController.requireBot: без бота привʼязку не завершити — 409 `TELEGRAM_DISABLED`. */
+/** Чати бота змінює лише адміністратор (notification: 403 для диспетчера). */
+const ADMIN_ONLY = 'Змінювати привʼязки чатів може лише адміністратор.';
 const botDisabled = () => problem({ status: 409, code: 'TELEGRAM_DISABLED', detail: BOT_OFF_DETAIL });
 
 export const handlers = [
@@ -350,6 +353,8 @@ export const handlers = [
   // як ChatBindings.setDigest: лише чат групи й підписник отримують ранковий розклад
   http.patch(apiPath('/notify/bindings/:id'), async ({ params, request }) => {
     if (!mockTelegramEnabled()) return botDisabled();
+    const denied = adminOnly(ADMIN_ONLY);
+    if (denied) return denied;
     const body = await readJson<{ digestEnabled?: unknown }>(request);
     if (typeof body.digestEnabled !== 'boolean') {
       return badRequest('Перевірте дані запиту.', [{ field: 'digestEnabled', message: 'Вкажіть, чи надсилати ранковий розклад.' }]);
@@ -364,6 +369,8 @@ export const handlers = [
   }),
 
   http.delete(apiPath('/notify/bindings/:id'), ({ params }) => {
+    const denied = adminOnly(ADMIN_ONLY);
+    if (denied) return denied;
     bindings.remove(String(params.id));
     return new HttpResponse(null, { status: 204 });
   }),
@@ -373,6 +380,11 @@ export const handlers = [
     const body = await readJson<Partial<BindingCodeRequest>>(request);
     if (!body.type || !BINDING_TYPES.includes(body.type)) {
       return badRequest('Оберіть, що привʼязуємо.', [{ field: 'type', message: 'Оберіть тип чату' }]);
+    }
+    // як Caller.isAdmin у notification: не адміністратор отримує лише код для себе як викладача
+    if (body.type !== 'TEACHER') {
+      const denied = adminOnly('Цей код привʼязки може створити лише адміністратор.');
+      if (denied) return denied;
     }
     // як BindingCodeRequests.adminTarget: групі й підписнику потрібна група, викладачу — викладач
     let label = 'Службовий чат';
@@ -420,6 +432,8 @@ export const handlers = [
 
   // синхронно, як TestMessages.send: 200 із записом журналу (SENT одразу)
   http.post(apiPath('/notify/test'), () => {
+    const denied = adminOnly('Тестове повідомлення надсилає лише адміністратор.');
+    if (denied) return denied;
     if (!mockTelegramEnabled()) {
       return problem({ status: 503, code: 'TELEGRAM_DISABLED', detail: 'Telegram-бот вимкнено (TELEGRAM_ENABLED): сповіщення надходять листами й у кабінет.' });
     }

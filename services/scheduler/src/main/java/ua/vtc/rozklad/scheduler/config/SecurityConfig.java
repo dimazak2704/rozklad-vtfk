@@ -13,8 +13,8 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.SecurityFilterChain;
 
 /**
- * Stateless resource server. {@code /api/scheduler/**} (status, health of the solver) → ADMIN;
- * health, info and API docs are open; everything else is denied.
+ * Stateless resource server. {@code /api/scheduler/**} (status, health of the solver) → ADMIN or DISPATCHER;
+ * {@code /actuator/**} → ADMIN; health, info and API docs are open; everything else is denied.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
@@ -22,6 +22,7 @@ import org.springframework.security.web.SecurityFilterChain;
 public class SecurityConfig {
 
     public static final String ADMIN = "ADMIN";
+    public static final String DISPATCHER = "DISPATCHER";
 
     @Bean
     SecurityFilterChain apiSecurityFilterChain(HttpSecurity http, ProblemDetailSecurityHandlers problemHandlers,
@@ -39,7 +40,7 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         .requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**")
                         .permitAll()
-                        .requestMatchers("/api/scheduler/**").hasRole(ADMIN)
+                        .requestMatchers("/api/scheduler/**").hasAnyRole(ADMIN, DISPATCHER)
                         .requestMatchers("/actuator/**").hasRole(ADMIN)
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(resourceServer -> resourceServer

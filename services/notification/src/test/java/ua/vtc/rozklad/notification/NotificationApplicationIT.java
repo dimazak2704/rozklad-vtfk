@@ -58,6 +58,17 @@ class NotificationApplicationIT {
                 .andExpect(status().isForbidden());
     }
 
+    /** The actuator stays the admin's: a dispatcher works in the office, not on the service. */
+    @Test
+    void actuatorIsForAdminsOnly() throws Exception {
+        mockMvc.perform(get("/actuator/metrics").with(token("DISPATCHER")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/actuator/metrics").with(token("TEACHER")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/actuator/metrics").with(token("ADMIN")))
+                .andExpect(status().isOk());
+    }
+
     @Test
     void publishedOrderDocumentsAndTeacherBindingCodesAreReachable() throws Exception {
         // ендпоінтів ще немає: будь-яка відповідь, крім 401/403, означає, що правила доступу пропускають запит

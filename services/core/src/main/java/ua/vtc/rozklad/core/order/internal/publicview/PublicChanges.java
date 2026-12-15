@@ -91,7 +91,7 @@ class PublicChanges {
 
     private static PublicChangesDto.PublishedOrder summary(OrderDocument order) {
         return new PublicChangesDto.PublishedOrder(order.getId(), order.getNumber(), order.getPublishedAt(),
-                order.isImported());
+                order.isImported(), order.getCorrectedAt());
     }
 
     private List<PublicChangesDto.GroupChanges> grouped(List<PrintedRow> rows) {

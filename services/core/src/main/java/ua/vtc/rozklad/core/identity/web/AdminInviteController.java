@@ -18,7 +18,8 @@ import ua.vtc.rozklad.core.shared.security.CurrentUser;
 import ua.vtc.rozklad.core.shared.web.Created;
 
 /**
- * {@code POST /api/admin/invites {teacherId, email?}} → one-time link; {@code GET /api/admin/invites?teacherId=}.
+ * {@code POST /api/admin/invites {teacherId, email?}} → one-time link (ADMIN only);
+ * {@code GET /api/admin/invites?teacherId=} (ADMIN or DISPATCHER, read-only).
  */
 @RestController
 @RequestMapping("/api/admin/invites")

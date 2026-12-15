@@ -24,10 +24,12 @@ interface BindingsTableProps {
   loading: boolean;
   error: unknown;
   onRetry: () => void;
+  /** Лише перегляд (диспетчер): ранковий розклад — словом, без перемикача; меню рядка з відвʼязуванням немає. */
+  readOnly?: boolean;
 }
 
 /** Привʼязані чати: фільтр за типом, пошук, відвʼязування з підтвердженням (назва чату в діалозі). */
-export function BindingsTable({ bindings, loading, error, onRetry }: BindingsTableProps) {
+export function BindingsTable({ bindings, loading, error, onRetry, readOnly = false }: BindingsTableProps) {
   const groups = usePublicGroups();
   const teachers = usePublicTeachers();
   const remove = useDeleteBinding();
@@ -138,7 +140,9 @@ export function BindingsTable({ bindings, loading, error, onRetry }: BindingsTab
       // на вузькому екрані колонка ховається, а перемикач лишається в меню рядка
       hideBelow: 'sm',
       cell: (row) =>
-        canGetDigest(row.type) ? (
+        canGetDigest(row.type) && readOnly ? (
+          <span className={row.digestEnabled ? 'text-primary' : 'text-muted'}>{row.digestEnabled ? 'Увімкнено' : 'Вимкнено'}</span>
+        ) : canGetDigest(row.type) ? (
           <Switch
             aria-label={`${DIGEST_LABEL}: ${row.title}`}
             checked={row.digestEnabled}
@@ -207,7 +211,10 @@ export function BindingsTable({ bindings, loading, error, onRetry }: BindingsTab
           setPage(0);
         }}
         manualSorting
-        rowActions={(row) => (
+        rowActions={
+          readOnly
+            ? undefined
+            : (row) => (
           <RowActions
             rowLabel={row.title}
             actions={[
@@ -223,12 +230,19 @@ export function BindingsTable({ bindings, loading, error, onRetry }: BindingsTab
               { label: 'Відвʼязати від бота', icon: <Unlink aria-hidden="true" />, onSelect: () => void unlink(row), tone: 'danger' as const },
             ]}
           />
-        )}
+              )
+        }
         empty={
           <EmptyState
             size="sm"
             title={query || type ? 'Нічого не знайдено' : 'Жоден чат ще не привʼязано'}
-            description={query || type ? 'Змініть фільтр чи пошук.' : 'Створіть код привʼязки й надішліть його куратору групи чи викладачу.'}
+            description={
+              query || type
+                ? 'Змініть фільтр чи пошук.'
+                : readOnly
+                  ? 'Привʼязати чат може адміністратор.'
+                  : 'Створіть код привʼязки й надішліть його куратору групи чи викладачу.'
+            }
           />
         }
         pagination={rows.length > PAGE_SIZE ? { page, size: PAGE_SIZE, total: rows.length, onPageChange: setPage, noun: 'чатів' } : undefined}

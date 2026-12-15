@@ -42,7 +42,7 @@ const TITLE = <span className="whitespace-nowrap">Мій розклад</span>;
  */
 export default function MyDayPage() {
   const me = useMe();
-  const { isAdmin } = useCurrentUser();
+  const { isOffice } = useCurrentUser();
   const meta = usePublicMeta();
   const params = useScheduleParams();
   const teacher = me.data?.teacher ?? null;
@@ -87,7 +87,7 @@ export default function MyDayPage() {
           title="Обліковий запис ще не повʼязаний з викладачем."
           description="Кабінет показує пари й заміни конкретного викладача. Попросіть диспетчера привʼязати ваш обліковий запис до вашого прізвища."
           action={
-            isAdmin ? (
+            isOffice ? (
               <Link to="/admin" className={buttonClass({ variant: 'primary' })}>
                 До панелі диспетчера
               </Link>

@@ -320,6 +320,9 @@ public class FakeCoreClient implements CoreClient {
         return switch (bearerToken) {
             case "teacher-token" -> new CurrentUser(UUID.randomUUID(), "nepyivoda", List.of("TEACHER"),
                     CoreFixtures.teachers().get(1));
+            // диспетчер, пов'язаний з викладачем Кренціним (одна людина — і кабінет, і панель)
+            case "dispatcher-token" -> new CurrentUser(UUID.randomUUID(), "dispatcher", List.of("DISPATCHER"),
+                    CoreFixtures.teachers().get(0));
             default -> new CurrentUser(UUID.randomUUID(), "someone", List.of("TEACHER"), null);
         };
     }

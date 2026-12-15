@@ -150,6 +150,15 @@ export function isApiError(error: unknown): error is ApiError {
   return error instanceof ApiError;
 }
 
+/**
+ * 409 лише з попередженнями (`severity: 'SOFT'`, напр. замала аудиторія): диспетчер може зберегти все одно, надіславши
+ * запит ще раз з `acceptWarnings: true`. Будь-який жорсткий конфлікт чи інша помилка — null.
+ */
+export function onlyWarnings(error: unknown): Conflict[] | null {
+  if (!isApiError(error) || error.status !== 409 || error.conflicts.length === 0) return null;
+  return error.conflicts.every((conflict) => conflict.severity === 'SOFT') ? error.conflicts : null;
+}
+
 function isProblemDetail(value: unknown): value is ProblemDetail {
   return typeof value === 'object' && value !== null;
 }

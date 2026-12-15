@@ -815,7 +815,8 @@ export function publicChanges(date: IsoDate, now: Date): PublicChangesDto {
     studyDay: isStudyDay(date),
     weekdayLabel: weekdayLabel(date),
     order:
-      visible.length > 0 ? { id: orderIdFor(date), number: orderNumberFor(date), publishedAt: publishedAtFor(date), imported: false } : null,
+      visible.length > 0 ? { id: orderIdFor(date), number: orderNumberFor(date), publishedAt: publishedAtFor(date), imported: false, correctedAt: null }
+        : null,
     amendments: [],
     groups,
     ...publishedSpan(now),

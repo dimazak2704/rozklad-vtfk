@@ -51,6 +51,30 @@ class TokenCurrentUserServiceTest {
     }
 
     @Test
+    void aDispatcherWhoTeachesHasTheRolesAndTheTeacher() {
+        UUID teacherId = UUID.randomUUID();
+        signIn("DISPATCHER", "TEACHER");
+        given(catalog.teacherByAccount(ACCOUNT)).willReturn(Optional.of(new TeacherInfo(teacherId, "Кренцін", "Микола",
+                null, "Кренцін М.Д.", "Кренцін", null, Employment.STAFF, true, ACCOUNT)));
+
+        UserProfile profile = service.profile();
+
+        assertThat(profile.roles()).containsExactly("DISPATCHER", "TEACHER");
+        assertThat(profile.teacher().id()).isEqualTo(teacherId);
+        assertThat(service.requireTeacherId()).isEqualTo(teacherId);
+    }
+
+    @Test
+    void aDispatcherWithoutTeacherHasNoTeacher() {
+        signIn("DISPATCHER");
+        given(catalog.teacherByAccount(ACCOUNT)).willReturn(Optional.empty());
+
+        assertThat(service.profile().roles()).containsExactly("DISPATCHER");
+        assertThat(service.profile().teacher()).isNull();
+        assertThatThrownBy(service::requireTeacherId).isInstanceOf(ErrorResponseException.class);
+    }
+
+    @Test
     void accountWithoutTeacherIsForbiddenForOwnershipChecks() {
         signIn("TEACHER");
         given(catalog.teacherByAccount(ACCOUNT)).willReturn(Optional.empty());

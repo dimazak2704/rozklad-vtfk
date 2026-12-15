@@ -55,6 +55,10 @@ import ua.vtc.rozklad.core.timetable.LessonRepository;
 @Transactional
 public class ChangeCommands {
 
+    /** 409 with only SOFT conflicts: nothing is wrong that the dispatcher cannot accept. */
+    static final String UNACCEPTED_WARNINGS =
+            "Зміну не збережено: є попередження. Перевірте їх і збережіть ще раз, якщо все гаразд.";
+
     private final ChangeRepository changes;
     private final AbsenceRepository absences;
     private final LessonRepository lessons;
@@ -144,7 +148,7 @@ public class ChangeCommands {
 
         ChangeEffect effect = planner.plan(change);
         requireNoCompetingDecision(change, effect);
-        requireFreeSlot(change, effect);
+        requireFreeSlot(change, effect, request.warningsAccepted());
         changes.save(change);
         workflow.open(change, actor);
         return finish(change);
@@ -181,7 +185,8 @@ public class ChangeCommands {
         change.setReplacement(change.getNewDisciplineId(), change.getNewTeacherId(), request.newRoomId());
         change.setReason(request.reasonCode(), blankToNull(request.reasonText()));
         if (change.isOpen()) {
-            requireFreeSlot(change, planner.plan(change));
+            // ту саму аудиторію диспетчер уже прийняв з її попередженнями; нову — лише з acceptWarnings
+            requireFreeSlot(change, planner.plan(change), request.warningsAccepted() || !roomChanged);
         }
         if (roomChanged && teacherWasTold(change)) {
             // викладач уже отримав прохання чи повідомлення з аудиторією: надсилаємо його ще раз з новою
@@ -245,7 +250,8 @@ public class ChangeCommands {
             lessons.lockGroupDay(change.getGroupId(), change.getDate());
             ChangeEffect effect = planner.plan(change);
             requireNoCompetingDecision(change, effect);
-            requireFreeSlot(change, effect);
+            // попередження (аудиторія) диспетчер прийняв, коли створював зміну: блокують лише жорсткі конфлікти
+            requireFreeSlot(change, effect, true);
         } else {
             requireSubstitutePresent(change);
         }
@@ -279,14 +285,20 @@ public class ChangeCommands {
     }
 
     /**
-     * Hard conflicts of the lessons the change creates (busy teacher, cohort or room, slots promised
-     * by other open changes) plus a newly assigned teacher who is absent at the slot (DOMAIN §7).
+     * Conflicts of the lessons the change creates (DOMAIN §7). Any HARD one (busy teacher, cohort or
+     * room, slots promised by other open changes, a newly assigned teacher who is absent at the slot)
+     * refuses the change with every conflict listed. Only SOFT ones (room too small, room of another
+     * type) refuse it unless {@code warningsAccepted}: the dispatcher sees them and saves again with
+     * {@code acceptWarnings}.
      */
-    private void requireFreeSlot(Change change, ChangeEffect effect) {
+    private void requireFreeSlot(Change change, ChangeEffect effect, boolean warningsAccepted) {
         List<ConflictDto> conflicts = new ArrayList<>(checker.check(List.of(effect), change.getId(), true));
         conflicts.addAll(absentSubstitutes.conflicts(change));
-        if (!conflicts.isEmpty()) {
+        if (conflicts.stream().anyMatch(ConflictDto::isHard)) {
             throw ConflictException.schedule(conflicts);
+        }
+        if (!conflicts.isEmpty() && !warningsAccepted) {
+            throw new ConflictException(UNACCEPTED_WARNINGS, conflicts);
         }
     }
 

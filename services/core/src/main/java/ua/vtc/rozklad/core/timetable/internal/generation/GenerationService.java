@@ -148,7 +148,7 @@ public class GenerationService {
         }
         job.finish(GenerationStatus.CANCELLED, clock.instant(), null);
         GenerationJobDto dto = mapper.toDto(job);
-        sse.sendToRole(Roles.ADMIN, SseEventTypes.GENERATION_COMPLETED, dto);
+        sse.sendToAnyRole(Roles.OFFICE, SseEventTypes.GENERATION_COMPLETED, dto);
         return dto;
     }
 

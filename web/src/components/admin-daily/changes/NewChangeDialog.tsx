@@ -32,7 +32,7 @@ const MODE_OPTIONS = NEW_CHANGE_MODES.map((m) => ({
  */
 export function NewChangeDialog({ open, onOpenChange, date, semester, prefill, approvalMode, onCreated }: NewChangeDialogProps) {
   const form = useNewChangeForm({ open, date, semester, prefill, onCreated, onOpenChange });
-  const { state, patch, setMode, errors, formError, submit, reset, pending, declinedName } = form;
+  const { state, patch, setMode, errors, formError, warnings, submit, saveAnyway, reset, pending, declinedName } = form;
 
   const modeHint = NEW_CHANGE_MODES.find((m) => m.value === state.mode)?.hint;
   // поділ на підгрупи core підтверджує одразу (AUTO) за будь-якого режиму: прохання нікому не йде
@@ -130,6 +130,24 @@ export function NewChangeDialog({ open, onOpenChange, date, semester, prefill, a
               <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
               {formError}
             </p>
+          ) : null}
+          {warnings ? (
+            <div role="alert" className="flex flex-col gap-2 rounded-control border border-change bg-change-subtle px-3 py-2 text-ui text-primary">
+              <p className="flex items-start gap-2 font-medium">
+                <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-change" />
+                Аудиторія не зовсім підходить. Якщо так і задумано, збережіть зміну все одно.
+              </p>
+              <ul className="flex list-disc flex-col gap-1 pl-10">
+                {warnings.map((warning) => (
+                  <li key={`${warning.kind}-${warning.message}`}>{warning.message}</li>
+                ))}
+              </ul>
+              <div>
+                <Button size="sm" variant="secondary" loading={pending} onClick={() => void saveAnyway()}>
+                  Зберегти все одно
+                </Button>
+              </div>
+            </div>
           ) : null}
         </form>
       </DialogContent>

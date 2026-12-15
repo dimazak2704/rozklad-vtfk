@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CalendarSemester } from '@/api/calendar';
 import { api } from '@/api/client';
 import type { LoadItem } from '@/api/load';
-import type { ChangeDto, CreateChangeRequest, PublicGroupDto, ScheduleDto, TeacherAvailabilityDto } from '@/api/types';
+import type { ChangeDto, Conflict, CreateChangeRequest, PublicGroupDto, ScheduleDto, TeacherAvailabilityDto } from '@/api/types';
 import { replyToChange } from '@/mocks/handlers/admin-daily/change-commands';
 import { DISCIPLINES, GROUPS } from '@/mocks/fixtures';
-import { apiPath } from '@/mocks/kit';
+import { apiPath, conflict } from '@/mocks/kit';
 import { server } from '@/mocks/server';
 import { resetMockStores } from '@/mocks/store';
 import ChangesPage from '@/pages/admin/ChangesPage';
@@ -495,5 +495,69 @@ describe('«Інший викладач»: пари обох підгруп → 
     await waitFor(() => expect(posted).not.toBeNull(), WAIT);
     expect(posted).toMatchObject({ kind: 'REPLACE_DISCIPLINE', subgroup: c.lesson.subgroup, originalLessonId: c.lesson.id, newRoomId: null });
     expect(posted).not.toHaveProperty('joinLessonId');
+  });
+});
+
+describe('«Нова зміна» — попередження, які диспетчер приймає', () => {
+  const TOO_SMALL: Conflict = {
+    kind: 'CAPACITY',
+    severity: 'SOFT',
+    message: 'Аудиторія 304 розрахована на 10 місць, а в групі 4КІ1 — 25 студентів',
+    lessonIds: [],
+    date: '2026-11-09',
+    pair: 5,
+  };
+  const BUSY: Conflict = { ...TOO_SMALL, kind: 'ROOM', severity: 'HARD', message: 'Аудиторія 304 зайнята на 5 парі: група 4КІ2' };
+
+  /** Форма додаткової пари з «Обліку годин» з обраною 5 парою; POST спершу відповідає `refusal`, далі — як мок core. */
+  async function additionalPairRefusedWith(conflicts: Conflict[]) {
+    const posted: CreateChangeRequest[] = [];
+    server.use(
+      http.post(apiPath('/admin/changes'), async ({ request }) => {
+        const body = (await request.clone().json()) as CreateChangeRequest;
+        posted.push(body);
+        if (posted.length === 1) return conflict('Зміну не збережено: є попередження.', conflicts);
+        return undefined;
+      }),
+    );
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    renderWithProviders(<ChangesPage />, {
+      route: `/admin/changes?date=2026-11-09&group=${group.id}&discipline=${discipline.id}&suggest=ADDITIONAL`,
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'Нова зміна' }, WAIT);
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Викладач/ })).not.toHaveTextContent('Оберіть'), WAIT);
+    await user.click(within(dialog).getByRole('button', { name: /^5 пара/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Додати пару' }));
+    return { user, dialog, posted };
+  }
+
+  it('лише попередження: показуємо їх, а «Зберегти все одно» надсилає ту саму зміну з acceptWarnings', async () => {
+    const { user, dialog, posted } = await additionalPairRefusedWith([TOO_SMALL]);
+
+    const warning = await within(dialog).findByRole('alert', {}, WAIT);
+    expect(warning).toHaveTextContent(TOO_SMALL.message);
+    expect(posted[0]).not.toHaveProperty('acceptWarnings');
+
+    await user.click(within(warning).getByRole('button', { name: 'Зберегти все одно' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Нова зміна' })).not.toBeInTheDocument(), WAIT);
+    expect(posted).toHaveLength(2);
+    expect(posted[1]).toEqual({ ...posted[0], acceptWarnings: true });
+  });
+
+  it('жорсткий конфлікт поруч із попередженням: лише помилка, зберегти все одно не можна', async () => {
+    const { dialog, posted } = await additionalPairRefusedWith([BUSY, TOO_SMALL]);
+
+    const error = await within(dialog).findByRole('alert', {}, WAIT);
+    expect(error).toHaveTextContent(BUSY.message);
+    expect(within(dialog).queryByRole('button', { name: 'Зберегти все одно' })).not.toBeInTheDocument();
+    expect(posted).toHaveLength(1);
+  });
+
+  it('інший вибір у формі прибирає попередження попередньої спроби', async () => {
+    const { user, dialog } = await additionalPairRefusedWith([TOO_SMALL]);
+
+    await within(dialog).findByRole('button', { name: 'Зберегти все одно' }, WAIT);
+    await user.click(within(dialog).getByRole('button', { name: /^6 пара/ }));
+    expect(within(dialog).queryByRole('button', { name: 'Зберегти все одно' })).not.toBeInTheDocument();
   });
 });

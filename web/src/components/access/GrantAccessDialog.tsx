@@ -12,7 +12,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const schema = z
   .object({
-    role: z.enum(['TEACHER', 'ADMIN']),
+    role: z.enum(['TEACHER', 'DISPATCHER', 'ADMIN']),
     teacherId: z.string().nullable(),
     email: z.string().trim().min(1, 'Вкажіть e-mail').max(254, 'Не довше за 254 символи').regex(EMAIL_RE, 'Перевірте адресу e-mail'),
     displayName: z.string().trim().max(200, 'Не довше за 200 символів'),
@@ -21,7 +21,7 @@ const schema = z
     if (values.role === 'TEACHER' && !values.teacherId) {
       ctx.addIssue({ code: 'custom', path: ['teacherId'], message: 'Виберіть викладача' });
     }
-    if (values.role === 'ADMIN' && !values.displayName) {
+    if (values.role !== 'TEACHER' && !values.displayName) {
       ctx.addIssue({ code: 'custom', path: ['displayName'], message: 'Вкажіть ім’я' });
     }
   });
@@ -31,6 +31,7 @@ const FIELDS = ['email', 'teacherId', 'displayName', 'roles'] as const;
 
 const ROLE_OPTIONS: ReadonlyArray<{ value: AccessRole; label: string }> = [
   { value: 'TEACHER', label: ROLE_LABEL.TEACHER },
+  { value: 'DISPATCHER', label: ROLE_LABEL.DISPATCHER },
   { value: 'ADMIN', label: ROLE_LABEL.ADMIN },
 ];
 
@@ -42,7 +43,8 @@ interface GrantAccessDialogProps {
 
 /**
  * «Надати доступ»: адреса e-mail і роль. Викладачеві потрібен викладач з довідника (так його заміни й розклад
- * стануть «моїми»). Пароля немає: людина входить через Google або за посиланням для пароля.
+ * стануть «моїми»). Диспетчеру й адміністраторові — імʼя; диспетчер-викладач отримує обидві ролі в «Змінити доступ».
+ * Пароля немає: людина входить через Google або за посиланням для пароля.
  */
 export function GrantAccessDialog({ open, onOpenChange, onGranted }: GrantAccessDialogProps) {
   const formId = useId();
@@ -115,7 +117,7 @@ export function GrantAccessDialog({ open, onOpenChange, onGranted }: GrantAccess
         <Field label="E-mail" required error={errors.email?.message}>
           <Input {...form.register('email')} type="email" autoComplete="off" spellCheck={false} placeholder="name@vtc.vn.ua" />
         </Field>
-        {role === 'ADMIN' ? (
+        {role !== 'TEACHER' ? (
           <Field label="Ім’я" required error={errors.displayName?.message}>
             <Input {...form.register('displayName')} autoComplete="off" />
           </Field>

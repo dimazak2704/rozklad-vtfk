@@ -38,9 +38,10 @@ import ua.vtc.rozklad.core.timetable.LessonRepository;
 import ua.vtc.rozklad.core.timetable.LessonStatus;
 
 /**
- * Hard conflicts of lessons a change creates (DOMAIN §5, dated lessons): the teacher, the cohort
- * or an exclusive room is already busy in the slot, the room is too small or of the wrong type, or
- * the teacher marked the slot UNAVAILABLE. Lessons the change itself replaces are free. With
+ * Conflicts of lessons a change creates (DOMAIN §5, dated lessons). Hard: the teacher, the cohort
+ * or an exclusive room is already busy in the slot, or the teacher marked the slot UNAVAILABLE.
+ * Soft (warnings the dispatcher may accept, DOMAIN §7): the room is too small for the group or of
+ * another type than the discipline needs. Lessons the change itself replaces are free. With
  * {@code includeOpenChanges} the slots promised by pending or confirmed changes count as busy too
  * (used when a change is created; on publication only real lessons count). Planned lessons are
  * also checked against each other. UNAVAILABLE (DOMAIN H4) concerns a teacher who takes a pair:
@@ -111,7 +112,8 @@ public class DatedSlotChecker {
 
     /**
      * Only the room checks of one planned lesson (occupancy with open changes counted, capacity,
-     * room type): whether a room is free for the lesson, whoever teaches it.
+     * room type): whether a room is free for the lesson, whoever teaches it. The capacity and
+     * room type warnings are SOFT; a caller that wants a room that fits treats any conflict as «no».
      */
     public List<ConflictDto> roomConflicts(PlannedLesson lesson, Set<UUID> freedLessonIds, UUID ownChangeId) {
         Context context = new Context(List.of(lesson), freedLessonIds, ownChangeId, true);
@@ -231,7 +233,7 @@ public class DatedSlotChecker {
         Room room = context.room(lesson.roomId());
         StudentGroup group = context.group(lesson.groupId());
         if (room.getCapacity() != null && group.getSize() != null && room.getCapacity() < group.getSize()) {
-            conflicts.add(hard(ConflictKind.CAPACITY, lesson,
+            conflicts.add(soft(ConflictKind.CAPACITY, lesson,
                     "Аудиторія %s розрахована на %d місць, а в групі %s — %d студентів".formatted(room.getName(),
                             room.getCapacity(), group.getCode(), group.getSize())));
         }
@@ -244,7 +246,7 @@ public class DatedSlotChecker {
         Room room = context.room(lesson.roomId());
         context.requiredRoomType(lesson)
                 .filter(required -> required != room.getType())
-                .ifPresent(required -> conflicts.add(hard(ConflictKind.ROOM_TYPE, lesson,
+                .ifPresent(required -> conflicts.add(soft(ConflictKind.ROOM_TYPE, lesson,
                         "Для дисципліни %s потрібна аудиторія типу «%s», а %s — «%s»".formatted(
                                 context.disciplineName(lesson.disciplineId()), roomTypeLabel(required),
                                 room.getName(), roomTypeLabel(room.getType())))));
@@ -297,6 +299,11 @@ public class DatedSlotChecker {
 
     private static ConflictDto hard(ConflictKind kind, PlannedLesson lesson, String message, UUID... lessonIds) {
         return ConflictDto.hard(kind, message, List.of(lessonIds), lesson.date(), lesson.pair());
+    }
+
+    /** A room that does not suit the lesson: a warning, not a refusal (owner's rule for manual edits). */
+    private static ConflictDto soft(ConflictKind kind, PlannedLesson lesson, String message) {
+        return ConflictDto.soft(kind, message, List.of(), lesson.date(), lesson.pair());
     }
 
     /** Everything the checks read, loaded once per call. */

@@ -43,6 +43,9 @@ import ua.vtc.rozklad.notification.text.WebLinks;
  * Telegram gets his rows, admin chats get a summary with the picture; with the bot off only the order is stored
  * and the teachers' letters are written. Group chats are visitors: an order dated
  * before core's public history window (back-filled or amended later) skips them ({@link #beforePublicWindow}).
+ * A corrected order (same id and number, {@code revision} 2 or later) replaces the stored one, so the documents
+ * and the site show it; the groups and teachers hear «Виправлено розпорядження №N» with only their rows that are
+ * new, changed or no longer hold — the rest of the order did not change for them.
  */
 @Service
 public class OrderDistribution {
@@ -117,13 +120,12 @@ public class OrderDistribution {
                 : bindings.groupChatsFor(codes.keySet());
         for (ChatBinding chat : groupChatsOfOrder) {
             String code = codes.getOrDefault(chat.getGroupId(), chat.getGroupCode());
-            List<Item> rows = OrderRows.forGroup(order, code);
-            if (rows.isEmpty()) {
+            Optional<String> text = groupText(order, code);
+            if (text.isEmpty()) {
                 continue;
             }
             Recipient recipient = Recipient.of(chat);
-            outbox.enqueue(OutboundDraft.text(recipient, DeliveryPurpose.ORDER_GROUP,
-                            OrderTexts.forGroup(order, code, rows))
+            outbox.enqueue(OutboundDraft.text(recipient, DeliveryPurpose.ORDER_GROUP, text.get())
                     .forOrder(order.id()).forEvent(event.eventId(), "rows"));
             if (picture) {
                 outbox.enqueue(OutboundDraft.photo(recipient, DeliveryPurpose.ORDER_GROUP, pictureRef,
@@ -136,13 +138,13 @@ public class OrderDistribution {
         int teachers = 0;
         List<String> withoutTelegram = new ArrayList<>();
         for (AffectedTeacher teacher : order.affectedTeachers()) {
-            List<Item> rows = OrderRows.forTeacher(order, teacher.name());
-            if (!rows.isEmpty()) {
+            TeacherRows rows = teacherRows(order, teacher.name());
+            if (!rows.lines().isEmpty()) {
                 // with the bot on it is opt-in (useful mostly to teachers without Telegram); without the bot it is
                 // on by default: the letter is how a teacher learns that his own lesson moved or went to another
                 mail.toTeacher(EmailKind.ORDER_TEACHER, teacher.teacherId(), new OrderMail(order.id(), order.number(),
                                 order.kind() == OrderKind.AMENDMENT, order.date(), order.parityLabel(),
-                                rows.stream().map(OrderTexts::plain).toList()), order.id(), null, null,
+                                rows.lines(), order.corrected()), order.id(), null, null,
                         event.eventId(), EmailNotices.eventKey(event.eventId(), "teacher:" + teacher.teacherId()));
             }
             if (!telegram.enabled()) {
@@ -153,12 +155,12 @@ public class OrderDistribution {
                 withoutTelegram.add(teacher.name());
                 continue;
             }
-            if (rows.isEmpty()) {
+            if (rows.lines().isEmpty()) {
                 log.warn("Order {}: no rows match affected teacher {} by name", order.id(), teacher.teacherId());
                 continue;
             }
             outbox.enqueue(OutboundDraft.text(Recipient.of(chat.get()), DeliveryPurpose.ORDER_TEACHER,
-                            OrderTexts.forTeacher(order, rows))
+                            rows.telegram())
                     .forOrder(order.id()).forEvent(event.eventId(), "teacher"));
             teachers++;
         }
@@ -181,8 +183,33 @@ public class OrderDistribution {
         } else {
             log.warn("Order {} is distributed without the picture: PDF converter is not available", order.id());
         }
-        log.info("Order {} (№{}) queued for {} group chat(s){}, {} teacher(s), {} admin chat(s)", order.id(),
-                order.number(), groupChats, beforePublicWindow ? " (before the public history window)" : "", teachers,
+        log.info("Order {} (№{}{}) queued for {} group chat(s){}, {} teacher(s), {} admin chat(s)", order.id(),
+                order.number(), order.corrected() ? ", revision " + order.revision() : "", groupChats, beforePublicWindow ? " (before the public history window)" : "", teachers,
                 adminChats.size());
+    }
+
+    /** A group's message: its rows, or for a corrected order only its rows that changed; empty when none. */
+    private static Optional<String> groupText(OrderPayload order, String code) {
+        if (order.corrected()) {
+            OrderRows.Corrected rows = OrderRows.correctedForGroup(order, code);
+            return rows.isEmpty() ? Optional.empty() : Optional.of(OrderTexts.correctionForGroup(order, code, rows));
+        }
+        List<Item> rows = OrderRows.forGroup(order, code);
+        return rows.isEmpty() ? Optional.empty() : Optional.of(OrderTexts.forGroup(order, code, rows));
+    }
+
+    /** A teacher's rows as letter lines and as the Telegram message (for a corrected order only what changed). */
+    private static TeacherRows teacherRows(OrderPayload order, String name) {
+        if (order.corrected()) {
+            OrderRows.Corrected rows = OrderRows.correctedForTeacher(order, name);
+            return new TeacherRows(OrderTexts.correctedPlain(rows),
+                    rows.isEmpty() ? "" : OrderTexts.correctionForTeacher(order, rows));
+        }
+        List<Item> rows = OrderRows.forTeacher(order, name);
+        return new TeacherRows(rows.stream().map(OrderTexts::plain).toList(),
+                rows.isEmpty() ? "" : OrderTexts.forTeacher(order, rows));
+    }
+
+    private record TeacherRows(List<String> lines, String telegram) {
     }
 }
