@@ -89,3 +89,20 @@ describe('BindingsTable: ранковий розклад', () => {
     await waitFor(() => expect(sent).toEqual([{ id: 'b-group', digestEnabled: true }]));
   });
 });
+
+describe('BindingsTable: лише перегляд (диспетчер)', () => {
+  it('ранковий розклад — словом, без перемикача; меню рядка з відвʼязуванням немає', () => {
+    renderWithProviders(<BindingsTable bindings={[{ ...GROUP_CHAT, digestEnabled: true }, TEACHER]} loading={false} error={null} onRetry={() => {}} readOnly />);
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+    const row = screen.getByRole('rowheader', { name: /Чат 4КІ1/ }).closest('tr') as HTMLElement;
+    expect(row).toHaveTextContent('Увімкнено');
+    expect(screen.queryByRole('button', { name: /^Дії:/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Відвʼязати від бота')).not.toBeInTheDocument();
+  });
+
+  it('порожній список не радить створити код: привʼязує адміністратор', () => {
+    renderWithProviders(<BindingsTable bindings={[]} loading={false} error={null} onRetry={() => {}} readOnly />);
+    expect(screen.getByText('Привʼязати чат може адміністратор.')).toBeInTheDocument();
+    expect(screen.queryByText(/Створіть код привʼязки/)).not.toBeInTheDocument();
+  });
+});

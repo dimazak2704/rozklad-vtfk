@@ -92,6 +92,24 @@ class ImporterApplicationIT {
                 .andExpect(status().isForbidden());
     }
 
+    /** Import is planning work: a dispatcher runs it like an admin, but the service endpoints stay the admin's. */
+    @Test
+    void dispatcherImportsAndParsesAbsencesButHasNoActuator() throws Exception {
+        mockMvc.perform(get("/api/import/jobs").with(token("DISPATCHER")))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/import/ai/usage").with(token("DISPATCHER")))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/import/ai/parse-absence").with(token("DISPATCHER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"text\":\"з 4 по 6 листопада відрядження\",\"today\":\"2026-11-07\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dateFrom").value("2026-11-04"));
+        mockMvc.perform(get("/actuator/metrics").with(token("DISPATCHER")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/actuator/metrics").with(token("ADMIN")))
+                .andExpect(status().isOk());
+    }
+
     @Test
     void botServiceParsesAbsenceTextByRulesWhenAiIsDisabled() throws Exception {
         mockMvc.perform(post("/api/import/ai/parse-absence").with(token("SERVICE"))

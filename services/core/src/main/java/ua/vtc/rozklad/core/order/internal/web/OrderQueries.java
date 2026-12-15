@@ -20,7 +20,9 @@ import ua.vtc.rozklad.core.catalog.GroupCodes;
 import ua.vtc.rozklad.core.order.OrderDocument;
 import ua.vtc.rozklad.core.order.OrderDocumentRepository;
 import ua.vtc.rozklad.core.order.OrderItem;
+import ua.vtc.rozklad.core.order.OrderItemContent;
 import ua.vtc.rozklad.core.order.OrderItemCount;
+import ua.vtc.rozklad.core.order.OrderRevisionRepository;
 import ua.vtc.rozklad.core.order.internal.view.OrderDto;
 import ua.vtc.rozklad.core.order.internal.view.OrderViews;
 import ua.vtc.rozklad.core.shared.error.NotFoundException;
@@ -36,9 +38,11 @@ class OrderQueries {
     private static final Pattern LOOKS_LIKE_GROUP = Pattern.compile("[0-9a-zA-Z]");
 
     private final OrderDocumentRepository orders;
+    private final OrderRevisionRepository revisions;
 
-    OrderQueries(OrderDocumentRepository orders) {
+    OrderQueries(OrderDocumentRepository orders, OrderRevisionRepository revisions) {
         this.orders = orders;
+        this.revisions = revisions;
     }
 
     /**
@@ -74,6 +78,27 @@ class OrderQueries {
     OrderDto get(UUID id) {
         return OrderViews.toDto(orders.findWithItemsById(id)
                 .orElseThrow(() -> NotFoundException.of("Розпорядження", id)));
+    }
+
+    /**
+     * Earlier versions of an order, newest first; empty for an order never corrected (404 for an unknown order).
+     */
+    List<OrderDto.Revision> revisions(UUID id) {
+        if (!orders.existsById(id)) {
+            throw NotFoundException.of("Розпорядження", id);
+        }
+        return revisions.findAllByOrderIdOrderByRevisionDesc(id).stream()
+                .map(revision -> new OrderDto.Revision(revision.getRevision(), revision.getTitle(),
+                        items(revision.getItems()), items(revision.getRoomChanges()), revision.getNotes(),
+                        revision.getSignatoryPosition(), revision.getSignatoryName(), revision.getPublishedAt(),
+                        revision.getPublishedBy(), revision.getReplacedAt(), revision.getReplacedBy()))
+                .toList();
+    }
+
+    private static List<OrderDto.Item> items(List<OrderItemContent> rows) {
+        return rows.stream().map(row -> new OrderDto.Item(null, row.groupCode(), row.pairLabel(), row.rowType(),
+                row.fromDiscipline(), row.fromTeacher(), row.reasonText(), row.toDiscipline(), row.toTeacher(),
+                row.roomText(), row.changeId())).toList();
     }
 
     private static Specification<OrderDocument> search(String q) {

@@ -136,7 +136,7 @@ function ChangeHover({ change }: { change: ChangeDto }) {
 
 interface OrderSheetProps {
   order: OrderDto;
-  /** Номер основного розпорядження — для шапки доповнення. */
+  /** Номер основного розпорядження — для шапки доповнення й виправлення (його номер не змінюється). */
   parentNumber?: number | null;
   /** Зміни дати: наведення на рядок показує, хто й коли її погодив. */
   changes?: ReadonlyMap<Uuid, ChangeDto>;
@@ -153,7 +153,9 @@ interface OrderSheetProps {
  */
 export function OrderSheet({ order, parentNumber = null, changes, fresh, className }: OrderSheetProps) {
   const draft = order.status === 'DRAFT';
-  const number = order.number !== null ? `№${order.number}` : '№ ____';
+  // виправлення друкується під номером розпорядження, яке виправляє
+  const shownNumber = order.kind === 'CORRECTION' ? parentNumber : order.number;
+  const number = shownNumber !== null ? `№${shownNumber}` : '№ ____';
   const empty = order.items.length === 0 && order.roomChanges.length === 0;
   const density = orderDensity(order);
   const metrics = ORDER_DENSITY_METRICS[density];
@@ -165,7 +167,9 @@ export function OrderSheet({ order, parentNumber = null, changes, fresh, classNa
   const label =
     order.kind === 'AMENDMENT'
       ? `Доповнення ${number} до розпорядження №${parentNumber ?? '—'} на ${formatLongDate(order.date)}`
-      : `Розпорядження ${number} на ${formatLongDate(order.date)}`;
+      : order.kind === 'CORRECTION'
+        ? `Виправлення розпорядження ${number} на ${formatLongDate(order.date)}`
+        : `Розпорядження ${number} на ${formatLongDate(order.date)}`;
 
   return (
     <div data-theme="light" className={cn('@container mx-auto w-full max-w-[52rem]', className)}>

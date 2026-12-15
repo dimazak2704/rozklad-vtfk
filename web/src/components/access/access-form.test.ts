@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AccessDto } from '@/api/access';
 import { teacherChoice } from './access-form';
-import { needsTeacherLink, sortAccess } from './labels';
+import { needsTeacherLink, ROLE_LABEL, rolesText, sortAccess } from './labels';
 
 describe('teacherChoice: викладач у виборі «Надати доступ» / «Змінити доступ»', () => {
   it('відоме імʼя — повністю, як у довіднику; написання з розкладу — підказкою й для пошуку', () => {
@@ -80,5 +80,17 @@ describe('needsTeacherLink', () => {
     expect(needsTeacherLink(access({ id: 'c', roles: ['TEACHER'], teacher }))).toBe(false);
     expect(needsTeacherLink(access({ id: 'd', roles: ['ADMIN'] }))).toBe(false);
     expect(needsTeacherLink(access({ id: 'e', roles: ['TEACHER'], status: 'REVOKED' }))).toBe(false);
+  });
+});
+
+describe('rolesText: ролі в сталому порядку', () => {
+  it('адміністратор, диспетчер, викладач — незалежно від порядку з сервера', () => {
+    expect(rolesText(['TEACHER', 'DISPATCHER'])).toBe('Диспетчер, викладач');
+    expect(rolesText(['TEACHER', 'DISPATCHER', 'ADMIN'])).toBe('Адміністратор, диспетчер, викладач');
+    expect(rolesText(['DISPATCHER'])).toBe('Диспетчер');
+  });
+
+  it('назви ролей українською', () => {
+    expect(ROLE_LABEL).toEqual({ ADMIN: 'Адміністратор', DISPATCHER: 'Диспетчер', TEACHER: 'Викладач' });
   });
 });

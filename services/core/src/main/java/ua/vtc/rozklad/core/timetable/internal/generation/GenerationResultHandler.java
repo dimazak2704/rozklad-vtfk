@@ -96,7 +96,7 @@ class GenerationResultHandler {
                 event.softScore()), GenerationJobMapper.score(event.hardScore(), event.softScore()));
         GenerationProgressNotice notice = new GenerationProgressNotice(job.getId(), event.elapsedMs(),
                 event.hardScore(), event.softScore());
-        sse.sendToRole(Roles.ADMIN, SseEventTypes.GENERATION_PROGRESS, notice);
+        sse.sendToAnyRole(Roles.OFFICE, SseEventTypes.GENERATION_PROGRESS, notice);
     }
 
     @Transactional
@@ -129,7 +129,7 @@ class GenerationResultHandler {
             default -> throw new IllegalStateException("Not a terminal status: " + event.status());
         }
         GenerationJobDto dto = mapper.toDto(job);
-        sse.sendToRole(Roles.ADMIN, SseEventTypes.GENERATION_COMPLETED, dto);
+        sse.sendToAnyRole(Roles.OFFICE, SseEventTypes.GENERATION_COMPLETED, dto);
     }
 
     /**
@@ -143,7 +143,7 @@ class GenerationResultHandler {
         found.ifPresent(job -> {
             job.finish(GenerationStatus.FAILED, now, reason.apply(job));
             GenerationJobDto dto = mapper.toDto(job);
-            sse.sendToRole(Roles.ADMIN, SseEventTypes.GENERATION_COMPLETED, dto);
+            sse.sendToAnyRole(Roles.OFFICE, SseEventTypes.GENERATION_COMPLETED, dto);
         });
         return found.map(mapper::toDto);
     }

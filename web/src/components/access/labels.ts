@@ -3,12 +3,13 @@ import type { StatusKind } from '@/components/ui';
 
 export const ROLE_LABEL: Readonly<Record<AccessRole, string>> = {
   ADMIN: 'Адміністратор',
+  DISPATCHER: 'Диспетчер',
   TEACHER: 'Викладач',
 };
 
-/** Ролі через кому в сталому порядку: «Адміністратор, викладач». */
+/** Ролі через кому в сталому порядку: «Адміністратор, викладач», «Диспетчер, викладач». */
 export function rolesText(roles: readonly AccessRole[]): string {
-  const order: AccessRole[] = ['ADMIN', 'TEACHER'];
+  const order: AccessRole[] = ['ADMIN', 'DISPATCHER', 'TEACHER'];
   const text = order.filter((role) => roles.includes(role)).map((role) => ROLE_LABEL[role].toLowerCase()).join(', ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

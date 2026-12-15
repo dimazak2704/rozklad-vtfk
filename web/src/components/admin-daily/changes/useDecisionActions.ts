@@ -8,7 +8,7 @@ import {
   type ChangeOption,
 } from '@/api/admin-daily';
 import { api } from '@/api/client';
-import { isApiError } from '@/api/errors';
+import { isApiError, onlyWarnings } from '@/api/errors';
 import { qk } from '@/api/queryKeys';
 import type { AbsenceDto, ChangeDto, CreateChangeRequest, ReasonCode, TeacherRef, Uuid } from '@/api/types';
 import { notify } from '@/components/ui';
@@ -73,6 +73,30 @@ function conflictText(error: unknown): string | null {
   if (error.conflicts.length > 0) return error.conflicts.map((c) => c.message).join('; ');
   if (error.errors.length > 0) return error.errors.map((e) => e.message).join('; ');
   return null;
+}
+
+/** Диспетчер відмовився зберігати рішення з попередженнями: не помилка, просто нічого не створено. */
+const DECLINED_WARNINGS = Symbol('declined-warnings');
+
+/**
+ * Створює рішення; на 409 лише з попередженнями (замала аудиторія, не той тип) питає диспетчера й, якщо він згоден,
+ * надсилає ще раз з `acceptWarnings`. Жорсткі конфлікти й інші помилки летять далі як є.
+ */
+async function createAcceptingWarnings<T>(attempt: (acceptWarnings: boolean) => Promise<T>): Promise<T | typeof DECLINED_WARNINGS> {
+  try {
+    return await attempt(false);
+  } catch (error) {
+    const warnings = onlyWarnings(error);
+    if (!warnings) throw error;
+    const ok = await confirm({
+      title: 'Зберегти все одно?',
+      description: warnings.map((warning) => warning.message).join('; '),
+      confirmLabel: 'Зберегти все одно',
+      cancelLabel: 'Обрати інше',
+    });
+    if (!ok) return DECLINED_WARNINGS;
+    return attempt(true);
+  }
 }
 
 export interface ReasonInput {
@@ -163,7 +187,10 @@ export function useDecisionActions() {
       setPickingKey(key);
       try {
         // створення не позначаємо «своїм»: відповідь викладача на цю заміну має показатися тостом
-        const created = await create.mutateAsync(body);
+        const created = await createAcceptingWarnings((acceptWarnings) =>
+          create.mutateAsync(acceptWarnings ? { ...body, acceptWarnings } : body),
+        );
+        if (created === DECLINED_WARNINGS) return false;
         offerUndo(decidedMessage(created, lessonLabel(entry), name), [created]);
         return true;
       } catch (error) {
@@ -215,7 +242,13 @@ export function useDecisionActions() {
       }
       setPickingKey(PLAN_KEY);
       try {
-        const created = await createBatch.mutateAsync({ changes: bodies as CreateChangeRequest[] });
+        // попередження плану приймаємо разом: рядки, у яких їх немає, від прапорця не змінюються
+        const created = await createAcceptingWarnings((acceptWarnings) =>
+          createBatch.mutateAsync({
+            changes: (bodies as CreateChangeRequest[]).map((body) => (acceptWarnings ? { ...body, acceptWarnings } : body)),
+          }),
+        );
+        if (created === DECLINED_WARNINGS) return false;
         const pending = created.filter((c) => c.status === 'PENDING_CONFIRMATION').length;
         const decided = countLabel(created.length, DECISION_FORMS);
         const message = pending > 0 ? `Застосовано план: ${decided}, надіслано прохань: ${pending}` : `Застосовано план: ${decided}`;

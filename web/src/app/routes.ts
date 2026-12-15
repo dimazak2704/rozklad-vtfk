@@ -105,8 +105,13 @@ export interface AppRoute {
   usesWorkingDate?: boolean;
 }
 
-const TEACHER_ROLES: readonly Role[] = ['TEACHER', 'ADMIN'];
-const ADMIN_ROLES: readonly Role[] = ['ADMIN'];
+/**
+ * Панель диспетчера: ADMIN і DISPATCHER. Системні сторінки (налаштування, Telegram, сповіщення, доступи) теж
+ * відкриваються обом, але DISPATCHER бачить їх лише для перегляду (`canManageSystem` у useCurrentUser).
+ */
+export const OFFICE_ROLES: readonly Role[] = ['ADMIN', 'DISPATCHER'];
+/** Кабінет викладача: сам викладач і працівники навчальної частини (свої пари, якщо запис повʼязаний з викладачем). */
+export const TEACHER_ROLES: readonly Role[] = ['TEACHER', 'ADMIN', 'DISPATCHER'];
 
 export const ROUTES: readonly AppRoute[] = [
   // ── Публічна частина ──
@@ -285,7 +290,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Панель диспетчера',
     description: 'Сьогодні й завтра: відсутності, непокриті пари, підтвердження, чернетка розпорядження.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/DashboardPage'),
     nav: { label: 'Сьогодні', icon: LayoutDashboard, section: 'Щодня', order: 1, keywords: ['панель', 'диспетчер'] },
   },
@@ -297,7 +302,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Заміни',
     description: 'Відсутності → зачеплені пари → варіанти з оцінками → підтвердження викладачів.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/ChangesPage'),
     nav: { label: 'Заміни', icon: ArrowLeftRight, section: 'Щодня', order: 2, keywords: ['відсутність', 'кандидати'] },
   },
@@ -309,7 +314,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Розпорядження',
     description: 'Чернетки за датами, перегляд у форматі коледжу, публікація, доповнення, архів.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/OrdersPage'),
     nav: { label: 'Розпорядження', icon: FileText, section: 'Щодня', order: 3, keywords: ['наказ', 'публікація'] },
   },
@@ -320,7 +325,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Базовий розклад',
     description: 'Редактор сітки з перетягуванням, конфлікти, версії, порівняння, публікація.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/TimetablePage'),
     nav: { label: 'Розклад', icon: Table2, section: 'Щодня', order: 4, keywords: ['базовий розклад', 'версія', 'сітка'] },
   },
@@ -331,7 +336,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Генератор розкладу',
     description: 'Параметри, хід розвʼязання наживо, метрики «було / стало», застосування як чернетки.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/GenerationPage'),
     nav: { label: 'Генерація', icon: Wand, section: 'Планування', order: 7, keywords: ['генератор', 'timefold', 'оптимізація'] },
   },
@@ -342,7 +347,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Навантаження',
     description: 'Години на тиждень за групами й дисциплінами з тижневим шаблоном.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/LoadPage'),
     nav: { label: 'Навантаження', icon: Layers, section: 'Планування', order: 5 },
   },
@@ -353,7 +358,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Облік годин',
     description: 'План, факт, прогноз; «вичитано» з діями в один клік; статистика замін викладачів.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/AccountingPage'),
     nav: { label: 'Облік годин', icon: Calculator, section: 'Планування', order: 6, keywords: ['вичитано', 'план', 'факт'] },
   },
@@ -364,7 +369,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Імпорт',
     description: 'Завантаження Excel, DOCX, PDF і фото; перевірка чернетки; зіставлення назв; застосування.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/ImportPage'),
     nav: { label: 'Імпорт', icon: Upload, section: 'Планування', order: 8, keywords: ['excel', 'файл'] },
   },
@@ -375,7 +380,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Групи',
     description: 'Групи й підгрупи: пошук, фільтр, сортування, форма.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/catalog/GroupsPage'),
     nav: {
       label: 'Групи',
@@ -394,7 +399,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Викладачі',
     description: 'Викладачі, псевдоніми, дисципліни, пошта для доступу.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/catalog/TeachersPage'),
     nav: { label: 'Викладачі', icon: UserRound, section: 'Планування', order: 11, sidebar: false, keywords: ['каталог', 'запрошення'] },
   },
@@ -405,7 +410,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Аудиторії',
     description: 'Аудиторії й корпуси: тип, місткість, одночасні заняття.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/catalog/RoomsPage'),
     nav: { label: 'Аудиторії', icon: DoorOpen, section: 'Планування', order: 12, sidebar: false, keywords: ['каталог'] },
   },
@@ -416,7 +421,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Дисципліни',
     description: 'Дисципліни з короткими назвами, псевдонімами й кольором лінії.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/catalog/DisciplinesPage'),
     nav: { label: 'Дисципліни', icon: BookOpen, section: 'Планування', order: 13, sidebar: false, keywords: ['каталог', 'псевдоніми'] },
   },
@@ -427,7 +432,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Структура коледжу',
     description: 'Відділення, спеціальності, циклові комісії, корпуси.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/catalog/StructurePage'),
     nav: {
       label: 'Структура',
@@ -445,7 +450,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Календар',
     description: 'Семестри, чисельник/знаменник, профілі дзвінків, канікули, практика, режими навчання.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/CalendarPage'),
     nav: { label: 'Календар', icon: CalendarCog, section: 'Планування', order: 9, keywords: ['семестр', 'дзвінки', 'канікули'] },
   },
@@ -456,7 +461,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Види періодів',
     description: 'Коди графіка освітнього процесу (К, НП, НС, ЗУ…): назва, колір і що період робить із парами.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/PeriodKindsPage'),
     nav: {
       label: 'Види періодів',
@@ -473,7 +478,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Telegram',
     description: 'Стан бота, привʼязані чати, коди привʼязки, журнал розсилок.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/TelegramPage'),
     // бот вимкнений (курсова) — сторінки немає: ні в меню й палітрі, ні за прямою адресою
     feature: 'telegram',
@@ -486,7 +491,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Сповіщення',
     description: 'Листи на пошту: стан поштового сервера, мої листи диспетчера, журнал листів.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/NotificationsPage'),
     nav: { label: 'Сповіщення', icon: Bell, section: 'Система', order: 16.5, keywords: ['пошта', 'e-mail', 'листи', 'mailpit'] },
   },
@@ -497,7 +502,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Налаштування',
     description: 'Режим погодження, підписант, нумерація, модель ШІ й бюджет, видимість, години на пару.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/SettingsPage'),
     nav: { label: 'Налаштування', icon: Settings, section: 'Система', order: 15 },
   },
@@ -508,7 +513,7 @@ export const ROUTES: readonly AppRoute[] = [
     title: 'Доступи',
     description: 'Хто може увійти: адміністратори й викладачі, вхід через Google, посилання для пароля.',
     layout: 'admin',
-    roles: ADMIN_ROLES,
+    roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/AccessPage'),
     nav: { label: 'Доступи', icon: KeyRound, section: 'Система', order: 17, keywords: ['доступ', 'облікові записи', 'google', 'пароль'] },
   },

@@ -4,7 +4,7 @@ package ua.vtc.rozklad.notification.email;
 public enum EmailAudience {
     /** The teacher of a substitution (an account linked to a teacher). */
     TEACHER,
-    /** The dispatchers: enabled accounts with the role ADMIN. */
+    /** The dispatcher's office: enabled accounts with the role ADMIN or DISPATCHER. */
     ADMIN,
     /** Whoever asked for it (the test letter); never listed. */
     SELF

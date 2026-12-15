@@ -22,7 +22,8 @@ discipline programs) and the college site (bells, curriculum).
 | відсутність | `Absence` | teacher absence (dates, pairs, reason category) |
 | заміна / зміна | `Change` | a modification of the schedule on a date (replacement, cancellation, extra pair, …) |
 | розпорядження | `OrderDocument` | official daily order listing changes for a date, numbered per semester |
-| доповнення | amendment | order published after the main order of the same date (only new changes) |
+| виправлення | correction | a published order corrected under the same number and date (owner, 15.12.2026); the default for changes after publication |
+| доповнення | amendment | a separate order with its own number after the main one (only new rows); kept for old and imported paper orders, not issued any more |
 | вичитано | finished | discipline's planned hours are reached |
 | зміна (shift) | `shift` 1/2 | first shift pairs 1–4; second shift pairs 5–8 Mon–Thu and 4–6 Fri |
 
@@ -121,8 +122,12 @@ All tables: `id uuid pk`; mutable aggregates also `created_at`, `updated_at time
 - `teacher_preference(teacher_id, semester_id, weekday, pair_number, kind UNWANTED|UNAVAILABLE, note)`
 
 **order** (`order` is reserved → `order_document`)
-- `order_document(semester_id, number int null, date, kind ORDER|AMENDMENT, parent_id null, status DRAFT|PUBLISHED, title, weekday_label, parity_label, signatory_position, signatory_name, notes jsonb, published_at, published_by, notes_edited, imported)`;
-  unique `(semester_id, number)` where number not null; `imported` = a paper order of record (text only)
+- `order_document(semester_id, number int null, date, kind ORDER|AMENDMENT|CORRECTION, parent_id null, status DRAFT|PUBLISHED, title, weekday_label, parity_label, signatory_position, signatory_name, notes jsonb, published_at, published_by, notes_edited, imported, revision, corrected_at, corrected_by)`;
+  unique `(semester_id, number)` where number not null; `imported` = a paper order of record (text only);
+  a CORRECTION is only ever a DRAFT without a number, one per published order (`parent_id`); `revision` starts at 1
+  and grows with each published correction
+- `order_revision(order_id, revision, title, signatory_position, signatory_name, notes jsonb, items jsonb, room_changes jsonb, published_at, published_by, replaced_at, replaced_by)` —
+  earlier versions of a corrected order, unique `(order_id, revision)`
 - `order_numbering(semester_id pk, first_number 1..9999, updated_at, updated_by)` — the semester's first number
 - `order_item(order_id, section CHANGES|ROOM_CHANGES, position, group_code, pair_label, from_discipline, from_teacher, reason_text, to_discipline, to_teacher, room_text, row_type REPLACEMENT|CANCELLATION|ADDITIONAL|BLOCK|FINISHED|AS_SCHEDULED|ROOM_CHANGE|MERGE_SUBGROUPS, change_id null)` — denormalized text snapshot (document of record)
 
@@ -155,6 +160,8 @@ dated lesson is not room-exclusive (order №35 gives room 403 to 1ОП2 while 3
 Hard violations (block publication, 409 with `conflicts[]`): the above, capacity < group size (whole-group
 lesson), required room type mismatch, lesson outside the group's shift window (weekly template only; dated
 lessons — copies of the template or made by changes — may be on any pair 1–8, §2), teacher UNAVAILABLE slot.
+For the lessons a **change** creates, capacity and room type are soft warnings the dispatcher confirms (§7,
+«Pairs and rooms of changes»); a busy room, teacher or group and UNAVAILABLE stay hard.
 
 **Rooms belong to teachers** (owner's rule, round 7): a teacher teaches his discipline in his room and the
 groups come to it (real data: Кучинська 22 of 22 pairs in 303, Вітюк 12 of 12 in 406; only 62 of the 1011
@@ -453,6 +460,14 @@ in the group (§5) when that room is free at the date and pair (no lesson or ope
 `max_parallel`, fits the group, has the required room type); otherwise `newRoomId` stays empty and the lesson
 keeps its room. There is no warning field on `ChangeDto`: the dispatcher sees the chosen room in `new.room`
 (empty = the lesson's room) and may change it with `PUT`. A room given by the dispatcher is kept as given.
+**Manual edits may do anything except truly hard conflicts** (owner's rule, 15.12.2026): a room too small for the
+group (both sizes known; an unknown capacity or group size is not checked) or of another type than the discipline's
+load item requires is a **warning** (`severity: SOFT`), not a refusal. Without the dispatcher's consent the change is
+refused with 409 listing the warnings; he confirms («Зберегти все одно», `acceptWarnings: true`) and it is saved.
+Accepted warnings are not asked again: neither when a declined change is asked again, nor at publication, nor when
+an edit keeps the room (a new room asks again). A busy room, teacher or group, an absent substitute and an
+UNAVAILABLE slot stay hard and refuse the change even with the consent. The automatic room choice above still takes
+only a room that fits.
 
 **Change lifecycle**: DRAFT → PENDING_CONFIRMATION (CONFIRM) or CONFIRMED (NOTIFY, AUTO, no teacher) →
 APPLIED; DECLINED from PENDING (CONFIRM) or from CONFIRMED (NOTIFY, the informed teacher only); a declined change
@@ -497,14 +512,21 @@ merged «Об'єднання підгруп: Ін.мова (Можаровськ
 `{signatory_position}        {signatory_name}` (settings; e.g. «Заступник директора з НР» / «Микола ПОЛІЩУК»).
 Numbering: per semester, sequential from the semester's first number (`order_numbering.first_number`, default 1),
 assigned on publication (evidence: №35 on 19.10.2026 is the 35th
-school day since 01.09). Changes after publication ⇒ AMENDMENT («ДОПОВНЕННЯ до розпорядження №N»), next number,
-only new rows, distributed as a diff.
+school day since 01.09). Changes after publication (new, edited or reverting changes of the date) ⇒ the order is
+**corrected under the same number and date** and sent again (owner, 15.12.2026: a published order with a mistake or
+with more lines is corrected, an addendum with its own number is not issued in practice). The correction is a draft
+of all rows of the order plus the new ones; publishing it applies the new changes, keeps the previous version in the
+history, regenerates the document and tells only the groups and teachers of the rows that were added, changed or
+removed («Виправлено розпорядження №N»). Changes the order already applied stay applied; an APPLIED change still
+cannot be cancelled: a new change on the lesson it created reverts it and goes into the correction (both rows print).
+AMENDMENT («ДОПОВНЕННЯ до розпорядження №N», next number, only new rows) stays only for imported paper orders and
+for published amendments already in the archive, which keep rendering.
 
 Public history (owner decision 14.11.2026): visitors of the site (and, with the bot on, its non-staff chats) see substitutions and
 orders from today − N days on (setting `public.changesHistoryDays`, default 7) and every future date; schedules, which
-carry substitutions, by whole weeks from the Monday of that week. Signed-in staff (ADMIN, TEACHER) and staff chats in the
+carry substitutions, by whole weeks from the Monday of that week. Signed-in staff (ADMIN, DISPATCHER, TEACHER) and staff chats in the
 bot keep the whole archive. Full teacher names and absence reasons stay as public as before. Bot only: bound group chats count as
-visitors: an order or amendment dated before the window (back-filled later) goes to the teachers and admin chats only.
+visitors: an order (or its correction, or an amendment) dated before the window (back-filled later) goes to the teachers and admin chats only.
 
 Delivery to group chats (bot only, `TELEGRAM_ENABLED=true`, the diploma; round 7, owner's decision): a bound group chat always receives its group's rows when an
 order or amendment is PUBLISHED — there is no switch for that (only a date before the public history window, above,
@@ -629,6 +651,10 @@ behaviour. Each could become a setting once the college confirms a rule:
 - How far ahead a teacher may report an absence. Now: from today up to a year (`ValidDateRange.MAX_DAYS`).
 - Until when a teacher may answer «Не можу». Now: until the order is published (§7, NOTIFY).
 - How far forecast may differ from plan before a warning. Now: ±2 hours (`HoursLedger.TOLERANCE_HOURS`, §9).
+- Corrections under the same number (§8, 15.12.2026): does the printed corrected order carry a mark («виправлено»,
+  the date of the correction)? Now: no, it prints like the first version. When a later change reverts an applied one,
+  should the corrected order show only the result? Now: both rows print. Is a correction of notes alone, without new
+  changes, needed? Now: notes are edited only together with new changes of the date.
 
 Generator (genfix, 15.11.2026). The owner answered Q1, Q4, Q5 (for groups), Q6 and Q7 on 15.11.2026 and added the
 Friday rule; the rules are in §5. The open ones keep the soft defaults of `GenerationWeights.DEFAULT` (CONTRACTS; each

@@ -13,15 +13,15 @@ username, roles, teacher?}`), `currentTeacher()`, `requireTeacherId()` (403 «В
 
 | Endpoint | Notes |
 |---|---|
-| `GET /api/me` (TEACHER, ADMIN) | `{userId, username, roles, teacher:{id, shortName, displayName}?}` |
-| `POST /api/admin/invites {teacherId, email?}` | 201 `{id, token, url, expiresAt, teacher, email}` — the token is shown once. `email` (optional, ≤ 254, an address): the teacher's address for letters, set at once (see «E-mail of an account» below); `email` in the answer is the address his account has now, `null` when none was given. Errors besides the old ones: 400 `errors[email]`, 409 `EMAIL_TAKEN` / `EMAIL_FROM_GOOGLE`, 422 `INVITE_NOT_FOR_ADMIN` (the teacher's account is an admin's), 503 sign-in service down |
-| `/api/admin/access` | «Доступи»: `GET ?q&role&status`, `POST` (grant), `PATCH /{id}`, `POST /{id}/revoke`, `/{id}/restore`, `/{id}/password-link`, `DELETE /{id}/google`; shapes in CONTRACTS |
+| `GET /api/me` (TEACHER, ADMIN, DISPATCHER) | `{userId, username, roles, teacher:{id, shortName, displayName}?}` |
+| `POST /api/admin/invites {teacherId, email?}` | 201 `{id, token, url, expiresAt, teacher, email}` — the token is shown once. `email` (optional, ≤ 254, an address): the teacher's address for letters, set at once (see «E-mail of an account» below); `email` in the answer is the address his account has now, `null` when none was given. Errors besides the old ones: 400 `errors[email]`, 409 `EMAIL_TAKEN` / `EMAIL_FROM_GOOGLE`, 422 `INVITE_NOT_FOR_ADMIN` (the teacher's account has the role ADMIN or DISPATCHER), 503 sign-in service down |
+| `/api/admin/access` | «Доступи» (`GET` for ADMIN and DISPATCHER, every change ADMIN only): `GET ?q&role&status`, `POST` (grant), `PATCH /{id}`, `POST /{id}/revoke`, `/{id}/restore`, `/{id}/password-link`, `DELETE /{id}/google`; shapes in CONTRACTS |
 | `PATCH /api/admin/access/{accountId} {roles?, displayName?, teacherId?, email?}` | «Доступи»; `email` (optional) sets the address (it cannot be cleared: blank → 400 `errors[email]`); 409 `EMAIL_TAKEN` / `EMAIL_FROM_GOOGLE` as below. The address is checked before anything else changes |
 | `GET /api/admin/invites?teacherId=` | `[{id, teacher, status: ACTIVE\|USED\|EXPIRED\|REVOKED, expiresAt, usedAt, revokedAt, createdAt, createdBy}]` |
 | `GET /api/public/invites/{token}` | `{valid, status, teacherName, expiresAt, kind: INVITE\|PASSWORD, username?}`; also used by password links (`/password/{token}`); 404 for an unknown token |
-| `POST /api/public/invites/{token}/accept {username, password}` | 201 `{username}`; 400 validation (password 12–64 characters; `auth` may refuse it with a reason, shown in Ukrainian); 404; 409 username taken; 410 used/expired/revoked invite, or a revoked account («Доступ відкликано…», `inviteStatus: REVOKED`); 422 `INVITE_NOT_FOR_ADMIN` (a teacher invite never changes an account with the role ADMIN); 503 sign-in service unavailable |
+| `POST /api/public/invites/{token}/accept {username, password}` | 201 `{username}`; 400 validation (password 12–64 characters; `auth` may refuse it with a reason, shown in Ukrainian); 404; 409 username taken; 410 used/expired/revoked invite, or a revoked account («Доступ відкликано…», `inviteStatus: REVOKED`); 422 `INVITE_NOT_FOR_ADMIN` (a teacher invite never changes an account with the role ADMIN or DISPATCHER); 503 sign-in service unavailable |
 | `GET /api/internal/teachers/{id}` (SERVICE) | teacher with `accountId`, `linked`, cycle commission |
-| `GET /api/internal/mail-recipients?teacherId\|accountId\|role=ADMIN` (SERVICE_NOTIFICATION) | e-mail recipients for notification's mail channel (`MailRecipientService`): `[{accountId, teacherId?, displayName, username?, email?, googleLinked, roles, enabled, revoked, demo}]` read from `auth` through `IdentityProvider` (`findUser`, `listUsers` filtered by ADMIN) plus `teacher.account_id`. Exactly one parameter (400 otherwise; only `role=ADMIN`, so all teachers' addresses are never listed at once). Facts only, no filtering: the channel decides which addresses are verified. Nobody to write to → `[]`; 503 sign-in service down. Nothing is cached in core (notification caches for 5 minutes) |
+| `GET /api/internal/mail-recipients?teacherId\|accountId\|role=ADMIN\|DISPATCHER` (SERVICE_NOTIFICATION) | e-mail recipients for notification's mail channel (`MailRecipientService`): `[{accountId, teacherId?, displayName, username?, email?, googleLinked, roles, enabled, revoked, demo}]` read from `auth` through `IdentityProvider` (`findUser`, `listUsers` filtered by the role, `withRole`) plus `teacher.account_id`. Exactly one parameter (400 otherwise; only the office roles `role=ADMIN` and `role=DISPATCHER`, so all teachers' addresses are never listed at once). Facts only, no filtering: the channel decides which addresses are verified. Nobody to write to → `[]`; 503 sign-in service down. Nothing is cached in core (notification caches for 5 minutes) |
 | `GET /api/admin/teachers/{id}/account` | `{teacherId, teacherName, linked, userId, username, enabled}` (`username` is the username or, for an access grant by e-mail, the e-mail; null when `auth` lost the account) |
 | `PUT /api/admin/teachers/{id}/account {username}` | links an **existing** account by username or e-mail (`TeacherAccountService`): grants TEACHER, revokes open invites; 404 teacher, 422 `ACCOUNT_NOT_FOUND`/`ACCOUNT_DISABLED`, 409 account of another teacher or the teacher already has a live account, 503 sign-in service down. `scripts/seed_demo.py` links `krentsin`/`nepyivoda` this way |
 | `DELETE /api/admin/teachers/{id}/account` | 204, idempotent; the account in `auth` stays |
@@ -37,7 +37,7 @@ the first Google sign-in binds.
   he has none → an account with the address, the role TEACHER and no password is created and linked right away (as a
   grant by e-mail in «Доступи», rolled back with the transaction), and accepting the invite then gives it the chosen
   username and password (step 4 below). So letters reach him even before he accepts. Teacher's account with the role
-  ADMIN → 422 `INVITE_NOT_FOR_ADMIN`.
+  ADMIN or DISPATCHER → 422 `INVITE_NOT_FOR_ADMIN`.
 - **In «Доступи»** (`PATCH /api/admin/access/{accountId} {email}`), e.g. for teachers invited earlier.
 - Rules: trimmed, lower case; the same address changes nothing; another account has it → 409 `EMAIL_TAKEN`
   («Ця адреса вже має доступ.»); the account signs in with Google and already has an address → 409
@@ -64,9 +64,9 @@ the first Google sign-in binds.
    - Teacher already linked → the same username restores access (new password + enable + TEACHER);
      another username → 409 naming the existing one. A link to an account deleted in `auth` creates a
      new account.
-   - Linked account with the role **ADMIN** → 422 `INVITE_NOT_FOR_ADMIN`, checked first, so neither the
-     password nor the username changes and the answer does not name the account. An invite lives a week and
-     is easy to forward; an admin's password is set only by a password link (below).
+   - Linked account with the role **ADMIN** or **DISPATCHER** (an office account) → 422 `INVITE_NOT_FOR_ADMIN`,
+     checked first, so neither the password nor the username changes and the answer does not name the account. An
+     invite lives a week and is easy to forward; an office account's password is set only by a password link (below).
    - Linked account **revoked** (DESIGN D11) → 410 «Доступ відкликано. Зверніться до навчальної частини.»
      with `inviteStatus: REVOKED`; the invite is revoked and that is committed. `auth` refuses to enable a
      revoked account without an explicit restore, so a revocation racing the accept still wins.

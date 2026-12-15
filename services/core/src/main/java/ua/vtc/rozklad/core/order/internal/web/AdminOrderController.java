@@ -62,7 +62,10 @@ class AdminOrderController {
         return queries.list(from, to, q, status, page, size);
     }
 
-    /** Builds or refreshes the draft of the date (an amendment once the order of the date is published). */
+    /**
+     * Builds or refreshes the draft of the date: once the order of the date is published, a correction of it
+     * (kind CORRECTION; an amendment after a paper order imported as text).
+     */
     @GetMapping("/draft")
     OrderDto draft(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
         return drafts.draftFor(date);
@@ -85,6 +88,12 @@ class AdminOrderController {
         return queries.get(id);
     }
 
+    /** Earlier versions of a corrected order, newest first (empty when it was never corrected). */
+    @GetMapping("/{id}/revisions")
+    List<OrderDto.Revision> revisions(@PathVariable UUID id) {
+        return queries.revisions(id);
+    }
+
     /**
      * Discards a draft or deletes an imported paper order (204); an order the system published is 422
      * {@code ORDER_ALREADY_PUBLISHED}, an imported order with amendments 409.
@@ -103,7 +112,11 @@ class AdminOrderController {
         return drafts.editNotes(id, request.notes(), request.version());
     }
 
-    /** Number assigned, changes applied, {@code order.published} sent; 409 for conflicts or a stale draft. */
+    /**
+     * Number assigned, changes applied, {@code order.published} sent; 409 for conflicts or a stale draft. A
+     * correction draft is published into its order (same number, revision + 1); 422 {@code CORRECTION_EMPTY} when
+     * it changes nothing.
+     */
     @PostMapping("/{id}/publish")
     OrderDto publish(@PathVariable UUID id, CurrentUser user) {
         return publication.publish(id, user.username());

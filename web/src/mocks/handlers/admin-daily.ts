@@ -37,7 +37,7 @@ import {
 import { dashboardFor } from './admin-daily/dashboard';
 import { orderDocx, orderPdf, orderPng } from './admin-daily/documents';
 import { findTemplateLesson, templateLessons } from './admin-daily/lessons';
-import { draftFor, listOrders, publishOrder, updateNotes } from './admin-daily/order-commands';
+import { draftFor, listOrders, orderRevisions, publishOrder, updateNotes } from './admin-daily/order-commands';
 import { nextOrderNumber } from './admin-daily/orders';
 import { affectedLessons, declinedFor, isAbsent, isCovered, optionsFor, teacherDayText, teacherRelations, teacherSlots } from './admin-daily/rules';
 import { getChange, getOrder, world } from './admin-daily/state';
@@ -275,6 +275,8 @@ export const handlers = [
   }),
 
   http.get(apiPath('/admin/orders/:id'), ({ params }) => HttpResponse.json(toOrderDto(getOrder(String(params.id))))),
+
+  http.get(apiPath('/admin/orders/:id/revisions'), ({ params }) => HttpResponse.json(orderRevisions(String(params.id)))),
 
   http.put(apiPath('/admin/orders/:id/notes'), async ({ params, request }) => {
     const body = await readJson<Partial<UpdateOrderNotesRequest>>(request);

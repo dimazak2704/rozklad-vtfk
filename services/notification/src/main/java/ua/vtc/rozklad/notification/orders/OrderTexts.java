@@ -20,6 +20,8 @@ import ua.vtc.rozklad.notification.text.UaDates;
 public final class OrderTexts {
 
     private static final Locale UK = Locale.forLanguageTag("uk");
+    /** Prefix of a row a correction took out of the order. */
+    static final String NO_LONGER = "Більше не діє: ";
 
     private OrderTexts() {
     }
@@ -36,6 +38,48 @@ public final class OrderTexts {
         return text.toString();
     }
 
+    /**
+     * Message to a group chat about a corrected order: «Виправлено розпорядження №35», then only the group's rows
+     * that are new or changed and, struck through, the ones that no longer hold.
+     */
+    public static String correctionForGroup(OrderPayload order, String groupCode, OrderRows.Corrected rows) {
+        StringBuilder text = new StringBuilder()
+                .append("✏️ ").append(b(groupCode)).append(" · ").append(escape(correctedLabel(order)))
+                .append("\nЗміни на ").append(escape(UaDates.weekdayDayMonthAccusative(order.date())))
+                .append(parityPart(order)).append("\n\n");
+        text.append(correctedRows(rows, false));
+        text.append("\n\n").append("<i>Виправлене розпорядження повністю — на зображенні.</i>");
+        return text.toString();
+    }
+
+    /** Message to a teacher about a corrected order: only his rows that are new, changed or no longer hold. */
+    public static String correctionForTeacher(OrderPayload order, OrderRows.Corrected rows) {
+        return "✏️ " + b("Ваші зміни у виправленому розпорядженні" + (order.number() == null ? "" : " №" + order.number()))
+                + "\nНа " + escape(UaDates.weekdayDayMonthAccusative(order.date())) + parityPart(order) + "\n\n"
+                + correctedRows(rows, true);
+    }
+
+    /** Rows of a correction, one plain line each, for the teacher's letter («Більше не діє: …» for removed rows). */
+    public static List<String> correctedPlain(OrderRows.Corrected rows) {
+        List<String> lines = new ArrayList<>();
+        rows.added().forEach(row -> lines.add(plain(row)));
+        rows.removed().forEach(row -> lines.add(NO_LONGER + plain(row)));
+        return lines;
+    }
+
+    private static String correctedRows(OrderRows.Corrected rows, boolean withGroup) {
+        List<String> parts = new ArrayList<>();
+        rows.added().forEach(row -> parts.add(describe(row, withGroup)));
+        rows.removed().forEach(row -> parts.add("🚫 " + escape(NO_LONGER) + s(Html.toPlain(describe(row, withGroup))
+                .replaceAll("\\s*\\n\\s*", " "))));
+        return String.join("\n\n", parts);
+    }
+
+    /** «Виправлено розпорядження №35». */
+    static String correctedLabel(OrderPayload order) {
+        return "Виправлено розпорядження" + (order.number() == null ? "" : " №" + order.number());
+    }
+
     /** Message to a teacher: the rows where the teacher is involved, with group codes. */
     public static String forTeacher(OrderPayload order, List<Item> rows) {
         StringBuilder text = new StringBuilder()
@@ -50,13 +94,17 @@ public final class OrderTexts {
     /** Summary for admin chats. */
     public static String adminSummary(OrderPayload order, int groupChats, int teachers, List<String> withoutTelegram,
                                       boolean picture, boolean beforePublicWindow, String link) {
+        String published = order.corrected() ? "Опубліковано виправлене розпорядження №" + order.number()
+                : "Опубліковано " + orderLabel(order).toLowerCase(UK);
         StringBuilder text = new StringBuilder()
-                .append("📄 ").append(b("Опубліковано " + orderLabel(order).toLowerCase(UK)))
+                .append("📄 ").append(b(published))
                 .append('\n').append(escape(UaDates.capitalize(UaDates.weekdayDayMonth(order.date()))))
                 .append(' ').append(order.date().getYear()).append(parityPart(order))
                 .append("\nЗмін: ").append(order.items().size())
                 .append(" · заміна аудиторій: ").append(order.roomChanges().size())
                 .append(" · приміток: ").append(order.notes().size())
+                .append(order.corrected() ? "\nВиправлено рядків: нових чи змінених " + order.correction().added().size()
+                        + ", вилучених " + order.correction().removed().size() : "")
                 .append("\nНадіслано: ").append(groupChats).append(' ').append(plural(groupChats, "чату групи",
                         "чатам груп", "чатам груп"))
                 .append(", ").append(teachers).append(' ').append(plural(teachers, "викладачу", "викладачам",
@@ -74,7 +122,8 @@ public final class OrderTexts {
     }
 
     public static String pictureCaption(OrderPayload order) {
-        return escape(orderLabel(order) + " на " + UaDates.fullDate(order.date()));
+        return escape(orderLabel(order) + (order.corrected() ? " (виправлене)" : "") + " на "
+                + UaDates.fullDate(order.date()));
     }
 
     /** «Розпорядження №35», «Доповнення №36». */

@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmDialogHost } from '@/components/ui';
 import { apiPath, problem } from '@/mocks/kit';
 import { server } from '@/mocks/server';
@@ -11,6 +11,17 @@ import type { AccessDto } from '@/api/access';
 import AccessPage from './AccessPage';
 
 vi.setConfig({ testTimeout: 20_000 });
+
+/** Хто дивиться: типово адміністратор (може змінювати), у блоці диспетчера — без права на систему. */
+const viewer = vi.hoisted(() => ({ canManageSystem: true }));
+
+vi.mock('@/auth/useCurrentUser', () => ({
+  useCurrentUser: () => ({ status: 'authenticated', canManageSystem: viewer.canManageSystem }),
+}));
+
+afterEach(() => {
+  viewer.canManageSystem = true;
+});
 
 function LocationProbe() {
   return <output data-testid="location">{useLocation().search}</output>;
@@ -349,5 +360,91 @@ describe('Доступи', () => {
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\?role=ADMIN$/));
     await user.type(screen.getByRole('textbox', { name: /Пошук/ }), 'розкладу');
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('q=%D1%80%D0%BE%D0%B7%D0%BA%D0%BB%D0%B0%D0%B4%D1%83'));
+  });
+});
+
+describe('Доступи: диспетчер', () => {
+  it('для адміністратора роль «Диспетчер» видно в списку й у фільтрі ролей', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const row = await rowOf('О. В. Ярош');
+    expect(row).toHaveTextContent('Диспетчер');
+    await user.click(screen.getByRole('combobox', { name: 'Роль' }));
+    await user.click(await screen.findByRole('option', { name: 'Диспетчери' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/role=DISPATCHER/));
+    const table = await inTable();
+    await waitFor(() => expect(table.queryByText('Диспетчер Розкладу')).not.toBeInTheDocument());
+    expect(table.getByText('О. В. Ярош')).toBeInTheDocument();
+  });
+
+  it('адміністратор надає доступ диспетчерові: потрібне імʼя, викладача не питає, на сервер іде [DISPATCHER]', async () => {
+    const bodies: unknown[] = [];
+    server.events.on('request:start', ({ request }) => {
+      if (request.method === 'POST' && new URL(request.url).pathname.endsWith('/admin/access')) {
+        void request.clone().json().then((body: unknown) => bodies.push(body));
+      }
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole('table', { name: 'Хто може увійти' });
+    await user.click(screen.getByRole('button', { name: 'Надати доступ' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Надати доступ' });
+    // порядок вибору: Викладач, Диспетчер, Адміністратор — від найвужчих прав до найширших
+    const [teacher, dispatcher, admin] = ['Викладач', 'Диспетчер', 'Адміністратор'].map((name) => within(dialog).getByRole('radio', { name }));
+    expect(within(dialog).getAllByRole('radio')).toEqual([teacher, dispatcher, admin]);
+    await user.click(within(dialog).getByRole('radio', { name: 'Диспетчер' }));
+    expect(within(dialog).queryByRole('combobox', { name: /Викладач/ })).not.toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText(/E-mail/), 'office@vtc.vn.ua');
+    await user.click(within(dialog).getByRole('button', { name: 'Надати доступ' }));
+    expect(await within(dialog).findByText('Вкажіть ім’я')).toBeInTheDocument();
+
+    await user.type(within(dialog).getByLabelText(/Ім’я/), 'Нова Диспетчерка');
+    await user.click(within(dialog).getByRole('button', { name: 'Надати доступ' }));
+    const granted = await screen.findByRole('dialog', { name: 'Доступ надано' });
+    await user.click(within(granted).getByRole('button', { name: 'Готово' }));
+    expect(await rowOf('Нова Диспетчерка')).toHaveTextContent('Диспетчер');
+    server.events.removeAllListeners();
+    expect(bodies).toEqual([{ email: 'office@vtc.vn.ua', roles: ['DISPATCHER'], displayName: 'Нова Диспетчерка' }]);
+  });
+
+  it('адміністратор робить викладача ще й диспетчером: TEACHER + DISPATCHER з тим самим викладачем', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(within(await rowOf('М. В. Непийвода')).getByRole('button', { name: /Дії/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Змінити доступ' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Змінити доступ' });
+    expect(within(dialog).getByRole('checkbox', { name: 'Викладач' })).toBeChecked();
+    expect(within(dialog).getByRole('checkbox', { name: 'Диспетчер' })).not.toBeChecked();
+    expect(within(dialog).getByRole('checkbox', { name: 'Адміністратор' })).not.toBeChecked();
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Диспетчер' }));
+    // викладач лишається: вибір викладача — доки є роль «Викладач»
+    expect(within(dialog).getByRole('combobox', { name: /Викладач/ })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Змінити доступ' })).not.toBeInTheDocument());
+    const row = await rowOf('М. В. Непийвода');
+    await waitFor(() => expect(row).toHaveTextContent('Диспетчер, викладач'));
+  });
+
+  it('диспетчер бачить список лише для перегляду: примітка, без «Надати доступ» і без дій у рядках', async () => {
+    viewer.canManageSystem = false;
+    const user = userEvent.setup();
+    renderPage();
+    const row = await rowOf('М. В. Непийвода');
+    expect(screen.getByRole('note')).toHaveTextContent('Лише перегляд: змінювати може адміністратор.');
+    expect(screen.queryByRole('button', { name: 'Надати доступ' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Дії/ })).not.toBeInTheDocument();
+    // клік по рядку теж нічого не відкриває
+    await user.click(within(row).getByText('М. В. Непийвода'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // фільтри й пошук — це перегляд, вони лишаються
+    expect(screen.getByRole('combobox', { name: 'Роль' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: /Пошук/ })).toBeEnabled();
+  });
+
+  it('адміністратор примітки «Лише перегляд» не бачить', async () => {
+    renderPage();
+    await rowOf('М. В. Непийвода');
+    expect(screen.queryByText('Лише перегляд: змінювати може адміністратор.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Надати доступ' })).toBeInTheDocument();
   });
 });

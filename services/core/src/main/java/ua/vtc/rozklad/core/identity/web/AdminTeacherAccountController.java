@@ -18,10 +18,10 @@ import ua.vtc.rozklad.core.identity.internal.TeacherAccountService.TeacherAccoun
 import ua.vtc.rozklad.core.shared.security.CurrentUser;
 
 /**
- * Account of a teacher (ADMIN): {@code GET} shows the link, {@code PUT {username}} links an existing
- * account of the sign-in service by username or e-mail (200; 404 teacher, 422 no such / disabled account,
- * 409 taken, 503 sign-in service down),
- * {@code DELETE} removes the link (204). Invites remain the way to create new accounts.
+ * Account of a teacher: {@code GET} shows the link (ADMIN or DISPATCHER). The changes are ADMIN only:
+ * {@code PUT {username}} links an existing account of the sign-in service by username or e-mail (200; 404 teacher,
+ * 422 no such / disabled account, 409 taken, 503 sign-in service down), {@code DELETE} removes the link (204).
+ * Invites remain the way to create new accounts.
  */
 @RestController
 @RequestMapping("/api/admin/teachers/{teacherId}/account")

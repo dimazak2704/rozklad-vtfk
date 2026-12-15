@@ -53,8 +53,9 @@ import ua.vtc.rozklad.core.shared.time.StandClock;
  * revokes the teacher's older ones, and using one revokes the rest, so only the latest link ever
  * works. A teacher who already has an account gets access back (enabled, new password) under the same
  * username; an account granted by e-mail without a username gets the chosen one. A revoked account
- * (DESIGN D11) is never re-enabled by an invite: the invite is revoked and the answer is 410. An account with
- * the role ADMIN is never changed by an invite (422 {@code INVITE_NOT_FOR_ADMIN}): only a password link does that.
+ * (DESIGN D11) is never re-enabled by an invite: the invite is revoked and the answer is 410. An office account
+ * (role ADMIN or DISPATCHER) is never changed by an invite (422 {@code INVITE_NOT_FOR_ADMIN}): only a password link
+ * does that.
  * Nor is an account the teacher already signs in with (422 {@code TEACHER_HAS_ACCOUNT}, at creation and at
  * acceptance) or a demo account (422 {@code INVITE_NOT_FOR_DEMO}).
  */
@@ -127,7 +128,8 @@ public class InviteService {
      * The teacher's account gets {@code email}: an existing one (also a revoked one: the invite is refused later
      * anyway) is changed by the rules of {@link AccountEmails}; without one an account with the address, the role
      * TEACHER and no password is created and linked, as a grant by e-mail in «Доступи» does. The invite then sets
-     * its username and password ({@link #restore}). An admin's account is not changed by an invite.
+     * its username and password ({@link #restore}). An office account (ADMIN or DISPATCHER) is not changed by an
+     * invite.
      *
      * @return the address the account has now
      */
@@ -139,9 +141,9 @@ public class InviteService {
             throw IdentityProblems.identityLookupUnavailable(unavailable);
         }
         if (existing.isPresent()) {
-            if (existing.get().roles().contains(Roles.ADMIN)) {
+            if (office(existing.get())) {
                 throw new BusinessRuleException("INVITE_NOT_FOR_ADMIN", "Обліковий запис викладача має роль "
-                        + "адміністратора: змініть його адресу в «Доступах».");
+                        + "адміністратора чи диспетчера: змініть його адресу в «Доступах».");
             }
             emails.set(existing.get(), email);
             return email;
@@ -187,11 +189,19 @@ public class InviteService {
             if (account.demo()) {
                 throw notForDemo();
             }
-            if (usable(account) && !account.roles().contains(Roles.ADMIN)) {
+            if (usable(account) && !office(account)) {
                 throw new BusinessRuleException("TEACHER_HAS_ACCOUNT", "Викладач уже має робочий обліковий запис. "
                         + "Якщо він забув пароль, створіть посилання для пароля в «Доступах»: воно діє добу.");
             }
         });
+    }
+
+    /**
+     * An office account (ADMIN or DISPATCHER): a week-long, forwardable invite never changes it; its password goes
+     * only through the 24-hour password link of «Доступи».
+     */
+    private static boolean office(Account account) {
+        return account.roles().stream().anyMatch(Roles.OFFICE::contains);
     }
 
     /** The teacher can sign in with it today: enabled, and with a password or a Google binding. */
@@ -284,6 +294,7 @@ public class InviteService {
      *                                account, 503 sign-in service down
      * @throws ConflictException      username taken, or another username than the teacher's account (409)
      * @throws BusinessRuleException  {@code INVITE_NOT_FOR_ADMIN} (422): the teacher's account has the role ADMIN
+     *                                or DISPATCHER
      */
     @Transactional(noRollbackFor = IdentityProblems.AccessRevokedException.class)
     public AcceptedInviteDto accept(String token, String rawUsername, String password) {
@@ -423,9 +434,9 @@ public class InviteService {
     }
 
     private UUID restore(Account account, String username, String password) {
-        if (account.roles().contains(Roles.ADMIN)) {
+        if (office(account)) {
             // запрошення — посилання для викладача, яке довго живе й легко пересилається; пароль адміністратора
-            // змінює лише окреме посилання для пароля з «Доступів». Ім'я облікового запису не називаємо
+            // чи диспетчера змінює лише окреме посилання для пароля з «Доступів». Ім'я облікового запису не називаємо
             throw new BusinessRuleException("INVITE_NOT_FOR_ADMIN", "Це запрошення не може змінити пароль "
                     + "вашого облікового запису. Попросіть адміністратора надіслати посилання для пароля.");
         }

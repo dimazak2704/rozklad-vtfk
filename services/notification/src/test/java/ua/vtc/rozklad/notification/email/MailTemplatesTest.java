@@ -609,6 +609,26 @@ class MailTemplatesTest {
         assertThat(MailTexts.orderRow("↩️ 4КІ1, 3 пара: за розкладом"))
                 .isEqualTo(new MailContent.Row("4КІ1, 3 пара: за розкладом", null, MailContent.Tone.INFO));
         assertThat(MailTexts.orderRow("4КІ1 без позначки").text()).isEqualTo("4КІ1 без позначки");
+        // a row a correction took out of the order reads as cancelled, the group and the pair still first
+        assertThat(MailTexts.orderRow("Більше не діє: 🔁 4КІ1, 2 пара: КМ")).isEqualTo(new MailContent.Row(
+                "4КІ1, 2 пара: більше не діє — заміна — КМ", null, MailContent.Tone.CANCEL));
+    }
+
+    @Test
+    void correctedOrderLetterSaysWhatChangedUnderTheSameNumber() {
+        UUID order = UUID.randomUUID();
+        Rendered letter = render(EmailKind.ORDER_TEACHER, new OrderMail(order, 35, false, MONDAY, "ЗНАМЕННИК",
+                List.of("🚪 4КІ1, 3 пара: аудиторія 12", "Більше не діє: 🔁 4КІ1, 2 пара: КМ · Непийвода М.В."),
+                true));
+
+        assertThat(letter.subject()).isEqualTo("Виправлено розпорядження №35 на 16 листопада: ваші зміни");
+        assertThat(letter.text()).contains("Розпорядження на понеділок, 16 листопада виправили. Що змінилося для вас:")
+                .contains("• 4КІ1, 3 пара: аудиторія 12\n")
+                .contains("• 4КІ1, 2 пара: більше не діє — заміна — КМ · Непийвода М.В.\n")
+                .contains("Виправлене розпорядження у PDF: https://rozklad.vtc.vn.ua/api/documents/orders/" + order
+                        + ".pdf");
+        assertThat(letter.html()).contains("<span>2 рядки змінено для вас, знаменник</span>")
+                .contains(">Розпорядження №35 · знаменник · виправлено</span>");
     }
 
     @Test

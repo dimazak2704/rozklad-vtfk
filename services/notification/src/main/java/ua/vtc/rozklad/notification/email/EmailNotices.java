@@ -58,7 +58,7 @@ public class EmailNotices {
                 lessonEndsAt, eventId, dedupKey, null);
     }
 
-    /** A letter to every dispatcher (enabled ADMIN accounts) who keeps {@code kind} on. */
+    /** A letter to every office account (enabled ADMIN and DISPATCHER accounts) who keeps {@code kind} on. */
     @Transactional
     public Optional<UUID> toAdmins(EmailKind kind, MailModel model, UUID correlationId, UUID eventId,
                                    String dedupKey) {

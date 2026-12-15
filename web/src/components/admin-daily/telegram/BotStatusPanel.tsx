@@ -9,8 +9,11 @@ const MODE_TEXT = {
   WEBHOOK: 'Webhook: Telegram надсилає оновлення на сервер коледжу',
 } as const;
 
-/** Стан бота @scheduler_vtfk_bot: на звʼязку чи ні, режим, скільки чатів привʼязано, тестове повідомлення. */
-export function BotStatusPanel({ bindings }: { bindings: readonly ChatBindingDto[] | undefined }) {
+/**
+ * Стан бота @scheduler_vtfk_bot: на звʼязку чи ні, режим, скільки чатів привʼязано, тестове повідомлення.
+ * `readOnly` (диспетчер) ховає тестове повідомлення: воно йде в чат власника, і сервер дозволяє його лише адміністратору.
+ */
+export function BotStatusPanel({ bindings, readOnly = false }: { bindings: readonly ChatBindingDto[] | undefined; readOnly?: boolean }) {
   const bot = useBotStatus();
   const test = useSendTestMessage();
 
@@ -79,11 +82,13 @@ export function BotStatusPanel({ bindings }: { bindings: readonly ChatBindingDto
               </Button>
             </Tooltip>
             {/* з назви не видно, кому піде повідомлення: тост скаже це лише після натискання */}
-            <Tooltip content="Надіслати тестове повідомлення власнику бота">
-              <Button variant="secondary" loading={test.isPending} onClick={() => void sendTest()} iconStart={<Send aria-hidden="true" className="size-4" />}>
-                Тестове повідомлення
-              </Button>
-            </Tooltip>
+            {readOnly ? null : (
+              <Tooltip content="Надіслати тестове повідомлення власнику бота">
+                <Button variant="secondary" loading={test.isPending} onClick={() => void sendTest()} iconStart={<Send aria-hidden="true" className="size-4" />}>
+                  Тестове повідомлення
+                </Button>
+              </Tooltip>
+            )}
           </div>
         </div>
       )}

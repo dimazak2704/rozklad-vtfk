@@ -1,7 +1,9 @@
 package ua.vtc.rozklad.core.identity.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static ua.vtc.rozklad.core.catalog.ApiTestSupport.id;
 
@@ -54,12 +56,13 @@ class AccountLinkIT {
 
     private final FakeIdentityProvider identity = new FakeIdentityProvider();
     private TeacherAccountService service;
+    private MockMvc mvc;
     private UUID stets;
     private UUID hanza;
 
     @BeforeEach
     void setUp() throws Exception {
-        MockMvc mvc = ApiTestSupport.mockMvc(context);
+        mvc = ApiTestSupport.mockMvc(context);
         service = new TeacherAccountService(teachers, invites, identity, new AccountLinkLocks(jdbc), clock);
         stets = teacher(mvc, "Стець");
         hanza = teacher(mvc, "Ганза");
@@ -87,6 +90,21 @@ class AccountLinkIT {
         assertThat(loserResults).allSatisfy(result -> assertThat(result).isInstanceOfSatisfying(
                 ConflictException.class, error -> assertThat(error.getMessage())
                         .contains("уже прив'язано до викладача")));
+    }
+
+    @Test
+    void aTeacherLinkedToAnAccountCannotBeDeletedFromTheCatalog() throws Exception {
+        link(stets);
+
+        // the link belongs to «Доступи» (ADMIN only): a catalog delete by the office must not drop it
+        mvc.perform(delete("/api/admin/teachers/{id}", stets).with(TestJwts.admin()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("має обліковий запис")));
+        assertThat(teachers.findById(stets)).get().extracting(t -> t.getAccountId()).isNotNull();
+
+        transaction.executeWithoutResult(status -> service.unlink(stets, "admin"));
+        mvc.perform(delete("/api/admin/teachers/{id}", stets).with(TestJwts.admin()))
+                .andExpect(status().isNoContent());
     }
 
     private Object link(UUID teacher) {

@@ -45,7 +45,7 @@ class PublicHistoryWindow implements PublicHistory {
 
     /** Staff accounts and the bot; the importer and a bare SERVICE token are visitors here. */
     private static boolean seesArchive(CurrentUser user) {
-        return user.isAdmin() || user.isTeacher() || user.hasRole(Roles.SERVICE_NOTIFICATION);
+        return user.isOffice() || user.isTeacher() || user.hasRole(Roles.SERVICE_NOTIFICATION);
     }
 
     @Override

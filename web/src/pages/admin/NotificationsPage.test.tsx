@@ -2,13 +2,24 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiPath } from '@/mocks/kit';
 import { server } from '@/mocks/server';
 import { renderWithProviders } from '@/test/render';
 import NotificationsPage from './NotificationsPage';
 
 const WAIT = { timeout: 10_000 };
+
+/** Хто дивиться: типово адміністратор; диспетчер — без права змінювати систему. */
+const viewer = vi.hoisted(() => ({ canManageSystem: true }));
+
+vi.mock('@/auth/useCurrentUser', () => ({
+  useCurrentUser: () => ({ status: 'authenticated', canManageSystem: viewer.canManageSystem }),
+}));
+
+afterEach(() => {
+  viewer.canManageSystem = true;
+});
 
 /** Поточна адреса сторінки — щоб перевірити, що фільтри журналу живуть у ній. */
 function LocationProbe() {
@@ -132,5 +143,33 @@ describe('«Журнал листів»: фільтри в адресі', () => 
     expect(item).toHaveTextContent(/535 5\.7\.8/);
     expect(within(item).getByText('Не надіслано')).toBeInTheDocument();
     expect(item).not.toHaveTextContent(/Коли:|Стан:/);
+  });
+});
+
+describe('«Сповіщення» для диспетчера', () => {
+  it('свої листи диспетчер вмикає й вимикає сам: запит PUT /notify/email/me іде, як в адміністратора', async () => {
+    viewer.canManageSystem = false;
+    const sent: unknown[] = [];
+    server.events.on('request:start', ({ request }) => {
+      if (request.method === 'PUT' && new URL(request.url).pathname.endsWith('/notify/email/me')) sent.push(request.method);
+    });
+    const user = userEvent.setup();
+    renderPage();
+    const toggle = await screen.findByRole('switch', { name: /Відмова від заміни/ }, WAIT);
+    expect(toggle).toBeEnabled();
+    const before = toggle.getAttribute('aria-checked');
+    await user.click(toggle);
+    await waitFor(() => expect(sent.length).toBeGreaterThan(0), WAIT);
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).not.toBe(before), WAIT);
+    server.events.removeAllListeners();
+    // примітки «Лише перегляд» тут немає: свої листи — не система
+    expect(screen.queryByText('Лише перегляд: змінювати може адміністратор.')).not.toBeInTheDocument();
+  });
+
+  it('адресу диспетчер не змінює: підказка каже, що це робить адміністратор', async () => {
+    viewer.canManageSystem = false;
+    renderPage();
+    const link = await screen.findByRole('link', { name: '«Доступах»' }, WAIT);
+    expect(link.parentElement).toHaveTextContent('Адресу змінює адміністратор у «Доступах».');
   });
 });

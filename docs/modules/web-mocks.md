@@ -24,9 +24,15 @@
   у git (виняток у `web/.gitignore`, корінь ховає всі `.env.*`).
 - **Фіктивний користувач — той самий механізм `VITE_DEV_AUTH_ROLES`.** У мок-режимі ролі можна змінити у
   вкладці через `sessionStorage['rozklad.mockRoles']` (`''` — гість); з реальним бекендом сховище не читається
-  (`src/auth/roles.ts → devRoles`, одне значення на вкладку — `src/auth/devUser.ts`). Макети адмінки й кабінету в
+  (`src/auth/roles.ts → devRoles`, одне значення на вкладку — `src/auth/devUser.ts`). Диспетчер — `'DISPATCHER'`, диспетчер,
+  що викладає, — `'DISPATCHER,TEACHER'`. Для диспетчера `GET /api/me` віддає його ролі, а без `TEACHER` — `teacher: null`
+  (решта сесій отримують демо-викладача Кренціна, як раніше). Зміни «Доступів» (`POST/PATCH /admin/access…`, revoke,
+  restore, Google, посилання для пароля), `PUT /admin/settings`, а в Telegram — відвʼязування, перемикач ранкового
+  розкладу, тестове повідомлення й код привʼязки не для себе-викладача з ролями в сховищі без `ADMIN` — 403, як у core
+  й notification (`adminOnly` у `src/mocks/session-roles.ts`); без ролей у сховищі — дозволено. У демо є диспетчерка «О. В. Ярош» (`DISPATCHER`);
+  правило «останній адміністратор» рахує лише `ADMIN`. Макети адмінки й кабінету в
   мок-режимі відкривають SSE і для фіктивного користувача (`MOCK_API` у `src/api/client.ts`): потік подій дає мок.
-  Фіктивний персонал (ADMIN/TEACHER) ще й шле `Authorization: Bearer mock-dev-staff`, бо справжнього токена немає,
+  Фіктивний персонал (ADMIN/DISPATCHER/TEACHER) ще й шле `Authorization: Bearer mock-dev-staff`, бо справжнього токена немає,
   а мок має відрізнити його від гостя.
 - **Telegram-бот мока типово вимкнений, як у курсовій** (`src/mocks/features.ts`). `GET /api/public/meta` віддає
   `features: { telegram: false }`; `/notify/bot` — `enabled: false`; коди привʼязки й `PATCH /notify/bindings/{id}` —
@@ -46,7 +52,8 @@
 - **E2E завжди з моками і гостем.** `playwright.config.ts` стартує власний `vite` з `VITE_USE_MOCKS=1`,
   `VITE_DEV_AUTH_ROLES=''` (змінні процесу важливіші за локальні `.env*`) на `PW_PORT`; `reuseExistingServer: false`,
   бо чужий dev-сервер на тому ж порту (без моків або з ролями) дав би хибні результати. Ролі в тесті —
-  `loginWithMockRoles(page, 'ADMIN')` з `web/e2e/support/mock-auth.ts`.
+  `loginWithMockRoles(page, 'ADMIN')` з `web/e2e/support/mock-auth.ts`; диспетчер (`e2e/dispatcher.spec.ts`) пише
+  `rozklad.mockRoles` сам, бо помічник поки знає лише ADMIN і TEACHER.
 - **Незмоковані запити:** у браузері — `bypass` (йдуть на проксі як є), у Vitest — `error`, щоб тест не ходив
   у мережу тихо.
 - **Затримка і збої — одна прослойка** `controlHandler` перед обробниками областей (лише в браузері):

@@ -36,7 +36,8 @@ public class SubstituteRooms {
      * The substitute's usual room when it differs from the lesson's room and is free; empty means
      * «keep the lesson's room»: an online lesson, a teacher without lessons in the published
      * timetable, the same room, a room taken out of use, or the room is busy, too small or of the wrong
-     * type.
+     * type. Too small and wrong type are only SOFT warnings for a room the dispatcher gives, but the
+     * automatic choice still takes a room that fits.
      *
      * @param ownChangeId the change being edited (its own promise of the room does not count), or null
      */
@@ -53,6 +54,8 @@ public class SubstituteRooms {
         PlannedLesson planned = new PlannedLesson(lesson.getSemesterId(), lesson.getDate(), lesson.getPairNumber(),
                 lesson.getGroupId(), lesson.getSubgroupNumber(), disciplineId, teacherId, usual.get(),
                 lesson.getLessonKind(), false, null, LessonOrigin.CHANGE);
+        // будь-який конфлікт, і м'який теж (замала аудиторія, не той тип), означає «не ця аудиторія»: сама система
+        // бере лише ту, що підходить; попередження приймає тільки диспетчер, коли вказує аудиторію сам
         return checker.roomConflicts(planned, Set.of(lesson.getId()), ownChangeId).isEmpty() ? usual
                 : Optional.empty();
     }

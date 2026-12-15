@@ -34,6 +34,8 @@ class EmailPreferencesApiIT extends IntegrationTest {
     private static final UUID ADMIN = UUID.fromString("33333333-3333-4333-8333-333333333333");
     private static final UUID INVITED = UUID.fromString("77777777-7777-4777-8777-777777777777");
     private static final UUID PRIVATE = UUID.fromString("88888888-8888-4888-8888-888888888888");
+    private static final UUID DISPATCHER = UUID.fromString("44444444-4444-4444-8444-444444444444");
+    private static final UUID TEACHING_DISPATCHER = UUID.fromString("55555555-5555-4555-8555-555555555555");
 
     @Autowired
     private EmailPreferences preferences;
@@ -44,6 +46,11 @@ class EmailPreferencesApiIT extends IntegrationTest {
                 "nepyivoda", "nepyivoda@vtc.vn.ua", false, List.of("TEACHER"), true, false, false));
         core.addMailRecipient(new MailRecipient(ADMIN, null, "Диспетчер", "admin", "dispatcher@gmail.com", true,
                 List.of("ADMIN"), true, false, false));
+        core.addMailRecipient(new MailRecipient(DISPATCHER, null, "Диспетчерка", "dispatcher", "office@vtc.vn.ua",
+                false, List.of("DISPATCHER"), true, false, false));
+        core.addMailRecipient(new MailRecipient(TEACHING_DISPATCHER, UUID.randomUUID(), "Викладач-диспетчер",
+                "teaching-dispatcher", "teaching@vtc.vn.ua", false, List.of("DISPATCHER", "TEACHER"), true, false,
+                false));
         core.addMailRecipient(new MailRecipient(INVITED, CoreFixtures.TEACHER_KRENTSIN, "Кренцін", "krentsin", null,
                 false, List.of("TEACHER"), true, false, false));
         core.addMailRecipient(new MailRecipient(PRIVATE, UUID.randomUUID(), "Приватна", "private",
@@ -77,6 +84,48 @@ class EmailPreferencesApiIT extends IntegrationTest {
                 .andExpect(jsonPath("$.kinds[*].kind").value(containsInAnyOrder("GENERATION_FINISHED",
                         "SUBSTITUTION_DECLINED", "SUBSTITUTION_OBJECTION", "REQUEST_OVERDUE", "ABSENCE_REPORTED",
                         "ABSENCE_CANCELLED", "TEACHER_UNREACHABLE")));
+    }
+
+    /** The dispatcher's letters are for the office: a DISPATCHER gets the same kinds as an ADMIN. */
+    @Test
+    void aDispatcherRoleGetsTheDispatcherKindsAndMaySwitchThem() throws Exception {
+        mockMvc.perform(get("/api/notify/email/me").with(as(DISPATCHER, "DISPATCHER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.address").value("office@vtc.vn.ua"))
+                .andExpect(jsonPath("$.kinds[*].kind").value(containsInAnyOrder("GENERATION_FINISHED",
+                        "SUBSTITUTION_DECLINED", "SUBSTITUTION_OBJECTION", "REQUEST_OVERDUE", "ABSENCE_REPORTED",
+                        "ABSENCE_CANCELLED", "TEACHER_UNREACHABLE")));
+        mockMvc.perform(put("/api/notify/email/me").with(as(DISPATCHER, "DISPATCHER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true,\"kinds\":{\"GENERATION_FINISHED\":false}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.kinds[?(@.kind == 'GENERATION_FINISHED')].enabled").value(hasItem(false)));
+        mockMvc.perform(put("/api/notify/email/me").with(as(DISPATCHER, "DISPATCHER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true,\"kinds\":{\"ORDER_TEACHER\":true}}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("email-kind-not-allowed"));
+    }
+
+    /** One account, two hats: a dispatcher linked to a teacher keeps both his teacher and his office letters. */
+    @Test
+    void aDispatcherLinkedToATeacherGetsBothKindsOfLetters() throws Exception {
+        mockMvc.perform(get("/api/notify/email/me").with(as(TEACHING_DISPATCHER, "DISPATCHER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.kinds[*].kind").value(hasItem("SUBSTITUTION_REQUEST")))
+                .andExpect(jsonPath("$.kinds[*].kind").value(hasItem("SUBSTITUTION_DECLINED")));
+    }
+
+    /** A dispatcher asks for the test letter from the office's settings page, so its footer links back there. */
+    @Test
+    void aDispatchersTestLetterLinksToTheOfficeSettings() throws Exception {
+        mockMvc.perform(post("/api/notify/email/me/test").with(as(DISPATCHER, "DISPATCHER")))
+                .andExpect(status().isAccepted());
+        mailWorker.drain();
+
+        assertThat(mail.sentTo("office@vtc.vn.ua")).singleElement()
+                .satisfies(letter -> assertThat(letter.text()).contains("/admin/notifications")
+                        .doesNotContain("/me/notifications"));
     }
 
     @Test
@@ -243,6 +292,10 @@ class EmailPreferencesApiIT extends IntegrationTest {
 
     @Test
     void onlyDispatchersSeeTheStatusAndTheLog() throws Exception {
+        mockMvc.perform(get("/api/notify/email/status").with(as(DISPATCHER, "DISPATCHER")))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/notify/email/deliveries").with(as(DISPATCHER, "DISPATCHER")))
+                .andExpect(status().isOk());
         mockMvc.perform(get("/api/notify/email/status").with(as(TEACHER, "TEACHER")))
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/notify/email/deliveries").with(as(TEACHER, "TEACHER")))

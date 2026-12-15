@@ -12,6 +12,8 @@ import type {
   DayPlanDto,
   DeliveryDto,
   OrderDto,
+  OrderNumberingDto,
+  OrderRevisionDto,
   OrderSummaryDto,
   Page,
   PublicMetaDto,
@@ -19,7 +21,7 @@ import type {
   TeacherAvailabilityDto,
 } from '@/api/types';
 import { resetMockStores } from '@/mocks/store';
-import { groupNamed, lessonsOn, teacherNamed } from '../fixtures';
+import { ACTIVE_SEMESTER, groupNamed, lessonsOn, teacherNamed } from '../fixtures';
 import { setMockTelegram } from '../features';
 import { teacherDayText } from './admin-daily/rules';
 
@@ -444,11 +446,52 @@ describe('розпорядження', () => {
     const twice = await failure(api.post(`/admin/orders/${draft.id}/publish`));
     expect(twice).toMatchObject({ status: 422, code: 'ORDER_ALREADY_PUBLISHED' });
     expect(published.title).toBe('РОЗПОРЯДЖЕННЯ №36');
-    const amendment = await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
-    expect(amendment).toMatchObject({ kind: 'AMENDMENT', parentId: published.id, items: [] });
-    expect(amendment.title).toBe('ДОПОВНЕННЯ до розпорядження №36');
-    const emptyPublish = await failure(api.post(`/admin/orders/${amendment.id}/publish`));
-    expect(emptyPublish).toMatchObject({ status: 422, code: 'AMENDMENT_EMPTY' });
+    expect(published).toMatchObject({ revision: 1, correctedAt: null, correctedBy: null });
+    // нових змін немає — на дату діє саме опубліковане розпорядження, порожнього виправлення немає
+    const afterPublish = await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
+    expect(afterPublish).toMatchObject({ id: published.id, status: 'PUBLISHED', kind: 'ORDER' });
+  });
+
+  it('зміна, підтверджена після публікації, виправляє те саме розпорядження під його номером', async () => {
+    const draft = await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
+    const published = await api.post<OrderDto>(`/admin/orders/${draft.id}/publish`);
+    const [pending] = await api.get<ChangeDto[]>('/admin/changes', { date: DAY, status: 'PENDING_CONFIRMATION' });
+    if (!pending) throw new Error('У демо-ранку має бути заміна в очікуванні');
+    await api.post<ChangeDto>(`/admin/changes/${pending.id}/confirm`);
+
+    const correction = await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
+    expect(correction).toMatchObject({ kind: 'CORRECTION', status: 'DRAFT', number: null, parentId: published.id, title: 'РОЗПОРЯДЖЕННЯ №36' });
+    // у виправленні — усі рядки розпорядження й новий
+    expect(correction.items.length + correction.roomChanges.length).toBe(published.items.length + published.roomChanges.length + 1);
+
+    const corrected = await api.post<OrderDto>(`/admin/orders/${correction.id}/publish`);
+    expect(corrected).toMatchObject({ id: published.id, number: 36, status: 'PUBLISHED', revision: 2, correctedBy: 'admin' });
+    expect(corrected.correctedAt).not.toBeNull();
+    expect(corrected.items.length + corrected.roomChanges.length).toBe(correction.items.length + correction.roomChanges.length);
+    const applied = (await api.get<ChangeDto[]>('/admin/changes', { date: DAY })).find((c) => c.id === pending.id);
+    expect(applied).toMatchObject({ status: 'APPLIED', orderId: published.id });
+    // попередня версія — в історії; номер у семестрі не витрачено
+    const revisions = await api.get<OrderRevisionDto[]>(`/admin/orders/${published.id}/revisions`);
+    expect(revisions).toHaveLength(1);
+    expect(revisions[0]).toMatchObject({ revision: 1, title: 'РОЗПОРЯДЖЕННЯ №36', replacedBy: 'admin' });
+    expect(revisions[0]?.items).toHaveLength(published.items.length);
+    expect((await api.get<OrderNumberingDto>('/admin/orders/numbering', { semesterId: ACTIVE_SEMESTER.id })).nextNumber).toBe(37);
+    expect(await failure(api.post(`/admin/orders/${correction.id}/publish`))).toMatchObject({ status: 404 });
+  });
+
+  it('виправлення лише з тими самими примітками й без нових змін не публікується', async () => {
+    const draft = await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
+    const published = await api.post<OrderDto>(`/admin/orders/${draft.id}/publish`);
+    const [pending] = await api.get<ChangeDto[]>('/admin/changes', { date: DAY, status: 'PENDING_CONFIRMATION' });
+    if (!pending) throw new Error('У демо-ранку має бути заміна в очікуванні');
+    await api.post<ChangeDto>(`/admin/changes/${pending.id}/confirm`);
+    const correction = await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
+    // примітки правили — виправлення лишається, навіть коли нову зміну скасували
+    await api.put<OrderDto>(`/admin/orders/${correction.id}/notes`, { notes: published.notes, version: correction.version });
+    await api.delete(`/admin/changes/${pending.id}`);
+    const unchanged = await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
+    expect(unchanged).toMatchObject({ id: correction.id, kind: 'CORRECTION' });
+    expect(await failure(api.post(`/admin/orders/${unchanged.id}/publish`))).toMatchObject({ status: 422, code: 'CORRECTION_EMPTY' });
   });
 
   it('примітки чернетки зберігаються, а опублікованого — ні', async () => {

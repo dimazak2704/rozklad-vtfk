@@ -65,6 +65,7 @@ export const qk = {
       all: ['admin', 'orders'] as const,
       list: (params?: Params) => ['admin', 'orders', 'list', clean(params)] as const,
       detail: (id: Uuid) => ['admin', 'orders', 'detail', id] as const,
+      revisions: (id: Uuid) => ['admin', 'orders', 'revisions', id] as const,
       draft: (date: IsoDate) => ['admin', 'orders', 'draft', date] as const,
       numbering: (semesterId: Uuid) => ['admin', 'orders', 'numbering', semesterId] as const,
     },

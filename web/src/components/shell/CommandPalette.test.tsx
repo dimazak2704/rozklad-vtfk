@@ -5,9 +5,16 @@ import { renderWithProviders } from '@/test/render';
 import { CommandPalette } from './CommandPalette';
 
 // гість: сторінки панелі в палітрі не потрібні, а провайдер входу в тесті не піднімаємо
-vi.mock('@/auth/useCurrentUser', () => ({ useCurrentUser: () => ({ hasRole: () => false }) }));
+const signedIn = vi.hoisted(() => ({ roles: [] as string[] }));
 
-afterEach(() => useCommandStore.getState().setOpen(false));
+vi.mock('@/auth/useCurrentUser', () => ({
+  useCurrentUser: () => ({ hasRole: (...wanted: string[]) => wanted.some((role) => signedIn.roles.includes(role)) }),
+}));
+
+afterEach(() => {
+  useCommandStore.getState().setOpen(false);
+  signedIn.roles = [];
+});
 
 describe('CommandPalette', () => {
   it('групує результати пошуку за типом: викладач — під «Викладачі», а не під загальним «Розклад»', async () => {
@@ -30,5 +37,29 @@ describe('CommandPalette', () => {
     renderWithProviders(<CommandPalette />);
     expect(await screen.findByRole('listbox', { name: 'Результати пошуку' })).toBeInTheDocument();
     expect(screen.queryByRole('listbox', { name: 'Suggestions' })).not.toBeInTheDocument();
+  });
+
+  it('диспетчер знаходить сторінки панелі, системні теж (вони відкриються лише для перегляду)', async () => {
+    signedIn.roles = ['DISPATCHER'];
+    useCommandStore.getState().setOpen(true, 'Заміни');
+    // з публічної сторінки: заміни панелі мають підказку «диспетчер», публічні — ні
+    renderWithProviders(<CommandPalette />, { route: '/' });
+    const options = await screen.findAllByRole('option', { name: /Заміни/ }, { timeout: 3000 });
+    expect(options.some((option) => option.textContent?.includes('диспетчер'))).toBe(true);
+  });
+
+  it('без ролі працівника сторінок панелі в палітрі немає', async () => {
+    signedIn.roles = ['TEACHER'];
+    useCommandStore.getState().setOpen(true, 'Заміни');
+    renderWithProviders(<CommandPalette />, { route: '/' });
+    const options = await screen.findAllByRole('option', { name: /Заміни/ }, { timeout: 3000 });
+    expect(options.some((option) => option.textContent?.includes('диспетчер'))).toBe(false);
+  });
+
+  it('диспетчер бачить і «Доступи»', async () => {
+    signedIn.roles = ['DISPATCHER'];
+    useCommandStore.getState().setOpen(true, 'Доступи');
+    renderWithProviders(<CommandPalette />, { route: '/admin' });
+    expect(await screen.findByRole('option', { name: /Доступи/ }, { timeout: 3000 })).toBeInTheDocument();
   });
 });

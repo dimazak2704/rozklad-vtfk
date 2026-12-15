@@ -115,7 +115,7 @@ Spring Modulith application modules = direct sub-packages of `ua.vtc.rozklad.cor
 | `load` | load items (навантаження): hours/week per group×discipline×semester, teachers, subgroup split |
 | `timetable` | versions, template lessons, conflict checks, publication → materialized dated lessons, schedule queries (public), metrics, version diff, generation jobs (talks to scheduler via events) |
 | `substitution` | absences, affected lessons, candidate ranking, changes, confirmation workflow |
-| `order` | розпорядження: drafts per date, numbering, items, notes, publication, amendments |
+| `order` | розпорядження: drafts per date, numbering, items, notes, publication, corrections under the same number (amendments for imported paper orders) |
 | `accounting` | plan/fact/forecast per group×discipline, teacher substitution stats |
 | `identity` | current user resolution, invites and password links, access grants («Доступи»), teacher↔account link; accounts live in `auth` |
 | `settings` | key/value system settings with typed accessors |
@@ -188,8 +188,9 @@ Sign-in service `auth` (`services/auth`, details in `docs/modules/auth.md`):
   `http://auth:8085/auth/oauth2/jwks` (`AUTH_JWKS_URI`), so resource servers configure the JWKS URI and
   validate `iss` against `AUTH_ISSUER` explicitly (custom `JwtDecoder` with
   `JwtValidators.createDefaultWithIssuer`) plus `aud` ∋ `AUTH_AUDIENCE` (`rozklad-api`).
-- Roles: `ADMIN` (dispatcher / deputy director), `TEACHER`, `SERVICE` (+ the service's own `SERVICE_NOTIFICATION` or
-  `SERVICE_IMPORTER`), in the flat `roles` claim;
+- Roles: `ADMIN` (the administrator: everything), `DISPATCHER` (the dispatcher office: the daily and planning work,
+  the system area read-only), `TEACHER`, `SERVICE` (+ the service's own `SERVICE_NOTIFICATION` or
+  `SERVICE_IMPORTER`), in the flat `roles` claim; a person may hold several (`DISPATCHER` + `TEACHER`);
   `TokenRoles` maps them to `ROLE_<NAME>` authorities. `sub` is the account UUID, `preferred_username` the
   actor name (`service-account-<client>` for services).
 - Clients: `rozklad-web` (public, PKCE S256, redirect `<origin>/login/callback` and
@@ -199,10 +200,16 @@ Sign-in service `auth` (`services/auth`, details in `docs/modules/auth.md`):
 - The SPA has no refresh token: it renews in a hidden iframe with `prompt=none` while the sign-in session lives.
 - Demo users (development, fixed ids so core can link teachers): `admin` (ADMIN), `krentsin` and
   `nepyivoda` (TEACHER); passwords in `infra/dev/demo-users.env`.
-- Authorization: `/api/public/**` permitAll; `/api/admin/**` → ADMIN; `/api/me/**` → TEACHER or ADMIN;
+- Authorization: `/api/public/**` permitAll; `/api/admin/**` → ADMIN or DISPATCHER, except the system area
+  (core: `/api/admin/settings`, `/access/**`, `/invites/**`, `/teachers/{id}/account`; notification: the Telegram and
+  e-mail admin under `/api/notify/**`), where `GET` is ADMIN or DISPATCHER and every change ADMIN only (a path rule
+  in each service's `SecurityConfig`, `SYSTEM_PATHS`); `/api/me/**` and SSE → TEACHER, ADMIN or DISPATCHER;
   `/api/internal/**` → the calling service's own role (bot endpoints SERVICE_NOTIFICATION, catalog snapshot
-  SERVICE_IMPORTER, the rest denied); `/api/admin/import/**` → ADMIN or SERVICE_IMPORTER; actuator health permitAll. Ownership: a teacher may read/modify only
-  their own absences, preferences and assigned changes (checked in services, not only by role).
+  SERVICE_IMPORTER, the rest denied); `/api/admin/import/**` → ADMIN, DISPATCHER or SERVICE_IMPORTER; importer and
+  scheduler APIs → ADMIN or DISPATCHER; actuator health permitAll, the rest of the actuator ADMIN. A dispatcher cannot
+  change access or roles, so he cannot lock the owner out; the last-admin rule of `auth` counts ADMIN only. Ownership:
+  a teacher may read/modify only their own absences, preferences and assigned changes (checked in services, not only
+  by role).
 - Registration = invite: admin creates a teacher → `POST /api/admin/invites` → link `/invite/{token}`
   → teacher sets username/password → core creates or updates the account in `auth` through the internal
   API and links `teacher.account_id`. Passwords are BCrypt hashes in `auth`. Access by e-mail (Google or a

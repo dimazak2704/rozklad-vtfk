@@ -1,6 +1,6 @@
 import type { Role } from '@/api/types';
 
-const KNOWN_ROLES: ReadonlySet<string> = new Set<Role>(['ADMIN', 'TEACHER', 'SERVICE']);
+const KNOWN_ROLES: ReadonlySet<string> = new Set<Role>(['ADMIN', 'DISPATCHER', 'TEACHER', 'SERVICE']);
 
 /** Розбирає payload JWT без перевірки підпису — лише для інтерфейсу; перевіряє сервер. */
 export function decodeJwtPayload(token: string): Record<string, unknown> | null {
@@ -28,7 +28,7 @@ export function rolesFromAccessToken(token: string | undefined | null): Role[] {
   return token ? rolesFromClaims(decodeJwtPayload(token)) : [];
 }
 
-/** Ролі для dev-режиму без сервісу входу: `VITE_DEV_AUTH_ROLES=ADMIN,TEACHER`. */
+/** Ролі для dev-режиму без сервісу входу: `VITE_DEV_AUTH_ROLES=ADMIN,TEACHER` чи `DISPATCHER,TEACHER`. */
 export function parseRoleList(raw: string | undefined): Role[] {
   if (!raw) return [];
   return raw
@@ -42,7 +42,8 @@ export const MOCK_ROLES_STORAGE_KEY = 'rozklad.mockRoles';
 
 /**
  * Ролі фіктивного dev-користувача: з `VITE_DEV_AUTH_ROLES`, а зі змокованим API (VITE_USE_MOCKS=1) —
- * ще й із sessionStorage[MOCK_ROLES_STORAGE_KEY], що має перевагу: `''` — гість, `'TEACHER'` — лише викладач.
+ * ще й із sessionStorage[MOCK_ROLES_STORAGE_KEY], що має перевагу: `''` — гість, `'TEACHER'` — лише викладач,
+ * `'DISPATCHER'` — диспетчер (система лише для перегляду), `'DISPATCHER,TEACHER'` — диспетчер із власним кабінетом.
  * З реальним бекендом сховище не читається: там ролі дає лише токен або змінна середовища.
  */
 export function devRoles(

@@ -35,7 +35,8 @@ class AccountSchemaIT {
     void allMigrationsAreApplied() {
         List<String> versions = jdbc.sql("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank")
                 .query(String.class).list();
-        assertThat(versions).containsExactly("1.001", "1.002", "1.100", "1.101", "1.102", "1.103", "1.104", "1.105");
+        assertThat(versions).containsExactly("1.001", "1.002", "1.100", "1.101", "1.102", "1.103", "1.104", "1.105",
+                "1.106");
         assertThat(jdbc.sql("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND "
                 + "table_name IN ('account', 'account_role', 'federated_identity', 'login_attempt', "
                 + "'oauth2_authorization', 'oauth2_registered_client', 'oauth2_authorization_consent', "
@@ -51,6 +52,23 @@ class AccountSchemaIT {
         insert("unique.user", "unique@case.local");
         assertThatThrownBy(() -> insert("unique.user", null)).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> insert(null, "unique@case.local")).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void anAccountRoleIsAdminDispatcherOrTeacher() {
+        UUID id = UUID.randomUUID();
+        jdbc.sql("""
+                INSERT INTO account (id, username, display_name, created_at, created_by, updated_at, updated_by)
+                VALUES (?, ?, 'x', now(), 't', now(), 't')
+                """).params(id, "role.check." + Long.toString(System.nanoTime(), 36)).update();
+
+        jdbc.sql("INSERT INTO account_role (account_id, role) VALUES (?, 'DISPATCHER')").param(id).update();
+        jdbc.sql("INSERT INTO account_role (account_id, role) VALUES (?, 'TEACHER')").param(id).update();
+
+        assertThat(jdbc.sql("SELECT role FROM account_role WHERE account_id = ? ORDER BY role").param(id)
+                .query(String.class).list()).containsExactly("DISPATCHER", "TEACHER");
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO account_role (account_id, role) VALUES (?, 'SUPERADMIN')")
+                .param(id).update()).isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test

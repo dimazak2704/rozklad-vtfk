@@ -95,6 +95,44 @@ class OrderDistributionIT extends IntegrationTest {
                 .andExpect(jsonPath("$.items[0].status").value("SENT"));
     }
 
+    /**
+     * №35 corrected under its number: the stored order and its documents are replaced, only 4КІ1 and its teachers
+     * hear «Виправлено розпорядження №35» with the rows that changed; 4КІ2 hears nothing new.
+     */
+    @Test
+    void correctionTellsOnlyTheRowsThatChanged() throws Exception {
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), Order35.payload()));
+        worker.drain();
+        int fourKi2Before = telegram.sentTo(CHAT_4KI2).size();
+        int krentsinBefore = telegram.sentTo(KRENTSIN).size();
+
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), Order35.corrected()));
+        worker.drain();
+
+        assertThat(telegram.lastSentTo(CHAT_4KI1).text())
+                .startsWith("✏️ <b>4КІ1</b> · Виправлено розпорядження №35")
+                .contains("ауд. 12", "<b>3 пара</b>: аудиторія <b>12</b>", "Більше не діє");
+        assertThat(telegram.photosTo(CHAT_4KI1)).last()
+                .satisfies(photo -> assertThat(photo.caption()).isEqualTo("Розпорядження №35 (виправлене) на 19.10.2026"));
+        assertThat(telegram.sentTo(CHAT_4KI2)).hasSize(fourKi2Before);
+        assertThat(telegram.lastSentTo(NEPYIVODA).text())
+                .startsWith("✏️ <b>Ваші зміни у виправленому розпорядженні №35</b>");
+        assertThat(telegram.sentTo(KRENTSIN)).hasSize(krentsinBefore + 1);
+        assertThat(telegram.lastSentTo(OWNER_CHAT).text())
+                .startsWith("📄 <b>Опубліковано виправлене розпорядження №35</b>");
+
+        assertThat(jdbc.queryForObject("select count(*) from published_order", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select payload->>'revision' from published_order where order_id = ?",
+                String.class, Order35.ORDER_ID)).isEqualTo("2");
+        byte[] docx = mockMvc.perform(get("/api/documents/orders/" + Order35.ORDER_ID + ".docx"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        try (XWPFDocument document = new XWPFDocument(new ByteArrayInputStream(docx))) {
+            assertThat(document.getParagraphs().getFirst().getText()).isEqualTo("РОЗПОРЯДЖЕННЯ №35");
+            assertThat(document.getTables().getFirst().getText()).contains("12");
+        }
+    }
+
     @Test
     void theSameEventTwiceIsHandledOnce() {
         OrderPublished event = new OrderPublished(EventEnvelope.create(Clock.systemUTC()), Order35.payload());

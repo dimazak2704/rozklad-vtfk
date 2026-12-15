@@ -36,6 +36,11 @@ describe('ролі з access-токена', () => {
     expect(parseRoleList('admin, TEACHER,unknown')).toEqual(['ADMIN', 'TEACHER']);
     expect(parseRoleList(undefined)).toEqual([]);
   });
+
+  it('DISPATCHER — відома роль: лишається і в токені, і в dev-списку, разом з іншими', () => {
+    expect(rolesFromAccessToken(fakeJwt({ roles: ['DISPATCHER', 'TEACHER', 'SUPERADMIN'] }))).toEqual(['DISPATCHER', 'TEACHER']);
+    expect(parseRoleList('dispatcher,teacher,root')).toEqual(['DISPATCHER', 'TEACHER']);
+  });
 });
 
 describe('ролі фіктивного користувача в мок-режимі', () => {
@@ -48,6 +53,11 @@ describe('ролі фіктивного користувача в мок-реж�
     // порожнє значення — гість, навіть якщо змінна середовища дає ролі
     expect(devRoles('ADMIN,TEACHER', true, storage(''))).toEqual([]);
     expect(devRoles('ADMIN', true, storage(null))).toEqual(['ADMIN']);
+  });
+
+  it('диспетчер у мок-режимі: sessionStorage `DISPATCHER` чи `DISPATCHER,TEACHER`', () => {
+    expect(devRoles('ADMIN,TEACHER', true, storage('DISPATCHER'))).toEqual(['DISPATCHER']);
+    expect(devRoles(undefined, true, storage('DISPATCHER,TEACHER'))).toEqual(['DISPATCHER', 'TEACHER']);
   });
 
   it('з реальним бекендом сховище ігнорується', () => {
@@ -67,6 +77,22 @@ describe('куди вести після входу', () => {
   it('повертає на сторінку, з якої прийшли, якщо вона дозволена', () => {
     expect(postLoginPath(['ADMIN'], '/admin/orders?date=2026-10-19')).toBe('/admin/orders?date=2026-10-19');
     expect(postLoginPath(['TEACHER'], '/me/absences')).toBe('/me/absences');
+  });
+
+  it('DISPATCHER → /admin, і з роллю викладача теж; кабінет йому відкритий', () => {
+    expect(postLoginPath(['DISPATCHER'])).toBe('/admin');
+    expect(postLoginPath(['TEACHER', 'DISPATCHER'])).toBe('/admin');
+    expect(postLoginPath(['DISPATCHER'], '/admin/changes')).toBe('/admin/changes');
+    expect(postLoginPath(['DISPATCHER'], '/admin/settings')).toBe('/admin/settings');
+    expect(postLoginPath(['DISPATCHER'], '/me/absences')).toBe('/me/absences');
+    expect(canAccessPath('/admin', ['DISPATCHER'])).toBe(true);
+    expect(canAccessPath('/me', ['DISPATCHER'])).toBe(true);
+  });
+
+  it('SERVICE чи невідомо хто — ні в адмінку, ні в кабінет', () => {
+    expect(canAccessPath('/admin', ['SERVICE'])).toBe(false);
+    expect(canAccessPath('/me', ['SERVICE'])).toBe(false);
+    expect(postLoginPath(['SERVICE'], '/admin')).toBe('/');
   });
 
   it('не веде викладача в адмінку', () => {

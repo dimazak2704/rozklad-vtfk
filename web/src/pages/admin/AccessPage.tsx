@@ -13,6 +13,8 @@ import { useMe } from '@/api/me';
 import { EditAccessDialog } from '@/components/access/EditAccessDialog';
 import { GrantAccessDialog } from '@/components/access/GrantAccessDialog';
 import { PasswordLinkDialog } from '@/components/access/PasswordLinkDialog';
+import { ReadOnlyNote } from '@/components/admin/ReadOnlyNote';
+import { useCurrentUser } from '@/auth/useCurrentUser';
 import { loginName, needsTeacherLink, rolesText, signInText, sortAccess, STATUS_KIND, STATUS_LABEL } from '@/components/access/labels';
 import { useTableUrlState } from '@/components/catalog/useTableUrlState';
 import {
@@ -43,6 +45,7 @@ type StatusFilter = AccessStatus | typeof ALL;
 const ROLE_FILTERS: ReadonlyArray<{ value: RoleFilter; label: string }> = [
   { value: ALL, label: 'Усі ролі' },
   { value: 'ADMIN', label: 'Адміністратори' },
+  { value: 'DISPATCHER', label: 'Диспетчери' },
   { value: 'TEACHER', label: 'Викладачі' },
 ];
 
@@ -77,9 +80,12 @@ function Muted({ children }: { children: string }) {
 /**
  * «Доступи»: хто може увійти. Доступ за e-mail — це те, що пропускає вхід через Google; пароль людина задає
  * сама за одноразовим посиланням. Відкликаний доступ повертає лише «Повернути доступ».
+ * Змінює доступи лише адміністратор: диспетчер бачить список без «Надати доступ» і без дій у рядках — так він не
+ * може ні змінити ролі, ні відкликати чийсь доступ (сервер відповів би 403).
  */
 export default function AccessPage() {
   const name = useTeacherLabel();
+  const readOnly = !useCurrentUser().canManageSystem;
   // пошук і фільтри — в адресі, як у довідниках: «Назад» з картки чи оновлення сторінки їх не скидає
   const table = useTableUrlState(null, ['role', 'status']);
   const search = table.q;
@@ -96,7 +102,9 @@ export default function AccessPage() {
   const unbind = useUnbindGoogle();
   // свій доступ відкликати не можна (core відповідає 422 SELF_REVOKE) — пункту меню для себе немає
   const me = useMe();
-  const [dialog, setDialog] = useState<Dialog>(null);
+  const [state, setDialog] = useState<Dialog>(null);
+  // у диспетчера вікон зміни немає: їх нічим відкрити, і навіть випадковий стан тут нічого не покаже
+  const dialog = readOnly ? null : state;
   const filtered = Boolean(q) || role !== ALL || status !== ALL;
 
   const revokeAccess = async (access: AccessDto) => {
@@ -240,11 +248,14 @@ export default function AccessPage() {
       <PageHeader
         title="Доступи"
         primaryAction={
-          <Button variant="primary" iconStart={<Plus aria-hidden="true" className="size-4" />} onClick={() => setDialog({ kind: 'grant' })}>
-            Надати доступ
-          </Button>
+          readOnly ? undefined : (
+            <Button variant="primary" iconStart={<Plus aria-hidden="true" className="size-4" />} onClick={() => setDialog({ kind: 'grant' })}>
+              Надати доступ
+            </Button>
+          )
         }
       />
+      {readOnly ? <ReadOnlyNote /> : null}
       <div className="flex flex-wrap items-end gap-3">
         <Input
           ref={searchRef}
@@ -287,7 +298,7 @@ export default function AccessPage() {
           loading={list.isPending}
           error={list.error}
           onRetry={() => void list.refetch()}
-          onRowClick={(a) => setDialog({ kind: 'edit', access: a })}
+          onRowClick={readOnly ? undefined : (a) => setDialog({ kind: 'edit', access: a })}
           rowClassName={(a) => (a.status === 'ACTIVE' ? undefined : 'text-muted')}
           // на телефоні — рядок списку: імʼя, логін і ролі, стан праворуч (без стосу «Стан: Активний»)
           mobileRow={(a) => ({
@@ -300,7 +311,7 @@ export default function AccessPage() {
               <StatusText kind={STATUS_KIND[a.status]}>{STATUS_LABEL[a.status]}</StatusText>
             ),
           })}
-          rowActions={(a) => <RowActions rowLabel={a.displayName} actions={actionsFor(a)} />}
+          rowActions={readOnly ? undefined : (a) => <RowActions rowLabel={a.displayName} actions={actionsFor(a)} />}
           empty={
             filtered ? (
               <EmptyState

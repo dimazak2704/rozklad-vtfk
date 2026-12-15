@@ -14,8 +14,9 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.SecurityFilterChain;
 
 /**
- * Stateless resource server (CONTRACTS §5): {@code POST /api/import/ai/parse-absence} → ADMIN or
- * SERVICE (the bot), every other {@code /api/import/**} → ADMIN; everything else is denied.
+ * Stateless resource server (CONTRACTS §5): {@code POST /api/import/ai/parse-absence} → ADMIN, DISPATCHER or
+ * SERVICE (the bot), every other {@code /api/import/**} → ADMIN or DISPATCHER (import is planning work; applying a
+ * job calls core with the importer's own service token), {@code /actuator/**} → ADMIN; everything else is denied.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
@@ -23,6 +24,7 @@ import org.springframework.security.web.SecurityFilterChain;
 public class SecurityConfig {
 
     public static final String ADMIN = "ADMIN";
+    public static final String DISPATCHER = "DISPATCHER";
     public static final String SERVICE = "SERVICE";
 
     @Bean
@@ -41,8 +43,9 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         .requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**")
                         .permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/import/ai/parse-absence").hasAnyRole(ADMIN, SERVICE)
-                        .requestMatchers("/api/import/**").hasRole(ADMIN)
+                        .requestMatchers(HttpMethod.POST, "/api/import/ai/parse-absence")
+                        .hasAnyRole(ADMIN, DISPATCHER, SERVICE)
+                        .requestMatchers("/api/import/**").hasAnyRole(ADMIN, DISPATCHER)
                         .requestMatchers("/actuator/**").hasRole(ADMIN)
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(resourceServer -> resourceServer

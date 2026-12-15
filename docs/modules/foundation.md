@@ -88,7 +88,7 @@ each user can connect only to its own database. Superuser `postgres` / `postgres
 ## 4. Sign-in service `auth`
 
 Issuer `http://localhost:8088/auth` (nginx of the `web` container); containers fetch keys from
-`http://auth:8085/auth/oauth2/jwks` (`AUTH_JWKS_URI`). Roles: `ADMIN`, `TEACHER`, `SERVICE` (+ `SERVICE_NOTIFICATION`,
+`http://auth:8085/auth/oauth2/jwks` (`AUTH_JWKS_URI`). Roles: `ADMIN`, `DISPATCHER` (additive, 15.12.2026), `TEACHER`, `SERVICE` (+ `SERVICE_NOTIFICATION`,
 `SERVICE_IMPORTER`). Clients,
 token claims, seeds and the internal API: `docs/modules/auth.md`.
 
@@ -121,16 +121,20 @@ curl -s -u rozklad-notification:dev-notification-secret -d grant_type=client_cre
   The flat `roles` claim → `ROLE_<NAME>` (`TokenRoles`).
 * Deny by default (`anyRequest().denyAll()`); `ASYNC`/`ERROR` dispatches are permitted (SSE, error
   pages). Health/info and OpenAPI are open (`API_DOCS_ENABLED=false` hides the docs).
-* core: `/api/public/**` open; `/api/admin/import/**` ADMIN or SERVICE_IMPORTER; `/api/admin/**` ADMIN;
-  `/api/me`, `/api/me/**` TEACHER or ADMIN; `/api/internal/changes|absences|teachers|mail-recipients` SERVICE_NOTIFICATION,
-  `/api/internal/catalog/**` SERVICE_IMPORTER, other `/api/internal/**` denied; `/api/events/stream` ADMIN or
+* core: `/api/public/**` open; `/api/admin/import/**` ADMIN, DISPATCHER or SERVICE_IMPORTER; the system area
+  (`/api/admin/settings`, `access`, `invites`, `teachers/{id}/account`) `GET` ADMIN or DISPATCHER, any change ADMIN only;
+  other `/api/admin/**` ADMIN or DISPATCHER; `/api/me`, `/api/me/**` TEACHER, ADMIN or DISPATCHER;
+  `/api/internal/changes|absences|teachers|mail-recipients` SERVICE_NOTIFICATION,
+  `/api/internal/catalog/**` SERVICE_IMPORTER, other `/api/internal/**` denied; `/api/events/stream` ADMIN, DISPATCHER or
   TEACHER; other actuator endpoints ADMIN.
-* importer: `POST /api/import/ai/parse-absence` ADMIN or SERVICE, other `/api/import/**` ADMIN.
-* notification: `GET /api/documents/orders/*` open (serve only PUBLISHED orders!),
-  `POST /api/documents/orders/render` ADMIN, `POST /api/notify/bindings/codes` ADMIN or TEACHER
-  (teacher only for himself), `POST /api/notify/telegram/webhook` open (check the
-  `X-Telegram-Bot-Api-Secret-Token` header), other `/api/notify/**` ADMIN.
-* scheduler: `/api/scheduler/**` ADMIN.
+* importer: `POST /api/import/ai/parse-absence` ADMIN, DISPATCHER or SERVICE, other `/api/import/**` ADMIN or DISPATCHER.
+* notification: `GET /api/documents/orders/*` open (serve only PUBLISHED orders!; ADMIN, DISPATCHER and TEACHER tokens
+  count as staff there),
+  `POST /api/documents/orders/render` ADMIN or DISPATCHER, `POST /api/notify/bindings/codes` ADMIN, DISPATCHER or TEACHER
+  (teacher and dispatcher only their own TEACHER code), `POST /api/notify/telegram/webhook` open (check the
+  `X-Telegram-Bot-Api-Secret-Token` header), `bindings/me` and `email/me` TEACHER, ADMIN or DISPATCHER, other
+  `/api/notify/**`: `GET` ADMIN or DISPATCHER (read-only), any change ADMIN only.
+* scheduler: `/api/scheduler/**` ADMIN or DISPATCHER.
 * Ownership (a teacher sees/changes only his own data) is checked in services, not by URL rules.
 * core: declare a `CurrentUser` controller parameter (id = `sub`, the account id; username; roles) or inject
   `CurrentUserProvider`. Actor columns (`created_by`, `published_by`, …) store the username.

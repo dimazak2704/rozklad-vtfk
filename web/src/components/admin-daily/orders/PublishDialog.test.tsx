@@ -131,7 +131,7 @@ describe('PublishDialog: що не потрапить у документ', () =
     const dialog = await screen.findByRole('dialog');
     const warning = within(dialog).getByText(/без рішення/).closest('p');
     expect(warning).toHaveTextContent(
-      /^3\sпари без рішення, 1\sзаміна ще чекає підтвердження і 1 без нового кандидата після відмови — у цей документ не потраплять, лише в доповнення\.$/,
+      /^3\sпари без рішення, 1\sзаміна ще чекає підтвердження і 1 без нового кандидата після відмови — у цей документ не потраплять, лише в наступне виправлення\.$/,
     );
     expect(warning).toHaveAttribute('data-tone', 'danger');
   });
@@ -142,5 +142,34 @@ describe('PublishDialog: що не потрапить у документ', () =
     const warning = within(dialog).getByText(/чекають підтвердження/).closest('p');
     expect(warning).toHaveAttribute('data-tone', 'change');
     expect(within(dialog).queryByText(/без рішення/)).not.toBeInTheDocument();
+  });
+});
+
+describe('PublishDialog: виправлення опублікованого розпорядження', () => {
+  it('номер лишається, нового не присвоюють, а сказано, хто отримає виправлення', async () => {
+    const draft = await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
+    const published = await api.post<OrderDto>(`/admin/orders/${draft.id}/publish`);
+    const [pending] = await api.get<ChangeDto[]>('/admin/changes', { date: DAY, status: 'PENDING_CONFIRMATION' });
+    if (!pending) throw new Error('у демо-ранку немає заміни, що чекає підтвердження');
+    await api.post(`/admin/changes/${pending.id}/confirm`);
+    const correction = await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
+
+    renderWithProviders(
+      <PublishDialog
+        open
+        onOpenChange={() => undefined}
+        order={correction}
+        parentNumber={published.number}
+        nextNumber={published.number}
+        leftOut={NOTHING_LEFT_OUT}
+        onPublish={() => Promise.resolve(published)}
+      />,
+    );
+
+    const dialog = await screen.findByRole('dialog', { name: 'Опублікувати виправлення?' });
+    expect(within(dialog).getByText('Номер лишається')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Опублікувати виправлення №36' })).toBeInTheDocument();
+    expect(within(dialog).getByText(/нових, змінених чи вилучених рядків отримають/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/скасувати публікацію не можна/)).not.toBeInTheDocument();
   });
 });

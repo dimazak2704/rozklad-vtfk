@@ -56,6 +56,22 @@ class SchedulerApplicationIT {
                 .andExpect(jsonPath("$.title").value("Доступ заборонено"));
     }
 
+    /** Generation is planning work: a dispatcher reads the solver's state, but the actuator stays the admin's. */
+    @Test
+    void dispatcherReadsSchedulerButHasNoActuator() throws Exception {
+        var dispatcher = jwt().jwt(token -> token.claim("roles", List.of("DISPATCHER")))
+                .authorities(TokenRoles::authorities);
+        var admin = jwt().jwt(token -> token.claim("roles", List.of("ADMIN")))
+                .authorities(TokenRoles::authorities);
+        mockMvc.perform(get("/api/scheduler/status").with(dispatcher))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/actuator/metrics").with(dispatcher))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.title").value("Доступ заборонено"));
+        mockMvc.perform(get("/actuator/metrics").with(admin))
+                .andExpect(status().isOk());
+    }
+
     /** Framework errors carry a stable type; an unconvertible path parameter names itself. */
     @Test
     void frameworkErrorsHaveATypeAndFields() throws Exception {

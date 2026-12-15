@@ -4,6 +4,9 @@ import { useSettings } from '@/api/settings';
 import { AiInfo, NumberingInfo } from '@/components/admin-daily/settings/ReadOnlyBlocks';
 import { SettingsForm } from '@/components/admin-daily/settings/SettingsForm';
 import { SettingsNav } from '@/components/admin-daily/settings/SettingsNav';
+import { SettingsView } from '@/components/admin-daily/settings/SettingsView';
+import { ReadOnlyNote } from '@/components/admin/ReadOnlyNote';
+import { useCurrentUser } from '@/auth/useCurrentUser';
 import { LoadingRegion, PageErrorBanner, PageHeader, Panel, Skeleton, SkeletonText } from '@/components/ui';
 import { cn } from '@/lib/cn';
 
@@ -30,6 +33,8 @@ export default function SettingsPage() {
   const settings = useSettings();
   const meta = usePublicMeta();
   const semester = meta.data?.semester ?? undefined;
+  // диспетчер бачить налаштування, але змінює їх лише адміністратор
+  const readOnly = !useCurrentUser().canManageSystem;
 
   return (
     <div className="flex flex-col gap-6">
@@ -39,7 +44,7 @@ export default function SettingsPage() {
           // одним абзацом: рядок контексту — flex-контейнер, і окремий текстовий вузол «.» став би своїм елементом
           // з проміжком перед ним; посилання з крапкою не розриваються
           <span>
-            Зміни діють одразу після збереження. Листи на пошту —{' '}
+            {readOnly ? 'Тут видно, як налаштовано систему.' : 'Зміни діють одразу після збереження.'} Листи на пошту —{' '}
             <span className="whitespace-nowrap">
               <Link to="/admin/notifications" className="font-[650] text-accent underline-offset-2 hover:underline">
                 у «Сповіщеннях»
@@ -49,6 +54,7 @@ export default function SettingsPage() {
           </span>
         }
       />
+      {readOnly ? <ReadOnlyNote className="max-w-[80rem]" /> : null}
       {/*
         Форма живе в admin-daily; тут лише розкладка (DESIGN §11.4):
         - опис розділу над полями до 1024 px, а не вузькою колонкою поруч (інакше поля по 160 px і «Заступник директор|»);
@@ -71,7 +77,12 @@ export default function SettingsPage() {
         ) : settings.isError ? (
           <PageErrorBanner error={settings.error} title="Налаштування не завантажено" retrying={settings.isFetching} onRetry={() => void settings.refetch()} />
         ) : (
-          <SettingsForm settings={settings.data} numbering={<NumberingInfo semester={semester} />} ai={<AiInfo />} />
+          // диспетчеру — значення текстом, без полів і збереження; адміністраторові — форма
+          readOnly ? (
+            <SettingsView settings={settings.data} numbering={<NumberingInfo semester={semester} />} ai={<AiInfo />} />
+          ) : (
+            <SettingsForm settings={settings.data} numbering={<NumberingInfo semester={semester} />} ai={<AiInfo />} />
+          )
         )}
       </Panel>
       </div>

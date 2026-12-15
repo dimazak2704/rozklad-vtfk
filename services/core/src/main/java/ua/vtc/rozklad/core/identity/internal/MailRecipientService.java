@@ -16,7 +16,7 @@ import ua.vtc.rozklad.core.shared.security.Roles;
 
 /**
  * {@code GET /api/internal/mail-recipients} for notification's e-mail channel: who an e-mail about a teacher, an
- * account or all admins would reach. Returns facts from {@code auth} (address, Google binding, state); whether an
+ * account or every account of an office role (ADMIN or DISPATCHER) would reach. Returns facts from {@code auth} (address, Google binding, state); whether an
  * address is trusted enough to receive letters is decided by notification. An unknown teacher or account, a
  * teacher without an account and an account {@code auth} lost all give an empty list (nobody to write to).
  */
@@ -51,15 +51,18 @@ public class MailRecipientService {
                 .toList();
     }
 
-    /** Every account with the role ADMIN, disabled ones included (the caller filters). */
-    public List<MailRecipientDto> admins() {
-        List<Account> admins = call(identityProvider::listUsers).stream()
-                .filter(account -> account.roles().contains(Roles.ADMIN))
+    /**
+     * Every account with {@code role}, disabled ones included (the caller filters). The web layer allows only the
+     * office roles ({@link Roles#OFFICE}), so the full list of teachers is never handed out at once.
+     */
+    public List<MailRecipientDto> withRole(String role) {
+        List<Account> holders = call(identityProvider::listUsers).stream()
+                .filter(account -> account.roles().contains(role))
                 .toList();
-        Map<UUID, UUID> teacherByAccount = admins.isEmpty() ? Map.of()
-                : teachers.findAllByAccountIdIn(admins.stream().map(Account::id).toList()).stream()
+        Map<UUID, UUID> teacherByAccount = holders.isEmpty() ? Map.of()
+                : teachers.findAllByAccountIdIn(holders.stream().map(Account::id).toList()).stream()
                         .collect(Collectors.toMap(Teacher::getAccountId, Teacher::getId, (a, b) -> a));
-        return admins.stream()
+        return holders.stream()
                 .map(account -> MailRecipientDto.of(account, teacherByAccount.get(account.id())))
                 .toList();
     }

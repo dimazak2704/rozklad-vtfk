@@ -16,13 +16,14 @@ function schemaFor(hadEmail: boolean) {
   return z
     .object({
       admin: z.boolean(),
+      dispatcher: z.boolean(),
       teacher: z.boolean(),
       teacherId: z.string().nullable(),
       displayName: z.string().trim().min(1, 'Вкажіть ім’я').max(200, 'Не довше за 200 символів'),
       email: z.string().trim().max(254, 'Не довше за 254 символи'),
     })
     .superRefine((values, ctx) => {
-      if (!values.admin && !values.teacher) ctx.addIssue({ code: 'custom', path: ['teacher'], message: 'Виберіть хоча б одну роль' });
+      if (!values.admin && !values.dispatcher && !values.teacher) ctx.addIssue({ code: 'custom', path: ['teacher'], message: 'Виберіть хоча б одну роль' });
       if (values.teacher && !values.teacherId) ctx.addIssue({ code: 'custom', path: ['teacherId'], message: 'Виберіть викладача' });
       if (!values.email && hadEmail) ctx.addIssue({ code: 'custom', path: ['email'], message: 'Адресу можна змінити, але не стерти' });
       else if (values.email && !EMAIL_RE.test(values.email)) ctx.addIssue({ code: 'custom', path: ['email'], message: 'Перевірте адресу e-mail' });
@@ -41,7 +42,7 @@ interface EditAccessDialogProps {
 }
 
 /**
- * «Змінити доступ»: ролі, викладач з довідника (для ролі «Викладач»), ім'я, яке бачать у списку, і e-mail, на який
+ * «Змінити доступ»: ролі (кілька разом, як-от диспетчер, що ще й викладає), викладач з довідника (для ролі «Викладач»), ім'я, яке бачать у списку, і e-mail, на який
  * ідуть листи. Адресу, яку підтвердив Google, тут не змінити: спершу відвʼязати Google.
  */
 export function EditAccessDialog({ access, open, onOpenChange }: EditAccessDialogProps) {
@@ -54,6 +55,7 @@ export function EditAccessDialog({ access, open, onOpenChange }: EditAccessDialo
     resolver: zodResolver(schemaFor(Boolean(access.email))),
     defaultValues: {
       admin: access.roles.includes('ADMIN'),
+      dispatcher: access.roles.includes('DISPATCHER'),
       teacher: access.roles.includes('TEACHER'),
       teacherId: access.teacher?.id ?? null,
       displayName: access.displayName,
@@ -66,7 +68,11 @@ export function EditAccessDialog({ access, open, onOpenChange }: EditAccessDialo
 
   const submit = form.handleSubmit(async (values) => {
     setFormError(null);
-    const roles: AccessRole[] = [...(values.admin ? (['ADMIN'] as const) : []), ...(values.teacher ? (['TEACHER'] as const) : [])];
+    const roles: AccessRole[] = [
+      ...(values.admin ? (['ADMIN'] as const) : []),
+      ...(values.dispatcher ? (['DISPATCHER'] as const) : []),
+      ...(values.teacher ? (['TEACHER'] as const) : []),
+    ];
     // лише нову адресу: та сама нічого не змінює, а Google-адресу сервер і так не замінить
     const email = values.email && values.email.toLowerCase() !== access.email?.toLowerCase() ? values.email : undefined;
     try {
@@ -103,6 +109,13 @@ export function EditAccessDialog({ access, open, onOpenChange }: EditAccessDialo
             control={form.control}
             name="admin"
             render={({ field }) => <Checkbox label={ROLE_LABEL.ADMIN} checked={field.value} onCheckedChange={(checked) => field.onChange(checked === true)} />}
+          />
+          <Controller
+            control={form.control}
+            name="dispatcher"
+            render={({ field }) => (
+              <Checkbox label={ROLE_LABEL.DISPATCHER} checked={field.value} onCheckedChange={(checked) => field.onChange(checked === true)} />
+            )}
           />
           <Controller
             control={form.control}

@@ -24,6 +24,7 @@ import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequ
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import ua.vtc.rozklad.core.shared.security.Roles;
 import ua.vtc.rozklad.core.shared.security.TokenRoles;
 import ua.vtc.rozklad.core.support.TestJwts;
 import ua.vtc.rozklad.core.support.WebSliceTestConfiguration;
@@ -72,6 +73,22 @@ class EventStreamControllerTest {
         assertThat(stream).contains("event:change.updated", "\"status\":\"CONFIRMED\"");
         assertThat(stream).contains("event:generation.progress");
         assertThat(stream).doesNotContain("teachers", "krentsin");
+    }
+
+    @Test
+    void dispatcherReceivesOfficeEventsButNotTeachersOnes() throws Exception {
+        MvcResult result = mockMvc.perform(get("/api/events/stream").with(TestJwts.dispatcher())
+                        .accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+
+        broadcaster.sendToAnyRole(Roles.OFFICE, SseEventTypes.ABSENCE_CREATED, Map.of("id", "absence-1"));
+        broadcaster.sendToRole(Roles.ADMIN, SseEventTypes.CHANGE_UPDATED, Map.of("for", "admins-only"));
+        broadcaster.sendToRole(Roles.TEACHER, SseEventTypes.SCHEDULE_CHANGED, Map.of("for", "teachers"));
+
+        String stream = result.getResponse().getContentAsString();
+        assertThat(stream).contains("event:ping", "event:absence.created", "absence-1");
+        assertThat(stream).doesNotContain("admins-only", "teachers");
     }
 
     @Test

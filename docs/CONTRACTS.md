@@ -16,6 +16,7 @@ RoomRef       {id, name, type}
 Conflict      {kind: TEACHER|GROUP|ROOM|CAPACITY|ROOM_TYPE|SHIFT|UNAVAILABLE (hard)
                      |WINDOW|BROKEN_DAY|DAY_OVERLOAD|DISCIPLINE_REPEAT|UNWANTED (soft), severity: HARD|SOFT,
                message, lessonIds:[uuid], date?, weekday?, pair}
+              // for changes (/api/admin/changes) CAPACITY and ROOM_TYPE come as severity SOFT (see acceptWarnings)
 Page<T>       {items:[T], page, size, total}
 ```
 
@@ -29,7 +30,7 @@ Every protected call carries `Authorization: Bearer <access token>` issued by `a
 | `iss` | the one issuer of the environment: `http://localhost:8088/auth` (development), `https://<DOMAIN>/auth` (server) |
 | `aud` | contains `rozklad-api` (every resource server checks it) |
 | `sub` | the account id (UUID) for people; the client id for services |
-| `roles` | flat list of `ADMIN`, `TEACHER`, `SERVICE` → authorities `ROLE_<NAME>`; a service token also has its own role: `SERVICE_NOTIFICATION` (`rozklad-notification`), `SERVICE_IMPORTER` (`rozklad-importer`) |
+| `roles` | flat list of `ADMIN`, `DISPATCHER` (additive, 15.12.2026), `TEACHER`, `SERVICE` → authorities `ROLE_<NAME>`; a person may hold several (e.g. `DISPATCHER` + `TEACHER`); a service token also has its own role: `SERVICE_NOTIFICATION` (`rozklad-notification`), `SERVICE_IMPORTER` (`rozklad-importer`) |
 | `preferred_username` | the username (else the e-mail) for people; `service-account-<client_id>` for services; written to the actor columns |
 
 Keys: `<issuer>/oauth2/jwks` (RS256, `kid` in the header). Service tokens: `client_credentials` at
@@ -40,7 +41,7 @@ deprecated `keycloakUserId` of `GET /api/internal/teachers/{id}` (`docs/CHANGELO
 ### 0.1 Own account (`auth`, not the gateway; 17.11.2026)
 
 The SPA calls `auth` directly at `<issuer>/api/account/…` (on the server the same origin under `/auth`) with its
-access token; only people tokens (`sub` = account id, `roles` ∋ `ADMIN` or `TEACHER`) pass, service tokens → 403,
+access token; only people tokens (`sub` = account id, `roles` ∋ `ADMIN`, `DISPATCHER` or `TEACHER`) pass, service tokens → 403,
 no token → 401. No CSRF (bearer only). The sign-in cookie that comes along (`credentials: 'include'`) only names the
 session to keep. CORS only for `AUTH_CORS_ORIGINS` (development), with credentials.
 
@@ -73,16 +74,16 @@ session a new id, and an ID token issued before it has a stale `sid` that RP-ini
 | `GET /api/public/rooms/free?date=&pair=` | `{date, pair, startsAt?, endsAt?, studyDay, pairs:[{pair, startsAt, endsAt}], rooms:[{id, name, type, capacity, building, maxParallel, freePlaces}]}`: active rooms free at the pair, by building then name; occupied = SCHEDULED, not online dated lessons at `(date, pair)` (a stream counts once), a room is free while they are fewer than `maxParallel`, `freePlaces` = how many more groups it takes; `date` defaults to today, `pair` (1..8) to the current or next pair of today, else the first; bad `date`/`pair` → 400 `validation`; visitors: `date` ≥ the Monday of the week of `publicHistoryFrom`, else 404 `history-not-public`; `Vary: Authorization` |
 | `GET /api/public/bells?date=` | `{profile:{id,name}, date, weekday, studyDay, slots:[{pair, startsAt, endsAt}]}` (+ `profiles` list when no date) |
 | `GET /api/public/schedule/{group\|teacher\|room}/{id}?from=&to=` | `ScheduleDto` below (max 31 days); visitors: `from` ≥ the Monday of the week of `publicHistoryFrom`, else 404 `history-not-public` |
-| `GET /api/public/changes?date=` | `{date, parity, studyDay, weekdayLabel, order:{id,number,publishedAt,imported}?, amendments:[{id,number,publishedAt,imported}], groups:[{group:GroupRef, items:[ChangeView]}], publishedFrom?, publishedUntil?}`; visitors: `date` ≥ `publicHistoryFrom`, else 404 `history-not-public` |
+| `GET /api/public/changes?date=` | `{date, parity, studyDay, weekdayLabel, order:{id,number,publishedAt,imported,correctedAt?}?, amendments:[{id,number,publishedAt,imported}], groups:[{group:GroupRef, items:[ChangeView]}], publishedFrom?, publishedUntil?}`; visitors: `date` ≥ `publicHistoryFrom`, else 404 `history-not-public` |
 | `GET /api/public/ics/{group\|teacher}/{id}.ics` | `text/calendar` for the semester (published lessons); visitors get it from the Monday of the week of `publicHistoryFrom` |
 | `GET /api/public/invites/{token}` | `{valid, status, teacherName, expiresAt, kind: INVITE\|PASSWORD, username?}` (also password links, page `/password/:token`) |
-| `POST /api/public/invites/{token}/accept` `{username, password}` | 201 `{username}`; 409 username taken (or not the username of the linked account, which is not named); 410 expired/used/revoked or access revoked (`inviteStatus`); 422 `TEACHER_HAS_ACCOUNT` (an invite, not a password link, for an account that already signs in) \| `INVITE_NOT_FOR_DEMO` \| `INVITE_NOT_FOR_ADMIN` (the linked account has the role ADMIN); 400 `password-rejected` + `reason` as below |
+| `POST /api/public/invites/{token}/accept` `{username, password}` | 201 `{username}`; 409 username taken (or not the username of the linked account, which is not named); 410 expired/used/revoked or access revoked (`inviteStatus`); 422 `TEACHER_HAS_ACCOUNT` (an invite, not a password link, for an account that already signs in) \| `INVITE_NOT_FOR_DEMO` \| `INVITE_NOT_FOR_ADMIN` (the linked account has the role ADMIN or DISPATCHER); 400 `password-rejected` + `reason` as below |
 
 **Public history window** (owner decision 14.11.2026). Visitors see substitutions and orders from
 `publicHistoryFrom` (meta) on, every future date included; schedules and ICS, which carry substitutions, by whole
-weeks from the Monday of that date's week. A request with a valid token of ADMIN or TEACHER has no limit; so has
+weeks from the Monday of that date's week. A request with a valid token of ADMIN, DISPATCHER or TEACHER has no limit; so has
 the bot's SERVICE_NOTIFICATION on changes, schedules and ICS (the bot limits its other chats itself). Order
-documents are the exception: there only ADMIN and TEACHER are staff, and every service token is a visitor (the bot
+documents are the exception: there only ADMIN, DISPATCHER and TEACHER are staff, and every service token is a visitor (the bot
 renders its pictures internally and never fetches them over this endpoint). An invalid or expired token is 401 as on
 every path. Refusal: 404 ProblemDetail `{type: "urn:rozklad:problem:history-not-public", title: "Архів недоступний",
 detail, code: "HISTORY_NOT_PUBLIC", publicHistoryFrom}`. Changes, schedules, ICS and order documents answer with
@@ -111,7 +112,15 @@ LessonView  { id, pair, startsAt, endsAt, discipline:DisciplineRef, teacher:Teac
 ChangeView  { pairLabel, rowType, from:{discipline?,teacher?}, reasonText?, to:{discipline?,teacher?}, room?, subgroupNote?, orderNumber?, previousRoom? }  // ROOM_CHANGE of one change: from = scheduled lesson, previousRoom = its room
 ```
 
-## 2. Core — admin (role ADMIN)
+## 2. Core — admin (role ADMIN or DISPATCHER)
+
+Two office roles (15.12.2026). `ADMIN` may do everything. `DISPATCHER` (the dispatcher office) may do everything
+below as well, except the **system area**, where it may only read: `GET` → 200, any other method → 403 `forbidden`
+ProblemDetail. The system paths of core: `/api/admin/settings`, `/api/admin/access/**`, `/api/admin/invites/**`,
+`/api/admin/teachers/{id}/account`. In notification every `/api/notify/**` except the caller's own endpoints
+(`bindings/codes`, `bindings/me`, `email/me`) is system (§6). So a dispatcher can never grant or revoke access, change a
+role or link an account, and only an ADMIN gives the role DISPATCHER. The actuator stays ADMIN's. The last-admin rule
+(409 `LAST_ADMIN`) counts ADMIN only: a dispatcher is not an admin.
 
 Catalog (CRUD with `GET list (page, q, filters, sort)`, `GET {id}`, `POST`, `PUT {id}`, `DELETE {id}` → 204 or 409 if referenced):
 `/api/admin/departments`, `/specialties`, `/cycle-commissions`, `/teachers` (`+ /{id}/aliases`, `/{id}/disciplines`),
@@ -171,10 +180,10 @@ Substitutions:
 | `GET /api/admin/lessons/{lessonId}/options` | `{lesson:LessonView, options:[Option], declined:[{teacher:TeacherRef, at}], past:bool}` — options in server order; may contain any subset of kinds (REPLACE_DISCIPLINE, MERGE_SUBGROUPS, SWAP, CANCEL; never REPLACE_TEACHER or ADDITIONAL) |
 | `GET /api/admin/lessons/{lessonId}/teacher-availability?q=` | `[{teacher:TeacherRef, status: FREE\|BUSY\|ABSENT\|UNAVAILABLE\|DECLINED, detail?, relation: GROUP\|SAME_DISCIPLINE\|OTHER, groupDisciplines:[DisciplineRef], notOfferedReason?: ONLY_THIS_DISCIPLINE\|SUBGROUPS_ONLY\|WHOLE_GROUP_ONLY, cohortDisciplineIds:[Uuid]}]`, every active teacher except the lesson's own, ordered by `relation` (GROUP → SAME_DISCIPLINE → OTHER), then FREE first, then alphabetical; `detail` «3 пара, 4КІ2» (BUSY), «14:05» (DECLINED, Kyiv time) or the teacher's other pairs that day (FREE: «Цього дня пар немає», «Сьогодні має 2-гу пару», «Цього дня має 2, 4 і 8 пари»; «Сьогодні» only for today's lesson); `groupDisciplines` what a GROUP teacher teaches the lesson's cohort (else `[]`); `notOfferedReason` only for a FREE GROUP teacher whom the load keeps out of the options (`null` does not promise an option: hours are not checked); `cohortDisciplineIds` the ids of `groupDisciplines`, other than the lesson's own, that keep the cohort rule H2 (whole-group lesson: unsplit; subgroup lesson: split), same order, `[]` for non-GROUP; `q` filters by name (DOMAIN §7) |
 | `GET /api/admin/absences/{id}/plan?date=` | `{date, lessons:[{lesson:LessonView, options:[Option], proposedIndex?, declined:[…], past}]}` — proposal per undecided lesson of the absent teacher on `date` (default the absence's first day; outside the absence → 400 `errors[date]`); nothing is created |
-| `POST /api/admin/changes` `{kind, date, pairFrom, pairTo?, groupId, subgroup?, originalLessonId?, newDisciplineId?, newTeacherId?, newRoomId?, swapLessonId?, reasonCode, reasonText?, absenceId?, secondTeacherId?, secondRoomId?, joinLessonId?}` | 201 `ChangeDto` (status after approval-mode rules) / 409 conflicts. Any pair 1–8 whatever the group's shift; REPLACE_DISCIPLINE without `newRoomId` gets the substitute's usual room when it is free (`new.room`), else none (the lesson's room) — DOMAIN §7. MERGE_SUBGROUPS: `originalLessonId` + `swapLessonId` (the other subgroup's lesson of the same discipline and pair), no `newTeacherId`/`newDisciplineId`. Split into subgroups: REPLACE_DISCIPLINE of a whole-group lesson + `secondTeacherId` (subgroup 2; `new*` = subgroup 1) + optional `secondRoomId`; 400 `errors[secondTeacherId]` for a subgroup lesson, a group without subgroups 1 and 2 or the same teacher twice, `errors[secondRoomId]` without `secondTeacherId`; always confirmed at once (`approvalMode` AUTO). Joining subgroups: REPLACE_DISCIPLINE of a subgroup lesson + `joinLessonId` (the other subgroup's lesson of the same group, date and pair, any discipline/teacher; omit `subgroup` or send the original's) → one whole-group lesson of `newDisciplineId`/`newTeacherId` in `newRoomId` or the original's room, the change's `subgroup` is 0; 400 `errors[joinLessonId]` for another kind, with `secondTeacherId`, a whole-group original, another group/date/pair or the same subgroup; 409 when the joined lesson is already changed or has an open decision; approval as usual |
-| `POST /api/admin/changes/batch` `{changes:[CreateChangeRequest]}` (1..50) | 201 `[ChangeDto]` in request order; one transaction: any 400/409 creates nothing; field errors `changes[i].field` |
-| `GET /api/admin/changes?date&status` · `GET /{id}` · `PUT /{id}` `{newRoomId?, reasonCode, reasonText?, version}` · `DELETE /{id}` | DELETE → CANCELLED; an APPLIED change → 422 |
-| `POST /api/admin/changes/{id}/request-confirmation` · `POST /{id}/confirm` (admin override) | request-confirmation for a pair that is already over → 422 `CHANGE_LESSON_OVER`, for a split into subgroups → 422 `CHANGE_SPLIT_SUBGROUPS` (DOMAIN §7) |
+| `POST /api/admin/changes` `{kind, date, pairFrom, pairTo?, groupId, subgroup?, originalLessonId?, newDisciplineId?, newTeacherId?, newRoomId?, swapLessonId?, reasonCode, reasonText?, absenceId?, secondTeacherId?, secondRoomId?, joinLessonId?, acceptWarnings?}` | 201 `ChangeDto` (status after approval-mode rules) / 409 conflicts. Any HARD conflict (busy teacher, group or room, absent substitute, UNAVAILABLE) → 409 `schedule-conflict` with every conflict; only SOFT ones (`CAPACITY` room too small, `ROOM_TYPE` room of another type than the load item requires; unknown sizes are not checked) → 409 `schedule-conflict` with them unless `acceptWarnings: true`, which saves the change (DOMAIN §7). Any pair 1–8 whatever the group's shift; REPLACE_DISCIPLINE without `newRoomId` gets the substitute's usual room when it is free (`new.room`), else none (the lesson's room) — DOMAIN §7. MERGE_SUBGROUPS: `originalLessonId` + `swapLessonId` (the other subgroup's lesson of the same discipline and pair), no `newTeacherId`/`newDisciplineId`. Split into subgroups: REPLACE_DISCIPLINE of a whole-group lesson + `secondTeacherId` (subgroup 2; `new*` = subgroup 1) + optional `secondRoomId`; 400 `errors[secondTeacherId]` for a subgroup lesson, a group without subgroups 1 and 2 or the same teacher twice, `errors[secondRoomId]` without `secondTeacherId`; always confirmed at once (`approvalMode` AUTO). Joining subgroups: REPLACE_DISCIPLINE of a subgroup lesson + `joinLessonId` (the other subgroup's lesson of the same group, date and pair, any discipline/teacher; omit `subgroup` or send the original's) → one whole-group lesson of `newDisciplineId`/`newTeacherId` in `newRoomId` or the original's room, the change's `subgroup` is 0; 400 `errors[joinLessonId]` for another kind, with `secondTeacherId`, a whole-group original, another group/date/pair or the same subgroup; 409 when the joined lesson is already changed or has an open decision; approval as usual |
+| `POST /api/admin/changes/batch` `{changes:[CreateChangeRequest]}` (1..50) | 201 `[ChangeDto]` in request order; one transaction: any 400/409 creates nothing; field errors `changes[i].field`; `acceptWarnings` per item |
+| `GET /api/admin/changes?date&status` · `GET /{id}` · `PUT /{id}` `{newRoomId?, reasonCode, reasonText?, version, acceptWarnings?}` · `DELETE /{id}` | DELETE → CANCELLED; an APPLIED change → 422. PUT with another room: SOFT conflicts of it → 409 unless `acceptWarnings: true`; the same room is not asked again |
+| `POST /api/admin/changes/{id}/request-confirmation` · `POST /{id}/confirm` (admin override) | request-confirmation for a pair that is already over → 422 `CHANGE_LESSON_OVER`, for a split into subgroups → 422 `CHANGE_SPLIT_SUBGROUPS` (DOMAIN §7); a DRAFT/DECLINED change asked again is refused only by HARD conflicts (its warnings were accepted) |
 | `GET /api/admin/dashboard?date` | `{date, parity, absences:n, uncoveredLessons:n, undecidedLessons:n, pending:n, confirmed:n, declined:n, orderDraft:{id,itemCount}?, generation:{status}?, aiSpendToday?, alerts:[...]}` |
 `Option {kind, score (position only, deprecated), title, reasons:[string], teacher?, discipline?, room?, swapLesson?, warnings:[string], date?, pair?, band: CLEAN|EASY_CANCEL|CAUTION|LAST, recommended:bool, suggestedRoom?}` (`swapLesson`: moved lesson of a SWAP or the other subgroup's lesson of a MERGE_SUBGROUPS; `date`/`pair` always null now)
 `ChangeDto {id, kind, status, date, pairFrom, pairTo, group, subgroup, original:{discipline,teacher,room}, new:{discipline?,teacher?,room?}, reasonCode, reasonText, absenceId?, confirmDeadline?, respondedAt?, orderId?, history:[{at,actor,from,to,comment}], approvalMode: AUTO|CONFIRM|NOTIFY, …, teacherAnswer: CONFIRM|DECLINE|null, secondSubgroup:{discipline,teacher,room?}|null, joinLessonId: uuid|null, joinedOriginal:{discipline,teacher,room?}|null}` (`secondSubgroup`: subgroup 2's side of a whole-group pair split into subgroups, `null` for every other change; `joinLessonId` / `joinedOriginal`: the other subgroup's lesson a change joins into one whole-group pair and its discipline, teacher and room, `original` being the chosen subgroup's lesson and `swapLessonId` the same id, `null` for every other change; round 7: `teacherAnswer` is the assigned teacher's answer in the current round; NOTIFY + APPLIED + DECLINE = objection, an amendment is needed; `confirmDeadline` is never later than the start of the first pair, or the end of the last pair while it is going on; a CONFIRM change created for a pair already over comes back CONFIRMED with `approvalMode` AUTO)
@@ -183,11 +192,12 @@ Orders:
 | Method & path | Notes |
 |---|---|
 | `GET /api/admin/orders?from&to&q&status` | page of `{id, number, date, kind, status, itemCount, publishedAt, imported}` |
-| `GET /api/admin/orders/draft?date=` | builds/refreshes the draft for the date → `OrderDto` |
+| `GET /api/admin/orders/draft?date=` | builds/refreshes the draft for the date → `OrderDto`; after an order the system published, new changes of the date make a draft of `kind: CORRECTION` (`number: null`, `parentId` = the order, all its rows plus the new ones); with nothing new → the latest published document |
 | `DELETE /api/admin/orders/{id}` | discards a draft → 204 (the changes stay confirmed); deletes an **imported** paper order (`imported: true`) → 204, 409 while it has amendments; an order the system published → 422 `ORDER_ALREADY_PUBLISHED` |
-| `GET /api/admin/orders/{id}` | `OrderDto {id, number?, date, kind, parentId?, status, title, weekdayLabel, parityLabel, items:[OrderItemDto], roomChanges:[OrderItemDto], notes:[string], signatoryPosition, signatoryName, subtitle, dateLabel, publishedAt?, publishedBy?, version, imported}` |
+| `GET /api/admin/orders/{id}` | `OrderDto {id, number?, date, kind: ORDER\|AMENDMENT\|CORRECTION, parentId?, status, title, weekdayLabel, parityLabel, items:[OrderItemDto], roomChanges:[OrderItemDto], notes:[string], signatoryPosition, signatoryName, subtitle, dateLabel, publishedAt?, publishedBy?, version, imported, revision, correctedAt?, correctedBy?}` |
+| `GET /api/admin/orders/{id}/revisions` | earlier versions of a corrected order, newest first: `[{revision, title, items:[OrderItemDto with id null], roomChanges, notes, signatoryPosition, signatoryName, publishedAt, publishedBy?, replacedAt, replacedBy?}]`; `[]` for an order never corrected; unknown id → 404 |
 | `PUT /api/admin/orders/{id}/notes` `{notes:[string], version}` | edit notes of a draft (stale `version` → 409) |
-| `POST /api/admin/orders/{id}/publish` | 200 `OrderDto` (number assigned, changes APPLIED, event `order.published`) |
+| `POST /api/admin/orders/{id}/publish` | 200 `OrderDto` (number assigned, changes APPLIED, event `order.published`). A CORRECTION draft → 200 the corrected order itself (same id and number, `revision + 1`, `correctedAt/By`), the draft is gone; nothing new, no differing row and the same notes → 422 `CORRECTION_EMPTY` |
 | `GET /api/admin/orders/numbering?semesterId` · `PUT {semesterId, firstNumber}` | `{semesterId, firstNumber, lastNumber?, nextNumber}`; next = max(last + 1, first); 422 `ORDER_NUMBER_USED` when `firstNumber ≤ last` |
 `OrderItemDto {id, groupCode, pairLabel, rowType, fromDiscipline, fromTeacher, reasonText, toDiscipline, toTeacher, roomText, changeId?}`
 
@@ -199,17 +209,17 @@ Accounting: `GET /api/admin/accounting?semesterId&groupId` → `[{group, discipl
 
 Identity & settings: `POST /api/admin/invites {teacherId, email?}` → `{token, url, expiresAt, email?}` (`email`: the teacher's
 address, set on his account at once, an account without a password is created if he has none; 409 `EMAIL_TAKEN` |
-`EMAIL_FROM_GOOGLE`, 422 `INVITE_NOT_FOR_ADMIN` | `TEACHER_HAS_ACCOUNT` (the account already signs in: use a password link
+`EMAIL_FROM_GOOGLE`, 422 `INVITE_NOT_FOR_ADMIN` (the account has the role ADMIN or DISPATCHER) | `TEACHER_HAS_ACCOUNT` (the account already signs in: use a password link
 of «Доступи») | `INVITE_NOT_FOR_DEMO`, 400 `errors[email]`); `GET /api/admin/invites`;
 Access («Доступи», CHANGELOG-CONTRACTS «step 4»): `GET /api/admin/access?q&role&status` → `[AccessDto]`, `POST {email,
-displayName?, roles, teacherId?}` → 201, `PATCH /{accountId} {roles?, displayName?, teacherId?, email?}` (`email` sets the
+displayName?, roles ⊆ {ADMIN, DISPATCHER, TEACHER} (other → 400 «Невідома роль»), teacherId?}` → 201, `PATCH /{accountId} {roles?, displayName?, teacherId?, email?}` (`email` sets the
 address letters go to; 409 `EMAIL_TAKEN` | `EMAIL_FROM_GOOGLE`, 400 `errors[email]`), `POST /{accountId}/revoke|restore|password-link`,
 `DELETE /{accountId}/google`;
 `GET/PUT/DELETE /api/admin/teachers/{id}/account` (`PUT {username}` links an existing account of the sign-in service → `{teacherId,
 teacherName, linked, userId, username, enabled}`; 422 `ACCOUNT_NOT_FOUND`/`ACCOUNT_DISABLED`, 409 taken, 503; `DELETE` → 204);
 `GET/PUT /api/admin/settings` → `{approvalMode: NOTIFY (default)|CONFIRM|AUTO, confirmTimeoutMinutes, signatoryPosition, signatoryName, collegeName, hoursPerPair, showTeacherFullNames, changesHistoryDays, activeBellProfileId, teacherMaxPairsPerDay, fridayMaxPairs, version}` (PUT needs the `version` of GET, stale → 409; `changesHistoryDays` 0..365, default 7, days of substitution history visitors see; a PUT without it keeps the stored value; `teacherMaxPairsPerDay` 1..8, default 4, the generator's soft daily limit of a teacher, kept the same way; `fridayMaxPairs` 1..8, default 3, the most pairs a group has on Friday, a hard rule of the generator (owner, 15.11.2026), kept the same way).
 
-Import apply (role ADMIN or SERVICE_IMPORTER): `POST /api/admin/import/catalog` `{departments, specialties, teachers, disciplines, rooms, groups, aliases}`
+Import apply (role ADMIN, DISPATCHER or SERVICE_IMPORTER): `POST /api/admin/import/catalog` `{departments, specialties, teachers, disciplines, rooms, groups, aliases}`
 (upsert by natural keys: group code, teacher shortName, discipline shortName, room name) → `{created, updated, ids:{...}}`;
 `POST /api/admin/import/timetable` `{semesterId, name, lessons:[{weekday,pair,parity,groupCode,subgroup,disciplineShortName,teacherShortName?,roomName?,online}]}` → draft version id;
 `POST /api/admin/import/load` `{semesterId, items:[...]}` (absent fields keep stored values; absent `splitSubgroups` updates the one item of group × discipline × lesson kind whatever its split, 400 `items[i].splitSubgroups` when both a whole-group and a split item exist); `POST /api/admin/import/changes` `{date, items:[...], replace?}` (historic orders, stored as `imported`; `replace` corrects an earlier import);
@@ -218,7 +228,7 @@ Import apply (role ADMIN or SERVICE_IMPORTER): `POST /api/admin/import/catalog` 
 → `{dryRun, academicYear, canApply, created, updated, unchanged, deleted, skippedManual, periods:[{sourceKey, storedKey, action: CREATE|UPDATE|UNCHANGED|DELETE|SKIP_MANUAL, periodId?, semesterId, kindCode, startsOn, endsOn, groupCodes}], manual:[{storedKey, periodId, title, differs}], manualOverlaps:[{periodId, kindCode, title, startsOn, endsOn, groupCodes, sourceKey}], outOfSemester:[{sourceKey, kindCode, startsOn, endsOn, groupCodes, kept:[{storedKey, semesterId, startsOn, endsOn}]}], groupSemesters:{created, updated, unchanged, skipped:[{groupCode, semesterNumber, reason}]}, conflicts, lessons:{added, removed, updated}}`.
 `POST /api/admin/import/timetable` honours `Idempotency-Key`. Dates in requests: years 2000–2100.
 
-SSE: `GET /api/events/stream` (ADMIN, TEACHER) → events `change.updated`, `absence.created`, `absence.updated`,
+SSE: `GET /api/events/stream` (ADMIN, DISPATCHER, TEACHER; office events reach ADMIN and DISPATCHER) → events `change.updated`, `absence.created`, `absence.updated`,
 `generation.progress`, `generation.completed`, `order.published`, `schedule.changed`, `ping` (every 25 s). Data = JSON
 of the related DTO; both absence events carry `AbsenceDto.Summary` without reason or comment.
 The server ends a stream when the access token it was opened with expires (at most 30 min); the client
@@ -228,9 +238,10 @@ Optional header `X-Tab-Id` (UUID, kept in the tab's `sessionStorage`): a new str
 replaces the open one, which gets `stream.replaced` (`{}`) and ends; the replaced stream does not count towards
 the 10. On `stream.replaced` the client takes a new tab id (a duplicated tab copies `sessionStorage`).
 
-## 3. Core — teacher (role TEACHER, or ADMIN with a linked teacher)
+## 3. Core — teacher (role TEACHER, or ADMIN/DISPATCHER with a linked teacher)
 
-`GET /api/me` → `{userId, username, roles, teacher:{id,shortName,displayName}?}`;
+`GET /api/me` (TEACHER, ADMIN or DISPATCHER) → `{userId, username, roles, teacher:{id,shortName,displayName}?}` (`teacher` is `null`
+without a link; the other `/api/me/**` then answer 403 `forbidden` «Ваш обліковий запис не прив'язано до викладача…»);
 `GET /api/me/schedule?from&to` → `ScheduleDto`; `GET/POST /api/me/absences`, `DELETE /api/me/absences/{id}` (own only, future only;
 a report starts today to 90 days ahead and at most 10 reports per teacher in 24 hours: 422 `ABSENCE_TOO_FAR`, `ABSENCE_LIMIT`;
 an inactive teacher reports nothing himself: 422 `TEACHER_INACTIVE`);
@@ -247,9 +258,9 @@ Per service account: `changes/{id}/reply`, `absences`, `teachers/{id}` and `mail
 `POST /api/internal/absences` `{teacherId, dateFrom, dateTo, pairs?, reasonCategory, comment?, source:"BOT"}` → 201;
 `GET /api/internal/catalog/snapshot` → `{groups:[{id,code,course,subgroups}], teachers:[{id,shortName,displayName,lastName,aliases}], disciplines:[{id,shortName,name,aliases}], rooms:[{id,name,type}], specialties:[...], semesters:[...], periodKinds:[{id, code, name, effect, color, aliases, noteTemplate, active}]}` (`periodKinds`: every kind, inactive ones too);
 `GET /api/internal/teachers/{id}` → `{id, lastName, firstName, middleName, shortName, displayName, cycleCommission, active, accountId, linked}` (`accountId` = `sub` of the account's tokens);
-`GET /api/internal/mail-recipients?teacherId={uuid}` | `?accountId={uuid}` | `?role=ADMIN` (exactly one; other roles → 400) → `[{accountId, teacherId?, displayName, username?, email?, googleLinked, roles[], enabled, revoked, demo}]`: the people accounts of `auth` an e-mail would reach (`email` = the sign-in address, lower case, `null` for accounts created by invite; `googleLinked` = Google confirmed it). Facts only: disabled, revoked and demo accounts are listed, the mail channel decides. An unknown teacher or account, a teacher without an account and an account `auth` lost → `[]`; `auth` down → 503 `identity-unavailable`.
+`GET /api/internal/mail-recipients?teacherId={uuid}` | `?accountId={uuid}` | `?role=ADMIN|DISPATCHER` (exactly one; `DISPATCHER` additive 15.12.2026; other roles → 400 `errors[role]`) → `[{accountId, teacherId?, displayName, username?, email?, googleLinked, roles[], enabled, revoked, demo}]`: the people accounts of `auth` an e-mail would reach (`email` = the sign-in address, lower case, `null` for accounts created by invite; `googleLinked` = Google confirmed it). Facts only: disabled, revoked and demo accounts are listed, the mail channel decides. An unknown teacher or account, a teacher without an account and an account `auth` lost → `[]`; `auth` down → 503 `identity-unavailable`.
 
-## 5. Importer (role ADMIN; `ai/parse-absence` also SERVICE)
+## 5. Importer (role ADMIN or DISPATCHER; `ai/parse-absence` also SERVICE)
 
 | Method & path | Notes |
 |---|---|
@@ -275,25 +286,28 @@ run); one apply step `calendar` → `POST /api/admin/import/calendar-periods` wi
 
 ## 6. Notification (role ADMIN unless stated)
 
+System area (Telegram and e-mail admin): every `/api/notify/**` row without its own roles below is `GET` for ADMIN
+and DISPATCHER, any change (`DELETE`, `PATCH`, `POST`) ADMIN only, DISPATCHER → 403 (15.12.2026).
+
 | Method & path | Notes |
 |---|---|
 | `GET /api/notify/bot` | `{username, link, mode: POLLING\|WEBHOOK, connected}` (+ `problem`, `enabled`: false while the bot is switched off, `TELEGRAM_ENABLED`) |
 | `GET /api/notify/bindings` · `DELETE /api/notify/bindings/{id}` | `[{id, type: GROUP_CHAT\|TEACHER\|ADMIN_CHAT\|SUBSCRIBER, chatId(masked), title, groupId?, teacherId?, createdAt}]` (+ `groupCode`, `digestEnabled`, `telegramAccount`) |
 | `PATCH /api/notify/bindings/{id}` `{digestEnabled}` (round 7) | 200 `BindingDto`; morning schedule at 07:30 for GROUP_CHAT/SUBSCRIBER only, else 422 `digest-not-supported`; 404 unknown; 400 `errors[digestEnabled]`; 409 `TELEGRAM_DISABLED` while the bot is off |
-| `POST /api/notify/bindings/codes` `{type, groupId?, teacherId?}` (ADMIN; TEACHER may create own TEACHER code) | `{code, deepLink, expiresAt}`; TEACHER and ADMIN_CHAT codes expire in 15 min, others in 24 h; 409 `TELEGRAM_DISABLED` while the bot is off |
-| `GET /api/notify/bindings/me` (TEACHER, ADMIN with a linked teacher) | `{teacherId, teacherName, bound, binding?: BindingDto, botUsername, botLink}`; 422 `teacher-not-linked` |
-| `DELETE /api/notify/bindings/me` (TEACHER, ADMIN with a linked teacher) | 204: the caller's own TEACHER chat is unlinked (also when none); 422 `teacher-not-linked` |
+| `POST /api/notify/bindings/codes` `{type, groupId?, teacherId?}` (ADMIN; TEACHER and DISPATCHER may create only their own TEACHER code, other types → 403) | `{code, deepLink, expiresAt}`; TEACHER and ADMIN_CHAT codes expire in 15 min, others in 24 h; 409 `TELEGRAM_DISABLED` while the bot is off |
+| `GET /api/notify/bindings/me` (TEACHER, ADMIN or DISPATCHER with a linked teacher) | `{teacherId, teacherName, bound, binding?: BindingDto, botUsername, botLink}`; 422 `teacher-not-linked` |
+| `DELETE /api/notify/bindings/me` (TEACHER, ADMIN or DISPATCHER with a linked teacher) | 204: the caller's own TEACHER chat is unlinked (also when none); 422 `teacher-not-linked` |
 | `GET /api/notify/deliveries?orderId&status` | delivery log |
 | `POST /api/notify/test` | sends a test message to `TELEGRAM_OWNER_CHAT_ID` → `DeliveryDto`; 503 `TELEGRAM_DISABLED` while the bot is off, 422 `owner-chat-missing`, 502 when Telegram refuses the message |
-| `GET /api/notify/email/me` (TEACHER, ADMIN; the account is the token's `sub`) | `{channel:{enabled, reason?}, address?, addressStatus: VERIFIED\|UNVERIFIED\|MISSING, verifiedBy?: GOOGLE\|TRUSTED_DOMAIN, enabled, version?, kinds:[{kind, audience: TEACHER\|ADMIN, label, description, enabled, defaultEnabled, switchable}]}`: own e-mail settings; teacher kinds for an account linked to a teacher, dispatcher kinds for ADMIN; a kind's `enabled` is the person's choice and is kept while the master `enabled` is off (a letter goes only when both are on); 503 core down |
-| `PUT /api/notify/email/me` `{enabled, kinds?: {KIND: bool}, version?}` (TEACHER, ADMIN) | 200 the same; 400 `errors[enabled]`, `errors[kinds.X]` (unknown kind); 422 `email-kind-not-allowed`; 409 outdated `version` |
-| `POST /api/notify/email/me/test` (TEACHER, ADMIN) | 202 `{status: "QUEUED"}`: a test letter to the caller's own verified address; 422 `email-account-inactive` (disabled, revoked or demo account) \| `email-missing` \| `email-not-verified`; 503 `email-disabled`; 429 `email-test-limit` (3 an hour) |
+| `GET /api/notify/email/me` (TEACHER, ADMIN, DISPATCHER; the account is the token's `sub`) | `{channel:{enabled, reason?}, address?, addressStatus: VERIFIED\|UNVERIFIED\|MISSING, verifiedBy?: GOOGLE\|TRUSTED_DOMAIN, enabled, version?, kinds:[{kind, audience: TEACHER\|ADMIN, label, description, enabled, defaultEnabled, switchable}]}`: own e-mail settings; teacher kinds for an account linked to a teacher, dispatcher kinds (`audience: ADMIN`) for ADMIN and DISPATCHER; a kind's `enabled` is the person's choice and is kept while the master `enabled` is off (a letter goes only when both are on); 503 core down |
+| `PUT /api/notify/email/me` `{enabled, kinds?: {KIND: bool}, version?}` (TEACHER, ADMIN, DISPATCHER) | 200 the same; 400 `errors[enabled]`, `errors[kinds.X]` (unknown kind); 422 `email-kind-not-allowed`; 409 outdated `version` |
+| `POST /api/notify/email/me/test` (TEACHER, ADMIN, DISPATCHER) | 202 `{status: "QUEUED"}`: a test letter to the caller's own verified address; 422 `email-account-inactive` (disabled, revoked or demo account) \| `email-missing` \| `email-not-verified`; 503 `email-disabled`; 429 `email-test-limit` (3 an hour) |
 | `GET /api/notify/email/status` | `{enabled, mode: OFF\|DEV_CATCHER\|SMTP, host, port, from, replyTo, tls: STARTTLS\|SSL\|NONE, problem?}` (never the SMTP username or password) |
 | `GET /api/notify/email/deliveries?status&kind&page&size` | letter log, newest first: page of `{id, kind, to (masked), accountName, subject, status: QUEUED\|RETRYING\|SENT\|FAILED\|SUPERSEDED, attempts, error, createdAt, sentAt, nextAttemptAt}` |
-| `GET /api/notify/events/dead-letters` (ADMIN) | `{queue, count}`: events in `notification.q.events.dlq` (failed every retry); 503 when RabbitMQ cannot be asked |
+| `GET /api/notify/events/dead-letters` (ADMIN, DISPATCHER read) | `{queue, count}`: events in `notification.q.events.dlq` (failed every retry); 503 when RabbitMQ cannot be asked |
 | `POST /api/notify/events/dead-letters/replay` (ADMIN) | `{replayed}`: moves the messages now in the DLQ back to `notification.q.events`, each once; 503 when RabbitMQ cannot be asked |
-| `GET /api/documents/orders/{orderId}.{docx\|pdf\|png}` (public for PUBLISHED orders; visitors only for orders dated from core's `publicHistoryFrom`, else 404 `history-not-public`; ADMIN or TEACHER token: any; `Vary: Authorization`, staff answers `private`; core unreachable for a past-dated order of a visitor → 503) | file |
-| `POST /api/documents/orders/render?format=docx\|pdf\|png` body `OrderPayload` (ADMIN, drafts) | file |
+| `GET /api/documents/orders/{orderId}.{docx\|pdf\|png}` (public for PUBLISHED orders; visitors only for orders dated from core's `publicHistoryFrom`, else 404 `history-not-public`; ADMIN, DISPATCHER or TEACHER token: any; `Vary: Authorization`, staff answers `private`; core unreachable for a past-dated order of a visitor → 503) | file |
+| `POST /api/documents/orders/render?format=docx\|pdf\|png` body `OrderPayload` (ADMIN, DISPATCHER; drafts) | file |
 
 ## 7. Events (exchange `rozklad.events`, topic; JSON; every payload has `eventId`, `occurredAt`, `version`=1)
 
@@ -313,7 +327,7 @@ Records live in `libs/contracts` (`ua.vtc.rozklad.contracts.events`).
 | `substitution.status-changed` | core → notification | `changeId, status, teacherId, date, groupCode` (edit bot message / notify admins) |
 | `absence.reported` | core → notification | `absenceId, teacherId, teacherName, dateFrom, dateTo, pairs, source, actorAccountId?` (additive, 07.12.2026: the absent teacher's own account when he registered it himself, otherwise `null`; the dispatchers' letter skips it) |
 | `absence.cancelled` | core → notification | `absenceId, teacherId, teacherName, dateFrom, dateTo, pairs, cancelledBy: WEB\|ADMIN` (additive, 03.12.2026), `actorAccountId?` (additive, 07.12.2026) — only on a real active → cancelled transition; no reason or comment |
-| `order.published` | core → notification | `OrderPayload` (all fields of `OrderDto` + `semesterName`, `affectedGroups:[{groupId, code}]`, `affectedTeachers:[{teacherId, name}]`) |
+| `order.published` | core → notification | `OrderPayload` (all fields of `OrderDto` + `semesterName`, `affectedGroups:[{groupId, code}]`, `affectedTeachers:[{teacherId, name}]`; additive 15.12.2026: `revision?`, `correction?: {added:[Item], removed:[Item]}` — a corrected order is sent again with the same `id` and `number`, the whole new rows and, in `correction`, only the rows added or changed (new ids) and removed (id `null`); `affected*` then cover only those rows; absent/`null` = a first publication) |
 
 Message properties (additive, optional): `message_id` = the event's `eventId`; header `X-Request-Id` = the
 request id of the HTTP request (or of the consumed message) that caused the event. A consumer puts both into

@@ -17,10 +17,10 @@ export const API_BASE = (import.meta.env.VITE_API_BASE || '/api').replace(/\/$/,
 export const MOCK_API = import.meta.env.DEV && import.meta.env.VITE_USE_MOCKS === '1';
 
 /**
- * Мок-API з фіктивним персоналом (dev, ролі ADMIN/TEACHER без сервісу входу): справжнього токена немає, а мок
+ * Мок-API з фіктивним персоналом (dev, ролі ADMIN/DISPATCHER/TEACHER без сервісу входу): справжнього токена немає, а мок
  * має бачити «увійшов» (архів замін і розкладу без обмежень). У production-збірці MOCK_API — false.
  */
-const MOCK_STAFF_TOKEN = MOCK_API && DEV_ROLES.some((role) => role === 'ADMIN' || role === 'TEACHER') ? 'mock-dev-staff' : null;
+const MOCK_STAFF_TOKEN = MOCK_API && DEV_ROLES.some((role) => role === 'ADMIN' || role === 'DISPATCHER' || role === 'TEACHER') ? 'mock-dev-staff' : null;
 
 export type QueryValue = string | number | boolean | null | undefined | ReadonlyArray<string | number>;
 export type QueryParams = Record<string, QueryValue>;

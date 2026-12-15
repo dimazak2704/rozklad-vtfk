@@ -8,19 +8,28 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import tools.jackson.databind.json.JsonMapper;
+import ua.vtc.rozklad.contracts.OrderStatus;
 import ua.vtc.rozklad.notification.support.CoreFixtures;
 import ua.vtc.rozklad.notification.support.IntegrationTest;
+import ua.vtc.rozklad.notification.support.Order35;
 
 /** REST of CONTRACTS §6: binding codes, bindings, bot status and the Telegram webhook. */
 class NotifyApiIT extends IntegrationTest {
+
+    @Autowired
+    private JsonMapper json;
 
     private static final String CODE = "[ABCDEFGHJKLMNPQRSTUVWXYZ2-9]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ2-9]{4}";
 
@@ -122,6 +131,58 @@ class NotifyApiIT extends IntegrationTest {
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.code").value("teacher-not-linked"));
         mockMvc.perform(get("/api/notify/bindings/me")).andExpect(status().isUnauthorized());
+    }
+
+    /**
+     * The Telegram and e-mail admin are the system area: a dispatcher sees it, but only the admin changes it. His
+     * own Telegram he binds himself, like a teacher.
+     */
+    @Test
+    void dispatcherReadsTheNotificationAdminButChangesNothing() throws Exception {
+        owner();
+        var group = groupChatOf(-1001234567890L, CoreFixtures.GROUP_4KI1, "4КІ1");
+        RequestPostProcessor dispatcher = dispatcher();
+
+        mockMvc.perform(get("/api/notify/bindings").with(dispatcher))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+        for (String path : java.util.List.of("/api/notify/bot", "/api/notify/deliveries",
+                "/api/notify/events/dead-letters", "/api/notify/email/status", "/api/notify/email/deliveries")) {
+            mockMvc.perform(get(path).with(dispatcher)).andExpect(status().isOk());
+        }
+
+        mockMvc.perform(delete("/api/notify/bindings/" + group.getId()).with(dispatcher))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.type").value("urn:rozklad:problem:forbidden"));
+        mockMvc.perform(patch("/api/notify/bindings/" + group.getId()).with(dispatcher)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"digestEnabled\":true}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/notify/test").with(dispatcher)).andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/notify/events/dead-letters/replay").with(dispatcher))
+                .andExpect(status().isForbidden());
+        assertThat(bindings.groupChat(-1001234567890L)).as("nothing was unbound or switched").get()
+                .extracting(b -> b.isDigestEnabled()).isEqualTo(false);
+        assertThat(telegram.sentTo(OWNER_CHAT)).as("no test message to the owner's chat").isEmpty();
+
+        createCode(dispatcher, "{\"type\":\"GROUP_CHAT\",\"groupId\":\"" + CoreFixtures.GROUP_4KI1 + "\"}")
+                .andExpect(status().isForbidden());
+        createCode(dispatcher, "{\"type\":\"ADMIN_CHAT\"}").andExpect(status().isForbidden());
+        createCode(dispatcher, "{\"type\":\"TEACHER\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.label").value("Кренцін М.Д."));
+        mockMvc.perform(get("/api/notify/bindings/me").with(dispatcher))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.teacherId").value(CoreFixtures.TEACHER_KRENTSIN.toString()));
+    }
+
+    /** The order draft preview is the dispatcher's daily work. */
+    @Test
+    void dispatcherRendersAnOrderDraft() throws Exception {
+        mockMvc.perform(post("/api/documents/orders/render").param("format", "docx").with(dispatcher())
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
+                                Order35.payload(OrderStatus.DRAFT, null))))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
     }
 
     @Test
@@ -231,6 +292,10 @@ class NotifyApiIT extends IntegrationTest {
                 .andExpect(jsonPath("$.errors[0].field").value("body"))
                 .andExpect(jsonPath("$.errors[0].message").value("Оновлення Telegram завелике."));
         assertThat(telegram.sentTo(OWNER_CHAT)).isEmpty();
+    }
+
+    private static RequestPostProcessor dispatcher() {
+        return token("DISPATCHER", "dispatcher", "dispatcher-token");
     }
 
     private ResultActions createCode(RequestPostProcessor caller, String body) throws Exception {
