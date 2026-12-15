@@ -73,7 +73,7 @@ jobs:
         run: |
           # prints "<run id> <commit>" of a passed CI run of a develop push with this tree
           find_run() {
-            local tree runs id sha conclusions
+            local tree runs id sha status conclusions
             tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha) || return 1
             [[ $tree =~ ^[0-9a-f]{40}$ ]] || return 1
             runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=develop&event=push&status=success&per_page=30" \
@@ -81,6 +81,10 @@ jobs:
             while read -r id sha; do
               [[ $id =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]] || continue
               [[ $(gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .tree.sha) == "$tree" ]] || continue
+              # only a develop commit that this push contains (the merged release), not an old run of a tree
+              # that came back after a revert: CI images and date-dependent tests may have changed since
+              status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$GITHUB_SHA" --jq .status) || continue
+              [[ $status == ahead || $status == identical ]] || continue
               # the latest attempt of the run: every job present ran and passed
               conclusions=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" \
                 --jq '[.jobs[].conclusion] | unique | join(",")') || continue
@@ -103,12 +107,12 @@ jobs:
             echo "::notice title=CI runs::No passed CI run of a develop push has these files; CI runs here."
           fi
 
-  # skipped only when "verified" found a passed run; if "verified" itself fails, CI is skipped too and
-  # nothing below runs (jars require a passed CI or a successful "verified" with ok=true)
+  # skipped only when "verified" found a passed run; if "verified" itself fails, CI runs (jars still
+  # require a passed CI or a successful "verified" with ok=true)
   ci:
     name: CI
     needs: verified
-    if: github.event_name != 'schedule' && needs.verified.outputs.ok != 'true'
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.verified.outputs.ok != 'true' }}
     uses: ./.github/workflows/ci.yml
     # SonarCloud's branch analysis of main; nothing else of the caller's secrets
     secrets:

@@ -787,7 +787,8 @@ and `caddy_data` (certificates, re-issued automatically) can be lost without har
 - **CI is not repeated for code that already passed it.** On a push to `main` the first job,
   "Already tested on develop" (`verified`), takes the tree of the pushed commit (the exact contents of
   every file) and looks through the last 30 successful CI runs of pushes to `develop`. If the head
-  commit of one of them has the same tree and every job of that run succeeded (none skipped, so the
+  commit of one of them has the same tree, is contained in the pushed commit (so an old run of a tree
+  that came back after a revert does not count) and every job of that run succeeded (none skipped, so the
   SonarCloud quality gate passed too), CI is skipped and Deploy goes straight to the jars and images;
   the run shows a notice with a link to the CI run it relied on. Merging `develop` into `main` creates a
   new commit with the same tree whenever `main` has nothing of its own, so this is the usual case, and a
@@ -797,7 +798,7 @@ and `caddy_data` (certificates, re-issued automatically) can be lost without har
   tested" and CI runs. A manual run of Deploy, the weekly rebuild included, always runs the whole CI,
   so Actions → Deploy → Run workflow is also the way to force it. The jars, image and deploy jobs run
   only when CI succeeded, or was skipped because `verified` succeeded with `ok=true`; a failed or
-  cancelled CI, or a failed `verified`, blocks the deploy. When CI is skipped, SonarCloud analyses
+  cancelled CI blocks the deploy; if `verified` itself fails, CI runs as usual. When CI is skipped, SonarCloud analyses
   `develop` but not `main` for that push.
   All seven images are still built on every deploy: the server pulls every service at the new commit
   tag, and a Java jar depends on `libs/` and the parent POM, not only on its service directory, so
