@@ -48,7 +48,7 @@ test.describe('імпорт', () => {
     await openImport(page);
     const name = 'навчальний-план-КІ.pdf';
     // на ноутбуці назва — посилання в рядку таблиці, на телефоні — кнопка-рядок списку
-    const job = page.getByRole('link', { name, exact: true }).or(page.getByRole('button', { name: new RegExp(`^${name.replace(/\./g, '\\.')}`) }));
+    const job = page.getByRole('link', { name, exact: true }).or(page.getByRole('button', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) }));
     await expect(job).toBeVisible();
 
     // лише Tab: до завдання доходимо так само, як людина без миші

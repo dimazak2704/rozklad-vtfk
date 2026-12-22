@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { AUTH_URL } from './support/tokens';
-import { apiAs, GATEWAY, isSignInPage, login } from './support/real';
+import { apiAs, GATEWAY, isSignInPage, login, pattern } from './support/real';
 
 /**
  * «Увійти через Google» проти mock-oauth2-server (scripts/dev-stack.sh up --google-mock, docs/GOOGLE_SIGNIN.md):
@@ -72,7 +72,7 @@ test.describe('вхід через Google (mock)', () => {
     await page.getByRole('textbox', { name: /Пошук/ }).fill(email);
     // пошук іде на сервер із затримкою: меню рядка відкриваємо вже у знайденому, бо нова таблиця його закрила б
     await expect(page.getByText('1 обліковий запис', { exact: true })).toBeVisible();
-    const row = page.getByRole('row', { name: new RegExp(email.replace(/\./g, '\\.')) });
+    const row = page.getByRole('row', { name: new RegExp(pattern(email)) });
     await row.hover();
     await row.getByRole('button', { name: /Дії/ }).click();
     await page.getByRole('menuitem', { name: 'Відкликати доступ' }).click();
