@@ -139,7 +139,8 @@ detail=$(cat "$refused.head" "$refused.body" 2>/dev/null)
 check "the refusal is a Ukrainian text with Retry-After" refusal_is_explained
 
 logs() { docker logs "$name-web" 2>&1; docker logs "$name-caddy" 2>&1; }
-no_query_in_logs() { ! logs | grep -q sekret-code; }
+# not a pipe: with pipefail grep -q ends at the first match, `docker logs` dies of SIGPIPE and a leak would pass
+no_query_in_logs() { ! grep -q sekret-code <<<"$(logs)"; }
 detail=$(logs | grep -m 3 sekret-code)
 check "no log line of nginx or Caddy carries the query string of a request" no_query_in_logs
 

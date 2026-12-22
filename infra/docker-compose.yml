@@ -278,6 +278,13 @@ services:
       MAIL_ALLOW_REAL_SMTP: "false"
       # Mailpit ловить усе: список адрес з ../.env тут не діє (він для up --real-mail, infra/docker-compose.real-mail.yml)
       MAIL_RECIPIENT_ALLOWLIST: ""
+      # seed за хвилину створює десятки відсутностей: з типовими лімітами (20 листів на годину й 60 на добу на адресу)
+      # новий лист диспетчеру чекав би за ними або не пішов. Mailpit усе лишає на машині, тож тут ліміти високі;
+      # up --real-mail повертає типові
+      APP_MAIL_GLOBALPERSECOND: "20"
+      APP_MAIL_RECIPIENTPERHOUR: "3600"
+      APP_MAIL_RECIPIENTBURST: "300"
+      APP_MAIL_RECIPIENTPERDAY: "5000"
       # «машина часу» стенду (StandClock): scripts/dev-stack.sh up --time 2026-11-20T10:00; порожньо — реальний час
       ROZKLAD_STAND_TIME: ${ROZKLAD_STAND_TIME:-}
       ROZKLAD_STAND_TIME_ANCHOR: ${ROZKLAD_STAND_TIME_ANCHOR:-}

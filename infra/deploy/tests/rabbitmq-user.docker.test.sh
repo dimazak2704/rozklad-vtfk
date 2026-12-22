@@ -20,7 +20,7 @@ MSYS_NO_PATHCONV=1 docker run -d --name "$container" -e RABBITMQ_DEFAULT_USER="$
 trap 'docker rm -f -v "$container" >/dev/null 2>&1' EXIT
 # wait on the log: a CLI call as root before the start would create the Erlang cookie as root
 for _ in $(seq 1 90); do
-  docker logs "$container" 2>&1 | grep -q 'Server startup complete' && break
+  grep -q 'Server startup complete' <<<"$(docker logs "$container" 2>&1)" && break
   sleep 1
 done
 as_broker() { MSYS_NO_PATHCONV=1 docker exec -u rabbitmq "$container" "$@"; }

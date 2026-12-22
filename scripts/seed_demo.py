@@ -712,7 +712,7 @@ STEPS = {"structure": step_structure, "calendar": step_calendar, "import": step_
 # for the dispatcher). Run it before demo_day.py, so the order numbers follow the dates. Every change is the system's own proposal for the absence (GET
 # /absences/{id}/plan, the college's rules: another discipline of the same group by its own teacher, merged
 # subgroups, a cancelled pair when nothing fits), accepted as a dispatcher would. Not in the default run: the
-# dates follow the stand's clock, and the e2e suites expect a stand with order №35 only. With the bot on
+# dates follow the stand's clock. The real e2e suite works with and without these orders. With the bot on
 # (TELEGRAM_ENABLED=true) run `recent` before the Telegram chats are bound: publishing past orders would message the
 # bound group chats. Without the bot (the coursework) only letters go out, to the stand's Mailpit.
 # Groups in a suspending period of the academic calendar (4ОП2 19.10–30.10, 4ВЕ 02.11–13.11, 4КІ1 from 16.11 on

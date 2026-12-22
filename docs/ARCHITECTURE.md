@@ -150,7 +150,7 @@ chats, admin chat), outbound queue with per-chat and global rate limiting, retri
 delivery log; renders orders to DOCX (POI, college layout) → PDF (LibreOffice) → PNG (PDFBox).
 Consumes `order.published`, `substitution.confirmation-requested`, `substitution.status-changed`,
 `substitution.teacher-replied`, `substitution.details-changed`, `absence.reported`, `absence.cancelled`,
-`schedule.changed`, `timetable.version.published`, `generation.completed` (CONTRACTS §7). Calls core internal REST for confirmations and absences,
+`teacher.access-revoked`, `schedule.changed`, `timetable.version.published`, `generation.completed` (CONTRACTS §7). Calls core internal REST for confirmations and absences,
 core public REST for schedule replies, importer for free-text absence parsing.
 
 ### auth
@@ -232,6 +232,7 @@ Sign-in service `auth` (`services/auth`, details in `docs/modules/auth.md`):
 | `CORE_AUTH_CLIENT_SECRET`, `NOTIFICATION_CLIENT_SECRET`, `IMPORTER_CLIENT_SECRET` | auth and the client | dev values in `.env.example` |
 | `AUTH_*` of the sign-in service | auth | `docs/modules/auth.md`, `services/auth/src/main/resources/application.yml` |
 | `CORE_URL`,`IMPORTER_URL` | notification, importer | `http://localhost:8081`, `http://localhost:8083` |
+| `CORE_CONNECT_TIMEOUT`, `CORE_READ_TIMEOUT` | importer | `5s`, `120s`: calls to core and to the token endpoint |
 | `PUBLIC_WEB_URL` | core, notification | `http://localhost:5180` |
 | `TELEGRAM_ENABLED` | notification, core | `false` (the coursework); `true` switches the bot on (the diploma) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`, `TELEGRAM_MODE` (`POLLING`\|`WEBHOOK`), `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_WEBHOOK_URL` | notification | from `.env`; used only with `TELEGRAM_ENABLED=true`; mode `POLLING` |
@@ -252,7 +253,9 @@ seconds. It exists to click through live states (current pair, today's substitut
   pair, `GET /api/public/meta`, substitution deadlines and reminders, orders, absences, the bot's «сьогодні»,
   `createdAt`/`updatedAt` auditing in core, the importer's daily AI budget. In notification the `@Scheduled`
   scheduler gets the shifted clock too, so the morning digest comes at 07:30 of the *stand* weekday, and the
-  confirmation-deadline job compares deadlines with the stand time.
+  confirmation-deadline job compares deadlines with the stand time. The jobs are registered on that scheduler
+  directly (`SchedulingConfig.jobsFollowTheSchedulersClock`): through Spring's default router the initial delay of a
+  job would be counted by the system clock and waited for by the shifted one, weeks later (`SchedulingConfigTest`).
 - **Keeps real time:** token validation (`NimbusJwtDecoder` with `JwtValidators`, which use their own
   `Clock.systemUTC()`; the bean is never wired in, `StandTimeTokenTest`), OAuth2 client-credential caching,
   HTTP/Rabbit timeouts, Redis TTLs, Flyway, logs; and, through `StandClock.real(clock)`: the Modulith outbox

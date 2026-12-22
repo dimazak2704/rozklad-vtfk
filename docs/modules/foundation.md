@@ -253,8 +253,8 @@ Modules (Spring Modulith, `ModularityTests` verifies them and writes PlantUML do
 * **core publishes** with `ApplicationEventPublisher.publishEvent(event)` **inside a transaction**;
   Spring Modulith stores it in `event_publication` and sends it after commit (`EventExternalizationConfig.OUTBOUND`:
   timetable.version.published, schedule.changed, generation.requested, generation.cancel,
-  substitution.confirmation-requested, substitution.status-changed, absence.reported, absence.cancelled,
-  order.published). Rolled-back transactions send nothing. `generation.progress/completed` received from
+  substitution.confirmation-requested, substitution.details-changed, substitution.teacher-replied,
+  substitution.status-changed, absence.reported, absence.cancelled, teacher.access-revoked, order.published). Rolled-back transactions send nothing. `generation.progress/completed` received from
   the scheduler are never re-sent.
 * **Delivery is confirmed.** Modulith's own `RabbitEventExternalizerConfiguration` is excluded in
   `CoreApplication`: it marks a publication COMPLETED as soon as `convertAndSend` returns. core registers the

@@ -182,7 +182,8 @@ Thursday — two halves in different slots; putting them into one slot removes b
 
 **Cohorts all week.** A group's cohorts are its stored subgroups plus every subgroup it uses on any day of the
 checked lessons: a subgroup without a lesson today still sits through today's whole-group pairs, so its windows
-count (the catalog stores no subgroups for the 56 real groups).
+count. The timetable import adds the subgroups a group has in the file to the catalog; catalogs filled before that
+store none until the file is imported again.
 
 **Teacher waits between shifts** are not windows: a teacher's gap is a wait when every lesson before it is of a
 group of one shift and every lesson after it of a group of the other shift (186 of the 309 teacher gap pairs of
@@ -266,7 +267,7 @@ lesson: after a parity override a lesson an order cancelled in the other week do
 of this week takes place. Because of that, an edit that would leave a lesson of a live change on a day its group has
 no classes (holiday, practice, outside the semester) or in a week its template lesson does not fall on, could not put
 a template lesson back because a changed lesson holds its teacher or room, or would make a changed lesson occupy a
-room that is taken, is refused (409 with `conflicts[]`): the dispatcher cancels the decision or publishes an amendment
+room that is taken, is refused (409 with `conflicts[]`): the dispatcher cancels the decision or publishes a correction
 first. Only what the edit changes counts: a lesson that was already missing or out of place before the edit (with
 the calendar as it was) does not block it. Publication refuses a change that would put a lesson on such a day.
 
@@ -277,6 +278,8 @@ A teacher (cabinet, bot) reports absences from today on; earlier days are entere
 **Affected lessons** = SCHEDULED lessons of the teacher with date in range and pair in `pairs` (or all), plus
 lessons the teacher was to take over by a not yet published change (`asSubstitute`). A substitute must not be
 absent at (date, pair): checked when the change is created, confirmed and published (409 UNAVAILABLE).
+A change that keeps the absent teacher in his own lesson (a new room, another discipline he teaches himself) does
+not answer his absence: the lesson stays uncovered.
 
 **How a missed pair is covered** (college practice, confirmed by the owner 08.11.2026). Each discipline of a
 group has exactly one teacher (one per subgroup for a split discipline). A missed pair is covered by **another
@@ -299,7 +302,7 @@ ranks — a pure deterministic function). Hard constraints for a cover by teache
 | H2 | Cohort: a whole-group L takes only unsplit load items of the group; a subgroup-k L only split items, with the teacher of k. d′ ≠ d. |
 | H3 | d′ is not FINISHED and `plan − fact ≥ hoursPerPair` (setting `accounting.hoursPerPair`). |
 | H4 | T is not L's teacher, not absent at (date, pair), not UNAVAILABLE at that weekday × pair. |
-| H5 | T is free at the pair: no SCHEDULED lesson and no open (DRAFT/PENDING/CONFIRMED) change assigning T there. Except (a) T's lesson is the original or the moved/merged lesson of an open change other than a room change (the change takes it away — also when the new change is created), (b) the lesson or assignment is in L's own stream (one class for several groups gets one substitute; a cover keeps the stream). |
+| H5 | T is free at the pair: no SCHEDULED lesson and no open (DRAFT/PENDING/CONFIRMED) change assigning T there. Except (a) T's lesson is the original or the moved/merged lesson of an open change other than a room change, or a lesson an open BLOCK of its group and cohort covers (the change takes it away — also when the new change is created), (b) the lesson or assignment is in L's own stream (one class for several groups gets one substitute; a cover keeps the stream). |
 | H6 | T has not declined a request for L (`change_history.to_status = DECLINED`); such teachers are listed in `declined`. |
 | H8 | One option per teacher: if T qualifies with several disciplines, the cheapest one stays (ties: larger `plan − forecast`, then name); the others go to the chip «Також веде: …». |
 
@@ -312,7 +315,8 @@ into the slot: a later pair, or for a future day also an earlier one; its teache
 **Bands** (compared first): `CLEAN` — a cover, merge or swap without ⚠ (a swap is clean when the moved pair is the
 cohort's last one, or its first one on a future day); `EASY_CANCEL` — cancelling the cohort's first, last or only
 pair when L is online, or the group has a block that day, or `hoursBehind(d) < hoursPerPair` («Годин з {d}
-вистачає»); `CAUTION` — a cover or swap with ⚠; `LAST` — any other cancel (⚠ «У групи з'явиться вікно»). Inside a
+вистачає»); `CAUTION` — a cover or swap with ⚠; `LAST` — any other cancel (⚠ «У групи з'явиться вікно»). The texts
+of a cancel and a swap say «підгрупа» instead of «група» for a lesson of one subgroup. Inside a
 band: kind (REPLACE_DISCIPLINE → MERGE_SUBGROUPS → SWAP → CANCEL), then cost, then the teacher whose last cover is
 the oldest (none in six weeks counts as oldest), then the title (Ukrainian collation).
 
@@ -323,11 +327,11 @@ the oldest (none in six weeks counts as oldest), then the title (Ukrainian colla
 | Behind plan (owner's rule) | rank of the relative lag `(plan − forecast) / plan` of d′ inside the pool, ascending, ties averaged, scaled to 0..1; cost `−round(10·r)` for a lagging d′ (a single candidate gets 0) | 0..−10 | «{d′} відстає від плану» |
 | Closes a window | T has pairs before and after L: −6 when both neighbours are T's pairs, −4 otherwise | −6/−4/0 | «Закриває вікно в розкладі викладача» / «Зменшує вікно …» |
 | Load | ascending rank of T's weekly hours (Σ `hours_per_week` of his load items) inside the pool, ties averaged, ÷ (n−1); `round(10·r)` | 0..10 | «Менше навантаження серед викладачів групи ({w} год/тиж)» (least loaded of ≥ 3) |
-| Cover burden | B = Σ over T's cover pairs (confirmed/applied takeovers that no later change undid) 1.0 if 0–14 days old, 0.5 if 15–42, plus 1.0 per pending request on the date; cost `min(12, round(3·B·18 / max(6, w)))` | 0..12 | «{n} замін за 6 тижнів» |
+| Cover burden | B = Σ over T's cover pairs (confirmed/applied takeovers that no later change undid and no block took over) 1.0 if 0–14 days old, 0.5 if 15–42, plus 1.0 per pending request on the date; cost `min(12, round(3·B·18 / max(6, w)))` | 0..12 | «{n} замін за 6 тижнів» |
 | Waiting | g = empty pairs between L and T's nearest pair; g ≥ 2 costs `2·(g−1)` up to 8; 0 online | 0..8 | «Чекатиме {g} пари між заняттями» |
 | Long run | L makes a run of ≥ 4 pairs in a row | +4 | «{N} пари поспіль» |
 | Bundle | T could also take the absent teacher's undecided adjacent pair of the same group and cohort | −4 | «Може взяти й {N} пару» |
-| Declined today | T declined another request that day (no penalty for declining as such) | +6 | «Сьогодні вже відмовився(лась) від іншої пари» («Цього дня …» for another date) |
+| Declined today | T declined another request that day (no penalty for declining as such) | +6 | «Сьогодні вже є відмова від іншої пари» («Цього дня …» for another date) |
 | Overrun | `forecast(d′) + hoursPerPair > plan(d′)` or WILL_OVERRUN | +10, ⚠ | ⚠ «{d′} піде понад план» |
 | Unwanted slot | T marked the weekday × pair UNWANTED | +8, ⚠ | ⚠ «Небажаний час (побажання викладача)» |
 | Room type | d′ needs another room type, L is not online and T has no own free room | +3, ⚠ | ⚠ «Потрібна аудиторія «{тип}»» |
@@ -420,26 +424,29 @@ additional pair conflicted because the pending cancel still holds the slot.
 **Approval** (`substitution.approvalMode`, college workflow 08.11.2026): one dispatcher (навчальна частина)
 picks every substitution; the substitute is **assigned first and informed afterwards**.
 - **NOTIFY** (default): a change with a new teacher is CONFIRMED at once (no deadline, no reminders) and the
-  teacher gets «Вам поставили заміну» with [👍 Добре] [❌ Не можу] (the cabinet, a letter, and Telegram when the bot is on). «Добре» is recorded
+  teacher gets «Вам поставили заміну» (an additional pair: «додаткову пару», a block: «блок пар») with [👍 Добре] [❌ Не можу] (the cabinet, a letter, and Telegram when the bot is on). «Добре» is recorded
   (`change.teacher_answer = CONFIRM`, history entry CONFIRMED → CONFIRMED «Викладач побачив заміну»). «Не можу»
   before the change is in a published order: CONFIRMED → DECLINED (the only way into DECLINED from CONFIRMED,
   taken only by the informed teacher), the lessons are refreshed, the lesson needs a decision again, the dispatchers
-  are told (a letter `SUBSTITUTION_DECLINED`, and admin chats when the bot is on) «… Оберіть інший варіант на сторінці змін.». «Не можу» after the order is published never undoes it:
+  are told (a letter `SUBSTITUTION_DECLINED`, and admin chats when the bot is on) «… Оберіть інший варіант на сторінці «Заміни».». «Не можу» after the order is published never undoes it:
   the objection is recorded (`teacher_answer = DECLINE`, history APPLIED → APPLIED, event
   `substitution.teacher-replied`), the dispatchers are told (a letter `SUBSTITUTION_OBJECTION`, and admin
-  chats when the bot is on) that an amendment is needed and the web shows the lesson
-  as «Потрібне доповнення» — the dispatcher marks the substitute absent at that pair and picks another option,
-  which goes into the amendment. A repeated answer changes nothing; another answer once declined or objected → 409.
+  chats when the bot is on) that the order needs a correction and the web shows the lesson
+  as «Потрібне виправлення» — the dispatcher changes the decision from its card («Змінити рішення»: another teacher,
+  another room, or no lesson), and the new decision goes into the correction (§8). Once a published decision replaces
+  the objected one, the lesson needs nothing more. A repeated answer changes nothing; another answer once declined or
+  objected → 409.
   «Не можу» is refused once the change's pairs are over, in every mode (422 `CHANGE_LESSON_OVER`, «Пара вже
   минула — відмовитися вже не можна.»; the cabinet hides the button then): the lesson has taken place. «Добре»
   stays allowed.
   A teacher nobody can reach must be told by phone: with the bot on, admin chats get one «{викладач} не підключив
   Telegram — повідомте про заміну самі» per teacher and date (never for past lessons); in the coursework (no bot)
   the dispatchers get one letter «Викладач не отримає листа» per teacher and date when no letter reaches him (no
-  account, no verified address, or such letters switched off), with the reason.
+  account, no verified address, or such letters switched off), with the reason; also never for lessons that are over.
+  If the address appears before that check, the teacher gets the missed letter instead.
 - **Who learns about a changed lesson.** The new teacher of a change hears about it at once (above). Everyone whose
   lesson the order changes (the absent teacher, a cancelled, moved or swapped pair, a new room) gets his rows when
-  the order or amendment is published: in Telegram with the bot, by letter otherwise (`ORDER_TEACHER`, on by default
+  the order or its correction is published: in Telegram with the bot, by letter otherwise (`ORDER_TEACHER`, on by default
   without the bot). The morning schedule is a bot feature; without it the teacher sees «Мої пари» in the cabinet.
 - **CONFIRM**: DRAFT → PENDING_CONFIRMATION → CONFIRMED | DECLINED (declined returns the lesson to «needs
   decision»); pending longer than `substitution.confirmTimeoutMinutes` ⇒ reminder (SSE, letters
@@ -468,6 +475,9 @@ Accepted warnings are not asked again: neither when a declined change is asked a
 an edit keeps the room (a new room asks again). A busy room, teacher or group, an absent substitute and an
 UNAVAILABLE slot stay hard and refuse the change even with the consent. The automatic room choice above still takes
 only a room that fits.
+A pair an open decision takes off with nothing in its place (`CANCEL`, «Вичит.» without a replacement) leaves its room
+free for the other decisions of the day, as it does its teacher; a pair that only gets another teacher or discipline
+keeps its room busy until publication.
 
 **Change lifecycle**: DRAFT → PENDING_CONFIRMATION (CONFIRM) or CONFIRMED (NOTIFY, AUTO, no teacher) →
 APPLIED; DECLINED from PENDING (CONFIRM) or from CONFIRMED (NOTIFY, the informed teacher only); a declined change
@@ -484,7 +494,7 @@ lesson finishes only that subgroup's pairs, a whole-group lesson the pairs of ev
 particular day goes before «Вичит.»: pairs created by changes and pairs another decision is about (open or declined)
 are left to it, and an ADDITIONAL pair of the discipline added later takes place. The cancelled pairs show the
 change and «Вичит.» as their reason; republications keep them cancelled. «Вичит.» cannot be withdrawn: an applied
-change is final and an amendment only adds rows, so a pair comes back as an ADDITIONAL change.
+change is final, so a pair comes back as an ADDITIONAL change.
 
 **Reason codes** (short text in the order): `ABSENT` «Відп.», `MUTUAL` «Зв.зам.», `FINISHED` «Вичит.»,
 `BUSINESS_TRIP` «Відр.», `OTHER` (free short text). Absence category is private: sick leave is printed as «Відп.»
@@ -519,6 +529,20 @@ of all rows of the order plus the new ones; publishing it applies the new change
 history, regenerates the document and tells only the groups and teachers of the rows that were added, changed or
 removed («Виправлено розпорядження №N»). Changes the order already applied stay applied; an APPLIED change still
 cannot be cancelled: a new change on the lesson it created reverts it and goes into the correction (both rows print).
+The site and the bot show the result only, against the timetable: the schedule says instead of which lesson the pair
+stands, the public list of changes has one row per pair, and a pair that is as in the timetable again has none. A pair
+that differs only in its room is a room change; a new room of a substitution or a moved pair keeps its reason and where
+it came from. A merge of subgroups whose pair was cancelled or given to another teacher later has no row (unless the
+pair came back to the merge's teacher). A cancellation has a row while anybody it was about is still without that
+discipline in the pair: once an order put it back for the whole group or for each subgroup, only the additional pairs
+are listed, and an additional pair nobody has any more gives way to its cancellation. The page asks the lessons that
+take place, not the printed rows, so it cannot disagree with the schedule.
+Exceptions, where the list shows the correction as a row of its own: merged, joined or split subgroups, a
+row about both subgroups (one that names two disciplines, «КМ/СП», also stays when one of them came back), and a change
+over several pairs (a block). A pair a later block took over is listed only
+with the block.
+The dispatcher does that from the card of the published decision: «Змінити рішення», or «Повернути пару» when the order
+cancelled the lesson (it comes back as an ADDITIONAL pair with the same group, pair and discipline).
 AMENDMENT («ДОПОВНЕННЯ до розпорядження №N», next number, only new rows) stays only for imported paper orders and
 for published amendments already in the archive, which keep rendering.
 
