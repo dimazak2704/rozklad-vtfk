@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -31,8 +31,8 @@ const NEW = 'Novyi-parol-2026';
 function renderDialog() {
   const onOpenChange = vi.fn();
   const user = userEvent.setup();
-  renderWithProviders(<ChangePasswordDialog open onOpenChange={onOpenChange} username="krentsin" />);
-  return { user, onOpenChange };
+  const { queryClient } = renderWithProviders(<ChangePasswordDialog open onOpenChange={onOpenChange} username="krentsin" />);
+  return { user, onOpenChange, queryClient };
 }
 
 async function fill(user: ReturnType<typeof userEvent.setup>, current: string, next: string, repeat = next) {
@@ -53,6 +53,34 @@ describe('зміна власного пароля', () => {
   afterEach(() => {
     token.value = 'test-access-token';
     vi.restoreAllMocks();
+  });
+
+  it('фонове оновлення не вдалося — уже введене лишається', async () => {
+    const { user, queryClient } = renderDialog();
+    await user.type(await screen.findByLabelText(/^Новий пароль/), NEW);
+    server.use(http.get(PATH, () => authProblem(503, 'unavailable', 'Збій')));
+    await act(async () => {
+      await queryClient.refetchQueries();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByLabelText(/^Новий пароль/)).toHaveValue(NEW);
+  });
+
+  it('з мишею й клавіатурою фокус — у полі «Поточний пароль», щойно форма зʼявилась; на дотику — ні', async () => {
+    const matchMedia = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) => ({ matches: query === '(pointer: fine)', media: query }) as MediaQueryList,
+    );
+    renderDialog();
+    const current = await screen.findByLabelText(/^Поточний пароль/);
+    expect(current).toHaveFocus();
+    matchMedia.mockRestore();
+  });
+
+  it('на дотику фокус у поле не переходить: екранна клавіатура не вискакує сама', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({ matches: false, media: query }) as MediaQueryList);
+    renderDialog();
+    const current = await screen.findByLabelText(/^Поточний пароль/);
+    expect(current).not.toHaveFocus();
   });
 
   it('успіх: сповіщення, що інші пристрої вийдуть, і вікно закривається; запит несе токен і cookie сесії', async () => {

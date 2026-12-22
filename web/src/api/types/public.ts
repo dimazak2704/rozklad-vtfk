@@ -157,7 +157,7 @@ export interface LessonView {
   pair: number;
   /** null — не налаштовано профіль дзвінків (час пари невідомий). */
   startsAt: Nullable<IsoTime>;
-  /** null — без профілю дзвінків; для BLOCK — кінець останньої пари блоку. */
+  /** null — без профілю дзвінків. Кінець саме цієї пари, і в блоці теж (діапазон блоку — у самій зміні). */
   endsAt: Nullable<IsoTime>;
   discipline: DisciplineRef;
   teacher: Nullable<TeacherRef>;
@@ -177,6 +177,8 @@ export interface LessonView {
    * Старіший core поля не має: тоді картка просто не показує позначку.
    */
   parity?: Nullable<Parity>;
+  /** true — пару поставило рішення «Обʼєднання підгруп»: вона для обох підгруп разом. В інших пар поля немає. */
+  mergedSubgroups?: boolean;
 }
 
 export interface DayDto {

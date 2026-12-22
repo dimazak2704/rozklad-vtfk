@@ -1,12 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useId, useState } from 'react';
+import { useId, useRef } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useGrantAccess, type AccessDto, type AccessRole } from '@/api/access';
+import { useFormError } from '@/components/catalog/useFormError';
 import { Combobox, Field, Input, RadioGroup, notify } from '@/components/ui';
-import { serverError, useTeacherChoices } from './access-form';
+import { noTeacherText, serverError, useTeacherChoices } from './access-form';
 import { AccessDialog, AccessFormAlert } from './AccessFormParts';
-import { ROLE_LABEL } from './labels';
+import { ROLE_HINT, ROLE_LABEL } from './labels';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -50,13 +51,15 @@ export function GrantAccessDialog({ open, onOpenChange, onGranted }: GrantAccess
   const formId = useId();
   const grant = useGrantAccess();
   const teachers = useTeacherChoices();
-  const [formError, setFormError] = useState<string | null>(null);
   const form = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: { role: 'TEACHER', teacherId: null, email: '', displayName: '' },
     mode: 'onTouched',
   });
-  const { errors } = form.formState;
+  const [formError, setFormError] = useFormError(form);
+  const { errors, isDirty } = form.formState;
+  // адреса, яку підставила сама форма: вона йде за вибраним викладачем, написану людиною не чіпаємо
+  const filledEmail = useRef('');
   const role = useWatch({ control: form.control, name: 'role' });
 
   const submit = form.handleSubmit(async (values) => {
@@ -68,8 +71,10 @@ export function GrantAccessDialog({ open, onOpenChange, onGranted }: GrantAccess
         displayName: values.displayName || undefined,
         teacherId: values.role === 'TEACHER' && values.teacherId ? values.teacherId : undefined,
       });
-      notify.success(`Доступ надано: ${granted.displayName}`);
-      onGranted?.(granted);
+      // далі відкривається вікно «Доступ надано» з посиланням: сповіщення лише повторило б його заголовок
+      // і на телефоні накрило б підказку під «Написати листа»
+      if (onGranted) onGranted(granted);
+      else notify.success(`Доступ надано: ${granted.displayName}`);
       onOpenChange(false);
     } catch (error) {
       setFormError(
@@ -81,13 +86,18 @@ export function GrantAccessDialog({ open, onOpenChange, onGranted }: GrantAccess
   });
 
   return (
-    <AccessDialog open={open} onOpenChange={onOpenChange} title="Надати доступ" formId={formId} submitLabel="Надати доступ" pending={grant.isPending}>
+    <AccessDialog open={open} onOpenChange={onOpenChange} title="Надати доступ" formId={formId} submitLabel="Надати доступ" pending={grant.isPending} dirty={isDirty}>
       <form id={formId} noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
         <Controller
           control={form.control}
           name="role"
           render={({ field }) => (
-            <RadioGroup<AccessRole> legend="Роль" orientation="horizontal" value={field.value} onValueChange={field.onChange} options={ROLE_OPTIONS} />
+            <div className="flex flex-col gap-1.5">
+              <RadioGroup<AccessRole> legend="Роль" orientation="horizontal" value={field.value} onValueChange={field.onChange} options={ROLE_OPTIONS} />
+              <p aria-live="polite" className="text-caption text-muted empty:hidden">
+                {ROLE_HINT[field.value]}
+              </p>
+            </div>
           )}
         />
         {role === 'TEACHER' ? (
@@ -96,26 +106,40 @@ export function GrantAccessDialog({ open, onOpenChange, onGranted }: GrantAccess
               control={form.control}
               name="teacherId"
               render={({ field }) => (
-                <Combobox
-                  value={field.value}
-                  onValueChange={(value) => {
-                    field.onChange(value);
-                    // адреса з довідника, якщо вона там є, а поле ще порожнє
-                    const chosen = teachers.options.find((option) => option.value === value);
-                    if (chosen?.email && !form.getValues('email')) form.setValue('email', chosen.email, { shouldValidate: true });
-                  }}
-                  options={teachers.options}
-                  loading={teachers.loading}
-                  placeholder="Почніть вводити прізвище"
-                  searchPlaceholder="Прізвище"
-                  emptyText="Немає викладачів без доступу"
-                />
+                // Combobox не приймає ref: react-hook-form отримує саму кнопку вибору, щоб «Надати доступ» з порожніми
+                // полями ставив фокус на першу помилку («Виберіть викладача»), а не перескакував на e-mail
+                <div className="contents" ref={(node) => field.ref(node?.querySelector('[role="combobox"]') ?? null)}>
+                  <Combobox
+                    value={field.value}
+                    onValueChange={(value) => {
+                      field.onChange(value);
+                      const current = form.getValues('email');
+                      if (current && current !== filledEmail.current) return;
+                      const email = teachers.options.find((option) => option.value === value)?.email ?? '';
+                      if (email !== current) form.setValue('email', email, { shouldValidate: email !== '' });
+                      filledEmail.current = email;
+                    }}
+                    options={teachers.options}
+                    loading={teachers.loading}
+                    placeholder="Почніть вводити прізвище"
+                    searchPlaceholder="Прізвище"
+                    emptyText={noTeacherText(teachers.options)}
+                  />
+                </div>
               )}
             />
           </Field>
         ) : null}
         <Field label="E-mail" required error={errors.email?.message}>
-          <Input {...form.register('email')} type="email" autoComplete="off" spellCheck={false} placeholder="name@vtc.vn.ua" />
+          {/* Controller, а не register(): поле реєструється після «Викладача», і фокус помилки йде за порядком на екрані.
+              register() у тілі форми спрацьовує раніше за Controller вище, і першою помилкою вважалась би адреса */}
+          <Controller
+            control={form.control}
+            name="email"
+            render={({ field }) => (
+              <Input {...field} type="email" autoComplete="off" spellCheck={false} placeholder="name@vtc.vn.ua" />
+            )}
+          />
         </Field>
         {role !== 'TEACHER' ? (
           <Field label="Ім’я" required error={errors.displayName?.message}>

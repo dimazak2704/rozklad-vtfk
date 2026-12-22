@@ -4,6 +4,7 @@
  * core не дає виду — тоді це практика, тексти як раніше («Практика: …», «Керівництво практикою: …»).
  */
 import type { DayDto, PracticeDto } from '@/api/types';
+import { formatDayMonth } from '@/lib/date';
 import { formatTeacherName, type TeacherNameOptions } from '@/lib/teacher-name';
 import type { Perspective } from '@/lib/schedule';
 
@@ -80,4 +81,30 @@ export function noteWithoutPractices(day: Pick<DayDto, 'note' | 'practices'>, pr
     .filter((part) => !shown.has(part.trim()))
     .join('; ');
   return rest.trim() ? rest : null;
+}
+
+const asReason = (title: string) => title.trim().replace(/\.$/, '');
+
+/**
+ * Чому в ці дні немає пар, словами календаря: спершу блоки («Національний спротив: назва, ауд. 401, до 27 листопада»),
+ * далі решта приміток дня без їхніх назв (канікули). Примітка дня — кілька назв через «; »: кожна причина раз, скільки б
+ * днів вона не займала і з чим би не збігалася; без крапки наприкінці. Порожньо, якщо календар причини не знає.
+ */
+export function noLessonsReasons(
+  days: ReadonlyArray<Pick<DayDto, 'note' | 'practices'>>,
+  perspective: Perspective,
+  { supervisors = false }: { supervisors?: boolean } = {},
+): string[] {
+  const blocks = new Map<string, PracticeDto>();
+  for (const day of days) for (const block of dayPractices(day, perspective)) blocks.set(block.periodId, block);
+  const lines = [...blocks.values()].map((block) => {
+    const who = supervisors && perspective === 'group' ? supervisorsLine(block) : null;
+    // до якого числа триває блок — студент має знати, коли пари повернуться
+    const title = `${blockTitle(block, perspective)}, до ${formatDayMonth(block.endsOn)}`;
+    return who ? `${title}. ${who}` : title;
+  });
+  // у вихідний серед практики блоку день не має, а назва в примітці є: зіставляємо з блоками всіх днів
+  const named = new Set([...blocks.values()].flatMap((block) => block.title.split('; ')).map(asReason));
+  const notes = days.flatMap((day) => day.note?.split('; ') ?? []).map(asReason);
+  return [...new Set([...lines, ...notes.filter((note) => note !== '' && !named.has(note))])];
 }

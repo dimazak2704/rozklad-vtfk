@@ -32,7 +32,7 @@ export function LoadFilters({ table, groupId, groupOptions, groupsLoading, searc
   const extraFilters = (source ? 1 : 0) + (semester.id !== activeSemesterId ? 1 : 0);
   return (
     <>
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3 max-sm:[&>label]:col-span-full sm:flex sm:flex-wrap">
         <label className={FILTER_LABEL}>
           Група
           <Combobox
@@ -60,8 +60,8 @@ export function LoadFilters({ table, groupId, groupOptions, groupsLoading, searc
         {/* семестр і джерело змінюють рідко — вони за кнопкою «Фільтр», а не чотирма полями в ряд */}
         <Popover>
           <PopoverTrigger asChild>
-            <Button iconStart={<ListFilter aria-hidden="true" className="size-4" />}>
-              Фільтр
+            <Button className="max-sm:px-3" iconStart={<ListFilter aria-hidden="true" className="size-4" />}>
+              <span className="max-[28rem]:sr-only">Фільтр</span>
               {extraFilters > 0 ? (
                 <span aria-hidden="true" className="ms-0.5 inline-flex size-5 items-center justify-center rounded-full bg-accent text-meta text-on-accent figures">
                   {extraFilters}
@@ -97,7 +97,7 @@ export function LoadFilters({ table, groupId, groupOptions, groupsLoading, searc
       {(!groupId && !searching) || semester.id !== activeSemesterId ? (
         <p className="-mt-3 text-caption text-muted">
           {semester.id !== activeSemesterId ? `Показано ${semester.name}. ` : null}
-          {!groupId && !searching ? 'Оберіть групу, щоб побачити, як заповнено її тиждень.' : null}
+          {!groupId && !searching ? 'Оберіть групу, щоб побачити її тиждень.' : null}
         </p>
       ) : null}
     </>

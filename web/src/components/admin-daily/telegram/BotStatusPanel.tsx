@@ -10,7 +10,7 @@ const MODE_TEXT = {
 } as const;
 
 /**
- * Стан бота @scheduler_vtfk_bot: на звʼязку чи ні, режим, скільки чатів привʼязано, тестове повідомлення.
+ * Стан бота: на звʼязку чи ні, режим, скільки чатів привʼязано, тестове повідомлення.
  * `readOnly` (диспетчер) ховає тестове повідомлення: воно йде в чат власника, і сервер дозволяє його лише адміністратору.
  */
 export function BotStatusPanel({ bindings, readOnly = false }: { bindings: readonly ChatBindingDto[] | undefined; readOnly?: boolean }) {

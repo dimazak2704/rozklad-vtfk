@@ -29,7 +29,10 @@ export function NumberingInfo({ semester }: { semester: { id: Uuid } | undefined
         {next.isPending ? (
           <SkeletonText lines={1} />
         ) : last !== null ? (
-          <Link to="/admin/orders" className="font-semibold text-accent underline-offset-4 hover-fine:underline">
+          <Link
+            to="/admin/orders"
+            className="inline-flex min-h-6 min-w-6 items-center font-semibold text-accent underline-offset-4 hover-fine:underline pointer-coarse:-my-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          >
             №{last}
           </Link>
         ) : (
@@ -50,7 +53,16 @@ export function AiInfo() {
   if (usage.isError) {
     return <p className="text-ui text-secondary">Сервіс імпорту зараз не відповідає — витрати й моделі невідомі. Імпорт без ШІ працює.</p>;
   }
-  const { today, dailyBudgetUsd, model } = usage.data;
+  const { today, dailyBudgetUsd, model, enabled } = usage.data;
+  if (enabled === false) {
+    return (
+      <p className="text-ui text-secondary">
+        <span className="font-[650] text-primary">ШІ вимкнено.</span> Щоб увімкнути, задайте ключ{' '}
+        <code className="font-mono text-caption">ANTHROPIC_API_KEY</code> у змінних середовища сервісу імпорту. Без нього не розпізнати фото, скани й
+        навчальні плани; решту документів імпорт читає сам.
+      </p>
+    );
+  }
   const share = dailyBudgetUsd > 0 ? Math.min(100, (today.costUsd / dailyBudgetUsd) * 100) : 0;
   return (
     <div className="flex flex-col gap-4">

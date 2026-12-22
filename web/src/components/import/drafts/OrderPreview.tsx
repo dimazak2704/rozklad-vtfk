@@ -1,5 +1,7 @@
 import { TriangleExclamationPoint } from 'lucide-react';
 import type { OrderDraft, OrderDraftRow } from '@/api/import';
+import { mergedText } from '@/components/admin-daily/orders/density';
+import { changePairsText } from '@/components/public/changes/change-lesson';
 import { formatLongDate, isIsoDate } from '@/lib/date';
 import { cn } from '@/lib/cn';
 
@@ -77,7 +79,7 @@ export function OrderPreview({ draft }: { draft: OrderDraft }) {
           <ul className="mt-1 flex flex-col gap-0.5 text-caption">
             {rooms.map((row, index) => (
               <li key={index}>
-                {row.groupCode}, {row.pairLabel} пара — ауд. {row.roomText ?? '—'}
+                {row.groupCode}, {changePairsText(row.pairLabel)} — ауд. {row.roomText ?? '—'}
               </li>
             ))}
           </ul>
@@ -120,6 +122,11 @@ function OrderRow({ row }: { row: OrderDraftRow }) {
     row.rowType === 'CANCELLATION' ? (
       <td colSpan={2} className={cn(CELL, 'text-center font-semibold text-cancel')}>
         Пари не буде
+      </td>
+    ) : row.rowType === 'MERGE_SUBGROUPS' ? (
+      // у документі це одне речення на обидві клітинки: звіряти зручніше з тим самим виглядом
+      <td colSpan={2} className={cn(CELL, 'text-center')}>
+        {mergedText({ toDiscipline: row.toDiscipline ?? null, toTeacher: row.toTeacher ?? null })}
       </td>
     ) : (
       <>

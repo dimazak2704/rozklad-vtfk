@@ -207,11 +207,14 @@ public class ChangeEffectPlanner {
         }
         Lesson lesson = lessons.findById(lessonId).orElseThrow(() -> NotFoundException.of("Заняття", lessonId));
         if (!lesson.isScheduled()) {
-            String group = catalog.group(lesson.getGroupId()).getCode();
-            throw new ConflictException("Заняття вже змінене або скасоване", List.of(ConflictDto.hard(
-                    ConflictKind.GROUP,
-                    "Заняття групи %s на %d парі вже змінене або скасоване".formatted(group, lesson.getPairNumber()),
-                    List.of(lesson.getId()), change.getDate(), lesson.getPairNumber())));
+            String teacher = lesson.getTeacherId() == null ? null
+                    : catalog.teacher(lesson.getTeacherId()).getShortName();
+            throw new ConflictException("Розклад змінився: це рішення вже не можна застосувати.",
+                    List.of(ConflictDto.hard(ConflictKind.GROUP,
+                            "%s — заняття вже змінене або скасоване.".formatted(OrderRowLabel.of(
+                                    catalog.group(lesson.getGroupId()).getCode(), lesson.getPairNumber(),
+                                    lesson.getDate(), teacher)),
+                            List.of(lesson.getId()), change.getDate(), lesson.getPairNumber())));
         }
         return lesson;
     }

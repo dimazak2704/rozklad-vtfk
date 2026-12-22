@@ -4,6 +4,7 @@
  * решта — дисципліну пари. Чисті функції — їх легко тестувати.
  */
 import type { ChangeKind, DisciplineRef, LessonView, NotOfferedReason, TeacherAvailabilityDto, TeacherRelation, Uuid } from '@/api/types';
+import { cohortText } from '../format';
 
 export const RELATION_ORDER: readonly TeacherRelation[] = ['GROUP', 'SAME_DISCIPLINE', 'OTHER'];
 
@@ -32,7 +33,7 @@ type LessonContext = Pick<LessonView, 'group' | 'subgroup' | 'discipline'>;
 export function sectionTitle(relation: TeacherRelation, lesson: LessonContext): string {
   switch (relation) {
     case 'GROUP':
-      return `Ведуть у ${lesson.group.code}${lesson.subgroup > 0 ? ` (${lesson.subgroup} п/г)` : ''}`;
+      return `Ведуть у ${cohortText(lesson)}`;
     case 'SAME_DISCIPLINE':
       return `Ведуть ${lesson.discipline.shortName} в інших ${lesson.subgroup > 0 ? 'групах і підгрупах' : 'групах'}`;
     case 'OTHER':

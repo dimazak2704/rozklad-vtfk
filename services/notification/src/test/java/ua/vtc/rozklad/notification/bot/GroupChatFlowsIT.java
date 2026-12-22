@@ -23,7 +23,7 @@ class GroupChatFlowsIT extends IntegrationTest {
     @Test
     void bindCommandBindsTheChatToItsGroup() {
         BindingCodes.IssuedCode code = codes.issue(BindingTarget.group(BindingType.GROUP_CHAT, CoreFixtures.GROUP_4KI1,
-                "4КІ1"), "admin");
+                "4КІ1"), CoreFixtures.ADMIN_ACCOUNT);
         sayInGroup(GROUP_CHAT, code.command());
 
         assertThat(telegram.lastSentTo(GROUP_CHAT).text()).isEqualTo("""
@@ -70,6 +70,7 @@ class GroupChatFlowsIT extends IntegrationTest {
         groupChatOf(GROUP_CHAT, CoreFixtures.GROUP_4KI1, "4КІ1");
         sayInGroup(GROUP_CHAT, "Хто знає, що завтра?");
         sayInGroup(GROUP_CHAT, "/today@other_bot");
+        sayInGroup(GROUP_CHAT, "/group 4КІ2");
         sayInGroup(GROUP_CHAT, "/start");
         assertThat(telegram.sentTo(GROUP_CHAT)).extracting(sent -> sent.text())
                 .containsExactly("Надішліть код прив’язки так: /bind КОД — код дає диспетчер у веб-панелі.");
@@ -125,6 +126,44 @@ class GroupChatFlowsIT extends IntegrationTest {
         groupChatOf(GROUP_CHAT, CoreFixtures.GROUP_4KI1, "4КІ1");
         dispatcher.dispatch(new MembershipChange(2, groupChat(GROUP_CHAT, "Новий чат"), true));
         assertThat(telegram.lastSentTo(GROUP_CHAT).text()).startsWith("Вітаю! Я бот розкладу ВТФК");
+    }
+
+    /** The chat has its group already: the greeting must not send it for a code. */
+    @Test
+    void aBoundChatIsNotToldToBindItself() {
+        groupChatOf(GROUP_CHAT, CoreFixtures.GROUP_4KI1, "4КІ1");
+        dispatcher.dispatch(new MembershipChange(2, groupChat(GROUP_CHAT, "Чат групи"), true));
+        assertThat(telegram.lastSentTo(GROUP_CHAT).text()).startsWith("Вітаю! Я бот розкладу ВТФК")
+                .contains("Чат прив’язано до групи <b>4КІ1</b>", "/status").doesNotContain("/bind");
+
+        long service = GROUP_CHAT - 1;
+        bindings.bind(BindingTarget.adminChat(), groupChat(service, "Диспетчерська"));
+        dispatcher.dispatch(new MembershipChange(3, groupChat(service, "Диспетчерська"), true));
+        assertThat(telegram.lastSentTo(service).text()).startsWith("Вітаю! Я бот розкладу ВТФК")
+                .doesNotContain("/bind");
+    }
+
+    /** The dispatcher renamed the group after the chat was bound (a new year: 3КІ1 → 4КІ1). */
+    @Test
+    void aRenamedGroupIsShownUnderItsCurrentCode() {
+        groupChatOf(GROUP_CHAT, CoreFixtures.GROUP_4KI1, "3КІ1");
+        sayInGroup(GROUP_CHAT, "/status");
+        assertThat(telegram.lastSentTo(GROUP_CHAT).text()).startsWith("ℹ️ Чат прив’язано до групи <b>4КІ1</b>.");
+        telegram.setMemberStatus(GROUP_CHAT, 77, MemberStatus.ADMINISTRATOR);
+        sayInGroupAs(77, "/rozklad_on");
+        assertThat(telegram.lastSentTo(GROUP_CHAT).text()).contains("розклад групи <b>4КІ1</b>");
+
+        subscriber(3001, CoreFixtures.GROUP_4KI1, "3КІ1");
+        say(3001, "/group");
+        assertThat(telegram.lastSentTo(3001).text()).startsWith("👥 Ваша група: <b>4КІ1</b>");
+        say(3001, "/start");
+        assertThat(telegram.lastSentTo(3001).text()).contains("4КІ1").doesNotContain("3КІ1");
+
+        // без core показуємо те, що знаємо
+        flushCaches();
+        core.setUnavailable(true);
+        sayInGroup(GROUP_CHAT, "/status");
+        assertThat(telegram.lastSentTo(GROUP_CHAT).text()).startsWith("ℹ️ Чат прив’язано до групи <b>3КІ1</b>.");
     }
 
     @Test

@@ -8,16 +8,18 @@ import ua.vtc.rozklad.contracts.ChangeKind;
  * text, and timetable must not depend on substitution.
  */
 public enum ReasonCode {
-    ABSENT("Відп."),
-    MUTUAL("Зв.зам."),
-    FINISHED("Вичит."),
-    BUSINESS_TRIP("Відр."),
-    OTHER(null);
+    ABSENT("Відп.", "викладач відсутній"),
+    MUTUAL("Зв.зам.", "взаємна заміна"),
+    FINISHED("Вичит.", "години дисципліни вичитано"),
+    BUSINESS_TRIP("Відр.", "відрядження"),
+    OTHER(null, null);
 
     private final String orderText;
+    private final String words;
 
-    ReasonCode(String orderText) {
+    ReasonCode(String orderText, String words) {
         this.orderText = orderText;
+        this.words = words;
     }
 
     /** Short text for the order, {@code null} for OTHER. */
@@ -44,5 +46,18 @@ public enum ReasonCode {
             return freeText == null || freeText.isBlank() ? null : freeText.strip();
         }
         return code.orderText();
+    }
+
+    /**
+     * A {@link #printed} reason for readers outside the office («Зв.зам.» → «взаємна заміна»), worded like the site
+     * and the bot; free text stays as it is.
+     */
+    public static String inWords(String printed) {
+        for (ReasonCode code : values()) {
+            if (code.orderText != null && code.orderText.equals(printed)) {
+                return code.words;
+            }
+        }
+        return printed;
     }
 }

@@ -4,6 +4,7 @@ import type { ApiError } from '@/api/errors';
 import type { AbsenceDto, BindingCodeDto, ChangeDto, MeDto, PreferenceDto, ScheduleDto } from '@/api/types';
 import { ACTIVE_SEMESTER, teacherNamed } from '../fixtures';
 import { setMockTelegram } from '../features';
+import { changesOn } from './public';
 
 const failure = (promise: Promise<unknown>) => promise.then(() => null, (e: unknown) => e as ApiError);
 
@@ -55,7 +56,7 @@ describe('запити на заміну', () => {
     });
   });
 
-  it('відмова прибирає заміну з публічного розкладу; чужий запит — 404', async () => {
+  it('відмова прибирає заміну з публічного розкладу; невідомий запит — 404', async () => {
     at('2026-11-09T13:00:00Z');
     const pending = await api.get<ChangeDto[]>('/me/changes', { status: 'PENDING_CONFIRMATION' });
     const target = pending[pending.length - 1];
@@ -63,6 +64,24 @@ describe('запити на заміну', () => {
     expect(declined).toMatchObject({ status: 'DECLINED' });
     expect(declined.history.at(-1)).toMatchObject({ actor: 'krentsin', to: 'DECLINED', comment: 'Маю пару в іншій групі' });
     expect((await failure(api.post('/me/changes/00000000-0000-4000-8000-000000000000/confirm', {})))?.status).toBe(404);
+  });
+});
+
+describe('відповідь на заміну — межі core', () => {
+  it('зміна іншого викладача — 403, а не «не знайдено»', async () => {
+    at('2026-11-09T08:00:00Z');
+    const own = await api.get<ChangeDto[]>('/me/changes');
+    const foreign = changesOn('2026-11-09', new Date()).find((c) => c.new.teacher && !own.some((mine) => mine.id === c.id));
+    const refused = await failure(api.post(`/me/changes/${foreign?.id}/confirm`, {}));
+    expect(refused).toMatchObject({ status: 403, detail: 'Заміна призначена іншому викладачу' });
+  });
+
+  it('коментар до відповіді — до 500 символів', async () => {
+    at('2026-11-09T08:00:00Z');
+    const [pending] = await api.get<ChangeDto[]>('/me/changes', { status: 'PENDING_CONFIRMATION' });
+    const long = await failure(api.post(`/me/changes/${pending?.id}/decline`, { comment: 'а'.repeat(501) }));
+    expect(long?.fieldErrors()).toEqual({ comment: 'Не більше 500 символів' });
+    expect(await api.post<ChangeDto>(`/me/changes/${pending?.id}/decline`, { comment: 'а'.repeat(500) })).toMatchObject({ status: 'DECLINED' });
   });
 });
 
@@ -87,6 +106,17 @@ describe('мої відсутності', () => {
     const created = await api.post<AbsenceDto>('/me/absences', { dateFrom: '2026-11-12', dateTo: '2026-11-13', pairs: [4, 2], reasonCategory: 'BUSINESS_TRIP', comment: ' Конференція ' });
     expect(created).toMatchObject({ pairs: [2, 4], source: 'WEB', status: 'ACTIVE', comment: 'Конференція', teacher: { id: krentsin.id } });
     expect((await failure(api.post('/me/absences', { dateFrom: '2026-11-13', dateTo: '2026-11-13', pairs: [4], reasonCategory: 'OTHER' })))?.status).toBe(409);
+  });
+
+  it('починається не раніше за сьогодні: про минулі дні повідомляє диспетчер', async () => {
+    at('2026-11-09T08:00:00Z');
+    const body = { dateTo: '2026-11-10', pairs: null, reasonCategory: 'SICK_LEAVE' };
+    expect(await failure(api.post('/me/absences', { ...body, dateFrom: '2026-11-08' }))).toMatchObject({
+      status: 422,
+      code: 'ABSENCE_IN_PAST',
+      detail: 'Відсутність можна повідомити лише з сьогодні (09.11.2026). Про минулі дні повідомте диспетчера.',
+    });
+    expect(await api.post<AbsenceDto>('/me/absences', { ...body, dateFrom: '2026-11-09' })).toMatchObject({ dateFrom: '2026-11-09' });
   });
 
   it('видалення: лише майбутня', async () => {

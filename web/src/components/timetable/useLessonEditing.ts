@@ -63,12 +63,16 @@ export const timetableScope = (versionId: Uuid) => `timetable:${versionId}`;
 export interface LessonEditingOptions {
   /** Скасування видалення повернуло пару (з новим id): сторінка може повернути на неї фокус. */
   onRestored?: (lesson: TemplateLessonDto) => void;
+  /** Скасування чи повтор перенесення поставили пару в інший слот: картка, на якій стояв фокус, зникла. */
+  onMovedBack?: (lesson: TemplateLessonDto) => void;
 }
 
 export function useLessonEditing(versionId: Uuid, options: LessonEditingOptions = {}) {
   const onRestored = useRef(options.onRestored);
+  const onMovedBack = useRef(options.onMovedBack);
   useLayoutEffect(() => {
     onRestored.current = options.onRestored;
+    onMovedBack.current = options.onMovedBack;
   });
   const move = useMoveLesson(versionId);
   const create = useCreateLesson(versionId);
@@ -177,6 +181,7 @@ export function useLessonEditing(versionId: Uuid, options: LessonEditingOptions 
         const id = book.resolve(lesson.id);
         const moved = await move.mutateAsync({ lessonId: id, target: versioned(id, slot), room: slotRoom ?? undefined });
         book.note(moved.lesson);
+        onMovedBack.current?.(moved.lesson);
       };
       track({
         label: `Перенесено пару ${lessonShort(lesson)}: ${slotShort(lesson)} → ${slotShort(target)}`,

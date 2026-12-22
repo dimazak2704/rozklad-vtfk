@@ -10,7 +10,7 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'quiet' | 'dange
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 const BASE =
-  'relative inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-control text-ui font-[550] ' +
+  'relative inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-control text-ui font-[600] ' +
   'transition-[background-color,border-color,color,scale] duration-150 ease-out ' +
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ' +
   'disabled:cursor-not-allowed aria-disabled:cursor-not-allowed';
@@ -27,7 +27,7 @@ const VARIANTS: Record<ButtonVariant, string> = {
     'bg-accent font-[650] text-on-accent hover:bg-accent-hover active:bg-accent-active ' +
     'disabled:border disabled:border-separator disabled:bg-sunken disabled:text-disabled',
   secondary:
-    'border border-default bg-surface text-primary hover:border-control hover:bg-hover active:border-control active:bg-active ' +
+    'border border-default bg-surface text-primary hover:border-accent hover:bg-today-wash active:border-control active:bg-active ' +
     'disabled:border-separator disabled:bg-sunken disabled:text-disabled',
   ghost: 'text-accent hover:bg-hover active:bg-active disabled:bg-transparent disabled:text-disabled',
   quiet: 'text-secondary hover:bg-hover hover:text-primary active:bg-active disabled:bg-transparent disabled:text-disabled',
@@ -67,9 +67,12 @@ export const CONTROL_BASE =
   'aria-invalid:border-danger aria-invalid:hover:border-danger ' +
   'disabled:cursor-not-allowed disabled:border-separator disabled:bg-sunken disabled:text-disabled';
 
-/** Висота 36 / 44 / 52 і шрифт: на телефоні 16 px, щоб iOS не збільшував сторінку; на дотику — щонайменше 44. */
+/**
+ * Висота 36 / 40 / 52 і шрифт: на телефоні 16 px, щоб iOS не збільшував сторінку; на дотику — щонайменше 44.
+ * md = 40, як `Button md` і `SegmentedControl md`: поле, вибір, перемикач і кнопка в одному ряду однакові.
+ */
 export const CONTROL_SIZE: Record<ControlSize, string> = {
   sm: 'h-9 px-3 text-body sm:text-ui pointer-coarse:h-11',
-  md: 'h-11 px-3.5 text-body sm:text-ui',
+  md: 'h-10 px-3.5 text-body sm:text-ui pointer-coarse:h-11',
   lg: 'h-13 rounded-popover px-4 text-body',
 };

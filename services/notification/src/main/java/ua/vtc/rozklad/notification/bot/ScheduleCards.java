@@ -12,9 +12,11 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import tools.jackson.databind.JsonNode;
 import ua.vtc.rozklad.notification.core.CoreDtos.GroupRef;
 import ua.vtc.rozklad.notification.core.CoreDtos.LessonItem;
@@ -22,6 +24,11 @@ import ua.vtc.rozklad.notification.core.CoreDtos.Practice;
 import ua.vtc.rozklad.notification.core.CoreDtos.ScheduleDay;
 import ua.vtc.rozklad.notification.core.CoreQueries.DaySchedule;
 import ua.vtc.rozklad.notification.core.OwnerType;
+import ua.vtc.rozklad.notification.substitution.SubstitutionRequest.Details;
+import ua.vtc.rozklad.notification.substitution.SubstitutionTexts;
+import ua.vtc.rozklad.notification.substitution.UnpublishedSubstitutions;
+import ua.vtc.rozklad.notification.text.ChangeNoun;
+import ua.vtc.rozklad.notification.text.Pairs;
 import ua.vtc.rozklad.notification.text.Plurals;
 import ua.vtc.rozklad.notification.text.Reasons;
 import ua.vtc.rozklad.notification.text.TeacherLabels;
@@ -54,6 +61,15 @@ public final class ScheduleCards {
     }
 
     public static String day(DaySchedule schedule, LocalDate nextStudyDay, TeacherLabels teachers) {
+        return day(schedule, nextStudyDay, teachers, UnpublishedSubstitutions.Day.NONE);
+    }
+
+    /**
+     * {@code own}: the teacher's substitutions without a published order (his own card only). The agreed ones stand
+     * among the lessons by pair, marked as not published; the unanswered ones are named under the day.
+     */
+    static String day(DaySchedule schedule, LocalDate nextStudyDay, TeacherLabels teachers,
+                      UnpublishedSubstitutions.Day own) {
         ScheduleDay day = schedule.day();
         StringBuilder text = new StringBuilder()
                 .append(icon(schedule.ownerType())).append(' ')
@@ -65,16 +81,14 @@ public final class ScheduleCards {
         }
         text.append("\n\n");
         String practices = practices(day.practices(), schedule.ownerType(), teachers);
-        if (day.lessons().isEmpty()) {
+        List<String> lessons = lessons(day, schedule.ownerType(), teachers, own.agreed());
+        if (lessons.isEmpty()) {
             text.append(practices != null ? practices : day.studyDay() ? "Пар немає 🙂" : "🌿 Навчання немає");
             if (!day.studyDay() && nextStudyDay != null) {
                 text.append("\nНаступний навчальний день: ").append(b(dayName(nextStudyDay)));
             }
         } else {
-            text.append(day.lessons().stream()
-                    .sorted(Comparator.comparingInt(LessonItem::pair).thenComparingInt(LessonItem::subgroup))
-                    .map(lesson -> lesson(lesson, schedule.ownerType(), teachers))
-                    .collect(Collectors.joining("\n\n")));
+            text.append(String.join("\n\n", lessons));
             if (practices != null) {
                 text.append("\n\n").append(practices);
             }
@@ -83,7 +97,74 @@ public final class ScheduleCards {
         if (note != null) {
             text.append("\n\nℹ️ ").append(escape(note));
         }
+        if (!own.waiting().isEmpty()) {
+            text.append("\n\n❓ Чекає вашої відповіді: ").append(own.waiting().stream()
+                    .map(entry -> escape(waiting(entry.details()))).collect(Collectors.joining("; "))).append('.');
+        }
         return text.toString();
+    }
+
+    /** The published lessons and the agreed substitutions of the day, by pair. */
+    private static List<String> lessons(ScheduleDay day, OwnerType perspective, TeacherLabels teachers,
+                                        List<UnpublishedSubstitutions.Entry> agreed) {
+        Set<UUID> published = day.lessons().stream().map(LessonItem::changeId).filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        // щойно опублікована заміна: розклад її вже має, а подія про новий статус ще в дорозі
+        List<Details> own = agreed.stream().filter(entry -> !published.contains(entry.changeId()))
+                .map(UnpublishedSubstitutions.Entry::details).toList();
+        Stream<Line> regular = day.lessons().stream()
+                .filter(lesson -> own.stream().noneMatch(change -> replaces(change, lesson)))
+                .map(lesson -> new Line(lesson.pair(), lesson.subgroup(), lesson(lesson, perspective, teachers)));
+        Stream<Line> unpublished = own.stream()
+                .map(change -> new Line(change.pair(), change.subgroup(), unpublished(change)));
+        return Stream.concat(regular, unpublished)
+                .sorted(Comparator.comparingInt(Line::pair).thenComparingInt(Line::subgroup))
+                .map(Line::text).toList();
+    }
+
+    private record Line(int pair, int subgroup, String text) {
+    }
+
+    /** The change is about this very lesson of the teacher (his own pair with another discipline or room). */
+    private static boolean replaces(Details change, LessonItem lesson) {
+        boolean samePair = lesson.pair() >= change.pair() && lesson.pair() <= change.lastPair();
+        boolean sameGroup = lesson.group() != null && lesson.group().code() != null
+                && lesson.group().code().equals(change.groupCode());
+        return samePair && sameGroup
+                && (change.subgroup() == 0 || lesson.subgroup() == 0 || change.subgroup() == lesson.subgroup());
+    }
+
+    private static String unpublished(Details change) {
+        StringBuilder text = new StringBuilder(b(Pairs.range(change.pair(), change.lastPair())));
+        String time = UaDates.timeRange(change.startsAt(), change.endsAt());
+        if (!time.isEmpty()) {
+            text.append(" · ").append(time);
+        }
+        ChangeNoun noun = ChangeNoun.of(change.changeKind());
+        text.append(switch (noun) {
+            case SUBSTITUTION -> " · 🔁 ";
+            case ADDITIONAL -> " · ➕ ";
+            case BLOCK -> " · 📌 ";
+        }).append(noun.notPublishedYet()).append('\n');
+        List<String> parts = new ArrayList<>(3);
+        if (change.groupCode() != null) {
+            parts.add(change.groupCode() + subgroup(change.subgroup()));
+        }
+        if (change.disciplineName() != null && !change.disciplineName().isBlank()) {
+            parts.add(change.disciplineName());
+        }
+        if (change.roomName() != null && !change.roomName().isBlank()) {
+            parts.add("ауд. " + change.roomName());
+        }
+        text.append(parts.isEmpty() ? "—" : escape(String.join(" · ", parts)));
+        String instead = SubstitutionTexts.insteadOf(change);
+        return instead == null ? text.toString() : text.append("\nзамість ").append(escape(instead)).toString();
+    }
+
+    /** «2 пара, 4КІ2». */
+    private static String waiting(Details request) {
+        String pairs = Pairs.title(request.pair(), request.lastPair());
+        return request.groupCode() == null ? pairs : pairs + ", " + request.groupCode() + subgroup(request.subgroup());
     }
 
     /**
@@ -303,13 +384,17 @@ public final class ScheduleCards {
             case "ADDITIONAL" -> " · ➕ додаткова";
             case "MOVED" -> " · ↪️ перенесено";
             case "ROOM_CHANGED" -> " · 🚪 інша аудиторія";
-            case "BLOCK" -> " · 📌";
+            case "BLOCK" -> " · 📌 блок пар";
             default -> "";
         };
     }
 
     private static String subgroup(LessonItem lesson) {
-        return lesson.subgroup() > 0 ? " (" + lesson.subgroup() + " підгр.)" : "";
+        return subgroup(lesson.subgroup());
+    }
+
+    private static String subgroup(int number) {
+        return number > 0 ? " (" + number + " підгр.)" : "";
     }
 
     private static String kind(LessonItem lesson) {

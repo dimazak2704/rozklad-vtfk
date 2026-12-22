@@ -7,7 +7,7 @@ import { BaselinePanel } from './BaselinePanel';
 const jobs = vi.hoisted(() => ({ data: [] as Array<Partial<GenerationJobDto>> }));
 vi.mock('@/api/generation', () => ({ useGenerationJobs: () => ({ data: jobs.data }) }));
 
-const version = { id: 'v1', semesterId: 's', name: 'Опублікований', hardConflicts: 0, metrics: null } as unknown as TimetableVersionDto;
+const version = { id: 'v1', semesterId: 's', name: 'Опублікований', status: 'PUBLISHED', lessonCount: 100, hardConflicts: 0, metrics: null } as TimetableVersionDto;
 
 describe('стан базової версії до запуску', () => {
   beforeEach(() => {

@@ -24,6 +24,8 @@ interface PublishDialogProps {
   nextNumber: number | null;
   /** Що з дати не потрапить у документ (панель core на дату). */
   leftOut: LeftOut;
+  /** У документі є нове «Вичитано»: публікація знімає й наступні пари дисципліни (DOMAIN §7). */
+  finishesDiscipline?: boolean;
   onPublish: () => Promise<OrderDto>;
 }
 
@@ -36,24 +38,37 @@ export const STALE_DRAFT_MESSAGE = 'Чернетку оновлено — пер
  * Підтвердження публікації: який номер отримає розпорядження, що в ньому і що станеться далі.
  * Номер остаточно присвоює сервер; якщо його вже зайняв колега, у тості буде справжній.
  */
-export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNumber, leftOut, onPublish }: PublishDialogProps) {
+export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNumber, leftOut, finishesDiscipline = false, onPublish }: PublishDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // що саме не дало опублікувати: сервер пише по реченню на рядок розпорядження
+  const [conflicts, setConflicts] = useState<readonly string[]>([]);
   const telegram = useTelegramEnabled();
   // сервер відмовив: чернетка застаріла; її вже перечитують — поки нові рядки не прийшли, не публікуємо
   const [stale, setStale] = useState(false);
   const refreshing = useIsFetching({ queryKey: qk.admin.orders.draft(order.date) }) > 0;
   const rows = order.items.length + order.roomChanges.length;
+  const notes = order.notes.filter((note) => note.trim()).length;
   const correction = order.kind === 'CORRECTION';
   const kind = correction ? 'виправлення' : order.kind === 'AMENDMENT' ? 'доповнення' : 'розпорядження';
   const numberText = nextNumber !== null ? `№${nextNumber}` : null;
-  const leftOutSentence = leftOutText(leftOut);
+  const undecided = leftOutText(leftOut);
   // пари без рішення чи відмови — групи можуть лишитися без викладача: червоне; лише очікування — бурштинове
   const gap = leftOutIsGap(leftOut);
+
+  // порожній документ теж забирає номер назавжди, тож про це — прямо. Виправлення без рядків означає інше: зміни
+  // опублікованого розпорядження прибрали
+  const amendment = order.kind === 'AMENDMENT';
+  const nothing = undecided ? 'Підтверджених змін' : amendment ? 'Нових змін' : 'Змін';
+  const inDocument = amendment ? 'доповненні' : 'розпорядженні';
+  const contents =
+    notes === 0 ? `. У ${inDocument} не буде жодного рядка.` : ` — у ${inDocument} ${notes > 1 ? 'будуть лише примітки' : 'буде лише примітка'}.`;
+  const noRows = rows === 0 && !correction ? `${nothing} на цю дату немає${contents}` : null;
 
   /** Закриття будь-яким шляхом (кнопка, Esc, хрестик) забуває відмову: знову відкритий діалог — чистий. */
   const close = () => {
     setError(null);
+    setConflicts([]);
     setStale(false);
     onOpenChange(false);
   };
@@ -61,6 +76,7 @@ export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNum
   const publish = async () => {
     setBusy(true);
     setError(null);
+    setConflicts([]);
     setStale(false);
     try {
       await onPublish();
@@ -71,6 +87,7 @@ export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNum
         setError(STALE_DRAFT_MESSAGE);
       } else {
         setError(isApiError(cause) ? cause.message : 'Не вдалося опублікувати. Спробуйте ще раз.');
+        setConflicts(isApiError(cause) ? [...new Set(cause.conflicts.map((conflict) => conflict.message))] : []);
       }
     } finally {
       setBusy(false);
@@ -134,33 +151,53 @@ export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNum
               </span>
               <span>
                 {countLabel(rows, ROWS)}
-                {order.notes.length > 0 ? `, ${countLabel(order.notes.length, NOTES)}` : ''} · підпис:{' '}
+                {notes > 0 ? `, ${countLabel(notes, NOTES)}` : ''} · підпис:{' '}
                 {order.signatoryName}
               </span>
             </span>
           </div>
 
+          {noRows ? (
+            <p
+              data-tone="change"
+              className="flex items-start gap-2 rounded-control border border-change bg-change-subtle px-3 py-2 text-ui text-change"
+            >
+              <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+              <span>{noRows}</span>
+            </p>
+          ) : null}
+
+          {finishesDiscipline ? (
+            <p
+              data-tone="change"
+              className="flex items-start gap-2 rounded-control border border-change bg-change-subtle px-3 py-2 text-ui text-change"
+            >
+              <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+              <span>За «Вичитано» знімуться й усі наступні пари цієї дисципліни в групи до кінця семестру.</span>
+            </p>
+          ) : null}
+
           <ul className="flex flex-col gap-1.5 text-ui text-secondary">
-            <li>Підтверджені заміни внесуться в розклад груп і викладачів.</li>
+            {rows > 0 ? <li>Підтверджені заміни внесуться в розклад груп і викладачів.</li> : null}
             {correction ? (
               <>
                 <li>Документ (DOCX, PDF, зображення) перегенерується, на сайті буде виправлена версія.</li>
                 <li>
                   {telegram
                     ? 'Лише групи й викладачі нових, змінених чи вилучених рядків отримають «Виправлено розпорядження» з цими рядками.'
-                    : 'Лише викладачі нових, змінених чи вилучених рядків отримають лист «Виправлено розпорядження» з цими рядками.'}
+                    : 'Лише викладачі нових, змінених чи вилучених рядків отримають лист «Виправлено розпорядження», якщо мають обліковий запис.'}
                 </li>
                 <li>Виправлення не скасовується: наступні зміни підуть у нове виправлення.</li>
               </>
-            ) : telegram ? (
+            ) : rows === 0 ? null : telegram ? (
               <li>Групи з привʼязаним чатом отримають свої рядки й зображення в Telegram.</li>
             ) : (
-              <li>Викладачі з цими змінами отримають свої рядки листом, студенти побачать зміни на сайті.</li>
+              <li>Викладачі з обліковим записом отримають свої рядки листом, студенти побачать зміни на сайті.</li>
             )}
             {correction ? null : <li>Номер — наскрізний у семестрі, тому скасувати публікацію не можна.</li>}
           </ul>
 
-          {leftOutSentence ? (
+          {undecided ? (
             <p
               data-tone={gap ? 'danger' : 'change'}
               className={cn(
@@ -174,20 +211,29 @@ export function PublishDialog({ open, onOpenChange, order, parentNumber, nextNum
                 <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
               )}
               <span>
-                {leftOutSentence} — у {correction ? 'цю версію' : 'цей документ'} не потраплять, лише в наступне виправлення.
+                Ще не вирішено: {undecided}. Вирішене пізніше піде {correction ? 'в наступне виправлення' : 'у виправлення цього розпорядження'}.
               </span>
             </p>
           ) : null}
 
           {error ? (
-            <p role="alert" className={cn('flex items-start gap-2 text-ui font-medium', stale ? 'text-change' : 'text-danger')}>
+            <div role="alert" className={cn('flex items-start gap-2 text-ui font-medium', stale ? 'text-change' : 'text-danger')}>
               {stale ? (
                 <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
               ) : (
                 <CircleExclamationPoint aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
               )}
-              {error}
-            </p>
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <p>{error}</p>
+                {conflicts.length > 0 ? (
+                  <ul className="flex list-disc flex-col gap-1 ps-4 font-normal text-primary">
+                    {conflicts.map((message) => (
+                      <li key={message}>{message}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            </div>
           ) : null}
         </div>
       </DialogContent>

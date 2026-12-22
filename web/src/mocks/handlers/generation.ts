@@ -892,7 +892,9 @@ function jobView(job: JobRecord, now = Date.now()): GenerationJobDto {
     view.baseHardScore = start?.hard ?? null;
     view.baseSoftScore = start?.soft ?? null;
     // мок зберігає лише кінцевий розклад: зупинена задача теж отримує його як чернетку (спрощення демо)
-    view.resultVersionId = materializeResult(job, solution, finishedAt);
+    const resultId = materializeResult(job, solution, finishedAt);
+    // як ON DELETE SET NULL у базі core: чернетку видалили — задача лишається без посилання на неї
+    view.resultVersionId = timetableMock.find(resultId) ? resultId : null;
     view.analysis = constraintAnalysis(solution.lessons, job.weights, job.scopeGroupIds);
     view.metricsAfter = analyzeLessons(solution.lessons).metrics;
     view.outcome = outcomeOf(solution.baseLessons, solution.lessons, scopeGroups(job.scopeGroupIds));

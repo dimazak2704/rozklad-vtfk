@@ -32,7 +32,7 @@ test.describe('вхід через сервіс входу', () => {
     expect(access.iss).toBe('http://localhost:8088/auth');
     expect(user).not.toHaveProperty('refresh_token');
 
-    await page.getByRole('button', { name: /^Обліковий запис/ }).first().click();
+    await page.getByRole('button', { name: /\. Обліковий запис$/ }).click();
     await page.getByRole('menuitem', { name: 'Вийти' }).click();
     // вихід завершує сесію сервісу входу: захищена сторінка знову веде на форму, а не входить сама
     await page.waitForURL((url) => url.pathname === '/' && !url.search.includes('code='), { timeout: 30_000 });
@@ -76,8 +76,8 @@ test.describe('вхід через сервіс входу', () => {
 });
 
 test.describe('тихе оновлення входу', () => {
-  // потрібен короткий строк токена: AUTH_ACCESS_TOKEN_TTL=2m у сервісі auth (docs/RUNNING.md)
-  test.skip(process.env.REAL_SILENT_RENEW !== '1', 'лише з REAL_SILENT_RENEW=1 і коротким AUTH_ACCESS_TOKEN_TTL');
+  // чекає справжнього оновлення: зі звичайним токеном 15 хв — близько 14 хв, з AUTH_ACCESS_TOKEN_TTL=2m — хвилину
+  test.skip(process.env.REAL_SILENT_RENEW !== '1', 'довгий: лише з REAL_SILENT_RENEW=1');
 
   test('токен оновлюється прихованим iframe без переходів сторінки', async ({ page }) => {
     await login(page, 'ADMIN', '/admin');

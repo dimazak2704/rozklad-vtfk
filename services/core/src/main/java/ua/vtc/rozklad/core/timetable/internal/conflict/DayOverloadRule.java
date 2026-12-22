@@ -42,7 +42,8 @@ final class DayOverloadRule implements ConflictRule {
                 String message = "Група %s має %s за день (%s%s)".formatted(facts.groupCode(key.ownerId()),
                         UkrainianText.pairs(count), ConflictText.day(day), ConflictText.weeks(day, overload.weeks));
                 sink.add(ConflictText.conflict(ConflictKind.DAY_OVERLOAD, Severity.SOFT, message,
-                        ConflictText.ids(overload.lessons), day, overload.firstExtraPair));
+                        ConflictText.ids(overload.lessons), day, overload.firstExtraPair,
+                        ConflictText.groupOwner(key.ownerId(), facts)));
             });
         });
     }

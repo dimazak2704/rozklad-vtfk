@@ -1,5 +1,5 @@
 import { History, Lock, Redo2, Undo2 } from 'lucide-react';
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useLocation } from 'react-router';
 import { useCurrentUser } from '@/auth/useCurrentUser';
 import { useHotkeys, useShortcutHints } from '@/hooks/useHotkeys';
@@ -12,6 +12,7 @@ import { Button } from '../ui/Button';
 import { Drawer, DrawerContent } from '../ui/Drawer';
 import { Spinner } from '../ui/Spinner';
 import { notify } from '../ui/toast';
+import { useCloseOnNavigation } from './useCloseOnNavigation';
 
 const TIME = new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit' });
 
@@ -88,7 +89,7 @@ function JournalRow({ entry, redoable }: { entry: JournalEntry; redoable: boolea
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <p className={cn('text-ui break-words text-primary', undone && 'text-muted line-through decoration-1')}>{entry.label}</p>
         {state ? <p className="text-caption">{state}</p> : null}
-        {entry.note ? <p className="text-caption text-secondary">{entry.note}</p> : null}
+        {entry.note && !undone ? <p className="text-caption text-secondary">{entry.note}</p> : null}
       </div>
       {action ? <div className="-me-2 shrink-0">{action}</div> : null}
     </li>
@@ -144,6 +145,7 @@ export function JournalHost() {
   useEffect(() => {
     setPathScope(pathname);
   }, [pathname, setPathScope]);
+  useCloseOnNavigation(useCallback(() => useJournal.getState().setPanelOpen(false), []));
 
   // журнал одного користувача: інший вхід у цій вкладці починає з порожнього
   const userId = useCurrentUser().user?.id ?? null;

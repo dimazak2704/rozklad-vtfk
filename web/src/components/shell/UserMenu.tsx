@@ -2,6 +2,7 @@ import { useEffect, useState, type ComponentType } from 'react';
 import { Link, useLocation } from 'react-router';
 import { paths } from '@/app/routes';
 import { useCurrentUser } from '@/auth/useCurrentUser';
+import { useSignOut } from '@/auth/useSignOut';
 import { cn } from '@/lib/cn';
 import { Avatar } from '../ui/Avatar';
 import type { UserMenuSignedInProps } from './UserMenuSignedIn';
@@ -16,15 +17,15 @@ interface UserMenuProps {
 const loadSignedIn = () => import('./UserMenuSignedIn');
 
 const LINK = [
-  // та сама нейтральна риска наведення, що й у розділів шапки (interaction.css, `.nav-link`)
-  'nav-link relative inline-flex h-10 items-center rounded-control px-3 text-ui font-[650] whitespace-nowrap text-primary',
-  'active:bg-active pointer-coarse:h-11',
+  'relative inline-flex h-10 items-center rounded-control px-4 bg-accent text-ui font-[650] whitespace-nowrap text-on-accent transition-colors hover:bg-accent-hover',
+  'active:bg-accent-active pointer-coarse:h-11',
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
 ].join(' ');
 
 /** Меню користувача (Radix, тема, пароль) — окремою частиною коду: гостю воно не потрібне зовсім. */
 function SignedInMenu({ variant }: UserMenuSignedInProps) {
-  const { user, signOut } = useCurrentUser();
+  const { user } = useCurrentUser();
+  const { leave, leaving } = useSignOut();
   const [Menu, setMenu] = useState<ComponentType<UserMenuSignedInProps> | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -45,8 +46,8 @@ function SignedInMenu({ variant }: UserMenuSignedInProps) {
   if (failed) {
     // меню не завантажилось (немає мережі, сайт оновили): лишаємо головне — вийти
     return (
-      <button type="button" className={LINK} onClick={() => void signOut()}>
-        Вийти
+      <button type="button" className={LINK} disabled={leaving} onClick={() => void leave()}>
+        {leaving ? 'Виходимо…' : 'Вийти'}
       </button>
     );
   }

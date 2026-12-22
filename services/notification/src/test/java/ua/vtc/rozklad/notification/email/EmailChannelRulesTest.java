@@ -158,6 +158,36 @@ class EmailChannelRulesTest {
         assertThat(channel.recordFailure("логін", true)).isEqualTo(1);
     }
 
+    /** An outage concerns every letter like a wrong password does, but it never hides one. */
+    @Test
+    void whileTheServerIsOutOfReachTheLettersWaitWithoutSpendingAttempts() {
+        MutableClock time = new MutableClock();
+        MailChannel channel = new MailChannel(MailTestProperties.of("host", "mailpit", "from", "rozklad@vtc.vn.ua"),
+                MailTestProperties.urls("http://localhost:8088"), time);
+        assertThat(channel.recordConnectionFailure("SMTP-сервер недоступний")).isEqualTo(1);
+        assertThat(channel.recordConnectionFailure("SMTP-сервер недоступний")).isEqualTo(2);
+        time.advance(Duration.ofHours(3));
+        assertThat(channel.problem()).as("the letters still pile up").isEqualTo("SMTP-сервер недоступний");
+
+        assertThat(channel.recordFailure("логін", true)).isEqualTo(3);
+        channel.recordConnectionFailure("SMTP-сервер недоступний");
+        assertThat(channel.problem()).isEqualTo("логін");
+        channel.recordSuccess();
+        assertThat(channel.problem()).isNull();
+
+        EmailRetryPolicy policy = new EmailRetryPolicy(MailTestProperties.of());
+        MailTransportException down = MailTransportException.connectionFailure("SMTP-сервер недоступний", null, null);
+        assertThat(policy.onSendFailure(down, 6, 1, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plus(Duration.ofSeconds(30)), false));
+        assertThat(policy.onSendFailure(down, 40, 20, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(30)), false));
+        // core out of reach: until the intent is older than the max age (12 h)
+        assertThat(policy.onRecipientsUnavailable(NOW.minus(Duration.ofHours(11)), 30, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plus(Duration.ofMinutes(30))));
+        assertThat(policy.onRecipientsUnavailable(NOW.minus(Duration.ofHours(13)), 30, NOW))
+                .isInstanceOf(Decision.Fail.class);
+    }
+
     @Test
     void theDispatcherSeesAConfigurationProblemUntilTheNextSuccess() {
         MutableClock time = new MutableClock();

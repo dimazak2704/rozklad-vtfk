@@ -99,7 +99,8 @@ class AccountLinkIT {
         // the link belongs to «Доступи» (ADMIN only): a catalog delete by the office must not drop it
         mvc.perform(delete("/api/admin/teachers/{id}", stets).with(TestJwts.admin()))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("має обліковий запис")));
+                .andExpect(jsonPath("$.detail").value("Викладач має обліковий запис, тому видалити його не "
+                        + "можна. Відкличте доступ у «Доступах» і позначте викладача неактивним."));
         assertThat(teachers.findById(stets)).get().extracting(t -> t.getAccountId()).isNotNull();
 
         transaction.executeWithoutResult(status -> service.unlink(stets, "admin"));

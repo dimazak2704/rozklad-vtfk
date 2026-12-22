@@ -26,14 +26,14 @@ export function PrioritySelect({ rule, weights, onChange, disabled }: PrioritySe
     ...(priority === null ? [{ value: CUSTOM, label: customWeightText(rule, weights), disabled: true }] : []),
   ];
   return (
-    <div className="flex min-h-9 items-center justify-between gap-3" data-rule={rule.id}>
+    <div className="flex min-h-9 items-center justify-between gap-3 @max-[20rem]/form:flex-col @max-[20rem]/form:items-stretch @max-[20rem]/form:gap-1 @max-[20rem]/form:pb-2" data-rule={rule.id}>
       <span id={`${id}-label`} className="min-w-0 text-ui text-primary">
         {rule.label}
         {changed ? <span className="text-caption text-muted"> · змінено</span> : null}
       </span>
       <Select<string>
         size="sm"
-        className="w-44 shrink-0"
+        className="w-44 shrink-0 @max-[20rem]/form:w-full"
         aria-label={rule.label}
         aria-describedby={`${id}-hint`}
         value={priority ?? CUSTOM}

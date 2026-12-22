@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/errors';
 import { notify, resetToasts, toasterState } from './toast';
 import { ToasterHost } from './ToasterHost';
 
@@ -32,6 +33,19 @@ describe('сповіщення без sonner на старті', () => {
       notify.info('Уже з бібліотекою');
     });
     expect(await screen.findByText('Уже з бібліотекою')).toBeInTheDocument();
+  });
+
+  it('код запиту — лише до збою сервера: у відмові з причиною він тільки шум', async () => {
+    render(<ToasterHost />);
+    const requestId = 'd9727474-b9c2-40bb-a748-9c0bafa48635';
+    act(() => {
+      notify.error(new ApiError({ status: 409, detail: 'Для цього заняття вже є рішення.', requestId }), 'Не вдалося застосувати варіант');
+    });
+    expect(await screen.findByText('Для цього заняття вже є рішення.')).toBeInTheDocument();
+    act(() => {
+      notify.error(new ApiError({ status: 500, detail: 'Щось зламалося.', requestId }), 'Не вдалося зберегти');
+    });
+    expect(await screen.findByText(`Щось зламалося. Код запиту: ${requestId}`)).toBeInTheDocument();
   });
 
   it('id відомий одразу: сповіщення, яке прибрали ще до завантаження, не зʼявляється', async () => {

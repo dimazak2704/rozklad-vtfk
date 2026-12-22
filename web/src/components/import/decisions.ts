@@ -5,8 +5,11 @@
 import { isEntityRow, needsDecision, typedDraft, type ImportJob, type ImportReportRow } from '@/api/import';
 import type { ImportKind, ImportMapping, MappingType } from '@/api/types';
 
-/** existing — зіставити; alias — зіставити й додати написання псевдонімом; create — новий запис. */
-export type MappingAction = 'existing' | 'alias' | 'create';
+/**
+ * existing — зіставити; alias — зіставити й додати написання псевдонімом; create — новий запис; skip — не імпортувати
+ * групу графіка освітнього процесу (параметр `skipGroups`, а не `mappings[]`).
+ */
+export type MappingAction = 'existing' | 'alias' | 'create' | 'skip';
 
 export interface Decision {
   action: MappingAction | null;
@@ -20,15 +23,24 @@ export const decisionKey = (row: Pick<ImportReportRow, 'type' | 'raw'>): string 
 /**
  * Рядки, де рішення потрібне чи можливе: можливі дублікати, нові записи, уже вирішені раніше. Зауваження розбору
  * (`mappable: false` — описку об'єднано чи виправлено, такої назви в чернетці немає) лишаються у «Звіті»: рішення
- * щодо них сервер відхилив би, і «Зберегти рішення» падало б з 400 для всіх рядків.
+ * щодо них сервер відхилив би, і «Зберегти рішення» падало б з 400 для всіх рядків. Пропущених груп графіка у звіті
+ * вже немає: беремо їх із параметрів, щоб рішення було видно й можна було передумати.
  */
-export function decisionRows(job: Pick<ImportJob, 'report' | 'mappings'>): EntityReportRow[] {
+export function decisionRows(job: Pick<ImportJob, 'report' | 'mappings' | 'options'>): EntityReportRow[] {
   const decided = new Set((job.mappings ?? []).map(decisionKey));
-  return job.report
+  const rows = job.report
     .filter(isEntityRow)
     .filter((row) => row.mappable !== false)
     .filter((row) => needsDecision(row) || !row.matched || decided.has(decisionKey(row)));
+  const skipped = (job.options?.skipGroups ?? []).map(
+    (raw): EntityReportRow => ({ severity: 'INFO', type: 'GROUP', raw, suggestions: [], location: '' }),
+  );
+  return [...rows, ...skipped];
 }
+
+/** Файл розібрано, коли каталог не відповідав: у звіті один рядок CATALOG, і жодної назви ще не звірено. */
+export const catalogUnavailable = (job: Pick<ImportJob, 'report'>): boolean =>
+  job.report.some((row) => row.type === 'CATALOG' && row.severity === 'ERROR');
 
 /**
  * Чи застосування цього виду створює новий запис каталогу (як ImportHandler.creates importer):
@@ -40,6 +52,17 @@ export function creates(kind: ImportKind, type: MappingType): boolean {
   if (kind === 'ORDER_DOCUMENT' || kind === 'ACADEMIC_CALENDAR_XLSX') return false;
   if (kind === 'DISCIPLINE_PROGRAM' || kind === 'CURRICULUM') return type === 'DISCIPLINE';
   return true;
+}
+
+/** Чи застосування може створити запис саме з цього рядка: `creatable: false` — importer відмовить, лишається зіставити. */
+export const canCreate = (kind: ImportKind, row: EntityReportRow): boolean => creates(kind, row.type) && row.creatable !== false;
+
+/**
+ * Назва без збігу, з якої застосування створить запис каталогу. Зауваження розбору (`mappable: false`) — ні: описку
+ * вже обʼєднано з правильним прізвищем, такої назви в чернетці немає.
+ */
+export function becomesNewRecord(kind: ImportKind, row: ImportReportRow): boolean {
+  return isEntityRow(row) && row.mappable !== false && !row.matched && canCreate(kind, row);
 }
 
 /**
@@ -54,13 +77,19 @@ export function initialDecision(row: EntityReportRow, mapping: ImportMapping | u
   return { action: 'create', targetId: null };
 }
 
-/** Чи рішення повне: дія вибрана, а для зіставлення — ще й запис каталогу. */
-export function isComplete(decision: Decision | undefined): boolean {
-  if (!decision?.action) return false;
-  return decision.action === 'create' || Boolean(decision.targetId);
+/** Рішення, з яким сервер зараз застосує рядок: пропущена група, збережене зіставлення або початковий стан. */
+export function savedDecision(job: Pick<ImportJob, 'kind' | 'mappings' | 'options'>, row: EntityReportRow): Decision {
+  if (row.type === 'GROUP' && job.options?.skipGroups?.includes(row.raw)) return { action: 'skip', targetId: null };
+  return initialDecision(row, job.mappings?.find((m) => decisionKey(m) === decisionKey(row)), canCreate(job.kind, row));
 }
 
-/** Рішення → елемент `mappings[]`; null для неповного рішення. */
+/** Чи рішення повне: дія вибрана, а для зіставлення — ще й запис каталогу. */
+export function isComplete(decision: Decision): boolean {
+  if (!decision.action) return false;
+  return decision.action === 'create' || decision.action === 'skip' || Boolean(decision.targetId);
+}
+
+/** Рішення → елемент `mappings[]`; null для неповного рішення й пропущеної групи. */
 export function toMapping(row: EntityReportRow, decision: Decision): ImportMapping | null {
   if (decision.action === 'create') return { type: row.type, raw: row.raw, targetId: null, createNew: {}, addAlias: false };
   if ((decision.action === 'existing' || decision.action === 'alias') && decision.targetId) {
@@ -77,12 +106,13 @@ export const OPTIONS_LOCATION = 'параметри імпорту';
 
 /**
  * Що блокує застосування і де це виправити: рішення щодо назв — «Рішення»; заголовок і рядки
- * розпорядження, параметри програми чи плану, невідомі коди графіка — «Чернетка»; решта — «Звіт».
+ * розпорядження, параметри програми чи плану, невідомі коди графіка — «Чернетка»; решта — «Звіт». Незвірене з
+ * каталогом повторюють на «Рішеннях», хоч який це файл.
  */
 export function blockingReason(job: Pick<ImportJob, 'kind' | 'report'>): { decisions: number; errors: ImportReportRow[]; tab: ReviewTab } {
   const decisions = job.report.filter(needsDecision).length;
   const errors = job.report.filter((row) => row.severity === 'ERROR');
-  if (decisions > 0) return { decisions, errors, tab: 'decisions' };
+  if (decisions > 0 || catalogUnavailable(job)) return { decisions, errors, tab: 'decisions' };
   const first = errors[0];
   const tab: ReviewTab =
     !first

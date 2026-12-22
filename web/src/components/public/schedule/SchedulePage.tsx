@@ -1,9 +1,10 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useBells, usePublicMeta } from '@/api/meta';
+import { useLocation } from 'react-router';
+import { usePublicMeta } from '@/api/meta';
 import type { ScheduleDto } from '@/api/types';
-import { LessonLinksContext, lessonLinkSearch, NowIndicator, type LessonLinks, type ScheduleEntityKind } from '@/components/schedule';
+import { LessonLinksContext, lessonLinkSearch, type LessonLinks, type ScheduleEntityKind } from '@/components/schedule';
 import { notify, PageErrorScope, PageHeader, Tooltip } from '@/components/ui';
 import { useLazyComponent } from '@/hooks/useLazyComponent';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -16,10 +17,10 @@ import { HeaderParity } from '../HeaderParity';
 import { isHistoryClosed } from '../history';
 import { useDocumentTitle } from '../useDocumentTitle';
 import { ChangesNote } from './ChangesNote';
-import type { IcsTarget } from './ScheduleActions';
+import type { IcsTarget } from './CalendarDialog';
 import { useScheduleMenuItems } from './useScheduleMenuItems';
 import { PHONE_QUERY, ScheduleControls, ScheduleExplorer } from './ScheduleExplorer';
-import { isHomeWeek, type ScheduleParams } from './schedule-params';
+import { isThisWeek, shareSearch, type ScheduleParams } from './schedule-params';
 /**
  * Вікна «Підгрупа», «Календар» і «Табличка на двері» — окремими частинами коду (Radix Dialog, QR): більшість
  * людей їх не відкриває, тож вони вантажаться з першим відкриттям і далі лишаються змонтованими (анімація
@@ -33,7 +34,7 @@ function notifyDialogFailed() {
   notify.error('Не вдалося відкрити вікно', undefined, { description: 'Перевірте звʼязок і оновіть сторінку.' });
 }
 
-import { activePairs, changedLessons, dayOf, dayShareText, filterBySubgroup, ownRoomOf, semesterWeekOf, withoutOwnRoom } from './schedule-utils';
+import { changedLessons, dayOf, dayShareText, filterBySubgroup, ownRoomOf, semesterWeekOf, withoutOwnRoom } from './schedule-utils';
 
 const TARGET_KIND = { GROUP: 'group', TEACHER: 'teacher', ROOM: 'room' } as const satisfies Record<ScheduleTarget['type'], ScheduleEntityKind>;
 
@@ -48,6 +49,14 @@ interface SchedulePageProps {
   documentTitle: string;
   /** Поруч із назвою, дрібніше: «Компʼютерна інженерія · 4 курс». */
   details?: ReactNode;
+  /**
+   * Те саме, але залежне від тижня («Веде СТП, ДК»): окремим рядком під назвою. Довжина тексту не впливає на місце
+   * керування — інакше «›» відлітало б з-під курсора на кожному тижні. null — рядок порожній, та місце тримає
+   * (тиждень без пар, перше завантаження); undefined — рядка немає.
+   */
+  weekDetails?: string | null;
+  /** Коротший `weekDetails` для вузького екрана: там керування стоїть під назвою, і рядок має бути один за будь-якого тижня. */
+  weekDetailsShort?: string;
   /** Ще один факт у рядку контексту (аудиторія: «Зараз вільна до кінця дня»). */
   status?: ReactNode;
   perspective: Perspective;
@@ -70,6 +79,8 @@ export function SchedulePage({
   heading,
   documentTitle,
   details,
+  weekDetails,
+  weekDetailsShort,
   status,
   perspective,
   query,
@@ -78,11 +89,12 @@ export function SchedulePage({
   ics,
   doorSign = false,
 }: SchedulePageProps) {
-  // обгортка тижневої сітки в розкладі: за нею «2 заміни цього тижня» із заголовка знаходить першу змінену клітинку
+  // обгортка розкладу на екрані (сітка тижня чи список дня): за нею «2 заміни цього тижня» із заголовка знаходить
+  // першу змінену клітинку
   const weekRegion = useRef<HTMLDivElement>(null);
   const meta = usePublicMeta();
   const phone = useMediaQuery(PHONE_QUERY);
-  const { mode, print } = usePrintMode();
+  const { mode, print } = usePrintMode(target.url);
   const [qrOpen, setQrOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [subgroupOpen, setSubgroupOpen] = useState(false);
@@ -103,19 +115,14 @@ export function SchedulePage({
   const openSubgroup = () => (subgroupFailed ? notifyDialogFailed() : setSubgroupOpen(true));
   // підгрупа має сенс, лише коли цього тижня є пари підгруп; запамʼятована без них нічого не ховає
   const subgroupShown = subgroups.length > 0 ? params.subgroup : null;
+  // постійна адреса — для QR-коду й паперу; посилання, яким діляться, веде на день і подання з екрана
   const url = `${window.location.origin}${target.url}`;
+  const { search } = useLocation();
   const visible = useMemo(() => (query.data ? filterBySubgroup(query.data, params.subgroup) : undefined), [query.data, params.subgroup]);
   const placeholder = query.isPlaceholderData;
   const changes = useMemo(() => (placeholder ? [] : changedLessons(visible)), [visible, placeholder]);
   const parity = placeholder ? null : (visible?.days[0]?.parity ?? null);
   const weekNumber = semesterWeekOf(params.date, meta.data?.semester);
-  // тиждень, у якому є сьогодні: стан дня одним тихим рядком у рядку контексту («Зараз 2 пара · ще 35 хв»,
-  // «Пари закінчилися о 13:10»). Подання «День» показує його над списком, аудиторія має свій рядок стану
-  const today = meta.data?.today ?? null;
-  const todayDay = placeholder || !today || params.view !== 'week' || perspective === 'room' ? undefined : dayOf(visible, today);
-  const liveDate = todayDay?.studyDay ? todayDay.date : null;
-  const todayBells = useBells(liveDate);
-  const todayPairs = useMemo(() => activePairs(todayDay), [todayDay]);
   const printTitle = params.subgroup ? `${target.label} · ${params.subgroup} підгрупа` : target.label;
 
   // на сторінці аудиторії клітинки не повторюють її номер: другий рядок — група й викладач
@@ -129,9 +136,9 @@ export function SchedulePage({
   const lessonLinks = useMemo<LessonLinks>(
     () => ({
       self: { kind: TARGET_KIND[target.type], id: target.id, label: target.label, room: ownRoom },
-      search: lessonLinkSearch({ view: params.view, date: params.date, homeDate: params.homeDate }),
+      search: lessonLinkSearch({ view: params.view, date: params.date }),
     }),
-    [target.type, target.id, target.label, ownRoom, params.view, params.date, params.homeDate],
+    [target.type, target.id, target.label, ownRoom, params.view, params.date],
   );
 
   useDocumentTitle(documentTitle);
@@ -147,7 +154,7 @@ export function SchedulePage({
     share: {
       title: `Розклад: ${target.label}`,
       text: () => dayShareText(target.label, dayOf(visible, params.date), perspective, { names: teacherNames }),
-      url,
+      url: url + shareSearch(params, search),
     },
     onCalendar: ics ? () => (calendarFailed ? notifyDialogFailed() : setCalendarOpen(true)) : null,
     onPrintWeek: () => print('week'),
@@ -162,21 +169,12 @@ export function SchedulePage({
   };
 
   const headerMeta = (
-    <>
+    // так само, як `weekDetails`: довжина рядка («Зараз вільна, наступне заняття — 3 пара») не штовхає керування вниз
+    <div className="flex w-0 min-w-full flex-wrap items-center gap-x-2 gap-y-1">
       {/* рядок контексту тримає висоту рядка «N замін» ще до даних: тиждень не підстрибує, коли вони приходять (CLS).
           Нульова ширина, а -me-2 знімає проміжок flex-рядка після неї */}
       <span aria-hidden="true" data-slot="meta-reserve" className="-me-2 min-h-8 pointer-coarse:min-h-11" />
       <HeaderParity parity={parity} />
-      {liveDate && todayBells.data && todayBells.data.slots.length > 0 ? (
-        <NowIndicator
-          variant="inline"
-          bells={todayBells.data.slots}
-          lessonPairs={todayPairs}
-          date={liveDate}
-          // розділювач — частина рядка стану: коли стану немає, крапка не повисає
-          className="before:text-muted before:content-['·']"
-        />
-      ) : null}
       {status}
       {subgroupShown !== null ? (
         // обрана підгрупа — тихо в рядку контексту, поки вона не «уся група»: інакше людина не зрозуміє, куди зникли пари
@@ -185,21 +183,22 @@ export function SchedulePage({
             type="button"
             onClick={openSubgroup}
             aria-label={`${subgroupShown} підгрупа — змінити`}
-            className="-mx-1.5 inline-flex h-7 items-center gap-1 rounded-control px-1.5 text-caption font-[650] whitespace-nowrap text-primary transition-[background-color] duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:h-11"
+            className="-mx-1.5 inline-flex h-7 items-center gap-1 rounded-control px-1.5 text-caption font-[650] whitespace-nowrap text-primary transition-[background-color] duration-150 hover:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:h-11"
           >
             {subgroupShown} підгрупа
             <ChevronDown aria-hidden="true" className="size-3.5 text-muted" />
           </button>
         </Tooltip>
       ) : null}
-      <ChangesNote items={changes} view={params.view} weekRegion={weekRegion} onOpenDay={openDay} currentWeek={isHomeWeek(params)} />
-    </>
+      <ChangesNote items={changes} view={params.view} today={params.today} date={params.date} weekRegion={weekRegion} onOpenDay={openDay} currentWeek={isThisWeek(params.today, params.week)} />
+    </div>
   );
 
   return (
     // «архів недоступний» гостю — не помилка сторінки: пояснення стоїть на місці розкладу
-    <PageErrorScope queries={[isHistoryClosed(query.error) ? null : query]} title={`Розклад не завантажився: ${target.label}`}>
+    <PageErrorScope queries={[isHistoryClosed(query.error) ? null : query]} title={`Розклад не завантажився: ${target.label}`} className="gap-2 sm:gap-5">
       <PageHeader
+        className="max-sm:-mt-4 max-sm:gap-0"
         size="display"
         title={
           <>
@@ -211,6 +210,26 @@ export function SchedulePage({
               <>
                 {' '}
                 <span className="mt-1 block font-sans text-body font-normal tracking-normal text-secondary sm:mt-0 sm:inline-block">{details}</span>
+              </>
+            ) : null}
+            {weekDetails !== undefined ? (
+              <>
+                {' '}
+                {/* w-0 min-w-full: рядок займає ширину назви, але сам її не розпирає; max-lg:truncate — запобіжник:
+                    керування тут під назвою, і другий рядок зсував би його з-під пальця */}
+                <span
+                  data-slot="week-details"
+                  className="mt-1 block min-h-lh w-0 min-w-full font-sans text-body font-normal tracking-normal text-secondary max-lg:truncate sm:mt-1.5"
+                >
+                  {weekDetailsShort && weekDetailsShort !== weekDetails ? (
+                    <>
+                      <span className="md:hidden">{weekDetailsShort}</span>
+                      <span className="max-md:hidden">{weekDetails}</span>
+                    </>
+                  ) : (
+                    weekDetails
+                  )}
+                </span>
               </>
             ) : null}
           </>
@@ -249,7 +268,16 @@ export function SchedulePage({
           onChange={params.setSubgroup}
         />
       ) : null}
-      {ics && CalendarDialog ? <CalendarDialog ics={ics} label={target.label} open={calendarOpen} onOpenChange={setCalendarOpen} /> : null}
+      {ics && CalendarDialog ? (
+        <CalendarDialog
+          ics={ics}
+          label={target.label}
+          subgroup={params.subgroup}
+          hasSubgroups={subgroups.length > 0}
+          open={calendarOpen}
+          onOpenChange={setCalendarOpen}
+        />
+      ) : null}
       {doorSign && QrDoorDialog ? (
         <QrDoorDialog
           open={qrOpen}

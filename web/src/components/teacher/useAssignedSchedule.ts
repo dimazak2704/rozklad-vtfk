@@ -20,9 +20,11 @@ export function useAssignedSchedule<T extends { days: DayDto[] }>(schedule: T | 
  * заміни або ще не додана, або без часу, і речення про неї («Завтра перша о …») краще не казати передчасно.
  */
 export function useAssignedScheduleState<T extends { days: DayDto[] }>(schedule: T | undefined): { data: T | undefined; pending: boolean } {
-  const changes = useMyChanges();
+  const me = useMe();
   // пару, поділену на підгрупи, ставимо в розклад моєю підгрупою
-  const teacherId = useMe().data?.teacher?.id ?? null;
+  const teacherId = me.data?.teacher?.id ?? null;
+  // без викладача замін немає, і сервер на такий запит відмовляє
+  const changes = useMyChanges({ enabled: teacherId !== null });
   const dates = useMemo(() => {
     if (!schedule || !changes.data) return [];
     return schedule.days.map((day) => day.date).filter((date) => confirmedAssignments(changes.data, date).length > 0);
@@ -50,6 +52,6 @@ export function useAssignedScheduleState<T extends { days: DayDto[] }>(schedule:
     () => (schedule && changes.data ? withAssignments(schedule, changes.data, bellsByDate, teacherId) : schedule),
     [schedule, changes.data, bellsByDate, teacherId],
   );
-  const pending = changes.isPending || bells.some((query) => query.isPending);
+  const pending = me.isPending || (teacherId !== null && changes.isPending) || bells.some((query) => query.isPending);
   return { data, pending };
 }

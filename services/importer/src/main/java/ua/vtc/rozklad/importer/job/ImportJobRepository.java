@@ -30,4 +30,6 @@ public interface ImportJobRepository extends JpaRepository<ImportJob, UUID> {
     Page<ListItem> search(@Param("kind") ImportKind kind, @Param("status") ImportJobStatus status, Pageable pageable);
 
     List<ImportJob> findByStatusIn(Collection<ImportJobStatus> statuses);
+
+    List<ImportJob> findByStatusInAndUpdatedAtBefore(Collection<ImportJobStatus> statuses, Instant before);
 }

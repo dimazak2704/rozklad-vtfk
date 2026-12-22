@@ -12,32 +12,37 @@ async function open(page: Page, path: string): Promise<void> {
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 30_000 });
 }
 
-/** Анімації Web Animations API (не CSS-переходи) з їхніми ключовими кадрами transform. */
-function scriptedAnimations(page: Page): Promise<string[][]> {
-  return page.evaluate(() =>
-    document
-      .getAnimations()
-      .filter((animation) => animation.constructor.name === 'Animation')
-      .map((animation) => (animation.effect as KeyframeEffect).getKeyframes().map((frame) => String(frame.transform ?? frame.opacity))),
-  );
-}
-
 async function nextWeekAnimations(page: Page): Promise<string[][]> {
+  // The title and controls appear before the first timetable. Wait for actual lessons, then
+  // sample inside the browser until the practice week has actually loaded.
+  await expect(page.locator('main [data-lesson-title]').first()).toBeVisible();
+  const recorder = await page.evaluateHandle(() => {
+    const seen = new Map<Animation, string[]>();
+    let frame = 0;
+    function sample() {
+      for (const animation of document.getAnimations()) {
+        if (animation.constructor.name === 'Animation' && animation.effect instanceof KeyframeEffect) {
+          seen.set(animation, animation.effect.getKeyframes().map((key) => String(key.transform ?? key.opacity)));
+        }
+      }
+      frame = requestAnimationFrame(sample);
+    }
+    sample();
+    return () => {
+      cancelAnimationFrame(frame);
+      return [...seen.values()];
+    };
+  });
   await page.getByRole('button', { name: /Наступний тиждень/ }).click();
-  // вхід триває 200 мс: збираємо все, що встигло запуститися за цей час
-  const seen: string[][] = [];
-  for (let i = 0; i < 10; i += 1) {
-    seen.push(...(await scriptedAnimations(page)));
-    await page.waitForTimeout(25);
-  }
-  return seen;
+  await expect(page.getByText(/^На тижні 16–20\sлистопада занять немає$/)).toBeVisible();
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  return recorder.evaluate((stop) => stop());
 }
 
 test.describe('рух і деталі при наведенні', () => {
   test('наступний тиждень входить справа на 8 px', async ({ page }) => {
     await open(page, '/g/4%D0%9A%D0%861?view=week');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(/4КІ1/);
-    await page.waitForLoadState('networkidle');
     const seen = await nextWeekAnimations(page);
     expect(seen).toContainEqual(['translateX(8px)', 'none']);
   });
@@ -45,7 +50,6 @@ test.describe('рух і деталі при наведенні', () => {
   test('без вподобання руху нічого не ковзає', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open(page, '/g/4%D0%9A%D0%861?view=week');
-    await page.waitForLoadState('networkidle');
     const seen = await nextWeekAnimations(page);
     expect(seen).toEqual([]);
   });
@@ -63,4 +67,28 @@ test.describe('рух і деталі при наведенні', () => {
     await page.getByRole('link', { name: '4КІ1', exact: true }).hover();
     await expect(page.getByRole('tooltip')).toContainText('4 курс');
   });
+});
+
+test('наведення на третій курс не зливається із сусідніми рядками', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Потрібна миша');
+  await page.goto('/');
+  const course = (number: number) => page.getByRole('button', { name: new RegExp(`^${number} курс`) });
+  const third = course(3);
+  const background = () => third.evaluate((button) => getComputedStyle(button).backgroundColor);
+  const initial = await background();
+  await third.hover();
+  await expect.poll(background).not.toBe(initial);
+  const [above, current, below] = await Promise.all([2, 3, 4].map((n) =>
+    course(n).evaluate((button) => {
+      const { top, bottom } = button.getBoundingClientRect();
+      return { top, bottom, border: getComputedStyle(button.closest('li')!).borderBottomWidth };
+    }),
+  ));
+  expect(above.border).toBe('0px');
+  expect(current.border).toBe('0px');
+  expect(current.top).toBeGreaterThan(above.bottom);
+  expect(below.top).toBeGreaterThan(current.bottom);
+  await third.click();
+  await expect(third).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('link', { name: '3ЕА1', exact: true })).toBeVisible();
 });

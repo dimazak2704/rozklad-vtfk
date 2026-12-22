@@ -35,6 +35,7 @@ import ua.vtc.rozklad.core.identity.internal.AccessDtos.AccessStatus;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.GoogleDto;
 import ua.vtc.rozklad.core.identity.internal.AccessDtos.TeacherDto;
 import ua.vtc.rozklad.core.identity.internal.AccessService;
+import ua.vtc.rozklad.core.identity.internal.ActingAdmin;
 import ua.vtc.rozklad.core.identity.internal.IdentityProblems;
 import ua.vtc.rozklad.core.identity.internal.InviteDtos.PasswordLinkDto;
 import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
@@ -65,6 +66,9 @@ class AdminAccessControllerTest {
 
     @MockitoBean
     private AccessService access;
+
+    @MockitoBean
+    private ActingAdmin actingAdmin;
 
     @Test
     void adminListsAccessWithFilters() throws Exception {

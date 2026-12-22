@@ -41,7 +41,8 @@ import ua.vtc.rozklad.core.timetable.LessonRepository;
  * A later change may decide about a lesson an earlier change created (an amendment cancels or
  * re-assigns a substitute's pair). Then the earlier substitution did not happen, and the later
  * change takes no own pair from the substitute (the pair belongs to the absent teacher, who is
- * already counted once). A room change in between keeps the substitute and is looked through.
+ * already counted once). A block that takes the substitute's pair does the same. A room change or a
+ * move in between keeps the substitute and is looked through; an own pair in another room or pair stays an own pair.
  */
 @Service
 @Transactional(readOnly = true)
@@ -79,6 +80,9 @@ class SubstitutionTeacherActivity implements TeacherActivityProvider {
             }
         }
 
+        // before counting: a block may take a substitute's pair, which undoes his substitution
+        List<Lesson> taken = ownLessonsTakenByBlocks(done, lineage, undone);
+
         Map<UUID, Counter> counters = new LinkedHashMap<>();
         for (Change change : done) {
             UUID original = change.getOrigTeacherId();
@@ -101,7 +105,7 @@ class SubstitutionTeacherActivity implements TeacherActivityProvider {
                 counters.computeIfAbsent(joined, id -> new Counter()).missedPairs += change.pairCount();
             }
         }
-        for (Lesson lesson : ownLessonsTakenByBlocks(done)) {
+        for (Lesson lesson : taken) {
             counters.computeIfAbsent(lesson.getTeacherId(), id -> new Counter()).missedPairs++;
         }
         return counters.entrySet().stream()
@@ -126,12 +130,14 @@ class SubstitutionTeacherActivity implements TeacherActivityProvider {
     }
 
     /**
-     * Timetable lessons (not created by another change) that blocks replace, taught by someone else
-     * than the block's teacher: the lessons a published block cancelled, or for a confirmed block the
+     * Own pairs (timetable lessons, also in another room; see {@link #notOwnPair}) that blocks replace, taught by
+     * someone else than the block's teacher: the lessons a published block cancelled, or for a confirmed block the
      * lessons of its cohort in its pairs that it will cancel. A lesson another change decides about is
-     * counted with that change.
+     * counted with that change. A replaced lesson that is a substitute's cover is not his own: the block undoes
+     * the substitution (recorded in {@code undone}).
      */
-    private List<Lesson> ownLessonsTakenByBlocks(List<Change> done) {
+    private List<Lesson> ownLessonsTakenByBlocks(List<Change> done, ChangeLineage lineage,
+                                                 Set<ChangeLineage.Cover> undone) {
         List<Change> blocks = done.stream().filter(change -> change.getKind() == ChangeKind.BLOCK).toList();
         if (blocks.isEmpty()) {
             return List.of();
@@ -154,11 +160,14 @@ class SubstitutionTeacherActivity implements TeacherActivityProvider {
                             .filter(lesson -> block.getSubgroupNumber() == 0 || lesson.getSubgroupNumber() == 0
                                     || block.getSubgroupNumber() == lesson.getSubgroupNumber())
                             .toList();
-            replaced.stream()
-                    .filter(lesson -> lesson.getChangeId() == null && lesson.getTeacherId() != null)
-                    .filter(lesson -> !decidedElsewhere.contains(lesson.getId()))
-                    .filter(lesson -> !lesson.getTeacherId().equals(block.getNewTeacherId()))
-                    .forEach(taken::add);
+            for (Lesson lesson : replaced) {
+                // питаємо про кожну пару: пара замінника ще й скасовує його заміну
+                boolean own = !notOwnPair(block, lineage.sourceOf(lesson), lesson.getTeacherId(), undone);
+                if (own && lesson.getTeacherId() != null && !decidedElsewhere.contains(lesson.getId())
+                        && !lesson.getTeacherId().equals(block.getNewTeacherId())) {
+                    taken.add(lesson);
+                }
+            }
         }
         return taken;
     }

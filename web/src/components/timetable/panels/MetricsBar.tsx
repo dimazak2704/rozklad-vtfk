@@ -1,12 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp, CircleCheck, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { qk } from '@/api/queryKeys';
 import type { MetricsDto, Uuid } from '@/api/types';
-import { Disclosure } from '@/components/generation/Disclosure';
-import { Skeleton, Tooltip } from '@/components/ui';
+import { Disclosure } from '@/components/ui/Disclosure';
+import { Skeleton } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { countLabel } from '@/lib/labels';
+import { countLabel, plural } from '@/lib/labels';
 import { METRICS, type MetricKey } from '../model/labels';
 
 type Deltas = Partial<Record<MetricKey, number>>;
@@ -57,15 +57,15 @@ function useRecentDeltas(versionId: Uuid): Deltas {
   return deltas?.versionId === versionId ? deltas.values : {};
 }
 
-/** «↓21» зеленим, якщо стало менше (краще), «↑3» червоним — якщо більше. */
-function Delta({ value, context }: { value: number; context: string }) {
-  const better = value < 0;
+/** «↓21» зеленим, якщо стало менше (краще), «↑3» червоним — якщо більше; довідковий показник — нейтральним. */
+function Delta({ value, context, neutral = false }: { value: number; context: string; neutral?: boolean }) {
+  const less = value < 0;
   return (
     <span
-      className={cn('inline-flex items-center gap-0.5 text-meta font-semibold figures', better ? 'text-add' : 'text-danger')}
-      aria-label={`${context}: ${better ? 'менше' : 'більше'} на ${Math.abs(value)}`}
+      className={cn('inline-flex items-center gap-0.5 text-meta font-semibold figures', neutral ? 'text-secondary' : less ? 'text-add' : 'text-danger')}
+      aria-label={`${context}: ${less ? 'менше' : 'більше'} на ${Math.abs(value)}`}
     >
-      {better ? <ArrowDown aria-hidden="true" className="size-3" /> : <ArrowUp aria-hidden="true" className="size-3" />}
+      {less ? <ArrowDown aria-hidden="true" className="size-3" /> : <ArrowUp aria-hidden="true" className="size-3" />}
       {Math.abs(value)}
     </span>
   );
@@ -84,13 +84,11 @@ interface MetricsBarProps {
   onShowConflicts: () => void;
 }
 
+const HARD_FORMS = ['жорсткий', 'жорсткі', 'жорстких'] as const;
+const WARNING_FORMS = ['попередження', 'попередження', 'попереджень'] as const;
 const CONFLICT_FORMS = ['конфлікт', 'конфлікти', 'конфліктів'] as const;
 
-/**
- * Якість версії одним реченням з одним числом: «75 конфліктів не дають опублікувати — показати».
- * Вікна, рвані дні й пізні пари — у розгортці «Подробиці», і лише ненульові. Одразу після правки
- * речення каже, що змінилось. На телефоні — один рядок без подробиць.
- */
+/** Keep publication blockers actionable on every screen, even when the panel is a drawer. */
 export function MetricsBar({ versionId, metrics, baseline, hardConflicts, softWarnings, loading, publishable = false, onShowConflicts }: MetricsBarProps) {
   const recent = useRecentDeltas(versionId);
   const recentKeys = METRICS.filter(({ key }) => recent[key] !== undefined);
@@ -106,30 +104,35 @@ export function MetricsBar({ versionId, metrics, baseline, hardConflicts, softWa
   // нулі не показуємо: «Вікна груп 0» — шум, а не інформація
   const details = METRICS.filter(({ key }) => metrics[key] > 0);
 
+  const blocking = hardConflicts > 0;
+  const warningsOnly = !blocking && Boolean(softWarnings);
+  const info = blocking ? countLabel(hardConflicts, CONFLICT_FORMS)
+    : countLabel(softWarnings ?? 0, WARNING_FORMS);
+
   return (
-    <section aria-label="Якість версії" className="flex flex-col gap-1">
-      <p className="text-body text-secondary">
-        {hardConflicts > 0 ? (
-          <>
-            <span className="font-[650] text-primary">{countLabel(hardConflicts, CONFLICT_FORMS)}</span>
-            <span className="max-md:hidden">{publishable ? ' не дають опублікувати' : ' у цій версії'}</span>
-            {' — '}
-            <Tooltip content="Показати список конфліктів">
-              <button
-                type="button"
-                onClick={onShowConflicts}
-                aria-label={`Конфлікти: ${hardConflicts} жорстких${softWarnings ? `, ${softWarnings} попереджень` : ''} — показати список`}
-                className="rounded-tag font-[650] text-primary underline decoration-1 underline-offset-4 hover-fine:decoration-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-11"
-              >
-                показати
-              </button>
-            </Tooltip>
-            .
-          </>
+    <section aria-label="Якість версії" className="group/quality flex flex-wrap items-center gap-x-4 gap-y-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui text-secondary">
+        {blocking || warningsOnly ? (
+          <button
+            type="button"
+            onClick={onShowConflicts}
+            aria-label={blocking
+              ? `Конфлікти: ${hardConflicts} ${plural(hardConflicts, HARD_FORMS)}${softWarnings ? `, ${softWarnings} ${plural(softWarnings, WARNING_FORMS)}` : ''} — показати список`
+              : `${info} — показати список`}
+            className={cn(
+              '-ms-1.5 inline-flex min-h-9 items-center gap-1.5 rounded-control px-1.5 font-[650] transition-colors hover-fine:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11',
+              blocking ? 'text-danger' : 'text-change',
+            )}
+          >
+            <TriangleAlert className="size-4" aria-hidden="true" />
+            {info}
+          </button>
+        ) : null}
+        {blocking ? (
+          publishable && <span className="max-md:sr-only">{plural(hardConflicts, ['не дає', 'не дають', 'не дають'])} опублікувати.</span>
         ) : (
-          // попередження (вікна, рвані дні) лишаються в панелі «Конфлікти», тож тут кажемо саме про жорсткі —
-          // інакше «Конфліктів немає» поруч із «Попередження · 160» звучить як суперечність
-          <span>
+          <span className={cn('inline-flex items-center gap-2', warningsOnly && 'max-md:sr-only')}>
+            <CircleCheck className="size-4 text-add" aria-hidden="true" />
             {softWarnings ? 'Жорстких конфліктів немає' : 'Конфліктів немає'}
             {publishable ? ' — версію можна публікувати.' : '.'}
           </span>
@@ -137,35 +140,39 @@ export function MetricsBar({ versionId, metrics, baseline, hardConflicts, softWa
         {recentKeys.length > 0 ? (
           <span key={JSON.stringify(recent)} className="ms-2 inline-flex flex-wrap items-center gap-2 text-caption motion-safe:animate-[fade-in_200ms_var(--ease-out)]">
             <span className="text-muted">Після правки:</span>
-            {recentKeys.map(({ key, label }) => (
+            {recentKeys.map(({ key, label, neutral }) => (
               <span key={key} className="inline-flex items-center gap-1">
                 {label.toLocaleLowerCase('uk')}
-                <Delta value={recent[key] ?? 0} context={label} />
+                <Delta value={recent[key] ?? 0} context={label} neutral={neutral} />
               </span>
             ))}
           </span>
         ) : null}
-      </p>
+      </div>
       {details.length > 0 ? (
-        <Disclosure summary="Подробиці" className="max-md:hidden">
-          <dl className="grid max-w-3xl grid-cols-1 gap-x-8 gap-y-2 ps-5.5 sm:grid-cols-2">
-            {details.map(({ key, label, hint }) => {
-              const value = metrics[key];
-              const vsBaseline = baseline && key !== 'maxPairsPerDay' ? value - baseline[key] : 0;
-              return (
-                <div key={key} role="group" data-metric={key} aria-label={`${label}: ${value}`} className="flex flex-col gap-0.5">
-                  <dt className="flex items-baseline gap-2 text-ui text-primary">
-                    {label}
-                    <span className="figures font-semibold">{value}</span>
-                    {vsBaseline !== 0 ? <Delta value={vsBaseline} context="Порівняно з опублікованою" /> : null}
-                  </dt>
-                  <dd className="text-caption text-muted">{hint}</dd>
-                </div>
-              );
-            })}
-          </dl>
-          {baseline ? <p className="mt-2 ps-5.5 text-caption text-muted">Стрілки — різниця з опублікованою версією.</p> : null}
-        </Disclosure>
+        <>
+          {/* тонка риска відділяє «Показники» від речення про конфлікти: це окремий перемикач, а не продовження */}
+          <span aria-hidden="true" className="h-4 border-s border-separator group-has-[details[open]]/quality:hidden" />
+          <Disclosure summary="Показники" className="open:basis-full">
+            <dl className="grid max-w-3xl grid-cols-1 gap-x-8 gap-y-2 ps-5.5 sm:grid-cols-2">
+              {details.map(({ key, label, hint, neutral }) => {
+                const value = metrics[key];
+                const vsBaseline = baseline && key !== 'maxPairsPerDay' ? value - baseline[key] : 0;
+                return (
+                  <div key={key} role="group" data-metric={key} aria-label={`${label}: ${value}`} className="flex flex-col gap-0.5">
+                    <dt className="flex items-baseline gap-2 text-ui text-primary">
+                      {label}
+                      <span className="figures font-semibold">{value}</span>
+                      {vsBaseline !== 0 ? <Delta value={vsBaseline} context="Порівняно з опублікованою" neutral={neutral} /> : null}
+                    </dt>
+                    <dd className="text-caption text-muted">{hint}</dd>
+                  </div>
+                );
+              })}
+            </dl>
+            {baseline ? <p className="mt-2 ps-5.5 text-caption text-muted">Стрілки — різниця з опублікованою версією.</p> : null}
+          </Disclosure>
+        </>
       ) : null}
     </section>
   );

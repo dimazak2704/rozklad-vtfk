@@ -2,21 +2,19 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Hourglass, RotateCcw, WifiOff } from 'lucide-react';
 import { qk } from '@/api/queryKeys';
 import { savedCopyTimeLabel, useAnySavedCopy } from '@/api/saved-copy';
-import { Button, useErrorCovered } from '@/components/ui';
+import { Button, StaleNote, useErrorCovered, type QueryLike } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { SavedCopyNote } from '../SavedCopyNote';
 import { useOnline } from '../useOnline';
 import { useStalled, type StallableQuery } from '../useStalled';
 
-interface RefetchableQuery extends StallableQuery {
-  refetch: () => unknown;
-}
+type RefetchableQuery = StallableQuery & QueryLike;
 
 /**
  * Один спокійний рядок замість нескінченного силуету: без мережі — що показуємо збережене і що решта
  * підвантажиться сама; якщо сервер довго мовчить — що сталося й кнопка «Спробувати ще раз».
  * Мережа є, але сервер не відповів і Service Worker віддав збережену копію (`savedUrls` — адреси запитів,
- * як їх будує buildUrl), — так і каже, з часом копії. Коли сторінка вже показує спільну помилку, мовчить.
+ * як їх будує buildUrl), — так і каже, з часом копії. Копії немає, а оновити показане не вдалося — каже це. Коли сторінка вже показує спільну помилку, мовчить.
  */
 export function StallNote({
   queries,
@@ -35,7 +33,7 @@ export function StallNote({
   if (covered) return null;
   const offline = stall === 'offline' || !online;
   if (!offline && stall !== 'slow') {
-    if (!savedCopy.fromCache) return null;
+    if (!savedCopy.fromCache) return <StaleNote queries={queries} what="розклад" className={className} />;
     return (
       // у блоків сторінки є й власні запити (стан дня бере два дні) — оновлюємо всі публічні на екрані
       <SavedCopyNote className={className} online onRefresh={() => void queryClient.refetchQueries({ queryKey: qk.public.all, type: 'active' })}>

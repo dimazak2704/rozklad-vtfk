@@ -7,12 +7,16 @@ import type { IsoDate, SemesterRef, TimetableVersionDto } from '@/api/types';
 import { DateInput } from '@/components/calendar/DateInput';
 import { Button, buttonClass, Dialog, DialogClose, DialogContent, Field, notify } from '@/components/ui';
 import { compareIsoDates, formatLongDate, formatNumericDate, isIsoDate } from '@/lib/date';
-import { defaultEffectiveFrom } from '../model/versions';
+import { defaultEffectiveFrom, publicationEffects } from '../model/versions';
+import { countLabel, PAIR_FORMS, plural } from '@/lib/labels';
 import { trackFinal } from '@/lib/undo/actions';
 
 interface PublishDialogProps {
   version: TimetableVersionDto | null;
+  /** Усі версії семестру: що стане з уже опублікованими. */
+  versions: readonly TimetableVersionDto[];
   onOpenChange: (open: boolean) => void;
+  onPublished: (version: TimetableVersionDto) => void;
   semester: SemesterRef;
   today: IsoDate;
   /** Жорсткі конфлікти версії (з GET …/conflicts). */
@@ -24,13 +28,14 @@ interface PublishDialogProps {
  * Публікація чернетки: з якої дати діє. Жорсткі конфлікти не пускають далі (сервер теж відповість 409);
  * що станеться з попередньою версією й датами — написано до натискання.
  */
-export function PublishDialog({ version, onOpenChange, semester, today, hardConflicts, onShowConflicts }: PublishDialogProps) {
+export function PublishDialog({ version, versions, onOpenChange, onPublished, semester, today, hardConflicts, onShowConflicts }: PublishDialogProps) {
   return (
     <Dialog open={version !== null} onOpenChange={onOpenChange}>
       {version ? (
         <PublishForm
           key={version.id}
           version={version}
+          versions={versions}
           semester={semester}
           today={today}
           hardConflicts={hardConflicts}
@@ -38,6 +43,7 @@ export function PublishDialog({ version, onOpenChange, semester, today, hardConf
             onOpenChange(false);
             onShowConflicts();
           }}
+          onPublished={onPublished}
           onDone={() => onOpenChange(false)}
         />
       ) : null}
@@ -47,10 +53,12 @@ export function PublishDialog({ version, onOpenChange, semester, today, hardConf
 
 function PublishForm({
   version,
+  versions,
   semester,
   today,
   hardConflicts,
   onShowConflicts,
+  onPublished,
   onDone,
 }: Omit<PublishDialogProps, 'version' | 'onOpenChange'> & { version: TimetableVersionDto; onDone: () => void }) {
   const publish = usePublishVersion();
@@ -76,21 +84,26 @@ function PublishForm({
       const result = await publish.mutateAsync({ versionId: version.id, effectiveFrom });
       trackFinal(`Опубліковано версію розкладу «${version.name}»`, 'Опубліковану версію не скасувати: опублікуйте іншу');
       const kept = result.keptLessons > 0 ? ` Лишилось занять із чинних замін: ${result.keptLessons.toLocaleString('uk-UA')}.` : '';
-      const description = `Діє з ${formatLongDate(effectiveFrom)}. Перебудовано занять на дати: ${result.materializedLessons.toLocaleString('uk-UA')}.${kept}`;
+      const description = `${compareIsoDates(effectiveFrom, today) > 0 ? 'Почне діяти' : 'Діє'} з ${formatLongDate(effectiveFrom)}. Перебудовано занять на дати: ${result.materializedLessons.toLocaleString('uk-UA')}.${kept}`;
+      const messages = (list: readonly TimetableConflict[]) => list.map((c) => c.message.replace(/\.$/, '')).join('; ');
       const pending = result.pendingDecisions ?? [];
+      const left = `${countLabel(pending.length, PAIR_FORMS)} ${plural(pending.length, ['лишилась', 'лишились', 'лишилось'])} зі старого розкладу через відкриті рішення`;
       if (result.conflicts.length > 0) {
+        const changes = `${countLabel(result.conflicts.length, ['заміна', 'заміни', 'замін'])} ${plural(result.conflicts.length, ['конфліктує', 'конфліктують', 'конфліктують'])}`;
         // core публікує, але повідомляє про конфлікти лишених замін з новою версією — диспетчер має їх побачити
-        notify.warning(`Версію «${version.name}» опубліковано, але ${result.conflicts.length} замін конфліктують з новим розкладом`, {
-          description: `${description} ${result.conflicts.map((c) => c.message).join('; ')}`,
+        notify.warning(`Версію «${version.name}» опубліковано, але ${changes} з новим розкладом`, {
+          // обидва списки бувають одразу: про пари з відкритими рішеннями теж треба сказати
+          description: `${description} ${messages(result.conflicts)}${pending.length > 0 ? `. Ще ${left}: ${messages(pending)}` : ''}`,
         });
       } else if (pending.length > 0) {
         // заняття старої версії лишились через відкриті рішення: диспетчер вирішує, скасувати їх чи ні
-        notify.warning(`Версію «${version.name}» опубліковано; ${pending.length} пар лишились зі старого розкладу через відкриті рішення`, {
-          description: `${description} ${pending.map((c) => c.message).join('; ')}`,
+        notify.warning(`Версію «${version.name}» опубліковано; ${left}`, {
+          description: `${description} ${messages(pending)}`,
         });
       } else {
         notify.success(`Версію «${version.name}» опубліковано`, { description });
       }
+      onPublished(version);
       onDone();
     } catch (error) {
       if (isApiError(error) && error.isConflict && error.conflicts.length > 0) {
@@ -161,7 +174,7 @@ function PublishForm({
             <DateInput ref={dateRef} value={effectiveFrom} min={minDate} max={semester.endsOn} onChange={setEffectiveFrom} />
           </Field>
           <ul className="flex list-disc flex-col gap-1.5 ps-5 text-ui text-secondary">
-            <li>Поточна опублікована версія піде в архів — її можна буде переглядати й копіювати.</li>
+            {dateError === null ? publicationEffects(versions, effectiveFrom, today).map((effect) => <li key={effect}>{effect}</li>) : null}
             <li>
               Заняття з {isIsoDate(effectiveFrom) ? formatLongDate(effectiveFrom) : '…'} до кінця семестру перебудуються за цією версією
               (чисельник і знаменник — за календарем).

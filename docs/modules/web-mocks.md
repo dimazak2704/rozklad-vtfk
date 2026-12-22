@@ -38,7 +38,8 @@
   `features: { telegram: false }`; `/notify/bot` — `enabled: false`; коди привʼязки й `PATCH /notify/bindings/{id}` —
   409 `TELEGRAM_DISABLED`, `/notify/test` — 503; публікація й прохання нічого не пишуть у журнал доставок; листи —
   набір і типові значення без бота (розпорядження й відсутності увімкнені, `TEACHER_NO_EMAIL` замість
-  `TEACHER_UNREACHABLE` і без `SECURITY_TELEGRAM_RELINKED`). Увімкнути бота: у тестах `setMockTelegram(true)`
+  `TEACHER_UNREACHABLE` і без `SECURITY_TELEGRAM_RELINKED`). `GET /notify/email/reach` каже, що лист дійде до
+  кожного, крім викладача з відкликаним доступом (`NO_ACCOUNT`) і Кренціна, коли він вимкнув ці листи (`OPTED_OUT`). Увімкнути бота: у тестах `setMockTelegram(true)`
   (скидається після кожного тесту), у браузері й e2e — `sessionStorage['rozklad.mockBot'] = 'on'` і перезавантаження.
   Окремий ключ `rozklad.mockTelegram = 'manual'` вимикає самочинні відповіді викладачів (без бота вони «приходять» з
   кабінету від будь-кого, з ботом — лише від викладачів із привʼязаним чатом).

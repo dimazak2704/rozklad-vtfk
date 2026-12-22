@@ -42,12 +42,16 @@ function ownRegion(): HTMLElement | null {
   return document.activeElement?.closest<HTMLElement>('[data-save-region]') ?? null;
 }
 
-/** Єдине, що можна зберегти у верхньому вікні чи на сторінці: форма або редактор без <form>. */
+/**
+ * Єдине, що можна зберегти у верхньому вікні чи на сторінці: форма або редактор без <form>. Прихована вкладка
+ * лишається в DOM, щоб не губити введене (`keepMounted`), але клавіша зберігає лише те, що людина бачить.
+ */
 function soleTarget(modal: HTMLElement | null): HTMLFormElement | HTMLElement | null {
   const root: ParentNode | null = modal ?? document.getElementById('main');
   if (!root) return null;
-  const forms = [...root.querySelectorAll('form')].filter(isSaveForm);
-  const regions = [...root.querySelectorAll<HTMLElement>('[data-save-region]')];
+  const visible = (element: HTMLElement) => !element.closest('[hidden]');
+  const forms = [...root.querySelectorAll('form')].filter((form) => visible(form) && isSaveForm(form));
+  const regions = [...root.querySelectorAll<HTMLElement>('[data-save-region]')].filter(visible);
   return forms.length + regions.length === 1 ? (forms[0] ?? regions[0] ?? null) : null;
 }
 

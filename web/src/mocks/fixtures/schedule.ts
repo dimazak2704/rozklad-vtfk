@@ -122,11 +122,32 @@ function belongsTo(lesson: LessonView, owner: ScheduleOwner): boolean {
 /**
  * Як LessonViewAssembler у core: скасоване заняття, замість якого та сама зміна поставила інше в цьому ж розкладі,
  * не показуємо — нове вже називає його «замість» (обʼєднання підгруп: у групи лишається одна пара всієї групи,
- * а викладач іншої підгрупи, у чиєму розкладі нової пари немає, бачить свою скасовану).
+ * а викладач іншої підгрупи, у чиєму розкладі нової пари немає, бачить свою скасовану). Так само не показуємо
+ * скасовану пару, яку потім повернули: поруч стоїть та сама дисципліна для тих самих студентів. Пару всієї групи
+ * повертає й пара кожної з підгруп (`all` — усі заняття дня: викладач має лише одну з них).
  */
-function withoutReplaced(lessons: LessonView[]): LessonView[] {
-  const placed = new Set(lessons.filter((lesson) => lesson.kind !== 'CANCELLED' && lesson.changeId).map((lesson) => lesson.changeId));
-  return placed.size === 0 ? lessons : lessons.filter((lesson) => lesson.kind !== 'CANCELLED' || !placed.has(lesson.changeId));
+function withoutReplaced(lessons: LessonView[], all: readonly LessonView[]): LessonView[] {
+  const taught = lessons.filter((lesson) => lesson.kind !== 'CANCELLED');
+  const placed = new Set(taught.map((lesson) => lesson.changeId).filter(Boolean));
+  const cohorts = (lesson: LessonView, among: readonly LessonView[]) =>
+    new Set(
+      among
+        .filter(
+          (other) =>
+            other.kind !== 'CANCELLED' &&
+            other.pair === lesson.pair &&
+            other.group.id === lesson.group.id &&
+            other.discipline.id === lesson.discipline.id,
+        )
+        .map((other) => other.subgroup),
+    );
+  const givenBack = (lesson: LessonView) => {
+    const own = cohorts(lesson, taught);
+    if (own.has(0) || own.has(lesson.subgroup)) return true;
+    const everyone = cohorts(lesson, all);
+    return own.size > 0 && lesson.subgroup === 0 && everyone.has(1) && everyone.has(2);
+  };
+  return lessons.filter((lesson) => lesson.kind !== 'CANCELLED' || !(placed.has(lesson.changeId) || givenBack(lesson)));
 }
 
 /** Порядок назв у примітці дня, як `note()` у core: вихідні й «не на парах», потім онлайн, потім позначки. */
@@ -198,6 +219,7 @@ export function buildSchedule(
     // як core: для групи день не навчальний і тоді, коли її пари знімає період (вихідний, практика, НС)
     const group = owner.type === 'GROUP' ? findGroup(owner.id) : undefined;
     const studyDay = isStudyDay(date) && !(group && periodsOn(date, group, options.periods ?? CALENDAR_PERIODS).some(closesLessons));
+    const all = studyDay ? lessonsOn(date, options) : [];
     days.push({
       date,
       weekday: weekday as Weekday,
@@ -205,7 +227,7 @@ export function buildSchedule(
       parity: parityOn(date),
       studyDay,
       note: owner.type === 'GROUP' ? groupDayNote(date, owner.id, options.periods ?? CALENDAR_PERIODS) : null,
-      lessons: studyDay ? withoutReplaced(lessonsOn(date, options).filter((lesson) => belongsTo(lesson, owner))) : [],
+      lessons: studyDay ? withoutReplaced(all.filter((lesson) => belongsTo(lesson, owner)), all) : [],
       practices: dayPractices(date, owner, options.periods ?? CALENDAR_PERIODS),
     });
   }

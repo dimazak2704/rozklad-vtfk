@@ -40,13 +40,20 @@ public class BotStatus {
         String username = check.identity() != null && check.identity().username() != null
                 ? check.identity().username()
                 : telegram.botUsername();
-        String problem = null;
+        String problem;
         if (check.identity() == null) {
             problem = "Telegram недоступний або токен недійсний: " + check.error();
-        } else if (!runner.isReceiving()) {
-            problem = telegram.mode() == TelegramProperties.Mode.POLLING
-                    ? "Бот не отримує повідомлень: long polling не запущено."
-                    : "Бот не отримує повідомлень: вебхук не зареєстровано (TELEGRAM_WEBHOOK_URL/SECRET).";
+        } else {
+            problem = switch (runner.reception()) {
+                case RECEIVING -> null;
+                case CONNECTING -> "Бот не отримує повідомлень: Telegram ще не прийняв підключення. "
+                        + "Спроби повторюються автоматично.";
+                case FAILING -> "Бот не отримує повідомлень: запити до Telegram завершуються помилкою. Вони "
+                        + "повторюються автоматично; якщо це не минає, перевірте, чи не працює з цим токеном другий бот.";
+                case OFF -> telegram.mode() == TelegramProperties.Mode.POLLING
+                        ? "Бот не отримує повідомлень: long polling не запущено."
+                        : "Бот не отримує повідомлень: вебхук не зареєстровано (TELEGRAM_WEBHOOK_URL/SECRET).";
+            };
         }
         return new Status(username, "https://t.me/" + username, telegram.mode(), problem == null, problem, true);
     }

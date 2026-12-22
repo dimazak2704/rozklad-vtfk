@@ -1,7 +1,7 @@
 import { ArrowRight, Crosshair, DoorOpen, Minus, Plus, Search } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useVersionDiff } from '@/api/timetable';
-import type { TemplateLessonDto, TimetableVersionDto, Uuid } from '@/api/types';
+import type { IsoDate, TemplateLessonDto, TimetableVersionDto, Uuid } from '@/api/types';
 import {
   Button,
   EmptyState,
@@ -16,14 +16,15 @@ import {
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { roomLabel } from '@/lib/schedule';
+import { useTeacherNameDirectory } from '@/hooks/useTeacherNames';
 import { matchScore } from '@/lib/search';
 import { ukCollator } from '@/lib/sort';
-import { movedKind, type DiffKind } from './model/diff';
-import { VERSION_STATUS_LABEL } from './model/labels';
+import { DIFF_PAGE, INITIAL_DIFF_STATE, movedKind, type DiffKind, type DiffViewState } from './model/diff';
 import { slotShort } from './model/text';
-import { formatTeacherName } from '@/lib/teacher-name';
+import { versionState } from './model/versions';
+import { ambiguousGridNames, formatTeacherName, type TeacherNameOptions } from '@/lib/teacher-name';
 
-type DiffFilter = 'all' | DiffKind;
+type DiffFilter = DiffViewState['filter'];
 
 const KIND_ORDER: readonly DiffKind[] = ['moved', 'room', 'roomAssigned', 'added', 'removed'];
 
@@ -41,12 +42,21 @@ interface DiffRow {
 interface DiffViewProps {
   versions: readonly TimetableVersionDto[];
   target: TimetableVersionDto;
+  today: IsoDate;
   baseId: Uuid | null;
   onBaseChange: (baseId: Uuid) => void;
   onShowInGrid: (lesson: TemplateLessonDto) => void;
+  /**
+   * Стан фільтра й пошуку, коли ним володіє сторінка: після «Показати в сітці» й «Назад» порівняння
+   * повертається таким, яким його лишили, а не з нуля. Без нього DiffView тримає стан сам.
+   */
+  state?: DiffViewState;
+  onStateChange?: (state: DiffViewState) => void;
+  /** Повернення з сітки: рядок цієї пари прокручується у вид, фокус — на його «Показати в сітці». */
+  returnTo?: { lessonId: Uuid; nonce: number } | null;
 }
 
-const PAGE = 120;
+const PAGE = DIFF_PAGE;
 
 const KIND_META: Record<DiffKind, { label: string; tone: string; icon: ReactNode }> = {
   moved: { label: 'Переміщено', tone: 'text-change', icon: <ArrowRight aria-hidden="true" className="size-3.5" /> },
@@ -56,11 +66,11 @@ const KIND_META: Record<DiffKind, { label: string; tone: string; icon: ReactNode
   removed: { label: 'Прибрано', tone: 'text-cancel', icon: <Minus aria-hidden="true" className="size-3.5" /> },
 };
 
-const who = (lesson: TemplateLessonDto) =>
+const who = (lesson: TemplateLessonDto, names: TeacherNameOptions) =>
   [
     lesson.discipline.shortName,
     lesson.subgroup > 0 ? `${lesson.subgroup} п/г` : null,
-    lesson.teacher ? formatTeacherName(lesson.teacher, 'grid') : null,
+    lesson.teacher ? formatTeacherName(lesson.teacher, 'grid', names) : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -71,13 +81,20 @@ const roomOf = (lesson: TemplateLessonDto) => roomLabel(lesson.room?.name) ?? '�
  * Порівняння версій: що в «цільовій» версії додано, прибрано й переміщено відносно базової (зазвичай
  * опублікованої). Рядки згруповано за групами; «показати в сітці» відкриває пару в редакторі.
  */
-export function DiffView({ versions, target, baseId, onBaseChange, onShowInGrid }: DiffViewProps) {
+export function DiffView({ versions, target, today, baseId, onBaseChange, onShowInGrid, state, onStateChange, returnTo = null }: DiffViewProps) {
   const others = versions.filter((v) => v.id !== target.id);
   const base = others.find((v) => v.id === baseId) ?? others.find((v) => v.status === 'PUBLISHED') ?? others[0] ?? null;
   const diff = useVersionDiff(base?.id, target.id);
-  const [filter, setFilter] = useState<DiffFilter>('all');
-  const [query, setQuery] = useState('');
-  const [limit, setLimit] = useState(PAGE);
+  const [ownState, setOwnState] = useState<DiffViewState>(INITIAL_DIFF_STATE);
+  const current = state ?? ownState;
+  const { filter, query, limit } = current;
+  const patch = (next: Partial<DiffViewState>) => {
+    const merged = { ...current, ...next };
+    if (onStateChange) onStateChange(merged);
+    else setOwnState(merged);
+  };
+  const setQuery = (next: string) => patch({ query: next });
+  const listRef = useRef<HTMLDivElement>(null);
 
   const rows = useMemo<DiffRow[]>(() => {
     if (!diff.data) return [];
@@ -113,11 +130,18 @@ export function DiffView({ versions, target, baseId, onBaseChange, onShowInGrid 
     return list.sort((a, b) => a.course - b.course || ukCollator.compare(a.groupCode, b.groupCode));
   }, [diff.data]);
 
+  // ті самі підписи, що в сітці: ініціали з каталогу, однофамільців розрізняє імʼя
+  const directory = useTeacherNameDirectory('admin');
+  const names = useMemo<TeacherNameOptions>(
+    () => ({ names: directory, ambiguous: ambiguousGridNames(rows.flatMap((row) => [row.before?.teacher, row.after?.teacher]), directory) }),
+    [rows, directory],
+  );
+
   const visible = rows.filter((row) => {
     if (filter !== 'all' && row.kind !== filter) return false;
     if (!query.trim()) return true;
     const lesson = (row.after ?? row.before) as TemplateLessonDto;
-    return matchScore(query, row.groupCode, lesson.discipline.shortName, lesson.discipline.name, lesson.teacher?.shortName) >= 40;
+    return matchScore(query, row.groupCode, lesson.discipline.shortName, lesson.discipline.name, lesson.teacher?.shortName, lesson.teacher && formatTeacherName(lesson.teacher, 'grid', names)) >= 40;
   });
   const counts = useMemo(() => {
     const result: Record<DiffKind, number> = { moved: 0, room: 0, roomAssigned: 0, added: 0, removed: 0 };
@@ -125,6 +149,19 @@ export function DiffView({ versions, target, baseId, onBaseChange, onShowInGrid 
     return result;
   }, [rows]);
   const groups = groupRows(visible.slice(0, limit));
+
+  // повернення з сітки: та сама пара — у виді й під фокусом. Пошук, вид і «Показати ще» збереглися (стан
+  // у сторінки), тож рядок, з якого пішли, знову серед показаних; якщо його вже немає — фокус не чіпаємо
+  const handledReturn = useRef<number | null>(null);
+  const showReturnRow = useEffectEvent(() => {
+    if (!returnTo || handledReturn.current === returnTo.nonce) return;
+    const button = listRef.current?.querySelector<HTMLElement>(`[data-diff-lesson="${returnTo.lessonId}"] button`);
+    if (!button) return;
+    handledReturn.current = returnTo.nonce;
+    button.focus({ preventScroll: true });
+    button.closest('[data-diff-row]')?.scrollIntoView({ block: 'center' });
+  });
+  useEffect(() => showReturnRow(), [returnTo, diff.data]);
 
   if (!base) {
     return (
@@ -140,7 +177,7 @@ export function DiffView({ versions, target, baseId, onBaseChange, onShowInGrid 
       {/* скільки чого змінилось — у самому перемикачі нижче; окремі плитки з тими самими числами не потрібні */}
       <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 id="diff-title" className="text-heading font-semibold text-primary">
+          <h2 id="diff-title" className="text-heading font-bold text-primary">
             Що змінилось у «{target.name}»
           </h2>
           <div className="flex flex-wrap items-center gap-2 text-caption text-secondary">
@@ -150,7 +187,7 @@ export function DiffView({ versions, target, baseId, onBaseChange, onShowInGrid 
               className="w-full sm:w-72"
               value={base.id}
               onValueChange={onBaseChange}
-              options={others.map((v) => ({ value: v.id, label: v.name, description: VERSION_STATUS_LABEL[v.status] }))}
+              options={others.map((v) => ({ value: v.id, label: v.name, description: versionState(v, versions, today) }))}
             />
           </div>
         </div>
@@ -160,10 +197,7 @@ export function DiffView({ versions, target, baseId, onBaseChange, onShowInGrid 
         <SegmentedControl<DiffFilter>
           aria-label="Які зміни показати"
           value={filter}
-          onValueChange={(next) => {
-            setFilter(next);
-            setLimit(PAGE);
-          }}
+          onValueChange={(next) => patch({ filter: next, limit: PAGE })}
           // нульові види змін не показуємо: «Додано 0» — шум, а не вибір
           options={[
             { value: 'all' as const, label: `Усі ${rows.length}` },
@@ -180,7 +214,7 @@ export function DiffView({ versions, target, baseId, onBaseChange, onShowInGrid 
           placeholder="Група, дисципліна, викладач"
           aria-label="Пошук у змінах"
           iconStart={<Search aria-hidden="true" className="size-4" />}
-          wrapperClassName="w-full sm:w-64"
+          wrapperClassName="w-full sm:w-80"
         />
       </div>
 
@@ -194,22 +228,21 @@ export function DiffView({ versions, target, baseId, onBaseChange, onShowInGrid 
         <ErrorState error={diff.error} onRetry={() => void diff.refetch()} title="Порівняння не завантажилось" className="rounded-panel border border-default bg-surface" />
       ) : rows.length === 0 ? (
         <EmptyState
+          inset
           title="Версії однакові"
           description={`У «${target.name}» ті самі пари в тих самих слотах, що й у «${base.name}». Змініть щось у сітці — і тут зʼявиться різниця.`}
           className="rounded-panel border border-default bg-surface"
         />
       ) : visible.length === 0 ? (
         <EmptyState
+          inset
           size="sm"
           title="Нічого не знайдено"
           description="Спробуйте інший запит або покажіть усі зміни."
           action={
             <Button
               size="sm"
-              onClick={() => {
-                setQuery('');
-                setFilter('all');
-              }}
+              onClick={() => patch({ query: '', filter: 'all' })}
             >
               Показати всі зміни
             </Button>
@@ -217,7 +250,7 @@ export function DiffView({ versions, target, baseId, onBaseChange, onShowInGrid 
           className="rounded-panel border border-default bg-surface"
         />
       ) : (
-        <div className="flex flex-col gap-3">
+        <div ref={listRef} className="flex flex-col gap-3">
           {groups.map(([groupCode, groupRows_]) => (
             <section key={groupCode} aria-label={`Група ${groupCode}`} className="rounded-panel border border-default bg-surface">
               <header className="flex items-center gap-2 border-b border-separator px-3 py-2">
@@ -226,13 +259,13 @@ export function DiffView({ versions, target, baseId, onBaseChange, onShowInGrid 
               </header>
               <ul className="divide-y divide-[var(--border-color-separator)]">
                 {groupRows_.map((row) => (
-                  <DiffRowItem key={row.key} row={row} onShowInGrid={onShowInGrid} />
+                  <DiffRowItem key={row.key} row={row} names={names} onShowInGrid={onShowInGrid} />
                 ))}
               </ul>
             </section>
           ))}
           {visible.length > limit ? (
-            <Button variant="ghost" onClick={() => setLimit((value) => value + PAGE)}>
+            <Button variant="ghost" onClick={() => patch({ limit: limit + PAGE })}>
               Показати ще {Math.min(PAGE, visible.length - limit)} з {visible.length - limit}
             </Button>
           ) : null}
@@ -248,15 +281,16 @@ function groupRows(rows: readonly DiffRow[]): Array<[string, DiffRow[]]> {
   return [...map];
 }
 
-function DiffRowItem({ row, onShowInGrid }: { row: DiffRow; onShowInGrid: (lesson: TemplateLessonDto) => void }) {
+function DiffRowItem({ row, names, onShowInGrid }: { row: DiffRow; names: TeacherNameOptions; onShowInGrid: (lesson: TemplateLessonDto) => void }) {
   const meta = KIND_META[row.kind];
   const lesson = (row.after ?? row.before) as TemplateLessonDto;
-  const whoText = who(lesson);
+  const whoText = who(lesson, names);
   return (
     // телефон: два однакові рядки — «вид · дисципліна, викладач» (обрізано), під ним «було → стало» і кнопка праворуч;
     // ширше — один рядок. Текст ніколи не рветься посеред «·»: рядки обрізаються, повний — у підказці
     <li
       data-diff-row
+      data-diff-lesson={row.target?.id}
       className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-3 py-2 sm:grid-cols-[11rem_minmax(0,1fr)_auto_auto] sm:gap-x-4"
     >
       <span data-diff-line="1" className="flex min-w-0 items-center gap-2 sm:contents">

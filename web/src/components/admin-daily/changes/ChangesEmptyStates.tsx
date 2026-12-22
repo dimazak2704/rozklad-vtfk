@@ -1,10 +1,10 @@
 import { FilePlus2, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { AbsenceDto, IsoDate } from '@/api/types';
+import type { IsoDate } from '@/api/types';
+import { studyWeek, weekPhrase } from '@/components/public/schedule/schedule-params';
 import { Button, EmptyState, LoadingRegion, Skeleton, Tooltip } from '@/components/ui';
-import { formatWeekdayDate, formatWeekdayDateAfterDo, formatWeekdayDateAfterNa } from '@/lib/date';
-import { useTeacherLabel } from '../useTeacherLabel';
-import type { LessonsStatus, Period } from './useChangesWorkspace';
+import { formatWeekdayDate, formatWeekdayDateAfterDo, formatWeekdayDateAfterNa, todayInKyiv } from '@/lib/date';
+import type { Period } from './useChangesWorkspace';
 
 /** Вихідний: пар немає — дорога до найближчого навчального дня або до тижня. */
 export function WeekendState({ date, nextStudyDay, onNextDay, onShowWeek }: { date: IsoDate; nextStudyDay: IsoDate; onNextDay: () => void; onShowWeek: () => void }) {
@@ -40,7 +40,7 @@ export function NoAbsencesState({ date, period, onNewAbsence, onNewChange, other
   return (
     <div className="flex flex-col gap-4">
       <EmptyState
-        title={period === 'day' ? `На ${formatWeekdayDateAfterNa(date)} ніхто не відсутній.` : 'Цього тижня ніхто не відсутній.'}
+        title={period === 'day' ? `На ${formatWeekdayDateAfterNa(date)} ніхто не відсутній.` : `${weekPhrase(todayInKyiv(), studyWeek(date))} ніхто не відсутній.`}
         description="Коли викладач повідомить про відсутність, його пари зʼявляться тут разом з варіантами заміни. Додаткову пару, іншу аудиторію чи ручну заміну без відсутності додає «Нова зміна»."
         action={
           <Tooltip content={null} shortcut="n">
@@ -60,32 +60,17 @@ export function NoAbsencesState({ date, period, onNewAbsence, onNewChange, other
   );
 }
 
-interface LessonsPlaceholderProps {
-  absence: AbsenceDto | null;
-  status: LessonsStatus | undefined;
-  loading: boolean;
-  before?: ReactNode;
-}
-
-/** Пари обраного відсутнього ще в дорозі (чи не прийшли) — не порожня колонка, а силует чи пояснення. */
-export function LessonsPlaceholder({ absence, status, loading, before }: LessonsPlaceholderProps) {
-  const name = useTeacherLabel();
-  if (!absence && !loading) return null;
+/** Пари обраного відсутнього ще в дорозі — не порожня колонка, а силует. */
+export function LessonsPlaceholder({ before }: { before?: ReactNode }) {
   return (
     <div className="flex flex-col gap-3">
       {before}
-      {!absence || status === 'pending' ? (
-        <LoadingRegion label="Завантажуємо пари…" className="flex flex-col gap-2 px-2">
-          <Skeleton className="h-5 w-1/2" />
-          {[0, 1, 2].map((key) => (
-            <Skeleton key={key} className="h-16 w-full rounded-popover" />
-          ))}
-        </LoadingRegion>
-      ) : (
-        <p className="px-3 py-2 text-body text-secondary">
-          {status === 'failed' ? `Пари ${name(absence.teacher)} не вдалося завантажити.` : `У ${name(absence.teacher)} пар у цей період немає.`}
-        </p>
-      )}
+      <LoadingRegion label="Завантажуємо пари…" className="flex flex-col gap-2 px-2">
+        <Skeleton className="h-5 w-1/2" />
+        {[0, 1, 2].map((key) => (
+          <Skeleton key={key} className="h-16 w-full rounded-popover" />
+        ))}
+      </LoadingRegion>
     </div>
   );
 }

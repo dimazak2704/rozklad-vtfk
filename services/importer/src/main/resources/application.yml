@@ -29,6 +29,12 @@ spring:
       # трохи більше за app.import.max-file-size: точну межу 20 МБ перевіряє сервіс з українським повідомленням
       max-file-size: ${UPLOAD_MAX_FILE_SIZE:21MB}
       max-request-size: ${UPLOAD_MAX_REQUEST_SIZE:22MB}
+  http:
+    clients:
+      # виклики core і сервісу входу (токен): без меж задача імпорту зависала б разом із сервером, що мовчить.
+      # Найбільший імпорт core зберігає за секунди; 120 с — стільки ж чекає на відповідь gateway
+      connect-timeout: ${CORE_CONNECT_TIMEOUT:5s}
+      read-timeout: ${CORE_READ_TIMEOUT:120s}
   security:
     oauth2:
       client:
@@ -55,6 +61,9 @@ spring:
 server:
   port: ${SERVER_PORT:8083}
   shutdown: graceful
+  tomcat:
+    # назва файла до 255 літер українською — це до 510 байтів, а типові 512 байтів — на всі заголовки частини разом
+    max-part-header-size: 4KB
   error:
     include-message: never
     include-stacktrace: never

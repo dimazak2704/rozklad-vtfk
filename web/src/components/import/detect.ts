@@ -43,7 +43,7 @@ export function detectImportKind(fileName: string): Detection | null {
   const ext = extensionOf(fileName);
   const name = fileName.toLocaleLowerCase('uk');
   const curriculum = has(name, 'план', 'plan', 'curriculum');
-  const order = has(name, 'розпоряд', 'наказ', 'order', 'замін', 'zamin');
+  const order = has(name, 'розпоряд', 'доповнен', 'наказ', 'order', 'замін', 'zamin');
   const program = has(name, 'програм', 'program', 'робоча');
   const academicCalendar = has(name, 'графік', 'grafik', 'освітнього процесу', 'calendar');
   switch (ext) {
@@ -53,13 +53,13 @@ export function detectImportKind(fileName: string): Detection | null {
         ? { kind: 'CURRICULUM', reason: 'Таблиця з назвою «план»' }
         : { kind: 'TIMETABLE_XLSX', reason: 'Таблиця Excel — схоже на розклад занять' };
     case 'docx':
-      if (order) return { kind: 'ORDER_DOCUMENT', reason: 'Документ з назвою «розпорядження»' };
+      if (order) return { kind: 'ORDER_DOCUMENT', reason: 'За назвою — розпорядження чи доповнення до нього' };
       return { kind: 'DISCIPLINE_PROGRAM', reason: program ? 'Документ з назвою «програма»' : 'Документ Word — найчастіше це програма дисципліни' };
     case 'doc':
       return { kind: 'DISCIPLINE_PROGRAM', reason: 'Документ Word 97–2003 — програма дисципліни' };
     case 'pdf':
       if (curriculum) return { kind: 'CURRICULUM', reason: 'PDF з назвою «план»' };
-      if (order) return { kind: 'ORDER_DOCUMENT', reason: 'PDF з назвою «розпорядження»' };
+      if (order) return { kind: 'ORDER_DOCUMENT', reason: 'За назвою — розпорядження чи доповнення до нього' };
       return { kind: 'DISCIPLINE_PROGRAM', reason: 'PDF — найчастіше програма дисципліни' };
     case 'jpg':
     case 'jpeg':

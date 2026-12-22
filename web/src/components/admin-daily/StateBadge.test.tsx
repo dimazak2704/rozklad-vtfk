@@ -11,16 +11,16 @@ beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
 afterEach(() => vi.useRealTimers());
 
 describe('PendingCountdown', () => {
-  it('строк минув, а пара ще йде: червоне «прострочено»', () => {
+  it('строк минув, а пара ще йде: бурштинове «прострочено»', () => {
     vi.setSystemTime(new Date('2026-11-09T09:30:00Z'));
     renderWithProviders(<PendingCountdown deadline={DEADLINE} lesson={LESSON} />);
-    expect(screen.getByText(/^прострочено 30/)).toHaveClass('text-danger');
+    expect(screen.getByText(/^прострочено 30/)).toHaveClass('text-change');
   });
 
   it('пара вже минула: спокійне «пара минула» замість «прострочено»', () => {
     vi.setSystemTime(new Date('2026-11-09T18:10:00Z'));
     renderWithProviders(<PendingCountdown deadline={DEADLINE} lesson={LESSON} />);
-    expect(screen.getByText('пара минула')).not.toHaveClass('text-danger');
+    expect(screen.getByText('пара минула')).not.toHaveClass('text-change');
     expect(screen.queryByText(/прострочено/)).not.toBeInTheDocument();
   });
 });

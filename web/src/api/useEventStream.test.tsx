@@ -4,6 +4,14 @@ import type { ServerEvent } from './types';
 import { TAB_ID_KEY, useEventStream } from './useEventStream';
 
 vi.mock('@/auth/session', () => ({ getAccessToken: () => Promise.resolve('token') }));
+/** Що каже модуль вкладок: `current()` — «дивляться на іншу вкладку». */
+const anotherTab = vi.hoisted((): { current: () => void } => ({ current: () => undefined }));
+vi.mock('./live-tabs', () => ({
+  whenAnotherTabIsViewed: (release: () => void) => {
+    anotherTab.current = release;
+    return () => undefined;
+  },
+}));
 
 /** Одне зʼєднання фальшивого сервера: тіло — керований ReadableStream. */
 interface FakeStream {
@@ -16,12 +24,13 @@ interface FakeStream {
 const encoder = new TextEncoder();
 
 /** fetch, що на кожен запит віддає новий потік (або відповідь із заданим статусом). */
-function installFakeServer(statuses: number[] = []) {
+function installFakeServer(statuses: (number | Response)[] = []) {
   const streams: FakeStream[] = [];
   const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
     const signal = init?.signal ?? new AbortController().signal;
     if (signal.aborted) return Promise.reject(new DOMException('aborted', 'AbortError'));
     const status = statuses.shift() ?? 200;
+    if (status instanceof Response) return Promise.resolve(status);
     if (status !== 200) return Promise.resolve(new Response(null, { status }));
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     let closed = false;
@@ -181,6 +190,76 @@ describe('useEventStream', () => {
     await flush(10 * 60_000);
     expect(second.result.current.status).toBe('closed');
     expect(forbidden.fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('429: каже про зайві вкладки словами сервера й чекає стільки, скільки він просить', async () => {
+    const detail = 'Живі оновлення працюють щонайбільше в 10 вкладках одночасно.';
+    const refusal = new Response(JSON.stringify({ title: 'Забагато вкладок', status: 429, detail }), {
+      status: 429,
+      headers: { 'Content-Type': 'application/problem+json', 'Retry-After': '30' },
+    });
+    const server = installFakeServer([refusal]);
+    const { result } = renderHook(() => useEventStream({ onEvent: () => undefined, stallTimeoutMs: NO_STALL }));
+    await flush();
+    expect(result.current).toMatchObject({ status: 'reconnecting', failures: 1, tooManyTabs: detail });
+    await flush(29_000);
+    expect(server.fetchMock).toHaveBeenCalledTimes(1);
+    await flush(1_500);
+    expect(server.fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current).toMatchObject({ status: 'open', tooManyTabs: null });
+  });
+
+  it('503 з Retry-After теж чекає, а без нього повтор звичайний', async () => {
+    const server = installFakeServer([new Response(null, { status: 503, headers: { 'Retry-After': '10' } }), 503]);
+    const { result } = renderHook(() => useEventStream({ onEvent: () => undefined, stallTimeoutMs: NO_STALL }));
+    await flush(9_000);
+    expect(server.fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current.tooManyTabs).toBeNull();
+    await flush(1_500);
+    expect(server.fetchMock).toHaveBeenCalledTimes(2);
+    await flush(5_000);
+    expect(server.fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('вкладка, відкрита у фоні, чекає, доки на неї глянуть, і тоді перечитує пропущене', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const server = installFakeServer();
+    const onOpen = vi.fn();
+    const { result } = renderHook(() => useEventStream({ onEvent: () => undefined, onOpen, stallTimeoutMs: NO_STALL }));
+    await flush(60_000);
+    expect(server.fetchMock).not.toHaveBeenCalled();
+
+    visibility.mockReturnValue('visible');
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await flush();
+    expect(server.live()).toHaveLength(1);
+    expect(result.current.status).toBe('open');
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith({ resumed: true });
+    visibility.mockRestore();
+  });
+
+  it('дивляться на іншу вкладку — потік закрито без повторів, а після повернення відкрито один новий', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const server = installFakeServer();
+    const onOpen = vi.fn();
+    const { result } = renderHook(() => useEventStream({ onEvent: () => undefined, onOpen, stallTimeoutMs: NO_STALL }));
+    await flush();
+    expect(server.live()).toHaveLength(1);
+
+    visibility.mockReturnValue('hidden');
+    act(() => anotherTab.current());
+    await flush(60_000);
+    expect(server.live()).toHaveLength(0);
+    expect(server.fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current).toMatchObject({ status: 'idle', failures: 0 });
+
+    visibility.mockReturnValue('visible');
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await flush();
+    expect(server.live()).toHaveLength(1);
+    expect(server.fetchMock).toHaveBeenCalledTimes(2);
+    expect(onOpen).toHaveBeenLastCalledWith({ resumed: true });
+    visibility.mockRestore();
   });
 
   it('кожне підключення вкладки надсилає той самий X-Tab-Id, і він переживає перезавантаження', async () => {

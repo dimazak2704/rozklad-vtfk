@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@/test/render';
-import { HoverDetails } from './HoverCard';
+import { HoverDetails, HoverPeek } from './HoverCard';
 import { HOVER_SWITCH_REST_MS, HOVER_WARM_MS, inTriangle, resetHoverCards, safeTriangle } from './hover-intent';
 import { HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_DELAY_MS, HOVER_DELAY_MS } from './Tooltip.helpers';
 
@@ -15,7 +15,11 @@ describe('HoverDetails', () => {
     vi.useRealTimers();
   });
 
-  const hover = (el: HTMLElement) => fireEvent.pointerOver(el, { pointerType: 'mouse' });
+  // справжній рух миші на елемент — це і pointerenter, і pointermove
+  const hover = (el: HTMLElement) => {
+    fireEvent.pointerOver(el, { pointerType: 'mouse' });
+    fireEvent.pointerMove(el, { pointerType: 'mouse' });
+  };
   const leave = (el: HTMLElement) => fireEvent.pointerOut(el, { pointerType: 'mouse' });
 
   it('картка відкривається пізніше за дрібну підказку: повільний огляд рядка її не відкриває', () => {
@@ -40,6 +44,17 @@ describe('HoverDetails', () => {
     expect(screen.queryByText('Повна назва')).not.toBeInTheDocument();
   });
 
+  it('у низькому вікні картка не виходить за край: висота обмежена доступною, решта гортається', () => {
+    renderWithProviders(
+      <HoverDetails label="Деталі заміни" content={<p>Довгі деталі</p>}>
+        <button type="button">1 пара</button>
+      </HoverDetails>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '1 пара' }));
+    const card = screen.getByRole('dialog', { name: 'Деталі заміни' });
+    expect(card).toHaveClass('max-h-(--radix-popover-content-available-height)', 'overflow-y-auto', 'overscroll-contain');
+  });
+
   it('клік по кнопці, чию картку вже відкрило наведення, лишає картку відкритою, а другий клік закриває', () => {
     renderWithProviders(
       <HoverDetails label="Джерело" content={<p>Розпорядження №43</p>}>
@@ -62,6 +77,26 @@ describe('HoverDetails', () => {
     expect(screen.queryByText('Розпорядження №43')).not.toBeInTheDocument();
   });
 
+  it('клік, що відкриває форму (pinOnClick=false), скасовує й картку, яка ще тільки мала спливти', () => {
+    renderWithProviders(
+      <HoverDetails label="Період" content={<p>Навчальна практика</p>} pinOnClick={false}>
+        <button type="button" onClick={(event) => event.preventDefault()}>
+          Практика
+        </button>
+      </HoverDetails>,
+    );
+    const trigger = screen.getByRole('button', { name: 'Практика' });
+    hover(trigger);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    fireEvent.click(trigger);
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.queryByText('Навчальна практика')).not.toBeInTheDocument();
+  });
+
   it('курсор затримався на клітинці — картка відкривається', () => {
     renderWithProviders(
       <HoverDetails label="Деталі заняття" content={<p>Повна назва</p>}>
@@ -69,6 +104,44 @@ describe('HoverDetails', () => {
       </HoverDetails>,
     );
     hover(screen.getByRole('button', { name: 'Прогр.' }));
+    act(() => {
+      vi.advanceTimersByTime(HOVER_CARD_DELAY_MS);
+    });
+    expect(screen.getByText('Повна назва')).toBeInTheDocument();
+  });
+
+  it('елемент опинився під нерухомою мишею (закрився діалог, прокрутилась сторінка) — картки немає, доки миша не рушить', () => {
+    renderWithProviders(
+      <HoverDetails label="Деталі заняття" content={<p>Повна назва</p>}>
+        <button type="button">Прогр.</button>
+      </HoverDetails>,
+    );
+    const trigger = screen.getByRole('button', { name: 'Прогр.' });
+    fireEvent.pointerOver(trigger, { pointerType: 'mouse' });
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.queryByText('Повна назва')).not.toBeInTheDocument();
+    fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+    act(() => {
+      vi.advanceTimersByTime(HOVER_CARD_DELAY_MS);
+    });
+    expect(screen.getByText('Повна назва')).toBeInTheDocument();
+  });
+
+  it('нова сітка стала під нерухому мишу на місці прибраного елемента — рух усередині клітинки відкриває картку', () => {
+    renderWithProviders(
+      <div data-testid="grid">
+        <HoverDetails label="Деталі заняття" content={<p>Повна назва</p>}>
+          <button type="button">Прогр.</button>
+        </HoverDetails>
+      </div>,
+    );
+    const trigger = screen.getByRole('button', { name: 'Прогр.' });
+    // елемент, на якому стояла миша, прибрано: браузер каже «прийшла з його предка», `pointerout` не було,
+    // і React вхід у клітинку пропускає (чекає його від `pointerout`)
+    fireEvent.pointerOver(trigger, { pointerType: 'mouse', relatedTarget: screen.getByTestId('grid') });
+    fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
     act(() => {
       vi.advanceTimersByTime(HOVER_CARD_DELAY_MS);
     });
@@ -197,6 +270,77 @@ describe('HoverDetails', () => {
  *   B       0..200 × 60..120
  *   картка  0..336 × 66..266
  */
+describe('HoverPeek', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetHoverCards();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const wait = (ms: number) =>
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+  const row = () => {
+    const onSelect = vi.fn();
+    renderWithProviders(
+      <HoverPeek content={<p>Повна назва</p>}>
+        <button type="button" onClick={onSelect}>
+          4КІ2, 2 пара
+        </button>
+      </HoverPeek>,
+    );
+    return { onSelect, trigger: screen.getByRole('button', { name: '4КІ2, 2 пара' }) };
+  };
+  const hover = (el: HTMLElement) => {
+    fireEvent.pointerOver(el, { pointerType: 'mouse' });
+    fireEvent.pointerMove(el, { pointerType: 'mouse' });
+  };
+  const press = (el: HTMLElement) => {
+    fireEvent.pointerDown(el, { pointerType: 'mouse' });
+    fireEvent.pointerUp(el, { pointerType: 'mouse' });
+    fireEvent.click(el);
+  };
+
+  it('клік по рядку скасовує картку, що мала спливти, доки миша не піде й не повернеться', () => {
+    const { onSelect, trigger } = row();
+    hover(trigger);
+    wait(100);
+    press(trigger);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    // миша лишилась на рядку й навіть ворухнулась
+    fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+    wait(5_000);
+    expect(screen.queryByText('Повна назва')).not.toBeInTheDocument();
+
+    fireEvent.pointerOut(trigger, { pointerType: 'mouse' });
+    hover(trigger);
+    wait(HOVER_CARD_DELAY_MS);
+    expect(screen.getByText('Повна назва')).toBeInTheDocument();
+  });
+
+  it('клік нерухомою мишею (рядок зʼявився під нею): картка не наздоганяє його з першим рухом', () => {
+    const { trigger } = row();
+    fireEvent.pointerOver(trigger, { pointerType: 'mouse' });
+    press(trigger);
+    fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+    wait(5_000);
+    expect(screen.queryByText('Повна назва')).not.toBeInTheDocument();
+  });
+
+  it('клік закриває вже відкриту картку', () => {
+    const { onSelect, trigger } = row();
+    hover(trigger);
+    wait(HOVER_CARD_DELAY_MS);
+    expect(screen.getByText('Повна назва')).toBeInTheDocument();
+    press(trigger);
+    wait(1_000);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Повна назва')).not.toBeInTheDocument();
+  });
+});
+
 describe('HoverDetails: безпечна зона до картки', () => {
   const CARD_RECT = { left: 0, top: 66, right: 336, bottom: 266 };
 
@@ -215,7 +359,11 @@ describe('HoverDetails: безпечна зона до картки', () => {
   });
 
   const at = (x: number, y: number) => ({ pointerType: 'mouse', clientX: x, clientY: y });
-  const over = (el: Element, x: number, y: number) => fireEvent.pointerOver(el, at(x, y));
+  const land = (el: Element, x: number, y: number) => fireEvent.pointerOver(el, at(x, y));
+  const over = (el: Element, x: number, y: number) => {
+    land(el, x, y);
+    fireEvent.pointerMove(el, at(x, y));
+  };
   const out = (el: Element, x: number, y: number) => fireEvent.pointerOut(el, at(x, y));
   const move = (x: number, y: number) => fireEvent.pointerMove(window, at(x, y));
 
@@ -324,6 +472,111 @@ describe('HoverDetails: безпечна зона до картки', () => {
     out(card, 340, 100);
     over(b, 150, 100);
     expect(screen.getByText('Фізика')).toBeInTheDocument();
+  });
+
+  it('прокрутка під нерухомою мишею: картка пари, що відʼїхала, закривається, а не лишається висіти над чужою', () => {
+    const { a, b } = renderPair();
+    // точка та сама, де миша рухалась востаннє: руху не було, це клітинка поїхала з-під неї
+    out(a, 100, 30);
+    land(b, 100, 30);
+    act(() => {
+      vi.advanceTimersByTime(HOVER_CARD_CLOSE_DELAY_MS);
+    });
+    expect(screen.queryByText('Математика')).not.toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.queryByText('Фізика')).not.toBeInTheDocument();
+  });
+
+  it('картку відкрили кліком, а сторінка довантажилась і клітинка зсунулась з-під миші: картка лишається', () => {
+    const { a, b } = renderPair();
+    // клік закріплює картку, що спливла від наведення
+    fireEvent.click(a, { detail: 1, clientX: 100, clientY: 30 });
+    out(a, 100, 30);
+    land(b, 100, 30);
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.getByText('Математика')).toBeInTheDocument();
+
+    // курсор лише перетнув іншу пару — закріплена картка на місці; постояв на ній — відкрилась та пара
+    fireEvent.pointerMove(b, at(101, 31));
+    act(() => {
+      vi.advanceTimersByTime(HOVER_CARD_DELAY_MS - 50);
+    });
+    expect(screen.getByText('Математика')).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(screen.queryByText('Математика')).not.toBeInTheDocument();
+    expect(screen.getByText('Фізика')).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(screen.queryByText('Фізика')).not.toBeInTheDocument();
+  });
+
+  it('клік закріплює картку: курсор пішов із пари чи з самої картки — вона лишається до Escape', () => {
+    const { a } = renderPair();
+    fireEvent.click(a, { detail: 1, clientX: 100, clientY: 30 });
+    out(a, 4, 400);
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    const card = screen.getByRole('dialog');
+    over(card, 120, 60);
+    out(card, 4, 400);
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.getByText('Математика')).toBeInTheDocument();
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(screen.queryByText('Математика')).not.toBeInTheDocument();
+  });
+
+  it('повторний клік закриває закріплену картку, і вона не відкривається знову під тією самою мишею', () => {
+    const { a } = renderPair();
+    fireEvent.click(a, { detail: 1, clientX: 100, clientY: 30 });
+    fireEvent.click(a, { detail: 1, clientX: 100, clientY: 30 });
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.queryByText('Математика')).not.toBeInTheDocument();
+  });
+
+  it('прокрутка підвела під нерухому мишу саму картку — вона лишається', () => {
+    const { a } = renderPair();
+    out(a, 100, 30);
+    land(screen.getByRole('dialog'), 100, 30);
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.getByText('Математика')).toBeInTheDocument();
+  });
+
+  it('waits for mouse movement if the next schedule appears under the clicked link', () => {
+    renderWithProviders(
+      <>
+        <HoverDetails label="1 пара" content={<a href="/t/1">Непийвода</a>}>
+          <button type="button">Матем.</button>
+        </HoverDetails>
+        <HoverDetails label="2 пара" content={<p>Фізика</p>}>
+          <button type="button">Фіз.</button>
+        </HoverDetails>
+      </>,
+    );
+    over(screen.getByRole('button', { name: 'Матем.' }), 100, 30);
+    act(() => { vi.advanceTimersByTime(HOVER_CARD_DELAY_MS); });
+    const link = screen.getByRole('link', { name: 'Непийвода' });
+    link.addEventListener('click', (event) => event.preventDefault());
+    fireEvent.click(link, { detail: 1, clientX: 110, clientY: 80 });
+    const target = screen.getByRole('button', { name: 'Фіз.' });
+    land(target, 110, 80);
+    act(() => { vi.advanceTimersByTime(1500); });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.pointerMove(target, at(111, 81));
+    act(() => { vi.advanceTimersByTime(HOVER_CARD_DELAY_MS); });
+    expect(screen.getByRole('dialog', { name: '2 пара' })).toHaveTextContent('Фізика');
   });
 
   it('клік по посиланню в картці закриває її одразу', () => {

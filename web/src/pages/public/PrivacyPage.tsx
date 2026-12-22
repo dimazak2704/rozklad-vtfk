@@ -1,18 +1,61 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useTelegramEnabled } from '@/api/meta';
-import { PageHeader } from '@/components/ui';
+import { Disclosure, PageHeader } from '@/components/ui';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 
 /** Дата редакції: міняйте разом із текстом політики. */
-export const PRIVACY_REVISION = '07.12.2026';
+export const PRIVACY_REVISION = '22.12.2026';
 
 const LINK = 'font-semibold text-accent underline-offset-4 hover-fine:underline';
 
-function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+const HEADINGS = {
+  'privacy-who': 'Хто веде сервіс',
+  'privacy-guests': 'Якщо ви просто дивитеся розклад',
+  'privacy-accounts': 'Облікові записи викладачів і диспетчерів',
+  'privacy-journal': 'Журнал входів',
+  'privacy-cookies': 'Cookies і дані в браузері',
+  'privacy-mail': 'Листи',
+  'privacy-telegram': 'Telegram-бот',
+  'privacy-ai': 'Розпізнавання документів (ШІ)',
+  'privacy-hosting': 'Де зберігаються дані',
+  'privacy-rights': 'Ваші права',
+  'privacy-changes': 'Зміни політики',
+} as const;
+
+function Contents() {
+  const wide = useMediaQuery('(min-width: 1024px)', true);
+  const links = (
+    <ul className="flex flex-col">
+      {Object.entries(HEADINGS).map(([id, title]) => (
+        <li key={id}>
+          <a
+            href={`#${id}`}
+            className="flex min-h-9 items-center rounded-control px-3 py-1.5 text-ui font-medium text-secondary transition-colors hover-fine:bg-hover hover-fine:text-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus pointer-coarse:min-h-11"
+          >
+            {title}
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-3">
-      <h2 id={id} className="text-title font-semibold text-primary">
-        {title}
+    <nav aria-label="Зміст політики" className="rounded-panel border border-separator bg-surface px-3 py-2 lg:sticky lg:top-[calc(var(--header-height)+1.5rem)] lg:col-start-2 lg:row-start-2 lg:max-h-[calc(100dvh-var(--header-height)-3rem)] lg:overflow-auto lg:py-4">
+      {wide ? (
+        <>
+          <p className="mb-1 px-3 text-heading font-semibold text-primary">Зміст</p>
+          {links}
+        </>
+      ) : <Disclosure summary="Зміст політики">{links}</Disclosure>}
+    </nav>
+  );
+}
+
+function Section({ id, children }: { id: keyof typeof HEADINGS; children: ReactNode }) {
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-3 border-t border-separator pt-6">
+      <h2 id={id} tabIndex={-1} className="scroll-mt-4 font-display text-title font-bold text-primary target:text-accent focus:outline-none">
+        {HEADINGS[id]}
       </h2>
       {children}
     </section>
@@ -37,51 +80,54 @@ function List({ items }: { items: readonly ReactNode[] }) {
  * Політика конфіденційності (посилання з підвалу, сторінки входу й екрана згоди Google). Текст описує те, що
  * справді робить код: таблиці auth (account, federated_identity, login_attempt, login_device), строк журналу входів
  * (LoginAttemptRetention, 90 днів), cookies сервісу входу, журнал листів (app.mail.retention, 30 днів), прив'язки
- * Telegram (і підписки «Моя група»), виклики Anthropic в importer і резервні копії (backup-db.sh: 14 днів на сервері,
- * позасерверна копія — за правилом сховища).
+ * Telegram (і підписки «Моя група»), виклики Anthropic в importer, строки сесії
+ * (AUTH_SESSION_IDLE і AUTH_SESSION_MAX у compose.prod.yml), записи localStorage і sessionStorage у web/src і
+ * резервні копії (backup-db.sh: 14 днів на сервері, позасерверна копія — за правилом сховища).
  * Змінилася обробка даних — змініть текст і PRIVACY_REVISION.
  */
 export default function PrivacyPage() {
   const telegram = useTelegramEnabled();
 
   return (
-    <div className="flex flex-col gap-8">
-      <PageHeader size="headline" title="Політика конфіденційності" meta={`Редакція від ${PRIVACY_REVISION}`} />
-
-      <div className="flex min-w-0 flex-col gap-10">
+    <div className="mx-auto grid w-full max-w-[68rem] grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem] lg:gap-x-12">
+      <div className="col-span-full">
+        <PageHeader size="headline" title="Політика конфіденційності" meta={`Редакція від ${PRIVACY_REVISION}`} />
+      </div>
+      <Contents />
+      <div className="flex min-w-0 flex-col gap-6">
         <Text>
           Тут просто написано, які дані збирає «Розклад ВТФК», навіщо, де вони лежать і скільки зберігаються. Розклад,
           заміни й дзвінки відкриті для всіх: щоб їх переглядати, вхід не потрібен і нічого про вас не зберігається.
         </Text>
 
-        <Section id="privacy-who" title="Хто веде сервіс">
+        <Section id="privacy-who">
           <Text>
             «Розклад ВТФК» — курсовий проєкт студента Вінницького технічного фахового коледжу. Він працює для розкладу
             коледжу, але не є офіційним сайтом коледжу: офіційні новини й документи —{' '}
             <a href="https://vtc.vn.ua" target="_blank" rel="noreferrer" className={LINK}>
               vtc.vn.ua
             </a>
-            . Облікові записи викладачів і диспетчерів створює та веде навчальна частина коледжу.
+            . Облікові записи викладачів і диспетчерів створює лише адміністратор сервісу.
           </Text>
         </Section>
 
-        <Section id="privacy-guests" title="Якщо ви просто дивитеся розклад">
+        <Section id="privacy-guests">
           <List
             items={[
               'Ми не просимо ні імені, ні пошти й не ставимо рекламних чи аналітичних лічильників. Сторінки не завантажують нічого зі сторонніх сайтів: шрифти й код лежать на нашому сервері.',
-              'Обрані групи, тему, вигляд розкладу (день чи тиждень) і підгрупу браузер запамʼятовує у себе (localStorage). На сервер ці налаштування не йдуть, а стерти їх можна, очистивши дані сайту в браузері.',
+              'Обрані й недавно відкриті групи, викладачів та аудиторії, тему, вигляд розкладу (день чи тиждень), підгрупу й розгорнуті курси браузер запамʼятовує у себе (localStorage). На сервер ці налаштування не йдуть, а стерти їх можна, очистивши дані сайту в браузері.',
               'Щоб розклад відкривався без інтернету, браузер зберігає останні переглянуті сторінки у своєму кеші.',
               'Вебсервер записує в технічний журнал час, адресу сторінки без параметрів і назву браузера, але не IP-адреси відвідувачів. Журнал потрібен, щоб розбиратися зі збоями; старі записи стираються, коли журнал досягає обмеження розміру.',
             ]}
           />
         </Section>
 
-        <Section id="privacy-accounts" title="Облікові записи викладачів і диспетчерів">
-          <Text>Обліковий запис створює диспетчер за запрошенням. У ньому зберігаються:</Text>
+        <Section id="privacy-accounts">
+          <Text>Обліковий запис створює лише адміністратор. У ньому зберігаються:</Text>
           <List
             items={[
               'імʼя, логін і адреса електронної пошти;',
-              'роль: викладач чи диспетчер;',
+              'ролі: викладач, диспетчер чи адміністратор;',
               'пароль — лише у вигляді хешу bcrypt, сам пароль ми не знаємо;',
               'час останнього входу та чи вимкнений обліковий запис.',
             ]}
@@ -95,12 +141,13 @@ export default function PrivacyPage() {
           </Text>
           <Text>
             Для роботи розкладу система також зберігає дані викладача, які веде навчальна частина: повне й коротке імʼя,
-            пошту для листів, пари й заміни, повідомлення про відсутність з причиною та побажання до розкладу. Коротке
-            імʼя викладача видно в публічному розкладі, як і на паперовому.
+            пошту для листів, пари й заміни, повідомлення про відсутність з причиною та побажання до розкладу. Імʼя
+            викладача видно в публічному розкладі: прізвище з ініціалами, як на паперовому, або повністю, якщо так
+            вирішив коледж.
           </Text>
         </Section>
 
-        <Section id="privacy-journal" title="Журнал входів">
+        <Section id="privacy-journal">
           <Text>
             Кожна спроба входу записується в журнал, щоб блокувати підбір паролів. У записі є час, спосіб входу,
             результат, ідентифікатор облікового запису (якщо його знайдено), IP-адреса і мережа, з якої прийшла спроба
@@ -118,25 +165,27 @@ export default function PrivacyPage() {
           </Text>
         </Section>
 
-        <Section id="privacy-cookies" title="Cookies і дані в браузері">
+        <Section id="privacy-cookies">
           <Text>Сайт ставить лише cookies, без яких не працює вхід. Рекламних і стежильних cookies немає.</Text>
           <List
             items={[
               <>
-                <code className="font-mono text-ui">__Secure-RZ_AUTH</code> — сесія входу. Діє до 8 годин без
-                активності й не довше 24 годин, потім треба увійти знову.
+                <code className="font-mono text-ui">__Secure-RZ_AUTH</code> — сесія входу. Діє до 1 години без
+                активності й не довше 10 годин, потім треба увійти знову.
               </>,
               <>
                 <code className="font-mono text-ui">__Secure-RZ_DEVICE</code> — позначка довіреного браузера після
                 входу паролем, щоб чужі невдалі спроби з тієї ж мережі не блокували вам вхід. Браузер надсилає її лише
                 на сторінку входу; діє 90 днів.
               </>,
-              'Ключі доступу після входу браузер тримає лише у вкладці (sessionStorage): закрили вкладку — вони зникли.',
+              'Ключі доступу після входу, а з ними імʼя й пошту, браузер тримає лише у вкладці (sessionStorage): закрили вкладку або вийшли — вони зникли. Так само зберігаються робоча дата й журнал останніх дій диспетчера.',
+              'Викладачеві браузер запамʼятовує останню причину відсутності (localStorage), щоб наступного разу вона вже була обрана. Для кожного викладача вона своя й лишається після виходу. На чужому компʼютері очистьте дані сайту в браузері.',
+              'Там само лежать дрібні налаштування: які розділи бічної панелі розгорнуто, а під час входу — тимчасові дані для його перевірки.',
             ]}
           />
         </Section>
 
-        <Section id="privacy-mail" title="Листи">
+        <Section id="privacy-mail">
           <Text>
             Викладачам і диспетчерам система надсилає службові листи: про заміни, відсутності й розпорядження. Види
             листів кожен вмикає й вимикає в налаштуваннях. Кожен лист цілком (адреса й імʼя отримувача, тема, текст)
@@ -145,7 +194,7 @@ export default function PrivacyPage() {
           </Text>
         </Section>
 
-        <Section id="privacy-telegram" title="Telegram-бот">
+        <Section id="privacy-telegram">
           {telegram ? (
             <>
               <Text>
@@ -174,11 +223,11 @@ export default function PrivacyPage() {
           )}
         </Section>
 
-        <Section id="privacy-ai" title="Розпізнавання документів (ШІ)">
+        <Section id="privacy-ai">
           <Text>
-            Диспетчер може завантажити фото чи скан розпорядження або навчального плану. Тоді зображення чи PDF
-            надсилається моделі Claude компанії Anthropic через її API, щоб прочитати таблицю. Те саме буває з
-            текстом робочої програми, якщо в ній немає таблиці.
+            Диспетчер може завантажити фото чи скан розпорядження або навчальний план: фото, PDF чи Excel. Тоді
+            зображення чи PDF, а з файлу Excel — текст його таблиць, надсилається моделі Claude компанії Anthropic
+            через її API, щоб прочитати дані. Те саме буває з текстом робочої програми, якщо в ній немає таблиці.
             {telegram
               ? ' Якщо бот не зрозумів повідомлення викладача про відсутність, текст цього повідомлення теж може піти моделі.'
               : null}{' '}
@@ -191,7 +240,7 @@ export default function PrivacyPage() {
           </Text>
         </Section>
 
-        <Section id="privacy-hosting" title="Де зберігаються дані">
+        <Section id="privacy-hosting">
           <Text>
             Сервер і база даних працюють у Microsoft Azure, у регіоні Sweden Central (Швеція, Європейський Союз). Сайт
             відкривається лише через HTTPS.
@@ -205,7 +254,7 @@ export default function PrivacyPage() {
           </Text>
         </Section>
 
-        <Section id="privacy-rights" title="Ваші права">
+        <Section id="privacy-rights">
           <Text>
             Ви можете дізнатися, які дані про вас є в системі, і попросити виправити їх. Пароль можна змінити самим у
             кабінеті, решту робить адміністратор. Звертайтеся в навчальну частину коледжу або просто відповідайте на
@@ -225,7 +274,7 @@ export default function PrivacyPage() {
           </Text>
         </Section>
 
-        <Section id="privacy-changes" title="Зміни політики">
+        <Section id="privacy-changes">
           <Text>
             Якщо обробка даних зміниться, ми оновимо цю сторінку й дату редакції вгорі. Що ще вміє система, читайте в
             розділі{' '}

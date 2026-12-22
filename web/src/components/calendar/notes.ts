@@ -9,6 +9,7 @@
  */
 import type { IsoDate, PeriodScope, StudyMode } from '@/api/types';
 import { parseIsoDate } from '@/lib/date';
+import { MONTHS_GENITIVE } from '@/lib/labels';
 
 /** Шаблон виду «група не на парах» (практика, НС); ним же складаємо примітку виду без шаблону. */
 export const T_SUSPEND = '{хто} – {назва} з {від}р. по {до} р.[, ауд. {ауд}]';
@@ -33,6 +34,12 @@ export const NOTE_PLACEHOLDERS: ReadonlyArray<{ token: string; meaning: string }
 export function orderDate(iso: IsoDate): string {
   const { year, month, day } = parseIsoDate(iso);
   return `${String(day).padStart(2, '0')}.${String(month).padStart(2, '0')}.${String(year % 100).padStart(2, '0')}`;
+}
+
+/** Чи є в тексті ця дата: «23.11», «23.11.26р.», «23 листопада» або край проміжку «23–27 листопада», «з 23 по 27 листопада». */
+export function mentionsDate(text: string, iso: IsoDate): boolean {
+  const { month, day } = parseIsoDate(iso);
+  return new RegExp(`(?<!\\d|\\d\\.)0?${day}(?:\\s*(?:[–-]|по|до)\\s*\\d{1,2})?(?:\\.0?${month}(?!\\d)|\\s+${MONTHS_GENITIVE[month - 1]})`, 'iu').test(text);
 }
 
 export interface NoteInput {

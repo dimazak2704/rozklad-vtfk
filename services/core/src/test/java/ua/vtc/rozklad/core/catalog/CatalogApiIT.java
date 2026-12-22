@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.core.catalog;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -191,6 +192,61 @@ class CatalogApiIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].shortName").value("СТП"));
         assertThat(catalog.hasCompetence(garbolinska, stp)).isTrue();
+    }
+
+    /** What the pages promise: «Група або куратор», «4ki1» знайде 4КІ1, «Прізвище або псевдонім». */
+    @Test
+    void adminListsFindGroupsByCuratorAndLatinCodeAndTeachersByAliasAndFullName() throws Exception {
+        create("/api/admin/specialties", "{\"letters\":\"КІ\",\"name\":\"Комп’ютерна інженерія\",\"code\":\"123\"}");
+        create("/api/admin/specialties", "{\"letters\":\"ВЕ\",\"name\":\"Відновлювана енергетика\",\"code\":\"141\"}");
+        UUID zorina = id(create("/api/admin/teachers",
+                "{\"lastName\":\"Зоріна\",\"firstName\":\"Юлія\",\"middleName\":\"Василівна\"}").andReturn());
+        UUID krentsin = id(create("/api/admin/teachers",
+                "{\"lastName\":\"Кренцін\",\"firstName\":\"Михайло\",\"middleName\":\"Дмитрович\"}").andReturn());
+        create("/api/admin/teachers", "{\"lastName\":\"Михайлова\",\"shortName\":\"Михайлова О.\"}");
+        create("/api/admin/groups", "{\"code\":\"4КІ1\"}");
+        create("/api/admin/groups", "{\"code\":\"4КІ2\"}");
+        create("/api/admin/groups", "{\"code\":\"1ВЕ\",\"curatorTeacherId\":\"%s\"}".formatted(zorina));
+        create("/api/admin/teachers/" + krentsin + "/aliases", "{\"alias\":\"QA3 Псевдо\"}");
+        create("/api/admin/teachers/" + krentsin + "/aliases", "{\"alias\":\"Псевдо-друге\"}");
+
+        found("/api/admin/groups", "Зоріна", "code", "1ВЕ");
+        found("/api/admin/groups", "юлія зоріна", "code", "1ВЕ");
+        found("/api/admin/groups", "4ki1", "code", "4КІ1");
+        found("/api/admin/groups", "4ki", "code", "4КІ1", "4КІ2");
+        found("/api/admin/groups", "4кі", "code", "4КІ1", "4КІ2");
+        found("/api/admin/groups", "Кренцін", "code");
+        // a page of one: the count is of the groups found, and the other filters still apply
+        mvc.perform(get("/api/admin/groups").param("q", "4ki").param("size", "1").param("sort", "code,desc")
+                        .with(TestJwts.admin()))
+                .andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].code").value("4КІ2"));
+        mvc.perform(get("/api/admin/groups").param("q", "Зоріна").param("course", "4").with(TestJwts.admin()))
+                .andExpect(jsonPath("$.total").value(0));
+
+        // two aliases of one teacher match: one row, counted once
+        found("/api/admin/teachers", "псевдо", "lastName", "Кренцін");
+        found("/api/admin/teachers", "QA3", "lastName", "Кренцін");
+        found("/api/admin/teachers", "QA3 Псевдо", "lastName", "Кренцін");
+        found("/api/admin/teachers", "Кренцін Михайло", "lastName", "Кренцін");
+        found("/api/admin/teachers", "михайло  кренцін", "lastName", "Кренцін");
+        found("/api/admin/teachers", "Кренцін Михайло Дмитрович", "lastName", "Кренцін");
+        found("/api/admin/teachers", "Кренцін М. Д.", "lastName", "Кренцін");
+        found("/api/admin/teachers", "Михайло", "lastName", "Кренцін", "Михайлова");
+        found("/api/admin/teachers", "Кренцін Юлія", "lastName");
+        // wildcards stay plain text
+        for (String wildcard : new String[] {"%", "_", "К%н", "Кренц_н", "\\"}) {
+            found("/api/admin/teachers", wildcard, "lastName");
+            found("/api/admin/groups", wildcard, "code");
+        }
+    }
+
+    private void found(String path, String q, String field, String... expected) throws Exception {
+        mvc.perform(get(path).param("q", q).with(TestJwts.admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(expected.length))
+                .andExpect(jsonPath("$.items[*]." + field, containsInAnyOrder(expected)));
     }
 
     @Test

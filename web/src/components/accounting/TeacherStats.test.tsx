@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { apiPath } from '@/mocks/kit';
@@ -34,7 +34,7 @@ describe('облік годин: заміни викладачів', () => {
     renderWithProviders(<TeacherStats month="2026-11" currentMonth="2026-11" onMonthChange={() => undefined} />);
     const link = await within(await screen.findByRole('table')).findByRole('link', { name: `Стахова О.${NB}А.` });
     expect(link).toHaveAttribute('href', '/t/t-stats');
-    fireEvent.focus(link);
+    act(() => link.focus());
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Розклад викладача');
   });
 

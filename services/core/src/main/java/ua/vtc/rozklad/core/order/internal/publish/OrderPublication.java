@@ -4,8 +4,10 @@ import java.time.Clock;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +27,7 @@ import ua.vtc.rozklad.core.order.OrderDocument;
 import ua.vtc.rozklad.core.order.OrderDocumentRepository;
 import ua.vtc.rozklad.core.order.OrderRevision;
 import ua.vtc.rozklad.core.order.OrderRevisionRepository;
+import ua.vtc.rozklad.core.order.internal.draft.ChangeRow;
 import ua.vtc.rozklad.core.order.internal.draft.ChangeRows;
 import ua.vtc.rozklad.core.order.internal.draft.OrderDrafts;
 import ua.vtc.rozklad.core.order.internal.draft.OrderRowComposer;
@@ -119,7 +122,8 @@ public class OrderPublication {
         if (order.getKind() == OrderKind.CORRECTION) {
             return publishCorrection(order, confirmed, semesterId, actor);
         }
-        if (!OrderDrafts.sameRows(order, OrderRowComposer.compose(rows.of(confirmed)))) {
+        OrderRowComposer.Rows composed = OrderRowComposer.compose(rows.of(confirmed));
+        if (!OrderDrafts.sameRows(order, composed)) {
             throw new ConflictException(STALE_DRAFT);
         }
         if (order.getKind() == OrderKind.AMENDMENT && confirmed.isEmpty()) {
@@ -137,7 +141,7 @@ public class OrderPublication {
         orders.flush();
 
         OrderPayload payload = OrderViews.toPayload(order, semesterName(semesterId), affectedGroups(applied.groupIds()),
-                affectedTeachers(applied.teacherIds()));
+                affectedTeachers(applied.teacherIds()), composed.lessonTeachers());
         return announce(order, payload, applied);
     }
 
@@ -151,7 +155,9 @@ public class OrderPublication {
         OrderDocument order = orders.findWithItemsById(draft.getParentId())
                 .orElseThrow(() -> NotFoundException.of("Розпорядження", draft.getParentId()));
         List<Change> behind = drafts.correctionChanges(order, confirmed);
-        if (!OrderDrafts.sameRows(draft, OrderRowComposer.compose(rows.of(behind)))) {
+        List<ChangeRow> behindRows = rows.of(behind);
+        OrderRowComposer.Rows composed = OrderRowComposer.compose(behindRows);
+        if (!OrderDrafts.sameRows(draft, composed)) {
             throw new ConflictException(STALE_DRAFT);
         }
         OrderCorrections.Difference difference = OrderCorrections.between(order, draft);
@@ -175,8 +181,19 @@ public class OrderPublication {
             teacherIds.addAll(teachersOf(change));
         });
         OrderPayload payload = OrderViews.toCorrectedPayload(order, semesterName(semesterId),
-                affectedGroups(groupIds), affectedTeachers(teacherIds), difference);
+                affectedGroups(groupIds), affectedTeachers(teacherIds), difference, composed.lessonTeachers(),
+                lessonTeachersBefore(behindRows, confirmed));
         return announce(order, payload, applied);
+    }
+
+    /**
+     * Teachers of the room-change rows of the version a correction replaces, from the changes it had applied. A row
+     * stored without its change (none of ours is) has no entry: its teacher is not found by name, as before.
+     */
+    private static Map<UUID, String> lessonTeachersBefore(List<ChangeRow> behind, List<Change> confirmed) {
+        Set<UUID> added = confirmed.stream().map(Change::getId).collect(Collectors.toSet());
+        return OrderRowComposer.compose(behind.stream().filter(row -> !added.contains(row.changeId())).toList())
+                .lessonTeachers();
     }
 
     /** Teachers whose lesson a change touches: the scheduled one and the assigned ones. */
@@ -199,7 +216,7 @@ public class OrderPublication {
         OrderDto dto = OrderViews.toDto(order);
         sse.broadcast(SseEventTypes.ORDER_PUBLISHED, new OrderDto.Summary(order.getId(), order.getNumber(),
                 order.getDate(), order.getKind(), order.getStatus(), order.getItems().size(), order.getPublishedAt(),
-                false));
+                false, order.getCorrectedAt()));
         if (!applied.changeIds().isEmpty()) {
             ScheduleChanged scheduleChanged = new ScheduleChanged(EventEnvelope.create(clock),
                     applied.dates().stream().sorted().toList(), List.copyOf(applied.groupIds()),

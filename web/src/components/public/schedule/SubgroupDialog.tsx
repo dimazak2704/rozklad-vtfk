@@ -42,7 +42,7 @@ export function SubgroupDialog({ open, onOpenChange, groupLabel, subgroups, valu
                   }}
                   className={cn(
                     'flex min-h-11 w-full items-center justify-between gap-3 rounded-control px-3 text-start text-body text-primary',
-                    'transition-[background-color] duration-150 hover:bg-hover',
+                    'transition-[background-color] duration-150 hover:bg-hover active:bg-active',
                     'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus',
                     selected && 'font-semibold',
                   )}

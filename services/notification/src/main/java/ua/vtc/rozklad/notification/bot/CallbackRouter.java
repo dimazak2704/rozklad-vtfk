@@ -83,13 +83,19 @@ public class CallbackRouter {
         }
     }
 
+    /** {@code sub:<id>:<yyyyMMdd>} — follow the group of a day card; the card is drawn again without the button. */
     private void subscribe(CallbackAction action) {
         if (!action.chat().isPrivate()) {
             replies.alert(action.callbackId(), "Групу можна обрати лише в особистому чаті з ботом.");
             return;
         }
-        UUID groupId = UUID.fromString(action.data().substring("sub:".length()));
-        myGroup.subscribeFromCard(action.callbackId(), action.chat().id(), groupId);
+        String[] parts = action.data().split(":");
+        UUID groupId = UUID.fromString(parts[1]);
+        // у кнопках, надісланих до цієї версії, дати ще немає: групу збережемо, а картку лишимо як є
+        if (myGroup.subscribeFromCard(action.callbackId(), action.chat().id(), groupId) && parts.length > 2) {
+            views.showDay(action.chat().id(), action.messageId(), OwnerType.GROUP, groupId,
+                    CallbackData.parseDate(parts[2]), true);
+        }
     }
 
     /** {@code d:<g|t|r>:<id>:<yyyyMMdd>} — another day in the same card. */

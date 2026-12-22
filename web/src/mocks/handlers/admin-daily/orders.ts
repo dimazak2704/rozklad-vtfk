@@ -220,7 +220,7 @@ function rowsOf(change: ChangeRecord): { items: OrderItemDto[]; roomChanges: Ord
             key: change.id,
             groupCode: change.group.code,
             changeId: change.id,
-            pairLabel: String(change.pairFrom),
+            pairLabel: pairLabelOf(change.pairFrom, change.pairTo),
             rowType: 'ADDITIONAL',
             toDiscipline: change.new.discipline?.shortName ?? null,
             toTeacher: teacherText(change.new.teacher),
@@ -340,6 +340,11 @@ export function buildDraft(world: World, date: IsoDate, settings: SettingsDto, n
   const confirmed = changesOn(world, date).filter((c) => c.status === 'CONFIRMED');
   if (main && !main.imported) return buildCorrection(world, main, published, confirmed, settings, now);
   const id = mockId('order-draft', `${date}#${published.length}`);
+  if (main && confirmed.length === 0) {
+    // після паперового нового нічого: порожнього доповнення core не тримає, показує останній опублікований документ
+    world.orders.delete(id);
+    return published.at(-1) ?? main;
+  }
   const existing = world.orders.get(id);
   const { items, roomChanges } = itemsFromChanges(confirmed);
   const draft: OrderRecord = {
@@ -448,6 +453,7 @@ export function toSummary(order: OrderRecord): OrderSummaryDto {
     itemCount: order.items.length + order.roomChanges.length,
     publishedAt: order.publishedAt,
     imported: order.imported,
+    correctedAt: order.correctedAt,
   };
 }
 

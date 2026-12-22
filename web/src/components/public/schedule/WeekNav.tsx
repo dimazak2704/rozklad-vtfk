@@ -28,13 +28,19 @@ import {
 } from '@/lib/date';
 import { SCHEDULE_HISTORY_HINT } from '../history';
 import { DAY_PICKER_CLASSES } from './day-picker-classes';
-import { studyWeek } from './schedule-params';
+import { homeWeekLabel, isThisWeek, studyWeek } from './schedule-params';
 
 interface WeekNavProps {
   /** Будь-який день тижня на екрані. */
   value: IsoDate;
   onChange: (date: IsoDate) => void;
   today: IsoDate;
+  /**
+   * Куди ведуть T і посилання повернення: найближчий навчальний день сторінки (`ScheduleParams.homeDate`; після
+   * останнього дзвінка — уже наступний). Без нього — сьогодні, вихідні → понеділок. «Цей» і «наступний» тиждень —
+   * завжди за календарем: увечері в пʼятницю `home` уже на наступному.
+   */
+  home?: IsoDate;
   /** ←/→ — попередній/наступний тиждень, T — цей тиждень. Лише на одному перемикачі на екрані. */
   hotkeys?: boolean;
   /**
@@ -53,10 +59,14 @@ interface WeekNavProps {
   className?: string;
 }
 
-/** «9–13 лист.», «30 жовт.–3 лист.»: найкоротший запис тижня, який ще читається без зусиль. */
+/**
+ * «9–13 лист.», а на межі місяців «30.11–4.12»: з двома назвами місяців дати не вміщаються на телефоні поруч із
+ * «День / Тиждень», і перемикач стрибав у другий рядок.
+ */
 function shortRange(from: IsoDate, to: IsoDate): string {
-  if (parseIsoDate(from).month === parseIsoDate(to).month) return `${parseIsoDate(from).day}–${formatDayMonthShort(to)}`;
-  return `${formatDayMonthShort(from)}–${formatDayMonthShort(to)}`;
+  const [a, b] = [parseIsoDate(from), parseIsoDate(to)];
+  if (a.month === b.month) return `${a.day}–${formatDayMonthShort(to)}`;
+  return [a, b].map(({ day, month }) => `${day}.${String(month).padStart(2, '0')}`).join('–');
 }
 
 /**
@@ -64,11 +74,15 @@ function shortRange(from: IsoDate, to: IsoDate): string {
  * З межею (`minDate`) «‹» на першому відкритому тижні тьмяніє, але лишається у фокусі з підказкою, а натискання
  * пояснює, чому далі не можна (на дотику підказок немає).
  */
-export function WeekNav({ value, onChange, today, hotkeys = false, returnLink = 'below', compact = false, minDate = null, className }: WeekNavProps) {
+export function WeekNav({ value, onChange, today, home: homeDate, hotkeys = false, returnLink = 'below', compact = false, minDate = null, className }: WeekNavProps) {
   const [open, setOpen] = useState(false);
   const week = studyWeek(value);
-  const home = nearestStudyDay(today);
-  const isCurrent = studyWeek(home).from === week.from;
+  const home = homeDate ?? nearestStudyDay(today);
+  const atHome = studyWeek(home).from === week.from;
+  const thisWeek = studyWeek(today);
+  const nextWeek = addDays(thisWeek.from, 7);
+  // день тижня, на якому відкривається «Цей тиждень»: у вихідні — його пʼятниця
+  const thisWeekDay = isThisWeek(today, studyWeek(home)) ? home : compareIsoDates(today, thisWeek.to) > 0 ? thisWeek.to : today;
   const firstWeek = minDate ? startOfWeek(minDate) : null;
   const atFirstWeek = firstWeek !== null && compareIsoDates(week.from, firstWeek) <= 0;
   const previousWeek = () => {
@@ -79,11 +93,11 @@ export function WeekNav({ value, onChange, today, hotkeys = false, returnLink = 
   useHotkeys([
     { keys: 'arrowleft', handler: previousWeek, description: 'Попередній тиждень', group: 'Розклад', enabled: hotkeys },
     { keys: 'arrowright', handler: () => onChange(addDays(value, 7)), description: 'Наступний тиждень', group: 'Розклад', enabled: hotkeys },
-    { keys: 't', handler: () => onChange(home), description: 'Цей тиждень', group: 'Розклад', enabled: hotkeys },
+    { keys: 't', handler: () => onChange(home), description: homeWeekLabel(today, home, 'Цей тиждень'), group: 'Розклад', enabled: hotkeys },
   ]);
 
   return (
-    <div className={cn('relative inline-flex min-w-0 items-center gap-1', className)} role="group" aria-label="Вибір тижня">
+    <div className={cn('relative inline-flex min-w-0 items-center', compact ? 'gap-0.5' : 'gap-1', className)} role="group" aria-label="Вибір тижня">
       <IconButton
         label={atFirstWeek ? 'Попередній тиждень — лише для персоналу коледжу' : 'Попередній тиждень'}
         shortcut={hotkeys && !atFirstWeek ? 'arrowleft' : undefined}
@@ -99,8 +113,10 @@ export function WeekNav({ value, onChange, today, hotkeys = false, returnLink = 
             <Button
               variant="ghost"
               // назва починається з видимих дат (WCAG 2.5.3): голосом кнопку кличуть тим, що на ній написано
-              aria-label={`${compact ? shortRange(week.from, week.to) : formatDateRange(week.from, week.to)}${isCurrent ? ', цей тиждень' : ''}. Обрати тиждень`}
-              className={cn('min-w-0 text-primary', compact ? 'px-1.5' : 'px-2.5')}
+              aria-label={`${compact ? shortRange(week.from, week.to) : formatDateRange(week.from, week.to)}${isThisWeek(today, week) ? ', цей тиждень' : ''}. Обрати тиждень`}
+              // ширина найдовшого тижня («30 листопада – 4 грудня», на телефоні «16–20 серп.»): стрілки не
+              // розʼїжджаються під курсором чи пальцем, поки гортають
+              className={cn('text-primary', compact ? 'min-w-24 px-1' : 'min-w-0 px-2.5 sm:min-w-51')}
               // код календаря — окремою частиною: починаємо вантажити, щойно кнопку збираються натиснути
               onPointerEnter={preloadDayPicker}
               onPointerDown={preloadDayPicker}
@@ -144,7 +160,7 @@ export function WeekNav({ value, onChange, today, hotkeys = false, returnLink = 
               size="sm"
               variant="ghost"
               onClick={() => {
-                onChange(home);
+                onChange(thisWeekDay);
                 setOpen(false);
               }}
             >
@@ -154,7 +170,7 @@ export function WeekNav({ value, onChange, today, hotkeys = false, returnLink = 
               size="sm"
               variant="ghost"
               onClick={() => {
-                onChange(addDays(studyWeek(home).from, 7));
+                onChange(studyWeek(home).from === nextWeek ? home : nextWeek);
                 setOpen(false);
               }}
             >
@@ -169,16 +185,16 @@ export function WeekNav({ value, onChange, today, hotkeys = false, returnLink = 
         icon={<ChevronRight aria-hidden="true" className="size-4 rtl:rotate-180" />}
         onClick={() => onChange(addDays(value, 7))}
       />
-      {!isCurrent && returnLink === 'below' ? (
+      {!atHome && returnLink === 'below' ? (
         // на компʼютері керування вирівняні праворуч: посилання поза потоком, під датами, і перемикач не зсувається;
         // вужче керування вирівняні ліворуч — посилання просто стоїть у кінці рядка
         <Button
           variant="link"
           size="sm"
           onClick={() => onChange(home)}
-          className="ms-2 hidden whitespace-nowrap sm:inline-flex lg:absolute lg:top-full lg:left-1/2 lg:ms-0 lg:mt-0.5 lg:-translate-x-1/2"
+          className="ms-2 hidden whitespace-nowrap pointer-coarse:min-h-11 sm:inline-flex lg:absolute lg:top-full lg:left-1/2 lg:ms-0 lg:mt-0.5 lg:-translate-x-1/2"
         >
-          До цього тижня
+          {homeWeekLabel(today, home)}
         </Button>
       ) : null}
     </div>

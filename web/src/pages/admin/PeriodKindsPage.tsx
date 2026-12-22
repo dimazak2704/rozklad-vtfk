@@ -7,7 +7,7 @@ import { KindSwatch } from '@/components/calendar/KindSwatch';
 import { EFFECT_LABEL, sortKinds } from '@/components/calendar/labels';
 import { PeriodKindFormDialog } from '@/components/calendar/PeriodKindForm';
 import { DeleteDialog } from '@/components/catalog/DeleteDialog';
-import { Button, DataTable, EmptyState, PageHeader, Panel, RowActions, Tooltip, notify, type DataTableColumn } from '@/components/ui';
+import { Button, DataTable, EmptyState, PageHeader, Panel, RowActions, RowOpen, Tooltip, notify, type DataTableColumn } from '@/components/ui';
 import { useHotkeys } from '@/hooks/useHotkeys';
 import { countLabel } from '@/lib/labels';
 import { track } from '@/lib/undo/actions';
@@ -69,10 +69,11 @@ export default function PeriodKindsPage() {
       {
         id: 'name',
         header: 'Назва',
+        // назва — основна дія рядка: Tab доходить до неї, Enter відкриває вид (клік по рядку — теж)
         cell: (kind) => (
           <span className="flex flex-col gap-0.5">
             <span>
-              {kind.name}
+              <RowOpen>{kind.name}</RowOpen>
               {kind.active ? null : <span className="text-caption text-muted"> · вимкнено</span>}
             </span>
             {kind.aliases.length > 0 ? <span className="text-caption text-secondary">Також: {kind.aliases.join(', ')}</span> : null}

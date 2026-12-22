@@ -27,6 +27,18 @@ public interface IdentityProvider {
 
     Optional<Account> findUser(UUID userId);
 
+    /**
+     * The account after a change {@code auth} may have made without telling so (a timeout after its commit): empty when
+     * {@code auth} cannot be asked either.
+     */
+    default Optional<Account> findUserIfReachable(UUID userId) {
+        try {
+            return findUser(userId);
+        } catch (IdentityProviderException unavailable) {
+            return Optional.empty();
+        }
+    }
+
     /** Exact (case-insensitive) username match; usernames are stored in lower case. */
     Optional<Account> findUserByUsername(String username);
 
@@ -123,6 +135,13 @@ public interface IdentityProvider {
         public boolean isEmpty() {
             return email == null && roles == null && displayName == null;
         }
+
+        /** Whether {@code account} has everything this changes. */
+        boolean madeIn(Account account) {
+            return (email == null || email.equalsIgnoreCase(account.email()))
+                    && (roles == null || roles.equals(account.roles()))
+                    && (displayName == null || displayName.equals(account.displayName()));
+        }
     }
 
     /**
@@ -142,6 +161,18 @@ public interface IdentityProvider {
 
         public boolean revoked() {
             return REVOKED.equals(disabledReason);
+        }
+
+        Account withRevocation() {
+            return new Account(id, username, email, displayName, roles, false, REVOKED, hasPassword, googleLinked, demo,
+                    lastLoginAt);
+        }
+
+        Account with(AccountChanges changes) {
+            return new Account(id, username, changes.email() != null ? changes.email() : email,
+                    changes.displayName() != null ? changes.displayName() : displayName,
+                    changes.roles() != null ? changes.roles() : roles, enabled, disabledReason, hasPassword,
+                    googleLinked, demo, lastLoginAt);
         }
 
         /** The username, else the e-mail: what the admin sees and types. */

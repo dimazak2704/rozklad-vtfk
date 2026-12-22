@@ -4,7 +4,9 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.annotation.Transactional;
@@ -13,6 +15,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import ua.vtc.rozklad.contracts.SubstitutionRequestMode;
 import ua.vtc.rozklad.notification.config.MailChannelProperties;
 import ua.vtc.rozklad.notification.config.MailSafetyGuard;
 import ua.vtc.rozklad.notification.email.EmailKind;
@@ -21,9 +24,14 @@ import ua.vtc.rozklad.notification.email.EmailMessageRepository;
 import ua.vtc.rozklad.notification.email.EmailMessageStatus;
 import ua.vtc.rozklad.notification.email.MailAddresses;
 import ua.vtc.rozklad.notification.email.MailChannel;
+import ua.vtc.rozklad.notification.email.MailReach;
+import ua.vtc.rozklad.notification.email.MailReach.Obstacle;
 import ua.vtc.rozklad.notification.shared.PageResponse;
 
-/** The e-mail channel for the dispatcher (ADMIN): server status and the letter log with masked addresses. */
+/**
+ * The e-mail channel for the office (ADMIN, DISPATCHER): server status, the letter log with masked addresses and
+ * whether letters reach a teacher.
+ */
 @RestController
 @RequestMapping("/api/notify/email")
 @Validated
@@ -32,10 +40,12 @@ public class EmailAdminController {
 
     private final MailChannel channel;
     private final EmailMessageRepository messages;
+    private final MailReach reach;
 
-    public EmailAdminController(MailChannel channel, EmailMessageRepository messages) {
+    public EmailAdminController(MailChannel channel, EmailMessageRepository messages, MailReach reach) {
         this.channel = channel;
         this.messages = messages;
+        this.reach = reach;
     }
 
     @GetMapping("/status")
@@ -66,6 +76,28 @@ public class EmailAdminController {
                                                      @RequestParam(defaultValue = "0") @Min(0) int page,
                                                      @RequestParam(defaultValue = "20") @Min(1) @Max(200) int size) {
         return PageResponse.of(messages.search(status, kind, PageRequest.of(page, size)), EmailDeliveryDto::of);
+    }
+
+    @GetMapping("/reach")
+    @Operation(summary = "Чи дійде до викладачів лист про заміну (NOTIFY) чи прохання підтвердити її (CONFIRM)")
+    public List<ReachDto> reach(@RequestParam @Size(min = 1, max = 20) List<UUID> teacherId,
+                                @RequestParam(defaultValue = "NOTIFY") SubstitutionRequestMode mode) {
+        EmailKind kind = mode == SubstitutionRequestMode.CONFIRM ? EmailKind.SUBSTITUTION_REQUEST
+                : EmailKind.SUBSTITUTION_NOTICE;
+        return teacherId.stream().distinct().map(teacher -> reach(teacher, kind)).toList();
+    }
+
+    private ReachDto reach(UUID teacher, EmailKind kind) {
+        Obstacle obstacle = reach.teacher(teacher).obstacle(kind).orElse(null);
+        if (!channel.enabled() && obstacle != Obstacle.NO_ACCOUNT) {
+            // without an account the change is not in the cabinet either: that matters more than the silent server
+            obstacle = Obstacle.MAIL_OFF;
+        }
+        return new ReachDto(teacher, obstacle == null, obstacle);
+    }
+
+    /** {@code obstacle}: why no letter reaches the teacher, null when one does. */
+    public record ReachDto(UUID teacherId, boolean reached, Obstacle obstacle) {
     }
 
     /** {@code mode}: OFF, DEV_CATCHER (Mailpit) or SMTP; {@code tls}: STARTTLS, SSL or NONE. */

@@ -49,8 +49,13 @@ export function Select<V extends string = string>({
   const a11y = useFieldControl({ ...rest, disabled });
   return (
     <RadixSelect.Root
-      value={value ?? undefined}
-      onValueChange={(next) => onValueChange(next as V)}
+      // завжди керований: `undefined` перемикав би Radix у некерований режим (попередження React), і після
+      // скидання значення в null лишався б показаним старий вибір. Порожній рядок — «нічого не вибрано»
+      value={value ?? ''}
+      // '' приходить лише від скидання форми чи автозаповнення без значення — це не вибір користувача
+      onValueChange={(next) => {
+        if (next !== '') onValueChange(next as V);
+      }}
       disabled={a11y.disabled}
       name={name}
       required={a11y.required}

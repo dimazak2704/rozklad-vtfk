@@ -6,6 +6,7 @@ import { FormAlert } from '@/components/catalog/FormParts';
 import { Button, Field, NumberInput, notify } from '@/components/ui';
 import { OPTIONS_LOCATION } from './decisions';
 import { GroupCodesPicker } from './GroupCodesPicker';
+import { useUnsavedPart } from './unsaved';
 
 const FIELDS: readonly string[] = ['options.groupCodes', 'options.hoursPerWeek'];
 
@@ -25,6 +26,7 @@ export function LoadOptionsPanel({ job }: { job: ImportJob }) {
   const issues = job.report.filter((row) => row.severity === 'ERROR' && row.location === OPTIONS_LOCATION);
   const dirty =
     groupCodes.join('|') !== (job.options?.groupCodes ?? []).join('|') || hoursPerWeek !== (job.options?.hoursPerWeek ?? null);
+  useUnsavedPart('draft', dirty && editable);
 
   const submit = async () => {
     if (job.version === undefined) return;
@@ -50,9 +52,10 @@ export function LoadOptionsPanel({ job }: { job: ImportJob }) {
   return (
     <section data-save-region aria-label="Параметри застосування" className="flex flex-col gap-3 rounded-panel border border-default bg-surface p-4">
       <div className="flex flex-col gap-0.5">
-        <h3 className="text-heading font-semibold text-primary">Параметри застосування</h3>
+        <h3 className="text-heading font-bold text-primary">Параметри застосування</h3>
         <p className="text-caption text-secondary">
-          Кому додати години{program ? ' і скільки годин на тиждень' : ''}. Зміни перерахують звіт без повторного завантаження.
+          Кому додати години{program ? ' і скільки годин на тиждень' : ''}.
+          {editable ? ' Зміни перерахують звіт без повторного завантаження.' : ''}
         </p>
       </div>
       {issues.length > 0 ? (

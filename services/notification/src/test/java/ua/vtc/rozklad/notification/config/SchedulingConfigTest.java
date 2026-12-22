@@ -5,9 +5,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.concurrent.SimpleAsyncTaskScheduler;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.scheduling.support.CronTrigger;
@@ -64,5 +71,32 @@ class SchedulingConfigTest {
         config.standTimeThreadPoolScheduler(stand).customize(pool);
 
         assertThat(pool.getClock()).isSameAs(stand);
+    }
+
+    /**
+     * The confirmation deadlines start a minute after the service. A stand that shows last month must not turn that
+     * minute into weeks: the delay is counted and waited for by the same clock.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aJobWithAnInitialDelayStartsOnTimeOnAStandThatShowsThePast(boolean virtualThreads) {
+        Clock real = Clock.system(InfrastructureConfig.KYIV);
+        String lastMonth = LocalDateTime.now(real).minusDays(33).withNano(0).toString();
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(TaskSchedulingAutoConfiguration.class))
+                .withPropertyValues("spring.threads.virtual.enabled=" + virtualThreads)
+                .withBean(Clock.class, () -> StandClock.create(real, lastMonth, null, false))
+                .withUserConfiguration(SchedulingConfig.class, MinuteJob.class)
+                .run(context -> assertThat(context.getBean(MinuteJob.class).ran.await(5, TimeUnit.SECONDS)).isTrue());
+    }
+
+    static class MinuteJob {
+
+        final CountDownLatch ran = new CountDownLatch(2);
+
+        @Scheduled(fixedDelayString = "PT0.05S", initialDelayString = "PT0.05S")
+        void run() {
+            ran.countDown();
+        }
     }
 }

@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -63,7 +62,8 @@ class OwnPasswordServiceTest {
         PasswordPolicy policy = new PasswordPolicy(properties);
         service = new OwnPasswordService(accounts, policy, encoder, attempts, properties, sessions,
                 Clock.fixed(NOW, ZoneOffset.UTC));
-        when(attempts.stats(any(), any(), isNull(), eq(NOW), any())).thenReturn(CLEAN);
+        when(attempts.stats(any(), eq(NOW), any())).thenReturn(CLEAN);
+        when(attempts.ownPasswordStats(eq(ID), any(), eq(NOW), any())).thenReturn(CLEAN);
     }
 
     @Test
@@ -165,7 +165,7 @@ class OwnPasswordServiceTest {
                 sessions, Clock.fixed(NOW, ZoneOffset.UTC));
         givenAccount(teacher(encoder.encode(CURRENT), false, true));
         int max = properties.lockout().maxFailures();
-        when(attempts.stats(any(), any(), isNull(), eq(NOW), any()))
+        when(attempts.stats(any(), eq(NOW), any()))
                 .thenReturn(new LockoutPolicy.Stats(max, NOW.minusSeconds(5), max, 0, false));
 
         assertRefused(() -> service.change(ID, CURRENT, NEW, ADDRESS, null), Problem.TOO_MANY_ATTEMPTS);
@@ -178,19 +178,37 @@ class OwnPasswordServiceTest {
     void theGlobalGateRefusesWhenAnotherCheckJustPassed() {
         givenAccount(teacher(encoder.encode(CURRENT), false, true));
         int slowdown = properties.lockout().slowdownFailures();
-        when(attempts.stats(any(), any(), isNull(), eq(NOW), any()))
+        when(attempts.stats(any(), eq(NOW), any()))
                 .thenReturn(new LockoutPolicy.Stats(0, null, slowdown, 0, false));
-        when(attempts.passGate(eq(identifier), eq(NOW), any())).thenReturn(false);
+        when(attempts.passGate(eq(LoginAttempts.gateKey(identifier, ID)), eq(NOW), any())).thenReturn(false);
 
         assertRefused(() -> service.change(ID, CURRENT, NEW, ADDRESS, null), Problem.TOO_MANY_ATTEMPTS);
         verify(attempts).record(LoginAttempts.Method.PASSWORD_CHANGE, identifier, ID, ADDRESS,
                 LoginAttempts.Outcome.THROTTLED, NOW);
     }
 
+    /** The browser signed in as the account answers for the account's own checks; a token alone for everybody's. */
+    @Test
+    void theSignInPagesFailuresCountOnlyWithoutTheAccountsOwnSession() {
+        givenAccount(teacher(encoder.encode(CURRENT), false, true));
+        int max = properties.lockout().maxFailures();
+        when(attempts.stats(any(), eq(NOW), any()))
+                .thenReturn(new LockoutPolicy.Stats(max, NOW.minusSeconds(5), max, 0, false));
+        when(sessions.findByPrincipalName(ID.toString())).thenReturn(Map.of("mine", new MapSession("mine")));
+
+        assertRefused(() -> service.change(ID, CURRENT, NEW, ADDRESS, null), Problem.TOO_MANY_ATTEMPTS);
+        assertRefused(() -> service.change(ID, CURRENT, NEW, ADDRESS, "somebody-elses"), Problem.TOO_MANY_ATTEMPTS);
+        assertThat(service.change(ID, CURRENT, NEW, ADDRESS, "mine")).isZero();
+
+        when(attempts.ownPasswordStats(eq(ID), any(), eq(NOW), any()))
+                .thenReturn(new LockoutPolicy.Stats(max, NOW.minusSeconds(5), max, 0, false));
+        assertRefused(() -> service.change(ID, CURRENT, NEW, ADDRESS, "mine"), Problem.TOO_MANY_ATTEMPTS);
+    }
+
     @Test
     void otherPeoplesFailuresOnTheSameNetworkDoNotBlockTheChange() {
         givenAccount(teacher(encoder.encode(CURRENT), false, true));
-        when(attempts.stats(any(), any(), isNull(), eq(NOW), any()))
+        when(attempts.stats(any(), eq(NOW), any()))
                 .thenReturn(new LockoutPolicy.Stats(0, null, 0, 500, false));
         when(sessions.findByPrincipalName(ID.toString())).thenReturn(Map.of());
 
@@ -292,7 +310,7 @@ class OwnPasswordServiceTest {
                 .isEqualTo("missing-symbol");
 
         int max = properties.lockout().maxFailures();
-        when(attempts.stats(any(), any(), isNull(), eq(NOW), any()))
+        when(attempts.stats(any(), eq(NOW), any()))
                 .thenReturn(new LockoutPolicy.Stats(max, NOW.minusSeconds(5), max, 0, false));
         assertRefused(() -> service.setInitial(ID, NEW, ADDRESS, mark(ID, ID, NOW), null), Problem.TOO_MANY_ATTEMPTS);
         verify(attempts).record(LoginAttempts.Method.PASSWORD_SET, identifier, ID, ADDRESS,

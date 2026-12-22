@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { createRef, type ComponentProps } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { groupHintText, groupTooltipText } from '@/components/public/group-hint';
 import { renderWithProviders } from '@/test/render';
 import { Tooltip, TooltipProvider, TruncatedText } from './Tooltip';
@@ -59,12 +60,50 @@ describe('Tooltip лише з клавішею', () => {
         <button type="button">Додати відсутність</button>
       </Tooltip>,
     );
-    fireEvent.focus(screen.getByRole('button', { name: 'Додати відсутність' }));
+    await userEvent.tab();
     await screen.findByRole('tooltip');
     const content = document.querySelector('[data-radix-popper-content-wrapper] > *');
     expect(content).not.toBeNull();
     expect(content?.querySelector(':scope > span:empty')).toBeNull();
     expect(content).toHaveTextContent(/^N$/i);
+  });
+});
+
+describe('підказка від фокуса', () => {
+  const menu = (
+    <Tooltip content="Меню розділів">
+      <button type="button">Меню</button>
+    </Tooltip>
+  );
+
+  it('клавіатурою — відкривається', async () => {
+    renderWithProviders(menu);
+    await userEvent.tab();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Меню розділів');
+  });
+
+  it('фокус, що повернувся сам після кліку чи дотику, підказки не показує', () => {
+    renderWithProviders(menu);
+    const button = screen.getByRole('button', { name: 'Меню' });
+    // браузер не вважає такий фокус видимим
+    const visible = vi.spyOn(button, 'matches').mockImplementation((selector) => selector !== ':focus-visible');
+    act(() => button.focus());
+    expect(button).toHaveFocus();
+    expect(visible).toHaveBeenCalledWith(':focus-visible');
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  it('власний обробник фокуса елемента працює завжди', () => {
+    const onFocus = vi.fn();
+    renderWithProviders(
+      <Tooltip content="Меню розділів">
+        <button type="button" onFocus={onFocus}>
+          Меню
+        </button>
+      </Tooltip>,
+    );
+    fireEvent.focus(screen.getByRole('button', { name: 'Меню' }));
+    expect(onFocus).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -89,7 +128,7 @@ describe('TooltipProvider deferUntilPainted', () => {
     // React не перестворив вузол: фокус, стан і анімації елемента лишаються
     expect(screen.getByRole('button', { name: 'Знак' })).toBe(before);
     expect(ref.current).toBe(before);
-    fireEvent.focus(before);
+    await userEvent.tab();
     expect(await screen.findByRole('tooltip')).toHaveTextContent('На головну');
   });
 

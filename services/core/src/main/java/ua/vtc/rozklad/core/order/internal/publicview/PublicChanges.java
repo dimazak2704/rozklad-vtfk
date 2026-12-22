@@ -8,12 +8,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.contracts.OrderKind;
 import ua.vtc.rozklad.contracts.OrderRowType;
 import ua.vtc.rozklad.contracts.OrderStatus;
@@ -34,12 +36,15 @@ import ua.vtc.rozklad.core.order.internal.support.OrderCalendar;
 import ua.vtc.rozklad.core.shared.text.UkrainianText;
 import ua.vtc.rozklad.core.substitution.Change;
 import ua.vtc.rozklad.core.substitution.ChangeRepository;
+import ua.vtc.rozklad.core.timetable.LessonRepository;
+import ua.vtc.rozklad.core.timetable.LessonStatus;
 
 /**
  * Public changes of a date, taken from the published orders only (the document of record): the
  * main order first, then its amendments, rows grouped by group and ordered by course and code.
  * A room-change row prints only group, pair and room; for the site it also names the scheduled
- * lesson and its old room, taken from the change behind the row.
+ * lesson with its subgroup and its old room, taken from the change behind the row. A pair that later
+ * decisions changed again is one row with its last state ({@link CorrectedPairs}); the document prints every step.
  */
 @Service
 @Transactional(readOnly = true)
@@ -52,10 +57,11 @@ class PublicChanges {
     private final DisciplineRepository disciplines;
     private final TeacherRepository teachers;
     private final RoomRepository rooms;
+    private final LessonRepository lessons;
 
     PublicChanges(OrderDocumentRepository orders, ChangeRepository changes, StudentGroupRepository groups,
                   OrderCalendar calendar, DisciplineRepository disciplines, TeacherRepository teachers,
-                  RoomRepository rooms) {
+                  RoomRepository rooms, LessonRepository lessons) {
         this.orders = orders;
         this.changes = changes;
         this.groups = groups;
@@ -63,6 +69,7 @@ class PublicChanges {
         this.disciplines = disciplines;
         this.teachers = teachers;
         this.rooms = rooms;
+        this.lessons = lessons;
     }
 
     PublicChangesDto of(LocalDate date) {
@@ -84,8 +91,10 @@ class PublicChanges {
         List<PrintedRow> rows = published.stream()
                 .flatMap(order -> order.getItems().stream().map(item -> new PrintedRow(item, order.getNumber())))
                 .toList();
+        boolean changedAgain = !amendments.isEmpty()
+                || published.stream().anyMatch(order -> order.getCorrectedAt() != null);
         return new PublicChangesDto(date, parity, calendar.isStudyDay(date), UkrainianText.weekday(date.getDayOfWeek()),
-                main, amendments, grouped(rows), orders.findFirstDate(OrderStatus.PUBLISHED),
+                main, amendments, grouped(rows, changedAgain ? date : null), orders.findFirstDate(OrderStatus.PUBLISHED),
                 orders.findLastDate(OrderStatus.PUBLISHED));
     }
 
@@ -94,7 +103,8 @@ class PublicChanges {
                 order.isImported(), order.getCorrectedAt());
     }
 
-    private List<PublicChangesDto.GroupChanges> grouped(List<PrintedRow> rows) {
+    /** {@code correctedDate}: the date when its order was corrected, {@code null} otherwise. */
+    private List<PublicChangesDto.GroupChanges> grouped(List<PrintedRow> rows, LocalDate correctedDate) {
         List<OrderItem> items = rows.stream().map(PrintedRow::item).toList();
         Map<UUID, Change> changesById = changes.findAllById(items.stream().map(OrderItem::getChangeId)
                         .filter(Objects::nonNull).distinct().toList()).stream()
@@ -104,14 +114,22 @@ class PublicChanges {
                 .collect(Collectors.toMap(StudentGroup::getCode, Function.identity(), (first, second) -> first));
 
         RoomChangeLessons roomChanges = roomChangeLessons(rows, changesById);
+        Set<UUID> sharedRooms = roomRowsOfSeveralSubgroups(changesById);
 
-        Map<String, List<PublicChangesDto.ChangeView>> byGroup = new LinkedHashMap<>();
+        List<CorrectedPairs.Row> shown = new ArrayList<>(rows.size());
         for (PrintedRow row : rows) {
             OrderItem item = row.item();
             Change change = item.getChangeId() == null ? null : changesById.get(item.getChangeId());
-            byGroup.computeIfAbsent(item.getGroupCode(), code -> new ArrayList<>())
-                    .add(view(item, change, row.orderNumber(), roomChanges));
+            shown.add(new CorrectedPairs.Row(item.getGroupCode(), change, view(item, change, row.orderNumber(),
+                    roomChanges, change != null && sharedRooms.contains(change.getId()))));
         }
+        if (correctedDate != null && !changesById.isEmpty()) {
+            shown = CorrectedPairs.lastState(shown, lessons.findAllByChangeIdIn(changesById.keySet()),
+                    lessons.findAllByDateAndStatus(correctedDate, LessonStatus.SCHEDULED),
+                    id -> roomName(id, roomChanges));
+        }
+        Map<String, List<PublicChangesDto.ChangeView>> byGroup = new LinkedHashMap<>();
+        shown.forEach(row -> byGroup.computeIfAbsent(row.groupCode(), code -> new ArrayList<>()).add(row.view()));
         Comparator<String> alphabetical = UkrainianText.collator();
         return byGroup.entrySet().stream()
                 .map(entry -> new PublicChangesDto.GroupChanges(groupRef(entry.getKey(), groupsByCode),
@@ -132,17 +150,41 @@ class PublicChanges {
     }
 
     private static PublicChangesDto.ChangeView view(OrderItem item, Change change, Integer orderNumber,
-                                                    RoomChangeLessons roomChanges) {
+                                                    RoomChangeLessons roomChanges, boolean severalSubgroups) {
         PublicChangesDto.Side from = new PublicChangesDto.Side(item.getFromDiscipline(), item.getFromTeacher());
         String previousRoom = null;
-        if (describesScheduledLesson(item, change)) {
+        boolean oneLesson = !severalSubgroups && describesScheduledLesson(item, change);
+        if (oneLesson) {
             from = new PublicChangesDto.Side(roomChanges.discipline(change.getOrigDisciplineId()),
                     roomChanges.teacher(change.getOrigTeacherId()));
             previousRoom = roomChanges.room(change.getOrigRoomId());
         }
         return new PublicChangesDto.ChangeView(item.getPairLabel(), item.getRowType(), from, item.getReasonText(),
                 new PublicChangesDto.Side(item.getToDiscipline(), item.getToTeacher()), item.getRoomText(),
-                subgroupNote(item, change), orderNumber, previousRoom);
+                subgroupNote(item, change, oneLesson), orderNumber, previousRoom);
+    }
+
+    /**
+     * Room-change rows (their change ids) that stand for several subgroups going to one room: the order prints the
+     * room once, so only the changes of the order show it. A merged row keeps the change of its first subgroup; the
+     * others are changes of the same order, slot and room without a row of their own.
+     */
+    private Set<UUID> roomRowsOfSeveralSubgroups(Map<UUID, Change> changesById) {
+        List<Change> ofSubgroup = changesById.values().stream()
+                .filter(change -> change.getKind() == ChangeKind.ROOM_CHANGE && change.getSubgroupNumber() != 0)
+                .toList();
+        List<Change> withoutRow = ofSubgroup.stream().map(Change::getOrderId).filter(Objects::nonNull).distinct()
+                .flatMap(orderId -> changes.findAllByOrderId(orderId).stream())
+                .filter(change -> change.getKind() == ChangeKind.ROOM_CHANGE && !changesById.containsKey(change.getId()))
+                .toList();
+        return ofSubgroup.stream()
+                .filter(printed -> withoutRow.stream().anyMatch(other -> other.getOrderId().equals(printed.getOrderId())
+                        && other.getGroupId().equals(printed.getGroupId())
+                        && other.getPairFrom() == printed.getPairFrom() && other.getPairTo() == printed.getPairTo()
+                        && other.getSubgroupNumber() != printed.getSubgroupNumber()
+                        && Objects.equals(other.getNewRoomId(), printed.getNewRoomId())))
+                .map(Change::getId)
+                .collect(Collectors.toSet());
     }
 
     /**
@@ -172,6 +214,14 @@ class PublicChanges {
                         Teacher::getId, Teacher::getDisplayName),
                 names(rooms.findAllById(ids(roomChanges.stream().map(Change::getOrigRoomId))),
                         Room::getId, Room::getName));
+    }
+
+    /** Room of the timetable of a lesson that came back into another one: only room-change rows had theirs read. */
+    private String roomName(UUID id, RoomChangeLessons known) {
+        if (id == null || known.room(id) != null) {
+            return known.room(id);
+        }
+        return rooms.findById(id).map(Room::getName).orElse(null);
     }
 
     private static List<UUID> ids(Stream<UUID> ids) {
@@ -208,12 +258,17 @@ class PublicChanges {
     private record PrintedRow(OrderItem item, Integer orderNumber) {
     }
 
-    /** «1 підгрупа» for a row of one subgroup; merged rows of several subgroups need no note. */
-    private static String subgroupNote(OrderItem item, Change change) {
+    /**
+     * «1 підгрупа» for a row of one subgroup; merged rows of several subgroups need no note. The order marks one
+     * subgroup at the teacher; a room-change row prints no teacher, so its subgroup comes from the change
+     * ({@code oneRoomChange}: the row is about one lesson).
+     */
+    private static String subgroupNote(OrderItem item, Change change, boolean oneRoomChange) {
         if (change == null || change.getSubgroupNumber() == 0) {
             return null;
         }
-        boolean singleSubgroup = endsWithMark(item.getFromTeacher()) || endsWithMark(item.getToTeacher());
+        boolean singleSubgroup = oneRoomChange || endsWithMark(item.getFromTeacher())
+                || endsWithMark(item.getToTeacher());
         return singleSubgroup ? change.getSubgroupNumber() + " підгрупа" : null;
     }
 

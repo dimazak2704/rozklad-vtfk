@@ -46,13 +46,13 @@ CONTRACTS §1, §2 (timetable, generation, import apply), §7 (events). Deviatio
 | Method & path | Answer |
 |---|---|
 | `GET /api/public/schedule/{group\|teacher\|room}/{id}?from&to` | `ScheduleDto`; default range = current week; ≤ 31 days else 400; a visitor's `from` before the Monday of the week of `publicHistoryFrom` → 404 `history-not-public`; `Cache-Control: no-cache, public` (staff: `private`) + `Vary: Authorization` + ETag (304) |
-| `GET /api/public/ics/{group\|teacher}/{id}.ics` | `text/calendar` of the current semester (scheduled lessons, UTC times); visitors from the Monday of the week of `publicHistoryFrom`, staff the whole semester; `Vary: Authorization` |
+| `GET /api/public/ics/{group\|teacher}/{id}.ics` | `text/calendar` of the current semester (scheduled lessons, UTC times); visitors from the Monday of the week of `publicHistoryFrom`, staff the whole semester; `?subgroup=` of a group keeps the lessons of the whole group and of this subgroup; reasons in words (`ReasonCode.inWords`); `Vary: Authorization` |
 | `GET /api/public/rooms/free?date&pair` | `FreeRoomsDto` (`PublicFreeRoomsController`, `internal.freerooms`): active rooms free at the pair with `freePlaces`; defaults today and the current or next pair; pair outside 1..8 or a malformed date → 400; a visitor's date before the Monday of the week of `publicHistoryFrom` → 404 `history-not-public`; `Vary: Authorization` |
 | `GET /api/admin/timetable/versions?semesterId` | versions with `lessonCount`, `hardConflicts`, `softWarnings`, `metrics` (active semester by default) |
 | `POST /api/admin/timetable/versions` | 201 draft (`copyFromVersionId` copies lessons) |
 | `GET` / `DELETE /api/admin/timetable/versions/{id}` | one version / delete a draft (204, 409 otherwise) |
 | `GET /api/admin/timetable/versions/{id}/lessons?groupId&teacherId&roomId` | `[TemplateLessonDto]` |
-| `POST/PUT/DELETE /api/admin/timetable/versions/{id}/lessons[/{lessonId}]` | `{lesson, conflicts}` of the touched slots |
+| `POST/PUT/DELETE /api/admin/timetable/versions/{id}/lessons[/{lessonId}]` | `{lesson, conflicts}`: hard conflicts of the touched slots, soft ones the edit caused (DELETE: all of the touched slot) |
 | `POST …/lessons/{lessonId}/move[?dryRun=true]` | 200 `{lesson, conflicts}` / 409 `conflicts[]` |
 | `GET …/versions/{id}/conflicts` · `/metrics` · `GET …/versions/{a}/diff/{b}` | `{hard, soft}` · `MetricsDto` · `{added, removed, moved}` |
 | `POST …/versions/{id}/publish` `{effectiveFrom}` | 200 `{materializedLessons, keptLessons, coveredByChanges, conflicts}` / 409 / 422 |
@@ -90,7 +90,11 @@ substitutions, swaps, extra pairs), the view records (`ScheduleView`, `LessonVie
   reported once for the group. Capacity uses the subgroup size when it is known; unknown sizes/capacities skip the check.
 - **Streams**: lessons with the same `streamId` share teacher and room (one occupancy, sizes summed for capacity).
 - **Move** refuses only hard conflicts of the moved lesson itself (pre-existing conflicts elsewhere do not block);
-  create/update/delete allow conflicts in a draft and report those of the touched slots.
+  create/update/delete allow conflicts in a draft and report the hard ones of the touched slots.
+- **Warnings of an edit**: create, update, move and its preview return only the soft warnings that were not there before
+  the edit (same kind, owner, weekday and text = the same warning), wherever they appear
+  (`VersionAnalysis.conflictsOfEdit`: both states are checked in memory with one facts load, no extra query). Pinning a
+  lesson returns none. All warnings of the version stay in `GET …/conflicts` and `softWarnings`.
 - **Publication**:
   - serialized per semester (advisory lock) and per version (row lock; edits take the same lock);
   - `effectiveFrom` must be inside the semester; when a version is already published it must not be in the past
@@ -109,9 +113,18 @@ substitutions, swaps, extra pairs), the view records (`ScheduleView`, `LessonVie
   - metrics of the published template are stored in `timetable_version.metrics`.
 - **LessonView**: kind from origin and change kind (REPLACE_* / DISCIPLINE_FINISHED → SUBSTITUTED, SWAP → MOVED,
   ROOM_CHANGE → ROOM_CHANGED, ADDITIONAL, BLOCK; cancelled → CANCELLED). `original` = discipline/teacher/room of
-  the change row plus the original pair when moved. A cancelled original is hidden when its replacement (same change)
+  the change row plus the original pair when moved. `mergedSubgroups` = true marks the one lesson of MERGE_SUBGROUPS
+  (SUBSTITUTED like the others, but for both subgroups), also when another teacher took it. A cancelled original is hidden when its replacement (same change)
   is in the same view (group view shows the substitution once; the absent teacher still sees the cancelled pair).
+  A lesson corrected several times is compared with the lesson its chain of changes began with: a second query of
+  `ScheduleReadRepository`, run only when the range has such lessons, follows the chain back and also brings the last
+  change that was about more than the room, so a new room keeps the kind, the reason and the pair it was moved from.
+  Several cancelled lessons of one group, pair, discipline and subgroup are one row, the newest (ids are time-ordered).
+  A cancelled lesson of the whole group is hidden next to the later ones of both subgroups; the rows of a teacher or a
+  room hold only one of them, so the main query counts them (`later_in_subgroups`).
   `reasonText` is the public order text («Відп.», «Зв.зам.», «Вичит.», «Відр.», or the free text of OTHER).
+  `startsAt`/`endsAt` are the bells of the row's own pair, for every kind: a BLOCK «1-4» is four lessons that do not
+  overlap (schedule, calendar grid and ICS).
 - **Metrics**: per group, weekday and kind of week: windows of the worst cohort, late pair = a «4-та пара зміни»
   (`contracts.LatePairs`: 1st shift the 4th pair, 2nd shift the 8th, none on Friday shift 2), max pairs of a cohort
   per day, broken days per group-day, one-pair days, lone subgroup pairs (a subgroup studies and another cohort of
@@ -181,6 +194,12 @@ substitutions, swaps, extra pairs), the view records (`ScheduleView`, `LessonVie
     `auto-time-cap` + grace), a RUNNING one after grace without progress (the scheduler stops an auto job after its
     `stuck-limit` without a better score, which is shorter, so a long healthy run is never failed), a stopped one
     `stop-grace` after the stop with «Планувальник не повернув найкращий варіант після зупинки…».
+    The scheduler has one solver and says nothing about the jobs that wait for it, so the time of a QUEUED job is
+    counted from the moment the solver is free (`SolverQueue`): while an older job (or one that already reports
+    progress) is active, it is not failed; when that one ends, it gets its full limit + grace. The job in front always
+    has its own deadline, so a dead scheduler still fails them all, one after another. Another job
+    whose last news is later than now (a stand whose clock was moved back) is not counted. Known limit: a run that has
+    no complete timetable yet sends no progress, so for core it stays QUEUED.
 - **SSE** is pushed after commit (`shared.sse.SseAfterCommit`), not through the outbox: `generation.progress`
   `{jobId, elapsedMs, hardScore, softScore}` and `generation.completed` (job DTO) to ADMIN, `schedule.changed`
   `{dates, groupIds, teacherIds, reason}` to everybody.
@@ -211,7 +230,7 @@ mvn -q -pl services/core -am verify -Dit.test='TimetablePublicationIT,Generation
   `MaterializationPlannerTest` (parity, overrides, holidays, practice, online, kept changes), `TimetableMetricsCalculatorTest`
   (4КІ1-like week: two halves in one slot remove both broken days), `VersionDiffCalculatorTest`, `LoadUnitExpanderTest`,
   `GeneratedLessonsBuilderTest`, `GenerationJobMapperTest`, `GenerationWatchdogTest` (deadlines: fixed limit, auto
-  mode's cap, progress, stop grace), `IcsCalendarWriterTest`, `LessonViewAssemblerTest`,
+  mode's cap, progress, stop grace, a job behind another one; the queue on PostgreSQL: `GenerationWatchdogIT`), `IcsCalendarWriterTest`, `LessonViewAssemblerTest`,
   `NameKeysTest`, `CatalogNameIndexTest`; genfix: `BaseVersionMatchingTest` (B1, B3, no derived room type, sibling keys),
   `LoadFitCheckTest` (B9), `GenerationOutcomeTest`, `TimetableMetricsCalculatorTest` (late pairs, shift waits,
   week-wide cohorts, daily balance). Opt-in `RealSnapshotLoadFitTest`: `-Dgenfix.snapshots=<dir>` with the real

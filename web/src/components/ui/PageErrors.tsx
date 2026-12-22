@@ -4,7 +4,8 @@ import { isApiError } from '@/api/errors';
 import { cn } from '@/lib/cn';
 import { Button } from './Button';
 import { ErrorDetails } from './ErrorDetails';
-import { asSentence, errorHint, ErrorScopeContext, errorTitle, type QueryLike } from './error-scope';
+import { keepFocusNear } from './returnFocus';
+import { asSentence, errorHint, ErrorScopeContext, errorTitle, failedToLoad, failedToUpdate, useErrorCovered, type QueryLike } from './error-scope';
 
 export interface PageErrorBannerProps {
   /** Помилка з запиту (ApiError або будь-яка інша). */
@@ -39,7 +40,11 @@ export function PageErrorBanner({ error, onRetry, retrying = false, title, class
           <Button
             variant="secondary"
             size="sm"
-            onClick={onRetry}
+            // вдалося — кнопка зникне разом із помилкою: фокус переходить на розділ, а не на початок сторінки
+            onClick={(event) => {
+              keepFocusNear(event.currentTarget);
+              onRetry();
+            }}
             loading={retrying}
             iconStart={<RotateCcw aria-hidden="true" className="size-4" />}
           >
@@ -54,8 +59,9 @@ export function PageErrorBanner({ error, onRetry, retrying = false, title, class
 
 export interface PageErrorScopeProps {
   /**
-   * Запити сторінки (результати useQuery). Якщо хоч один упав, зʼявляється один рядок помилки
-   * під заголовком сторінки, а `ErrorState` усередині області не малюються зовсім.
+   * Запити сторінки (результати useQuery). Якщо хоч один упав без даних, зʼявляється один рядок помилки
+   * під заголовком сторінки, а `ErrorState` усередині області не малюються зовсім. Не вдалося лише оновити вже
+   * показане — це не помилка сторінки: дані лишаються, про збій каже `StaleNote`.
    */
   queries: ReadonlyArray<QueryLike | null | undefined>;
   title?: ReactNode;
@@ -77,8 +83,9 @@ export interface PageErrorScopeProps {
  * ```
  */
 export function PageErrorScope({ queries, title, className, bannerClassName, children }: PageErrorScopeProps) {
+  const first = queries.find(failedToLoad);
+  // повтор перечитує й те, що не оновилося: кнопка на сторінці одна
   const failed = queries.filter((query): query is QueryLike => Boolean(query?.isError));
-  const first = failed[0];
   const retrying = failed.some((query) => query.isFetching);
   const [headers, setHeaders] = useState(0);
   const registerHeader = useCallback(() => {
@@ -107,5 +114,39 @@ export function PageErrorScope({ queries, title, className, bannerClassName, chi
         {children}
       </div>
     </ErrorScopeContext.Provider>
+  );
+}
+
+export interface StaleNoteProps {
+  queries: ReadonlyArray<QueryLike | null | undefined>;
+  /** Що саме не оновилося: «розклад», «заміни». */
+  what: string;
+  className?: string;
+}
+
+/**
+ * Тихий рядок «оновити не вдалося, показано попередні дані»: дані на екрані лишаються. Нічого не малює, коли все
+ * оновлюється або сторінка вже показує спільну помилку.
+ */
+export function StaleNote({ queries, what, className }: StaleNoteProps) {
+  const covered = useErrorCovered();
+  const stale = queries.filter(failedToUpdate);
+  if (covered || stale.length === 0) return null;
+  return (
+    <p role="status" className={cn('flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-secondary', className)}>
+      Не вдалося оновити {what}, показано попередні дані.
+      <Button
+        variant="link"
+        size="sm"
+        onClick={(event) => {
+          // оновилося — рядок зникає разом із кнопкою: фокус переходить на найближчий розділ, а не на початок сторінки
+          keepFocusNear(event.currentTarget);
+          stale.forEach((query) => void query.refetch());
+        }}
+        iconStart={<RotateCcw aria-hidden="true" className="size-3.5" />}
+      >
+        Оновити
+      </Button>
+    </p>
   );
 }

@@ -20,6 +20,8 @@ import ua.vtc.rozklad.notification.email.MailModels.RelinkedMail;
 import ua.vtc.rozklad.notification.email.MailModels.SubstitutionMail;
 import ua.vtc.rozklad.notification.email.MailModels.TestMail;
 import ua.vtc.rozklad.notification.email.MailModels.UnreachableMail;
+import ua.vtc.rozklad.notification.email.MailModels.UnreachableTeacher;
+import ua.vtc.rozklad.notification.email.MailReach.Obstacle;
 import ua.vtc.rozklad.notification.email.MailTemplates.Rendered;
 
 /** Wording, layout and escaping of every letter: subject, HTML and plain text, links. */
@@ -30,6 +32,8 @@ class MailTemplatesTest {
     private static final LocalDate MONDAY = LocalDate.of(2026, 11, 16);
     /** 14:30 Kyiv on 16.11.2026. */
     private static final Instant DEADLINE = Instant.parse("2026-11-16T12:30:00Z");
+    /** When the letters of these tests leave, unless a test says otherwise. */
+    private static final Instant AFTER_DEADLINE = DEADLINE.plusSeconds(60);
 
     private static final MailLinks LINKS = new MailLinks(new ServiceUrlsProperties(URI.create("http://core"),
             URI.create("http://importer"), URI.create("https://rozklad.vtc.vn.ua/")));
@@ -112,6 +116,124 @@ class MailTemplatesTest {
                 .contains(">Заміну змінено</span>").contains("border-left:4px solid #0a6bb0;");
     }
 
+    /** «Нагадати» before the deadline: there is still time to answer, so nothing says that it is over. */
+    @Test
+    void aReminderBeforeTheDeadlineNamesItInsteadOfSayingItIsOver() {
+        SubstitutionMail mail = substitution("CONFIRM", "214", null);
+        Rendered early = render(EmailKind.SUBSTITUTION_REMINDER, mail, DEADLINE.minusSeconds(60));
+        assertThat(early.subject()).isEqualTo("Нагадування про заміну: пн, 16 листопада, 3 пара, 4КІ1");
+        assertThat(early.html()).contains(">Відповісти до 14:30</span>", ">Ви ще не\u00A0відповіли про заміну</h1>",
+                        "<span>Відповісти треба до пн, 16 листопада, 14:30</span>", "border-left:4px solid #c4780b;")
+                .doesNotContain("Строк минув", "Строк відповіді минув", "border-left:4px solid #d33b36;");
+
+        Rendered late = render(EmailKind.SUBSTITUTION_REMINDER, mail, DEADLINE);
+        assertThat(late.html()).contains(">Строк минув</span>",
+                "<span>Строк відповіді минув пн, 16 листопада, 14:30</span>");
+
+        SubstitutionMail open = new SubstitutionMail(CHANGE, "CONFIRM", MONDAY, 3, null, null, "4КІ1", 0, "КМ", null,
+                null, null, null, "214", null, null, false, false);
+        assertThat(render(EmailKind.SUBSTITUTION_REMINDER, open).html()).contains(">Потрібна відповідь</span>")
+                .doesNotContain("Строк минув");
+    }
+
+    /** A change over several pairs: the range as the numeral, «пари» under it, every pair of it on the track. */
+    @Test
+    void theLessonCardOfSeveralPairsShowsTheRange() {
+        SubstitutionMail mail = new SubstitutionMail(CHANGE, "NOTIFY", MONDAY, 3, LocalTime.of(11, 0),
+                LocalTime.of(13, 10), "4КІ1", 0, "КМ", null, null, null, null, "214", null, null, false, false, 4,
+                false);
+        Rendered letter = render(EmailKind.SUBSTITUTION_NOTICE, mail);
+        assertThat(letter.subject()).isEqualTo("Вам поставили заміну: пн, 16 листопада, 3–4 пари, 4КІ1");
+        assertThat(letter.text()).startsWith("Вам поставили заміну\n\n3–4 пари · 11:00–13:10\n");
+        assertThat(letter.html()).contains(">3–4</div>", ">пари</div>", "width=\"88\" style=\"width:88px;")
+                .containsPattern("background-color:#c4780b;[^>]*>3</td>")
+                .containsPattern("background-color:#c4780b;[^>]*>4</td>")
+                .doesNotContainPattern("background-color:#c4780b;[^>]*>5</td>");
+        assertThat(render(EmailKind.SUBSTITUTION_NOTICE, substitution("NOTIFY", "214", null)).html())
+                .contains(">пара</div>", "width=\"64\" style=\"width:64px;").doesNotContain(">пари</div>");
+
+        AdminSubstitutionMail declined = new AdminSubstitutionMail(CHANGE, "Непийвода М.В.", MONDAY, 3, "4КІ1", "КМ",
+                null, 4, null);
+        Rendered admin = render(EmailKind.SUBSTITUTION_DECLINED, declined);
+        assertThat(admin.subject()).isEqualTo("Відмова від заміни: Непийвода М.В., пн, 16 листопада, 3–4 пари, 4КІ1");
+        assertThat(admin.html()).contains("не може взяти 3–4 пари 4КІ1 у понеділок, 16 листопада.");
+    }
+
+    /** An additional pair and a block replace nobody, so no letter about them speaks of a «заміна». */
+    @Test
+    void lettersCallAnAdditionalPairAndABlockByTheirNames() {
+        SubstitutionMail extra = ofKind("ADDITIONAL", 3);
+        SubstitutionMail block = ofKind("BLOCK", 5);
+        Rendered notice = render(EmailKind.SUBSTITUTION_NOTICE, extra);
+        assertThat(notice.subject()).isEqualTo("Вам поставили додаткову пару: пн, 16 листопада, 3 пара, 4КІ1");
+        assertThat(notice.text()).startsWith("Вам поставили додаткову пару\n").contains("Переглянути додаткову пару: ");
+        assertThat(notice.html()).contains(">Нова додаткова пара</span>");
+        Rendered blockNotice = render(EmailKind.SUBSTITUTION_NOTICE, block);
+        assertThat(blockNotice.subject()).isEqualTo("Вам поставили блок пар: пн, 16 листопада, 3–5 пари, 4КІ1");
+        assertThat(blockNotice.html()).contains(">Новий блок пар</span>");
+        assertThat(render(EmailKind.SUBSTITUTION_REQUEST, extra).subject())
+                .isEqualTo("Підтвердіть додаткову пару до 14:30 — пн, 16 листопада, 3 пара, 4КІ1");
+        assertThat(render(EmailKind.SUBSTITUTION_REQUEST, block).text()).startsWith("Чи зможете взяти блок пар?\n");
+        assertThat(render(EmailKind.SUBSTITUTION_REMINDER, extra).subject())
+                .startsWith("Нагадування про додаткову пару: ");
+        assertThat(render(EmailKind.SUBSTITUTION_REMINDER, block).text())
+                .startsWith("Ви ще не\u00A0відповіли про блок пар\n");
+        assertThat(render(EmailKind.SUBSTITUTION_CHANGED, block).subject()).startsWith("Блок пар змінено: ");
+        assertThat(render(EmailKind.SUBSTITUTION_CHANGED, extra).text())
+                .startsWith("Змінилися деталі додаткової пари\n");
+        Rendered cancelled = render(EmailKind.SUBSTITUTION_CANCELLED, extra);
+        assertThat(cancelled.subject()).startsWith("Додаткову пару скасовано: ");
+        assertThat(cancelled.text()).startsWith("Додаткову пару скасовано\n\nЦю пару вести не\u00A0потрібно.\n");
+        assertThat(render(EmailKind.SUBSTITUTION_CANCELLED, block).text())
+                .startsWith("Блок пар скасовано\n\nЦі пари вести не\u00A0потрібно.\n");
+        Rendered reassigned = render(EmailKind.SUBSTITUTION_CANCELLED, block.asReassigned());
+        assertThat(reassigned.subject()).startsWith("Блок пар передано іншому викладачу: ");
+        assertThat(reassigned.text()).contains("Ці пари поведе інший викладач, вам їх вести не\u00A0потрібно.");
+
+        for (EmailKind kind : List.of(EmailKind.SUBSTITUTION_NOTICE, EmailKind.SUBSTITUTION_REQUEST,
+                EmailKind.SUBSTITUTION_CHANGED, EmailKind.SUBSTITUTION_CANCELLED, EmailKind.SUBSTITUTION_REMINDER)) {
+            for (SubstitutionMail mail : List.of(extra, block, confirmed(extra), confirmed(block))) {
+                Rendered letter = render(kind, mail);
+                assertThat(letter.subject() + letter.text() + letter.html()).as(kind + " " + mail.changeKind())
+                        .doesNotContainIgnoringCase("замін");
+            }
+        }
+    }
+
+    /** The dispatcher phones the teacher about it, so one change is called by its name here too. */
+    @Test
+    void aWarningAboutOneChangeCallsItByItsKind() {
+        for (EmailKind kind : List.of(EmailKind.TEACHER_UNREACHABLE, EmailKind.TEACHER_NO_EMAIL)) {
+            for (boolean notice : List.of(true, false)) {
+                assertThat(warning(kind, notice, "ADDITIONAL"))
+                        .contains(notice ? "про додаткову пару" : "запиту на додаткову пару")
+                        .doesNotContainPattern("[Зз]аміну");
+                assertThat(warning(kind, notice, "BLOCK")).contains(notice ? "про блок пар" : "запиту на блок пар")
+                        .doesNotContainPattern("[Зз]аміну");
+                assertThat(warning(kind, notice, null)).contains("заміну");
+            }
+        }
+        assertThat(warning(EmailKind.TEACHER_NO_EMAIL, true, "ADDITIONAL"))
+                .contains("Кренцін\u00A0М.Д. не\u00A0дізнається про додаткову пару з листа");
+    }
+
+    private String warning(EmailKind kind, boolean notice, String changeKind) {
+        Rendered letter = render(kind, new UnreachableMail(UUID.randomUUID(), "Кренцін М.Д.", MONDAY, notice,
+                List.of("3 пара · 4КІ1 · КМ"), Obstacle.NO_ACCOUNT.text(), List.of(), changeKind));
+        return letter.subject() + "\n" + letter.text() + letter.html();
+    }
+
+    private static SubstitutionMail ofKind(String kind, int lastPair) {
+        return new SubstitutionMail(CHANGE, "CONFIRM", MONDAY, 3, LocalTime.of(11, 0), LocalTime.of(12, 0), "4КІ1", 0,
+                "КМ", kind, null, null, null, "214", DEADLINE, null, false, false, lastPair, false);
+    }
+
+    private static SubstitutionMail confirmed(SubstitutionMail mail) {
+        return new SubstitutionMail(mail.changeId(), mail.mode(), mail.date(), mail.pair(), mail.startsAt(),
+                mail.endsAt(), mail.groupCode(), 0, mail.disciplineName(), mail.changeKind(), null, null, null,
+                mail.roomName(), mail.deadline(), null, true, false, mail.pairTo(), true);
+    }
+
     @Test
     void lettersNeverSayWhetherAReplyIsRead() {
         // MAIL_REPLY_TO may send a reply to the dispatchers' office: no letter may claim that nobody reads it
@@ -172,7 +294,9 @@ class MailTemplatesTest {
     void cancellationMutesTheDetailsAndReassignmentSaysSo() {
         Rendered cancelled = render(EmailKind.SUBSTITUTION_CANCELLED, substitution("NOTIFY", "214", null));
         assertThat(cancelled.subject()).startsWith("Заміну скасовано: пн, 16 листопада");
-        assertThat(cancelled.text()).contains("Диспетчер скасував заміну, цю пару вести не\u00A0потрібно.")
+        assertThat(cancelled.text()).startsWith("Заміну скасовано\n\nЦю пару вести не\u00A0потрібно.\n")
+                // the absent teacher may have come back: the event does not say who cancelled it
+                .doesNotContain("Диспетчер")
                 .contains("Замість: Кренцін\u00A0М.Д.\n(більше не актуально)\n")
                 .contains("Відкрити кабінет: https://rozklad.vtc.vn.ua/me\n");
         // grey struck text is hard to read on a phone: a grey card with plain-weight values and a muted time, the
@@ -406,8 +530,8 @@ class MailTemplatesTest {
         assertThat(render(EmailKind.SUBSTITUTION_DECLINED, new AdminSubstitutionMail(CHANGE, "Т", MONDAY, 3, null,
                 null, null)).html()).contains("<td valign=\"middle\" style=\"font-family");
         Rendered objection = render(EmailKind.SUBSTITUTION_OBJECTION, mail);
-        assertThat(objection.text()).contains("Заміна вже в опублікованому розпорядженні, тому потрібне доповнення.")
-                .contains("Позначте викладача відсутнім на цій парі");
+        assertThat(objection.text()).contains("Заміна вже в опублікованому розпорядженні, тому потрібне виправлення.")
+                .contains("натисніть «Змінити рішення»: нове рішення піде у виправлення.");
         assertThat(objection.html()).contains("а заміна вже в опублікованому розпорядженні.</span>");
         // many teachers are women: nothing in a dispatcher letter assumes the gender
         Rendered overdue = render(EmailKind.REQUEST_OVERDUE, mail);
@@ -428,6 +552,26 @@ class MailTemplatesTest {
     }
 
     @Test
+    void anAbsenceWithoutLessonsAsksForNoSubstitutions() {
+        Rendered free = render(EmailKind.ABSENCE_REPORTED, absenceTouching(0));
+
+        assertThat(free.subject()).isEqualTo("Відсутність: Кренцін М.Д., понеділок, 16 листопада");
+        assertThat(free.text()).startsWith("Заміни поки не\u00A0потрібні: Кренцін\u00A0М.Д.\n\n"
+                        + "За розкладом у цей час пар у викладача немає.\n\n"
+                        + "Понеділок, 16 листопада\nПари: Увесь день\nДжерело: Кабінет викладача\n")
+                .contains("Відкрити заміни: https://rozklad.vtc.vn.ua/admin/changes?date=2026-11-16")
+                .doesNotContain("Потрібні заміни", "Підібрати");
+        assertThat(free.html())
+                .contains("<span>Увесь день, понеділок, 16 листопада. За розкладом пар немає.</span>")
+                .doesNotContain("Потрібні заміни", "Підібрати");
+    }
+
+    private static AbsenceMail absenceTouching(int lessons) {
+        return new AbsenceMail(UUID.randomUUID(), "Кренцін М.Д.", MONDAY, MONDAY, "увесь день", "кабінет викладача",
+                lessons);
+    }
+
+    @Test
     void absenceNeverCarriesAReasonAndUnreachableListsPairs() {
         Rendered absence = render(EmailKind.ABSENCE_REPORTED, new AbsenceMail(UUID.randomUUID(), "Кренцін М.Д.",
                 MONDAY, MONDAY.plusDays(2), "увесь день", "Telegram-бот"));
@@ -441,6 +585,8 @@ class MailTemplatesTest {
         assertThat(render(EmailKind.ABSENCE_REPORTED, new AbsenceMail(UUID.randomUUID(), "Кренцін М.Д.", MONDAY,
                 MONDAY, "пари 1, 2", "кабінет викладача")).text())
                 .contains("Потрібні заміни: Кренцін\u00A0М.Д.\n\nПонеділок, 16 листопада\nПари: 1, 2\n");
+        assertThat(render(EmailKind.ABSENCE_REPORTED, absenceTouching(3)).text())
+                .startsWith("Потрібні заміни: Кренцін\u00A0М.Д.\n");
 
         Rendered withdrawn = render(EmailKind.ABSENCE_CANCELLED, new AbsenceMail(UUID.randomUUID(), "Кренцін М.Д.",
                 MONDAY, MONDAY.plusDays(2), "пари 1, 2", "кабінет викладача"));
@@ -485,55 +631,105 @@ class MailTemplatesTest {
         for (String mode : List.of("NOTIFY", "CONFIRM")) {
             for (EmailKind kind : List.of(EmailKind.SUBSTITUTION_NOTICE, EmailKind.SUBSTITUTION_REQUEST,
                     EmailKind.SUBSTITUTION_CHANGED, EmailKind.SUBSTITUTION_REMINDER)) {
-                Rendered letter = templates.render(mailOnly.compose(kind, substitution(mode, "214", "аудиторія")));
+                Rendered letter = templates.render(mailOnly.compose(kind, substitution(mode, "214", "аудиторія"), AFTER_DEADLINE));
                 assertThat(letter.text()).as(kind + " " + mode).doesNotContain("Telegram");
             }
         }
         Rendered notice = templates.render(mailOnly.compose(EmailKind.SUBSTITUTION_NOTICE,
-                substitution("NOTIFY", "214", null)));
+                substitution("NOTIFY", "214", null), AFTER_DEADLINE));
         assertThat(notice.text()).contains("Якщо не зможете, натисніть «Не можу» в кабінеті: диспетчер шукатиме "
                 + "інший варіант.");
         Rendered request = templates.render(mailOnly.compose(EmailKind.SUBSTITUTION_REQUEST,
-                substitution("CONFIRM", "214", null)));
+                substitution("CONFIRM", "214", null), AFTER_DEADLINE));
         assertThat(request.text()).contains("Підтвердити чи відмовитися можна в кабінеті.");
         assertThat(templates.render(mailOnly.compose(EmailKind.SUBSTITUTION_REMINDER,
-                substitution("CONFIRM", "214", null))).text()).contains("Підтвердьте або відмовтеся в кабінеті.\n");
+                substitution("CONFIRM", "214", null), AFTER_DEADLINE)).text()).contains("Підтвердьте або відмовтеся в кабінеті.\n");
     }
 
     @Test
     void aTeacherWhomNoLetterReachesIsReportedWithTheReason() {
         Rendered notice = templates.render(mailOnly.compose(EmailKind.TEACHER_NO_EMAIL, new UnreachableMail(
-                UUID.randomUUID(), "Кренцін М.Д.", MONDAY, true, List.of("2 пара · 4КІ1 · КМ"), "немає e-mail")));
+                UUID.randomUUID(), "Кренцін М.Д.", MONDAY, true, List.of("2 пара · 4КІ1 · КМ"), "немає e-mail"), AFTER_DEADLINE));
         assertThat(notice.subject()).isEqualTo("Викладач не отримає листа: Кренцін М.Д., пн, 16 листопада");
         assertThat(notice.text()).startsWith("Кренцін\u00A0М.Д. не\u00A0дізнається про заміну з листа\n\n"
                         + "Повідомте викладача самі, наприклад телефоном.\n\n"
                         + "Понеділок, 16 листопада\nПричина: Немає e-mail\n2 пара: 4КІ1 · КМ\n")
-                .contains("додайте викладачеві корпоративну адресу в «Доступах»")
+                .contains("Корпоративну адресу викладачеві додає адміністратор у «Доступах»")
                 .contains("https://rozklad.vtc.vn.ua/admin/notifications")
                 .doesNotContain("Telegram", " він ");
         assertThat(notice.html()).contains(">Лист не дійде</span>");
         Rendered request = templates.render(mailOnly.compose(EmailKind.TEACHER_NO_EMAIL, new UnreachableMail(
-                UUID.randomUUID(), "Кренцін М.Д.", MONDAY, false, List.of(), null)));
+                UUID.randomUUID(), "Кренцін М.Д.", MONDAY, false, List.of(), null), AFTER_DEADLINE));
         assertThat(request.text()).startsWith("Кренцін\u00A0М.Д. не\u00A0отримає запиту на заміну\n\n"
                         + "Підтвердьте заміну в панелі або зв’яжіться з викладачем.\n")
                 .doesNotContain("Причина", "пара:");
 
         // the advice follows the reason: an address is not what is missing when letters are off or there is no account
-        assertThat(noEmailText(MailReach.OPTED_OUT)).contains("попросіть увімкнути їх знову")
-                .doesNotContain("додайте викладачеві корпоративну адресу");
-        assertThat(noEmailText(MailReach.NO_ACCOUNT)).contains("надішліть викладачеві запрошення")
-                .doesNotContain("додайте викладачеві корпоративну адресу");
-        assertThat(noEmailText(MailReach.UNVERIFIED)).contains("увійти через Google");
+        assertThat(noEmailText(Obstacle.OPTED_OUT.text())).contains("попросіть увімкнути їх знову")
+                .doesNotContain("Корпоративну адресу");
+        assertThat(noEmailText(Obstacle.NO_ACCOUNT.text()))
+                .contains("викладачеві потрібен обліковий запис. Доступ надає адміністратор у «Доступах»")
+                .doesNotContain("Корпоративну адресу");
+        assertThat(noEmailText(Obstacle.UNVERIFIED.text())).contains("увійти через Google");
         // the advice never assumes the teacher's gender
-        for (String reason : List.of(MailReach.OPTED_OUT, MailReach.NO_ACCOUNT, MailReach.UNVERIFIED,
-                MailReach.NO_ADDRESS)) {
+        for (String reason : List.of(Obstacle.OPTED_OUT.text(), Obstacle.NO_ACCOUNT.text(), Obstacle.UNVERIFIED.text(),
+                Obstacle.NO_ADDRESS.text())) {
             assertThat(noEmailText(reason)).as(reason).doesNotContain(" його ", " він ", " йому ");
         }
+        // a dispatcher only reads «Доступи»: no letter tells him to change anything there
+        for (Obstacle obstacle : Obstacle.values()) {
+            String several = templates.render(mailOnly.compose(EmailKind.TEACHER_NO_EMAIL, UnreachableMail.ofSeveral(
+                    MONDAY, true, List.of(new UnreachableTeacher("Ткач Ж.М.", obstacle.text(), List.of()),
+                            new UnreachableTeacher("Харченко О.А.", obstacle.text(), List.of()))),
+                    AFTER_DEADLINE)).text();
+            assertThat(List.of(noEmailText(obstacle.text()), several)).as(obstacle.name()).allSatisfy(text ->
+                    assertThat(text).doesNotContainIgnoringCase("надішліть", "надайте доступ", "вкажіть", "додайте")
+                            .satisfiesAnyOf(advice -> assertThat(advice).doesNotContain("«Доступах»"),
+                                    advice -> assertThat(advice).contains("адміністратор")));
+        }
+    }
+
+    @Test
+    void severalTeachersOfOneDateShareALetter() {
+        Rendered same = templates.render(mailOnly.compose(EmailKind.TEACHER_NO_EMAIL, UnreachableMail.ofSeveral(MONDAY,
+                true, List.of(
+                        new UnreachableTeacher("Ткач Ж.М.", Obstacle.NO_ACCOUNT.text(),
+                                List.of("1 пара · 4ВЕ · ОЕ", "3 пара · 4ОП1 · ЗУ")),
+                        new UnreachableTeacher("Харченко О.А.", Obstacle.NO_ACCOUNT.text(),
+                                List.of("2 пара · 3Ф · Ін.мова")))), AFTER_DEADLINE));
+        assertThat(same.subject())
+                .isEqualTo("Викладачі не отримають листів: Ткач Ж.М., Харченко О.А., пн, 16 листопада");
+        // one reason is said once, the earliest lesson comes first, every teacher is a line to phone from
+        assertThat(same.text()).startsWith("Викладачі не\u00A0дізнаються про заміни з листа\n\n"
+                        + "Повідомте викладачів самі, наприклад телефоном.\n\n"
+                        + "Понеділок, 16 листопада\nПричина: Немає облікового запису\n")
+                .contains("• Ткач\u00A0Ж.М.: 1 пара · 4ВЕ · ОЕ; 3 пара · 4ОП1 · ЗУ\n"
+                        + "• Харченко\u00A0О.А.: 2 пара · 3Ф · Ін.мова\n")
+                .contains("викладачам потрібні облікові записи. Доступ надає адміністратор у «Доступах»")
+                .doesNotContain("(немає", " їх самі", "Telegram");
+        assertThat(same.html()).contains(">Листи не дійдуть</span>");
+
+        Rendered mixed = templates.render(mailOnly.compose(EmailKind.TEACHER_NO_EMAIL, UnreachableMail.ofSeveral(MONDAY,
+                false, List.of(
+                        new UnreachableTeacher("Ткач Ж.М.", Obstacle.NO_ACCOUNT.text(), List.of("1 пара · 4ВЕ · ОЕ")),
+                        new UnreachableTeacher("Харченко О.А.", Obstacle.OPTED_OUT.text(), List.of("2 пара · 3Ф")),
+                        new UnreachableTeacher("Кренцін М.Д.", Obstacle.NO_ADDRESS.text(), List.of("3 пара · 4КІ1")),
+                        new UnreachableTeacher("Охота Л.М.", Obstacle.UNVERIFIED.text(), List.of("4 пара · 2М")))),
+                AFTER_DEADLINE));
+        assertThat(mixed.subject())
+                .isEqualTo("Викладачі не отримають листів: Ткач Ж.М., Харченко О.А. і ще 2, пн, 16 листопада");
+        assertThat(mixed.text()).startsWith("Викладачі не\u00A0отримають запитів на заміни\n\n"
+                        + "Підтвердьте заміни в панелі або зв’яжіться з викладачами.\n")
+                .contains("• Ткач\u00A0Ж.М.: 1 пара · 4ВЕ · ОЕ (немає облікового запису)\n")
+                .contains("• Харченко\u00A0О.А.: 2 пара · 3Ф (листи вимкнено)\n")
+                .contains("попросіть увімкнути їх знову", "увійти через Google", "У кого немає адреси",
+                        "викладачам потрібні облікові записи")
+                .doesNotContain("Причина:");
     }
 
     private String noEmailText(String reason) {
         return templates.render(mailOnly.compose(EmailKind.TEACHER_NO_EMAIL, new UnreachableMail(UUID.randomUUID(),
-                "Кренцін М.Д.", MONDAY, true, List.of(), reason))).text();
+                "Кренцін М.Д.", MONDAY, true, List.of(), reason), AFTER_DEADLINE)).text();
     }
 
     @Test
@@ -670,7 +866,11 @@ class MailTemplatesTest {
     }
 
     private Rendered render(EmailKind kind, MailModels.MailModel model) {
-        return templates.render(texts.compose(kind, model));
+        return render(kind, model, AFTER_DEADLINE);
+    }
+
+    private Rendered render(EmailKind kind, MailModels.MailModel model, Instant leavesAt) {
+        return templates.render(texts.compose(kind, model, leavesAt));
     }
 
     private static GenerationMail solved(long hard, long soft) {

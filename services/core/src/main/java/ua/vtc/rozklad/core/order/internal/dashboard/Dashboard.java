@@ -79,7 +79,7 @@ class Dashboard {
         if (summary.uncoveredLessons() > 0) {
             int count = summary.uncoveredLessons();
             alerts.add(new DashboardDto.Alert("UNCOVERED_LESSONS", DashboardDto.Severity.WARN,
-                    "%d %s без рішення через відсутність викладачів".formatted(count,
+                    "%d %s без викладача через відсутність".formatted(count,
                             UkrainianText.plural(count, "пара", "пари", "пар")), changesLink));
         }
         if (summary.overduePending() > 0) {

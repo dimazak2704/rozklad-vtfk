@@ -182,6 +182,11 @@ export function formatShortWeekdayDate(iso: IsoDate): string {
   return `${weekdayShort(isoWeekday(iso))}, ${String(day).padStart(2, '0')}.${String(month).padStart(2, '0')}`;
 }
 
+/** Те саме всередині речення: «пн 19.10» — з малої, без коми серед інших ком і нерозривно. */
+export function formatShortWeekdayInline(iso: IsoDate): string {
+  return formatShortWeekdayDate(iso).toLocaleLowerCase('uk').replace(', ', '\u00a0');
+}
+
 /** «19.10.2026» */
 export function formatNumericDate(iso: IsoDate): string {
   const { year, month, day } = parseIsoDate(iso);

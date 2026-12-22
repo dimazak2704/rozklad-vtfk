@@ -171,11 +171,11 @@ export function DayList({
                     ) : null}
                   </div>
 
-                  <div className="flex min-w-0 flex-col py-1.5">
+                  <div className="flex min-w-0 flex-col py-1">
                     {slot.movedAway.length > 0 ? (
-                      <VacatedSlot lessons={slot.movedAway} perspective={perspective} fullTitle className="py-1.5" />
+                      <VacatedSlot lessons={slot.movedAway} perspective={perspective} fullTitle className="py-2" />
                     ) : slot.isWindow ? (
-                      <p className="px-3.5 py-1.5 text-caption text-muted">Вікно — пари немає</p>
+                      <p className="px-3.5 py-2 text-caption text-muted">Вікно — пари немає</p>
                     ) : (
                       slot.lessons.map((lesson) => (
                         <LessonCell

@@ -113,7 +113,7 @@ public class AcademicCalendarImportHandler implements ImportHandler {
     @Override
     public String missingHint(EntityType type) {
         return type == EntityType.GROUP
-                ? "Зіставте її з групою каталогу або пропустіть (параметр імпорту skipGroups)."
+                ? "Зіставте її з групою каталогу або пропустіть на вкладці «Рішення»."
                 : "Зіставте її з аудиторією каталогу або змініть аудиторії періодів (параметр імпорту rooms).";
     }
 

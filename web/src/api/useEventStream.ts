@@ -1,6 +1,8 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import { getAccessToken } from '@/auth/session';
 import { buildUrl } from './client';
+import { errorFromResponse } from './errors';
+import { whenAnotherTabIsViewed } from './live-tabs';
 import { backoffDelay, createSseParser, type SseMessage } from './sse';
 import type { ServerEvent, ServerEventType } from './types';
 
@@ -27,6 +29,18 @@ export interface EventStreamState {
   lastEventAt: number | null;
   /** Скільки поспіль невдалих спроб. */
   failures: number;
+  /** Сервер відмовив, бо в цієї людини забагато відкритих вкладок (429): його пояснення. */
+  tooManyTabs?: string | null;
+}
+
+const TOO_MANY_TABS = 'Закрийте зайві вкладки, і ця підключиться сама.';
+/** Довше за це не чекаємо, навіть якщо сервер просить. */
+const MAX_RETRY_AFTER_MS = 60_000;
+
+/** `Retry-After` у секундах → мілісекунди; немає чи дата замість числа — 0. */
+function retryAfterMs(response: Response): number {
+  const seconds = Number(response.headers.get('Retry-After') ?? 0);
+  return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds * 1000, MAX_RETRY_AFTER_MS) : 0;
 }
 
 const KNOWN_EVENTS: ReadonlySet<string> = new Set<ServerEventType>([
@@ -85,6 +99,9 @@ function toServerEvent(message: SseMessage): ServerEvent | null {
  * Перепідключається з експоненційною затримкою, надсилає Last-Event-ID, рве завислі зʼєднання,
  * одразу пробує знову, коли вкладка повертається або зʼявляється мережа.
  *
+ * Прихована вкладка віддає потік тій, на яку дивляться, а відкрита у фоні чекає, доки на неї глянуть: див. live-tabs.
+ * Після повернення потік відкривається як відновлений, тож сторінка перечитує пропущене.
+ *
  * Потік завжди один: кожне підключення має свій номер, і все, що належить старому (перерване читання,
  * його помилка, його повтор), мовчки завершується. Розмонтування рве потік і скасовує таймери.
  */
@@ -124,20 +141,20 @@ export function useEventStream({
       stallTimer = null;
     };
 
-    const scheduleReconnect = (fatal = false) => {
+    const scheduleReconnect = ({ fatal = false, waitMs = 0, tooManyTabs = null }: { fatal?: boolean; waitMs?: number; tooManyTabs?: string | null } = {}) => {
       open = false;
       if (disposed) return;
       clearTimers();
       attempt += 1;
       if (fatal) {
-        update({ status: 'closed', failures: attempt });
+        update({ status: 'closed', failures: attempt, tooManyTabs });
         return;
       }
-      update({ status: 'reconnecting', failures: attempt });
+      update({ status: 'reconnecting', failures: attempt, tooManyTabs });
       retryTimer = setTimeout(() => {
         retryTimer = null;
         void connect();
-      }, backoffDelay(attempt - 1, retryBaseMs));
+      }, Math.max(backoffDelay(attempt - 1, retryBaseMs), waitMs));
     };
 
     async function connect(): Promise<void> {
@@ -173,18 +190,20 @@ export function useEventStream({
         }
         if (response.status === 401 || response.status === 403) {
           // без прав повтори нічого не дадуть; 401 ще раз спробуємо після оновлення токена
-          scheduleReconnect(response.status === 403 || attempt >= 3);
+          scheduleReconnect({ fatal: response.status === 403 || attempt >= 3 });
           return;
         }
         if (!response.ok || !response.body) {
-          scheduleReconnect();
+          // 429 (забагато вкладок) і 503 кажуть, коли пробувати знову: частіші спроби лише навантажили б сервер
+          const tooManyTabs = response.status === 429 ? (await errorFromResponse(response)).detail || TOO_MANY_TABS : null;
+          if (isCurrent()) scheduleReconnect({ waitMs: retryAfterMs(response), tooManyTabs });
           return;
         }
 
         const resumed = current > 1;
         attempt = 0;
         open = true;
-        update({ status: 'open', failures: 0 });
+        update({ status: 'open', failures: 0, tooManyTabs: null });
         armStall();
         opened(resumed);
 
@@ -234,7 +253,22 @@ export function useEventStream({
       if (document.visibilityState === 'visible' && !open) reconnectNow();
     };
 
-    void connect();
+    /** Інша вкладка вже на екрані: рвемо потік без повторів, `onVisibility` підключить знову. */
+    const release = () => {
+      if (disposed || !controller) return;
+      generation += 1;
+      clearTimers();
+      controller.abort();
+      controller = null;
+      open = false;
+      attempt = 0;
+      update({ status: 'idle', failures: 0, tooManyTabs: null });
+    };
+
+    // відкрита у фоні: підключення відкладаємо, а перше тоді — вже «відновлення»: дані завантажено раніше за потік
+    if (document.visibilityState === 'hidden') generation = 1;
+    else void connect();
+    const stopWatchingTabs = whenAnotherTabIsViewed(release);
     window.addEventListener('online', reconnectNow);
     document.addEventListener('visibilitychange', onVisibility);
 
@@ -244,6 +278,7 @@ export function useEventStream({
       clearTimers();
       controller?.abort();
       controller = null;
+      stopWatchingTabs();
       window.removeEventListener('online', reconnectNow);
       document.removeEventListener('visibilitychange', onVisibility);
     };

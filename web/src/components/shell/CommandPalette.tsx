@@ -1,20 +1,22 @@
 import { Command } from 'cmdk';
-import { DoorOpen, History, Monitor, Moon, Search, Sun, UserRound, Users, type LucideIcon } from 'lucide-react';
+import { DoorOpen, History, Monitor, Moon, RotateCw, Search, Sun, UserRound, Users, X, type LucideIcon } from 'lucide-react';
 import { Dialog as RadixDialog } from 'radix-ui';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { usePublicSearch } from '@/api/meta';
 import type { EntityType } from '@/api/types';
 import { ACTIVE_ROUTES, paths, routeAvailable, type AppRoute, type LayoutKind } from '@/app/routes';
 import { useRouteFeatures } from '@/app/useRouteFeatures';
 import { useCurrentUser } from '@/auth/useCurrentUser';
 import { routeForPath } from '@/hooks/useBackLink';
-import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useTeacherLinked } from '@/hooks/useTeacherLinked';
+import { useTypedSearch } from '@/hooks/useTypedSearch';
 import { cn } from '@/lib/cn';
-import { fuzzyFilter, groupCodeVariants, isFullGroupCode } from '@/lib/search';
+import { fuzzyFilter, groupCodeVariants } from '@/lib/search';
 import { useCommandStore } from '@/stores/commands';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useThemeStore } from '@/stores/theme';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import { KbdCombo } from '../ui/Kbd';
 import { Plate } from '../ui/Plate';
 import { useReturnFocus } from '../ui/returnFocus';
@@ -116,10 +118,10 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const layout: LayoutKind = routeForPath(pathname)?.layout ?? (pathname.startsWith('/admin') ? 'admin' : 'public');
-  const { hasRole } = useCurrentUser();
+  const { hasRole, isTeacher } = useCurrentUser();
+  const linked = useTeacherLinked();
   const [query, setQuery] = useState(initialQuery);
-  const debounced = useDebouncedValue(query, 180);
-  const search = usePublicSearch(debounced, 8);
+  const { results, searching, failed: searchFailed, retrying, retry } = useTypedSearch(query, 8);
   const commands = useCommandStore((state) => state.commands);
   const recent = useFavoritesStore((state) => state.recent);
   const favorites = useFavoritesStore((state) => state.favorites);
@@ -137,14 +139,16 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
   const features = useRouteFeatures();
   const trimmed = query.trim();
   const codes = useMemo(() => groupCodeVariants(trimmed), [trimmed]);
-  const results = search.data ?? [];
   const resultCodes = new Set(results.filter((r) => r.type === 'GROUP').map((r) => r.label.toLocaleUpperCase('uk')));
-  // «відкрити розклад групи» — лише для повного коду (4КІ1) або коли пошук на сервері впав: «4К» вів на «групи немає»
-  const directCodes = codes.filter((code) => !resultCodes.has(code) && (isFullGroupCode(code) || search.isError));
+  // «відкрити розклад групи» — лише коли пошук на сервері впав: інакше групи, якої немає (одруківка «4кт2», «4rs2»
+  // замість 4КІ2), ставала б першою й вибраною над знайденою
+  const directCodes = searchFailed ? codes.filter((code) => !resultCodes.has(code)) : [];
 
   const pages = useMemo(() => {
+    // кабінет — лише повʼязаному з викладачем; решті викладачів — сама «Мій розклад»: там сказано, до кого звернутися
+    const inReach = (route: AppRoute) => route.layout !== 'teacher' || linked || (isTeacher && route.id === 'me');
     const available = ACTIVE_ROUTES.filter(
-      (route) => route.nav && (!route.roles || hasRole(...route.roles)) && routeAvailable(route, features),
+      (route) => route.nav && (!route.roles || hasRole(...route.roles)) && routeAvailable(route, features) && inReach(route),
     );
     const rank = LAYOUT_RANK[layout];
     const ordered = [...available].sort((a, b) => rank[a.layout] - rank[b.layout] || (a.nav?.order ?? 0) - (b.nav?.order ?? 0));
@@ -153,7 +157,7 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
     }
     // без запиту — спершу розділ, у якому людина: у панелі диспетчера це всі її розділи, далі решта
     return ordered.slice(0, layout === 'admin' ? 20 : 8);
-  }, [trimmed, hasRole, layout, features]);
+  }, [trimmed, hasRole, isTeacher, linked, layout, features]);
   const actions = useMemo(
     () => fuzzyFilter(Object.values(commands), trimmed, (c) => [c.label, c.group, ...(c.keywords ?? [])]),
     [commands, trimmed],
@@ -193,16 +197,34 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
     </Item>
   );
 
-  const searching = trimmed.length > 0 && (search.isFetching || debounced !== query);
-  const nothing =
-    trimmed.length > 0 &&
-    !searching &&
+  // пошук на сервері впав: «нічого не знайшли» було б неправдою — кажемо про збій і даємо спробувати ще раз
+  // (стан помилки тримається і під час повторного запиту: кнопка показує, що він іде, а рядок не стрибає)
+  const shownNothingElse =
     results.length === 0 &&
     directCodes.length === 0 &&
     pages.length === 0 &&
     actions.length === 0 &&
     localTargets.length === 0 &&
     themes.length === 0;
+  const nothing = trimmed.length > 0 && !searching && !searchFailed && shownNothingElse;
+  // повільна відповідь: порожній список із крихітним спінером читався як «нічого немає»
+  const waiting = searching && !searchFailed && shownNothingElse;
+  // збій пошуку, а показати більше нічого: порожній список під рядком про збій лише лишав порожню смугу
+  const listEmpty = searchFailed && shownNothingElse;
+
+  // Enter одразу після набору, коли показати ще нічого: відкриваємо перше знайдене, щойно прийде відповідь
+  const hurriedFor = useRef('');
+  const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter' && waiting) hurriedFor.current = trimmed;
+  };
+  const openHurried = useEffectEvent(() => {
+    const first = results[0];
+    if (hurriedFor.current === trimmed && first) go(first.url);
+    hurriedFor.current = '';
+  });
+  useEffect(() => {
+    if (!searching) openHurried();
+  }, [searching]);
 
   return (
     <>
@@ -211,17 +233,41 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
         <Command.Input
           value={query}
           onValueChange={setQuery}
+          onKeyDown={onInputKeyDown}
           placeholder="Група, викладач, аудиторія або сторінка"
           className="h-14 w-full bg-transparent text-body text-primary outline-none placeholder:text-muted"
         />
-        {searching ? <Spinner size="sm" className="text-muted" label="Шукаємо" /> : null}
+        {searching ? <Spinner size="sm" className="shrink-0 text-muted" label="Шукаємо" /> : null}
+        {/* видимий вихід: на телефоні список займає весь екран, і закрити можна було лише влучивши в смужку тла */}
+        <RadixDialog.Close asChild>
+          <IconButton label="Закрити пошук" shortcut="escape" tooltipSide="bottom" icon={<X aria-hidden="true" className="size-5" />} className="-me-2 shrink-0" />
+        </RadixDialog.Close>
       </div>
-      <Command.List label="Результати пошуку" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+      {searchFailed ? (
+        <div role="status" className={cn('flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3', !listEmpty && 'border-b border-separator')}>
+          <p className="min-w-0 flex-1 basis-56 text-ui text-secondary">
+            Пошук на сервері зараз недоступний.
+            {directCodes.length > 0 ? ' Код групи все одно можна відкрити напряму.' : ' Повний код групи (4КІ1) можна відкрити й без нього.'}
+          </p>
+          <Button
+            size="sm"
+            variant="secondary"
+            iconStart={<RotateCw aria-hidden="true" className="size-4" />}
+            loading={retrying}
+            loadingLabel="Шукаємо ще раз"
+            onClick={() => void retry()}
+          >
+            Спробувати ще раз
+          </Button>
+        </div>
+      ) : null}
+      <Command.List label="Результати пошуку" hidden={listEmpty} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
         {nothing ? (
           <p className="px-3 py-8 text-center text-ui text-secondary">
             Нічого не знайшли за «{trimmed}». Спробуйте код групи (4КІ1), прізвище або номер аудиторії.
           </p>
         ) : null}
+        {waiting ? <p className="px-3 py-8 text-center text-ui text-secondary">Шукаємо «{trimmed}»…</p> : null}
 
         {/* результати — за типом, як у пошуку на головній: одразу видно, що «Кренцін» — викладач */}
         {directCodes.length > 0 || groupResults.length > 0 ? (
@@ -253,12 +299,6 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
           </Command.Group>
         ) : null}
 
-        {search.isError && trimmed.length > 0 ? (
-          <p className="px-3 py-2 text-caption text-muted">
-            Пошук на сервері зараз недоступний. Код групи все одно можна відкрити напряму.
-          </p>
-        ) : null}
-
         {localTargets.length > 0 ? (
           <Command.Group heading={trimmed ? 'Збережені й нещодавні' : 'Нещодавні'} className={GROUP_HEADING}>
             {localTargets.map((target) => (
@@ -282,7 +322,8 @@ function PaletteBody({ initialQuery, onClose }: { initialQuery: string; onClose:
                 value={`cmd-${command.scope}-${command.id}`}
                 icon={command.icon}
                 onSelect={() => run(command.perform)}
-                hint={command.shortcut ? <KbdCombo keys={command.shortcut} /> : command.hint}
+                // клавіші — лише там, де є клавіатура: на дотику це шум поруч із назвою дії
+                hint={command.shortcut ? <KbdCombo keys={command.shortcut} className="pointer-coarse:hidden" /> : command.hint}
               >
                 {command.label}
               </Item>

@@ -23,11 +23,12 @@ const STATUS_MESSAGES: Record<number, string> = {
  */
 export const PROBLEM_CODE_MESSAGES: Readonly<Record<string, string>> = {
   ABSENCE_STARTED: 'Скасувати можна лише відсутність, яка ще не почалася. Якщо плани змінилися, повідомте диспетчера.',
-  ABSENCE_IN_PAST: 'Не можна повідомити про відсутність, яка вже минула.',
+  // один код на два випадки core: відсутність уже минула або почалася раніше, ніж сьогодні
+  ABSENCE_IN_PAST: 'Повідомити можна про відсутність із сьогодні або пізніше. Про минулі дні скажіть диспетчеру.',
   ABSENCE_TEACHER_FIXED: 'Викладача відсутності змінити не можна: скасуйте її та створіть нову.',
   ABSENCE_CANCELLED: 'Цю відсутність уже скасовано — оновіть список.',
-  ABSENCE_MISMATCH: 'Ця відсутність належить іншому викладачу.',
-  'teacher-not-linked': 'Ваш обліковий запис ще не повʼязаний з викладачем. Зверніться до диспетчера.',
+  ABSENCE_MISMATCH: 'Ця відсутність не стосується вибраної пари.',
+  'teacher-not-linked': 'Ваш обліковий запис ще не повʼязаний з викладачем. Зверніться до адміністратора.',
   'email-account-inactive': 'Листи на цей обліковий запис не надсилаються: його вимкнено або це демонстраційний доступ.',
   'email-missing': 'На вашому обліковому записі немає e-mail — листу нікуди йти.',
   'email-not-verified': 'Вашу адресу ще не підтверджено: увійдіть один раз через Google, і листи почнуть приходити.',
@@ -198,15 +199,20 @@ export async function errorFromResponse(response: Response): Promise<ApiError> {
 
 const SHOWN_CONFLICTS = 3;
 
+/** Сервер пише одні тексти з крапкою, інші — без: поруч вони мають читатися окремими реченнями. */
+function sentence(text: string): string {
+  return /[.!?…]$/.test(text) ? text : `${text}.`;
+}
+
 /**
  * Повідомлення разом з першими конфліктами розкладу (`conflicts[]` у 409): «Календар не змінено…»
  * саме по собі не каже, яку пару й чому зачепило б.
  */
 export function withConflicts(error: ApiError): string {
   if (error.conflicts.length === 0) return error.message;
-  const shown = error.conflicts.slice(0, SHOWN_CONFLICTS).map((conflict) => conflict.message);
+  const shown = error.conflicts.slice(0, SHOWN_CONFLICTS).map((conflict) => sentence(conflict.message));
   const more = error.conflicts.length - shown.length;
-  return [error.message, ...shown, more > 0 ? `І ще ${more}.` : ''].filter(Boolean).join(' ');
+  return [sentence(error.message), ...shown, more > 0 ? `І ще ${more}.` : ''].filter(Boolean).join(' ');
 }
 
 /** Текст для тосту/помилки з будь-якого винятку. */

@@ -5,17 +5,18 @@ import { isApiError } from '@/api/errors';
 import { useInvite } from '@/api/public';
 import { paths } from '@/app/routes';
 import { InviteForm } from '@/components/public/invite/InviteForm';
-import { ErrorState, LoadingRegion, PageHeader, Skeleton, buttonClass } from '@/components/ui';
+import { AuthCard, AuthTitle } from '@/pages/auth/AuthCard';
+import { ErrorState, LoadingRegion, Skeleton, buttonClass } from '@/components/ui';
 import { useNow } from '@/hooks/useNow';
 import { formatInstant } from '@/lib/date';
 
+/** Та сама картка, що й вхід і пароль за посиланням (/login, /password/:token): реєстрація — частина входу. */
 function Frame({ title, children }: { title: string; children: ReactNode }) {
   return (
-    // як інші системні сторінки — від лівого краю вмісту, а не по центру
-    <div className="flex w-full max-w-md flex-col gap-5 py-2 sm:py-8">
-      <PageHeader size="headline" title={title} />
-      {children}
-    </div>
+    <AuthCard>
+      <AuthTitle>{title}</AuthTitle>
+      <div className="mt-3 flex flex-col gap-5">{children}</div>
+    </AuthCard>
   );
 }
 
@@ -84,7 +85,8 @@ export default function InvitePage() {
     );
   }
 
-  if (invite.isError) {
+  // лише коли даних немає: невдале фонове оновлення не стирає напівзаповнену форму
+  if (invite.isLoadingError) {
     if (isApiError(invite.error) && invite.error.isNotFound) {
       return (
         <Frame title="Запрошення не знайдено">
@@ -110,7 +112,7 @@ export default function InvitePage() {
       <Frame title={expired ? 'Термін запрошення минув' : 'Запрошення вже використано'}>
         <p className="text-body text-secondary">
           {expired
-            ? `Запрошення для ${info.teacherName} діяло до ${formatInstant(info.expiresAt)}. Попросіть диспетчера надіслати нове.`
+            ? `Запрошення для ${info.teacherName} діяло до ${formatInstant(info.expiresAt)}. Попросіть адміністратора надіслати нове.`
             : `За цим запрошенням обліковий запис для ${info.teacherName} уже створено. Увійдіть зі своїм логіном.`}
         </p>
         <LoginLink />
@@ -122,8 +124,7 @@ export default function InvitePage() {
     <Frame title="Реєстрація викладача">
       <p className="text-body text-secondary">
         Запрошення для <span className="font-[650] text-primary">{info.teacherName}</span> —{' '}
-        {info.email ? 'придумайте пароль.' : 'придумайте логін і пароль.'}
-        Диспетчер пароля не бачить.
+        {info.email ? 'придумайте пароль.' : 'придумайте логін і пароль.'} Диспетчер пароля не бачить.
         <span className="mt-1 block text-caption text-muted">
           Посилання діє до <span className="figures">{formatInstant(info.expiresAt)}</span>.
         </span>

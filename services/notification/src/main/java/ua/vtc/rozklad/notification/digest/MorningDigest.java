@@ -43,6 +43,8 @@ public class MorningDigest {
     private final BotProperties bot;
     private final TelegramProperties telegram;
     private final Clock clock;
+    /** The date whose last run could not read everything from core. */
+    private volatile LocalDate incomplete;
 
     public MorningDigest(ChatBindings bindings, CoreQueries queries, Outbox outbox, BotProperties bot,
                          TelegramProperties telegram, Clock clock) {
@@ -61,28 +63,45 @@ public class MorningDigest {
         }
     }
 
+    /**
+     * core was not there at 07:30 (a deploy, a restart): the digest is repeated every five minutes until 08:15, when
+     * lessons are about to start. Chats that already have it are skipped by the dedup key.
+     */
+    @Scheduled(cron = "0 35/5 7 * * MON-FRI", zone = "Europe/Kyiv")
+    @Scheduled(cron = "0 0-15/5 8 * * MON-FRI", zone = "Europe/Kyiv")
+    public void retry() {
+        LocalDate date = incomplete;
+        if (date != null && date.equals(LocalDate.now(clock)) && bot.digestEnabled() && telegram.enabled()) {
+            run(date);
+        }
+    }
+
     /** @return number of queued digests */
     public int run(LocalDate date) {
         PublicMeta meta;
         try {
+            incomplete = date;
             meta = queries.meta();
         } catch (UpstreamUnavailableException | UpstreamRejectedException e) {
             log.warn("Morning digest skipped: core unavailable ({})", e.getMessage());
             return 0;
         }
         if (!meta.studyDay() || !date.equals(meta.today())) {
+            incomplete = null;
             log.info("Morning digest skipped: {} is not a study day", date);
             return 0;
         }
         Map<UUID, List<ChatBinding>> byGroup = bindings.digestSubscribers().stream()
                 .collect(Collectors.groupingBy(ChatBinding::getGroupId));
         int queued = 0;
+        boolean complete = true;
         for (Map.Entry<UUID, List<ChatBinding>> group : byGroup.entrySet()) {
             DaySchedule day;
             try {
                 day = queries.day(OwnerType.GROUP, group.getKey(), date);
             } catch (UpstreamUnavailableException | UpstreamRejectedException e) {
                 log.warn("Morning digest for group {} skipped: {}", group.getKey(), e.getMessage());
+                complete = false;
                 continue;
             }
             if (day.day().lessons().isEmpty()) {
@@ -93,6 +112,9 @@ public class MorningDigest {
                 queued += outbox.enqueue(OutboundDraft.text(Recipient.of(subscriber), DeliveryPurpose.DIGEST, text)
                         .dedupBy("digest:" + date + ":" + subscriber.getChatId())).size();
             }
+        }
+        if (complete) {
+            incomplete = null;
         }
         log.info("Morning digest {}: {} message(s) queued for {} group(s)", date, queued, byGroup.size());
         return queued;

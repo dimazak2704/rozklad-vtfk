@@ -75,7 +75,7 @@ public class GroupService {
 
     public PageResponse<GroupDto> list(String q, Integer course, UUID specialtyId, Integer shift, Boolean active,
                                        PageQuery page) {
-        Page<StudentGroup> found = groups.findAll(Specs.<StudentGroup>containsIgnoreCase(q, "code")
+        Page<StudentGroup> found = groups.findAll(CatalogFilters.groups(q)
                         .and(Specs.equalTo("course", course))
                         .and(Specs.equalTo("specialtyId", specialtyId))
                         .and(Specs.equalTo("shift", shift))

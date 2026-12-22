@@ -77,6 +77,20 @@ describe('сторінка «Сповіщення»', () => {
     expect(status.bound).toBe(false);
   });
 
+  it('свіже посилання на 15 хвилин: «діє ще 15 хв», а не 16, хоч годинник сторінки відстає до такту', async () => {
+    const unbound = { teacherId: null, teacherName: null, bound: false, binding: null, botUsername: 'bot', botLink: 'https://t.me/bot' };
+    server.use(
+      http.get(apiPath('/notify/bindings/me'), () => HttpResponse.json(unbound)),
+      http.post(apiPath('/notify/bindings/codes'), () =>
+        HttpResponse.json({ code: 'x', deepLink: 'https://t.me/bot?start=x', expiresAt: new Date(Date.now() + 15 * 60_000 + 4_000).toISOString() }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Підключити Telegram' }, WAIT));
+    expect(await screen.findByText(/^\d+\sхв$/, {}, WAIT)).toHaveTextContent(/^15\sхв$/);
+  });
+
   it('«Залишити» в діалозі нічого не змінює', async () => {
     const unlinked = vi.fn();
     server.use(
@@ -132,6 +146,15 @@ describe('сторінка «Сповіщення»', () => {
     expect(screen.queryByText(/^Чат/)).not.toBeInTheDocument();
   });
 
+  it('бота називає так, як він зветься на сервері, а не в збірці', async () => {
+    setMockTelegram(true);
+    const krentsin = teacherNamed('Кренцін');
+    const status: MyBindingDto = { teacherId: krentsin.id, teacherName: krentsin.displayName, bound: false, binding: null, botUsername: 'college_test_bot', botLink: null };
+    server.use(http.get(apiPath('/notify/bindings/me'), () => HttpResponse.json(status)));
+    renderPage();
+    expect(await screen.findByText(/^Підключіть бота @college_test_bot:/, {}, WAIT)).toBeInTheDocument();
+  });
+
   it('обліковий запис без викладача — пояснення замість Telegram', async () => {
     const me: MeDto = { userId: 'u-1', username: 'dispatcher', roles: ['ADMIN'], teacher: null };
     server.use(http.get(apiPath('/me'), () => HttpResponse.json(me)));
@@ -147,7 +170,7 @@ describe('Telegram на «Мій розклад»', () => {
 
   it('без allowUnlink — лише стан, без «Відвʼязати»', async () => {
     renderWithProviders(<TelegramConnect teacherId={teacherNamed('Кренцін').id} />);
-    expect(await screen.findByRole('status', {}, WAIT)).toHaveTextContent(/Telegram підключено/);
+    expect(await screen.findByRole('status', {}, WAIT)).toHaveTextContent(/^Telegram привʼязано: Микола \(@krentsin\)\./);
     expect(screen.queryByRole('button', { name: 'Відвʼязати' })).not.toBeInTheDocument();
   });
 });

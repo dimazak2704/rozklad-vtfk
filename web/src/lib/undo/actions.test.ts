@@ -38,10 +38,15 @@ describe('дії журналу з тостами', () => {
     await vi.waitFor(() => expect(toast.undo).toHaveBeenLastCalledWith('Повернуто: додано аудиторію 305', expect.anything()));
   });
 
-  it('без повтору після скасування — просто інформація', async () => {
+  it('без повтору після скасування — просто інформація, а «Повернути» пояснює, що дію треба зробити знову', async () => {
     track({ label: 'Призначено Коваль — 4КІ1, 2 пара', undo: vi.fn().mockResolvedValue(undefined) });
     await undoLatest();
     expect(toast.info).toHaveBeenCalledWith('Скасовано: призначено Коваль — 4КІ1, 2 пара', expect.anything());
+    await redoLatest();
+    expect(toast.info).toHaveBeenLastCalledWith('Цю дію не повторити автоматично: зробіть її знову', expect.anything());
+  });
+
+  it('нічого не скасовано — «Повертати нічого»', async () => {
     await redoLatest();
     expect(toast.info).toHaveBeenLastCalledWith('Повертати нічого', expect.anything());
   });
@@ -56,8 +61,8 @@ describe('дії журналу з тостами', () => {
   });
 
   it('незворотна дія — лише запис у журналі, без тосту', () => {
-    const entry = trackFinal('Опубліковано розпорядження №35', 'Потрібне доповнення');
-    expect(entry).toMatchObject({ status: 'final', reason: 'Потрібне доповнення' });
+    const entry = trackFinal('Опубліковано розпорядження №35', 'Потрібне виправлення');
+    expect(entry).toMatchObject({ status: 'final', reason: 'Потрібне виправлення' });
     expect(toast.undo).not.toHaveBeenCalled();
   });
 

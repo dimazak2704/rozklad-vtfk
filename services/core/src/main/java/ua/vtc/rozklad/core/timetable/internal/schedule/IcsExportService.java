@@ -15,6 +15,7 @@ import ua.vtc.rozklad.core.calendar.CalendarQueries;
 import ua.vtc.rozklad.core.calendar.Semester;
 import ua.vtc.rozklad.core.calendar.SemesterRepository;
 import ua.vtc.rozklad.core.calendar.StudyCalendar;
+import ua.vtc.rozklad.core.shared.domain.ReasonCode;
 import ua.vtc.rozklad.core.shared.error.NotFoundException;
 import ua.vtc.rozklad.core.shared.time.TimeConfig;
 import ua.vtc.rozklad.core.timetable.LessonView;
@@ -49,14 +50,17 @@ public class IcsExportService {
     }
 
     /**
+     * @param subgroup  of a group: only its lessons and those of the whole group ({@code null}: everybody's);
+     *                  a teacher's calendar has no such choice and ignores it
      * @param notBefore first date of the calendar ({@code null}: from the semester's start); a date after the
      *                  semester gives a valid calendar without events
      * @throws IllegalArgumentException for room calendars (CONTRACTS.md offers group and teacher only)
      */
-    public IcsFile export(ScheduleOwnerType type, UUID ownerId, LocalDate notBefore) {
+    public IcsFile export(ScheduleOwnerType type, UUID ownerId, Integer subgroup, LocalDate notBefore) {
         if (type == ScheduleOwnerType.ROOM) {
             throw new IllegalArgumentException("ICS is available for groups and teachers only");
         }
+        Integer only = type == ScheduleOwnerType.GROUP ? subgroup : null;
         ScheduleOwners.Resolved owner = owners.resolve(type, ownerId);
         Semester semester = currentSemester();
         StudyCalendar semesterCalendar = calendar.studyCalendar(semester.getId());
@@ -68,7 +72,7 @@ public class IcsExportService {
         List<LessonRow> rows = from.isAfter(semester.getEndsOn())
                 ? List.of() : reads.forOwner(type, ownerId, from, semester.getEndsOn());
         for (LessonRow row : rows) {
-            if (!row.scheduled()) {
+            if (!row.scheduled() || only != null && row.subgroup() != 0 && row.subgroup() != only) {
                 continue;
             }
             LessonView view = LessonViewAssembler.view(row, bells);
@@ -82,7 +86,7 @@ public class IcsExportService {
             log.warn("ICS of {} {}: {} lessons skipped because the bell profile has no times for them", type,
                     ownerId, withoutTimes);
         }
-        String label = owner.owner().label();
+        String label = owner.owner().label() + (only == null ? "" : ", %d підгрупа".formatted(only));
         return new IcsFile("rozklad-" + ownerId + ".ics",
                 IcsCalendarWriter.write("Розклад " + label + " — ВТФК", events));
     }
@@ -120,7 +124,7 @@ public class IcsExportService {
     }
 
     private static String kindText(LessonView view) {
-        String reason = view.reasonText() == null ? "" : " (" + view.reasonText() + ")";
+        String reason = view.reasonText() == null ? "" : " (" + ReasonCode.inWords(view.reasonText()) + ")";
         return switch (view.kind()) {
             case SUBSTITUTED -> "Заміна" + reason;
             case MOVED -> "Перенесено" + reason;

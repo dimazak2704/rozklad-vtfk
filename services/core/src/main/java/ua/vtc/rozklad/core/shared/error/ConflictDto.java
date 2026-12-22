@@ -9,6 +9,7 @@ import java.util.UUID;
 /**
  * Schedule conflict or warning ({@code Conflict} in CONTRACTS.md). For dated lessons
  * {@code date} is set, for template lessons {@code weekday}; {@code pair} is the pair number.
+ * {@code owner}: whose window or day it is (WINDOW, BROKEN_DAY, DAY_OVERLOAD); absent for the other kinds.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record ConflictDto(
@@ -18,13 +19,19 @@ public record ConflictDto(
         List<UUID> lessonIds,
         LocalDate date,
         Integer weekday,
-        int pair) {
+        int pair,
+        Owner owner) {
 
     public ConflictDto {
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(severity, "severity");
         Objects.requireNonNull(message, "message");
         lessonIds = lessonIds == null ? List.of() : List.copyOf(lessonIds);
+    }
+
+    public ConflictDto(ConflictKind kind, Severity severity, String message, List<UUID> lessonIds, LocalDate date,
+                       Integer weekday, int pair) {
+        this(kind, severity, message, lessonIds, date, weekday, pair, null);
     }
 
     public static ConflictDto hard(ConflictKind kind, String message, List<UUID> lessonIds, LocalDate date, int pair) {
@@ -48,5 +55,14 @@ public record ConflictDto(
     public enum Severity {
         HARD,
         SOFT
+    }
+
+    /** The lessons around a window say nothing about whose it is: both may be one group's and one teacher's. */
+    public record Owner(Type type, UUID id, String label) {
+
+        public enum Type {
+            GROUP,
+            TEACHER
+        }
     }
 }

@@ -9,6 +9,7 @@ import { applyServerErrors } from './forms';
 import { FormAlert, FormDialog } from './FormParts';
 import { ROOM_TYPE_OPTIONS } from './labels';
 import { useCatalogJournal } from './useCatalogJournal';
+import { useFormError } from './useFormError';
 
 const roomSchema = z.object({
   name: z.string().trim().min(1, 'Вкажіть назву або номер аудиторії').max(50, 'Не довше за 50 символів'),
@@ -40,7 +41,6 @@ export function RoomFormDialog({ room, open, onOpenChange }: RoomFormDialogProps
   const save = useSaveCatalogItem('rooms');
   const journal = useCatalogJournal('rooms');
   const buildings = useCatalogOptions('buildings');
-  const [formError, setFormError] = useState<string | null>(null);
   const [defaults] = useState<RoomValues>(() => ({
     name: room?.name ?? '',
     type: room?.type ?? 'CLASSROOM',
@@ -50,6 +50,7 @@ export function RoomFormDialog({ room, open, onOpenChange }: RoomFormDialogProps
     active: room?.active ?? true,
   }));
   const form = useForm<RoomValues>({ resolver: zodResolver(roomSchema), defaultValues: defaults });
+  const [formError, setFormError] = useFormError(form);
   const { errors, isDirty } = form.formState;
 
   const toBody = (values: RoomValues): RoomRequest => ({
@@ -110,7 +111,7 @@ export function RoomFormDialog({ room, open, onOpenChange }: RoomFormDialogProps
           <Field
             label="Місткість, місць"
             error={errors.capacity?.message}
-            hint="Порожньо — невідомо, тоді місткість не перевіряють"
+            hint="Від 0 до 1000. Порожньо — невідомо, тоді місткість не перевіряють"
           >
             <Controller
               control={form.control}
@@ -120,7 +121,7 @@ export function RoomFormDialog({ room, open, onOpenChange }: RoomFormDialogProps
               )}
             />
           </Field>
-          <Field label="Груп одночасно" required error={errors.maxParallel?.message} hint="Спортзал «с.з.» приймає 3 групи">
+          <Field label="Груп одночасно" required error={errors.maxParallel?.message} hint="Скільки груп можуть займатися тут водночас">
             <Controller
               control={form.control}
               name="maxParallel"

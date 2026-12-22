@@ -50,6 +50,7 @@ import {
   rooms,
   teachers,
 } from './catalog';
+import { importPaperOrder } from './admin-daily/order-commands';
 import { loadItems } from './load';
 import { extensionOf, KIND_EXTENSIONS, MAX_IMPORT_BYTES, usesVision } from '@/components/import/detect';
 import { loadPattern } from '@/components/load/pattern';
@@ -476,13 +477,32 @@ const PROGRAM_ECONOMICS: ProgramDraft = {
   location: 'таблиця 2',
 };
 
-function programReport(groupIds: readonly Uuid[], semesterId: Uuid | null): ImportReportRow[] {
+/** Уривок програми без титульної сторінки: назву взято з імені файлу, і нової дисципліни з неї importer не створює. */
+const UNTITLED_PROGRAM = 'program-business-communications-fragment';
+
+const isUntitled = (fileName: string) => fileName.startsWith(UNTITLED_PROGRAM);
+
+/** Як ProgramImportHandler.cannotCreate: рядок блокує застосування, доки назву не зіставлять з каталогом. */
+const untitledDisciplineRow = (): ImportReportRow => ({
+  ...row(
+    'ERROR',
+    'DISCIPLINE',
+    UNTITLED_PROGRAM,
+    'назва файлу',
+    `Немає в каталозі. Назви дисципліни в програмі не знайдено — «${UNTITLED_PROGRAM}» узято з назви файлу, тож нової дисципліни з неї не створюємо. Зіставте значення з наявним записом каталогу.`,
+  ),
+  creatable: false,
+});
+
+function programReport(groupIds: readonly Uuid[], semesterId: Uuid | null, fileName: string): ImportReportRow[] {
   const discipline = disciplineNamed('ЕУ');
   const teacher = teacherNamed('Алексєєнко');
   const semester = semesterId ? semesters.find(semesterId) : undefined;
   const report: ImportReportRow[] = [
-    row('OK', 'FILE', 'Програма ЕУІТП.docx', 'Документ', 'Знайдено таблицю «Структура навчальної дисципліни загальна й за семестрами».'),
-    row('OK', 'DISCIPLINE', 'Економіка та управління ІТ-проєктами', 'Титульна сторінка', 'Повна назва збігається з каталогом.', scored(discipline.id, 'ЕУ', 0.98)),
+    row('OK', 'FILE', fileName, 'Документ', 'Знайдено таблицю «Структура навчальної дисципліни загальна й за семестрами».'),
+    isUntitled(fileName)
+      ? untitledDisciplineRow()
+      : row('OK', 'DISCIPLINE', 'Економіка та управління ІТ-проєктами', 'Титульна сторінка', 'Повна назва збігається з каталогом.', scored(discipline.id, 'ЕУ', 0.98)),
     row('INFO', 'TEACHER', 'Олександра АЛЕКСЄЄНКО', 'Розробники', 'Розробник програми, викладач каталогу.', scored(teacher.id, 'Алексєєнко', 0.96)),
     row('OK', 'HOURS', '150 = 60 + 90', 'таблиця 2', 'Усього годин = на заняттях + самостійна робота.'),
     row('OK', 'HOURS', '60 = 30 + 20 + 10', 'таблиця 2', 'На заняттях = лекції + лабораторні + семінарські.'),
@@ -602,8 +622,8 @@ function parse(kind: ImportKind, fileName: string, semesterId: Uuid | null, opti
       return { report: orderReport(), draft: ORDER_35, ai: usesVision(kind, fileName) ? visionUsage(3850, 1240) : null };
     case 'DISCIPLINE_PROGRAM':
       return {
-        report: programReport(groupIdsOf(options), semesterId),
-        draft: { ...PROGRAM_ECONOMICS, source: extensionOf(fileName) === 'pdf' ? 'PDF_TEXT' : 'TABLE' },
+        report: programReport(groupIdsOf(options), semesterId, fileName),
+        draft: { ...PROGRAM_ECONOMICS, ...(isUntitled(fileName) ? { disciplineName: null, disciplineRaw: UNTITLED_PROGRAM } : {}), source: extensionOf(fileName) === 'pdf' ? 'PDF_TEXT' : 'TABLE' },
         ai: null,
       };
     case 'CURRICULUM':
@@ -611,6 +631,16 @@ function parse(kind: ImportKind, fileName: string, semesterId: Uuid | null, opti
     case 'ACADEMIC_CALENDAR_XLSX':
       return { ...academicCalendarDraft(options), ai: null };
   }
+}
+
+/** Заголовок, без якого core не збереже розпорядження (OrderImportHandler.checkHeader). */
+function orderHeaderIssues(draft: OrderDraft): ImportReportRow[] {
+  const messages = [
+    draft.number == null ? 'Вкажіть номер розпорядження: його не розпізнано.' : null,
+    draft.date == null ? 'Вкажіть дату розпорядження: її не розпізнано.' : null,
+    draft.kind === 'AMENDMENT' && draft.parentNumber == null ? 'Вкажіть номер розпорядження, яке доповнюють.' : null,
+  ];
+  return messages.filter((message) => message !== null).map((message) => ({ severity: 'ERROR', type: 'ORDER', raw: '', suggestions: [], location: 'заголовок', message }));
 }
 
 const statusAfterParse = (report: readonly ImportReportRow[]): ImportJobStatus =>
@@ -658,6 +688,9 @@ function seedJobs(): StoredJob[] {
   const program = parsedJob(mockId('import-job', 'program-economics'), 'DISCIPLINE_PROGRAM', 'Програма ЕУІТП.docx', hoursAgo(47), semester.id, {
     groupCodes: fourthCourseKi,
   });
+  const untitled = parsedJob(mockId('import-job', 'program-untitled'), 'DISCIPLINE_PROGRAM', `${UNTITLED_PROGRAM}.docx`, hoursAgo(50), semester.id, {
+    groupCodes: ['4КІ2'],
+  });
   const failed: StoredJob = {
     id: mockId('import-job', 'curriculum-ki-budget'),
     kind: 'CURRICULUM',
@@ -680,7 +713,7 @@ function seedJobs(): StoredJob[] {
     pendingPolls: 0,
     aiAt: null,
   };
-  return [timetable, order, program, failed];
+  return [timetable, order, program, untitled, failed];
 }
 
 const jobs = createMockCollection<StoredJob>('Завдання імпорту', seedJobs);
@@ -692,9 +725,9 @@ function canApply(job: StoredJob): boolean {
   return (job.status === 'FAILED' || (job.status === 'NEEDS_REVIEW' && Boolean(job.error))) && intact;
 }
 
-/** Як ImportHandler.creates: розпорядження нічого не створює, програма й план — лише дисципліни. */
+/** Як ImportHandler.creates: розпорядження й графік нічого не створюють, програма й план — лише дисципліни. */
 function createsEntity(kind: ImportKind, type: MappingType): boolean {
-  if (kind === 'ORDER_DOCUMENT') return false;
+  if (kind === 'ORDER_DOCUMENT' || kind === 'ACADEMIC_CALENDAR_XLSX') return false;
   if (kind === 'DISCIPLINE_PROGRAM' || kind === 'CURRICULUM') return type === 'DISCIPLINE';
   return true;
 }
@@ -765,6 +798,25 @@ function targetLabel(type: MappingType, id: Uuid): string | null {
   }
 }
 
+/** Рядки звіту після рішень людини: зіставлене — знайдено, решта вирішених — нові записи. */
+function withDecisions(report: readonly ImportReportRow[], decisions: ReadonlyMap<string, ImportMapping>): ImportReportRow[] {
+  return report.map((r) => {
+    const decision = decisions.get(`${r.type}|${r.raw}`);
+    if (!decision) return r;
+    if (decision.targetId) {
+      const label = targetLabel(decision.type, decision.targetId) ?? '';
+      return {
+        ...r,
+        severity: 'OK' as const,
+        matched: { id: decision.targetId, label, score: 1 },
+        message: decision.addAlias ? `Зіставлено вручну: ${label}; написання «${r.raw}» стане псевдонімом.` : `Зіставлено вручну: ${label}.`,
+      };
+    }
+    const { matched: _matched, ...rest } = r;
+    return { ...rest, severity: 'INFO' as const, message: 'Буде створено новий запис каталогу.' };
+  });
+}
+
 function applyMappings(job: StoredJob, mappings: unknown): StoredJob {
   if (job.status !== 'NEEDS_REVIEW' && job.status !== 'READY' && !(job.status === 'FAILED' && job.draft != null)) {
     throw conflict(`Рішення можна змінювати лише до застосування (зараз: ${job.status}).`);
@@ -786,30 +838,21 @@ function applyMappings(job: StoredJob, mappings: unknown): StoredJob {
       errors.push({ field: `${field}.addAlias`, message: 'Псевдоніми зберігаються лише для викладачів і дисциплін.' });
     }
     if (m.addAlias && !hasTarget) errors.push({ field: `${field}.addAlias`, message: 'Псевдонім додають до наявного запису.' });
-    if (hasNew && !createsEntity(job.kind, m.type)) {
+    // як ImportJobService: дисципліну без назви в документі не створюють і тоді, коли вид імпорту це вміє
+    const refused = job.report.some((r) => r.type === m.type && r.raw === m.raw && r.creatable === false);
+    if (hasNew && (refused || !createsEntity(job.kind, m.type))) {
       errors.push({ field: `${field}.createNew`, message: 'Цей імпорт не створює таких записів — зіставте значення з наявним записом каталогу.' });
     }
   });
   if (errors.length > 0) throw badRequest('Перевірте рішення.', errors);
   const merged = new Map<string, ImportMapping>((job.mappings ?? []).map((m) => [`${m.type}|${m.raw}`, m]));
   for (const m of list) merged.set(`${m.type}|${m.raw}`, { ...m, addAlias: Boolean(m.addAlias) });
-  const report = job.report.map((r) => {
-    const decision = merged.get(`${r.type}|${r.raw}`);
-    if (!decision) return r;
-    if (decision.targetId) {
-      const label = targetLabel(decision.type, decision.targetId) ?? '';
-      return {
-        ...r,
-        severity: 'OK' as const,
-        matched: { id: decision.targetId, label, score: 1 },
-        message: decision.addAlias ? `Зіставлено вручну: ${label}; написання «${r.raw}» стане псевдонімом.` : `Зіставлено вручну: ${label}.`,
-      };
-    }
-    const { matched: _matched, ...rest } = r;
-    return { ...rest, severity: 'INFO' as const, message: 'Буде створено новий запис каталогу.' };
-  });
+  // графік: періоди залежать від того, з якою групою зіставлено
+  const calendar = job.kind === 'ACADEMIC_CALENDAR_XLSX' ? academicCalendarDraft(job.options, [...merged.values()]) : null;
+  const report = withDecisions(calendar?.report ?? job.report, merged);
   return {
     ...job,
+    ...(calendar ? { draft: calendar.draft } : {}),
     mappings: [...merged.values()],
     report,
     summary: summaryOf(report),
@@ -947,7 +990,8 @@ function upsertLoad(job: StoredJob, entries: readonly LoadFromImport[]): { creat
 /** Програма → навантаження вибраних груп: план = години на заняттях, форма контролю з таблиці. */
 function applyProgram(job: StoredJob): { created: number; updated: number } {
   const draft = job.draft as ProgramDraft;
-  const discipline = disciplines.all().find((d) => d.name === draft.disciplineName);
+  const matched = job.report.find((r) => r.type === 'DISCIPLINE' && r.matched)?.matched;
+  const discipline = disciplines.all().find((d) => (matched ? d.id === matched.id : d.name === draft.disciplineName));
   if (!discipline) {
     throw problem({ status: 422, slug: 'business-rule', code: 'IMPORT_DISCIPLINE_MISSING', detail: `Дисципліни «${draft.disciplineName ?? '—'}» немає в каталозі.` });
   }
@@ -1024,8 +1068,7 @@ function finishApply(job: StoredJob): StoredJob {
     }
     case 'ORDER_DOCUMENT': {
       const draft = job.draft as OrderDraft;
-      // core ще не має POST /api/admin/import/changes (integration.md §5.15) — мок лише рахує рядки
-      result = { changes: { date: draft.date, rows: draft.rows.length } };
+      result = { changes: importPaperOrder(draft, new Date()) };
       break;
     }
     case 'DISCIPLINE_PROGRAM': {
@@ -1271,12 +1314,14 @@ export const handlers = [
     }
     const { version: _version, ...draft } = body;
     void _version;
-    // як OrderImportHandler.checkHeader: без номера, дати чи номера батьківського розпорядження — на перевірку
-    const headerComplete = draft.number != null && draft.date != null && (draft.kind !== 'AMENDMENT' || draft.parentNumber != null);
+    // як OrderImportHandler.revise: звірені рядки знімають прохання звірити, а заголовок перевіряється знову
+    const report = [...job.report.filter((row) => !(row.type === 'ORDER' && row.severity === 'ERROR')), ...orderHeaderIssues(draft as unknown as OrderDraft)];
     const next: StoredJob = {
       ...job,
       draft: { ...(job.draft as object), ...draft, reviewed: true },
-      status: headerComplete ? 'READY' : 'NEEDS_REVIEW',
+      report,
+      summary: summaryOf(report),
+      status: statusAfterParse(report),
     };
     return HttpResponse.json(toDto(jobs.update(job.id, () => next)));
   }),
@@ -1297,8 +1342,11 @@ export const handlers = [
     }
     if (errors.length > 0) throw badRequest('Перевірте параметри.', errors);
     // графік перебудовує і чернетку, і звіт: невідомий код зникає, щойно вид додано чи код пропущено
-    const calendar = job.kind === 'ACADEMIC_CALENDAR_XLSX' ? academicCalendarDraft(options) : null;
-    const base = job.kind === 'DISCIPLINE_PROGRAM' ? programReport(groupIdsOf(options), job.semesterId) : (calendar?.report ?? job.report);
+    const calendar = job.kind === 'ACADEMIC_CALENDAR_XLSX' ? academicCalendarDraft(options, job.mappings) : null;
+    const base =
+      job.kind === 'DISCIPLINE_PROGRAM'
+        ? withDecisions(programReport(groupIdsOf(options), job.semesterId, job.fileName), new Map(job.mappings.map((m) => [`${m.type}|${m.raw}`, m])))
+        : (calendar?.report ?? job.report);
     const report = withReadiness(job.kind, base, options);
     const next: StoredJob = {
       ...job,

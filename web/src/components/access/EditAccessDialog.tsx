@@ -1,13 +1,14 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useUpdateAccess, type AccessDto, type AccessRole } from '@/api/access';
 import { isApiError } from '@/api/errors';
+import { useFormError } from '@/components/catalog/useFormError';
 import { Checkbox, Combobox, Field, Input, notify } from '@/components/ui';
-import { serverError, useTeacherChoices } from './access-form';
+import { noTeacherText, serverError, useTeacherChoices } from './access-form';
 import { AccessDialog, AccessFormAlert } from './AccessFormParts';
-import { ROLE_LABEL } from './labels';
+import { ROLE_HINT, ROLE_LABEL } from './labels';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -49,7 +50,6 @@ export function EditAccessDialog({ access, open, onOpenChange }: EditAccessDialo
   const formId = useId();
   const update = useUpdateAccess();
   const teachers = useTeacherChoices(access.teacher);
-  const [formError, setFormError] = useState<string | null>(null);
   const emailFromGoogle = access.google.linked && Boolean(access.email);
   const form = useForm<Values>({
     resolver: zodResolver(schemaFor(Boolean(access.email))),
@@ -63,8 +63,9 @@ export function EditAccessDialog({ access, open, onOpenChange }: EditAccessDialo
     },
     mode: 'onTouched',
   });
-  const { errors } = form.formState;
-  const teacherRole = useWatch({ control: form.control, name: 'teacher' });
+  const [formError, setFormError] = useFormError(form);
+  const { errors, isDirty, dirtyFields } = form.formState;
+  const [adminRole, teacherRole] = useWatch({ control: form.control, name: ['admin', 'teacher'] });
 
   const submit = form.handleSubmit(async (values) => {
     setFormError(null);
@@ -73,15 +74,17 @@ export function EditAccessDialog({ access, open, onOpenChange }: EditAccessDialo
       ...(values.dispatcher ? (['DISPATCHER'] as const) : []),
       ...(values.teacher ? (['TEACHER'] as const) : []),
     ];
+    // лише змінене: форма могла застаріти, і повний набір повернув би роль, яку тим часом забрав інший адміністратор
+    const rolesChanged = dirtyFields.admin || dirtyFields.dispatcher || dirtyFields.teacher;
     // лише нову адресу: та сама нічого не змінює, а Google-адресу сервер і так не замінить
     const email = values.email && values.email.toLowerCase() !== access.email?.toLowerCase() ? values.email : undefined;
     try {
       await update.mutateAsync({
         id: access.id,
         body: {
-          roles,
-          displayName: values.displayName,
-          teacherId: values.teacher && values.teacherId ? values.teacherId : undefined,
+          roles: rolesChanged ? roles : undefined,
+          displayName: dirtyFields.displayName ? values.displayName : undefined,
+          teacherId: values.teacher && values.teacherId && (rolesChanged || dirtyFields.teacherId) ? values.teacherId : undefined,
           email,
         },
       });
@@ -101,20 +104,33 @@ export function EditAccessDialog({ access, open, onOpenChange }: EditAccessDialo
   });
 
   return (
-    <AccessDialog open={open} onOpenChange={onOpenChange} title="Змінити доступ" formId={formId} submitLabel="Зберегти" pending={update.isPending}>
+    <AccessDialog open={open} onOpenChange={onOpenChange} title="Змінити доступ" formId={formId} submitLabel="Зберегти" pending={update.isPending} dirty={isDirty}>
       <form id={formId} noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 text-caption font-[650] text-primary">Ролі</legend>
           <Controller
             control={form.control}
             name="admin"
-            render={({ field }) => <Checkbox label={ROLE_LABEL.ADMIN} checked={field.value} onCheckedChange={(checked) => field.onChange(checked === true)} />}
+            render={({ field }) => (
+              <Checkbox
+                label={ROLE_LABEL.ADMIN}
+                description={field.value ? ROLE_HINT.ADMIN : undefined}
+                checked={field.value}
+                onCheckedChange={(checked) => field.onChange(checked === true)}
+              />
+            )}
           />
           <Controller
             control={form.control}
             name="dispatcher"
             render={({ field }) => (
-              <Checkbox label={ROLE_LABEL.DISPATCHER} checked={field.value} onCheckedChange={(checked) => field.onChange(checked === true)} />
+              <Checkbox
+                label={ROLE_LABEL.DISPATCHER}
+                // разом з «Адміністратор» «лише переглядає» було б неправдою
+                description={field.value && !adminRole ? ROLE_HINT.DISPATCHER : undefined}
+                checked={field.value}
+                onCheckedChange={(checked) => field.onChange(checked === true)}
+              />
             )}
           />
           <Controller
@@ -141,7 +157,7 @@ export function EditAccessDialog({ access, open, onOpenChange }: EditAccessDialo
                   loading={teachers.loading}
                   placeholder="Почніть вводити прізвище"
                   searchPlaceholder="Прізвище"
-                  emptyText="Немає викладачів без доступу"
+                  emptyText={noTeacherText(teachers.options)}
                 />
               )}
             />

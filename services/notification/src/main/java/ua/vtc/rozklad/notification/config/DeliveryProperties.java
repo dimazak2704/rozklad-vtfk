@@ -17,7 +17,8 @@ import org.springframework.validation.annotation.Validated;
  * @param pollInterval         pause between queue polls
  * @param batchSize            messages claimed per poll
  * @param lease                how long a claimed message stays invisible to other workers
- * @param maxAttempts          attempts for 5xx/network failures before the message is FAILED
+ * @param maxAttempts          attempts after failures on our side, or attempts Telegram did not answer, before the
+ *                             message is FAILED (an outage of Telegram is limited by {@code maxAge} only)
  * @param backoffBase          first retry delay; doubles with every attempt
  * @param backoffMax           upper bound of the retry delay
  * @param maxAge               a message not delivered within this time is FAILED as stale

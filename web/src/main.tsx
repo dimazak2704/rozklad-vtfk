@@ -11,31 +11,21 @@ import { createRoot } from 'react-dom/client';
 import { warmBootQueries } from './api/boot-warm';
 import { prefetchPublicMeta } from './api/meta';
 import { dropAuthorizedCopies } from './api/public-api-cache';
-import { queryClient } from './api/queryClient';
+import { queryClient, refreshAfterOfflineStart } from './api/queryClient';
 import { App } from './app/App';
 import { applyAppStyles } from './app/app-styles';
 import { nextTask } from './app/next-task';
 import { getRouter, whenRouterReady } from './app/router';
 import { forgetScrollOnFreshLoad } from './app/scroll-restoration';
 import { registerServiceWorkerLater } from './app/service-worker';
+import { reloadOnStaleChunk } from './app/stale-chunk';
 import { cn } from './lib/cn';
 
-/**
- * Сайт оновили, поки вкладка була відкрита: частини коду з новими хешами є, старих уже немає, і перехід на
- * сторінку, яку ще не відкривали, падає на завантаженні частини. Vite кидає `vite:preloadError` — один раз
- * перезавантажуємо сторінку, щоб узяти свіжий index.html. Позначка в sessionStorage не дає зациклитись.
- */
-const RELOADED_KEY = 'rozklad.reloadedAfterUpdate';
-window.addEventListener('vite:preloadError', (event) => {
-  if (sessionStorage.getItem(RELOADED_KEY)) return;
-  sessionStorage.setItem(RELOADED_KEY, '1');
-  event.preventDefault();
-  window.location.reload();
-});
-window.addEventListener('load', () => {
-  // сторінка завантажилась нормально — наступне оновлення сайту знову може перезавантажити її раз
-  window.setTimeout(() => sessionStorage.removeItem(RELOADED_KEY), 10_000);
-});
+// сайт оновили, поки вкладка була відкрита: один раз беремо свіжу сторінку
+reloadOnStaleChunk();
+
+// відкрили з кешу без мережі: коли вона повернеться, дані оновляться самі
+refreshAfterOfflineStart(queryClient);
 
 // до першого рендеру: ScrollRestoration читає збережені відступи, коли монтується
 forgetScrollOnFreshLoad();

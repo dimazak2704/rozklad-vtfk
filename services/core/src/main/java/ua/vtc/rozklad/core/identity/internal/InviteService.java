@@ -58,7 +58,8 @@ import ua.vtc.rozklad.core.shared.time.StandClock;
  * (role ADMIN or DISPATCHER) is never changed by an invite (422 {@code INVITE_NOT_FOR_ADMIN}): only a password link
  * does that.
  * Nor is an account the teacher already signs in with (422 {@code TEACHER_HAS_ACCOUNT}, at creation and at
- * acceptance) or a demo account (422 {@code INVITE_NOT_FOR_DEMO}).
+ * acceptance) or a demo account (422 {@code INVITE_NOT_FOR_DEMO}). A teacher marked inactive in the catalog gets no
+ * account either, also from an invite sent while he was active (422 {@code TEACHER_INACTIVE}).
  * <p>
  * People sign in with «логін або e-mail», so an account with an e-mail needs no username from its owner: when the
  * request has none, the account keeps its username or gets one derived from the address ({@link EmailUsernames}).
@@ -151,7 +152,9 @@ public class InviteService {
                 throw new BusinessRuleException("INVITE_NOT_FOR_ADMIN", "Обліковий запис викладача має роль "
                         + "адміністратора чи диспетчера: змініть його адресу в «Доступах».");
             }
-            emails.set(existing.get(), email);
+            if (emails.set(existing.get(), email)) {
+                revokePasswordLinks(existing.get().id(), clock.instant());
+            }
             return email;
         }
         UUID id = UUID.randomUUID();
@@ -251,6 +254,9 @@ public class InviteService {
                     account.username(), valid ? account.email() : null);
         }
         Teacher teacher = teachers.findById(invite.getTeacherId()).orElseThrow(() -> new NotFoundException(NOT_FOUND));
+        if (!teacher.isActive() && status == InviteStatus.ACTIVE) {
+            status = InviteStatus.REVOKED;
+        }
         boolean valid = status == InviteStatus.ACTIVE;
         return new InviteInfoDto(valid, status, displayName(teacher), invite.getExpiresAt(), InviteKind.INVITE, null,
                 valid ? inviteEmail(invite, teacher) : null);
@@ -305,12 +311,12 @@ public class InviteService {
         return new PasswordLinkDto(link(PASSWORD_PATH, token), link.getExpiresAt());
     }
 
-    /** Revokes the open password links of an account (a newer link, revoked access). */
+    /** Revokes the open password links of an account (a newer link, revoked access, another e-mail). */
     void revokePasswordLinks(UUID accountId, Instant now) {
         invites.findAllByAccountIdAndUsedAtIsNullAndRevokedAtIsNull(accountId).forEach(old -> old.revoke(now));
     }
 
-    /** Revokes the open invites of a teacher (revoked access). */
+    /** Revokes the open invites of a teacher (revoked access, another e-mail of his account). */
     void revokeTeacherInvites(UUID teacherId, Instant now) {
         invites.findAllByTeacherIdAndUsedAtIsNullAndRevokedAtIsNull(teacherId).forEach(old -> old.revoke(now));
     }
@@ -321,7 +327,8 @@ public class InviteService {
      *                                account, 503 sign-in service down
      * @throws ConflictException      username taken, or another username than the teacher's account (409)
      * @throws BusinessRuleException  {@code INVITE_NOT_FOR_ADMIN} (422): the teacher's account has the role ADMIN
-     *                                or DISPATCHER
+     *                                or DISPATCHER; {@code TEACHER_INACTIVE} (422): the teacher left the catalog's
+     *                                active ones after the invite was sent
      * @throws FieldValidationException no {@code rawUsername} for an account without an e-mail (400)
      */
     @Transactional(noRollbackFor = IdentityProblems.AccessRevokedException.class)
@@ -348,6 +355,10 @@ public class InviteService {
             return acceptPasswordLink(invite, requested, password, now);
         }
         Teacher teacher = teachers.findById(invite.getTeacherId()).orElseThrow(() -> new NotFoundException(NOT_FOUND));
+        if (!teacher.isActive()) {
+            throw new BusinessRuleException("TEACHER_INACTIVE", "Запрошення зараз не діє: вас позначено неактивним у "
+                    + "списку викладачів. Зверніться до навчальної частини.");
+        }
         UUID userId;
         String username;
         try {

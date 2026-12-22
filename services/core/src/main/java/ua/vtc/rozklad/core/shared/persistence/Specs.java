@@ -1,5 +1,6 @@
 package ua.vtc.rozklad.core.shared.persistence;
 
+import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Order;
@@ -37,10 +38,14 @@ public final class Specs {
         if (q == null || q.isBlank()) {
             return Specification.unrestricted();
         }
-        String pattern = "%" + escape(q.strip().toLowerCase(Locale.ROOT)) + "%";
         return (root, query, cb) -> cb.or(Arrays.stream(attributes)
-                .map(attribute -> cb.like(cb.lower(root.<String>get(attribute)), pattern, ESCAPE))
+                .map(attribute -> containsText(cb, root.get(attribute), q))
                 .toArray(Predicate[]::new));
+    }
+
+    /** The condition of {@link #containsIgnoreCase} for one expression, for a list that also searches related rows. */
+    public static Predicate containsText(CriteriaBuilder cb, Expression<String> expression, String text) {
+        return cb.like(cb.lower(expression), "%" + escape(text.strip().toLowerCase(Locale.ROOT)) + "%", ESCAPE);
     }
 
     /** {@code attribute = value}; {@code null} value means no restriction. */

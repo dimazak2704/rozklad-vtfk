@@ -16,9 +16,10 @@ import ua.vtc.rozklad.notification.core.RedisJsonCache;
 
 /**
  * The people behind an intent, from core's {@code GET /api/internal/mail-recipients}: core holds the accounts
- * (it reads them from the sign-in service), notification only caches the answers for
- * {@code app.mail.recipients-cache-ttl}. Addresses never travel in events. core unreachable →
- * {@code UpstreamUnavailableException}, and the intent is retried.
+ * (it reads them from the sign-in service). One teacher or account is asked every time: an address added or corrected
+ * in «Доступи» counts for the next letter, and an intent asks once. Only the office lists are cached, for
+ * {@code app.mail.recipients-cache-ttl}: every letter to the dispatchers needs them. Addresses never travel in
+ * events. core unreachable → {@code UpstreamUnavailableException}, and the intent is retried.
  */
 @Component
 public class EmailRecipients {
@@ -41,13 +42,13 @@ public class EmailRecipients {
     /** Active people an intent addresses (not yet filtered by address or settings). */
     public List<MailRecipient> of(EmailNotice notice) {
         List<MailRecipient> found = switch (notice.getTarget()) {
-            case TEACHER -> cached(MailRecipientQuery.teacher(notice.getTeacherId()));
+            case TEACHER -> core.mailRecipients(MailRecipientQuery.teacher(notice.getTeacherId()));
             // хто сам зробив дію (власна відсутність диспетчера), листа про неї не отримує
             case ADMINS -> office().stream()
                     .filter(recipient -> notice.getExceptAccountId() == null
                             || !notice.getExceptAccountId().equals(recipient.accountId()))
                     .toList();
-            case ACCOUNT -> cached(MailRecipientQuery.account(notice.getAccountId()));
+            case ACCOUNT -> core.mailRecipients(MailRecipientQuery.account(notice.getAccountId()));
         };
         return found.stream().filter(MailRecipient::active).toList();
     }
@@ -66,9 +67,11 @@ public class EmailRecipients {
         return List.copyOf(byAccount.values());
     }
 
-    /** The active accounts linked to a teacher (cached like an intent's people). */
+    /** The active accounts linked to a teacher, read fresh. */
     public List<MailRecipient> teacher(UUID teacherId) {
-        return cached(MailRecipientQuery.teacher(teacherId)).stream().filter(MailRecipient::active).toList();
+        return core.mailRecipients(MailRecipientQuery.teacher(teacherId)).stream()
+                .filter(MailRecipient::active)
+                .toList();
     }
 
     /** The caller's own account, read fresh (the settings page). */

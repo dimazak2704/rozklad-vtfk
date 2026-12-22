@@ -22,11 +22,13 @@ public class MyGroupFlow {
     private final CoreQueries queries;
     private final ChatBindings bindings;
     private final BotReplies replies;
+    private final GroupCodes groupCodes;
 
-    public MyGroupFlow(CoreQueries queries, ChatBindings bindings, BotReplies replies) {
+    public MyGroupFlow(CoreQueries queries, ChatBindings bindings, BotReplies replies, GroupCodes groupCodes) {
         this.queries = queries;
         this.bindings = bindings;
         this.replies = replies;
+        this.groupCodes = groupCodes;
     }
 
     /** Menu button: current subscription with actions, or the course picker. */
@@ -89,14 +91,15 @@ public class MyGroupFlow {
         replies.answer(callbackId, "Групу збережено");
     }
 
-    /** «⭐ Зробити моєю групою» under a day card. */
-    public void subscribeFromCard(String callbackId, long chatId, UUID groupId) {
+    /** «⭐ Зробити моєю групою» under a day card; {@code false}: the group was not found, the chat follows what it did. */
+    public boolean subscribeFromCard(String callbackId, long chatId, UUID groupId) {
         Optional<PublicGroup> group = findGroup(callbackId, groupId);
         if (group.isEmpty()) {
-            return;
+            return false;
         }
         bindings.subscribe(chatId, group.get());
         replies.answer(callbackId, "Готово! " + group.get().code() + " — ваша група");
+        return true;
     }
 
     public void setDigest(String callbackId, long chatId, long messageId, boolean enabled) {
@@ -122,8 +125,8 @@ public class MyGroupFlow {
         }
     }
 
-    private static String subscriptionText(ChatBinding subscription) {
-        return "👥 Ваша група: " + b(subscription.getGroupCode()) + "\n"
+    private String subscriptionText(ChatBinding subscription) {
+        return "👥 Ваша група: " + b(groupCodes.current(subscription)) + "\n"
                 + (subscription.isDigestEnabled()
                 ? "🔔 Ранковий розклад о 7:30 у навчальні дні: увімкнено"
                 : "🔕 Ранковий розклад о 7:30: вимкнено");

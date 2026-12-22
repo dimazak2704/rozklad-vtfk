@@ -10,10 +10,13 @@ import { CompetenceEditor } from './CompetenceEditor';
 import { applyServerErrors, blankToNull } from './forms';
 import { FormAlert, FormDialog } from './FormParts';
 import { EMPLOYMENT_OPTIONS } from './labels';
+import { useCurrentUser } from '@/auth/useCurrentUser';
 import { formatTeacherName } from '@/lib/teacher-name';
-import { shortNameOf } from './names';
+import { sameFullName, shortNameOf } from './names';
 import { displayNameFollow, followName, shortNameFollow, surnameMismatch, type NameFollow, type TeacherNameParts } from './TeacherForm.names';
+import { useAddDraft } from './useAddDraft';
 import { useCatalogJournal } from './useCatalogJournal';
+import { useFormError } from './useFormError';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const optionalName = z.string().trim().max(100, 'Не довше за 100 символів');
@@ -80,7 +83,9 @@ export function TeacherFormDialog({ teacher, open, onOpenChange }: TeacherFormDi
   const save = useSaveCatalogItem('teachers');
   const journal = useCatalogJournal('teachers');
   const commissions = useCatalogOptions('cycle-commissions');
-  const [formError, setFormError] = useState<string | null>(null);
+  const teachers = useCatalogOptions('teachers');
+  // «Доступи» змінює лише адміністратор: диспетчерові радимо звернутися до нього
+  const { canManageSystem } = useCurrentUser();
   const [defaults] = useState<TeacherValues>(() => ({
     lastName: teacher?.lastName ?? '',
     firstName: teacher?.firstName ?? '',
@@ -94,10 +99,14 @@ export function TeacherFormDialog({ teacher, open, onOpenChange }: TeacherFormDi
     active: teacher?.active ?? true,
   }));
   const form = useForm<TeacherValues>({ resolver: zodResolver(teacherSchema), defaultValues: defaults });
-  const { errors, isDirty } = form.formState;
+  const [formError, setFormError] = useFormError(form);
+  const { errors, isDirty, isSubmitting } = form.formState;
+  const draft = useAddDraft();
   const [lastName, firstName, middleName] = useWatch({ control: form.control, name: ['lastName', 'firstName', 'middleName'] });
   const suggestedShort = shortNameOf(lastName.trim(), blankToNull(firstName), blankToNull(middleName));
   const shortName = useWatch({ control: form.control, name: 'shortName' });
+  // той самий викладач двічі розділив би свої пари й години; тезки бувають, тож лише підказуємо
+  const twin = teachers.items?.find((t) => t.id !== teacher?.id && sameFullName(t, { lastName, firstName, middleName }));
 
   // «Як у розкладі» і «Публічне імʼя» йдуть за ПІБ, поки адмін не змінив їх сам: інакше нове прізвище
   // збереглося б, а розклад і розпорядження показували б старе.
@@ -138,7 +147,7 @@ export function TeacherFormDialog({ teacher, open, onOpenChange }: TeacherFormDi
         : // поле заповнене: «Порожньо — буде …» під «Кренцін» читалося як помилка; кажемо, що з ПІБ вийшло б інакше
           suggestedShort && suggestedShort.replace(/\s/g, '') !== shortName.replace(/\s/g, '')
           ? `Так у таблицях розкладу. З ПІБ вийшло б «${suggestedShort}»`
-          : 'Так у таблицях розкладу й розпорядженнях';
+          : 'Так у таблицях розкладу';
 
   const toBody = (values: TeacherValues): TeacherRequest => ({
       lastName: values.lastName.trim(),
@@ -156,6 +165,13 @@ export function TeacherFormDialog({ teacher, open, onOpenChange }: TeacherFormDi
 
   const submit = form.handleSubmit(async (values) => {
     setFormError(null);
+    const added = await draft.commit();
+    if (added === 'invalid') return;
+    // решта форми без змін: додане вже збережено, «Змін немає» було б неправдою
+    if (added === 'saved' && !isDirty) {
+      onOpenChange(false);
+      return;
+    }
     try {
       const body = toBody(values);
       const before = teacher ? toBody(defaults) : null;
@@ -187,13 +203,15 @@ export function TeacherFormDialog({ teacher, open, onOpenChange }: TeacherFormDi
         teacher
           ? teacher.linked
             ? 'Має обліковий запис: бачить свій розклад і підтверджує заміни.'
-            : 'Облікового запису ще немає: надайте доступ у «Доступах», і там зʼявиться посилання, за яким викладач задасть пароль.'
+            : !canManageSystem
+              ? 'Облікового запису ще немає: попросіть адміністратора надати доступ.'
+              : 'Облікового запису ще немає: надайте доступ у «Доступах», і там зʼявиться посилання, за яким викладач задасть пароль.'
           : 'Достатньо прізвища: коротке ім’я складемо з ініціалів.'
       }
       formId={formId}
       submitLabel={teacher ? 'Зберегти' : 'Додати викладача'}
-      pending={save.isPending}
-      dirty={isDirty}
+      pending={isSubmitting}
+      dirty={isDirty || draft.hasDraft}
       size="lg"
     >
       <form id={formId} noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
@@ -209,6 +227,11 @@ export function TeacherFormDialog({ teacher, open, onOpenChange }: TeacherFormDi
             <Input {...form.register('middleName', { onChange: syncNames })} autoComplete="off" />
           </Field>
         </div>
+        <p aria-live="polite" className="-mt-2 text-caption font-medium text-change empty:hidden">
+          {twin
+            ? `Такий викладач уже є: у розкладі «${twin.shortName}». Якщо це та сама людина, ${teacher ? 'лишіть один запис' : 'додайте псевдонім у його картці'}.`
+            : null}
+        </p>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
             label="Як у розкладі"
@@ -236,9 +259,7 @@ export function TeacherFormDialog({ teacher, open, onOpenChange }: TeacherFormDi
                   </Link>
                   .
                 </>
-              ) : (
-                'Та сама комісія дає кандидату на заміну +20 балів'
-              )
+              ) : undefined
             }
           >
             <Controller
@@ -254,7 +275,7 @@ export function TeacherFormDialog({ teacher, open, onOpenChange }: TeacherFormDi
               )}
             />
           </Field>
-          <Field label="Електронна пошта" error={errors.email?.message} hint="Підставиться, коли надаватимете доступ у «Доступах»">
+          <Field label="Електронна пошта" error={errors.email?.message} hint={canManageSystem ? 'Підставиться, коли надаватимете доступ у «Доступах»' : 'Підставиться, коли адміністратор надаватиме доступ'}>
             <Input {...form.register('email')} type="email" inputMode="email" autoComplete="off" spellCheck={false} />
           </Field>
         </div>
@@ -294,7 +315,7 @@ export function TeacherFormDialog({ teacher, open, onOpenChange }: TeacherFormDi
       </form>
       {teacher ? (
         <div className="mt-4 flex flex-col gap-4">
-          <AliasEditor owner="teachers" ownerId={teacher.id} ownerLabel={teacher.shortName} example="Хорченко О." />
+          <AliasEditor {...draft.editorProps} owner="teachers" ownerId={teacher.id} ownerLabel={teacher.shortName} example="Хорченко О." />
           <CompetenceEditor teacherId={teacher.id} teacherLabel={teacher.shortName} />
         </div>
       ) : null}

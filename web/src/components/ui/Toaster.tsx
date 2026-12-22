@@ -4,13 +4,13 @@ import { Toaster as Sonner, toast } from 'sonner';
 import { useResolvedTheme } from '@/hooks/useResolvedTheme';
 import { Spinner } from './Spinner';
 import { attachToaster } from './toast';
-import { TOAST_CLEARANCE_VAR, toastReserveRef } from './toastClearance';
+import { TOAST_CLEARANCE_VAR, TOAST_MODAL_VAR, toastReserveRef } from './toastClearance';
 
 /**
  * Сповіщення (sonner) у кольорах системи. Один екземпляр у корені застосунку: його довантажує ToasterHost на
  * перше сповіщення. Показувати через `notify` з `@/components/ui/toast`: щойно Toaster змонтувався, він
  * показує чергу ранніх сповіщень. Над липкою панеллю дій унизу сторінки
- * (`toastClearanceRef`) сповіщення піднімаються, щоб не накривати її кнопки. Поки сповіщення видно,
+ * (`toastClearanceRef`) сповіщення піднімаються, щоб не накривати її кнопки; так само над кнопками відкритого діалогу (`toastModalRef`). Поки сповіщення видно,
  * `--toast-reserve` каже сторінкам, скільки місця знизу вони займають (`toastReserveRef`).
  */
 export function Toaster() {
@@ -20,12 +20,16 @@ export function Toaster() {
   return (
     <Sonner
       ref={toastReserveRef}
+      // модальний шар вимикає вказівник поза собою; без цього дотик до сповіщення над шторкою проходив
+      // на її кнопки, а «Скасувати» не працювало (див. toasterLayer.ts)
+      className="pointer-events-auto"
       theme={theme}
       position="bottom-right"
-      offset={{ bottom: `calc(var(${TOAST_CLEARANCE_VAR}, 0px) + 16px)`, right: 16, left: 16, top: 16 }}
-      mobileOffset={{ bottom: `calc(var(--tabbar-height) + var(${TOAST_CLEARANCE_VAR}, 0px) + 12px)`, left: 12, right: 12 }}
+      offset={{ bottom: `calc(max(var(${TOAST_CLEARANCE_VAR}, 0px), var(${TOAST_MODAL_VAR}, 0px)) + 16px)`, right: 16, left: 16, top: 16 }}
+      mobileOffset={{ bottom: `calc(max(var(--tabbar-height) + var(${TOAST_CLEARANCE_VAR}, 0px), var(${TOAST_MODAL_VAR}, 0px)) + 12px)`, left: 12, right: 12 }}
       // один рядок тексту з «Скасувати» поруч (DESIGN §11.6): 416 px вміщують «Підтверджено: 4КІ2, завтра 1 пара»
-      style={{ '--width': '26rem' } as CSSProperties}
+      // Sonner задає списку системний шрифт — повертаємо шрифт сайту
+      style={{ '--width': '26rem', fontFamily: 'inherit' } as CSSProperties}
       visibleToasts={2}
       duration={4000}
       closeButton={false}

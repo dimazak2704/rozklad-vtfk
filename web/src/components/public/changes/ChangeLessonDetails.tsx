@@ -17,7 +17,7 @@ function Fallback({ text, groupCode, date, onNavigate }: { text: string; groupCo
       <Link
         to={{ pathname: paths.group(groupCode), search: `?view=day&date=${date}` }}
         onClick={onNavigate}
-        className="w-fit rounded-tag text-ui font-[650] text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        className="press-text w-fit rounded-tag text-ui font-[650] text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       >
         <span className="u-line">Розклад {groupCode} на цей день</span>
       </Link>

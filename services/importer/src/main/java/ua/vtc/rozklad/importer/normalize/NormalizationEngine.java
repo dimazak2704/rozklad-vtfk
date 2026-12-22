@@ -13,6 +13,7 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
 import ua.vtc.rozklad.importer.catalog.CatalogSnapshot;
 import ua.vtc.rozklad.importer.catalog.CatalogSnapshot.DisciplineItem;
 import ua.vtc.rozklad.importer.catalog.CatalogSnapshot.GroupItem;
@@ -39,8 +40,9 @@ import ua.vtc.rozklad.importer.timetable.KnownDisciplines;
  * («Комп'ютерні мережі» → «КМ», «Економіка та управління ІТ-проєктами» → «ЕУ», «ЕУІТ») or, for
  * a one-word name, the letters of the abbreviation in order («Кібербезпека» → «КБ»). Groups by
  * canonical code, rooms by canonical name. Characters a reader could not decode (U+FFFD) are
- * left out when comparing. Admin mappings override all of it. Fuzzy results never bind
- * automatically: they become suggestions that need a decision.
+ * left out when comparing. Suggestions count є/е, ї/і, й/и and ґ/г as the same letter, matches do
+ * not. Admin mappings override all of it. Fuzzy results never bind automatically: they become
+ * suggestions that need a decision.
  */
 @Component
 public class NormalizationEngine {
@@ -69,7 +71,7 @@ public class NormalizationEngine {
         List<Resolution> resolutions = new ArrayList<>();
         for (EntityCandidate entity : entities) {
             MappingDecision decision = decisions.get(entity.key());
-            resolutions.add(decision != null ? decide(entity, decision, catalog) : match(entity, index));
+            resolutions.add(decision != null ? decide(entity, decision, catalog, index) : match(entity, index));
         }
         return new NormalizationResult(resolutions, resolutions.stream().map(NormalizationEngine::row).toList());
     }
@@ -78,13 +80,23 @@ public class NormalizationEngine {
         return switch (entity.type()) {
             case TEACHER -> matchTeacher(entity, index);
             case DISCIPLINE -> matchDiscipline(entity, index);
-            case GROUP -> matchGroup(entity, index);
+            case GROUP -> matchGroup(entity, entity.raw(), index);
             case ROOM -> matchRoom(entity, index);
         };
     }
 
-    private static Resolution decide(EntityCandidate entity, MappingDecision decision, CatalogSnapshot catalog) {
+    private static Resolution decide(EntityCandidate entity, MappingDecision decision, CatalogSnapshot catalog,
+                                     CatalogIndex index) {
         if (!decision.mapsToExisting()) {
+            // код групи унікальний: групу, яку вже створено (крок каталогу пройшов, розклад — ні), знову не створюють
+            if (entity.type() == EntityType.GROUP) {
+                JsonNode code = decision.createNew() == null ? null : decision.createNew().get("code");
+                Resolution stored = matchGroup(entity, code != null && code.isString() && !code.asString().isBlank()
+                        ? code.asString() : entity.raw(), index);
+                if (stored.existing()) {
+                    return stored;
+                }
+            }
             return new Resolution(entity, Outcome.NEW, null, List.of(), decision);
         }
         Optional<ScoredRef> target = switch (entity.type()) {
@@ -122,7 +134,7 @@ public class NormalizationEngine {
                 .filter(teacher -> teacher.name().initialsCompatibleWith(name)
                         && !Similarity.genderPair(teacher.name().surnameKey(), name.surnameKey()))
                 .map(teacher -> ref(teacher.item(),
-                        Similarity.jaroWinkler(teacher.name().surnameKey(), name.surnameKey())))
+                        Similarity.hint(teacher.name().surnameKey(), name.surnameKey())))
                 .filter(ref -> ref.score() >= Similarity.SURNAME_THRESHOLD)
                 .sorted(Comparator.comparingDouble(ScoredRef::score).reversed())
                 .limit(MAX_SUGGESTIONS)
@@ -150,9 +162,9 @@ public class NormalizationEngine {
         Map<UUID, ScoredRef> similar = new HashMap<>();
         index.disciplines.stream()
                 .map(item -> ref(item, Math.max(
-                        Similarity.jaroWinkler(nameKey, TextNormalizer.key(item.name())),
+                        Similarity.hint(nameKey, TextNormalizer.key(item.name())),
                         abbreviationKey.length() >= 5
-                                ? Similarity.jaroWinkler(abbreviationKey, TextNormalizer.abbreviationKey(item.shortName()))
+                                ? Similarity.hint(abbreviationKey, TextNormalizer.abbreviationKey(item.shortName()))
                                 : 0)))
                 .filter(ref -> ref.score() >= Similarity.SURNAME_THRESHOLD)
                 .forEach(ref -> similar.merge(ref.id(), ref, NormalizationEngine::better));
@@ -253,8 +265,8 @@ public class NormalizationEngine {
 
     // ───────────────────────── групи та аудиторії ─────────────────────────
 
-    private static Resolution matchGroup(EntityCandidate entity, CatalogIndex index) {
-        String raw = readable(entity.raw());
+    private static Resolution matchGroup(EntityCandidate entity, String spelling, CatalogIndex index) {
+        String raw = readable(spelling);
         String code = GroupCode.parse(raw).map(GroupCode::code).orElse(raw);
         GroupItem item = index.groupsByCode.get(code);
         return item == null

@@ -15,7 +15,6 @@ import ua.vtc.rozklad.contracts.OrderKind;
 import ua.vtc.rozklad.contracts.OrderStatus;
 import ua.vtc.rozklad.contracts.events.OrderPayload;
 import ua.vtc.rozklad.contracts.events.OrderPayload.AffectedTeacher;
-import ua.vtc.rozklad.contracts.events.OrderPayload.Item;
 import ua.vtc.rozklad.contracts.events.OrderPublished;
 import ua.vtc.rozklad.contracts.events.RozkladEvent;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
@@ -45,7 +44,9 @@ import ua.vtc.rozklad.notification.text.WebLinks;
  * before core's public history window (back-filled or amended later) skips them ({@link #beforePublicWindow}).
  * A corrected order (same id and number, {@code revision} 2 or later) replaces the stored one, so the documents
  * and the site show it; the groups and teachers hear «Виправлено розпорядження №N» with only their rows that are
- * new, changed or no longer hold — the rest of the order did not change for them.
+ * new, changed or no longer hold — the rest of the order did not change for them. An older revision that comes after
+ * a newer one (a late outbox resend, a replayed dead letter) replaces nothing and gives no second summary; its groups
+ * and teachers are told what the stored order says now ({@link OrderRows#newsForTeacher}).
  */
 @Service
 public class OrderDistribution {
@@ -108,7 +109,9 @@ public class OrderDistribution {
                     order.status());
             return;
         }
-        publishedOrders.store(order, event.eventId());
+        OrderPayload stored = publishedOrders.store(order, event.eventId()).getPayload();
+        boolean late = PublishedOrders.revision(stored) > PublishedOrders.revision(order);
+        OrderPayload current = late ? stored : order;
         queries.invalidateSchedules();
         boolean picture = documents.canRenderPictures();
         String pictureRef = OrderDocuments.orderPngRef(order.id());
@@ -120,7 +123,7 @@ public class OrderDistribution {
                 : bindings.groupChatsFor(codes.keySet());
         for (ChatBinding chat : groupChatsOfOrder) {
             String code = codes.getOrDefault(chat.getGroupId(), chat.getGroupCode());
-            Optional<String> text = groupText(order, code);
+            Optional<String> text = groupText(order, current, code, picture);
             if (text.isEmpty()) {
                 continue;
             }
@@ -129,7 +132,7 @@ public class OrderDistribution {
                     .forOrder(order.id()).forEvent(event.eventId(), "rows"));
             if (picture) {
                 outbox.enqueue(OutboundDraft.photo(recipient, DeliveryPurpose.ORDER_GROUP, pictureRef,
-                                OrderTexts.pictureCaption(order))
+                                OrderTexts.pictureCaption(current))
                         .forOrder(order.id()).forEvent(event.eventId(), "picture"));
             }
             groupChats++;
@@ -138,13 +141,14 @@ public class OrderDistribution {
         int teachers = 0;
         List<String> withoutTelegram = new ArrayList<>();
         for (AffectedTeacher teacher : order.affectedTeachers()) {
-            TeacherRows rows = teacherRows(order, teacher.name());
+            TeacherRows rows = teacherRows(order, current, teacher.name());
             if (!rows.lines().isEmpty()) {
                 // with the bot on it is opt-in (useful mostly to teachers without Telegram); without the bot it is
                 // on by default: the letter is how a teacher learns that his own lesson moved or went to another
-                mail.toTeacher(EmailKind.ORDER_TEACHER, teacher.teacherId(), new OrderMail(order.id(), order.number(),
-                                order.kind() == OrderKind.AMENDMENT, order.date(), order.parityLabel(),
-                                rows.lines(), order.corrected()), order.id(), null, null,
+                mail.toTeacher(EmailKind.ORDER_TEACHER, teacher.teacherId(), new OrderMail(current.id(),
+                                current.number(), current.kind() == OrderKind.AMENDMENT, current.date(),
+                                current.parityLabel(), rows.lines(), order.corrected(), rows.whole()),
+                        order.id(), null, null,
                         event.eventId(), EmailNotices.eventKey(event.eventId(), "teacher:" + teacher.teacherId()));
             }
             if (!telegram.enabled()) {
@@ -156,7 +160,9 @@ public class OrderDistribution {
                 continue;
             }
             if (rows.lines().isEmpty()) {
-                log.warn("Order {}: no rows match affected teacher {} by name", order.id(), teacher.teacherId());
+                if (!late) {
+                    log.warn("Order {}: no rows match affected teacher {} by name", order.id(), teacher.teacherId());
+                }
                 continue;
             }
             outbox.enqueue(OutboundDraft.text(Recipient.of(chat.get()), DeliveryPurpose.ORDER_TEACHER,
@@ -165,6 +171,12 @@ public class OrderDistribution {
             teachers++;
         }
 
+        if (late) {
+            log.info("Order {} (№{}): revision {} came after revision {}, the stored order stays; {} group chat(s) and "
+                            + "{} teacher(s) are told its rows", order.id(), order.number(),
+                    PublishedOrders.revision(order), PublishedOrders.revision(current), groupChats, teachers);
+            return;
+        }
         String summary = OrderTexts.adminSummary(order, groupChats, teachers, withoutTelegram, picture,
                 beforePublicWindow, links.changes(order.date()));
         List<ChatBinding> adminChats = telegram.enabled() ? bindings.adminChats() : List.of();
@@ -189,27 +201,29 @@ public class OrderDistribution {
     }
 
     /** A group's message: its rows, or for a corrected order only its rows that changed; empty when none. */
-    private static Optional<String> groupText(OrderPayload order, String code) {
-        if (order.corrected()) {
-            OrderRows.Corrected rows = OrderRows.correctedForGroup(order, code);
-            return rows.isEmpty() ? Optional.empty() : Optional.of(OrderTexts.correctionForGroup(order, code, rows));
+    private static Optional<String> groupText(OrderPayload order, OrderPayload current, String code,
+                                              boolean picture) {
+        OrderRows.News news = OrderRows.newsForGroup(order, current, code);
+        if (news.isEmpty()) {
+            return Optional.empty();
         }
-        List<Item> rows = OrderRows.forGroup(order, code);
-        return rows.isEmpty() ? Optional.empty() : Optional.of(OrderTexts.forGroup(order, code, rows));
+        return Optional.of(news.correction() ? OrderTexts.correctionForGroup(current, code, news.rows(), picture)
+                : OrderTexts.forGroup(current, code, news.added(), picture));
     }
 
     /** A teacher's rows as letter lines and as the Telegram message (for a corrected order only what changed). */
-    private static TeacherRows teacherRows(OrderPayload order, String name) {
-        if (order.corrected()) {
-            OrderRows.Corrected rows = OrderRows.correctedForTeacher(order, name);
-            return new TeacherRows(OrderTexts.correctedPlain(rows),
-                    rows.isEmpty() ? "" : OrderTexts.correctionForTeacher(order, rows));
+    private static TeacherRows teacherRows(OrderPayload order, OrderPayload current, String name) {
+        OrderRows.News news = OrderRows.newsForTeacher(order, current, name);
+        List<String> whole = OrderRows.forTeacher(current, name).stream().map(OrderTexts::plain).toList();
+        if (news.isEmpty()) {
+            return new TeacherRows(List.of(), whole, "");
         }
-        List<Item> rows = OrderRows.forTeacher(order, name);
-        return new TeacherRows(rows.stream().map(OrderTexts::plain).toList(),
-                rows.isEmpty() ? "" : OrderTexts.forTeacher(order, rows));
+        return new TeacherRows(OrderTexts.correctedPlain(news.rows()), whole,
+                news.correction() ? OrderTexts.correctionForTeacher(current, news.rows())
+                        : OrderTexts.forTeacher(current, news.added()));
     }
 
-    private record TeacherRows(List<String> lines, String telegram) {
+    /** {@code whole}: all his rows of the stored order, for a letter that has to stand in for an unsent one. */
+    private record TeacherRows(List<String> lines, List<String> whole, String telegram) {
     }
 }

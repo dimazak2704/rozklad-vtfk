@@ -17,7 +17,7 @@ interface DropPreviewCardProps {
   roomChange: string | null;
 }
 
-/** Пояснення поруч із ціллю під курсором: вільно, з попередженнями чи конфлікт — словами сервера. */
+/** Пояснення під ціллю під курсором (біля низу вікна — над нею): вільно, з попередженнями чи конфлікт — словами сервера. */
 export function DropPreviewCard({ target, check, position, roomChange }: DropPreviewCardProps) {
   const slot = `${capitalize(weekdayName(target.weekday))}, ${target.pair} пара · ${PARITY_SHORT[target.parity]}`;
   let tone: 'neutral' | 'ok' | 'warn' | 'blocked' = 'neutral';
@@ -46,7 +46,7 @@ export function DropPreviewCard({ target, check, position, roomChange }: DropPre
       aria-live="polite"
       data-testid="drop-preview"
       data-state={loading ? 'loading' : tone}
-      style={{ left: position.left, top: position.top, width: PREVIEW_CARD_WIDTH }}
+      style={{ ...position, width: PREVIEW_CARD_WIDTH }}
       className="pointer-events-none fixed z-[60] rounded-panel border border-default bg-raised p-3 text-primary shadow-popover"
     >
       <p className="text-meta font-semibold text-muted">

@@ -5,7 +5,7 @@ import { forgetEndedSession, getAccessToken, isSessionEnded, renewSession, warmS
 
 /** Токен без refresh token: сервіс входу публічному клієнту його не видає, оновлення — через iframe. */
 function user(token: string, expiresIn: number): User {
-  return { access_token: token, expires_in: expiresIn, expired: expiresIn <= 0 } as unknown as User;
+  return { access_token: token, expires_in: expiresIn, expired: expiresIn <= 0, profile: { sub: 'u-1' } } as unknown as User;
 }
 
 function manager(current: User | null, renewed: () => Promise<User | null>) {
@@ -69,12 +69,18 @@ describe('кінець сесії входу', () => {
     expect(isSessionEnded(null)).toBe(false);
   });
 
-  it('фонове оновлення без сесії забуває користувача, інші помилки — ні', () => {
-    const removeUser = vi.fn(() => Promise.resolve());
-    forgetEndedSession(new ErrorTimeout('IFrame timed out without a response'), { removeUser });
-    expect(removeUser).not.toHaveBeenCalled();
-    forgetEndedSession(loginRequired(), { removeUser });
-    expect(removeUser).toHaveBeenCalledOnce();
+  it('фонове оновлення без сесії забуває користувача, інші помилки — ні', async () => {
+    const m = manager(user('fresh', 600), () => Promise.reject(loginRequired()));
+    await forgetEndedSession(new ErrorTimeout('IFrame timed out without a response'), m);
+    expect(m.removeUser).not.toHaveBeenCalled();
+    await forgetEndedSession(loginRequired(), m);
+    expect(m.removeUser).toHaveBeenCalledOnce();
+  });
+
+  it('користувача вже забули (401, вихід) — тихо не входить за нього', async () => {
+    const m = manager(null, () => Promise.resolve(user('someone', 600)));
+    await forgetEndedSession(loginRequired(), m);
+    expect(m.signinSilent).not.toHaveBeenCalled();
   });
 });
 

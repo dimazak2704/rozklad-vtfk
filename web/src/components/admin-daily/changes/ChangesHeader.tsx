@@ -1,8 +1,9 @@
 import { CalendarPlus, FilePlus2, FileText } from 'lucide-react';
 import { Link } from 'react-router';
-import type { IsoDate } from '@/api/types';
+import type { ChangeDto, IsoDate } from '@/api/types';
 import { Button, buttonClass, PageHeader, SegmentedControl, Skeleton, Tooltip } from '@/components/ui';
-import { tallyEntries, type LessonEntry } from '../model';
+import { withWaiting } from '../dashboard/waiting';
+import { distinctLessons, tallyWith, type LessonEntry } from '../model';
 import { ResolvedProgress } from '../ResolvedProgress';
 import type { Period } from './useChangesWorkspace';
 
@@ -13,6 +14,10 @@ interface ChangesHeaderProps {
   /** Лічильник «вирішено»: прихований (вихідний, ніхто не відсутній), силует (дані ще їдуть) чи готовий. */
   progress: 'hidden' | 'settling' | 'ready';
   entries: readonly LessonEntry[];
+  /** Зміни з «Інших змін», чий викладач відсутній або відмовився: теж невирішені. */
+  outside: readonly ChangeDto[];
+  /** Зміни з «Інших змін», що ще чекають відповіді викладача (`waitingOutside`). */
+  waiting: readonly ChangeDto[];
   /** Телефон на рівні пар: «Нова відсутність» доступна лише з меню `⋯`. */
   newAbsenceInMenu: boolean;
   /** Вузький екран: «Нова зміна» й «Розпорядження» переїжджають у меню `⋯`. */
@@ -22,16 +27,16 @@ interface ChangesHeaderProps {
 }
 
 /** Шапка екрана замін: період, «Нова зміна» й перехід до розпорядження дня. */
-export function ChangesHeader({ date, period, onPeriodChange, progress, entries, newAbsenceInMenu, narrow, onNewAbsence, onNewChange }: ChangesHeaderProps) {
+export function ChangesHeader({ date, period, onPeriodChange, progress, entries, outside, waiting, newAbsenceInMenu, narrow, onNewAbsence, onNewChange }: ChangesHeaderProps) {
   const orderUrl = `/admin/orders?date=${date}`;
-  const tally = tallyEntries(entries);
+  const tally = withWaiting(tallyWith(distinctLessons(entries), outside), waiting);
   const meta =
     progress === 'hidden' ? null : progress === 'settling' ? (
       // поки пари й рішення їдуть, лічильник збрехав би («1 з 3» замість «4 з 8») — тримаємо місце
       <span aria-hidden="true" className="flex h-[1.375rem] items-center">
         <Skeleton className="h-3 w-48" />
       </span>
-    ) : entries.length > 0 ? (
+    ) : tally.total > 0 ? (
       <ResolvedProgress done={tally.done} waiting={tally.waiting} total={tally.total} />
     ) : null;
   return (

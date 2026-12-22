@@ -24,6 +24,8 @@ const twMerge = extendTailwindMerge({
         'selected',
         'selected-hover',
         'today-wash',
+        'sky',
+        'on-brand',
         'accent-active',
         'danger-active',
         'on-danger',

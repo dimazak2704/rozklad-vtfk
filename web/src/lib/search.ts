@@ -139,7 +139,8 @@ export function queryVariants(query: string): string[] {
   if (normalized) variants.add(normalized);
   const groups = groupCodeVariants(query);
   for (const code of groups) variants.add(normalizeText(code));
-  if (normalized && !CYRILLIC_RE.test(normalized) && /[a-z;'[\],.`]/.test(normalized) && groups.length === 0) {
+  // і для кодів груп: «4rs2» — це «4кі2» на англійській розкладці, хоч воно й схоже на код із латиницею
+  if (normalized && !CYRILLIC_RE.test(normalized) && /[a-z;'[\],.`]/.test(normalized)) {
     variants.add(normalizeText(fromEnglishLayout(query)));
   }
   return [...variants];
@@ -175,6 +176,18 @@ export function editDistance(a: string, b: string, limit = 3): number {
   return (d[rows - 1] as number[])[cols - 1] as number;
 }
 
+/** «4к2» — це 4КІ2, у якому пропустили літеру: курс і номер мають збігтися. */
+function isCodeWithoutLetter(queryKey: string, textKey: string): boolean {
+  return (
+    textKey.length === queryKey.length + 1 &&
+    isFullGroupCode(queryKey.toLocaleUpperCase('uk')) &&
+    isFullGroupCode(textKey.toLocaleUpperCase('uk')) &&
+    queryKey[0] === textKey[0] &&
+    queryKey.at(-1) === textKey.at(-1) &&
+    editDistance(queryKey, textKey, 1) <= 1
+  );
+}
+
 function scoreVariant(query: string, text: string): number {
   if (!query || !text) return 0;
   const textKey = text.replace(/[\s.\-_,()/]+/g, '');
@@ -186,11 +199,15 @@ function scoreVariant(query: string, text: string): number {
   // «6» знаходить «ауд. 6», але не «16»: числовий запит має збігтися з цілим числом у назві
   if (/^\d+$/.test(query)) return words.includes(query) ? 75 : 0;
   if (textKey.includes(queryKey)) return 60;
+  if (isCodeWithoutLetter(queryKey, textKey)) return 40;
   if (queryKey.length >= 4) {
     const limit = queryKey.length >= 7 ? 2 : 1;
+    // початок слова тієї самої довжини і на літеру довший: пропущена літера зсуває решту, і «стахва» проти «стахов»
+    // — уже дві помилки, а проти «стахова» — одна
     for (const word of words) {
-      const head = word.slice(0, queryKey.length);
-      if (editDistance(queryKey, head, limit) <= limit) return 40;
+      for (const length of [queryKey.length, queryKey.length + 1]) {
+        if (editDistance(queryKey, word.slice(0, length), limit) <= limit) return 40;
+      }
     }
   }
   return 0;

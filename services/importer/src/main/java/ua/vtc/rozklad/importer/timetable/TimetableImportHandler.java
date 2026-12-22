@@ -7,6 +7,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -16,6 +17,7 @@ import ua.vtc.rozklad.importer.apply.ApplyException;
 import ua.vtc.rozklad.importer.apply.CatalogKeys;
 import ua.vtc.rozklad.importer.apply.CoreImportClient;
 import ua.vtc.rozklad.importer.apply.CoreImportPayloads;
+import ua.vtc.rozklad.importer.apply.DecidedAliases;
 import ua.vtc.rozklad.importer.catalog.CatalogSnapshot;
 import ua.vtc.rozklad.importer.job.FileType;
 import ua.vtc.rozklad.importer.job.ImportHandler;
@@ -23,7 +25,7 @@ import ua.vtc.rozklad.importer.job.ImportKind;
 import ua.vtc.rozklad.importer.job.JobOptions;
 import ua.vtc.rozklad.importer.normalize.EntityCandidate;
 import ua.vtc.rozklad.importer.normalize.EntityType;
-import ua.vtc.rozklad.importer.normalize.MappingDecision;
+import ua.vtc.rozklad.importer.normalize.NormalizationEngine.NormalizationResult;
 import ua.vtc.rozklad.importer.text.PersonName;
 import ua.vtc.rozklad.importer.text.TextNormalizer;
 import ua.vtc.rozklad.importer.web.ProblemException;
@@ -31,8 +33,9 @@ import ua.vtc.rozklad.importer.web.ProblemException;
 /**
  * TIMETABLE_XLSX: parses the workbook, offers its teachers, disciplines, groups and rooms for
  * matching and applies in two checkpointed steps: (1) {@code POST /api/admin/import/catalog} with
- * the new entities and aliases, (2) {@code POST /api/admin/import/timetable} with all lessons → a
- * DRAFT version. Bell profiles stay in the draft (CONTRACTS has no import endpoint for them).
+ * the new entities, aliases and the subgroups existing groups lack, (2) {@code POST
+ * /api/admin/import/timetable} with all lessons → a DRAFT version. Bell profiles stay in the draft
+ * (CONTRACTS has no import endpoint for them).
  */
 @Component
 public class TimetableImportHandler implements ImportHandler {
@@ -112,8 +115,7 @@ public class TimetableImportHandler implements ImportHandler {
         TimetableDraft draft = jsonMapper.treeToValue(input.draft(), TimetableDraft.class);
         CatalogKeys keys = new CatalogKeys(input.normalization(), catalog);
         if (input.steps().done(STEP_CATALOG) == null) {
-            CoreImportPayloads.CatalogRequest request = catalogRequest(draft, keys, input.normalization().resolutions().stream()
-                    .map(resolution -> resolution.decision()).filter(java.util.Objects::nonNull).toList());
+            CoreImportPayloads.CatalogRequest request = catalogRequest(draft, keys, input.normalization());
             JsonNode result = request.isEmpty()
                     ? jsonMapper.createObjectNode().put("skipped", true)
                     : core.importCatalog(request, input.steps().idempotencyKey(STEP_CATALOG));
@@ -138,7 +140,7 @@ public class TimetableImportHandler implements ImportHandler {
     }
 
     static CoreImportPayloads.CatalogRequest catalogRequest(TimetableDraft draft, CatalogKeys keys,
-                                                            List<MappingDecision> decisions) {
+                                                            NormalizationResult normalization) {
         List<CoreImportPayloads.Teacher> teachers = new ArrayList<>();
         List<CoreImportPayloads.Alias> aliases = new ArrayList<>();
         Set<String> aliasKeys = new LinkedHashSet<>();
@@ -157,7 +159,8 @@ public class TimetableImportHandler implements ImportHandler {
             for (String variant : teacher.variants()) {
                 PersonName name = PersonName.parse(variant);
                 // псевдонім лише для описок у прізвищі: «Хорченко О.» → «Харченко О.А.»
-                if (name != null && !name.surnameKey().equals(surnameKey) && aliasKeys.add("T:" + TextNormalizer.key(variant))) {
+                if (name != null && !name.surnameKey().equals(surnameKey)
+                        && aliasKeys.add(DecidedAliases.key(EntityType.TEACHER, variant))) {
                     aliases.add(new CoreImportPayloads.Alias("TEACHER", variant, shortName));
                 }
             }
@@ -174,8 +177,8 @@ public class TimetableImportHandler implements ImportHandler {
             disciplines.add(new CoreImportPayloads.Discipline(shortName, name, discipline.needsReview()));
             String ownKey = TextNormalizer.abbreviationKey(discipline.shortName());
             for (String variant : discipline.variants()) {
-                String variantKey = TextNormalizer.abbreviationKey(variant);
-                if (!variantKey.equals(ownKey) && aliasKeys.add("D:" + variantKey)) {
+                if (!TextNormalizer.abbreviationKey(variant).equals(ownKey)
+                        && aliasKeys.add(DecidedAliases.key(EntityType.DISCIPLINE, variant))) {
                     aliases.add(new CoreImportPayloads.Alias("DISCIPLINE", variant, shortName));
                 }
             }
@@ -190,31 +193,30 @@ public class TimetableImportHandler implements ImportHandler {
         }
         List<CoreImportPayloads.Group> groups = new ArrayList<>();
         Map<String, CoreImportPayloads.Specialty> specialties = new LinkedHashMap<>();
+        Map<String, Set<Integer>> missingSubgroups = new LinkedHashMap<>();
         for (TimetableDraft.Group group : draft.groups()) {
             if (!keys.isNew(EntityType.GROUP, group.code())) {
+                // наявна група: лише підгрупи, яких їй бракує; зміну, куратора й аудиторію каталогу не чіпаємо
+                Set<Integer> missing = new TreeSet<>(group.subgroups());
+                missing.removeAll(keys.subgroupsOf(group.code()));
+                if (!missing.isEmpty()) {
+                    missingSubgroups.computeIfAbsent(keys.key(EntityType.GROUP, group.code(), "code"),
+                            code -> new TreeSet<>()).addAll(missing);
+                }
                 continue;
             }
             groups.add(new CoreImportPayloads.Group(keys.key(EntityType.GROUP, group.code(), "code"), group.course(),
                     group.specialtyLetters(), group.number(), group.shift(),
                     keys.key(EntityType.TEACHER, group.curator(), "shortName"),
-                    keys.key(EntityType.ROOM, group.homeRoom(), "name")));
+                    keys.key(EntityType.ROOM, group.homeRoom(), "name"),
+                    group.subgroups().isEmpty() ? null : group.subgroups()));
             // назви спеціальності у файлі немає — лише літери; core створює або лишає наявну
             specialties.putIfAbsent(group.specialtyLetters(),
                     new CoreImportPayloads.Specialty(group.specialtyLetters(), null, null, null));
         }
-        for (MappingDecision decision : decisions) {
-            if (decision.addAlias() && decision.mapsToExisting() && decision.type().supportsAliases()) {
-                String target = keys.key(decision.type(), decision.raw(), "shortName");
-                String prefix = decision.type() == EntityType.TEACHER ? "T:" : "D:";
-                boolean teacher = decision.type() == EntityType.TEACHER;
-                String key = teacher ? TextNormalizer.key(decision.raw()) : TextNormalizer.abbreviationKey(decision.raw());
-                String targetKey = teacher ? TextNormalizer.key(target) : TextNormalizer.abbreviationKey(target);
-                // псевдонім, що збігається з короткою назвою, нічого не дає
-                if (!key.equals(targetKey) && aliasKeys.add(prefix + key)) {
-                    aliases.add(new CoreImportPayloads.Alias(decision.type().name(), decision.raw(), target));
-                }
-            }
-        }
+        missingSubgroups.forEach((code, subgroups) -> groups.add(
+                CoreImportPayloads.Group.missingSubgroups(code, List.copyOf(subgroups))));
+        aliases.addAll(DecidedAliases.of(normalization, keys, aliasKeys));
         return new CoreImportPayloads.CatalogRequest(List.of(), List.copyOf(specialties.values()), teachers, disciplines,
                 rooms, groups, aliases);
     }

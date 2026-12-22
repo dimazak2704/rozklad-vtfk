@@ -3,9 +3,9 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { isApiError } from '@/api/errors';
 import { useCreateVersion } from '@/api/timetable';
-import type { TimetableVersionDto, Uuid } from '@/api/types';
+import type { IsoDate, TimetableVersionDto, Uuid } from '@/api/types';
 import { Button, Dialog, DialogClose, DialogContent, Field, Input, Select, notify } from '@/components/ui';
-import { VERSION_STATUS_LABEL } from '../model/labels';
+import { versionState } from '../model/versions';
 
 const schema = z.object({
   name: z.string().trim().min(1, 'Вкажіть назву версії').max(120, 'Назва — до 120 символів'),
@@ -22,11 +22,12 @@ interface CreateVersionDialogProps {
   onOpenChange: (open: boolean) => void;
   semesterId: Uuid;
   versions: readonly TimetableVersionDto[];
+  today: IsoDate;
   onCreated: (version: TimetableVersionDto) => void;
 }
 
 /** Нова чернетка: порожня або копія наявної версії (зазвичай опублікованої) — правки не чіпають оригінал. */
-export function CreateVersionDialog({ request, onOpenChange, semesterId, versions, onCreated }: CreateVersionDialogProps) {
+export function CreateVersionDialog({ request, onOpenChange, semesterId, versions, today, onCreated }: CreateVersionDialogProps) {
   return (
     <Dialog open={request !== null} onOpenChange={onOpenChange}>
       {request ? (
@@ -35,6 +36,7 @@ export function CreateVersionDialog({ request, onOpenChange, semesterId, version
           copyFromId={request.copyFromId}
           semesterId={semesterId}
           versions={versions}
+          today={today}
           onCreated={(version) => {
             onCreated(version);
             onOpenChange(false);
@@ -49,8 +51,9 @@ function CreateVersionForm({
   copyFromId,
   semesterId,
   versions,
+  today,
   onCreated,
-}: { copyFromId: Uuid | null } & Pick<CreateVersionDialogProps, 'semesterId' | 'versions' | 'onCreated'>) {
+}: { copyFromId: Uuid | null } & Pick<CreateVersionDialogProps, 'semesterId' | 'versions' | 'today' | 'onCreated'>) {
   const create = useCreateVersion();
   const source = versions.find((v) => v.id === copyFromId);
   const form = useForm<Values>({
@@ -82,6 +85,11 @@ function CreateVersionForm({
 
   return (
     <DialogContent
+      // фокус — у назву: `autoFocus` забирало меню «⋯», яке закривається вже після появи вікна
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        form.setFocus('name');
+      }}
       title="Нова версія розкладу"
       description="Опублікований розклад не зміниться, доки не опублікуєте нову версію."
       footer={
@@ -97,7 +105,7 @@ function CreateVersionForm({
     >
       <form id="create-version-form" noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
         <Field label="Назва" required error={form.formState.errors.name?.message} hint="Наприклад: «Чернетка після практики 2КІ3»">
-          <Input {...form.register('name')} autoComplete="off" autoFocus />
+          <Input {...form.register('name')} autoComplete="off" />
         </Field>
         <Field label="Основа" error={form.formState.errors.copyFrom?.message}>
           <Controller
@@ -112,7 +120,7 @@ function CreateVersionForm({
                   ...versions.map((v) => ({
                     value: v.id,
                     label: `Копія: ${v.name}`,
-                    description: `${VERSION_STATUS_LABEL[v.status]} · ${v.lessonCount} пар`,
+                    description: `${versionState(v, versions, today)} · ${v.lessonCount} пар`,
                   })),
                 ]}
               />

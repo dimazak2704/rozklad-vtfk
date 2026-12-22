@@ -287,12 +287,12 @@ export const ROUTES: readonly AppRoute[] = [
     id: 'admin',
     usesWorkingDate: true,
     path: '/admin',
-    title: 'Панель диспетчера',
+    title: 'Сьогодні',
     description: 'Сьогодні й завтра: відсутності, непокриті пари, підтвердження, чернетка розпорядження.',
     layout: 'admin',
     roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/DashboardPage'),
-    nav: { label: 'Сьогодні', icon: LayoutDashboard, section: 'Щодня', order: 1, keywords: ['панель', 'диспетчер'] },
+    nav: { label: 'Сьогодні', icon: LayoutDashboard, section: 'Щодня', order: 1, keywords: ['панель диспетчера', 'диспетчер'] },
   },
   {
     id: 'admin-changes',
@@ -312,7 +312,7 @@ export const ROUTES: readonly AppRoute[] = [
     parent: 'admin',
     path: '/admin/orders',
     title: 'Розпорядження',
-    description: 'Чернетки за датами, перегляд у форматі коледжу, публікація, доповнення, архів.',
+    description: 'Чернетки за датами, перегляд у форматі коледжу, публікація, виправлення, архів.',
     layout: 'admin',
     roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/OrdersPage'),
@@ -482,7 +482,7 @@ export const ROUTES: readonly AppRoute[] = [
     page: () => import('@/pages/admin/TelegramPage'),
     // бот вимкнений (курсова) — сторінки немає: ні в меню й палітрі, ні за прямою адресою
     feature: 'telegram',
-    nav: { label: 'Telegram', icon: Send, section: 'Система', order: 16, keywords: ['бот', 'розсилка'] },
+    nav: { label: 'Telegram', icon: Send, section: 'Система', order: 16, keywords: ['телеграм', 'бот', 'розсилка'] },
   },
   {
     id: 'admin-notifications',
@@ -504,7 +504,7 @@ export const ROUTES: readonly AppRoute[] = [
     layout: 'admin',
     roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/SettingsPage'),
-    nav: { label: 'Налаштування', icon: Settings, section: 'Система', order: 15 },
+    nav: { label: 'Налаштування', icon: Settings, section: 'Система', order: 15, keywords: ['настройки', 'параметри'] },
   },
   {
     id: 'admin-access',
@@ -515,7 +515,7 @@ export const ROUTES: readonly AppRoute[] = [
     layout: 'admin',
     roles: OFFICE_ROLES,
     page: () => import('@/pages/admin/AccessPage'),
-    nav: { label: 'Доступи', icon: KeyRound, section: 'Система', order: 17, keywords: ['доступ', 'облікові записи', 'google', 'пароль'] },
+    nav: { label: 'Доступи', icon: KeyRound, section: 'Система', order: 17, keywords: ['доступ', 'користувачі', 'ролі', 'облікові записи', 'google', 'пароль'] },
   },
 
 ];

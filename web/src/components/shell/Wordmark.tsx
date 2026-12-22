@@ -7,14 +7,13 @@ interface BrandMarkProps {
   size?: number;
   /** Знак малює себе один раз (екран входу). Без руху — одразу намальований. */
   draw?: boolean;
+  /** Колір від батька (плитка), а не `--fill-brand` теми. */
+  inheritColor?: boolean;
   className?: string;
 }
 
-/**
- * Знак — кільце й шпиль з емблеми коледжу, перемальовані однією лінією 1.5 px кольором `fill-brand`
- * (#4297D7, як на сайті коледжу). Лише графіка, ніколи не текст.
- */
-export function BrandMark({ size = 26, draw = false, className }: BrandMarkProps) {
+/** College emblem, rendered in the local theme. */
+export function BrandMark({ size = 26, draw = false, inheritColor = false, className }: BrandMarkProps) {
   const path = cn(draw && 'anim-mark-draw');
   return (
     <svg
@@ -26,7 +25,7 @@ export function BrandMark({ size = 26, draw = false, className }: BrandMarkProps
       stroke="currentColor"
       strokeWidth={1.5}
       strokeLinejoin="round"
-      className={cn('shrink-0 text-[var(--fill-brand)]', className)}
+      className={cn('shrink-0', !inheritColor && 'text-[var(--fill-brand)]', className)}
     >
       <circle className={path} pathLength={1} cx="13" cy="13" r="11.6" />
       <circle className={path} pathLength={1} cx="13" cy="8.9" r="5.2" />
@@ -39,6 +38,23 @@ export function BrandMark({ size = 26, draw = false, className }: BrandMarkProps
   );
 }
 
+/**
+ * Знак на плитці — один вигляд скрізь (шапка, вхід, оболонка до старту): білий гліф на сталому індиго
+ * `bg-brand`, однаковому у світлій і темній темах. Лише на темно-синій бічній панелі плитка інверсна
+ * (office.css перевизначає `--c-bg-brand` і `--c-text-on-brand`). Відступ ≈ 12 % розміру.
+ */
+export function BrandTile({ size = 32, draw = false, className }: Omit<BrandMarkProps, 'inheritColor'>) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn('inline-flex shrink-0 rounded-control bg-brand text-on-brand', className)}
+      style={{ padding: Math.round(size * 0.12) }}
+    >
+      <BrandMark size={size - 2 * Math.round(size * 0.12)} draw={draw} inheritColor />
+    </span>
+  );
+}
+
 interface WordmarkProps {
   to?: string;
   /** Лише знак (згорнута бічна панель, вузька шапка). */
@@ -48,12 +64,14 @@ interface WordmarkProps {
   /** Бік підказки «На головну»: у згорнутій бічній панелі — праворуч, як у її пунктів. */
   tooltipSide?: 'bottom' | 'right';
   className?: string;
+  /** Класи для назви «Розклад ВТФК» — напр., сховати її, коли шапці тісно (знак і підпис для читача лишаються). */
+  textClassName?: string;
 }
 
 /**
- * Словесний знак — один скрізь: знак-лінія і «Розклад ВТФК» (14/700). Посилання на головну свого розділу.
+ * Словесний знак — один скрізь: знак на плитці і «Розклад ВТФК». Посилання на головну свого розділу.
  */
-export function Wordmark({ to = '/', compact = false, tooltipSide = 'bottom', className }: WordmarkProps) {
+export function Wordmark({ to = '/', compact = false, tooltipSide = 'bottom', className, textClassName }: WordmarkProps) {
   return (
     <Tooltip content="На головну" side={tooltipSide} align="start">
       <Link
@@ -66,9 +84,13 @@ export function Wordmark({ to = '/', compact = false, tooltipSide = 'bottom', cl
           className,
         )}
       >
-        <BrandMark />
+        <BrandTile size={32} />
         {compact ? null : (
-          <span aria-hidden="true" className="text-[0.9375rem] leading-5 font-bold tracking-[-0.005em] whitespace-nowrap text-primary">
+          <span
+            aria-hidden="true"
+            data-wordmark-text=""
+            className={cn('font-display text-cell leading-5 font-semibold tracking-[-0.025em] whitespace-nowrap text-primary', textClassName)}
+          >
             Розклад ВТФК
           </span>
         )}

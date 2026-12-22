@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { leftOutIsGap, leftOutOf, leftOutText } from './left-out';
 
+/** Число тримається слова нерозривним пробілом: тут важливі лише слова. */
+const words = (text: string | null) => text?.replace(/\s/g, ' ') ?? null;
+
 describe('leftOutText', () => {
   it('нічого не лишилось — null', () => {
     expect(leftOutText({ undecided: 0, pending: 0, declined: 0 })).toBeNull();
   });
 
-  it('пари без рішення рахуються окремо від очікувань і відмов', () => {
-    expect(leftOutText({ undecided: 3, pending: 1, declined: 1 })).toBe(
-      '3 пари без рішення, 1 заміна ще чекає підтвердження і 1 без нового кандидата після відмови',
+  it('кожен вид — окремим словом і в правильному числі, найважливіше перше', () => {
+    expect(words(leftOutText({ undecided: 3, pending: 1, declined: 1 }))).toBe(
+      '3 пари без викладача, 1 пара після відмови, 1 заміна чекає підтвердження',
     );
-    expect(leftOutText({ undecided: 1, pending: 0, declined: 0 })).toBe('1 пара без рішення');
-    expect(leftOutText({ undecided: 0, pending: 2, declined: 0 })).toBe('2 заміни ще чекають підтвердження');
+    expect(words(leftOutText({ undecided: 21, pending: 0, declined: 0 }))).toBe('21 пара без викладача');
+    expect(words(leftOutText({ undecided: 0, pending: 0, declined: 5 }))).toBe('5 пар після відмови');
+    expect(words(leftOutText({ undecided: 0, pending: 2, declined: 0 }))).toBe('2 заміни чекають підтвердження');
   });
 
   it('червоне — лише коли є пари без рішення чи відмови', () => {

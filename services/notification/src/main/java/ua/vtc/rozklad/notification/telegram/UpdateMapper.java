@@ -53,6 +53,9 @@ public final class UpdateMapper {
         if (message.getText() == null || message.getFrom() == null) {
             return Optional.empty();
         }
+        if (message.getViaBot() != null) {
+            return Optional.empty(); // a card shared through inline mode, not words written to the bot
+        }
         Long senderChatId = message.getSenderChat() == null ? null : message.getSenderChat().getId();
         return Optional.of(new BotUpdate.ChatMessage(updateId, chat(message.getChat()), message.getFrom().getId(),
                 message.getMessageId(), message.getText(), senderChatId));
@@ -71,6 +74,10 @@ public final class UpdateMapper {
             return Optional.empty();
         }
         boolean member = MEMBER_STATUSES.contains(change.getNewChatMember().getStatus());
+        if (member && change.getOldChatMember() != null
+                && MEMBER_STATUSES.contains(change.getOldChatMember().getStatus())) {
+            return Optional.empty(); // only the bot's rights changed: nobody invited it again
+        }
         return Optional.of(new BotUpdate.MembershipChange(updateId, chat(change.getChat()), member));
     }
 

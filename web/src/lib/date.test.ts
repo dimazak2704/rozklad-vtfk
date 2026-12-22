@@ -5,6 +5,8 @@ import {
   formatDateRange,
   formatDayMonth,
   formatOrderDateLine,
+  formatShortWeekdayDate,
+  formatShortWeekdayInline,
   formatWeekdayDate,
   formatWeekdayDateAfterDo,
   formatWeekdayDateAfterNa,
@@ -73,6 +75,11 @@ describe('час пар', () => {
 });
 
 describe('форматування українською', () => {
+  it('день тижня з датою: окремо — з великої, посеред речення — з малої, без коми й нерозривно', () => {
+    expect(formatShortWeekdayDate('2026-11-26')).toBe('Чт, 26.11');
+    expect(formatShortWeekdayInline('2026-11-26')).toBe('чт\u00a026.11');
+  });
+
   it('використовує родовий відмінок місяця', () => {
     expect(formatDayMonth('2026-10-19')).toBe('19\u00a0жовтня');
     expect(formatWeekdayDate('2026-10-23')).toBe('Пʼятниця, 23\u00a0жовтня');

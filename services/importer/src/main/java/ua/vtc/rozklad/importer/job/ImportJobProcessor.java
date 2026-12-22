@@ -1,11 +1,16 @@
 package ua.vtc.rozklad.importer.job;
 
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,6 +20,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.core.task.TaskRejectedException;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -47,6 +53,10 @@ public class ImportJobProcessor {
     private static final Logger log = LoggerFactory.getLogger(ImportJobProcessor.class);
     private static final String INTERNAL_ERROR = "Сталася внутрішня помилка під час обробки. Спробуйте ще раз або "
             + "повідомте адміністратора.";
+    private static final Set<ImportJobStatus> IN_PROGRESS = EnumSet.of(ImportJobStatus.UPLOADED,
+            ImportJobStatus.PARSING, ImportJobStatus.APPLYING);
+    /** Longer than the moment between the commit that queues a job and {@link #submit}. */
+    private static final Duration LOST_AFTER = Duration.ofMinutes(1);
 
     private final ImportJobRepository jobs;
     private final ImportHandlers handlers;
@@ -58,6 +68,8 @@ public class ImportJobProcessor {
     private final TransactionTemplate transaction;
     private final TaskExecutor executor;
     private final Clock clock;
+    /** Jobs that wait for a worker of this instance or run on it, with the number of their unfinished submissions. */
+    private final Map<UUID, Integer> held = new ConcurrentHashMap<>();
 
     public ImportJobProcessor(ImportJobRepository jobs, ImportHandlers handlers, JobNormalizer normalizer, CatalogPort catalog,
                               FileStorage storage, AiUsageService aiUsage, JsonMapper jsonMapper,
@@ -86,22 +98,45 @@ public class ImportJobProcessor {
     /** Uploaded jobs are parsed after a restart; interrupted ones are marked (see {@link ImportJob#interrupted}). */
     @EventListener(ApplicationReadyEvent.class)
     public void recoverAfterRestart() {
-        List<ImportJob> pending = transaction.execute(status -> jobs.findByStatusIn(EnumSet.of(ImportJobStatus.UPLOADED,
-                ImportJobStatus.PARSING, ImportJobStatus.APPLYING)));
-        for (ImportJob job : pending) {
+        recover(transaction.execute(status -> jobs.findByStatusIn(IN_PROGRESS)));
+    }
+
+    /**
+     * The same recovery without a restart, for jobs no worker holds any more: the database failed when the worker
+     * claimed the job or stored its outcome. A job that waits in the queue or runs is left alone however long it
+     * takes; its calls to core and to the AI end at their own timeouts.
+     */
+    @Scheduled(fixedDelayString = "PT1M", initialDelayString = "PT1M")
+    public void recoverLost() {
+        Instant before = clock.instant().minus(LOST_AFTER);
+        recover(transaction.execute(status -> jobs.findByStatusInAndUpdatedAtBefore(IN_PROGRESS, before)));
+    }
+
+    private void recover(List<ImportJob> found) {
+        for (ImportJob job : found) {
+            if (held.containsKey(job.id())) {
+                continue;
+            }
             if (job.status() == ImportJobStatus.UPLOADED) {
                 submit(new ImportJobQueued(job.id(), ImportJobQueued.Stage.PARSE));
-            } else {
-                update(job.id(), fresh -> fresh.interrupted(clock.instant()));
-                log.warn("Import job {} was interrupted by a restart in status {}", job.id(), job.status());
+                continue;
             }
+            update(job.id(), fresh -> {
+                // версія та сама: робітник не встиг завершити задачу, а людина — запустити її знову
+                if (fresh.version() == job.version()) {
+                    fresh.interrupted(clock.instant());
+                    log.warn("Import job {} was interrupted in status {}", job.id(), job.status());
+                }
+            });
         }
     }
 
     void submit(ImportJobQueued event) {
+        held.merge(event.jobId(), 1, Integer::sum);
         try {
             executor.execute(() -> run(event));
         } catch (TaskRejectedException e) {
+            release(event.jobId());
             log.warn("Import queue is full, job {} ({}) rejected", event.jobId(), event.stage());
             String message = "Черга обробки переповнена. Спробуйте ще раз за кілька хвилин.";
             update(event.jobId(), job -> {
@@ -124,7 +159,12 @@ public class ImportJobProcessor {
             }
         } finally {
             MDC.remove("importJob");
+            release(event.jobId());
         }
+    }
+
+    private void release(UUID id) {
+        held.computeIfPresent(id, (key, submissions) -> submissions == 1 ? null : submissions - 1);
     }
 
     // ───────────────────────── розбір ─────────────────────────

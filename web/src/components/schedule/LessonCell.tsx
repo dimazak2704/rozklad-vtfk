@@ -5,7 +5,7 @@ import { cn } from '@/lib/cn';
 import { lineAttr } from '@/lib/discipline-color';
 import { lessonStateLabel } from '@/lib/labels';
 import { pairOrdinalGenitive } from '@/lib/ordinal';
-import { LESSON_TONE, lessonCounterpart, lessonSummary, lessonTime, PROVISIONAL_TEXT, roomLabel, type Perspective, type ProvisionalState } from '@/lib/schedule';
+import { LESSON_TONE, lessonCounterpart, lessonSummary, lessonTime, provisionalText, roomLabel, type Perspective, type ProvisionalState } from '@/lib/schedule';
 import { formatTeacherName } from '@/lib/teacher-name';
 import { DetailsTrigger } from './DetailsTrigger';
 import { useGridNames } from './grid-names';
@@ -40,9 +40,12 @@ export interface LessonCellProps {
 }
 
 /**
+ * Звичайна пара — пастельна картка кольору дисципліни (lines.css): у світлій темі тон навпіл із поверхнею,
+ * у темній — сам тон (низька насиченість; змішаний із темною поверхнею він бурів). Однаково в сітці й у списку.
  * Тло стану — лише в заміни й додаткової пари: тонування з відступом 4 px усередині клітинки, радіус 10.
  * «Пари не буде» без тла (значення несе закреслення), інша аудиторія змінює лише рядок аудиторії,
- * перенесена пара — пунктирний контур. Стан читається й у відтінках сірого: слово, закреслення, форма.
+ * перенесена пара — пунктирний контур, блок пар — нейтральна картка з тонкою рамкою (штрихування в сітці — це день
+ * без пар). Стан читається й у відтінках сірого: слово, закреслення, форма.
  */
 const TONE_SURFACE = {
   regular: 'before:bg-transparent hover-fine:before:bg-hover',
@@ -51,8 +54,13 @@ const TONE_SURFACE = {
   cancel: 'before:bg-transparent hover-fine:before:bg-hover',
   add: 'before:bg-add-subtle',
   room: 'before:bg-transparent hover-fine:before:bg-hover',
-  block: 'hatch before:bg-transparent',
+  block: 'before:bg-block-subtle before:shadow-[inset_0_0_0_1px_var(--border-color-default)]',
 } as const;
+
+/** Пастельна картка дисципліни; наведення — повний тон (у темній — на крок світліший). */
+const LINE_TINT =
+  'before:bg-[color-mix(in_oklab,var(--line-tint)_50%,var(--c-bg-surface))] hover-fine:before:bg-[var(--line-tint)] ' +
+  'dark:before:bg-[var(--line-tint)] dark:hover-fine:before:bg-[color-mix(in_oklab,var(--line-tint)_90%,white)]';
 
 /** Слово стану над назвою — звичайним текстом у кольорі стану, без «таблички». */
 const STATE_WORD = {
@@ -60,17 +68,14 @@ const STATE_WORD = {
   cancel: 'text-cancel',
   add: 'text-add',
   room: 'text-room',
+  block: 'text-secondary',
 } as const;
 
 /** Закреслений оригінал: лінія кольору позначки заміни, текст тихий. */
 const STRUCK = 'line-through decoration-[var(--text-decoration-color-change)] decoration-1';
 const STRUCK_CANCEL = 'line-through decoration-[var(--text-decoration-color-cancel)] decoration-2';
 
-/**
- * Заняття в розкладі (DESIGN.md, «Клітинка заняття»): слово стану (за потреби), крапка дисципліни й назва
- * до двох рядків, викладач ліворуч і аудиторія праворуч, закреслений оригінал для заміни. Не більше трьох
- * рядків тексту й рядка стану; решта — у картці деталей (наведення чи Enter, на телефоні — шторка).
- */
+/** Use the available width for the subject and keep links in the hover, focus or tap details. */
 function LessonCellView({
   lesson,
   perspective = 'group',
@@ -105,10 +110,10 @@ function LessonCellView({
   // слово стану завжди видно (DESIGN §3.3), «Інша аудиторія» теж: інакше зміну аудиторії лічильник «N заміни»
   // рахує, а клітинка її не називає
   const stateWord = provisional
-    ? PROVISIONAL_TEXT[provisional].word
-    : tone === 'change' || tone === 'cancel' || tone === 'add' || tone === 'room'
-      ? lessonStateLabel(lesson)
-      : null;
+    ? provisionalText(provisional, lesson.kind).word
+    : tone === 'regular'
+      ? null
+      : lessonStateLabel(lesson);
   const title = lesson.discipline.name || lesson.discipline.shortName;
   // минула пара сьогодні «осідає»: назва вторинним чорнилом (контраст лишається AA), крапка на 40 %
   const titleTone = cn('anim-settle', past || cancelled ? 'text-secondary' : 'text-primary', cancelled && STRUCK_CANCEL);
@@ -119,7 +124,7 @@ function LessonCellView({
   // крапка в обгортці: обгортка трохи більшає під мишею (transform), сама крапка «осідає» прозорістю
   const dot = (
     <span aria-hidden="true" className="lesson-dot mt-[0.375rem] flex shrink-0">
-      <span {...lineAttr(lesson.discipline)} className={cn('anim-settle size-2 rounded-full bg-[var(--line-dot)]', past && 'opacity-40')} />
+      <span className={cn('anim-settle size-2 rounded-full bg-[var(--line-dot)]', past && 'opacity-40')} />
     </span>
   );
 
@@ -131,19 +136,32 @@ function LessonCellView({
     >
       <button
         type="button"
+        // за нею «2 заміни цього тижня» знаходить клітинку зміни (ChangesNote)
+        data-lesson={lesson.id}
+        {...lineAttr(lesson.discipline)}
         className={cn(
           'lesson-cell group/lesson relative isolate flex w-full min-w-0 flex-col items-stretch gap-1 text-start',
           // тло стану — псевдоелемент з відступом 4 px (у сітці) і радіусом 10
           'before:absolute before:-z-10 before:rounded-cell before:transition-[background-color] before:duration-150',
-          'rounded-cell px-3.5 py-3',
-          isList ? 'before:inset-0' : '@container/cell h-full before:inset-1',
+          // список: картки з відступом 4 px зверху й знизу, щоб сусідні тоновані рядки лишалися окремими картками
+          isList ? 'rounded-cell px-3.5 py-3.5 before:inset-x-0 before:inset-y-1' : '@container/cell h-full rounded-cell px-3.5 py-3 before:inset-1',
+          'hover-fine:before:shadow-[inset_0_0_0_1.5px_var(--c-outline-focus)] aria-expanded:before:shadow-[inset_0_0_0_1.5px_var(--c-outline-focus)]',
           'focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus',
           // ще не остаточна заміна — без тла опублікованої, лише пунктирний контур кольору заміни
           provisional ? TONE_SURFACE.regular : TONE_SURFACE[tone],
-          arrived && !provisional && (tone === 'change' || tone === 'add') && 'anim-wash-in',
-          provisional && 'after:pointer-events-none after:absolute after:inset-1 after:rounded-cell after:border after:border-dashed after:border-[var(--border-color-change)]',
+          !provisional && tone === 'regular' && !now && LINE_TINT,
+          !provisional && tone === 'regular' && !now && past && 'before:opacity-60',
+          now && !provisional && tone === 'regular' && 'before:bg-selected hover-fine:before:bg-selected',
+          // натискання: тло картки на мить на крок темніше (у темній — світліше), зберігаючи колір дисципліни чи стану;
+          // клітинки без тла отримують заливку натискання
+          'active:before:brightness-[0.94] dark:active:before:brightness-[1.18]',
+          (provisional || tone === 'cancel' || tone === 'room') && 'active:before:bg-active',
+          arrived && !provisional && (tone === 'change' || tone === 'add' || tone === 'block') && 'anim-wash-in',
+          (provisional || moved) && 'after:pointer-events-none after:absolute after:rounded-cell after:border after:border-dashed',
+          (provisional || moved) && (isList ? 'after:inset-x-0 after:inset-y-1' : 'after:inset-1'),
+          provisional && 'after:border-[var(--border-color-change)]',
           // перенесена пара — пунктирний контур замість п'ятого кольору
-          moved && 'after:pointer-events-none after:absolute after:inset-1 after:rounded-cell after:border after:border-dashed after:border-control',
+          moved && !provisional && 'after:border-control',
           className,
         )}
       >
@@ -153,7 +171,7 @@ function LessonCellView({
           </span>
         ) : null}
 
-        <span className={cn('flex min-w-0 items-start gap-2', tone === 'block' && 'w-fit max-w-full rounded-tag bg-surface pe-1')}>
+        <span className="flex min-w-0 items-start gap-2">
           {dot}
           {byGroup ? (
             <span className={cn('min-w-0 truncate text-cell', groupCode)}>{lesson.group.code}</span>
@@ -165,14 +183,14 @@ function LessonCellView({
             </span>
           ) : (
             <>
-              {/* вузька колонка — коротка назва; від ~200 px — повна, до двох рядків (повна — у картці при наведенні) */}
-              <span className={cn('min-w-0 truncate text-cell font-[650] @[12.5rem]/cell:hidden', titleTone)}>
+              {/* The wider cell fits up to three lines. Full titles remain available in details. */}
+              <span className={cn('min-w-0 truncate text-cell font-[650] @[10.5rem]/cell:hidden', titleTone)}>
                 {lesson.discipline.shortName}
               </span>
               {/* обидві назви — у доступній назві кнопки: у браузері видно (і читається) лише одна з них */}
               <span
                 data-lesson-title=""
-                className={cn('hidden min-w-0 text-cell font-[650] text-pretty wrap-break-word @[12.5rem]/cell:line-clamp-2', titleTone)}
+                className={cn('hidden min-w-0 text-cell font-[650] text-pretty wrap-break-word @[10.5rem]/cell:line-clamp-3', titleTone)}
               >
                 {title}
               </span>
@@ -189,7 +207,6 @@ function LessonCellView({
             'flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 ps-4 text-caption',
             past ? 'text-muted' : 'text-secondary',
             cancelled && 'line-through decoration-[var(--text-decoration-color-cancel)]',
-            tone === 'block' && 'w-fit max-w-full rounded-tag bg-surface pe-1',
           )}
         >
           {byGroup ? (
@@ -258,7 +275,7 @@ function LessonCellView({
           Решту — пару, час, повні імена, причину — читач екрана чує одразу після видимого тексту.
         */}
         <span className="sr-only">
-          {`. ${lessonSummary(lesson, perspective, names)}${provisional ? ` ${PROVISIONAL_TEXT[provisional].sentence}` : ''}${now ? ' Іде зараз.' : ''}${past ? ' Пара завершилась.' : ''}`}
+          {`. ${lessonSummary(lesson, perspective, names)}${provisional ? ` ${provisionalText(provisional, lesson.kind).sentence}` : ''}${now ? ' Іде зараз.' : ''}${past ? ' Пара завершилась.' : ''}`}
         </span>
       </button>
     </DetailsTrigger>

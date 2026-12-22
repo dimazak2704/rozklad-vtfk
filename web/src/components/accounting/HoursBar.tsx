@@ -17,18 +17,23 @@ const HATCH: CSSProperties = {
   backgroundImage: 'repeating-linear-gradient(135deg, var(--text-color-muted) 0 1px, transparent 1px 4px)',
 };
 
-/** Заливка частини смуги; без виділення розбіжність у межах допуску лишається порожньою доріжкою. */
-function fillClass(segment: Pick<BarSegment, 'kind' | 'emphasis'>): string {
+/**
+ * Вигляд частини смуги. Кожна частина тримає ≥ 3:1 до доріжки сама по собі: вичитане — суцільна заливка кольором
+ * межі поля, заплановане — тонкий контур тим самим чорнилом, зайві пари — бурштин. Активна частина замість свого
+ * контуру отримує контур основним чорнилом.
+ */
+function fillClass(segment: Pick<BarSegment, 'kind' | 'emphasis'>, active = false): string {
+  const outline = active ? 'ring-1 ring-inset ring-[var(--text-color-primary)]' : 'ring-1 ring-inset ring-[var(--border-color-control)]';
   switch (segment.kind) {
     case 'shortfall':
     case 'plan':
-      return '';
+      return active ? outline : '';
     case 'fact':
-      return 'bg-[var(--fill-track-past)]';
+      return cn('bg-[var(--border-color-strong)]', active && outline);
     case 'planned':
-      return 'bg-[var(--fill-track-future)]';
+      return outline;
     case 'surplus':
-      return segment.emphasis ? 'bg-[var(--text-decoration-color-change)]' : 'bg-[var(--fill-track-future)]';
+      return segment.emphasis ? cn('bg-[var(--text-decoration-color-change)]', active && outline) : outline;
   }
 }
 
@@ -44,11 +49,21 @@ function Swatch({ kind, emphasis = true }: { kind: BarSegmentKind; emphasis?: bo
   );
 }
 
+/** Положення частини з проміжком 2 px до сусідньої: так кожна межа читається без контрасту між самими частинами. */
+function segmentBox(segment: BarSegment, ranges: readonly BarSegment[], scale: number): CSSProperties {
+  const gapStart = segment.from > 0 ? 1 : 0;
+  const gapEnd = ranges.some((other) => other !== segment && other.from === segment.to) ? 1 : 0;
+  return {
+    insetInlineStart: `calc(${pct(segment.from, scale)} + ${gapStart}px)`,
+    width: `max(0px, calc(${pct(segment.to - segment.from, scale)} - ${gapStart + gapEnd}px))`,
+  };
+}
+
 /** Коли закрилась остання підказка смуги: сусідній рядок одразу відкриває свою, без затримки (як у `Tooltip`). */
 let lastClosedAt = Number.NEGATIVE_INFINITY;
 
 /**
- * План / факт / прогноз однією смугою в нейтральному чорнилі: темніша частина — уже вичитано, світліша —
+ * План / факт / прогноз однією смугою в нейтральному чорнилі: суцільна частина — уже вичитано, контур —
  * заплановано далі, риска — план. Колір лише там, де є рішення, і лише коли стан рядка каже те саме: зайві пари —
  * бурштин («Перевищить»), нестача — штрихування («Не вистачить»).
  *
@@ -175,13 +190,13 @@ export function HoursBar({ row, className }: HoursBarProps) {
               data-emphasis={segment.emphasis || undefined}
               className={cn(
                 'absolute inset-y-0 transition-opacity duration-150 motion-reduce:transition-none',
-                fillClass(segment),
+                segment.from <= 0 && 'rounded-s-full',
+                fillClass(segment, current?.kind === segment.kind),
                 dimmed && current?.kind !== segment.kind && 'opacity-60',
-                current?.kind === segment.kind && 'z-[1] ring-1 ring-[var(--text-color-primary)] ring-inset',
+                current?.kind === segment.kind && 'z-[1]',
               )}
               style={{
-                insetInlineStart: pct(segment.from, scale),
-                width: pct(segment.to - segment.from, scale),
+                ...segmentBox(segment, ranges, scale),
                 ...(segment.kind === 'shortfall' && segment.emphasis ? HATCH : null),
               }}
             />

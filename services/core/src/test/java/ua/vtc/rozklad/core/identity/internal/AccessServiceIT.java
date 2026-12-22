@@ -15,7 +15,10 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.core.AmqpAdmin;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,6 +26,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.ErrorResponseException;
 import org.springframework.web.context.WebApplicationContext;
+import ua.vtc.rozklad.contracts.events.RozkladEvents;
+import ua.vtc.rozklad.contracts.events.TeacherAccessRevoked;
 import ua.vtc.rozklad.core.catalog.ApiTestSupport;
 import ua.vtc.rozklad.core.catalog.CatalogQueries;
 import ua.vtc.rozklad.core.catalog.TeacherRepository;
@@ -39,6 +44,7 @@ import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
 import ua.vtc.rozklad.core.shared.error.ConflictException;
 import ua.vtc.rozklad.core.shared.error.FieldValidationException;
 import ua.vtc.rozklad.core.shared.security.CurrentUser;
+import ua.vtc.rozklad.core.substitution.fixture.EventProbe;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
 import ua.vtc.rozklad.core.support.TestJwts;
 
@@ -50,6 +56,7 @@ import ua.vtc.rozklad.core.support.TestJwts;
 class AccessServiceIT {
 
     private static final String PASSWORD = "Long-Enough-Password-1";
+    private static final Duration WAIT = Duration.ofSeconds(15);
 
     @Autowired
     private WebApplicationContext context;
@@ -75,6 +82,15 @@ class AccessServiceIT {
     @Autowired
     private Clock clock;
 
+    @Autowired
+    private ApplicationEventPublisher events;
+
+    @Autowired
+    private AmqpAdmin amqpAdmin;
+
+    @Autowired
+    private RabbitTemplate rabbitTemplate;
+
     private final FakeIdentityProvider auth = new FakeIdentityProvider();
     private AccessService access;
     private InviteService invites;
@@ -88,7 +104,7 @@ class AccessServiceIT {
                 new IdentityProperties(Duration.ofDays(7), Duration.ofHours(24)), appProperties,
                 new AccountEmails(auth), new AccountLinkLocks(jdbc), clock);
         access = new AccessService(auth, teacherRepository, invites, new AccountLinkLocks(jdbc),
-                new AccountEmails(auth), clock);
+                new AccountEmails(auth), events, clock);
         admin = new CurrentUser(auth.usableAdmin("admin"), "admin", Set.of("ADMIN"));
         teacher = id(mvc.perform(post("/api/admin/teachers").with(TestJwts.admin())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -227,6 +243,83 @@ class AccessServiceIT {
         assertThat(tx(() -> access.restore(granted.id(), "admin")).status()).isEqualTo(AccessStatus.ACTIVE);
     }
 
+    /** Telegram is bound to the teacher, not to the account: notification has to hear that the access is gone. */
+    @Test
+    void onlyARevokedAccessOfATeacherIsAnnounced() {
+        EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.TEACHER_ACCESS_REVOKED);
+        AccessDto dispatcher = tx(() -> access.grant(new GrantRequest("office@vtc.vn.ua", "Навчальна частина",
+                Set.of("DISPATCHER"), null), "admin"));
+        AccessDto granted = tx(() -> access.grant(teacherGrant("krentsin@vtc.vn.ua"), "admin"));
+
+        tx(() -> access.revoke(dispatcher.id(), admin));
+        tx(() -> access.revoke(granted.id(), admin));
+        tx(() -> access.restore(granted.id(), "admin"));
+
+        assertThat(probe.await(TeacherAccessRevoked.class, event -> true, 1, WAIT))
+                .extracting(TeacherAccessRevoked::teacherId).containsExactly(teacher);
+        assertThat(probe.await(TeacherAccessRevoked.class, event -> true, 1, Duration.ofSeconds(1)))
+                .as("neither the dispatcher nor the restored access").isEmpty();
+    }
+
+    /** {@code auth} commits on its own: a revocation it made is finished in core, whatever became of its answer. */
+    @Test
+    void aRevocationWhoseAnswerWasLostIsFinished() {
+        EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.TEACHER_ACCESS_REVOKED);
+        AccessDto granted = tx(() -> access.grant(teacherGrant("krentsin@vtc.vn.ua"), "admin"));
+        String invite = token(tx(() -> invites.create(teacher, "admin")).url());
+        String link = token(tx(() -> access.passwordLink(granted.id(), "admin")).url());
+        auth.failAfterNextChange();
+
+        AccessDto revoked = tx(() -> access.revoke(granted.id(), admin));
+
+        assertThat(revoked.status()).isEqualTo(AccessStatus.REVOKED);
+        assertThat(invites.inspect(invite).status()).isEqualTo(InviteStatus.REVOKED);
+        assertThat(invites.inspect(link).status()).isEqualTo(InviteStatus.REVOKED);
+        assertThat(probe.await(TeacherAccessRevoked.class, event -> true, 1, WAIT))
+                .extracting(TeacherAccessRevoked::teacherId).containsExactly(teacher);
+    }
+
+    @Test
+    void aRevocationIsNotUndoneWhenTheAccountCannotBeReadAfterIt() {
+        EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.TEACHER_ACCESS_REVOKED);
+        AccessDto granted = tx(() -> access.grant(teacherGrant("krentsin@vtc.vn.ua"), "admin"));
+        String link = token(tx(() -> access.passwordLink(granted.id(), "admin")).url());
+        auth.goDownAfterNextChange();
+
+        AccessDto revoked = tx(() -> access.revoke(granted.id(), admin));
+
+        auth.comeBack();
+        assertThat(revoked.status()).isEqualTo(AccessStatus.REVOKED);
+        assertThat(revoked.email()).isEqualTo("krentsin@vtc.vn.ua");
+        assertThat(revoked.teacher().id()).isEqualTo(teacher);
+        assertThat(invites.inspect(link).status()).isEqualTo(InviteStatus.REVOKED);
+        assertThat(probe.await(TeacherAccessRevoked.class, event -> true, 1, WAIT)).hasSize(1);
+    }
+
+    @Test
+    void aRevocationThatDidNotReachTheSignInServiceChangesNothing() {
+        AccessDto granted = tx(() -> access.grant(teacherGrant("krentsin@vtc.vn.ua"), "admin"));
+        String link = token(tx(() -> access.passwordLink(granted.id(), "admin")).url());
+        auth.failNextChange();
+
+        assertUnavailable(() -> tx(() -> access.revoke(granted.id(), admin)));
+
+        assertThat(auth.user(granted.id()).orElseThrow().enabled()).isTrue();
+        assertThat(invites.inspect(link).status()).isEqualTo(InviteStatus.ACTIVE);
+    }
+
+    @Test
+    void aRefusedRevocationAnnouncesNothing() {
+        EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.TEACHER_ACCESS_REVOKED);
+        AccessDto granted = tx(() -> access.grant(teacherGrant("krentsin@vtc.vn.ua"), "admin"));
+        CurrentUser himself = new CurrentUser(granted.id(), "krentsin", Set.of("ADMIN"));
+
+        assertThatThrownBy(() -> tx(() -> access.revoke(granted.id(), himself)))
+                .isInstanceOf(BusinessRuleException.class);
+
+        assertThat(probe.await(TeacherAccessRevoked.class, event -> true, 1, Duration.ofSeconds(1))).isEmpty();
+    }
+
     @Test
     void aPasswordLinkGivesAnAccountWithoutAUsernameItsChoiceAndAPassword() {
         AccessDto granted = tx(() -> access.grant(teacherGrant("krentsin@vtc.vn.ua"), "admin"));
@@ -275,6 +368,100 @@ class AccessServiceIT {
 
         assertThat(auth.user(granted.id()).orElseThrow().enabled()).isFalse();
         assertThat(invites.inspect(link).status()).isEqualTo(InviteStatus.REVOKED);
+    }
+
+    /** The link and the invite went to the wrong address: correcting it must close them, not only show the new one. */
+    @Test
+    void correctingTheAddressRevokesTheOpenPasswordLinkAndInvite() {
+        AccessDto granted = tx(() -> access.grant(teacherGrant("strangers@vtc.vn.ua"), "admin"));
+        String link = token(tx(() -> access.passwordLink(granted.id(), "admin")).url());
+        String invite = token(tx(() -> invites.create(teacher, "admin")).url());
+
+        tx(() -> access.update(granted.id(), new UpdateRequest(null, "Кренцін М. Д.", null, null), "admin"));
+        assertThat(invites.inspect(link).status()).as("another edit keeps the link").isEqualTo(InviteStatus.ACTIVE);
+        assertThat(invites.inspect(invite).status()).isEqualTo(InviteStatus.ACTIVE);
+
+        tx(() -> access.update(granted.id(), new UpdateRequest(null, null, null, "krentsin@vtc.vn.ua"), "admin"));
+
+        assertThat(invites.inspect(link).status()).isEqualTo(InviteStatus.REVOKED);
+        assertThat(invites.inspect(invite).status()).isEqualTo(InviteStatus.REVOKED);
+        assertGone(() -> tx(() -> invites.accept(link, "stranger", PASSWORD)));
+        assertGone(() -> tx(() -> invites.accept(invite, "stranger", PASSWORD)));
+        assertThat(auth.user(granted.id()).orElseThrow().password()).isNull();
+        String corrected = token(tx(() -> access.passwordLink(granted.id(), "admin")).url());
+        tx(() -> invites.accept(corrected, "krentsin", PASSWORD));
+        assertThat(auth.user(granted.id()).orElseThrow().username()).isEqualTo("krentsin");
+    }
+
+    @Test
+    void aRefusedAddressKeepsThePasswordLink() {
+        AccessDto granted = tx(() -> access.grant(teacherGrant("krentsin@vtc.vn.ua"), "admin"));
+        String link = token(tx(() -> access.passwordLink(granted.id(), "admin")).url());
+        auth.grantedByEmail("taken@vtc.vn.ua", Set.of("TEACHER"));
+
+        assertConflict(() -> tx(() -> access.update(granted.id(), new UpdateRequest(null, null, null,
+                "taken@vtc.vn.ua"), "admin")), "EMAIL_TAKEN");
+
+        assertThat(invites.inspect(link).status()).isEqualTo(InviteStatus.ACTIVE);
+    }
+
+    /** A new invite may correct the address as well ({@code POST /api/admin/invites} with an e-mail). */
+    @Test
+    void anInviteWithACorrectedAddressRevokesTheOpenPasswordLink() {
+        AccessDto granted = tx(() -> access.grant(teacherGrant("strangers@vtc.vn.ua"), "admin"));
+        String link = token(tx(() -> access.passwordLink(granted.id(), "admin")).url());
+
+        tx(() -> invites.create(teacher, "krentsin@vtc.vn.ua", "admin"));
+
+        assertThat(invites.inspect(link).status()).isEqualTo(InviteStatus.REVOKED);
+    }
+
+    /** Once the address is saved a retry changes nothing, so the links to the old one are closed at once or never. */
+    @Test
+    void anAddressSavedWithoutAnAnswerStillClosesTheLinksToTheOldOne() {
+        AccessDto granted = tx(() -> access.grant(teacherGrant("strangers@vtc.vn.ua"), "admin"));
+        String link = token(tx(() -> access.passwordLink(granted.id(), "admin")).url());
+        String invite = token(tx(() -> invites.create(teacher, "admin")).url());
+        auth.failAfterNextChange();
+
+        AccessDto changed = tx(() -> access.update(granted.id(), new UpdateRequest(null, null, null,
+                "other@vtc.vn.ua"), "admin"));
+
+        assertThat(changed.email()).isEqualTo("other@vtc.vn.ua");
+        assertThat(invites.inspect(link).status()).isEqualTo(InviteStatus.REVOKED);
+        assertThat(invites.inspect(invite).status()).isEqualTo(InviteStatus.REVOKED);
+
+        String second = token(tx(() -> access.passwordLink(granted.id(), "admin")).url());
+        auth.goDownAfterNextChange();
+        assertThat(tx(() -> access.update(granted.id(), new UpdateRequest(null, "Кренцін М. Д.", null,
+                "third@vtc.vn.ua"), "admin"))).satisfies(saved -> {
+                    assertThat(saved.email()).isEqualTo("third@vtc.vn.ua");
+                    assertThat(saved.displayName()).isEqualTo("Кренцін М. Д.");
+                    assertThat(saved.roles()).containsExactly("TEACHER");
+                });
+        auth.comeBack();
+        assertThat(invites.inspect(second).status()).isEqualTo(InviteStatus.REVOKED);
+
+        String third = token(tx(() -> access.passwordLink(granted.id(), "admin")).url());
+        auth.failAfterNextChange();
+        tx(() -> invites.create(teacher, "krentsin@vtc.vn.ua", "admin"));
+        assertThat(invites.inspect(third).status()).as("the address corrected in an invite")
+                .isEqualTo(InviteStatus.REVOKED);
+    }
+
+    @Test
+    void anAddressThatWasNotSavedKeepsTheLinks() {
+        AccessDto granted = tx(() -> access.grant(teacherGrant("krentsin@vtc.vn.ua"), "admin"));
+        String link = token(tx(() -> access.passwordLink(granted.id(), "admin")).url());
+
+        auth.failNextChange();
+        assertUnavailable(() -> tx(() -> access.update(granted.id(), new UpdateRequest(null, null, null,
+                "other@vtc.vn.ua"), "admin")));
+        auth.failNextChange();
+        assertUnavailable(() -> tx(() -> invites.create(teacher, "other@vtc.vn.ua", "admin")));
+
+        assertThat(auth.user(granted.id()).orElseThrow().email()).isEqualTo("krentsin@vtc.vn.ua");
+        assertThat(invites.inspect(link).status()).isEqualTo(InviteStatus.ACTIVE);
     }
 
     @Test
@@ -455,6 +642,11 @@ class AccessServiceIT {
             assertThat(problem.getStatus()).isEqualTo(409);
             assertThat(problem.getProperties()).containsEntry("code", code);
         });
+    }
+
+    private static void assertUnavailable(Runnable call) {
+        assertThatThrownBy(call::run).isInstanceOf(ErrorResponseException.class).extracting(
+                e -> ((ErrorResponseException) e).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
     }
 
     private static void assertGone(Runnable call) {

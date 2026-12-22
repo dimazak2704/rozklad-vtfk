@@ -24,10 +24,12 @@ import ua.vtc.rozklad.core.catalog.Discipline;
 import ua.vtc.rozklad.core.catalog.Room;
 import ua.vtc.rozklad.core.catalog.StudentGroup;
 import ua.vtc.rozklad.core.catalog.Teacher;
+import ua.vtc.rozklad.core.catalog.internal.TeacherService;
 import ua.vtc.rozklad.core.order.internal.draft.OrderDrafts;
 import ua.vtc.rozklad.core.order.internal.publish.OrderPublication;
 import ua.vtc.rozklad.core.order.internal.view.OrderDto;
 import ua.vtc.rozklad.core.shared.domain.ReasonCode;
+import ua.vtc.rozklad.core.shared.error.ConflictDto;
 import ua.vtc.rozklad.core.shared.error.ConflictException;
 import ua.vtc.rozklad.core.shared.error.FieldErrorDto;
 import ua.vtc.rozklad.core.shared.error.FieldValidationException;
@@ -39,6 +41,8 @@ import ua.vtc.rozklad.core.support.CoreIntegrationTest;
 import ua.vtc.rozklad.core.timetable.Lesson;
 import ua.vtc.rozklad.core.timetable.LessonRepository;
 import ua.vtc.rozklad.core.timetable.LessonStatus;
+import ua.vtc.rozklad.core.timetable.ScheduleOwnerType;
+import ua.vtc.rozklad.core.timetable.ScheduleQueries;
 
 /**
  * Decisions the dispatcher makes by hand (DOMAIN §7): several changes in one transaction, merging
@@ -59,6 +63,9 @@ class ManualDecisionsIT {
     private LessonRepository lessons;
 
     @Autowired
+    private ScheduleQueries schedules;
+
+    @Autowired
     private OrderDrafts drafts;
 
     @Autowired
@@ -69,6 +76,9 @@ class ManualDecisionsIT {
 
     @Autowired
     private TeacherActivityProvider teacherActivity;
+
+    @Autowired
+    private TeacherService teachers;
 
     @Autowired
     private TransactionTemplate transaction;
@@ -209,6 +219,10 @@ class ManualDecisionsIT {
         assertThat(pairTwo).filteredOn(lesson -> lesson.getStatus() == LessonStatus.CANCELLED)
                 .extracting(Lesson::getId)
                 .containsExactlyInAnyOrder(krysakLesson.getId(), mozharovskaLesson.getId());
+        // the group's schedule says that the one lesson left in the pair is for both subgroups
+        assertThat(schedules.schedule(ScheduleOwnerType.GROUP, ki12.getId(), WEDNESDAY, WEDNESDAY).days().getFirst()
+                .lessons()).filteredOn(lesson -> lesson.pair() == 2).singleElement()
+                .satisfies(lesson -> assertThat(lesson.mergedSubgroups()).isTrue());
 
         List<TeacherActivity> october = teacherActivity.activityBetween(LocalDate.of(2026, 10, 1),
                 LocalDate.of(2026, 10, 31));
@@ -219,6 +233,77 @@ class ManualDecisionsIT {
         // обидві підгрупи мали цю пару: ведомість бачить одне заняття для всієї групи
         assertThat(accounting.progressOfGroup(semester.getId(), ki12.getId()).get(english.getId()).forecast())
                 .isEqualTo(2);
+    }
+
+    /** Physics (pair 3, room 12) does not take place: 4КІ1 may take its room, and one order publishes both. */
+    @Test
+    void aPairTakenOffWithoutAReplacementLeavesItsRoomFree() {
+        Lesson other = lessonOfAnotherGroupAtPairThree();
+        ChangeDto finished = changeCommands.create(finished(null, null), "admin");
+        ChangeDto intoTheFreedRoom = changeCommands.create(roomChange(other), "admin");
+        changeCommands.cancel(intoTheFreedRoom.id(), "admin");
+        changeCommands.cancel(finished.id(), "admin");
+        assertThatThrownBy(() -> changeCommands.create(roomChange(other), "admin"))
+                .as("nobody frees the room any more").isInstanceOf(ConflictException.class);
+
+        changeCommands.create(cancel(physicsLesson), "admin");
+        ChangeDto moved = changeCommands.create(roomChange(other), "admin");
+        publication.publish(drafts.draftFor(WEDNESDAY).id(), "admin");
+
+        assertThat(lessons.findAllByChangeIdIn(List.of(moved.id()))).singleElement().satisfies(lesson -> {
+            assertThat(lesson.getStatus()).isEqualTo(LessonStatus.SCHEDULED);
+            assertThat(lesson.getRoomId()).isEqualTo(room12.getId());
+        });
+        assertThat(lessons.findById(physicsLesson.getId()).orElseThrow().getStatus())
+                .isEqualTo(LessonStatus.CANCELLED);
+    }
+
+    /** A cancelled substitution stays in the journal and still names the teacher: the refusal says so. */
+    @Test
+    void aTeacherOfACancelledSubstitutionCannotBeDeleted() {
+        Teacher substitute = fixture.teacher("Стець О.В.", "Стець");
+        ChangeDto change = changeCommands.create(additional(WEDNESDAY, 5, substitute, physics), "admin");
+        changeCommands.cancel(change.id(), "admin");
+
+        assertThatThrownBy(() -> teachers.delete(substitute.getId())).isInstanceOf(ConflictException.class)
+                .hasMessage("Викладача «Стець О.В.» не можна видалити: у нього є заняття, навантаження, кураторство або "
+                        + "заміни (скасовані заміни в журналі теж враховуються). Позначте його неактивним.");
+    }
+
+    /** Another teacher or discipline is in the room instead: it stays busy. */
+    @Test
+    void aReplacedPairKeepsItsRoomBusy() {
+        Lesson other = lessonOfAnotherGroupAtPairThree();
+        for (CreateChangeRequest replacement : List.of(finished(informatics, hanza),
+                new CreateChangeRequest(ChangeKind.REPLACE_TEACHER, WEDNESDAY, 3, null, ki12.getId(), null,
+                        physicsLesson.getId(), null, hanza.getId(), null, null, ReasonCode.ABSENT, null, null))) {
+            ChangeDto open = changeCommands.create(replacement, "admin");
+
+            assertThatThrownBy(() -> changeCommands.create(roomChange(other), "admin")).as("%s", replacement.kind())
+                    .isInstanceOfSatisfying(ConflictException.class, conflict -> assertThat(conflict.getConflicts())
+                            .extracting(ConflictDto::message)
+                            .containsExactly("Аудиторія 12 зайнята на 3 парі: група 1КІ2"));
+
+            changeCommands.cancel(open.id(), "admin");
+        }
+    }
+
+    private Lesson lessonOfAnotherGroupAtPairThree() {
+        return fixture.lesson(semester, WEDNESDAY, 3, fixture.group("4КІ1", 4), 0,
+                fixture.discipline("СТП", "Сучасні технології проєктування"),
+                fixture.teacher("Кренцін М.Д.", "Кренцін"), room110);
+    }
+
+    /** «Вичит.» of physics, with a replacement or without one. */
+    private CreateChangeRequest finished(Discipline discipline, Teacher teacher) {
+        return new CreateChangeRequest(ChangeKind.DISCIPLINE_FINISHED, WEDNESDAY, 3, null, ki12.getId(), null,
+                physicsLesson.getId(), discipline == null ? null : discipline.getId(),
+                teacher == null ? null : teacher.getId(), null, null, ReasonCode.FINISHED, null, null);
+    }
+
+    private CreateChangeRequest roomChange(Lesson lesson) {
+        return new CreateChangeRequest(ChangeKind.ROOM_CHANGE, WEDNESDAY, 3, null, lesson.getGroupId(), null,
+                lesson.getId(), null, null, room12.getId(), null, ReasonCode.OTHER, null, null);
     }
 
     @Test

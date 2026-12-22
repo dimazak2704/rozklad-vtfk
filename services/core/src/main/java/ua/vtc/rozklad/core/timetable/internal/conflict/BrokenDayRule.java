@@ -31,7 +31,8 @@ final class BrokenDayRule implements ConflictRule {
                     facts.groupCode(key.ownerId()), ConflictText.day(day), describe(numerator), describe(denominator));
             sink.add(ConflictText.conflict(ConflictKind.BROKEN_DAY, Severity.SOFT, message,
                     ConflictText.ids(halves.isEmpty() ? lessons : halves), day,
-                    DayShape.firstDifference(numerator, denominator)));
+                    DayShape.firstDifference(numerator, denominator),
+                    ConflictText.groupOwner(key.ownerId(), facts)));
         });
     }
 

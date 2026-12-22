@@ -61,8 +61,7 @@ public class TeacherService {
      */
     public PageResponse<TeacherDto> list(String q, UUID cycleCommissionId, Boolean active, Boolean needsReview,
                                          Boolean linked, PageQuery page) {
-        Specification<Teacher> filter = Specs.<Teacher>containsIgnoreCase(q, "lastName", "firstName", "shortName",
-                        "displayName")
+        Specification<Teacher> filter = CatalogFilters.teachers(q)
                 .and(Specs.equalTo("cycleCommissionId", cycleCommissionId))
                 .and(Specs.equalTo("active", active))
                 .and(Specs.equalTo("needsReview", needsReview))
@@ -101,12 +100,14 @@ public class TeacherService {
     public void delete(UUID id) {
         Teacher teacher = find(id);
         if (teacher.getAccountId() != null) {
-            // прив'язку до облікового запису змінює лише адміністратор у «Доступах», не видаленням з довідника
-            throw new ConflictException(("Викладач «%s» має обліковий запис. Спершу відв'яжіть його в «Доступах» "
-                    + "або позначте викладача неактивним.").formatted(teacher.getShortName()));
+            // прив'язку до облікового запису змінює лише адміністратор у «Доступах», не видаленням з довідника; запис,
+            // у якого є тільки роль «Викладач», не відв'язати й там, тож радимо те, що вийде завжди
+            throw new ConflictException("Викладач має обліковий запис, тому видалити його не можна. Відкличте доступ "
+                    + "у «Доступах» і позначте викладача неактивним.");
         }
         deleteOrConflict(teachers, teacher, () -> ("Викладача «%s» не можна видалити: у нього є заняття, навантаження, "
-                + "кураторство або заміни. Позначте його неактивним.").formatted(teacher.getShortName()));
+                + "кураторство або заміни (скасовані заміни в журналі теж враховуються). Позначте його неактивним.")
+                .formatted(teacher.getShortName()));
     }
 
     public Teacher find(UUID id) {

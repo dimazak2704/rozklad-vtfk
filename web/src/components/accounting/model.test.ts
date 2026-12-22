@@ -6,6 +6,7 @@ import {
   barSegments,
   changesLink,
   matchesFilter,
+  missingFromTimetable,
   monthLabel,
   needsAttention,
   shiftMonth,
@@ -18,6 +19,7 @@ import {
   surplusHours,
   suggestionAction,
   teacherStatsCaption,
+  timetableLink,
 } from './model';
 
 const base: AccountingRow = {
@@ -79,6 +81,13 @@ describe('облік годин у інтерфейсі', () => {
     expect(changesLink({ ...base, suggestion: null })).toBeNull();
   });
 
+  it('план без жодної пари — «немає в розкладі»; хоч одна проведена чи майбутня — ні', () => {
+    expect(missingFromTimetable({ plan: 30, forecast: 0 })).toBe(true);
+    expect(missingFromTimetable({ plan: 30, forecast: 2 })).toBe(false);
+    expect(missingFromTimetable({ plan: 0, forecast: 0 })).toBe(false);
+    expect(new URL(timetableLink(base), 'http://x').searchParams.get('q')).toBe('4КІ1');
+  });
+
   it('гортання місяців і шкала смуги', () => {
     expect(shiftMonth('2026-12', 1)).toBe('2027-01');
     expect(shiftMonth('2026-01', -1)).toBe('2025-12');
@@ -104,6 +113,23 @@ describe('облік годин у інтерфейсі', () => {
       ),
     ).toBe('5\u00a0дисциплін потребують уваги, з них 2 перевищать план, 3 мають зайві пари.');
     expect(accountingSummary([{ ...base, status: 'FINISHED', forecast: 52 }], 1)).toBe('1\u00a0дисципліна потребує уваги, з них 1 має зайві пари.');
+  });
+
+  it.each([
+    [1, 'дисципліна потребує'],
+    [2, 'дисципліни потребують'],
+    [5, 'дисциплін потребують'],
+    [11, 'дисциплін потребують'],
+    [14, 'дисциплін потребують'],
+    [21, 'дисципліна потребує'],
+    [22, 'дисципліни потребують'],
+    [101, 'дисципліна потребує'],
+  ])('форми слів для %i', (n, words) => {
+    expect(accountingSummary([{ ...base, status: 'WILL_UNDERRUN' }], n)).toBe(`${n}\u00a0${words} уваги.`);
+  });
+
+  it('21 перевищить план', () => {
+    expect(accountingSummary(Array.from({ length: 21 }, () => ({ ...base })), 21)).toBe('21\u00a0дисципліна потребує уваги, з них 21 перевищить план.');
   });
 
   it('дія з пропозиції — без повтору стану', () => {

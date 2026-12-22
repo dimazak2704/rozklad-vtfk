@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import { useCalendarPeriods, useDeleteCalendarPeriod, type CalendarPeriod, type CalendarSemester } from '@/api/calendar';
 import { DeleteDialog } from '@/components/catalog/DeleteDialog';
 import { EmptyValue } from '@/components/catalog/FormParts';
-import { Button, buttonClass, DataTable, EmptyState, RowActions, Section, Tooltip, type DataTableColumn } from '@/components/ui';
+import { Button, buttonClass, DataTable, EmptyState, Panel, RowActions, RowOpen, Section, Tooltip, type DataTableColumn } from '@/components/ui';
 import { formatNumericDate } from '@/lib/date';
 import { dayMonthText } from './dateText';
 import { KindSwatch } from './KindSwatch';
@@ -69,31 +69,39 @@ export function PeriodsTable({ semester, opened, onOpen }: PeriodsTableProps) {
         rowHeader: true,
         sortValue: (p) => p.title,
         // у періоду «група не на парах» під назвою аудиторія й керівники; без керівників видимого другого рядка немає
-        // (рядок з одним «—» під кожною назвою лише шумів), а читач екрана чує «керівника не призначено»
+        // (рядок з одним «—» під кожною назвою лише шумів), а читач екрана чує «керівника не призначено».
+        // Назва — основна дія рядка: Tab доходить до неї, Enter відкриває період (клік по рядку — теж)
         cell: (p) =>
           periodKindOf(p).effect === 'SUSPEND' ? (
             <span className="flex flex-col gap-0.5">
-              <span>
-                {p.title}
-                {p.room ? <span className="text-secondary">, ауд. {p.room.name}</span> : null}
-              </span>
-              {p.supervisors && p.supervisors.length > 0 ? (
-                <span className="text-caption text-secondary">{supervisorsLabel(p.supervisors)}</span>
-              ) : (
-                <span className="sr-only">керівника не призначено</span>
-              )}
+              <RowOpen className="self-start">{p.title}</RowOpen>
+              {/* аудиторія — у рядку з керівниками: після кнопки-назви «, ауд. 401» переносилося окремим рядком із коми */}
+              {p.room || (p.supervisors && p.supervisors.length > 0) ? (
+                <span className="text-caption text-secondary">
+                  {[p.room ? `ауд. ${p.room.name}` : null, p.supervisors && p.supervisors.length > 0 ? supervisorsLabel(p.supervisors) : null]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              ) : null}
+              {p.supervisors && p.supervisors.length > 0 ? null : <span className="sr-only">керівника не призначено</span>}
             </span>
           ) : (
-            p.title
+            <RowOpen>{p.title}</RowOpen>
           ),
       },
       {
         id: 'dates',
         header: 'Дати',
-        width: '12rem',
+        width: '13rem',
         sortValue: (p) => p.startsOn,
-        className: 'figures whitespace-nowrap',
-        cell: (p) => `${formatNumericDate(p.startsOn)} – ${formatNumericDate(p.endsOn)}`,
+        className: 'figures',
+        // дата не рветься, а «–» може перенести кінець на другий рядок: на планшеті таблиця вміщається з діями рядка
+        cell: (p) => (
+          <>
+            <span className="whitespace-nowrap">{formatNumericDate(p.startsOn)}</span> –{' '}
+            <span className="whitespace-nowrap">{formatNumericDate(p.endsOn)}</span>
+          </>
+        ),
       },
       { id: 'scope', header: 'Кого стосується', hideBelow: 'md', cell: (p) => periodAudience(p) },
       {
@@ -132,6 +140,7 @@ export function PeriodsTable({ semester, opened, onOpen }: PeriodsTableProps) {
         </span>
       }
     >
+      <Panel flush>
       <DataTable
         caption={`Календарні періоди: ${semester.name}`}
         columns={columns}
@@ -165,6 +174,7 @@ export function PeriodsTable({ semester, opened, onOpen }: PeriodsTableProps) {
           />
         }
       />
+      </Panel>
       {opened ? (
         <PeriodFormDialog
           key={opened === 'new' ? 'new' : `${opened.id}-${opened.version}`}

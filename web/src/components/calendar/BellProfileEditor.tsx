@@ -1,9 +1,9 @@
 import { Minus, Plus, Trash } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useDeleteBellProfile, useSaveBellProfile, type CalendarBellProfile } from '@/api/calendar';
 import type { Weekday } from '@/api/types';
 import { applyServerErrors } from '@/components/catalog/forms';
-import { FormAlert } from '@/components/catalog/FormParts';
+import { FormAlert, UnsavedLeaveGuard } from '@/components/catalog/FormParts';
 import { DeleteDialog } from '@/components/catalog/DeleteDialog';
 import { Badge, Button, Checkbox, Field, IconButton, Input, Switch, Tooltip, notify } from '@/components/ui';
 import { TimeInput } from './TimeInput';
@@ -17,6 +17,8 @@ interface BellProfileEditorProps {
   template: CalendarBellProfile | null;
   onSaved: (profile: CalendarBellProfile) => void;
   onDeleted: () => void;
+  /** Чи є незбережене: сторінка питає, перш ніж перемкнути профіль (редактор при цьому змінюється). */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 interface Column {
@@ -29,7 +31,7 @@ interface Column {
  * Редактор профілю дзвінків: колонки днів (пн–чт можна редагувати разом), пари з часом, тривалість і
  * перерви між ними. Помилки показуємо біля пари одразу, а не після «Зберегти».
  */
-export function BellProfileEditor({ profile, template, onSaved, onDeleted }: BellProfileEditorProps) {
+export function BellProfileEditor({ profile, template, onSaved, onDeleted, onDirtyChange }: BellProfileEditorProps) {
   const nameId = useId();
   const save = useSaveBellProfile();
   const remove = useDeleteBellProfile();
@@ -41,6 +43,12 @@ export function BellProfileEditor({ profile, template, onSaved, onDeleted }: Bel
   const [formError, setFormError] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // сторінка знає, чи є незбережене; редактор зник (інший профіль, вихід) — незбереженого вже немає
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   const columns: Column[] = grid.sameMonThu
     ? [
@@ -99,6 +107,7 @@ export function BellProfileEditor({ profile, template, onSaved, onDeleted }: Bel
               setName(event.target.value);
               setDirty(true);
               setNameError(null);
+              setFormError(null);
             }}
             autoComplete="off"
           />
@@ -253,6 +262,8 @@ export function BellProfileEditor({ profile, template, onSaved, onDeleted }: Bel
         }}
         successMessage={(label) => `${label}: видалено`}
       />
+      {/* інша сторінка, «Назад», вкладка «Тижні й періоди» чи перезавантаження не гублять змінений час мовчки */}
+      <UnsavedLeaveGuard when={dirty} blockSearchChange />
     </div>
   );
 }

@@ -1,14 +1,16 @@
 import { Plus } from 'lucide-react';
-import type { AbsenceDto, Uuid } from '@/api/types';
+import type { AbsenceDto, ChangeDto, Uuid } from '@/api/types';
 import { Button, Tooltip } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { isWaiting, LESSON_STATE, type LessonEntry } from '../model';
+import { strandedOf, tallyWith, type LessonEntry } from '../model';
 import { useTeacherLabel } from '../useTeacherLabel';
 import type { LessonsStatus } from './useChangesWorkspace';
 
 interface AbsenceStripProps {
   absences: readonly AbsenceDto[];
   entries: readonly LessonEntry[];
+  /** Зміни з «Інших змін», чий викладач відсутній (`strandedChanges`). */
+  stranded: readonly ChangeDto[];
   /** Чиї пари ще не відомі: для них не кажемо «усе вирішено». */
   lessonsStatus?: ReadonlyMap<Uuid, LessonsStatus>;
   selectedId: Uuid | null;
@@ -17,22 +19,20 @@ interface AbsenceStripProps {
 }
 
 /**
- * Середня ширина: відсутні — рядком над робочою панеллю. Замість лічильників — бурштинова крапка в тих,
- * у кого ще є пари без рішення (число — у підписі для читача екрана).
+ * Show unresolved lesson counts only after the teacher's lessons have loaded.
  */
-export function AbsenceStrip({ absences, entries, lessonsStatus, selectedId, onSelect, onAdd }: AbsenceStripProps) {
+export function AbsenceStrip({ absences, entries, stranded, lessonsStatus, selectedId, onSelect, onAdd }: AbsenceStripProps) {
   const name = useTeacherLabel();
-  const open = (absenceId: Uuid) => entries.filter((e) => e.absence.id === absenceId && LESSON_STATE[e.state].needsAction).length;
-  const waiting = (absenceId: Uuid) => entries.filter((e) => e.absence.id === absenceId && isWaiting(e.state)).length;
   return (
-    <div role="group" aria-label="Відсутні викладачі" className="flex flex-wrap items-center gap-1.5">
+    <div role="group" aria-label="Відсутні викладачі" className="flex flex-wrap items-center gap-2">
       {absences.map((absence) => {
         const selected = absence.id === selectedId;
-        const left = open(absence.id);
-        const waits = waiting(absence.id);
+        const { open: left, waiting: waits } = tallyWith(
+          entries.filter((e) => e.absence.id === absence.id),
+          strandedOf(absence, stranded),
+        );
         const unknown = lessonsStatus?.has(absence.id) ?? false;
         const state = left > 0 ? `, без рішення: ${left}` : waits > 0 ? `, чекає відповіді: ${waits}` : ', усе вирішено';
-        // що означає помаранчева крапка, читач екрана чує в назві; мишею — підказка з тим самим станом
         return (
           <Tooltip key={absence.id} content={left > 0 && !unknown ? `Без рішення: ${left}` : null} side="bottom" align="start">
             <button
@@ -41,13 +41,19 @@ export function AbsenceStrip({ absences, entries, lessonsStatus, selectedId, onS
               aria-label={`${name(absence.teacher)}${unknown ? '' : state}`}
               onClick={() => onSelect(absence.id)}
               className={cn(
-                'inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-ui font-[550] pointer-coarse:h-11',
+                'inline-flex h-10 items-center gap-2 rounded-control border px-3 text-ui font-semibold pointer-coarse:h-11',
                 'transition-[background-color,border-color] duration-150 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-                selected ? 'border-transparent bg-selected text-primary' : 'border-default bg-surface text-secondary hover-fine:bg-hover hover-fine:text-primary',
+                selected
+                  ? 'border-accent bg-selected text-accent active:bg-selected-hover active:duration-0'
+                  : 'border-default bg-surface text-secondary hover-fine:bg-hover hover-fine:text-primary active:bg-active active:duration-0',
               )}
             >
               {name(absence.teacher)}
-              {left > 0 ? <span aria-hidden="true" className="size-2 rounded-full bg-[var(--fill-change)]" /> : null}
+              {left > 0 && !unknown ? (
+                <span aria-hidden="true" className="inline-grid min-h-5 min-w-5 place-items-center rounded-tag bg-change-subtle px-1 text-caption font-bold text-change figures">
+                  {left}
+                </span>
+              ) : null}
             </button>
           </Tooltip>
         );

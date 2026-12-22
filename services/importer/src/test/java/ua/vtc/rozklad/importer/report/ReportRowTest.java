@@ -39,4 +39,20 @@ class ReportRowTest {
         assertThat(json.treeToValue(remark, ReportRow.class)).isEqualTo(entity.asRemark());
         assertThat(json.treeToValue(plain, ReportRow.class)).isEqualTo(entity);
     }
+
+    @Test
+    void creatableIsSentOnlyWhenARecordCannotBeCreatedAndIsOptionalInStoredJobs() {
+        ReportRow entity = ReportRow.of(Severity.ERROR, RowType.DISCIPLINE, "program-x", "титульна сторінка", "Немає.");
+
+        JsonNode plain = json.valueToTree(entity);
+        JsonNode refused = json.valueToTree(entity.notCreatable());
+
+        assertThat(plain.has("creatable")).isFalse();
+        assertThat(refused.get("creatable").asBoolean()).isFalse();
+        assertThat(json.treeToValue(refused, ReportRow.class)).isEqualTo(entity.notCreatable());
+        assertThat(json.readValue("""
+                {"severity":"ERROR","type":"DISCIPLINE","raw":"program-x","suggestions":[],"message":"Немає."}""",
+                ReportRow.class).creatable()).as("a job stored before the field").isNull();
+        assertThat(entity.notCreatable().asRemark().creatable()).isFalse();
+    }
 }

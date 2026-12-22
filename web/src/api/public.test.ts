@@ -104,4 +104,10 @@ describe('downloadIcs (файл .ics із сайту)', () => {
     expect(authorization).toEqual(['Bearer teacher-token', null]);
     expect(saved).toEqual(['rozklad-4КІ1.ics', 'rozklad-4КІ1.ics']);
   });
+
+  it('вибрана на сторінці підгрупа йде й у файл', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(fileResponse('BEGIN:VCALENDAR', 'text/calendar')));
+    await downloadIcs('GROUP', 'g1', 'rozklad-4КІ1.ics', 'guest', 2);
+    expect(fetchMock.mock.lastCall?.[0]).toMatch(/\/public\/ics\/group\/g1\.ics\?subgroup=2$/);
+  });
 });

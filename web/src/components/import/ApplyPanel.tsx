@@ -1,12 +1,16 @@
 import { ArrowRight, CircleCheck, CircleX, Play, Upload } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { useOrder } from '@/api/admin-daily';
+import { activeSemesterOf, useSemesters } from '@/api/calendar';
+import { isApiError } from '@/api/errors';
 import { isSkipped, useApplyImport, type ImportApplyResult, type ImportJob } from '@/api/import';
 import { Button, buttonClass, notify } from '@/components/ui';
 import { cn } from '@/lib/cn';
+import { formatNumericDate } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
 import { confirm } from '@/stores/confirm';
-import { blockingReason, nothingToApply, type ReviewTab } from './decisions';
+import { blockingReason, catalogUnavailable, nothingToApply, type ReviewTab } from './decisions';
 import { trackFinal } from '@/lib/undo/actions';
 
 interface ApplyPanelProps {
@@ -14,13 +18,15 @@ interface ApplyPanelProps {
   onShowTab: (tab: ReviewTab) => void;
   /** Вкладка, яку людина вже бачить: туди не треба «вести», а причину не треба повторювати двічі. */
   activeTab?: ReviewTab;
+  /** Вкладка з незбереженими змінами: застосувалися б старі, тож спершу просимо зберегти. */
+  unsavedTab?: ReviewTab;
 }
 
 const TAB_BUTTON: Record<ReviewTab, string> = { decisions: 'До рішень', draft: 'До чернетки', report: 'До звіту' };
 const TAB_NAME: Record<ReviewTab, string> = { decisions: '«Рішення»', draft: '«Чернетка»', report: '«Звіт»' };
 
 const APPLY_EFFECT: Record<ImportJob['kind'], string> = {
-  TIMETABLE_XLSX: 'Буде створено нових записів каталогу й псевдонімів за вашими рішеннями та чернетку версії розкладу. Опублікований розклад не зміниться.',
+  TIMETABLE_XLSX: 'Буде створено чернетку версії розкладу, а також нові записи каталогу й псевдоніми за вашими рішеннями, якщо вони є. Опублікований розклад не зміниться.',
   DISCIPLINE_PROGRAM: 'Години з програми запишуться в навантаження вибраних груп (замінять наявні для цієї дисципліни).',
   CURRICULUM: 'Години плану запишуться в навантаження вибраних груп за дисциплінами, що мають збіг.',
   ORDER_DOCUMENT: 'Рядки розпорядження запишуться як історичні зміни на його дату. Поточні заміни це не зачепить.',
@@ -37,8 +43,8 @@ function resultLines(result: ImportApplyResult): string[] {
   if (catalog && !isSkipped(catalog)) {
     const parts = [
       catalog.created ? countLabel(catalog.created, ['новий запис', 'нові записи', 'нових записів']) : null,
-      catalog.updated ? `оновлено: ${catalog.updated}` : null,
-      catalog.unchanged ? `без змін: ${catalog.unchanged}` : null,
+      catalog.updated ? `оновлено ${catalog.updated}` : null,
+      catalog.unchanged ? `без змін ${catalog.unchanged}` : null,
     ].filter(Boolean);
     if (parts.length > 0) lines.push(`Каталог: ${parts.join(', ')}.`);
     lines.push(...catalog.warnings);
@@ -48,7 +54,7 @@ function resultLines(result: ImportApplyResult): string[] {
     const conflicts = timetable.hardConflicts
       ? `, ${countLabel(timetable.hardConflicts, ['конфлікт', 'конфлікти', 'конфліктів'])}`
       : '';
-    lines.push(`Чернетка «${timetable.name}»: ${countLabel(timetable.lessonCount, ['заняття', 'заняття', 'занять'])}${conflicts}.`);
+    lines.push(`Версія розкладу «${timetable.name}»: ${countLabel(timetable.lessonCount, ['заняття', 'заняття', 'занять'])}${conflicts}.`);
   }
   const calendar = result.calendar;
   if (calendar) {
@@ -61,16 +67,34 @@ function resultLines(result: ImportApplyResult): string[] {
     lines.push(`Календар ${calendar.academicYear}: ${parts.length > 0 ? parts.join(', ') : 'змін немає'}.`);
     if (calendar.skippedManual) lines.push(`Змінені вручну не чіпали: ${calendar.skippedManual}.`);
   }
+  const order = result.changes;
+  if (order) {
+    const rows = countLabel(order.itemCount, ['рядок', 'рядки', 'рядків']);
+    const name = `${order.kind === 'AMENDMENT' ? 'Доповнення' : 'Розпорядження'} №${order.number} на ${formatNumericDate(order.date)}`;
+    // архів уже міг мати це розпорядження: повторний імпорт або оновлює його рядки, або нічого не змінює
+    lines.push(`${name}: ${order.created ? rows : order.replaced ? `рядки оновлено, тепер ${rows}` : `уже було в архіві, ${rows}`}.`);
+  }
   const load = result.load;
   if (load && !isSkipped(load)) {
     const parts = [
       load.created ? countLabel(load.created, ['новий рядок', 'нові рядки', 'нових рядків']) : null,
-      load.updated ? `оновлено: ${load.updated}` : null,
-      load.unchanged ? `без змін: ${load.unchanged}` : null,
+      load.updated ? `оновлено ${load.updated}` : null,
+      load.unchanged ? `без змін ${load.unchanged}` : null,
     ].filter(Boolean);
     if (parts.length > 0) lines.push(`Навантаження: ${parts.join(', ')}.`);
   }
   return lines;
+}
+
+/** Навантаження семестру імпорту й групи, якій записали години; груп кілька — усе. Код групи importer уже зіставив із записом каталогу у звіті. */
+function loadLink(job: ImportJob): string {
+  const codes = job.options?.groupCodes ?? [];
+  const id = codes.length === 1 ? job.report.find((row) => row.type === 'GROUP' && row.raw === codes[0])?.matched?.id : undefined;
+  const params = new URLSearchParams();
+  if (job.semesterId) params.set('semester', job.semesterId);
+  if (id) params.set('group', id);
+  const search = params.toString();
+  return search ? `/admin/load?${search}` : '/admin/load';
 }
 
 /** Секунди від моменту, коли почалося застосування (живий лічильник замість вигаданого відсотка). */
@@ -92,28 +116,43 @@ function useElapsed(running: boolean): number {
  * Нижня панель перегляду: що станеться після застосування, кнопка (з підтвердженням), хід застосування
  * і результат з посиланнями туди, де видно зміни.
  */
-export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
+export function ApplyPanel({ job, onShowTab, activeTab, unsavedTab }: ApplyPanelProps) {
   const apply = useApplyImport(job.id);
   const applying = job.status === 'APPLYING';
   const elapsed = useElapsed(applying);
 
   const unchanged = nothingToApply(job);
 
+  // завдання — історія, а внесене ним розпорядження могли вже видалити з архіву: посилання вело б у нікуди
+  const imported = job.status === 'APPLIED' ? (job.result?.changes ?? null) : null;
+  const importedOrder = useOrder(imported?.orderId ?? null);
+  // редактор розкладу показує лише активний семестр: з розкладом іншого посилання відкрило б чужу версію
+  const semesters = useSemesters().data;
+  const timetableSemester = job.kind === 'TIMETABLE_XLSX' ? semesters?.find((s) => s.id === job.semesterId) : undefined;
+  const otherSemester = timetableSemester && timetableSemester.id !== activeSemesterOf(semesters)?.id ? timetableSemester : null;
+  const orderDeleted = imported !== null && isApiError(importedOrder.error) && importedOrder.error.isNotFound;
+
+  // хід видно в самій панелі; тост — про кінець: за хвилину сторінку могли прокрутити до звіту
+  const started = useRef(false);
+  useEffect(() => {
+    if (!started.current || job.status === 'APPLYING') return;
+    started.current = false;
+    if (job.status === 'APPLIED') notify.success(unchanged ? 'Позначено як перевірене' : 'Імпорт застосовано');
+  }, [job.status, unchanged]);
+
   const start = async () => {
     const ok = await confirm({
       title: unchanged ? `Позначити «${job.fileName}» як перевірений?` : `Застосувати «${job.fileName}»?`,
       description: unchanged ? `Змін немає — календар уже такий. ${NOTHING_TO_APPLY}` : APPLY_EFFECT[job.kind],
       confirmLabel: unchanged ? 'Позначити як перевірене' : 'Застосувати',
-      onConfirm: () => apply.mutateAsync(),
+      onConfirm: () => {
+        started.current = true;
+        return apply.mutateAsync();
+      },
     });
     if (!ok) return;
-    if (unchanged) {
-      notify.info('Позначаємо як перевірене');
-      trackFinal(`Позначено як перевірене «${job.fileName}»`, 'Календар не змінювався');
-    } else {
-      notify.info('Застосовуємо імпорт — це може тривати до хвилини');
-      trackFinal(`Застосовано імпорт «${job.fileName}»`, 'Застосований імпорт не скасовується');
-    }
+    if (unchanged) trackFinal(`Позначено як перевірене «${job.fileName}»`, 'Календар не змінювався');
+    else trackFinal(`Застосовано імпорт «${job.fileName}»`, 'Застосований імпорт не скасовується');
   };
 
   if (job.status === 'APPLIED') {
@@ -122,14 +161,21 @@ export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
     const links =
       job.kind === 'TIMETABLE_XLSX'
         ? [
-            { to: versionId ? `/admin/timetable?version=${versionId}` : '/admin/timetable', label: 'Відкрити редактор розкладу' },
+            ...(otherSemester ? [] : [{ to: versionId ? `/admin/timetable?version=${versionId}` : '/admin/timetable', label: 'Відкрити редактор розкладу' }]),
             { to: '/admin/catalog/teachers', label: 'Перевірити викладачів' },
           ]
         : job.kind === 'ORDER_DOCUMENT'
-          ? [{ to: '/admin/orders', label: 'До розпоряджень' }]
+          ? [
+              job.result?.changes
+                ? {
+                    to: `/admin/orders?date=${job.result.changes.date}&order=${job.result.changes.orderId}`,
+                    label: job.result.changes.kind === 'AMENDMENT' ? 'Відкрити доповнення' : 'Відкрити розпорядження',
+                  }
+                : { to: '/admin/orders?view=archive', label: 'До архіву розпоряджень' },
+            ]
           : job.kind === 'ACADEMIC_CALENDAR_XLSX'
             ? [{ to: '/admin/calendar', label: 'Відкрити календар' }]
-            : [{ to: '/admin/load', label: 'Відкрити навантаження' }];
+            : [{ to: loadLink(job), label: 'Відкрити навантаження' }];
     return (
       <section aria-label="Результат імпорту" className="flex flex-col gap-3 rounded-panel border border-add bg-add-subtle px-4 py-3.5">
         <p className="flex items-center gap-2 text-heading font-semibold text-add">
@@ -143,14 +189,23 @@ export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
             ))}
           </ul>
         ) : null}
-        <div className="flex flex-wrap gap-2">
-          {links.map((link) => (
-            <Link key={link.to} to={link.to} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
-              {link.label}
-              <ArrowRight aria-hidden="true" className="size-4" />
-            </Link>
-          ))}
-        </div>
+        {otherSemester ? (
+          <p className="text-ui text-primary">
+            Чернетку збережено для «{otherSemester.name}». Редактор розкладу покаже її, коли цей семестр стане активним.
+          </p>
+        ) : null}
+        {orderDeleted ? (
+          <p className="text-ui font-semibold text-primary">{imported.kind === 'AMENDMENT' ? 'Доповнення видалено' : 'Розпорядження видалено'}</p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {links.map((link) => (
+              <Link key={link.to} to={link.to} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                {link.label}
+                <ArrowRight aria-hidden="true" className="size-4" />
+              </Link>
+            ))}
+          </div>
+        )}
       </section>
     );
   }
@@ -160,7 +215,10 @@ export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
       <section aria-label="Застосування імпорту" aria-live="polite" className="flex flex-col gap-2.5 rounded-panel border border-accent-subtle bg-selected px-4 py-3.5">
         <p className="flex items-center justify-between gap-3 text-ui font-semibold text-primary">
           <span>{unchanged ? 'Позначаємо як перевірене…' : 'Застосовуємо: записуємо дані в систему…'}</span>
-          <span className="text-caption font-normal text-muted figures">{elapsed} с</span>
+          {/* лічильник щосекунди не зачитуємо: у живій області лише зміни стану */}
+          <span aria-hidden="true" className="text-caption font-normal text-muted figures">
+            {elapsed} с
+          </span>
         </p>
         <div
           role="progressbar"
@@ -171,6 +229,7 @@ export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
           <span className="absolute inset-y-0 w-1/3 rounded-full bg-accent motion-safe:animate-[nav-progress_1.4s_var(--ease-in-out)_infinite] motion-reduce:w-full motion-reduce:opacity-50" />
         </div>
         <p className="text-caption text-secondary">{APPLY_EFFECT[job.kind]}</p>
+        <p className="text-caption text-secondary">Зазвичай кілька секунд, великий файл — до хвилини.</p>
       </section>
     );
   }
@@ -184,6 +243,8 @@ export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
   const reason = blockingReason(job);
   // людина вже на потрібній вкладці: там і пояснення, і дія — тут лише коротко
   const here = activeTab !== undefined && reason.tab === activeTab;
+  const unsaved = canApply ? unsavedTab : undefined;
+  const unsavedPlace = unsaved && unsaved !== activeTab ? `на вкладці ${TAB_NAME[unsaved]}` : 'нижче';
 
   return (
     <section
@@ -194,14 +255,23 @@ export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
         failed || rejected ? 'border-cancel bg-danger-subtle' : 'border-default bg-surface',
       )}
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <div className="flex min-w-0 grow basis-64 flex-col gap-0.5">
         {failed || rejected ? (
-          <p className="flex items-center gap-2 text-ui font-semibold text-danger">
-            <CircleX aria-hidden="true" className="size-4 shrink-0" />
-            {job.error ?? 'Імпорт не вдався.'}
+          <p className="flex items-start gap-2 text-ui font-semibold text-danger">
+            <CircleX aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span className="min-w-0 wrap-anywhere">{job.error ?? 'Імпорт не вдався.'}</span>
           </p>
         ) : null}
-        {blocked && here ? (
+        {unsaved ? (
+          <p className="text-ui font-semibold text-change">
+            {/* коди графіка зберігає не «Зберегти», а «Перевірити знову» */}
+            {job.kind === 'ACADEMIC_CALENDAR_XLSX' && unsaved === 'draft'
+              ? `Спершу натисніть «Перевірити знову» ${unsavedPlace}: інакше зміни в кодах не потраплять в імпорт.`
+              : `Спершу збережіть зміни ${unsavedPlace}: інакше вони не потраплять в імпорт.`}
+          </p>
+        ) : blocked && catalogUnavailable(job) ? (
+          <p className="text-ui font-semibold text-change">Застосувати можна, коли назви з файлу буде звірено з каталогом.</p>
+        ) : blocked && here ? (
           <p className="text-ui font-semibold text-change">Застосувати можна, коли виправите позначене нижче.</p>
         ) : blocked && reason.decisions > 0 ? (
           <p className="text-ui font-semibold text-change">
@@ -215,11 +285,11 @@ export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
         ) : !failed && !rejected ? (
           <p className="text-ui font-semibold text-primary">{unchanged ? 'Змін немає — календар уже такий' : 'Готово до застосування'}</p>
         ) : null}
-        <p className={cn('text-caption text-secondary', blocked && here && 'sr-only')}>
+        <p className={cn('text-caption text-secondary', ((blocked && here) || unsaved) && 'sr-only')}>
           {failed && !canApply
             ? 'Чернетки немає: файл не розібрано, тож застосовувати нічого.'
             : rejected && canApply
-              ? 'Виправте чернетку за цим повідомленням або усуньте причину в системі й застосуйте ще раз.'
+              ? 'Спершу усуньте причину, названу вище: без змін повторна спроба дасть ту саму відповідь.'
               : unchanged
                 ? NOTHING_TO_APPLY
                 : APPLY_EFFECT[job.kind]}
@@ -228,6 +298,10 @@ export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
       {blocked && !here && (reason.decisions > 0 || reason.errors.length > 0) ? (
         <Button variant="secondary" onClick={() => onShowTab(reason.tab)}>
           {TAB_BUTTON[reason.tab]}
+        </Button>
+      ) : unsaved && unsaved !== activeTab ? (
+        <Button variant="secondary" onClick={() => onShowTab(unsaved)}>
+          {TAB_BUTTON[unsaved]}
         </Button>
       ) : null}
       {failed && !canApply ? (
@@ -239,7 +313,7 @@ export function ApplyPanel({ job, onShowTab, activeTab }: ApplyPanelProps) {
       ) : (
         <Button
           variant={unchanged && !failed && !rejected ? 'secondary' : 'primary'}
-          disabled={!canApply}
+          disabled={!canApply || unsaved !== undefined}
           loading={apply.isPending}
           iconStart={unchanged && !failed && !rejected ? <CircleCheck aria-hidden="true" className="size-4" /> : <Play aria-hidden="true" className="size-4" />}
           onClick={() => void start()}

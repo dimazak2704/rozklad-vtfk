@@ -324,6 +324,13 @@ class Images(unittest.TestCase):
         self.assertIsNotNone(match)
         self.assertEqual(0, int(match.group(1)) % 2, "nginx 1.%s is a mainline branch" % match.group(1))
 
+    def test_nginx_can_read_the_site_whatever_the_modes_of_the_checkout_are(self):
+        # COPY keeps the modes of the host: with 0600 files (a copied working tree, umask 077) nginx, which is not
+        # root, answered 403 for the icons and robots.txt, and the service worker could not install
+        dockerfile = self.dockerfile("web/Dockerfile")
+        self.assertRegex(dockerfile, r"(?m)^RUN npm run build && chmod -R a\+rX dist$")
+        self.assertRegex(dockerfile, r"(?m)^COPY --chmod=644 nginx\.conf ")
+
     def test_importer_ships_no_libreoffice(self):
         # importer reads DOC with Apache POI and never starts soffice; notification still needs it
         importer = self.dockerfile("services/importer/Dockerfile")

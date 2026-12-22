@@ -11,6 +11,66 @@ import { loginWithMockRoles } from './support/mock-auth';
 test.describe.configure({ timeout: 120_000 });
 
 const NOW = new Date('2026-11-09T05:40:00Z');
+
+test('settings keep edits when navigating sections and reset both sections together', async ({ page, isMobile }) => {
+  await loginWithMockRoles(page, 'ADMIN');
+  await page.goto('/admin/settings');
+  const nav = page.getByRole('navigation', { name: 'Розділи налаштувань' });
+  const openSection = async (name: string) => {
+    if (isMobile) {
+      await nav.getByRole('combobox').click();
+      await page.getByRole('option', { name, exact: true }).click();
+    } else {
+      await nav.getByRole('link', { name, exact: true }).click();
+    }
+    await expect(page.getByRole('heading', { name, level: 2, exact: true })).toBeInViewport();
+  };
+  await openSection('Розпорядження');
+  const position = page.getByRole('textbox', { name: 'Посада підписанта' });
+  const previousPosition = await position.inputValue();
+  await position.fill('Виконувач обов’язків директора');
+  await openSection('Публічний сайт');
+  const college = page.getByRole('textbox', { name: 'Назва коледжу' });
+  const previousName = await college.inputValue();
+  await college.fill('Назва для перевірки');
+  await expect(position).toHaveValue('Виконувач обов’язків директора');
+  await expect(page.getByRole('button', { name: 'Зберегти' })).toBeInViewport();
+  await page.getByRole('button', { name: 'Скасувати зміни' }).click();
+  await expect(position).toHaveValue(previousPosition);
+  await expect(college).toHaveValue(previousName);
+  await expect(page.getByText('Є незбережені зміни')).toBeHidden();
+});
+
+test('orders archive keeps the query and draft notes across switches', async ({ page }) => {
+  await loginWithMockRoles(page, 'DISPATCHER');
+  await page.clock.setFixedTime(NOW);
+  await page.goto('/admin/orders?date=2026-11-09');
+  const archive = page.getByRole('radio', { name: 'Архів' });
+  const documentTab = page.getByRole('radio', { name: 'Документ' });
+  const search = page.getByPlaceholder('Номер, група, прізвище чи дисципліна');
+  await page.getByRole('button', { name: 'Додати примітку' }).click();
+  const note = page.getByRole('textbox', { name: 'Примітка 1' });
+  await note.fill('Практика у спортзалі');
+  await archive.click();
+  await expect(page.getByRole('button', { name: /Опублікувати/ })).toHaveCount(0);
+  await search.fill('35');
+  await documentTab.click();
+  await expect(note).toHaveValue('Практика у спортзалі');
+  await archive.click();
+  await expect(search).toHaveValue('35');
+  // документ з архіву примітки не чіпає: вони чекають у своєму документі, тож і питати немає про що
+  await page.locator('#archive').getByText('№35', { exact: true }).first().click({ timeout: 10_000 });
+  await expect(documentTab).toBeChecked();
+  await expect(page.getByText(/Документ з архіву/)).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await expect(page.getByText('Там є незбережені примітки.')).toBeVisible();
+  await page.goBack();
+  await expect(archive).toBeChecked();
+  await expect(search).toHaveValue('35');
+  await documentTab.click();
+  await page.getByRole('button', { name: /^До понеділка/ }).click();
+  await expect(note).toHaveValue('Практика у спортзалі');
+});
 const DAY = '2026-11-09';
 
 async function openAsDispatcher(page: Page, path: string, { bot = false }: { bot?: boolean } = {}): Promise<void> {
@@ -95,7 +155,7 @@ test.describe('щоденна робота диспетчера', () => {
 
     // 4. Викладач погоджується — картка оновлюється наживо, зʼявляється тост
     await replyAsTeacher(page, '2ВЕ', 'CONFIRM');
-    await expect(page.getByText(`${candidate} підтвердив заміну`)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(`Заміну підтверджено: ${candidate}`)).toBeVisible({ timeout: 15_000 });
     // і бейдж стану, і остання зупинка історії кажуть «Підтверджено»
     await expect(decision.getByText('Підтверджено', { exact: true }).first()).toBeVisible();
 
@@ -146,6 +206,9 @@ test.describe('щоденна робота диспетчера', () => {
   test('без бота сторінки Telegram немає: ні в меню, ні за прямою адресою', async ({ page }) => {
     await openAsDispatcher(page, '/admin/telegram');
     await expect(page.getByRole('heading', { level: 1, name: 'Такої сторінки немає' })).toBeVisible({ timeout: 30_000 });
+    const system = page.getByRole('button', { name: 'Система', exact: true });
+    await expect(system).toHaveAttribute('aria-expanded', 'false');
+    await system.click();
     await expect(page.getByRole('navigation').getByRole('link', { name: 'Сповіщення' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Telegram', exact: true })).toHaveCount(0);
   });
@@ -192,4 +255,91 @@ test('панель на телефоні: без горизонтальної п
   await page.waitForTimeout(800);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+/** 10:05 за Києвом: 1М (3 пара) чекає відповіді вже 20 хв після строку, 3Ф (4 пара) Крисак — без рішення. */
+const MID_MORNING = new Date('2026-11-09T08:05:00Z');
+
+/** Варіанти пари: бічна колонка на широкому екрані, шторка з назвою пари на телефоні. */
+function decisionArea(page: Page, isMobile: boolean) {
+  return isMobile ? page.getByRole('dialog', { name: '3Ф (1 п/г), 4 пара' }) : page.getByRole('complementary', { name: 'Рішення' });
+}
+
+test.describe('заміни о 10:05: Крисак → 3Ф → 4 пара', () => {
+  test.beforeEach(async ({ page }) => {
+    await loginWithMockRoles(page, 'DISPATCHER');
+    await page.addInitScript(() => window.sessionStorage.setItem('rozklad.mockTelegram', 'manual'));
+    await page.clock.setFixedTime(MID_MORNING);
+  });
+
+  test('обʼєднання: дія окремо від «хто й де», обґрунтування — за «Чому цей варіант», з клавіатури', async ({ page, isMobile }) => {
+    await page.goto(`/admin/changes?date=${DAY}`);
+    await expect(page.getByRole('heading', { level: 1, name: 'Заміни' })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: /^Крисак Л\. В\./ }).first().click();
+    await page.getByRole('button', { name: /3Ф/ }).filter({ hasText: 'Потрібне рішення' }).click();
+    const area = decisionArea(page, isMobile);
+    const list = area.getByRole('list', { name: 'Варіанти' });
+    const best = list.getByRole('button', { pressed: true });
+    await expect(best).toHaveAccessibleName(/^Найкращий варіант Обʼєднати підгрупи Харченко О\.\s?А\.\s*· ауд\. 16$/, { timeout: 15_000 });
+    // прізвище — один раз: ні в назві, ні реченням сервера в рядку
+    await expect(best.getByText('Харченко', { exact: false })).toHaveCount(1);
+    const reason = list.getByText(/уже веде Ін\.мова для 2 підгрупи — візьме обидві/);
+    await expect(reason).toBeHidden();
+
+    // Tab з обраного рядка — «Чому цей варіант», Enter відкриває обґрунтування; фокус видно
+    await best.focus();
+    await page.keyboard.press('Tab');
+    const why = list.getByText('Чому цей варіант');
+    await expect(why).toBeFocused();
+    expect(await why.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe('none');
+    await page.keyboard.press('Enter');
+    await expect(reason).toBeVisible();
+    // розклад дня, причина в розпорядженні й єдина дія лишаються
+    await expect(list.getByRole('button', { name: 'Розклад дня' })).toBeVisible();
+    await expect(list.getByText(/^Причина:/)).toBeVisible();
+    await expect(list.getByRole('button', { name: 'Надіслати прохання' })).toHaveCount(1);
+    await expect(area.getByText('Теж підходить')).toBeVisible();
+  });
+
+  test('«Сьогодні»: прострочене прохання — один рядок без дубля загальним сповіщенням', async ({ page }) => {
+    await page.goto(`/admin?date=${DAY}`);
+    await expect(page.getByRole('heading', { level: 1, name: 'Сьогодні' })).toBeVisible({ timeout: 30_000 });
+    const overdue = page.getByRole('link').filter({ hasText: /Чекає відповіді · прострочено/ });
+    await expect(overdue).toHaveCount(1);
+    await expect(overdue).toContainText('1М');
+    await expect(page.getByText(/довше встановленого часу|понад строк/)).toHaveCount(0);
+    // інші сповіщення лишаються
+    await expect(page.getByRole('list', { name: 'Інші повідомлення' })).toContainText('Не опубліковано');
+  });
+});
+
+test('повільний сервер і три пари поспіль: дія й причина — для останньої обраної пари', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'На телефоні пару обирають у шторці по одній');
+  await loginWithMockRoles(page, 'DISPATCHER');
+  await page.addInitScript(() => window.sessionStorage.setItem('rozklad.mockTelegram', 'manual'));
+  await page.clock.setFixedTime(MID_MORNING);
+  // кожна відповідь мок-API — за 1,5 с
+  await page.goto(`/admin/changes?date=${DAY}&mockDelay=1500`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Заміни' })).toBeVisible({ timeout: 30_000 });
+  const lessons = page.locator('main');
+  await page.getByRole('button', { name: /^Масловата Д\. Р\./ }).first().click();
+  await lessons.getByRole('button', { name: /2Ф/ }).filter({ hasText: 'Потрібне рішення' }).click({ timeout: 30_000 });
+  await lessons.getByRole('button', { name: /2ОБ/ }).filter({ hasText: 'Потрібне рішення' }).click();
+  // інший відсутній: на широкому екрані обирається його перша пара без рішення — 3Ф
+  await page.getByRole('button', { name: /^Крисак Л\. В\./ }).first().click();
+
+  const area = page.getByRole('complementary', { name: 'Рішення' });
+  // шапка — одразу про останню пару; поки варіанти їдуть, кнопок жодної пари немає
+  await expect(area.getByRole('heading', { name: 'Варіанти для 3Ф (1 п/г), 4 пара' })).toBeVisible();
+  await expect(area.getByText('Підбираємо варіанти…')).toBeAttached();
+  await expect(area.getByRole('button', { name: 'Надіслати прохання' })).toHaveCount(0);
+
+  const best = area.getByRole('list', { name: 'Варіанти' }).getByRole('button', { pressed: true });
+  await expect(best).toContainText('Обʼєднати підгрупи', { timeout: 15_000 });
+  // попередні відповіді вже прийшли й нічого не підмінили
+  await page.waitForTimeout(1_600);
+  await expect(area.getByRole('heading', { name: 'Варіанти для 3Ф (1 п/г), 4 пара' })).toBeVisible();
+  await expect(best).toContainText(/Харченко О\.\s?А\./);
+  await area.getByRole('button', { name: 'Надіслати прохання' }).click();
+  await expect(page.getByText(/^Запропоновано Харченко О\.\s?А\. на обидві підгрупи — 3Ф, 4\sпара$/)).toBeVisible({ timeout: 15_000 });
 });

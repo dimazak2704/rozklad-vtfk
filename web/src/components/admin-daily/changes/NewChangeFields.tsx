@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import type { Uuid } from '@/api/types';
 import { Checkbox, Combobox, Field, Input, Select } from '@/components/ui';
 import { roomLabel } from '@/lib/schedule';
@@ -11,6 +11,7 @@ import type { NewChangeForm } from './useNewChangeForm';
 export function AdditionalFields({ form }: { form: NewChangeForm }) {
   const name = useTeacherLabel();
   const { state, patch, values, errors, options, assigned, suggested } = form;
+  const pairsErrorId = useId();
   return (
     <>
       <fieldset className="flex flex-col gap-2">
@@ -22,6 +23,7 @@ export function AdditionalFields({ form }: { form: NewChangeForm }) {
           slots={form.slots}
           selected={state.pairs}
           busy={form.busyPairs}
+          errorId={errors.pairs ? pairsErrorId : undefined}
           onToggle={(pair) =>
             patch({
               pairs: state.pairs.includes(pair) ? state.pairs.filter((p) => p !== pair) : [...state.pairs, pair],
@@ -29,7 +31,7 @@ export function AdditionalFields({ form }: { form: NewChangeForm }) {
           }
         />
         {form.busyPairs.size > 0 ? <p className="text-caption text-secondary">Пунктиром — пари, які в групи цього дня вже є.</p> : null}
-        {errors.pairs ? <FieldError text={errors.pairs} /> : null}
+        {errors.pairs ? <FieldError id={pairsErrorId} text={errors.pairs} /> : null}
       </fieldset>
 
       <div className="grid gap-4 sm:grid-cols-2">
@@ -43,19 +45,29 @@ export function AdditionalFields({ form }: { form: NewChangeForm }) {
             searchPlaceholder="Назва чи скорочення"
           />
         </Field>
-        <Field label="Викладач" required error={errors.teacherId} hint={suggested && state.teacherId === null ? 'За навантаженням групи' : form.declinedHint}>
+        <Field
+          label="Викладач"
+          required
+          error={errors.teacherId}
+          hint={
+            suggested && state.teacherId === null
+              ? 'За навантаженням групи'
+              : (form.declinedHint ?? (form.returning ? 'Обрати можна лише вільних на цій парі' : undefined))
+          }
+        >
           <Combobox
             value={values.teacherId}
             onValueChange={(teacherId) => patch({ teacherId })}
-            options={options.teacher}
-            loading={form.loading.teachers}
+            options={form.returning ? options.freeTeacher : options.teacher}
+            loading={form.returning ? form.loading.availability : form.loading.teachers}
             placeholder="Оберіть викладача"
             searchPlaceholder="Прізвище"
           />
         </Field>
       </div>
 
-      {assigned.some((t) => t.subgroup > 0) ? (
+      {/* підгрупа відхиленої чи скасованої пари — видна й тоді, коли навантаження її не ділить */}
+      {values.subgroup > 0 || assigned.some((t) => t.subgroup > 0) ? (
         <Field label="Для кого">
           <Select<string>
             value={String(values.subgroup)}
@@ -74,6 +86,9 @@ export function AdditionalFields({ form }: { form: NewChangeForm }) {
                   value: String(t.subgroup),
                   label: `${t.subgroup} підгрупа — ${name(t.teacher)}`,
                 })),
+              ...(values.subgroup > 0 && !assigned.some((t) => t.subgroup === values.subgroup)
+                ? [{ value: String(values.subgroup), label: `${values.subgroup} підгрупа` }]
+                : []),
             ]}
           />
         </Field>
@@ -99,10 +114,11 @@ export function AdditionalFields({ form }: { form: NewChangeForm }) {
   );
 }
 
-/** Зміна наявної пари групи: обрати пару, а далі — нова аудиторія чи інший викладач з причиною. */
+/** Зміна наявної пари групи: обрати пару, а далі — нова аудиторія, інший викладач чи «пари не буде» з причиною. */
 export function LessonChangeFields({ form }: { form: NewChangeForm }) {
   const name = useTeacherLabel();
   const { state, patch, values, errors, options, lesson, own } = form;
+  const lessonErrorId = useId();
   const disciplineName = [...own, ...(lesson ? [lesson.discipline] : [])].find((d) => d.id === values.disciplineId)?.shortName;
   const splitBox = useRef<HTMLButtonElement>(null);
   const announcement = useAutoSplitFocus(form, splitBox, disciplineName);
@@ -135,10 +151,11 @@ export function LessonChangeFields({ form }: { form: NewChangeForm }) {
   return (
     <>
       <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1.5 text-ui font-semibold text-primary">Пара групи</legend>
+        <legend className="mb-1.5 text-ui font-semibold text-primary">{form.published ? 'Пара з розпорядження' : 'Пара групи'}</legend>
         <LessonPicker
           lessons={form.lessons}
           mode={state.mode}
+          decided={form.decided}
           selectedId={lesson?.id ?? null}
           groupChosen={Boolean(state.groupId)}
           loading={form.scheduleLoading}
@@ -152,8 +169,10 @@ export function LessonChangeFields({ form }: { form: NewChangeForm }) {
             })
           }
           teacherName={name}
+          allPublished={form.published}
+          errorId={errors.lesson ? lessonErrorId : undefined}
         />
-        {errors.lesson ? <FieldError text={errors.lesson} /> : null}
+        {errors.lesson ? <FieldError id={lessonErrorId} text={errors.lesson} /> : null}
       </fieldset>
 
       {state.mode === 'room' ? (
@@ -201,6 +220,13 @@ export function LessonChangeFields({ form }: { form: NewChangeForm }) {
               <Field label="Дисципліна">{disciplineSelect}</Field>
             </div>
           )}
+          {lesson?.mergedSubgroups && !form.split ? (
+            // «Інший викладач» для обʼєднаної пари — не повернення підгруп: без цих слів обидві дістались би одному
+            <p className="text-pretty text-caption text-secondary">
+              Підгрупи обʼєднано, тож викладач візьме обидві. Щоб кожна знову мала свою пару, оберіть «Пари не буде», опублікуйте виправлення
+              й поверніть пару 1 і 2 підгрупі окремо.
+            </p>
+          ) : null}
           {form.splitPossible ? (
             <Checkbox
               ref={splitBox}
@@ -244,6 +270,10 @@ export function LessonChangeFields({ form }: { form: NewChangeForm }) {
           <p className="sr-only" aria-live="polite">
             {announcement.text}
           </p>
+        </>
+      ) : null}
+      {state.mode === 'teacher' || state.mode === 'cancel' ? (
+        <>
           <ReasonPicker
             code={form.reasonCode}
             text={state.reasonText}

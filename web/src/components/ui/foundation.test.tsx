@@ -8,7 +8,7 @@ import { DataTable, type DataTableColumn } from './DataTable';
 import { Drawer, DrawerContent } from './Drawer';
 import { ErrorState } from './ErrorState';
 import { PageHeader } from './PageHeader';
-import { PageErrorScope } from './PageErrors';
+import { PageErrorBanner, PageErrorScope, StaleNote } from './PageErrors';
 import { RadioGroup } from './RadioGroup';
 
 const unavailable = new ApiError({ status: 503 });
@@ -73,6 +73,62 @@ describe('PageErrorScope', () => {
     expect(first).toHaveBeenCalledOnce();
     expect(second).toHaveBeenCalledOnce();
     expect(healthy).not.toHaveBeenCalled();
+  });
+
+  it('невдале оновлення вже показаних даних — не помилка сторінки, а тихий рядок із повтором', async () => {
+    const refetch = vi.fn();
+    const stale = { isError: true, error: unavailable, data: { days: [] }, refetch };
+    renderWithProviders(
+      <PageErrorScope queries={[stale]}>
+        <StaleNote queries={[stale, { isError: false, error: null, data: {}, refetch: vi.fn() }]} what="розклад" />
+      </PageErrorScope>,
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Не вдалося оновити розклад, показано попередні дані.');
+    await userEvent.click(screen.getByRole('button', { name: 'Оновити' }));
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it('оновилося — рядок і кнопка зникають, а фокус переходить на розділ, а не на початок сторінки', async () => {
+    function Page() {
+      const [failed, setFailed] = useState(true);
+      return (
+        <section aria-label="Розклад">
+          <StaleNote queries={[{ isError: failed, error: failed ? unavailable : null, data: {}, refetch: () => setFailed(false) }]} what="розклад" />
+        </section>
+      );
+    }
+    renderWithProviders(<Page />);
+    screen.getByRole('button', { name: 'Оновити' }).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryByRole('button', { name: 'Оновити' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Розклад' })).toHaveFocus());
+  });
+
+  it.each([
+    ['спільна помилка сторінки', PageErrorBanner],
+    ['помилка блоку', ErrorState],
+  ])('%s: «Спробувати ще раз» з клавіатури вдалося — фокус на розділі, а не на початку сторінки', async (_name, Failure) => {
+    function Page() {
+      const [failed, setFailed] = useState(true);
+      return <section aria-label="Розклад">{failed ? <Failure error={unavailable} onRetry={() => setFailed(false)} /> : <p>Пари</p>}</section>;
+    }
+    renderWithProviders(<Page />);
+    screen.getByRole('button', { name: 'Спробувати ще раз' }).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(await screen.findByText('Пари')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Розклад' })).toHaveFocus());
+  });
+
+  it('решта сторінки не завантажилась — лише спільна помилка, без другого рядка', () => {
+    const stale = { isError: true, error: unavailable, data: {}, refetch: vi.fn() };
+    renderWithProviders(
+      <PageErrorScope queries={[stale, { ...stale, data: undefined }]}>
+        <StaleNote queries={[stale]} what="розклад" />
+      </PageErrorScope>,
+    );
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.queryByText(/попередні дані/)).not.toBeInTheDocument();
   });
 
   it('без помилок нічого зайвого не малює', () => {

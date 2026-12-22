@@ -25,6 +25,7 @@ if (LINE_SWATCHES.length !== LINE_COUNT) {
 }
 
 export const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+export const HEX_COLOR_ERROR = 'Колір має вигляд #1a2b3c';
 
 /** Лінія, яку отримає дисципліна: з кольору каталогу (найближча) або з id, якщо колір не задано. */
 export function lineOf(id: string, color: string | null): number {

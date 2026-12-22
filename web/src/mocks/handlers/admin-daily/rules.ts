@@ -6,6 +6,7 @@
 import type {
   AbsenceDto,
   ChangeKind,
+  Conflict,
   DeclinedDto,
   DisciplineRef,
   IsoDate,
@@ -13,13 +14,15 @@ import type {
   NotOfferedReason,
   OptionBand,
   OptionDto,
+  TeacherRef,
   TeacherRelation,
   Uuid,
 } from '@/api/types';
-import { compareIsoDates, todayInKyiv } from '@/lib/date';
+import { compareIsoDates, formatNumericDate, todayInKyiv } from '@/lib/date';
 import { TEMPLATE_LESSONS } from '../../fixtures';
 import { studyDaysBetween, templateLessons } from './lessons';
-import { LIVE_STATUSES, type ChangeRecord, type World } from './world';
+import { findLesson, lessonsOf, placedLessons } from './published-day';
+import { LIVE_STATUSES, OPEN_STATUSES, type ChangeRecord, type World } from './world';
 
 // ───────────────────────── Рішення щодо пари ─────────────────────────
 
@@ -27,23 +30,41 @@ function byCreation(a: ChangeRecord, b: ChangeRecord): number {
   return b.createdAt.localeCompare(a.createdAt);
 }
 
-/**
- * Остання зміна, створена для заняття (будь-якого стану). Обʼєднання підгруп вирішує й про пару іншої підгрупи
- * (`joinLessonId`), як LessonDecisions у core.
- */
-export function latestChangeFor(world: World, lessonId: Uuid): ChangeRecord | null {
-  let latest: ChangeRecord | null = null;
-  for (const change of world.changes.values()) {
-    if (change.originalLessonId !== lessonId && change.joinLessonId !== lessonId) continue;
-    if (!latest || byCreation(change, latest) < 0) latest = change;
-  }
-  return latest;
+/** Підгрупи перетинаються: та сама або хоч одна з них — уся група (core: `PlannedLesson.cohortsOverlap`). */
+export function cohortsOverlap(a: number, b: number): boolean {
+  return a === 0 || b === 0 || a === b;
 }
 
-/** Рішення щодо пари: остання зміна, якщо її не скасували (відхилена теж показується). */
+function coversLesson(block: ChangeRecord, { date, lesson }: { date: IsoDate; lesson: LessonView }): boolean {
+  return (
+    block.kind === 'BLOCK' &&
+    block.date === date &&
+    block.group.id === lesson.group.id &&
+    changePairs(block).includes(lesson.pair) &&
+    cohortsOverlap(block.subgroup, lesson.subgroup)
+  );
+}
+
+/**
+ * Рішення щодо пари, як LessonDecisions у core: зміна самої пари; ще не відхилена зміна, для якої ця пара друга
+ * (перестановка, обʼєднання); блок, що її накриває. Жива зміна важить більше за відхилені, якого б віку вони не були,
+ * а коли всі відхилені — показуємо найновішу.
+ */
 export function decisionFor(world: World, lessonId: Uuid): ChangeRecord | null {
-  const latest = latestChangeFor(world, lessonId);
-  return latest && latest.status !== 'CANCELLED' ? latest : null;
+  const found = findLesson(world, lessonId);
+  let current: ChangeRecord | null = null;
+  for (const change of world.changes.values()) {
+    if (change.status === 'CANCELLED') continue;
+    const declined = change.status === 'DECLINED';
+    const concerns =
+      change.originalLessonId === lessonId ||
+      (!declined && (change.swapLessonId === lessonId || (found !== undefined && coversLesson(change, found))));
+    if (!concerns) continue;
+    const currentDeclined = current?.status === 'DECLINED';
+    const wins = !current || (declined !== currentDeclined ? currentDeclined : byCreation(change, current) < 0);
+    if (wins) current = change;
+  }
+  return current;
 }
 
 /** Пару закрито живою зміною (відхилена чи скасована пару не закривають). */
@@ -51,7 +72,27 @@ export function isCovered(decision: ChangeRecord | null): boolean {
   return decision !== null && LIVE_STATUSES.has(decision.status);
 }
 
-/** Пари, які займає зміна: блок — проміжок, перестановка — лише нова пара. */
+/** Викладачі, яких призначає зміна: новий і викладач 2 підгрупи поділеної пари. */
+export function assignedTeachers(change: ChangeRecord): TeacherRef[] {
+  return [change.new.teacher, change.secondSubgroup?.teacher].filter((teacher): teacher is TeacherRef => teacher != null);
+}
+
+/** Замінники: призначені викладачі, крім того, чия це пара (core: `AbsentSubstitutes.substitutesOf`). */
+export function substitutesOf(change: ChangeRecord): TeacherRef[] {
+  return assignedTeachers(change).filter((teacher) => teacher.id !== change.original.teacher?.id);
+}
+
+/**
+ * Пару відсутнього викладача нема кому провести (core: `LessonDecisions.leavesUncovered`): рішення немає, від нього
+ * відмовилися, або відкрите рішення цієї пари лишає на ній самого відсутнього — змінено лише аудиторію чи дисципліну.
+ */
+export function leavesUncovered(lesson: LessonView, decision: ChangeRecord | null): boolean {
+  if (!decision || !isCovered(decision)) return true;
+  if (!OPEN_STATUSES.has(decision.status) || decision.originalLessonId !== lesson.id) return false;
+  return decision.kind === 'ROOM_CHANGE' || assignedTeachers(decision).some((teacher) => teacher.id === lesson.teacher?.id);
+}
+
+/** Пари, які займає зміна: блок і додаткові пари — проміжок, перестановка — лише нова пара. */
 export function changePairs(change: Pick<ChangeRecord, 'kind' | 'pairFrom' | 'pairTo'>): number[] {
   if (change.kind === 'SWAP' || change.pairTo === null || change.pairTo === change.pairFrom) return [change.pairFrom];
   const pairs: number[] = [];
@@ -71,16 +112,21 @@ function swappedAway(world: World, lessonId: Uuid): boolean {
 function lessonLeftTeacher(world: World, lesson: LessonView): boolean {
   if (swappedAway(world, lesson.id)) return true;
   const decision = decisionFor(world, lesson.id);
-  if (!decision || !isCovered(decision)) return false;
+  // нова аудиторія пари не забирає: викладач той самий
+  if (!decision || !isCovered(decision) || decision.kind === 'ROOM_CHANGE') return false;
   return decision.kind === 'CANCEL' || decision.kind === 'SWAP' || decision.new.teacher?.id !== lesson.teacher?.id;
 }
 
 // ───────────────────────── Відсутності й зайнятість ─────────────────────────
 
-export function absenceCovers(absence: AbsenceDto, date: IsoDate, pair?: number): boolean {
-  if (absence.status !== 'ACTIVE') return false;
+/** Дата й пара в межах відсутності, хоч би її вже й скасували. */
+export function withinAbsence(absence: AbsenceDto, date: IsoDate, pair?: number): boolean {
   if (compareIsoDates(date, absence.dateFrom) < 0 || compareIsoDates(date, absence.dateTo) > 0) return false;
   return pair === undefined || absence.pairs === null || absence.pairs.includes(pair);
+}
+
+export function absenceCovers(absence: AbsenceDto, date: IsoDate, pair?: number): boolean {
+  return absence.status === 'ACTIVE' && withinAbsence(absence, date, pair);
 }
 
 export function isAbsent(world: World, teacherId: Uuid, date: IsoDate, pair?: number): boolean {
@@ -90,27 +136,37 @@ export function isAbsent(world: World, teacherId: Uuid, date: IsoDate, pair?: nu
   return false;
 }
 
+/** Відкрита зміна, яку нема кому провести: призначений викладач відсутній на одній з її пар (ChangeDto core). */
+export function assignedTeacherAbsent(world: World, change: ChangeRecord): boolean {
+  return (
+    OPEN_STATUSES.has(change.status) &&
+    assignedTeachers(change).some((teacher) => changePairs(change).some((pair) => isAbsent(world, teacher.id, change.date, pair)))
+  );
+}
+
 /** Що викладач робить на парі: для повідомлень про конфлікт. */
 export interface TeacherSlot {
   pair: number;
-  label: string;
+  groupCode: string;
+  discipline: string;
+  /** null — пару дає ще не опублікована зміна. */
   lessonId: Uuid | null;
 }
 
-/** Пари викладача на дату з урахуванням рішень: власні заняття, яких не забрали, плюс призначені зміни. */
+/** Пари викладача на дату з урахуванням рішень: заняття розкладу, яких не забрали, плюс ще не опубліковані зміни. */
 export function teacherSlots(world: World, teacherId: Uuid, date: IsoDate): Map<number, TeacherSlot> {
   const slots = new Map<number, TeacherSlot>();
-  for (const lesson of templateLessons(date)) {
+  for (const lesson of lessonsOf(world, date)) {
     if (lesson.teacher?.id !== teacherId || lessonLeftTeacher(world, lesson)) continue;
-    slots.set(lesson.pair, { pair: lesson.pair, label: `${lesson.discipline.shortName} у ${lesson.group.code}`, lessonId: lesson.id });
+    slots.set(lesson.pair, { pair: lesson.pair, groupCode: lesson.group.code, discipline: lesson.discipline.shortName, lessonId: lesson.id });
   }
   for (const change of world.changes.values()) {
-    if (change.date !== date || !LIVE_STATUSES.has(change.status) || change.kind === 'CANCEL') continue;
+    if (change.date !== date || !OPEN_STATUSES.has(change.status) || change.kind === 'CANCEL') continue;
     // поділена на підгрупи пара займає обох викладачів
     if (change.new.teacher?.id !== teacherId && change.secondSubgroup?.teacher?.id !== teacherId) continue;
     const discipline = change.new.discipline?.shortName ?? change.original.discipline?.shortName ?? 'заняття';
     for (const pair of changePairs(change)) {
-      slots.set(pair, { pair, label: `${discipline} у ${change.group.code} (заміна)`, lessonId: null });
+      slots.set(pair, { pair, groupCode: change.group.code, discipline, lessonId: null });
     }
   }
   return slots;
@@ -123,7 +179,7 @@ export function isTeacherFree(world: World, teacherId: Uuid, date: IsoDate, pair
 /** Пари групи на дату з урахуванням рішень (скасовані й переставлені прибрано, додаткові додано). */
 export function groupPairs(world: World, groupId: Uuid, date: IsoDate): number[] {
   const pairs = new Set<number>();
-  for (const lesson of templateLessons(date)) {
+  for (const lesson of lessonsOf(world, date)) {
     if (lesson.group.id !== groupId || swappedAway(world, lesson.id)) continue;
     const decision = decisionFor(world, lesson.id);
     if (decision && isCovered(decision) && (decision.kind === 'CANCEL' || decision.kind === 'SWAP')) {
@@ -133,11 +189,63 @@ export function groupPairs(world: World, groupId: Uuid, date: IsoDate): number[]
     pairs.add(lesson.pair);
   }
   for (const change of world.changes.values()) {
-    if (change.date === date && change.group.id === groupId && change.kind === 'ADDITIONAL' && LIVE_STATUSES.has(change.status)) {
-      pairs.add(change.pairFrom);
+    if (change.date === date && change.group.id === groupId && (change.kind === 'ADDITIONAL' || change.kind === 'BLOCK') && OPEN_STATUSES.has(change.status)) {
+      for (const pair of changePairs(change)) pairs.add(pair);
     }
   }
   return [...pairs].sort((a, b) => a - b);
+}
+
+/** Конфлікти «замінник відсутній», по одному на пару (core: `AbsentSubstitutes.conflicts`). */
+export function absentSubstituteConflicts(world: World, change: ChangeRecord): Conflict[] {
+  return substitutesOf(change).flatMap((teacher) =>
+    changePairs(change)
+      .filter((pair) => isAbsent(world, teacher.id, change.date, pair))
+      .map((pair) => hardConflict('UNAVAILABLE', change, pair, `${teacher.shortName} відсутній ${formatNumericDate(change.date)} на ${pair} парі`)),
+  );
+}
+
+function hardConflict(kind: Conflict['kind'], change: ChangeRecord, pair: number, message: string, lessonId: Uuid | null = null): Conflict {
+  return { kind, severity: 'HARD', message, lessonIds: lessonId ? [lessonId] : [], date: change.date, pair };
+}
+
+/**
+ * Що заважає поставити групі ще одну пару: заняття розкладу або вже призначена додаткова пара чи блок. Пару знімає
+ * з розкладу лише опубліковане рішення: до публікації скасовану ще можна повернути.
+ */
+function groupConflicts(world: World, change: ChangeRecord, pair: number): Conflict[] {
+  const group = `Група ${change.group.code}${change.subgroup > 0 ? ` (підгрупа ${change.subgroup})` : ''}`;
+  const lessons = lessonsOf(world, change.date)
+    .filter((lesson) => lesson.group.id === change.group.id && lesson.pair === pair && cohortsOverlap(lesson.subgroup, change.subgroup))
+    .map((lesson) => hardConflict('GROUP', change, pair, `${group} уже має ${pair} пару: ${lesson.discipline.shortName}`, lesson.id));
+  const added = [...world.changes.values()]
+    .filter((other) => other.kind === 'ADDITIONAL' || other.kind === 'BLOCK')
+    .filter((other) => other.id !== change.id && other.date === change.date && other.group.id === change.group.id && OPEN_STATUSES.has(other.status))
+    .filter((other) => changePairs(other).includes(pair) && cohortsOverlap(other.subgroup, change.subgroup))
+    .map((other) =>
+      hardConflict('GROUP', change, pair, `${group} на ${pair} парі вже має іншу зміну (${other.kind === 'BLOCK' ? 'блок' : 'додаткова пара'})`),
+    );
+  return [...lessons, ...added];
+}
+
+/**
+ * Конфлікти ще не чинної зміни на кожній з її пар (core: `requireFreeSlot`): зайнятий викладач, зайнята група,
+ * відсутній замінник. Пари, які зміна сама забирає, не заважають. Аудиторій мок не перевіряє.
+ */
+export function changeConflicts(world: World, change: ChangeRecord): Conflict[] {
+  const freed = new Set([change.originalLessonId, change.swapLessonId]);
+  const busy = changePairs(change).flatMap((pair) => [
+    ...assignedTeachers(change).flatMap((teacher) => {
+      const slot = teacherSlots(world, teacher.id, change.date).get(pair);
+      if (!slot || (slot.lessonId !== null && freed.has(slot.lessonId))) return [];
+      const message = slot.lessonId
+        ? `${teacher.shortName} уже має ${pair} пару: група ${slot.groupCode} (${slot.discipline})`
+        : `${teacher.shortName} уже призначений на ${pair} пару в групі ${slot.groupCode} (зміна ще не опублікована)`;
+      return [hardConflict('TEACHER', change, pair, message, slot.lessonId)];
+    }),
+    ...(change.kind === 'ADDITIONAL' ? groupConflicts(world, change, pair) : []),
+  ]);
+  return [...busy, ...absentSubstituteConflicts(world, change)];
 }
 
 // ───────────────────────── Зачеплені пари ─────────────────────────
@@ -146,20 +254,37 @@ export interface AffectedItem {
   date: IsoDate;
   lesson: LessonView;
   decision: ChangeRecord | null;
+  /** Пара чужа: відсутній мав її провести як замінник. */
+  asSubstitute: boolean;
 }
 
-/** Заплановані пари відсутнього викладача в межах відсутності (DOMAIN §7) з поточними рішеннями. */
+/**
+ * Зачеплені відсутністю пари (DOMAIN §7), як AffectedLessons у core: свої заняття з поточними рішеннями (зокрема ті,
+ * що їх поставило опубліковане розпорядження) і чужі, де відсутній — замінник у відкритій зміні. Скасовану
+ * відсутність теж можна прочитати.
+ */
 export function affectedLessons(world: World, absence: AbsenceDto): AffectedItem[] {
-  if (absence.status !== 'ACTIVE') return [];
   const items: AffectedItem[] = [];
   for (const date of studyDaysBetween(absence.dateFrom, absence.dateTo)) {
-    for (const lesson of templateLessons(date)) {
-      if (lesson.teacher?.id !== absence.teacher.id) continue;
-      if (absence.pairs !== null && !absence.pairs.includes(lesson.pair)) continue;
-      items.push({ date, lesson, decision: decisionFor(world, lesson.id) });
+    for (const lesson of [...templateLessons(date), ...placedLessons(world, date)]) {
+      if (lesson.teacher?.id !== absence.teacher.id || !withinAbsence(absence, date, lesson.pair)) continue;
+      items.push({ date, lesson, decision: decisionFor(world, lesson.id), asSubstitute: false });
     }
   }
-  return items.sort((a, b) => a.date.localeCompare(b.date) || a.lesson.pair - b.lesson.pair || a.lesson.subgroup - b.lesson.subgroup);
+  for (const change of world.changes.values()) {
+    if (!OPEN_STATUSES.has(change.status) || !change.originalLessonId) continue;
+    if (!substitutesOf(change).some((teacher) => teacher.id === absence.teacher.id)) continue;
+    if (!changePairs(change).some((pair) => withinAbsence(absence, change.date, pair))) continue;
+    const found = findLesson(world, change.originalLessonId);
+    if (found) items.push({ ...found, decision: change, asSubstitute: true });
+  }
+  return items.sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.lesson.pair - b.lesson.pair ||
+      Number(a.asSubstitute) - Number(b.asSubstitute) ||
+      a.lesson.subgroup - b.lesson.subgroup,
+  );
 }
 
 // ───────────────────────── Варіанти (рекомендатор v2, DOMAIN §7) ─────────────────────────
@@ -236,9 +361,9 @@ function dayShape(world: World, teacherId: Uuid, date: IsoDate, pair: number): s
   return reasons;
 }
 
-/** Аудиторія вільна на парі: у шаблоні дня її не займає інше заняття. */
-function roomFree(roomId: Uuid, date: IsoDate, pair: number, except: Uuid): boolean {
-  return !templateLessons(date).some((l) => l.pair === pair && l.room?.id === roomId && l.id !== except);
+/** Аудиторія вільна на парі: у розкладі дня її не займає інше заняття. */
+function roomFree(world: World, roomId: Uuid, date: IsoDate, pair: number, except: Uuid): boolean {
+  return !lessonsOf(world, date).some((l) => l.pair === pair && l.room?.id === roomId && l.id !== except);
 }
 
 /** 1. Інша дисципліна тієї самої групи й складу: її викладач вільний — один варіант на викладача. */
@@ -258,11 +383,11 @@ function poolOptions(world: World, date: IsoDate, lesson: LessonView, declined: 
     if (!first?.teacher) continue;
     const withGroup = [...teacherSlots(world, teacherId, date).values()]
       .map((slot) => slot.pair)
-      .filter((pair) => templateLessons(date).some((l) => l.pair === pair && l.group.id === lesson.group.id && l.teacher?.id === teacherId));
+      .filter((pair) => lessonsOf(world, date).some((l) => l.pair === pair && l.group.id === lesson.group.id && l.teacher?.id === teacherId));
     const warnings = withGroup.length > 0 ? [`Вже має пару з цією групою (${withGroup[0]} пара) — краще перестановка`] : [];
     const reasons = dayShape(world, teacherId, date, lesson.pair);
     if (others.length > 0) reasons.push(`Також веде: ${others.map((o) => o.discipline.shortName).join(', ')}`);
-    const ownRoom = first.room && roomFree(first.room.id, date, lesson.pair, lesson.id) ? first.room : null;
+    const ownRoom = first.room && roomFree(world, first.room.id, date, lesson.pair, lesson.id) ? first.room : null;
     options.push(
       draft({
         kind: 'REPLACE_DISCIPLINE',
@@ -283,7 +408,7 @@ function poolOptions(world: World, date: IsoDate, lesson: LessonView, declined: 
 /** 2. Обʼєднати підгрупи: та сама дисципліна для іншої підгрупи на цій парі з присутнім викладачем. */
 function mergeOptions(world: World, date: IsoDate, lesson: LessonView): Draft[] {
   if (lesson.subgroup === 0) return [];
-  return templateLessons(date)
+  return lessonsOf(world, date)
     .filter(
       (other) =>
         other.group.id === lesson.group.id &&
@@ -315,7 +440,7 @@ function mergeOptions(world: World, date: IsoDate, lesson: LessonView): Draft[] 
 function swapOptions(world: World, date: IsoDate, lesson: LessonView): Draft[] {
   const groupDay = groupPairs(world, lesson.group.id, date);
   const lastPair = groupDay.at(-1);
-  const sameScope = templateLessons(date).filter((l) => l.group.id === lesson.group.id && l.pair > lesson.pair);
+  const sameScope = lessonsOf(world, date).filter((l) => l.group.id === lesson.group.id && l.pair > lesson.pair);
   const options: Draft[] = [];
   for (const later of sameScope) {
     if (later.subgroup !== lesson.subgroup || !later.teacher || later.teacher.id === lesson.teacher?.id) continue;
@@ -346,10 +471,12 @@ function cancelOption(world: World, date: IsoDate, lesson: LessonView): Draft {
   const others = groupPairs(world, lesson.group.id, date).filter((p) => p !== lesson.pair);
   const reasons: string[] = [];
   const warnings: string[] = [];
-  if (others.length === 0) reasons.push('Єдина пара групи цього дня');
-  else if (lesson.pair < (others[0] ?? 0)) reasons.push('Перша пара: група прийде пізніше');
-  else if (lesson.pair > (others.at(-1) ?? 0)) reasons.push('Остання пара: група піде раніше');
-  else warnings.push("У групи з'явиться вікно");
+  // пару знімають лише підгрупі — і кажемо про підгрупу, а не про всю групу
+  const [who, whose] = lesson.subgroup > 0 ? ['підгрупа', 'підгрупи'] : ['група', 'групи'];
+  if (others.length === 0) reasons.push(`Єдина пара ${whose} цього дня`);
+  else if (lesson.pair < (others[0] ?? 0)) reasons.push(`Перша пара: ${who} прийде пізніше`);
+  else if (lesson.pair > (others.at(-1) ?? 0)) reasons.push(`Остання пара: ${who} піде раніше`);
+  else warnings.push(`У ${whose} з'явиться вікно`);
   if (lesson.online) reasons.push('Заняття онлайн');
   return draft({ kind: 'CANCEL', title: 'Пари не буде', band: warnings.length > 0 ? 'LAST' : 'EASY_CANCEL', reasons, warnings });
 }

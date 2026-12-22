@@ -41,10 +41,10 @@ export function Countdown({ value, className }: { value: number; className?: str
 }
 
 /** Заголовок не рветься «Перша пара о / 08:30»: рядки вирівнюються, а прийменник тримається часу (о 08:30). */
-const DISPLAY = 'font-display text-[2.125rem] leading-[2.375rem] font-semibold tracking-[-0.025em] text-balance md:text-display';
-const NUMERAL = 'font-display text-[4rem] leading-[3.75rem] font-light tracking-[-0.04em] md:text-numeral';
-/** Одиниця біля числа — помітна, але не більша за чверть цифри (88 → 18 px), щільно біля неї. */
-const UNIT = 'text-body font-medium text-secondary md:text-heading md:font-medium';
+const DISPLAY = 'day-title font-display text-title font-semibold tracking-[-0.025em] text-balance md:text-headline';
+const NUMERAL = 'day-minutes font-display text-headline font-medium tracking-[-0.04em] md:text-display';
+/** Keep the unit adjacent to the countdown. */
+const UNIT = 'day-unit text-body font-medium text-secondary md:text-heading md:font-medium';
 
 /** Заголовок дня одним рядком на спільній базовій лінії: «4 пара  38 хв до дзвінка». */
 export function Headline({ status, afterDay, compact }: { status: PairStatus; afterDay?: ReactNode; compact: boolean }) {
@@ -54,7 +54,7 @@ export function Headline({ status, afterDay, compact }: { status: PairStatus; af
       return (
         <p className={wrap}>
           <span className={cn(DISPLAY, 'text-primary')}>{status.current.pair} пара</span>
-          <span className="inline-flex items-baseline gap-2">
+          <span className="day-countdown inline-flex items-baseline gap-2">
             <Countdown value={status.minutesLeft} className={cn(NUMERAL, 'text-accent')} />
             <span className="sr-only">{status.minutesLeft} </span>
             <span className={UNIT}>хв до дзвінка</span>
@@ -65,7 +65,7 @@ export function Headline({ status, afterDay, compact }: { status: PairStatus; af
       return (
         <p className={wrap}>
           <span className={cn(DISPLAY, 'text-primary')}>Перерва</span>
-          <span className="inline-flex items-baseline gap-2">
+          <span className="day-countdown inline-flex items-baseline gap-2">
             <Countdown value={status.minutesLeft} className={cn(NUMERAL, 'text-accent')} />
             <span className="sr-only">{status.minutesLeft} </span>
             <span className={UNIT}>хв до {pairOrdinalGenitive(status.next.pair)} пари</span>

@@ -107,7 +107,7 @@ export function Combobox({
             type="button"
             aria-label="Очистити вибір"
             onClick={() => onValueChange(null)}
-            className="absolute inset-y-0 end-8 my-auto flex size-6 items-center justify-center rounded-tag text-muted hover:bg-hover hover:text-primary focus-visible:outline-2 focus-visible:outline-focus"
+            className="absolute inset-y-0 end-8 my-auto flex size-6 items-center justify-center rounded-tag text-muted hover:bg-hover hover:text-primary active:bg-active focus-visible:outline-2 focus-visible:outline-focus"
           >
             <X aria-hidden="true" className="size-3.5" />
           </button>
@@ -162,7 +162,7 @@ export function Combobox({
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate">{option.label}</span>
                   {option.description ? (
-                    <span className="truncate text-caption text-muted">{option.description}</span>
+                    <span className="line-clamp-2 text-caption text-pretty text-muted">{option.description}</span>
                   ) : null}
                 </span>
               </Command.Item>

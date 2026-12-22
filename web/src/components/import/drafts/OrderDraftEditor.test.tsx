@@ -30,7 +30,7 @@ describe('звірка заголовка розпорядження', () => {
     );
     const user = userEvent.setup();
     const onDone = vi.fn();
-    renderWithProviders(<OrderDraftEditor jobId="job-1" version={3} draft={headless} onDone={onDone} />);
+    renderWithProviders(<OrderDraftEditor jobId="job-1" version={3} draft={headless} onReload={vi.fn()} onDone={onDone} />);
 
     await user.type(screen.getByRole('textbox', { name: /Номер/ }), '35');
     await user.type(screen.getByLabelText(/Дата/), '19.10.2026');
@@ -55,7 +55,7 @@ describe('звірка заголовка розпорядження', () => {
       }),
     );
     const user = userEvent.setup();
-    renderWithProviders(<OrderDraftEditor jobId="job-1" version={3} draft={headless} onDone={vi.fn()} />);
+    renderWithProviders(<OrderDraftEditor jobId="job-1" version={3} draft={headless} onReload={vi.fn()} onDone={vi.fn()} />);
 
     await user.click(screen.getByRole('button', { name: 'Зберегти звірені рядки' }));
 
@@ -74,7 +74,7 @@ describe('звірка заголовка розпорядження', () => {
     );
     const user = userEvent.setup();
     const read: OrderDraft = { ...headless, number: 30, date: '2026-10-15', weekdayLabel: "П'ЯТНИЦЯ", parityLabel: 'ЗНАМЕННИК', signatoryName: 'Микола ПОЛЩУК' };
-    renderWithProviders(<OrderDraftEditor jobId="job-1" version={3} draft={read} onDone={vi.fn()} />);
+    renderWithProviders(<OrderDraftEditor jobId="job-1" version={3} draft={read} onReload={vi.fn()} onDone={vi.fn()} />);
 
     expect(screen.getByText('За датою це ЧЕТВЕР — перевірте дату або день тижня.')).toBeInTheDocument();
     const date = screen.getByLabelText(/^Дата/);
@@ -90,6 +90,22 @@ describe('звірка заголовка розпорядження', () => {
       parityLabel: 'ЗНАМЕННИК',
       signatoryName: 'Микола ПОЛЩУК',
     }));
+  });
+
+  it('обʼєднання підгруп має назву в списку типів і доходить до сервера як було', async () => {
+    const sent = vi.fn();
+    server.use(
+      http.put(apiPath('/import/jobs/:id/draft'), async ({ request, params }) => {
+        sent(await request.json());
+        return HttpResponse.json({ id: params.id, kind: 'ORDER_DOCUMENT', status: 'READY', version: 4 });
+      }),
+    );
+    const user = userEvent.setup();
+    const merged: OrderDraft = { ...headless, number: 34, date: '2026-10-14', rows: [{ section: 'CHANGES', groupCode: '1ВЕ', pairLabel: '4', rowType: 'MERGE_SUBGROUPS', toTeacher: 'Прокопчук' }] };
+    renderWithProviders(<OrderDraftEditor jobId="job-1" version={3} draft={merged} onReload={vi.fn()} onDone={vi.fn()} />);
+    expect(screen.getByRole('combobox', { name: 'Тип, рядок 1' })).toHaveTextContent('Обʼєднання підгруп');
+    await user.click(screen.getByRole('button', { name: 'Зберегти звірені рядки' }));
+    await waitFor(() => expect(sent).toHaveBeenCalledWith(expect.objectContaining({ rows: [expect.objectContaining({ rowType: 'MERGE_SUBGROUPS' })] })));
   });
 
   // r5-ai-imports-73: правка тексту рядка повертає «За текстом», якщо тип не вибирали вручну
@@ -111,7 +127,7 @@ describe('звірка заголовка розпорядження', () => {
         { section: 'CHANGES', groupCode: '2ОБ', pairLabel: '4', rowType: 'FINISHED', fromDiscipline: 'ФВ', reasonText: 'Вичит.' },
       ],
     };
-    renderWithProviders(<OrderDraftEditor jobId="job-1" version={3} draft={read} onDone={vi.fn()} />);
+    renderWithProviders(<OrderDraftEditor jobId="job-1" version={3} draft={read} onReload={vi.fn()} onDone={vi.fn()} />);
 
     const reason = screen.getByRole('textbox', { name: 'Причина, рядок 1' });
     await user.clear(reason);

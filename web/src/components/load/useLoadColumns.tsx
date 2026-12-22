@@ -66,7 +66,6 @@ export function useLoadColumns({ groupId, groupStarts, groupTheory }: LoadColumn
         numeric: true,
         width: '6rem',
         sortValue: (item) => item.hoursPerWeek,
-        // на планшеті стовпця «Пари» немає: години й так кажуть головне, а шаблон тижня — у формі рядка
         cell: (item) => formatHours(item.hoursPerWeek),
       },
       {
@@ -74,7 +73,8 @@ export function useLoadColumns({ groupId, groupStarts, groupTheory }: LoadColumn
         id: 'pattern',
         header: 'Пари',
         width: '14rem',
-        hideBelow: 'lg',
+        // до 1280 px ширина потрібна назві дисципліни: години на тиждень видно поруч, шаблон тижня — у формі рядка
+        hideBelow: 'xl',
         className: 'whitespace-nowrap max-md:hidden!',
         sortValue: (item) => pairsPerWeek(item.pattern),
         cell: (item) => (

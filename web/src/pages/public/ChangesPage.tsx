@@ -13,7 +13,7 @@ import { ChangesList } from '@/components/public/changes/ChangesList';
 import { HeaderParity } from '@/components/public/HeaderParity';
 import { CHANGES_HISTORY_HINT, historyBound, isHistoryClosed } from '@/components/public/history';
 import { SavedCopyNote } from '@/components/public/SavedCopyNote';
-import { dominantReason, filterChangeGroups, hasMyTargets, myTargets } from '@/components/public/changes/changes-filter';
+import { countChanges, dominantReason, filterChangeGroups, hasMyTargets, myTargets } from '@/components/public/changes/changes-filter';
 import { useDocumentTitle } from '@/components/public/useDocumentTitle';
 import { useOnline } from '@/components/public/useOnline';
 import {
@@ -29,6 +29,7 @@ import {
   PageHeader,
   SegmentedControl,
   Skeleton,
+  StaleNote,
   StatusDot,
   type MoreMenuItem,
 } from '@/components/ui';
@@ -39,6 +40,7 @@ import {
   formatInstantTime,
   formatNumericDate,
   formatShortWeekdayDate,
+  formatShortWeekdayInline,
   formatWeekdayDate,
   formatWeekdayDateAfterNa,
   isIsoDate,
@@ -130,7 +132,7 @@ export default function ChangesPage() {
   const savedCopy = useSavedCopy(buildUrl('/public/changes', { date }));
   const showSavedNote = Boolean(changes.data) && (!online || savedCopy.fromCache);
 
-  useDocumentTitle(`Заміни на ${formatShortWeekdayDate(date)}`);
+  useDocumentTitle(`Заміни на ${formatShortWeekdayInline(date)}`);
 
   const patch = (changesToApply: Record<string, string | null>) =>
     setParams(
@@ -163,14 +165,14 @@ export default function ChangesPage() {
   ]);
 
   const groups = useMemo(() => changes.data?.groups ?? [], [changes.data]);
-  // однакова причина в кожному рядку — шум: пишемо її один раз під списком, у рядку — лише інші
+  // The common reason is listed with the source. Keep any exceptions next to the affected lesson.
   const commonReason = useMemo(() => dominantReason(groups), [groups]);
   const filtered = useMemo(
     () => filterChangeGroups(groups, { query, courses: [], mineOnly: mineOnly && hasMyTargets(mine) }, mine),
     [groups, query, mineOnly, mine],
   );
   const filtering = query.trim() !== '' || (mineOnly && hasMyTargets(mine));
-  const rowCount = filtered.reduce((sum, g) => sum + g.items.length, 0);
+  const rowCount = countChanges(filtered);
   const order = changes.data?.order;
   const amendments = changes.data?.amendments ?? [];
   const past = compareIsoDates(date, today) < 0;
@@ -185,7 +187,7 @@ export default function ChangesPage() {
         className={EMPTY_BOX}
         icon={<WifiOff aria-hidden="true" className="size-5" />}
         title="Заміни на цю дату не збережено на пристрої"
-        description="Без інтернету відкриваються лише ті дні, які ви вже переглядали. Підключіться до мережі — заміни завантажаться самі."
+        description="Заміни завантажаться, коли зʼявиться інтернет."
         action={
           date !== home ? (
             <Button variant="secondary" onClick={() => setDate(home)}>
@@ -218,7 +220,7 @@ export default function ChangesPage() {
         }
       />
     );
-  } else if (changes.isError) {
+  } else if (changes.isLoadingError) {
     content = (
       <ErrorState
         error={changes.error}
@@ -235,8 +237,8 @@ export default function ChangesPage() {
         title={past ? 'Цього дня занять не було' : 'Цього дня занять немає'}
         description={
           changes.data.parity === null
-            ? 'Дата поза семестром — канікули. Розклад цього дня не діє, замін немає.'
-            : 'Свято або день без занять для всього коледжу. Розклад цього дня не діє, замін немає.'
+            ? 'Дата поза семестром — канікули.'
+            : 'Свято або день без занять для всього коледжу.'
         }
         action={
           date !== home ? (
@@ -254,10 +256,10 @@ export default function ChangesPage() {
         title={order ? 'Змін для груп немає' : past ? 'Змін не було' : 'Розпорядження ще не опубліковано'}
         description={
           order
-            ? `У розпорядженні №${order.number} змін для груп немає — заняття йдуть за розкладом.`
+            ? 'Пари за звичайним розкладом.'
             : past
               ? 'Цього дня заняття йшли за розкладом.'
-              : `Поки що діє звичайний розклад. Щойно диспетчер опублікує розпорядження, зміни зʼявляться тут${telegram ? ' і в Telegram-боті' : ''}.`
+              : `Поки що діє звичайний розклад.${telegram ? ' Зміни також зʼявляться в Telegram-боті.' : ''}`
         }
         action={
           date !== home ? (
@@ -323,19 +325,20 @@ export default function ChangesPage() {
     );
   }
 
-  const totalRows = groups.reduce((sum, g) => sum + g.items.length, 0);
+  const totalRows = countChanges(groups);
   const updated = changes.dataUpdatedAt > 0 ? formatInstantTime(new Date(toClockMs(changes.dataUpdatedAt)).toISOString()) : null;
   // один рядок підсумку над списком: скільки змін (і «наживо», коли це сьогодні); час оновлення — у «Джерелі»
   const summary =
     groups.length > 0 ? (
       <h2 className="flex flex-wrap items-center gap-x-2 text-ui font-semibold text-primary" aria-live="polite">
-        {date === today && online && !savedCopy.fromCache ? <StatusDot tone="live" label="Оновлюється наживо" /> : null}
+        {date === today && online && !savedCopy.fromCache && !changes.isError ? <StatusDot tone="live" label="Оновлюється наживо" /> : null}{' '}
         {filtering
           ? `Показано ${countLabel(rowCount, ROW_FORMS_ACC)} з ${countLabel(totalRows, ROW_FORMS_GEN)}`
           : `${countLabel(totalRows, ROW_FORMS)} у ${countLabel(groups.length, GROUP_FORMS_LOC)}`}
       </h2>
     ) : null;
 
+  const commonReasonNote = commonReason ? <p>Причина — {commonReason.toLocaleLowerCase('uk')}, якщо не вказано іншу.</p> : null;
   // номери документів і час публікації потрібні тим, хто звіряє з папером: вони в картці «Джерело», не в тексті
   const sourceDetails = order ? (
     <div className="flex flex-col gap-1 text-ui text-secondary">
@@ -371,6 +374,7 @@ export default function ChangesPage() {
           .
         </p>
       ) : null}
+      {commonReasonNote}
       {updated ? (
         <p className="text-muted">
           Сторінка оновлена о <span className="figures">{updated}</span>.
@@ -380,28 +384,22 @@ export default function ChangesPage() {
   ) : null;
 
   const source = order ? (
-    <p className="flex flex-wrap items-center gap-x-2 text-caption text-muted">
-      {commonReason ? <span>Причина — {commonReason.toLocaleLowerCase('uk')}, якщо біля рядка не сказано інше.</span> : null}
-      <HoverDetails content={sourceDetails} label="Джерело замін" side="top">
+    <HoverDetails content={sourceDetails} label="Джерело замін" side="bottom">
         <button
           type="button"
-          className="-mx-1 inline-flex min-h-7 items-center gap-1 rounded-control px-1 font-semibold text-secondary focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-control px-2 text-caption font-semibold text-secondary print:hidden transition-colors hover-fine:bg-hover hover-fine:text-primary active:bg-active focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
         >
           <Info aria-hidden="true" className="size-3.5" />
           <span className="u-line">Джерело</span>
         </button>
-      </HoverDetails>
-    </p>
+    </HoverDetails>
   ) : null;
 
   const showSearch = groups.length >= SEARCH_FROM || query.trim() !== '';
   const showMine = hasMyTargets(mine) && groups.length > 1;
 
   return (
-    // шапка — на всю ширину сторінки, як на /g/: перемикач днів і календар закінчуються на правому краї контейнера;
-    // фільтри й список — колонкою для читання (max-w-4xl)
-    // «архів недоступний» — не помилка сторінки: про нього каже сам список
-    <PageErrorScope queries={[historyClosed ? null : changes]} title="Заміни зараз не завантажуються">
+    <PageErrorScope queries={[historyClosed ? null : changes]} title="Заміни зараз не завантажуються" className="w-full max-w-5xl gap-4 md:gap-5">
       <PageHeader
         size="headline"
         title={
@@ -422,7 +420,7 @@ export default function ChangesPage() {
           </>
         }
         controls={
-          <>
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
             <SegmentedControl
               aria-label="Швидкий вибір дня"
               value={date === home ? 'home' : date === following ? 'next' : ''}
@@ -440,13 +438,13 @@ export default function ChangesPage() {
               maxDate={bounds.max}
               hint={bounds.guestLimited ? CHANGES_HISTORY_HINT : null}
             />
-          </>
+          </div>
         }
         more={more}
       />
 
       {showSearch || showMine ? (
-        <section aria-label="Фільтри" className="flex max-w-4xl flex-wrap items-center gap-x-3 gap-y-2.5">
+        <section aria-label="Фільтри" className="flex flex-wrap items-center gap-x-3 gap-y-2.5 print:hidden">
           {showSearch ? (
             <div className="w-full sm:w-72">
               <Input
@@ -483,17 +481,25 @@ export default function ChangesPage() {
         </section>
       ) : null}
 
-      <div aria-busy={changes.isFetching && !changes.isPending ? true : undefined} className="flex max-w-4xl flex-col gap-3">
+      <div aria-busy={changes.isFetching && !changes.isPending ? true : undefined} className="flex min-w-0 flex-col gap-2">
         {showSavedNote ? (
           <SavedCopyNote online={online} onRefresh={() => void changes.refetch()}>
             {savedCopy.fromCache && savedCopy.savedAt !== null
               ? `Показано заміни, збережені ${savedCopyTimeLabel(savedCopy.savedAt)} — могли змінитися.`
               : 'Показано збережені заміни — могли змінитися.'}
           </SavedCopyNote>
+        ) : historyClosed ? null : (
+          <StaleNote queries={[changes]} what="заміни" />
+        )}
+        {summary || source ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            {summary}
+            {source}
+          </div>
         ) : null}
-        {summary}
         {content}
-        {source}
+        {/* на папері картки «Джерело» не відкрити, а рядки спільної причини не повторюють */}
+        {commonReasonNote ? <div className="hidden text-ui text-secondary print:block">{commonReasonNote}</div> : null}
       </div>
     </PageErrorScope>
   );

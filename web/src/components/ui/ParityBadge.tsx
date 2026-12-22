@@ -1,7 +1,7 @@
 import type { WeekParity } from '@/api/types';
 import { cn } from '@/lib/cn';
 import { capitalize, PARITY_HINT, PARITY_LABEL } from '@/lib/labels';
-import { weekOrdinal } from '@/lib/ordinal';
+import { plainHyphens, weekOrdinal } from '@/lib/ordinal';
 import { Popover, PopoverContent, PopoverTrigger } from './Popover';
 import { Tooltip } from './Tooltip';
 
@@ -70,7 +70,8 @@ export function ParityBadge({ parity, weekNumber, prefix, size = 'md', plain = f
   const shape = cn(
     'inline-flex items-center gap-1.5 rounded-control whitespace-nowrap',
     size === 'md' ? 'h-9 px-2 text-ui' : 'h-7 text-caption',
-    size === 'sm' && !plain && '-mx-1.5 px-1.5 pointer-coarse:h-11',
+    // на дотику ціль 44 px, але рядок вона не розсуває (від'ємні поля, як у HeaderParity)
+    size === 'sm' && !plain && '-mx-1.5 px-1.5 pointer-coarse:-my-3 pointer-coarse:h-11',
     className,
   );
 
@@ -85,12 +86,12 @@ export function ParityBadge({ parity, weekNumber, prefix, size = 'md', plain = f
             'transition-[background-color] duration-150 ease-out hover:bg-hover active:bg-active',
             'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
           )}
-          aria-label={`${capitalize(PARITY_LABEL[parity])}${weekNumber ? `, ${weekOrdinal(weekNumber)}` : ''}. Як чергуються тижні`}
+          aria-label={`${capitalize(PARITY_LABEL[parity])}${weekNumber ? `, ${plainHyphens(weekOrdinal(weekNumber))}` : ''}. Як чергуються тижні`}
         >
           {content}
         </PopoverTrigger>
       </Tooltip>
-      <PopoverContent width="sm" align="start" title={`Цього тижня ${PARITY_LABEL[parity]}`}>
+      <PopoverContent width="sm" align="start" title={capitalize(PARITY_LABEL[parity])}>
         <p className="text-ui text-secondary">{PARITY_HINT[parity]}</p>
       </PopoverContent>
     </Popover>

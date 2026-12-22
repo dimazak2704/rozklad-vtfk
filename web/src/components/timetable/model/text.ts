@@ -1,11 +1,11 @@
 /** Тексти про пари шаблону: що писати в клітинці, підпис для читача екрана, короткі назви слотів. */
 import type { TimetableConflict } from '@/api/timetable';
 import type { MoveLessonRequest, TemplateLessonDto } from '@/api/types';
-import { capitalize, weekdayName, weekdayShort } from '@/lib/labels';
+import { capitalize, countLabel, weekdayName, weekdayShort } from '@/lib/labels';
 import { roomLabel } from '@/lib/schedule';
 import { formatTeacherName, type TeacherNameOptions } from '@/lib/teacher-name';
 import type { BoardView } from './grid';
-import { PARITY_SHORT } from './labels';
+import { CONFLICT_KIND_LABEL, PARITY_SHORT } from './labels';
 
 /**
  * Що писати в клітинці залежно від подання: групі — викладача, викладачу — групу, аудиторії — обох.
@@ -30,17 +30,32 @@ export function chipText(
   return { title: parts.title, detail: lines.join(' · '), lines, room, teacher: view === 'teacher' ? null : teacher };
 }
 
-/** Усе, що видно в клітинці (і конфлікти), одним рядком для читача екрана. */
-export function lessonAriaLabel(lesson: TemplateLessonDto, conflicts: readonly TimetableConflict[]): string {
+/** Preserve the visible label. Add only the omitted entity, slot and short conflict summary. */
+export function lessonAriaLabel(
+  lesson: TemplateLessonDto,
+  conflicts: readonly TimetableConflict[],
+  view: BoardView,
+  visible: ReturnType<typeof chipText>,
+): string {
   const parts = [
-    lesson.discipline.name || lesson.discipline.shortName,
-    lesson.subgroup > 0 ? `${lesson.group.code}, ${lesson.subgroup} підгрупа` : lesson.group.code,
-    lesson.teacher ? formatTeacherName(lesson.teacher, 'grid') : null,
-    lesson.room ? `аудиторія ${lesson.room.name}` : null,
+    visible.title,
+    ...visible.lines,
+    lesson.discipline.name !== lesson.discipline.shortName ? lesson.discipline.name : null,
+    view === 'group' ? lesson.group.code : null,
+    view === 'group' && lesson.subgroup > 0 ? `${lesson.subgroup} підгрупа` : null,
+    view === 'teacher' && lesson.teacher ? formatTeacherName(lesson.teacher, 'grid') : null,
+    view === 'room' ? roomLabel(lesson.room?.name) : null,
     `${weekdayName(lesson.weekday)}, ${lesson.pair} пара, ${PARITY_SHORT[lesson.parity]}`,
   ];
   const hard = conflicts.filter((c) => c.severity === 'HARD');
-  if (hard.length > 0) parts.push(`конфлікт: ${hard.map((c) => c.message).join('; ')}`);
+  if (hard.length > 0) {
+    const kinds = [...new Set(hard.map((conflict) => CONFLICT_KIND_LABEL[conflict.kind]))];
+    parts.push(`${countLabel(hard.length, ['конфлікт', 'конфлікти', 'конфліктів'])} — ${kinds.join(', ')}`);
+  }
+  const warnings = conflicts.length - hard.length;
+  if (warnings > 0) parts.push(countLabel(warnings, ['попередження', 'попередження', 'попереджень']));
+  if (lesson.online) parts.push('онлайн');
+  if (lesson.streamId) parts.push('потік');
   if (lesson.pinned) parts.push('закріплена');
   return parts.filter(Boolean).join(', ');
 }

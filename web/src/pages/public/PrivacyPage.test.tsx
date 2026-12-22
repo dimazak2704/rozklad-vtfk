@@ -7,6 +7,17 @@ import { renderWithProviders } from '@/test/render';
 import PrivacyPage, { PRIVACY_REVISION } from './PrivacyPage';
 
 describe('PrivacyPage', () => {
+  it('links the contents to all the policy sections without hiding the document', () => {
+    renderWithProviders(<PrivacyPage />);
+    const links = screen.getByRole('navigation', { name: 'Зміст політики' }).querySelectorAll('a');
+    expect(links.length).toEqual(screen.getAllByRole('heading', { level: 2 }).length);
+    for (const link of links) {
+      const target = document.getElementById(link.hash.slice(1));
+      expect(target).toBeVisible();
+      expect(target?.textContent).toBe(link.textContent);
+    }
+  });
+
   it('публічний маршрут /privacy без ролей: сторінку відкривають без входу (екран згоди Google теж)', async () => {
     const route = routeById('privacy')!;
     expect(route.path).toBe('/privacy');
@@ -20,8 +31,8 @@ describe('PrivacyPage', () => {
 
   it('має дату редакції й розділи про те, що справді зберігає система', () => {
     renderWithProviders(<PrivacyPage />);
-    expect(PRIVACY_REVISION).toBe('07.12.2026');
-    expect(screen.getByText('Редакція від 07.12.2026')).toBeInTheDocument();
+    expect(PRIVACY_REVISION).toBe('22.12.2026');
+    expect(screen.getByText('Редакція від 22.12.2026')).toBeInTheDocument();
     for (const name of ['Журнал входів', 'Cookies і дані в браузері', 'Розпізнавання документів (ШІ)', 'Де зберігаються дані', 'Ваші права']) {
       expect(screen.getByRole('region', { name })).toBeInTheDocument();
     }
@@ -40,6 +51,27 @@ describe('PrivacyPage', () => {
     expect(rights).not.toHaveTextContent('через 14 днів');
     // жодної особистої адреси: звертатися через навчальну частину чи відповіддю на лист
     expect(document.body.textContent).not.toMatch(/@[\w-]+\.\w+/);
+  });
+
+  it('про імʼя викладача в розкладі каже за обох налаштувань: коротко чи повністю', () => {
+    renderWithProviders(<PrivacyPage />);
+    // «Показувати повні імена викладачів» на сторінці «Налаштування»
+    expect(screen.getByRole('region', { name: 'Облікові записи викладачів і диспетчерів' })).toHaveTextContent(
+      'Імʼя викладача видно в публічному розкладі: прізвище з ініціалами, як на паперовому, або повністю, якщо так вирішив коледж.',
+    );
+  });
+
+  it('сесія входу, ШІ, облікові записи й дані в браузері описані так, як працює сервер', () => {
+    renderWithProviders(<PrivacyPage />);
+    // AUTH_SESSION_IDLE і AUTH_SESSION_MAX сервера (compose.prod.yml), а не типові значення для розробки
+    const cookies = screen.getByRole('region', { name: 'Cookies і дані в браузері' });
+    expect(cookies).toHaveTextContent('до 1 години без активності й не довше 10 годин');
+    expect(cookies).toHaveTextContent('останню причину відсутності');
+    expect(cookies).toHaveTextContent('журнал останніх дій диспетчера');
+    expect(screen.getByRole('region', { name: 'Розпізнавання документів (ШІ)' })).toHaveTextContent('з файлу Excel — текст його таблиць');
+    const accounts = screen.getByRole('region', { name: 'Облікові записи викладачів і диспетчерів' });
+    expect(accounts).toHaveTextContent('створює лише адміністратор');
+    expect(accounts).not.toHaveTextContent('створює диспетчер');
   });
 
   it('без бота каже, що в Telegram нічого не надсилається', async () => {

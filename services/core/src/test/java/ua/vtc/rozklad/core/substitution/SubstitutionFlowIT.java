@@ -158,6 +158,32 @@ class SubstitutionFlowIT {
         fixture.cleanUp();
     }
 
+    /** The dispatchers' letter must not ask for substitutions when there is nothing to substitute. */
+    @Test
+    void absenceEventCountsTheLessonsItTouches() {
+        EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ABSENCE_REPORTED);
+
+        // his only pair that day is the second one
+        AbsenceDto free = absences.report(krentsin.getId(), new AbsenceRequests.AbsenceData(MONDAY, MONDAY,
+                List.of(3, 4), AbsenceReasonCategory.SICK_LEAVE, null), AbsenceSource.ADMIN, "admin");
+        AbsenceDto teaching = reportAbsence();
+        beforeMonday(() -> changeCommands.create(new CreateChangeRequest(ChangeKind.REPLACE_TEACHER, MONDAY, 2, null,
+                ki41.getId(), null, stpLesson.getId(), null, hanza.getId(), null, null, ReasonCode.ABSENT, null,
+                teaching.id()), "admin"));
+        // no lesson of his own in pair 2, but he was to take over Кренцін's
+        AbsenceDto substitute = absences.report(hanza.getId(), new AbsenceRequests.AbsenceData(MONDAY, MONDAY,
+                List.of(2), AbsenceReasonCategory.SICK_LEAVE, null), AbsenceSource.ADMIN, "admin");
+
+        assertThat(touched(probe, free)).isZero();
+        assertThat(touched(probe, teaching)).isEqualTo(1);
+        assertThat(touched(probe, substitute)).isEqualTo(1);
+    }
+
+    private static Integer touched(EventProbe probe, AbsenceDto absence) {
+        return probe.await(AbsenceReported.class, event -> event.absenceId().equals(absence.id()), 1, WAIT)
+                .getFirst().affectedLessons();
+    }
+
     /**
      * CONFIRM asks the teacher only while the pair is ahead (DOMAIN §7), and {@link #MONDAY} is in the past:
      * the request is made on the Friday before, the rest of the test runs at the real time.
@@ -183,6 +209,7 @@ class SubstitutionFlowIT {
                     assertThat(event.teacherName()).isEqualTo("Кренцін М.Д.");
                     assertThat(event.pairs()).containsExactly(2);
                     assertThat(event.source()).isEqualTo(AbsenceSource.ADMIN);
+                    assertThat(event.affectedLessons()).isEqualTo(1);
                 });
         assertThat(affectedLessons.of(absence.id())).singleElement().satisfies(affected -> {
             assertThat(affected.date()).isEqualTo(MONDAY);

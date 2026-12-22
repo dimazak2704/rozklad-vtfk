@@ -24,6 +24,8 @@ import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.MailException;
@@ -42,11 +44,20 @@ import ua.vtc.rozklad.notification.config.StandClock;
  * that stop vacation auto-replies (RFC 3834). Failures are classified for {@link EmailRetryPolicy}: a 5xx reply
  * to {@code RCPT TO} (the recipient) is permanent; a refused login or a refused sender ({@code MAIL FROM}, e.g. a
  * relay that does not accept our {@code MAIL_FROM}) is a configuration problem and retried, so the queued letters
- * wait for the fix instead of failing; everything else is retried. The {@code MimeMessage} itself is never logged.
+ * wait for the fix instead of failing; a server that cannot be reached or lets nobody in (connecting, the greeting,
+ * STARTTLS) is a connection problem, and the letters wait for it the same way; everything else is retried, also a 421
+ * to {@code RCPT TO} or the letter itself: the server is there and puts off only this one.
+ * A session that breaks only at {@code QUIT} is a success: the server had already answered for the letter, and a
+ * retry would send it twice. The {@code MimeMessage} itself is never logged.
  */
 public class SmtpMailTransport implements MailTransport {
 
+    private static final Logger log = LoggerFactory.getLogger(SmtpMailTransport.class);
     private static final int MAX_REPLY = 300;
+    /** {@code JavaMailSenderImpl.doSend}: connecting, the greeting, STARTTLS and the login before any letter. */
+    private static final String CONNECT_FAILED = "Mail server connection failed";
+    /** {@code JavaMailSenderImpl.doSend}: every letter was accepted, only closing the session failed. */
+    private static final String CLOSE_FAILED = "Failed to close server connection after message sending";
 
     private static final String LOGO_REFERENCE = "cid:" + MailTemplates.LOGO_CID;
 
@@ -89,10 +100,17 @@ public class SmtpMailTransport implements MailTransport {
         } catch (MailParseException | MailPreparationException e) {
             throw new MailTransportException("Лист не вдалося сформувати: " + e.getMessage(), true, false, null, e);
         } catch (MailSendException e) {
+            if (acceptedBeforeClose(e)) {
+                log.warn("The SMTP server took a letter, but closing the session failed: {}", rootMessage(e));
+                return mail.messageId();
+            }
             Integer code = smtpCode(e);
             if (refusesSender(e)) {
                 throw new MailTransportException("SMTP-сервер не прийняв адресу відправника (MAIL_FROM) або не "
                         + "дозволяє надсилати з цього сервера" + reply(e), false, true, code, e);
+            }
+            if (startsWith(e, CONNECT_FAILED)) {
+                throw MailTransportException.connectionFailure("SMTP-сервер недоступний" + reply(e), code, e);
             }
             boolean recipientRefused = code != null && code >= 500 && code < 600 && refusesRecipient(e);
             throw new MailTransportException((recipientRefused ? "Сервер відхилив адресата" : "SMTP не прийняв лист")
@@ -100,6 +118,15 @@ public class SmtpMailTransport implements MailTransport {
         } catch (MailException e) {
             throw new MailTransportException("SMTP недоступний" + reply(e), false, false, smtpCode(e), e);
         }
+    }
+
+    /** No letter failed: the exception is only about closing the session after {@code sendMessage} returned. */
+    private static boolean acceptedBeforeClose(MailSendException e) {
+        return e.getFailedMessages().isEmpty() && e.getMessageExceptions().length == 0 && startsWith(e, CLOSE_FAILED);
+    }
+
+    private static boolean startsWith(MailSendException e, String text) {
+        return e.getMessage() != null && e.getMessage().startsWith(text);
     }
 
     MimeMessage build(OutgoingMail mail) throws MessagingException, UnsupportedEncodingException {

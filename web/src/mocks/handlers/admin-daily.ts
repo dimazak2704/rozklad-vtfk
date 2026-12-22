@@ -36,12 +36,12 @@ import {
 } from './admin-daily/change-commands';
 import { dashboardFor } from './admin-daily/dashboard';
 import { orderDocx, orderPdf, orderPng } from './admin-daily/documents';
-import { findTemplateLesson, templateLessons } from './admin-daily/lessons';
 import { draftFor, listOrders, orderRevisions, publishOrder, updateNotes } from './admin-daily/order-commands';
 import { nextOrderNumber } from './admin-daily/orders';
+import { findLesson, isCancelled } from './admin-daily/published-day';
 import { affectedLessons, declinedFor, isAbsent, isCovered, optionsFor, teacherDayText, teacherRelations, teacherSlots } from './admin-daily/rules';
-import { getChange, getOrder, world } from './admin-daily/state';
-import { changesOn, toChangeDto, toOrderDto } from './admin-daily/world';
+import { getChange, getOrder, toAbsenceDto, toChangeDto, world } from './admin-daily/state';
+import { changesOn, toOrderDto } from './admin-daily/world';
 
 const UK = new Intl.Collator('uk');
 const CHANGE_STATUSES = new Set(['DRAFT', 'PENDING_CONFIRMATION', 'CONFIRMED', 'DECLINED', 'CANCELLED', 'APPLIED']);
@@ -95,19 +95,19 @@ export const handlers = [
           (!to || compareIsoDates(a.dateFrom, to) <= 0),
       )
       .sort((a, b) => a.dateFrom.localeCompare(b.dateFrom) || (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
-    return HttpResponse.json(list);
+    return HttpResponse.json(list.map(toAbsenceDto));
   }),
 
   http.post(apiPath('/admin/absences'), async ({ request }) => {
     const absence = createAbsence(await readJson<Partial<AbsenceRequest>>(request), new Date());
-    return HttpResponse.json(absence, { status: 201, headers: { Location: `/api/admin/absences/${absence.id}` } });
+    return HttpResponse.json(toAbsenceDto(absence), { status: 201, headers: { Location: `/api/admin/absences/${absence.id}` } });
   }),
 
   // як core: будь-який стан, скасовану теж (діалог після 409 так дізнається, що її вже немає)
-  http.get(apiPath('/admin/absences/:id'), ({ params }) => HttpResponse.json(getAbsence(String(params.id)))),
+  http.get(apiPath('/admin/absences/:id'), ({ params }) => HttpResponse.json(toAbsenceDto(getAbsence(String(params.id))))),
 
   http.put(apiPath('/admin/absences/:id'), async ({ params, request }) =>
-    HttpResponse.json(updateAbsence(String(params.id), await readJson<Partial<AbsenceRequest>>(request))),
+    HttpResponse.json(toAbsenceDto(updateAbsence(String(params.id), await readJson<Partial<AbsenceRequest>>(request), new Date()))),
   ),
 
   http.delete(apiPath('/admin/absences/:id'), ({ params }) => {
@@ -117,21 +117,18 @@ export const handlers = [
 
   http.get(apiPath('/admin/absences/:id/affected'), ({ params }) => {
     const absence = getAbsence(String(params.id));
-    // `date` — поле, якого клієнт потребує, але core поки не надсилає (integration.md §5); мок його дає,
-    // а клієнт без нього виводить дату лише для одноденної відсутності (withLessonDates)
     const items = affectedLessons(world(), absence).map((item) => ({
       date: item.date,
       lesson: item.lesson,
       decision: item.decision ? { changeId: item.decision.id, status: item.decision.status, kind: item.decision.kind } : null,
-      // мок не моделює відсутніх замінників (core: AffectedLessons.substitutions)
-      asSubstitute: false,
+      asSubstitute: item.asSubstitute,
     }));
     return HttpResponse.json(items);
   }),
 
   // ── Варіанти для пари (рекомендатор v2) ──
   http.get(apiPath('/admin/lessons/:lessonId/options'), ({ params }) => {
-    const found = findTemplateLesson(String(params.lessonId));
+    const found = findLesson(world(), String(params.lessonId));
     if (!found) return notFound(`Заняття з id ${String(params.lessonId)} не знайдено.`);
     // як core: {lesson, options, declined, past} без дати заняття
     return HttpResponse.json({ lesson: found.lesson, ...optionsFor(world(), found.date, found.lesson) });
@@ -140,14 +137,16 @@ export const handlers = [
   // Ручне «Інший викладач…»: стан кожного активного викладача на парі; за звʼязком з парою (група, та сама
   // дисципліна, решта), далі вільні першими, далі за абеткою
   http.get(apiPath('/admin/lessons/:lessonId/teacher-availability'), ({ params, request }) => {
-    const found = findTemplateLesson(String(params.lessonId));
+    const found = findLesson(world(), String(params.lessonId));
     if (!found) return notFound(`Заняття з id ${String(params.lessonId)} не знайдено.`);
     const { date, lesson } = found;
     const q = (new URL(request.url).searchParams.get('q') ?? '').trim().toLocaleLowerCase('uk');
     const declined = new Map(declinedFor(world(), lesson.id).map((d) => [d.teacher.id, d.at]));
     const relationOf = teacherRelations(lesson);
     const RELATION_RANK = { GROUP: 0, SAME_DISCIPLINE: 1, OTHER: 2 } as const;
-    const items = TEACHERS.filter((t) => t.active && t.id !== lesson.teacher?.id)
+    // як core: власного викладача пари в списку немає, доки її не скасовано (тоді її можна йому повернути)
+    const own = isCancelled(world(), date, lesson.id) ? undefined : lesson.teacher?.id;
+    const items = TEACHERS.filter((t) => t.active && t.id !== own)
       .filter((t) => !q || [t.shortName, t.displayName, t.lastName].some((name) => name.toLocaleLowerCase('uk').includes(q)))
       .map((teacher) => {
         const ref = teacherRef(teacher);
@@ -166,10 +165,7 @@ export const handlers = [
         if (declinedAt) return of('DECLINED', formatInstantTime(declinedAt));
         const slots = teacherSlots(world(), teacher.id, date);
         const busy = slots.get(lesson.pair);
-        if (busy) {
-          const group = templateLessons(date).find((l) => l.id === busy.lessonId)?.group.code ?? busy.label;
-          return of('BUSY', `${lesson.pair} пара, ${group}`);
-        }
+        if (busy) return of('BUSY', `${lesson.pair} пара, ${busy.groupCode}`);
         // як core: інші пари вільного викладача цього дня
         return of('FREE', teacherDayText([...slots.keys()].sort((a, b) => a - b), date));
       })
@@ -191,7 +187,8 @@ export const handlers = [
     }
     const proposed = new Set<string>();
     const lessons = affectedLessons(world(), absence)
-      .filter((item) => item.date === date && !isCovered(item.decision))
+      // пару з відкритою зміною без замінника в план не беремо: іншого рішення не приймуть, доки ту не скасують
+      .filter((item) => item.date === date && !item.asSubstitute && !isCovered(item.decision))
       .map((item) => {
         const { options, declined, past } = optionsFor(world(), date, item.lesson);
         // як DayPlanner core (спрощено): той самий викладач удруге — лише якщо нікого іншого немає
@@ -291,7 +288,7 @@ export const handlers = [
       return businessRule('ORDER_ALREADY_PUBLISHED', 'Опубліковане розпорядження видаляти не можна.');
     }
     if (amendments.length > 0) {
-      return conflict(`До розпорядження №${order.number ?? '—'} є доповнення ${amendments.map((a) => `№${a.number ?? '—'}`).join(', ')}: спершу видаліть їх.`);
+      return conflict(`До розпорядження №${order.number ?? '—'} є доповнення ${amendments.map((a) => `№${a.number ?? '—'}`).join(', ')}: спершу видаліть ${amendments.length === 1 ? 'його' : 'їх'}.`);
     }
     world().orders.delete(order.id);
     return new HttpResponse(null, { status: 204 });

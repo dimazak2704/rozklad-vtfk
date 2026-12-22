@@ -129,8 +129,10 @@ teacher gets 403 on `/api/me/*`.
   the pair: a teacher who keeps his own pair — ROOM_CHANGE, the partner of MERGE_SUBGROUPS, DISCIPLINE_FINISHED
   without a substitute — is never refused because of his own grid, also at publication); pending/confirmed
   changes count as occupying their slots, and a lesson another open change takes away (its original or
-  moved/merged lesson, not a room change) no longer holds its teacher. Shift windows are not enforced (real orders put extra pairs
-  outside them): any pair 1–8, also at publication and when a later timetable republication re-checks the
+  moved/merged lesson, not a room change; for a BLOCK every lesson of its group and cohort at its pairs) no longer
+  holds its teacher. Its room is free only when nothing takes its place (`FreedLessons.withTheirRoom`: CANCEL,
+  DISCIPLINE_FINISHED without a replacement); `OptionsGatherer.roomFree` counts the same. Shift windows are not
+  enforced (real orders put extra pairs outside them): any pair 1–8, also at publication and when a later timetable republication re-checks the
   lessons kept from changes (`ShiftWindowRule` skips dated lessons, round 7). Decisions about one group-day
   are serialized by `lockGroupDay`.
 * **Substitute's room** (round 7, DOMAIN §5/§7) — REPLACE_DISCIPLINE without `newRoomId`: `ChangeCommands.create`
@@ -142,8 +144,8 @@ teacher gets 403 on `/api/me/*`.
   no warning field on `ChangeDto`, `new.room` shows the result. Online lessons keep their room. A given `newRoomId`
   wins. The recommender's `suggestedRoom` takes the room from the same `TeacherRooms.forGroup` (one statement for
   the whole pool) and counts its occupancy the way `roomConflicts` does (every lesson in the room that is not
-  online plus every open change moving a pair into it, against `maxParallel`), so the room offered in the
-  options is the room `POST /changes` would choose, also for a shared room such as the sports hall. Test:
+  online or taken off without a replacement plus every open change moving a pair into it, against `maxParallel`), so
+  the room offered in the options is the room `POST /changes` would choose, also for a shared room such as the sports hall. Test:
   `SubstituteRoomIT`.
 * **Approval** (`ChangeWorkflow.open`, DOMAIN §7) — `substitution.approvalMode` decides for a change that
   assigns a teacher: NOTIFY (default) DRAFT → CONFIRMED, no deadline, `substitution.status-changed` plus
@@ -165,7 +167,7 @@ teacher gets 403 on `/api/me/*`.
   sees the published state. CONFIRM request: only while PENDING (409). NOTIFY change: «Добре» on CONFIRMED or
   APPLIED → `teacher_answer = CONFIRM`, history entry with the same status on both sides, event
   `substitution.teacher-replied`; «Не можу» on CONFIRMED → DECLINED; «Не можу» on APPLIED → objection
-  (`teacher_answer = DECLINE`, history APPLIED → APPLIED «… потрібне доповнення», `teacher-replied`), the order is
+  (`teacher_answer = DECLINE`, history APPLIED → APPLIED «… потрібне виправлення», `teacher-replied`), the order is
   never undone; the same answer again → 200 without a new entry or event; another answer after a decline or an
   objection, or on a cancelled change → 409. Actor in the history: the username, or «Кренцін М.Д. (Telegram)».
   `NotifyApprovalIT` covers every path, the race of «Не можу» with the publication and parallel answers with a
@@ -196,18 +198,36 @@ teacher gets 403 on `/api/me/*`.
   `DELETE /api/admin/absences/{id}`, WEB from `DELETE /api/me/absences/{id}`; cancelling an already cancelled
   absence again is silent), and notification tells dispatchers only about the teacher's own cancel. Changes in
   status DRAFT, PENDING_CONFIRMATION, CONFIRMED or DECLINED made for the absence are cancelled; APPLIED ones (in a
-  published order) stay; SSE `absence.created` / `absence.updated` carry `AbsenceDto.Summary` (no reason/comment).
+  published order) stay, and `AbsenceDto.hasPublishedChanges` says so (one query per list,
+  `ChangeRepository.findAbsenceIdsWithApplied`); SSE `absence.created` / `absence.updated` carry
+  `AbsenceDto.Summary` (no reason/comment).
+  A change with an original lesson is attached only to an absence of the lesson's teacher that covers its date and pair
+  (422 `ABSENCE_MISMATCH`); a lesson without a teacher takes none.
+* **Lock order** — teacher of the absence (`AbsenceRepository.lockTeacher`, report and edit) → rows of the absences →
+  dates of the changes in ascending order (`ChangeRepository.lockDecisionsOf`) → lessons of the group-day
+  (`lockGroupDay`) → changes. A decision made while its absence is cancelled or shortened: `create` / `createAll` lock
+  the absences they answer first (`lockForDecisions`, `FOR SHARE`, by id), `AbsenceService.cancel` / `cancelOwn` /
+  `update` read theirs with `lockById` before they look for its changes. So the cancellation waits for a decision being
+  made and cancels it too, or the decision waits and gets the usual 422 `ABSENCE_CANCELLED` (`ABSENCE_MISMATCH` for a
+  pair the absence lost). The other order (date, then absence) deadlocks. Test: `AbsenceDecisionRaceIT`.
 * **Decision of a lesson** (`LessonDecisions`: affected lessons, dashboard, day plan) — a live change (open or
   applied) wins over declined ones whatever their age, so a declined change asked again is the decision even
   when a newer change of the lesson was declined meanwhile; only a lesson whose changes are all declined needs a
   decision (the newest decline is shown). The dashboard's decline alert disappears for the same reason.
+  A live change is also the decision of its second lesson (`swapLessonId`: SWAP, MERGE_SUBGROUPS, join); a declined one
+  is not. An open BLOCK decides the lessons it covers, a published one only those it took off. An open change that keeps
+  the absent teacher in his lesson (ROOM_CHANGE, or another discipline he teaches himself) leaves it uncovered
+  (`LessonDecisions.leavesUncovered`: `uncoveredLessons`, and `undecidedLessons` unless it is pending); it is cancelled
+  before a cover is created (the 409 says so). `ChangeDto.assignedTeacherAbsent` marks open changes whose assigned
+  teacher is absent. Test: `LessonDecisionsIT`.
 
 ## 4. Ranking (`OptionsGatherer` → `OptionRanker`, pure; DOMAIN §7)
 
 * **Gathering** (`OptionsGatherer.forDay(date, lessons)`, the per-lesson endpoint is a day with one lesson): one
   query each for the day's lessons, open changes, absences, the weekday's preferences, declines
   (`OptionsDeclines`), the six-week cover ledger (+ one lineage lookup, `ChangeLineage` shared with the teacher
-  statistics), weekly hours of the pool's teachers and the usual rooms; per group the load items and
+  statistics; it also reads the lessons created beside a block of the same group and day, to see what the block
+  took), weekly hours of the pool's teachers and the usual rooms; per group the load items and
   `AccountingQueries.progressOfGroup`; catalog names in three batch reads. Budget asserted in `OptionsGatheringIT`:
   ≤ 30 statements per lesson (28 measured, v1 had 49 in the same scenario), a day plan ≤ 15 + 8 per group.
 * **Pool**: other disciplines of the group for the lesson's cohort, each by its own teacher (REPLACE_DISCIPLINE);
@@ -235,7 +255,8 @@ teacher gets 403 on `/api/me/*`.
   replacement), SWAP = replacement in the free slot + «Пари не буде» in the pair the lesson leaves,
   MERGE_SUBGROUPS (left: the absent teacher's subgroup «(п.)», right: the teacher who takes both, his room),
   ROOM_CHANGE in «ЗАМІНА АУДИТОРІЙ». Subgroups of one slot merge («Харченко О./Михальчук»,
-  «304/309»), a single subgroup is marked «Крисак Л. (п.)». Order: course, group code (Ukrainian
+  «304/309»), a single subgroup is marked «Крисак Л. (п.)»; one merged row takes one change of each subgroup, in creation
+  order, a later change of the same subgroup prints its own row. Order: course, group code (Ukrainian
   collation), pair. Texts: discipline short name, teacher display name, room name; reasons «Відп.»,
   «Зв.зам.», «Вичит.», «Відр.», OTHER = free text; BLOCK/ADDITIONAL/ROOM_CHANGE have none.
 * **Header**: `title` «РОЗПОРЯДЖЕННЯ» (draft) → «РОЗПОРЯДЖЕННЯ №35»; a correction keeps «РОЗПОРЯДЖЕННЯ №35»;
@@ -268,7 +289,20 @@ teacher gets 403 on `/api/me/*`.
   `OrderPublicationIT.publicationReadsWithABoundedNumberOfStatements`, order №35 ≤ 100 statements (89 measured,
   130–160 before).
 * **Public changes**: rows of the published documents of the date (main first), grouped by group. Visitors see
-  the public history window and the future (`settings.PublicHistory`, owner decision 14.11.2026).
+  the public history window and the future (`settings.PublicHistory`, owner decision 14.11.2026). A pair corrected
+  several times is one row, its last state against the timetable (`CorrectedPairs`, the same story as
+  `LessonViewAssembler` tells in the schedule): steps are followed through the single lesson each change created, a
+  SWAP as a step of both its pairs. Merge, join, split, block and rows of both subgroups are not followed (CONTRACTS §1).
+  Every row leaves the pairs a later block took over to the block's row (`CorrectedPairs.LaterBlocks`): the lesson the
+  change created is cancelled, no other change of the list decided about it and a block covers it.
+  Whether a cancelled pair came back is read from the lessons that take place that day (one more query, only for a
+  corrected order), never guessed from the printed rows: `CorrectedPairsChainsTest` goes through every chain of up to
+  four decisions about one pair.
+  «Вичит.» never takes over a created lesson (`FinishedDisciplineLessons` skips them), so it needs no such rule.
+* **What followed an applied change** (`ChangeViews.followers`) — `ChangeDto.supersededBy` and `currentRoom` are read
+  from the chain of lessons and changes in batches. A block names no original lesson: its link is in
+  `change_replaced_lesson` (`ReplacedLessons.takenBy`), asked once per list and only for cancelled lessons nobody else
+  decided about. Test: `OrderPublicationIT`.
 
 ## 6. Accounting (DOMAIN §9)
 
@@ -284,7 +318,10 @@ reported. Suggestions: FINISHED/WILL_OVERRUN → DISCIPLINE_FINISHED for the fut
 finish lesson (ids listed); WILL_UNDERRUN → ADDITIONAL with the number of pairs. Teacher statistics
 (confirmed and applied changes of the month): substitutions = taking a colleague's pair (REPLACE_*,
 finished with replacement), hours = pairs × hours per pair; missed = own pairs taken over, moved away
-(SWAP) or cancelled. Only teachers with activity are listed.
+(SWAP) or cancelled. A substitution a later decision undid does not count: its pair was cancelled, given to someone else
+or taken over by a block (the block's lessons in `ReplacedLessons`). An own pair stays an own pair after a new room or
+a swap: a block that takes it is a missed pair; an extra pair or a substitute's pair, also a moved one, is not. Only
+teachers with activity are listed.
 
 `GET /api/admin/accounting/theory` (`AccountingTheory`): for every group with load in the semester (or `groupId`), by
 course and code, `{group, semesterWeeks, theoryWeeks, numeratorWeeks, denominatorWeeks, studyDays, graphTheoryWeeks?,
@@ -347,7 +384,7 @@ Manual run: own database on the shared PostgreSQL, port 38081.
   groups of the stream are exempt from the teacher check only through their original lesson.
 * Recommender v2: the fairness factors (cover burden) have no real history yet; on order №35 v2 reaches RD
   hit@3 5/9 and hit@1 2/9 (v1: 2/9 and 1/9), see CHANGELOG round 7. Weights are frozen until ≥ 30 new decisions.
-* «Вичит.» cannot be undone: APPLIED is final and an amendment only adds rows, so the cancelled later lessons are
+* «Вичит.» cannot be undone: APPLIED is final, so the cancelled later lessons are
   not restored by deleting the row; a pair comes back as an ADDITIONAL change. A republished timetable keeps the
   cancelled lessons (they hold their slots like every lesson an applied change cancelled, DOMAIN §6), so a new
   version that puts another lesson into such a slot leaves it uncreated, and the finished discipline in a slot

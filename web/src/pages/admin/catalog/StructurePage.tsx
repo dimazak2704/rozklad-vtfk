@@ -21,6 +21,7 @@ import {
   PageHeader,
   Panel,
   RowActions,
+  RowOpen,
   SegmentedControl,
   Select,
   type DataTableColumn,
@@ -162,7 +163,8 @@ export default function StructurePage() {
   );
 
   const departmentColumns: Array<DataTableColumn<CatalogDepartment>> = [
-    { id: 'name', header: 'Відділення', rowHeader: true, sortValue: (d) => d.name, cell: (d) => d.name },
+    // назва в кожному розділі — основна дія рядка: Tab доходить до неї, Enter відкриває форму (клік по рядку — теж)
+    { id: 'name', header: 'Відділення', rowHeader: true, sortValue: (d) => d.name, cell: (d) => <RowOpen>{d.name}</RowOpen> },
     { id: 'shortName', header: 'Коротка назва', hideBelow: 'sm', cell: (d) => d.shortName ?? <EmptyValue /> },
     {
       id: 'specialties',
@@ -179,7 +181,7 @@ export default function StructurePage() {
   ];
 
   const specialtyColumns: Array<DataTableColumn<CatalogSpecialty>> = [
-    { id: 'letters', header: 'Літери', rowHeader: true, width: '7rem', sortValue: (s) => s.letters, cell: (s) => <span className="figures font-semibold">{s.letters}</span> },
+    { id: 'letters', header: 'Літери', rowHeader: true, width: '7rem', sortValue: (s) => s.letters, cell: (s) => <RowOpen className="figures font-semibold">{s.letters}</RowOpen> },
     { id: 'name', header: 'Назва', sortValue: (s) => s.name, cell: (s) => (s.name === s.letters ? <span className="text-secondary">Повна назва невідома</span> : s.name) },
     { id: 'code', header: 'Код', width: '6rem', hideBelow: 'sm', sortValue: (s) => s.code, cell: (s) => s.code ?? <EmptyValue /> },
     { id: 'department', header: 'Відділення', hideBelow: 'md', sortValue: (s) => s.department?.label, cell: (s) => s.department?.label ?? <EmptyValue /> },
@@ -194,7 +196,7 @@ export default function StructurePage() {
   ];
 
   const commissionColumns: Array<DataTableColumn<CatalogCycleCommission>> = [
-    { id: 'name', header: 'Циклова комісія', rowHeader: true, sortValue: (c) => c.name, cell: (c) => c.name },
+    { id: 'name', header: 'Циклова комісія', rowHeader: true, sortValue: (c) => c.name, cell: (c) => <RowOpen>{c.name}</RowOpen> },
     {
       id: 'teachers',
       header: 'Викладачів',
@@ -206,7 +208,7 @@ export default function StructurePage() {
   ];
 
   const buildingColumns: Array<DataTableColumn<CatalogBuilding>> = [
-    { id: 'name', header: 'Корпус', rowHeader: true, sortValue: (b) => b.name, cell: (b) => b.name },
+    { id: 'name', header: 'Корпус', rowHeader: true, sortValue: (b) => b.name, cell: (b) => <RowOpen>{b.name}</RowOpen> },
     {
       id: 'rooms',
       header: 'Аудиторій',

@@ -73,7 +73,8 @@ public class DatedSlotChecker {
 
     /**
      * Conflicts of the lessons the given effects create, with the lessons they cancel counted as
-     * free (one change when it is created, all changes of an order on publication).
+     * free (one change when it is created, all changes of an order on publication: then every message names the
+     * order row it is about, {@link OrderRowLabel}).
      */
     public List<ConflictDto> check(List<ChangeEffect> effects, UUID ownChangeId, boolean includeOpenChanges) {
         List<PlannedLesson> planned = effects.stream().flatMap(effect -> effect.created().stream()).toList();
@@ -89,18 +90,33 @@ public class DatedSlotChecker {
             for (PlannedLesson lesson : effect.created()) {
                 List<Lesson> atSlot = context.lessonsAt(lesson.date(), lesson.pair());
                 List<Change> openAtSlot = context.openChangesAt(lesson.date(), lesson.pair());
-                teacherConflicts(lesson, atSlot, openAtSlot, accepted, context, conflicts);
-                groupConflicts(lesson, atSlot, openAtSlot, accepted, context, conflicts);
-                roomConflicts(lesson, atSlot, openAtSlot, accepted, context, conflicts);
-                capacityConflict(lesson, context, conflicts);
-                roomTypeConflict(lesson, context, conflicts);
+                List<ConflictDto> found = new ArrayList<>();
+                teacherConflicts(lesson, atSlot, openAtSlot, accepted, context, found);
+                groupConflicts(lesson, atSlot, openAtSlot, accepted, context, found);
+                roomConflicts(lesson, atSlot, openAtSlot, accepted, context, found);
+                capacityConflict(lesson, context, found);
+                roomTypeConflict(lesson, context, found);
                 if (!keepsOwnPair(lesson, effect)) {
-                    unavailableConflict(lesson, context, conflicts);
+                    unavailableConflict(lesson, context, found);
                 }
+                found.forEach(conflict -> conflicts.add(includeOpenChanges ? conflict
+                        : ofOrderRow(conflict, lesson, context)));
                 accepted.add(lesson);
             }
         }
         return conflicts.stream().distinct().toList();
+    }
+
+    /** The same conflict with the order row in front; a message that starts with the teacher names him once. */
+    private static ConflictDto ofOrderRow(ConflictDto conflict, PlannedLesson lesson, Context context) {
+        boolean namesTeacher = conflict.kind() == ConflictKind.TEACHER || conflict.kind() == ConflictKind.UNAVAILABLE;
+        String teacher = namesTeacher || lesson.teacherId() == null ? null : context.teacherName(lesson.teacherId());
+        String message = namesTeacher ? conflict.message()
+                : conflict.message().substring(0, 1).toLowerCase(UkrainianText.LOCALE) + conflict.message().substring(1);
+        return new ConflictDto(conflict.kind(), conflict.severity(), "%s — %s.".formatted(
+                OrderRowLabel.of(context.groupCode(lesson.groupId()) + cohortSuffix(lesson.subgroup()), lesson.pair(),
+                        lesson.date(), teacher), message),
+                conflict.lessonIds(), conflict.date(), conflict.weekday(), conflict.pair(), conflict.owner());
     }
 
     /** The teacher taught a lesson this change replaces in the same slot: his own pair, not a cover. */
@@ -184,7 +200,7 @@ public class DatedSlotChecker {
         }
         Room room = context.room(lesson.roomId());
         List<Lesson> occupants = atSlot.stream()
-                .filter(other -> !other.isOnline())
+                .filter(other -> !other.isOnline() && !context.roomFreed(other))
                 .filter(other -> lesson.roomId().equals(other.getRoomId()) && !sameStream(lesson, other))
                 .toList();
         // зміна, що переносить пару в цю аудиторію, займає її ще до публікації (поділена на підгрупи —
@@ -220,7 +236,7 @@ public class DatedSlotChecker {
      * Rooms an open change moves its lessons into: the new room, and for a split into subgroups the room of
      * subgroup 2; the lesson's own room is already held by the lesson itself.
      */
-    private static Stream<UUID> promisedRooms(Change change) {
+    public static Stream<UUID> promisedRooms(Change change) {
         return Stream.of(change.getNewRoomId(), change.getSecondRoomId())
                 .filter(Objects::nonNull)
                 .filter(room -> !room.equals(change.getOrigRoomId()));
@@ -316,6 +332,7 @@ public class DatedSlotChecker {
         private final Map<LocalDate, List<Change>> openChangesByDate = new HashMap<>();
         private final Map<UUID, Lesson> originalsOfOpenChanges = new HashMap<>();
         private final Set<UUID> freedByOpenChanges = new HashSet<>();
+        private final Set<UUID> withRoomFreedByOpenChanges = new HashSet<>();
         private final Map<UUID, Teacher> teachers = new HashMap<>();
         private final Map<UUID, StudentGroup> groups = new HashMap<>();
         private final Map<UUID, Room> rooms = new HashMap<>();
@@ -347,13 +364,11 @@ public class DatedSlotChecker {
                     .toList()
                     : List.of();
             openChangesByDate.put(date, open);
-            // заняття, яке інше відкрите рішення забирає (скасування, заміна, перестановка), не тримає
-            // свого викладача: він вільний для нового рішення; група й аудиторія лишаються зайняті
-            open.stream()
-                    .filter(change -> change.getKind() != ChangeKind.ROOM_CHANGE)
-                    .flatMap(change -> Stream.of(change.getOriginalLessonId(), change.getSwapLessonId()))
-                    .filter(Objects::nonNull)
-                    .forEach(freedByOpenChanges::add);
+            // заняття, яке інше відкрите рішення забирає (скасування, заміна, перестановка, блок), не тримає
+            // свого викладача: він вільний для нового рішення; група лишається зайнята, аудиторія теж, якщо пару не
+            // просто знято
+            freedByOpenChanges.addAll(FreedLessons.of(open, day));
+            withRoomFreedByOpenChanges.addAll(FreedLessons.withTheirRoom(open));
             lessons.findAllById(open.stream().map(Change::getOriginalLessonId).filter(Objects::nonNull).toList())
                     .forEach(lesson -> originalsOfOpenChanges.put(lesson.getId(), lesson));
             rememberCatalog(day.stream().map(Lesson::getTeacherId), day.stream().map(Lesson::getGroupId),
@@ -406,6 +421,11 @@ public class DatedSlotChecker {
         /** The lesson's teacher is released by another open change (only when open changes count). */
         boolean teacherFreed(Lesson lesson) {
             return freedByOpenChanges.contains(lesson.getId());
+        }
+
+        /** Another open change takes the lesson off and puts nothing in its place (only when open changes count). */
+        boolean roomFreed(Lesson lesson) {
+            return withRoomFreedByOpenChanges.contains(lesson.getId());
         }
 
         List<Change> openChangesAt(LocalDate date, int pair) {

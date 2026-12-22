@@ -113,7 +113,10 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
   only: what a DISPATCHER may do (the office's work, a read-only system area) is enforced by the resource servers.
 - **Revocation is sticky:** a revoked account comes back only through «Повернути доступ»
   (`POST …/enable` with `clearRevocation=true`); invites and password links never enable it. Revoke deletes
-  the account's sessions and authorizations; so does a new password (`PUT …/password`, the bootstrap repair).
+  the account's sessions and authorizations; so do a new password (`PUT …/password`, the bootstrap repair, a changed
+  `DEMO_TEACHER_PASSWORD`) and a removed Google binding (`DELETE …/federated/google`). A changed e-mail does not.
+  The unbind keeps the password, also one that the bound person set with `initial-password`, and the address. When
+  access went to a wrong address, revoke it, or correct the address and replace the password with a password link.
 - **Usable admin:** an enabled ADMIN with a password or a Google binding. A change that would leave no usable
   admin is refused (`last-admin`). A DISPATCHER never counts: turning the last admin into `[DISPATCHER]` is refused.
 - **Internal API** (`/auth/internal/accounts`, only a token with `sub=rozklad-core` and scope
@@ -125,8 +128,13 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
 - **Own password** (`selfservice`, CONTRACTS §0.1): `GET/POST /auth/api/account/password`, filter chain 2 beside the
   internal API (stateless bearer of this service, only people with `ADMIN`/`DISPATCHER`/`TEACHER`, no CSRF; CORS with credentials
   for `AUTH_CORS_ORIGINS` only). The SPA calls it from «Змінити пароль» in the account menu. The current password is
-  checked like a sign-in: recorded in `login_attempt` as `PASSWORD_CHANGE` under the account's identifier and network,
-  counted in the per-identifier lockout and the global gate (not the network throttle). The new one passes
+  checked like a sign-in: recorded in `login_attempt` as `PASSWORD_CHANGE` under the account's identifier and network, so
+  the sign-in page counts it too. Wrong current passwords (`PASSWORD_CHANGE`, `PASSWORD_SET`) are counted per account
+  over all networks and lock the change like a sign-in key does (5 failures on the server, then 1 to 15 min). A request
+  without the account's own sign-in session (a token alone, e.g. a stolen one) also meets the lockout of the sign-in page
+  for its network and the same global gate (one `login_gate` row per account for both doors). In the browser that is
+  signed in as the account only those own checks count, so failures of other people on the college NAT do not block the
+  change. The network throttle is never applied. The new password passes
   `PasswordPolicy` and must differ from the current one. Afterwards the account's other sessions end; the session of
   the request (its cookie comes along) stays (the chain turns session-fixation rotation off: a bearer request never
   authenticates the sign-in session, and a rotated id would not match the stored one, so this session would end too), and OAuth2 authorizations are kept (no refresh tokens; logout keeps
@@ -150,7 +158,7 @@ re-encodes a stored hash, and the synchroniser rewrites older cost-12 rows at th
 | What | When | Accounts |
 |---|---|---|
 | `DemoSeed` | development only (`AUTH_DEMO_SEED=true`, http issuer) | `admin`, `krentsin`, `nepyivoda` with the fixed ids `a0000000-0000-4000-8000-000000000001/2/3` and the passwords of `infra/dev/demo-users.env`; existing rows are not touched |
-| `ServerDemoAccounts` | https issuer, every start | `krentsin`, `nepyivoda` (TEACHER, `demo=true`) with `DEMO_TEACHER_PASSWORD`; empty password = they are disabled with `DEMO_OFF` and signed out; a revoked or non-demo account is left alone |
+| `ServerDemoAccounts` | https issuer, every start | `krentsin`, `nepyivoda` (TEACHER, `demo=true`) with `DEMO_TEACHER_PASSWORD`; a changed value ends their sessions; empty password = they are disabled with `DEMO_OFF` and signed out; a revoked or non-demo account is left alone |
 | `BootstrapAdmin` | every start, only while no usable admin exists | `AUTH_BOOTSTRAP_ADMIN_USERNAME`/`_EMAIL` + `AUTH_BOOTSTRAP_ADMIN_PASSWORD`: creates the admin or repairs the matching account; `AUTH_BOOTSTRAP_FORCE=true` repairs it even when other admins exist |
 
 The readiness group includes `adminCredential`: `auth` is not ready until a usable admin exists.

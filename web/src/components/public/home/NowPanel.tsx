@@ -37,12 +37,7 @@ function firstLesson(day: DayDto | undefined): LessonView | undefined {
   return day?.lessons.filter((l) => l.kind !== 'CANCELLED').sort((a, b) => a.pair - b.pair)[0];
 }
 
-/**
- * Силует героя тієї ж висоти, що й готовий герой посеред пари (рядок дати 28 px, відлік з реченням 96 px,
- * доріжка 56 px; на телефоні — відлік у два рядки й смуга пари): пошук і списки під ним не стрибають,
- * коли приходять дані. Із запамʼятованою групою на телефоні під відліком є ще її блок — тримаємо і його місце
- * (на десктопі він стоїть праворуч від відліку й висоти не додає).
- */
+/** Reserve the same space as a live lesson, including the saved group's details. */
 function HeroSkeleton({ dateLine, withFocus, className }: { dateLine?: ReactNode; withFocus?: boolean; className?: string }) {
   return (
     <section
@@ -50,31 +45,28 @@ function HeroSkeleton({ dateLine, withFocus, className }: { dateLine?: ReactNode
       aria-busy="true"
       className={cn('flex flex-col gap-5 rounded-[20px] bg-today-wash p-5 md:gap-7 md:rounded-hero md:px-10 md:py-8', className)}
     >
-      <div className="flex flex-col gap-2">
+      <div className="day-summary flex flex-col gap-2">
         {dateLine ? (
-          <p className="flex h-7 items-center text-body text-secondary">{dateLine}</p>
+          <p className="text-body text-secondary">{dateLine}</p>
         ) : (
-          <span className="flex h-7 items-center">
+          <span className="flex h-7 items-center pointer-coarse:h-11">
             <Skeleton className="h-5 w-56" />
           </span>
         )}
-        <span className="flex h-[6.375rem] flex-col justify-end gap-3 md:h-24 md:justify-center">
-          <Skeleton className="h-12 w-72 max-w-full md:h-16" />
-          <Skeleton className="hidden h-5 w-80 max-w-full md:block" />
-        </span>
-        {withFocus ? (
-          <span className="mt-2 md:hidden">
-            <FocusSkeleton />
-          </span>
-        ) : null}
+        <div className="day-info flex flex-col">
+          <div className="flex w-full flex-col gap-2">
+            <Skeleton className="day-title h-[1.1em] w-72 max-w-full" />
+            <Skeleton className="hidden h-5 w-80 max-w-full md:block" />
+          </div>
+          {withFocus ? <FocusSkeleton /> : null}
+        </div>
       </div>
-      <span className="hidden h-14 items-center md:flex">
-        <Skeleton className="h-2 w-full" />
-      </span>
-      <span className="flex h-16 flex-col justify-center gap-3 md:hidden">
-        <Skeleton className="h-2 w-full" />
-        <Skeleton className="h-4 w-2/3" />
-      </span>
+      <div className="day-timeline">
+        <div className="flex h-16 flex-col justify-center gap-3 md:h-[4.5rem]">
+          <Skeleton className="h-2 w-full" />
+          <Skeleton className="h-4 w-2/3" />
+        </div>
+      </div>
     </section>
   );
 }
@@ -85,7 +77,7 @@ function GroupLink({ group }: { group: ScheduleTarget }) {
     <GroupHint code={group.label}>
       <Link
         to={group.url}
-        className="rounded-tag font-[650] text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        className="press-text rounded-tag font-[650] text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       >
         <span className="u-line">{group.label}</span>
       </Link>
@@ -198,40 +190,29 @@ export function NowPanel({ className }: { className?: string }) {
   const data = meta.data;
   const semester = data.semester;
   const dateLine = (
-    <span className="inline-flex flex-wrap items-center gap-x-2">
+    <span className="inline-flex flex-wrap items-center gap-x-2 max-[365px]:gap-x-1.5">
       <span>{formatWeekdayDate(data.today)}</span>
-      {data.studyDay && data.parity ? (
-        <>
-          <span aria-hidden="true">·</span>
-          <ParityBadge parity={data.parity} size="sm" />
-        </>
-      ) : null}
+      {data.studyDay && data.parity ? <ParityBadge parity={data.parity} size="sm" className="ms-0.5" /> : null}
     </span>
   );
 
   // core: семестру немає або сьогодні між семестрами — тоді немає ні парності, ні номера тижня
-  if (!semester || compareIsoDates(data.today, semester.endsOn) > 0) {
+  const upcoming = semester && compareIsoDates(data.today, semester.startsOn) < 0;
+  if (!semester || upcoming || compareIsoDates(data.today, semester.endsOn) > 0) {
+    const caption = !semester
+      ? 'Навчального семестру зараз немає — пар не заплановано.'
+      : upcoming
+        ? `${capitalize(semester.name)} починається ${formatLongDate(semester.startsOn)}.`
+        : `${capitalize(semester.name)} завершився ${formatLongDate(semester.endsOn)}.`;
     return (
       <section aria-label="Стан навчального дня" className={cn(HERO, className)}>
-        <p className="text-body text-secondary">{formatWeekdayDate(data.today)}</p>
-        <p className={DISPLAY}>Пар немає</p>
-        <p className="text-body text-secondary">
-          {semester
-            ? `${capitalize(semester.name)} завершився ${formatLongDate(semester.endsOn)}.`
-            : 'Навчального семестру зараз немає — пар не заплановано.'}
-        </p>
-      </section>
-    );
-  }
-
-  if (compareIsoDates(data.today, semester.startsOn) < 0) {
-    return (
-      <section aria-label="Стан навчального дня" className={cn(HERO, className)}>
-        <p className="text-body text-secondary">{formatWeekdayDate(data.today)}</p>
-        <p className={DISPLAY}>Заняття ще не почалися</p>
-        <p className="text-body text-secondary">
-          {capitalize(semester.name)} починається {formatLongDate(semester.startsOn)}.
-        </p>
+        <div className="day-summary flex flex-col gap-2">
+          <p className="text-body text-secondary">{formatWeekdayDate(data.today)}</p>
+          <div className="flex flex-col gap-1">
+            <p className={cn('day-title text-balance', DISPLAY)}>{upcoming ? 'Заняття ще не почалися' : 'Пар немає'}</p>
+            <p className="text-body text-secondary">{caption}</p>
+          </div>
+        </div>
       </section>
     );
   }
@@ -240,8 +221,8 @@ export function NowPanel({ className }: { className?: string }) {
     return <HeroSkeleton dateLine={dateLine} withFocus={Boolean(group)} className={className} />;
   }
 
-  if (studyToday && bells.isError && covered) return null;
-  if (studyToday && bells.isError) {
+  if (studyToday && bells.isLoadingError && covered) return null;
+  if (studyToday && bells.isLoadingError) {
     return (
       <section aria-label="Стан навчального дня" className={cn(HERO, className)}>
         <p className="text-body text-secondary">{dateLine}</p>
@@ -280,7 +261,8 @@ export function NowPanel({ className }: { className?: string }) {
     const when = relativeDayLabel(nextDay, data.today) ?? capitalize(formatWeekdayDateAfterNa(nextDay).split(',')[0] ?? '');
     const first = firstLesson(groupNextDay);
     if (group && first?.startsAt) {
-      afterDay = `${when === 'Завтра' ? 'Завтра' : `У ${when.toLocaleLowerCase('uk')}`} у ${group.label} перша о ${first.startsAt} — ${lessonLine(first)}.`;
+      // рядок уже може закінчуватися крапкою («…, Бурбела О. С.»): другої не ставимо
+      afterDay = `${when === 'Завтра' ? 'Завтра' : `У ${when.toLocaleLowerCase('uk')}`} у ${group.label} перша о ${first.startsAt} — ${lessonLine(first).replace(/\.$/, '')}.`;
     } else {
       afterDay = `Наступний навчальний день — ${formatWeekdayDate(nextDay).toLocaleLowerCase('uk')}.`;
     }

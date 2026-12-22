@@ -66,7 +66,8 @@ class TemplateLessonControllerTest {
     @Test
     void createdLessonComesWithLocationAndConflictsOfTheSlot() throws Exception {
         ConflictDto window = new ConflictDto(ConflictKind.WINDOW, ConflictDto.Severity.SOFT,
-                "Вікно у групи 4КІ1 між 1 і 3 парою (понеділок)", List.of(LESSON), null, 1, 2);
+                "Вікно у групи 4КІ1 між 1 і 3 парою (понеділок)", List.of(LESSON), null, 1, 2,
+                new ConflictDto.Owner(ConflictDto.Owner.Type.GROUP, GROUP, "4КІ1"));
         given(lessons.create(eq(VERSION), any(TemplateLessonCommand.class)))
                 .willReturn(new TemplateLessonMutationResponse(DTO, List.of(window)));
 
@@ -84,7 +85,9 @@ class TemplateLessonControllerTest {
                 .andExpect(jsonPath("$.conflicts[0].kind").value("WINDOW"))
                 .andExpect(jsonPath("$.conflicts[0].severity").value("SOFT"))
                 .andExpect(jsonPath("$.conflicts[0].weekday").value(1))
-                .andExpect(jsonPath("$.conflicts[0].date").doesNotExist());
+                .andExpect(jsonPath("$.conflicts[0].date").doesNotExist())
+                .andExpect(jsonPath("$.conflicts[0].owner.type").value("GROUP"))
+                .andExpect(jsonPath("$.conflicts[0].owner.label").value("4КІ1"));
         verify(lessons).create(VERSION, new TemplateLessonCommand(1, 2, Parity.BOTH, GROUP, 0, DISCIPLINE, null, null,
                 LessonKind.LAB, null, false, false, null));
     }

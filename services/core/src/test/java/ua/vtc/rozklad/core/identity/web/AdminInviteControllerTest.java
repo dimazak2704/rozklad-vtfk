@@ -23,6 +23,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import ua.vtc.rozklad.core.catalog.TeacherRef;
+import ua.vtc.rozklad.core.identity.internal.ActingAdmin;
 import ua.vtc.rozklad.core.identity.internal.IdentityProblems;
 import ua.vtc.rozklad.core.identity.internal.InviteDtos.InviteCreatedDto;
 import ua.vtc.rozklad.core.identity.internal.InviteService;
@@ -50,6 +51,9 @@ class AdminInviteControllerTest {
 
     @MockitoBean
     private InviteService invites;
+
+    @MockitoBean
+    private ActingAdmin actingAdmin;
 
     @Test
     void anInviteWithAnEmailPassesTheAddressOn() throws Exception {

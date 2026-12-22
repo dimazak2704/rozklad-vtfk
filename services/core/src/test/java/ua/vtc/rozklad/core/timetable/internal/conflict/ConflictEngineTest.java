@@ -317,6 +317,18 @@ class ConflictEngineTest {
                             .isEqualTo("Вікно у викладача Кренцін М.Д. між 1 і 4 парою (понеділок)"));
         }
 
+        /** Both lessons around the gap are one group's and one teacher's: only the owner tells the two warnings apart. */
+        @Test
+        void aWindowSaysWhoseItIs() {
+            ConflictReport report = check(at(1, 1).teacher(T_KRENTSIN).build(),
+                    at(1, 3).discipline(D_KM).teacher(T_KRENTSIN).build());
+
+            assertThat(ofKind(report.soft(), ConflictKind.WINDOW)).extracting(ConflictDto::owner)
+                    .containsExactlyInAnyOrder(
+                            new ConflictDto.Owner(ConflictDto.Owner.Type.GROUP, G_4KI1, "4КІ1"),
+                            new ConflictDto.Owner(ConflictDto.Owner.Type.TEACHER, T_KRENTSIN, "Кренцін М.Д."));
+        }
+
         @Test
         void extraNumeratorPairMakesABrokenDay() {
             SlotLesson half = at(3, 3).parity(Parity.NUMERATOR).discipline(D_KM).build();
@@ -327,6 +339,7 @@ class ConflictEngineTest {
                         "Рваний день у групи 4КІ1 (середа): чисельник — 3 пари з 1-ї, знаменник — 2 пари з 1-ї");
                 assertThat(conflict.lessonIds()).containsExactly(half.id());
                 assertThat(conflict.pair()).isEqualTo(3);
+                assertThat(conflict.owner().label()).isEqualTo("4КІ1");
             });
         }
 

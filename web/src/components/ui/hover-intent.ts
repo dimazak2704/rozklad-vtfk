@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
 /**
  * Скільки після закриття картки наступна відкривається одразу (огляд сітки мишею: клітинка за клітинкою).
@@ -19,6 +19,11 @@ export interface Point {
 
 /** Відкриті зараз картки: на сторінці одна картка за раз, нова закриває попередню. */
 const openCards = new Map<symbol, () => void>();
+/**
+ * Картка, яку відкрили кліком, тапом чи Enter: вона не зникає, коли курсор пішов, а сусідній тригер забирає її, лише
+ * якщо курсор на ньому постояв повну затримку, а не перетнув його дорогою.
+ */
+let pinned: symbol | null = null;
 let lastClosedAt = Number.NEGATIVE_INFINITY;
 
 /**
@@ -145,12 +150,13 @@ function endZone() {
 
 /** Картку відкрито щойно або вона ще відкрита: наступна — без затримки й без анімації появи. */
 export function hoverCardsWarm(now = Date.now()): boolean {
-  return openCards.size > 0 || now - lastClosedAt < HOVER_WARM_MS;
+  return pinned === null && (openCards.size > 0 || now - lastClosedAt < HOVER_WARM_MS);
 }
 
 /** Для тестів: забути відкриті картки, зону й час останнього закриття. */
 export function resetHoverCards(): void {
   openCards.clear();
+  pinned = null;
   endZone();
   lastClosedAt = Number.NEGATIVE_INFINITY;
 }
@@ -178,7 +184,8 @@ export interface HoverIntentOptions {
 /**
  * Намір наведення для картки деталей (схема «розігріву»): перша картка відкривається після `openDelay`,
  * а поки якась картка відкрита (чи щойно закрилась) — наступна відкривається одразу, попередня зникає
- * без анімації. Закривається через `closeDelay` після того, як курсор пішов.
+ * без анімації. Закривається через `closeDelay` після того, як курсор пішов; закріплену кліком закривають Escape,
+ * клік поза нею, повторний клік або інша картка.
  *
  * З `safeArea` курсор, що покинув тригер у бік картки, тримає її відкритою (безпечний трикутник): інший тригер
  * на цьому шляху забирає картку, лише коли курсор на ньому зупинився (`HOVER_SWITCH_REST_MS`) або вийшов
@@ -188,6 +195,10 @@ export function useHoverIntent({ openDelay, closeDelay, safeArea }: HoverIntentO
   const [id] = useState(() => Symbol('hover-card'));
   const [state, setState] = useState<HoverIntentState>(CLOSED);
   const openRef = useRef(false);
+  /** Курсор уже рушив на цьому тригері: дальший рух на ньому нічого не міняє, доки не піде. */
+  const inside = useRef(false);
+  /** Де миша рухалась на цьому тригері востаннє: вихід у тій самій точці — не рух, а прокрутка під нерухомою мишею. */
+  const lastMove = useRef<Point | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const safeAreaRef = useRef(safeArea);
   useEffect(() => {
@@ -205,6 +216,7 @@ export function useHoverIntent({ openDelay, closeDelay, safeArea }: HoverIntentO
       cancelPending(id);
       if (zone?.owner === id) endZone();
       if (openCards.delete(id)) lastClosedAt = Date.now();
+      if (pinned === id) pinned = null;
       if (!openRef.current) return;
       openRef.current = false;
       setState({ ...CLOSED, instant });
@@ -218,6 +230,7 @@ export function useHoverIntent({ openDelay, closeDelay, safeArea }: HoverIntentO
       cancelPending(id);
       for (const [other, closeOther] of openCards) if (other !== id) closeOther();
       openCards.set(id, () => close(true));
+      if (!byHover) pinned = id;
       openRef.current = true;
       setState({ open: true, instant, byHover });
     },
@@ -254,7 +267,7 @@ export function useHoverIntent({ openDelay, closeDelay, safeArea }: HoverIntentO
   const leave = useCallback(() => {
     clear();
     cancelPending(id);
-    if (!openRef.current) return;
+    if (!openRef.current || pinned === id) return;
     scheduleClose();
   }, [clear, id, scheduleClose]);
 
@@ -266,7 +279,7 @@ export function useHoverIntent({ openDelay, closeDelay, safeArea }: HoverIntentO
     (at?: Point) => {
       clear();
       cancelPending(id);
-      if (!openRef.current) return;
+      if (!openRef.current || pinned === id) return;
       const card = safeAreaRef.current?.();
       const box = card?.getBoundingClientRect();
       // без розмітки (jsdom) чи коли курсор уже на картці — звичайне закриття із затримкою
@@ -286,9 +299,45 @@ export function useHoverIntent({ openDelay, closeDelay, safeArea }: HoverIntentO
       cancelPending(id);
       if (zone?.owner === id) endZone();
       if (openCards.delete(id)) lastClosedAt = Date.now();
+      if (pinned === id) pinned = null;
     },
     [clear, id],
   );
 
-  return { ...state, enter, leave, leaveTrigger, show, close };
+  /** Перехід за посиланням у картці: сторінка під нею інша, тож наступна картка знову чекає повну затримку. */
+  const navigate = () => {
+    close(true);
+    lastClosedAt = Number.NEGATIVE_INFINITY;
+  };
+
+  /**
+   * Обробники миші для тригера. Намір — це рух, а не поява під курсором: коли закрився діалог, прокрутилась
+   * сторінка чи посилання замінило сітку, браузер шле `pointerenter` елементу під нерухомою мишею, але без
+   * `pointermove`. Тож зважаємо лише на перший рух. На `pointerenter` покластися й не можна: коли прибрано елемент,
+   * на якому стояла миша, React вхід у новий пропускає, і рух усередині клітинки не відкривав би нічого.
+   * Натискання теж означає, що миша вже тут: після кліку нерухомою мишею перший же рух картку не викликає.
+   */
+  const trigger = {
+    onPointerDown: (event: ReactPointerEvent) => {
+      if (event.pointerType === 'mouse') inside.current = true;
+    },
+    onPointerMove: (event: ReactPointerEvent) => {
+      if (event.pointerType !== 'mouse') return;
+      const at = { x: event.clientX, y: event.clientY };
+      lastMove.current = at;
+      if (inside.current) return;
+      inside.current = true;
+      enter(at);
+    },
+    onPointerLeave: (event: ReactPointerEvent) => {
+      if (event.pointerType !== 'mouse') return;
+      inside.current = false;
+      const still = lastMove.current?.x === event.clientX && lastMove.current.y === event.clientY;
+      // тригер відʼїхав від нерухомої миші: дороги до картки немає, тож безпечна зона тримала б її над чужою клітинкою
+      if (still) leave();
+      else leaveTrigger({ x: event.clientX, y: event.clientY });
+    },
+  };
+
+  return { ...state, trigger, enter, leave, show, close, navigate };
 }

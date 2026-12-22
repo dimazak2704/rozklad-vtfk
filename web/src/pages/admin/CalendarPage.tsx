@@ -16,6 +16,7 @@ import {
   type CalendarSemester,
   type CalendarWeek,
 } from '@/api/calendar';
+import { waitsForNetwork } from '@/components/admin-daily/network';
 import { BellProfileEditor } from '@/components/calendar/BellProfileEditor';
 import { PeriodsTable } from '@/components/calendar/PeriodsTable';
 import { SemesterFormDialog } from '@/components/calendar/SemesterForm';
@@ -27,6 +28,7 @@ import {
   Badge,
   Button,
   EmptyState,
+  OfflineState,
   ErrorState,
   LoadingRegion,
   PageErrorBanner,
@@ -145,14 +147,16 @@ export default function CalendarPage() {
         more={more}
       />
 
-      {semesters.isPending ? (
+      {waitsForNetwork(semesters) ? (
+        <OfflineState description="Семестри ще не завантажені. Вони зʼявляться самі, щойно відновиться звʼязок." />
+      ) : semesters.isPending ? (
         <LoadingRegion label="Завантажуємо семестри">
           <div className="flex gap-3">
             <Skeleton className="h-20 w-64" />
             <Skeleton className="h-20 w-64" />
           </div>
         </LoadingRegion>
-      ) : semesters.isError ? (
+      ) : semesters.isLoadingError ? (
         <PageErrorBanner error={semesters.error} title="Семестри не завантажено" retrying={semesters.isFetching} onRetry={() => void semesters.refetch()} />
       ) : !selected ? (
         <EmptyState
@@ -166,7 +170,9 @@ export default function CalendarPage() {
         />
       ) : (
         <>
-          <Tabs value={tab} onValueChange={(value) => setParam('tab', value === 'weeks' ? null : value)}>
+          {/* вкладка вмикається кліком чи Enter, а не самим фокусом: інакше після «Лишитися» в питанні про незбережені
+              дзвінки фокус повертається на вкладку «Тижні й періоди», вмикає її знову — і питання повторюється */}
+          <Tabs value={tab} activationMode="manual" onValueChange={(value) => setParam('tab', value === 'weeks' ? null : value)}>
             <TabsList aria-label="Розділи календаря">
               <TabsTrigger value="weeks">Тижні й періоди</TabsTrigger>
               <TabsTrigger value="bells">Дзвінки</TabsTrigger>
@@ -266,11 +272,15 @@ function WeeksSection({ semester, onOpenPeriod }: { semester: CalendarSemester; 
         </>
       }
     >
-      {weeks.isPending ? (
+      {waitsForNetwork(weeks) ? (
+        <OfflineState size="sm" description="Тижні ще не завантажені. Вони зʼявляться самі, щойно відновиться звʼязок." />
+      ) : weeks.isPending || periods.isLoading ? (
+        // без періодів графік на третину нижчий, тож чекаємо й на них; силует заввишки з графік, щоб «Періоди»
+        // під ним не зʼїжджали на пів екрана
         <LoadingRegion label="Завантажуємо тижні">
-          <Skeleton className="h-28 w-full" />
+          <Skeleton className="h-28 w-full lg:h-[32rem]" />
         </LoadingRegion>
-      ) : weeks.isError ? (
+      ) : weeks.isLoadingError ? (
         <ErrorState error={weeks.error} onRetry={() => void weeks.refetch()} size="sm" title="Тижні не завантажено" />
       ) : (
         <SemesterTimeline
@@ -292,10 +302,30 @@ function BellsSection() {
   // null — профіль за замовчуванням; creating — редагуємо новий профіль (копію типового)
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  // незбережені зміни в редакторі: інший профіль чи «Новий профіль» замінює редактор — спершу питаємо
+  const [editorDirty, setEditorDirty] = useState(false);
+  const switchProfile = async (apply: () => void) => {
+    if (
+      editorDirty &&
+      !(await confirm({
+        title: 'Перейти без збереження?',
+        description: 'Змінений час дзвінків цього профілю буде втрачено.',
+        confirmLabel: 'Перейти без збереження',
+        cancelLabel: 'Лишитися',
+        tone: 'danger',
+      }))
+    ) {
+      return;
+    }
+    apply();
+  };
   const list = profiles.data ?? [];
   const fallback = list.find((p) => p.defaultProfile) ?? list[0] ?? null;
   const selected: CalendarBellProfile | null = creating ? null : (list.find((p) => p.id === selectedId) ?? fallback);
 
+  if (waitsForNetwork(profiles)) {
+    return <OfflineState description="Дзвінки ще не завантажені. Вони зʼявляться самі, щойно відновиться звʼязок." />;
+  }
   if (profiles.isPending) {
     return (
       <LoadingRegion label="Завантажуємо дзвінки">
@@ -303,7 +333,7 @@ function BellsSection() {
       </LoadingRegion>
     );
   }
-  if (profiles.isError) return <ErrorState error={profiles.error} onRetry={() => void profiles.refetch()} />;
+  if (profiles.isLoadingError) return <ErrorState error={profiles.error} onRetry={() => void profiles.refetch()} />;
 
   const windows = shiftWindows.data ?? [];
   const rangeOf = (shift: 1 | 2, weekday: number) => {
@@ -323,8 +353,11 @@ function BellsSection() {
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => {
-                    setCreating(false);
-                    setSelectedId(profile.id);
+                    if (isSelected) return;
+                    void switchProfile(() => {
+                      setCreating(false);
+                      setSelectedId(profile.id);
+                    });
                   }}
                   className={cn(
                     'flex w-full flex-col items-start gap-1 rounded-control border px-3 py-2 text-start',
@@ -353,7 +386,7 @@ function BellsSection() {
             );
           })}
         </ul>
-        <Button variant="secondary" size="sm" iconStart={<Plus aria-hidden="true" className="size-4" />} onClick={() => setCreating(true)}>
+        <Button variant="secondary" size="sm" iconStart={<Plus aria-hidden="true" className="size-4" />} onClick={() => (creating ? undefined : void switchProfile(() => setCreating(true)))}>
           Новий профіль
         </Button>
         {windows.length > 0 ? (
@@ -376,6 +409,7 @@ function BellsSection() {
             setSelectedId(saved.id);
           }}
           onDeleted={() => setSelectedId(null)}
+          onDirtyChange={setEditorDirty}
         />
       </Panel>
     </div>

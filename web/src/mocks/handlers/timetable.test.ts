@@ -55,6 +55,15 @@ describe('правила конфліктів і метрики (DOMAIN §5)', (
     expect(metrics.perGroup).toHaveLength(56);
   });
 
+  it('вікно, рваний і перевантажений день мають власника, як у core', () => {
+    const { soft } = analyzeLessons(TEMPLATE_LESSONS);
+    for (const conflict of soft.filter((c) => c.kind === 'WINDOW' || c.kind === 'BROKEN_DAY' || c.kind === 'DAY_OVERLOAD')) {
+      expect(conflict.message.startsWith(`${conflict.owner?.label}:`)).toBe(true);
+    }
+    expect(soft.find((c) => c.kind === 'WINDOW')?.owner?.type).toBe('TEACHER');
+    expect(soft.find((c) => c.kind === 'BROKEN_DAY')?.owner?.type).toBe('GROUP');
+  });
+
   it('дві половинки різних дисциплін в одному слоті роблять дні 4КІ1 рівними', async () => {
     const broken4ki1 = (lessons: readonly TemplateLessonDto[]) =>
       analyzeLessons(lessons).soft.filter((c) => c.kind === 'BROKEN_DAY' && c.message.startsWith('4КІ1')).map((c) => c.message.replace(/\u00a0/g, ' ')); // у текстах — нерозривні пробіли
@@ -106,6 +115,15 @@ describe('версії розкладу', () => {
     expect(created).toMatchObject({ status: 'DRAFT', source: 'COPY', lessonCount: 1077 });
     const lessons = await api.get<TemplateLessonDto[]>(`${versionsPath}/${created.id}/lessons`);
     expect(lessons.some((l) => TEMPLATE_LESSONS.some((t) => t.id === l.id))).toBe(false);
+  });
+
+  it('видаляють лише чернетку: опублікована лишається (409, як у core)', async () => {
+    await api.delete(`${versionsPath}/${DEMO_DRAFT_ID}`);
+    const refused = await failure(api.delete(`${versionsPath}/${PUBLISHED_VERSION_ID}`));
+    expect(refused.status).toBe(409);
+    expect(refused.message).toContain('Видалити можна лише чернетку');
+    const versions = await api.get<TimetableVersionDto[]>(versionsPath, { semesterId: ACTIVE_SEMESTER.id });
+    expect(versions.map((v) => v.id)).toEqual([PUBLISHED_VERSION_ID]);
   });
 
   it('порожня назва і дубль назви — 400 з помилкою поля', async () => {

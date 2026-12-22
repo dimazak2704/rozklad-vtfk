@@ -1,8 +1,8 @@
 import { QueryClient } from '@tanstack/react-query';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CalendarPeriod, CalendarPeriodRequest, CalendarSemester } from '@/api/calendar';
 import { api } from '@/api/client';
 import { qk } from '@/api/queryKeys';
@@ -101,7 +101,10 @@ describe('види періодів у формі', () => {
     renderWithProviders(<PeriodsTable semester={semester} opened={null} onOpen={() => undefined} />);
     const row = (await within(await screen.findByRole('table')).findByText(ons.title)).closest('tr') as HTMLElement;
     expect(within(row).getByText('Національний спротив')).toBeInTheDocument();
-    expect(within(row).getByText(', ауд. 401')).toBeInTheDocument();
+    // аудиторія — окремим підписом під назвою, а не «, ауд. 401» після кнопки (переносилось рядком, що починався з коми)
+    expect(within(row).getByText('ауд. 401')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: ons.title })).toBeInTheDocument();
+    expect(within(row).getByRole('rowheader')).not.toHaveTextContent(', ауд.');
     expect(screen.getByRole('link', { name: 'Види періодів' })).toHaveAttribute('href', '/admin/period-kinds');
   });
 
@@ -144,6 +147,22 @@ describe('види періодів у формі', () => {
     await user.click(await screen.findByRole('option', { name: /Форма навчання/ }));
     expect(screen.getByRole('radiogroup', { name: 'Форма навчання' })).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Аудиторія' })).not.toBeInTheDocument();
+  });
+
+  it('новий період з холодним кешем: «Вид» увесь час керований — без попередження React/Radix, поки види вантажаться', async () => {
+    const warn = vi.spyOn(console, 'warn');
+    const error = vi.spyOn(console, 'error');
+    try {
+      const { semester } = await demoPeriods();
+      renderWithProviders(<PeriodFormDialog semester={semester} period={null} open onOpenChange={() => undefined} />);
+      const kind = await screen.findByRole('combobox', { name: /^Вид/ });
+      await expect.poll(() => kind.textContent).toContain('Практика');
+      const messages = [...warn.mock.calls, ...error.mock.calls].map((call) => call.map(String).join(' '));
+      expect(messages.filter((message) => /uncontrolled to controlled|controlled to uncontrolled/.test(message))).toEqual([]);
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+    }
   });
 
   it('новий період, коли довідник видів уже в кеші (форму відкрили вдруге): вид за замовчуванням — теж практика', async () => {
@@ -224,5 +243,43 @@ describe('перевірки й підказки форми періоду', () 
     const link = await screen.findByRole('link', { name: /Види періодів/ });
     expect(link).toHaveAttribute('target', '_blank');
     expect(link.textContent).toBe('Види періодів (відкриється в новій вкладці)');
+  });
+});
+
+describe('примітка йде за датами періоду', () => {
+  async function openNs(orderNote: string) {
+    const { semester, ons } = await demoPeriods();
+    const user = userEvent.setup();
+    renderWithProviders(<PeriodFormDialog semester={semester} period={{ ...ons, orderNote }} open onOpenChange={() => undefined} />);
+    // без вибраної групи примітки не скласти: чекаємо, поки довідник груп завантажиться
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Скласти з полів' })).toBeEnabled());
+    const note = screen.getByRole('textbox', { name: 'Примітка в розпорядженні' });
+    const setEnd = async (text: string) => {
+      const end = screen.getByLabelText(/^По/);
+      await user.clear(end);
+      await user.type(end, text);
+      await user.tab();
+    };
+    return { user, note, setEnd };
+  }
+
+  it('складена з полів — оновлюється разом із датами й назвою', async () => {
+    const { user, note, setEnd } = await openNs('4КІ1 – Основи національного спротиву з 16.11.26р. по 27.11.26 р., ауд. 401');
+    await setEnd('26.11.2026');
+    expect(note).toHaveValue('4КІ1 – Основи національного спротиву з 16.11.26р. по 26.11.26 р., ауд. 401');
+    await user.type(screen.getByRole('textbox', { name: /^Назва/ }), ' 2');
+    expect(note).toHaveValue('4КІ1 – Основи національного спротиву 2 з 16.11.26р. по 26.11.26 р., ауд. 401');
+    expect(screen.queryByText('У примітці лишилися старі дати.')).not.toBeInTheDocument();
+  });
+
+  it('написана вручну — не змінюється; підказка каже про старі дати, поки їх не виправили', async () => {
+    const { user, note, setEnd } = await openNs('4КІ1 на зборах до 27.11 включно');
+    expect(screen.queryByText('У примітці лишилися старі дати.')).not.toBeInTheDocument();
+    await setEnd('26.11.2026');
+    expect(note).toHaveValue('4КІ1 на зборах до 27.11 включно');
+    expect(screen.getByText('У примітці лишилися старі дати.')).toBeInTheDocument();
+    await user.clear(note);
+    await user.type(note, '4КІ1 на зборах до 26.11 включно');
+    expect(screen.queryByText('У примітці лишилися старі дати.')).not.toBeInTheDocument();
   });
 });

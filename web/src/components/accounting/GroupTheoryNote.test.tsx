@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GroupTheoryDto } from '@/api/types';
 import { GroupTheoryList, GroupTheoryNote } from './GroupTheoryNote';
 
@@ -59,6 +59,12 @@ describe('GroupTheoryList', () => {
     expect(screen.getByText(/План рахується за календарем системи/)).toBeInTheDocument();
   });
 
+  it('групи, що розходяться з графіком, — першими, решта в тому самому порядку', () => {
+    const named = (theory: GroupTheoryDto, code: string) => ({ ...theory, group: { ...theory.group, id: code, code } });
+    render(<GroupTheoryList items={[named(ki3, '1КІ1'), named(ki2, '2КІ1'), named(ki3, '3КІ1'), named(ki2, '4КІ1')]} />);
+    expect(screen.getAllByRole('rowheader', { hidden: true }).map((cell) => cell.textContent)).toEqual(['2КІ1', '4КІ1', '1КІ1', '3КІ1']);
+  });
+
   it('заголовок розгортки переноситься цілими частинами: назва й примітка — кожна в один рядок', () => {
     const { container } = render(<GroupTheoryList items={[ki2, ki3]} />);
     const text = container.querySelector('summary [data-summary-text]')!;
@@ -72,5 +78,21 @@ describe('GroupTheoryList', () => {
     render(<GroupTheoryList items={[ki3]} />);
     await userEvent.click(screen.getByText(/Тижні теорії груп/));
     expect(screen.queryByText(/План рахується за календарем системи/)).not.toBeInTheDocument();
+  });
+
+  describe('клавіатура', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('довгий список дістається клавішею Tab, щоб його можна було прокрутити стрілками', () => {
+      vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900);
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(288);
+      render(<GroupTheoryList items={[ki2, ki3]} />);
+      expect(screen.getByRole('region', { name: 'Календар груп', hidden: true })).toHaveAttribute('tabindex', '0');
+    });
+
+    it('короткий список, що вміщається цілком, зайвої зупинки не має', () => {
+      render(<GroupTheoryList items={[ki2, ki3]} />);
+      expect(screen.getByRole('region', { name: 'Календар груп', hidden: true })).not.toHaveAttribute('tabindex');
+    });
   });
 });

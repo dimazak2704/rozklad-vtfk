@@ -1,7 +1,6 @@
 import type { LoadItem } from '@/api/load';
 import type { GroupTheoryDto, ShiftWindowDto } from '@/api/types';
-import { GroupTheoryNote } from '@/components/accounting/GroupTheoryNote';
-import { PLAN_RULE } from '@/components/accounting/theory';
+import { GroupTheoryNote, PlanExplanation } from '@/components/accounting/GroupTheoryNote';
 import { useTeacherLabel } from '@/components/admin-daily/useTeacherLabel';
 import { countLabel } from '@/lib/labels';
 import { formatHours, pairsPerWeek } from './pattern';
@@ -60,7 +59,7 @@ export function GroupWeekSummary({ group, items, shiftWindows, groupTheory }: Gr
       ) : null}
       {/* план «За семестр» — лише за тижні теорії групи: чому числа саме такі */}
       {groupTheory ? <GroupTheoryNote theory={groupTheory} className="mt-1" /> : null}
-      <p className="text-caption text-muted">{PLAN_RULE}</p>
+      <PlanExplanation />
     </section>
   );
 }

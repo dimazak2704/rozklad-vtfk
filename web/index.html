@@ -8,8 +8,8 @@
       name="description"
       content="Розклад занять і заміни Вінницького технічного фахового коледжу: групи, викладачі, аудиторії, дзвінки."
     />
-    <meta name="theme-color" content="#f8fafd" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0e1116" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f9fafd" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0d111a" media="(prefers-color-scheme: dark)" />
     <link
       rel="preload"
       href="/node_modules/@fontsource-variable/manrope/files/manrope-cyrillic-wght-normal.woff2"
@@ -41,18 +41,17 @@
       /* Оболонка до старту (#root нижче): лише те, що потрібно для першого малювання, без стилів застосунку.
          Кольори — ті самі токени теми (src/styles/theme.css), тема — з data-theme, який ставить скрипт вище. */
       :root {
-        --boot-canvas: oklch(98.5% 0.004 247);
-        --boot-ink: oklch(23.5% 0.02 258);
-        --boot-brand: oklch(65.3% 0.126 244);
-        --boot-skeleton: oklch(94% 0.008 247);
+        --boot-canvas: oklch(98.6% 0.004 265);
+        --boot-ink: oklch(23% 0.04 266);
+        --boot-brand: oklch(44.8% 0.185 266);
+        --boot-skeleton: oklch(93% 0.012 265);
         --boot-gutter: 1rem;
         --boot-bar: 3.5rem;
       }
       :root[data-theme='dark'] {
-        --boot-canvas: oklch(17.8% 0.012 256);
-        --boot-ink: oklch(95.5% 0.006 247);
-        --boot-brand: oklch(74% 0.12 243);
-        --boot-skeleton: oklch(26.5% 0.014 256);
+        --boot-canvas: oklch(18% 0.019 265);
+        --boot-ink: oklch(96% 0.008 265);
+        --boot-skeleton: oklch(28% 0.022 265);
       }
       @media (min-width: 400px) { :root { --boot-gutter: 1.25rem; } }
       @media (min-width: 768px) { :root { --boot-gutter: 2rem; } }
@@ -63,7 +62,7 @@
       .boot-bar, .boot-page { box-sizing: border-box; max-width: calc(76rem + 2 * var(--boot-gutter)); margin: 0 auto; padding: 0 var(--boot-gutter); }
       .boot-bar { display: flex; align-items: center; height: var(--boot-bar); border-bottom: 1px solid transparent; }
       .boot-mark { display: inline-flex; align-items: center; gap: 0.625rem; min-height: 2.5rem; margin-inline-start: -0.25rem; padding: 0 0.25rem; }
-      .boot-mark svg { display: block; flex-shrink: 0; color: var(--boot-brand); }
+      .boot-mark svg { display: block; flex-shrink: 0; box-sizing: border-box; padding: 4px; border-radius: 8px; background: var(--boot-brand); color: #fff; }
       .boot-name { font-size: 0.9375rem; line-height: 1.25rem; font-weight: 700; letter-spacing: -0.005em; white-space: nowrap; }
       .boot-page { display: flex; flex-direction: column; gap: 1rem; padding-top: 1.5rem; }
       @media (min-width: 1024px) { .boot-page { padding-top: 2.5rem; } }
@@ -83,7 +82,7 @@
       <div class="boot" aria-busy="true">
         <header class="boot-bar">
           <span class="boot-mark">
-            <svg viewBox="0 0 26 26" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+            <svg viewBox="0 0 26 26" width="32" height="32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
               <circle cx="13" cy="13" r="11.6" />
               <circle cx="13" cy="8.9" r="5.2" />
               <path d="M13 4.2C12.5 10.4 11 16 7.2 21.6 10.6 19.5 15.4 19.5 18.8 21.6 15 16 13.5 10.4 13 4.2Z" />

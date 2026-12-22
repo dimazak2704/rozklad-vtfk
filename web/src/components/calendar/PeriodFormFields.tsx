@@ -202,12 +202,15 @@ export function OrderNotePanel({
   draftNote,
   note,
   missing = [],
+  staleDates = false,
 }: {
   form: PeriodForm;
   draftNote: string;
   note: string | undefined;
   /** Чого бракує для «Скласти з полів» (див. `composeOrderNoteMissing`). */
   missing?: readonly string[];
+  /** У примітці є дата, якої в періоді вже немає. */
+  staleDates?: boolean;
 }) {
   const hintId = useId();
   return (
@@ -215,6 +218,9 @@ export function OrderNotePanel({
       <Field label="Примітка в розпорядженні" error={form.formState.errors.orderNote?.message} hint="Друкується жирним унизу розпоряджень на дати періоду.">
         <Textarea {...form.register('orderNote')} rows={3} />
       </Field>
+      <p aria-live="polite" className="-mt-1.5 text-caption font-medium text-change empty:hidden">
+        {staleDates ? 'У примітці лишилися старі дати.' : null}
+      </p>
       {/* з назви не видно, що текст примітки буде замінено */}
       <Tooltip content="Замінити примітку текстом із полів періоду" align="start">
         <Button

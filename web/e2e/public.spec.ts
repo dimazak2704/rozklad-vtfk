@@ -17,6 +17,64 @@ async function open(page: Page, path: string): Promise<void> {
 }
 
 test.describe('публічний розклад', () => {
+  test('opens the third course without moving its neighbours on hover and follows a group link', async ({ page, isMobile }) => {
+    await open(page, '/');
+    const course = page.getByRole('button', { name: /^3 курс ·/ });
+    await expect(course).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    if (!isMobile) {
+      await course.scrollIntoViewIfNeeded();
+      const next = page.getByRole('button', { name: /^4 курс ·/ });
+      const before = await next.boundingBox();
+      await course.hover();
+      await expect(course).toHaveAttribute('aria-expanded', 'false');
+      expect(await next.boundingBox()).toEqual(before);
+    }
+    await course.click();
+    await expect(course).toHaveAttribute('aria-expanded', 'true');
+    const group = page.getByRole('link', { name: '3КІ1', exact: true });
+    await group.click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/3КІ1\s*—\s*розклад групи/);
+  });
+
+  test('keeps the selected week through group, teacher, room and group lesson links', async ({ page, isMobile }) => {
+    // сторінку відкрито на вівторок, а картка понеділкової пари веде на день самої пари (`lessonLinkTarget`)
+    const query = '?view=week&date=2026-11-09';
+    const group = `/g/${encodeURIComponent('4КІ1')}`;
+    await open(page, `${group}?view=week&date=2026-11-10`);
+    for (const [name, path] of [
+      [/розклад викладача/, '/t/'],
+      [/розклад аудиторії/, '/r/'],
+      [/розклад групи/, group],
+    ] as const) {
+      const course = page.getByRole('button').filter({ hasText: 'Компʼютерні мережі' });
+      const lesson = (path === '/t/' ? course : course.filter({ hasText: '4КІ1' })).first();
+      if (isMobile) await lesson.click();
+      else await lesson.hover();
+      const details = page.getByRole('dialog', { name: /Деталі: КМ/ });
+      const link = details.getByRole('link', { name });
+      await expect(link).toBeVisible();
+      if (!isMobile) await link.hover();
+      await link.click();
+      await expect(page).toHaveURL((url) => url.pathname.startsWith(path) && url.search === query);
+      await expect(details).toBeHidden();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
+    }
+  });
+
+  test('keyboard activation pins lesson details and Escape restores the cell', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'Keyboard navigation on desktop');
+    await open(page, '/g/4%D0%9A%D0%861?view=week');
+    const lesson = page.getByRole('button').filter({ hasText: 'Компʼютерні мережі' }).first();
+    await lesson.focus();
+    await lesson.press('Enter');
+    const details = page.getByRole('dialog', { name: /Деталі: КМ/ });
+    await expect(details).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(details).toBeHidden();
+    await expect(lesson).toBeFocused();
+  });
+
   test('пошук «4ki1» → розклад групи → день і тиждень → деталі заміни', async ({ page, isMobile }) => {
     await open(page, '/');
     const search = page.getByRole('combobox', { name: /Знайти розклад/ });
@@ -149,5 +207,57 @@ test.describe('заміни', () => {
     await page.getByRole('button', { name: 'Заміни на пн, 02.11' }).click();
     await expect(page).toHaveURL(/date=2026-11-02/);
     await expect(page.getByText('Цей день уже в архіві')).toBeHidden();
+  });
+});
+
+test.describe('публічний розклад: вузький телефон і вечір пʼятниці', () => {
+  test('на 320 px обидві стрілки тижня й «День / Тиждень» видно і вони натискаються', async ({ page, isMobile }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    for (const view of ['day', 'week'] as const) {
+      await open(page, `/g/${encodeURIComponent('4КІ1')}?view=${view}`);
+      const next = page.getByRole('button', { name: 'Наступний тиждень' });
+      const views = page.getByRole('radiogroup', { name: 'Подання розкладу' });
+      await expect(next).toBeVisible();
+      await expect(views).toBeVisible();
+      // «›» не лежить під перемикачем подання: у центрі кнопки — вона сама
+      const hit = await next.evaluate((button) => {
+        const box = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      });
+      expect(hit).toBe(true);
+      if (isMobile) await next.tap();
+      else await next.click();
+      await expect(page).toHaveURL(/date=2026-11-16/);
+      await expect(page).toHaveURL(new RegExp(`view=${view}`));
+      const other = views.getByRole('radio', { name: view === 'day' ? 'Тиждень' : 'День', exact: true });
+      if (isMobile) await other.tap();
+      else await other.click();
+      await expect(other).toBeChecked();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    }
+  });
+
+  test('після останнього дзвінка пʼятниці група з головної й вільні аудиторії відкриваються на понеділок', async ({ page }) => {
+    // пʼятниця, 13.11.2026, 18:30 у Києві: пари скінчилися, головна вже каже про понеділок
+    await page.clock.setFixedTime(new Date('2026-11-13T16:30:00Z'));
+    await page.goto(`/g/${encodeURIComponent('3КІ2')}`);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/3КІ2/, { timeout: 30_000 });
+    await expect(page.getByRole('button', { name: /^16–20\s+лист[^,]*\. Обрати тиждень$/ })).toBeVisible();
+    await expect(page.getByText(/^Пари закінчилися о/)).toBeHidden();
+
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: /3КІ2 на понеділок, 16\s+листопада/ })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('link', { name: '3КІ2', exact: true }).first().click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/3КІ2/);
+    await expect(page.getByRole('button', { name: /^16–20\s+лист[^,]*\. Обрати тиждень$/ })).toBeVisible();
+    // тиждень, що минає, — на один дотик назад, з датою в адресі
+    await page.getByRole('button', { name: 'Попередній тиждень' }).click();
+    await expect(page).toHaveURL(/date=2026-11-09/);
+
+    await page.goto('/free-rooms');
+    await expect(page.getByRole('heading', { level: 1, name: 'Вільні аудиторії' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('main')).toContainText('пн, 16 лист.');
+    await expect(page.getByRole('main')).not.toContainText('пт, 13 лист.');
+    await expect(page.getByRole('radio', { name: /^1 пара/ })).toBeChecked();
   });
 });

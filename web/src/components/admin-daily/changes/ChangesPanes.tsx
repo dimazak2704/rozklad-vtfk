@@ -50,8 +50,8 @@ export function ChangesPanes(props: ChangesPanesProps) {
   if (panes === 3) {
     return (
       <div className="grid grid-cols-[28fr_32fr_40fr] items-stretch rounded-panel border border-default bg-surface">
-        <section aria-labelledby="absent-heading" className="flex min-w-0 flex-col gap-2 p-3">
-          <h2 id="absent-heading" className="px-3 pt-2 text-ui font-[650] text-secondary">
+        <section aria-labelledby="absent-heading" className="flex min-w-0 flex-col gap-2 rounded-s-panel bg-sunken p-3">
+          <h2 id="absent-heading" className="px-3 pt-2 text-heading font-bold text-primary">
             Відсутні
           </h2>
           {absenceList(false)}
@@ -90,6 +90,7 @@ export function ChangesPanes(props: ChangesPanesProps) {
         )
       ) : (
         <>
+          <h2 className="px-3 pb-2 text-heading font-bold text-primary">Відсутні</h2>
           {absenceList(true)}
           {othersList}
         </>

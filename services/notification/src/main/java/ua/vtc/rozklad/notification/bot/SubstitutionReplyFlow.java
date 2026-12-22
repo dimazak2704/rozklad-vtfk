@@ -50,14 +50,14 @@ public class SubstitutionReplyFlow {
             case ReplyOutcome.Done done -> {
                 replies.edit(chatId, messageId, SubstitutionTexts.finalState(done.request(), done.status()), null);
                 replies.answer(action.callbackId(), decision == ConfirmationDecision.CONFIRM
-                        ? "Дякуємо! Заміну підтверджено ✅"
+                        ? "Дякуємо! " + SubstitutionTexts.noun(done.request()).accusativeTitle() + " підтверджено ✅"
                         : "Відмову передано диспетчеру");
             }
             case ReplyOutcome.NotPending notPending -> {
-                // відомий фінальний стан («Ви підтвердили», «Заміну скасовано») не затираємо «неактуальним»
-                replies.edit(chatId, messageId, notPending.request() == null
-                        ? SubstitutionTexts.outdated(null) : SubstitutionTexts.current(notPending.request()), null);
-                replies.answer(action.callbackId(), "Цей запит уже неактуальний");
+                // натиснута відповідь не діє: вікном, щоб «Не можу» після «Підтверджую» не здалося прийнятим
+                replies.edit(chatId, messageId, SubstitutionTexts.decided(notPending.request(), notPending.reason()),
+                        null);
+                replies.alert(action.callbackId(), notPending.reason());
             }
             case ReplyOutcome.NotFound notFound -> {
                 replies.edit(chatId, messageId, SubstitutionTexts.outdated(notFound.request()), null);

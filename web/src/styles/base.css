@@ -11,6 +11,17 @@
   }
 
   /*
+   * Вужче за 1024 px внизу лежать нерухомі вкладки (BottomTabBar, `data-bottom-tabbar`). Браузер, переводячи фокус
+   * чи прокручуючи до якоря, підтягує елемент лише до краю вікна — і той лишався під вкладками (WCAG 2.4.11).
+   * Нижній відступ прокрутки резервує висоту вкладок, «безпечну зону» й повітря, як шапка зверху.
+   */
+  @media (width < 64rem) {
+    :root:has([data-bottom-tabbar]) {
+      scroll-padding-block-end: calc(var(--tabbar-height) + env(safe-area-inset-bottom) + 0.5rem);
+    }
+  }
+
+  /*
    * Модальні меню, списки, вікна й шторки (Radix, vaul) блокують прокрутку через react-remove-scroll-bar:
    * він міряє смугу прокрутки й додає body таку саму margin-right. Але місце під смугу вже тримає
    * scrollbar-gutter: stable, тож компенсація подвоюється і сторінка зсувається вліво на ширину смуги.
@@ -50,6 +61,11 @@
   :focus-visible {
     outline: 2px solid var(--outline-color-focus);
     outline-offset: 2px;
+  }
+
+  button:enabled:not([aria-disabled="true"]),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
   }
 
   a {
@@ -132,6 +148,7 @@
 
 /* Заголовкові ролі шкали — Geologica; `font-sans` поруч повертає Manrope (утиліти сильніші за цей шар) */
 @layer components {
+  .text-heading,
   .text-title,
   .text-headline,
   .text-display,
@@ -223,5 +240,10 @@
 
   html {
     background: #fff;
+  }
+
+  /* меню «⋯» на папері не відкрити */
+  main [aria-haspopup='menu'] {
+    display: none;
   }
 }

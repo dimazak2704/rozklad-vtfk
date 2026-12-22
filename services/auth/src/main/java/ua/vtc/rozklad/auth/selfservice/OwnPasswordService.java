@@ -26,10 +26,12 @@ import ua.vtc.rozklad.auth.session.GoogleSignInMark;
 /**
  * A signed-in person changes their own password (CONTRACTS §0.1). The current password is checked like a sign-in:
  * the attempt goes to {@code login_attempt} (method {@code PASSWORD_CHANGE}) under the account's sign-in identifier
- * and the client's network, so the per-identifier lockout and the global gate of {@link LockoutPolicy} cover both
- * doors. A stolen access token therefore cannot guess the password faster than the sign-in page allows. The
- * network throttle is not applied: the token already names one account, and other people's failures on the
- * college NAT must not block a teacher's change.
+ * and the client's network, so it counts on the sign-in page too. Wrong current passwords lock the change for the
+ * account, whatever network they come from. A request without the account's sign-in session (a stolen access token
+ * alone) also meets the lockout and the global gate of the sign-in page, so it cannot guess faster than that page
+ * allows. In the browser that is signed in as the account only the account's own checks count, as with a trusted
+ * device on the sign-in page: other people's failures on the college NAT must not block a teacher's change. The
+ * network throttle is never applied: the token already names one account.
  * <p>
  * The new password passes {@link PasswordPolicy} and must differ from the current one. Afterwards every other
  * sign-in session of the account ends (the one the request came from, if its cookie came along, stays), so other
@@ -110,7 +112,7 @@ public class OwnPasswordService {
         }
         byte[] identifier = LoginAttempts.hash(account.loginName());
         Instant now = clock.instant();
-        LockoutPolicy.Decision decision = decide(identifier, address, now);
+        LockoutPolicy.Decision decision = decide(accountId, identifier, address, keepSessionId, now);
         if (decision == LockoutPolicy.Decision.LOCKED || decision == LockoutPolicy.Decision.THROTTLED) {
             attempts.record(LoginAttempts.Method.PASSWORD_CHANGE, identifier, accountId, address,
                     decision == LockoutPolicy.Decision.LOCKED ? LoginAttempts.Outcome.LOCKED
@@ -162,7 +164,7 @@ public class OwnPasswordService {
         }
         byte[] identifier = LoginAttempts.hash(account.loginName());
         Instant now = clock.instant();
-        LockoutPolicy.Decision decision = decide(identifier, address, now);
+        LockoutPolicy.Decision decision = decide(accountId, identifier, address, keepSessionId, now);
         if (decision == LockoutPolicy.Decision.LOCKED || decision == LockoutPolicy.Decision.THROTTLED) {
             attempts.record(LoginAttempts.Method.PASSWORD_SET, identifier, accountId, address,
                     decision == LockoutPolicy.Decision.LOCKED ? LoginAttempts.Outcome.LOCKED
@@ -194,17 +196,28 @@ public class OwnPasswordService {
         return session.filter(mark -> mark.freshFor(accountId, now, REAUTH_WINDOW)).isPresent();
     }
 
-    private LockoutPolicy.Decision decide(byte[] identifier, ClientAddress address, Instant now) {
-        LockoutPolicy.Stats stats = attempts.stats(identifier, address.prefix(), null, now, lockout);
-        // без мережевого обмеження: токен уже називає один обліковий запис (див. опис класу)
-        LockoutPolicy.Stats own = new LockoutPolicy.Stats(stats.keyFailures(), stats.lastFailure(),
-                stats.identifierFailures(), 0, false);
-        LockoutPolicy.Decision decision = lockoutPolicy.decide(own, now);
-        if (decision == LockoutPolicy.Decision.GATED
-                && !attempts.passGate(identifier, now, lockoutPolicy.gateDelay(own))) {
+    private LockoutPolicy.Decision decide(UUID accountId, byte[] identifier, ClientAddress address, String sessionId,
+            Instant now) {
+        LockoutPolicy.Stats stats = attempts.ownPasswordStats(accountId, identifier, now, lockout);
+        LockoutPolicy.Decision decision = lockoutPolicy.decide(stats, now);
+        if (decision != LockoutPolicy.Decision.LOCKED && !signedInAs(accountId, sessionId)) {
+            // лише токен: ті самі межі, що й на сторінці входу з цієї мережі (власні перевірки там теж пораховані)
+            LockoutPolicy.Stats page = attempts.stats(
+                    new LoginAttempts.Key(identifier, accountId, address.prefix(), null, null, false), now, lockout);
+            // без мережевого обмеження: токен уже називає один обліковий запис (див. опис класу)
+            stats = new LockoutPolicy.Stats(page.keyFailures(), page.lastFailure(), page.identifierFailures(), 0, false);
+            decision = lockoutPolicy.decide(stats, now);
+        }
+        if (decision == LockoutPolicy.Decision.GATED && !attempts.passGate(LoginAttempts.gateKey(identifier, accountId),
+                now, lockoutPolicy.gateDelay(stats))) {
             return LockoutPolicy.Decision.THROTTLED;
         }
         return decision;
+    }
+
+    /** Whether the request came with a sign-in session of this account (its cookie), not with the token alone. */
+    private boolean signedInAs(UUID accountId, String sessionId) {
+        return sessionId != null && sessions.findByPrincipalName(accountId.toString()).containsKey(sessionId);
     }
 
     /** A current password over 72 bytes cannot match: the policy never stored one, and BCrypt would refuse it. */

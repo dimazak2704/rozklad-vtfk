@@ -4,7 +4,8 @@ import type { AbsenceDto, IsoDate, PlannedLessonDto, Uuid } from '@/api/types';
 import { Button, Dialog, DialogClose, DialogContent, ErrorState, LoadingRegion, Plate, Select, Skeleton } from '@/components/ui';
 import { formatWeekdayDate } from '@/lib/date';
 import { subgroupLabel } from '@/lib/labels';
-import { optionKey, optionTitle, planActionLabel, planSummary, type PlanChoice } from '../model';
+import { assignsTeacher, optionKey, optionLabel, planActionLabel, planSummary, type PlanChoice } from '../model';
+import { CallNote } from './CallNote';
 import { OptionChips } from './OptionRow';
 import { useTeacherLabel } from '../useTeacherLabel';
 
@@ -113,12 +114,13 @@ export function DayPlanDialog({ open, onOpenChange, absence, date, approvalMode,
                         options={[
                           ...item.options.map((option) => ({
                             value: optionKey(option),
-                            label: optionTitle(option, name),
+                            label: optionLabel(option, name),
                           })),
                           { value: SKIP, label: 'Не вирішувати зараз' },
                         ]}
                       />
                       {chosen ? <OptionChips option={chosen} /> : null}
+                      {chosen && !item.past && assignsTeacher(chosen) ? <CallNote teacher={chosen.teacher} approvalMode={approvalMode} /> : null}
                     </div>
                   </li>
                 );

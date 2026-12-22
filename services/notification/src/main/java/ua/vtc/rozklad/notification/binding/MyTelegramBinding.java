@@ -44,7 +44,7 @@ public class MyTelegramBinding {
         CurrentUser me = core.currentUser(bearerToken);
         if (me == null || me.teacher() == null || me.teacher().id() == null) {
             throw new BusinessRuleException("teacher-not-linked",
-                    "Ваш обліковий запис не пов’язаний з викладачем. Зверніться до диспетчера.");
+                    "Ваш обліковий запис не пов’язаний з викладачем. Зверніться до адміністратора.");
         }
         return me;
     }

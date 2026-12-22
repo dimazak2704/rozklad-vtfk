@@ -35,17 +35,23 @@ export function RoomNowStatus({ schedule, roomId, profile, today, className }: R
   const pair = status.kind === 'in-pair' ? status.current.pair : status.next.pair;
   const busyNow = status.kind === 'in-pair' && todayRow.pairs.some((p) => p.pair === pair && p.busy);
   const nextBusy = todayRow.pairs.find((p) => p.busy && p.pair >= (status.kind === 'in-pair' ? pair + 1 : pair));
-  const text = busyNow
-    ? 'Зараз іде заняття'
+  // решта — для телефона: рядок контексту стоїть над перемикачем тижня, і перенесене речення зсувало б його
+  // (на 320 px поруч із «1 заміна» вміщається лише «Вільна»)
+  const [text, short, until] = busyNow
+    ? ['Зараз іде заняття', 'Іде заняття', null]
     : nextBusy
-      ? `Зараз вільна, наступне заняття — ${nextBusy.pair} пара`
-      : 'Зараз вільна до кінця дня';
+      ? [`Зараз вільна, наступне заняття — ${nextBusy.pair} пара`, 'Вільна', `до ${nextBusy.pair} пари`]
+      : ['Зараз вільна до кінця дня', 'Вільна', 'до вечора'];
 
   return (
     // кольорова крапка сама відділяє речення від парності, як у «1 заміна цього тижня»: окремий « · » зайвий
     <span className={cn('inline-flex items-center gap-2', className)}>
       <StatusDot tone={busyNow ? 'live' : 'neutral'} label={busyNow ? 'Зайнята' : 'Вільна'} />
-      {text}
+      <span className="max-md:sr-only">{text}</span>
+      <span aria-hidden="true" className="whitespace-nowrap md:hidden">
+        {short}
+        {until ? <span className="max-[359px]:hidden"> {until}</span> : null}
+      </span>
     </span>
   );
 }

@@ -41,9 +41,9 @@ export function RowActions({ actions, rowLabel }: RowActionsProps) {
           label={`Дії: ${rowLabel}`}
           icon={<Ellipsis aria-hidden="true" className="size-4" />}
           size="sm"
-          // у спокої рядок без кнопок: «⋯» зʼявляється при наведенні на рядок чи фокусі (лишається в порядку Tab);
-          // на дотику — завжди видно
-          className="opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100"
+          // «⋯» видно завжди: інакше ніщо не каже, що рядок можна змінити чи відвʼязати. У спокої — тихий тон,
+          // при наведенні на рядок — звичайний
+          className="text-muted group-hover:text-secondary data-[state=open]:bg-hover data-[state=open]:text-primary"
         />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>

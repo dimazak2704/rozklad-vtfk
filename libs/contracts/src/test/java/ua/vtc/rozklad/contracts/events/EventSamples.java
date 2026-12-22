@@ -59,8 +59,13 @@ final class EventSamples {
                 orderPublished(),
                 substitutionDetailsChanged(),
                 autoModeGenerationRequested(),
+                extraPairsRequested(),
+                extraPairsDetailsChanged(),
+                new SubstitutionTeacherReplied(envelope(), CHANGE, TEACHER_NEPYIVODA, ConfirmationDecision.CONFIRM,
+                        ChangeStatus.CONFIRMED, DATE, 3, "4КІ1").upToPair(4),
                 new AbsenceCancelled(envelope(), UUID.randomUUID(), TEACHER_KRENTSIN, "Кренцін М.Д.", DATE, DATE,
-                        null, AbsenceSource.WEB, UUID.randomUUID()));
+                        null, AbsenceSource.WEB, UUID.randomUUID()),
+                new TeacherAccessRevoked(envelope(), TEACHER_KRENTSIN));
     }
 
     static EventEnvelope envelope() {
@@ -97,6 +102,20 @@ final class EventSamples {
                                 LOAD_ITEM_STP + ":w1")));
         return new GenerationRequested(envelope(), JOB, SEMESTER, 120,
                 new GenerationWeights(10, 8, 3, 5, 1, 6, 0, 1, 5, 10, 5, 3, 1, 7), problem);
+    }
+
+    /** An additional lesson on pairs 3–4: one request for both. */
+    static SubstitutionConfirmationRequested extraPairsRequested() {
+        return new SubstitutionConfirmationRequested(envelope(), CHANGE, TEACHER_NEPYIVODA, DATE, 3,
+                LocalTime.of(11, 0), LocalTime.of(13, 10), "4КІ1", 0, "Сучасні технології проєктування", null, "6",
+                Instant.parse("2026-10-18T17:00:00Z"), SubstitutionRequestMode.CONFIRM, ChangeKind.ADDITIONAL, null,
+                null).upToPair(4);
+    }
+
+    private static SubstitutionDetailsChanged extraPairsDetailsChanged() {
+        return new SubstitutionDetailsChanged(envelope(), CHANGE, TEACHER_NEPYIVODA, DATE, 3, LocalTime.of(11, 0),
+                LocalTime.of(13, 10), "4КІ1", 0, "Сучасні технології проєктування", null, "214", ChangeKind.ADDITIONAL,
+                null, null).upToPair(4);
     }
 
     private static GenerationCompleted generationCompleted() {
@@ -140,7 +159,7 @@ final class EventSamples {
 
     private static AbsenceReported absenceReported(List<Integer> pairs) {
         return new AbsenceReported(envelope(), UUID.randomUUID(), TEACHER_KRENTSIN, "Кренцін М.Д.", DATE, DATE,
-                pairs, AbsenceSource.BOT, UUID.randomUUID());
+                pairs, AbsenceSource.BOT, UUID.randomUUID(), 0);
     }
 
     private static OrderPublished orderPublished() {
@@ -149,7 +168,7 @@ final class EventSamples {
         var cancellation = new OrderPayload.Item(UUID.randomUUID(), "1ТК1", "1", OrderRowType.CANCELLATION,
                 "Ін. мова", "Крисак Л. (п.)", "Відп.", null, null, null, null);
         var roomChange = new OrderPayload.Item(UUID.randomUUID(), "2КІ1", "3", OrderRowType.ROOM_CHANGE, null, null,
-                null, null, null, "304/309", null);
+                null, null, null, "304/309", null, "Крисак Л./Харченко О.");
         var order = new OrderPayload(UUID.randomUUID(), 35, DATE, OrderKind.ORDER, null, OrderStatus.PUBLISHED,
                 "По коледжу про деякі зміни в розкладі занять", "ПОНЕДІЛОК", "ЗНАМЕННИК",
                 List.of(replacement, cancellation), List.of(roomChange),

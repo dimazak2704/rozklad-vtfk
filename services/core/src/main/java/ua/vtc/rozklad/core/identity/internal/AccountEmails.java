@@ -59,8 +59,14 @@ public class AccountEmails {
             identityProvider.setEmail(account.id(), email);
         } catch (EmailTakenException taken) {
             throw IdentityProblems.accessConflict("EMAIL_TAKEN", EMAIL_TAKEN);
-        } catch (AccountNotFoundException | IdentityProviderException unavailable) {
-            throw IdentityProblems.identityChangeUnavailable(unavailable);
+        } catch (AccountNotFoundException missing) {
+            throw IdentityProblems.identityChangeUnavailable(missing);
+        } catch (IdentityProviderException unanswered) {
+            // auth міг зберегти адресу, а відповідь загубилася: повтор побачив би «та сама адреса» і не закрив посилань
+            if (identityProvider.findUserIfReachable(account.id())
+                    .filter(saved -> email.equalsIgnoreCase(saved.email())).isEmpty()) {
+                throw IdentityProblems.identityChangeUnavailable(unanswered);
+            }
         }
         log.info("E-mail of account {} set", account.id());
         return true;

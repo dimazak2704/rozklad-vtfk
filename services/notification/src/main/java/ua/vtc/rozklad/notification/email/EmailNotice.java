@@ -136,6 +136,13 @@ public class EmailNotice extends IdentifiableEntity {
         this.updatedAt = now;
     }
 
+    /** Not now, without spending an attempt: an earlier letter about the same is being sent. */
+    void defer(Instant until, Instant now) {
+        this.nextAttemptAt = until;
+        this.lockedUntil = null;
+        this.updatedAt = now;
+    }
+
     void markFailed(String error, Instant now) {
         this.status = EmailNoticeStatus.FAILED;
         this.attempts++;

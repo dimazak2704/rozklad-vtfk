@@ -1,6 +1,6 @@
 /** Рядок публічних змін як речення: що тепер, що було, і порядок рядків групи за парами. Без React — для тестів. */
-import type { ChangeView } from '@/api/types';
-import { pairOrdinal, pairOrdinalGenitive } from '@/lib/ordinal';
+import type { ChangeView, OrderRowType } from '@/api/types';
+import { pairOrdinalAccusative, pairOrdinalGenitive } from '@/lib/ordinal';
 
 /**
  * Слово, яке розпорядження друкує в колонці «було» для додаткової пари: це не заняття, а позначка, тож
@@ -8,8 +8,20 @@ import { pairOrdinal, pairOrdinalGenitive } from '@/lib/ordinal';
  */
 const ADDITIONAL_PLACEHOLDER = 'ДОДАТКОВО';
 
-/** Зміна аудиторії без знімка заняття: пара та сама, що в розкладі, змінилося лише «де». */
-export const ROOM_CHANGE_TITLE = 'Пара за розкладом';
+/** Так само core друкує пару, яка в день блоку йде як завжди: назви заняття в такому рядку немає. */
+const AS_SCHEDULED_PLACEHOLDER = 'ЗА РОЗКЛАДОМ';
+
+/** Рядок не називає заняття (зміна аудиторії без знімка, пара поза блоком): пара та сама, що в розкладі. */
+export const SCHEDULED_LESSON_TITLE = 'Пара за розкладом';
+
+/**
+ * Яким рядком показати зміну. Вичитана дисципліна для студента — це або інше заняття (заміна), або пари не буде;
+ * що години вичитано, каже причина.
+ */
+export function shownRowType({ rowType, to }: Pick<ChangeView, 'rowType' | 'to'>): Exclude<OrderRowType, 'FINISHED'> {
+  if (rowType !== 'FINISHED') return rowType;
+  return to.discipline || to.teacher ? 'REPLACEMENT' : 'CANCELLATION';
+}
 
 function joined(discipline?: string | null, teacher?: string | null): string {
   return [discipline, teacher].filter(Boolean).join(', ');
@@ -51,14 +63,17 @@ export interface ChangeRowText {
 }
 
 export function changeRowText(item: ChangeView): ChangeRowText {
-  const placeholder = item.rowType === 'ADDITIONAL' || item.from.discipline?.trim().toUpperCase() === ADDITIONAL_PLACEHOLDER;
+  const rowType = shownRowType(item);
+  const printed = item.from.discipline?.trim().toUpperCase();
+  const placeholder = rowType === 'ADDITIONAL' || printed === ADDITIONAL_PLACEHOLDER || printed === AS_SCHEDULED_PLACEHOLDER;
   // обʼєднані підгрупи: «Крисак Л. / Харченко О.» — з пробілами, як у поділі
   const fromTeacher = isJoinRow(item) ? (subgroupParts(item.from.teacher)?.join(' / ') ?? item.from.teacher) : item.from.teacher;
   const before = placeholder ? '' : joined(item.from.discipline, fromTeacher);
   const after = joined(item.to.discipline, splitTeacherText(item) ?? item.to.teacher);
-  const cancelled = item.rowType === 'CANCELLATION';
-  const roomChange = item.rowType === 'ROOM_CHANGE';
-  const title = (cancelled || roomChange || !after ? before : after) || (roomChange ? ROOM_CHANGE_TITLE : '—');
+  const cancelled = rowType === 'CANCELLATION';
+  const roomChange = rowType === 'ROOM_CHANGE';
+  const unnamed = roomChange || rowType === 'AS_SCHEDULED' ? SCHEDULED_LESSON_TITLE : '—';
+  const title = (cancelled || roomChange || !after ? before : after) || unnamed;
   const old = !cancelled && !roomChange && after && before && before !== after ? before : null;
   const previous = roomChange ? item.previousRoom?.trim() : null;
   const oldRoom = previous && previous !== item.room?.trim() ? previous : null;
@@ -68,11 +83,6 @@ export function changeRowText(item: ChangeView): ChangeRowText {
 /** Викладач без позначки підгрупи «(п.)»: у скасуванні й заміні однієї підгрупи вона може стояти не скрізь. */
 function bareTeacher(teacher: string | null | undefined): string {
   return (teacher ?? '').replace(/\s*\(п\.\)\s*$/, '').trim();
-}
-
-/** «1-ша» → «1-шу», «3-тя» → «3-тю»: «перенесено на 3-тю пару». */
-function pairOrdinalAccusative(n: number): string {
-  return pairOrdinal(n).replace(/а$/, 'у').replace(/я$/, 'ю');
 }
 
 /**

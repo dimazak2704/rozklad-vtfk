@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_WEIGHTS } from '@/api/generation';
 import type { GenerationJobDto, MetricsDto, TimetableVersionDto } from '@/api/types';
+import { completionNotice, generationToastId, stoppedManually } from './completion';
 import {
   AUTO_STOP_SENTENCE,
   baselineSentence,
-  completionNotice,
   comparisonRows,
   conflictsBefore,
-  generationToastId,
   ignoredWeights,
   formFromJob,
   initialForm,
@@ -20,11 +19,11 @@ import {
   liveElapsedSeconds,
   outcomeDraftSentence,
   outcomeSentence,
+  scorePoints,
   solverHardOfVersion,
   splitAnalysis,
   stopReasonLabel,
   stopReasonSentence,
-  stoppedManually,
   timeTicks,
   toJobRequest,
   usableMetrics,
@@ -69,7 +68,29 @@ const job = (patch: Partial<GenerationJobDto>): GenerationJobDto => ({
   ...patch,
 });
 
+describe('графік «Хід розвʼязання»', () => {
+  it('завершена задача: остання точка — підсумок, а не остання записана оцінка', () => {
+    const done = job({ bestScore: '0hard/-15soft', hardScore: 0 });
+    expect(scorePoints(done, 15).at(-1)).toEqual({ t: 15, hard: 0, soft: 15 });
+    // тривалість невідома — підсумок усе одно в кінці
+    expect(scorePoints(done).at(-1)).toEqual({ t: 2, hard: 0, soft: 15 });
+    expect(scorePoints(done, 15)).toHaveLength(3);
+  });
+
+  it('під час розвʼязання остання оцінка просто тримається до «зараз»; збіг не дублює точку', () => {
+    expect(scorePoints(job({ status: 'RUNNING', bestScore: '0hard/-15soft' }), 9).at(-1)).toEqual({ t: 9, hard: 0, soft: 18 });
+    expect(scorePoints(job({}))).toHaveLength(2);
+    expect(scorePoints(job({ progress: [] }), 9)).toEqual([]);
+  });
+});
+
 describe('генератор: «Було / Стало»', () => {
+  it('два рядки жорсткого рахують різне, і кожен це каже', () => {
+    const rows = comparisonRows(job({ metricsBefore: metrics({ hardConflicts: 75, teacherWindows: 3 }), metricsAfter: metrics({ hardConflicts: 0, maxPairsPerDay: 4 }) }));
+    expect(rows.find((row) => row.key === 'hard')?.note).toBe('за правилами генератора');
+    expect(rows.find((row) => row.key === 'conflicts')?.note).toBe('не дають опублікувати');
+  });
+
   it('нульові метрики — це «не пораховано», а не ідеальний розклад', () => {
     expect(usableMetrics(metrics({}))).toBeNull();
     expect(usableMetrics(null)).toBeNull();
@@ -374,6 +395,7 @@ describe('генерація без ліміту часу', () => {
     const auto = { timeLimitSeconds: null };
     expect(stopReasonSentence(job({ ...auto, stopReason: 'NO_IMPROVEMENT' }))).toBe('Зупинилась сама: розклад перестав покращуватися.');
     expect(stopReasonSentence(job({ ...auto, stopReason: 'STOPPED' }))).toBe('Зупинено вручну — збережено найкращий варіант на той момент.');
+    expect(stopReasonSentence(job({ ...auto, stopReason: 'STOPPED', resultVersionId: null }))).toBe('Зупинено вручну.');
     expect(stopReasonSentence(job({ ...auto, stopReason: 'SAFETY_CAP' }))).toMatch(/^Зупинилась на найдовшому часі, який дозволяє сервер/);
     expect(stopReasonSentence(job({ timeLimitSeconds: 300, stopReason: 'TIME_LIMIT' }))).toBe(
       'Зупинилась на ліміті часу 5\u00a0хв (старий режим із фіксованим лімітом).',

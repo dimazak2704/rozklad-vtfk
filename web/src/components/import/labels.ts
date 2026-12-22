@@ -2,6 +2,7 @@ import type { ReportRowType } from '@/api/import';
 import type { ImportJobStatus, ImportKind, MappingType, ReportSeverity } from '@/api/types';
 import type { BadgeTone, SelectOption } from '@/components/ui';
 import { countLabel } from '@/lib/labels';
+import { usd } from '../admin-daily/format';
 
 export const IMPORT_KIND_LABEL: Record<ImportKind, string> = {
   TIMETABLE_XLSX: 'Розклад (Excel)',
@@ -36,19 +37,19 @@ export const IMPORT_STATUS_LABEL: Record<ImportJobStatus, string> = {
 
 /**
  * Стан словом з урахуванням «змін немає»: такий файл не «готовий до застосування», а лише чекає позначки
- * «перевірено»; після неї — «Перевірено», а не «Застосовано».
+ * «перевірено»; після неї — «Перевірено», а не «Застосовано». Розпорядження рішень не просить: там виправляють
+ * заголовок чи рядки або звіряють прочитане ШІ.
  */
-export function importStatusLabel(status: ImportJobStatus, nothingToApply = false): string {
+export function importStatusLabel(status: ImportJobStatus, nothingToApply = false, kind?: ImportKind): string {
+  if (status === 'NEEDS_REVIEW' && kind === 'ORDER_DOCUMENT') return 'Потрібна перевірка';
   if (nothingToApply && status === 'READY') return 'Змін немає';
   if (nothingToApply && status === 'APPLIED') return 'Перевірено';
   return IMPORT_STATUS_LABEL[status];
 }
 
-/** «$0.04», «<$0.01» — витрати ШІ без зайвих знаків після коми. */
+/** «0,04 $», «< 0,01 $» — витрати ШІ тим самим записом, що й у «Налаштуваннях». */
 export function usdShort(value: number): string {
-  if (value === 0) return '$0';
-  if (value < 0.01) return '<$0.01';
-  return `$${value.toFixed(2)}`;
+  return value > 0 && value < 0.01 ? `< ${usd(0.01)}` : usd(value);
 }
 
 /**
@@ -63,15 +64,21 @@ export const UNKNOWN_FORMS = ['назва не з каталогу', 'назви
  */
 export const RECOGNIZED_FORMS = ['назва з каталогу', 'назви з каталогу', 'назв з каталогу'] as const;
 
+/** «1 чекає рішення», а для розпорядження — «1 зауваження до виправлення». */
+export function pendingText(conflicts: number, kind?: ImportKind): string {
+  if (kind === 'ORDER_DOCUMENT') return `${countLabel(conflicts, ['зауваження', 'зауваження', 'зауважень'])} до виправлення`;
+  return `${conflicts} ${conflicts % 10 === 1 && conflicts % 100 !== 11 ? 'чекає' : 'чекають'} рішення`;
+}
+
 /**
  * Що в звіті одним реченням: «74 назви з каталогу, 9 назв не з каталогу, 1 чекає рішення, 3 попередження.»
- * Нулі не називаємо.
+ * Нулі не називаємо. У розпорядженні `conflicts` — не рішення щодо назв, а зауваження, які треба виправити.
  */
-export function summarySentence(summary: { recognized: number; unknown: number; conflicts: number; warnings: number }): string {
+export function summarySentence(summary: { recognized: number; unknown: number; conflicts: number; warnings: number }, kind?: ImportKind): string {
   const parts: string[] = [];
   if (summary.recognized > 0) parts.push(countLabel(summary.recognized, RECOGNIZED_FORMS));
   if (summary.unknown > 0) parts.push(countLabel(summary.unknown, UNKNOWN_FORMS));
-  if (summary.conflicts > 0) parts.push(`${summary.conflicts} ${summary.conflicts % 10 === 1 && summary.conflicts % 100 !== 11 ? 'чекає' : 'чекають'} рішення`);
+  if (summary.conflicts > 0) parts.push(pendingText(summary.conflicts, kind));
   if (summary.warnings > 0) parts.push(countLabel(summary.warnings, ['попередження', 'попередження', 'попереджень']));
   if (parts.length === 0) return 'Зауважень немає.';
   return `${parts.join(', ')}.`;

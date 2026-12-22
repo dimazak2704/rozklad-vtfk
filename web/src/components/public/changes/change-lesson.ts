@@ -4,6 +4,7 @@
  * будуємо не з нього, а знаходимо саме заняття того дня в розкладі групи. Без React — для тестів.
  */
 import type { ChangeView, DayDto, IsoDate, LessonView, LessonViewKind, OrderRowType, ScheduleDto } from '@/api/types';
+import { changePairs, type LessonSpan } from '@/lib/change-pairs';
 import { sameTeacher } from './changes-filter';
 
 /**
@@ -21,7 +22,7 @@ const LESSON_KINDS: Record<OrderRowType, readonly LessonViewKind[]> = {
   MERGE_SUBGROUPS: ['SUBSTITUTED'],
 };
 
-/** Перша пара рядка: «2» → 2, блок «1-4» → 1 (заняття блоку стоїть на першій його парі); без числа — null. */
+/** Перша пара рядка: «2» → 2, блок «1-4» → 1; без числа — null. */
 export function changePair(label: string | null | undefined): number | null {
   const match = /\d+/.exec(label ?? '');
   return match ? Number(match[0]) : null;
@@ -31,6 +32,12 @@ export function changePair(label: string | null | undefined): number | null {
 export function changeLastPair(label: string | null | undefined): number | null {
   const numbers = (label ?? '').match(/\d+/g);
   return numbers ? Number(numbers[numbers.length - 1]) : null;
+}
+
+/** «2 пара», а «3-4» з розпорядження — «3–4 пари», як у картці деталей. Інший текст лишається, як надруковано. */
+export function changePairsText(label: string): string {
+  const range = /^\s*(\d+)\s*[-–]\s*(\d+)\s*$/.exec(label);
+  return range ? changePairs({ pairFrom: Number(range[1]), pairTo: Number(range[2]) }) : `${label} пара`;
 }
 
 /** «1 підгрупа» → 1; без позначки — уся група (0). */
@@ -88,11 +95,14 @@ function match(item: ChangeView, lesson: LessonView, pair: number, subgroup: num
   const teacher = sameLessonTeacher(named.teacher, lesson);
   const kind = LESSON_KINDS[item.rowType].indexOf(lesson.kind);
   let base = kind === 0 ? 32 : kind > 0 ? 24 : movedAway ? 16 : 0;
-  // інший вид зміни на цій парі (заміну згодом скасували доповненням) — лише якщо надруковане збігається з ним:
+  // інший вид зміни на цій парі (заміну згодом скасували виправленням) — лише якщо надруковане збігається з ним:
   // розпорядження й живий розклад можуть розійтися, і тоді це інше рішення, а не цей рядок
   if (base === 0 && lesson.changeId !== null) {
     const either = discipline || teacher || sameDiscipline(item.from.discipline, lesson) || sameLessonTeacher(item.from.teacher, lesson);
-    if (either) base = 8;
+    // виправлення повернуло пару до її аудиторії — вона знову звичайна, хоч і має зміну; рядок зміни аудиторії
+    // без назви заняття порівняти ні з чим, а пара на цьому місці та сама
+    const returned = item.rowType === 'ROOM_CHANGE' && !named.discipline && !named.teacher && lesson.kind === 'REGULAR';
+    if (either || returned) base = 8;
   }
   if (base === 0) return null;
   const score = base + (subgroup === lesson.subgroup ? 2 : 0) + (discipline ? 1 : 0) + (teacher ? 1 : 0);
@@ -100,16 +110,21 @@ function match(item: ChangeView, lesson: LessonView, pair: number, subgroup: num
 }
 
 /**
- * Додаткова пара на кілька пар («3-4») — у розкладі окреме заняття на кожну пару; картка показує першу,
- * а час — до кінця останньої, як блок.
+ * Блок чи додаткові пари («3-4») — у розкладі окреме заняття на кожну пару; картка показує їх разом: `pairTo` і час
+ * до кінця останньої. Беремо лише пари, що досі стоять у розкладі поспіль: решту могло скасувати виправлення.
  */
-function stretched(item: ChangeView, lesson: LessonView, lessons: readonly LessonView[]): LessonView {
+function stretched(item: ChangeView, lesson: LessonView, lessons: readonly LessonView[]): LessonSpan {
   const last = changeLastPair(item.pairLabel);
-  if (item.rowType !== 'ADDITIONAL' || lesson.kind !== 'ADDITIONAL' || last === null || last <= lesson.pair) return lesson;
-  const end = lessons.find(
-    (other) => other.kind === 'ADDITIONAL' && other.pair === last && other.subgroup === lesson.subgroup && other.changeId === lesson.changeId,
-  );
-  return end?.endsAt ? { ...lesson, endsAt: end.endsAt } : lesson;
+  if ((lesson.kind !== 'ADDITIONAL' && lesson.kind !== 'BLOCK') || lesson.kind !== item.rowType || last === null) return lesson;
+  let end = lesson;
+  for (let pair = lesson.pair + 1; pair <= last; pair += 1) {
+    const next = lessons.find(
+      (other) => other.kind === lesson.kind && other.pair === pair && other.subgroup === lesson.subgroup && other.changeId === lesson.changeId,
+    );
+    if (!next) break;
+    end = next;
+  }
+  return end === lesson ? lesson : { ...lesson, pairTo: end.pair, endsAt: end.endsAt };
 }
 
 /**
@@ -120,7 +135,7 @@ function stretched(item: ChangeView, lesson: LessonView, lessons: readonly Lesso
  * в один, «Прокопчук/Харченко»), — заняття кожної підгрупи, за порядком. Звичайну пару без зміни рядок
  * не означає (крім «За розкладом»). Не знайшли — порожньо.
  */
-export function changeLessons(item: ChangeView, lessons: readonly LessonView[]): LessonView[] {
+export function changeLessons(item: ChangeView, lessons: readonly LessonView[]): LessonSpan[] {
   const pair = changePair(item.pairLabel);
   if (pair === null) return [];
   const subgroup = changeSubgroup(item.subgroupNote);

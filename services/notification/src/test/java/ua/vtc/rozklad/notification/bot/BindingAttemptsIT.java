@@ -81,13 +81,21 @@ class BindingAttemptsIT extends IntegrationTest {
 
     @Test
     void successfulCodesAndUsedCodesCountCorrectly() {
-        // правильний код не рахується як помилка; використаний і чужого типу — рахуються
+        // правильний код не рахується як помилка, повтор у тому самому чаті — теж; використаний деінде — рахується
         String first = issue(BindingTarget.group(BindingType.GROUP_CHAT, CoreFixtures.GROUP_4KI1, "4КІ1"));
         sayInGroup(GROUP_CHAT, "/bind " + first);
         assertThat(redis.hasKey("rozklad:notification:bind-fail:chat:" + GROUP_CHAT)).isFalse();
 
         sayInGroup(GROUP_CHAT, "/bind " + first);
-        assertThat(telegram.lastSentTo(GROUP_CHAT).text()).startsWith("Цей код уже використано.");
+        assertThat(telegram.lastSentTo(GROUP_CHAT).text())
+                .startsWith("Цей чат уже прив’язано до групи <b>4КІ1</b>, новий код не потрібен.");
+        assertThat(redis.hasKey("rozklad:notification:bind-fail:chat:" + GROUP_CHAT)).isFalse();
+
+        String elsewhere = issue(BindingTarget.group(BindingType.GROUP_CHAT, CoreFixtures.GROUP_4KI1, "4КІ1"));
+        dispatcher.dispatch(new ChatMessage(710, groupChat(OTHER_GROUP, "Чат 4КІ1"), 43, 711, "/bind " + elsewhere));
+        sayInGroup(GROUP_CHAT, "/bind " + elsewhere);
+        assertThat(telegram.lastSentTo(GROUP_CHAT).text())
+                .isEqualTo("Цей код уже використано. Попросіть у диспетчера новий.");
         assertThat(redis.opsForValue().get("rozklad:notification:bind-fail:chat:" + GROUP_CHAT)).isEqualTo("1");
     }
 }

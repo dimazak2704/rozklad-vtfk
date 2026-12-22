@@ -13,6 +13,7 @@ export interface ScheduleTarget {
 }
 
 const MAX_RECENT = 8;
+const STORAGE_KEY = 'rozklad.favorites';
 
 interface FavoritesState {
   /** Остання переглянута ціль — головна сторінка відкриває саме її. */
@@ -48,10 +49,15 @@ export const useFavoritesStore = create<FavoritesState>()(
       forgetRecent: () => set({ recent: [], lastViewed: null }),
     }),
     {
-      name: 'rozklad.favorites',
+      name: STORAGE_KEY,
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({ lastViewed: state.lastViewed, recent: state.recent, favorites: state.favorites }),
       version: 1,
     },
   ),
 );
+
+// Вкладка зберігає свій список цілком, тож без цього дві відкриті вкладки затирали б обране одна одній
+window.addEventListener('storage', (event) => {
+  if (event.key === STORAGE_KEY) void useFavoritesStore.persist.rehydrate();
+});

@@ -6,8 +6,8 @@ import type { LessonView, LessonViewKind } from '@/api/types';
 import { paths } from '@/app/routes';
 import { QrPlate } from '@/components/public/QrPlate';
 import { TELEGRAM_BOT_HANDLE, TELEGRAM_BOT_URL } from '@/components/public/telegram';
-import { LessonCell } from '@/components/schedule';
-import { PageHeader, ParityBadge, ParityMark, buttonClass } from '@/components/ui';
+import { LessonCell, LessonLinksContext } from '@/components/schedule';
+import { Disclosure, PageHeader, ParityBadge, ParityMark, buttonClass } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { LESSON_VIEW_KIND_LABEL } from '@/lib/labels';
 
@@ -33,7 +33,7 @@ function example(kind: LessonViewKind, extra: Partial<LessonView> = {}): LessonV
 }
 
 const LEGEND: ReadonlyArray<{ lesson: LessonView; text: string }> = [
-  { lesson: example('REGULAR'), text: 'Колір крапки — лінія дисципліни, однаковий на всіх сторінках.' },
+  { lesson: example('REGULAR'), text: 'Один колір картки й крапки — та сама дисципліна на всіх сторінках.' },
   {
     lesson: example('SUBSTITUTED', {
       discipline: { id: 'example-ndeksm', shortName: 'НДЕКСМ', name: 'Надійність, діагностика та експлуатація компʼютерних систем і мереж', color: null },
@@ -49,30 +49,28 @@ const LEGEND: ReadonlyArray<{ lesson: LessonView; text: string }> = [
     text: 'Що було — закреслено, а причину («викладач відсутній», «взаємна заміна») видно в подробицях пари.',
   },
   { lesson: example('CANCELLED', { reasonText: 'Відп.' }), text: 'Група приходить пізніше чи йде раніше.' },
-  { lesson: example('ADDITIONAL', { pair: 5 }), text: 'Відпрацювання чи перенесене заняття.' },
+  { lesson: example('ADDITIONAL', { pair: 5, startsAt: '13:30', endsAt: '14:30' }), text: 'Відпрацювання чи перенесене заняття.' },
   {
-    lesson: example('MOVED', { pair: 4, original: { discipline: null, teacher: null, room: null, pair: 2 } }),
-    text: 'Пару переставили на інший час того ж дня; на старому місці — «Пари не буде».',
+    lesson: example('MOVED', { pair: 4, startsAt: '12:10', endsAt: '13:10', original: { discipline: null, teacher: null, room: null, pair: 2 } }),
+    text: 'Пару перенесли на інший час цього дня. На старому місці буде «Пари не буде».',
   },
   {
     lesson: example('ROOM_CHANGED', { room: { id: 'example-room-2', name: '309', type: 'CLASSROOM' }, original: { discipline: null, teacher: null, room: { id: 'example-room', name: '301', type: 'CLASSROOM' }, pair: null } }),
-    text: 'Та сама пара в іншій аудиторії: стара → нова.',
+    text: 'Аудиторії вказані в порядку «стара → нова».',
   },
+  { lesson: example('BLOCK', { pair: 1, startsAt: '08:30', endsAt: '09:30' }), text: 'Розпорядження поставило групі одне заняття на кілька пар поспіль.' },
 ];
 
-const FEATURES: ReadonlyArray<[string, string]> = [
-  ['Розклад групи, викладача й аудиторії', 'День або тиждень, чисельник і знаменник, підгрупи, «зараз» з відліком до кінця пари.'],
-  ['Заміни', 'На сьогодні, завтра чи будь-яку дату — з номером розпорядження й файлом для друку.'],
-  ['Дзвінки', 'Час пар і перерв профілю, що діє; поточна пара підсвічена.'],
-  ['Обране', 'Зірочка на сторінці розкладу — і головна одразу показує вашу групу.'],
-  ['Календар', 'Підписка на пари в Google Календарі чи календарі телефону; файл .ics.'],
-  ['Друк і QR', 'Тиждень на аркуш A4 і табличка з QR-кодом на двері аудиторії.'],
-];
+const HELP = [
+  ['Як зберегти свою групу?', 'Головна сторінка сама показує пари групи, яку ви відкривали останньою. Щоб мати під рукою кілька розкладів, відкрийте в розкладі меню «⋯» і виберіть «Додати в обране»: посилання з’явиться під пошуком на головній.'],
+  ['Як додати пари в календар?', 'У меню розкладу групи чи викладача виберіть «Додати в календар…». Можна підписатися в Google Календарі чи календарі телефона або завантажити файл .ics.'],
+  ['Де знайти друк і QR-код?', 'У меню розкладу є друк тижня на аркуші A4. Для аудиторії можна також надрукувати табличку з QR-кодом на двері.'],
+] as const;
 
 function Block({ title, children, id }: { title: string; children: ReactNode; id: string }) {
   return (
     <section aria-labelledby={id} className="flex flex-col gap-3">
-      <h2 id={id} className="text-title font-semibold text-primary">
+      <h2 id={id} className="font-display text-title font-bold text-primary">
         {title}
       </h2>
       {children}
@@ -87,29 +85,21 @@ export default function AboutPage() {
 
   return (
     <div className="flex flex-col gap-8">
-      <PageHeader size="headline" title="Про систему" />
+      {/* довідкова сторінка: звичайний заголовок, без картини головної (вона — знак «зараз») і без плиток-дублікатів меню */}
+      <div className="flex flex-col gap-3">
+        <PageHeader
+          size="headline"
+          title="Про систему"
+          meta={meta.data?.collegeName ? <span className="wrap-anywhere">{meta.data.collegeName}</span> : undefined}
+        />
+        <p className="max-w-prose text-body text-secondary">Розклад груп, викладачів та аудиторій доступний без входу. Заміни вже враховані.</p>
+      </div>
 
-      <div className="grid items-start gap-10 lg:grid-cols-[minmax(0,1fr)_21rem]">
-        <div className="flex min-w-0 flex-col gap-10">
-          <p className="max-w-prose text-body text-secondary">
-            «Розклад ВТФК» збирає розклад занять, заміни й дзвінки коледжу в одному місці. Вхід не потрібен: відкрийте
-            свою групу — і побачите пари на сьогодні з урахуванням замін.
-          </p>
-          <Block title="Що тут є" id="about-features">
-            <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
-              {FEATURES.map(([term, description]) => (
-                <div key={term} className="flex flex-col gap-1 border-t border-separator pt-3">
-                  <dt className="text-ui font-semibold text-primary">{term}</dt>
-                  <dd className="text-ui text-secondary">{description}</dd>
-                </div>
-              ))}
-            </dl>
-          </Block>
-
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_20rem] xl:gap-12">
+        <div className="flex min-w-0 flex-col gap-8">
           <Block title="Як читати розклад" id="about-legend">
             <p className="max-w-prose text-body text-secondary">
-              Зміна лежить поверх розкладу: над парою — слово стану, те, що було, — закреслене. Наведіть курсор на пару
-              або натисніть на неї, щоб побачити подробиці.
+              Натисніть на приклад, щоб побачити подробиці. У своєму розкладі з цієї картки можна перейти до викладача чи аудиторії.
             </p>
             <ul className="flex flex-col divide-y divide-[var(--border-color-separator)] rounded-panel border border-default bg-surface">
               {LEGEND.map(({ lesson, text }) => (
@@ -117,7 +107,9 @@ export default function AboutPage() {
                   {/* «список», а не клітинка сітки: у навчальному прикладі назва не обрізається */}
                   {/* слово стану («Інша аудиторія» теж) пише сама клітинка — приклад його не дублює */}
                   <div className="flex min-w-0 flex-col">
-                    <LessonCell lesson={lesson} perspective="group" variant="list" />
+                    <LessonLinksContext value={{ self: null, search: '', example: true }}>
+                      <LessonCell lesson={lesson} perspective="group" variant="list" />
+                    </LessonLinksContext>
                   </div>
                   <p className="text-ui text-secondary">
                     <span className="font-semibold text-primary">{LESSON_VIEW_KIND_LABEL[lesson.kind]}.</span> {text}
@@ -126,7 +118,6 @@ export default function AboutPage() {
               ))}
             </ul>
             <p className="max-w-prose text-ui text-secondary">
-              У списку замін трапляються ще два рядки розпорядження.{' '}
               <span className="font-semibold text-primary">Вичитано</span> — години дисципліни закінчилися, пари більше не
               буде. <span className="font-semibold text-primary">Обʼєднання підгруп</span> — викладач однієї підгрупи веде
               пару для обох підгруп разом.
@@ -137,30 +128,20 @@ export default function AboutPage() {
                 Чисельник і знаменник
               </h3>
               <p className="max-w-prose text-ui text-secondary">
-                Навчальні тижні чергуються. У тиждень-чисельник діють пари з верхнього рядка друкованого розкладу, у
-                знаменник — з нижнього; пари на обидва рядки йдуть щотижня. Сайт уже показує пари саме вашого тижня, а
-                поточний тиждень видно на головній і в розкладі групи.
+                У друкованому розкладі верхній рядок діє в чисельник, нижній — у знаменник. Спільні пари проходять щотижня. На сайті одразу видно заняття вибраного тижня.
               </p>
-              {meta.data ? (
+              {meta.data?.parity ? (
                 <p className="flex flex-wrap items-center gap-2 text-ui text-secondary">
-                  Цього тижня: <ParityBadge parity={meta.data.parity} weekNumber={meta.data.weekNumber} size="sm" />
+                  Цього тижня <ParityBadge parity={meta.data.parity} weekNumber={meta.data.weekNumber} size="sm" />
                 </p>
               ) : null}
             </div>
           </Block>
 
-          <Block title="На телефоні як застосунок" id="about-install">
-            <p className="max-w-prose text-body text-secondary">
-              У меню браузера оберіть «Додати на головний екран» (у Safari — «Поділитися» → «На початковий екран»). Розклад
-              відкриватиметься окремим вікном, а останні переглянуті тижні — навіть без інтернету, з позначкою, що дані
-              збережені раніше.
-            </p>
-          </Block>
-
           <Block title="Про проєкт" id="about-project">
             <p className="max-w-prose text-body text-secondary">
               Систему створено як курсовий проєкт. Офіційні новини й документи коледжу —{' '}
-              <a href="https://vtc.vn.ua" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-accent">
+              <a href="https://vtc.vn.ua" target="_blank" rel="noreferrer" className="press-text inline-flex items-center gap-1 font-semibold text-accent">
                 <span className="u-line">vtc.vn.ua</span>
                 <ExternalLink aria-hidden="true" className="size-3.5" />
               </a>
@@ -169,7 +150,23 @@ export default function AboutPage() {
           </Block>
         </div>
 
-        <aside className="flex min-w-0 flex-col gap-6" aria-label={telegram ? 'Telegram і вхід' : 'Вхід для викладачів'}>
+        <aside className="flex min-w-0 flex-col gap-7" aria-label="Допомога й доступ">
+          <Block title="Часті запитання" id="about-features">
+            <div className="divide-y divide-[var(--border-color-separator)] border-y border-separator">
+              {HELP.map(([question, answer]) => (
+                <Disclosure key={question} summary={question} className="py-1.5">
+                  <p className="pb-2 ps-5.5 text-ui text-secondary">{answer}</p>
+                </Disclosure>
+              ))}
+              <Disclosure summary="Як встановити на телефон?" className="py-1.5">
+                <p id="about-install" className="pb-2 ps-5.5 text-ui text-secondary">
+                  У меню браузера виберіть «Додати на головний екран». У Safari відкрийте «Поділитися», потім «На початковий екран».
+                  Без інтернету можна переглянути збережені тижні з позначкою про час оновлення.
+                </p>
+              </Disclosure>
+            </div>
+          </Block>
+
           {/* на телефоні QR нічого не дає (сканувати нічим): лише кнопка, і одразу під заголовком */}
           {telegram ? (
             <section aria-labelledby="about-bot" className="flex flex-col gap-3">
@@ -198,9 +195,8 @@ export default function AboutPage() {
               Викладачам
             </h2>
             <p className="text-ui text-secondary">
-              У кабінеті — ваш розклад, запити на заміну з підтвердженням в один дотик, відсутності й побажання до розкладу.
-              {telegram ? null : ' Про нові заміни приходить лист на корпоративну пошту.'} Обліковий запис створюється за
-              запрошенням диспетчера.
+              У кабінеті можна відповісти на запит про заміну, повідомити про відсутність і подати побажання до розкладу.
+              {telegram ? null : ' Про нові заміни приходить лист на корпоративну пошту.'} Для входу потрібне запрошення.
             </p>
             <Link to={paths.login('/me')} className={buttonClass({ variant: 'secondary', className: 'self-start' })}>
               <LogIn aria-hidden="true" className="size-4" />

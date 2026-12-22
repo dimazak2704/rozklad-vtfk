@@ -1,17 +1,29 @@
 /**
  * Чиста логіка сторінок розкладу: підгрупи, перелік змін тижня, текст «Поділитися», зайнятість аудиторії.
  */
+import { noLessonsReasons } from '@/components/schedule/practice';
 import type { BellSlotDto, DayDto, IsoDate, LessonView, PublicRoomDto, RoomRef, ScheduleDto, SemesterRef } from '@/api/types';
 import { compareIsoDates, diffDays, formatWeekdayDate, startOfWeek } from '@/lib/date';
-import { capitalize, isFinishedLesson, PARITY_LABEL, REASON_CODE_HINT, ROOM_TYPE_LABEL } from '@/lib/labels';
-import { isChangedLesson, lessonCounterpart, roomLabel, vacatedPairs, type Perspective } from '@/lib/schedule';
+import {
+  capitalize,
+  countLabel,
+  isFinishedLesson,
+  lessonStateLabel,
+  PARITY_LABEL,
+  REASON_CODE_HINT,
+  reasonInWords,
+  ROOM_TYPE_LABEL,
+  SEAT_FORMS,
+} from '@/lib/labels';
+import { pairOrdinalGenitive, plainHyphens } from '@/lib/ordinal';
+import { asSentence, isChangedLesson, lessonCounterpart, roomLabel, vacatedPairs, type Perspective } from '@/lib/schedule';
 import { formatTeacherName, type TeacherNameOptions } from '@/lib/teacher-name';
 
 /** «Компʼютерний клас · 30 місць · корпус 2», «Спортзал · до 3 груп одночасно»; невідоме не показуємо. */
 export function roomDetails(room: PublicRoomDto): string {
   return [
     capitalize(ROOM_TYPE_LABEL[room.type]),
-    room.capacity ? `${room.capacity} місць` : null,
+    room.capacity ? countLabel(room.capacity, SEAT_FORMS) : null,
     room.maxParallel > 1 ? `до ${room.maxParallel} груп одночасно` : null,
     room.building ? `корпус: ${room.building}` : null,
   ]
@@ -84,11 +96,25 @@ export function mainDisciplines(schedule: ScheduleDto | undefined, limit = 3, fo
     .map(([name]) => name);
 }
 
+/** Стільки знаків підзаголовка вміщається в один рядок на 320 px, поруч із кнопкою «⋯». */
+export const PHONE_LINE = 26;
+
+/** «Веде Матем., Укр.мова» для телефона: стільки назв (найчастіші — перші), скільки вміщається в рядок, але не менше однієї. */
+export function phoneLine(prefix: string, names: readonly string[]): string {
+  let line = `${prefix} ${names[0] ?? ''}`.trim();
+  for (const name of names.slice(1)) {
+    if (`${line}, ${name}`.length > PHONE_LINE) break;
+    line = `${line}, ${name}`;
+  }
+  return line;
+}
+
 /**
- * Рядок контексту аудиторії: «Цього тижня тут КМ, АСД», коли це справді всі дисципліни тижня, і
- * «Найчастіше тут: КМ, АСД, КБ», коли в сітці є й інші (заміни, рідші пари) — інакше рядок читався б як повний список.
+ * Рядок контексту аудиторії: «Цього тижня тут КМ, АСД» (на іншому тижні — «На тижні тут …», `currentWeek`), коли
+ * це справді всі дисципліни тижня, і «Найчастіше тут: КМ, АСД, КБ», коли в сітці є й інші (заміни, рідші пари) — інакше
+ * рядок читався б як повний список. `onPhone` — «Тут КМ, АСД» чи «Найчастіше: КМ, АСД», в один рядок.
  */
-export function roomDisciplinesLine(schedule: ScheduleDto | undefined): string | undefined {
+export function roomDisciplinesLine(schedule: ScheduleDto | undefined, currentWeek: boolean, onPhone = false): string | undefined {
   const top = mainDisciplines(schedule);
   if (top.length === 0) return undefined;
   const all = new Set(
@@ -98,7 +124,9 @@ export function roomDisciplinesLine(schedule: ScheduleDto | undefined): string |
       .map((lesson) => lesson.discipline.shortName || lesson.discipline.name)
       .filter(Boolean),
   );
-  return all.size > top.length ? `Найчастіше тут: ${top.join(', ')}` : `Цього тижня тут ${top.join(', ')}`;
+  const names = top.join(', ');
+  if (onPhone) return all.size > top.length || `Тут ${names}`.length > PHONE_LINE ? phoneLine('Найчастіше:', top) : `Тут ${names}`;
+  return all.size > top.length ? `Найчастіше тут: ${names}` : `${currentWeek ? 'Цього тижня' : 'На тижні'} тут ${names}`;
 }
 
 export interface ChangedLesson {
@@ -152,16 +180,21 @@ function who(discipline: string | undefined | null, teacher: string | undefined 
   return [discipline, teacher].filter(Boolean).join(', ');
 }
 
+/** Що стояло на місці заміни — лише те, що змінилося: «СТП, Кренцін М. Д.» або самий викладач. */
+function replacedBy({ original, ...lesson }: LessonView, names: TeacherNameOptions): string {
+  return who(
+    original?.discipline && original.discipline.id !== lesson.discipline.id ? original.discipline.shortName : null,
+    original?.teacher && original.teacher.id !== lesson.teacher?.id ? formatTeacherName(original.teacher, 'grid', names) : null,
+  );
+}
+
 /** Що змінилося, одним рядком: «НДЕКСМ, Непийвода М. В. замість СТП, Кренцін М. Д.». */
 export function changeSummary(lesson: LessonView, names: TeacherNameOptions = {}): string {
   const original = lesson.original;
   switch (lesson.kind) {
     case 'SUBSTITUTED': {
       const disciplineChanged = Boolean(original?.discipline && original.discipline.id !== lesson.discipline.id);
-      const before = who(
-        disciplineChanged ? original?.discipline?.shortName : null,
-        original?.teacher && original.teacher.id !== lesson.teacher?.id ? formatTeacherName(original.teacher, 'grid', names) : null,
-      );
+      const before = replacedBy(lesson, names);
       const after = who(disciplineChanged ? lesson.discipline.shortName : null, lesson.teacher ? formatTeacherName(lesson.teacher, 'grid', names) : null);
       return before ? `${after || lesson.discipline.shortName} замість ${before}` : `${lesson.discipline.shortName}: заміна`;
     }
@@ -172,12 +205,32 @@ export function changeSummary(lesson: LessonView, names: TeacherNameOptions = {}
     case 'ROOM_CHANGED':
       return `${lesson.discipline.shortName}: ${roomLabel(original?.room?.name) ?? 'аудиторія'} → ${roomLabel(lesson.room?.name) ?? '?'}`;
     case 'MOVED':
-      return original?.pair ? `${lesson.discipline.shortName}: перенесено з ${original.pair} пари` : `${lesson.discipline.shortName}: перенесено`;
+      return original?.pair ? `${lesson.discipline.shortName}: перенесено з ${pairOrdinalGenitive(original.pair)} пари` : `${lesson.discipline.shortName}: перенесено`;
     case 'BLOCK':
       return `блок пар: ${lesson.discipline.shortName}`;
     case 'REGULAR':
       return lesson.discipline.shortName;
   }
+}
+
+/**
+ * Що сталося з парою, для чату: «(взаємна заміна, було СТП, Кренцін М. Д.)». Хто веде тепер, рядок уже сказав, а
+ * причина — словами: скорочень розпорядження («Зв.зам.») у чаті не розшифрує ніхто.
+ */
+function shareNote(lesson: LessonView, names: TeacherNameOptions): string {
+  if (lesson.kind === 'REGULAR') return '';
+  const finished = isFinishedLesson(lesson);
+  // «(години дисципліни вичитано)» після «вичитано» лише повторило б те саме
+  const reason = lesson.reasonText && !finished ? reasonInWords(lesson.reasonText) : null;
+  if (lesson.kind === 'CANCELLED') return `${finished ? ' — вичитано, пари не буде' : ' — пари не буде'}${reason ? ` (${reason})` : ''}`;
+  const from = lesson.kind === 'MOVED' ? lesson.original?.pair : null;
+  const before = lesson.kind === 'SUBSTITUTED' ? replacedBy(lesson, names) : null;
+  const mutual = lesson.kind === 'SUBSTITUTED' && reason === REASON_CODE_HINT.MUTUAL.toLocaleLowerCase('uk');
+  const what = [
+    mutual ? reason : `${lessonStateLabel(lesson).toLocaleLowerCase('uk')}${from ? ` з ${plainHyphens(pairOrdinalGenitive(from))} пари` : ''}`,
+    before ? `було ${before}` : null,
+  ];
+  return ` (${what.filter(Boolean).join(', ')}${reason && !mutual ? `; ${reason}` : ''})`;
 }
 
 /** Рядок заняття для тексту «Поділитися»: «2 пара, 09:40 — СТП, Кренцін М. Д., ауд. 301». */
@@ -186,28 +239,26 @@ function lessonLine(lesson: LessonView, perspective: Perspective, names: Teacher
   const parts = [lesson.discipline.shortName, counterpart, roomLabel(lesson.room?.name)].filter(Boolean).join(', ');
   const subgroup = lesson.subgroup > 0 ? ` (${lesson.subgroup} п/г)` : '';
   const online = lesson.online ? ', онлайн' : '';
-  let note = '';
-  const finished = isFinishedLesson(lesson);
-  if (lesson.kind === 'CANCELLED') note = finished ? ' — вичитано, пари не буде' : ' — пари не буде';
-  else if (lesson.kind !== 'REGULAR') note = ` — ${changeSummary(lesson, names)}`;
-  // «(Вичит.)» після «вичитано» лише повторило б те саме
-  if (lesson.reasonText && lesson.kind !== 'REGULAR' && !finished) note += ` (${lesson.reasonText})`;
   const at = lesson.startsAt ? `, ${lesson.startsAt}` : '';
-  return `${lesson.pair} пара${at} — ${parts}${subgroup}${online}${note}`;
+  return `${lesson.pair} пара${at} — ${parts}${subgroup}${online}${shareNote(lesson, names)}`;
 }
 
 /**
  * Текст для Web Share: день, парність і всі пари з часом і змінами — щоб у чаті групи все було видно
- * навіть без переходу за посиланням.
+ * навіть без переходу за посиланням. Немає пар — причина з календаря (практика, сесія, канікули), якщо він її знає:
+ * «не навчальний день» у групи на національному спротиві звучало б як вихідний.
  */
 export function dayShareText(label: string, day: DayDto | undefined, perspective: Perspective, names: TeacherNameOptions = {}): string {
   if (!day) return `Розклад: ${label}`;
   const date = formatWeekdayDate(day.date).toLocaleLowerCase('uk');
   // поза семестром парності немає — не вигадуємо її в тексті
   const header = day.parity ? `${label} — ${date} (${PARITY_LABEL[day.parity]})` : `${label} — ${date}`;
-  if (!day.studyDay) return `${header}: не навчальний день.`;
   const lessons = [...day.lessons].sort((a, b) => a.pair - b.pair || a.subgroup - b.subgroup);
-  if (lessons.length === 0) return `${header}: пар немає.`;
+  if (!day.studyDay || lessons.length === 0) {
+    const reasons = noLessonsReasons([day], perspective);
+    if (reasons.length > 0) return `${header}: пар немає. ${asSentence(reasons.join('; '))}`;
+    return `${header}: ${day.studyDay ? 'пар немає' : 'не навчальний день'}.`;
+  }
   return [header, ...lessons.map((lesson) => lessonLine(lesson, perspective, names))].join('\n');
 }
 

@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, type CSSProperties, type ReactNode } from 'react';
 import type { BellSlotDto, IsoDate, ScheduleDto } from '@/api/types';
 import { useNow } from '@/hooks/useNow';
 import { cn } from '@/lib/cn';
@@ -6,7 +6,6 @@ import { formatDateRange, timeToMinutes, todayInKyiv } from '@/lib/date';
 import { capitalize, PARITY_LABEL, WEEKDAY_ACCUSATIVE, weekdayName, weekdayShort } from '@/lib/labels';
 import { lessonsByPair, pairRange, vacatedPairs, type Perspective, type ProvisionalState } from '@/lib/schedule';
 import { LessonCell } from './LessonCell';
-import { nowPillShift } from './now-pill';
 import { blocksLabel, dayPractices, noteWithoutPractices } from './practice';
 import { PeriodBlock } from './PeriodBlock';
 import { VacatedSlot } from './VacatedSlot';
@@ -18,7 +17,7 @@ export interface WeekGridProps {
   today?: IsoDate;
   /** Зафіксований момент у хвилинах від півночі — для демо й тестів. */
   at?: number;
-  /** Відступ липкої шапки від верху вікна (висота шапки сайту). */
+  /** Відступ липкої шапки від верху вікна (висота шапки сайту). Діє від lg, де вона липне до вікна. */
   stickyTop?: string;
   /** Заняття, зміна в яких щойно прийшла наживо (`useArrivedChanges`). */
   arrived?: ReadonlySet<string>;
@@ -55,9 +54,9 @@ function AtNow({ fraction, className, children }: { fraction: number; className?
 }
 
 /**
- * Номер пари, початок і кінець у колонці часу. Пігулка «зараз» стоїть тут же, на точній хвилині, а якщо там
- * підпис — зсувається над чи під нього: час пари, що йде зараз, лишається видно (штрих біля пігулки й далі
- * показує точну хвилину). Так пігулка ніколи не лягає на текст, хоч би якою високою була клітинка.
+ * Номер пари, початок і кінець у колонці часу. У рядку з «зараз» під ними — пігулка з часом: на своєму рядку,
+ * від лівого краю підписів, тож ніколи не лягає на час пари й не вилазить за межу колонки. Точну хвилину
+ * показують крапка й смуга в колонці сьогодні та короткий штрих на краю колонки часу.
  */
 function PairGutter({
   pair,
@@ -73,40 +72,9 @@ function PairGutter({
   current: boolean;
   now: { fraction: number; label: string } | null;
 }) {
-  const pillRef = useRef<HTMLSpanElement>(null);
-  const labelsRef = useRef<HTMLSpanElement>(null);
-  const [shift, setShift] = useState(0);
-  const fraction = now?.fraction ?? null;
-
-  useLayoutEffect(() => {
-    const pill = pillRef.current;
-    const cell = pill?.closest('th');
-    if (fraction === null || !pill || !(cell instanceof HTMLElement)) {
-      setShift(0);
-      return;
-    }
-    const measure = () => {
-      const box = cell.getBoundingClientRect();
-      // jsdom і схована вкладка не мають розмірів — нічого не зсуваємо
-      if (box.height === 0) return;
-      const centre = box.top + fraction * box.height;
-      const pillLeft = box.right - pill.offsetWidth - 4;
-      const labels = [...(labelsRef.current?.children ?? [])]
-        .map((element) => element.getBoundingClientRect())
-        .filter((rect) => rect.height > 0 && rect.right > pillLeft - 2);
-      const next = Math.round(nowPillShift(centre, box, labels));
-      setShift((prev) => (prev === next ? prev : next));
-    };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(cell);
-    return () => observer.disconnect();
-  }, [fraction]);
-
   return (
     <>
-      <span ref={labelsRef} className="flex flex-col">
+      <span className="flex flex-col">
         <span className={cn('text-title leading-7 font-semibold figures', current ? 'text-accent' : 'text-primary')}>{pair}</span>
         {time ? (
           <>
@@ -116,6 +84,15 @@ function PairGutter({
               {time.endsAt}
             </span>
           </>
+        ) : null}
+        {now ? (
+          <span
+            aria-hidden="true"
+            data-now-pill-gutter=""
+            className="mt-2 flex h-5 w-fit items-center rounded-full bg-accent px-1.5 text-meta font-semibold text-on-accent ring-2 ring-[var(--background-color-surface)] figures"
+          >
+            {now.label}
+          </span>
         ) : null}
         {exceptions.map(({ weekday, time: other }) => (
           <span key={weekday} data-weekday-time={weekday} className="mt-1.5 flex flex-col text-meta text-muted figures">
@@ -132,20 +109,10 @@ function PairGutter({
         ))}
       </span>
       {now ? (
-        <>
-          {/* пігулка «зараз» — у колонці часу, тож не закриває жодного заняття; тонкий штрих веде від неї до днів */}
-          <AtNow fraction={now.fraction} className="z-10">
-            <span className="absolute end-0 top-0 h-px w-1.5 -translate-y-1/2 bg-[var(--fill-now)] opacity-40" />
-            <span
-              ref={pillRef}
-              data-shift={shift || undefined}
-              style={{ top: shift }}
-              className="absolute end-1 flex h-5 -translate-y-1/2 items-center rounded-full bg-accent px-1.5 text-meta font-semibold text-on-accent figures transition-[top] duration-200 motion-reduce:transition-none"
-            >
-              {now.label}
-            </span>
-          </AtNow>
-        </>
+        // штрих на краю колонки часу — на точній хвилині, на одній лінії з крапкою «зараз» у колонці сьогодні
+        <AtNow fraction={now.fraction} className="z-10">
+          <span className="absolute end-0 top-0 h-0.5 w-2 -translate-y-1/2 rounded-full bg-[var(--fill-now)]" />
+        </AtNow>
       ) : null}
     </>
   );
@@ -157,7 +124,7 @@ function PairGutter({
  * Сьогодні — тонована колонка й число в акцентній пігулці. «Зараз» — як у денному списку: у перерві лінія
  * 2 px через колонку сьогодні на межі рядків, а під час пари — смуга на лівому краї клітинки, що росте до
  * пройденої частки, з крапкою на точній хвилині. Через текст заняття ніщо не йде (інакше воно читалося б
- * закресленим, тобто скасованим). Пігулка з часом стоїть у колонці часу й не закриває заняття.
+ * закресленим, тобто скасованим). Пігулка з часом стоїть у колонці часу під часом пари й не закриває заняття.
  * Рядки ростуть під вміст — нічого не обрізається.
  */
 export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(), at, stickyTop = '0px', arrived, provisional, bells, className }: WeekGridProps) {
@@ -167,7 +134,7 @@ export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(
   const range = useMemo(() => pairRange(days, { withVacated: true }), [days]);
   // колонка часу — найчастіший час пари; дні з іншими дзвінками (пʼятниця) — підписом під ним і власним часом у «зараз»
   const { rows: times, byDay: dayTimes, exceptions } = useMemo(() => weekTimes(days, bells), [days, bells]);
-  const byDay = useMemo(() => days.map((day) => lessonsByPair(day.lessons)), [days]);
+  const byDay = useMemo(() => days.map((day) => lessonsByPair(day.lessons, bells?.get(day.weekday))), [days, bells]);
   // пари, які звільнило перенесення: «Пари не буде», а не порожня клітинка
   const vacatedByDay = useMemo(() => days.map((day) => vacatedPairs(day.lessons)), [days]);
   const live = useNow();
@@ -220,7 +187,12 @@ export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(
   const freeRow = todayLessons && lastTodayPair > 0 && lastTodayPair < range.last ? lastTodayPair + 1 : null;
 
   return (
-    <div className={cn('overflow-x-auto overflow-y-hidden rounded-panel border border-default bg-surface lg:overflow-clip', className)}>
+    // до lg обгортка сама прокручується вбік, тож липка шапка рахує відступ від неї, а не від вікна: там він 0,
+    // інакше рядок днів ліг би на першу пару. Від lg (overflow-clip) — під шапкою сайту
+    <div
+      className={cn('overflow-x-auto overflow-y-hidden rounded-hero border border-separator bg-surface lg:overflow-clip', className)}
+      style={{ '--grid-sticky-top': stickyTop } as CSSProperties}
+    >
       <table className="w-full min-w-[46rem] table-fixed border-separate border-spacing-0">
         {/* «Розклад: Кренцін», а не «Розклад Кренцін»: імені не відмінюємо, тож двокрапка, як у підписі розділу */}
         <caption className="sr-only">
@@ -235,8 +207,8 @@ export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(
         </colgroup>
         <thead>
           <tr>
-            <th scope="col" className="sticky left-0 z-20 h-14 border-b border-separator bg-surface px-4" style={{ top: stickyTop }}>
-              <span className="sr-only">Пара</span>
+            <th scope="col" className="sticky top-0 left-0 z-20 h-14 border-b border-separator bg-surface px-4 lg:top-(--grid-sticky-top)">
+              <span className="block text-start text-caption font-semibold text-muted">Пара</span>
             </th>
             {days.map((day) => {
               const isToday = day.date === liveDate || day.date === today;
@@ -246,23 +218,22 @@ export function WeekGrid({ schedule, perspective = 'group', today = todayInKyiv(
                   scope="col"
                   aria-current={isToday ? 'date' : undefined}
                   className={cn(
-                    'sticky z-10 h-14 border-b border-separator px-3.5 text-start align-middle font-normal',
-                    isToday ? 'bg-today-wash' : 'bg-surface',
+                    'sticky top-0 z-10 h-16 border-b border-separator px-3.5 text-start align-middle font-normal lg:top-(--grid-sticky-top)',
+                    isToday ? 'bg-today-wash text-accent' : 'bg-surface',
                   )}
-                  style={{ top: stickyTop }}
                 >
-                  <span className="flex items-center gap-2 whitespace-nowrap">
-                    <span className={cn('text-ui', isToday ? 'font-[650] text-primary' : 'font-[600] text-primary')}>
-                      <span className="hidden xl:inline">{capitalize(weekdayName(day.weekday))}</span>
-                      <span className="xl:hidden">{weekdayShort(day.weekday)}</span>
-                    </span>
+                  <span className="flex items-center gap-2.5 whitespace-nowrap">
                     <span
                       className={cn(
-                        'inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-ui figures',
-                        isToday ? 'bg-accent font-semibold text-on-accent' : 'text-secondary',
+                        'inline-flex h-9 min-w-9 items-center justify-center rounded-cell px-1.5 text-heading font-semibold figures',
+                        isToday ? 'bg-accent text-on-accent' : 'bg-sunken text-primary',
                       )}
                     >
                       {Number(day.date.slice(8, 10))}
+                    </span>
+                    <span className={cn('text-ui', isToday ? 'font-bold text-accent' : 'font-semibold text-secondary')}>
+                      <span className="hidden min-[1100px]:inline">{capitalize(weekdayName(day.weekday))}</span>
+                      <span className="min-[1100px]:hidden">{weekdayShort(day.weekday)}</span>
                     </span>
                     {isToday ? <span className="sr-only">сьогодні</span> : null}
                   </span>

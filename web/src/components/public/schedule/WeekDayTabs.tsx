@@ -13,6 +13,8 @@ interface WeekDayTabsProps {
   value: IsoDate;
   today: IsoDate;
   onChange: (date: IsoDate) => void;
+  label?: string;
+  minDate?: IsoDate | null;
   className?: string;
 }
 
@@ -21,7 +23,7 @@ interface WeekDayTabsProps {
  * маленька бурштинова крапка. Кількість пар — лише для читача екрана (не перевантажуємо цифрами).
  * Стрілки ←/→ усередині перемикають день (roving focus Radix), Enter/пробіл — вибір.
  */
-export function WeekDayTabs({ weekStart, days, value, today, onChange, className }: WeekDayTabsProps) {
+export function WeekDayTabs({ weekStart, days, value, today, onChange, label = 'День тижня', minDate, className }: WeekDayTabsProps) {
   const dates = Array.from({ length: 5 }, (_, index) => addDays(weekStart, index));
 
   return (
@@ -31,8 +33,8 @@ export function WeekDayTabs({ weekStart, days, value, today, onChange, className
       onValueChange={(next) => {
         if (next) onChange(next);
       }}
-      aria-label="День тижня"
-      className={cn('grid grid-cols-5 gap-1', className)}
+      aria-label={label}
+      className={cn('grid grid-cols-5 gap-1 rounded-panel border border-default bg-surface p-1', className)}
     >
       {dates.map((date) => {
         const day = days?.find((d) => d.date === date);
@@ -54,23 +56,29 @@ export function WeekDayTabs({ weekStart, days, value, today, onChange, className
           <ToggleGroup.Item
             key={date}
             value={date}
+            disabled={!!minDate && date < minDate}
             // назва починається з того, що на кнопці видно («Пн 30»), далі — повна дата й скільки пар (WCAG 2.5.3)
             aria-label={`${weekdayShort(isoWeekday(date))} ${weekday.day}. ${description}`}
             className={cn(
-              'group relative flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-control px-1 py-2 text-center',
+              'group relative flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-control px-1 py-1 text-center',
               'transition-[background-color,color] duration-150 ease-out',
               'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus',
-              'hover:bg-hover data-[state=on]:bg-selected data-[state=on]:hover:bg-selected',
+              'enabled:hover:bg-hover enabled:active:bg-active data-[state=on]:bg-selected data-[state=on]:hover:bg-selected-hover data-[state=on]:enabled:active:bg-selected-hover',
+              'disabled:cursor-not-allowed disabled:opacity-50',
             )}
           >
-            <span className={cn('relative text-meta font-semibold', isToday ? 'text-accent' : 'text-secondary group-data-[state=on]:text-primary')}>
+            <span className={cn('relative text-caption font-semibold', isToday ? 'text-accent' : 'text-secondary group-data-[state=on]:text-primary')}>
               {weekdayShort(isoWeekday(date))}
               {changes > 0 ? <span aria-hidden="true" className="absolute top-0.5 -end-2.5 size-1.5 rounded-full bg-change" /> : null}
             </span>
             <span
               className={cn(
                 'inline-flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 font-display text-ui font-semibold figures',
-                isToday ? 'bg-accent text-on-accent' : studyDay ? 'text-primary' : 'text-muted',
+                date === value
+                  ? 'bg-accent text-on-accent'
+                  : isToday
+                    ? 'text-accent ring-1 ring-inset ring-[var(--border-color-accent)]'
+                    : studyDay ? 'text-primary' : 'text-muted',
               )}
             >
               {weekday.day}

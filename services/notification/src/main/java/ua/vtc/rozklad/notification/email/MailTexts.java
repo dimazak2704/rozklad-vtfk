@@ -27,6 +27,10 @@ import ua.vtc.rozklad.notification.email.MailModels.RelinkedMail;
 import ua.vtc.rozklad.notification.email.MailModels.SubstitutionMail;
 import ua.vtc.rozklad.notification.email.MailModels.TestMail;
 import ua.vtc.rozklad.notification.email.MailModels.UnreachableMail;
+import ua.vtc.rozklad.notification.email.MailModels.UnreachableTeacher;
+import ua.vtc.rozklad.notification.email.MailReach.Obstacle;
+import ua.vtc.rozklad.notification.text.ChangeNoun;
+import ua.vtc.rozklad.notification.text.Pairs;
 import ua.vtc.rozklad.notification.text.Plurals;
 import ua.vtc.rozklad.notification.text.UaDates;
 
@@ -51,7 +55,8 @@ public class MailTexts {
     static final String NOTICE_HINT_CABINET = "Якщо не зможете, натисніть «Не можу» в кабінеті: "
             + "диспетчер шукатиме інший варіант.";
     static final String REQUEST_HINT_CABINET = "Підтвердити чи відмовитися можна в кабінеті.";
-    static final String CONFIRMED_HINT = "Заміна вже підтверджена, відповідати ще раз не треба.";
+    /** After «Заміна вже підтверджена». */
+    static final String CONFIRMED_HINT = ", відповідати ще раз не треба.";
     static final String REVIEW_RESULT = "Результат збережено як чернетку. Перегляньте його й опублікуйте "
             + "в розділі «Розклад».";
     static final String REVIEW_CONFLICTS = "Чернетку збережено. Перегляньте конфлікти в редакторі перед публікацією.";
@@ -65,11 +70,11 @@ public class MailTexts {
     public static final String ABSENCE_CANCELLED_CHANGES = "Якщо для цієї відсутності вже були зміни, "
             + "яких ще немає в опублікованому розпорядженні, їх скасовано автоматично.";
     public static final String ABSENCE_CANCELLED_CHECK = "Якщо якісь зміни вже були в опублікованому "
-            + "розпорядженні, вони лишилися: перевірте їх на сторінці змін і за потреби внесіть доповнення.";
+            + "розпорядженні, вони лишилися: перевірте їх на сторінці «Заміни» й за потреби змініть рішення.";
     static final String MAIL_ABSENCE_CHANGES = "Якщо під цю відсутність уже готували заміни, неопубліковані "
             + "скасовано автоматично.";
     static final String MAIL_ABSENCE_CHECK = "Якщо якісь із них уже є в опублікованому розпорядженні, вони "
-            + "лишилися: перевірте їх і за потреби внесіть доповнення.";
+            + "лишилися: перевірте їх і за потреби змініть рішення.";
     /** The first sentence of the footer: why this person gets the letter. */
     static final String FOOTER_TEACHER = "Ви отримали цей лист, бо в розкладі ВТФК є ваші пари.";
     static final String FOOTER_ADMIN = "Ви отримали цей лист як диспетчер розкладу ВТФК.";
@@ -92,7 +97,7 @@ public class MailTexts {
      * for. A letter draws the tone as a coloured rule instead: emoji read as chat-bot output in a letter.
      */
     /** Prefix of a teacher's row a correction took out of the order (the same words as in Telegram). */
-    private static final String NO_LONGER = "Більше не діє: ";
+    static final String NO_LONGER = "Більше не діє: ";
 
     private static final List<Marker> ORDER_MARKERS = List.of(new Marker("🔁", Tone.CHANGE, "заміна — "),
             new Marker("👥", Tone.CHANGE, null), new Marker("❌", Tone.CANCEL, null),
@@ -110,12 +115,13 @@ public class MailTexts {
     }
 
     /**
-     * @param kind the kind to write (a pending letter replaced by a newer one keeps its own kind)
+     * @param kind     the kind to write (a pending letter replaced by a newer one keeps its own kind)
+     * @param leavesAt when the letter leaves at the earliest, on the domain's clock like the deadlines it names
      */
-    public MailContent compose(EmailKind kind, MailModel model) {
+    public MailContent compose(EmailKind kind, MailModel model, Instant leavesAt) {
         String settings = links.settings(settingsPage(kind, model));
         return switch (model) {
-            case SubstitutionMail mail -> substitution(kind, mail, settings);
+            case SubstitutionMail mail -> substitution(kind, mail, settings, leavesAt);
             case GenerationMail mail -> generation(mail, settings);
             case AdminSubstitutionMail mail -> adminSubstitution(kind, mail, settings);
             case AbsenceMail mail -> kind == EmailKind.ABSENCE_CANCELLED ? absenceCancelled(mail, settings)
@@ -141,68 +147,85 @@ public class MailTexts {
     // ---- teacher: substitutions -------------------------------------------------------------------------------
 
     /** The title says what happened, the lead which lesson, the card the facts a teacher looks for. */
-    private MailContent substitution(EmailKind kind, SubstitutionMail mail, String settings) {
-        String about = lessonSummary(mail.date(), mail.pair(), mail.groupCode());
-        Link view = new Link("Переглянути заміну", links.cabinet(mail.changeId()));
+    private MailContent substitution(EmailKind kind, SubstitutionMail mail, String settings, Instant leavesAt) {
+        String about = lessonSummary(mail.date(), mail.pair(), mail.pairTo(), mail.groupCode());
+        ChangeNoun noun = ChangeNoun.of(mail.changeKind());
+        String what = noun.accusative();
+        Link view = new Link("Переглянути " + what, links.cabinet(mail.changeId()));
         Link answer = new Link("Відповісти в кабінеті", links.cabinet(mail.changeId()));
         // the card is the lesson's record: every letter about it shows the same facts, «Замість» included
         List<Detail> facts = facts(mail);
         return switch (kind) {
-            case SUBSTITUTION_NOTICE -> new MailContent("Вам поставили заміну: " + about, preheader(mail),
-                    Tone.CHANGE, "Нова заміна", "Вам поставили заміну", noticeLead(mail),
+            case SUBSTITUTION_NOTICE -> new MailContent("Вам поставили " + what + ": " + about, preheader(mail),
+                    Tone.CHANGE, UaDates.capitalize(noun.fresh()), "Вам поставили " + what, noticeLead(mail),
                     ticket(mail, Tone.CHANGE, facts, false), null, List.of(), null, List.of(),
                     List.of(noticeHint()), view, List.of(), FOOTER_TEACHER, settings);
             case SUBSTITUTION_REQUEST -> {
-                String subject = mail.deadline() == null ? "Підтвердіть заміну: " + about
-                        : "Підтвердіть заміну до " + deadlineShort(mail.deadline(), mail.date()) + " — " + about;
+                String subject = mail.deadline() == null ? "Підтвердіть " + what + ": " + about
+                        : "Підтвердіть " + what + " до " + deadlineShort(mail.deadline(), mail.date()) + " — " + about;
                 String preheader = mail.deadline() == null ? preheader(mail)
                         : "Відповісти треба до " + deadlineLong(mail.deadline());
-                String badge = mail.deadline() == null ? "Потрібна відповідь"
-                        : "Відповісти до " + deadlineShort(mail.deadline(), mail.date());
-                yield new MailContent(subject, preheader, Tone.CHANGE, badge, "Чи зможете взяти заміну?",
-                        requestLead(mail), ticket(mail, Tone.CHANGE, withDeadline(facts, mail.deadline()), false),
-                        null, List.of(), null, List.of(), List.of(requestHint()), answer, List.of(), FOOTER_TEACHER,
+                yield new MailContent(subject, preheader, Tone.CHANGE, answerBadge(mail),
+                        "Чи зможете взяти " + what + "?", requestLead(mail),
+                        ticket(mail, Tone.CHANGE, withDeadline(facts, mail.deadline()), false), null, List.of(), null,
+                        List.of(), List.of(requestHint()), answer, List.of(), FOOTER_TEACHER,
                         settings);
             }
             case SUBSTITUTION_CHANGED -> {
                 boolean known = mail.whatChanged() != null && !mail.whatChanged().isBlank();
-                String changed = known ? mail.whatChanged().strip() : "Змінилися деталі заміни";
+                String changed = known ? mail.whatChanged().strip() : "Змінилися деталі " + noun.genitive();
                 String hint;
                 List<Detail> shown = markChanged(facts, mail.whatChanged());
                 if (mail.notice()) {
                     hint = noticeHint();
                 } else if (mail.confirmed()) {
-                    hint = CONFIRMED_HINT;
+                    hint = UaDates.capitalize(noun.alreadyConfirmed()) + CONFIRMED_HINT;
                 } else {
                     hint = requestHint();
                     shown = withDeadline(shown, mail.deadline());
                 }
-                yield new MailContent("Заміну змінено: " + about, changed, Tone.INFO, "Заміну змінено", changed,
+                String title = noun.accusativeTitle() + " змінено";
+                yield new MailContent(title + ": " + about, changed, Tone.INFO, title, changed,
                         null, ticket(mail, Tone.INFO, shown, false), null, List.of(), null, List.of(), List.of(hint),
                         view, List.of(), FOOTER_TEACHER, settings);
             }
             case SUBSTITUTION_CANCELLED -> {
-                String title = mail.reassigned() ? "Заміну передано іншому викладачу" : "Заміну скасовано";
-                String lead = mail.reassigned() ? "Цю пару поведе інший викладач, вам її вести не потрібно."
-                        : "Диспетчер скасував заміну, цю пару вести не потрібно.";
+                boolean several = Pairs.several(mail.pair(), mail.pairTo());
+                String lessons = several ? "ці пари" : "цю пару";
+                String title = noun.accusativeTitle()
+                        + (mail.reassigned() ? " передано іншому викладачу" : " скасовано");
+                String lead = mail.reassigned() ? UaDates.capitalize(lessons) + " поведе інший викладач, вам "
+                        + (several ? "їх" : "її") + " вести не потрібно."
+                        // not who cancelled it: the dispatcher, or the absent teacher who came back
+                        : UaDates.capitalize(lessons) + " вести не потрібно.";
                 Tone tone = mail.reassigned() ? Tone.NEUTRAL : Tone.CANCEL;
-                yield new MailContent(title + ": " + about, "Цю пару вести не потрібно.", tone,
+                yield new MailContent(title + ": " + about, UaDates.capitalize(lessons) + " вести не потрібно.", tone,
                         mail.reassigned() ? "Передано" : "Скасовано", title, lead,
                         ticket(mail, Tone.NEUTRAL, facts, true), null, List.of(), null, List.of(), List.of(), null,
                         List.of(new Link("Відкрити кабінет", links.cabinet())), FOOTER_TEACHER, settings);
             }
             case SUBSTITUTION_REMINDER -> {
-                String preheader = mail.deadline() == null ? "Ви ще не відповіли на прохання про заміну."
-                        : "Строк відповіді минув " + deadlineLong(mail.deadline());
+                // the dispatcher may ask again before the deadline: then there is still time, and the letter says so
+                boolean over = mail.deadline() != null && !mail.deadline().isAfter(leavesAt);
+                Tone tone = over ? Tone.CANCEL : Tone.CHANGE;
+                String preheader = mail.deadline() == null ? "Ви ще не відповіли на прохання про " + what + "."
+                        : (over ? "Строк відповіді минув " : "Відповісти треба до ") + deadlineLong(mail.deadline());
                 String lead = "Диспетчер чекає відповіді, щоб знати, чи шукати іншого викладача.";
-                yield new MailContent("Нагадування про заміну: " + about, preheader, Tone.CANCEL, "Строк минув",
-                        "Ви ще не відповіли про заміну", lead,
-                        ticket(mail, Tone.CANCEL, withDeadline(facts, mail.deadline()), false), null, List.of(), null,
-                        List.of(), List.of("Підтвердьте або відмовтеся в кабінеті" + (telegram ? " або в Telegram" : "")
-                        + "."), answer, List.of(), FOOTER_TEACHER, settings);
+                // set only when the reminder replaced a letter about a change that had not left
+                List<Detail> shown = markChanged(facts, mail.whatChanged());
+                yield new MailContent("Нагадування про " + what + ": " + about, preheader, tone,
+                        over ? "Строк минув" : answerBadge(mail), "Ви ще не відповіли про " + what, lead,
+                        ticket(mail, tone, withDeadline(shown, mail.deadline()), false), mail.whatChanged(),
+                        List.of(), null, List.of(), List.of("Підтвердьте або відмовтеся в кабінеті"
+                        + (telegram ? " або в Telegram" : "") + "."), answer, List.of(), FOOTER_TEACHER, settings);
             }
             default -> throw new IllegalArgumentException(kind + " is not a substitution letter");
         };
+    }
+
+    private static String answerBadge(SubstitutionMail mail) {
+        return mail.deadline() == null ? "Потрібна відповідь"
+                : "Відповісти до " + deadlineShort(mail.deadline(), mail.date());
     }
 
     private String noticeHint() {
@@ -255,8 +278,8 @@ public class MailTexts {
     private static Ticket ticket(SubstitutionMail mail, Tone tone, List<Detail> facts, boolean obsolete) {
         String date = UaDates.capitalize(UaDates.weekdayDayMonth(mail.date()));
         String time = UaDates.timeRange(mail.startsAt(), mail.endsAt());
-        return new Ticket(tone, Integer.toString(mail.pair()), time.isEmpty() ? date : time,
-                time.isEmpty() ? null : date, mail.pair(), facts, obsolete);
+        return new Ticket(tone, Pairs.range(mail.pair(), mail.pairTo()), time.isEmpty() ? date : time,
+                time.isEmpty() ? null : date, mail.pair(), mail.pairTo(), facts, obsolete);
     }
 
     /**
@@ -312,7 +335,8 @@ public class MailTexts {
         if (notBlank(mail.roomName())) {
             parts.add("ауд. " + mail.roomName());
         }
-        return parts.isEmpty() ? lessonSummary(mail.date(), mail.pair(), mail.groupCode()) : String.join(", ", parts);
+        return parts.isEmpty() ? lessonSummary(mail.date(), mail.pair(), mail.pairTo(), mail.groupCode())
+                : String.join(", ", parts);
     }
 
     // ---- dispatchers -------------------------------------------------------------------------------------------
@@ -424,31 +448,33 @@ public class MailTexts {
         boolean named = notBlank(mail.teacherName());
         String teacher = named ? mail.teacherName() : "Викладач";
         String about = teacher + adminLesson(mail);
-        Link open = new Link("Відкрити зміни", links.adminChanges(mail.date()));
+        Link open = new Link("Відкрити заміни", links.adminChanges(mail.date()));
+        ChangeNoun noun = ChangeNoun.of(mail.changeKind());
+        String what = noun.accusative();
         return switch (kind) {
-            case SUBSTITUTION_DECLINED -> new MailContent("Відмова від заміни: " + about,
-                    cannotTake(teacher, mail) + ".", Tone.CANCEL, "Відмова", teacher + " не може взяти заміну",
+            case SUBSTITUTION_DECLINED -> new MailContent("Відмова від " + noun.genitive() + ": " + about,
+                    cannotTake(teacher, mail) + ".", Tone.CANCEL, "Відмова", teacher + " не може взяти " + what,
                     null, adminTicket(mail, Tone.CANCEL),
                     null, List.of(), null, List.of(), List.of(),
                     new Link("Обрати інший варіант", links.adminChanges(mail.date())), List.of(), FOOTER_ADMIN,
                     settings);
-            case SUBSTITUTION_OBJECTION -> new MailContent("Потрібне доповнення до розпорядження: " + about,
-                    cannotTake(teacher, mail) + ", а заміна вже в опублікованому розпорядженні.", Tone.CHANGE,
-                    "Потрібне доповнення", teacher + " не може взяти заміну з розпорядження",
-                    "Заміна вже в опублікованому розпорядженні, тому потрібне доповнення.",
+            case SUBSTITUTION_OBJECTION -> new MailContent("Потрібне виправлення розпорядження: " + about,
+                    cannotTake(teacher, mail) + ", а " + noun.already() + " в опублікованому розпорядженні.",
+                    Tone.CHANGE, "Потрібне виправлення", teacher + " не може взяти " + what + " з розпорядження",
+                    UaDates.capitalize(noun.already()) + " в опублікованому розпорядженні, тому потрібне виправлення.",
                     adminTicket(mail, Tone.CHANGE), null, List.of(), null, List.of(),
-                    List.of("Позначте викладача відсутнім на цій парі й оберіть інший варіант: він піде в доповнення."),
+                    List.of("Відкрийте цю пару й натисніть «Змінити рішення»: нове рішення піде у виправлення."),
                     open, List.of(), FOOTER_ADMIN, settings);
             case REQUEST_OVERDUE -> {
                 String preheader = "Немає відповіді від " + teacher
-                        + (mail.deadline() == null ? " на прохання про заміну."
+                        + (mail.deadline() == null ? " на прохання про " + what + "."
                         : " до " + deadlineLong(mail.deadline()) + ".");
-                String lead = mail.deadline() == null ? "Відповіді на запит заміни досі немає."
+                String lead = mail.deadline() == null ? "Відповіді на запит " + noun.genitive() + " досі немає."
                         : "Строк відповіді минув " + deadlineLong(mail.deadline()) + ".";
-                yield new MailContent("Немає відповіді на запит заміни: " + about, preheader, Tone.CHANGE,
-                        "Немає відповіді", teacher + " не відповідає про заміну", lead,
+                yield new MailContent("Немає відповіді на запит " + noun.genitive() + ": " + about, preheader,
+                        Tone.CHANGE, "Немає відповіді", teacher + " не відповідає про " + what, lead,
                         adminTicket(mail, Tone.CHANGE), null, List.of(), null, List.of(),
-                        List.of("Підтвердіть заміну за викладача або оберіть інший варіант."), open, List.of(),
+                        List.of("Підтвердіть " + what + " за викладача або оберіть інший варіант."), open, List.of(),
                         FOOTER_ADMIN, settings);
             }
             default -> throw new IllegalArgumentException(kind + " is not a dispatcher substitution letter");
@@ -468,14 +494,14 @@ public class MailTexts {
             lesson.add(mail.disciplineName());
         }
         String headline = mail.date() == null ? "Дата невідома" : UaDates.capitalize(UaDates.weekdayDayMonth(mail.date()));
-        return new Ticket(tone, mail.pair() == null ? null : Integer.toString(mail.pair()), headline,
+        return new Ticket(tone, mail.pair() == null ? null : Pairs.range(mail.pair(), mail.pairTo()), headline,
                 lesson.isEmpty() ? null : String.join(" · ", lesson), null, List.of(), false);
     }
 
     /** «Непийвода М.В. не може взяти 2 пару 4КІ1 у понеділок, 19 жовтня». */
     private static String cannotTake(String teacher, AdminSubstitutionMail mail) {
         StringBuilder text = new StringBuilder(teacher).append(" не може взяти ")
-                .append(mail.pair() == null ? "пару" : mail.pair() + " пару");
+                .append(mail.pair() == null ? "пару" : Pairs.accusative(mail.pair(), mail.pairTo()));
         if (notBlank(mail.groupCode())) {
             text.append(' ').append(mail.groupCode());
         }
@@ -489,6 +515,15 @@ public class MailTexts {
     private MailContent absence(AbsenceMail mail, String settings) {
         String teacher = notBlank(mail.teacherName()) ? mail.teacherName() : "Викладач";
         String dates = UaDates.range(mail.dateFrom(), mail.dateTo());
+        if (mail.withoutLessons()) {
+            return new MailContent("Відсутність: " + teacher + ", " + dates,
+                    UaDates.capitalize(mail.pairs()) + ", " + dates + ". За розкладом пар немає.", Tone.NEUTRAL,
+                    "Відсутність", "Заміни поки не потрібні: " + teacher,
+                    "За розкладом у цей час пар у викладача немає.", absenceTicket(mail, Tone.NEUTRAL),
+                    null, List.of(), null, List.of(), List.of(),
+                    new Link("Відкрити заміни", links.adminChanges(mail.dateFrom())), List.of(), FOOTER_ADMIN,
+                    settings);
+        }
         return new MailContent("Відсутність: " + teacher + ", " + dates,
                 UaDates.capitalize(mail.pairs()) + ", " + dates + ". Потрібні заміни.", Tone.CHANGE, "Відсутність",
                 "Потрібні заміни: " + teacher, null, absenceTicket(mail, Tone.CHANGE),
@@ -533,36 +568,81 @@ public class MailTexts {
     private MailContent unreachable(UnreachableMail mail, String settings) {
         String teacher = notBlank(mail.teacherName()) ? mail.teacherName() : "Викладач";
         String about = teacher + ", " + weekdayShort(mail.date()) + ", " + UaDates.dayMonth(mail.date());
-        String subject = mail.notice() ? "Повідомте про заміну самі: " + about
-                : "Запит на заміну не надіслано: " + about;
+        String what = ChangeNoun.of(mail.changeKind()).accusative();
+        String subject = mail.notice() ? "Повідомте про " + what + " самі: " + about
+                : "Запит на " + what + " не надіслано: " + about;
         String sentence = mail.notice()
-                ? "Telegram у викладача не підключено, тож повідомлення про заміну не надіслано."
-                : "Telegram у викладача не підключено, тож запит на заміну не надіслано.";
+                ? "Telegram у викладача не підключено, тож повідомлення про " + what + " не надіслано."
+                : "Telegram у викладача не підключено, тож запит на " + what + " не надіслано.";
         // the name goes into the title, as in the no-e-mail letter: the dispatcher must see whom to call
         return new MailContent(subject, sentence, Tone.CHANGE, "Telegram не підключено",
-                mail.notice() ? teacher + " не отримає повідомлення про заміну"
-                        : teacher + " не отримає запиту на заміну", sentence,
+                mail.notice() ? teacher + " не отримає повідомлення про " + what
+                        : teacher + " не отримає запиту на " + what, sentence,
                 teacherTicket(mail.date(), List.of(), mail.lessons()), null, List.of(), null, List.of(),
                 List.of(mail.notice() ? "Повідомте викладача самі, наприклад телефоном."
-                        : "Підтвердьте заміну в панелі або зв’яжіться з викладачем."),
-                new Link("Відкрити зміни", links.adminChanges(mail.date())), List.of(), FOOTER_ADMIN, settings);
+                        : "Підтвердьте " + what + " в панелі або зв’яжіться з викладачем."),
+                new Link("Відкрити заміни", links.adminChanges(mail.date())), List.of(), FOOTER_ADMIN, settings);
     }
 
     /** Without the bot: the teacher has a change that waits for them, but no letter reaches them. */
     private MailContent noEmail(UnreachableMail mail, String settings) {
+        if (!mail.teachers().isEmpty()) {
+            return noEmails(mail, settings);
+        }
         String teacher = notBlank(mail.teacherName()) ? mail.teacherName() : "Викладач";
         String about = teacher + ", " + weekdayShort(mail.date()) + ", " + UaDates.dayMonth(mail.date());
+        String what = ChangeNoun.of(mail.changeKind()).accusative();
         String action = mail.notice() ? "Повідомте викладача самі, наприклад телефоном."
-                : "Підтвердьте заміну в панелі або зв’яжіться з викладачем.";
+                : "Підтвердьте " + what + " в панелі або зв’яжіться з викладачем.";
         List<Detail> facts = notBlank(mail.reason())
                 ? List.of(new Detail("Причина", UaDates.capitalize(mail.reason()))) : List.of();
         return new MailContent("Викладач не отримає листа: " + about,
-                mail.notice() ? "Повідомте викладача самі." : "Підтвердьте заміну за викладача або зв’яжіться з викладачем.",
+                mail.notice() ? "Повідомте викладача самі."
+                        : "Підтвердьте " + what + " за викладача або зв’яжіться з викладачем.",
                 Tone.CHANGE, "Лист не дійде",
-                mail.notice() ? teacher + " не дізнається про заміну з листа" : teacher + " не отримає запиту на заміну",
+                mail.notice() ? teacher + " не дізнається про " + what + " з листа"
+                        : teacher + " не отримає запиту на " + what,
                 action, teacherTicket(mail.date(), facts, mail.lessons()), null, List.of(), null, List.of(),
                 List.of(reachHint(mail.reason())),
-                new Link("Відкрити зміни", links.adminChanges(mail.date())), List.of(), FOOTER_ADMIN, settings);
+                new Link("Відкрити заміни", links.adminChanges(mail.date())), List.of(), FOOTER_ADMIN, settings);
+    }
+
+    /** Several teachers of one date: a list of whom to phone, not a letter about each of them. */
+    private MailContent noEmails(UnreachableMail mail, String settings) {
+        List<String> reasons = mail.teachers().stream().map(UnreachableTeacher::reason).distinct().toList();
+        // one reason for all of them is said once, in the card; different ones stay next to the names
+        boolean sameReason = reasons.size() == 1;
+        List<Detail> facts = sameReason && notBlank(reasons.getFirst())
+                ? List.of(new Detail("Причина", UaDates.capitalize(reasons.getFirst()))) : List.of();
+        List<Row> rows = mail.teachers().stream()
+                .map(teacher -> new Row(MailContent.keepInitials(teacherOr(teacher.name())) + ": "
+                        + String.join("; ", teacher.lessons())
+                        + (sameReason || !notBlank(teacher.reason()) ? "" : " (" + teacher.reason() + ")"),
+                        null, Tone.CHANGE))
+                .toList();
+        return new MailContent("Викладачі не отримають листів: " + several(mail.teachers()) + ", "
+                + weekdayShort(mail.date()) + ", " + UaDates.dayMonth(mail.date()),
+                mail.notice() ? "Повідомте викладачів самі."
+                        : "Підтвердьте заміни за викладачів або зв’яжіться з викладачами.",
+                Tone.CHANGE, "Листи не дійдуть",
+                mail.notice() ? "Викладачі не дізнаються про заміни з листа"
+                        : "Викладачі не отримають запитів на заміни",
+                mail.notice() ? "Повідомте викладачів самі, наприклад телефоном."
+                        : "Підтвердьте заміни в панелі або зв’яжіться з викладачами.",
+                teacherTicket(mail.date(), facts, List.of()), null, List.of(), null, rows,
+                reasons.stream().map(MailTexts::reachHintForSeveral).distinct().toList(),
+                new Link("Відкрити заміни", links.adminChanges(mail.date())), List.of(), FOOTER_ADMIN, settings);
+    }
+
+    /** «Ткач Ж.М., Харченко О.А.»; more than three: the first two and how many more. */
+    private static String several(List<UnreachableTeacher> teachers) {
+        List<String> names = teachers.stream().map(teacher -> teacherOr(teacher.name())).toList();
+        return names.size() <= 3 ? String.join(", ", names)
+                : names.get(0) + ", " + names.get(1) + " і ще " + (names.size() - 2);
+    }
+
+    private static String teacherOr(String name) {
+        return notBlank(name) ? name : "Викладач";
     }
 
     /**
@@ -583,20 +663,42 @@ public class MailTexts {
         return dot > 0 ? new Detail(text.substring(0, dot), text.substring(dot + 3)) : new Detail("Пара", text);
     }
 
-    /** What the dispatcher can do so that letters reach the teacher, by the reason {@link MailReach} gave. */
+    /**
+     * What helps letters reach the teacher, by the reason {@link MailReach} gave. The same letter goes to ADMIN and
+     * DISPATCHER accounts, and only an ADMIN changes accounts and addresses in «Доступи», so the advice names who does.
+     */
     private static String reachHint(String reason) {
-        if (MailReach.OPTED_OUT.equals(reason)) {
+        if (Obstacle.OPTED_OUT.text().equals(reason)) {
             return "У викладача такі листи вимкнено в налаштуваннях: попросіть увімкнути їх знову.";
         }
-        if (MailReach.NO_ACCOUNT.equals(reason)) {
-            return "Щоб листи доходили, надішліть викладачеві запрошення на корпоративну адресу "
-                    + "або надайте доступ у «Доступах».";
+        if (Obstacle.NO_ACCOUNT.text().equals(reason)) {
+            return "Щоб листи доходили, викладачеві потрібен обліковий запис. "
+                    + "Доступ надає адміністратор у «Доступах».";
         }
-        if (MailReach.UNVERIFIED.equals(reason)) {
-            return "Щоб листи доходили, вкажіть викладачеві корпоративну адресу в «Доступах» "
-                    + "або попросіть викладача увійти через Google.";
+        if (Obstacle.UNVERIFIED.text().equals(reason)) {
+            return "Щоб листи доходили, попросіть викладача увійти через Google. Або корпоративну адресу "
+                    + "в «Доступах» вкаже адміністратор.";
         }
-        return "Щоб листи доходили, додайте викладачеві корпоративну адресу в «Доступах».";
+        if (Obstacle.UNDELIVERED.text().equals(reason)) {
+            return "Відповідь поштового сервера записано в журналі листів у «Сповіщеннях». "
+                    + "Перевірте адресу викладача в «Доступах»: виправити її може адміністратор.";
+        }
+        return "Корпоративну адресу викладачеві додає адміністратор у «Доступах»: тоді листи доходитимуть.";
+    }
+
+    private static String reachHintForSeveral(String reason) {
+        if (Obstacle.OPTED_OUT.text().equals(reason)) {
+            return "Кому такі листи вимкнено в налаштуваннях, попросіть увімкнути їх знову.";
+        }
+        if (Obstacle.UNVERIFIED.text().equals(reason)) {
+            return "Кому адресу не підтверджено, попросіть увійти через Google. Або корпоративну адресу в «Доступах» "
+                    + "вкаже адміністратор.";
+        }
+        if (Obstacle.NO_ADDRESS.text().equals(reason)) {
+            return "У кого немає адреси, тим корпоративну додає адміністратор у «Доступах».";
+        }
+        return "Щоб листи доходили, викладачам потрібні облікові записи. "
+                + "Доступ надає адміністратор у «Доступах».";
     }
 
     // ---- teacher: order, security -----------------------------------------------------------------------------
@@ -692,8 +794,8 @@ public class MailTexts {
     // ---- shared wording ---------------------------------------------------------------------------------------
 
     /** «пн, 16 листопада, 3 пара, 4КІ1». */
-    static String lessonSummary(LocalDate date, int pair, String groupCode) {
-        return weekdayShort(date) + ", " + UaDates.dayMonth(date) + ", " + pair + " пара"
+    static String lessonSummary(LocalDate date, int pair, Integer lastPair, String groupCode) {
+        return weekdayShort(date) + ", " + UaDates.dayMonth(date) + ", " + Pairs.title(pair, lastPair)
                 + (notBlank(groupCode) ? ", " + groupCode : "");
     }
 
@@ -704,7 +806,7 @@ public class MailTexts {
             text.append(", ").append(weekdayShort(mail.date())).append(", ").append(UaDates.dayMonth(mail.date()));
         }
         if (mail.pair() != null) {
-            text.append(", ").append(mail.pair()).append(" пара");
+            text.append(", ").append(Pairs.title(mail.pair(), mail.pairTo()));
         }
         if (notBlank(mail.groupCode())) {
             text.append(", ").append(mail.groupCode());

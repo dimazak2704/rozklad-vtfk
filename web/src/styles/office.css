@@ -1,0 +1,98 @@
+/*
+ * Темно-синя поверхня з фасадом коледжу лініями — друга половина підпису напряму «Кампус» (перша — мальований
+ * герой). `.office-surface` перевизначає ролі теми, тож усі звичайні утиліти (bg-surface, text-secondary,
+ * bg-hover, кільце фокуса) усередині читаються на синьому без окремих класів. Бічна панель диспетчера
+ * і підвал публічного сайту — одна й та сама поверхня.
+ */
+.office-surface {
+  --c-bg-surface: #142446;
+  --c-bg-canvas: #142446;
+  /* вибране — світлий шар на синьому, а не другий насичений блок поруч із головною кнопкою сторінки */
+  --c-bg-selected: rgb(255 255 255 / 0.13);
+  --c-bg-accent: #eff5ff;
+  --c-bg-hover: #22375e;
+  --c-bg-active: #2d4473;
+  --c-border-separator: #31426a;
+  --c-text-primary: #fff;
+  --c-text-secondary: #dce6ff;
+  --c-text-muted: #acbfdf;
+  --c-text-accent: #fff;
+  --c-text-on-accent: #2546b9;
+  --c-outline-focus: #a8ccff;
+  --c-bg-change: #fbb969;
+  /* плитка знака на синьому — інверсна: біла з індиго-гліфом */
+  --c-bg-brand: #eff5ff;
+  --c-text-on-brand: #2546b9;
+  scrollbar-color: var(--c-border-separator) transparent;
+}
+
+[data-theme='dark'] .office-surface {
+  --c-bg-surface: #101a30;
+  --c-bg-canvas: #101a30;
+  --c-border-separator: #283858;
+  --c-bg-hover: #1d2b48;
+}
+
+.office-surface a[aria-current]:hover {
+  background: rgb(255 255 255 / 0.18);
+}
+
+/* Фасад лініями внизу бічної панелі: лише коли під пунктами лишилось місце */
+.office-skyline {
+  position: relative;
+  container-type: size;
+  min-height: 0;
+  flex: 1 1 0;
+  margin-inline: -0.75rem;
+  pointer-events: none;
+}
+
+@container (height > 9.5rem) {
+  .office-skyline::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 8.25rem;
+    background: url('../assets/facade.svg') bottom center / contain no-repeat;
+    opacity: 0.4;
+  }
+}
+
+/* Підвал сайту: той самий фасад у правому нижньому куті, поруч із посиланнями, а не під ними */
+.office-footer {
+  /* скільки місця праворуч рядок підвалу лишає фасаду (13,9rem і проміжок); на широких екранах фасад стоїть
+     у полі поза контейнером 76rem, тож відступ зникає */
+  --facade-room: max(0px, 15.5rem - max(var(--page-gutter), (100vw - 76rem) / 2));
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+}
+
+.office-footer::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  /* на телефоні низ підвалу закриває нижня панель вкладок — фасад стоїть над нею */
+  inset: auto 0 calc(var(--tabbar-height) + env(safe-area-inset-bottom)) auto;
+  width: min(34rem, 80%);
+  height: 7.5rem;
+  background: url('../assets/facade.svg') bottom right / contain no-repeat;
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+@media (min-width: 64rem) {
+  .office-footer::after {
+    bottom: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .office-surface a[aria-current] {
+    outline: 1px solid currentColor;
+  }
+  .office-skyline,
+  .office-footer::after {
+    display: none;
+  }
+}

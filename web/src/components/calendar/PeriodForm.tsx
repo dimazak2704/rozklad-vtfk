@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ExternalLink, TriangleAlert } from 'lucide-react';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { useCalendarPeriods, useDeleteCalendarPeriod, useSaveCalendarPeriod, type CalendarPeriod, type CalendarPeriodRequest, type CalendarSemester } from '@/api/calendar';
 import { useCatalogOptions } from '@/api/catalog';
@@ -9,6 +9,7 @@ import { qk } from '@/api/queryKeys';
 import type { StudyMode } from '@/api/types';
 import { applyServerErrors, blankToNull } from '@/components/catalog/forms';
 import { FormAlert, FormDialog } from '@/components/catalog/FormParts';
+import { useFormError } from '@/components/catalog/useFormError';
 import { Field, Input, RadioGroup, Select } from '@/components/ui';
 import { formatNumericDate, isIsoDate } from '@/lib/date';
 import { skipUnchanged, trackSavedRecord } from '@/lib/undo/records';
@@ -17,7 +18,7 @@ import { initialKindId, PERIOD_FIELDS, periodDefaults, periodSchemaFor, type Per
 import { OrderNotePanel, ScopeFields, SuspendFields } from './PeriodFormFields';
 import { KindSwatch } from './KindSwatch';
 import { EFFECT_HINT, EFFECT_LABEL, LEGACY_KIND, STUDY_MODE_LABEL } from './labels';
-import { composeOrderNote, composeOrderNoteMissing, type NoteInput } from './notes';
+import { composeOrderNote, composeOrderNoteMissing, mentionsDate, type NoteInput } from './notes';
 import { audienceSummary, overlapMessage, periodOverlaps, periodRequest } from './periods';
 
 interface PeriodFormDialogProps {
@@ -41,13 +42,13 @@ export function PeriodFormDialog({ semester, period, open, onOpenChange }: Perio
   const teachers = useCatalogOptions('teachers', { active: true });
   const rooms = useCatalogOptions('rooms', { active: true });
   const periods = useCalendarPeriods(semester.id);
-  const [formError, setFormError] = useState<string | null>(null);
   // межі семестру — у схемі: дата поза семестром видно одразу, а не після відмови сервера
   const schema = useMemo(() => periodSchemaFor(semester), [semester]);
   const form = useForm<PeriodValues>({
     resolver: zodResolver(schema),
     defaultValues: periodDefaults(period, kinds.data),
   });
+  const [formError, setFormError] = useFormError(form);
   const { errors, isDirty } = form.formState;
   const values = useWatch({ control: form.control }) as PeriodValues;
 
@@ -91,6 +92,22 @@ export function PeriodFormDialog({ semester, period, open, onOpenChange }: Perio
       }
     : null;
   const draftNote = noteInput ? composeOrderNote(noteInput) : '';
+  // складена з полів примітка йде за полями, поки її не переписали: інакше в розпорядження потрапили б старі дати
+  const composedNote = useRef(draftNote);
+  useEffect(() => {
+    const previous = composedNote.current;
+    if (!draftNote || draftNote === previous) return;
+    composedNote.current = draftNote;
+    if (previous && form.getValues('orderNote').trim() === previous) {
+      form.setValue('orderNote', draftNote, { shouldDirty: true, shouldValidate: true });
+    }
+  }, [draftNote, form]);
+  // написану вручну не чіпаємо, а лише кажемо, що в ній лишилася дата, якої в періоді вже немає
+  const dates = [values.startsOn, values.endsOn].filter(isIsoDate);
+  const [seenDates, setSeenDates] = useState<readonly string[]>(dates);
+  if (dates.some((date) => !seenDates.includes(date))) setSeenDates([...new Set([...seenDates, ...dates])]);
+  const staleDates =
+    dates.length === 2 && seenDates.some((date) => !dates.includes(date) && mentionsDate(values.orderNote ?? '', date));
   const noteMissing = noteInput ? composeOrderNoteMissing(noteInput) : [];
   const allGroups = groups.items ?? [];
   const summary = audienceSummary(values, allGroups);
@@ -213,7 +230,8 @@ export function PeriodFormDialog({ semester, period, open, onOpenChange }: Perio
                 name="kindId"
                 render={({ field }) => (
                   <Select<string>
-                    value={field.value || null}
+                    // '' (а не null): Radix Select лишається керованим, поки види вантажаться, і показує placeholder
+                    value={field.value}
                     placeholder={kinds.isPending ? 'Завантажуємо…' : 'Оберіть вид'}
                     disabled={kinds.isPending || kinds.isError}
                     onValueChange={(next) => {
@@ -299,7 +317,7 @@ export function PeriodFormDialog({ semester, period, open, onOpenChange }: Perio
           ) : null}
         </div>
 
-        <OrderNotePanel form={form} draftNote={draftNote} note={values.orderNote} missing={noteMissing} />
+        <OrderNotePanel form={form} draftNote={draftNote} note={values.orderNote} missing={noteMissing} staleDates={staleDates} />
       </form>
     </FormDialog>
   );

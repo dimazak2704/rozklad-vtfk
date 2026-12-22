@@ -17,8 +17,10 @@ import {
   type MoreMenuItem,
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { capitalize, weekdayName, weekdayShort } from '@/lib/labels';
 import { EMPTY_FILTERS, WEEKDAYS, type BoardFilters, type BoardView } from './model/grid';
+import { useSearchText } from './useSearchText';
 
 const VIEW_OPTIONS = [
   { value: 'group' as const, label: 'Групи', icon: <Users aria-hidden="true" className="size-3.5" /> },
@@ -32,12 +34,18 @@ const VIEW_OPTIONS_ROW = VIEW_OPTIONS.map((option) => ({
   icon: <span className="contents @max-[52rem]/toolbar:hidden">{option.icon}</span>,
 }));
 
-/** Підказка-приклад, а не значення: «Група: 4КІ1» читалося як уже ввімкнений фільтр, що не працює. */
+/**
+ * Підказка-приклад, а не значення: «Група: 4КІ1» читалося як уже ввімкнений фільтр, що не працює. Без слова «Пошук»:
+ * поруч із панеллю конфліктів на 1440–1510 px довша підказка обрізалася.
+ */
 const SEARCH_PLACEHOLDER: Record<BoardView, string> = {
-  group: 'Пошук групи, напр. 4КІ1',
+  group: 'Група, напр. 4КІ1',
   teacher: 'Пошук викладача',
-  room: 'Пошук аудиторії, напр. 301',
+  room: 'Аудиторія, напр. 301',
 };
+
+/** Планшет: у поле поруч із кнопками вміщується лише одне-два слова (що саме шукаємо, каже й перемикач подання). */
+const SEARCH_PLACEHOLDER_NARROW: Record<BoardView, string> = { group: 'Код групи', teacher: 'Прізвище', room: 'Аудиторія' };
 
 const ALL_DEPARTMENTS = 'all';
 
@@ -103,22 +111,26 @@ export function EditorToolbar({
   extraMenu = [],
   className,
 }: EditorToolbarProps) {
+  const narrow = useMediaQuery('(max-width: 1023.98px)');
+  const search = useSearchText(filters.query, (query) => onFiltersChange({ ...filters, query }));
+  /** Зміна фільтра разом із щойно набраним пошуком, якого в адресі ще може не бути. */
+  const patchFilters = (patch: Partial<BoardFilters>) => onFiltersChange({ ...filters, query: search.text, ...patch });
   const toggleCourse = (course: number) =>
-    onFiltersChange({
-      ...filters,
+    patchFilters({
       courses: filters.courses.includes(course) ? filters.courses.filter((c) => c !== course) : [...filters.courses, course].sort((a, b) => a - b),
     });
   const activeFilters = filters.courses.length + (filters.department !== null ? 1 : 0) + (filters.conflictsOnly ? 1 : 0);
   const filtered = activeFilters > 0 || filters.query !== '';
 
-  const search = (
+  const searchInput = (
     <Input
       ref={searchRef}
       type="search"
       size="md"
-      value={filters.query}
-      onChange={(event) => onFiltersChange({ ...filters, query: event.target.value })}
-      placeholder={SEARCH_PLACEHOLDER[view]}
+      value={search.text}
+      onChange={(event) => search.type(event.target.value)}
+      onBlur={search.flush}
+      placeholder={view === 'group' ? 'Пошук групи' : view === 'room' ? 'Пошук аудиторії' : SEARCH_PLACEHOLDER.teacher}
       aria-label="Пошук у сітці"
       iconStart={<Search aria-hidden="true" className="size-4" />}
       wrapperClassName="min-w-0 flex-1 sm:w-56 sm:flex-none"
@@ -166,7 +178,7 @@ export function EditorToolbar({
       {
         label: filters.conflictsOnly ? 'Показати всі пари' : 'Лише з конфліктами',
         icon: <ListFilter aria-hidden="true" className="size-4" />,
-        onSelect: () => onFiltersChange({ ...filters, conflictsOnly: !filters.conflictsOnly }),
+        onSelect: () => patchFilters({ conflictsOnly: !filters.conflictsOnly }),
       },
       ...(editable
         ? [
@@ -180,7 +192,7 @@ export function EditorToolbar({
     return (
       <div className={cn('flex flex-col gap-2.5', className)}>
         <div className="flex items-center gap-2">
-          {search}
+          {searchInput}
           <MoreMenu items={menu} label="Дії з розкладом" />
         </div>
         {dayTabs}
@@ -199,9 +211,10 @@ export function EditorToolbar({
           ref={searchRef}
           type="search"
           size="md"
-          value={filters.query}
-          onChange={(event) => onFiltersChange({ ...filters, query: event.target.value })}
-          placeholder={SEARCH_PLACEHOLDER[view]}
+          value={search.text}
+          onChange={(event) => search.type(event.target.value)}
+          onBlur={search.flush}
+          placeholder={(narrow ? SEARCH_PLACEHOLDER_NARROW : SEARCH_PLACEHOLDER)[view]}
           aria-label="Пошук у сітці"
           iconStart={<Search aria-hidden="true" className="size-4" />}
           wrapperClassName="min-w-36 flex-1 max-w-80"
@@ -244,20 +257,20 @@ export function EditorToolbar({
               <Select
                 aria-label="Відділення"
                 value={filters.department ?? ALL_DEPARTMENTS}
-                onValueChange={(value) => onFiltersChange({ ...filters, department: value === ALL_DEPARTMENTS ? null : value })}
+                onValueChange={(value) => patchFilters({ department: value === ALL_DEPARTMENTS ? null : value })}
                 options={[{ value: ALL_DEPARTMENTS, label: 'Усі відділення' }, ...departments.map((name) => ({ value: name, label: name }))]}
               />
               <Switch
                 label="Лише з конфліктами"
                 checked={filters.conflictsOnly}
-                onCheckedChange={(checked) => onFiltersChange({ ...filters, conflictsOnly: checked })}
+                onCheckedChange={(checked) => patchFilters({ conflictsOnly: checked })}
               />
               {activeFilters > 0 ? (
                 <Button
                   size="sm"
                   variant="ghost"
                   className="self-start"
-                  onClick={() => onFiltersChange({ ...EMPTY_FILTERS, query: filters.query })}
+                  onClick={() => onFiltersChange({ ...EMPTY_FILTERS, query: search.text })}
                 >
                   Скинути фільтр
                 </Button>

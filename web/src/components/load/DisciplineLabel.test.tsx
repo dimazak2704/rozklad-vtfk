@@ -35,4 +35,12 @@ describe('назва дисципліни', () => {
     rerender(<DisciplineLabel discipline={imd} extras={['залік']} />);
     expect(screen.getByText('залік')).toBeInTheDocument();
   });
+
+  it('у навантаженні обрізана назва лишається в один рядок (дотик відкриває запис); fullOnTouch — переносить на дотику', () => {
+    const { rerender } = render(<DisciplineLabel discipline={culture} />, { wrapper: TooltipProvider });
+    expect(screen.getByText('Культурологія')).toHaveClass('truncate');
+    expect(screen.getByText('Культурологія')).not.toHaveClass('pointer-coarse:whitespace-normal');
+    rerender(<DisciplineLabel discipline={culture} fullOnTouch />);
+    expect(screen.getByText('Культурологія')).toHaveClass('truncate', 'pointer-coarse:whitespace-normal');
+  });
 });

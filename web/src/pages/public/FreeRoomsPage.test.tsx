@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -60,14 +60,34 @@ describe('«Вільні аудиторії»', () => {
     expect(await screen.findByText(/Вільно 3\s+аудиторії/)).toBeInTheDocument();
     expect(seen[0]).toEqual({ date: null, pair: null });
     expect(screen.getByText('2 пара, 10:00–11:20')).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: '2 пара, 10:00–11:20' })).toHaveAttribute('aria-checked', 'true');
+    // 10:30 за Києвом — друга пара йде: перемикач називає її «зараз», а вибір — окремо
+    expect(screen.getByRole('radio', { name: '2 пара, 10:00–11:20, зараз' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: '3 пара, 11:40–13:00' })).not.toBeChecked();
 
     const first = screen.getByRole('region', { name: 'Корпус 1' });
-    expect(within(first).getByRole('link', { name: /Аудиторія 304/ })).toHaveAttribute('href', '/r/r304');
+    expect(within(first).getByRole('link', { name: /Аудиторія 304/ })).toHaveAttribute('href', '/r/r304?date=2026-11-18&view=day');
     expect(within(first).getByText(/^32\s+місця$/)).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Корпус 2' })).getByText(/Компʼютерний клас · 30\s+місць/)).toBeInTheDocument();
     const other = screen.getByRole('region', { name: 'Корпус не вказано' });
     expect(within(other).getByText('вільно місць для груп: 4')).toBeInTheDocument();
+  });
+
+  it('після останнього дзвінка пʼятниці без дати показує понеділок, а не минулу 1 пару', async () => {
+    // пʼятниця, 13 листопада, 18:30 за Києвом: пари скінчилися (головна вже каже про понеділок)
+    vi.setSystemTime(new Date('2026-11-13T16:30:00Z'));
+    const seen = serve((url) =>
+      HttpResponse.json(answer({ date: url.searchParams.get('date') ?? '2026-11-13', pair: 1, startsAt: '08:30', endsAt: '09:50' })),
+    );
+    renderWithProviders(<FreeRoomsPage />, { route: '/free-rooms' });
+
+    expect(await screen.findByText(/Вільно 3\s+аудиторії/)).toBeInTheDocument();
+    expect(seen.at(-1)).toEqual({ date: '2026-11-16', pair: null });
+    expect(screen.getByText('пн, 16 лист.')).toBeInTheDocument();
+    expect(screen.queryByText('пт, 13 лист.')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Корпус 1' })).getByRole('link', { name: /Аудиторія 304/ })).toHaveAttribute(
+      'href',
+      '/r/r304?date=2026-11-16&view=day',
+    );
   });
 
   it('вибір пари просить сервер саме її на ту саму дату', async () => {
@@ -109,5 +129,19 @@ describe('«Вільні аудиторії»', () => {
     renderWithProviders(<FreeRoomsPage />, { route: '/free-rooms?date=2026-10-01&pair=2' });
     expect(await screen.findByText('Ця дата вже в архіві')).toBeInTheDocument();
     expect(screen.getByText('Старіший розклад бачить лише персонал коледжу.')).toBeInTheDocument();
+  });
+});
+
+describe('«Вільні аудиторії»: фонове оновлення не вдалося', () => {
+  it('список лишається, а рядок над ним каже про збій', async () => {
+    let down = false;
+    serve(() => (down ? problem({ status: 503, detail: 'Збій' }) : HttpResponse.json(answer())));
+    const { queryClient } = renderWithProviders(<FreeRoomsPage />, { route: '/rooms/free' });
+    expect(await screen.findByRole('link', { name: /304/ })).toBeInTheDocument();
+    down = true;
+    await act(() => queryClient.refetchQueries());
+    expect(screen.getByRole('link', { name: /304/ })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('Не вдалося оновити вільні аудиторії, показано попередні дані.', { exact: false })).toBeInTheDocument();
   });
 });

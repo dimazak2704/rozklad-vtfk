@@ -1,13 +1,17 @@
 package ua.vtc.rozklad.core.timetable.internal.generation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -19,8 +23,8 @@ import ua.vtc.rozklad.core.timetable.GenerationJobRepository;
 
 /**
  * When the watchdog gives up on a job: a fixed-limit job after its limit plus the grace, an auto-mode job (no limit)
- * after the scheduler's safety cap plus the grace, a running job the grace after its last progress, and a stopped job
- * the stop grace after the stop.
+ * after the scheduler's safety cap plus the grace (both from the moment the solver is free), a running job the grace
+ * after its last progress, and a stopped job the stop grace after the stop.
  */
 class GenerationWatchdogTest {
 
@@ -29,9 +33,26 @@ class GenerationWatchdogTest {
 
     private final GenerationProperties properties = new GenerationProperties(Duration.ofMinutes(10),
             Duration.ofMinutes(30), Duration.ofMinutes(2));
+    private final SolverQueue queue = mock(SolverQueue.class);
     private final GenerationWatchdog watchdog = new GenerationWatchdog(mock(GenerationJobRepository.class),
-            mock(GenerationResultHandler.class), properties, mock(ApplicationEventPublisher.class),
+            mock(GenerationResultHandler.class), queue, properties, mock(ApplicationEventPublisher.class),
             mock(TransactionTemplate.class), Clock.fixed(CREATED, ZoneOffset.UTC));
+
+    @BeforeEach
+    void theSolverIsFree() {
+        given(queue.freeSince(any())).willReturn(Optional.of(CREATED));
+    }
+
+    @Test
+    void aJobBehindAnotherOneGetsItsTimeOnlyWhenTheSolverIsFree() {
+        GenerationJob job = job(60);
+        given(queue.freeSince(job)).willReturn(Optional.empty());
+        assertThat(watchdog.deadline(job)).isEqualTo(Instant.MAX);
+
+        Instant free = CREATED.plus(Duration.ofMinutes(25));
+        given(queue.freeSince(job)).willReturn(Optional.of(free));
+        assertThat(watchdog.deadline(job)).isEqualTo(free.plus(Duration.ofMinutes(11)));
+    }
 
     @Test
     void queuedJobWithALimitWaitsItsLimitPlusTheGrace() {

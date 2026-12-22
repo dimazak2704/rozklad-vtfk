@@ -1,7 +1,14 @@
 package ua.vtc.rozklad.notification.substitution;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -48,6 +55,9 @@ class SubstitutionFlowIT extends IntegrationTest {
     private static final UUID CHANGE_4 = UUID.fromString("6c1f0a52-3d4e-4f60-9a7b-8c9d0e1f2a03");
     /** {@code app.bot.no-telegram-notice-delay} default. */
     private static final Duration NOTICE_DELAY = Duration.ofMinutes(2);
+    /** core's refusal of the other answer to a change the teacher has confirmed ({@code ChangeReplies}). */
+    private static final String CONFIRMED_ALREADY = "Заміну вже підтверджено. Якщо не можете провести цю пару, "
+            + "зверніться до диспетчера.";
 
     @Autowired
     private EventHandlers handlers;
@@ -112,7 +122,7 @@ class SubstitutionFlowIT extends IntegrationTest {
         worker.drain();
         assertThat(telegram.lastSentTo(OWNER_CHAT).text()).isEqualTo("❌ <b>Відмова від заміни</b>\n"
                 + "Непийвода М.В. не може взяти 2 пару 4КІ1 у понеділок, 19 жовтня. "
-                + "Оберіть інший варіант на сторінці змін.");
+                + "Оберіть інший варіант на сторінці «Заміни».");
     }
 
     @Test
@@ -131,6 +141,141 @@ class SubstitutionFlowIT extends IntegrationTest {
                 .allSatisfy(edit -> assertThat(edit.text()).endsWith("🚫 <b>Заміну скасовано.</b> Нічого робити не потрібно."));
         assertThat(telegram.editsIn(TEACHER)).extracting(Edit::messageId)
                 .containsExactlyInAnyOrderElementsOf(telegram.sentTo(TEACHER).stream().map(Sent::messageId).toList());
+        assertThat(telegram.sentTo(TEACHER)).as("he had agreed to nothing: no new message").hasSize(2);
+    }
+
+    /**
+     * Telegram does not notify about an edited message, so a teacher who agreed hears of the cancellation in a new
+     * one: otherwise he would come to a lesson that is not his.
+     */
+    @Test
+    void cancellationOfAConfirmedRequestIsANewMessageToo() {
+        handlers.handle(requested(CoreFixtures.TEACHER_NEPYIVODA));
+        worker.drain();
+        Sent request = telegram.lastSentTo(TEACHER);
+        press(TEACHER, request.messageId(), request.callbackOf("✅ Підтверджую").orElseThrow());
+
+        SubstitutionStatusChanged cancelled = statusChanged(ChangeStatus.CANCELLED);
+        handlers.handle(cancelled);
+        handlers.handle(cancelled);
+        worker.drain();
+        assertThat(telegram.sentTo(TEACHER)).hasSize(2);
+        assertThat(telegram.lastSentTo(TEACHER).text()).isEqualTo("""
+                🚫 <b>Заміну скасовано</b>
+
+                📅 Понеділок, 19 жовтня
+                🕘 2 пара · 09:40–10:40
+                👥 4КІ1
+                📘 Надійність, діагностика та експлуатація комп'ютерних систем і мереж
+                🚪 Аудиторія 6
+                👤 Замість: Кренцін М.Д.
+
+                Цю пару вести не потрібно.""");
+        assertThat(telegram.lastSentTo(TEACHER).buttons()).isEmpty();
+        assertThat(telegram.lastEditIn(TEACHER).messageId()).isEqualTo(request.messageId());
+        assertThat(telegram.lastEditIn(TEACHER).text())
+                .endsWith("🚫 <b>Заміну скасовано.</b> Нічого робити не потрібно.");
+    }
+
+    /** A notice is in force without an answer, so its cancellation is news; a refused one was given up already. */
+    @Test
+    void cancellationOfANoticeIsANewMessageUnlessTheTeacherRefused() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, Order35.DATE, 2));
+        handlers.handle(notice(CHANGE_2, CoreFixtures.TEACHER_NEPYIVODA, Order35.DATE, 3));
+        worker.drain();
+        handlers.handle(statusChanged(CHANGE_2, ChangeStatus.DECLINED, CoreFixtures.TEACHER_NEPYIVODA));
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.CANCELLED, CoreFixtures.TEACHER_NEPYIVODA));
+        handlers.handle(statusChanged(CHANGE_2, ChangeStatus.CANCELLED, CoreFixtures.TEACHER_NEPYIVODA));
+        worker.drain();
+
+        assertThat(telegram.sentTo(TEACHER)).filteredOn(sent -> sent.text().startsWith("🚫"))
+                .singleElement().extracting(Sent::text).asString().contains("🕘 2 пара");
+    }
+
+    /** The teacher agreed, then the dispatcher gave the lesson to a colleague: the first one hears it at once. */
+    @Test
+    void aTeacherWhoAgreedHearsThatTheChangeWentToAnother() {
+        teacherChat(2002, CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.");
+        handlers.handle(requested(CoreFixtures.TEACHER_NEPYIVODA));
+        worker.drain();
+        handlers.handle(statusChanged(ChangeStatus.CONFIRMED));
+        handlers.handle(requested(CoreFixtures.TEACHER_KRENTSIN));
+        worker.drain();
+
+        assertThat(telegram.lastSentTo(TEACHER).text())
+                .startsWith("↪️ <b>Заміну передано іншому викладачу</b>\n\n📅 Понеділок, 19 жовтня")
+                .endsWith("Цю пару вести не потрібно.");
+        assertThat(telegram.lastEditIn(TEACHER).text()).endsWith("Цей запит уже неактуальний.</b>");
+        assertThat(telegram.sentTo(2002)).singleElement().extracting(Sent::text).asString().startsWith("🙋");
+    }
+
+    /**
+     * core's schedule shows a change only after its order; the teacher leads the lesson anyway, so «Мої пари завтра»
+     * has it at once. A decision without an order is nobody else's business: another chat sees the published day.
+     */
+    @Test
+    void anAgreedChangeIsInTheTeachersOwnDayOnlyForHim() {
+        owner();
+        handlers.handle(notice(CHANGE_2, CoreFixtures.TEACHER_NEPYIVODA, Order35.DATE.plusDays(1), 4));
+        worker.drain();
+        Sent notice = telegram.lastSentTo(TEACHER);
+
+        say(TEACHER, "🧑‍🏫 Мої пари завтра");
+        assertThat(telegram.lastSentTo(TEACHER).text()).contains("<b>2</b> · 09:40–10:40", "4КІ1 · НДКС · ауд. 6")
+                .contains("<b>4</b> · ").contains(" · 🔁 заміна, ще не опублікована");
+        press(OWNER_CHAT, 1, "d:t:" + CoreFixtures.TEACHER_NEPYIVODA + ":20261020"); // the same card in another chat
+        assertThat(telegram.lastEditIn(OWNER_CHAT).text())
+                .startsWith("🧑‍🏫 <b>Непийвода М. В.</b> · вівторок, 20 жовтня")
+                .contains("4КІ1 · НДКС · ауд. 6").doesNotContain("ще не опублікована");
+
+        core.answerAsNotice(ChangeStatus.DECLINED);
+        press(TEACHER, notice.messageId(), notice.callbackOf("❌ Не можу").orElseThrow());
+        say(TEACHER, "/mytomorrow");
+        assertThat(telegram.lastSentTo(TEACHER).text()).as("he refused").doesNotContain("ще не опублікована");
+
+        // a request to confirm is not his lesson yet, but the day says that it waits for him
+        handlers.handle(requested(CHANGE_2, CoreFixtures.TEACHER_NEPYIVODA, Order35.DATE.plusDays(1), 4));
+        say(TEACHER, "/mytomorrow");
+        assertThat(telegram.lastSentTo(TEACHER).text()).doesNotContain("ще не опублікована")
+                .contains("❓ Чекає вашої відповіді: ");
+    }
+
+    /** He answered in the cabinet and connected Telegram later: the chat has no message about the change yet. */
+    @Test
+    void aTeacherWhoAnsweredInTheCabinetHearsOfTheCancellationInTheChatConnectedLater() {
+        handlers.handle(requested(CoreFixtures.TEACHER_KRENTSIN));
+        worker.drain();
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.CONFIRMED, CoreFixtures.TEACHER_KRENTSIN));
+        teacherChat(2002, CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.");
+        worker.drain();
+        int before = telegram.sentTo(2002).size();
+
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.CANCELLED, CoreFixtures.TEACHER_KRENTSIN));
+        worker.drain();
+        assertThat(telegram.sentTo(2002)).hasSize(before + 1);
+        assertThat(telegram.lastSentTo(2002).text()).startsWith("🚫 <b>Заміну скасовано</b>");
+    }
+
+    /** The news waited out an outage of Telegram until the lesson was over: nobody needs it any more. */
+    @Test
+    void withdrawalIsNotSentOnceTheLessonIsOver() {
+        handlers.handle(requested(CoreFixtures.TEACHER_NEPYIVODA));
+        worker.drain();
+        handlers.handle(statusChanged(ChangeStatus.CONFIRMED));
+        worker.drain();
+        handlers.handle(statusChanged(ChangeStatus.CANCELLED));
+        clock.set(Instant.parse("2026-10-19T09:00:00Z")); // 12:00 у Києві, 2 пара 09:40–10:40 минула
+        worker.drain();
+
+        assertThat(telegram.sentTo(TEACHER)).hasSize(1);
+        assertThat(jdbc.queryForList("select last_error from outbound_message where purpose = 'SUBSTITUTION_WITHDRAWN'",
+                String.class)).containsExactly(SubstitutionDeliveries.LESSON_OVER);
+
+        // скасування вже після пари не ставить у чергу нічого
+        handlers.handle(notice(CHANGE_2, CoreFixtures.TEACHER_NEPYIVODA, Order35.DATE, 2));
+        handlers.handle(statusChanged(CHANGE_2, ChangeStatus.CANCELLED, CoreFixtures.TEACHER_NEPYIVODA));
+        worker.drain();
+        assertThat(telegram.sentTo(TEACHER)).hasSize(1);
     }
 
     @Test
@@ -200,6 +345,16 @@ class SubstitutionFlowIT extends IntegrationTest {
         assertThat(telegram.sentTo(OWNER_CHAT)).isEmpty();
     }
 
+    /** The pair ended while the warning waited its delay: there is nobody to phone about it any more. */
+    @Test
+    void aLessonThatEndedBeforeTheCheckCausesNoWarning() {
+        clock.set(Instant.parse("2026-10-19T07:39:00Z")); // 10:39, the pair ends at 10:40
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_KRENTSIN, Order35.DATE, 2));
+        handlers.handle(notice(CHANGE_2, CoreFixtures.TEACHER_KRENTSIN, Order35.DATE.plusDays(1), 2));
+        clock.advance(NOTICE_DELAY);
+        assertThat(jobs.reportTeachersWithoutTelegram()).as("only the lesson of tomorrow").isEqualTo(1);
+    }
+
     /**
      * A request of a teacher without Telegram can be overdue and unreported at once, so both every-minute
      * jobs lock it. Their locking queries take the rows in one order (change id), whatever the deadlines,
@@ -259,6 +414,19 @@ class SubstitutionFlowIT extends IntegrationTest {
     }
 
     @Test
+    void confirmingAnAdditionalPairIsAnsweredWithItsName() {
+        handlers.handle(new SubstitutionConfirmationRequested(EventEnvelope.create(Clock.systemUTC()), CHANGE,
+                CoreFixtures.TEACHER_NEPYIVODA, Order35.DATE, 2, LocalTime.of(9, 40), LocalTime.of(10, 40), "4КІ1", 0,
+                "КМ", null, "6", Instant.parse("2026-10-19T07:00:00Z"), SubstitutionRequestMode.CONFIRM,
+                ChangeKind.ADDITIONAL, null, null));
+        worker.drain();
+        Sent request = telegram.lastSentTo(TEACHER);
+        assertThat(request.text()).startsWith("🙋 <b>Прохання про додаткову пару</b>");
+        press(TEACHER, request.messageId(), request.callbackOf("✅ Підтверджую").orElseThrow());
+        assertThat(telegram.lastCallbackAnswer().text()).isEqualTo("Дякуємо! Додаткову пару підтверджено ✅");
+    }
+
+    @Test
     void confirmationRacingWithCoresStatusEventNeverShowsAnError() throws Exception {
         raceButtonWithStatusEvent("✅ Підтверджую", ChangeStatus.CONFIRMED);
         assertThat(telegram.lastCallbackAnswer().text()).isEqualTo("Дякуємо! Заміну підтверджено ✅");
@@ -289,10 +457,36 @@ class SubstitutionFlowIT extends IntegrationTest {
         assertThat(telegram.lastCallbackAnswer().text()).isEqualTo("Дякуємо! Заміну підтверджено ✅");
         assertThat(telegram.lastCallbackAnswer().alert()).isFalse();
 
-        // інша відповідь на вже підтверджену заміну — запит неактуальний, а повідомлення лишає підсумок
+        // інша відповідь на вже підтверджену заміну — вікно зі словами core, а повідомлення лишає підсумок
+        core.failReplies(new UpstreamRejectedException(409, CONFIRMED_ALREADY));
         press(TEACHER, request.messageId(), request.callbackOf("❌ Не можу").orElseThrow());
-        assertThat(telegram.lastCallbackAnswer().text()).isEqualTo("Цей запит уже неактуальний");
+        assertThat(telegram.lastCallbackAnswer().text()).isEqualTo(CONFIRMED_ALREADY);
+        assertThat(telegram.lastCallbackAnswer().alert()).isTrue();
         assertThat(telegram.lastEditIn(TEACHER).text()).endsWith("✅ <b>Ви підтвердили заміну.</b> Дякуємо!");
+    }
+
+    /**
+     * The teacher agreed in the cabinet and pressed «Не можу» on the message before core's event came: he is told that
+     * the lesson is still his, not that the request is «неактуальний»; the event then puts the usual result.
+     */
+    @Test
+    void anOldButtonAfterAnAnswerOnTheSiteSaysWhatWasDecided() {
+        handlers.handle(requested(CoreFixtures.TEACHER_NEPYIVODA));
+        worker.drain();
+        Sent request = telegram.lastSentTo(TEACHER);
+
+        core.failReplies(new UpstreamRejectedException(409, CONFIRMED_ALREADY));
+        press(TEACHER, request.messageId(), request.callbackOf("❌ Не можу").orElseThrow());
+        assertThat(telegram.lastCallbackAnswer().text()).isEqualTo(CONFIRMED_ALREADY);
+        assertThat(telegram.lastCallbackAnswer().alert()).isTrue();
+        assertThat(telegram.lastEditIn(TEACHER).text()).contains("🕘 2 пара")
+                .endsWith("ℹ️ <b>" + CONFIRMED_ALREADY + "</b>");
+        assertThat(telegram.lastEditIn(TEACHER).keyboard()).isNull();
+
+        handlers.handle(statusChanged(ChangeStatus.CONFIRMED));
+        worker.drain();
+        assertThat(telegram.lastEditIn(TEACHER).text()).endsWith("✅ <b>Ви підтвердили заміну.</b> Дякуємо!");
+        assertThat(telegram.sentTo(TEACHER)).hasSize(1);
     }
 
     /** A late «Не можу»: core refuses it (422 CHANGE_LESSON_OVER) and the teacher reads core's reason; nothing is edited. */
@@ -377,10 +571,11 @@ class SubstitutionFlowIT extends IntegrationTest {
         assertThat(telegram.lastCallbackAnswer().alert()).isTrue();
         assertThat(telegram.editsIn(TEACHER)).isEmpty();
 
-        core.failReplies(new UpstreamRejectedException(409, "Заміна не очікує підтвердження."));
+        // a refusal without a reason: the general words
+        core.failReplies(new UpstreamRejectedException(409, null));
         press(TEACHER, request.messageId(), "sr:c:" + CHANGE);
         assertThat(telegram.lastEditIn(TEACHER).text()).endsWith("ℹ️ <b>Цей запит уже неактуальний.</b>");
-        assertThat(telegram.lastCallbackAnswer().text()).isEqualTo("Цей запит уже неактуальний");
+        assertThat(telegram.lastCallbackAnswer().text()).isEqualTo("Цей запит уже неактуальний.");
     }
 
     @Test
@@ -702,7 +897,9 @@ class SubstitutionFlowIT extends IntegrationTest {
         handlers.handle(statusChanged(ChangeStatus.CANCELLED));
         worker.drain();
 
-        assertThat(telegram.sentTo(TEACHER)).singleElement().extracting(Sent::text).asString().startsWith("🙋");
+        assertThat(telegram.sentTo(TEACHER)).extracting(Sent::text).satisfiesExactly(
+                request -> assertThat(request).startsWith("🙋"),
+                withdrawn -> assertThat(withdrawn).startsWith("🚫 <b>Заміну скасовано</b>").contains("🚪 Аудиторія 214"));
         assertThat(jdbc.queryForList("select last_error from outbound_message where chat_id = ? and kind = 'TEXT' "
                 + "and purpose = 'SUBSTITUTION_STATUS'", String.class, TEACHER))
                 .containsExactly(SubstitutionDeliveries.NOT_IN_FORCE);
@@ -852,6 +1049,25 @@ class SubstitutionFlowIT extends IntegrationTest {
                 .anySatisfy(text -> assertThat(text).contains("Непийвода М.В. не може взяти 3 пару"));
     }
 
+    /** Several messages in a row to one teacher are told apart in the delivery log: each names its lesson. */
+    @Test
+    void theDeliveryLogNamesTheLessonOfAMessage() throws Exception {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, Order35.DATE, 2));
+        handlers.handle(notice(CHANGE_2, CoreFixtures.TEACHER_NEPYIVODA, Order35.DATE, 3));
+        worker.drain();
+        mockMvc.perform(post("/api/notify/test").with(admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lesson").value(nullValue()));
+
+        mockMvc.perform(get("/api/notify/deliveries").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(3))
+                .andExpect(jsonPath("$.items[?(@.purpose == 'TEST')].lesson").value(contains(nullValue())))
+                .andExpect(jsonPath("$.items[?(@.lesson.pair == 3)].purpose").value("SUBSTITUTION_NOTICE"))
+                .andExpect(jsonPath("$.items[?(@.lesson.pair == 2)].lesson.date").value(Order35.DATE.toString()))
+                .andExpect(jsonPath("$.items[?(@.lesson.pair == 2)].lesson.pairTo").value(contains(nullValue())))
+                .andExpect(jsonPath("$.items[?(@.lesson.pair == 2)].lesson.groupCode").value("4КІ1"));
+    }
+
     /** Records that Telegram accepted a message the worker took before the change moved on (the race window). */
     private void delivered(long chatId, long messageId, DeliveryPurpose purpose) {
         new TransactionTemplate(transactionManager).executeWithoutResult(tx -> deliveries.onSent(
@@ -933,7 +1149,9 @@ class SubstitutionFlowIT extends IntegrationTest {
         clock.set(Instant.parse("2026-10-19T09:41:00Z"));
         assertThat(jobs.remindOverdue()).isPositive();
         worker.drain();
-        assertThat(telegram.lastSentTo(TEACHER).text()).startsWith("⏰ <b>Нагадування");
+        assertThat(telegram.lastSentTo(TEACHER).text()).startsWith("⏰ <b>Нагадування")
+                .contains("Строк відповіді минув 19.10 о 12:40. Відповісти ще можна")
+                .doesNotContain("дайте відповідь до");
         assertThat(telegram.sentTo(OWNER_CHAT)).singleElement().extracting(Sent::text).asString()
                 .startsWith("⏰ <b>Немає відповіді щодо заміни</b>");
     }
@@ -946,7 +1164,7 @@ class SubstitutionFlowIT extends IntegrationTest {
 
         Sent notice = telegram.lastSentTo(TEACHER);
         assertThat(notice.text()).startsWith("📌 <b>Вам поставили заміну</b>")
-                .contains("🔁 Замість «Сучасні технології проєктування» (Кренцін М.Д.) (взаємна заміна)")
+                .contains("🔁 Замість «Сучасні технології проєктування» (Кренцін М.Д.) — взаємна заміна")
                 .doesNotContain("дайте відповідь до")
                 .endsWith("Якщо не можете, натисніть «Не можу» — диспетчер обере інший варіант.");
         assertThat(notice.buttons()).containsExactly("👍 Добре", "❌ Не можу");
@@ -995,12 +1213,12 @@ class SubstitutionFlowIT extends IntegrationTest {
         assertThat(telegram.editsIn(TEACHER)).hasSize(1);
         assertThat(telegram.sentTo(OWNER_CHAT)).singleElement().extracting(Sent::text).asString()
                 .isEqualTo("❌ <b>Відмова від заміни</b>\nНепийвода М.В. не може взяти 2 пару 4КІ1 у понеділок, "
-                        + "19 жовтня. Оберіть інший варіант на сторінці змін.");
+                        + "19 жовтня. Оберіть інший варіант на сторінці «Заміни».");
 
         // «Добре» після відмови: core каже 409, повідомлення лишає підсумок
         core.failReplies(new UpstreamRejectedException(409, "Ви вже відмовилися від цієї заміни."));
         press(TEACHER, notice.messageId(), notice.callbackOf("👍 Добре").orElseThrow());
-        assertThat(telegram.lastCallbackAnswer().text()).isEqualTo("Цей запит уже неактуальний");
+        assertThat(telegram.lastCallbackAnswer().text()).isEqualTo("Ви вже відмовилися від цієї заміни.");
         assertThat(telegram.lastEditIn(TEACHER).text()).endsWith("Диспетчер обере інший варіант.");
     }
 
@@ -1019,7 +1237,7 @@ class SubstitutionFlowIT extends IntegrationTest {
         core.answerAsNotice(ChangeStatus.APPLIED);
         press(TEACHER, notice.messageId(), notice.callbackOf("❌ Не можу").orElseThrow());
         assertThat(telegram.lastEditIn(TEACHER).text()).endsWith("❗ <b>Ви повідомили, що не можете.</b> Заміна вже "
-                + "в розпорядженні, тож диспетчера повідомлено: він внесе доповнення.");
+                + "в розпорядженні, тож диспетчера повідомлено: він внесе виправлення.");
         assertThat(telegram.lastEditIn(TEACHER).keyboard()).isNull();
         assertThat(telegram.lastCallbackAnswer().text()).isEqualTo("Диспетчера повідомлено");
         assertThat(telegram.sentTo(OWNER_CHAT)).as("admins hear it from core's event").isEmpty();
@@ -1029,7 +1247,7 @@ class SubstitutionFlowIT extends IntegrationTest {
         handlers.handle(objection);
         worker.drain();
         assertThat(telegram.sentTo(OWNER_CHAT)).singleElement().extracting(Sent::text).asString()
-                .startsWith("❗ <b>Потрібне доповнення до розпорядження</b>\nНепийвода М.В. не може взяти 2 пару 4КІ1 "
+                .startsWith("❗ <b>Потрібне виправлення розпорядження</b>\nНепийвода М.В. не може взяти 2 пару 4КІ1 "
                         + "у понеділок, 19 жовтня, а заміна вже в опублікованому розпорядженні.");
         assertThat(telegram.editsIn(TEACHER)).hasSize(2);
         assertThat(substitutions.find(CHANGE)).get().satisfies(request -> {
@@ -1069,10 +1287,10 @@ class SubstitutionFlowIT extends IntegrationTest {
         handlers.handle(teacherReplied(ConfirmationDecision.DECLINE, ChangeStatus.APPLIED));
         worker.drain();
 
-        assertThat(telegram.lastEditIn(TEACHER).text()).endsWith("диспетчера повідомлено: він внесе доповнення.");
+        assertThat(telegram.lastEditIn(TEACHER).text()).endsWith("диспетчера повідомлено: він внесе виправлення.");
         assertThat(telegram.lastEditIn(TEACHER).keyboard()).isNull();
         assertThat(telegram.sentTo(OWNER_CHAT)).singleElement().extracting(Sent::text).asString()
-                .startsWith("❗ <b>Потрібне доповнення до розпорядження</b>");
+                .startsWith("❗ <b>Потрібне виправлення розпорядження</b>");
     }
 
     @Test
@@ -1136,9 +1354,9 @@ class SubstitutionFlowIT extends IntegrationTest {
                 teacherReplied(ConfirmationDecision.DECLINE, ChangeStatus.APPLIED));
         assertThat(telegram.lastCallbackAnswer().text()).isEqualTo("Диспетчера повідомлено");
         assertThat(telegram.editsIn(TEACHER))
-                .allSatisfy(edit -> assertThat(edit.text()).endsWith("він внесе доповнення."));
+                .allSatisfy(edit -> assertThat(edit.text()).endsWith("він внесе виправлення."));
         assertThat(telegram.sentTo(OWNER_CHAT)).singleElement().extracting(Sent::text).asString()
-                .startsWith("❗ <b>Потрібне доповнення до розпорядження</b>");
+                .startsWith("❗ <b>Потрібне виправлення розпорядження</b>");
         assertThat(substitutions.find(CHANGE)).get().extracting(SubstitutionRequest::getTeacherAnswer)
                 .isEqualTo(ConfirmationDecision.DECLINE);
     }
@@ -1192,6 +1410,48 @@ class SubstitutionFlowIT extends IntegrationTest {
                 "Надійність, діагностика та експлуатація комп'ютерних систем і мереж", "Кренцін М.Д.", "6", null,
                 SubstitutionRequestMode.NOTIFY, ChangeKind.REPLACE_DISCIPLINE, "Сучасні технології проєктування",
                 "MUTUAL");
+    }
+
+    /** A change over two pairs is stored and announced as two; the next edit takes one pair away. */
+    @Test
+    void aChangeOverSeveralPairsIsAnnouncedAndUpdatedAsARange() {
+        handlers.handle(requestedInRoom(SubstitutionRequestMode.NOTIFY, "6").upToPair(3));
+        worker.drain();
+        assertThat(telegram.lastSentTo(TEACHER).text()).contains("🕘 2–3 пари");
+
+        handlers.handle(requestedInRoom(SubstitutionRequestMode.NOTIFY, "6"));
+        worker.drain();
+        assertThat(telegram.lastSentTo(TEACHER).text()).startsWith("✏️ <b>Заміну змінено</b>\nЗмінено: пари")
+                .contains("🕘 2 пара");
+
+        handlers.handle(requestedInRoom(SubstitutionRequestMode.NOTIFY, "6").upToPair(3));
+        handlers.handle(statusChanged(ChangeStatus.APPLIED));
+        handlers.handle(new SubstitutionTeacherReplied(EventEnvelope.create(java.time.Clock.systemUTC()), CHANGE,
+                CoreFixtures.TEACHER_NEPYIVODA, ConfirmationDecision.DECLINE, ChangeStatus.APPLIED, Order35.DATE, 2,
+                "4КІ1").upToPair(3));
+        worker.drain();
+        assertThat(telegram.lastSentTo(OWNER_CHAT).text()).contains("не може взяти 2–3 пари 4КІ1");
+    }
+
+    /**
+     * core cancelled the change while its request still waited in the outbox: the cancellation comes first. The late
+     * request must not ask the teacher to take a cancelled substitution.
+     */
+    @Test
+    void aRequestThatComesAfterItsCancellationIsNotSent() {
+        handlers.handle(statusChanged(ChangeStatus.CANCELLED));
+        handlers.handle(requested(CoreFixtures.TEACHER_NEPYIVODA));
+        worker.drain();
+
+        assertThat(telegram.sentTo(TEACHER)).isEmpty();
+        clock.advance(java.time.Duration.ofHours(3));
+        assertThat(jobs.remindOverdue()).isZero();
+        assertThat(jobs.reportTeachersWithoutTelegram()).isZero();
+
+        // a refusal that is later still names no made-up pair
+        handlers.handle(statusChanged(ChangeStatus.DECLINED));
+        worker.drain();
+        assertThat(telegram.lastSentTo(OWNER_CHAT).text()).contains("не може взяти пару 4КІ1 у понеділок");
     }
 
     private static SubstitutionTeacherReplied teacherReplied(ConfirmationDecision decision, ChangeStatus status) {

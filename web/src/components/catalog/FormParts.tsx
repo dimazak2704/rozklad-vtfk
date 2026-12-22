@@ -1,5 +1,6 @@
 import { CircleExclamationPoint } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useContext, useEffect, type ReactNode } from 'react';
+import { NavigationType, UNSAFE_DataRouterContext, useBlocker } from 'react-router';
 import { Button, Dialog, DialogContent } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { confirm } from '@/stores/confirm';
@@ -36,7 +37,52 @@ export interface FormDialogProps {
 }
 
 /**
- * Діалог з формою: Esc, хрестик і «Скасувати» не гублять введене мовчки — якщо є зміни, спершу питаємо.
+ * Незбережене у відкритій формі не зникає мовчки, коли людина йде зі сторінки: «Назад» браузера (жест «назад» на
+ * телефоні, кнопка миші), перехід за посиланням з форми чи з command palette питає «Піти без збереження?», а
+ * перезавантаження чи закриття вкладки — сам браузер (beforeunload). Рендерте, лише поки форма відкрита й змінена:
+ * роутер тримає один блокувальник на раз.
+ */
+export function UnsavedLeaveGuard({ when, blockSearchChange = false }: { when: boolean; blockSearchChange?: boolean }) {
+  useEffect(() => {
+    if (!when) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [when]);
+  // useBlocker працює лише в роутері даних (у застосунку він є; у тестах з MemoryRouter — ні)
+  const dataRouter = useContext(UNSAFE_DataRouterContext);
+  return when && dataRouter ? <RouteLeaveGuard blockSearchChange={blockSearchChange} /> : null;
+}
+
+/**
+ * `blockSearchChange` — для редактора просто на сторінці (не в діалозі): вкладка чи семестр у рядку запиту
+ * прибирають його з екрана, тож і така зміна адреси — вихід із незбереженого.
+ */
+function RouteLeaveGuard({ blockSearchChange }: { blockSearchChange: boolean }) {
+  // «Назад»/«Вперед» (POP) блокуємо завжди: діалог не має свого запису в історії, і крок назад — це вихід з форми,
+  // навіть коли змінюється лише рядок запиту. Власні записи адреси сторінкою (фільтри, replace) не чіпаємо.
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation, historyAction }) =>
+      historyAction === NavigationType.Pop ||
+      currentLocation.pathname !== nextLocation.pathname ||
+      (blockSearchChange && currentLocation.search !== nextLocation.search),
+  );
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    void confirm({
+      title: 'Піти без збереження?',
+      description: 'Введені у формі зміни буде втрачено.',
+      confirmLabel: 'Піти без збереження',
+      cancelLabel: 'Лишитися',
+      tone: 'danger',
+    }).then((leave) => (leave ? blocker.proceed() : blocker.reset()));
+  }, [blocker]);
+  return null;
+}
+
+/**
+ * Діалог з формою: Esc, хрестик і «Скасувати» не гублять введене мовчки — якщо є зміни, спершу питаємо;
+ * так само «Назад» браузера чи перехід на іншу сторінку ({@link UnsavedLeaveGuard}).
  * Поки йде збереження, закрити не можна (інакше результат запиту загубиться).
  */
 export function FormDialog({
@@ -81,10 +127,10 @@ export function FormDialog({
         title={title}
         description={description}
         size={size}
-        // фокус — у перше поле форми, а не на хрестик «Закрити»
+        // фокус — у перше доступне поле форми, а не на хрестик «Закрити»; немає такого — його ставить сам діалог
         onOpenAutoFocus={(event) => {
           const field = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>(
-            'form input:not([type="hidden"]):not([disabled]), form textarea, form button[role="combobox"]',
+            'form :is(input:not([type="hidden"]), textarea, button[role="combobox"]):not([disabled])',
           );
           if (field) {
             event.preventDefault();
@@ -104,6 +150,7 @@ export function FormDialog({
         }
       >
         {children}
+        <UnsavedLeaveGuard when={open && dirty} />
       </DialogContent>
     </Dialog>
   );

@@ -5,6 +5,7 @@ import {
   hasStoredSession,
   OIDC_USER_KEY,
   prepareSignIn,
+  prepareSignOut,
   renewSession,
   signInRedirect,
   type loadAuth,
@@ -16,13 +17,16 @@ const manager = vi.hoisted(() => ({
   removeUser: vi.fn(() => Promise.resolve()),
   signinRedirect: vi.fn(() => Promise.resolve()),
   warmSignIn: vi.fn(() => Promise.resolve()),
+  prepareSignOut: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock('./userManager', () => ({
   getAccessToken: manager.getAccessToken,
   renewSession: manager.renewSession,
   warmSignIn: manager.warmSignIn,
-  userManager: { removeUser: manager.removeUser, signinRedirect: manager.signinRedirect },
+  prepareSignOut: manager.prepareSignOut,
+  forgetRejectedUser: manager.removeUser,
+  userManager: { signinRedirect: manager.signinRedirect },
 }));
 
 afterEach(() => {
@@ -52,6 +56,20 @@ describe('сесія входу без бібліотеки входу на ст
     await forgetUser();
     expect(manager.renewSession).toHaveBeenCalledTimes(1);
     expect(manager.removeUser).toHaveBeenCalledTimes(1);
+  });
+
+  it('запис сесії зник (очистили дані сайту), а модуль входу ще памʼятає людину: забуває і він', async () => {
+    window.sessionStorage.setItem(OIDC_USER_KEY, '{}');
+    await getAccessToken();
+    window.sessionStorage.removeItem(OIDC_USER_KEY);
+    await forgetUser();
+    expect(manager.removeUser).toHaveBeenCalledTimes(1);
+  });
+
+  it('перед виходом питає сервіс входу, і його збій доходить до кнопки', async () => {
+    await expect(prepareSignOut()).resolves.toBeUndefined();
+    manager.prepareSignOut.mockRejectedValueOnce(new Error('Failed to fetch'));
+    await expect(prepareSignOut()).rejects.toThrow('Failed to fetch');
   });
 
   it('«Увійти» довантажує модуль входу й веде на сервіс входу зі станом повернення', async () => {

@@ -8,7 +8,7 @@ import { isHistoryClosed } from '@/components/public/history';
 import { ScheduleHeaderSkeleton, ScheduleLoadError } from '@/components/public/schedule/ScheduleHeader';
 import { SchedulePage } from '@/components/public/schedule/SchedulePage';
 import { ScheduleSkeleton } from '@/components/public/schedule/ScheduleSkeleton';
-import { useScheduleParams } from '@/components/public/schedule/schedule-params';
+import { isThisWeek, useScheduleParams } from '@/components/public/schedule/schedule-params';
 import { roomDetails, roomDisciplinesLine } from '@/components/public/schedule/schedule-utils';
 import { TargetNotFound } from '@/components/public/schedule/TargetNotFound';
 import type { PublicRoomDto } from '@/api/types';
@@ -28,14 +28,19 @@ function roomHeading(name: string, room: PublicRoomDto | undefined): string {
 /** Розклад аудиторії /r/:id і її зайнятість за тиждень. */
 export default function RoomSchedulePage() {
   const { id = '' } = useParams();
-  const params = useScheduleParams();
+  const params = useScheduleParams({ nextDayAfterLastBell: true });
   const rooms = usePublicRooms();
   const query = usePublicSchedule('ROOM', id, params.week.from, params.week.to);
   const profiles = useBellProfiles();
   const room = rooms.data?.find((r) => r.id === id);
   const name = room?.name ?? query.data?.owner.label;
-  const loaded = query.isPlaceholderData ? undefined : query.data;
-  const disciplines = useMemo(() => roomDisciplinesLine(loaded), [loaded]);
+  // поки їде новий тиждень, рядок лишається від попереднього, як і сама сітка, — тож і «цього тижня» каже про дані
+  const loaded = query.data;
+  const currentWeek = loaded ? isThisWeek(params.today, loaded) : false;
+  const [disciplines, disciplinesShort] = useMemo(
+    () => [roomDisciplinesLine(loaded, currentWeek), roomDisciplinesLine(loaded, currentWeek, true)],
+    [loaded, currentWeek],
+  );
 
   // 404 «архів недоступний» (давній тиждень для гостя) — не «такої аудиторії немає»: пояснює сам розклад
   const historyClosed = isHistoryClosed(query.error);
@@ -73,7 +78,6 @@ export default function RoomSchedulePage() {
   const heading = roomHeading(name, room);
   // рядок контексту: що це за приміщення (якщо відомо більше, ніж «аудиторія»), інакше — що тут ведуть цього тижня
   const facts = room && roomDetails(room) !== 'Аудиторія' ? roomDetails(room) : null;
-  const details = facts ?? disciplines;
   const activeProfile = profiles.data?.profiles?.find((p) => p.id === profiles.data.profile.id);
 
   return (
@@ -82,7 +86,9 @@ export default function RoomSchedulePage() {
       kindLabel="Розклад аудиторії"
       heading={heading}
       documentTitle={`${heading} — розклад`}
-      details={details}
+      details={facts ?? undefined}
+      weekDetails={facts ? undefined : (disciplines ?? null)}
+      weekDetailsShort={disciplinesShort}
       status={
         query.data && !query.isPlaceholderData && activeProfile ? (
           <RoomNowStatus schedule={query.data} roomId={id} profile={activeProfile} today={params.today} />

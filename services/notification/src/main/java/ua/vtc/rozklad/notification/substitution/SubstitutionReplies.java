@@ -18,6 +18,7 @@ import ua.vtc.rozklad.notification.core.CoreClient;
 import ua.vtc.rozklad.notification.core.CoreDtos.ChangeSummary;
 import ua.vtc.rozklad.notification.core.UpstreamRejectedException;
 import ua.vtc.rozklad.notification.core.UpstreamUnavailableException;
+import ua.vtc.rozklad.notification.text.UaDates;
 
 /**
  * The teacher's ✅/❌ (or 👍/❌ under a notice) in Telegram: core decides (core
@@ -71,8 +72,18 @@ public class SubstitutionReplies {
         try {
             result = core.replyToChange(changeId, teacherId, decision, null);
         } catch (UpstreamRejectedException e) {
+            if (e.isDecidedConflict()) {
+                return alreadyAnswered(changeId, decision, wanted, known, e.detail());
+            }
+            if (e.isStaleData()) {
+                // core радить «оновити сторінку» — у чаті сторінки немає, відповідь можна просто повторити
+                String thisOne = SubstitutionTexts.noun(known.orElse(null)).thisOne();
+                return new ReplyOutcome.Rejected(UaDates.capitalize(thisOne)
+                        + " щойно змінювали. Натисніть кнопку ще раз.");
+            }
             if (e.isConflict()) {
-                return alreadyAnswered(changeId, decision, wanted, known);
+                // заміна й далі чекає відповіді: повідомлення з кнопками лишається, причину пояснює core
+                return new ReplyOutcome.Rejected(conflictReason(e.detail()));
             }
             if (e.isForbidden()) {
                 return new ReplyOutcome.WrongTeacher();
@@ -97,10 +108,10 @@ public class SubstitutionReplies {
     /**
      * core says the change no longer takes this answer. If it already holds exactly this answer (a
      * double tap, or the answer given from another copy of the request), the teacher gets the same
-     * result again instead of «неактуальний».
+     * result again instead of the refusal.
      */
     private ReplyOutcome alreadyAnswered(UUID changeId, ConfirmationDecision decision, ChangeStatus wanted,
-                                         Optional<SubstitutionRequest> known) {
+                                         Optional<SubstitutionRequest> known, String reason) {
         Optional<SubstitutionRequest> fresh = requests.findById(changeId).or(() -> known);
         if (fresh.isPresent() && fresh.get().isNotice() && fresh.get().getTeacherAnswer() == decision) {
             return new ReplyOutcome.Done(fresh.get(), fresh.get().getStatus(), true);
@@ -108,7 +119,14 @@ public class SubstitutionReplies {
         if (fresh.isPresent() && !fresh.get().isNotice() && fresh.get().getStatus() == wanted) {
             return new ReplyOutcome.Done(fresh.get(), wanted, false);
         }
-        return new ReplyOutcome.NotPending(fresh.orElse(null));
+        return new ReplyOutcome.NotPending(fresh.orElse(null),
+                reason == null || reason.isBlank() ? SubstitutionTexts.OUTDATED : reason.strip());
+    }
+
+    private static String conflictReason(String detail) {
+        String reason = detail == null || detail.isBlank() ? "Зміна створює конфлікт у розкладі" : detail.strip();
+        return (reason.endsWith(".") ? reason : reason + ".")
+                + " Відповідь не записано, зверніться, будь ласка, до диспетчера.";
     }
 
     /** {@code answer} is the notice answer (NOTIFY) or {@code null} for a request. */
@@ -174,7 +192,8 @@ public class SubstitutionReplies {
         record WrongTeacher() implements ReplyOutcome {
         }
 
-        record NotPending(SubstitutionRequest request) implements ReplyOutcome {
+        /** The change is decided already; {@code reason} says how (core's words for the teacher). */
+        record NotPending(SubstitutionRequest request, String reason) implements ReplyOutcome {
         }
 
         record NotFound(SubstitutionRequest request) implements ReplyOutcome {
@@ -183,6 +202,7 @@ public class SubstitutionReplies {
         record Unavailable() implements ReplyOutcome {
         }
 
+        /** core did not take the answer, and the change may still wait for one: {@code detail} says why. */
         record Rejected(String detail) implements ReplyOutcome {
         }
     }

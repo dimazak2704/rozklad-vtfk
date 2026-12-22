@@ -26,7 +26,7 @@ public class EmailHousekeeping {
     public int purge(Instant now) {
         Instant before = now.minus(properties.retention());
         int letters = messages.deleteFinishedBefore(List.of(EmailMessageStatus.SENT, EmailMessageStatus.FAILED,
-                EmailMessageStatus.SUPERSEDED), before);
+                EmailMessageStatus.SUPERSEDED, EmailMessageStatus.NOT_NEEDED), before);
         int intents = notices.deleteFinishedBefore(List.of(EmailNoticeStatus.EXPANDED, EmailNoticeStatus.FAILED),
                 before);
         return letters + intents;

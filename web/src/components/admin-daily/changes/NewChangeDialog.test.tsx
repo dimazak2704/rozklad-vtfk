@@ -1,17 +1,19 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { http } from 'msw';
+import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CalendarSemester } from '@/api/calendar';
 import { api } from '@/api/client';
 import type { LoadItem } from '@/api/load';
 import type { ChangeDto, Conflict, CreateChangeRequest, PublicGroupDto, ScheduleDto, TeacherAvailabilityDto } from '@/api/types';
 import { replyToChange } from '@/mocks/handlers/admin-daily/change-commands';
-import { DISCIPLINES, GROUPS } from '@/mocks/fixtures';
-import { apiPath, conflict } from '@/mocks/kit';
+import { DISCIPLINES, GROUPS, ROOMS } from '@/mocks/fixtures';
+import { apiPath, conflict, problem } from '@/mocks/kit';
 import { server } from '@/mocks/server';
 import { resetMockStores } from '@/mocks/store';
 import ChangesPage from '@/pages/admin/ChangesPage';
+import { ConfirmDialogHost } from '@/components/ui/ConfirmDialogHost';
+import { useJournal } from '@/lib/undo/journal';
 import { renderWithProviders } from '@/test/render';
 import { roomLabel } from '@/lib/schedule';
 import { formatTeacherName } from '@/lib/teacher-name';
@@ -74,7 +76,8 @@ describe('«Нова зміна» — зміна без відсутності',
 
     await user.click(within(dialog).getByRole('button', { name: /^5 пара/ }));
     await user.click(within(dialog).getByRole('button', { name: /^6 пара/ }));
-    await user.click(within(dialog).getByRole('button', { name: 'Додати пару' }));
+    // кнопка називає, скільки пар додасть: на телефоні вибір пар уже прокручено вгору
+    await user.click(within(dialog).getByRole('button', { name: /^Додати 2\sпари$/ }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Нова зміна' })).not.toBeInTheDocument(), WAIT);
     expect(posted).toMatchObject({
       kind: 'ADDITIONAL',
@@ -123,7 +126,10 @@ describe('«Нова зміна» — зміна без відсутності',
     expect(new Set(items).size).toBe(items.length);
   });
 
-  it('викладач відмовився від додаткової пари: вона лишається з «відмова», а «Інший викладач…» ставить ту саму пару іншому', async () => {
+  it.each([
+    ['усієї групи', 0],
+    ['2 підгрупи', 2],
+  ])('викладач відмовився від додаткової пари %s: вона лишається з «відмова», а «Інший викладач…» ставить ту саму пару іншому', async (_, subgroup) => {
     const semester = (await api.get<CalendarSemester[]>('/admin/semesters')).find((s) => s.active) as CalendarSemester;
     const load = await api.get<LoadItem[]>('/admin/load', { semesterId: semester.id, groupId: group.id });
     const teacher = load.find((item) => item.discipline.id === discipline.id)?.teachers[0]?.teacher;
@@ -134,7 +140,7 @@ describe('«Нова зміна» — зміна без відсутності',
       pairFrom: 6,
       pairTo: 6,
       groupId: group.id,
-      subgroup: 0,
+      subgroup,
       originalLessonId: null,
       newDisciplineId: discipline.id,
       newTeacherId: teacher!.id,
@@ -160,7 +166,7 @@ describe('«Нова зміна» — зміна без відсутності',
     const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
     renderWithProviders(<ChangesPage />, { route: '/admin/changes?date=2026-11-09' });
     const others = (await screen.findByRole('heading', { name: 'Інші зміни' }, WAIT)).closest('section') as HTMLElement;
-    expect(within(others).getByText('4КІ1 · 6 пара')).toBeInTheDocument();
+    expect(within(others).getByText(subgroup === 0 ? '4КІ1 · 6 пара' : `4КІ1 (${subgroup} п/г) · 6 пара`)).toBeInTheDocument();
     expect(within(others).getByText('відмова')).toBeInTheDocument();
 
     await user.click(within(others).getByRole('button', { name: 'Інший викладач…' }));
@@ -171,6 +177,9 @@ describe('«Нова зміна» — зміна без відсутності',
     await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Група/ })).toHaveTextContent('4КІ1'), WAIT);
     await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Дисципліна/ })).toHaveTextContent('НДЕКСМ'), WAIT);
     expect(within(dialog).getByRole('button', { name: /^6 пара/ })).toHaveAttribute('aria-pressed', 'true');
+    // пара підгрупи лишається її парою, і це видно, хоч навантаження цю дисципліну на підгрупи не ділить
+    if (subgroup === 0) expect(within(dialog).queryByRole('combobox', { name: 'Для кого' })).not.toBeInTheDocument();
+    else expect(within(dialog).getByRole('combobox', { name: 'Для кого' })).toHaveTextContent(/^2 підгрупа$/);
     const teacherBox = within(dialog).getByRole('combobox', { name: /Викладач/ });
     expect(teacherBox).not.toHaveTextContent(declinedName);
 
@@ -180,8 +189,12 @@ describe('«Нова зміна» — зміна без відсутності',
     await user.click(other);
     await user.click(within(dialog).getByRole('button', { name: 'Додати пару' }));
     await waitFor(() => expect(cancelled).toEqual([declined.id]), WAIT);
-    expect(posted).toMatchObject({ kind: 'ADDITIONAL', date: '2026-11-09', pairFrom: 6, pairTo: 6, groupId: group.id, newDisciplineId: discipline.id });
+    expect(posted).toMatchObject({ kind: 'ADDITIONAL', date: '2026-11-09', pairFrom: 6, pairTo: 6, groupId: group.id, subgroup, newDisciplineId: discipline.id });
     expect((posted as CreateChangeRequest | null)?.newTeacherId).not.toBe(teacher!.id);
+    // сповіщення й журнал: яка саме підгрупа, і без обіцянки, що викладач уже отримав прохання
+    const cohort = subgroup === 0 ? '4КІ1' : `4КІ1 (${subgroup} п/г)`;
+    expect(useJournal.getState().entries[0]?.label.replaceAll('\u00a0', ' ')).toMatch(`Додаткова пара — ${cohort}, 6 пара`);
+    expect(useJournal.getState().entries[0]?.label).toMatch(/: чекає підтвердження$/);
   });
 
   it('з «Обліку годин» у неділю: дата — понеділок, видно, скільки пар бракує і які пари в групи вже є', async () => {
@@ -191,7 +204,7 @@ describe('«Нова зміна» — зміна без відсутності',
     });
     const dialog = await screen.findByRole('dialog', { name: 'Нова зміна' }, WAIT);
     expect(within(dialog).getByLabelText(/Дата/)).toHaveValue('30.11.2026');
-    expect(within(dialog).getByRole('note')).toHaveTextContent(/бракує 2\sпар\./);
+    expect(within(dialog).getByRole('note')).toHaveTextContent(/^Бракує 2\sпар\. На різні дні додайте їх окремо\.$/);
     // понеділок 30.11 у 4КІ1 є пари: їхні номери позначені ще до збереження
     await waitFor(() => expect(within(dialog).getAllByRole('button', { name: /у групи вже/ }).length).toBeGreaterThan(0), WAIT);
   });
@@ -458,6 +471,11 @@ describe('«Інший викладач»: пари обох підгруп → 
     expect(dialog).toHaveTextContent(`пару 2 підгрупи (${c.partner.discipline.shortName}`);
     const lessonRoom = roomLabel(c.lesson.room?.name)?.replace(/\u00a0/g, ' ');
     expect(within(dialog).getByRole('combobox', { name: 'Аудиторія для всієї групи' })).toHaveTextContent(lessonRoom ? `Як у пари: ${lessonRoom}` : 'Без аудиторії');
+    // пара іншої підгрупи теж зникає, тож її аудиторія не «зайнята»
+    await user.click(within(dialog).getByRole('combobox', { name: 'Аудиторія для всієї групи' }));
+    expect((await screen.findAllByRole('option', { name: /зайнята/ }, WAIT)).length).toBeGreaterThan(0);
+    expect(screen.getByRole('option', { name: new RegExp(`${c.partner.room?.name}(?!.*зайнята)`) })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
 
     await user.click(within(dialog).getByRole('button', { name: /Надіслати|Призначити|Зберегти/ }));
     await waitFor(() => expect(posted).not.toBeNull(), WAIT);
@@ -559,5 +577,345 @@ describe('«Нова зміна» — попередження, які дисп�
     await within(dialog).findByRole('button', { name: 'Зберегти все одно' }, WAIT);
     await user.click(within(dialog).getByRole('button', { name: /^6 пара/ }));
     expect(within(dialog).queryByRole('button', { name: 'Зберегти все одно' })).not.toBeInTheDocument();
+  });
+});
+
+describe('«Нова зміна» — довідка за контекстом, помилки й незбережене введення', () => {
+  const fromAccounting = (lessons: number) =>
+    `/admin/changes?date=2026-11-09&group=${group.id}&discipline=${discipline.id}&suggest=ADDITIONAL&lessons=${lessons}`;
+
+  /** Форма з «Обліку годин», коли викладач з навантаження вже підставився (без нього зберегти не можна). */
+  async function openFromAccounting(lessons: number) {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    renderWithProviders(
+      <>
+        <ChangesPage />
+        <ConfirmDialogHost />
+      </>,
+      { route: fromAccounting(lessons) },
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Нова зміна' }, WAIT);
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Викладач/ })).not.toHaveTextContent('Оберіть'), WAIT);
+    return { user, dialog };
+  }
+
+  async function openPlain() {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    renderWithProviders(
+      <>
+        <ChangesPage />
+        <ConfirmDialogHost />
+      </>,
+      { route: '/admin/changes?date=2026-11-09' },
+    );
+    await user.click(await screen.findByRole('button', { name: 'Нова зміна' }, WAIT));
+    const dialog = await screen.findByRole('dialog', { name: 'Нова зміна' });
+    return { user, dialog };
+  }
+
+  it('з «Обліку годин»: короткий опис вікна — скільки бракує; пояснення — лише за запитом «Як це працює»', async () => {
+    const { user, dialog } = await openFromAccounting(2);
+    expect(dialog).toHaveAccessibleDescription(/^Бракує 2\sпар\. На різні дні додайте їх окремо\.$/);
+    // загальний опис усіх видів, що дублював перемикач, зник
+    expect(within(dialog).queryByText(/Зміна без відсутності/)).not.toBeInTheDocument();
+    // довідка до виду — всередині «Як це працює», а не окремим рядком під перемикачем
+    const more = within(dialog).getByText('Як це працює').closest('details') as HTMLDetailsElement;
+    expect(more.open).toBe(false);
+    await user.click(within(dialog).getByText('Як це працює'));
+    expect(more.open).toBe(true);
+    expect(within(more).getByText(/Одна зміна — одна пара або кілька пар підряд/)).toBeVisible();
+  });
+
+  it('фокус при відкритті з «Обліку годин» з мишею — на дату: група й дисципліна вже обрані', async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ ...original(query), matches: query === '(pointer: fine)' }));
+    try {
+      const { dialog } = await openFromAccounting(2);
+      expect(within(dialog).getByLabelText(/Дата/)).toHaveFocus();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it('фокус при відкритті на дотиковому екрані: на вид зміни, без поля з клавіатурою', async () => {
+    const { dialog } = await openFromAccounting(2);
+    expect(within(dialog).getByRole('radio', { name: 'Додаткова пара' })).toHaveFocus();
+  });
+
+  it('бракує 1 пари — без поради про різні дні', async () => {
+    const { dialog } = await openFromAccounting(1);
+    expect(dialog).toHaveAccessibleDescription(/^Бракує 1\sпари\.$/);
+  });
+
+  it('звичайний вхід: опис вікна — довідка лише до вибраного виду, і вона змінюється разом із видом', async () => {
+    const { user, dialog } = await openPlain();
+    expect(within(dialog).getByRole('radio', { name: 'Додаткова пара' })).toHaveFocus();
+    expect(dialog).toHaveAccessibleDescription(/^Відпрацювання чи пара понад розклад/);
+    expect(within(dialog).queryByText('Як це працює')).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('note')).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole('radio', { name: 'Інший викладач' }));
+    expect(dialog).toHaveAccessibleDescription(/^Пару групи веде інший викладач.*Викладач відсутній — додайте відсутність/);
+  });
+
+  it('інший вид чи інша дисципліна — кількість із «Обліку годин» уже не про них; повернення до додаткової пари повертає й дисципліну', async () => {
+    const { user, dialog } = await openFromAccounting(2);
+    await user.click(within(dialog).getByRole('radio', { name: 'Інша аудиторія' }));
+    expect(within(dialog).queryByRole('note')).not.toBeInTheDocument();
+    expect(dialog).toHaveAccessibleDescription(/^Пара лишається, міняється лише аудиторія/);
+
+    await user.click(within(dialog).getByRole('radio', { name: 'Інший викладач' }));
+    await user.click(within(dialog).getByRole('radio', { name: 'Додаткова пара' }));
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Дисципліна/ })).toHaveTextContent('НДЕКСМ'), WAIT);
+    expect(within(dialog).getByRole('note')).toHaveTextContent(/^Бракує 2\sпар/);
+  });
+
+  it('пару не обрано: фокус — на номери пар, а помилку чути, бо в кнопок пар немає поля для неї', async () => {
+    const { user, dialog } = await openFromAccounting(2);
+    within(dialog).getByRole('button', { name: /^Додати пару$/ }).focus();
+    await user.keyboard('{Enter}');
+    expect(await within(dialog).findByText('Оберіть пару')).toBeInTheDocument();
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /^1 пара/ })).toHaveFocus());
+    expect(within(dialog).getByText('Не збережено: оберіть пару', { selector: '.sr-only' })).toBeInTheDocument();
+    // сама група пар описана своєю помилкою: її чути й тоді, коли фокус заходить у групу пізніше
+    expect(within(dialog).getByRole('group', { name: 'Номери пар' })).toHaveAccessibleDescription('Оберіть пару');
+  });
+
+  it('порожня форма: фокус — на перше поле з помилкою (група), її опис — сама помилка', async () => {
+    const { user, dialog } = await openPlain();
+    await user.click(within(dialog).getByRole('button', { name: 'Додати пару' }));
+    const groupBox = within(dialog).getByRole('combobox', { name: /Група/ });
+    await waitFor(() => expect(groupBox).toHaveFocus());
+    expect(groupBox).toHaveAttribute('aria-invalid', 'true');
+    expect(groupBox).toHaveAccessibleDescription(/Оберіть групу/);
+  });
+
+  it('з «Обліку годин» бракує 2 пар: після першої форма лишається відкритою з тим самим, після другої — закривається', async () => {
+    const posted: CreateChangeRequest[] = [];
+    server.use(
+      http.post(apiPath('/admin/changes'), async ({ request }) => {
+        posted.push((await request.clone().json()) as CreateChangeRequest);
+      }),
+    );
+    const { user, dialog } = await openFromAccounting(2);
+    await user.click(within(dialog).getByRole('button', { name: /^5 пара/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Додати пару' }));
+
+    await waitFor(() => expect(within(dialog).getByRole('note')).toHaveTextContent(/^Додано 1\sпару\. Бракує ще 1\sпари: оберіть день і пару\.$/), WAIT);
+    expect(screen.getByRole('dialog', { name: 'Нова зміна' })).toBe(dialog);
+    expect(posted).toHaveLength(1);
+    // збережене не скасовується, тож і кнопка вже не «Скасувати»
+    expect(within(dialog).getAllByRole('button', { name: 'Закрити' })).toHaveLength(2);
+    expect(within(dialog).queryByRole('button', { name: 'Скасувати' })).not.toBeInTheDocument();
+    // форма знову з тією самою групою й дисципліною, пару — обрати заново
+    expect(within(dialog).getByRole('combobox', { name: /Група/ })).toHaveTextContent('4КІ1');
+    expect(within(dialog).getByRole('combobox', { name: /Дисципліна/ })).toHaveTextContent('НДЕКСМ');
+    expect(within(dialog).getByRole('button', { name: /^5 пара/ })).toHaveAttribute('aria-pressed', 'false');
+    // щойно додана пара ще не в розкладі групи (не опублікована), але вже зайнята — пунктиром і з підказкою
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /^5 пара/ })).toHaveAccessibleName(/у групи вже НДЕКСМ$/), WAIT);
+
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Викладач/ })).not.toHaveTextContent('Оберіть'), WAIT);
+    await user.click(within(dialog).getByRole('button', { name: /^6 пара/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Додати пару' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Нова зміна' })).not.toBeInTheDocument(), WAIT);
+    expect(posted.map((body) => body.pairFrom)).toEqual([5, 6]);
+  });
+
+  it('введене не губиться мовчки: «Скасувати» й Esc питають, «Повернутися до форми» лишає все як було', async () => {
+    const { user, dialog } = await openFromAccounting(2);
+    await user.click(within(dialog).getByRole('button', { name: /^5 пара/ }));
+
+    await user.click(within(dialog).getByRole('button', { name: 'Скасувати' }));
+    const ask = await screen.findByRole('alertdialog', { name: 'Закрити без збереження?' });
+    await user.click(within(ask).getByRole('button', { name: 'Повернутися до форми' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(within(dialog).getByRole('button', { name: /^5 пара/ })).toHaveAttribute('aria-pressed', 'true');
+
+    await user.keyboard('{Escape}');
+    const again = await screen.findByRole('alertdialog', { name: 'Закрити без збереження?' });
+    await user.click(within(again).getByRole('button', { name: 'Закрити' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Нова зміна' })).not.toBeInTheDocument(), WAIT);
+  });
+
+  it('заготовка з «Обліку годин» — не введення: без змін вікно закривається одразу', async () => {
+    const { user, dialog } = await openFromAccounting(2);
+    await user.click(within(dialog).getByRole('button', { name: 'Скасувати' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Нова зміна' })).not.toBeInTheDocument(), WAIT);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('«Нова зміна» — зміна пари групи: що обрано, що зайнято й чому сервер відмовив', () => {
+  /** Звичайна форма для групи 4КІ1; `reopen` — відкрити її ще раз на тій самій сторінці. */
+  async function openLessonForm(mode: string) {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    renderWithProviders(<ChangesPage />, { route: '/admin/changes?date=2026-11-09' });
+    const reopen = async (nextMode: string) => {
+      await user.click(await screen.findByRole('button', { name: 'Нова зміна' }, WAIT));
+      const dialog = await screen.findByRole('dialog', { name: 'Нова зміна' });
+      await user.click(within(dialog).getByRole('radio', { name: nextMode }));
+      await user.click(within(dialog).getByRole('combobox', { name: /Група/ }));
+      await user.click(await screen.findByRole('option', { name: '4КІ1' }, WAIT));
+      const lessons = await within(dialog).findByRole('radiogroup', { name: 'Пари групи' }, WAIT);
+      return { dialog, lessons };
+    };
+    return { user, reopen, ...(await reopen(mode)) };
+  }
+  const openLessons = (lessons: HTMLElement) => within(lessons).getAllByRole<HTMLButtonElement>('radio').filter((radio) => !radio.disabled);
+  const roomOptions = () => screen.findAllByRole('option', {}, WAIT);
+
+  it('інший вид зміни лишає обрану пару й не показує помилок того, чого ще не заповнювали', async () => {
+    const { user, dialog, lessons } = await openLessonForm('Інша аудиторія');
+    await user.click(openLessons(lessons)[0] as HTMLElement);
+    await user.click(within(dialog).getByRole('button', { name: 'Зберегти зміну' }));
+    expect(await within(dialog).findByText('Оберіть аудиторію', { selector: '[id$="-error"], [id$="-error"] *' })).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('radio', { name: 'Інший викладач' }));
+    expect(openLessons(within(dialog).getByRole('radiogroup', { name: 'Пари групи' }))[0]).toBeChecked();
+    expect(dialog.querySelector('[aria-invalid="true"], [data-field-error]')).toBeNull();
+    // і назад через додаткову пару, де пари групи не обирають
+    await user.click(within(dialog).getByRole('radio', { name: 'Додаткова пара' }));
+    await user.click(within(dialog).getByRole('radio', { name: 'Пари не буде' }));
+    expect(openLessons(within(dialog).getByRole('radiogroup', { name: 'Пари групи' }))[0]).toBeChecked();
+  });
+
+  it('обʼєднана пара підгруп: форма попереджає, що викладач візьме обидві, і каже, як їх розділити', async () => {
+    const day = await api.get<ScheduleDto>(`/public/schedule/group/${group.id}`, { from: '2026-11-09', to: '2026-11-09' });
+    server.use(
+      http.get(apiPath('/public/schedule/group/:id'), () =>
+        HttpResponse.json({
+          ...day,
+          days: day.days.map((d) => ({ ...d, lessons: d.lessons.map((l, i) => (i === 0 ? { ...l, kind: 'REGULAR', subgroup: 0, mergedSubgroups: true } : l)) })),
+        }),
+      ),
+    );
+    const { user, dialog, lessons } = await openLessonForm('Інший викладач');
+    expect(within(dialog).queryByText(/викладач візьме обидві/)).not.toBeInTheDocument();
+    await user.click(openLessons(lessons)[0] as HTMLElement);
+    expect(await within(dialog).findByText(/Підгрупи обʼєднано, тож викладач візьме обидві\. .*поверніть пару 1 і 2 підгрупі окремо\./)).toBeInTheDocument();
+    await user.click(openLessons(within(dialog).getByRole('radiogroup', { name: 'Пари групи' }))[1] as HTMLElement);
+    expect(within(dialog).queryByText(/викладач візьме обидві/)).not.toBeInTheDocument();
+  });
+
+  it('пару, для якої рішення вже є, вдруге не обрати', async () => {
+    const { user, dialog, lessons, reopen } = await openLessonForm('Пари не буде');
+    const chosen = openLessons(lessons)[0] as HTMLElement;
+    const at = within(lessons).getAllByRole('radio').indexOf(chosen);
+    await user.click(chosen);
+    await user.click(within(dialog).getByRole('button', { name: 'Зберегти зміну' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Нова зміна' })).not.toBeInTheDocument(), WAIT);
+
+    const again = await reopen('Інша аудиторія');
+    await waitFor(() => expect(within(again.lessons).getAllByRole('radio')[at]).toBeDisabled(), WAIT);
+    expect(within(again.lessons).getAllByRole('radio')[at]).toHaveTextContent('вже є рішення');
+  });
+
+  it('409 про саму пару: причина лишається під списком пар, доки не обрано іншу', async () => {
+    const reason = 'Для цієї пари вже є рішення. Оновіть сторінку.';
+    server.use(http.post(apiPath('/admin/changes'), () => conflict(reason)));
+    const { user, dialog, lessons } = await openLessonForm('Пари не буде');
+    await user.click(openLessons(lessons)[0] as HTMLElement);
+    await user.click(within(dialog).getByRole('button', { name: 'Зберегти зміну' }));
+    await waitFor(() => expect(within(dialog).getByRole('radiogroup', { name: 'Пари групи' })).toHaveAccessibleDescription(reason), WAIT);
+    expect(within(dialog).getByText(/^Не збережено: для цієї пари вже є рішення/, { selector: '.sr-only' })).toBeInTheDocument();
+
+    await user.click(openLessons(within(dialog).getByRole('radiogroup', { name: 'Пари групи' }))[1] as HTMLElement);
+    expect(within(dialog).queryByText(reason)).not.toBeInTheDocument();
+  });
+
+  it('422: відмова лишається у формі, а не лише в тості', async () => {
+    const reason = 'Пара вже минула.';
+    server.use(http.post(apiPath('/admin/changes'), () => problem({ status: 422, detail: reason })));
+    const { user, dialog, lessons } = await openLessonForm('Пари не буде');
+    await user.click(openLessons(lessons)[0] as HTMLElement);
+    await user.click(within(dialog).getByRole('button', { name: 'Зберегти зміну' }));
+    expect(await within(dialog).findByRole('alert', {}, WAIT)).toHaveTextContent(reason);
+  });
+
+  it('аудиторії: спершу вільні на цій парі, решта — «зайнята», але обрати її можна', async () => {
+    const free = ROOMS.filter((room) => room.active).slice(-2);
+    server.use(http.get(apiPath('/public/rooms/free'), () => HttpResponse.json({ rooms: free })));
+    const { user, dialog, lessons } = await openLessonForm('Інша аудиторія');
+    await user.click(openLessons(lessons)[0] as HTMLElement);
+    const field = within(dialog).getByRole('combobox', { name: /Нова аудиторія/ });
+    await user.click(field);
+    await waitFor(async () => expect((await roomOptions()).some((option) => option.textContent.includes('зайнята'))).toBe(true), WAIT);
+    const options = await roomOptions();
+    const firstBusy = options.findIndex((option) => option.textContent.includes('зайнята'));
+    // вільні (і аудиторія самої пари) — усі перед зайнятими
+    for (const room of free) expect(options.findIndex((o) => o.textContent.startsWith(roomLabel(room.name) as string))).toBeLessThan(firstBusy);
+    expect(options.slice(firstBusy).every((option) => option.textContent.includes('зайнята'))).toBe(true);
+    await user.click(options[firstBusy] as HTMLElement);
+    expect(field).not.toHaveTextContent('Оберіть аудиторію');
+  });
+
+  it('список вільних аудиторій не прийшов: форма працює зі звичайним списком', async () => {
+    server.use(http.get(apiPath('/public/rooms/free'), () => problem({ status: 500 })));
+    const { user, dialog, lessons } = await openLessonForm('Інша аудиторія');
+    await user.click(openLessons(lessons)[0] as HTMLElement);
+    await user.click(within(dialog).getByRole('combobox', { name: /Нова аудиторія/ }));
+    const options = await roomOptions();
+    expect(options.length).toBeGreaterThan(5);
+    expect(options.some((option) => option.textContent.includes('зайнята'))).toBe(false);
+  });
+
+  it('кілька додаткових пар: вільна — та, що вільна на кожній', async () => {
+    const [both, onlyFifth] = ROOMS.filter((room) => room.active).slice(-2) as [(typeof ROOMS)[number], (typeof ROOMS)[number]];
+    server.use(
+      http.get(apiPath('/public/rooms/free'), ({ request }) =>
+        HttpResponse.json({ rooms: new URL(request.url).searchParams.get('pair') === '5' ? [both, onlyFifth] : [both] }),
+      ),
+    );
+    const { user, dialog } = await openLessonForm('Інша аудиторія');
+    await user.click(within(dialog).getByRole('radio', { name: 'Додаткова пара' }));
+    await user.click(within(dialog).getByRole('button', { name: /^5 пара/ }));
+    await user.click(within(dialog).getByRole('button', { name: /^6 пара/ }));
+    await user.click(within(dialog).getByRole('combobox', { name: /Аудиторія/ }));
+    await waitFor(async () => expect((await roomOptions()).some((option) => option.textContent.includes('зайнята'))).toBe(true), WAIT);
+    const [first, ...others] = await roomOptions();
+    expect(first).toHaveTextContent(new RegExp(`${both.name}$`));
+    expect(others.every((option) => option.textContent.includes('зайнята'))).toBe(true);
+  });
+
+  it('викладач без облікового запису: про дзвінок видно ще до «Надіслати прохання»', async () => {
+    server.use(
+      http.get(apiPath('/notify/email/reach'), ({ request }) =>
+        HttpResponse.json(new URL(request.url).searchParams.getAll('teacherId').map((teacherId) => ({ teacherId, reached: false, obstacle: 'NO_ACCOUNT' }))),
+      ),
+    );
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    renderWithProviders(<ChangesPage />, {
+      route: `/admin/changes?date=2026-11-09&group=${group.id}&discipline=${discipline.id}&suggest=ADDITIONAL`,
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'Нова зміна' }, WAIT);
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Викладач/ })).not.toHaveTextContent('Оберіть'), WAIT);
+    await user.click(within(dialog).getByRole('button', { name: /^5 пара/ }));
+    const note = await within(dialog).findByText(/не має облікового запису й прохання не отримає\. Зателефонуйте/, {}, WAIT);
+    // біля кнопки, поза прокручуваною формою: на телефоні її кінця не видно
+    expect(note.closest('form')).toBeNull();
+    expect(note.compareDocumentPosition(within(dialog).getByRole('button', { name: 'Додати пару' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('інший викладач без облікового запису: кнопка не обіцяє прохання, якого він не отримає', async () => {
+    server.use(
+      http.get(apiPath('/notify/email/reach'), ({ request }) =>
+        HttpResponse.json(new URL(request.url).searchParams.getAll('teacherId').map((teacherId) => ({ teacherId, reached: false, obstacle: 'NO_ACCOUNT' }))),
+      ),
+    );
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    renderWithProviders(<ChangesPage />, { route: '/admin/changes?date=2026-11-09' });
+    await user.click(await screen.findByRole('button', { name: 'Нова зміна' }, WAIT));
+    const dialog = await screen.findByRole('dialog', { name: 'Нова зміна' });
+    await user.click(within(dialog).getByRole('radio', { name: 'Інший викладач' }));
+    await user.click(within(dialog).getByRole('combobox', { name: /Група/ }));
+    await user.click(await screen.findByRole('option', { name: /^4КІ1/ }, WAIT));
+    const lessons = await within(dialog).findByRole('radiogroup', { name: 'Пари групи' }, WAIT);
+    await user.click(within(lessons).getAllByRole('radio').at(-1) as HTMLElement);
+    expect(within(dialog).getByRole('button', { name: 'Надіслати прохання' })).toBeInTheDocument();
+    const who = within(dialog).getByRole('combobox', { name: /Хто проведе/ });
+    await waitFor(() => expect(who).toBeEnabled(), WAIT);
+    await user.click(who);
+    const free = (await screen.findAllByRole('option', {}, WAIT)).filter((option) => option.getAttribute('aria-disabled') !== 'true');
+    await user.click(free.at(-1) as HTMLElement);
+    expect(await within(dialog).findByRole('button', { name: 'Запропонувати' }, WAIT)).toBeInTheDocument();
   });
 });

@@ -194,6 +194,13 @@ public class CurriculumImportHandler implements ImportHandler {
         return Optional.of(CONFIRM_NEW_DISCIPLINE);
     }
 
+    /** The next plan puts another discipline in the same place, so a placeholder is never an alias of this one. */
+    @Override
+    public boolean remembersSpelling(EntityType type, String raw) {
+        return !(type == EntityType.DISCIPLINE && electivePlaceholder(raw))
+                && ImportHandler.super.remembersSpelling(type, raw);
+    }
+
     static boolean electivePlaceholder(String name) {
         return ELECTIVE_PLACEHOLDER.matcher(TextNormalizer.key(name)).find();
     }
@@ -271,7 +278,7 @@ public class CurriculumImportHandler implements ImportHandler {
         UUID semesterId = LoadApplier.requireSemester(input);
         CatalogKeys keys = new CatalogKeys(input.normalization(), input.catalog());
         List<String> groups = LoadApplier.requireGroups(input, keys);
-        LoadApplier.createNewDisciplines(input, keys, draft.rows().stream().map(CurriculumDraft.Row::discipline).toList(),
+        LoadApplier.sendCatalog(input, keys, draft.rows().stream().map(CurriculumDraft.Row::discipline).toList(),
                 core, jsonMapper);
         List<CoreImportPayloads.LoadItem> items = new ArrayList<>();
         for (CurriculumDraft.Row row : draft.rows()) {

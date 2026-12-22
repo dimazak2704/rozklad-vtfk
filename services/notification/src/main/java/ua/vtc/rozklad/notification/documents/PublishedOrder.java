@@ -64,7 +64,7 @@ public class PublishedOrder implements Persistable<UUID> {
         replace(payload, payloadHash, eventId, receivedAt);
     }
 
-    /** core re-sent the order (e.g. corrected): the newest payload wins. */
+    /** core re-sent the order or corrected it; {@link PublishedOrders#store} never passes an older revision. */
     void replace(OrderPayload payload, String payloadHash, UUID eventId, Instant receivedAt) {
         this.number = payload.number();
         this.orderDate = payload.date();
@@ -98,6 +98,10 @@ public class PublishedOrder implements Persistable<UUID> {
 
     public Integer getNumber() {
         return number;
+    }
+
+    public int getRevision() {
+        return PublishedOrders.revision(payload);
     }
 
     public OrderPayload getPayload() {

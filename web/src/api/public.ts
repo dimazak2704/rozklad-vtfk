@@ -11,6 +11,7 @@
  */
 import { queryOptions, useMutation, useQuery, type QueryKey } from '@tanstack/react-query';
 import { usePublicViewer, type PublicViewer } from '@/auth/usePublicViewer';
+import { todayInKyiv } from '@/lib/date';
 import { saveBlob } from '@/lib/download';
 import { API_BASE, api } from './client';
 import { qk } from './queryKeys';
@@ -32,6 +33,12 @@ import type {
 
 /** Довідники змінюються кілька разів на рік — годину вважаємо їх свіжими. */
 const CATALOG_STALE_MS = 60 * 60_000;
+
+/**
+ * Відкритий розклад підхоплює нове розпорядження сам: у гостя немає каналу подій, а сторінку на екрані в холі чи на
+ * компʼютері в аудиторії не чіпають годинами. Прихована вкладка не питає; повернення до неї оновлює одразу.
+ */
+export const SCHEDULE_REFRESH_MS = 2 * 60_000;
 
 /** Сегмент шляху `/public/schedule/{group|teacher|room}/{id}`. */
 export const OWNER_SEGMENT: Record<EntityType, 'group' | 'teacher' | 'room'> = {
@@ -124,6 +131,8 @@ export function usePublicSchedule(
     enabled: enabled && viewer !== null && Boolean(id && from && to),
     // дані іншого глядача (персонал → гість після виходу) заглушкою не показуємо
     placeholderData: (previous, previousQuery) => (sameOwnerKey(previousQuery?.queryKey, owner, id, viewer) ? previous : undefined),
+    // минулий тиждень уже не зміниться
+    refetchInterval: () => (to >= todayInKyiv() ? SCHEDULE_REFRESH_MS : false),
     networkMode: 'offlineFirst',
   });
 }
@@ -167,15 +176,15 @@ export function useBellProfiles() {
 
 export type IcsOwner = Extract<EntityType, 'GROUP' | 'TEACHER'>;
 
-/** `/public/ics/group/{id}.ics` — шлях відносно API. */
-export function icsPath(owner: IcsOwner, id: Uuid): string {
-  return `/public/ics/${OWNER_SEGMENT[owner]}/${encodeURIComponent(id)}.ics`;
+/** `/public/ics/group/{id}.ics` — шлях відносно API; `subgroup` лишає пари всієї групи й цієї підгрупи. */
+export function icsPath(owner: IcsOwner, id: Uuid, subgroup: number | null = null): string {
+  return `/public/ics/${OWNER_SEGMENT[owner]}/${encodeURIComponent(id)}.ics${subgroup === null ? '' : `?subgroup=${subgroup}`}`;
 }
 
 /** Повна адреса календаря для підписки: http(s) і webcal (календарі телефонів підписуються саме так). */
-export function icsUrls(owner: IcsOwner, id: Uuid, origin: string = window.location.origin): { https: string; webcal: string } {
-  const base = /^https?:\/\//.test(API_BASE) ? API_BASE : `${origin}${API_BASE}`;
-  const https = `${base}${icsPath(owner, id)}`;
+export function icsUrls(owner: IcsOwner, id: Uuid, subgroup: number | null = null): { https: string; webcal: string } {
+  const base = /^https?:\/\//.test(API_BASE) ? API_BASE : `${window.location.origin}${API_BASE}`;
+  const https = `${base}${icsPath(owner, id, subgroup)}`;
   return { https, webcal: https.replace(/^https?:/, 'webcal:') };
 }
 
@@ -184,8 +193,14 @@ export function icsUrls(owner: IcsOwner, id: Uuid, origin: string = window.locat
  * завантажує з токеном — увесь семестр; гість — з тижня `publicHistoryFrom`. Підписка (`icsUrls`) токена не несе:
  * календарі телефонів і Google його не надсилають.
  */
-export async function downloadIcs(owner: IcsOwner, id: Uuid, fileName: string, viewer: PublicViewer | null): Promise<void> {
-  const blob = await api.blob(icsPath(owner, id), undefined, { auth: viewer === 'staff' });
+export async function downloadIcs(
+  owner: IcsOwner,
+  id: Uuid,
+  fileName: string,
+  viewer: PublicViewer | null,
+  subgroup: number | null = null,
+): Promise<void> {
+  const blob = await api.blob(icsPath(owner, id, subgroup), undefined, { auth: viewer === 'staff' });
   saveBlob(blob, fileName);
 }
 

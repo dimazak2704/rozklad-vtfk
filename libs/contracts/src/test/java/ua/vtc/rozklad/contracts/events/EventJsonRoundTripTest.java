@@ -73,6 +73,7 @@ class EventJsonRoundTripTest {
         AbsenceReported wholeDay = (AbsenceReported) EventSamples.all().get(11);
         AbsenceReported restored = mapper.readValue(mapper.writeValueAsString(wholeDay), AbsenceReported.class);
         assertThat(restored.pairs()).isNull();
+        assertThat(restored.affectedLessons()).isZero();
         assertThat(restored.dateFrom()).isEqualTo(LocalDate.of(2026, 10, 19));
     }
 
@@ -87,6 +88,8 @@ class EventJsonRoundTripTest {
                 """;
 
         assertThat(mapper.readValue(json.formatted("source"), AbsenceReported.class).actorAccountId()).isNull();
+        assertThat(mapper.readValue(json.formatted("source"), AbsenceReported.class).affectedLessons())
+                .as("unknown, not «no lessons»").isNull();
         assertThat(mapper.readValue(json.formatted("cancelledBy"), AbsenceCancelled.class).actorAccountId()).isNull();
     }
 
@@ -107,6 +110,32 @@ class EventJsonRoundTripTest {
         assertThat(request.kind()).isNull();
         assertThat(request.originalDisciplineName()).isNull();
         assertThat(request.reasonCode()).isNull();
+        assertThat(request.pairTo()).isNull();
+        assertThat(request.lastPair()).as("an older producer means one pair").isEqualTo(2);
+    }
+
+    /** {@code pairTo} is additive: it travels under its own name, the first pair stays in {@code pair}. */
+    @Test
+    void changeOverSeveralPairsCarriesItsLastPair() {
+        SubstitutionConfirmationRequested request = EventSamples.extraPairsRequested();
+
+        JsonNode json = mapper.readTree(mapper.writeValueAsString(request));
+
+        assertThat(json.get("pair").asInt()).isEqualTo(3);
+        assertThat(json.get("pairTo").asInt()).isEqualTo(4);
+        assertThat(json.has("lastPair")).as("a derived value is not part of the event").isFalse();
+        assertThat(request.lastPair()).isEqualTo(4);
+    }
+
+    /** {@code lessonTeacher} is additive: a stored or older order row reads without it. */
+    @Test
+    void orderRowWithoutTheLessonTeacherReadsAsNull() {
+        String json = """
+                {"id":"8b9c0d1e-2f3a-4b8c-9d0e-1f2a3b4c5d6e","groupCode":"2КІ1","pairLabel":"3","rowType":"ROOM_CHANGE",
+                 "roomText":"304/309"}
+                """;
+
+        assertThat(mapper.readValue(json, OrderPayload.Item.class).lessonTeacher()).isNull();
     }
 
     /** Round 7: {@code teacherRoomId} is additive; a unit of an older snapshot reads without it. */

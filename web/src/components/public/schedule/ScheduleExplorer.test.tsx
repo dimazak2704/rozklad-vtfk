@@ -88,6 +88,97 @@ describe('ScheduleExplorer без мережі', () => {
   });
 });
 
+/** Розклад групи на тиждень після блоку: `lessonsOn` — дати, коли пари є, решта днів навчальні, але без пар. */
+function serveNextWeek(monday: number, month: string, lessonsOn: readonly string[], studyDay = true): string[] {
+  const asked: string[] = [];
+  server.use(
+    http.get(apiPath('/public/schedule/:type/:id'), ({ request }) => {
+      asked.push(new URL(request.url).searchParams.get('from') ?? '');
+      const days = DEMO_WEEK.days.map((d, i) => {
+        const date = `${month}-${String(monday + i).padStart(2, '0')}`;
+        return { ...d, date, studyDay, note: studyDay ? null : 'Канікули', practices: [], lessons: lessonsOn.includes(date) ? (DEMO_WEEK.days[0]?.lessons ?? []) : [] };
+      });
+      return HttpResponse.json({ ...DEMO_WEEK, days });
+    }),
+  );
+  return asked;
+}
+
+/** Тиждень 21–25 грудня, який усі дні займають збори. */
+const CAMP_WEEK: ScheduleDto = {
+  ...DEMO_WEEK,
+  days: DEMO_WEEK.days.map((d, i) => ({
+    ...d,
+    date: `2026-12-${21 + i}`,
+    studyDay: false,
+    note: 'Збори',
+    lessons: [],
+    practices: [
+      {
+        periodId: 'p-camp',
+        title: 'Збори',
+        startsOn: '2026-12-21',
+        endsOn: '2026-12-25',
+        supervisors: [],
+        groups: [{ id: 'g-1', code: '1КІ1', course: 1 }],
+        courses: [],
+        kind: { code: 'ЗБ', name: 'Збори', color: null, effect: 'SUSPEND' as const },
+        room: null,
+      },
+    ],
+  })),
+};
+
+describe('ScheduleExplorer: коли пари повернуться після блоку', () => {
+  const show = (week: ScheduleDto = CAMP_WEEK) => {
+    const shown = params('2026-12-22', '2026-12-21', '2026-12-25');
+    renderWithProviders(<ScheduleExplorer query={query(week, { placeholder: false, paused: false })} params={shown} perspective="group" ownerLabel="1КІ1" />);
+    return shown;
+  };
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  it('після блоку канікули: лише «до 25 грудня», без дати занять і без кнопки', async () => {
+    const asked = serveNextWeek(28, '2026-12', [], false);
+    show();
+    await vi.waitFor(() => expect(asked).toEqual(['2026-12-28']));
+    await settled();
+    expect(screen.getByText(/^Збори, до 25\sгрудня\. Розклад на інші тижні/)).toBeInTheDocument();
+    expect(screen.queryByText(/Заняття з/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^До (\d|поточного)/ })).not.toBeInTheDocument();
+  });
+
+  it('понеділок без пар: називає перший день, коли вони справді є', async () => {
+    serveNextWeek(28, '2026-12', ['2026-12-30', '2026-12-31']);
+    const shown = show();
+    expect(await screen.findByText(/до 25\sгрудня\. Заняття з 30\sгрудня\./)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: /^До 30\sгрудня$/ }));
+    expect(shown.setDate).toHaveBeenCalledWith('2026-12-30');
+  });
+
+  it('розклад наступного тижня не завантажився: дати не обіцяє', async () => {
+    let asked = 0;
+    server.use(
+      http.get(apiPath('/public/schedule/:type/:id'), () => {
+        asked += 1;
+        return new HttpResponse(null, { status: 500 });
+      }),
+    );
+    show();
+    await vi.waitFor(() => expect(asked).toBeGreaterThan(0));
+    await settled();
+    expect(screen.getByText(/^Збори, до 25\sгрудня\. Розклад/)).toBeInTheDocument();
+    expect(screen.queryByText(/Заняття з/)).not.toBeInTheDocument();
+  });
+
+  it('порожній тиждень без блоку: зайвого запиту немає', async () => {
+    const asked = serveNextWeek(28, '2026-12', ['2026-12-28']);
+    show({ ...CAMP_WEEK, days: CAMP_WEEK.days.map((d) => ({ ...d, note: 'Канікули', practices: [] })) });
+    await settled();
+    expect(asked).toEqual([]);
+    expect(screen.getByRole('button', { name: 'До поточного тижня' })).toBeInTheDocument();
+  });
+});
+
 describe('ScheduleExplorer: тиждень без пар', () => {
   it('група на практиці бачить назву практики, а не «канікули або дні поза семестром»', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
@@ -108,7 +199,25 @@ describe('ScheduleExplorer: тиждень без пар', () => {
     expect(screen.queryByText(/канікули або дні поза семестром/)).not.toBeInTheDocument();
   });
 
-  it('тиждень НС: блок виду з аудиторією й керівником замість голої примітки, назва не двічі', () => {
+  it('порожній інший тиждень зветься датами, а не «цього тижня»', () => {
+    const empty = (studyDay: boolean): ScheduleDto => ({ ...DEMO_WEEK, days: DEMO_WEEK.days.map((d) => ({ ...d, studyDay, note: null, lessons: [] })) });
+    const explorer = (studyDay: boolean) => (
+      <ScheduleExplorer
+        query={query(empty(studyDay), { placeholder: false, paused: false })}
+        params={params('2026-11-16', '2026-11-16', '2026-11-20')}
+        perspective="group"
+        ownerLabel="2КІ3"
+      />
+    );
+    const view = renderWithProviders(explorer(false));
+    expect(screen.getByText(/^На тижні 16–20\sлистопада занять немає$/)).toBeInTheDocument();
+    view.rerender(explorer(true));
+    expect(screen.getByText(/^У 2КІ3 на тижні 16–20\sлистопада пар немає$/)).toBeInTheDocument();
+    expect(screen.queryByText(/цього тижня (занять|пар)/i)).not.toBeInTheDocument();
+  });
+
+  it('тиждень НС: блок виду з аудиторією й керівником замість голої примітки, назва не двічі', async () => {
+    serveNextWeek(30, '2026-11', ['2026-11-30']);
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
     const ons = {
       periodId: 'p-ns',
@@ -134,13 +243,42 @@ describe('ScheduleExplorer: тиждень без пар', () => {
       />,
     );
     expect(
-      screen.getByText(
-        /^Національний спротив: Основи національного спротиву, ауд\. 401, до 27\sлистопада\. Керівник: Кренцін\sМ\.\sД\.\. Заняття з 30\sлистопада\. Розклад на інші тижні/,
+      await screen.findByText(
+        /^Національний спротив: Основи національного спротиву, ауд\. 401, до 27\sлистопада\. Керівник: Кренцін\sМ\.\sД\. Заняття з 30\sлистопада\. Розклад на інші тижні/,
       ),
     ).toBeInTheDocument();
   });
 
-  it('подання «День» на НС: «Сьогодні занять немає», до якого числа період і коли заняття', () => {
+  it('тиждень НС: одна кнопка до дня, коли повернуться заняття, без другого «До поточного тижня»', async () => {
+    serveNextWeek(30, '2026-11', ['2026-11-30']);
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    const ons = {
+      periodId: 'p-ns',
+      title: 'Основи національного спротиву',
+      startsOn: '2026-11-16',
+      endsOn: '2026-11-27',
+      supervisors: [],
+      groups: [{ id: 'g-1', code: '4КІ1', course: 4 }],
+      courses: [],
+      kind: { code: 'НС', name: 'Національний спротив', color: null, effect: 'SUSPEND' as const },
+      room: { id: 'r-401', name: '401', type: 'CLASSROOM' as const },
+    };
+    const week: ScheduleDto = {
+      ...DEMO_WEEK,
+      days: DEMO_WEEK.days.map((d, i) => ({ ...d, date: `2026-11-${16 + i}`, studyDay: false, note: ons.title, lessons: [], practices: [ons] })),
+    };
+    const shown = params('2026-11-16', '2026-11-16', '2026-11-20');
+    renderWithProviders(<ScheduleExplorer query={query(week, { placeholder: false, paused: false })} params={shown} perspective="group" ownerLabel="4КІ1" />);
+    // «До цього тижня» вже є біля перемикача тижня: порожній стан не дублює його
+    expect(screen.queryByRole('button', { name: 'До поточного тижня' })).not.toBeInTheDocument();
+    await userEvent.setup().click(await screen.findByRole('button', { name: /^До 30\sлистопада$/ }));
+    expect(shown.setDate).toHaveBeenCalledWith('2026-11-30');
+    // кнопка зникне разом з порожнім станом: фокус уже на самому розкладі, а не на body
+    expect(screen.getByRole('button', { name: /^До 30\sлистопада$/ }).closest('[tabindex="-1"]')).toHaveFocus();
+  });
+
+  it('подання «День» на НС: «Сьогодні занять немає», до якого числа період і коли заняття', async () => {
+    serveNextWeek(30, '2026-11', ['2026-11-30']);
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-18T08:00:00Z'));
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
@@ -170,7 +308,7 @@ describe('ScheduleExplorer: тиждень без пар', () => {
       );
       expect(screen.getByText('Сьогодні занять немає')).toBeInTheDocument();
       expect(screen.queryByText('Цього тижня занять немає')).not.toBeInTheDocument();
-      expect(screen.getByText(/до 27\sлистопада\. Заняття з 30\sлистопада\. Розклад на інші дні/)).toBeInTheDocument();
+      expect(await screen.findByText(/до 27\sлистопада\. Заняття з 30\sлистопада\. Розклад на інші дні/)).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }

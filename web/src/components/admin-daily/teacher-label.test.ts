@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChangeOption } from '@/api/admin-daily';
 import type { ChangeDto } from '@/api/types';
 import { decisionSummary } from './format';
-import { answerToast, buildFeed, optionNotes, optionTitle, otherDecliners, planSummary, rowChips } from './model';
+import { answerToast, buildFeed, optionFacts, optionLabel, optionNotes, optionTitle, otherDecliners, planSummary, rowChips } from './model';
 import { gridTeacherName, withTeacherLabel, withTeacherLabels } from './teacher-label';
 
 const NB = ' ';
@@ -43,7 +43,10 @@ describe('одне написання викладача в панелі дис�
       teacher: NEPYIVODA,
       swapLesson: null,
     } as unknown as ChangeOption;
-    expect(optionTitle(merge, label)).toBe('Обʼєднати підгрупи — Непийвода М. В. веде обидві');
+    // обʼєднання: назва — лише дія, викладач — окремим фактом тим самим підписом
+    expect(optionTitle(merge, label)).toBe('Обʼєднати підгрупи');
+    expect(optionFacts(merge, label)).toEqual([{ kind: 'teacher', text: 'Непийвода М. В.' }]);
+    expect(optionLabel(merge, label)).toBe('Обʼєднати підгрупи — Непийвода М. В.');
   });
 
   it('причини й застереження сервера — тим самим підписом, що й назва варіанта', () => {
@@ -56,7 +59,8 @@ describe('одне написання викладача в панелі дис�
       reasons: ['Харченко О.А. уже веде Ін.мова у 2-й підгрупі'],
       warnings: ['Колесник А. звільняється, Харченко О.А. веде дві підгрупи'],
     } as unknown as ChangeOption;
-    expect(optionTitle(merge, label)).toBe(`Обʼєднати підгрупи — Харченко О.${NB}А. веде обидві`);
+    expect(optionTitle(merge, label)).toBe('Обʼєднати підгрупи');
+    expect(optionFacts(merge, label)).toEqual([{ kind: 'teacher', text: `Харченко О.${NB}А.` }]);
     expect(optionNotes(merge, label)).toEqual({
       reasons: [`Харченко О.${NB}А. уже веде Ін.мова у 2-й підгрупі`],
       warnings: [`Колесник А. І. звільняється, Харченко О.${NB}А. веде дві підгрупи`],
@@ -104,12 +108,16 @@ describe('одне написання викладача в панелі дис�
     } as unknown as ChangeDto;
     expect(decisionSummary(change, label)).toBe('КМ — Колесник А. І.');
     // «4 пара (ДК)» не розривається між рядками на телефоні
-    expect(buildFeed([change], [], [], '2026-11-20', label)[0]?.text).toBe(`Підтверджено: Колесник А. І. — 4КІ1, 4${NB}пара${NB}(ДК)`);
+    expect(buildFeed([change], [], [], '2026-11-20', label)[0]?.text).toBe(`Підтверджено: Колесник А. І. — 4КІ1, 4${NB}пара${NB}(КМ)`);
     const option = {
       kind: 'REPLACE_DISCIPLINE',
       teacher: KOLESNYK,
     } as unknown as ChangeOption;
     expect(planSummary([{ lesson: {} as never, option }], 'AUTO', label)).toEqual(['Призначимо: Колесник А. І.']);
+    // той самий викладач на двох парах — один раз, з кількістю; прохань при цьому стільки, скільки пар
+    const own = { ...option, teacher: NEPYIVODA } as ChangeOption;
+    const plan = [option, own, option].map((choice) => ({ lesson: {} as never, option: choice }));
+    expect(planSummary(plan, 'CONFIRM', label)).toEqual([`3${NB}прохання на підтвердження: Колесник А. І. (2${NB}пари), ${label(NEPYIVODA)}`]);
   });
 
   it('відмову, названу в рядку пари, панель варіантів не повторює', () => {
@@ -129,12 +137,14 @@ describe('одне написання викладача в панелі дис�
   });
 
   it('тост про відмову: для зміни без відсутності — дорога в «Інші зміни», а не «інший варіант»', () => {
-    const base = { teacherAnswer: 'DECLINE', approvalMode: 'CONFIRM', group: { id: 'g', code: '1КІ1' }, pairFrom: 6 } as const;
+    const base = { teacherAnswer: 'DECLINE', approvalMode: 'CONFIRM', kind: 'REPLACE_TEACHER', group: { id: 'g', code: '1КІ1', course: 1 }, subgroup: 0, pairFrom: 6, pairTo: 6 } as const;
     expect(answerToast({ ...base, status: 'DECLINED', absenceId: null }, 'Стахова О. А.')).toEqual({
       tone: 'warning',
-      text: 'Стахова О. А. відмовився (1КІ1, 6 пара) — в «Інших змінах» оберіть іншого викладача або приберіть зміну',
+      text: `Відмова: Стахова О. А. (1КІ1, 6${NB}пара) — в «Інших змінах» оберіть іншого викладача або приберіть зміну`,
     });
-    expect(answerToast({ ...base, status: 'DECLINED', absenceId: 'abs' }, 'Стахова О. А.').text).toBe('Стахова О. А. відмовився (1КІ1, 6 пара) — оберіть інший варіант');
+    expect(answerToast({ ...base, status: 'DECLINED', absenceId: 'abs' }, 'Стахова О. А.').text).toBe(`Відмова: Стахова О. А. (1КІ1, 6${NB}пара) — оберіть інший варіант`);
+    // додаткові пари 3–4: названо обидві, а не лише першу
+    expect(answerToast({ ...base, status: 'CONFIRMED', teacherAnswer: 'CONFIRM', absenceId: null, pairFrom: 3, pairTo: 4 }, 'Стахова О. А.').text).toContain(`1КІ1, 3–4${NB}пари`);
     expect(answerToast({ ...base, status: 'CONFIRMED', teacherAnswer: 'CONFIRM', absenceId: null }, 'Стахова О. А.').tone).toBe('success');
   });
 });

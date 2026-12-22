@@ -6,6 +6,7 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ua.vtc.rozklad.contracts.ChangeStatus;
 import ua.vtc.rozklad.contracts.ConfirmationDecision;
@@ -106,8 +107,17 @@ public class FakeCoreClient implements CoreClient {
         teacherStatuses.put(teacherId, status);
     }
 
-    /** An account core reports in {@code GET /api/internal/mail-recipients}. */
+    /**
+     * An account core reports in {@code GET /api/internal/mail-recipients}; it replaces the account of
+     * {@link CoreFixtures#accounts()} with the same id.
+     */
     public void addMailRecipient(MailRecipient recipient) {
+        mailRecipients.add(recipient);
+    }
+
+    /** The administrator changed the account in «Доступи», for example added its address. */
+    public void changeMailRecipient(MailRecipient recipient) {
+        mailRecipients.removeIf(known -> known.accountId().equals(recipient.accountId()));
         mailRecipients.add(recipient);
     }
 
@@ -135,12 +145,14 @@ public class FakeCoreClient implements CoreClient {
         if (mailRecipientsUnavailable) {
             throw new UpstreamUnavailableException("core", "test: mail recipients unavailable", null);
         }
-        return mailRecipients.stream().filter(recipient -> switch (query.parameter()) {
+        List<MailRecipient> found = mailRecipients.stream().filter(recipient -> switch (query.parameter()) {
             case "teacherId" -> query.value().equals(String.valueOf(recipient.teacherId()));
             case "accountId" -> query.value().equals(String.valueOf(recipient.accountId()));
             case "role" -> recipient.roles().contains(query.value());
             default -> false;
         }).toList();
+        return !found.isEmpty() || !query.parameter().equals("accountId") ? found : CoreFixtures.accounts().stream()
+                .filter(account -> query.value().equals(account.accountId().toString())).toList();
     }
 
     public void setUnavailable(boolean value) {
@@ -242,10 +254,16 @@ public class FakeCoreClient implements CoreClient {
         available();
         String normalized = query.strip().toLowerCase(Locale.forLanguageTag("uk"));
         List<SearchHit> hits = switch (normalized) {
-            case "4кі1", "4ki1" -> List.of(group("4КІ1", CoreFixtures.GROUP_4KI1));
+            // як справжній core: на повний код ще й схожі групи, на випадок одруківки
+            case "4кі1", "4ki1", "4 кі 1" -> List.of(group("4КІ1", CoreFixtures.GROUP_4KI1),
+                    group("4КІ2", CoreFixtures.GROUP_4KI2));
             case "4кі" -> List.of(group("4КІ1", CoreFixtures.GROUP_4KI1), group("4КІ2", CoreFixtures.GROUP_4KI2));
+            case "кі" -> IntStream.rangeClosed(1, 12)
+                    .mapToObj(number -> group(number + "КІ1", new UUID(7, number))).toList();
             case "кренц", "кренцін" -> List.of(new SearchHit("TEACHER", CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.",
                     "Циклова комісія КІ", "/t/" + CoreFixtures.TEACHER_KRENTSIN));
+            case "хворостюк" -> List.of(new SearchHit("TEACHER", new UUID(8, 1), "Хворостюк О.О.", null, null),
+                    new SearchHit("TEACHER", new UUID(8, 2), "Хворостюк І.І.", null, null));
             case "6" -> List.of(new SearchHit("ROOM", CoreFixtures.ROOM_6, "ауд. 6", "Комп’ютерний клас", "/r/6"));
             default -> List.of();
         };

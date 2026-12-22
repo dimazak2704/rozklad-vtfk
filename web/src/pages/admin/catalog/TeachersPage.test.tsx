@@ -1,4 +1,5 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import { useLocation } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { renderWithProviders } from '@/test/render';
 import RoomsPage from './RoomsPage';
@@ -35,6 +36,27 @@ describe('довідники на телефоні', () => {
     const list = await screen.findByRole('list', { name: 'Аудиторії коледжу' });
     const item = within(list).getByText('301').closest('li') as HTMLElement;
     expect(within(item).getByRole('button', { name: 'Дії: аудиторія 301' })).toBeInTheDocument();
+  });
+});
+
+function LocationProbe() {
+  return <output data-testid="location">{useLocation().search}</output>;
+}
+
+describe('викладачі: сторінка з адреси', () => {
+  it('такої сторінки вже немає — показує останню наявну, а не «Викладачів ще немає»', async () => {
+    renderWithProviders(
+      <>
+        <TeachersPage />
+        <LocationProbe />
+      </>,
+      { route: '/admin/catalog/teachers?page=99' },
+    );
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\?page=[1-9]$/));
+    const table = await screen.findByRole('table', { name: 'Викладачі коледжу' });
+    expect((await within(table).findAllByRole('rowheader')).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Викладачів ще немає/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Наступна сторінка' })).toBeDisabled();
   });
 });
 

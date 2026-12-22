@@ -10,6 +10,7 @@ import { sortRows, type SortState } from '@/lib/sort';
 import { confirm } from '@/stores/confirm';
 import { BINDING_TYPE_LABEL } from './labels';
 import { track, trackFinal } from '@/lib/undo/actions';
+import { OfflineState } from '../OfflineState';
 import { useTeacherLabel } from '../useTeacherLabel';
 
 const PAGE_SIZE = 15;
@@ -22,6 +23,8 @@ const canGetDigest = (type: BindingType) => type === 'GROUP_CHAT' || type === 'S
 interface BindingsTableProps {
   bindings: readonly ChatBindingDto[] | undefined;
   loading: boolean;
+  /** Чати ще не завантажені, а мережі немає. */
+  offline?: boolean;
   error: unknown;
   onRetry: () => void;
   /** Лише перегляд (диспетчер): ранковий розклад — словом, без перемикача; меню рядка з відвʼязуванням немає. */
@@ -29,7 +32,7 @@ interface BindingsTableProps {
 }
 
 /** Привʼязані чати: фільтр за типом, пошук, відвʼязування з підтвердженням (назва чату в діалозі). */
-export function BindingsTable({ bindings, loading, error, onRetry, readOnly = false }: BindingsTableProps) {
+export function BindingsTable({ bindings, loading, offline = false, error, onRetry, readOnly = false }: BindingsTableProps) {
   const groups = usePublicGroups();
   const teachers = usePublicTeachers();
   const remove = useDeleteBinding();
@@ -110,7 +113,9 @@ export function BindingsTable({ bindings, loading, error, onRetry, readOnly = fa
       cell: (row) => (
         <span className="flex min-w-0 flex-col">
           {/* назва чату — головне в рядку: жирніше за дату й тип, що стоять поруч; у викладача це його імʼя */}
-          <span className="truncate font-[600]">{row.title}</span>
+          <span className="line-clamp-2 font-[600] break-words" title={row.title}>
+            {row.title}
+          </span>
           <span className="text-meta font-normal text-muted figures">
             {row.type === 'TEACHER' ? `особистий чат · ${row.chatId}` : row.chatId}
           </span>
@@ -168,12 +173,13 @@ export function BindingsTable({ bindings, loading, error, onRetry, readOnly = fa
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label="Тип чату" className="flex flex-wrap gap-1.5">
-          <Chip selected={type === null} onToggle={() => { setType(null); setPage(0); }} count={bindings?.length ?? 0}>
+          <Chip selected={type === null} onToggle={() => { setType(null); setPage(0); }} count={bindings?.length}>
             Усі
           </Chip>
           {TYPES.map((value) => {
-            const count = bindings?.filter((b) => b.type === value).length ?? 0;
-            if (count === 0 && value === 'SUBSCRIBER') return null;
+            // список не завантажився — кількості не знаємо, тож нуля не пишемо
+            const count = bindings?.filter((b) => b.type === value).length;
+            if (!count && value === 'SUBSCRIBER') return null;
             return (
               <Chip key={value} selected={type === value} onToggle={() => { setType(type === value ? null : value); setPage(0); }} count={count}>
                 {BINDING_TYPE_LABEL[value]}
@@ -199,9 +205,9 @@ export function BindingsTable({ bindings, loading, error, onRetry, readOnly = fa
       <DataTable
         caption="Привʼязані чати Telegram"
         columns={columns}
-        rows={bindings ? pageRows : undefined}
+        rows={offline ? [] : bindings ? pageRows : undefined}
         getRowId={(row) => row.id}
-        loading={loading}
+        loading={loading && !offline}
         error={error ?? undefined}
         onRetry={onRetry}
         density="compact"
@@ -233,19 +239,23 @@ export function BindingsTable({ bindings, loading, error, onRetry, readOnly = fa
               )
         }
         empty={
-          <EmptyState
-            size="sm"
-            title={query || type ? 'Нічого не знайдено' : 'Жоден чат ще не привʼязано'}
-            description={
-              query || type
-                ? 'Змініть фільтр чи пошук.'
-                : readOnly
-                  ? 'Привʼязати чат може адміністратор.'
-                  : 'Створіть код привʼязки й надішліть його куратору групи чи викладачу.'
-            }
-          />
+          offline ? (
+            <OfflineState size="sm" description="Чати ще не завантажені. Вони зʼявляться самі, щойно відновиться звʼязок." />
+          ) : (
+            <EmptyState
+              size="sm"
+              title={query || type ? 'Нічого не знайдено' : 'Жоден чат ще не привʼязано'}
+              description={
+                query || type
+                  ? 'Змініть фільтр чи пошук.'
+                  : readOnly
+                    ? 'Привʼязати чат може адміністратор.'
+                    : 'Створіть код привʼязки й надішліть його куратору групи чи викладачу.'
+              }
+            />
+          )
         }
-        pagination={rows.length > PAGE_SIZE ? { page, size: PAGE_SIZE, total: rows.length, onPageChange: setPage, noun: 'чатів' } : undefined}
+        pagination={{ page, size: PAGE_SIZE, total: rows.length, onPageChange: setPage, noun: 'чатів', hideSingle: true }}
       />
     </div>
   );

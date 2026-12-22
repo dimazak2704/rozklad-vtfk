@@ -281,7 +281,7 @@ class NotifyApprovalIT {
         assertThat(objected.history().getLast()).satisfies(entry -> {
             assertThat(entry.from()).isEqualTo(ChangeStatus.APPLIED);
             assertThat(entry.to()).isEqualTo(ChangeStatus.APPLIED);
-            assertThat(entry.comment()).contains("потрібне доповнення");
+            assertThat(entry.comment()).contains("потрібне виправлення");
         });
         assertThat(probe.await(SubstitutionTeacherReplied.class, event -> event.changeId().equals(created.id()), 1,
                 WAIT)).singleElement().satisfies(event -> {
@@ -300,7 +300,7 @@ class NotifyApprovalIT {
         assertThat(replies.replyAsUser(created.id(), user(nepyivoda), ConfirmationDecision.DECLINE, null).history())
                 .hasSize(objected.history().size());
         assertThatThrownBy(() -> replies.replyAsUser(created.id(), user(nepyivoda), ConfirmationDecision.CONFIRM,
-                null)).isInstanceOf(ConflictException.class).hasMessageContaining("Диспетчер внесе доповнення");
+                null)).isInstanceOf(ConflictException.class).hasMessageContaining("Диспетчер виправить розпорядження");
     }
 
     /**
@@ -340,7 +340,8 @@ class NotifyApprovalIT {
         commands.cancel(created.id(), "admin");
 
         assertThatThrownBy(() -> replies.replyFromBot(created.id(), nepyivoda.getId(), ConfirmationDecision.DECLINE,
-                null)).isInstanceOf(ConflictException.class).hasMessageContaining("Скасовано");
+                null)).isInstanceOf(ConflictException.class)
+                .hasMessage("Цю заміну вже скасовано, пару вести не потрібно.");
         assertThatThrownBy(() -> replies.replyFromBot(created.id(), krentsin.getId(), ConfirmationDecision.DECLINE,
                 null)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     }
@@ -368,7 +369,7 @@ class NotifyApprovalIT {
             if (after.getStatus() == ChangeStatus.APPLIED) {
                 assertThat(results.get(1)).as("round %d: published first", round).isInstanceOf(OrderDto.class);
                 assertThat(((ChangeDto) results.getFirst()).history().getLast().comment())
-                        .contains("потрібне доповнення");
+                        .contains("потрібне виправлення");
             } else {
                 assertThat(after.getStatus()).as("round %d", round).isEqualTo(ChangeStatus.DECLINED);
                 assertThat(results.get(1)).as("round %d: the draft went stale", round)
