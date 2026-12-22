@@ -18,8 +18,18 @@ afterEach(() => {
 });
 afterAll(() => server.close());
 
+// sonner прибирає закрите сповіщення таймером на 200 мс і не знімає його разом зі сторінкою. Якщо файл на цьому
+// закінчився, таймер спрацьовує вже без window, і прогін падає, хоч усі тести пройшли. Тож такий файл його дочікується.
+const TOAST_REMOVAL_MS = 250;
+const realSetTimeout = setTimeout;
+let toastShown = false;
+afterAll(async () => {
+  if (toastShown) await new Promise((resolve) => realSetTimeout(resolve, TOAST_REMOVAL_MS));
+});
+
 afterEach(() => {
   if (!hasDom) return;
+  toastShown ||= document.querySelector('[data-sonner-toast]') !== null;
   cleanup();
   window.localStorage.clear();
   window.sessionStorage.clear();
