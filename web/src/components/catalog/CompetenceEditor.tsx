@@ -11,8 +11,8 @@ interface CompetenceEditorProps {
 }
 
 /**
- * Дисципліни, які викладач може вести. Це перший критерій кандидата на заміну (+50 балів, DOMAIN §7),
- * тому список варто тримати повним. Зберігається одразу.
+ * Дисципліни, які викладач може вести: довідка для навчальної частини. Підбір замін дивиться на навантаження групи, а
+ * не на цей список (DOMAIN §7). Зберігається одразу.
  */
 export function CompetenceEditor({ teacherId, teacherLabel }: CompetenceEditorProps) {
   const titleId = useId();
@@ -38,7 +38,7 @@ export function CompetenceEditor({ teacherId, teacherLabel }: CompetenceEditorPr
           Дисципліни, які веде
         </h3>
         <p className="text-caption text-muted">
-          За ними підбирають кандидатів на заміну: «Веде цю дисципліну» дає найбільше балів. Зберігаються одразу.
+          Довідка для навчальної частини: на підбір замін не впливає. Зберігаються одразу.
         </p>
       </div>
       {competences.isPending ? (
@@ -47,10 +47,10 @@ export function CompetenceEditor({ teacherId, teacherLabel }: CompetenceEditorPr
           <Skeleton className="h-7 w-24 rounded-full" />
           <Skeleton className="h-7 w-16 rounded-full" />
         </div>
-      ) : competences.isError ? (
+      ) : competences.isLoadingError ? (
         <ErrorState error={competences.error} onRetry={() => void competences.refetch()} size="sm" align="start" />
       ) : current.length === 0 ? (
-        <p className="text-caption text-secondary">Дисциплін ще не додано — у ранжуванні замін викладач не отримає бонусу за фах.</p>
+        <p className="text-caption text-secondary">Дисциплін ще не додано.</p>
       ) : (
         <ul className="flex flex-wrap gap-1.5" aria-label={`Дисципліни викладача ${teacherLabel}`}>
           {current.map((discipline) => (

@@ -19,6 +19,11 @@ describe('результат генерації: правило «Не врах�
     expect(screen.getByRole('row', { name: /Вікна груп/ }).querySelector('[data-tone]')).toHaveAttribute('data-tone', 'worse');
   });
 
+  it('підпис рядка пояснює, що він рахує', () => {
+    renderWithProviders(<MetricsComparison rows={[{ key: 'hard', label: 'Жорсткі порушення', note: 'за правилами генератора', before: 83, after: 0 }]} />);
+    expect(screen.getByRole('rowheader', { name: /Жорсткі порушення/ })).toHaveTextContent('за правилами генератора');
+  });
+
   it('«Що лишилось» без нього; він — сірим рядком «не враховувалось»', () => {
     renderWithProviders(
       <ConstraintAnalysis

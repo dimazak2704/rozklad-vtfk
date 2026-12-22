@@ -1,4 +1,5 @@
 import type { CatalogTeacher } from '@/api/catalog';
+import { compactKey } from '@/lib/search';
 import { formatTeacherName } from '@/lib/teacher-name';
 
 /** «Кренцін» + «Микола» + «Дмитрович» → «Кренцін М.Д.» — так сервер складає коротке ім’я, якщо поле порожнє. */
@@ -9,6 +10,15 @@ export function shortNameOf(lastName: string, firstName: string | null, middleNa
     .map((part) => `${part.charAt(0).toLocaleUpperCase('uk')}.`)
     .join('');
   return initials ? `${lastName} ${initials}` : lastName;
+}
+
+type FullName = { lastName: string; firstName: string | null; middleName: string | null };
+
+/** Чи це те саме прізвище, імʼя й по батькові (без різниці в регістрі й пробілах). Саме прізвище — ще не збіг. */
+export function sameFullName(a: FullName, b: FullName): boolean {
+  if (!a.firstName?.trim() || !b.firstName?.trim()) return false;
+  const key = (name: FullName) => [name.lastName, name.firstName, name.middleName].map((part) => compactKey(part ?? '')).join('|');
+  return key(a) === key(b);
 }
 
 const compact = (value: string) => value.replace(/\s/g, '');

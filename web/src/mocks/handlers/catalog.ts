@@ -632,7 +632,7 @@ function deleteOrConflict(entity: CatalogEntity, id: Uuid): void {
       const curates = groups.all().some((g) => g.curator?.id === id);
       if (usedBy(lessonsWith((l) => l.teacher?.id === id), externalUsage(entity, id)) || curates) {
         throw conflict(
-          `Викладача «${teacher.shortName}» не можна видалити: у нього є заняття, навантаження, кураторство або заміни. Позначте його неактивним.`,
+          `Викладача «${teacher.shortName}» не можна видалити: у нього є заняття, навантаження, кураторство або заміни (скасовані заміни в журналі теж враховуються). Позначте його неактивним.`,
         );
       }
       teachers.remove(id);

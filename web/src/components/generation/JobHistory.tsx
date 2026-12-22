@@ -4,7 +4,8 @@ import type { GenerationJobDto, Uuid } from '@/api/types';
 import { Button, Panel } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatInstant } from '@/lib/date';
-import { formatSeconds, jobScopeText, shownElapsedSeconds, stopReasonLabel, stoppedManually } from './model';
+import { stoppedManually } from './completion';
+import { formatSeconds, jobScopeText, shownElapsedSeconds, stopReasonLabel } from './model';
 import { changedPriorities } from './priorities';
 import { useTickingNow } from './useTickingNow';
 
@@ -79,9 +80,9 @@ export function JobHistory({ jobs, selectedId, onSelect, versionNames = new Map(
                 aria-current={job.id === selectedId ? 'true' : undefined}
                 onClick={() => onSelect(job.id)}
                 className={cn(
-                  'flex min-h-11 w-full flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 text-start transition-colors duration-100 hover-fine:bg-hover',
+                  'flex min-h-11 w-full flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 text-start transition-colors duration-100 hover-fine:bg-hover active:bg-active',
                   'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus',
-                  job.id === selectedId && 'bg-selected hover-fine:bg-selected',
+                  job.id === selectedId && 'bg-selected hover-fine:bg-selected active:bg-selected-hover',
                 )}
               >
                 <span className="inline-flex min-w-24 items-center gap-2 text-ui font-[550] text-primary">

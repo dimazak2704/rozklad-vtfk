@@ -3,7 +3,7 @@ import { Fragment } from 'react';
 import type { ConstraintAnalysisDto, GenerationWeights } from '@/api/types';
 import { cn } from '@/lib/cn';
 import { countLabel } from '@/lib/labels';
-import { Disclosure } from './Disclosure';
+import { Disclosure } from '@/components/ui/Disclosure';
 import { GROUP_COLUMNS, splitAnalysis, type ComparisonRow, type GroupComparisonRow } from './model';
 
 const TIMES_FORMS = ['раз', 'рази', 'разів'] as const;
@@ -75,6 +75,7 @@ export function MetricsComparison({ rows }: { rows: readonly ComparisonRow[] }) 
           <tr key={row.key}>
             <th scope="row" className={cn('border-b border-separator py-2 pe-3 text-start font-normal', row.ignored ? 'text-secondary' : 'text-primary')}>
               {row.label}
+              {row.note ? <span className="block text-caption text-muted">{row.note}</span> : null}
               {row.ignored ? <span className="block text-caption text-muted">не враховувалось</span> : null}
             </th>
             {hasBefore ? <td className="border-b border-separator px-3 py-2 text-end text-secondary figures">{row.before ?? '—'}</td> : null}

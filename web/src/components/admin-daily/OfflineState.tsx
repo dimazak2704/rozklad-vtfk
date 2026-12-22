@@ -1,17 +1,10 @@
-import { WifiOff } from 'lucide-react';
-import { EmptyState } from '@/components/ui';
+import type { ComponentProps } from 'react';
+import { OfflineState as SharedOfflineState } from '@/components/ui';
 
-/**
- * Даних на обрану дату ще немає, а запит чекає мережі (без інтернету TanStack ставить його на паузу):
- * пояснення замість вічних силуетів і замість даних іншої дати.
- */
-export function OfflineState({ size = 'md' }: { size?: 'sm' | 'md' }) {
-  return (
-    <EmptyState
-      size={size}
-      icon={<WifiOff aria-hidden="true" className="size-5" />}
-      title="Немає звʼязку з сервером"
-      description="Дані на цю дату ще не завантажені, а без інтернету їх не отримати. Підключіться до мережі — сторінка оновиться сама."
-    />
-  );
+const NOT_LOADED_DATE =
+  'Дані на цю дату ще не завантажені, а без інтернету їх не отримати. Підключіться до мережі — сторінка оновиться сама.';
+
+/** Той самий стан на сторінках одного дня: даних на обрану дату ще немає, а дані іншої дати не показуємо. */
+export function OfflineState({ description = NOT_LOADED_DATE, ...props }: ComponentProps<typeof SharedOfflineState>) {
+  return <SharedOfflineState description={description} {...props} />;
 }

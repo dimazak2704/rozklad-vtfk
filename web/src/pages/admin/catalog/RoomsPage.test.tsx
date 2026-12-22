@@ -38,6 +38,13 @@ describe('сторінка «Аудиторії»', () => {
     expect(await screen.findByRole('rowheader', { name: '512' }, { timeout: 5_000 })).toBeInTheDocument();
   });
 
+  it('пошук без результатів: одне «немає» з однією «Показати всі», без підвалу «Немає аудиторій»', async () => {
+    renderWithProviders(<RoomsPage />, { route: '/admin/catalog/rooms?q=щщщзз' });
+    expect(await screen.findByText('Аудиторії «щщщзз» немає.')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Показати всі' })).toHaveLength(1);
+    expect(screen.queryByText('Немає аудиторій')).not.toBeInTheDocument();
+  });
+
   it('видалення використаної аудиторії пояснює 409 і пропонує зробити її неактивною', async () => {
     const user = userEvent.setup();
     renderWithProviders(<RoomsPage />, { route: '/admin/catalog/rooms?q=301' });

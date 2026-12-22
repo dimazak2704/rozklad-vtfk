@@ -1,12 +1,13 @@
 import { Check, Pencil, Plus, Trash, X } from 'lucide-react';
-import { Fragment, useId, useState } from 'react';
+import { Fragment, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import { useDeleteSubgroup, useSaveSubgroup, useSubgroups, type CatalogSubgroup } from '@/api/catalog';
 import { errorMessage } from '@/api/errors';
 import type { Uuid } from '@/api/types';
 import { Button, ErrorState, IconButton, Input, NumberInput, Skeleton, notify } from '@/components/ui';
 import { countLabel } from '@/lib/labels';
+import { revealError, type AddDraftProps, type DraftResult } from './useAddDraft';
 
-interface SubgroupEditorProps {
+interface SubgroupEditorProps extends AddDraftProps {
   groupId: Uuid;
   groupCode: string;
 }
@@ -22,8 +23,9 @@ interface Draft {
  * Підгрупи групи (DOMAIN §1): потрібні для лабораторних та іноземної мови. Номер 0 — уся група, його
  * не зберігають. Підгрупу з розкладу чи навантаження сервер не видаляє й пояснює чому.
  */
-export function SubgroupEditor({ groupId, groupCode }: SubgroupEditorProps) {
+export function SubgroupEditor({ groupId, groupCode, ref, onDraftChange }: SubgroupEditorProps) {
   const titleId = useId();
+  const problemId = useId();
   const subgroups = useSubgroups(groupId);
   const save = useSaveSubgroup(groupId);
   const remove = useDeleteSubgroup(groupId);
@@ -39,20 +41,49 @@ export function SubgroupEditor({ groupId, groupCode }: SubgroupEditorProps) {
     setDraft({ id: null, number, name: '', size: null });
   };
 
-  const commit = async () => {
-    if (!draft) return;
+  const existing = draft ? list.find((s) => s.id === draft.id) : undefined;
+  // нова підгрупа — чернетка вже з «Додати підгрупу»; наявна — лише коли в ній щось змінили
+  const hasDraft =
+    draft !== null &&
+    (!existing || draft.number !== existing.number || draft.name.trim() !== (existing.name ?? '') || draft.size !== existing.size);
+  useEffect(() => onDraftChange?.(hasDraft), [hasDraft, onDraftChange]);
+
+  const numberRef = useRef<HTMLInputElement>(null);
+  // «✓» й одразу «Зберегти» — один запит, а не два однакові
+  const saving = useRef<Promise<DraftResult> | null>(null);
+
+  const store = async (value: Draft): Promise<DraftResult> => {
     setProblem(null);
-    const existing = list.find((s) => s.id === draft.id);
     try {
       await save.mutateAsync({
-        subgroupId: draft.id,
-        body: { number: draft.number, name: draft.name.trim() || null, size: draft.size, version: existing?.version },
+        subgroupId: value.id,
+        body: { number: value.number, name: value.name.trim() || null, size: value.size, version: existing?.version },
       });
-      notify.success(draft.id ? `Підгрупу ${draft.number} збережено` : `Додано підгрупу ${draft.number} групи ${groupCode}`);
+      notify.success(value.id ? `Підгрупу ${value.number} збережено` : `Додано підгрупу ${value.number} групи ${groupCode}`);
       setDraft(null);
+      return 'saved';
     } catch (error) {
       setProblem(errorMessage(error));
+      return 'invalid';
+    } finally {
+      saving.current = null;
     }
+  };
+  const commit = (value: Draft): Promise<DraftResult> => (saving.current ??= store(value));
+
+  useImperativeHandle(ref, () => ({
+    commit: async () => {
+      if (!draft || !hasDraft) return 'none';
+      const result = await commit(draft);
+      if (result === 'invalid') numberRef.current?.focus();
+      return result;
+    },
+  }));
+
+  // причина відмови стосувалася чернетки: без неї вона вже ні про що
+  const cancel = () => {
+    setProblem(null);
+    setDraft(null);
   };
 
   const drop = async (subgroup: CatalogSubgroup) => {
@@ -70,13 +101,16 @@ export function SubgroupEditor({ groupId, groupCode }: SubgroupEditorProps) {
       <label className="flex flex-col gap-1 text-caption font-semibold text-secondary">
         Номер
         <NumberInput
+          ref={numberRef}
           size="sm"
           value={value.number}
           onValueChange={(next) => setDraft({ ...value, number: next ?? 1 })}
           min={1}
           max={9}
-          className="w-24"
+          // кнопки −/+ беруть 72 px, на дотику 88: решта — самому числу
+          className="w-32 pointer-coarse:w-36"
           aria-label="Номер підгрупи"
+          aria-describedby={problem ? problemId : undefined}
         />
       </label>
       <label className="flex min-w-40 flex-1 flex-col gap-1 text-caption font-semibold text-secondary">
@@ -85,11 +119,11 @@ export function SubgroupEditor({ groupId, groupCode }: SubgroupEditorProps) {
       </label>
       <label className="flex flex-col gap-1 text-caption font-semibold text-secondary">
         Студентів
-        <NumberInput size="sm" value={value.size} onValueChange={(next) => setDraft({ ...value, size: next })} min={0} max={200} className="w-28" aria-label="Кількість студентів" />
+        <NumberInput size="sm" value={value.size} onValueChange={(next) => setDraft({ ...value, size: next })} min={0} max={200} className="w-32 pointer-coarse:w-36" aria-label="Кількість студентів" />
       </label>
       <div className="flex gap-1">
-        <IconButton label="Зберегти підгрупу" icon={<Check aria-hidden="true" className="size-4" />} variant="primary" size="sm" loading={save.isPending} onClick={() => void commit()} />
-        <IconButton label="Скасувати" icon={<X aria-hidden="true" className="size-4" />} size="sm" onClick={() => setDraft(null)} disabled={save.isPending} />
+        <IconButton label="Зберегти підгрупу" icon={<Check aria-hidden="true" className="size-4" />} variant="primary" size="sm" loading={save.isPending} onClick={() => void commit(value)} />
+        <IconButton label="Скасувати" icon={<X aria-hidden="true" className="size-4" />} size="sm" onClick={cancel} disabled={save.isPending} />
       </div>
     </li>
   );
@@ -111,7 +145,7 @@ export function SubgroupEditor({ groupId, groupCode }: SubgroupEditorProps) {
       </div>
       {subgroups.isPending ? (
         <Skeleton className="h-10 w-full" />
-      ) : subgroups.isError ? (
+      ) : subgroups.isLoadingError ? (
         <ErrorState error={subgroups.error} onRetry={() => void subgroups.refetch()} size="sm" align="start" />
       ) : (
         <ul className="flex flex-col gap-1.5">
@@ -154,7 +188,7 @@ export function SubgroupEditor({ groupId, groupCode }: SubgroupEditorProps) {
         </ul>
       )}
       {problem ? (
-        <p role="alert" className="rounded-control border border-change bg-change-subtle px-3 py-2 text-caption font-medium text-change">
+        <p ref={revealError} id={problemId} role="alert" className="rounded-control border border-change bg-change-subtle px-3 py-2 text-caption font-medium text-change">
           {problem}
         </p>
       ) : null}

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { DayDto, LessonView, ScheduleDto } from '@/api/types';
+import type { DayDto, LessonView, PracticeDto, ScheduleDto } from '@/api/types';
 import { bellColumns, breakAfter } from '../bells/bells-columns';
 import { coursesIn, dominantReason, filterChangeGroups, myTargets, parseCourses, sameTeacher, type ChangeGroup } from '../changes/changes-filter';
-import { parseSubgroup, parseView, resolveScheduleDate, studyWeek } from './schedule-params';
+import { kyivClock } from '@/lib/date';
+import { parseSubgroup } from '@/lib/subgroup';
+import { parseView, resolveHomeDate, resolveScheduleDate, studyWeek } from './schedule-params';
 import {
   activePairs,
   changeSummary,
@@ -11,6 +13,7 @@ import {
   filterBySubgroup,
   mainDisciplines,
   ownRoomOf,
+  phoneLine,
   roomDisciplinesLine,
   reasonHint,
   roomDetails,
@@ -60,6 +63,35 @@ describe('параметри сторінки розкладу', () => {
     expect(resolveScheduleDate('2026-11-14', '2026-11-09')).toBe('2026-11-16');
     expect(resolveScheduleDate('погано', '2026-11-08')).toBe('2026-11-09');
     expect(studyWeek('2026-11-12')).toEqual({ from: '2026-11-09', to: '2026-11-13' });
+  });
+
+  it('без дати в адресі — найближчий навчальний день сторінки; дата з адреси важливіша', () => {
+    expect(resolveScheduleDate(null, '2026-11-13', '2026-11-16')).toBe('2026-11-16');
+    expect(resolveScheduleDate('2026-11-13', '2026-11-13', '2026-11-16')).toBe('2026-11-13');
+  });
+
+  it('після останнього дзвінка пʼятниці — понеділок (як на головній), до нього й під час пар — сьогодні', () => {
+    const bells = [
+      { pair: 1, startsAt: '08:30', endsAt: '09:30' },
+      { pair: 4, startsAt: '12:20', endsAt: '13:20' },
+    ];
+    // пʼятниця, 13 листопада: 10:05, 13:19 і 13:20 за Києвом (UTC+2)
+    const at = (utc: string) => kyivClock(new Date(`2026-11-13T${utc}:00Z`));
+    expect(resolveHomeDate('2026-11-13', bells, at('08:05'))).toBe('2026-11-13');
+    expect(resolveHomeDate('2026-11-13', bells, at('11:19'))).toBe('2026-11-13');
+    expect(resolveHomeDate('2026-11-13', bells, at('11:20'))).toBe('2026-11-16');
+    // наступний навчальний день знає сервер: понеділок — свято, тож вівторок
+    expect(resolveHomeDate('2026-11-13', bells, at('16:30'), '2026-11-17')).toBe('2026-11-17');
+    // четвер увечері — пʼятниця того самого тижня
+    expect(resolveHomeDate('2026-11-12', bells, kyivClock(new Date('2026-11-12T16:30:00Z')))).toBe('2026-11-13');
+  });
+
+  it('без дзвінків, у вихідний чи з годинником іншого дня — без переходу після пар', () => {
+    const evening = kyivClock(new Date('2026-11-13T16:30:00Z'));
+    expect(resolveHomeDate('2026-11-13', [], evening)).toBe('2026-11-13');
+    expect(resolveHomeDate('2026-11-13', undefined, evening)).toBe('2026-11-13');
+    expect(resolveHomeDate('2026-11-14', [{ pair: 1, startsAt: '08:30', endsAt: '09:30' }], evening)).toBe('2026-11-16');
+    expect(resolveHomeDate('2026-11-12', [{ pair: 1, startsAt: '08:30', endsAt: '09:30' }], evening)).toBe('2026-11-12');
   });
 });
 
@@ -123,6 +155,12 @@ describe('логіка розкладу', () => {
         ]),
       ],
     };
+    expect(changeSummary(moved)).toMatch(/: перенесено з 2\u2011ї пари$/);
+    // текст для чату — зі звичайним дефісом; назва дисципліни в рядку одна
+    const text = dayShareText('1ВЕ', thursday.days[0], 'group').split('\n');
+    expect(text[1]).toMatch(/ауд\.\s14 \(перенесено з 2-ї пари\)$/);
+    expect(text[2]).toMatch(/ауд\.\s14 \(інша аудиторія\)$/);
+    expect(text[3]).toMatch(/ауд\.\s14 \(додаткова пара\)$/);
     const changed = changedLessons(thursday);
     // 1 — перенесено, 2 — звільнена, 4 — інша аудиторія, 5 — додаткова: чотири рядки, як у розпорядженні
     expect(changed.map((c) => [c.vacatedPair ?? c.lesson.pair, c.vacatedPair !== undefined])).toEqual([
@@ -136,9 +174,33 @@ describe('логіка розкладу', () => {
   it('текст «Поділитися» містить день, парність, пари й зміни', () => {
     const text = dayShareText('4КІ1', schedule.days[0], 'group');
     expect(text.split('\n')[0]).toBe('4КІ1 — понеділок, 19 жовтня (знаменник)');
-    expect(text).toContain('2 пара, 08:30 — НДЕКСМ, Непийвода, ауд. 14 — НДЕКСМ, Непийвода замість СТП, Кренцін (Зв.зам.)');
-    expect(text).toContain('4 пара, 08:30 — КМ, Колесник, ауд. 14 — пари не буде (Відп.)');
+    // хто веде — один раз, причина — словами, а не скороченням розпорядження
+    expect(text).toContain('2 пара, 08:30 — НДЕКСМ, Непийвода, ауд. 14 (взаємна заміна, було СТП, Кренцін)');
+    expect(text).toContain('4 пара, 08:30 — КМ, Колесник, ауд. 14 — пари не буде (викладач відсутній)');
+    const absent = { ...substituted, reasonText: 'Відп.' };
+    expect(dayShareText('4КІ1', day('2026-10-19', [absent]), 'group')).toContain('(заміна, було СТП, Кренцін; викладач відсутній)');
     expect(dayShareText('4КІ1', day('2026-10-24', [], { studyDay: false }), 'group')).toContain('не навчальний день');
+  });
+
+  it('«Поділитися» у період без пар каже причину з календаря, а не «не навчальний день»', () => {
+    const spr: PracticeDto = {
+      periodId: 'p-ns',
+      title: 'Основи національного спротиву',
+      startsOn: '2026-11-16',
+      endsOn: '2026-11-27',
+      supervisors: [],
+      groups: [],
+      courses: [],
+      kind: { code: 'НС', name: 'Національний спротив', color: null, effect: 'SUSPEND' },
+      room: { id: 'r-401', name: '401', type: 'CLASSROOM' },
+    };
+    const text = dayShareText('4КІ1', day('2026-11-19', [], { studyDay: false, note: spr.title, practices: [spr] }), 'group');
+    expect(text.replace(/\s/g, ' ')).toMatch(
+      /^4КІ1 — четвер, 19 листопада.*: пар немає\. Національний спротив: Основи національного спротиву, ауд\. 401, до 27 листопада\.$/,
+    );
+    expect(dayShareText('4КІ1', day('2026-12-29', [], { studyDay: false, note: 'Зимові канікули' }), 'group')).toMatch(/: пар немає\. Зимові канікули\.$/);
+    // пар немає й у навчальний день, а календар мовчить: причини не вигадуємо
+    expect(dayShareText('4КІ1', day('2026-11-20', []), 'group')).toMatch(/: пар немає\.$/);
   });
 
   it('зайнятість аудиторії не рахує скасованих пар', () => {
@@ -253,8 +315,9 @@ describe('roomDetails', () => {
     expect(roomDetails({ id: 'g', name: 'с.з.', type: 'GYM', capacity: null, building: null, maxParallel: 3 })).toBe(
       'Спортзал · до 3 груп одночасно',
     );
+    expect(roomDetails({ id: 's', name: '7', type: 'CLASSROOM', capacity: 32, building: null, maxParallel: 1 })).toMatch(/ · 32\s+місця$/);
     expect(roomDetails({ id: 'r', name: '6', type: 'COMPUTER_LAB', capacity: 30, building: '2', maxParallel: 1 })).toBe(
-      'Компʼютерний клас · 30 місць · корпус: 2',
+      'Компʼютерний клас · 30\u00a0місць · корпус: 2',
     );
   });
 });
@@ -347,21 +410,31 @@ describe('roomDisciplinesLine', () => {
     ({ days: [{ date: '2026-11-09', lessons: names.map((name, index) => lesson({ pair: index + 1, discipline: ref(name) })) }] }) as unknown as ScheduleDto;
 
   it('усі дисципліни тижня вміщаються — «Цього тижня тут»', () => {
-    expect(roomDisciplinesLine(week('КМ', 'КМ', 'АСД'))).toBe('Цього тижня тут КМ, АСД');
+    expect(roomDisciplinesLine(week('КМ', 'КМ', 'АСД'), true)).toBe('Цього тижня тут КМ, АСД');
+    expect(roomDisciplinesLine(week('КМ', 'КМ', 'АСД'), false)).toBe('На тижні тут КМ, АСД');
   });
 
   it('дисциплін більше, ніж у рядку, — «Найчастіше тут», а не неповний список', () => {
-    expect(roomDisciplinesLine(week('КМ', 'КМ', 'АСД', 'АСД', 'КБ', 'КБ', 'СТП', 'ДМ'))).toBe('Найчастіше тут: АСД, КБ, КМ');
+    expect(roomDisciplinesLine(week('КМ', 'КМ', 'АСД', 'АСД', 'КБ', 'КБ', 'СТП', 'ДМ'), true)).toBe('Найчастіше тут: АСД, КБ, КМ');
   });
 
   it('заміна з іншою дисципліною — теж не повний список', () => {
     const schedule = {
       days: [{ date: '2026-11-09', lessons: [lesson({ discipline: ref('КМ') }), lesson({ pair: 2, discipline: ref('ФВ'), kind: 'SUBSTITUTED' })] }],
     } as unknown as ScheduleDto;
-    expect(roomDisciplinesLine(schedule)).toBe('Найчастіше тут: КМ');
+    expect(roomDisciplinesLine(schedule, true)).toBe('Найчастіше тут: КМ');
   });
 
   it('порожній тиждень — без рядка', () => {
-    expect(roomDisciplinesLine(undefined)).toBeUndefined();
+    expect(roomDisciplinesLine(undefined, true)).toBeUndefined();
+    expect(roomDisciplinesLine(undefined, true, true)).toBeUndefined();
+  });
+
+  it('на телефоні рядок один: повний список — «Тут …», не вміщається чи не повний — «Найчастіше: …» з тим, що вмістилося', () => {
+    expect(roomDisciplinesLine(week('КМ', 'КМ', 'АСД'), true, true)).toBe('Тут КМ, АСД');
+    expect(roomDisciplinesLine(week('КМ', 'КМ', 'АСД', 'АСД', 'КБ', 'КБ', 'СТП', 'ДМ'), false, true)).toBe('Найчастіше: АСД, КБ, КМ');
+    expect(roomDisciplinesLine(week('Матем.', 'Матем.', 'Мат.спц.', 'Мат.спц.', 'Укр.мова'), true, true)).toBe('Найчастіше: Мат.спц.');
+    expect(phoneLine('Веде', ['Матем.', 'Укр.мова', 'Мат.спц.'])).toBe('Веде Матем., Укр.мова');
+    expect(phoneLine('Веде', ['Електротехнічні вимірювання', 'КМ'])).toBe('Веде Електротехнічні вимірювання');
   });
 });

@@ -86,9 +86,9 @@ export function SegmentedControl<V extends string = string>({
       aria-label={ariaLabel}
       className={cn(
         'scrollbar-none relative isolate inline-flex max-w-full items-stretch overflow-x-auto rounded-control p-1',
-        // 36 / 32 px; на дотику — 44 без вертикального відступу: сегмент сам 44 px заввишки (ціль натискання),
+        // 40 / 32 px (40 — як кнопки й поля md в одному ряду); на дотику — 44 без вертикального відступу: сегмент сам 44 px заввишки (ціль натискання),
         // а бігунок лишається з відступом 4 px, бо він позиціонується від краю доріжки
-        size === 'sm' ? 'h-8 pointer-coarse:h-11' : 'h-9 pointer-coarse:h-11',
+        size === 'sm' ? 'h-8 pointer-coarse:h-11' : 'h-10 pointer-coarse:h-11',
         'pointer-coarse:py-0',
         'bg-sunken shadow-[inset_0_0_0_1px_var(--border-color-separator)]',
         stretch ? 'flex w-full' : 'w-fit self-start',
@@ -117,7 +117,7 @@ export function SegmentedControl<V extends string = string>({
             'disabled:cursor-not-allowed disabled:text-disabled',
             size === 'sm' ? 'text-caption font-[550]' : 'text-ui font-[550]',
             stretch && 'flex-1',
-            'text-secondary hover:text-primary data-[state=on]:font-[650] data-[state=on]:text-primary',
+            'text-secondary hover:text-primary data-[state=on]:font-[650] data-[state=on]:text-accent',
           )}
         >
           {option.icon}

@@ -14,7 +14,7 @@ import { DayList } from './DayList';
 import { GridNamesProvider } from './GridNames';
 import { LessonCell } from './LessonCell';
 import { LessonDetails } from './LessonDetails';
-import { LessonLinksContext, lessonLinkTarget, type LessonLinks } from './lesson-links';
+import { lessonGroupTarget, LessonLinksContext, lessonLinkSearch, lessonLinkTarget, type LessonLinks } from './lesson-links';
 import { nearestStudyDay, todayInKyiv } from '@/lib/date';
 import { NowIndicator } from './NowIndicator';
 import { nowPosition, pillOffset, trackMoment } from './track-hint';
@@ -45,7 +45,7 @@ describe('LessonCell', () => {
     renderWithProviders(<LessonCell lesson={substituted} />);
     const cell = screen.getByRole('button', { name: /2 пара/ });
     // причина — тим самим словом, що й на картці, а не скороченням розпорядження «Зв.зам.»
-    expect(cell).toHaveAccessibleName(/Заміна, замість: СТП, Кренцін\sМ\.\sД\.\. Причина: взаємна заміна\./);
+    expect(cell).toHaveAccessibleName(/Заміна, замість: СТП, Кренцін\sМ\.\sД\. Причина: взаємна заміна\./);
     expect(cell).not.toHaveAccessibleName(/Зв\.зам/);
     expect(within(cell).getByText('НДЕКСМ')).toBeInTheDocument();
     expect(within(cell).getByText('Заміна')).toBeInTheDocument();
@@ -68,6 +68,15 @@ describe('LessonCell', () => {
     expect(unpublished).toHaveAccessibleName(/Розпорядження з цією заміною ще не опубліковане\./);
   });
 
+  it('неопублікована додаткова пара й блок пар названі своїми іменами, а не «Заміна»', () => {
+    const view = renderWithProviders(<LessonCell lesson={{ ...substituted, kind: 'ADDITIONAL' }} provisional="unpublished" />);
+    expect(screen.getByText('Додаткова пара · не опубліковано')).toBeInTheDocument();
+    view.unmount();
+    renderWithProviders(<LessonCell lesson={{ ...substituted, kind: 'BLOCK' }} provisional="unpublished" />);
+    expect(screen.getByText('Блок пар · не опубліковано')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /2 пара/ })).toHaveAccessibleName(/Розпорядження з цим блоком пар ще не опубліковане\./);
+  });
+
   it('відкриває повні деталі з клавіатури', async () => {
     const user = userEvent.setup();
     renderWithProviders(<LessonCell lesson={substituted} date={monday.date} />);
@@ -80,7 +89,7 @@ describe('LessonCell', () => {
     // код розпорядження в публічній картці розгорнуто словами
     expect(within(details).getByText('взаємна заміна')).toBeInTheDocument();
     // у сітці «Коли» — лише пара й час: день видно в самій сітці, парність тижня — у шапці сторінки
-    expect(within(details).getByText(`2-га пара · ${substituted.startsAt}–${substituted.endsAt}`)).toBeInTheDocument();
+    expect(within(details).getByText(`2\u2011га пара · ${substituted.startsAt}–${substituted.endsAt}`)).toBeInTheDocument();
     expect(within(details).queryByText(/чисельник|знаменник|Понеділок/)).not.toBeInTheDocument();
     // переходи — самі значення, окремого рядка посилань унизу немає
     expect(within(details).queryByText('Розклад викладача')).not.toBeInTheDocument();
@@ -122,6 +131,16 @@ describe('картка заняття: значення-посилання', () 
   const lesson = monday.lessons[0]!;
   const links = (self: LessonLinks['self'], search = '?view=week&date=2026-11-16'): LessonLinks => ({ self, search });
 
+  it('keeps the examples readable without links to invented entities', () => {
+    renderWithProviders(
+      <LessonLinksContext value={{ ...links(null), example: true }}>
+        <LessonDetails lesson={lesson} context="grid" />
+      </LessonLinksContext>,
+    );
+    expect(screen.getByText(lesson.group.code)).toBeVisible();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
   it('викладач, аудиторія й група ведуть на свої розклади з тим самим поданням і днем', () => {
     renderWithProviders(
       <LessonLinksContext value={links(null)}>
@@ -142,12 +161,13 @@ describe('картка заняття: значення-посилання', () 
     expect(screen.getByRole('link', { name: /розклад групи/ })).toHaveAttribute('href', `/g/${encodeURIComponent('4КІ1')}?date=2020-01-08`);
   });
 
-  it('сьогоднішня пара — без дати в посиланні, як і сторінка розкладу', () => {
-    renderWithProviders(<LessonDetails lesson={lesson} date={nearestStudyDay(todayInKyiv())} />);
-    expect(screen.getByRole('link', { name: /розклад викладача/ })).toHaveAttribute('href', `/t/${lesson.teacher!.id}`);
+  it('сьогоднішня пара — теж з датою: після останнього дзвінка сторінка без дати показала б наступний день', () => {
+    const today = nearestStudyDay(todayInKyiv());
+    renderWithProviders(<LessonDetails lesson={lesson} date={today} />);
+    expect(screen.getByRole('link', { name: /розклад викладача/ })).toHaveAttribute('href', `/t/${lesson.teacher!.id}?date=${today}`);
   });
 
-  it('зі сторінки розкладу на тижні пари — її подання й день; пара з іншого тижня — з датою пари', () => {
+  it('зі сторінки розкладу — її подання й день самої пари, з цього тижня чи з іншого', () => {
     renderWithProviders(
       <LessonLinksContext value={links(null, '?view=week&date=2026-11-16')}>
         <LessonDetails lesson={lesson} date="2026-11-18" context="grid" />
@@ -155,7 +175,7 @@ describe('картка заняття: значення-посилання', () 
       </LessonLinksContext>,
     );
     const [sameWeek, nextWeek] = screen.getAllByRole('link', { name: /розклад викладача/ });
-    expect(sameWeek).toHaveAttribute('href', `/t/${lesson.teacher!.id}?view=week&date=2026-11-16`);
+    expect(sameWeek).toHaveAttribute('href', `/t/${lesson.teacher!.id}?view=week&date=2026-11-18`);
     expect(nextWeek).toHaveAttribute('href', `/t/${lesson.teacher!.id}?view=week&date=2026-11-25`);
   });
 
@@ -261,7 +281,9 @@ describe('картка заняття: підказки до посилань', 
 
     const openCard = () => {
       renderWithProviders(<LessonCell lesson={lesson} date={monday.date} />);
-      fireEvent.pointerOver(screen.getByRole('button', { name: /1 пара/ }), { pointerType: 'mouse' });
+      const cell = screen.getByRole('button', { name: /1 пара/ });
+      fireEvent.pointerOver(cell, { pointerType: 'mouse' });
+      fireEvent.pointerMove(cell, { pointerType: 'mouse' });
       act(() => {
         vi.advanceTimersByTime(HOVER_CARD_DELAY_MS);
       });
@@ -315,12 +337,12 @@ describe('картка заняття: «Коли»', () => {
 
   it('поза сіткою (списки змін, пошук) — з повною датою', () => {
     renderWithProviders(<LessonDetails lesson={lesson} date={monday.date} />);
-    expect(screen.getByText(new RegExp(`^Понеділок, \\d+ \\S+, 1-ша пара · ${time}$`))).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`^Понеділок, \\d+ \\S+, 1\u2011ша пара · ${time}$`))).toBeInTheDocument();
   });
 
   it('у сітці — лише пара й час, навіть коли дата відома', () => {
     renderWithProviders(<LessonDetails lesson={lesson} date={monday.date} context="grid" />);
-    expect(screen.getByText(`1-ша пара · ${time}`)).toBeInTheDocument();
+    expect(screen.getByText(`1\u2011ша пара · ${time}`)).toBeInTheDocument();
     expect(screen.queryByText(/Понеділок/)).not.toBeInTheDocument();
   });
 
@@ -442,6 +464,31 @@ describe('WeekGrid', () => {
     expect(table.querySelector('[data-now-progress]')).toBeNull();
     expect(table.querySelector('[data-now-line="strong"]')).not.toBeNull();
     expect(fourth).toHaveAttribute('data-now-row');
+  });
+
+  it('блок пар: «зараз» іде одна пара — з новим core і зі старішим, де всі пари блоку кінчаються разом', () => {
+    const bells = new Map([1, 2, 3, 4].map((weekday) => [weekday, BELLS_MON_THU] as const));
+    const base = DEMO_WEEK.days[0]!.lessons[0]!;
+    const own = (pair: number) => BELLS_MON_THU.find((slot) => slot.pair === pair)!.endsAt;
+    const week = (endOf: (pair: number) => string) => {
+      const block = BELLS_MON_THU.slice(0, 4).map(({ pair, startsAt }) => ({
+        ...base,
+        id: `b-${pair}`,
+        pair,
+        startsAt,
+        endsAt: endOf(pair),
+        kind: 'BLOCK' as const,
+        changeId: 'b',
+      }));
+      return { ...DEMO_WEEK, days: DEMO_WEEK.days.map((day, index) => ({ ...day, lessons: index === 0 ? block : [] })) };
+    };
+    // 10:00 — друга пара; новий core — і без дзвінків, як у кабінеті викладача
+    for (const [schedule, slots] of [[week(own), undefined], [week(own), bells], [week(() => own(4)), bells]] as const) {
+      const { unmount } = renderWithProviders(<WeekGrid schedule={schedule} today="2026-11-09" at={10 * 60} bells={slots ?? null} />);
+      expect(screen.getAllByText(/Іде зараз\./)).toHaveLength(1);
+      expect(screen.getAllByText(/Пара завершилась\./)).toHaveLength(1);
+      unmount();
+    }
   });
 
   it('заняття пʼятниці за пʼятничними дзвінками не повторює час у клітинці; без дзвінків — повторює', () => {
@@ -684,7 +731,7 @@ describe('пара, звільнена перенесенням, і зміна �
     const vacated = document.querySelector('[data-vacated]') as HTMLElement;
     expect(vacated).toHaveTextContent('Пари не буде');
     expect(vacated).toHaveTextContent(`Було: ${first.discipline.name}`);
-    expect(vacated).toHaveTextContent('перенесено на 1 пару');
+    expect(vacated).toHaveTextContent('перенесено на 1\u2011шу пару');
     // зміна аудиторії називає себе словом стану, як заміна й додаткова пара
     expect(screen.getByRole('button', { name: /4 пара/ })).toHaveTextContent('Інша аудиторія');
   });
@@ -696,7 +743,7 @@ describe('пара, звільнена перенесенням, і зміна �
     const pair2 = rows.find((row) => within(row).queryByRole('rowheader')?.textContent?.startsWith('2'));
     expect(pair2).toBeDefined();
     expect(pair2).toHaveTextContent('Пари не буде');
-    expect(pair2).toHaveTextContent('перенесено на 1 пару');
+    expect(pair2).toHaveTextContent('перенесено на 1\u2011шу пару');
   });
 });
 
@@ -792,6 +839,15 @@ describe('nowPosition', () => {
   });
 });
 
+describe('блок пар', () => {
+  it('клітинка називає його словом, як і решту змін, а не лише тлом', () => {
+    const block = { ...monday.lessons[0]!, kind: 'BLOCK' as const, changeId: 'b' };
+    renderWithProviders(<LessonCell lesson={block} />);
+    // речення для читача екрана (.sr-only) про блок каже давно; тут — те, що видно
+    expect(screen.getByText('Блок пар', { ignore: '.sr-only, script, style' })).toBeInTheDocument();
+  });
+});
+
 describe('довга назва дисципліни в клітинці й картці', () => {
   const LONG = 'Надійність, діагностика та експлуатація компʼютерних систем і мереж';
   const longLesson = { ...monday.lessons[0]!, discipline: { ...monday.lessons[0]!.discipline, name: LONG, shortName: 'НДЕКСМ' } };
@@ -803,11 +859,11 @@ describe('довга назва дисципліни в клітинці й ка
     expect(title.className.split(/\s+/)).toEqual(expect.arrayContaining(['line-clamp-3', 'min-w-0', 'wrap-break-word']));
   });
 
-  it('у сітці — скорочення у вузькій колонці, повна назва до двох рядків у широкій; повна — у картці при наведенні', async () => {
+  it('shows up to three lines in a wide cell, a short name in a narrow cell and the entire title on hover', async () => {
     const user = userEvent.setup();
     renderWithProviders(<LessonCell lesson={longLesson} variant="grid" />);
     const full = screen.getByText(LONG);
-    expect(full.className.split(/\s+/)).toEqual(expect.arrayContaining(['@[12.5rem]/cell:line-clamp-2', 'wrap-break-word', 'min-w-0']));
+    expect(full.className.split(/\s+/)).toEqual(expect.arrayContaining(['@[10.5rem]/cell:line-clamp-3', 'wrap-break-word', 'min-w-0']));
     expect(screen.getByText('НДЕКСМ').className.split(/\s+/)).toContain('truncate');
     await user.hover(screen.getByRole('button', { name: /1 пара/ }));
     const details = await screen.findByRole('dialog', { name: /Деталі/ });
@@ -870,17 +926,44 @@ describe('«зараз» на сторінці дзвінків', () => {
 });
 
 describe('рядок запиту переходу з картки', () => {
-  it('поза сторінкою розкладу — день заняття; домашній день не пишемо', () => {
-    expect(lessonLinkTarget('', '2026-12-03', '2026-12-02')).toBe('?date=2026-12-03');
-    expect(lessonLinkTarget('', '2026-12-02', '2026-12-02')).toBe('');
+  const lesson = monday.lessons[0]!;
+  afterEach(() => window.localStorage.clear());
+
+  it('завжди пише день заняття — і сьогоднішній теж, з поданням сторінки, якщо воно є', () => {
+    expect(lessonLinkTarget('', '2026-12-02')).toBe('?date=2026-12-02');
+    expect(lessonLinkTarget('?view=day', '2026-12-02')).toBe('?view=day&date=2026-12-02');
+    expect(lessonLinkTarget('?view=week&date=2026-11-12', '2026-11-09')).toBe('?view=week&date=2026-11-09');
+    expect(lessonLinkTarget('?view=day&date=2026-12-01', '2026-12-03')).toBe('?view=day&date=2026-12-03');
   });
 
-  it('сторінка, що вже показує тиждень (день) пари, лишає свій рядок; інакше — день заняття з її поданням', () => {
-    expect(lessonLinkTarget('?view=week&date=2026-11-12', '2026-11-09', '2026-12-02')).toBe('?view=week&date=2026-11-12');
-    expect(lessonLinkTarget('?view=week', '2026-12-04', '2026-12-02')).toBe('?view=week');
-    expect(lessonLinkTarget('?view=day&date=2026-12-01', '2026-12-01', '2026-12-02')).toBe('?view=day&date=2026-12-01');
-    expect(lessonLinkTarget('?view=day&date=2026-12-01', '2026-12-03', '2026-12-02')).toBe('?view=day&date=2026-12-03');
-    expect(lessonLinkTarget('?view=week&date=2026-11-16', '2026-12-02', '2026-12-02')).toBe('?view=week');
-    expect(lessonLinkTarget('?view=week', undefined, '2026-12-02')).toBe('?view=week');
+  it('без дати заняття лишає рядок сторінки, а він завжди з її днем', () => {
+    expect(lessonLinkTarget('?view=week&date=2026-12-02', undefined)).toBe('?view=week&date=2026-12-02');
+    expect(lessonLinkSearch({ view: 'day', date: '2026-12-02' })).toBe('?view=day&date=2026-12-02');
+  });
+
+  it('група: підгрупу пишемо, лише коли запамʼятована сховала б цю пару', () => {
+    const search = '?view=day&date=2026-12-02';
+    const second = { group: lesson.group, subgroup: 2 };
+    expect(lessonGroupTarget(search, second)).toBe(search);
+    window.localStorage.setItem(`rozklad.subgroup.${lesson.group.id}`, '1');
+    expect(lessonGroupTarget(search, second)).toBe('?view=day&date=2026-12-02&sub=2');
+    expect(lessonGroupTarget(search, { group: lesson.group, subgroup: 1 })).toBe(search);
+    expect(lessonGroupTarget(search, { group: lesson.group, subgroup: 0 })).toBe(search);
+  });
+});
+
+describe('NowIndicator: рядок стану читається один раз', () => {
+  it('«Сьогодні пар немає» — видимий текст схований від читача екрана, бо те саме каже оголошення', () => {
+    renderWithProviders(<NowIndicator bells={BELLS_MON_THU} lessonPairs={[]} at={10 * 60} variant="inline" />);
+    const copies = screen.getAllByText('Сьогодні пар немає');
+    expect(copies).toHaveLength(2);
+    // одна копія — оголошення aria-live, друга (видима) — aria-hidden: у дереві доступності фраза одна
+    expect(copies.filter((node) => node.getAttribute('aria-live') === 'polite')).toHaveLength(1);
+    expect(copies.filter((node) => node.getAttribute('aria-hidden') === 'true')).toHaveLength(1);
+  });
+
+  it('«Зараз 2 пара · ще 23 хв» лишається доступним: оголошення коротше й не дублює хвилини', () => {
+    renderWithProviders(<NowIndicator bells={BELLS_MON_THU} lessonPairs={[1, 2, 3, 4]} at={10 * 60 + 17} variant="inline" />);
+    expect(visibleText(/^Зараз/)).not.toHaveAttribute('aria-hidden');
   });
 });

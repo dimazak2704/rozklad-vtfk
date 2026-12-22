@@ -1,182 +1,118 @@
-import { BellRing, CircleCheck, FileText, PencilLine, Undo2 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { BellRing, CalendarPlus, CircleCheck, DoorOpen, FileText, PencilLine, Undo2 } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router';
-import { useUpdateChange } from '@/api/admin-daily';
-import { useTelegramStatus } from '@/api/meta';
-import { useBindings, useBotStatus } from '@/api/telegram';
-import { isApiError, STALE_DATA_MESSAGE } from '@/api/errors';
-import type { ChangeDto, IsoTime, ReasonCode } from '@/api/types';
-import { Button, buttonClass, MoreMenu, notify, type MoreMenuItem } from '@/components/ui';
-import { useNow } from '@/hooks/useNow';
+import type { ChangeDto, IsoTime, TeacherRef, Uuid } from '@/api/types';
+import { Button, buttonClass, MoreMenu, type MoreMenuItem } from '@/components/ui';
+import { changePairs } from '@/lib/change-pairs';
 import { cn } from '@/lib/cn';
 import { formatDayMonth, formatInstantTime } from '@/lib/date';
 import { ChangeTimeline } from '../ChangeTimeline';
-import { newSideText, originalSideText, reasonWords } from '../format';
-import { lessonIsOver, noticeAnswer, pendingInfo, type LessonState } from '../model';
+import { decisionSummary, movedRoomText, newSideText, originalSideText, reasonWords } from '../format';
+import { canEditRoom, mustCancelFirst, noticeAnswer, orderHref, removesLesson, type LessonState } from '../model';
 import { StateText } from '../StateBadge';
-import { ReasonPicker } from './ReasonPicker';
 import { useTeacherLabel } from '../useTeacherLabel';
-
-/**
- * Зміна причини вже ухваленого рішення (PUT з `version`): аудиторію лишаємо як є, викладача й дисципліну
- * так не змінити. Якщо рішення тим часом змінилося (бот, інший диспетчер), core відповідає 409 — показуємо це
- * й перечитуємо дані, а форму не закриваємо.
- */
-function ReasonEditor({ change, onDone }: { change: ChangeDto; onDone: () => void }) {
-  const update = useUpdateChange();
-  const [code, setCode] = useState<ReasonCode>(change.reasonCode);
-  const [text, setText] = useState(change.reasonText ?? '');
-  const [error, setError] = useState<string | null>(null);
-
-  const save = async () => {
-    if (code === 'OTHER' && !text.trim()) {
-      setError('Напишіть причину — її надрукують у розпорядженні.');
-      return;
-    }
-    setError(null);
-    try {
-      await update.mutateAsync({
-        id: change.id,
-        body: { newRoomId: change.new.room?.id ?? null, reasonCode: code, reasonText: code === 'OTHER' ? text.trim() : null, version: change.version },
-      });
-      notify.success('Причину змінено');
-      onDone();
-    } catch (cause) {
-      setError(isApiError(cause) && cause.isStaleData ? STALE_DATA_MESSAGE : isApiError(cause) ? cause.message : 'Не вдалося зберегти причину.');
-    }
-  };
-
-  return (
-    <div className="flex flex-col gap-2 rounded-control border border-separator bg-surface px-3 py-2.5">
-      <ReasonPicker code={code} text={text} onCodeChange={setCode} onTextChange={setText} />
-      {error ? (
-        <p role="alert" className="text-caption font-medium text-danger">
-          {error}
-        </p>
-      ) : null}
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="primary" loading={update.isPending} onClick={() => void save()}>
-          Зберегти
-        </Button>
-        <Button size="sm" variant="secondary" disabled={update.isPending} onClick={onDone}>
-          Скасувати
-        </Button>
-      </div>
-    </div>
-  );
-}
+import { DecisionEditor, type DecisionEdit } from './DecisionEditors';
+import { useTeacherReply, type Sentence } from './useTeacherReply';
 
 interface DecisionCardProps {
   change: ChangeDto;
   state: LessonState;
   /** Кінець пари за дзвінками (для блоку — останньої): після нього викладача вже не питають. */
   lessonEndsAt?: IsoTime | null;
+  /** Замінник, якого теж не буде, коли він відомий: пару поділено на двох, а відсутній лише один. */
+  absentSubstitute?: TeacherRef | null;
+  /** Опубліковані рішення, які `change` змінило чи змінює виправленням, найдавніше перше (`LessonEntry.replaced`). */
+  replaced?: readonly ChangeDto[];
+  /** Чинні зміни після публікації, які рішення не заміняють: інша аудиторія чи одна з кількох його пар. */
+  later?: readonly ChangeDto[];
+  /** Додаткова пара, якою зняту вже повернули (`LessonEntry.returned`): вдруге її не пропонуємо. */
+  returned?: ChangeDto;
   busy: 'resend' | 'confirm' | 'cancel' | null;
   onResend: () => void;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Інше рішення замість опублікованого (саме воно вже не скасовується). */
+  onRevise: () => void;
 }
-
-type RequestDelivery = 'sent' | 'cabinet' | 'noTelegram' | 'botOff' | 'unknown';
-
-/**
- * Чи міг запит на підтвердження дійти до замінника. Без бота (курсова) запит лежить у кабінеті викладача
- * й іде листом — `cabinet`, нагадати можна завжди. З ботом notification надсилає його лише викладачеві з
- * привʼязаним Telegram і лише коли бот працює (інакше пише тільки в чат диспетчерів). `unknown` — дані ще
- * вантажаться або недоступні: тоді показуємо звичайне очікування.
- */
-function useRequestDelivery(teacherId: string | undefined, enabled: boolean): RequestDelivery {
-  const telegram = useTelegramStatus();
-  const bindings = useBindings({ enabled: telegram === true });
-  const bot = useBotStatus({ enabled: telegram === true });
-  if (!enabled || !teacherId || telegram === undefined) return 'unknown';
-  if (!telegram) return 'cabinet';
-  if (bot.data && !bot.data.connected) return 'botOff';
-  if (!bindings.data) return 'unknown';
-  return bindings.data.some((binding) => binding.type === 'TEACHER' && binding.teacherId === teacherId) ? 'sent' : 'noTelegram';
-}
-
-/** Де чекаємо відповіді: канал називаємо лише тоді, коли знаємо його напевно. */
-const CHANNEL: Record<RequestDelivery, string> = { sent: ' в Telegram', cabinet: ' в кабінеті', noTelegram: '', botOff: '', unknown: '' };
 
 const WORD: Record<LessonState, string> = {
   uncovered: 'Потрібне рішення',
   declined: 'Відмова',
   substituteAbsent: 'Замінник відсутній',
-  objected: 'Потрібне доповнення',
+  teacherKept: 'Без викладача',
+  objected: 'Потрібне виправлення',
   pending: 'Чекає відповіді',
   confirmed: 'Підтверджено',
   cancelled: 'Пари не буде',
   applied: 'У розпорядженні',
 };
 
-type Sentence = { text: ReactNode; tone: 'plain' | 'warn' | 'alert' };
-
 /**
  * Ухвалене рішення щодо пари: стан словом, «було → стало» (старе закреслено), одне речення про те, що
- * далі, і до двох дій; рідші дії (змінити причину, скасувати рішення) — у «⋯». Історія — на вимогу.
+ * далі, і до двох дій; рідші дії (змінити аудиторію чи причину, скасувати рішення) — у «⋯». Історія — на вимогу.
  */
-export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResend, onConfirm, onCancel }: DecisionCardProps) {
-  const { now } = useNow();
-  const answer = noticeAnswer(change);
-  const delivery = useRequestDelivery(change.new.teacher?.id, state === 'pending' || answer === 'waiting');
-  const undelivered = delivery === 'noTelegram' || delivery === 'botOff';
-  // пара вже минула: core не просить і не нагадує (422 CHANGE_LESSON_OVER) — лишаємо «Підтвердити за викладача»
-  const over = (state === 'pending' || state === 'declined') && lessonIsOver(change.date, lessonEndsAt, now);
-  const canAsk = !over && (state === 'declined' || (state === 'pending' && !undelivered));
-  const pending = state === 'pending' && !undelivered && !over ? pendingInfo(change.confirmDeadline, now.getTime()) : null;
+export function DecisionCard({
+  change,
+  state,
+  lessonEndsAt = null,
+  absentSubstitute = null,
+  replaced = [],
+  later = [],
+  returned,
+  busy,
+  onResend,
+  onConfirm,
+  onCancel,
+  onRevise,
+}: DecisionCardProps) {
+  // натиснута кнопка не вимикається, а лише показує «Виконується» (Button з loading сам ігнорує повторне
+  // натискання): вимкнена кнопка втрачає фокус, і клавіатура опинялася на body. Вимикаються лише інші дії
+  const otherBusy = (action: NonNullable<DecisionCardProps['busy']>) => busy !== null && busy !== action;
+  const { over, needsCall, canAsk, viaTelegram, sentence: replySentence } = useTeacherReply(change, state, lessonEndsAt);
   const name = useTeacherLabel();
   const substitute = change.new.teacher ? name(change.new.teacher) : 'Викладач';
-  const canCancel = state === 'pending' || state === 'confirmed' || state === 'cancelled' || state === 'substituteAbsent';
-  const [editingReason, setEditingReason] = useState(false);
-  // core дозволяє правити відкриті й відхилені рішення; «вичитано» має лише одну причину
-  const canEditReason = state !== 'applied' && state !== 'objected' && state !== 'uncovered' && change.kind !== 'DISCIPLINE_FINISHED';
+  const canCancel = state === 'pending' || state === 'confirmed' || state === 'cancelled';
+  // рішення, з яким пари не буде кому провести: єдиний крок далі — скасувати його
+  const cancelFirst = mustCancelFirst(state);
+  const roomOnly = change.kind === 'ROOM_CHANGE';
+  // «було» — пара з розкладу: у ланцюжку її знає перше рішення, а останнє — лише те, що стояло перед ним
+  const first = replaced[0] ?? change;
+  const previous = replaced.findLast((other) => other.kind !== 'ROOM_CHANGE') ?? replaced.at(-1);
+  const movedRoom = movedRoomText(change, first);
+  // форма належить своїй зміні: у новому рішенні тієї ж пари її вже немає
+  const [edited, setEdited] = useState<{ id: Uuid; edit: DecisionEdit } | null>(null);
+  // core дозволяє правити відкриті й відхилені рішення, крім тих, чий замінник відсутній (409); «вичитано» має лише одну причину
+  const canEditReason =
+    state !== 'applied' && state !== 'objected' && state !== 'uncovered' && state !== 'substituteAbsent' && change.kind !== 'DISCIPLINE_FINISHED';
+  const canMoveRoom = (state === 'pending' || state === 'confirmed') && canEditRoom(change);
+  const editing = edited?.id === change.id && (edited.edit === 'room' ? canMoveRoom : canEditReason) ? edited.edit : null;
 
   // одне речення про те, що далі (найважливіше з можливих)
   let sentence: Sentence | null = null;
   if (state === 'substituteAbsent') {
-    sentence = { tone: 'alert', text: `${substitute} теж відсутній на цій парі. Скасуйте рішення й оберіть інше.` };
+    const who = absentSubstitute ? name(absentSubstitute) : change.secondSubgroup ? 'Один із двох замінників' : substitute;
+    sentence = { tone: 'alert', text: `${who} теж відсутній на цій парі. Скасуйте рішення й оберіть інше.` };
+  } else if (state === 'teacherKept') {
+    const teacher = change.original.teacher ? name(change.original.teacher) : 'Викладач';
+    sentence = {
+      tone: 'alert',
+      text: roomOnly
+        ? `Змінено лише аудиторію, а ${teacher} відсутній. Скасуйте заміну аудиторії, щоб обрати рішення для пари.`
+        : `За цим рішенням пару веде ${teacher}, а цього викладача не буде. Скасуйте рішення й оберіть інше.`,
+    };
   } else if (state === 'objected') {
     sentence = {
       tone: 'alert',
-      text: `${substitute} не може провести пару, а розпорядження вже опубліковане. Додайте відсутність цього викладача на цю пару — нове рішення піде в доповнення.`,
+      text: `${substitute} не може провести пару, а розпорядження вже опубліковане. Оберіть інше рішення — воно піде у виправлення.`,
     };
-  } else if (state === 'pending' && over) {
-    sentence = { tone: 'warn', text: 'Пара вже минула, а відповіді так і не було. Якщо пару провели, підтвердьте за викладача.' };
-  } else if (state === 'declined' && over) {
-    sentence = { tone: 'plain', text: 'Пара вже минула, тож просити ще раз запізно. Позначте нижче, що було насправді.' };
-  } else if (state === 'pending' && undelivered) {
-    sentence = {
-      tone: 'warn',
-      text:
-        delivery === 'botOff'
-          ? `Telegram-бот вимкнений, тож прохання ${substitute} не надіслано. Зателефонуйте й підтвердьте за викладача.`
-          : `${substitute} не підключив Telegram, тож прохання не надіслано. Домовтеся телефоном і підтвердьте за викладача.`,
-    };
-  } else if (pending) {
-    sentence = pending.overdue
-      ? { tone: 'alert', text: `${substitute} не відповідає: строк минув (${pending.label}). Нагадайте або підтвердьте, якщо домовилися телефоном.` }
-      : { tone: 'plain', text: `Чекаємо відповіді${CHANNEL[delivery]} — ${pending.label}.` };
-  } else if (state === 'declined') {
-    sentence = { tone: 'plain', text: 'Оберіть інший варіант нижче або надішліть прохання ще раз.' };
-  } else if (answer === 'waiting' && (state === 'confirmed' || state === 'applied')) {
-    sentence = {
-      tone: 'plain',
-      text:
-        delivery === 'noTelegram'
-          ? `${substitute} не підключив Telegram — повідомте про заміну самі.`
-          : delivery === 'botOff'
-            ? 'Telegram-бот зараз вимкнений — повідомте викладача про заміну самі.'
-            : delivery === 'cabinet'
-              ? `${substitute} бачить заміну в кабінеті й отримує лист. Якщо не зможе, ви побачите це тут.`
-              : `${substitute} отримує повідомлення${CHANNEL[delivery]}. Якщо не зможе, ви побачите це тут.`,
-    };
-  } else if (answer === 'ok') {
+  } else if (replySentence) {
+    sentence = replySentence;
+  } else if (noticeAnswer(change) === 'ok') {
     sentence = {
       tone: 'plain',
       text: (
         <>
-          Викладач відповів «Добре»{change.respondedAt ? <span className="figures"> о {formatInstantTime(change.respondedAt)}</span> : null}.
+          Викладач підтвердив{change.respondedAt ? <span className="figures"> о {formatInstantTime(change.respondedAt)}</span> : null}.
         </>
       ),
     };
@@ -185,9 +121,8 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
       tone: 'plain',
       text: (
         <>
-          Потрапить у розпорядження на {formatDayMonth(change.date)}.{' '}
           <Link to={`/admin/orders?date=${change.date}`} className="font-semibold text-accent underline-offset-4 hover-fine:underline">
-            Переглянути чернетку
+            Переглянути чернетку на {formatDayMonth(change.date)}
           </Link>
         </>
       ),
@@ -195,15 +130,28 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
   }
 
   const more: MoreMenuItem[] = [];
-  if (canEditReason && !editingReason) {
-    more.push({ label: 'Змінити причину', icon: <PencilLine aria-hidden="true" />, onSelect: () => setEditingReason(true) });
+  if (canMoveRoom && editing !== 'room') {
+    more.push({ label: 'Змінити аудиторію', icon: <DoorOpen aria-hidden="true" />, onSelect: () => setEdited({ id: change.id, edit: 'room' }) });
   }
-  if (canCancel && state !== 'substituteAbsent') {
+  if (canEditReason && editing !== 'reason') {
+    more.push({ label: 'Змінити причину', icon: <PencilLine aria-hidden="true" />, onSelect: () => setEdited({ id: change.id, edit: 'reason' }) });
+  }
+  if (canCancel) {
     more.push({ label: 'Скасувати рішення', icon: <Undo2 aria-hidden="true" />, onSelect: onCancel, tone: 'danger', separatorBefore: more.length > 0 });
   }
 
   return (
-    <section aria-label="Рішення щодо пари" className="flex flex-col gap-3 rounded-popover bg-sunken px-4 py-3.5">
+    <section
+      aria-label="Рішення щодо пари"
+      className={cn(
+        'flex flex-col gap-3 rounded-popover border-s-4 px-4 py-3.5',
+        state === 'declined' || cancelFirst
+          ? 'border-danger bg-danger-subtle'
+          : state === 'pending'
+            ? 'border-accent-subtle bg-today-wash'
+            : 'border-separator bg-sunken',
+      )}
+    >
       <div className="flex min-h-9 items-center justify-between gap-2">
         <StateText state={state} className="text-ui">
           {WORD[state]}
@@ -211,9 +159,11 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
         {more.length > 0 ? <MoreMenu items={more} label="Ще дії з рішенням" /> : null}
       </div>
 
-      {change.kind !== 'CANCEL' ? (
+      {roomOnly ? (
+        <p className="text-cell font-[650] text-primary">{decisionSummary(change, name)}</p>
+      ) : !removesLesson(change) ? (
         <p className="flex flex-wrap items-baseline gap-x-2 text-cell">
-          <s className="text-muted decoration-[var(--fill-muted)]">{originalSideText(change, name)}</s>
+          <s className="text-muted decoration-[var(--fill-muted)]">{originalSideText(first, name)}</s>
           <span aria-hidden="true" className="text-muted">
             →
           </span>
@@ -222,10 +172,46 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
         </p>
       ) : (
         <p className="text-cell">
-          <s className="text-muted decoration-[var(--fill-cancel)]">{originalSideText(change, name)}</s>{' '}
-          <span className="font-[650] text-cancel">— пари не буде</span>
+          <s className="text-muted decoration-[var(--fill-cancel)]">{originalSideText(first, name)}</s>{' '}
+          <span className="font-[650] text-cancel">— {change.kind === 'CANCEL' ? 'пари не буде' : 'вичитано, пари не буде'}</span>
         </p>
       )}
+
+      {/* аудиторія в заголовку — з розкладу; куди перейде пара, каже лише рішення */}
+      {movedRoom ? <p className="text-ui text-primary">{movedRoom}</p> : null}
+
+      {/* нове рішення замість опублікованого: що люди бачать у розпорядженні, доки виправлення не вийшло */}
+      {previous ? (
+        <p className="text-ui text-secondary">
+          {state === 'applied' || state === 'objected' ? 'До виправлення було' : 'Піде у виправлення. У розпорядженні поки що'}: {decisionSummary(previous, name)}
+        </p>
+      ) : null}
+      {later.length > 0 ? (
+        <div className="text-ui text-secondary">
+          <p>Змінено після публікації:</p>
+          <ul>
+            {later.map((other) => (
+              <li key={other.id} className="text-primary">
+                {[
+                  // з кількох пар рішення (блок, поділ) змінили одну — кажемо, яку саме
+                  change.pairTo > change.pairFrom ? changePairs(other) : null,
+                  change.secondSubgroup && other.subgroup > 0 ? `${other.subgroup}\u00a0п/г` : null,
+                  decisionSummary(other, name),
+                  other.status === 'APPLIED' ? null : 'піде у виправлення',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {returned ? (
+        <p className="text-ui text-primary">
+          {returned.status === 'APPLIED' ? 'Пару повернуто додатковою' : 'Пару повертаємо додатковою, вона піде у виправлення'}: {newSideText(returned, name)}
+        </p>
+      ) : null}
 
       {sentence ? (
         <p
@@ -242,14 +228,14 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
           {substitute}: «{change.responseComment}»
         </p>
       ) : null}
-      <p className="text-caption text-muted">
+      <p className="text-caption text-secondary">
         Причина в розпорядженні: <span className="text-secondary">{reasonWords(change.reasonCode, change.reasonText)}</span>
       </p>
-      {editingReason ? <ReasonEditor change={change} onDone={() => setEditingReason(false)} /> : null}
+      {editing ? <DecisionEditor edit={editing} change={change} onDone={() => setEdited((now) => (now?.id === change.id ? null : now))} /> : null}
 
       {change.history.length > 0 ? (
         <details>
-          <summary className="inline-flex min-h-8 cursor-pointer list-none items-center rounded-tag text-caption font-semibold text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+          <summary className="inline-flex min-h-8 cursor-pointer list-none items-center rounded-tag text-ui font-semibold text-accent underline-offset-4 hover-fine:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
             Історія рішення
           </summary>
           <ChangeTimeline change={change} className="mt-2" />
@@ -257,23 +243,39 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
       ) : null}
 
       {state === 'applied' || state === 'objected' ? (
-        <Link to={`/admin/orders?date=${change.date}`} className={buttonClass({ variant: 'secondary', size: 'sm', className: 'self-start' })}>
-          <FileText aria-hidden="true" className="size-4" />
-          Відкрити розпорядження
-        </Link>
-      ) : state === 'pending' || (state === 'declined' && canAsk) || state === 'substituteAbsent' ? (
+        <div className="flex flex-wrap gap-2">
+          {returned ? null : (
+            <Button
+              size="sm"
+              variant={state === 'objected' ? 'primary' : 'secondary'}
+              onClick={onRevise}
+              iconStart={removesLesson(change) ? <CalendarPlus aria-hidden="true" className="size-4" /> : <PencilLine aria-hidden="true" className="size-4" />}
+            >
+              {removesLesson(change) ? 'Повернути пару' : 'Змінити рішення'}
+            </Button>
+          )}
+          {/* саме той документ, у який внесено заміну: на дату їх буває кілька (розпорядження, доповнення) */}
+          <Link
+            to={change.orderId ? orderHref({ id: change.orderId, date: change.date }) : `/admin/orders?date=${change.date}`}
+            className={buttonClass({ variant: 'secondary', size: 'sm' })}
+          >
+            <FileText aria-hidden="true" className="size-4" />
+            Відкрити розпорядження
+          </Link>
+        </div>
+      ) : state === 'pending' || (state === 'declined' && canAsk) || cancelFirst ? (
         <div className="flex flex-wrap gap-2">
           {state === 'pending' && canAsk ? (
-            <Button size="sm" variant="secondary" loading={busy === 'resend'} disabled={busy !== null} onClick={onResend} iconStart={<BellRing aria-hidden="true" className="size-4" />}>
-              {delivery === 'sent' ? 'Нагадати в Telegram' : 'Нагадати'}
+            <Button size="sm" variant="secondary" loading={busy === 'resend'} disabled={otherBusy('resend')} onClick={onResend} iconStart={<BellRing aria-hidden="true" className="size-4" />}>
+              {viaTelegram ? 'Нагадати в Telegram' : 'Нагадати'}
             </Button>
           ) : null}
           {state === 'pending' ? (
             <Button
               size="sm"
-              variant={undelivered || over ? 'primary' : 'secondary'}
+              variant={needsCall || over ? 'primary' : 'secondary'}
               loading={busy === 'confirm'}
-              disabled={busy !== null}
+              disabled={otherBusy('confirm')}
               onClick={onConfirm}
               iconStart={<CircleCheck aria-hidden="true" className="size-4" />}
             >
@@ -282,13 +284,13 @@ export function DecisionCard({ change, state, lessonEndsAt = null, busy, onResen
           ) : null}
           {state === 'declined' && canAsk ? (
             // core не дає підтвердити відхилену заміну (422 CHANGE_DECLINED): викладача питаємо ще раз
-            <Button size="sm" variant="secondary" loading={busy === 'resend'} disabled={busy !== null} onClick={onResend} iconStart={<BellRing aria-hidden="true" className="size-4" />}>
+            <Button size="sm" variant="secondary" loading={busy === 'resend'} disabled={otherBusy('resend')} onClick={onResend} iconStart={<BellRing aria-hidden="true" className="size-4" />}>
               Надіслати прохання ще раз
             </Button>
           ) : null}
-          {state === 'substituteAbsent' ? (
-            <Button size="sm" variant="secondary" loading={busy === 'cancel'} disabled={busy !== null} onClick={onCancel} iconStart={<Undo2 aria-hidden="true" className="size-4" />}>
-              Скасувати рішення
+          {cancelFirst ? (
+            <Button size="sm" variant="secondary" loading={busy === 'cancel'} disabled={otherBusy('cancel')} onClick={onCancel} iconStart={<Undo2 aria-hidden="true" className="size-4" />}>
+              {roomOnly ? 'Скасувати заміну аудиторії' : 'Скасувати рішення'}
             </Button>
           ) : null}
         </div>

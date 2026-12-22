@@ -1,8 +1,9 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useHotkeys } from '@/hooks/useHotkeys';
 import { useLazyComponent } from '@/hooks/useLazyComponent';
 import { useShortcutsStore } from '@/stores/shortcuts';
 import { notify } from '../ui/toast';
+import { useCloseOnNavigation } from './useCloseOnNavigation';
 
 const loadDialog = () => import('./ShortcutsDialog').then((module) => module.ShortcutsDialog);
 
@@ -14,6 +15,8 @@ export function ShortcutsHost() {
   const open = useShortcutsStore((state) => state.helpOpen);
   const setOpen = useShortcutsStore((state) => state.setHelpOpen);
   useHotkeys([{ keys: '?', handler: () => setOpen(true), description: 'Довідка зі скорочень', group: 'Загальні' }]);
+  // «Назад» браузера: довідка описує клавіші сторінки, яку людина щойно залишила
+  useCloseOnNavigation(useCallback(() => setOpen(false), [setOpen]));
   const { Component: Dialog, failed } = useLazyComponent(loadDialog, open);
 
   useEffect(() => {

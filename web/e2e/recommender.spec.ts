@@ -27,7 +27,8 @@ async function open(page: Page, theme: (typeof THEMES)[number], lessonId: string
   );
   await page.clock.setFixedTime(NOW);
   await page.goto(`/admin/changes?date=${DAY}${lessonId ? `&lesson=${lessonId}` : ''}`);
-  await expect(page.getByRole('heading', { level: 1, name: 'Заміни' })).toBeVisible({ timeout: 30_000 });
+  // на телефоні `?lesson=` одразу відкриває шторку, і вона ховає заголовок сторінки від читача екрана
+  await expect(page.getByRole('heading', { level: 1, name: 'Заміни', includeHidden: true })).toBeVisible({ timeout: 30_000 });
 }
 
 /** Перша пара відсутності, повідомленої з кабінету (дві останні пари викладача, ще без рішень). */
@@ -95,7 +96,7 @@ test('варіанти: три видно, «Ще варіанти», вибір
     await shot(page, `${device}-${theme}-2b-day`);
     await day.click();
 
-    const more = region.getByRole('button', { name: /^Ще варіанти \(\d+\)$/ });
+    const more = region.getByRole('button', { name: /^Ще \d+ варіант(и|ів)?$/ });
     if (await more.isVisible()) {
       await more.click();
       await expect(region.getByRole('button', { name: 'Менше варіантів' })).toHaveAttribute('aria-expanded', 'true');
@@ -125,7 +126,7 @@ test('варіанти: три видно, «Ще варіанти», вибір
     // план дня: пропозиція, підсумок і кнопка з кількістю
     await region.getByRole('button', { name: 'Запропонувати план дня' }).click();
     const plan = page.getByRole('dialog', { name: /^План дня:/ });
-    const apply = plan.getByRole('button', { name: /^(Надіслати всі|Призначити всі) \(\d+\)$/ });
+    const apply = plan.getByRole('button', { name: /^(Запропонувати всі|Призначити всі) \(\d+\)$/ });
     await expect(apply).toBeVisible({ timeout: 15_000 });
     await expect(plan.getByRole('combobox')).toHaveCount(2);
     await shot(page, `${device}-${theme}-5-plan`);
@@ -133,7 +134,7 @@ test('варіанти: три видно, «Ще варіанти», вибір
 
   // пакет рішень: одна дія — обидві пари вирішено, тост пропонує скасувати
   const plan = page.getByRole('dialog', { name: /^План дня:/ });
-  await plan.getByRole('button', { name: /^(Надіслати всі|Призначити всі) \(2\)$/ }).click();
+  await plan.getByRole('button', { name: /^(Запропонувати всі|Призначити всі) \(2\)$/ }).click();
   await expect(plan).toBeHidden();
   await expect(page.getByText(/^Застосовано план: 2\s+рішення/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Скасувати' }).last()).toBeVisible();

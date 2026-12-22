@@ -88,6 +88,20 @@ export type EmailMode = 'SMTP' | 'DEV_CATCHER' | 'OFF';
 export type EmailTls = 'STARTTLS' | 'SSL' | 'NONE';
 
 /**
+ * Чому лист не дійде до викладача (`MailReach.Obstacle` у notification): без облікового запису заміни немає і в
+ * кабінеті, решта причин лишає викладачеві кабінет.
+ */
+export type MailObstacle = 'NO_ACCOUNT' | 'NO_ADDRESS' | 'UNVERIFIED' | 'OPTED_OUT' | 'UNDELIVERED' | 'MAIL_OFF';
+
+/** GET /api/notify/email/reach?teacherId=…&mode=NOTIFY|CONFIRM (ADMIN, DISPATCHER): чи дійде лист про заміну. */
+export interface TeacherMailReachDto {
+  teacherId: Uuid;
+  reached: boolean;
+  /** `null` — лист дійде. */
+  obstacle: Nullable<MailObstacle>;
+}
+
+/**
  * GET /api/notify/email/status (ADMIN). Ніколи не містить логіна й пароля SMTP. `host`, `port`, `tls` —
  * `null`, коли пошту не налаштовано; `problem` — чому листи не йдуть або попередження.
  */
@@ -102,8 +116,11 @@ export interface EmailStatusDto {
   problem?: Nullable<string>;
 }
 
-/** SUPERSEDED — замість цього листа пішов новіший про ту саму заміну. */
-export type EmailDeliveryStatus = 'QUEUED' | 'RETRYING' | 'SENT' | 'FAILED' | 'SUPERSEDED';
+/**
+ * SUPERSEDED — замість цього листа пішов новіший про ту саму заміну; NOT_NEEDED — до надсилання лист став зайвим
+ * (викладач уже відповів, заміну передано іншому). Обидва — не збій: ніхто нічого не пропустив.
+ */
+export type EmailDeliveryStatus = 'QUEUED' | 'RETRYING' | 'SENT' | 'FAILED' | 'SUPERSEDED' | 'NOT_NEEDED';
 
 /** Запис журналу GET /api/notify/email/deliveries (ADMIN; сторінка `Page<EmailDeliveryDto>`, нові спершу). */
 export interface EmailDeliveryDto {

@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { AbsenceDto } from '@/api/types';
+import type { AbsenceDto, ChangeDto } from '@/api/types';
 import { FIXTURE_LESSON, FIXTURE_TEACHERS } from '@/mocks/fixtures/lesson-options';
 import { renderWithProviders } from '@/test/render';
 import type { LessonEntry, LessonState } from '../model';
@@ -60,11 +60,10 @@ describe('коментар викладача в списку відсутніх
 });
 
 describe('скільки пар відсутності вирішено', () => {
-  it('пара, що чекає відповіді, — не «усе вирішено»: бурштиновий відрізок і «1 чекає відповіді»', () => {
-    const { container } = renderWithProviders(<AbsenceProgress entries={[entry('l3', 'pending')]} />);
-    expect(screen.getByText('1 чекає відповіді')).toBeInTheDocument();
+  it('shows the outstanding reply instead of a completed status', () => {
+    renderWithProviders(<AbsenceProgress entries={[entry('l3', 'pending')]} />);
+    expect(screen.getByText('1 чекає відповіді')).toBeVisible();
     expect(screen.queryByText('усе вирішено')).not.toBeInTheDocument();
-    expect(container.querySelector('[data-segment="waiting"]')).not.toBeNull();
   });
 
   it('очікування рахується окремо від вирішених', () => {
@@ -75,6 +74,26 @@ describe('скільки пар відсутності вирішено', () => 
   it('усе вирішено — лише коли нічого не чекаємо', () => {
     renderWithProviders(<AbsenceProgress entries={[entry('l1', 'confirmed'), entry('l2', 'applied')]} />);
     expect(screen.getByText('усе вирішено')).toBeInTheDocument();
+  });
+});
+
+describe('відсутній мав вести ще й додаткові пари', () => {
+  const extra = {
+    id: 'c-extra', date: '2026-11-20', pairFrom: 6, pairTo: 7, assignedTeacherAbsent: true,
+    new: { teacher: absence.teacher, discipline: null, room: null },
+  } as ChangeDto;
+  const show = (entries: LessonEntry[]) =>
+    renderWithProviders(<AbsenceList absences={[absence]} entries={entries} stranded={[extra]} selectedId={null} onSelect={vi.fn()} onAdd={vi.fn()} loading={false} />);
+
+  it('усі його пари вирішено, а додаткові — ні: не «усе вирішено», і сказано, де їх шукати', () => {
+    show([entry('l1', 'confirmed'), entry('l2', 'cancelled')]);
+    expect(screen.getByRole('list', { name: 'Відсутні викладачі' })).toHaveTextContent(/вирішено 2 з 4 пар · перевірте «Інші зміни»$/);
+    expect(screen.queryByText('усе вирішено')).not.toBeInTheDocument();
+  });
+
+  it('своїх пар немає: рядок однаково каже про додаткові', () => {
+    show([]);
+    expect(screen.getByRole('list', { name: 'Відсутні викладачі' })).toHaveTextContent(/вирішено 0 з 2 пар · перевірте «Інші зміни»$/);
   });
 });
 

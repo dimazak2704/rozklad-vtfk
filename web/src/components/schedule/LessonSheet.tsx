@@ -13,18 +13,31 @@ export interface LessonSheetProps {
   onOpenChange: (open: boolean) => void;
   label: string;
   content: LessonSheetContent;
+  /** Куди повернути фокус після закриття (рядок чи клітинка, з якої відкрили), якщо він ще на сторінці. */
+  returnFocusTo?: () => HTMLElement | null;
 }
 
 /**
  * Деталі пари на телефоні — шторка знизу (vaul). Окрема частина коду: LessonCell вантажить її з першим
  * дотиком до пари, а не разом з розкладом, і монтує одну шторку на клітинку лише після першого відкриття.
  */
-export function LessonSheet({ open, onOpenChange, label, content }: LessonSheetProps) {
+export function LessonSheet({ open, onOpenChange, label, content, returnFocusTo }: LessonSheetProps) {
   // перехід з шторки (викладач, аудиторія, група) закриває її: нова сторінка не відкривається під шторкою
   const close = () => onOpenChange(false);
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent title={label} titleClassName="sr-only">
+      <DrawerContent
+        title={label}
+        titleClassName="sr-only"
+        onCloseAutoFocus={(event) => {
+          // iOS Safari не фокусує кнопку від дотику: без цього фокус після закриття падав на <body>
+          // (чи на давно сфокусований елемент), і читач екрана починав сторінку спочатку
+          const trigger = returnFocusTo?.();
+          if (!trigger?.isConnected) return;
+          event.preventDefault();
+          trigger.focus({ preventScroll: true });
+        }}
+      >
         {typeof content === 'function' ? content(close) : <LessonDetails {...content} onNavigate={close} />}
       </DrawerContent>
     </Drawer>

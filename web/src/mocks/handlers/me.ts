@@ -18,7 +18,7 @@ import type {
   PreferenceKind,
   Uuid,
 } from '@/api/types';
-import { addDays, compareIsoDates, formatDateRange, isIsoDate, todayInKyiv } from '@/lib/date';
+import { addDays, compareIsoDates, formatNumericDate, isIsoDate, todayInKyiv } from '@/lib/date';
 import { emitServerEvent } from '../events';
 import { bellSlots, buildSchedule, isStudyDay, scheduleRangeError, SEMESTERS } from '../fixtures';
 import { mockId } from '../ids';
@@ -39,8 +39,9 @@ export const ME: MeDto = {
 
 const REASONS: readonly AbsenceReasonCategory[] = ['SICK_LEAVE', 'VACATION', 'BUSINESS_TRIP', 'PERSONAL', 'OTHER'];
 const KINDS: readonly PreferenceKind[] = ['UNWANTED', 'UNAVAILABLE'];
-/** Межа core (`@Size(max = 1000)`). */
+/** Межі core: коментар відсутності — 1000 символів, коментар до відповіді на заміну — 500 (ReplyRequests). */
 const COMMENT_MAX = 1000;
+const REPLY_COMMENT_MAX = 500;
 
 // ───────────────────────── Відсутності ─────────────────────────
 
@@ -88,6 +89,7 @@ function absencesAt(now: Date): AbsenceDto[] {
       createdBy: ME.username,
       createdAt: now.toISOString(),
       version: 0,
+      hasPublishedChanges: false,
     });
   }
   if (past) {
@@ -100,11 +102,12 @@ function absencesAt(now: Date): AbsenceDto[] {
       pairs: null,
       reasonCategory: 'SICK_LEAVE',
       comment: null,
-      source: 'BOT',
+      source: 'WEB',
       status: 'ACTIVE',
-      createdBy: 'telegram-bot',
+      createdBy: ME.username,
       createdAt: new Date(now.getTime() - 14 * 86_400_000).toISOString(),
       version: 0,
+      hasPublishedChanges: false,
     });
   }
   absenceState.set(seeded);
@@ -134,9 +137,12 @@ function validateAbsence(body: Partial<MyAbsenceRequest>, today: IsoDate): Respo
     errors.push({ field: 'comment', message: `Не більше ${COMMENT_MAX} символів` });
   }
   if (errors.length > 0) return badRequest('Перевірте дані відсутності.', errors);
-  // як core: минулою вважається відсутність, що вже закінчилась (dateTo < сьогодні)
+  // як AbsenceService.reportOwn у core: сам викладач повідомляє лише з сьогодні
   if (compareIsoDates(body.dateTo as IsoDate, today) < 0) {
     return businessRule('ABSENCE_IN_PAST', 'Не можна повідомити про відсутність, яка вже минула.');
+  }
+  if (compareIsoDates(body.dateFrom as IsoDate, today) < 0) {
+    return businessRule('ABSENCE_IN_PAST', `Відсутність можна повідомити лише з сьогодні (${formatNumericDate(today)}). Про минулі дні повідомте диспетчера.`);
   }
   return null;
 }
@@ -213,8 +219,8 @@ function parseStatuses(url: URL): ChangeStatus[] | null {
 async function reply(id: string, request: Request, decision: 'CONFIRM' | 'DECLINE'): Promise<Response> {
   const body = await readJson<ChangeReplyRequest | null>(request);
   const comment = typeof body?.comment === 'string' && body.comment.trim() ? body.comment.trim() : null;
-  if (comment && comment.length > COMMENT_MAX) {
-    return badRequest('Коментар задовгий.', [{ field: 'comment', message: `Не більше ${COMMENT_MAX} символів` }]);
+  if (comment && comment.length > REPLY_COMMENT_MAX) {
+    return badRequest('Коментар задовгий.', [{ field: 'comment', message: `Не більше ${REPLY_COMMENT_MAX} символів` }]);
   }
   const updated = replyToChange(id, KRENTSIN.id, decision, comment, ME.username, new Date());
   emitServerEvent('change.updated', updated);
@@ -269,7 +275,10 @@ export const handlers = [
     const clash = list.find((a) => a.status === 'ACTIVE' && overlaps(a, { ...request_, pairs: request_.pairs ?? null }));
     // 409 — перетин з наявною відсутністю (core: ConflictException)
     if (clash) {
-      return problem({ status: 409, detail: `На ${formatDateRange(clash.dateFrom, clash.dateTo)} відсутність уже повідомлено.` });
+      return problem({
+        status: 409,
+        detail: `Відсутність перетинається з уже зареєстрованою (${formatNumericDate(clash.dateFrom)}–${formatNumericDate(clash.dateTo)}).`,
+      });
     }
     const absence: AbsenceDto = {
       id: mockId('absence', `krentsin-${crypto.randomUUID()}`),
@@ -284,6 +293,7 @@ export const handlers = [
       createdBy: ME.username,
       createdAt: now.toISOString(),
       version: 0,
+      hasPublishedChanges: false,
     };
     absenceState.set([absence, ...list]);
     // у події немає причини й коментаря: вони приватні (DOMAIN §7)

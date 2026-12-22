@@ -4,6 +4,7 @@ import { isApiError } from '@/api/errors';
 import { cn } from '@/lib/cn';
 import { Button } from './Button';
 import { ErrorDetails } from './ErrorDetails';
+import { keepFocusNear } from './returnFocus';
 import { asSentence, errorHint, errorTitle, useErrorCovered } from './error-scope';
 
 export interface ErrorStateProps {
@@ -72,7 +73,10 @@ export function ErrorState({
             <Button
               variant="secondary"
               size="sm"
-              onClick={onRetry}
+              onClick={(event) => {
+                keepFocusNear(event.currentTarget);
+                onRetry?.();
+              }}
               loading={retrying}
               iconStart={<RotateCcw aria-hidden="true" className="size-4" />}
             >

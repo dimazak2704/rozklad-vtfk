@@ -38,6 +38,31 @@ describe('стан звʼязку у верхній панелі', () => {
     expect(screen.getByText('Немає звʼязку')).toBeInTheDocument();
   });
 
+  it('потік так і не відкрився: після кількох невдалих спроб про це видно', () => {
+    const { rerender } = render(<LiveStatus state={{ ...state('reconnecting'), failures: 2 }} />);
+    act(() => void vi.advanceTimersByTime(RECONNECTING_GRACE_MS * 2));
+    expect(screen.queryByText('Перепідключення…')).not.toBeInTheDocument();
+    rerender(<LiveStatus state={{ ...state('reconnecting'), failures: 3 }} />);
+    act(() => void vi.advanceTimersByTime(RECONNECTING_GRACE_MS + 10));
+    expect(screen.getByText('Перепідключення…')).toBeInTheDocument();
+    // повернення на вкладку починає лік спроб спочатку, але мовчати про те саме вже не будемо
+    rerender(<LiveStatus state={state('reconnecting')} />);
+    expect(screen.getByText('Перепідключення…')).toBeInTheDocument();
+  });
+
+  it('забагато вкладок: каже це словами, а не «Перепідключення…»', () => {
+    const detail = 'Живі оновлення працюють щонайбільше в 10 вкладках одночасно. Закрийте зайві вкладки, і ця підключиться сама.';
+    const { rerender } = render(<LiveStatus state={{ ...state('reconnecting'), tooManyTabs: detail }} />);
+    act(() => void vi.advanceTimersByTime(RECONNECTING_GRACE_MS * 2));
+    expect(screen.queryByText(/Забагато вкладок/)).not.toBeInTheDocument();
+    rerender(<LiveStatus state={{ ...state('reconnecting'), failures: 2, tooManyTabs: detail }} />);
+    act(() => void vi.advanceTimersByTime(RECONNECTING_GRACE_MS + 10));
+    expect(screen.getByText(/Забагато вкладок/)).toHaveTextContent('Забагато вкладок — закрийте зайві');
+    expect(screen.queryByText('Перепідключення…')).not.toBeInTheDocument();
+    act(() => screen.getByRole('button', { name: 'Забагато вкладок. Докладніше' }).click());
+    expect(screen.getByText(detail)).toBeInTheDocument();
+  });
+
   it('довге — тихе слово; щойно звʼязок є — зникає, а новий обрив знову чекає паузу', () => {
     const { rerender } = render(<LiveStatus state={state('open')} />);
     rerender(<LiveStatus state={state('reconnecting')} />);

@@ -14,7 +14,7 @@ import type {
   ImportOptions,
   ImportReportRow,
 } from '@/api/import';
-import type { FieldErrorDto, IsoDate, Uuid } from '@/api/types';
+import type { FieldErrorDto, ImportMapping, IsoDate, Uuid } from '@/api/types';
 import { renderNoteTemplate } from '@/components/calendar/notes';
 import { compareIsoDates, formatNumericDate } from '@/lib/date';
 import { kindRef, legacyKindOf, type PeriodKindFixture } from '../fixtures';
@@ -263,13 +263,30 @@ function reportRow(severity: ImportReportRow['severity'], type: ImportReportRow[
 
 /**
  * Чернетка і звіт графіка за параметрами: невідомий код — помилка, поки вид не додано чи код не пропущено;
- * перевірка core (dryRun) — на кожне перебудування звіту, як у importer.
+ * перевірка core (dryRun) — на кожне перебудування звіту, як у importer. Група, якої немає в каталозі, — помилка, поки
+ * її не зіставлено (`mappings`) чи не пропущено (`skipGroups`); доти core не питають.
  */
-export function academicCalendarDraft(options: ImportOptions | null): { report: ImportReportRow[]; draft: AcademicCalendarDraft } {
+export function academicCalendarDraft(options: ImportOptions | null, mappings: readonly ImportMapping[] = []): { report: ImportReportRow[]; draft: AcademicCalendarDraft } {
   const skip = new Set(options?.skipCodes ?? []);
   const titles = { ...DEFAULT_TITLES, ...options?.titles };
   const roomsByCode = { ...DEFAULT_ROOMS, ...options?.rooms };
   const report: ImportReportRow[] = [];
+  const skippedGroups = new Set(options?.skipGroups ?? []);
+  const fileGroups = [...new Set(RUNS.flatMap((run) => run.groupCodes ?? []))];
+  /** Код групи з файлу → код у каталозі; немає — групу не знайдено. */
+  const matchedGroups = new Map<string, string>();
+  for (const code of fileGroups.filter((item) => !skippedGroups.has(item))) {
+    const targetId = mappings.find((m) => m.type === 'GROUP' && m.raw === code)?.targetId;
+    const group = groups.all().find((g) => (targetId ? g.id === targetId : g.code === code));
+    if (group) matchedGroups.set(code, group.code);
+    if (group && !targetId) continue;
+    report.push(
+      group
+        ? { ...reportRow('OK', 'GROUP', code, SHEET, 'Зіставлено вручну.'), matched: { id: group.id, label: group.code, score: 1 } }
+        : reportRow('ERROR', 'GROUP', code, SHEET, 'Немає в каталозі. Цей імпорт не створює нових груп. Зіставте її з групою каталогу або пропустіть на вкладці «Рішення».'),
+    );
+  }
+  const unknownGroups = fileGroups.some((code) => !skippedGroups.has(code) && !matchedGroups.has(code));
   const codes = new Map<string, AcademicCalendarDraft['codes'][number]>();
   const items: CalendarImportPeriod[] = [];
   for (const run of RUNS) {
@@ -283,7 +300,8 @@ export function academicCalendarDraft(options: ImportOptions | null): { report: 
       effect: kind?.effect ?? null,
       cells: (known?.cells ?? 0) + cells,
     });
-    if (skip.has(run.code)) continue;
+    const runGroups = run.groupCodes?.filter((code) => !skippedGroups.has(code)).map((code) => matchedGroups.get(code) ?? code) ?? null;
+    if (skip.has(run.code) || runGroups?.length === 0) continue;
     if (!kind) {
       report.push(reportRow('ERROR', 'PERIOD_KIND', run.code, run.cells, `Невідомий код «${run.code}» у груп ${(run.groupCodes ?? []).join(', ')}: додайте вид у «Видах періодів» або пропустіть код.`));
       continue;
@@ -301,7 +319,7 @@ export function academicCalendarDraft(options: ImportOptions | null): { report: 
       startsOn: run.startsOn,
       endsOn: run.endsOn,
       scope: run.groupCodes ? 'GROUPS' : 'ALL',
-      groupCodes: run.groupCodes,
+      groupCodes: runGroups,
       courses: null,
       roomName,
       studyMode: null,
@@ -314,8 +332,8 @@ export function academicCalendarDraft(options: ImportOptions | null): { report: 
     { groupCode: '4КІ1', semesterNumber: 2, theoryWeeks: null, exams: null },
   ];
   const request = { academicYear: YEAR, periods: items.map(({ cells: _cells, ...item }) => item), groupSemesters: groupSemesterRows };
-  const check = importCalendarPeriods(request, true);
-  for (const out of check.outOfSemester) {
+  const check = unknownGroups ? null : importCalendarPeriods(request, true);
+  for (const out of check?.outOfSemester ?? []) {
     const who = out.groupCodes.length > 0 ? out.groupCodes.join(', ') : 'усі групи';
     const kept = out.kept.map((p) => `${shortDate(p.startsOn)}–${shortDate(p.endsOn)}`);
     report.push(
@@ -328,7 +346,7 @@ export function academicCalendarDraft(options: ImportOptions | null): { report: 
       ),
     );
   }
-  for (const manual of check.manual.filter((m) => m.differs.length > 0)) {
+  for (const manual of (check?.manual ?? []).filter((m) => m.differs.length > 0)) {
     report.push(reportRow('WARN', 'PERIOD', manual.storedKey, manual.title, `Період змінено вручну, імпорт його не чіпає (різниця: ${manual.differs.join(', ')}).`));
   }
   report.push(
@@ -337,7 +355,9 @@ export function academicCalendarDraft(options: ImportOptions | null): { report: 
       'PERIOD',
       YEAR,
       'календар',
-      `Буде створено ${check.created}, оновлено ${check.updated}, видалено ${check.deleted}, без змін ${check.unchanged}.`,
+      check
+        ? `Буде створено ${check.created}, оновлено ${check.updated}, видалено ${check.deleted}, без змін ${check.unchanged}.`
+        : 'Сервер розкладу перевірить періоди, коли помилки вище буде виправлено.',
     ),
   );
   const draft: AcademicCalendarDraft = {

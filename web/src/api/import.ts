@@ -292,6 +292,18 @@ export interface CoreLoadImportResult {
   ids: Record<string, Uuid>;
 }
 
+/** Відповідь core на `POST /api/admin/import/changes`: розпорядження з паперу, збережене в архіві. */
+export interface CoreOrderImportResult {
+  orderId: Uuid;
+  number: number;
+  date: IsoDate;
+  kind: OrderKind;
+  itemCount: number;
+  /** false — таке розпорядження вже було в архіві: лишилося як є або (`replaced`) його рядки оновлено. */
+  created: boolean;
+  replaced: boolean;
+}
+
 /**
  * `result` застосованого завдання — відповіді core за кроками (importer зберігає кожен завершений крок):
  * TIMETABLE_XLSX — `catalog` + `timetable`, програма й навчальний план — `catalog` + `load`, розпорядження — `changes`,
@@ -301,7 +313,7 @@ export interface ImportApplyResult {
   catalog?: CoreCatalogImportResult | SkippedStep;
   timetable?: CoreTimetableImportResult;
   load?: CoreLoadImportResult | SkippedStep;
-  changes?: Record<string, unknown>;
+  changes?: CoreOrderImportResult;
   /** ACADEMIC_CALENDAR_XLSX: відповідь core на масове оновлення календаря. */
   calendar?: CoreCalendarImportResult;
 }

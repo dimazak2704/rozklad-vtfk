@@ -2,13 +2,14 @@ import { useAiUsage } from '@/api/import';
 import { ErrorState, HoverDetails, Skeleton } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { countLabel } from '@/lib/labels';
+import { usd } from '../admin-daily/format';
 
-const usd = (value: number) => `$${value.toFixed(2)}`;
 const tokens = (value: number) => new Intl.NumberFormat('uk-UA').format(value);
 
 /**
  * Витрати ШІ сьогодні проти денного бюджету (AI_DAILY_BUDGET_USD). Коли бюджет вичерпано, сервер
- * відмовляє в розпізнаванні сканів і фото — тому видно заздалегідь, скільки лишилось.
+ * відмовляє в розпізнаванні сканів і фото — тому видно заздалегідь, скільки лишилось. ШІ вимкнено на сервері
+ * (немає ключа) — замість нулів кажемо, що працює без нього, а що ні.
  */
 export function AiUsageWidget({ className }: { className?: string }) {
   const usage = useAiUsage();
@@ -30,7 +31,19 @@ export function AiUsageWidget({ className }: { className?: string }) {
     );
   }
 
-  const { today, dailyBudgetUsd, model } = usage.data;
+  const { today, dailyBudgetUsd, model, enabled } = usage.data;
+  if (enabled === false) {
+    return (
+      <section aria-labelledby="ai-off-heading" className={cn('flex flex-col gap-1', className)}>
+        <h2 id="ai-off-heading" className="text-heading font-bold text-primary">
+          ШІ вимкнено
+        </h2>
+        <p className="text-caption text-secondary">
+          Розклад, графік, програми й розпорядження у Word читаємо без нього. Фото, скани й навчальні плани зараз не розпізнати.
+        </p>
+      </section>
+    );
+  }
   const share = dailyBudgetUsd > 0 ? today.costUsd / dailyBudgetUsd : 1;
   const left = Math.max(0, dailyBudgetUsd - today.costUsd);
   const tone = share >= 1 ? 'bg-[var(--fill-cancel)]' : share >= 0.8 ? 'bg-[var(--fill-change)]' : 'bg-accent';

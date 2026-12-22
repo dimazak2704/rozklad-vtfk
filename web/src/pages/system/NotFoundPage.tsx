@@ -8,11 +8,18 @@ import { canonicalGroupCode } from '@/lib/search';
 import { safeDecode } from '@/lib/url';
 import { useCommandStore } from '@/stores/commands';
 
-/** Куди веде «‹ …»: на головну свого розділу — панелі диспетчера, кабінету чи публічного розкладу. */
-function homeOf(pathname: string): { to: string; label: string } {
-  if (pathname === '/admin' || pathname.startsWith('/admin/')) return { to: '/admin', label: 'Сьогодні' };
-  if (pathname === '/me' || pathname.startsWith('/me/')) return { to: '/me', label: 'Мій розклад' };
-  return { to: '/', label: 'Розклад' };
+/**
+ * Куди веде «‹ …»: на головну свого розділу — панелі диспетчера, кабінету чи публічного розкладу. У панелі й кабінеті
+ * людина шукала радше сторінку розділу, ніж розклад групи: палітра там показує саме сторінки, тож і кнопка про них.
+ */
+function homeOf(pathname: string): { to: string; label: string; search: string; hint: string } {
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    return { to: '/admin', label: 'Сьогодні', search: 'Знайти сторінку', hint: ' Знайдіть потрібну сторінку пошуком.' };
+  }
+  if (pathname === '/me' || pathname.startsWith('/me/')) {
+    return { to: '/me', label: 'Мій розклад', search: 'Знайти сторінку', hint: ' Знайдіть потрібну сторінку пошуком.' };
+  }
+  return { to: '/', label: 'Розклад', search: 'Знайти розклад', hint: ' Знайдіть потрібний розклад пошуком.' };
 }
 
 /**
@@ -37,7 +44,7 @@ export default function NotFoundPage() {
       </h1>
       <p className="text-body text-secondary">
         Можливо, посилання застаріло або в ньому одруківка.
-        {guessedGroup ? ` Схоже, ви шукали групу ${guessedGroup}.` : ' Знайдіть потрібний розклад пошуком.'}
+        {guessedGroup ? ` Схоже, ви шукали групу ${guessedGroup}.` : home.hint}
       </p>
       <div className="flex flex-wrap gap-2">
         {guessedGroup ? (
@@ -48,9 +55,13 @@ export default function NotFoundPage() {
         <Button
           variant={guessedGroup ? 'secondary' : 'primary'}
           iconStart={<Search aria-hidden="true" className="size-4" />}
-          onClick={() => openSearch(true, guessedGroup ?? '')}
+          onClick={(event) => {
+            // Safari не фокусує кнопку при натисканні: фокус після закриття пошуку має повернутися сюди
+            event.currentTarget.focus({ preventScroll: true });
+            openSearch(true, guessedGroup ?? '');
+          }}
         >
-          Знайти розклад
+          {guessedGroup ? 'Знайти розклад' : home.search}
         </Button>
       </div>
     </section>

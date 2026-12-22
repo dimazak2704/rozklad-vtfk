@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
-import type { IsoDate, RoomRef } from '@/api/types';
-import { startOfWeek } from '@/lib/date';
+import type { IsoDate, LessonView, RoomRef } from '@/api/types';
+import { storedSubgroup } from '@/lib/subgroup';
 
 export type ScheduleEntityKind = 'group' | 'teacher' | 'room';
 
@@ -9,6 +9,8 @@ export type ScheduleEntityKind = 'group' | 'teacher' | 'room';
  * аудиторія, група) ведуть на свої розклади з тим самим поданням і днем; сутність сторінки — простий текст.
  */
 export interface LessonLinks {
+  /** Example lessons in the guide have no real entity destinations. */
+  example?: boolean;
   /** Чий розклад на екрані; null — картка не на сторінці розкладу (головна, адмінка). */
   self: {
     kind: ScheduleEntityKind;
@@ -20,7 +22,7 @@ export interface LessonLinks {
      */
     room?: RoomRef | null;
   } | null;
-  /** Рядок запиту, який переходи зберігають: `?view=week&date=2026-11-16` або ''. */
+  /** Рядок запиту сторінки: `?view=week&date=2026-11-16` або ''. День заняття переходи ставлять самі. */
   search: string;
 }
 
@@ -32,27 +34,31 @@ export function useLessonLinks(): LessonLinks {
   return useContext(LessonLinksContext);
 }
 
-/** Подання й день, які переходи з картки зберігають. День, що збігається з «сьогоднішнім», не пишемо, як і сторінка. */
-export function lessonLinkSearch({ view, date, homeDate }: { view: 'day' | 'week'; date: string; homeDate: string }): string {
-  const params = new URLSearchParams({ view });
-  if (date !== homeDate) params.set('date', date);
+/** Подання й день сторінки, з якої відкрито картку. День пишемо завжди (див. `lessonLinkTarget`). */
+export function lessonLinkSearch({ view, date }: { view: 'day' | 'week'; date: IsoDate }): string {
+  return `?${new URLSearchParams({ view, date }).toString()}`;
+}
+
+/**
+ * Рядок запиту явного переходу до заняття: подання сторінки й день самого заняття. Дату пишемо завжди, навіть
+ * сьогоднішню: сторінка без дати обирає день сама, і після останнього дзвінка це вже наступний навчальний, тож
+ * понеділкова пара ввечері відкрила б вівторок, а пʼятнична — інший тиждень.
+ */
+export function lessonLinkTarget(search: string, date: IsoDate | undefined): string {
+  if (!date) return search;
+  const params = new URLSearchParams(search);
+  params.set('date', date);
   return `?${params.toString()}`;
 }
 
 /**
- * Рядок запиту переходу з картки заняття. Сторінка розкладу (`search` не порожній), що вже показує тиждень цієї пари
- * (у поданні «день» — сам її день), лишає свій рядок: подання й обраний день. Інакше — день самого заняття: картка зі
- * списку змін чи головної без нього відкрила б розклад на поточному тижні, а не на тижні пари. Домашній день
- * (`homeDate`, сьогодні чи найближчий навчальний) не пишемо, як і сторінка.
+ * Те саме для переходу до групи. Сторінка групи памʼятає обрану підгрупу й ховає пари іншої: якщо серед схованих була б
+ * саме ця пара, відкриваємо її підгрупу. В інших випадках вибір людини лишається як є.
  */
-export function lessonLinkTarget(search: string, date: IsoDate | undefined, homeDate: IsoDate): string {
-  if (!date) return search;
+export function lessonGroupTarget(search: string, lesson: Pick<LessonView, 'group' | 'subgroup'>): string {
+  const remembered = storedSubgroup(lesson.group.id);
+  if (lesson.subgroup === 0 || remembered === null || remembered === lesson.subgroup) return search;
   const params = new URLSearchParams(search);
-  const shown = params.get('date') ?? homeDate;
-  const sameView = params.get('view') === 'day' ? shown === date : startOfWeek(shown) === startOfWeek(date);
-  if (search && sameView) return search;
-  if (date === homeDate) params.delete('date');
-  else params.set('date', date);
-  const query = params.toString();
-  return query ? `?${query}` : '';
+  params.set('sub', String(lesson.subgroup));
+  return `?${params.toString()}`;
 }

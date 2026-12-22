@@ -1,10 +1,10 @@
 import { useMemo } from 'react';
 import { useCatalogOptions } from '@/api/catalog';
 import type { LoadItem } from '@/api/load';
-import type { PublicGroupDto, PublicTeacherDto, TeacherAvailabilityDto, Uuid } from '@/api/types';
-import { roomLabel } from '@/lib/schedule';
+import type { IsoDate, PublicGroupDto, PublicTeacherDto, TeacherAvailabilityDto, Uuid } from '@/api/types';
 import { availabilityLabel } from '../model';
 import { useTeacherLabel } from '../useTeacherLabel';
+import { useRoomOptions } from './useRoomOptions';
 
 interface OptionsInput {
   open: boolean;
@@ -13,13 +13,27 @@ interface OptionsInput {
   teachers: readonly PublicTeacherDto[] | undefined;
   load: readonly LoadItem[] | undefined;
   availability: readonly TeacherAvailabilityDto[] | undefined;
+  /** Де й коли потрібна аудиторія: день, пари зміни, аудиторія самої пари й пари, з якою її обʼєднують. */
+  roomAt: { date: IsoDate | null; pairs: readonly number[]; ownRoomId: Uuid | null; heldRoomId: Uuid | null };
+  /** Повертаємо скасовану пару: з якою дисципліною і чия вона за розкладом. */
+  returning?: { disciplineId: Uuid | null; ownTeacherId: Uuid | null };
+}
+
+/**
+ * Хто поверне пару: спершу той, чия вона за розкладом, далі ті, хто веде цю дисципліну, і решта викладачів групи.
+ * Усередині — порядок сервера (вільні першими).
+ */
+function returnRank(item: TeacherAvailabilityDto, disciplineId: Uuid | null, ownTeacherId: Uuid | null): number {
+  if (item.teacher.id === ownTeacherId) return 0;
+  if (item.relation === 'SAME_DISCIPLINE' || item.groupDisciplines?.some((d) => d.id === disciplineId)) return 1;
+  return item.relation === 'GROUP' ? 2 : 3;
 }
 
 /** Списки вибору форми «Нова зміна»: групи, дисципліни (спершу дисципліни групи), викладачі й аудиторії. */
-export function useNewChangeOptions({ open, groupId, groups, teachers, load, availability }: OptionsInput) {
+export function useNewChangeOptions({ open, groupId, groups, teachers, load, availability, roomAt, returning }: OptionsInput) {
   const name = useTeacherLabel();
   const disciplines = useCatalogOptions('disciplines', {}, { enabled: open });
-  const rooms = useCatalogOptions('rooms', {}, { enabled: open });
+  const room = useRoomOptions({ enabled: open, ...roomAt });
 
   const group = useMemo(
     () =>
@@ -52,28 +66,18 @@ export function useNewChangeOptions({ open, groupId, groups, teachers, load, ava
       })),
     [teachers, name],
   );
-  const freeTeacher = useMemo(
-    () =>
-      (availability ?? []).map((item) => ({
-        value: item.teacher.id,
-        label: name(item.teacher),
-        keywords: [item.teacher.shortName],
-        description: availabilityLabel(item),
-        disabled: item.status !== 'FREE',
-      })),
-    [availability, name],
-  );
-  const room = useMemo(
-    () =>
-      (rooms.items ?? [])
-        .filter((r) => r.active)
-        .map((r) => ({
-          value: r.id,
-          label: roomLabel(r.name) ?? r.name,
-          keywords: [r.name],
-        })),
-    [rooms.items],
-  );
-
-  return { group, discipline, teacher, freeTeacher, room, disciplinesLoading: disciplines.isPending, roomsLoading: rooms.isPending };
+  const isReturn = returning !== undefined;
+  const returnDiscipline = returning?.disciplineId ?? null;
+  const ownTeacherId = returning?.ownTeacherId ?? null;
+  const freeTeacher = useMemo(() => {
+    const rank = (item: TeacherAvailabilityDto) => returnRank(item, returnDiscipline, ownTeacherId);
+    return (isReturn ? [...(availability ?? [])].sort((a, b) => rank(a) - rank(b)) : (availability ?? [])).map((item) => ({
+      value: item.teacher.id,
+      label: name(item.teacher),
+      keywords: [item.teacher.shortName],
+      description: isReturn && item.teacher.id === ownTeacherId ? `Веде за розкладом. ${availabilityLabel(item)}` : availabilityLabel(item),
+      disabled: item.status !== 'FREE',
+    }));
+  }, [availability, name, isReturn, returnDiscipline, ownTeacherId]);
+  return { group, discipline, teacher, freeTeacher, room: room.options, disciplinesLoading: disciplines.isPending, roomsLoading: room.loading };
 }

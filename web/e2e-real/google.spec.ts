@@ -70,6 +70,8 @@ test.describe('вхід через Google (mock)', () => {
     // диспетчер відкликає доступ у «Доступах»
     await login(page, 'ADMIN', '/admin/access');
     await page.getByRole('textbox', { name: /Пошук/ }).fill(email);
+    // пошук іде на сервер із затримкою: меню рядка відкриваємо вже у знайденому, бо нова таблиця його закрила б
+    await expect(page.getByText('1 обліковий запис', { exact: true })).toBeVisible();
     const row = page.getByRole('row', { name: new RegExp(email.replace(/\./g, '\\.')) });
     await row.hover();
     await row.getByRole('button', { name: /Дії/ }).click();

@@ -8,6 +8,7 @@ import { defineConfig, devices } from '@playwright/test';
  * SPA береться з dev-сервера Vite на 5180 без мок-API (видавець — http://localhost:8088/auth з .env.development),
  * або з nginx-контейнера, як на сервері: REAL_BASE_URL=http://localhost:8088. API-токени — справжнім входом
  * клієнта rozklad-cli (e2e-real/support/tokens.ts). Тихе оновлення входу: REAL_SILENT_RENEW=1 (auth.spec.ts).
+ * Дати, тиждень і розпорядження тести беруть з API стенду, тож його годинник може бути переведений.
  * Сценарій заміни змінює дані стенду (відсутність, заміна, розпорядження на вільну дату попереду).
  */
 const executablePath = process.env.PW_CHROMIUM_PATH || undefined;

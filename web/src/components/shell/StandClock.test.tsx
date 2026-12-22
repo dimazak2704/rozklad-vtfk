@@ -64,7 +64,7 @@ describe('переведений час стенда', () => {
     expect(document.querySelector('[data-stand-time]')).toBeNull();
   });
 
-  it('у шапці сайту й кабінету повний текст залежить від ширини правої групи, а не вікна; у панелі — від 1280 px', () => {
+  it('у шапці сайту й кабінету повний текст залежить від ширини правої групи, а не вікна; у панелі — від 1536 px', () => {
     const real = Date.now();
     act(() => syncClock({ now: '2026-11-20T08:00:00Z', standTime: true }, real, real));
     renderWithProviders(
@@ -83,8 +83,17 @@ describe('переведений час стенда', () => {
     expect(classes('header', 'compact')).toEqual(expect.arrayContaining(['sm:inline', '@[42rem]/tools:hidden']));
     expect(classes('header', 'full')).toEqual(expect.arrayContaining(['hidden', '@[42rem]/tools:inline']));
     expect(classes('header', 'full')).not.toContain('xl:inline');
-    expect(classes('admin', 'compact')).toContain('xl:hidden');
-    expect(classes('admin', 'full')).toContain('xl:inline');
+    // панель диспетчера: на 1280 px повний текст відбирав місце в робочої дати й парності
+    expect(classes('admin', 'compact')).toContain('2xl:hidden');
+    expect(classes('admin', 'full')).toContain('2xl:inline');
+    expect(classes('admin', 'full')).not.toContain('xl:inline');
+    // правій групі менше 17 rem (кабінет на 1024 px) — лише час, щоб позначка не лягала на розділи
+    expect(classes('header', 'time')).toEqual(expect.arrayContaining(['sm:hidden', '@max-[17rem]/tools:inline']));
+    expect(classes('header', 'compact')).toContain('@max-[17rem]/tools:hidden');
+    expect(classes('admin', 'time')).not.toContain('@max-[17rem]/tools:inline');
+    // панель диспетчера вужче за 1024 px: лише час, щоб робоча дата не лягала на журнал і пошук
+    expect(classes('admin', 'time')).toEqual(expect.arrayContaining(['sm:inline', 'lg:hidden']));
+    expect(classes('admin', 'compact')).toEqual(expect.arrayContaining(['sm:hidden', 'lg:inline']));
     expect(screen.getByTestId('header').querySelector('[data-stand-label="full"]')).toHaveTextContent(
       'Час стенда: пт, 20 листопада, 10:00 (тест)',
     );

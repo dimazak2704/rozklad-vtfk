@@ -26,6 +26,15 @@ describe('AboutPage: Telegram-бот', () => {
   });
 });
 
+describe('AboutPage: часті запитання', () => {
+  it('обране — там, де воно є насправді: у меню «⋯» розкладу, а не за зірочкою', () => {
+    renderWithProviders(<AboutPage />);
+    const answers = screen.getByRole('region', { name: 'Часті запитання' });
+    expect(answers).toHaveTextContent('меню «⋯» і виберіть «Додати в обране»');
+    expect(answers).not.toHaveTextContent('зірочку');
+  });
+});
+
 describe('AboutPage: як читати розклад', () => {
   it('приклад зміни аудиторії називає стан один раз — словом у самій клітинці', () => {
     renderWithProviders(<AboutPage />);
@@ -37,6 +46,21 @@ describe('AboutPage: як читати розклад', () => {
     const visible = { ignore: '.sr-only, script, style' };
     expect(within(cell).getAllByText('Інша аудиторія', visible)).toHaveLength(1);
     expect(within(sample).getAllByText(/Інша аудиторія/, visible)).toHaveLength(2);
+  });
+
+  it('блок пар теж у легенді: на розкладі він має своє слово й тло', () => {
+    renderWithProviders(<AboutPage />);
+    const legend = screen.getByRole('region', { name: 'Як читати розклад' });
+    const sample = within(legend).getAllByRole('listitem').find((item) => item.textContent?.includes('кілька пар поспіль'))!;
+    expect(within(within(sample).getByRole('button')).getByText('Блок пар', { ignore: '.sr-only, script, style' })).toBeInTheDocument();
+  });
+
+  it('час прикладу — за дзвінком його пари, а не другої', () => {
+    renderWithProviders(<AboutPage />);
+    const items = within(screen.getByRole('region', { name: 'Як читати розклад' })).getAllByRole('listitem');
+    const sample = (text: string) => within(items.find((item) => item.textContent?.includes(text))!).getByRole('button');
+    expect(sample('Відпрацювання')).toHaveAccessibleName(/5 пара, 13:30–14:30/);
+    expect(sample('на інший час')).toHaveAccessibleName(/4 пара, 12:10–13:10/);
   });
 
   it('пояснює всі стани, які бачить студент: і перенесену пару, і рядки «Вичитано» та «Обʼєднання підгруп»', () => {

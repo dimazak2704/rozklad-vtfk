@@ -2,7 +2,7 @@ import { ChevronRight } from 'lucide-react';
 import { useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import type { CalendarPeriod, CalendarWeek } from '@/api/calendar';
 import type { IsoDate, Nullable, PeriodEffect } from '@/api/types';
-import { HoverDetails, ParityMark, Tooltip } from '@/components/ui';
+import { Disclosure, HoverDetails, ParityMark, Tooltip } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { addDays, compareIsoDates, formatDateRange, formatDayMonth, parseIsoDate, startOfWeek } from '@/lib/date';
 import { countLabel, MONTHS_NOMINATIVE } from '@/lib/labels';
@@ -82,14 +82,15 @@ export function SemesterGantt({ weeks, periods, today, groupsByCourse, onToggleW
 
   return (
     <div className="flex flex-col gap-3">
-      {/* планшет: графіку треба ~58rem; вужче — прокрутка вбік, а колонка назв рядків лишається на місці */}
+      {/* графіку треба ~55rem — рівно стільки, скільки лишається на 1024 px зі згорнутою бічною панеллю (894 px);
+          вужче — прокрутка вбік, а колонка назв рядків лишається на місці */}
       <div className="overflow-x-auto overscroll-x-contain rounded-panel border border-default bg-surface [--gantt-label:9.5rem]">
-        <div className="relative min-w-[58rem]">
-          <div aria-hidden="true" className="flex h-7 items-end">
-            <div className="sticky left-0 z-20 w-[var(--gantt-label)] shrink-0 self-stretch bg-surface" />
+        <div className="relative min-w-[55rem]">
+          <div aria-hidden="true" className="flex h-8 items-center border-b border-separator bg-sunken">
+            <div className="sticky left-0 z-20 w-[var(--gantt-label)] shrink-0 self-stretch bg-sunken" />
             <div className="flex flex-1">
               {months.map((month) => (
-                <span key={`${month.label}-${month.start}`} className="ps-1.5 text-meta font-semibold text-muted first-letter:uppercase" style={{ width: pct(month.count, weeks.length) }}>
+                <span key={`${month.label}-${month.start}`} className="truncate ps-1.5 text-caption font-semibold text-secondary first-letter:uppercase" style={{ width: pct(month.count, weeks.length) }}>
                   {month.label}
                 </span>
               ))}
@@ -346,6 +347,7 @@ function WeekHeader({
               'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus',
               // змінений вручну тиждень — пунктирний контур (форма «вручну»), а не колір
               week.overridden ? 'border-dashed border-control' : 'border-transparent',
+              current && 'bg-selected hover-fine:bg-selected',
             )}
           >
             <span className="flex items-center gap-1">
@@ -362,45 +364,50 @@ function WeekHeader({
   );
 }
 
-/** Легенда одним рядком: ефекти словами, штрихування, парність, ручна зміна і «сьогодні». */
+/** Leave the codes printed on short bars in view. Explain the chart symbols on demand. */
 function GanttLegend({ today, showToday, codes }: { today: IsoDate; showToday: boolean; codes: ReadonlyArray<{ code: string; name: string }> }) {
   return (
-    <ul aria-label="Позначення графіка" className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-caption text-secondary">
-      {EFFECT_ORDER.map((effect) => (
-        <li key={effect} className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className={cn('h-2.5 w-4 rounded-[3px] border', BAR_TONE[effect])} />
-          {EFFECT_LABEL[effect]}
-        </li>
-      ))}
-      <li className="inline-flex items-center gap-1.5">
-        <span aria-hidden="true" className="hatch h-2.5 w-4 rounded-[3px] border border-cancel [--hatch-color:var(--border-color-cancel)]" />
-        вихідний для всіх
-      </li>
-      <li className="inline-flex items-center gap-1.5">
-        <ParityMark parity="NUMERATOR" className="size-3 text-muted" />
-        чисельник
-      </li>
-      <li className="inline-flex items-center gap-1.5">
-        <ParityMark parity="DENOMINATOR" className="size-3 text-muted" />
-        знаменник (сіре тло)
-      </li>
-      <li className="inline-flex items-center gap-1.5">
-        <span aria-hidden="true" className="h-2.5 w-4 rounded-[3px] border border-dashed border-control" />
-        парність змінено вручну
-      </li>
-      {/* вузька смуга має лише код виду — розшифровка тут, а не лише в картці при наведенні */}
-      {codes.map(({ code, name }) => (
-        <li key={code} data-legend-code={code} className="inline-flex items-center gap-1">
-          <span className="font-[650] text-primary">{code}</span>
-          <span>— {name.charAt(0).toLocaleLowerCase('uk') + name.slice(1)}</span>
-        </li>
-      ))}
-      {showToday ? (
-        <li className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className="h-3 w-[1.5px] bg-[var(--stroke-now)]" />
-          сьогодні, {formatDayMonth(today)}
-        </li>
-      ) : null}
-    </ul>
+    <div className="flex flex-wrap items-start gap-x-6 gap-y-1">
+      <ul aria-label="Позначення графіка" className="flex min-h-9 flex-wrap items-center gap-x-4 gap-y-1.5 text-caption text-secondary empty:hidden pointer-coarse:min-h-11">
+        {codes.map(({ code, name }) => (
+          <li key={code} data-legend-code={code} className="inline-flex items-center gap-1">
+            <span className="font-[650] text-primary">{code}</span>
+            <span>— {name.charAt(0).toLocaleLowerCase('uk') + name.slice(1)}</span>
+          </li>
+        ))}
+      </ul>
+      <Disclosure summary="Кольори й позначки" className="grow basis-60">
+        <ul aria-label="Кольори й позначки" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-caption text-secondary">
+          {EFFECT_ORDER.map((effect) => (
+            <li key={effect} className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className={cn('h-2.5 w-4 rounded-[3px] border', BAR_TONE[effect])} />
+              {EFFECT_LABEL[effect]}
+            </li>
+          ))}
+          <li className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="hatch h-2.5 w-4 rounded-[3px] border border-cancel [--hatch-color:var(--border-color-cancel)]" />
+            вихідний для всіх
+          </li>
+          <li className="inline-flex items-center gap-1.5">
+            <ParityMark parity="NUMERATOR" className="size-3 text-muted" />
+            чисельник
+          </li>
+          <li className="inline-flex items-center gap-1.5">
+            <ParityMark parity="DENOMINATOR" className="size-3 text-muted" />
+            знаменник (сіре тло)
+          </li>
+          <li className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="h-2.5 w-4 rounded-[3px] border border-dashed border-control" />
+            парність змінено вручну
+          </li>
+          {showToday ? (
+            <li className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className="h-3 w-[1.5px] bg-[var(--stroke-now)]" />
+              сьогодні, {formatDayMonth(today)}
+            </li>
+          ) : null}
+        </ul>
+      </Disclosure>
+    </div>
   );
 }

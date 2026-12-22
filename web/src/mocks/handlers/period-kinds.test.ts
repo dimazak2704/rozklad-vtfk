@@ -61,7 +61,7 @@ describe('довідник видів періодів', () => {
     const semester = (await api.get<Array<{ id: string; active: boolean }>>('/admin/semesters')).find((s) => s.active) as { id: string };
     await api.post('/admin/calendar-periods', { semesterId: semester.id, kindId: own.id, title: 'ХХ', startsOn: '2026-12-01', endsOn: '2026-12-02', scope: 'ALL' });
     expect((await failure(api.delete(`/admin/period-kinds/${own.id}`))).message).toBe(
-      'Вид «ХХ» мають 1 період календаря: спершу видаліть їх або змініть їм вид.',
+      'Вид «ХХ» має 1 період календаря: спершу видаліть його або змініть йому вид.',
     );
     const unused = await api.post<PeriodKindDto>('/admin/period-kinds', { code: 'ЙЙ', name: 'Порожній', effect: 'INFO' });
     await api.delete(`/admin/period-kinds/${unused.id}`);

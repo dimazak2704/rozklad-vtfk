@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleExclamationPoint, Eye, EyeOff } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import {
@@ -19,6 +19,21 @@ import { PasswordChecklist } from '@/components/public/invite/PasswordChecklist'
 import { Button, Dialog, DialogClose, DialogContent, ErrorState, Field, IconButton, Input, LoadingRegion, Skeleton, notify } from '@/components/ui';
 
 const FORM_ID = 'own-password-form';
+
+/**
+ * Форма зʼявляється, коли стан пароля вже прочитано, а вікно на той час віддало фокус хрестику: з клавіатурою
+ * людина мусила проходити Tab-ом повз нього. З мишею й клавіатурою фокус переходить у перше поле; на дотику —
+ * ні, щоб не вискакувала екранна клавіатура. Поле, у якому людина вже пише, не чіпаємо.
+ */
+function useFocusFirstField(focus: () => void): void {
+  useEffect(() => {
+    const finePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches;
+    if (!finePointer || document.activeElement instanceof HTMLInputElement) return;
+    focus();
+    // лише при появі форми
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
 
 /** Чому вікно просить підтвердити вхід через Google: щойно повернулися без підтвердження чи воно застаріло. */
 export type ReauthNotice = 'returned' | 'expired' | null;
@@ -106,12 +121,12 @@ export function ChangePasswordDialog({ open, onOpenChange, username, returnedFro
         {info.isPending ? (
           <LoadingRegion label="Завантажуємо">
             <div className="flex flex-col gap-4">
-              <Skeleton className="h-11 w-full" />
-              <Skeleton className="h-11 w-full" />
-              <Skeleton className="h-11 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
             </div>
           </LoadingRegion>
-        ) : info.isError ? (
+        ) : info.isLoadingError ? (
           <ErrorState error={info.error} onRetry={() => void info.refetch()} retrying={info.isFetching} />
         ) : needsGoogle ? (
           <ReauthPanel notice={notice} />
@@ -195,6 +210,7 @@ function PasswordForm({ info, username, change, onDone }: PasswordFormProps) {
   });
   const { errors } = form.formState;
   const newPassword = useWatch({ control: form.control, name: 'newPassword' });
+  useFocusFirstField(() => form.setFocus('currentPassword'));
 
   const submit = form.handleSubmit(async (values) => {
     try {
@@ -278,6 +294,7 @@ function InitialPasswordForm({ info, username, setInitial, onReauthRequired, onD
   });
   const { errors } = form.formState;
   const newPassword = useWatch({ control: form.control, name: 'newPassword' });
+  useFocusFirstField(() => form.setFocus('newPassword'));
 
   const submit = form.handleSubmit(async (values) => {
     try {

@@ -32,7 +32,7 @@ describe('ручна парність тижня', () => {
 
   it('майбутній тиждень: було → стане, увесь тиждень перебудується, як повернути', () => {
     const ask = parityConfirmation(week, '2026-11-10');
-    expect(ask.title).toBe('Зробити 12-й тиждень знаменником?');
+    expect(ask.title).toBe('Зробити 12\u2011й тиждень знаменником?');
     expect(ask.confirmLabel).toBe('Зробити знаменником');
     expect(ask.cancelLabel).toBe('Не змінювати');
     const { change, lines } = parityConfirmationLines(week, '2026-11-10');
@@ -51,7 +51,7 @@ describe('ручна парність тижня', () => {
 
   it('повернення до чергування — своїми словами', () => {
     const back = parityConfirmation({ ...week, parity: 'DENOMINATOR', overridden: true }, '2026-11-18');
-    expect(back.title).toBe('Повернути 12-й тиждень до чергування?');
+    expect(back.title).toBe('Повернути 12\u2011й тиждень до чергування?');
     expect(back.confirmLabel).toBe('Повернути до чергування');
     expect(parityConfirmationLines({ ...week, parity: 'DENOMINATOR', overridden: true }, '2026-11-18').change).toBe(
       'Зараз: знаменник (вручну) → стане: чисельник (за чергуванням)',

@@ -12,9 +12,13 @@ import type {
   PublicMetaDto,
   ScheduleDto,
   SettingsDto,
+  TeacherRef,
 } from '@/api/types';
-import { groupNamed, roomNamed, teacherNamed } from '../fixtures';
-import { applyChanges, orderNumberFor } from './public';
+import { bellSlots, groupNamed, lessonsOn, roomNamed, teacherNamed } from '../fixtures';
+import { resetMockStores } from '../store';
+import { applyChanges } from './admin-daily/change-effects';
+import { world } from './admin-daily/state';
+import { orderNumberFor } from './public';
 
 const get = <T>(path: string, query?: Record<string, string | number>) => api.get<T>(path, query, { auth: false });
 /** Запит персоналу: мок вважає «увійшов» будь-який Bearer (core перевіряє ще й підпис і роль). */
@@ -266,6 +270,20 @@ describe('GET /api/public/ics', () => {
   });
 });
 
+describe('GET /api/public/ics?subgroup=', () => {
+  it('пари всієї групи й лише цієї підгрупи; неправильний номер — 400', async () => {
+    at('2026-11-09T08:00:00Z');
+    const path = `/public/ics/group/${groupNamed('4КІ1').id}.ics`;
+    const calendar = (subgroup?: number) => api.get<string>(path, { subgroup }, { auth: false, responseType: 'text' });
+    const [whole, first] = [await calendar(), await calendar(1)];
+    expect(whole).toContain('2 підгрупа');
+    expect(first).toContain('1 підгрупа');
+    expect(first).not.toContain('2 підгрупа');
+    expect(first.split('BEGIN:VEVENT').length).toBeLessThan(whole.split('BEGIN:VEVENT').length);
+    expect((await failure(calendar(0)))?.status).toBe(400);
+  });
+});
+
 describe('запрошення', () => {
   it('чинне запрошення приймається один раз; логін перевіряється', async () => {
     expect(await get<InviteInfoDto>('/public/invites/demo')).toMatchObject({ valid: true, teacherName: 'Колесник А.' });
@@ -360,4 +378,96 @@ describe('«Вичит.» знімає пізніші пари дисциплі�
     expect(applyChanges('2026-11-16', later, [], [finished({ status: 'CONFIRMED' })]).every((l) => l.kind === 'REGULAR')).toBe(true);
     expect(applyChanges('2027-02-01', later, [], [finished()]).every((l) => l.kind === 'REGULAR')).toBe(true);
   });
+});
+
+describe('зміна на кілька пар — заняття на кожну пару з її дзвінками (як core ChangeEffectPlanner)', () => {
+  // ДЕМО: понеділок 09.11.2026, 4КІ1
+  const DAY = '2026-11-09';
+  const own = lessonsOn(DAY).filter((l) => l.group.code === '4КІ1');
+  const group = (own[0] as LessonView).group;
+  const several = (patch: Partial<ChangeDto>): ChangeDto =>
+    ({
+      id: 'c-range',
+      status: 'APPLIED',
+      date: DAY,
+      pairFrom: 3,
+      pairTo: 4,
+      group,
+      subgroup: 0,
+      original: { discipline: null, teacher: null, room: null },
+      new: { discipline: own[0]?.discipline ?? null, teacher: own[0]?.teacher ?? null, room: null },
+      ...patch,
+    }) as ChangeDto;
+  const bells = new Map(bellSlots(1).map((slot) => [slot.pair, [slot.startsAt, slot.endsAt]]));
+
+  it('додаткові 3–4 пари: два заняття, кожне зі своїм часом і id', () => {
+    const added = applyChanges(DAY, [], [several({ kind: 'ADDITIONAL' })]);
+    expect(added.map((l) => [l.pair, l.kind, l.startsAt, l.endsAt])).toEqual([
+      [3, 'ADDITIONAL', ...(bells.get(3) ?? [])],
+      [4, 'ADDITIONAL', ...(bells.get(4) ?? [])],
+    ]);
+    expect(new Set(added.map((l) => l.id)).size).toBe(2);
+    expect(added.every((l) => l.changeId === 'c-range')).toBe(true);
+  });
+
+  it('блок забирає всі пари групи в діапазоні й ставить свою на кожну; інші групи й пари не чіпає', () => {
+    const lessons = lessonsOn(DAY);
+    const covered = own.map((l) => l.pair);
+    const span = { pairFrom: Math.min(...covered), pairTo: Math.max(...covered) };
+    const day = applyChanges(DAY, [...lessons], [several({ kind: 'BLOCK', ...span })]);
+    const ofGroup = day.filter((l) => l.group.id === group.id);
+    expect(ofGroup.map((l) => [l.pair, l.kind, l.startsAt])).toEqual(
+      Array.from({ length: span.pairTo - span.pairFrom + 1 }, (_, i) => span.pairFrom + i).map((pair) => [pair, 'BLOCK', bells.get(pair)?.[0]]),
+    );
+    expect(day.length - ofGroup.length).toBe(lessons.length - own.length);
+  });
+});
+
+it('обʼєднання підгруп: ознаку `mergedSubgroups` має лише пара, яку воно поставило', async () => {
+  at('2026-11-09T05:40:00Z');
+  resetMockStores();
+  const day = { from: '2026-11-09', to: '2026-11-09' };
+  const lessonsOf = async (groupId: string) => (await get<ScheduleDto>(`/public/schedule/group/${groupId}`, day)).days.flatMap((d) => d.lessons);
+  for (const group of await get<PublicGroupDto[]>('/public/groups')) {
+    const lessons = (await lessonsOf(group.id)).filter((l) => l.kind === 'REGULAR' && l.pair >= 3);
+    const first = lessons.find((l) => l.subgroup === 1 && lessons.some((other) => other.pair === l.pair && other.subgroup === 2));
+    const second = lessons.find((l) => l.pair === first?.pair && l.subgroup === 2);
+    if (!first || !second) continue;
+    const created = await api.post<ChangeDto>('/admin/changes', {
+      kind: 'MERGE_SUBGROUPS',
+      date: day.from,
+      pairFrom: first.pair,
+      groupId: group.id,
+      originalLessonId: first.id,
+      swapLessonId: second.id,
+      reasonCode: 'MUTUAL',
+    });
+    const stored = world().changes.get(created.id);
+    if (!stored) throw new Error('Мок не зберіг зміну');
+    world().changes.set(created.id, { ...stored, status: 'APPLIED' });
+    const after = await lessonsOf(group.id);
+    expect(after.filter((l) => l.mergedSubgroups)).toEqual([expect.objectContaining({ pair: first.pair, subgroup: 0, kind: 'SUBSTITUTED', changeId: created.id })]);
+    expect(after.filter((l) => l.changeId !== created.id).every((l) => !('mergedSubgroups' in l))).toBe(true);
+
+    // спільну пару віддали іншому викладачу: вона й далі для обох підгруп
+    const other = (await get<TeacherRef[]>('/public/teachers')).find((t) => t.id !== first.teacher?.id && t.id !== second.teacher?.id)!;
+    const handedOver = {
+      ...created,
+      id: 'handed-over',
+      kind: 'REPLACE_TEACHER' as const,
+      status: 'APPLIED' as const,
+      subgroup: 0,
+      originalLessonId: after.find((l) => l.mergedSubgroups)!.id,
+      swapLessonId: null,
+      original: { discipline: first.discipline, teacher: first.teacher, room: first.room },
+      new: { discipline: null, teacher: other, room: null },
+    };
+    world().changes.set(handedOver.id, handedOver);
+    expect((await lessonsOf(group.id)).filter((l) => l.mergedSubgroups)).toEqual([
+      expect.objectContaining({ pair: first.pair, subgroup: 0, teacher: expect.objectContaining({ id: other.id }), changeId: handedOver.id }),
+    ]);
+    resetMockStores();
+    return;
+  }
+  throw new Error('У демо-даних має бути пара, яку ведуть дві підгрупи');
 });

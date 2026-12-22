@@ -1,5 +1,5 @@
 /** Генератор: параметри форми, перетворення в запит, тривалості й причина зупинки, «Було / Стало», параметри задачі. */
-import { DEFAULT_WEIGHTS, jobHardScore, normalizeWeights, parseScore, solvedWithConflicts } from '@/api/generation';
+import { DEFAULT_WEIGHTS, isJobActive, jobHardScore, normalizeWeights, parseScore, solvedWithConflicts } from '@/api/generation';
 import type {
   ConstraintAnalysisDto,
   GenerationJobDto,
@@ -12,6 +12,7 @@ import type {
   Uuid,
 } from '@/api/types';
 import { countLabel, plural } from '@/lib/labels';
+import { stoppedManually } from './completion';
 import { withFixedRules } from './priorities';
 
 export type ScopeMode = 'all' | 'courses' | 'groups';
@@ -101,6 +102,12 @@ export const AUTO_STOP_SENTENCE =
   'Генерація зупиниться сама, коли розклад перестане покращуватися. Можна зупинити раніше — збережеться найкращий варіант.';
 
 /**
+ * Чернетку запуску видалили: готова задача завжди має версію-результат, а база обнуляє посилання разом із видаленою
+ * версією. Тоді не обіцяємо «збережено», а кажемо, куди вона поділася.
+ */
+export const resultDeleted = (job: Pick<GenerationJobDto, 'status' | 'resultVersionId'>): boolean => job.status === 'SOLVED' && !job.resultVersionId;
+
+/**
  * Чому задача зупинилась — одним реченням для панелі. Старі задачі причини не мають: для них лише ліміт, з яким
  * їх запускали. null — задача ще йде або закінчилась без розкладу (тоді пояснює статус).
  */
@@ -111,7 +118,7 @@ export function stopReasonSentence(job: GenerationJobDto): string | null {
     case 'NO_IMPROVEMENT':
       return limit ? `Зупинилась раніше ліміту ${limit}: розклад перестав покращуватися.` : 'Зупинилась сама: розклад перестав покращуватися.';
     case 'STOPPED':
-      return 'Зупинено вручну — збережено найкращий варіант на той момент.';
+      return resultDeleted(job) ? 'Зупинено вручну.' : 'Зупинено вручну — збережено найкращий варіант на той момент.';
     case 'SAFETY_CAP':
       return 'Зупинилась на найдовшому часі, який дозволяє сервер; розклад ще міг покращитися.';
     case 'TIME_LIMIT':
@@ -149,6 +156,8 @@ const isActiveStatus = (status: GenerationJobDto['status']) => status === 'QUEUE
 export interface ComparisonRow {
   key: string;
   label: string;
+  /** Тихий підпис під назвою: що саме рахує рядок. */
+  note?: string;
   /** null — «Було» невідоме (сервер не порахував метрики бази): показуємо лише «Стало». */
   before: number | null;
   after: number;
@@ -281,6 +290,10 @@ export function hardBefore(job: Pick<GenerationJobDto, 'baseHardScore'>): number
   return hard === null ? null : Math.abs(hard);
 }
 
+/** Що рахує кожен з двох рядків: без цього «8 → 0» поруч із «0 → 0» читається як суперечність. */
+const HARD_NOTE = 'за правилами генератора';
+const CONFLICTS_NOTE = 'не дають опублікувати';
+
 /**
  * Рядки «Було / Стало»: жорсткі порушення, конфлікти редактора і метрики версії. Якщо «Було» невідоме, його
  * не показуємо зовсім, щоб «0 → 18» не виглядало погіршенням.
@@ -295,9 +308,9 @@ export function comparisonRows(job: GenerationJobDto, base?: BaseVersionInfo | n
   const before = metricsBefore(job, base);
   const rows: ComparisonRow[] = [];
   const hard = hardAfter(job);
-  if (hard !== null) rows.push({ key: 'hard', label: 'Жорсткі порушення', before: hardBefore(job), after: hard });
+  if (hard !== null) rows.push({ key: 'hard', label: 'Жорсткі порушення', note: HARD_NOTE, before: hardBefore(job), after: hard });
   const conflicts = numberOrNull(after.hardConflicts);
-  if (conflicts !== null) rows.push({ key: 'conflicts', label: 'Конфлікти в редакторі', before: conflictsBefore(job, base), after: conflicts });
+  if (conflicts !== null) rows.push({ key: 'conflicts', label: 'Конфлікти в редакторі', note: CONFLICTS_NOTE, before: conflictsBefore(job, base), after: conflicts });
   for (const { key, label } of METRIC_ROWS) {
     const value = numberOrNull(after[key]);
     if (value === null) continue;
@@ -305,6 +318,29 @@ export function comparisonRows(job: GenerationJobDto, base?: BaseVersionInfo | n
     rows.push({ key, label, before: before ? numberOrNull(before[key]) : null, after: value, ignored: weight !== undefined && ignored.has(weight) });
   }
   return rows;
+}
+
+export interface ScorePoint {
+  t: number;
+  hard: number;
+  soft: number;
+}
+
+/**
+ * Точки графіка «Хід розвʼязання»: штрафи додатними числами. Остання оцінка тримається до `endSeconds`. У завершеної
+ * задачі це підсумок (`bestScore`): він новіший за останню записану точку, і графік закінчується тим самим числом,
+ * що й речення над ним.
+ */
+export function scorePoints(job: GenerationJobDto, endSeconds?: number): ScorePoint[] {
+  // оцінки Timefold недодатні; модуль дає штраф без «-0»
+  const points = job.progress.map((p) => ({ t: p.t, hard: Math.abs(p.hard), soft: Math.abs(p.soft) }));
+  const tail = points.at(-1);
+  if (!tail) return points;
+  const score = isJobActive(job.status) ? null : parseScore(job.bestScore);
+  const last = score ? { hard: hardAfter(job) ?? tail.hard, soft: Math.abs(score.soft) } : { hard: tail.hard, soft: tail.soft };
+  const end = endSeconds && endSeconds > tail.t + 0.5 ? endSeconds : tail.t;
+  if (end > tail.t || last.hard !== tail.hard || last.soft !== tail.soft) points.push({ t: end, ...last });
+  return points;
 }
 
 // ───────────────────────── Аналіз обмежень (genfix B7) ─────────────────────────
@@ -521,11 +557,6 @@ const STATUS_TITLE: Record<GenerationJobDto['status'], string> = {
   CANCELLED: 'Скасовано',
 };
 
-/** Диспетчер зупинив задачу, і найкращий варіант на той момент став чернеткою (core: SOLVED + `STOPPED`). */
-export function stoppedManually(job: Pick<GenerationJobDto, 'status' | 'stopReason'>): boolean {
-  return job.status === 'SOLVED' && job.stopReason === 'STOPPED';
-}
-
 /**
  * Стан задачі словом; SOLVED з hard < 0 — «Готово з конфліктами» (genfix B6), а не зелене «Готово». Зупинена
  * вручну — «Зупинено» (чернетку збережено), а не «Готово», яке означає, що генерація дійшла до кінця сама.
@@ -534,55 +565,6 @@ export function jobStatusTitle(job: GenerationJobDto): string {
   const conflicts = solvedWithConflicts(job);
   if (stoppedManually(job)) return conflicts ? 'Зупинено з конфліктами' : 'Зупинено';
   return conflicts ? 'Готово з конфліктами' : STATUS_TITLE[job.status];
-}
-
-/**
- * Один id сповіщень задачі: «запущено» → «зупиняємо» → «зупинено / завершено» замінюють одне одне,
- * а не складаються стосом над результатом.
- */
-export function generationToastId(jobId: Uuid): string {
-  return `generation-job-${jobId}`;
-}
-
-export interface CompletionNotice {
-  level: 'success' | 'warning';
-  title: string;
-  description: string;
-  /** `generationToastId` задачі: заміняє її «запущено» чи «зупиняємо». */
-  id: string;
-}
-
-/**
- * Сповіщення про завершену задачу (SSE `generation.completed`). Готово без конфліктів — успіх; готово з
- * жорсткими конфліктами — попередження з їх кількістю, а не зелена галочка поруч із «Готово з конфліктами»
- * (genfix B6). Інші стани сповіщення не мають: скасування й помилку видно на панелі задачі.
- */
-export function completionNotice(job: GenerationJobDto): CompletionNotice | null {
-  if (job.status !== 'SOLVED') return null;
-  const id = generationToastId(job.id);
-  if (solvedWithConflicts(job)) {
-    const hard = Math.abs(jobHardScore(job) ?? 0);
-    return {
-      id,
-      level: 'warning',
-      title: stoppedManually(job) ? 'Генерацію зупинено з конфліктами' : 'Генерацію завершено з конфліктами',
-      description: `Чернетку збережено, але в ній ${countLabel(hard, ['жорсткий конфлікт', 'жорсткі конфлікти', 'жорстких конфліктів'])}: виправте їх перед публікацією.`,
-    };
-  }
-  if (job.stopReason === 'STOPPED') {
-    return {
-      id,
-      level: 'success',
-      title: 'Генерацію зупинено',
-      description: 'Найкращий варіант на момент зупинки збережено як нову чернетку — відкрийте й перегляньте її.',
-    };
-  }
-  return {
-    id,
-    level: 'success',
-    title: 'Генерацію завершено',
-    description: 'Результат збережено як нову чернетку — відкрийте й перегляньте її.',
-  };
 }
 
 /** Рівні поділки осі часу без повторів після округлення: 0, 5, 10, 15 с. */

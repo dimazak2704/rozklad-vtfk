@@ -41,8 +41,8 @@ export const BOT_USERNAME = 'scheduler_vtfk_bot';
 const BOT_LINK = `https://t.me/${BOT_USERNAME}`;
 
 const BINDING_TYPES: readonly BindingType[] = ['GROUP_CHAT', 'TEACHER', 'ADMIN_CHAT', 'SUBSCRIBER'];
-/** Код діє добу для будь-якого чату (notification: `bot.code-ttl` = 24 год). */
-const CODE_TTL_MS = 24 * 60 * 60_000;
+/** Як у notification: код чату групи й підписника діє добу (`bot.code-ttl`), викладача й службового чату — 15 хв (`bot.personal-code-ttl`). */
+const codeTtlMs = (type: BindingType) => (type === 'TEACHER' || type === 'ADMIN_CHAT' ? 15 : 24 * 60) * 60_000;
 /** Найбільша сторінка журналу доставок у notification. */
 const DELIVERIES_MAX_PAGE = 200;
 
@@ -102,6 +102,12 @@ function teacherBindings(): ChatBindingDto[] {
   );
 }
 
+/** Відвʼязує особистий чат викладача: сам викладач у кабінеті або відкликаний доступ (`teacher.access-revoked`). */
+export function unlinkMockTeacher(teacherId: Uuid): void {
+  const binding = bindings.all().find((b) => b.type === 'TEACHER' && b.teacherId === teacherId);
+  if (binding) bindings.remove(binding.id);
+}
+
 /** Чи підключив викладач бота (є привʼязка особистого чату). */
 export function isTeacherBound(teacherId: Uuid): boolean {
   return bindings.all().some((b) => b.type === 'TEACHER' && b.teacherId === teacherId);
@@ -136,7 +142,7 @@ const seedBindings = (): ChatBindingDto[] => [
 
 const bindings = createMockCollection<ChatBindingDto>('Привʼязку', seedBindings);
 
-// ДЕМО: журнал розсилки розпорядження №35 (19.10.2026) у чати груп, що мали зміни
+// ДЕМО: журнал розсилки: розпорядження №35 (19.10.2026) у чати груп, що мали зміни, і повідомлення викладачу про заміни
 const seedDeliveries = (): DeliveryDto[] => {
   const orderId = mockId('order', 'published-35');
   const sent = (code: string, minute: number): DeliveryDto => ({
@@ -153,8 +159,35 @@ const seedDeliveries = (): DeliveryDto[] => {
     createdAt: at(`2026-10-16T12:40:00Z`),
     sentAt: at(`2026-10-16T12:4${minute}:00Z`),
     nextAttemptAt: null,
+    lesson: null,
+  });
+  // запити й новини про заміни: рядки одного викладача розрізняє лише пара (`lesson`)
+  const substitution = (
+    key: string,
+    teacher: string,
+    purpose: DeliveryPurpose,
+    sentAt: string,
+    lesson: NonNullable<DeliveryDto['lesson']>,
+  ): DeliveryDto => ({
+    id: mockId('delivery', `substitution:${key}`),
+    orderId: null,
+    chatId: maskedChatId('TEACHER', teacher),
+    chatTitle: teacherNamed(teacher).shortName,
+    bindingType: 'TEACHER',
+    purpose,
+    kind: 'TEXT',
+    status: 'SENT',
+    attempts: 1,
+    error: null,
+    createdAt: at(sentAt),
+    sentAt: at(sentAt),
+    nextAttemptAt: null,
+    lesson,
   });
   return [
+    substitution('1', 'Кренцін', 'SUBSTITUTION_REQUEST', '2026-10-15T08:10:00Z', { date: '2026-10-19', pair: 2, pairTo: null, groupCode: '4КІ2' }),
+    substitution('2', 'Кренцін', 'SUBSTITUTION_STATUS', '2026-10-15T08:25:00Z', { date: '2026-10-19', pair: 2, pairTo: null, groupCode: '4КІ2' }),
+    substitution('3', 'Кренцін', 'SUBSTITUTION_STATUS', '2026-10-15T09:05:00Z', { date: '2026-10-20', pair: 2, pairTo: 3, groupCode: '4КІ1' }),
     sent('1КІ2', 0),
     sent('1М', 0),
     sent('1ТК1', 1),
@@ -175,6 +208,7 @@ const seedDeliveries = (): DeliveryDto[] => {
       createdAt: at('2026-10-16T12:40:00Z'),
       sentAt: null,
       nextAttemptAt: null,
+      lesson: null,
     },
     {
       id: mockId('delivery', '35:admin'),
@@ -190,6 +224,7 @@ const seedDeliveries = (): DeliveryDto[] => {
       createdAt: at('2026-10-16T12:40:00Z'),
       sentAt: at('2026-10-16T12:40:00Z'),
       nextAttemptAt: null,
+      lesson: null,
     },
   ];
 };
@@ -218,6 +253,8 @@ export function recordDelivery(input: {
   bindingType: BindingType;
   purpose: DeliveryPurpose;
   orderId?: Uuid | null;
+  /** Пара, про яку повідомлення: запити й новини про заміну. */
+  lesson?: DeliveryDto['lesson'];
   bound: boolean;
 }): DeliveryDto {
   const now = new Date().toISOString();
@@ -235,6 +272,7 @@ export function recordDelivery(input: {
     createdAt: now,
     sentAt: null,
     nextAttemptAt: input.bound ? now : null,
+    lesson: input.lesson ?? null,
   });
   if (input.bound) {
     if (IN_TESTS) deliver(record.id);
@@ -269,7 +307,7 @@ export function recordOrderDeliveries(orderId: Uuid, groupIds: readonly Uuid[]):
 }
 
 /** Запит на підтвердження заміни в особистий чат викладача. */
-export function recordConfirmationRequest(changeId: Uuid, teacherId: Uuid): void {
+export function recordConfirmationRequest(changeId: Uuid, teacherId: Uuid, lesson: DeliveryDto['lesson']): void {
   if (!mockTelegramEnabled()) return;
   const teacher = findTeacher(teacherId);
   if (!teacher) return;
@@ -279,6 +317,7 @@ export function recordConfirmationRequest(changeId: Uuid, teacherId: Uuid): void
     chatTitle: binding?.title ?? teacher.shortName,
     bindingType: 'TEACHER',
     purpose: 'SUBSTITUTION_REQUEST',
+    lesson,
     bound: binding !== undefined,
   });
 }
@@ -340,9 +379,7 @@ export const handlers = [
   // як MyTelegramBinding.unlink: лише привʼязка TEACHER самого користувача; 204 і тоді, коли її немає.
   // Стоїть перед /notify/bindings/:id, щоб «me» не сприйняло як id
   http.delete(apiPath('/notify/bindings/me'), () => {
-    const teacher = teacherNamed('Кренцін');
-    const mine = bindings.all().find((b) => b.type === 'TEACHER' && b.teacherId === teacher.id);
-    if (mine) bindings.remove(mine.id);
+    unlinkMockTeacher(teacherNamed('Кренцін').id);
     return new HttpResponse(null, { status: 204 });
   }),
 
@@ -405,7 +442,7 @@ export const handlers = [
     const result: BindingCodeDto = {
       code: displayCode(code),
       deepLink: `${BOT_LINK}?start=${code}`,
-      expiresAt: new Date(Date.now() + CODE_TTL_MS).toISOString(),
+      expiresAt: new Date(Date.now() + codeTtlMs(body.type)).toISOString(),
       type: body.type,
       label,
       // чат групи: бот додається в групу й одразу отримує код (?startgroup) або /bind у самій групі

@@ -30,7 +30,7 @@ type Dropdown = ComponentType<MoreMenuProps & { defaultOpen?: boolean }>;
 const loadDropdown = () => import('./MoreMenuDropdown');
 
 const PLAIN_ITEM =
-  'flex min-h-11 w-full items-center gap-2.5 rounded-control px-2.5 text-start text-ui text-primary hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus disabled:text-disabled';
+  'flex min-h-11 w-full items-center gap-2.5 rounded-control px-2.5 text-start text-ui text-primary hover:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-focus disabled:text-disabled';
 
 /** Меню не завантажилось: ті самі пункти простим списком під кнопкою. */
 function PlainItems({ items, align, onDone }: { items: readonly MoreMenuItem[]; align: 'start' | 'end'; onDone: () => void }) {

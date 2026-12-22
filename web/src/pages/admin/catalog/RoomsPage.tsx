@@ -26,6 +26,7 @@ import {
   PageHeader,
   Panel,
   RowActions,
+  RowOpen,
   Tooltip,
   Select,
   notify,
@@ -98,7 +99,8 @@ export default function RoomsPage() {
         width: '9rem',
         cell: (room) => (
           <span className="flex items-baseline gap-2">
-            <span className="figures font-semibold">{room.name}</span>
+            {/* номер — основна дія рядка: Tab доходить до нього, Enter відкриває картку (клік по рядку — теж) */}
+            <RowOpen className="figures font-semibold">{room.name}</RowOpen>
             {room.active ? null : <span className="text-caption text-muted">неактивна</span>}
           </span>
         ),
@@ -236,7 +238,7 @@ export default function RoomsPage() {
             ]}
           />
         )}
-        pagination={data ? { page: data.page, size: data.size, total: data.total, onPageChange: table.setPage, noun: 'аудиторій' } : undefined}
+        pagination={data && data.total > 0 ? { page: data.page, size: data.size, total: data.total, onPageChange: table.setPage, noun: 'аудиторій' } : undefined}
         empty={
           table.filtered ? (
             <EmptyState

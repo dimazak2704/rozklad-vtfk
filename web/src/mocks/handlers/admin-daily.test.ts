@@ -70,18 +70,31 @@ describe('демо-ранок', () => {
   it('панель рахує відсутніх, пари без рішення, очікування й відмови', async () => {
     const dashboard = await api.get<DashboardDto>('/admin/dashboard', { date: DAY });
     expect(dashboard).toMatchObject({ date: DAY, parity: 'NUMERATOR', absences: 3, uncoveredLessons: 4, undecidedLessons: 3, pending: 2, confirmed: 2, declined: 1 });
-    expect(dashboard.orderDraft?.itemCount).toBe(2);
     // рівно ті види й у тому порядку, що й у core: відмови, без рішення, прострочені, неопубліковані
     expect(dashboard.alerts.map((a) => a.kind)).toEqual(['DECLINED', 'UNCOVERED_LESSONS', 'PENDING_OVERDUE', 'ORDER_NOT_PUBLISHED']);
     expect(dashboard.alerts.map((a) => a.severity)).toEqual(['ERROR', 'WARN', 'WARN', 'INFO']);
-    expect(dashboard.alerts[1]).toMatchObject({ message: '4 пари без рішення через відсутність викладачів', link: `/admin/changes?date=${DAY}` });
+    expect(dashboard.alerts[1]).toMatchObject({ message: '4 пари без викладача через відсутність', link: `/admin/changes?date=${DAY}` });
     expect(dashboard.aiSpendToday).toBeNull();
+  });
+
+  it('як у core: чернетку панель бачить лише після «Розпорядження» на цю дату, і сама її не оновлює', async () => {
+    const draftOnPanel = async () => (await api.get<DashboardDto>('/admin/dashboard', { date: DAY })).orderDraft;
+    expect(await draftOnPanel()).toBeNull();
+    const draft = await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
+    expect(await draftOnPanel()).toEqual({ id: draft.id, itemCount: 2 });
+
+    const [change] = await api.get<ChangeDto[]>('/admin/changes', { date: DAY, status: 'CONFIRMED' });
+    await api.delete(`/admin/changes/${change?.id ?? ''}`);
+    expect((await api.get<DashboardDto>('/admin/dashboard', { date: DAY })).confirmed).toBe(1);
+    expect(await draftOnPanel()).toEqual({ id: draft.id, itemCount: 2 });
+    await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
+    expect(await draftOnPanel()).toEqual({ id: draft.id, itemCount: 1 });
   });
 
   it('відсутність на кілька днів повертає зачеплені пари з датами й рішеннями', async () => {
     const absences = await api.get<AbsenceDto[]>('/admin/absences', { from: DAY, to: DAY });
     const sick = absences.find((a) => a.teacher.shortName === 'Крисак Л.В.');
-    expect(sick).toMatchObject({ dateFrom: DAY, dateTo: '2026-11-11', pairs: null, source: 'BOT' });
+    expect(sick).toMatchObject({ dateFrom: DAY, dateTo: '2026-11-11', pairs: null, source: 'ADMIN' });
     const affected = await api.get<AffectedLesson[]>(`/admin/absences/${sick?.id ?? ''}/affected`);
     expect(new Set(affected.map((a) => a.date))).toEqual(new Set(['2026-11-09', '2026-11-10', '2026-11-11']));
     const monday = affected.filter((a) => a.date === DAY).map((a) => [a.lesson.group.code, a.decision?.status ?? null]);
@@ -120,7 +133,7 @@ describe('відсутності', () => {
   it('не дозволяє другу відсутність того самого викладача на ті самі дати', async () => {
     const error = await failure(absenceFor('Крисак Л.В.'));
     expect(error.status).toBe(409);
-    expect(error.message).toContain('Крисак Л.В.');
+    expect(error.message).toBe('Відсутність перетинається з уже зареєстрованою (09.11.2026–11.11.2026).');
   });
 
   it('скасування відсутності скасовує й невнесені рішення за нею', async () => {

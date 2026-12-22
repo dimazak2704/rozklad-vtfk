@@ -21,6 +21,11 @@ const KEY_LABELS: Record<string, string> = {
   f2: 'F2',
 };
 
+/** Скорочення всередині речення: «Ctrl+Z», на Mac — «⌘Z». */
+export function modCombo(key: string, mac: boolean = IS_MAC): string {
+  return mac ? `⌘${key}` : `Ctrl+${key}`;
+}
+
 /** Людська назва клавіші: `mod` → Ctrl/⌘, `arrowleft` → ←. */
 export function keyLabel(key: string): string {
   const lower = key.toLowerCase();

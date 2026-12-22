@@ -44,6 +44,79 @@ export function toastClearanceRef(element: HTMLElement | null): (() => void) | u
 }
 
 /*
+ * Діалоги й шторки: їхні кнопки теж унизу, а сповіщення стоїть над затемненням. Тут потрібна не висота панелі, а
+ * відстань від низу вікна, бо діалог стоїть по центру. `--toast-modal-clearance` тримає її, поки діалог відкрито.
+ */
+
+export const TOAST_MODAL_VAR = '--toast-modal-clearance';
+
+/** Місце під сповіщення з кількома рядками опису разом із відступами: стільки вільного поруч із вікном — і воно не заважає. */
+const TOAST_ROOM = 160;
+/** Ширина сповіщення з відступом від правого краю на широкому екрані (`--width` у Toaster, 26rem + 16px). */
+const TOAST_SPAN = 432;
+
+interface Box {
+  top: number;
+  bottom: number;
+  right: number;
+}
+
+/** Місце елемента у вікні без перетворень: поки діалог виїжджає, getBoundingClientRect ще показує його за краєм. */
+function layoutBox(element: HTMLElement): Box {
+  let top = 0;
+  let left = 0;
+  for (let node: HTMLElement | null = element; node; node = node.offsetParent as HTMLElement | null) {
+    top += node.offsetTop;
+    left += node.offsetLeft;
+  }
+  return { top, bottom: top + element.offsetHeight, right: left + element.offsetWidth };
+}
+
+/**
+ * На скільки підняти сповіщення від низу вікна, щоб воно не накрило кнопок діалогу (`footer`), px; 0 — не заважає.
+ * Невисоку шторку сповіщення обходить зверху цілком, над високою стає над самим рядом кнопок.
+ */
+export function modalClearance(dialog: Box, footer: Box, viewport: { width: number; height: number }): number {
+  if (dialog.right <= viewport.width - TOAST_SPAN || viewport.height - dialog.bottom >= TOAST_ROOM) return 0;
+  return Math.max(0, viewport.height - (dialog.top >= TOAST_ROOM ? dialog.top : footer.top));
+}
+
+/** Ряди кнопок відкритих вікон; зважаємо на верхнє — підтвердження буває відкрите поверх форми. */
+const footers: HTMLElement[] = [];
+let modalObserver: ResizeObserver | null = null;
+
+function updateModal(): void {
+  const footer = footers.at(-1);
+  const dialog = footer?.parentElement;
+  const clearance =
+    footer && dialog ? modalClearance(layoutBox(dialog), layoutBox(footer), { width: window.innerWidth, height: window.innerHeight }) : 0;
+  const root = document.documentElement.style;
+  if (clearance > 0) root.setProperty(TOAST_MODAL_VAR, `${Math.ceil(clearance)}px`);
+  else root.removeProperty(TOAST_MODAL_VAR);
+}
+
+/** Callback-ref для ряду кнопок діалогу чи шторки (прямий нащадок вікна): доки вони на екрані, сповіщення їх не накриває. */
+export function toastModalRef(footer: HTMLElement | null): (() => void) | undefined {
+  const dialog = footer?.parentElement;
+  if (!footer || !dialog) return undefined;
+  // вікно росте разом із вмістом, і ряд кнопок зсувається, хоч його власна висота та сама: стежимо за обома
+  const observed = [footer, dialog];
+  if (typeof ResizeObserver !== 'undefined') {
+    modalObserver ??= new ResizeObserver(updateModal);
+    for (const element of observed) modalObserver.observe(element);
+  }
+  if (footers.length === 0) window.addEventListener('resize', updateModal);
+  footers.push(footer);
+  updateModal();
+  return () => {
+    footers.splice(footers.indexOf(footer), 1);
+    for (const element of observed) modalObserver?.unobserve(element);
+    if (footers.length === 0) window.removeEventListener('resize', updateModal);
+    updateModal();
+  };
+}
+
+/*
  * Зворотний бік тієї самої задачі: сповіщення не мають накривати і кінець сторінки. На генераторі після
  * «Зупинити» картка внизу праворуч лягала на блок «Що лишилось», і прокрутити його вище було нікуди.
  *

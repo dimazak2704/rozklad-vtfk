@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ElementType,
+  type FocusEvent,
   type ReactElement,
   type ReactNode,
   type Ref,
@@ -66,15 +67,27 @@ function DeferredTooltips({ children }: { children: ReactNode }) {
   return <TooltipsReady value={ready}>{children}</TooltipsReady>;
 }
 
+interface DeferredTriggerProps {
+  ref?: Ref<HTMLElement>;
+  children: ReactElement;
+  onFocus?: (event: FocusEvent<HTMLElement>) => void;
+}
+
 /**
  * Проміжна ланка між тригером Radix і елементом. Radix передає сюди ref (через нього тригер і якір
  * записують вузол у свій стан) та обробники; до першого кадру (див. {@link DeferredTooltips}) елемент
  * отримує лише власні props і ref. В обох випадках тут той самий Slot, тож вузол лишається тим самим.
+ *
+ * Від фокуса підказка відкривається лише тоді, коли його видно, тобто для клавіатури. Після меню чи діалогу фокус
+ * повертається на кнопку сам, і без цієї умови підказка лишалася б висіти над сторінкою після дотику чи кліку.
  */
-function DeferredTrigger({ ref, children, ...triggerProps }: { ref?: Ref<HTMLElement>; children: ReactElement }) {
+function DeferredTrigger({ ref, children, onFocus, ...triggerProps }: DeferredTriggerProps) {
   const ready = useContext(TooltipsReady);
+  const openForKeyboard = (event: FocusEvent<HTMLElement>) => {
+    if (event.currentTarget.matches(':focus-visible')) onFocus?.(event);
+  };
   return ready ? (
-    <Slot.Root ref={ref} {...triggerProps}>
+    <Slot.Root ref={ref} {...triggerProps} onFocus={openForKeyboard}>
       {children}
     </Slot.Root>
   ) : (

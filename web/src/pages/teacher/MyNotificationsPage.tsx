@@ -26,7 +26,7 @@ export default function MyNotificationsPage() {
           <aside aria-label="Telegram" className="lg:order-last">
             {me.isPending ? (
               <Skeleton className="h-24 w-full rounded-panel" />
-            ) : me.isError ? (
+            ) : me.isLoadingError ? (
               <ErrorState error={me.error} onRetry={() => void me.refetch()} size="sm" title="Не вдалося перевірити Telegram" className="py-0" />
             ) : teacher ? (
               <TelegramConnect teacherId={teacher.id} allowUnlink />
@@ -47,7 +47,7 @@ export default function MyNotificationsPage() {
           </h2>
           <EmailPreferences
             audiences={['TEACHER']}
-            emptyNote="Листів про заміни немає: обліковий запис ще не повʼязаний з викладачем. Зверніться до диспетчера."
+            emptyNote="Листів про заміни немає: обліковий запис ще не повʼязаний з викладачем. Зверніться до адміністратора."
             footer={
               isOffice ? (
                 <>

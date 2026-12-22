@@ -56,7 +56,14 @@ function refresh(entry: JournalEntry): void {
   for (const key of invalidations.get(entry.id) ?? []) void queryClient.invalidateQueries({ queryKey: key });
 }
 
-function report(outcome: UndoOutcome, direction: 'undo' | 'redo'): UndoOutcome {
+/** Остання скасована дія сторінки повтору не має (рішення надіслало б викладачеві друге прохання). */
+function undoneForGood(scope: string = useJournal.getState().activeScope): boolean {
+  const { entries, redoStacks } = useJournal.getState();
+  const last = redoStacks[scope]?.at(-1);
+  return entries.some((entry) => entry.id === last && entry.status === 'undone' && !entry.canRedo);
+}
+
+function report(outcome: UndoOutcome, direction: 'undo' | 'redo', scope?: string): UndoOutcome {
   switch (outcome.kind) {
     case 'ok': {
       const { entry } = outcome;
@@ -99,6 +106,8 @@ function report(outcome: UndoOutcome, direction: 'undo' | 'redo'): UndoOutcome {
         } else {
           notify.info('Скасовувати нічого', { duration: 3000 });
         }
+      } else if (undoneForGood(scope)) {
+        notify.info('Цю дію не повторити автоматично: зробіть її знову', { duration: 5000 });
       } else {
         notify.info('Повертати нічого', { duration: 3000 });
       }
@@ -123,7 +132,7 @@ export async function undoLatest(scope?: string): Promise<UndoOutcome> {
 
 /** Ctrl+Shift+Z / Ctrl+Y: остання скасована дія поточної сторінки. */
 export async function redoLatest(scope?: string): Promise<UndoOutcome> {
-  return report(await useJournal.getState().redoLatest(scope), 'redo');
+  return report(await useJournal.getState().redoLatest(scope), 'redo', scope);
 }
 
 /**

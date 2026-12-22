@@ -11,9 +11,9 @@ interface Options extends Omit<RenderOptions, 'wrapper'> {
   queryClient?: QueryClient;
 }
 
-/** Рендер із провайдерами застосунку: роутер у памʼяті, свіжий QueryClient без повторів, підказки. */
+/** Рендер із провайдерами застосунку: роутер у памʼяті, свіжий QueryClient без повторів (дії без мережі — як у застосунку), підказки. */
 export function renderWithProviders(ui: ReactElement, { route = '/', queryClient: client, ...options }: Options = {}) {
-  const queryClient = client ?? new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const queryClient = client ?? new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { networkMode: 'always' } } });
   function Wrapper({ children }: { children: ReactNode }) {
     return (
       <QueryClientProvider client={queryClient}>

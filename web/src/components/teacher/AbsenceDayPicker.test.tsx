@@ -139,6 +139,30 @@ describe('AbsenceDayPicker: кліки', () => {
     expect(value()).toBe('2026-11-20..2026-11-20');
   });
 
+  it('почати можна щонайбільше за 90 днів: пізніші дні вимкнені з поясненням, але кінцем вони бути можуть', async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={null} />);
+    const next = () => user.click(screen.getByRole('button', { name: /наступн/i }));
+    await next();
+    await next();
+    expect(hint()).toBe('Натисніть перший день відсутності.');
+    await next();
+    // 20 листопада + 90 днів = 18 лютого
+    expect(hint()).toBe('Почати відсутність можна щонайпізніше через 90 днів від сьогодні. Про пізнішу повідомте диспетчера.');
+    expect(day(/четвер, 18/)).toBeEnabled();
+    expect(day(/пʼятниця, 19|п’ятниця, 19|п'ятниця, 19/)).toBeDisabled();
+    await user.click(day(/четвер, 18/));
+    await user.click(day(/понеділок, 22/));
+    expect(value()).toBe('2027-02-18..2027-02-22');
+    // обране прийнято: дні діапазону не бліднуть, і підказка не відсилає до диспетчера, але почати з них не можна
+    const accepted = (iso: string) => cell(iso)?.className.includes('opacity-100') ?? false;
+    expect(hint()).toBe('Щоб змінити дні, натисніть перший із них.');
+    expect(['2027-02-19', '2027-02-22'].every(accepted)).toBe(true);
+    expect(accepted('2027-02-23')).toBe(false);
+    await user.click(day(/понеділок, 22/));
+    expect(value()).toBe('2027-02-18..2027-02-22');
+  });
+
   it('вихідні можна взяти в діапазон, але рахуються лише навчальні дні; один вихідний так і названо', async () => {
     const user = userEvent.setup();
     render(<Harness initial={null} />);

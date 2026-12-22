@@ -54,6 +54,16 @@ test.describe('довідник аудиторій', () => {
     await expect(row).toContainText('30');
   });
 
+  test('сортує вся клітинка заголовка, а не лише рядок тексту в ній', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'на телефоні довідник — список без заголовків');
+    const header = page.getByRole('columnheader', { name: /Місткість/ });
+    await expect(header).toHaveAttribute('aria-sort', 'none');
+    const box = (await header.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    await page.mouse.click(box.x + 4, box.y + box.height - 3);
+    await expect(header).toHaveAttribute('aria-sort', 'ascending');
+  });
+
   test('використану аудиторію не видаляє, пояснює чому й пропонує вимкнути', async ({ page }) => {
     await page.getByRole('searchbox', { name: 'Пошук аудиторії' }).fill('301');
     const row = roomRow(page, '301');
@@ -67,4 +77,42 @@ test.describe('довідник аудиторій', () => {
     await expect(blocked).toBeHidden();
     await expect(row).toContainText('неактивна');
   });
+});
+
+test('помилку недоданої підгрупи й псевдоніма видно цілком, а не під підвалом вікна', async ({ page }) => {
+  await loginWithMockRoles(page, 'ADMIN');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const dialog = page.getByRole('dialog').first();
+  const save = dialog.getByRole('button', { name: 'Зберегти', exact: true });
+
+  await page.goto('/admin/catalog/groups?q=4КІ1');
+  await page.getByRole('button', { name: /4КІ1/ }).first().click();
+  await dialog.getByRole('button', { name: 'Редагувати підгрупу 2' }).click();
+  await dialog.getByRole('spinbutton', { name: 'Номер підгрупи' }).fill('1');
+  await save.click();
+  await expect(dialog.getByText('У групі 4КІ1 уже є підгрупа 1.')).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('spinbutton', { name: 'Номер підгрупи' })).toBeInViewport({ ratio: 1 });
+
+  await page.goto('/admin/catalog/teachers?q=Андрух');
+  await page.getByRole('button', { name: /Андрух/ }).first().click();
+  await dialog.getByRole('textbox', { name: /^Новий псевдонім/ }).fill('Кренцін');
+  await save.click();
+  await expect(dialog.getByText(/основне імʼя іншого|основне ім'я іншого/)).toBeInViewport({ ratio: 1 });
+});
+
+test('номер підгрупи й кількість студентів видно повністю, і на 320 px', async ({ page }) => {
+  await loginWithMockRoles(page, 'ADMIN');
+  await page.goto('/admin/catalog/groups?q=4КІ1');
+  await page.getByRole('button', { name: /4КІ1/ }).first().click();
+  const row = page.getByRole('dialog').first();
+  await row.getByRole('button', { name: 'Додати підгрупу' }).click();
+  await row.getByRole('spinbutton', { name: 'Номер підгрупи' }).fill('12');
+  await row.getByRole('spinbutton', { name: 'Кількість студентів' }).fill('125');
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const name of ['Номер підгрупи', 'Кількість студентів']) {
+      // обрізана цифра — вміст ширший за поле
+      await expect.poll(() => row.getByRole('spinbutton', { name }).evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    }
+  }
 });

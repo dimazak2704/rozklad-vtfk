@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { LoadItem } from '@/api/load';
-import type { ChangeDto } from '@/api/types';
+import type { AbsenceDto, ChangeDto } from '@/api/types';
 import {
+  busyPairsOf,
   canJoin,
   canSplit,
   defaultTeacherDiscipline,
@@ -278,12 +279,35 @@ describe('зміна наявної пари', () => {
     });
   });
 
-  it('обрати можна пару за розкладом без рішення; аудиторію — і додатковій', () => {
-    expect(lessonSelectable({ kind: 'REGULAR', changeId: null }, 'teacher')).toBe(true);
-    expect(lessonSelectable({ kind: 'SUBSTITUTED', changeId: 'c' }, 'teacher')).toBe(false);
-    expect(lessonSelectable({ kind: 'ADDITIONAL', changeId: null }, 'room')).toBe(true);
+  it('«пари не буде»: CANCEL з причиною, без викладача й аудиторії', () => {
+    const cancel = { ...base, mode: 'cancel' as const, lesson: LESSON, reasonCode: 'ABSENT' as const };
+    expect(newChangeRequest(cancel)).toEqual({
+      kind: 'CANCEL',
+      date: base.date,
+      pairFrom: 3,
+      groupId: base.groupId,
+      subgroup: 0,
+      originalLessonId: 'l-1',
+      absenceId: null,
+      reasonCode: 'ABSENT',
+      reasonText: null,
+    });
+    // «інше» без слів у розпорядження не піде
+    expect(validateNewChange({ ...cancel, reasonCode: 'OTHER', reasonText: ' ' })).toHaveProperty('reasonText');
+    expect(newChangeRequest({ ...cancel, reasonCode: 'OTHER', reasonText: ' Конф. ' })).toMatchObject({ reasonCode: 'OTHER', reasonText: 'Конф.' });
+    expect(validateNewChange({ ...cancel, lesson: null })).toEqual({ lesson: 'Оберіть пару групи' });
+  });
+
+  it('обрати можна кожну пару, яка відбудеться, — і з опублікованого розпорядження; «вичитано» — лише звичайну', () => {
+    for (const mode of ['teacher', 'room', 'cancel'] as const) {
+      for (const kind of ['REGULAR', 'SUBSTITUTED', 'ADDITIONAL', 'MOVED', 'ROOM_CHANGED', 'BLOCK'] as const) {
+        expect(lessonSelectable({ kind, changeId: 'c' }, mode)).toBe(true);
+      }
+      expect(lessonSelectable({ kind: 'CANCELLED', changeId: 'c' }, mode)).toBe(false);
+    }
+    expect(lessonSelectable({ kind: 'REGULAR', changeId: null }, 'finished')).toBe(true);
+    expect(lessonSelectable({ kind: 'REGULAR', changeId: 'c' }, 'finished')).toBe(false);
     expect(lessonSelectable({ kind: 'ADDITIONAL', changeId: null }, 'finished')).toBe(false);
-    expect(lessonSelectable({ kind: 'REGULAR', changeId: 'c' }, 'room')).toBe(false);
   });
 });
 
@@ -300,19 +324,42 @@ describe('інші зміни на сторінці', () => {
       ...patch,
     }) as ChangeDto;
 
+  const absence = (patch: Partial<AbsenceDto> = {}): AbsenceDto =>
+    ({ id: 'abs', dateFrom: '2026-11-19', dateTo: '2026-11-20', pairs: null, status: 'ACTIVE', ...patch }) as AbsenceDto;
+
   it('лише без відсутності й ще чинні, за датою й парою', () => {
-    const list = standaloneChanges([
-      change({ id: 'b', pairFrom: 5, pairTo: 5 }),
-      change({ id: 'a', pairFrom: 1, pairTo: 2 }),
-      change({ id: 'x', absenceId: 'abs' }),
-      change({ id: 'y', status: 'CANCELLED' }),
-    ]);
+    const list = standaloneChanges(
+      [
+        change({ id: 'b', pairFrom: 5, pairTo: 5 }),
+        change({ id: 'a', pairFrom: 1, pairTo: 2 }),
+        change({ id: 'x', absenceId: 'abs' }),
+        change({ id: 'y', status: 'CANCELLED' }),
+      ],
+      [absence()],
+    );
     expect(list.map((c) => c.id)).toEqual(['a', 'b']);
   });
 
+  it('опубліковане рішення, чию відсутність скасували чи вкоротили, лишається видним: у розпорядженні воно є', () => {
+    const published = change({ id: 'p', absenceId: 'abs', status: 'APPLIED' });
+    expect(standaloneChanges([published], [absence()])).toEqual([]);
+    expect(standaloneChanges([published], [absence({ pairs: [2, 3] })])).toEqual([]);
+    for (const absences of [[], [absence({ id: 'other' })], [absence({ pairs: [1, 2] })], [absence({ dateTo: '2026-11-19' })]]) {
+      expect(standaloneChanges([published], absences).map((c) => c.id)).toEqual(['p']);
+    }
+  });
+
   it('зміна з відмовою лишається в списку: пари немає, доки диспетчер не вирішить', () => {
-    const list = standaloneChanges([change({ id: 'd', status: 'DECLINED' }), change({ id: 'y', status: 'CANCELLED' })]);
+    const list = standaloneChanges([change({ id: 'd', status: 'DECLINED' }), change({ id: 'y', status: 'CANCELLED' })], []);
     expect(list.map((c) => c.id)).toEqual(['d']);
+  });
+
+  it('відмову, після якої на тій самій парі вже є новіша зміна, вдруге вирішувати не просимо', () => {
+    const at = (time: string) => `2026-11-19T${time}:00Z`;
+    const refused = change({ id: 'd', kind: 'ADDITIONAL', status: 'DECLINED', originalLessonId: null, createdAt: at('08:00') });
+    const next = change({ id: 'n', kind: 'ADDITIONAL', originalLessonId: null, createdAt: at('09:00') });
+    expect(standaloneChanges([refused, next], []).map((c) => c.id)).toEqual(['n']);
+    expect(standaloneChanges([refused, { ...next, status: 'CANCELLED' }], []).map((c) => c.id)).toEqual(['d']);
   });
 
   it('після відмови — та сама пара для іншого викладача', () => {
@@ -322,6 +369,7 @@ describe('інші зміни на сторінці', () => {
       status: 'DECLINED',
       pairFrom: 3,
       pairTo: 4,
+      subgroup: 0,
       new: { discipline: DK, teacher: { id: 't-1', shortName: 'Стахова О.А.' }, room: { id: 'r-307', name: '307' } },
     } as Partial<ChangeDto>);
     expect(prefillFromDeclined(additional)).toEqual({
@@ -330,9 +378,12 @@ describe('інші зміни на сторінці', () => {
       disciplineId: 'd-dk',
       date: '2026-11-20',
       pairs: [3, 4],
+      subgroup: 0,
       roomId: 'r-307',
       replaces: { changeId: 'add', teacherId: 't-1' },
     });
+    // пара однієї підгрупи лишається її парою, а не стає парою всієї групи
+    expect(prefillFromDeclined({ ...additional, subgroup: 2 })).toMatchObject({ mode: 'additional', subgroup: 2 });
     const manual = change({
       id: 'm',
       kind: 'REPLACE_TEACHER',
@@ -349,6 +400,10 @@ describe('інші зміни на сторінці', () => {
   it('заголовок: число не відривається від «пара»', () => {
     expect(standaloneHeading(change({ pairFrom: 3, pairTo: 4 }), false)).toBe(`4КІ1 · 3–4${NB}пари`);
     expect(standaloneHeading(change({}), true)).toMatch(new RegExp(`· 4КІ1 · 3${NB}пара$`));
+    // пара однієї підгрупи: друга навчається, тож кажемо, яку саме
+    expect(standaloneHeading(change({ kind: 'CANCEL', subgroup: 1 }), false)).toBe(`4КІ1 (1 п/г) · 3${NB}пара`);
+    // обʼєднання підгруп стосується всієї групи, хоч і записане з підгрупою обраної пари
+    expect(standaloneHeading(change({ kind: 'REPLACE_DISCIPLINE', subgroup: 1, joinLessonId: 'l-2' }), false)).toBe(`4КІ1 · 3${NB}пара`);
     expect(newChangeLabel('additional', '4КІ1', { from: 3, to: 4 }, 'пт 20.11')).toBe(`Додаткова пара — 4КІ1, 3–4${NB}пари, пт 20.11`);
   });
 });
@@ -461,12 +516,12 @@ describe('«Інший викладач»: пари обох підгруп → 
     { id: 'l-3', pair: 4, subgroup: 2, kind: 'REGULAR' as const, changeId: null },
   ];
 
-  it('пара іншої підгрупи — на тій самій парі, за розкладом і без рішення; для пари всієї групи її немає', () => {
+  it('пара іншої підгрупи — на тій самій парі, і з розпорядження теж, крім скасованої; для пари всієї групи її немає', () => {
     expect(joinPartner(day, first)?.id).toBe('l-2');
     expect(joinPartner(day, second)?.id).toBe('l-1');
     expect(joinPartner(day, { ...first, subgroup: 0 })).toBeNull();
     expect(joinPartner(day, null)).toBeNull();
-    expect(joinPartner([day[0]!, { ...day[1]!, changeId: 'c-1' }], first)).toBeNull();
+    expect(joinPartner([day[0]!, { ...day[1]!, kind: 'SUBSTITUTED', changeId: 'c-1' }], first)?.id).toBe('l-2');
     expect(joinPartner([day[0]!, { ...day[1]!, kind: 'CANCELLED' }], first)).toBeNull();
   });
 
@@ -535,5 +590,56 @@ describe('«Інший викладач»: пари обох підгруп → 
     } as unknown as ChangeDto;
     expect(prefillFromDeclined(declined)).toMatchObject({ mode: 'teacher', lessonId: 'l-1', join: true });
     expect(prefillFromDeclined({ ...declined, joinLessonId: null })).not.toHaveProperty('join');
+  });
+});
+
+describe('busyPairsOf: які пари групи вже зайняті', () => {
+  const change = (patch: Partial<ChangeDto>): ChangeDto =>
+    ({
+      id: 'c',
+      kind: 'ADDITIONAL',
+      status: 'CONFIRMED',
+      date: '2026-11-10',
+      pairFrom: 5,
+      pairTo: 5,
+      group: { id: 'g-1', code: '2КІ1' },
+      new: { discipline: DK, teacher: null, room: null },
+      ...patch,
+    }) as ChangeDto;
+
+  it('пари розкладу без скасованих; та сама дисципліна на пару — один раз', () => {
+    const busy = busyPairsOf(
+      [
+        { pair: 1, kind: 'REGULAR', discipline: STP },
+        { pair: 1, kind: 'REGULAR', discipline: STP },
+        { pair: 2, kind: 'CANCELLED', discipline: DK },
+      ],
+      [],
+      'g-1',
+      '2026-11-10',
+    );
+    expect([...busy]).toEqual([[1, 'СТП']]);
+  });
+
+  it('ще не опублікована додаткова пара тієї ж групи й дати (щойно додана) — теж зайнята, на всі свої пари', () => {
+    const busy = busyPairsOf([{ pair: 5, kind: 'REGULAR', discipline: STP }], [change({ pairFrom: 5, pairTo: 6 })], 'g-1', '2026-11-10');
+    expect(busy.get(5)).toBe('СТП, ДК');
+    expect(busy.get(6)).toBe('ДК');
+  });
+
+  it('скасована чи відхилена зміна, інша група, інша дата чи не додаткова пара — слот не тримають', () => {
+    const busy = busyPairsOf(
+      [],
+      [
+        change({ id: 'x1', status: 'CANCELLED' }),
+        change({ id: 'x2', status: 'DECLINED' }),
+        change({ id: 'x3', group: { id: 'g-2', code: '3КІ1' } as ChangeDto['group'] }),
+        change({ id: 'x4', date: '2026-11-11' }),
+        change({ id: 'x5', kind: 'ROOM_CHANGE' }),
+      ],
+      'g-1',
+      '2026-11-10',
+    );
+    expect(busy.size).toBe(0);
   });
 });

@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import {
@@ -17,6 +17,7 @@ import { Field, Input, Select } from '@/components/ui';
 import { applyServerErrors, blankToNull } from './forms';
 import { FormAlert, FormDialog } from './FormParts';
 import { useCatalogJournal } from './useCatalogJournal';
+import { useFormError } from './useFormError';
 
 interface DialogProps<T> {
   item: T | null;
@@ -35,11 +36,11 @@ export function DepartmentFormDialog({ item, open, onOpenChange }: DialogProps<C
   const formId = useId();
   const save = useSaveCatalogItem('departments');
   const journal = useCatalogJournal('departments');
-  const [formError, setFormError] = useState<string | null>(null);
   const form = useForm<z.infer<typeof departmentSchema>>({
     resolver: zodResolver(departmentSchema),
     defaultValues: { name: item?.name ?? '', shortName: item?.shortName ?? '' },
   });
+  const [formError, setFormError] = useFormError(form);
   const { errors, isDirty } = form.formState;
   const submit = form.handleSubmit(async (values) => {
     setFormError(null);
@@ -108,7 +109,6 @@ export function SpecialtyFormDialog({ item, open, onOpenChange }: DialogProps<Ca
   const save = useSaveCatalogItem('specialties');
   const journal = useCatalogJournal('specialties');
   const departments = useCatalogOptions('departments');
-  const [formError, setFormError] = useState<string | null>(null);
   const form = useForm<z.infer<typeof specialtySchema>>({
     resolver: zodResolver(specialtySchema),
     defaultValues: {
@@ -118,6 +118,7 @@ export function SpecialtyFormDialog({ item, open, onOpenChange }: DialogProps<Ca
       departmentId: item?.departmentId ?? null,
     },
   });
+  const [formError, setFormError] = useFormError(form);
   const { errors, isDirty } = form.formState;
   const submit = form.handleSubmit(async (values) => {
     setFormError(null);
@@ -213,8 +214,8 @@ export function NamedFormDialog({ entity, item, open, onOpenChange }: NamedDialo
   const save = useSaveCatalogItem(entity);
   const journal = useCatalogJournal(entity);
   const text = NAMED_TEXT[entity];
-  const [formError, setFormError] = useState<string | null>(null);
   const form = useForm<z.infer<typeof nameSchema>>({ resolver: zodResolver(nameSchema), defaultValues: { name: item?.name ?? '' } });
+  const [formError, setFormError] = useFormError(form);
   const { errors, isDirty } = form.formState;
   const submit = form.handleSubmit(async (values) => {
     setFormError(null);

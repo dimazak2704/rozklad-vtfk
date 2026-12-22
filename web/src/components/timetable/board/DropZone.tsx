@@ -38,6 +38,15 @@ const ZONE_CLASS = {
   error: 'border-2 border-strong bg-sunken',
 } as const;
 
+/** Поверх наявної пари: стан каже рамка, а заливка легка — пройдена клітинка читається до кінця перенесення. */
+const OCCUPIED_TINT: Partial<Record<keyof typeof ZONE_CLASS, string>> = {
+  loading: 'bg-selected/25',
+  ok: 'bg-add-subtle/25',
+  warn: 'bg-change-subtle/25',
+  blocked: 'bg-danger-subtle/25',
+  error: 'bg-sunken/25',
+};
+
 /**
  * Ціль перетягування в клітинці: уся клітинка для цілої пари, верхня чи нижня половина — для половинок.
  * Показується лише під час перетягування; колір — попередня оцінка, після наведення — відповідь сервера.
@@ -58,7 +67,7 @@ export function DropZone({ target, isOrigin, occupied, store }: DropZoneProps) {
         target.parity === 'BOTH' && 'inset-y-0.5',
         target.parity === 'NUMERATOR' && 'top-0.5 h-[calc(50%-0.1875rem)]',
         target.parity === 'DENOMINATOR' && 'bottom-0.5 h-[calc(50%-0.1875rem)]',
-        isOrigin ? 'border border-dashed border-strong' : ZONE_CLASS[state],
+        isOrigin ? 'border border-dashed border-strong' : cn(ZONE_CLASS[state], occupied && OCCUPIED_TINT[state]),
         // порожню зайняту клітинку штрихуємо (як «блок»), а заняття під рамкою лишаємо читабельними
         state === 'busy' && !occupied && 'hatch [--hatch-color:var(--border-color-cancel)]',
         over && 'z-30',

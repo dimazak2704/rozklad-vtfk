@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, apiRequest } from '@/api/client';
 import { ApiError } from '@/api/errors';
-import type { ImportJob, TimetableDraft } from '@/api/import';
-import type { AiUsageDto, AliasDto, ImportMapping, Page } from '@/api/types';
+import type { AcademicCalendarDraft, ImportJob, OrderDraft, TimetableDraft } from '@/api/import';
+import type { AiUsageDto, AliasDto, ImportMapping, OrderDto, Page } from '@/api/types';
 import { DISCIPLINES, GROUPS, SEMESTERS, TEACHERS } from '../fixtures';
 import { resetMockStores } from '../store';
+import { groups } from './catalog';
 
 async function failure(request: Promise<unknown>): Promise<ApiError> {
   try {
@@ -39,17 +40,18 @@ afterEach(() => {
 describe('завдання імпорту', () => {
   it('список: сторінка, нові зверху, різні стани й витрати ШІ; без звіту й чернетки', async () => {
     const page = await api.get<Page<ImportJob>>('/import/jobs', { size: 2 });
-    expect(page).toMatchObject({ page: 0, size: 2, total: 4 });
+    expect(page).toMatchObject({ page: 0, size: 2, total: 5 });
     expect(page.items).toHaveLength(2);
     const list = await jobs();
     expect(list.map((j) => [j.fileName, j.status])).toEqual([
       ['розпорядження-35.jpg', 'READY'],
       ['Розклад 2025-2026.xlsx', 'NEEDS_REVIEW'],
       ['Програма ЕУІТП.docx', 'READY'],
+      ['program-business-communications-fragment.docx', 'NEEDS_REVIEW'],
       ['навчальний-план-КІ.pdf', 'FAILED'],
     ]);
     expect(list[0]?.ai).toMatchObject({ model: 'claude-sonnet-5-5' });
-    expect(list[3]?.error).toMatch(/^Денний бюджет ШІ \(\$2\.00\) вичерпано/);
+    expect(list[4]?.error).toMatch(/^Денний бюджет ШІ \(\$2\.00\) вичерпано/);
     // як ImportJobDto у списку: порожній звіт, без draft/options/mappings/result; null-полів немає зовсім
     expect(list.every((j) => j.report.length === 0 && !('draft' in j) && !('options' in j) && !('result' in j))).toBe(true);
     expect(list[1]).not.toHaveProperty('error');
@@ -85,6 +87,19 @@ describe('завдання імпорту', () => {
     expect(ready).toMatchObject({ status: 'READY', summary: { conflicts: 0 } });
     expect(ready.mappings).toHaveLength(5);
     expect(ready.report.find((r) => r.raw === 'Граболінська')).toMatchObject({ severity: 'OK', matched: { label: 'Гарболінська' } });
+  });
+
+  it('програма без назви дисципліни: створити її не можна, зіставлену — можна застосувати, і нові параметри рішення не стирають', async () => {
+    const untitled = await job((await jobs()).find((j) => j.fileName.startsWith('program-business'))!.id);
+    const raw = 'program-business-communications-fragment';
+    expect(untitled.report.find((r) => r.type === 'DISCIPLINE')).toMatchObject({ raw, severity: 'ERROR', creatable: false });
+    const path = `/import/jobs/${untitled.id}/mappings`;
+    const refused = await failure(api.put(path, { mappings: [{ type: 'DISCIPLINE', raw, createNew: {}, addAlias: false }] }));
+    expect(refused.status).toBe(400);
+    const mapped = await api.put<ImportJob>(path, { mappings: [{ type: 'DISCIPLINE', raw, targetId: disciplineId('ЕУ'), addAlias: true }] });
+    expect(mapped.status).toBe('READY');
+    const updated = await api.put<ImportJob>(`/import/jobs/${untitled.id}/options`, { version: 0, options: { groupCodes: ['4КІ1', '4КІ2'] } });
+    expect(updated.status).toBe('READY');
   });
 
   it('застосування: APPLYING → APPLIED за опитуваннями; написання стають псевдонімами, «Вс.» — новою дисципліною', async () => {
@@ -195,6 +210,58 @@ describe('завантаження файлу', () => {
     expect((await api.post<ImportJob>(`/import/jobs/${created.id}/apply`)).status).toBe('APPLYING');
     for (let i = 0; i < 5 && current.status !== 'APPLIED'; i += 1) current = await job(created.id);
     expect(current).toMatchObject({ status: 'APPLIED', result: { calendar: { dryRun: false, created: 3, unchanged: 1, academicYear: '2026/2027' } } });
+  });
+
+  it('графік із групою не з каталогу: блокує, доки групу не пропущено (skipGroups) чи не зіставлено', async () => {
+    const missing = groups.all().find((g) => g.code === '4КІ2')!;
+    groups.update(missing.id, (group) => ({ ...group, code: '4КІ9' }));
+    const created = await upload('Графік.xlsx', 'ACADEMIC_CALENDAR_XLSX', { options: JSON.stringify({ skipCodes: ['Ф'] }) });
+    let current = created;
+    for (let i = 0; i < 5 && current.status !== 'NEEDS_REVIEW'; i += 1) current = await job(created.id);
+    expect(current.report.filter((r) => r.severity === 'ERROR')).toMatchObject([{ type: 'GROUP', raw: '4КІ2' }]);
+    expect(current.draft).toMatchObject({ check: null });
+
+    const skipped = await api.put<ImportJob>(`/import/jobs/${created.id}/options`, { version: 0, options: { skipCodes: ['Ф'], skipGroups: ['4КІ2'] } });
+    expect(skipped).toMatchObject({ status: 'READY', canApply: true, draft: { check: { created: 2 } } });
+    expect(skipped.report.some((r) => r.raw === '4КІ2')).toBe(false);
+
+    await api.put(`/import/jobs/${created.id}/options`, { version: 0, options: { skipCodes: ['Ф'] } });
+    const create = { type: 'GROUP', raw: '4КІ2', targetId: null, createNew: {}, addAlias: false };
+    expect((await failure(api.put(`/import/jobs/${created.id}/mappings`, { mappings: [create] }))).status).toBe(400);
+    const mapped = await api.put<ImportJob>(`/import/jobs/${created.id}/mappings`, { mappings: [{ ...create, targetId: missing.id, createNew: null }] });
+    expect(mapped).toMatchObject({ status: 'READY', draft: { check: { created: 3 } } });
+    expect((mapped.draft as AcademicCalendarDraft).periods.map((p) => p.groupCodes?.[0])).toContain('4КІ9');
+  });
+
+  it('розпорядження з паперу лягає в архів під своїм номером, а повтор нічого не додає', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-08T10:00:00Z'));
+    resetMockStores();
+    const parsed = async () => {
+      const created = await upload('order-34.docx', 'ORDER_DOCUMENT');
+      let current = await job(created.id);
+      for (let i = 0; i < 5 && current.status !== 'READY'; i += 1) current = await job(created.id);
+      return current;
+    };
+    const applied = async (id: string) => {
+      await api.post<ImportJob>(`/import/jobs/${id}/apply`);
+      let current = await job(id);
+      for (let i = 0; i < 5 && current.status !== 'APPLIED'; i += 1) current = await job(id);
+      return current.result?.changes;
+    };
+    const first = await parsed();
+    const { rowType: _guess, ...row } = (first.draft as OrderDraft).rows[0] as OrderDraft['rows'][number];
+    const header = { kind: 'ORDER', parentNumber: null, weekdayLabel: 'СЕРЕДА', parityLabel: 'ЧИСЕЛЬНИК', notes: [], signatoryPosition: null, signatoryName: null };
+    const edit = { ...header, number: 34, date: '2026-10-14', rows: [{ ...row, rowType: null }] };
+    await api.put(`/import/jobs/${first.id}/draft`, { ...edit, version: first.version });
+    const result = await applied(first.id);
+    expect(result).toMatchObject({ number: 34, date: '2026-10-14', kind: 'ORDER', itemCount: 1, created: true, replaced: false });
+    const order = await api.get<OrderDto>(`/admin/orders/${result?.orderId}`);
+    expect(order).toMatchObject({ number: 34, status: 'PUBLISHED', imported: true, weekdayLabel: 'СЕРЕДА' });
+
+    const again = await parsed();
+    await api.put(`/import/jobs/${again.id}/draft`, { ...edit, version: again.version });
+    expect(await applied(again.id)).toMatchObject({ orderId: result?.orderId, created: false });
   });
 
   it('фото розпорядження розпізнає модель зору й рахує витрати дня', async () => {

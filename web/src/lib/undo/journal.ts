@@ -16,6 +16,7 @@
  */
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { onDropTabRecords } from '@/auth/tabRecords';
 import { classifyUndoError } from './errors';
 
 export type JournalStatus =
@@ -45,7 +46,7 @@ export interface JournalEntry {
   reason?: string;
   /** Що саме не вдалося: скасування чи повтор («Не скасовано» / «Не повернуто»). */
   failedOn?: 'undo' | 'redo';
-  /** Наслідок поза системою: «Викладач отримав повідомлення в Telegram». */
+  /** Наслідок поза системою: дії («Викладачам надсилаємо листи») або її скасування, доки скасувати ще можна. */
   note?: string;
   canUndo: boolean;
   canRedo: boolean;
@@ -126,7 +127,7 @@ export function restoreEntries(entries: readonly JournalEntry[]): JournalEntry[]
   return entries.map((entry) => {
     const open = entry.canUndo && (entry.status === 'done' || entry.status === 'failed' || entry.status === 'pending');
     return open
-      ? { ...entry, status: 'final', canUndo: false, canRedo: false, reason: RELOADED_REASON }
+      ? { ...entry, status: 'final', canUndo: false, canRedo: false, reason: RELOADED_REASON, note: undefined }
       : { ...entry, canUndo: false, canRedo: false };
   });
 }
@@ -163,6 +164,8 @@ export const useJournal = create<JournalState>()(
       if (direction === 'redo' && verdict.status === 'failed') patch(id, { status: previous, reason: verdict.reason, failedOn: direction });
       else patch(id, { status: verdict.status, reason: verdict.reason, failedOn: direction });
       if (verdict.status !== 'failed') {
+        // повернути вже не можна: примітка про наслідки скасування лише обіцяла б те, чого не буде
+        patch(id, { note: undefined });
         set((state) => ({
           redoStacks: { ...state.redoStacks, [entry.scope]: (state.redoStacks[entry.scope] ?? []).filter((x) => x !== id) },
         }));
@@ -248,3 +251,9 @@ export const useJournal = create<JournalState>()(
     },
   ),
 );
+
+// вихід знімає редактор розкладу вже після прибирання вкладки, і його `setScopeOverride(null)` знову пише журнал
+onDropTabRecords(() => {
+  useJournal.getState().clear();
+  useJournal.setState({ owner: null });
+});

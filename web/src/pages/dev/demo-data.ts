@@ -187,12 +187,12 @@ export const DEMO_WEEK: ScheduleDto = {
   ],
 };
 
-/** Блок пар (як «1ТК1 | 1-4 | ЗУ Ємельяненко | 204» у розпорядженні №35). */
+/** Блок пар (як «1ТК1 | 1-4 | ЗУ Ємельяненко | 204» у розпорядженні №35): заняття 1 пари зі своїм кінцем. */
 export const DEMO_BLOCK: LessonView = {
   id: 'l-block-1tk1',
   pair: 1,
   startsAt: '08:30',
-  endsAt: '13:10',
+  endsAt: '09:30',
   discipline: DISCIPLINES.zu,
   teacher: T.yemelianenko,
   room: ROOMS.r204,

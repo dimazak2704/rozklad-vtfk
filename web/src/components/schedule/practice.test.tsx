@@ -5,7 +5,7 @@ import { DEMO_WEEK } from '@/pages/dev/demo-data';
 import { renderWithProviders } from '@/test/render';
 import { DayColumn } from './DayColumn';
 import { DayList } from './DayList';
-import { blocksLabel, blockTitle, noteWithoutPractices, supervisorsLine } from './practice';
+import { blocksLabel, blockTitle, noLessonsReasons, noteWithoutPractices, supervisorsLine } from './practice';
 import { WeekGrid } from './WeekGrid';
 
 const PRACTICE: PracticeDto = {
@@ -39,6 +39,36 @@ const ONS: PracticeDto = {
   kind: { code: 'НС', name: 'Національний спротив', color: null, effect: 'SUSPEND' },
   room: { id: 'r-401', name: '401', type: 'CLASSROOM' },
 };
+
+describe('чому немає пар', () => {
+  it('блок названо раз на весь тиждень, з аудиторією й датою кінця; керівники — лише на прохання', () => {
+    const days = [{ note: ONS.title, practices: [ONS] }, { note: `${ONS.title}; День коледжу.`, practices: [ONS] }];
+    expect(noLessonsReasons(days, 'group').map(plain)).toEqual([
+      'Національний спротив: Основи національного спротиву, ауд. 401, до 27 листопада',
+      'День коледжу',
+    ]);
+    expect(noLessonsReasons([practiceDay], 'group', { supervisors: true }).map(plain)).toEqual([
+      'Практика: Електрорадіомонтажна практика, до 30 жовтня. Керівники: Кренцін М. Д., Непийвода М. В.',
+    ]);
+  });
+
+  it('канікули — примітка дня; календар мовчить — причин немає', () => {
+    expect(noLessonsReasons([{ note: 'Зимові канікули', practices: [] }], 'group')).toEqual(['Зимові канікули']);
+    expect(noLessonsReasons([{ note: null, practices: [] }], 'group')).toEqual([]);
+  });
+
+  it('примітка дня з кількох назв: кожна причина раз, хоч із чим вона стоїть поруч', () => {
+    const days = ['Осінні канікули', 'Осінні канікули; День ЦО.', 'День ЦО; Осінні канікули.'].map((note) => ({ note, practices: [] }));
+    expect(noLessonsReasons(days, 'group')).toEqual(['Осінні канікули', 'День ЦО']);
+  });
+
+  it('вихідний серед практики: блоку в того дня немає, та назву практики вдруге не пишемо', () => {
+    const holiday = { note: `Збори; ${ONS.title}`, practices: [] };
+    const day = { note: ONS.title, practices: [ONS] };
+    const [title] = noLessonsReasons([day], 'group');
+    expect(noLessonsReasons([day, holiday, day], 'group')).toEqual([title, 'Збори']);
+  });
+});
 
 describe('тексти практики', () => {
   it('група бачить «Практика: назва» і керівників, викладач — «Керівництво практикою» з групою', () => {

@@ -30,10 +30,17 @@ test.describe('імпорт: параметри застосування', () =>
       await login(page, 'ADMIN', `/admin/import?job=${id}`);
       await page.goto(`/admin/import?job=${id}`);
       const applyPanel = page.getByRole('region', { name: 'Застосування імпорту' });
+      // сторінка одразу відкрита на «Чернетці», де помилки й виправляють
+      const draftTab = page.getByRole('tab', { name: 'Чернетка' });
+      await expect(draftTab).toHaveAttribute('aria-selected', 'true');
+      await expect(applyPanel).toContainText('Застосувати можна, коли виправите позначене нижче.');
+      // з іншої вкладки панель веде назад на неї
+      await page.getByRole('tab', { name: /^Звіт/ }).click();
       await expect(applyPanel).toContainText('виправте на вкладці «Чернетка»');
       await expect(applyPanel).not.toContainText('вирішіть 0');
       await expect(applyPanel.getByRole('button', { name: 'Застосувати' })).toBeDisabled();
       await applyPanel.getByRole('button', { name: 'До чернетки' }).click();
+      await expect(draftTab).toHaveAttribute('aria-selected', 'true');
 
       const options = page.getByRole('region', { name: 'Параметри застосування' });
       await expect(options).toContainText('У програмі не вказано годин на тиждень');

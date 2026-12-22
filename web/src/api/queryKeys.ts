@@ -68,6 +68,8 @@ export const qk = {
       revisions: (id: Uuid) => ['admin', 'orders', 'revisions', id] as const,
       draft: (date: IsoDate) => ['admin', 'orders', 'draft', date] as const,
       numbering: (semesterId: Uuid) => ['admin', 'orders', 'numbering', semesterId] as const,
+      /** Ключ мутації: збереження приміток видно й новому редактору того ж документа. */
+      notes: ['admin', 'orders', 'notes'] as const,
     },
     timetable: {
       all: ['admin', 'timetable'] as const,
@@ -123,6 +125,7 @@ export const qk = {
       all: ['notify', 'email'] as const,
       me: () => ['notify', 'email', 'me'] as const,
       status: () => ['notify', 'email', 'status'] as const,
+      reach: (teacherId: Uuid | readonly Uuid[] | undefined, mode: 'NOTIFY' | 'CONFIRM') => ['notify', 'email', 'reach', teacherId, mode] as const,
       deliveries: (params?: Params) => ['notify', 'email', 'deliveries', clean(params)] as const,
     },
   },

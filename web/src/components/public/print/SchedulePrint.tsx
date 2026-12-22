@@ -1,12 +1,19 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { createElement, useEffect, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import type { LessonView, ScheduleDto } from '@/api/types';
+import { bellsQuery } from '@/api/meta';
+import { bellProfilesQuery } from '@/api/public';
+import type { BellSlotDto, LessonView, ScheduleDto } from '@/api/types';
 import { useGridNames } from '@/components/schedule/grid-names';
 import { GridNamesProvider } from '@/components/schedule/GridNames';
+import { noLessonsReasons } from '@/components/schedule/practice';
+import { weekTimes } from '@/components/schedule/week-times';
+import { bellsByWeekday } from '@/lib/bells';
 import { now as clockNow } from '@/lib/clock';
-import { formatDateRange, formatInstant, parseIsoDate } from '@/lib/date';
-import { capitalize, isFinishedLesson, PARITY_LABEL, weekdayName } from '@/lib/labels';
-import { lessonCounterpart, lessonsByPair, pairRange, roomLabel, rowTimes, type Perspective } from '@/lib/schedule';
+import { formatDateRange, formatDayMonth, formatInstant, parseIsoDate } from '@/lib/date';
+import { capitalize, isFinishedLesson, PARITY_LABEL, reasonInWords, weekdayName, weekdayShort } from '@/lib/labels';
+import { asSentence, lessonCounterpart, lessonsByPair, pairRange, roomLabel, type Perspective } from '@/lib/schedule';
+import { safeDecode } from '@/lib/url';
 import { loadedQrCode, loadQrCode, type QrCodeProps } from '../qr-code';
 import { changeSummary } from '../schedule/schedule-utils';
 import type { PrintMode } from './usePrintMode';
@@ -75,20 +82,46 @@ function PrintedLesson({ lesson, perspective }: { lesson: LessonView; perspectiv
       {changed ? (
         <span className="text-meta font-semibold">
           {cancelled ? (finished ? 'ВИЧИТАНО' : 'ПАРИ НЕ БУДЕ') : `ЗМІНА: ${changeSummary(lesson, names)}`}
-          {lesson.reasonText && !finished ? ` (${lesson.reasonText})` : ''}
+          {lesson.reasonText && !finished ? ` (${reasonInWords(lesson.reasonText)})` : ''}
         </span>
       ) : null}
     </div>
   );
 }
 
+/**
+ * Дзвінки тижня для колонки часу: ті самі, що в сітці на екрані, — з кешу, бо аркуш будується синхронно. Їх ще
+ * немає — час із самих занять. Блок пар до уваги не беремо: у старішого core він закінчується з останньою парою.
+ */
+function usePrintBells(schedule: ScheduleDto): Map<number, BellSlotDto[]> {
+  const client = useQueryClient();
+  const profiles = client.getQueryData(bellProfilesQuery().queryKey)?.profiles;
+  const active = schedule.days.map((day) => client.getQueryData(bellsQuery(day.date).queryKey)?.profile.id).find(Boolean);
+  const bells = bellsByWeekday(active, profiles);
+  if (bells) return bells;
+  return new Map(
+    schedule.days.map((day) => [
+      day.weekday,
+      day.lessons.flatMap(({ kind, pair, startsAt, endsAt }) => (kind !== 'BLOCK' && startsAt && endsAt ? [{ pair, startsAt, endsAt }] : [])),
+    ]),
+  );
+}
+
 function WeekSheet({ schedule, perspective, kindLabel, title, url, weekNumber, printedAt }: Omit<SchedulePrintProps, 'mode'> & { schedule: ScheduleDto; printedAt: Date | null }) {
   const range = pairRange(schedule.days);
-  const times = rowTimes(schedule.days);
+  const { rows: times, exceptions } = weekTimes(schedule.days, usePrintBells(schedule));
+  const access = loadedQrCode() ? 'кодом' : 'адресою';
   const byDay = schedule.days.map((day) => lessonsByPair(day.lessons));
   const parity = schedule.days[0]?.parity;
   const pairs = range ? Array.from({ length: range.last - range.first + 1 }, (_, i) => range.first + i) : [];
   const { year } = parseIsoDate(schedule.from);
+  const lastYear = parseIsoDate(schedule.to).year;
+  // тиждень на межі років: «28 грудня 2026 – 1 січня 2027»
+  const dates =
+    year === lastYear
+      ? `${formatDateRange(schedule.from, schedule.to)} ${year}`
+      : `${formatDayMonth(schedule.from)} ${year} – ${formatDayMonth(schedule.to)} ${lastYear}`;
+  const reasons = noLessonsReasons(schedule.days, perspective, { supervisors: true });
 
   return (
     <div className="flex flex-col gap-3 text-primary">
@@ -97,23 +130,27 @@ function WeekSheet({ schedule, perspective, kindLabel, title, url, weekNumber, p
           <p className="text-ui">{kindLabel}</p>
           <p className="font-condensed text-display leading-none font-bold">{title}</p>
           <p className="text-ui">
-            {formatDateRange(schedule.from, schedule.to)} {year}
+            {dates}
             {parity ? ` · ${PARITY_LABEL[parity]}` : ''}
             {weekNumber ? ` · ${weekNumber} тиждень` : ''}
           </p>
         </div>
         <div className="flex items-center gap-3">
           <p className="max-w-[16rem] text-end text-meta">
-            Актуальний розклад і заміни — за кодом:
+            Актуальний розклад і заміни — за {access}:
             <br />
-            <span className="break-all">{url}</span>
+            {/* цю адресу людина переписує з паперу: «/g/4КІ1», а не «/g/4%D0%9A…» */}
+            <span className="break-all">{safeDecode(url)}</span>
           </p>
           <PrintQr value={url} size={92} level="M" marginSize={0} bgColor="transparent" fgColor="currentColor" />
         </div>
       </header>
 
       {pairs.length === 0 ? (
-        <p className="py-10 text-center text-body">На цей тиждень пар немає.</p>
+        <div className="flex flex-col gap-1 py-10 text-center text-body">
+          <p>На цей тиждень пар немає.</p>
+          {reasons.length > 0 ? <p>{asSentence(reasons.join('; '))}</p> : null}
+        </div>
       ) : (
         <table className="w-full table-fixed border-collapse text-start">
           <colgroup>
@@ -147,6 +184,12 @@ function WeekSheet({ schedule, perspective, kindLabel, title, url, weekNumber, p
                         {time.startsAt}–{time.endsAt}
                       </span>
                     ) : null}
+                    {/* як у сітці на екрані: день, у який ця пара йде в інший час («Пт 14:50–15:50») */}
+                    {exceptions.get(pair)?.map(({ weekday, time: other }) => (
+                      <span key={weekday} className="mt-0.5 block text-meta font-normal figures">
+                        {weekdayShort(weekday)} {other.startsAt}–{other.endsAt}
+                      </span>
+                    ))}
                   </th>
                   {schedule.days.map((day, index) => {
                     const lessons = byDay[index]?.get(pair) ?? [];
@@ -172,7 +215,7 @@ function WeekSheet({ schedule, perspective, kindLabel, title, url, weekNumber, p
       )}
 
       <footer className="flex justify-between gap-6 text-meta">
-        <span>{printedAt ? `Станом на ${formatInstant(printedAt.toISOString())}. ` : ''}Зміни після друку дивіться за QR-кодом.</span>
+        <span>{printedAt ? `Станом на ${formatInstant(printedAt.toISOString())}. ` : ''}Зміни після друку дивіться за {loadedQrCode() ? 'QR-кодом' : 'адресою вгорі'}.</span>
         <span className="font-semibold">Розклад ВТФК</span>
       </footer>
     </div>
@@ -185,8 +228,8 @@ function DoorSheet({ kindLabel, title, url }: Pick<SchedulePrintProps, 'kindLabe
       <p className="text-title">{kindLabel}</p>
       <p className="font-condensed text-[118pt] leading-none font-extrabold tracking-[-0.01em]">{title}</p>
       <PrintQr value={url} size={420} level="M" marginSize={0} bgColor="transparent" fgColor="currentColor" />
-      <p className="max-w-[150mm] text-title">Наведіть камеру телефона на код: розклад на сьогодні й тиждень, заміни та дзвінки</p>
-      <p className="text-body break-all">{url}</p>
+      <p className="max-w-[150mm] text-title">{loadedQrCode() ? 'Наведіть камеру телефона на код' : 'Відкрийте на телефоні адресу'}: розклад на сьогодні й тиждень, заміни та дзвінки</p>
+      <p className="text-body break-all">{safeDecode(url)}</p>
       <p className="text-heading font-bold">Розклад ВТФК</p>
     </div>
   );

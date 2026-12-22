@@ -5,20 +5,20 @@ import { loginWithMockRoles } from './support/mock-auth';
 test.describe.configure({ timeout: 60_000 });
 
 test.describe('Доступи (моки)', () => {
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page, isMobile }) => {
     await loginWithMockRoles(page, 'ADMIN');
     await page.goto('/admin/access');
     await expect(page.getByRole('heading', { level: 1, name: 'Доступи' })).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByRole('rowheader', { name: /Диспетчер Розкладу/ })).toBeVisible();
+    await expect(page.getByRole(isMobile ? 'button' : 'rowheader', { name: /^Диспетчер Розкладу/ })).toBeVisible();
   });
 
-  test('пункт меню веде на сторінку, список з ролями й станами', async ({ page }, testInfo) => {
+  test('пункт меню веде на сторінку, список з ролями й станами', async ({ page, isMobile }) => {
     // на телефоні бічної панелі немає — розділи адмінки в меню
-    if (testInfo.project.name === 'desktop') await expect(page.getByRole('link', { name: 'Доступи' }).first()).toBeVisible();
-    await expect(page.getByRole('table', { name: 'Хто може увійти' }).getByText('Відкликано')).toBeVisible();
+    if (!isMobile) await expect(page.getByRole('link', { name: 'Доступи' }).first()).toBeVisible();
+    await expect(page.getByRole(isMobile ? 'list' : 'table', { name: 'Хто може увійти' }).getByText('Відкликано')).toBeVisible();
   });
 
-  test('надати доступ викладачеві: посилання для пароля одразу після надання', async ({ page }) => {
+  test('надати доступ викладачеві: посилання для пароля одразу після надання', async ({ page, isMobile }) => {
     await page.getByRole('button', { name: 'Надати доступ' }).click();
     const dialog = page.getByRole('dialog', { name: 'Надати доступ' });
     await dialog.getByRole('combobox', { name: /Викладач/ }).click();
@@ -34,24 +34,24 @@ test.describe('Доступи (моки)', () => {
     await expect(link.getByRole('link', { name: 'Написати листа' })).toHaveAttribute('href', /^mailto:kolesnyk@vtc\.vn\.ua\?/);
     const url = await link.getByRole('textbox', { name: 'Посилання для пароля' }).inputValue();
     await link.getByRole('button', { name: 'Готово' }).click();
-    await expect(page.getByRole('row', { name: /kolesnyk@vtc\.vn\.ua/ })).toBeVisible();
+    await expect(page.getByRole(isMobile ? 'button' : 'row', { name: /kolesnyk@vtc\.vn\.ua/ })).toBeVisible();
 
-    // людина відкриває посилання: вибирає логін і пароль. Перехід усередині SPA — моки живуть у пам'яті сторінки
+    // людина відкриває посилання: задає пароль для входу за e-mail. Перехід усередині SPA — моки живуть у пам'яті сторінки
     await page.evaluate((path) => {
       window.history.pushState({}, '', path);
       window.dispatchEvent(new PopStateEvent('popstate'));
     }, new URL(url).pathname);
     await expect(page.getByRole('heading', { level: 1, name: 'Новий пароль' })).toBeVisible();
-    await page.getByRole('textbox', { name: /^Логін/ }).fill('kolesnyk');
+    await expect(page.getByRole('textbox', { name: /^Логін/ })).toHaveCount(0);
     await page.getByLabel(/^Пароль/).fill('Long-enough-pass-1');
     await page.getByLabel(/Повторіть пароль/).fill('Long-enough-pass-1');
     await page.getByRole('button', { name: 'Зберегти пароль' }).click();
-    await expect(page.getByRole('status')).toContainText('Ваш логін — kolesnyk');
+    await expect(page.getByRole('status')).toContainText('Входьте за e-mail kolesnyk@vtc.vn.ua');
   });
 
-  test('відкликати доступ: підтвердження пояснює наслідки', async ({ page }) => {
-    const row = page.getByRole('row', { name: /nepyivoda/ });
-    await row.hover();
+  test('відкликати доступ: підтвердження пояснює наслідки', async ({ page, isMobile }) => {
+    const row = isMobile ? page.getByRole('listitem').filter({ hasText: 'nepyivoda' }) : page.getByRole('row', { name: /nepyivoda/ });
+    if (!isMobile) await row.hover();
     await row.getByRole('button', { name: /Дії/ }).click();
     await page.getByRole('menuitem', { name: 'Відкликати доступ' }).click();
     const confirm = page.getByRole('alertdialog');

@@ -5,7 +5,10 @@ import type { AbsenceDto, BellSlotDto, DayDto, IsoDate } from '@/api/types';
 import { studyWeek } from '@/components/public/schedule/schedule-params';
 import { activePairs } from '@/components/public/schedule/schedule-utils';
 import { NowIndicator } from '@/components/schedule';
+import { Skeleton } from '@/components/ui';
 import { useNow } from '@/hooks/useNow';
+import { changeTimeText } from '@/lib/change-pairs';
+import { cn } from '@/lib/cn';
 import { addDays, formatWeekdayDate, isWeekend } from '@/lib/date';
 import {
   absentPairsSentence,
@@ -23,10 +26,28 @@ import {
   requestPhrase,
   withRequest,
   withoutAbsentLessons,
+  withoutTakenLessons,
 } from './my-day';
 import { useAssignedScheduleState } from './useAssignedSchedule';
 
 const NO_ABSENCES: readonly AbsenceDto[] = [];
+
+/**
+ * Висота «зараз» до lg, де запити стоять під ним: заготовка рівно така, а готова картка — не нижча, хоч би який
+ * стан дня (пара, перед парами, після пар, вихідний). Інакше картка, що зʼявилася, підтягувала запити на заміну
+ * вгору на 40–120 px просто під пальцем. Від lg запити праворуч, і висота нічого не зсуває.
+ */
+const NOW_HEIGHT = 'max-lg:min-h-[18.5rem]';
+/** Зайва висота йде небу над картиною, а не порожній смузі під доріжкою дня. */
+const NOW_FILL = '[&>.day-summary]:grow';
+
+/**
+ * Місце під «зараз», поки воно вантажиться: тієї ж висоти, що й готовий блок, щоб запити на заміну під ним
+ * не зсувалися під пальцем. teacher-clock — щоб на широкому екрані сітка кабінету одразу мала дві колонки.
+ */
+export function MyNowPlaceholder() {
+  return <Skeleton className="teacher-clock h-[18.5rem] w-full rounded-hero lg:h-[23rem]" />;
+}
 
 interface MyNowProps {
   teacherId: string;
@@ -38,15 +59,19 @@ interface MyNowProps {
 }
 
 /**
- * Коли пар сьогодні вже (чи зовсім) немає: тихий короткий блок — заголовок і наступний факт, без порожньої
- * доріжки з сірих смуг. Той самий тон, що й у героя, щоб сторінка не «стрибала» між станами.
+ * Коли пар сьогодні вже (чи зовсім) немає: та сама картка з фасадом коледжу, що й під час пар, — заголовок
+ * і наступний факт, без порожньої доріжки з сірих смуг. Сторінка не «стрибає» між станами.
  */
 function DayDone({ title, dateLine, next }: { title: string; dateLine: string; next: string | null }) {
   return (
-    <section aria-label="Стан навчального дня" className="flex flex-col gap-1 rounded-[20px] bg-today-wash px-5 py-5 md:rounded-hero md:px-10 md:py-7">
-      <p className="text-body text-secondary">{dateLine}</p>
-      <p className="font-display text-[1.5rem] leading-[1.875rem] font-semibold tracking-[-0.02em] text-primary sm:text-headline">{title}</p>
-      {next ? <p className="text-body text-secondary">{next}</p> : null}
+    <section aria-label="Стан навчального дня" className={cn('campus teacher-clock flex min-w-0 flex-col', NOW_HEIGHT, NOW_FILL)}>
+      <div className="day-summary flex flex-col gap-2">
+        <p className="text-secondary">{dateLine}</p>
+        <div className="day-status flex min-w-0 flex-col gap-1.5">
+          <p className="day-title font-display font-semibold tracking-[-0.025em] text-balance text-primary">{title}</p>
+          {next ? <p className="text-ui text-secondary md:text-body">{next}</p> : null}
+        </div>
+      </div>
     </section>
   );
 }
@@ -76,11 +101,12 @@ export function MyNow({ teacherId, today, days: published, bells }: MyNowProps) 
     [published, absent, today, teacherId],
   );
   const day = days.find((d) => d.date === today);
-  const lessons = useMemo(() => ownLessons(day, teacherId), [day, teacherId]);
   // той самий кеш, що й у списку запитів нижче: окремого запиту до сервера немає
   const changes = useMyChanges();
   // підтверджена заміна сьогодні — теж моя пара, хоч розпорядження ще не опубліковане
   const assignments = useMemo(() => confirmedAssignments(changes.data ?? [], today), [changes.data, today]);
+  // пара, яку вже забрала підтверджена заміна (блок у тієї ж групи), — не моя, як і в сітці нижче
+  const lessons = useMemo(() => withoutTakenLessons(ownLessons(day, teacherId), assignments), [day, teacherId, assignments]);
   // запит на пізнішу пару сьогодні, що чекає відповіді, — теж пара, яку я, можливо, вестиму: поки вона попереду,
   // день не «скінчився». Пару, що вже минула, не рахуємо — годинник без дзвінків, щоб не залежати від `pairs`.
   const { clock: wall } = useNow();
@@ -111,12 +137,12 @@ export function MyNow({ teacherId, today, days: published, bells }: MyNowProps) 
   const laterMerged = useAssignedScheduleState(later.data && !later.isPlaceholderData ? later.data : undefined);
   const request = done && changes.data ? nextRequest(changes.data, today, { bells, minutes: clock.minutes }) : null;
   const requestBells = useBells(request?.date);
-  const requestStart = requestBells.data?.slots.find((slot) => slot.pair === request?.pairFrom)?.startsAt;
+  const requestTime = request ? changeTimeText(request, requestBells.data?.slots) : null;
 
   // доки не знаємо моїх відсутностей, нічого не кажемо: відлік до пари, якої я не веду, потім зник би
-  if (absences.isPending) return null;
+  if (absences.isPending) return <MyNowPlaceholder />;
   // доки не знаємо моїх замін (і дзвінків до них), не кажемо «пар немає»: підтверджена заміна це речення спростувала б
-  if (done && (changes.isPending || merged.pending)) return null;
+  if (done && (changes.isPending || merged.pending)) return <MyNowPlaceholder />;
   const absentNote = absentPairs.length > 0 ? absentPairsSentence(absentPairs) : null;
 
   if (done) {
@@ -126,7 +152,7 @@ export function MyNow({ teacherId, today, days: published, bells }: MyNowProps) 
       thisWeek ?? (laterDays ? (nextDaySentence(laterDays, today, teacherId) ?? 'Наступного тижня пар у вас немає.') : null);
     const ownDay = nextOwnDay(weekDays, today, teacherId) ?? (laterDays ? nextOwnDay(laterDays, today, teacherId) : null);
     // поки наступний тиждень вантажиться, речення немає зовсім: запит до нього не чіпляємо, щоб текст не «стрибав»
-    const next = own === null ? null : withRequest(own, request, today, ownDay?.day.date ?? null, requestStart);
+    const next = own === null ? null : withRequest(own, request, today, ownDay?.day.date ?? null, requestTime);
     if (absentNote && status?.kind !== 'after-day') {
       // усі мої сьогоднішні пари припали на відсутність
       const covered = absentPairs.length === 1 ? 'Що буде з вашою парою, вирішить диспетчер.' : 'Що буде з вашими парами, вирішить диспетчер.';
@@ -165,6 +191,8 @@ export function MyNow({ teacherId, today, days: published, bells }: MyNowProps) 
   return (
     <NowIndicator
       variant="hero"
+      // герой з фасадом коледжу, як на головній: картина збоку (широко) чи знизу (телефон, поруч із запитами)
+      className={cn('campus teacher-clock min-w-0', NOW_HEIGHT, NOW_FILL)}
       bells={bells}
       lessonPairs={pairs}
       date={today}

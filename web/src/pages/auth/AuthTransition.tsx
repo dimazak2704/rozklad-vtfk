@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
-import { BrandMark } from '@/components/shell/Wordmark';
 import { Spinner } from '@/components/ui/Spinner';
-import { cn } from '@/lib/cn';
+import { AuthCard } from './AuthCard';
 
 interface AuthTransitionProps {
   /** Один короткий рядок: «Відкриваємо сторінку входу…». */
@@ -13,35 +12,23 @@ interface AuthTransitionProps {
 }
 
 /**
- * Мить між сторінками входу: знак, рядок і кільце по центру. Зʼявляється за 300 мс і проявляється за 160 мс
- * (DESIGN.md §11.9), тож швидкий перехід проходить без спалаху розмітки.
+ * Мить між сторінками входу: та сама картка, що й на сторінці входу коледжу, з рядком і кільцем. Зʼявляється
+ * за 300 мс і проявляється за 160 мс (DESIGN.md §11.9), тож швидкий перехід проходить без спалаху розмітки.
  */
 export function AuthTransition({ text, slow, fullScreen = false }: AuthTransitionProps) {
   return (
-    <section
-      className={cn(
-        'mx-auto flex w-full max-w-sm flex-col items-center justify-center gap-4 px-4 text-center',
-        fullScreen ? 'min-h-dvh' : 'min-h-[min(60dvh,28rem)]',
-      )}
-    >
-      {/* запасний блок висить під рядком, а не в потоці: знак і рядок не підскакують, коли він зʼявляється */}
-      <div className="relative">
-        <div className="flex flex-col items-center gap-4 motion-safe:animate-shimmer">
-          <BrandMark size={40} />
-          <p role="status" aria-live="polite" className="flex items-center gap-2.5 text-ui text-secondary">
-            {/* кільце лише видно: про стан каже рядок поруч, другої живої області не треба */}
-            <span aria-hidden="true" className="inline-flex">
-              <Spinner size="sm" label="" className="text-secondary" />
-            </span>
-            {text}
-          </p>
-        </div>
-        {slow ? (
-          <div className="absolute top-full left-1/2 mt-6 flex w-[min(20rem,calc(100vw-2rem))] -translate-x-1/2 flex-col items-center gap-3 text-balance motion-safe:animate-[fade-in_160ms_var(--ease-out)_both]">
-            {slow}
-          </div>
-        ) : null}
+    <AuthCard fullScreen={fullScreen} className="motion-safe:animate-shimmer">
+      {/* місце під запасний блок зарезервоване: картка не росте й не підскакує, коли він зʼявляється */}
+      <div className="flex min-h-[7.5rem] flex-col items-start gap-5">
+        <p role="status" aria-live="polite" className="flex items-center gap-2.5 text-body font-[650] text-primary">
+          {/* кільце лише видно: про стан каже рядок поруч, другої живої області не треба */}
+          <span aria-hidden="true" className="inline-flex">
+            <Spinner size="sm" label="" className="text-secondary" />
+          </span>
+          {text}
+        </p>
+        {slow ? <div className="flex flex-col items-start gap-3 text-pretty motion-safe:animate-[fade-in_160ms_var(--ease-out)_both]">{slow}</div> : null}
       </div>
-    </section>
+    </AuthCard>
   );
 }

@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Plus } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useRef, useState, type Ref } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { isApiError, withConflicts } from '@/api/errors';
@@ -8,8 +8,10 @@ import { useTelegramEnabled } from '@/api/meta';
 import { periodKindRequest, usePeriodKindImpact, useSavePeriodKind, useDeletePeriodKind } from '@/api/period-kinds';
 import { qk } from '@/api/queryKeys';
 import type { PeriodEffect, PeriodKindDto, PeriodKindImpactDto, PeriodKindRequest } from '@/api/types';
+import { HEX_COLOR_ERROR, HEX_COLOR_RE } from '@/components/catalog/discipline-palette';
 import { applyServerErrors, blankToNull } from '@/components/catalog/forms';
 import { FormAlert, FormDialog } from '@/components/catalog/FormParts';
+import { useFormError } from '@/components/catalog/useFormError';
 import { Button, Checkbox, Chip, Field, Input, NumberInput, RadioGroup, Textarea, Tooltip } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { countLabel } from '@/lib/labels';
@@ -23,7 +25,6 @@ import { PeriodBarSample } from './SemesterGantt';
 import { impactProblems } from './kind-impact';
 
 const CODE_RE = /^[\p{L}\p{N}]{1,10}$/u;
-const HEX_RE = /^#[0-9a-f]{6}$/i;
 
 /** Кольори з легенди графіка освітнього процесу 2026/27: канікули, виробнича практика, атестація, навчальна практика. */
 const LEGEND_COLORS: ReadonlyArray<{ hex: string; name: string }> = [
@@ -37,7 +38,7 @@ const kindSchema = z.object({
   code: z.string().trim().regex(CODE_RE, 'Код — від 1 до 10 літер чи цифр, без пробілів'),
   name: z.string().trim().min(1, 'Назвіть вид: «Національний спротив», «Збори»').max(100, 'Не довше за 100 символів'),
   effect: z.enum(['DAY_OFF', 'SUSPEND', 'ONLINE', 'INFO'], { error: 'Оберіть, що вид робить із парами' }),
-  color: z.string().nullable().refine((value) => value === null || HEX_RE.test(value), 'Колір — у вигляді #RRGGBB'),
+  color: z.string().nullable().refine((value) => value === null || HEX_COLOR_RE.test(value), HEX_COLOR_ERROR),
   aliases: z.array(z.string()).max(10, 'Не більше 10 псевдонімів'),
   noteTemplate: z.string().trim().max(500, 'Не довше за 500 символів'),
   active: z.boolean(),
@@ -85,9 +86,10 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
   const save = useSavePeriodKind();
   const remove = useDeletePeriodKind();
   const impact = usePeriodKindImpact();
-  const [formError, setFormError] = useState<string | null>(null);
   const [aliasDraft, setAliasDraft] = useState('');
   const [aliasError, setAliasError] = useState<string | null>(null);
+  const aliasInput = useRef<HTMLInputElement>(null);
+  const hasAliasDraft = aliasDraft.trim() !== '';
   const [defaults] = useState<KindValues>(() => ({
     code: kind?.code ?? '',
     name: kind?.name ?? '',
@@ -99,6 +101,7 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
     position: kind?.position ?? null,
   }));
   const form = useForm<KindValues>({ resolver: zodResolver(kindSchema), defaultValues: defaults });
+  const [formError, setFormError] = useFormError(form);
   const { errors, isDirty } = form.formState;
   const values = useWatch({ control: form.control }) as KindValues;
   // бот вимкнено (курсова) — про нього в підказках ані слова
@@ -164,8 +167,13 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
     });
   };
 
-  const submit = form.handleSubmit(async (data) => {
+  /** `aliasOk` — введений, але не доданий псевдонім уже у формі; з помилкою форма лишається відкритою. */
+  const submit = (aliasOk: boolean) => form.handleSubmit(async (data) => {
     setFormError(null);
+    if (!aliasOk) {
+      aliasInput.current?.focus();
+      return;
+    }
     try {
       const body = toBody(data);
       if (skipUnchanged(kind ? periodKindRequest(kind) : null, body, () => onOpenChange(false))) return;
@@ -176,21 +184,23 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
     }
   });
 
-  const addAlias = () => {
+  /** Додає введений псевдонім у форму; false — він з помилкою (показано біля поля). */
+  const addAlias = (): boolean => {
     const alias = aliasDraft.trim();
     if (!CODE_RE.test(alias)) {
       setAliasError('Псевдонім — від 1 до 10 літер чи цифр, без пробілів.');
-      return;
+      return false;
     }
     const current = form.getValues('aliases');
     const lower = alias.toLocaleLowerCase('uk');
     if (current.some((a) => a.toLocaleLowerCase('uk') === lower) || form.getValues('code').trim().toLocaleLowerCase('uk') === lower) {
       setAliasError(`«${alias}» уже є.`);
-      return;
+      return false;
     }
     form.setValue('aliases', [...current, alias], { shouldDirty: true, shouldValidate: true });
     setAliasDraft('');
     setAliasError(null);
+    return true;
   };
 
   const template = values.noteTemplate?.trim() ?? '';
@@ -211,10 +221,15 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
       formId={formId}
       submitLabel={kind ? 'Зберегти' : 'Додати вид'}
       pending={save.isPending || impact.isPending}
-      dirty={isDirty}
+      dirty={isDirty || hasAliasDraft}
       size="xl"
     >
-      <form id={formId} noValidate onSubmit={(event) => void submit(event)} className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_19rem]">
+      <form
+        id={formId}
+        noValidate
+        onSubmit={(event) => void submit(!hasAliasDraft || addAlias())(event)}
+        className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_19rem]"
+      >
         <div className="flex min-w-0 flex-col gap-4">
           <FormAlert message={formError} />
           <div className="grid gap-4 sm:grid-cols-[8rem_minmax(0,1fr)]">
@@ -249,7 +264,7 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
           <Controller
             control={form.control}
             name="color"
-            render={({ field }) => <KindColorField value={field.value} onChange={(next) => field.onChange(next)} error={errors.color?.message} />}
+            render={({ field }) => <KindColorField value={field.value} onChange={(next) => field.onChange(next)} inputRef={field.ref} error={errors.color?.message} />}
           />
           <Controller
             control={form.control}
@@ -277,6 +292,7 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
                   ) : null}
                   <div className="flex gap-2">
                     <Input
+                      ref={aliasInput}
                       size="sm"
                       value={aliasDraft}
                       aria-label="Новий псевдонім"
@@ -295,7 +311,7 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
                         }
                       }}
                     />
-                    <Button size="sm" variant="secondary" iconStart={<Plus aria-hidden="true" className="size-4" />} onClick={addAlias}>
+                    <Button size="sm" variant="secondary" iconStart={<Plus aria-hidden="true" className="size-4" />} onClick={() => addAlias()}>
                       Додати
                     </Button>
                   </div>
@@ -355,7 +371,7 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
               <PeriodBarSample
                 code={values.code ?? ''}
                 name={values.name ?? ''}
-                color={values.color && HEX_RE.test(values.color) ? values.color : null}
+                color={values.color && HEX_COLOR_RE.test(values.color) ? values.color : null}
                 effect={values.effect ?? 'SUSPEND'}
               />
             </div>
@@ -374,10 +390,25 @@ export function PeriodKindFormDialog({ kind, open, onOpenChange }: PeriodKindFor
 }
 
 /** Колір виду: без кольору, один з кольорів легенди графіка або свій `#RRGGBB`. */
-function KindColorField({ value, onChange, error }: { value: string | null; onChange: (value: string | null) => void; error?: string }) {
+function KindColorField({
+  value,
+  onChange,
+  inputRef,
+  error,
+}: {
+  value: string | null;
+  /** Неправильний свій колір теж іде у форму: її перевірка зупинить збереження, а не загубить введене. */
+  onChange: (value: string | null) => void;
+  inputRef?: Ref<HTMLInputElement>;
+  error?: string;
+}) {
   const name = useId();
   const legend = LEGEND_COLORS.find((c) => c.hex.toLowerCase() === value?.toLowerCase());
   const [custom, setCustom] = useState(value && !legend ? value : '');
+  const pick = (color: string | null) => {
+    setCustom('');
+    onChange(color);
+  };
   const option = (selected: boolean) =>
     cn(
       'relative grid size-8 cursor-pointer place-items-center rounded-full border-2',
@@ -395,7 +426,7 @@ function KindColorField({ value, onChange, error }: { value: string | null; onCh
             value === null ? 'border-accent bg-selected text-accent' : 'border-default text-secondary hover-fine:bg-hover hover-fine:text-primary',
           )}
         >
-          <input type="radio" name={name} checked={value === null} onChange={() => onChange(null)} className="sr-only" />
+          <input type="radio" name={name} checked={value === null} onChange={() => pick(null)} className="sr-only" />
           Без кольору
         </label>
         {LEGEND_COLORS.map((color) => {
@@ -403,7 +434,7 @@ function KindColorField({ value, onChange, error }: { value: string | null; onCh
           return (
             <Tooltip key={color.hex} content={`Колір: ${color.name}`}>
               <label className={option(checked)}>
-                <input type="radio" name={name} checked={checked} onChange={() => onChange(color.hex)} aria-label={`Колір: ${color.name}`} className="sr-only" />
+                <input type="radio" name={name} checked={checked} onChange={() => pick(color.hex)} aria-label={`Колір: ${color.name}`} className="sr-only" />
                 {/* вибраний колір — кільце навколо (колір графіка сталий в обох темах, тож галочку на ньому не видно) */}
                 <span aria-hidden="true" className="size-5 rounded-full border border-strong" style={{ backgroundColor: color.hex }} />
               </label>
@@ -411,6 +442,7 @@ function KindColorField({ value, onChange, error }: { value: string | null; onCh
           );
         })}
         <Input
+          ref={inputRef}
           size="sm"
           value={custom}
           aria-label="Свій колір, #RRGGBB"
@@ -418,17 +450,22 @@ function KindColorField({ value, onChange, error }: { value: string | null; onCh
           maxLength={7}
           spellCheck={false}
           autoComplete="off"
-          aria-invalid={Boolean(error) || (custom !== '' && !HEX_RE.test(custom)) || undefined}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${name}-error` : undefined}
           onChange={(event) => {
             const next = event.target.value.trim();
             setCustom(next);
-            if (HEX_RE.test(next)) onChange(next.toUpperCase());
+            onChange(next === '' ? null : next.toUpperCase());
           }}
           className="w-28 font-mono"
         />
       </div>
+      {error ? (
+        <p id={`${name}-error`} className="text-caption font-medium text-danger">
+          {error}
+        </p>
+      ) : null}
       <p className="text-caption text-muted">Колір — як у легенді графіка коледжу; у розкладі він лише крапка поруч із назвою.</p>
-      {error ? <p className="text-caption font-medium text-danger">{error}</p> : null}
     </fieldset>
   );
 }

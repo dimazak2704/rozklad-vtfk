@@ -1,4 +1,5 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { onlineManager } from '@tanstack/react-query';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router';
@@ -38,6 +39,38 @@ function renderPage(route = '/admin/notifications') {
 }
 
 const search = () => new URLSearchParams(screen.getByTestId('location').textContent ?? '');
+
+/** Мережі немає, поки виконується `check`; далі вона повертається, і запити йдуть самі. */
+async function offline(check: () => Promise<void>) {
+  onlineManager.setOnline(false);
+  try {
+    await check();
+  } finally {
+    act(() => onlineManager.setOnline(true));
+  }
+}
+
+describe('без мережі', () => {
+  it('«Мої листи»: пояснення замість силуетів, а з мережею все завантажується само', async () => {
+    await offline(async () => {
+      renderPage();
+      expect(await screen.findByText(/Налаштування листів ще не завантажені/)).toBeInTheDocument();
+      expect(screen.getByText('Стан пошти невідомий: немає звʼязку.')).toBeInTheDocument();
+      expect(screen.getAllByText('Завантажиться, щойно відновиться звʼязок.')).toHaveLength(2);
+      expect(screen.queryByText(/^Завантажуємо/)).not.toBeInTheDocument();
+    });
+    expect(await screen.findByRole('switch', { name: /Надсилати листи на пошту/ }, WAIT)).toBeInTheDocument();
+    expect(await screen.findByText('mailpit:1025', undefined, WAIT)).toBeInTheDocument();
+  });
+
+  it('журнал листів', async () => {
+    await offline(async () => {
+      renderPage('/admin/notifications?tab=log');
+      expect(await screen.findByText(/Журнал ще не завантажено/)).toBeInTheDocument();
+    });
+    await waitFor(() => expect(screen.getAllByRole('rowheader').length).toBeGreaterThan(0), WAIT);
+  });
+});
 
 describe('«Мої листи»: поштовий сервер і останні листи поруч з перемикачами', () => {
   it('сервер, від кого, шифрування; скільки не надіслано — посиланням на відфільтрований журнал', async () => {
@@ -101,6 +134,16 @@ describe('«Журнал листів»: фільтри в адресі', () => 
     expect(screen.getByRole('button', { name: 'Усі' })).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('зайвий лист — не збій: свій спокійний стан, причина не червона й не рахується в «Не надіслано»', async () => {
+    renderPage('/admin/notifications?tab=log&status=NOT_NEEDED');
+    const table = await screen.findByRole('table', { name: 'Журнал листів' }, WAIT);
+    const reason = await within(table).findByText('Неактуальне: заміна вже не чекає відповіді.', undefined, WAIT);
+    expect(reason).not.toHaveClass('text-danger');
+    expect(within(table).getByText('Не знадобився')).toBeInTheDocument();
+    expect(within(table).queryByText('Не надіслано')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Не знадобився' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('зміна стану чи виду пише його в адресу й повертає на першу сторінку; «Усі» — прибирає', async () => {
     const user = userEvent.setup();
     renderPage('/admin/notifications?tab=log&page=1');
@@ -119,6 +162,14 @@ describe('«Журнал листів»: фільтри в адресі', () => 
     await user.click(screen.getByRole('button', { name: 'Усі' }));
     await waitFor(() => expect(search().get('status')).toBeNull());
     expect(search().get('kind')).toBe('SUBSTITUTION_DECLINED');
+  });
+
+  it('сторінки з адреси вже немає — показує наявні листи, а не «Листів ще не було»', async () => {
+    renderPage('/admin/notifications?tab=log&page=99');
+    const table = await screen.findByRole('table', { name: 'Журнал листів' }, WAIT);
+    await waitFor(() => expect(search().get('page')).not.toBe('99'), WAIT);
+    expect((await within(table).findAllByRole('rowheader', undefined, WAIT)).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Листів ще не було')).not.toBeInTheDocument();
   });
 
   it('невідомий стан в адресі — як «Усі», без помилки запиту', async () => {
@@ -140,7 +191,10 @@ describe('«Журнал листів»: фільтри в адресі', () => 
     renderPage('/admin/notifications?tab=log&status=FAILED');
     const list = await screen.findByRole('list', { name: 'Журнал листів' }, WAIT);
     const item = (await within(list).findByText(/^Відмова від заміни: Прокопчук/, undefined, WAIT)).closest('li') as HTMLElement;
-    expect(item).toHaveTextContent(/535 5\.7\.8/);
+    // причина окремим рядком і повністю: у підписі на два рядки вона обрізалася б
+    const reason = within(item).getByText('535 5.7.8 Username and Password not accepted — перевірте пароль застосунку');
+    expect(reason).toHaveClass('text-danger');
+    expect(reason.closest('.line-clamp-2')).toBeNull();
     expect(within(item).getByText('Не надіслано')).toBeInTheDocument();
     expect(item).not.toHaveTextContent(/Коли:|Стан:/);
   });

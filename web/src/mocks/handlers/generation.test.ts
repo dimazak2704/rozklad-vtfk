@@ -168,6 +168,9 @@ describe('задачі генерації', () => {
     expect(stopped.progress.at(-1)?.t).toBeLessThanOrEqual(4);
     // зупинку не можна «повторити» в 409; семестр вільний для нового запуску
     expect((await api.post<GenerationJobDto>(`${jobsPath}/${jobId}/cancel`)).status).toBe('SOLVED');
+    // чернетку видалили: задача лишається, посилання на версію — ні (ON DELETE SET NULL у core)
+    await api.delete(`/admin/timetable/versions/${stopped.resultVersionId}`);
+    expect(await get(jobId)).toMatchObject({ status: 'SOLVED', resultVersionId: null });
     await expect(start()).resolves.toMatchObject({ jobId: expect.any(String) as unknown });
   });
 

@@ -145,6 +145,15 @@ export interface Conflict {
   date?: Nullable<IsoDate>;
   weekday?: Nullable<Weekday>;
   pair: number;
+  /** Чиє це вікно чи день (WINDOW, BROKEN_DAY, DAY_OVERLOAD); інші види поля не мають. */
+  owner?: Nullable<ConflictOwner>;
+}
+
+export interface ConflictOwner {
+  type: 'GROUP' | 'TEACHER';
+  id: Uuid;
+  /** Код групи чи «Марценюк Н.М.». */
+  label: string;
 }
 
 export interface Page<T> {

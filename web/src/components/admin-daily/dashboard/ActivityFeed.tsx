@@ -1,6 +1,6 @@
 import { BellRing, CalendarX, CircleCheck, FileCheck, Send, Undo2, UserX } from 'lucide-react';
-import { Fragment, useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Fragment, type ReactNode } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { Button } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import type { IsoDate } from '@/api/types';
@@ -19,8 +19,15 @@ const ICON: Record<FeedKind, { icon: ReactNode; tone: string }> = {
   order: { icon: <FileCheck aria-hidden="true" />, tone: 'text-accent' },
 };
 
-const VISIBLE = 5;
+const VISIBLE = 3;
 const EVENT_FORMS = ['подія', 'події', 'подій'] as const;
+
+/** Ключ у стані запису історії: розгорнута стрічка лишається розгорнутою після «Назад» з події. */
+export const FEED_EXPANDED_STATE = 'feedExpanded';
+
+function expandedIn(state: unknown): boolean {
+  return typeof state === 'object' && state !== null && (state as Record<string, unknown>)[FEED_EXPANDED_STATE] === true;
+}
 
 interface ActivityFeedProps {
   items: readonly FeedItem[];
@@ -37,7 +44,19 @@ function dayOf(instant: string): IsoDate {
 
 /** Стрічка дня: хто що зробив і коли — найновіше згори, нові події наживо «наливаються» кольором. */
 export function ActivityFeed({ items, fresh, today = todayInKyiv() }: ActivityFeedProps) {
-  const [all, setAll] = useState(false);
+  // розгорнутість — у стані цього запису історії, а не в памʼяті компонента: диспетчер відкрив сьому подію,
+  // повернувся «Назад» — і бачить ту саму розгорнуту стрічку, а не три події з «Ще 7»
+  const location = useLocation();
+  const navigate = useNavigate();
+  const all = expandedIn(location.state as unknown);
+  const setAll = (next: boolean) => {
+    const current: unknown = location.state;
+    const state = typeof current === 'object' && current !== null ? (current as Record<string, unknown>) : {};
+    void navigate(
+      { pathname: location.pathname, search: location.search, hash: location.hash },
+      { replace: true, preventScrollReset: true, state: { ...state, [FEED_EXPANDED_STATE]: next } },
+    );
+  };
   const shown = all ? items : items.slice(0, VISIBLE);
   // підсвічуємо лише найсвіжішу подію джерела: у зміни їх кілька (запит, відповідь, публікація)
   const latestOfSource = new Set<string>();
@@ -60,15 +79,15 @@ export function ActivityFeed({ items, fresh, today = todayInKyiv() }: ActivityFe
           const meta = ICON[item.kind];
           const body = (
             <>
-              <time dateTime={item.at} className="w-11 shrink-0 pt-px text-meta font-semibold text-muted figures">
+              <time dateTime={item.at} className="w-11 shrink-0 pt-px text-caption font-semibold text-secondary figures">
                 {formatInstantTime(item.at)}
               </time>
               <span className={cn('mt-0.5 shrink-0 [&_svg]:size-4', meta.tone)}>{meta.icon}</span>
-              <span className="min-w-0 text-ui text-primary">{item.text}</span>
+              <span className="min-w-0 text-ui text-secondary">{item.text}</span>
             </>
           );
           const rowClass = cn(
-            'flex items-start gap-3 rounded-popover px-3 py-2',
+            'flex items-start gap-2.5 rounded-control px-3 py-2.5',
             isFresh && 'motion-safe:animate-[live-flash_2.4s_var(--ease-out)] bg-selected motion-safe:bg-transparent',
           );
           return (
@@ -82,7 +101,8 @@ export function ActivityFeed({ items, fresh, today = todayInKyiv() }: ActivityFe
                     to={item.href}
                     className={cn(
                       rowClass,
-                      'transition-[background-color] duration-150 ease-out hover-fine:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus',
+                      // натискання — миттєва заливка без зсуву (мишею й пальцем), відпускання тихо гасне
+                      'transition-[background-color] duration-150 ease-out hover-fine:bg-hover active:bg-active active:duration-0 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus',
                     )}
                   >
                     {body}
@@ -96,7 +116,7 @@ export function ActivityFeed({ items, fresh, today = todayInKyiv() }: ActivityFe
         })}
       </ol>
       {items.length > VISIBLE ? (
-        <Button variant="ghost" size="sm" className="mt-1 self-start" aria-expanded={all} onClick={() => setAll((value) => !value)}>
+        <Button variant="ghost" size="sm" className="mt-1 self-start" aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? 'Згорнути' : `Ще ${items.length - VISIBLE} ${plural(items.length - VISIBLE, EVENT_FORMS)}`}
         </Button>
       ) : null}

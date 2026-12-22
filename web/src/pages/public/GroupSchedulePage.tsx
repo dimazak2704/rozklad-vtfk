@@ -19,7 +19,7 @@ function groupDetails(group: PublicGroupDto): string {
 }
 
 function GroupSchedule({ group }: { group: PublicGroupDto }) {
-  const params = useScheduleParams({ rememberSubgroupFor: group.id });
+  const params = useScheduleParams({ rememberSubgroupFor: group.id, nextDayAfterLastBell: true });
   const query = usePublicSchedule('GROUP', group.id, params.week.from, params.week.to);
   const subgroups = useMemo(() => subgroupsIn(query.data), [query.data]);
   const url = paths.group(group.code);
@@ -61,7 +61,7 @@ export default function GroupSchedulePage() {
       </div>
     );
   }
-  if (groups.isError) {
+  if (groups.isLoadingError) {
     return (
       <ScheduleLoadError heading={code} display error={groups.error} onRetry={() => void groups.refetch()} retrying={groups.isFetching} />
     );
@@ -74,7 +74,8 @@ export default function GroupSchedulePage() {
       <TargetNotFound
         title={`Групи «${code}» немає в розкладі`}
         description="Перевірте код: у розкладі групи записані як 4КІ1 — курс, літери спеціальності й номер."
-        suggestions={similar.map((g) => ({ label: g.code, to: paths.group(g.code), plate: true, type: 'GROUP' as const }))}
+        // подання й день з адреси (?view=day&date=…) переходять на схожу групу: одруківка в коді не скидає вибраний день
+        suggestions={similar.map((g) => ({ label: g.code, to: paths.group(g.code) + location.search, plate: true, type: 'GROUP' as const }))}
         searchQuery={code}
       />
     );

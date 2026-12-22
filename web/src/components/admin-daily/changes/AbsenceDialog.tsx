@@ -4,7 +4,7 @@ import { CalendarCheck, TriangleExclamationPoint } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
-import { fetchAbsence, useCreateAbsence, useUpdateAbsence } from '@/api/admin-daily';
+import { fetchAbsence, useAffectedLessons, useCreateAbsence, useUpdateAbsence, type AffectedLesson } from '@/api/admin-daily';
 import { usePublicSchedule, usePublicTeachers } from '@/api/public';
 import { isApiError, STALE_DATA_MESSAGE } from '@/api/errors';
 import { useBells } from '@/api/meta';
@@ -16,7 +16,9 @@ import { sameRequest } from '@/lib/undo/records';
 import { compareIsoDates, diffDays, formatNumericDate, formatShortWeekdayDate, isIsoDate } from '@/lib/date';
 import { ABSENCE_REASON_LABEL } from '@/lib/labels';
 import { pairsCountGenitive } from '../format';
+import { lessonState, LESSON_STATE } from '../model';
 import { useTeacherLabel } from '../useTeacherLabel';
+import { confirmDiscard } from './confirm-discard';
 
 const REASONS = Object.keys(ABSENCE_REASON_LABEL) as AbsenceReasonCategory[];
 const PAIRS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
@@ -66,6 +68,22 @@ function valuesOf(absence: AbsenceDto | null | undefined, date: IsoDate): FormVa
   };
 }
 
+function requestOf(values: FormValues): AbsenceRequest {
+  return {
+    teacherId: values.teacherId,
+    dateFrom: values.dateFrom,
+    dateTo: values.dateTo,
+    pairs: values.wholeDay ? null : [...values.pairs].sort((a, b) => a - b),
+    reasonCategory: values.reasonCategory,
+    comment: values.comment.trim() || null,
+  };
+}
+
+/** Рішення для цієї пари вже є, і нового вона не просить (сама інша аудиторія відсутності не вирішує). */
+function isDecided({ decision, asSubstitute }: AffectedLesson): boolean {
+  return decision !== null && decision.kind !== 'ROOM_CHANGE' && !LESSON_STATE[lessonState(decision, asSubstitute)].needsAction;
+}
+
 const CANCELLED_MESSAGE = 'Цю відсутність уже скасували — зберігати нічого. Закрийте вікно.';
 const REFRESH_FAILED_MESSAGE = 'Дані вже змінив хтось інший, а свіжі не завантажилися. Закрийте вікно й відкрийте відсутність знову.';
 
@@ -107,26 +125,39 @@ export function AbsenceDialog({ open, onOpenChange, date, semester, absence, onS
   // поле дати віддає сирий текст, поки дату не набрано до кінця: запити й межі — лише з повною датою
   const fromDate = isIsoDate(dateFrom) ? dateFrom : null;
   const bells = useBells(fromDate);
-  const previewRange =
-    teacherId && fromDate && isIsoDate(dateTo) && compareIsoDates(dateTo, fromDate) >= 0 && diffDays(fromDate, dateTo) < MAX_PREVIEW_DAYS;
+  const datesValid = fromDate !== null && isIsoDate(dateTo) && compareIsoDates(dateTo, fromDate) >= 0;
+  const previewRange = teacherId && datesValid && diffDays(fromDate, dateTo) < MAX_PREVIEW_DAYS;
   const schedule = usePublicSchedule('TEACHER', teacherId ?? undefined, dateFrom ?? '', dateTo ?? '', {
     enabled: Boolean(previewRange),
   });
-  const affected = (schedule.data?.days ?? []).flatMap((day) =>
+  // що вже вирішено за відсутністю, яку правимо: рішень до публікації в розкладі ще не видно
+  const known = useAffectedLessons(base ? [base] : []);
+  const knownLessons = known.data[0] ?? [];
+  const decided = new Set(knownLessons.filter(isDecided).map((item) => item.lesson.id));
+  const taught = (schedule.data?.days ?? []).flatMap((day) =>
     day.lessons
       .filter((lesson) => lesson.teacher?.id === teacherId && (wholeDay || pairs.includes(lesson.pair)))
       .map((lesson) => ({ day, lesson })),
   );
+  // знята чи віддана розпорядженням пара рішення вже не потребує
+  const affected = taught.filter(({ lesson }) => lesson.kind !== 'CANCELLED' && !decided.has(lesson.id));
+  const choosesPairs = !wholeDay && pairs.length === 0;
+  // дати чи пари вкоротили, а рішення для пари, яка випала, вже надруковано: core його не скасовує
+  const printed = knownLessons.filter((item) => item.decision?.status === 'APPLIED' && !item.asSubstitute);
+  const keptPrinted = new Set(
+    printed
+      .filter(
+        ({ date: day, lesson }) =>
+          compareIsoDates(day, dateFrom) >= 0 && compareIsoDates(day, dateTo) <= 0 && (wholeDay || pairs.includes(lesson.pair)),
+      )
+      .map((item) => item.decision?.changeId),
+  );
+  const leavesPrinted = datesValid && !choosesPairs && printed.some((item) => !keptPrinted.has(item.decision?.changeId));
 
   const submit = handleSubmit(async (values) => {
     setFormError(null);
     const body: AbsenceRequest = {
-      teacherId: values.teacherId,
-      dateFrom: values.dateFrom,
-      dateTo: values.dateTo,
-      pairs: values.wholeDay ? null : [...values.pairs].sort((a, b) => a - b),
-      reasonCategory: values.reasonCategory,
-      comment: values.comment.trim() || null,
+      ...requestOf(values),
       // версія, яку бачив диспетчер: якщо відсутність тим часом змінили, core відповість 409
       ...(base ? { version: base.version } : {}),
     };
@@ -186,16 +217,43 @@ export function AbsenceDialog({ open, onOpenChange, date, semester, absence, onS
     [teachers.data, name],
   );
   const pending = formState.isSubmitting;
+  const title = editing ? 'Змінити відсутність' : 'Нова відсутність';
+
+  /** Esc, хрестик, тап поза вікном і «Скасувати»: введене чи змінене не губимо мовчки. */
+  const requestClose = async () => {
+    if (pending) return;
+    const changed = !sameRequest(requestOf(form.getValues()), requestOf(base ? valuesOf(base, date) : defaults));
+    // відсутність уже скасували — зберігати нічого, тож і питати нема про що
+    if (changed && formError !== CANCELLED_MESSAGE && !(await confirmDiscard(title))) return;
+    onOpenChange(false);
+  };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (next) onOpenChange(true);
+        else void requestClose();
+      }}
+    >
       <DialogContent
-        title={editing ? 'Змінити відсутність' : 'Нова відсутність'}
+        title={title}
         description="Причину бачить лише диспетчер: у розпорядженні друкується «Відп.» чи «Відр.»."
         size="lg"
+        // фокус — на перше поле, яке заповнюють: «Викладач», а в наявної відсутності — «Від». На дотиковому екрані
+        // поле з клавіатурою саме не відкриваємо — лише кнопку
+        onOpenAutoFocus={(event) => {
+          const fine = window.matchMedia('(pointer: fine)').matches;
+          const target = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>(
+            fine ? 'form button:enabled, form input:enabled' : 'form button:enabled',
+          );
+          if (!target) return;
+          event.preventDefault();
+          target.focus();
+        }}
         footer={
           <>
-            <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={pending}>
+            <Button variant="secondary" onClick={() => void requestClose()} disabled={pending}>
               Скасувати
             </Button>
             <Button variant="primary" type="submit" form="absence-form" loading={pending}>
@@ -361,14 +419,24 @@ export function AbsenceDialog({ open, onOpenChange, date, semester, absence, onS
             </p>
             {!teacherId ? (
               <p className="text-caption text-muted">Оберіть викладача — тут зʼявляться його пари на ці дати.</p>
+            ) : !datesValid ? (
+              <p className="text-caption text-muted">Перевірте дати, щоб побачити пари.</p>
             ) : !previewRange ? (
-              <p className="text-caption text-muted">Перегляд доступний для проміжку до {MAX_PREVIEW_DAYS} днів.</p>
-            ) : schedule.isPending ? (
+              <p className="text-caption text-muted">Перегляд доступний для проміжку до {MAX_PREVIEW_DAYS} дня.</p>
+            ) : choosesPairs ? (
+              <p className="text-caption text-muted">Оберіть пари, які викладач пропустить.</p>
+            ) : schedule.isPending || known.pending ? (
               <p className="text-caption text-muted">Дивимося розклад…</p>
             ) : schedule.isError ? (
               <p className="text-caption text-muted">Розклад викладача зараз недоступний. Відсутність усе одно можна зберегти.</p>
             ) : affected.length === 0 ? (
-              <p className="text-caption text-secondary">У ці дні пар у викладача немає — замін не знадобиться.</p>
+              <p className="text-caption text-secondary">
+                {taught.length > 0
+                  ? 'Нових рішень не потрібно.'
+                  : wholeDay
+                    ? 'У ці дні пар у викладача немає — замін не знадобиться.'
+                    : 'На цих парах занять немає.'}
+              </p>
             ) : (
               <>
                 <p className="text-caption text-secondary">
@@ -376,8 +444,8 @@ export function AbsenceDialog({ open, onOpenChange, date, semester, absence, onS
                 </p>
                 <ul className="flex max-h-64 flex-col gap-1 overflow-y-auto">
                   {affected.map(({ day, lesson }) => (
-                    <li key={`${day.date}-${lesson.id}`} className="grid grid-cols-[3.25rem_1.25rem_minmax(0,1fr)] items-baseline gap-1.5 text-caption">
-                      <span className="text-muted figures">{formatShortWeekdayDate(day.date)}</span>
+                    <li key={`${day.date}-${lesson.id}`} className="grid grid-cols-[4rem_1.25rem_minmax(0,1fr)] items-baseline gap-1.5 text-caption">
+                      <span className="whitespace-nowrap text-muted figures">{formatShortWeekdayDate(day.date)}</span>
                       <span className="font-condensed font-bold text-primary figures">{lesson.pair}</span>
                       <span className="truncate text-primary">
                         {lesson.group.code} · {lesson.discipline.shortName}
@@ -387,6 +455,11 @@ export function AbsenceDialog({ open, onOpenChange, date, semester, absence, onS
                 </ul>
               </>
             )}
+            {leavesPrinted ? (
+              <p className="text-caption text-pretty text-secondary">
+                Опубліковані рішення для пар, які більше не входять у відсутність, лишаться: змінити їх можна тут само, в «Інших змінах».
+              </p>
+            ) : null}
           </aside>
         </form>
       </DialogContent>

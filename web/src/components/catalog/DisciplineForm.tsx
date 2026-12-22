@@ -6,15 +6,17 @@ import { useSaveCatalogItem, type CatalogDiscipline, type DisciplineRequest } fr
 import { Checkbox, Field, Input } from '@/components/ui';
 import { AliasEditor } from './AliasEditor';
 import { DisciplineColorField } from './DisciplineColorField';
-import { HEX_COLOR_RE } from './discipline-palette';
+import { HEX_COLOR_ERROR, HEX_COLOR_RE } from './discipline-palette';
 import { applyServerErrors } from './forms';
 import { FormAlert, FormDialog } from './FormParts';
+import { useAddDraft } from './useAddDraft';
 import { useCatalogJournal } from './useCatalogJournal';
+import { useFormError } from './useFormError';
 
 const disciplineSchema = z.object({
   shortName: z.string().trim().min(1, 'Вкажіть скорочення, як у розкладі: «СТП»').max(64, 'Не довше за 64 символи'),
   name: z.string().trim().min(1, 'Вкажіть повну назву дисципліни').max(300, 'Не довше за 300 символів'),
-  color: z.string().regex(HEX_COLOR_RE, 'Колір має вигляд #RRGGBB').nullable(),
+  color: z.string().regex(HEX_COLOR_RE, HEX_COLOR_ERROR).nullable(),
   needsReview: z.boolean(),
   active: z.boolean(),
 });
@@ -34,7 +36,6 @@ export function DisciplineFormDialog({ discipline, open, onOpenChange }: Discipl
   const formId = useId();
   const save = useSaveCatalogItem('disciplines');
   const journal = useCatalogJournal('disciplines');
-  const [formError, setFormError] = useState<string | null>(null);
   const [defaults] = useState<DisciplineValues>(() => ({
     shortName: discipline?.shortName ?? '',
     name: discipline?.name ?? '',
@@ -43,13 +44,22 @@ export function DisciplineFormDialog({ discipline, open, onOpenChange }: Discipl
     active: discipline?.active ?? true,
   }));
   const form = useForm<DisciplineValues>({ resolver: zodResolver(disciplineSchema), defaultValues: defaults });
-  const { errors, isDirty } = form.formState;
+  const [formError, setFormError] = useFormError(form);
+  const { errors, isDirty, isSubmitting } = form.formState;
+  const draft = useAddDraft();
   const [shortName, name] = useWatch({ control: form.control, name: ['shortName', 'name'] });
 
   const toBody = (values: DisciplineValues): DisciplineRequest => ({ ...values, shortName: values.shortName.trim(), name: values.name.trim(), version: discipline?.version });
 
   const submit = form.handleSubmit(async (values) => {
     setFormError(null);
+    const added = await draft.commit();
+    if (added === 'invalid') return;
+    // решта форми без змін: додане вже збережено, «Змін немає» було б неправдою
+    if (added === 'saved' && !isDirty) {
+      onOpenChange(false);
+      return;
+    }
     try {
       const body = toBody(values);
       const before = discipline ? toBody(defaults) : null;
@@ -75,8 +85,8 @@ export function DisciplineFormDialog({ discipline, open, onOpenChange }: Discipl
       description={discipline ? discipline.name : undefined}
       formId={formId}
       submitLabel={discipline ? 'Зберегти' : 'Додати дисципліну'}
-      pending={save.isPending}
-      dirty={isDirty}
+      pending={isSubmitting}
+      dirty={isDirty || draft.hasDraft}
       size="xl"
     >
       <form id={formId} noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
@@ -96,6 +106,7 @@ export function DisciplineFormDialog({ discipline, open, onOpenChange }: Discipl
             <DisciplineColorField
               value={field.value}
               onChange={(value) => field.onChange(value)}
+              inputRef={field.ref}
               disciplineId={discipline?.id ?? null}
               shortName={shortName}
               name={name}
@@ -132,7 +143,7 @@ export function DisciplineFormDialog({ discipline, open, onOpenChange }: Discipl
       </form>
       {discipline ? (
         <div className="mt-4">
-          <AliasEditor owner="disciplines" ownerId={discipline.id} ownerLabel={discipline.shortName} example="Укр.мова." />
+          <AliasEditor {...draft.editorProps} owner="disciplines" ownerId={discipline.id} ownerLabel={discipline.shortName} example="Укр.мова." />
         </div>
       ) : null}
     </FormDialog>

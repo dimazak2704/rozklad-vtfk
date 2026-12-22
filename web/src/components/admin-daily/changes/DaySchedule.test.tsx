@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { useState } from 'react';
@@ -83,6 +83,20 @@ describe('«Розклад дня»', () => {
     fail = false;
     await user.click(screen.getByRole('button', { name: 'Спробувати ще' }));
     expect(await screen.findByRole('list', { name: '1М' })).toBeInTheDocument();
+  });
+
+  it('фонове оновлення не вдалося — смужка лишається, а рядок під нею каже про збій', async () => {
+    serve();
+    const { queryClient } = renderWithProviders(<DayScheduleStrip date={DAY} lesson={lesson} teacher={teacher} />);
+    expect(await screen.findByRole('list', { name: '1М' })).toBeInTheDocument();
+    server.use(
+      http.get(apiPath('/public/schedule/:type/:id'), () => problem({ status: 503, detail: 'Збій' })),
+      http.get(apiPath('/admin/changes'), () => problem({ status: 503, detail: 'Збій' })),
+    );
+    await act(() => queryClient.refetchQueries());
+    expect(screen.getByRole('list', { name: '1М' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Балунь' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Не вдалося оновити розклад дня, показано попередні дані.');
   });
 
   it('рішення дня, ще не опубліковані, видно: заміна кандидата на іншій парі й пара групи, яку вже віддали', async () => {

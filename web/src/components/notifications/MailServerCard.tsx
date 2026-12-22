@@ -3,10 +3,12 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useEmailDeliveries, useEmailStatus } from '@/api/email';
 import type { EmailStatusDto, EmailTls } from '@/api/types';
-import { Badge, ErrorState, LoadingRegion, Skeleton } from '@/components/ui';
+import { waitsForNetwork } from '@/components/admin-daily/network';
+import { Badge, ErrorState, LoadingRegion, Skeleton, StaleNote } from '@/components/ui';
 import { formatInstant } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
 import { emailStatus } from './labels';
+import { SentAt } from './SentAt';
 
 const RECENT = 5;
 const LETTERS = ['лист', 'листи', 'листів'] as const;
@@ -19,6 +21,9 @@ const TLS_TEXT: Record<EmailTls, string> = {
 };
 
 const LINK = 'inline-flex items-center gap-1 font-[650] text-accent underline-offset-2 hover-fine:underline';
+
+/** Пояснення про мережу вже стоїть у головному блоці сторінки, тут досить рядка. */
+const OFFLINE = <p className="text-ui text-secondary">Завантажиться, щойно відновиться звʼязок.</p>;
 
 function Item({ term, children }: { term: string; children: ReactNode }) {
   return (
@@ -78,16 +83,18 @@ function RecentLetters() {
   const items = recent.data?.items ?? [];
   return (
     <section aria-labelledby="recent-letters-heading" className="flex flex-col gap-2">
-      <h2 id="recent-letters-heading" className="text-heading font-semibold text-primary">
+      <h2 id="recent-letters-heading" className="text-heading font-bold text-primary">
         Останні листи
       </h2>
-      {recent.isPending ? (
+      {waitsForNetwork(recent) ? (
+        OFFLINE
+      ) : recent.isPending ? (
         <LoadingRegion label="Завантажуємо останні листи…" className="flex flex-col gap-3 py-1">
           {[0, 1, 2].map((key) => (
             <Skeleton key={key} className="h-10 w-full" />
           ))}
         </LoadingRegion>
-      ) : recent.isError ? (
+      ) : recent.isLoadingError ? (
         <ErrorState error={recent.error} size="sm" title="Листи не завантажено" onRetry={() => void recent.refetch()} className="py-0" />
       ) : items.length === 0 ? (
         <p className="text-ui text-secondary">Листів ще не було.</p>
@@ -101,18 +108,21 @@ function RecentLetters() {
                   <span className="line-clamp-2 text-ui text-primary">{letter.subject}</span>
                   {/* час — першим: у вузькій колонці обрізається імʼя, а не година */}
                   <span className="truncate text-caption text-muted">
-                    <span className="figures">{formatInstant(letter.sentAt ?? letter.createdAt)}</span> · {letter.accountName ?? letter.to}
+                    <span className="figures">{formatInstant(letter.createdAt)}</span> · {letter.accountName ?? letter.to}
                   </span>
                 </span>
-                <Badge size="sm" tone={state.tone} className="shrink-0">
-                  {state.label}
-                </Badge>
+                <span className="flex shrink-0 flex-col items-end gap-0.5">
+                  <Badge size="sm" tone={state.tone}>
+                    {state.label}
+                  </Badge>
+                  <SentAt letter={letter} />
+                </span>
               </li>
             );
           })}
         </ul>
       )}
-      <Link to={LOG} className={`${LINK} self-start text-ui`}>
+      <Link to={LOG} className={`${LINK} min-h-6 self-start text-ui pointer-coarse:-my-2.5 pointer-coarse:min-h-11`}>
         Увесь журнал
         <ArrowRight aria-hidden="true" className="size-4" />
       </Link>
@@ -127,21 +137,24 @@ function RecentLetters() {
 export function MailServerCard() {
   const status = useEmailStatus();
   return (
-    <aside aria-label="Поштовий сервер і останні листи" className="flex flex-col gap-8">
+    <aside aria-label="Поштовий сервер і останні листи" className="flex min-w-0 flex-col gap-8">
       <section aria-labelledby="mail-server-heading" className="flex flex-col gap-3">
-        <h2 id="mail-server-heading" className="text-heading font-semibold text-primary">
+        <h2 id="mail-server-heading" className="text-heading font-bold text-primary">
           Поштовий сервер
         </h2>
-        {status.isPending ? (
+        {waitsForNetwork(status) ? (
+          OFFLINE
+        ) : status.isPending ? (
           <LoadingRegion label="Перевіряємо пошту…" className="flex flex-col gap-3">
             <Skeleton className="h-9 w-full" />
             <Skeleton className="h-9 w-2/3" />
           </LoadingRegion>
-        ) : status.isError ? (
+        ) : status.isLoadingError ? (
           <ErrorState error={status.error} size="sm" title="Стан пошти не завантажено" onRetry={() => void status.refetch()} className="py-0" />
         ) : (
           <ServerDetails status={status.data} />
         )}
+        <StaleNote queries={[status]} what="стан пошти" />
         <FailedLink />
       </section>
       <RecentLetters />

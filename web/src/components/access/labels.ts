@@ -7,6 +7,15 @@ export const ROLE_LABEL: Readonly<Record<AccessRole, string>> = {
   TEACHER: 'Викладач',
 };
 
+/**
+ * Чим ролі панелі відрізняються (gateway, core і notification: системні розділи диспетчер лише читає).
+ * У викладача різниця видна з самої назви.
+ */
+export const ROLE_HINT: Readonly<Partial<Record<AccessRole, string>>> = {
+  DISPATCHER: 'Веде заміни й розклад, системні налаштування лише переглядає.',
+  ADMIN: 'Усе, що диспетчер, а також налаштування й доступи.',
+};
+
 /** Ролі через кому в сталому порядку: «Адміністратор, викладач», «Диспетчер, викладач». */
 export function rolesText(roles: readonly AccessRole[]): string {
   const order: AccessRole[] = ['ADMIN', 'DISPATCHER', 'TEACHER'];

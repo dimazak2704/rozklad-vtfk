@@ -59,6 +59,12 @@ describe('GroupTheoryList', () => {
     expect(screen.getByText(/План рахується за календарем системи/)).toBeInTheDocument();
   });
 
+  it('групи, що розходяться з графіком, — першими, решта в тому самому порядку', () => {
+    const named = (theory: GroupTheoryDto, code: string) => ({ ...theory, group: { ...theory.group, id: code, code } });
+    render(<GroupTheoryList items={[named(ki3, '1КІ1'), named(ki2, '2КІ1'), named(ki3, '3КІ1'), named(ki2, '4КІ1')]} />);
+    expect(screen.getAllByRole('rowheader', { hidden: true }).map((cell) => cell.textContent)).toEqual(['2КІ1', '4КІ1', '1КІ1', '3КІ1']);
+  });
+
   it('заголовок розгортки переноситься цілими частинами: назва й примітка — кожна в один рядок', () => {
     const { container } = render(<GroupTheoryList items={[ki2, ki3]} />);
     const text = container.querySelector('summary [data-summary-text]')!;

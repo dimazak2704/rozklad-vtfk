@@ -1,14 +1,21 @@
 import { onlineManager, QueryClient } from '@tanstack/react-query';
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSavedCopies } from '@/api/saved-copy';
 import { SAVED_COPY_HEADER } from '@/api/saved-copy-plugin';
-import { apiPath } from '@/mocks/kit';
+import { apiPath, problem } from '@/mocks/kit';
 import { server } from '@/mocks/server';
 import { renderWithProviders } from '@/test/render';
 import ChangesPage from './ChangesPage';
+
+// «сьогодні» — сталий понеділок: у справжній день дати з тесту сторінка показувала б ще й «Оновлюється наживо»
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-11-09T08:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 
 describe('«Заміни» без мережі', () => {
   afterEach(() => onlineManager.setOnline(true));
@@ -60,11 +67,44 @@ describe('«Заміни»: імпортоване паперове розпор
     renderWithProviders(<ChangesPage />, { route: '/changes?date=2026-06-04' });
 
     // номер і походження розпорядження — у картці «Джерело», а не в тексті сторінки
-    await user.click(await screen.findByRole('button', { name: 'Джерело' }));
+    const source = await screen.findByRole('button', { name: 'Джерело' });
+    // натискання — коротка заливка, як в інших кнопок-пігулок
+    expect(source).toHaveClass('hover-fine:bg-hover', 'active:bg-active');
+    await user.click(source);
     expect(await screen.findByText(/паперове, внесене в систему/)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /PDF/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /PNG/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/опубліковано/)).not.toBeInTheDocument();
+  });
+});
+
+describe('«Заміни»: блок пар', () => {
+  it('пара, що йде за розкладом, у списку є, але зміною не рахується', async () => {
+    const block = { from: { discipline: null, teacher: null }, reasonText: null, room: null, subgroupNote: null };
+    server.use(
+      http.get(apiPath('/public/changes'), () =>
+        HttpResponse.json({
+          date: '2026-12-22',
+          parity: 'NUMERATOR',
+          studyDay: true,
+          weekdayLabel: 'Вівторок',
+          order: { id: 'order-60', number: 60, publishedAt: '2026-12-21T15:17:00Z', imported: false },
+          amendments: [],
+          groups: [
+            {
+              group: { id: 'g-4op1', code: '4ОП1', course: 4 },
+              items: [
+                { ...block, pairLabel: '1', rowType: 'AS_SCHEDULED', from: { discipline: 'За розкладом', teacher: null }, to: { discipline: null, teacher: null } },
+                { ...block, pairLabel: '2-3', rowType: 'BLOCK', to: { discipline: 'ЗУ', teacher: 'Ємельяненко' }, room: '204' },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+    renderWithProviders(<ChangesPage />, { route: '/changes?date=2026-12-22' });
+    expect(await screen.findByRole('heading', { level: 2, name: /1\sзміна у 1\sгрупі$/ })).toBeInTheDocument();
+    expect(screen.getByText('За розкладом')).toBeInTheDocument();
   });
 });
 
@@ -169,12 +209,6 @@ describe('«Заміни»: виправлене розпорядження', ()
 });
 
 describe('«Заміни» на дату без занять', () => {
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-11-09T08:00:00Z'));
-  });
-  afterEach(() => vi.useRealTimers());
-
   const empty = (date: string, parity: string | null, studyDay: boolean) =>
     http.get(apiPath('/public/changes'), () =>
       HttpResponse.json({ date, parity, studyDay, weekdayLabel: 'Четвер', order: null, amendments: [], groups: [] }),
@@ -211,14 +245,8 @@ describe('«Заміни» на дату без занять', () => {
 describe('«Заміни»: збережена копія Service Worker', () => {
   // четвер, 10:00 за Києвом: сьогодні навчальний день, і список сьогоднішній
   const TODAY = '2026-11-12';
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-11-12T08:00:00Z'));
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-    resetSavedCopies();
-  });
+  beforeEach(() => vi.setSystemTime(new Date('2026-11-12T08:00:00Z')));
+  afterEach(() => resetSavedCopies());
 
   const todayChanges = {
     date: TODAY,
@@ -274,6 +302,8 @@ describe('«Заміни»: збережена копія Service Worker', () =>
     renderWithProviders(<ChangesPage />, { route: '/changes' });
 
     expect(await screen.findByText('Оновлюється наживо')).toBeInTheDocument();
+    // позначка й підсумок — окремі слова для читача екрана
+    expect(screen.getByRole('heading', { level: 2, name: /^Оновлюється наживо 1\sзміна у 1\sгрупі$/ })).toBeInTheDocument();
     expect(screen.queryByText(/збережен/)).not.toBeInTheDocument();
   });
 
@@ -285,6 +315,26 @@ describe('«Заміни»: збережена копія Service Worker', () =>
     const note = (await screen.findByText(/Немає інтернету/)).closest('[role="status"]');
     expect(note).toHaveTextContent('Немає інтернету. Показано збережені заміни — могли змінитися.');
     expect(screen.queryByRole('button', { name: 'Оновити' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Оновлюється наживо')).not.toBeInTheDocument();
+  });
+});
+
+describe('«Заміни»: фонове оновлення не вдалося', () => {
+  it('рядки лишаються, сторінка каже про збій одним рядком і вже не каже «наживо»', async () => {
+    const { queryClient } = renderWithProviders(<ChangesPage />, { route: '/changes' });
+    expect(await screen.findByText('Оновлюється наживо')).toBeInTheDocument();
+    const summary = () => screen.getByRole('heading', { level: 2 }).textContent?.replace('Оновлюється наживо', '').trim();
+    const before = summary();
+    expect(before).toMatch(/^\d+\sзмін/);
+    const rows = screen.getAllByRole('link', { name: /\d[А-ЯІЇЄҐ]+\d/ }).length;
+
+    server.use(http.get(apiPath('/public/changes'), () => problem({ status: 503, detail: 'Збій' })));
+    await act(() => queryClient.refetchQueries());
+
+    expect(screen.getAllByRole('link', { name: /\d[А-ЯІЇЄҐ]+\d/ })).toHaveLength(rows);
+    expect(summary()).toBe(before);
+    expect(screen.getByRole('status')).toHaveTextContent('Не вдалося оновити заміни, показано попередні дані.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByText('Оновлюється наживо')).not.toBeInTheDocument();
   });
 });

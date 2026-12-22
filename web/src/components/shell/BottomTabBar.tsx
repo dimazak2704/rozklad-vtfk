@@ -16,7 +16,9 @@ export function BottomTabBar({ layout }: { layout: Extract<LayoutKind, 'public' 
   return (
     <nav
       aria-label="Основні розділи"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-separator bg-canvas pb-[env(safe-area-inset-bottom)] lg:hidden"
+      // за цим атрибутом base.css резервує місце під вкладками, коли фокус прокручує сторінку
+      data-bottom-tabbar=""
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-separator bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden"
     >
       <ul className="mx-auto flex h-(--tabbar-height) max-w-xl items-stretch">
         {tabs.map((route) => {
@@ -32,7 +34,7 @@ export function BottomTabBar({ layout }: { layout: Extract<LayoutKind, 'public' 
                   'transition-colors duration-150 active:bg-active',
                   // outline-none у Tailwind v4 обнуляє і стиль рамки: без outline-solid кільце фокуса не видно
                   'focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[-4px] focus-visible:outline-focus',
-                  active ? 'text-accent' : 'text-secondary hover-fine:text-primary',
+                  active ? 'bg-today-wash text-accent shadow-[inset_0_3px_var(--background-color-accent)]' : 'text-secondary hover-fine:bg-hover hover-fine:text-primary',
                 )}
               >
                 <Icon aria-hidden="true" className="size-[1.375rem]" />

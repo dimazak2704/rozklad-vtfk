@@ -29,4 +29,17 @@ describe('NowPanel: заняття своєї групи', () => {
     expect(place.textContent).toMatch(/Непийвода М\.\s?В\./u);
     expect(place.textContent).not.toContain('М.В.');
   });
+
+  it('після пар: речення про наступний день закінчується однією крапкою, навіть коли викладач з ініціалами', async () => {
+    vi.setSystemTime(new Date('2026-11-09T18:00:00Z'));
+    const days = DEMO_WEEK.days.map((day) => ({
+      ...day,
+      lessons: day.lessons.map((lesson) => ({ ...lesson, teacher: { id: 't-bur', shortName: 'Бурбела О.С.', displayName: 'Бурбела О.С.' } })),
+    }));
+    server.use(http.get(apiPath('/public/schedule/:type/:id'), () => HttpResponse.json({ ...DEMO_WEEK, days })));
+    renderWithProviders(<NowPanel />);
+    const line = await screen.findByText(/перша о \d/, {}, { timeout: 5000 });
+    expect(line.textContent).toMatch(/О\.\s?С\.$/u);
+    expect(line.textContent).not.toMatch(/\.\.$/);
+  });
 });

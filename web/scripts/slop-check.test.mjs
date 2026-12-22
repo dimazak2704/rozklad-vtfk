@@ -41,6 +41,12 @@ describe('slop-check', () => {
     expect(rules('[data-theme="dark"] { --c-bg-surface: oklch(21% 0.013 256); }', '.css')).toEqual([]);
   });
 
+  it('ловить бічну смугу стану на блоці, але не звичайну рамку', () => {
+    expect(rules('<li className="rounded-panel border-s-4 border-change ps-3">')).toContain('side-stripe');
+    expect(rules('<li className="rounded-panel border border-change">')).toEqual([]);
+    expect(rules('<ul className="ms-3 border-s border-separator ps-2">')).toEqual([]);
+  });
+
   it('не чіпає коментарі та рядки з поясненим винятком', () => {
     expect(rules('// приклад: bg-gradient-to-r from-purple-500')).toEqual([]);
     expect(rules('// slop-allow: прев’ю чужого макета\n<div className="backdrop-blur-md">')).toEqual([]);

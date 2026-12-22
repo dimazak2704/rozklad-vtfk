@@ -1,8 +1,9 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
+import { onlineManager } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { http } from 'msw';
 import { useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { BellSlotDto, ChangeDto, DayDto, LessonView, PreferenceKind, Weekday } from '@/api/types';
 import { notify } from '@/components/ui';
 import { teacherNamed } from '@/mocks/fixtures';
@@ -10,10 +11,11 @@ import { changesForTeacher } from '@/mocks/handlers/public';
 import { apiPath, problem } from '@/mocks/kit';
 import { server } from '@/mocks/server';
 import { renderWithProviders } from '@/test/render';
+import { renderInDataRouter } from './render-in-data-router';
 import { absenceSchema, toAbsenceRequest } from './absence-schema';
 import { AbsenceForm } from './AbsenceForm';
 import { AbsenceList } from './AbsenceList';
-import { awaitingAnswer, changePassed, changeReplaced, changeStatusBadge, changeWhen, deadlineDay, isUnansweredNotice, mostUrgent, REPLY_UNDO_MS } from './change-text';
+import { awaitingAnswer, changePassed, changeReplaced, changeStatusBadge, changeWhen, deadlineText, isUnansweredNotice, mostUrgent, REPLY_UNDO_MS } from './change-text';
 import {
   absentPairsSentence,
   assignmentLessons,
@@ -39,7 +41,9 @@ import { PreferenceGrid, PreferenceLegend } from './PreferenceGrid';
 import { cellKey, changedCells, nextKind, shorterDaysNote, templateCells, toList, toMap, type CellKey, type CellLesson } from './preferences';
 import { SubstitutionRequests } from './SubstitutionRequests';
 import { useAssignedSchedule } from './useAssignedSchedule';
+import { useDeferredDelete } from './useDeferredDelete';
 import { answered } from '@/api/me';
+import { disciplineLine } from '@/lib/discipline-color';
 
 const krentsin = teacherNamed('Кренцін');
 
@@ -96,10 +100,48 @@ describe('SubstitutionRequests', () => {
     expect(item?.querySelector('article')).toHaveClass('anim-arrive');
   });
 
+  it('сервер відмовив на телефоні — картка повертається, і фокус, що впав разом із сусідньою, стоїть на ній', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2026-11-09T08:05:00Z'));
+    // телефон: видно одну картку, решта — за «Ще…» (test/setup однаково повертає типовий matchMedia після тесту)
+    const original = window.matchMedia;
+    window.matchMedia = vi.fn(
+      (query: string) =>
+        ({
+          matches: query.includes('max-width: 47.999rem'),
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }) as never,
+    );
+    onTestFinished(() => {
+      window.matchMedia = original;
+    });
+    const sent = trackReplies();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderWithProviders(<SubstitutionRequests teacherId={krentsin.id} />);
+    const [first] = await screen.findAllByRole('article');
+    const title = first?.getAttribute('aria-label') ?? '';
+    await user.click(within(first as HTMLElement).getByRole('button', { name: 'Підтверджую' }));
+    // на місці відповіді — наступна картка, фокус на ній
+    expect(screen.queryByRole('article', { name: title })).not.toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REPLY_UNDO_MS);
+    });
+    await waitFor(() => expect(sent).toHaveLength(1));
+    const back = await screen.findByRole('article', { name: title });
+    await waitFor(() => expect(within(back).getByRole('button', { name: 'Підтверджую' })).toHaveFocus());
+  });
+
   it('якщо сервер відмовив — картка повертається', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     vi.setSystemTime(new Date('2026-11-09T08:05:00Z'));
     const sent = trackReplies();
+    const error = vi.spyOn(notify, 'error');
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderWithProviders(<SubstitutionRequests teacherId={krentsin.id} />);
     const requests = await screen.findAllByRole('article', { name: /^Запит на заміну/ });
@@ -110,6 +152,45 @@ describe('SubstitutionRequests', () => {
     });
     await waitFor(() => expect(sent).toHaveLength(1));
     await waitFor(() => expect(screen.getAllByRole('article', { name: /^Запит на заміну/ })).toHaveLength(2));
+    // запитів кілька: повідомлення називає саме ту пару, відповідь на яку не пройшла
+    expect(error).toHaveBeenCalledWith(expect.anything(), expect.stringMatching(/^Не вдалося підтвердити заміну: \S+, .+\u00a0пара$/));
+  });
+
+  it('сервер відхилив кілька відповідей поспіль — кожна картка повертається, а не лише остання', async () => {
+    const sent = trackReplies();
+    const error = vi.spyOn(notify, 'error');
+    const user = userEvent.setup();
+    renderWithProviders(<SubstitutionRequests teacherId={krentsin.id} />);
+    const requests = () => screen.queryAllByRole('article', { name: /^Запит на заміну/ });
+    await waitFor(() => expect(requests()).toHaveLength(2));
+    await user.click(within(requests()[0] as HTMLElement).getByRole('button', { name: 'Підтверджую' }));
+    // інше місце екрана: другий клік у ту саму точку був би подвійним
+    await user.pointer({ keys: '[MouseLeft]', target: within(requests()[0] as HTMLElement).getByRole('button', { name: 'Підтверджую' }), coords: { clientX: 300, clientY: 260 } });
+    expect(requests()).toHaveLength(0);
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await waitFor(() => expect(requests()).toHaveLength(2));
+    expect(error).toHaveBeenCalledTimes(2);
+  });
+
+  it('без мережі відповідь не чекає мовчки: картка повертається з поясненням', async () => {
+    server.use(http.post(apiPath('/me/changes/:id/:decision'), () => Response.error()));
+    const error = vi.spyOn(notify, 'error');
+    const user = userEvent.setup();
+    renderWithProviders(<SubstitutionRequests teacherId={krentsin.id} />);
+    const requests = () => screen.queryAllByRole('article', { name: /^Запит на заміну/ });
+    await waitFor(() => expect(requests()).toHaveLength(2));
+    await user.click(within(requests()[0] as HTMLElement).getByRole('button', { name: 'Підтверджую' }));
+    expect(requests()).toHaveLength(1);
+    onlineManager.setOnline(false);
+    onTestFinished(() => onlineManager.setOnline(true));
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    await waitFor(() => expect(error).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests()).toHaveLength(2));
   });
 
   it('відповідь пішла за таймером — «Скасувати» зникає разом із нею, а пізній клік каже, що вже надіслано', async () => {
@@ -228,7 +309,7 @@ describe('SubstitutionRequests', () => {
     await waitFor(() => expect(sent).toHaveLength(1));
   });
 
-  it('заміну, яку доповнення передало іншому, відповісти не просять: у «Моїх замінах» вона як передана', async () => {
+  it('заміну, яку виправлення передало іншому, відповісти не просять: у «Моїх замінах» вона як передана', async () => {
     server.use(
       http.get(apiPath('/me/changes'), () =>
         Response.json(
@@ -250,8 +331,10 @@ describe('SubstitutionRequests', () => {
     expect(screen.getAllByRole('article', { name: /^Запит на заміну/ })).toHaveLength(2);
     expect(screen.queryAllByRole('article', { name: /^Нова заміна/ })).toHaveLength(0);
     const mine = screen.getByRole('region', { name: 'Мої заміни' });
-    expect(within(mine).getByText('Передано іншому доповненням')).toBeInTheDocument();
-    expect(within(mine).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(mine).getByText('Передано іншому')).toBeInTheDocument();
+    // відповідати нема на що: у рядку лише кнопка деталей, без «Підтверджую» / «Не можу»
+    expect(within(mine).queryByRole('button', { name: /Підтверджую|Не можу/ })).not.toBeInTheDocument();
+    expect(within(mine).getByRole('button', { name: /^Деталі заміни:/ })).toBeInTheDocument();
   });
 
   it('відмова — звичайною кнопкою, з коментарем і можливістю передумати', async () => {
@@ -274,6 +357,7 @@ describe('SubstitutionRequests', () => {
     const filled = rows.filter((_, index) => confirms[index]?.className.includes('bg-accent'));
     expect(filled).toHaveLength(1);
     const urgent = filled[0] as HTMLElement;
+    expect(rows[0]).toBe(urgent);
     expect(urgent).toHaveAccessibleName(/^Запит на заміну/);
     const first = within(urgent).getByText((_, element) => element?.tagName === 'P' && /^Відповісти до \d\d:\d\d/.test(element.textContent ?? ''));
     expect(first).toHaveClass('text-body');
@@ -319,7 +403,7 @@ describe('SubstitutionRequests', () => {
     );
     renderWithProviders(<SubstitutionRequests teacherId={krentsin.id} />);
     const over = await screen.findByRole('article', { name: /1 пара$/ });
-    await waitFor(() => expect(within(over).getByText('Вам поставили заміну · пара вже минула')).toBeInTheDocument());
+    await waitFor(() => expect(within(over).getByText('Вам призначено заміну · пара вже минула')).toBeInTheDocument());
     expect(within(over).queryByRole('button', { name: 'Не можу' })).not.toBeInTheDocument();
     expect(within(over).getByRole('button', { name: 'Підтверджую' })).toBeInTheDocument();
     const ahead = screen.getByRole('article', { name: /4 пара$/ });
@@ -343,7 +427,7 @@ describe('SubstitutionRequests', () => {
     expect(await screen.findByRole('heading', { name: /^3\sзаміни чекають вашої відповіді$/ })).toBeInTheDocument();
     const requests = screen.getAllByRole('article', { name: /^Запит на заміну/ });
     const request = requests[requests.length - 1] as HTMLElement;
-    const state = within(request).getByText((_, element) => element?.tagName === 'P' && /^Просять замінити · відповісти до \d\d:\d\d/.test(element.textContent ?? ''));
+    const state = within(request).getByText((_, element) => element?.tagName === 'P' && /^Відповісти до \d\d:\d\d/.test(element.textContent ?? ''));
     // строк «до 07:30, 16 листопада» не розривається посередині
     expect(within(state).getByText(/^до \d\d:\d\d/)).toHaveClass('whitespace-nowrap');
     // скорочення причини з розпорядження («Відп.») викладачу не показуємо
@@ -383,16 +467,17 @@ describe('побажання', () => {
       { weekday: 4, pair: 2, parity: 'NUMERATOR', group, subgroup: 2, discipline },
       { weekday: 4, pair: 2, parity: 'DENOMINATOR', group, subgroup: 2, discipline },
     ]);
-    expect(cells.get(cellKey(2, 3))).toEqual([{ group: '4КІ1', discipline: 'СТП', parity: null, label: '4КІ1 · СТП' }]);
-    expect(cells.get(cellKey(3, 1))).toEqual([{ group: '4КІ1', discipline: 'СТП', parity: 'NUMERATOR', label: '4КІ1 · СТП (чисельник)' }]);
-    expect(cells.get(cellKey(4, 2))).toEqual([{ group: '4КІ1/2', discipline: 'СТП', parity: null, label: '4КІ1/2 · СТП' }]);
+    // колір дисципліни — та сама лінія, що в сітці «Мої пари»
+    expect(cells.get(cellKey(2, 3))).toEqual([{ group: '4КІ1', discipline: 'СТП', line: disciplineLine(discipline), parity: null, label: '4КІ1 · СТП' }]);
+    expect(cells.get(cellKey(3, 1))).toEqual([{ group: '4КІ1', discipline: 'СТП', line: expect.any(Number), parity: 'NUMERATOR', label: '4КІ1 · СТП (чисельник)' }]);
+    expect(cells.get(cellKey(4, 2))).toEqual([{ group: '4КІ1/2', discipline: 'СТП', line: expect.any(Number), parity: null, label: '4КІ1/2 · СТП' }]);
   });
 
   it('без короткої назви дисципліни в каталозі — повна назва, а не сама група', () => {
     const cells = templateCells([
       { weekday: 1, pair: 1, parity: 'DENOMINATOR', group: { id: 'g2', code: '3КІ2', course: 3 }, subgroup: 0, discipline: { id: 'd2', name: 'Фізкультура', shortName: '', color: null } },
     ]);
-    expect(cells.get(cellKey(1, 1))).toEqual([{ group: '3КІ2', discipline: 'Фізкультура', parity: 'DENOMINATOR', label: '3КІ2 · Фізкультура (знаменник)' }]);
+    expect(cells.get(cellKey(1, 1))).toEqual([{ group: '3КІ2', discipline: 'Фізкультура', line: expect.any(Number), parity: 'DENOMINATOR', label: '3КІ2 · Фізкультура (знаменник)' }]);
   });
 
   it('клітинка з моєю парою показує групу й дисципліну без підказки при наведенні; клавіатура працює як раніше', async () => {
@@ -407,19 +492,25 @@ describe('побажання', () => {
     renderWithProviders(<Harness lessons={lessons} />);
 
     const monday1 = screen.getByRole('button', { name: /^Понеділок, 1 пара/ });
-    expect(monday1).toHaveTextContent('4КІ2·СТП');
+    expect(monday1).toHaveTextContent('4КІ2СТП');
     expect(monday1).toHaveAccessibleName(/Ваші пари тут: 4КІ2 · СТП$/);
     expect(monday1).not.toHaveAttribute('title');
+    // натискання на тонованій клітинці на крок сильніше за наведення (не той самий тон), без зсуву
+    const pressed = monday1.className.match(/(?:^|\s)active:bg-\[(\S+)\]/)?.[1];
+    const hovered = monday1.className.match(/(?:^|\s)hover-fine:bg-\[(\S+)\]/)?.[1];
+    expect(pressed).toBeDefined();
+    expect(pressed).not.toBe(hovered);
+    expect(monday1.className).not.toMatch(/scale|translate/);
 
     // дві пари різних тижнів — кожна своїм рядком із позначкою тижня
     const monday2 = screen.getByRole('button', { name: /^Понеділок, 2 пара/ });
-    expect(monday2).toHaveTextContent('4КІ2/1·СТПчис3КІ1·КМзнам');
+    expect(monday2).toHaveTextContent('4КІ2/1СТПчис3КІ1КМзнам');
     expect(monday2).toHaveAccessibleName(/Ваші пари тут: 4КІ2\/1 · СТП \(чисельник\); 3КІ1 · КМ \(знаменник\)$/);
 
     // стан і пари в одній клітинці; стрілки й цифри — як без пар
     await user.click(monday1);
     expect(monday1).toHaveAccessibleName(/^Понеділок, 1 пара \(08:30–09:30\): небажано\. Ваші пари тут: 4КІ2 · СТП$/);
-    expect(monday1).toHaveTextContent('небажано4КІ2·СТП');
+    expect(monday1).toHaveTextContent('небажано4КІ2СТП');
     await user.keyboard('{ArrowDown}');
     expect(monday2).toHaveFocus();
     await act(async () => user.keyboard('2'));
@@ -492,15 +583,26 @@ describe('ключ і примітка до сітки побажань', () => 
 describe('схема відсутності', () => {
   const schema = absenceSchema('2026-11-09');
 
-  it('минула відсутність, кінець раніше початку, порожні пари — помилки; та, що вже триває, — можна', () => {
+  it('минула відсутність, кінець раніше початку, порожні пари — помилки', () => {
     const result = schema.safeParse({ dateFrom: '2026-11-06', dateTo: '2026-11-05', wholeDay: false, pairs: [], reasonCategory: 'OTHER', comment: '' });
     expect(result.success).toBe(false);
     const paths = result.error?.issues.map((issue) => issue.path.join('.')).sort();
-    // як core (ABSENCE_IN_PAST): минулою є відсутність, що вже закінчилась
     expect(paths).toEqual(['dateTo', 'dateTo', 'pairs']);
-    const ongoing = schema.safeParse({ dateFrom: '2026-11-06', dateTo: '2026-11-10', wholeDay: true, pairs: [], reasonCategory: 'SICK_LEAVE', comment: '' });
-    expect(ongoing.success).toBe(true);
     expect(schema.safeParse({ dateFrom: '2026-11-09', dateTo: '2026-11-09', wholeDay: true, pairs: [], comment: '' }).success).toBe(false);
+  });
+
+  it('початок — від сьогодні й щонайбільше за 90 днів, як у core (ABSENCE_IN_PAST, ABSENCE_TOO_FAR); кінець може бути далі', () => {
+    const issues = (dateFrom: string, dateTo: string) =>
+      schema
+        .safeParse({ dateFrom, dateTo, wholeDay: true, pairs: [], reasonCategory: 'SICK_LEAVE', comment: '' })
+        .error?.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
+    // відсутність ще триває, але почалася вчора: core її відхиляє, це вносить диспетчер
+    expect(issues('2026-11-08', '2026-11-10')).toEqual(['dateFrom: Оберіть дні від сьогодні. Про минулі дні повідомте диспетчера.']);
+    expect(issues('2026-11-09', '2026-11-09')).toBeUndefined();
+    expect(issues('2027-02-07', '2027-02-20')).toBeUndefined();
+    expect(issues('2027-02-08', '2027-02-08')).toEqual([
+      'dateFrom: Почати відсутність можна щонайпізніше через 90 днів від сьогодні. Про пізнішу повідомте диспетчера.',
+    ]);
   });
 
   it('у тіло запиту: увесь день — pairs null, коментар без пробілів', () => {
@@ -512,9 +614,9 @@ describe('схема відсутності', () => {
 
 describe('AbsenceForm: дні', () => {
   it('без причини: помилка стає на місце підказки, описує групу, а фокус іде на першу причину', async () => {
-    window.localStorage.removeItem('rozklad.absenceReason');
+    window.localStorage.clear();
     const user = userEvent.setup();
-    renderWithProviders(<AbsenceForm teacherId={teacherNamed('Непийвода').id} today="2026-11-09" />);
+    renderInDataRouter(<AbsenceForm teacherId={teacherNamed('Непийвода').id} today="2026-11-09" />);
     expect(screen.getByText('Причину й коментар бачить лише диспетчер. На сайті й у розпорядженні буде тільки «відсутній» («Відп.») або «відрядження» («Відр.»).')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Повідомити диспетчера' }));
@@ -528,7 +630,7 @@ describe('AbsenceForm: дні', () => {
 
   it('«Сьогодні» в календарі — день застосунку (стенду), а не справжня дата браузера', () => {
     // 09.11.2026 не збігається зі справжньою датою запуску тестів
-    renderWithProviders(<AbsenceForm teacherId={teacherNamed('Непийвода').id} today="2026-11-09" />);
+    renderInDataRouter(<AbsenceForm teacherId={teacherNamed('Непийвода').id} today="2026-11-09" />);
     const todays = screen.getAllByRole('button', { name: /^Сьогодні, / });
     expect(todays).toHaveLength(1);
     expect(todays[0]).toHaveAccessibleName(/понеділок, 9-е листопада 2026/);
@@ -536,7 +638,7 @@ describe('AbsenceForm: дні', () => {
 
   it('два кліки в календарі обирають кілька днів, третій починає новий вибір', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<AbsenceForm teacherId={teacherNamed('Непийвода').id} today="2026-11-09" />);
+    renderInDataRouter(<AbsenceForm teacherId={teacherNamed('Непийвода').id} today="2026-11-09" />);
     const day = (name: RegExp) => screen.getByRole('button', { name });
     // перший рядок підсумку під календарем (другий — підказка, що робити далі)
     const summary = () => screen.getAllByRole('status').at(-1)?.querySelector('[data-summary]')?.textContent ?? '';
@@ -585,6 +687,8 @@ describe('AbsenceForm: які пари зачепить', () => {
       releaseFriday = resolve;
     });
     server.use(
+      // мок сіє відсутність відносно справжнього «сьогодні»: вона могла б потрапити в обрані тут дні
+      http.get(apiPath('/me/absences'), () => Response.json([])),
       http.get(apiPath('/me/schedule'), async ({ request }) => {
         const url = new URL(request.url);
         const from = url.searchParams.get('from') ?? '';
@@ -607,7 +711,7 @@ describe('AbsenceForm: які пари зачепить', () => {
       }),
     );
     const user = userEvent.setup();
-    renderWithProviders(<AbsenceForm teacherId={nepyivoda.id} today="2026-11-09" />);
+    renderInDataRouter(<AbsenceForm teacherId={nepyivoda.id} today="2026-11-09" />);
     await user.click(screen.getByRole('button', { name: /четвер, 19/ }));
     await waitFor(() => expect(preview()).toMatch(/Зачепить 1\sпару:.*Чт, 19\.11 · 3 пара — 4КІ3, НДЕКС/));
 
@@ -630,7 +734,7 @@ describe('AbsenceForm: які пари зачепить', () => {
 
   it('окремі пари в день без моїх пар: одразу номери пар, бо обирати більше нічого', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<AbsenceForm teacherId={nepyivoda.id} today="2026-11-09" />);
+    renderInDataRouter(<AbsenceForm teacherId={nepyivoda.id} today="2026-11-09" />);
     await user.click(screen.getByRole('radio', { name: 'Окремі пари' }));
     await user.click(screen.getByRole('button', { name: /пʼятниця, 20|п’ятниця, 20|п'ятниця, 20/ }));
     releaseFriday();
@@ -653,7 +757,7 @@ describe('AbsenceForm: які пари зачепить', () => {
     server.use(http.get(apiPath('/me/schedule'), () => problem({ status: 503, detail: 'Сервіс недоступний' })));
     const bodies = trackAbsences();
     const user = userEvent.setup();
-    renderWithProviders(<AbsenceForm teacherId={nepyivoda.id} today="2026-11-09" />);
+    renderInDataRouter(<AbsenceForm teacherId={nepyivoda.id} today="2026-11-09" />);
     await user.click(screen.getByRole('radio', { name: 'Окремі пари' }));
     await user.click(screen.getByRole('button', { name: /четвер, 19/ }));
     expect(await screen.findByText('Не вдалося перевірити ваш розклад — оберіть номери пар нижче.')).toBeInTheDocument();
@@ -676,7 +780,7 @@ describe('AbsenceForm: які пари зачепить', () => {
     );
     const bodies = trackAbsences();
     const user = userEvent.setup();
-    renderWithProviders(<AbsenceForm teacherId={nepyivoda.id} today="2026-11-09" />);
+    renderInDataRouter(<AbsenceForm teacherId={nepyivoda.id} today="2026-11-09" />);
     await user.click(screen.getByRole('button', { name: /вівторок, 10/ }));
     await user.click(screen.getByRole('button', { name: /наступн/i }));
     await user.click(screen.getByRole('button', { name: /вівторок, 15/ }));
@@ -699,7 +803,7 @@ describe('AbsenceForm: які пари зачепить', () => {
 
   it('поки вантажиться новий діапазон, не показує пари попереднього', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<AbsenceForm teacherId={nepyivoda.id} today="2026-11-09" />);
+    renderInDataRouter(<AbsenceForm teacherId={nepyivoda.id} today="2026-11-09" />);
     await user.click(screen.getByRole('button', { name: /четвер, 19/ }));
     await waitFor(() => expect(preview()).toContain('Чт, 19.11 · 3 пара'));
     await user.click(screen.getByRole('button', { name: /четвер, 19/ }));
@@ -714,6 +818,11 @@ describe('AbsenceForm: які пари зачепить', () => {
     await waitFor(() => expect(preview()).toBe('У ці дні за розкладом у вас пар немає.'));
   });
 });
+
+/** Список із чергою видалень, як на «Моїх відсутностях». */
+function MyAbsenceList() {
+  return <AbsenceList today="2026-11-09" deletion={useDeferredDelete()} />;
+}
 
 describe('AbsenceList: видалення зі «Скасувати»', () => {
   beforeEach(() => {
@@ -740,8 +849,9 @@ describe('AbsenceList: видалення зі «Скасувати»', () => {
     const deleted = trackDeletes();
     const undo = vi.spyOn(notify, 'undo');
     const user = userEvent.setup();
-    renderWithProviders(<AbsenceList today="2026-11-09" />);
+    renderWithProviders(<MyAbsenceList />);
     const button = await screen.findByRole('button', { name: /^Видалити відсутність / });
+    expect(button.className).not.toMatch(/opacity-0/); // видно без наведення: інакше не знати, що відсутність можна прибрати
     const range = (button.getAttribute('aria-label') ?? '').replace('Видалити відсутність ', '');
     await user.click(button);
 
@@ -754,6 +864,24 @@ describe('AbsenceList: видалення зі «Скасувати»', () => {
     expect(deleted).toEqual([]);
   });
 
+  it('з клавіатури: рядок зник — фокус не падає на body, а «Скасувати» повертає його на кнопку рядка', async () => {
+    trackDeletes();
+    const undo = vi.spyOn(notify, 'undo');
+    const user = userEvent.setup();
+    renderWithProviders(<MyAbsenceList />);
+    const button = await screen.findByRole('button', { name: /^Видалити відсутність / });
+    const label = button.getAttribute('aria-label') ?? '';
+    button.focus();
+    await user.keyboard('{Enter}');
+
+    expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
+    // інших майбутніх відсутностей немає — фокус на заголовку «Попереду», звідки Tab веде далі
+    expect(screen.getByRole('heading', { name: 'Попереду' })).toHaveFocus();
+
+    act(() => undo.mock.calls[0]?.[1].onUndo());
+    expect(await screen.findByRole('button', { name: label })).toHaveFocus();
+  });
+
   it('видалення пішло за таймером — «Скасувати» зникає, а пізній клік каже, що вже видалено', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     vi.setSystemTime(new Date('2026-11-09T08:05:00Z'));
@@ -762,7 +890,7 @@ describe('AbsenceList: видалення зі «Скасувати»', () => {
     const dismiss = vi.spyOn(notify, 'dismiss');
     const info = vi.spyOn(notify, 'info');
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    renderWithProviders(<AbsenceList today="2026-11-09" />);
+    renderWithProviders(<MyAbsenceList />);
     await user.click(await screen.findByRole('button', { name: /^Видалити відсутність / }));
     expect(dismiss).not.toHaveBeenCalled();
 
@@ -780,11 +908,97 @@ describe('AbsenceList: видалення зі «Скасувати»', () => {
   it('піти зі сторінки, не скасувавши, — видалення йде одразу', async () => {
     const deleted = trackDeletes();
     const user = userEvent.setup();
-    const { unmount } = renderWithProviders(<AbsenceList today="2026-11-09" />);
+    const { unmount } = renderWithProviders(<MyAbsenceList />);
     await user.click(await screen.findByRole('button', { name: /^Видалити відсутність / }));
     expect(deleted).toEqual([]);
     unmount();
     await waitFor(() => expect(deleted).toHaveLength(1));
+  });
+
+  it.each([
+    ['закрили вкладку чи застосунок (pagehide)', () => window.dispatchEvent(new Event('pagehide'))],
+    [
+      'згорнули вкладку (visibilitychange → hidden)',
+      () => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      },
+    ],
+  ])('%s — відкладене видалення йде одразу, з keepalive, і лише один раз', async (_, leave) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2026-11-09T08:05:00Z'));
+    const deleted = trackDeletes();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { unmount } = renderWithProviders(<MyAbsenceList />);
+    await user.click(await screen.findByRole('button', { name: /^Видалити відсутність / }));
+    expect(deleted).toEqual([]);
+    try {
+      act(leave);
+      await waitFor(() => expect(deleted).toHaveLength(1));
+      expect(fetchSpy.mock.calls.filter(([, init]) => init?.method === 'DELETE').map(([, init]) => init?.keepalive)).toEqual([true]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(16_000);
+      });
+      unmount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(deleted).toHaveLength(1);
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState');
+    }
+  });
+
+  it('сервер відмовив кільком видаленням поспіль — кожен рядок повертається, і про кожен сказано', async () => {
+    const future = (date: string) => ({
+      id: `a-${date}`,
+      teacher: krentsin,
+      dateFrom: date,
+      dateTo: date,
+      pairs: null,
+      reasonCategory: 'SICK_LEAVE',
+      comment: null,
+      source: 'WEB',
+      status: 'ACTIVE',
+      createdBy: null,
+      createdAt: '2026-11-09T08:00:00Z',
+      version: 0,
+    });
+    server.use(
+      http.get(apiPath('/me/absences'), () => Response.json([future('2026-11-11'), future('2026-11-12')])),
+      http.delete(apiPath('/me/absences/:id'), () => problem({ status: 503, slug: 'unavailable', detail: 'Сервіс недоступний.' })),
+    );
+    const error = vi.spyOn(notify, 'error');
+    const user = userEvent.setup();
+    renderWithProviders(<MyAbsenceList />);
+    await user.click(await screen.findByRole('button', { name: /^Видалити відсутність 11/ }));
+    await user.click(screen.getByRole('button', { name: /^Видалити відсутність 12/ }));
+    expect(screen.queryByRole('button', { name: /^Видалити відсутність / })).not.toBeInTheDocument();
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(await screen.findByRole('button', { name: /^Видалити відсутність 11/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Видалити відсутність 12/ })).toBeInTheDocument();
+    expect(error.mock.calls.map(([, message]) => message)).toEqual([
+      expect.stringMatching(/^Не вдалося видалити відсутність 11\sлистопада$/),
+      expect.stringMatching(/^Не вдалося видалити відсутність 12\sлистопада$/),
+    ]);
+  });
+
+  it('без мережі видалення не чекає мовчки: рядок повертається з поясненням', async () => {
+    const error = vi.spyOn(notify, 'error');
+    const user = userEvent.setup();
+    server.use(http.delete(apiPath('/me/absences/:id'), () => Response.error()));
+    renderWithProviders(<MyAbsenceList />);
+    await user.click(await screen.findByRole('button', { name: /^Видалити відсутність / }));
+    onlineManager.setOnline(false);
+    onTestFinished(() => onlineManager.setOnline(true));
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    await waitFor(() => expect(error).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole('button', { name: /^Видалити відсутність / })).toBeInTheDocument();
   });
 });
 
@@ -844,6 +1058,10 @@ describe('мій день реченням', () => {
     );
     // дзвінки ще не прийшли — без часу; попереду пар немає — лише запит
     expect(withRequest(null, request, '2026-11-12', null)).toBe('Завтра є запит на заміну\u00a0— 1\u00a0пара.');
+    // запит на кілька пар називає їх усі й час від першої до останньої; дзвінка останньої немає — лише початок
+    const several = { ...request, pairTo: 2 };
+    expect(withRequest(null, several, '2026-11-12', null, '08:30–10:40')).toBe('Завтра є запит на заміну\u00a0— 1–2\u00a0пари, 08:30–10:40.');
+    expect(withRequest(null, several, '2026-11-12', null, '08:30')).toBe('Завтра є запит на заміну\u00a0— 1–2\u00a0пари о\u00a008:30.');
     // запит пізніше за мою наступну пару не згадуємо, раніше — так
     const later = { ...request, date: '2026-11-17' };
     expect(withRequest(monday, later, '2026-11-12', '2026-11-16', '08:30')).toBe(monday);
@@ -853,7 +1071,7 @@ describe('мій день реченням', () => {
     expect(withRequest(monday, null, '2026-11-12', '2026-11-16')).toBe(monday);
   });
 
-  it('найближчий запит: лише прохання без відповіді, не з минулих днів і не передане доповненням', () => {
+  it('найближчий запит: лише прохання без відповіді, не з минулих днів і не передане іншому', () => {
     const base = { status: 'PENDING_CONFIRMATION', supersededBy: null } as unknown as ChangeDto;
     const list = [
       { ...base, id: 'past', date: '2026-11-11', pairFrom: 1 },
@@ -995,6 +1213,47 @@ describe('MyNow: підтверджена заміна сьогодні', () => 
     expect(screen.queryByText('Сьогодні пар немає')).not.toBeInTheDocument();
   });
 
+  it('запит на кілька пар: речення називає всі, а минає він лише після останньої', async () => {
+    const range = change({ id: 'range', kind: 'ADDITIONAL', status: 'PENDING_CONFIRMATION', approvalMode: 'CONFIRM', pairFrom: 2, pairTo: 3 });
+    expect(laterRequestSentence(range)).toContain('— 2–3\u00a0пари: СТП');
+    // друга пара скінчилася, третя ще ні
+    expect(pendingRequests([range], today, { bells, minutes: 10 * 60 + 50 })).toEqual([range]);
+    expect(nextRequest([range], today, { bells, minutes: 10 * 60 + 50 })).toBe(range);
+    expect(pendingRequests([range], today, { bells, minutes: 12 * 60 })).toEqual([]);
+
+    vi.setSystemTime(new Date('2026-11-20T08:50:00Z'));
+    server.use(http.get(apiPath('/me/changes'), () => Response.json([range])));
+    renderWithProviders(<MyNow teacherId={krentsin.id} today={today} days={[friday]} bells={bells} />);
+    expect(await screen.findByText(asideText('Далі у вас запит на додаткову пару на 2–3 пари: СТП, 4КІ1, ауд. 14 — чекає вашої відповіді'))).toBeInTheDocument();
+    expect(assignmentPhrase(change({ kind: 'BLOCK', pairFrom: 1, pairTo: 3 }))).toMatch(/^блок пар на 1–3\u00a0пари: СТП/);
+  });
+
+  it('мою пару забрав неопублікований блок чи обʼєднання підгруп — «зараз» каже лише про заміну, як і сітка', async () => {
+    const lesson = (id: string, group: string, name: string) =>
+      ({ id, pair: 2, subgroup: 0, kind: 'REGULAR', changeId: null, group: { id: group, code: name }, teacher: { id: krentsin.id }, discipline: { shortName: 'ОПР' }, room: { name: '301' } }) as unknown as LessonView;
+    const day = { ...friday, lessons: [lesson('mine', 'g', '4КІ1')] };
+    const block = change({ kind: 'BLOCK', pairFrom: 1, pairTo: 3 });
+    server.use(http.get(apiPath('/me/changes'), () => Response.json([block])));
+    const { unmount } = renderWithProviders(<MyNow teacherId={krentsin.id} today={today} days={[day]} bells={bells} />);
+    expect(await screen.findByText(asideText('Зараз у вас блок пар на 1–3 пари: СТП, 4КІ1, ауд. 14'))).toBeInTheDocument();
+    unmount();
+
+    server.use(http.get(apiPath('/me/changes'), () => Response.json([change({ joinLessonId: 'mine' })])));
+    const joined = renderWithProviders(<MyNow teacherId={krentsin.id} today={today} days={[day]} bells={bells} />);
+    expect(await screen.findByText(/заміна: СТП, 4КІ1/)).toBeInTheDocument();
+    expect(screen.queryByText(/ОПР/)).not.toBeInTheDocument();
+    joined.unmount();
+
+    // запит без відповіді моєї пари ще не забрав, а пара іншої групи лишається моєю і під блоком
+    server.use(http.get(apiPath('/me/changes'), () => Response.json([{ ...block, status: 'PENDING_CONFIRMATION' }])));
+    const waiting = renderWithProviders(<MyNow teacherId={krentsin.id} today={today} days={[day]} bells={bells} />);
+    expect(await screen.findByText(/^ОПР, 4КІ1, ауд\.\s301; запит на блок пар на 1–3\sпари/)).toBeInTheDocument();
+    waiting.unmount();
+    server.use(http.get(apiPath('/me/changes'), () => Response.json([block])));
+    renderWithProviders(<MyNow teacherId={krentsin.id} today={today} days={[{ ...friday, lessons: [lesson('other', 'g2', '4КІ2')] }]} bells={bells} />);
+    expect(await screen.findByText(/^ОПР, 4КІ2, ауд\.\s301; блок пар на 1–3\sпари/)).toBeInTheDocument();
+  });
+
   it('pendingRequests: лише сьогоднішні запити, що чекають відповіді, на пари, які ще не скінчилися', () => {
     const clock = { bells, minutes: 10 * 60 + 10 };
     const list = [
@@ -1128,26 +1387,26 @@ describe('тексти заміни', () => {
     expect(changeReplaced(change({ kind: 'REPLACE_DISCIPLINE' }))).toBe('КБ, Непийвода');
   });
 
-  it('строк відповіді: сьогодні — лише час, завтра — словом, далі — датою', () => {
-    expect(deadlineDay(new Date('2026-11-09T15:00:00Z'), '2026-11-09')).toBe('');
-    expect(deadlineDay(new Date('2026-11-10T05:30:00Z'), '2026-11-09')).toBe(' завтра');
-    expect(deadlineDay(new Date('2026-11-12T05:30:00Z'), '2026-11-09')).toBe(', 12 листопада');
+  it('строк відповіді: сьогодні й завтра — словом, далі — датою', () => {
+    expect(deadlineText(new Date('2026-11-09T15:00:00Z'), '2026-11-09')).toBe('сьогодні до 17:00');
+    expect(deadlineText(new Date('2026-11-10T05:30:00Z'), '2026-11-09')).toBe('завтра до 07:30');
+    expect(deadlineText(new Date('2026-11-12T05:30:00Z'), '2026-11-09')).toMatch(/^до 07:30, 12\s+листопада$/);
   });
 });
 
 describe('changeStatusBadge', () => {
   const applied = { status: 'APPLIED', supersededBy: null } as unknown as ChangeDto;
 
-  it('застосована заміна — «У розпорядженні», доки її не змінило доповнення', () => {
+  it('застосована заміна — «У розпорядженні», доки її не змінило виправлення', () => {
     expect(changeStatusBadge(applied)?.label).toBe('У розпорядженні');
     expect(changeStatusBadge({ ...applied, status: 'CONFIRMED' })?.label).toBe('Підтверджено');
   });
 
-  it('заміну, яку скасувало чи передало іншому доповнення, видно як скасовану, а не «У розпорядженні»', () => {
+  it('заміну, яку скасувало чи передало іншому виправлення, видно як скасовану, а не «У розпорядженні»', () => {
     const later = (kind: ChangeDto['kind']): ChangeDto => ({ ...applied, supersededBy: { changeId: 'c2', kind, orderId: 'o49' } });
-    expect(changeStatusBadge(later('CANCEL'))).toEqual({ label: 'Скасовано доповненням', tone: 'cancel' });
-    expect(changeStatusBadge(later('REPLACE_TEACHER'))?.label).toBe('Передано іншому доповненням');
-    expect(changeStatusBadge(later('SWAP'))?.label).toBe('Змінено доповненням');
+    expect(changeStatusBadge(later('CANCEL'))).toEqual({ label: 'Скасовано виправленням', tone: 'cancel' });
+    expect(changeStatusBadge(later('REPLACE_TEACHER'))?.label).toBe('Передано іншому');
+    expect(changeStatusBadge(later('SWAP'))?.label).toBe('Змінено виправленням');
   });
 
   it('NOTIFY: «Не можу» після розпорядження видно як заперечення', () => {
@@ -1175,7 +1434,7 @@ describe('відповідь на заміну (як у core)', () => {
     expect(answered(request, 'DECLINE', at).status).toBe('DECLINED');
   });
 
-  it('заміна, яку доповнення скасувало чи передало іншому, відповіді не чекає', () => {
+  it('заміна, яку виправлення скасувало чи передало іншому, відповіді не чекає', () => {
     const notice = { ...base, id: 'gone', status: 'APPLIED', date: '2026-11-13', pairFrom: 2 } as ChangeDto;
     expect(awaitingAnswer([notice], '2026-11-12')).toHaveLength(1);
     for (const kind of ['CANCEL', 'REPLACE_TEACHER', 'REPLACE_DISCIPLINE', 'MERGE_SUBGROUPS', 'SWAP'] as const) {
@@ -1248,7 +1507,7 @@ describe('одне правило в кабінеті: підтверджена,
     expect(lesson.original).toMatchObject({ discipline: { shortName: 'КБ' }, teacher: { shortName: 'Непийвода' } });
   });
 
-  it('не додає запит, що ще чекає відповіді, відхилену, передану доповненням чи вже опубліковану заміну', () => {
+  it('не додає запит, що ще чекає відповіді, відхилену, передану іншому чи вже опубліковану заміну', () => {
     const published = { ...friday, lessons: [{ id: 'l', pair: 2, changeId: 'c', subgroup: 0 } as LessonView] };
     const schedule = { days: [friday] };
     expect(withAssignments(schedule, [change({ status: 'PENDING_CONFIRMATION' })])).toBe(schedule);
@@ -1271,13 +1530,23 @@ describe('одне правило в кабінеті: підтверджена,
     expect(states.has('l-pub')).toBe(false);
   });
 
-  it('блок — одне заняття на кілька пар, додаткова пара — «Додано» на кожну пару', () => {
-    const [block] = assignmentLessons(change({ kind: 'BLOCK', pairFrom: 1, pairTo: 2 }), bells);
-    expect(block).toMatchObject({ pair: 1, startsAt: '08:30', endsAt: '10:40', kind: 'BLOCK' });
-    expect(assignmentLessons(change({ kind: 'ADDITIONAL', pairFrom: 1, pairTo: 2 }), bells).map((l) => [l.pair, l.kind])).toEqual([
-      [1, 'ADDITIONAL'],
-      [2, 'ADDITIONAL'],
-    ]);
+  it('блок і додаткові пари — заняття на кожну пару зі своїм дзвінком', () => {
+    const four = [...bells, { pair: 3, startsAt: '11:00', endsAt: '12:00' }, { pair: 4, startsAt: '12:10', endsAt: '13:10' }];
+    for (const kind of ['BLOCK', 'ADDITIONAL'] as const) {
+      expect(assignmentLessons(change({ kind, pairFrom: 1, pairTo: 4 }), four).map((l) => [l.pair, l.startsAt, l.endsAt, l.kind])).toEqual([
+        [1, '08:30', '09:30', kind],
+        [2, '09:40', '10:40', kind],
+        [3, '11:00', '12:00', kind],
+        [4, '12:10', '13:10', kind],
+      ]);
+    }
+  });
+
+  it('неопублікований блок забирає пари своєї групи: моя звичайна пара з нею поруч не стоїть, решта — на місці', () => {
+    const own = (id: string, pair: number, group: string) => ({ id, pair, subgroup: 0, changeId: null, group: { id: group } }) as unknown as LessonView;
+    const day = { ...friday, lessons: [own('covered', 2, 'g'), own('other-group', 2, 'g2'), own('after', 3, 'g')] };
+    const block = change({ kind: 'BLOCK', pairFrom: 1, pairTo: 2 });
+    expect(withAssignments({ days: [day] }, [block]).days[0]!.lessons.map((l) => l.id)).toEqual(['assigned-c-1', 'other-group', 'assigned-c-2', 'after']);
   });
 
   it('зміна моєї ж пари (аудиторія, дисципліна, скасування) — не друга клітинка «Заміна»', () => {

@@ -7,6 +7,21 @@ const applied = (recognized: number, unknown: number) =>
   ({ status: 'APPLIED', summary: { recognized, unknown, conflicts: 0, warnings: 3 } }) as const;
 
 describe('підсумок завдання в списку імпорту', () => {
+  it('keeps the review count next to the status and shows the full error on hover', () => {
+    const error = 'Денний бюджет ШІ вичерпано. Завантажте файл ще раз завтра.';
+    const summary = { recognized: 0, unknown: 0, conflicts: 5, warnings: 0 };
+    renderWithProviders(
+      <>
+        <JobStatusBadge status="NEEDS_REVIEW" pending={summary.conflicts} />
+        <JobSummary job={{ status: 'NEEDS_REVIEW', summary }} />
+        <JobSummary job={{ status: 'FAILED', summary, error }} />
+      </>,
+    );
+    expect(screen.getByText('· 5')).toBeVisible();
+    expect(screen.queryByText(/чекають рішення/)).not.toBeInTheDocument();
+    expect(screen.getByTitle(error)).toHaveTextContent(error);
+  });
+
   it('`recognized` називає збігами з каталогом, а не розпізнаними рядками', () => {
     renderWithProviders(<JobSummary job={applied(74, 0)} />);
     expect(screen.getByText('74 назви з каталогу')).toBeInTheDocument();

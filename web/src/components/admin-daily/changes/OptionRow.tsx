@@ -1,17 +1,12 @@
-import { DoorOpen } from 'lucide-react';
-import type { KeyboardEvent, ReactNode, RefCallback } from 'react';
+import { ChevronDown, DoorOpen } from 'lucide-react';
+import { useId, type KeyboardEvent, type ReactNode, type RefCallback } from 'react';
 import type { ChangeOption } from '@/api/admin-daily';
 import { Button } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { NBSP } from '../format';
-import { optionNotes, optionTitle, rowChips } from '../model';
+import { optionFacts, optionNotes, optionReasons, optionTitle, rowChips } from '../model';
 import { useTeacherLabel } from '../useTeacherLabel';
-
-/** Аудиторія, куди прийде група: своя аудиторія замінника чи аудиторія іншої підгрупи. */
-function suggestedRoomName(option: ChangeOption): string | null {
-  if (option.kind !== 'REPLACE_DISCIPLINE' && option.kind !== 'MERGE_SUBGROUPS') return null;
-  return option.suggestedRoom?.name ?? null;
-}
+import { useClearOfToast } from './useClearOfToast';
 
 /** Застереження сервера: бурштинова крапка і слово (у відтінках сірого читається з «Увага:»). */
 function Warning({ text }: { text: string }) {
@@ -64,21 +59,49 @@ export interface OptionRowProps {
   best?: boolean;
   /** Створюємо зміну з цього варіанта. */
   busy: boolean;
-  /** Поки створюється інша зміна, діяти не можна (вибирати — можна). */
+  /** Поки зберігається інше рішення для цієї ж пари, діяти не можна (вибирати — можна). */
   disabled: boolean;
+  /** Чому дія чекає — словами під кнопкою. */
+  waitNote?: string | null;
   actionLabel: string;
   onSelect: (option: ChangeOption) => void;
   onAct: (option: ChangeOption) => void;
   /** Що показати в обраному рядку над кнопкою дії (причина в розпорядженні). */
   actionExtra?: ReactNode;
+  /** Попередження просто над кнопкою дії: прохання не дійде, треба дзвонити. */
+  actionNote?: ReactNode;
   /** Довідка в обраному рядку під причинами (перемикач «Розклад дня»). */
   details?: ReactNode;
 }
 
 /**
- * Варіант рішення. У спокої — назва, одне речення причин і одне застереження. Клік чи клавіша лише ОБИРАЮТЬ
- * рядок: він розгортається (усі причини й застереження, причина в розпорядженні) і показує єдину кнопку дії;
- * дія — ця кнопка або Enter на обраному рядку. Без балів і номерів.
+ * «Чому цей варіант»: решта причин сервера на вимогу. Розгортка — `<details>`: працює з клавіатури (Enter,
+ * пробіл) і не залежить від анімації появи.
+ */
+function WhyThisOption({ reasons }: { reasons: readonly string[] }) {
+  if (reasons.length === 0) return null;
+  return (
+    <details className="group/why text-ui text-secondary">
+      <summary className="-ms-1 flex min-h-9 w-fit cursor-pointer list-none items-center gap-1 rounded-control px-1 font-semibold text-accent hover-fine:underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+        Чому цей варіант
+        <ChevronDown aria-hidden="true" className="size-4 transition-transform group-open/why:rotate-180 motion-reduce:transition-none" />
+      </summary>
+      <ul className="flex flex-col gap-1 pt-0.5">
+        {reasons.map((reason) => (
+          <li key={reason} className="text-pretty">
+            {reason}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/**
+ * Варіант рішення. У спокої — дія (назва), під нею хто й де та коротке речення причин, і одне застереження.
+ * Клік чи клавіша лише ОБИРАЮТЬ рядок: він розгортається (усі застереження, «Чому цей варіант», розклад дня,
+ * причина в розпорядженні) і показує єдину кнопку дії; дія — ця кнопка або Enter на обраному рядку.
+ * Без балів і номерів.
  */
 export function OptionRow({
   option,
@@ -89,18 +112,26 @@ export function OptionRow({
   best = false,
   busy,
   disabled,
+  waitNote = null,
   actionLabel,
   onSelect,
   onAct,
   actionExtra,
+  actionNote,
   details,
 }: OptionRowProps) {
   const name = useTeacherLabel();
+  const waitId = useId();
+  const actionRef = useClearOfToast();
   const title = optionTitle(option, name);
-  const room = suggestedRoomName(option);
+  const facts = optionFacts(option, name);
+  // іконка дверей — лише коли рядок починається з аудиторії (біля прізвища вона читалася б як «його аудиторія»)
+  const room = facts[0]?.kind === 'room';
+  const reasons = optionReasons(option, name);
   const notes = optionNotes(option, name);
-  const reasons = selected ? notes.reasons : notes.reasons.slice(0, 2);
   const warnings = selected ? notes.warnings : notes.warnings.slice(0, 1);
+  // одне речення: хто й де, далі коротко причини
+  const line = [...facts.map((fact) => fact.text), ...reasons.inline];
   const cancel = option.kind === 'CANCEL';
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -114,9 +145,12 @@ export function OptionRow({
   return (
     <div
       className={cn(
-        'relative flex flex-col gap-1.5 rounded-popover px-3.5 py-3',
-        'transition-[background-color] duration-150 ease-out',
-        selected ? 'bg-selected' : 'hover-fine:bg-hover',
+        'relative flex flex-col gap-1.5 rounded-popover border px-3.5 py-3',
+        'transition-[background-color,border-color] duration-150 ease-out',
+        // натиск на сам рядок (не на кнопку дії) — коротка заливка без зсуву, як в інших списках
+        selected
+          ? 'border-accent-subtle bg-today-wash'
+          : 'border-transparent hover-fine:border-default hover-fine:bg-hover has-[>button:active]:bg-active has-[>button:active]:duration-0',
       )}
     >
       <button
@@ -133,26 +167,30 @@ export function OptionRow({
           'focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-focus',
         )}
       >
-        {best ? <span className="text-meta font-semibold text-accent">Найкращий варіант</span> : null}
+        {/* пробіли між рядками кнопки: у flex-колонці вони не займають місця, а назва кнопки не злипається */}
+        {best ? (
+          <>
+            <span className="text-caption font-semibold text-accent">Найкращий варіант</span>{' '}
+          </>
+        ) : null}
         <span
           className={cn(
             'text-pretty',
-            best ? 'font-display text-heading font-semibold' : 'text-cell font-[650]',
+            best ? 'text-heading font-semibold' : 'text-cell font-[650]',
             cancel ? 'text-cancel' : 'text-primary',
           )}
         >
           {title}
-        </span>
-        {room || reasons.length > 0 ? (
-          <span className="flex items-start gap-1 text-caption text-secondary">
+        </span>{' '}
+        {line.length > 0 ? (
+          <span className="flex items-start gap-1 text-ui text-secondary">
             {room ? <DoorOpen aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted" /> : null}
             {/* одне речення: «·» тримається за попереднє слово (нерозривний пробіл), тож рядок не починається з нього */}
-            <span>
-              {room ? <span>ауд. {room}</span> : null}
-              {reasons.map((reason, index) => (
-                <span key={reason}>
-                  {room || index > 0 ? `${NBSP}· ` : ''}
-                  {reason}
+            <span className="min-w-0 wrap-break-word">
+              {line.map((part, index) => (
+                <span key={`${index}-${part}`}>
+                  {index > 0 ? `${NBSP}· ` : ''}
+                  <span>{part}</span>
                 </span>
               ))}
             </span>
@@ -168,11 +206,24 @@ export function OptionRow({
       ) : null}
       {selected ? (
         <div className="relative z-10 mt-1.5 flex min-w-0 flex-col gap-3">
+          <WhyThisOption reasons={reasons.why} />
           {details}
           {actionExtra}
-          <Button variant="primary" className="self-start" loading={busy} disabled={disabled && !busy} onClick={() => onAct(option)}>
+          {actionNote}
+          <Button
+            ref={actionRef}
+            variant="primary"
+            className="scroll-mb-(--toast-reserve) self-start"
+            loading={busy}
+            disabled={disabled && !busy}
+            aria-describedby={waitNote ? waitId : undefined}
+            onClick={() => onAct(option)}
+          >
             {actionLabel}
           </Button>
+          <p id={waitId} role="status" className="text-caption text-secondary empty:hidden">
+            {waitNote}
+          </p>
         </div>
       ) : null}
     </div>

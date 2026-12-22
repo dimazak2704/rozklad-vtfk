@@ -1,9 +1,11 @@
 /*
- * Дизайн-токени «Розклад ВТФК». Напрям «Повітря» з живим часом (web/DESIGN.md): спокійний особистий
- * календар, у якому рухається лише час. Синій — лише «зараз», вибране, одна головна дія і фокус.
- * Бурштин, червоний, зелений і блакитний — лише стани занять, завжди разом зі словом чи закресленням.
+ * Дизайн-токени «Розклад ВТФК». Напрям «Кампус» (web/DESIGN.md): світлий робочий розклад коледжу
+ * з мальованим фасадом як підписом. Насичений індиго (268°) — лише «зараз», вибране, посилання,
+ * одна головна дія і фокус. Бурштин, червоний, зелений і блакитний — лише стани занять, завжди
+ * разом зі словом чи закресленням; пастельні тони дисциплін — у lines.css. Небо `sky` — тло героя
+ * з ілюстрацією (збігається з небом самого малюнка); темна тема — глибокий синій сланець того ж відтінку.
  *
- * Як влаштовано (DESIGN.md, «Colors»):
+ * Як влаштовано:
  * 1. Сирі значення `--c-*` задаються окремо для кожної теми: `:root, [data-theme='light']` і `[data-theme='dark']`.
  *    Жодного light-dark(): Lightning CSS перетворює його на змінні, що обчислюються на :root, і «острівці»
  *    `data-theme="light"` (аркуш розпорядження, QR, друк) темніли разом зі сторінкою.
@@ -11,7 +13,6 @@
  *    тож `var(--border-color-separator)` у довільних значеннях бере значення свого острівця.
  * 3. `@theme inline`: утиліти (`bg-surface`) пишуть `var(--c-bg-surface)` прямо в правило.
  * Три кольорові блоки йдуть в одному порядку ролей; назви ролей стабільні, змінюються лише значення.
- * Контраст усіх пар перевірено (WCAG 2.x: текст ≥ 4.5:1, графіка ≥ 3:1) — таблиця в DESIGN.md.
  */
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
@@ -33,6 +34,9 @@
     }
   }
 }
+/* Натискання — на крок сильніше за наведення (hover → active, selected → selected-hover), без зсуву й масштабу
+   в рядках і посиланнях. Варіант `active:` перевизначено в interaction.css: він перемагає `hover-fine:` незалежно
+   від порядку в таблиці стилів і не спрацьовує на вимкнених елементах. Тихі текстові посилання — клас `press-text`. */
 
 /* ---------- Не кольори ---------- */
 :root {
@@ -88,9 +92,9 @@
   --text-*: initial;
   --text-meta: 0.75rem;
   --text-meta--line-height: 1rem;
-  --text-caption: 0.8125rem;
+  --text-caption: 0.84375rem;
   --text-caption--line-height: 1.125rem;
-  --text-ui: 0.875rem;
+  --text-ui: 0.90625rem;
   --text-ui--line-height: 1.25rem;
   --text-cell: 0.9375rem;
   --text-cell--line-height: 1.25rem;
@@ -103,7 +107,7 @@
   --text-title--letter-spacing: -0.01em;
   --text-headline: 1.875rem;
   --text-headline--line-height: 2.25rem;
-  --text-headline--letter-spacing: -0.02em;
+  --text-headline--letter-spacing: -0.032em;
   --text-display: 2.75rem;
   --text-display--line-height: 3rem;
   --text-display--letter-spacing: -0.025em;
@@ -115,11 +119,11 @@
   --radius-*: initial;
   --radius-tag: 6px;
   --radius-plate: 6px; /* застаріле: = tag */
-  --radius-control: 10px;
+  --radius-control: 8px;
   --radius-cell: 10px;
   --radius-popover: 14px;
-  --radius-panel: 20px;
-  --radius-hero: 24px;
+  --radius-panel: 14px;
+  --radius-hero: 18px;
   --radius-dialog: 20px;
   --radius-full: 9999px;
 
@@ -144,10 +148,10 @@
 
 :root,
 [data-theme='light'] {
-  --c-shadow-popover: 0 0 0 1px oklch(23.5% 0.02 258 / 0.06), 0 8px 24px -8px oklch(23.5% 0.02 258 / 0.16);
-  --c-shadow-dialog: 0 0 0 1px oklch(23.5% 0.02 258 / 0.06), 0 24px 48px -12px oklch(23.5% 0.02 258 / 0.22);
+  --c-shadow-popover: 0 0 0 1px oklch(23% 0.04 266 / 0.06), 0 8px 24px -8px oklch(23% 0.04 266 / 0.16);
+  --c-shadow-dialog: 0 0 0 1px oklch(23% 0.04 266 / 0.06), 0 24px 48px -12px oklch(23% 0.04 266 / 0.22);
   /* лише для перетягуваного елемента (@dnd-kit) і бігунка перемикача */
-  --c-shadow-lift: 0 0 0 1px oklch(23.5% 0.02 258 / 0.07), 0 1px 3px oklch(23.5% 0.02 258 / 0.1);
+  --c-shadow-lift: 0 0 0 1px oklch(23% 0.04 266 / 0.07), 0 1px 3px oklch(23% 0.04 266 / 0.1);
 }
 
 [data-theme='dark'] {
@@ -160,20 +164,22 @@
 :root,
 [data-theme='light'] {
   color-scheme: light;
-  --c-bg-canvas: oklch(98.5% 0.004 247); /* сторінка, шапка, нижня панель */
+  --c-bg-canvas: oklch(98.6% 0.004 265); /* сторінка, шапка, нижня панель */
   --c-bg-surface: oklch(100% 0 0); /* одна панель на екран, поля, сітка тижня */
   --c-bg-raised: oklch(100% 0 0); /* поповери, меню, діалоги, тости */
-  --c-bg-sunken: oklch(96.7% 0.006 247); /* доріжка перемикача, блоки коду */
-  --c-bg-hover: oklch(95.5% 0.008 247); /* наведення на рядок */
-  --c-bg-active: oklch(93.5% 0.01 247); /* натискання */
-  --c-bg-skeleton: oklch(94% 0.008 247); /* силуети завантаження */
-  --c-bg-today-wash: oklch(97.2% 0.014 244); /* колонка «сьогодні», герой «зараз» */
-  --c-bg-selected: oklch(94.8% 0.024 244); /* вибраний рядок, доріжка поточної пари */
-  --c-bg-selected-hover: oklch(92.6% 0.032 244); /* наведення на вибране */
-  --c-bg-accent-subtle: oklch(94.8% 0.024 244); /* = selected */
-  --c-bg-accent: oklch(51.5% 0.135 248); /* одна головна кнопка, пігулка «зараз» */
-  --c-bg-accent-hover: oklch(47% 0.125 248);
-  --c-bg-accent-active: oklch(43.5% 0.118 248);
+  --c-bg-sunken: oklch(96.8% 0.004 265); /* доріжка перемикача, блоки коду */
+  --c-bg-hover: oklch(95% 0.009 265); /* наведення на рядок */
+  --c-bg-active: oklch(92% 0.015 265); /* натискання */
+  --c-bg-skeleton: oklch(93% 0.012 265); /* силуети завантаження */
+  --c-bg-today-wash: oklch(96.8% 0.016 265); /* колонка «сьогодні» */
+  --c-bg-sky: oklch(94.3% 0.027 260); /* небо ілюстрації коледжу: герой «зараз», дзвінки, «Про систему» */
+  --c-bg-brand: oklch(44.8% 0.185 266); /* плитка знака: однакова в обох темах */
+  --c-bg-selected: oklch(93.5% 0.032 265); /* вибраний рядок, доріжка поточної пари */
+  --c-bg-selected-hover: oklch(89% 0.05 265); /* наведення на вибране */
+  --c-bg-accent-subtle: oklch(93.5% 0.032 265); /* = selected */
+  --c-bg-accent: oklch(49% 0.19 268); /* одна головна кнопка, пігулка «зараз» */
+  --c-bg-accent-hover: oklch(41% 0.195 265);
+  --c-bg-accent-active: oklch(35% 0.17 265);
   --c-bg-danger: oklch(55% 0.2 27); /* лише підтвердження небезпечної дії */
   --c-bg-danger-hover: oklch(50.5% 0.19 27);
   --c-bg-danger-active: oklch(46.5% 0.18 27);
@@ -184,86 +190,89 @@
   --c-bg-add: oklch(60% 0.14 150);
   --c-bg-add-subtle: oklch(96.5% 0.032 150); /* тло додаткової пари */
   --c-bg-room-subtle: oklch(96.2% 0.022 222); /* лише в списках адмінки */
-  --c-bg-block-subtle: oklch(96.7% 0.006 247); /* блок пар (штрихування) */
-  --c-bg-scrim: oklch(23.5% 0.02 258 / 0.4); /* під діалогами й шторками */
-  --c-bg-inverse: oklch(23.5% 0.02 258);
-  --c-bg-shell: oklch(98.5% 0.004 247); /* застаріле: = canvas */
-  --c-bg-shell-hover: oklch(95.5% 0.008 247); /* застаріле: = hover */
-  --c-bg-shell-raised: oklch(93.5% 0.01 247); /* застаріле: = active */
+  --c-bg-block-subtle: oklch(96.8% 0.004 265); /* блок пар (штрихування) */
+  --c-bg-scrim: oklch(23% 0.04 266 / 0.4); /* під діалогами й шторками */
+  --c-bg-inverse: oklch(23% 0.04 266);
+  --c-bg-shell: oklch(98.6% 0.004 265); /* застаріле: = canvas */
+  --c-bg-shell-hover: oklch(95% 0.009 265); /* застаріле: = hover */
+  --c-bg-shell-raised: oklch(92% 0.015 265); /* застаріле: = active */
   --c-bg-plate: oklch(100% 0 0); /* застаріле: = surface */
-  --c-text-primary: oklch(23.5% 0.02 258); /* текст */
-  --c-text-secondary: oklch(44.5% 0.018 256); /* викладач · аудиторія, речення */
-  --c-text-muted: oklch(52.5% 0.015 256); /* час у колонці, підписи */
-  --c-text-disabled: oklch(70% 0.012 256); /* вимкнене (поза вимогами контрасту) */
+  --c-text-primary: oklch(23% 0.04 266); /* текст */
+  --c-text-secondary: oklch(41% 0.021 265); /* викладач · аудиторія, речення */
+  --c-text-muted: oklch(48% 0.019 265); /* час у колонці, підписи */
+  --c-text-disabled: oklch(70% 0.012 265); /* вимкнене (поза вимогами контрасту) */
   --c-text-inverse: oklch(100% 0 0);
-  --c-text-on-accent: oklch(99% 0.004 247); /* текст на акценті */
-  --c-text-on-danger: oklch(99% 0.004 247); /* текст на червоному */
-  --c-text-on-change: oklch(23.5% 0.02 258);
-  --c-text-accent: oklch(51.5% 0.135 248); /* посилання, «сьогодні» */
+  --c-text-on-accent: oklch(99% 0.004 265); /* текст на акценті */
+  --c-text-on-brand: oklch(100% 0 0); /* гліф знака на плитці */
+  --c-text-on-danger: oklch(99% 0.004 265); /* текст на червоному */
+  --c-text-on-change: oklch(23% 0.04 266);
+  --c-text-accent: oklch(49% 0.19 268); /* посилання, «сьогодні» */
   --c-text-danger: oklch(52% 0.18 27);
   --c-text-change: oklch(51% 0.11 62); /* слово «Заміна» */
   --c-text-cancel: oklch(52% 0.18 27); /* «Пари не буде» */
   --c-text-add: oklch(49% 0.12 150); /* «Додаткова пара» */
   --c-text-room: oklch(49% 0.09 222); /* нова аудиторія */
-  --c-text-on-shell: oklch(23.5% 0.02 258); /* застаріле: = primary */
-  --c-text-on-shell-muted: oklch(44.5% 0.018 256); /* застаріле: = secondary */
-  --c-text-plate: oklch(23.5% 0.02 258); /* застаріле: = primary */
-  --c-border-separator: oklch(92.2% 0.007 247); /* декоративні лінії */
-  --c-border-default: oklch(88% 0.01 247); /* краї панелей, другорядні кнопки */
-  --c-border-control: oklch(64% 0.015 256); /* межа поля (≥ 3:1) */
-  --c-border-strong: oklch(56% 0.018 256); /* наведення на поле */
-  --c-border-accent: oklch(51.5% 0.135 248);
-  --c-border-accent-subtle: oklch(82% 0.06 246);
+  --c-text-on-shell: oklch(23% 0.04 266); /* застаріле: = primary */
+  --c-text-on-shell-muted: oklch(41% 0.021 265); /* застаріле: = secondary */
+  --c-text-plate: oklch(23% 0.04 266); /* застаріле: = primary */
+  --c-border-separator: oklch(91.5% 0.007 265); /* декоративні лінії */
+  --c-border-default: oklch(87% 0.008 265); /* краї панелей, другорядні кнопки */
+  --c-border-control: oklch(64% 0.015 265); /* межа поля (≥ 3:1) */
+  --c-border-strong: oklch(56% 0.018 265); /* наведення на поле */
+  --c-border-accent: oklch(49% 0.19 268);
+  --c-border-accent-subtle: oklch(74% 0.08 265);
   --c-border-danger: oklch(58% 0.19 27);
   --c-border-change: oklch(84% 0.08 75);
   --c-border-cancel: oklch(86% 0.06 27);
   --c-border-add: oklch(85% 0.07 150);
   --c-border-room: oklch(85% 0.05 222);
-  --c-border-shell: oklch(92.2% 0.007 247); /* застаріле: = separator */
-  --c-outline-focus: oklch(56% 0.14 248); /* кільце фокуса 2 px */
-  --c-outline-focus-on-shell: oklch(56% 0.14 248); /* застаріле: = focus */
-  --c-fill-accent: oklch(51.5% 0.135 248);
-  --c-fill-now: oklch(63.5% 0.125 244); /* лінія «зараз», жива крапка */
-  --c-fill-brand: oklch(65.3% 0.126 244); /* лише знак (#4297D7) */
-  --c-fill-track-past: oklch(78% 0.012 250); /* минулі пари на доріжці дня */
-  --c-fill-track-future: oklch(90% 0.01 247); /* майбутні пари на доріжці дня */
-  --c-fill-week-alt: oklch(96.7% 0.006 247); /* стовпці тижнів-знаменників на графіку семестру (= sunken) */
+  --c-border-shell: oklch(91.5% 0.007 265); /* застаріле: = separator */
+  --c-outline-focus: oklch(53% 0.205 265); /* кільце фокуса 2 px */
+  --c-outline-focus-on-shell: oklch(53% 0.205 265); /* застаріле: = focus */
+  --c-fill-accent: oklch(49% 0.19 268);
+  --c-fill-now: oklch(55% 0.1 265); /* лінія «зараз», жива крапка */
+  --c-fill-brand: oklch(49% 0.19 268);
+  --c-fill-track-past: oklch(78% 0.012 265); /* минулі пари на доріжці дня */
+  --c-fill-track-future: oklch(90% 0.01 265); /* майбутні пари на доріжці дня */
+  --c-fill-week-alt: oklch(96.8% 0.004 265); /* стовпці тижнів-знаменників на графіку семестру (= sunken) */
   --c-fill-change: oklch(64% 0.14 66);
   --c-fill-cancel: oklch(58% 0.19 27);
   --c-fill-add: oklch(60% 0.14 150);
   --c-fill-room: oklch(60% 0.1 222);
-  --c-fill-muted: oklch(70% 0.012 256); /* нейтральна крапка */
+  --c-fill-muted: oklch(70% 0.012 265); /* нейтральна крапка */
   --c-fill-surface: oklch(100% 0 0);
-  --c-stroke-accent: oklch(51.5% 0.135 248);
-  --c-stroke-now: oklch(63.5% 0.125 244);
-  --c-stroke-rule: oklch(88% 0.01 247);
-  --c-stroke-muted: oklch(70% 0.012 256);
+  --c-stroke-accent: oklch(49% 0.19 268);
+  --c-stroke-now: oklch(55% 0.1 265);
+  --c-stroke-rule: oklch(87% 0.008 265);
+  --c-stroke-muted: oklch(70% 0.012 265);
   --c-stroke-change: oklch(64% 0.14 66);
   --c-stroke-cancel: oklch(58% 0.19 27);
   --c-decoration-cancel: oklch(58% 0.19 27); /* закреслення «пари не буде» */
   --c-decoration-change: oklch(64% 0.14 66); /* закреслення оригіналу заміни */
-  --c-decoration-accent: oklch(82% 0.06 246);
-  --c-decoration-muted: oklch(70% 0.012 256);
-  --c-caret-accent: oklch(51.5% 0.135 248);
-  --c-placeholder-muted: oklch(52.5% 0.015 256);
+  --c-decoration-accent: oklch(74% 0.08 265);
+  --c-decoration-muted: oklch(70% 0.012 265);
+  --c-caret-accent: oklch(49% 0.19 268);
+  --c-placeholder-muted: oklch(48% 0.019 265);
 }
 
 [data-theme='dark'] {
   color-scheme: dark;
-  --c-bg-canvas: oklch(17.8% 0.012 256);
-  --c-bg-surface: oklch(21% 0.013 256);
-  --c-bg-raised: oklch(24% 0.014 256);
-  --c-bg-sunken: oklch(16% 0.011 256);
-  --c-bg-hover: oklch(25.5% 0.014 256);
-  --c-bg-active: oklch(29% 0.015 256);
-  --c-bg-skeleton: oklch(26.5% 0.014 256);
-  --c-bg-today-wash: oklch(22.5% 0.024 250);
-  --c-bg-selected: oklch(29% 0.045 248);
-  --c-bg-selected-hover: oklch(32% 0.05 248);
-  --c-bg-accent-subtle: oklch(29% 0.045 248);
-  --c-bg-accent: oklch(74% 0.12 244);
-  --c-bg-accent-hover: oklch(78% 0.11 244);
-  --c-bg-accent-active: oklch(81.5% 0.1 244);
+  --c-bg-canvas: oklch(18% 0.019 265);
+  --c-bg-surface: oklch(23% 0.022 265);
+  --c-bg-raised: oklch(26% 0.025 265);
+  --c-bg-sunken: oklch(20.5% 0.02 265); /* між сторінкою (18) і панеллю (23): заглиблення, а не діра */
+  --c-bg-hover: oklch(31% 0.034 265);
+  --c-bg-active: oklch(35% 0.042 265);
+  --c-bg-skeleton: oklch(28% 0.022 265);
+  --c-bg-today-wash: oklch(26% 0.033 265);
+  --c-bg-sky: oklch(27.2% 0.056 263); /* нічне небо ілюстрації */
+  --c-bg-brand: oklch(44.8% 0.185 266);
+  --c-bg-selected: oklch(34% 0.06 265);
+  --c-bg-selected-hover: oklch(39% 0.07 265);
+  --c-bg-accent-subtle: oklch(34% 0.06 265);
+  --c-bg-accent: oklch(79% 0.12 265);
+  --c-bg-accent-hover: oklch(84% 0.11 265);
+  --c-bg-accent-active: oklch(87% 0.1 265);
   --c-bg-danger: oklch(55% 0.2 27);
   --c-bg-danger-hover: oklch(50.5% 0.19 27);
   --c-bg-danger-active: oklch(46.5% 0.18 27);
@@ -274,69 +283,70 @@
   --c-bg-add: oklch(72% 0.14 152);
   --c-bg-add-subtle: oklch(24.5% 0.032 152);
   --c-bg-room-subtle: oklch(24.5% 0.03 222);
-  --c-bg-block-subtle: oklch(24% 0.014 256);
+  --c-bg-block-subtle: oklch(26% 0.025 265);
   --c-bg-scrim: oklch(8% 0.01 258 / 0.62);
-  --c-bg-inverse: oklch(95.5% 0.006 247);
-  --c-bg-shell: oklch(17.8% 0.012 256);
-  --c-bg-shell-hover: oklch(25.5% 0.014 256);
-  --c-bg-shell-raised: oklch(29% 0.015 256);
-  --c-bg-plate: oklch(21% 0.013 256);
-  --c-text-primary: oklch(95.5% 0.006 247);
-  --c-text-secondary: oklch(79% 0.012 247);
-  --c-text-muted: oklch(68% 0.012 247);
-  --c-text-disabled: oklch(46% 0.012 256);
-  --c-text-inverse: oklch(17.8% 0.012 256);
-  --c-text-on-accent: oklch(20% 0.03 256);
-  --c-text-on-danger: oklch(99% 0.004 247);
-  --c-text-on-change: oklch(17.8% 0.012 256);
-  --c-text-accent: oklch(77% 0.115 244);
+  --c-bg-inverse: oklch(96% 0.008 265);
+  --c-bg-shell: oklch(18% 0.019 265);
+  --c-bg-shell-hover: oklch(31% 0.034 265);
+  --c-bg-shell-raised: oklch(35% 0.042 265);
+  --c-bg-plate: oklch(23% 0.022 265);
+  --c-text-primary: oklch(96% 0.008 265);
+  --c-text-secondary: oklch(80% 0.014 265);
+  --c-text-muted: oklch(71% 0.016 265); /* ≥ 4.5:1 і на вибраному (34 %) */
+  --c-text-disabled: oklch(46% 0.012 265);
+  --c-text-inverse: oklch(18% 0.019 265);
+  --c-text-on-accent: oklch(20% 0.03 265);
+  --c-text-on-brand: oklch(100% 0 0);
+  --c-text-on-danger: oklch(99% 0.004 265);
+  --c-text-on-change: oklch(18% 0.019 265);
+  --c-text-accent: oklch(81% 0.115 265);
   --c-text-danger: oklch(76% 0.13 25);
   --c-text-change: oklch(83% 0.12 80);
   --c-text-cancel: oklch(76% 0.13 25);
   --c-text-add: oklch(80% 0.13 152);
   --c-text-room: oklch(80% 0.09 222);
-  --c-text-on-shell: oklch(95.5% 0.006 247);
-  --c-text-on-shell-muted: oklch(79% 0.012 247);
-  --c-text-plate: oklch(95.5% 0.006 247);
-  --c-border-separator: oklch(27.5% 0.013 256);
-  --c-border-default: oklch(32% 0.014 256);
-  --c-border-control: oklch(52% 0.016 256);
-  --c-border-strong: oklch(60% 0.016 256);
-  --c-border-accent: oklch(74% 0.12 244);
-  --c-border-accent-subtle: oklch(44% 0.07 248);
+  --c-text-on-shell: oklch(96% 0.008 265);
+  --c-text-on-shell-muted: oklch(80% 0.014 265);
+  --c-text-plate: oklch(96% 0.008 265);
+  --c-border-separator: oklch(33% 0.022 265);
+  --c-border-default: oklch(40% 0.024 265);
+  --c-border-control: oklch(52% 0.016 265);
+  --c-border-strong: oklch(60% 0.016 265);
+  --c-border-accent: oklch(79% 0.12 265);
+  --c-border-accent-subtle: oklch(51% 0.07 265);
   --c-border-danger: oklch(68% 0.17 27);
   --c-border-change: oklch(42% 0.06 72);
   --c-border-cancel: oklch(42% 0.07 27);
   --c-border-add: oklch(42% 0.055 150);
   --c-border-room: oklch(42% 0.055 222);
-  --c-border-shell: oklch(27.5% 0.013 256);
-  --c-outline-focus: oklch(76% 0.12 244);
-  --c-outline-focus-on-shell: oklch(76% 0.12 244);
-  --c-fill-accent: oklch(74% 0.12 244);
-  --c-fill-now: oklch(74% 0.12 243);
-  --c-fill-brand: oklch(74% 0.12 243);
+  --c-border-shell: oklch(33% 0.022 265);
+  --c-outline-focus: oklch(80% 0.12 265);
+  --c-outline-focus-on-shell: oklch(80% 0.12 265);
+  --c-fill-accent: oklch(79% 0.12 265);
+  --c-fill-now: oklch(79% 0.12 265);
+  --c-fill-brand: oklch(79% 0.12 265);
   /* минуле й майбутнє на доріжці дня і смузі годин — не менше 2:1 між собою, інакше смуга читається одним кольором */
-  --c-fill-track-past: oklch(50% 0.014 256);
-  --c-fill-track-future: oklch(30% 0.014 256);
-  --c-fill-week-alt: oklch(27% 0.014 256); /* знаменник на графіку: світліше за панель, бо темніше за 21% майже не видно */
+  --c-fill-track-past: oklch(50% 0.014 265);
+  --c-fill-track-future: oklch(30% 0.014 265);
+  --c-fill-week-alt: oklch(27% 0.014 265); /* знаменник на графіку: світліше за панель, бо темніше за 21% майже не видно */
   --c-fill-change: oklch(78% 0.14 76);
   --c-fill-cancel: oklch(68% 0.17 27);
   --c-fill-add: oklch(72% 0.14 152);
   --c-fill-room: oklch(72% 0.1 222);
-  --c-fill-muted: oklch(50% 0.014 256);
-  --c-fill-surface: oklch(21% 0.013 256);
-  --c-stroke-accent: oklch(74% 0.12 244);
-  --c-stroke-now: oklch(74% 0.12 243);
-  --c-stroke-rule: oklch(32% 0.014 256);
-  --c-stroke-muted: oklch(50% 0.014 256);
+  --c-fill-muted: oklch(50% 0.014 265);
+  --c-fill-surface: oklch(23% 0.022 265);
+  --c-stroke-accent: oklch(79% 0.12 265);
+  --c-stroke-now: oklch(79% 0.12 265);
+  --c-stroke-rule: oklch(40% 0.024 265);
+  --c-stroke-muted: oklch(50% 0.014 265);
   --c-stroke-change: oklch(78% 0.14 76);
   --c-stroke-cancel: oklch(68% 0.17 27);
   --c-decoration-cancel: oklch(68% 0.17 27);
   --c-decoration-change: oklch(78% 0.14 76);
-  --c-decoration-accent: oklch(44% 0.07 248);
-  --c-decoration-muted: oklch(50% 0.014 256);
-  --c-caret-accent: oklch(77% 0.115 244);
-  --c-placeholder-muted: oklch(68% 0.012 247);
+  --c-decoration-accent: oklch(51% 0.07 265);
+  --c-decoration-muted: oklch(50% 0.014 265);
+  --c-caret-accent: oklch(81% 0.115 265);
+  --c-placeholder-muted: oklch(71% 0.016 265);
 }
 
 /* Ролі перераховуються на кожному елементі з темою: var(--border-color-separator) у довільних значеннях
@@ -351,6 +361,8 @@
   --background-color-active: var(--c-bg-active);
   --background-color-skeleton: var(--c-bg-skeleton);
   --background-color-today-wash: var(--c-bg-today-wash);
+  --background-color-sky: var(--c-bg-sky);
+  --background-color-brand: var(--c-bg-brand);
   --background-color-selected: var(--c-bg-selected);
   --background-color-selected-hover: var(--c-bg-selected-hover);
   --background-color-accent-subtle: var(--c-bg-accent-subtle);
@@ -380,6 +392,7 @@
   --text-color-disabled: var(--c-text-disabled);
   --text-color-inverse: var(--c-text-inverse);
   --text-color-on-accent: var(--c-text-on-accent);
+  --text-color-on-brand: var(--c-text-on-brand);
   --text-color-on-danger: var(--c-text-on-danger);
   --text-color-on-change: var(--c-text-on-change);
   --text-color-accent: var(--c-text-accent);
@@ -440,6 +453,8 @@
   --background-color-active: var(--c-bg-active);
   --background-color-skeleton: var(--c-bg-skeleton);
   --background-color-today-wash: var(--c-bg-today-wash);
+  --background-color-sky: var(--c-bg-sky);
+  --background-color-brand: var(--c-bg-brand);
   --background-color-selected: var(--c-bg-selected);
   --background-color-selected-hover: var(--c-bg-selected-hover);
   --background-color-accent-subtle: var(--c-bg-accent-subtle);
@@ -469,6 +484,7 @@
   --text-color-disabled: var(--c-text-disabled);
   --text-color-inverse: var(--c-text-inverse);
   --text-color-on-accent: var(--c-text-on-accent);
+  --text-color-on-brand: var(--c-text-on-brand);
   --text-color-on-danger: var(--c-text-on-danger);
   --text-color-on-change: var(--c-text-on-change);
   --text-color-accent: var(--c-text-accent);
@@ -524,15 +540,15 @@
 @media (prefers-contrast: more) {
   :root,
   [data-theme='light'] {
-    --c-text-secondary: oklch(23.5% 0.02 258);
-    --c-text-muted: oklch(44.5% 0.018 256);
-    --c-border-default: oklch(64% 0.015 256);
+    --c-text-secondary: oklch(23% 0.04 266);
+    --c-text-muted: oklch(41% 0.021 265);
+    --c-border-default: oklch(64% 0.015 265);
   }
 
   [data-theme='dark'] {
-    --c-text-secondary: oklch(95.5% 0.006 247);
-    --c-text-muted: oklch(79% 0.012 247);
-    --c-border-default: oklch(52% 0.016 256);
+    --c-text-secondary: oklch(96% 0.008 265);
+    --c-text-muted: oklch(80% 0.014 265);
+    --c-border-default: oklch(52% 0.016 265);
   }
 }
 

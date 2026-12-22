@@ -1,10 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useOrders } from '@/api/admin-daily';
 import { useDeliveries } from '@/api/telegram';
 import type { DeliveryDto, DeliveryStatus } from '@/api/types';
+import { useTableUrlState } from '@/components/catalog/useTableUrlState';
 import { Badge, Chip, DataTable, EmptyState, type DataTableColumn } from '@/components/ui';
 import { formatInstant } from '@/lib/date';
-import { BINDING_TYPE_LABEL, deliveryChat, deliveryKind, DELIVERY_STATUS } from './labels';
+import { waitsForNetwork } from '../network';
+import { OfflineState } from '../OfflineState';
+import { BINDING_TYPE_LABEL, deliveryChat, deliveryKind, deliveryLesson, DELIVERY_STATUS } from './labels';
 
 const PAGE_SIZE = 12;
 const FILTERS: ReadonlyArray<{ value: DeliveryStatus | null; label: string }> = [
@@ -15,22 +18,34 @@ const FILTERS: ReadonlyArray<{ value: DeliveryStatus | null; label: string }> = 
   { value: 'FAILED', label: 'Не доставлено' },
 ];
 
-/** Журнал розсилки: що, кому й коли надіслав бот, скільки спроб і чому не вдалося. */
+function parseStatus(raw: string | undefined): DeliveryStatus | null {
+  return FILTERS.find((filter) => filter.value === raw)?.value ?? null;
+}
+
+/**
+ * Журнал розсилки: що, кому й коли надіслав бот, скільки спроб і чому не вдалося. Стан і сторінка — в адресі,
+ * як у журналі листів: після оновлення сторінки чи «Назад» фільтр лишається.
+ */
 export function DeliveriesTable() {
-  const [status, setStatus] = useState<DeliveryStatus | null>(null);
-  const [page, setPage] = useState(0);
+  const table = useTableUrlState(null, ['status']);
+  const status = parseStatus(table.get('status'));
+  const page = table.page;
+  // вкладку журналу пишемо щоразу: за старим посиланням «#deliveries» її в параметрах немає, а запис прибирає «#…»
+  const setStatus = (next: DeliveryStatus | null) => table.set({ tab: 'log', status: next });
+  const setPage = (next: number) => table.set({ tab: 'log', page: next > 0 ? next : null });
   // сторінки рахує сервер: журнал може бути довгим, тож не тягнемо його весь
   const deliveries = useDeliveries({ status: status ?? undefined, page, size: PAGE_SIZE }, { keepPrevious: true });
   const orders = useOrders({ status: 'PUBLISHED', size: 100 });
   const numberOf = useMemo(() => new Map((orders.data?.items ?? []).map((o) => [o.id, o.number])), [orders.data]);
   const data = deliveries.data;
+  const offline = waitsForNetwork(deliveries);
 
   const columns: Array<DataTableColumn<DeliveryDto>> = [
     {
       id: 'at',
       header: 'Коли',
       width: '9.5rem',
-      cell: (row) => <span className="figures text-secondary">{formatInstant(row.sentAt ?? row.createdAt)}</span>,
+      cell: (row) => <span className="figures whitespace-nowrap text-secondary">{formatInstant(row.sentAt ?? row.createdAt)}</span>,
     },
     {
       id: 'chat',
@@ -38,7 +53,10 @@ export function DeliveriesTable() {
       rowHeader: true,
       cell: (row) => (
         <span className="flex min-w-0 flex-col">
-          <span className="truncate">{deliveryChat(row)}</span>
+          {/* у таблиці truncate не обрізає, а розсуває колонку: довга назва чату переноситься */}
+          <span className="line-clamp-2 break-words" title={deliveryChat(row)}>
+            {deliveryChat(row)}
+          </span>
           <span className="text-meta font-normal text-muted">{row.bindingType ? BINDING_TYPE_LABEL[row.bindingType] : 'Без привʼязки'}</span>
         </span>
       ),
@@ -47,7 +65,15 @@ export function DeliveriesTable() {
       id: 'what',
       header: 'Що',
       hideBelow: 'md',
-      cell: (row) => deliveryKind(row, row.orderId ? (numberOf.get(row.orderId) ?? null) : null),
+      cell: (row) => {
+        const lesson = deliveryLesson(row);
+        return (
+          <span className="flex min-w-0 flex-col">
+            <span>{deliveryKind(row, row.orderId ? (numberOf.get(row.orderId) ?? null) : null)}</span>
+            {lesson ? <span className="text-meta font-normal text-secondary figures">{lesson}</span> : null}
+          </span>
+        );
+      },
     },
     {
       id: 'status',
@@ -74,10 +100,7 @@ export function DeliveriesTable() {
           <Chip
             key={filter.label}
             selected={status === filter.value}
-            onToggle={() => {
-              setStatus(filter.value);
-              setPage(0);
-            }}
+            onToggle={() => setStatus(filter.value)}
           >
             {filter.label}
           </Chip>
@@ -86,20 +109,24 @@ export function DeliveriesTable() {
       <DataTable
         caption="Журнал розсилки Telegram"
         columns={columns}
-        rows={data?.items}
+        rows={offline ? [] : data?.items}
         getRowId={(row) => row.id}
-        loading={deliveries.isPending}
+        loading={deliveries.isPending && !offline}
         error={deliveries.error ?? undefined}
         onRetry={() => void deliveries.refetch()}
         density="compact"
         empty={
-          <EmptyState
-            size="sm"
-            title={status ? 'Таких доставок немає' : 'Розсилок ще не було'}
-            description={status ? 'Оберіть інший стан.' : 'Після публікації розпорядження тут зʼявляться повідомлення в чати груп.'}
-          />
+          offline ? (
+            <OfflineState size="sm" description="Журнал ще не завантажено. Він зʼявиться сам, щойно відновиться звʼязок." />
+          ) : (
+            <EmptyState
+              size="sm"
+              title={status ? 'Таких доставок немає' : 'Розсилок ще не було'}
+              description={status ? 'Оберіть інший стан.' : 'Після публікації розпорядження тут зʼявляться повідомлення в чати груп.'}
+            />
+          )
         }
-        pagination={data && data.total > PAGE_SIZE ? { page, size: PAGE_SIZE, total: data.total, onPageChange: setPage, noun: 'записів' } : undefined}
+        pagination={!offline && data ? { page, size: PAGE_SIZE, total: data.total, onPageChange: setPage, noun: 'записів', hideSingle: true } : undefined}
       />
     </div>
   );

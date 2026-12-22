@@ -46,12 +46,11 @@ export const LIVE_STATUSES: ReadonlySet<ChangeStatus> = new Set<ChangeStatus>([
   'APPLIED',
 ]);
 
+/** Відкриті зміни (core: `Change.isOpen`): ще не в розпорядженні й не закінчені. */
+export const OPEN_STATUSES: ReadonlySet<ChangeStatus> = new Set<ChangeStatus>(['DRAFT', 'PENDING_CONFIRMATION', 'CONFIRMED']);
+
 /** Хто діє від імені диспетчера в мок-API (демо-обліковий запис сервісу входу, ARCHITECTURE §6). */
 export const ADMIN_ACTOR = 'admin';
-
-export function toChangeDto(record: ChangeRecord): ChangeDto {
-  return { ...record };
-}
 
 export function toOrderDto(record: OrderRecord): OrderDto {
   const { semesterId: _semester, createdAt: _created, notesEdited: _edited, ...dto } = record;

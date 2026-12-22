@@ -1,7 +1,7 @@
 import type { ExternalToast, toast as sonnerToast } from 'sonner';
 import { isApiError } from '@/api/errors';
 
-type Options = Pick<ExternalToast, 'description' | 'duration' | 'id'>;
+type Options = Pick<ExternalToast, 'description' | 'duration' | 'id'> & { action?: FallbackToast['action'] };
 type ToastId = string | number;
 type SonnerToast = typeof sonnerToast;
 
@@ -115,7 +115,7 @@ function run(command: (toast: SonnerToast) => void, plain?: FallbackToast): void
 function show(
   tone: FallbackToast['tone'],
   message: string,
-  options: Options & { action?: FallbackToast['action'] } | undefined,
+  options: Options | undefined,
   call: (toast: SonnerToast, data: ExternalToast) => ToastId,
 ): ToastId {
   const id = options?.id ?? `notify-${++nextId}`;
@@ -141,7 +141,8 @@ export const notify = {
   warning: (message: string, options?: Options) => show('warning', message, options, (toast, data) => toast.warning(message, data)),
 
   /**
-   * Помилка: заголовок — що не вдалося (`fallback`), опис — чому (текст сервера) і код запиту.
+   * Помилка: заголовок — що не вдалося (`fallback`), опис — чому (текст сервера). Код запиту додаємо лише до збою
+   * сервера: його є кому переказати, а у відмові з причиною («вже є рішення») він тільки шум.
    * Рядок замість помилки показується як є: `notify.error('Файл завеликий')`.
    */
   error: (error: unknown, fallbackTitle = 'Не вдалося виконати дію', options?: Options) => {
@@ -150,7 +151,7 @@ export const notify = {
     }
     let description: string | undefined;
     if (isApiError(error)) {
-      description = error.requestId ? `${error.message} Код запиту: ${error.requestId}` : error.message;
+      description = error.requestId && error.status >= 500 ? `${error.message} Код запиту: ${error.requestId}` : error.message;
     } else if (error instanceof Error && error.message) {
       description = error.message;
     }

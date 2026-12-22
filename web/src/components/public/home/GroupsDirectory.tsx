@@ -33,13 +33,6 @@ function writeOpenCourses(courses: readonly number[]) {
   }
 }
 
-/**
- * Коди груп курсу — сіткою з однаковими колонками (без рамок), тож рядки рівні й ніде не лишається «сирота»
- * на окремому рядку. Ціль — 44 px заввишки, але видимий відгук обіймає лише сам код: мишею код синіє й під
- * ним проїжджає риска (без плями тла на всю клітинку), фокус — контур навколо коду. Своя група — тісною
- * тонованою «пігулкою». Підказка до коду (та сама, що в «Замінах»: «Розклад групи» і назва спеціальності) — лише коли курсор затримався на ньому: без пропуску затримки
- * прогін мишею по сітці не «блимає» назвою на кожному коді.
- */
 function CourseGrid({ list, ownId }: { list: readonly PublicGroupDto[]; ownId: string | null }) {
   return (
     <TooltipProvider skipDelayDuration={0}>
@@ -62,9 +55,10 @@ function CourseGrid({ list, ownId }: { list: readonly PublicGroupDto[]; ownId: s
                 >
                   <span
                     className={cn(
-                      'inline-flex h-8 items-center rounded-control px-2',
+                      'inline-flex h-9 items-center rounded-control px-2 transition-colors',
                       'group-focus-visible/code:outline-2 group-focus-visible/code:outline-offset-0 group-focus-visible/code:outline-focus',
-                      own && 'bg-selected',
+                      // натискання — пігулка на крок темніша; своя група тримає тонування й під мишею
+                      own ? 'bg-selected group-active/code:bg-selected-hover' : 'group-hover/code:bg-surface group-active/code:bg-selected',
                     )}
                   >
                     <span className="u-line">{group.code}</span>
@@ -93,27 +87,31 @@ function CourseDisclosure({
   onToggle: () => void;
 }) {
   const panelId = useId();
+  const count = countLabel(list.length, ['група', 'групи', 'груп']);
   return (
-    <li className="border-b border-separator last:border-b-0">
+    <li className={cn('rounded-cell', open && 'bg-today-wash')}>
       <button
         type="button"
         aria-expanded={open}
+        aria-label={`${course} курс · ${count}`}
         aria-controls={panelId}
         onClick={onToggle}
-        className="group/course flex min-h-11 w-full items-center justify-between gap-3 rounded-control text-start text-ui font-semibold text-primary transition-colors duration-150 hover-fine:text-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
+        className="group/course flex min-h-12 w-full items-center gap-3 rounded-cell px-3 text-start text-body font-semibold text-primary transition-colors duration-150 hover-fine:bg-selected hover-fine:text-accent active:bg-selected-hover aria-expanded:text-accent sm:gap-4 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
       >
-        <span>
-          {course} курс <span className="font-normal text-muted">· {countLabel(list.length, ['група', 'групи', 'груп'])}</span>
+        <svg aria-hidden="true" viewBox="0 0 26 26" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className="size-6 shrink-0 text-accent">
+          <g transform={`translate(0 ${2 * (4 - Math.min(4, course))})`}>
+            <path d="M2.5 7 13 2l10.5 5L13 12Z" fill="currentColor" fillOpacity="0.14" />
+            {[2, 3, 4].map((level) => level <= course && (
+              <path key={level} d="m2.5 7 10.5 5 10.5-5" transform={`translate(0 ${4 * (level - 1)})`} />
+            ))}
+          </g>
+        </svg>
+        <span className="flex flex-1 items-center justify-between gap-2">
+          {course} курс <span className="text-ui font-medium text-secondary">{count}</span>
         </span>
-        <ChevronDown
-          aria-hidden="true"
-          className={cn(
-            'size-4 text-muted motion-safe:transition-[rotate,color] motion-safe:duration-200 group-hover/course:text-accent',
-            open && 'rotate-180',
-          )}
-        />
+        <ChevronDown aria-hidden="true" className="size-[1.125rem] text-secondary transition-transform duration-200 group-aria-expanded/course:rotate-180" />
       </button>
-      <div id={panelId} hidden={!open} className="anim-reveal pb-3">
+      <div id={panelId} hidden={!open} className="anim-reveal px-5 pb-3">
         <CourseGrid list={list} ownId={ownId} />
       </div>
     </li>
@@ -143,7 +141,7 @@ export function GroupsDirectory({ className }: { className?: string }) {
         ))}
       </div>
     );
-  } else if (groups.isError) {
+  } else if (groups.isLoadingError) {
     body = <ErrorState error={groups.error} size="sm" align="start" onRetry={() => void groups.refetch()} retrying={groups.isFetching} />;
   } else {
     const courses = [...new Set(groups.data.map((g) => g.course))].sort((a, b) => a - b);
@@ -155,7 +153,7 @@ export function GroupsDirectory({ className }: { className?: string }) {
       writeOpenCourses(next);
     };
     body = (
-      <ul className="flex flex-col">
+      <ul className="flex flex-col gap-1 rounded-panel border border-separator bg-surface p-1.5">
         {courses.map((course) => (
           <CourseDisclosure
             key={course}
@@ -171,7 +169,7 @@ export function GroupsDirectory({ className }: { className?: string }) {
   }
 
   return (
-    <section aria-labelledby="groups-heading" className={cn('flex flex-col gap-1', className)}>
+    <section aria-labelledby="groups-heading" className={cn('flex min-w-0 flex-col gap-3', className)}>
       <h2 id="groups-heading" className="font-display text-title font-semibold text-primary">
         Усі групи
       </h2>

@@ -9,6 +9,7 @@ import type {
   AbsenceRequest,
   AbsenceSummaryDto,
   ChangeKind,
+  ChangeStatus,
   Conflict,
   CreateChangeRequest,
   FieldErrorDto,
@@ -18,8 +19,7 @@ import type {
   UpdateChangeRequest,
   Uuid,
 } from '@/api/types';
-import { compareIsoDates, formatDateRange, formatNumericDate, isIsoDate } from '@/lib/date';
-import { CHANGE_KIND_LABEL, CHANGE_STATUS_LABEL } from '@/lib/labels';
+import { compareIsoDates, formatNumericDate, isIsoDate, todayInKyiv } from '@/lib/date';
 import {
   ACTIVE_SEMESTER,
   disciplineRef,
@@ -34,20 +34,22 @@ import {
 import { emitServerEvent } from '../../events';
 import { mockId } from '../../ids';
 import { badRequest, businessRule, conflict, problem } from '../../kit';
+import { publicOverlay } from '../public';
 import { currentSettings } from '../settings';
 import { mockTelegramEnabled } from '../../features';
 import { isTeacherBound, recordConfirmationRequest } from '../telegram';
 import { confirmDeadline, lessonOver, makeChange, transition } from './factory';
 import { printedReason } from './printed';
-import { findTemplateLesson } from './lessons';
-import { decisionFor, groupPairs, isAbsent, isCovered, teacherSlots } from './rules';
-import { getChange, saveChange, world } from './state';
+import { templateLessons } from './lessons';
+import { findLesson } from './published-day';
+import { absenceCovers, absentSubstituteConflicts, changeConflicts, decisionFor, isCovered, teacherSlots } from './rules';
+import { getChange, saveChange, toChangeDto, world } from './state';
 import { cancelSimulatedReply, scheduleSimulatedReply, simulatedDecision } from './telegram-sim';
-import { ADMIN_ACTOR, toChangeDto, type ChangeRecord } from './world';
+import { ADMIN_ACTOR, OPEN_STATUSES, type ChangeRecord } from './world';
 
 const REASON_CATEGORIES: readonly AbsenceReasonCategory[] = ['SICK_LEAVE', 'VACATION', 'BUSINESS_TRIP', 'PERSONAL', 'OTHER'];
 const REASON_CODES: readonly ReasonCode[] = ['ABSENT', 'MUTUAL', 'FINISHED', 'BUSINESS_TRIP', 'OTHER'];
-/** Види, які диспетчер створює зі сторінки «Заміни» (блок і «вичитано» — з календаря й обліку). */
+/** Види, які диспетчер створює зі сторінки «Заміни» (блок — з календаря). */
 const CREATABLE_KINDS: readonly ChangeKind[] = [
   'REPLACE_TEACHER',
   'REPLACE_DISCIPLINE',
@@ -56,6 +58,7 @@ const CREATABLE_KINDS: readonly ChangeKind[] = [
   'ADDITIONAL',
   'ROOM_CHANGE',
   'MERGE_SUBGROUPS',
+  'DISCIPLINE_FINISHED',
 ];
 /** Скільки рішень приймає POST /changes/batch (як BatchChangesRequest у core). */
 export const MAX_BATCH = 50;
@@ -132,9 +135,7 @@ function assertNoOverlap(candidate: Pick<AbsenceDto, 'dateFrom' | 'dateTo' | 'pa
   for (const other of world().absences.values()) {
     if (other.id === ignoreId || other.status !== 'ACTIVE' || other.teacher.id !== teacherId) continue;
     if (overlaps(candidate, other)) {
-      throw conflict(
-        `У ${other.teacher.shortName} уже є відсутність на ${formatDateRange(other.dateFrom, other.dateTo)}. Змініть її замість нової.`,
-      );
+      throw conflict(`Відсутність перетинається з уже зареєстрованою (${formatNumericDate(other.dateFrom)}–${formatNumericDate(other.dateTo)}).`);
     }
   }
 }
@@ -166,22 +167,32 @@ export function createAbsence(body: Partial<AbsenceRequest>, now: Date): Absence
 
 export function getAbsence(id: Uuid): AbsenceDto {
   const absence = world().absences.get(id);
-  if (!absence || absence.status !== 'ACTIVE') {
-    throw problem({ status: 404, detail: `Відсутність з id ${id} не знайдено.` });
-  }
+  if (!absence) throw problem({ status: 404, detail: `Відсутність з id ${id} не знайдено.` });
   return absence;
 }
 
-export function updateAbsence(id: Uuid, body: Partial<AbsenceRequest>): AbsenceDto {
-  const current = world().absences.get(id);
-  if (!current) throw problem({ status: 404, detail: `Відсутність з id ${id} не знайдено.` });
-  if (body.version !== undefined && body.version !== null && body.version !== current.version) throw staleData();
-  if (current.status === 'CANCELLED') throw businessRule('ABSENCE_CANCELLED', 'Скасовану відсутність змінити не можна.');
+/** Невнесені рішення за відсутністю, що підходять під `which`, скасовано (core: `ChangeCommands.cancelForAbsence`). */
+function cancelDecisionsOf(absenceId: Uuid, which: (change: ChangeRecord) => boolean, comment: string, now: Date): void {
+  for (const change of [...world().changes.values()]) {
+    if (change.absenceId !== absenceId || change.status === 'APPLIED' || change.status === 'CANCELLED' || !which(change)) continue;
+    cancelSimulatedReply(change.id);
+    emitChange(saveChange(transition(change, 'CANCELLED', now, ADMIN_ACTOR, comment, { confirmDeadline: null })));
+  }
+}
+
+/** PUT /api/admin/absences/{id} — порядок відмов як в AbsenceService.update у core. */
+export function updateAbsence(id: Uuid, body: Partial<AbsenceRequest>, now: Date): AbsenceDto {
   const errors = validateAbsence(body);
+  if (body.version === undefined || body.version === null) {
+    errors.push({ field: 'version', message: 'Вкажіть версію відсутності (поле version з відповіді).' });
+  }
   if (errors.length > 0) throw badRequest('Перевірте дані відсутності.', errors);
+  const current = getAbsence(id);
+  if (body.version !== current.version) throw staleData();
   if (body.teacherId !== current.teacher.id) {
     throw businessRule('ABSENCE_TEACHER_FIXED', 'Викладача відсутності змінити не можна: скасуйте її та створіть нову.');
   }
+  if (current.status === 'CANCELLED') throw businessRule('ABSENCE_CANCELLED', 'Скасовану відсутність змінити не можна.');
   const pairs = body.pairs ? [...body.pairs].sort((a, b) => a - b) : null;
   const next: AbsenceDto = {
     ...current,
@@ -194,23 +205,25 @@ export function updateAbsence(id: Uuid, body: Partial<AbsenceRequest>): AbsenceD
   };
   assertNoOverlap(next, current.teacher.id, id);
   world().absences.set(id, next);
+  // відпрацювання (без пари, яку замінює) лишається: воно й так може стояти іншого дня
+  cancelDecisionsOf(
+    id,
+    (change) => change.originalLessonId !== null && !absenceCovers(next, change.date, change.pairFrom),
+    'Пара більше не входить у відсутність',
+    now,
+  );
   emitServerEvent('absence.updated', absenceSummary(next));
   return next;
 }
 
-/** Відсутність скасовано (викладач вийшов): невнесені рішення за нею теж скасовуються. */
+/** Відсутність скасовано (викладач вийшов): невнесені рішення за нею теж скасовуються. Повтор — без помилки (204). */
 export function cancelAbsence(id: Uuid, now: Date): void {
-  const absence = world().absences.get(id);
-  if (!absence) throw problem({ status: 404, detail: `Відсутність з id ${id} не знайдено.` });
-  if (absence.status === 'CANCELLED') throw businessRule('ABSENCE_CANCELLED', 'Ця відсутність уже скасована.');
+  const absence = getAbsence(id);
+  if (absence.status === 'CANCELLED') return;
   const cancelled: AbsenceDto = { ...absence, status: 'CANCELLED', version: absence.version + 1 };
   world().absences.set(id, cancelled);
+  cancelDecisionsOf(id, () => true, 'Відсутність скасовано', now);
   emitServerEvent('absence.updated', absenceSummary(cancelled));
-  for (const change of [...world().changes.values()]) {
-    if (change.absenceId !== id || change.status === 'APPLIED' || change.status === 'CANCELLED') continue;
-    cancelSimulatedReply(change.id);
-    emitChange(saveChange(transition(change, 'CANCELLED', now, ADMIN_ACTOR, 'Відсутність скасовано', { confirmDeadline: null })));
-  }
 }
 
 // ───────────────────────── Зміни: створення ─────────────────────────
@@ -225,35 +238,25 @@ interface Resolved {
 /** Як core (ChangeCommands.mismatch): дата, пара, група чи підгрупа запиту не збігаються з заняттям. */
 const LESSON_MISMATCH = 'Дата, пара, група або підгрупа не збігаються з вибраним заняттям.';
 
+/** Пара за id; на демо-днях — і та, яку поставила демо-зміна публічного розкладу: форма показує саме його. */
+function findShownLesson(id: Uuid, date: string): { date: string; lesson: LessonView } | undefined {
+  const known = findLesson(world(), id);
+  if (known) return known;
+  const lesson = publicOverlay(new Date())(date, [...templateLessons(date)]).find((l) => l.id === id && l.kind !== 'CANCELLED');
+  return lesson && { date, lesson };
+}
+
 function lessonOn(id: string | null | undefined, date: string, field: string, errors: FieldErrorDto[]): LessonView | null {
   if (!id) {
     errors.push({ field, message: 'Оберіть пару' });
     return null;
   }
-  const found = findTemplateLesson(id);
+  const found = findShownLesson(id, date);
   if (!found || found.date !== date) {
     errors.push({ field, message: 'Такої пари на цю дату немає' });
     return null;
   }
   return found.lesson;
-}
-
-function teacherConflict(teacherId: Uuid, date: string, pair: number): Conflict | null {
-  const teacher = findTeacher(teacherId);
-  const name = teacher?.shortName ?? 'Викладач';
-  if (isAbsent(world(), teacherId, date, pair)) {
-    return { kind: 'UNAVAILABLE', severity: 'HARD', message: `У ${name} на цю пару є відсутність`, lessonIds: [], date, pair };
-  }
-  const slot = teacherSlots(world(), teacherId, date).get(pair);
-  if (!slot) return null;
-  return {
-    kind: 'TEACHER',
-    severity: 'HARD',
-    message: `${name} у цей час уже веде ${slot.label}`,
-    lessonIds: slot.lessonId ? [slot.lessonId] : [],
-    date,
-    pair,
-  };
 }
 
 function resolveRequest(body: Partial<CreateChangeRequest>): Resolved & { errors: FieldErrorDto[] } {
@@ -269,11 +272,14 @@ function resolveRequest(body: Partial<CreateChangeRequest>): Resolved & { errors
     errors.push({ field: 'date', message: `Дата має бути в межах семестру (${semesterRange})` });
   }
   if (!body.groupId || !findGroup(body.groupId)) errors.push({ field: 'groupId', message: 'Оберіть групу' });
-  if (!Number.isInteger(body.pairFrom) || (body.pairFrom as number) < 1 || (body.pairFrom as number) > MAX_PAIR) {
-    errors.push({ field: 'pairFrom', message: `Пара від 1 до ${MAX_PAIR}` });
-  }
-  if (body.pairTo !== undefined && body.pairTo !== null && body.pairTo !== body.pairFrom && !RANGE_KINDS.includes(kind)) {
-    errors.push({ field: 'pairTo', message: 'Діапазон пар можливий лише для блоку або додаткових пар' });
+  const isPair = (pair: unknown): pair is number => Number.isInteger(pair) && (pair as number) >= 1 && (pair as number) <= MAX_PAIR;
+  if (!isPair(body.pairFrom)) errors.push({ field: 'pairFrom', message: `Пара від 1 до ${MAX_PAIR}` });
+  if (body.pairTo !== undefined && body.pairTo !== null) {
+    if (!isPair(body.pairTo)) errors.push({ field: 'pairTo', message: `Пара від 1 до ${MAX_PAIR}` });
+    else if (body.pairTo < (body.pairFrom ?? 0)) errors.push({ field: 'pairTo', message: 'Остання пара не може бути раніше за першу' });
+    else if (body.pairTo !== body.pairFrom && !RANGE_KINDS.includes(kind)) {
+      errors.push({ field: 'pairTo', message: 'Діапазон пар можливий лише для блоку або додаткових пар' });
+    }
   }
   if (!body.reasonCode || !REASON_CODES.includes(body.reasonCode)) errors.push({ field: 'reasonCode', message: 'Оберіть причину' });
   if (body.reasonCode === 'OTHER' && !body.reasonText?.trim()) {
@@ -282,9 +288,7 @@ function resolveRequest(body: Partial<CreateChangeRequest>): Resolved & { errors
   if (body.reasonText && body.reasonText.trim().length > MAX_REASON_TEXT) {
     errors.push({ field: 'reasonText', message: `Не довше ${MAX_REASON_TEXT} символів: текст іде в колонку розпорядження` });
   }
-  if (body.absenceId && world().absences.get(body.absenceId)?.status !== 'ACTIVE') {
-    errors.push({ field: 'absenceId', message: 'Відсутність не знайдено або скасовано' });
-  }
+  if (body.absenceId && !world().absences.has(body.absenceId)) errors.push({ field: 'absenceId', message: 'Відсутність не знайдено.' });
   if (body.joinLessonId) {
     // як ChangeKindRules.joinRules у core: обʼєднати підгрупи можна лише заміною дисципліни і не разом з поділом
     if (kind !== 'REPLACE_DISCIPLINE') {
@@ -301,15 +305,12 @@ function resolveRequest(body: Partial<CreateChangeRequest>): Resolved & { errors
   if (kind !== 'ADDITIONAL') {
     result.lesson = lessonOn(body.originalLessonId, date, 'originalLessonId', errors);
     if (result.lesson && (result.lesson.group.id !== body.groupId || result.lesson.pair !== body.pairFrom)) {
-      errors.push({ field: 'originalLessonId', message: 'Пара не збігається з групою чи номером пари' });
+      throw businessRule('CHANGE_LESSON_MISMATCH', LESSON_MISMATCH);
     }
   }
   const needsTeacher = kind === 'REPLACE_TEACHER' || kind === 'REPLACE_DISCIPLINE' || kind === 'ADDITIONAL';
   if (needsTeacher && (!body.newTeacherId || !findTeacher(body.newTeacherId))) {
     errors.push({ field: 'newTeacherId', message: 'Оберіть викладача' });
-  }
-  if (needsTeacher && result.lesson && body.newTeacherId === result.lesson.teacher?.id) {
-    errors.push({ field: 'newTeacherId', message: 'Це той самий викладач' });
   }
   if ((kind === 'REPLACE_DISCIPLINE' || kind === 'ADDITIONAL') && (!body.newDisciplineId || !findDiscipline(body.newDisciplineId))) {
     errors.push({ field: 'newDisciplineId', message: 'Оберіть дисципліну' });
@@ -338,18 +339,31 @@ function resolveRequest(body: Partial<CreateChangeRequest>): Resolved & { errors
     const own = result.lesson;
     if (partner && own) {
       const samePair = partner.group.id === own.group.id && partner.pair === own.pair && partner.discipline.id === own.discipline.id;
-      if (own.subgroup === 0 || partner.subgroup === 0 || partner.subgroup === own.subgroup || !samePair) {
-        errors.push({ field: 'swapLessonId', message: 'Обʼєднати можна лише з тією самою дисципліною іншої підгрупи на цій самій парі' });
-      } else if (!partner.teacher || partner.teacher.id === own.teacher?.id) {
-        errors.push({ field: 'swapLessonId', message: 'Пару іншої підгрупи веде той самий відсутній викладач' });
+      if (own.subgroup === 0) throw businessRule('MERGE_INVALID', "Ця пара вже для всієї групи, об'єднувати нічого.");
+      if (partner.subgroup === 0 || partner.subgroup === own.subgroup || !samePair) {
+        throw businessRule('MERGE_INVALID', "Об'єднати можна лише з тією самою дисципліною іншої підгрупи на цій самій парі.");
+      }
+      if (!partner.teacher || partner.teacher.id === own.teacher?.id) {
+        throw businessRule('MERGE_INVALID', 'Пару іншої підгрупи веде той самий відсутній викладач.');
       }
     }
   }
   if (kind === 'SWAP') {
     result.swapLesson = lessonOn(body.swapLessonId, date, 'swapLessonId', errors);
-    const swap = result.swapLesson;
-    if (swap && result.lesson && (swap.group.id !== result.lesson.group.id || swap.pair <= result.lesson.pair)) {
-      errors.push({ field: 'swapLessonId', message: 'Переставити можна лише пізнішу пару тієї ж групи' });
+    const { swapLesson: moved, lesson: own } = result;
+    if (moved && own) {
+      // як ChangeCommands.swappedLesson у core: пізніша пара того ж складу, а на майбутній день — і раніша
+      const futureDay = compareIsoDates(date, todayInKyiv()) > 0;
+      if (moved.group.id !== own.group.id) throw businessRule('SWAP_INVALID', 'Переставити можна лише пару тієї самої групи в той самий день.');
+      if (!(moved.pair > own.pair || (futureDay && moved.pair < own.pair)) || moved.subgroup !== own.subgroup) {
+        throw businessRule(
+          'SWAP_INVALID',
+          futureDay
+            ? 'Переставити можна лише іншу пару тієї самої (під)групи.'
+            : 'Переставити можна лише одну з наступних пар тієї самої (під)групи.',
+        );
+      }
+      if (!moved.teacher || moved.teacher.id === own.teacher?.id) throw businessRule('SWAP_INVALID', 'Цю пару веде той самий відсутній викладач.');
     }
   }
   return { ...result, errors };
@@ -365,7 +379,7 @@ function joinedLesson(id: Uuid, own: LessonView, date: string, errors: FieldErro
     return null;
   };
   if (own.subgroup === 0) return fail("Ця пара вже для всієї групи, об'єднувати нічого.");
-  const found = findTemplateLesson(id);
+  const found = findShownLesson(id, date);
   if (!found) return fail('Заняття не знайдено.');
   if (found.date !== date || found.lesson.group.id !== own.group.id) {
     return fail("Об'єднати можна лише з парою іншої підгрупи тієї самої групи в той самий день.");
@@ -373,6 +387,63 @@ function joinedLesson(id: Uuid, own: LessonView, date: string, errors: FieldErro
   if (found.lesson.pair !== own.pair) return fail("Об'єднати можна лише з парою іншої підгрупи на цій самій парі.");
   if (found.lesson.subgroup === 0 || found.lesson.subgroup === own.subgroup) return fail('Оберіть пару іншої підгрупи.');
   return found.lesson;
+}
+
+/** Назви видів і станів у відмовах — як їх пише core (`ChangeCommands.kindLabel`, `ChangeStatusMachine.label`). */
+const KIND_IN_REFUSAL: Record<ChangeKind, string> = {
+  REPLACE_TEACHER: 'заміна викладача',
+  REPLACE_DISCIPLINE: 'заміна дисципліни',
+  SWAP: 'перестановка пар',
+  CANCEL: 'пари не буде',
+  ADDITIONAL: 'додаткова пара',
+  ROOM_CHANGE: 'заміна аудиторії',
+  BLOCK: 'блок',
+  DISCIPLINE_FINISHED: 'вичитано',
+  MERGE_SUBGROUPS: "об'єднання підгруп",
+};
+const STATUS_IN_REFUSAL: Record<ChangeStatus, string> = {
+  DRAFT: 'Чернетка',
+  PENDING_CONFIRMATION: 'Очікує підтвердження',
+  CONFIRMED: 'Підтверджено',
+  DECLINED: 'Відхилено',
+  CANCELLED: 'Скасовано',
+  APPLIED: 'Застосовано',
+};
+
+/** Відсутність, на яку відповідає рішення: чинна, цього викладача й на цю пару (core: `activeAbsenceFor`). */
+function requireAbsenceFits(absenceId: Uuid, lesson: LessonView | null, date: string): void {
+  const absence = getAbsence(absenceId);
+  if (absence.status !== 'ACTIVE') throw businessRule('ABSENCE_CANCELLED', 'Ця відсутність уже скасована.');
+  if (!lesson) return;
+  if (absence.teacher.id !== lesson.teacher?.id) throw businessRule('ABSENCE_MISMATCH', 'Відсутність належить іншому викладачу.');
+  if (!absenceCovers(absence, date, lesson.pair)) throw businessRule('ABSENCE_MISMATCH', 'Ця відсутність не охоплює дату й пару заняття.');
+}
+
+/**
+ * Одне відкрите рішення на пару (core: `requireNoCompetingDecision`): ні сама пара, ні друга пара зміни ще не мають
+ * іншого. Зміна аудиторії викладача не замінює, тож відмова пояснює, як мати і те, і те.
+ */
+function requireNoCompetingDecision(change: ChangeRecord): void {
+  for (const lessonId of [change.originalLessonId, change.swapLessonId]) {
+    const decision = lessonId ? decisionFor(world(), lessonId) : null;
+    if (!decision || !isCovered(decision)) continue;
+    if (decision.status === 'APPLIED') {
+      throw conflict(
+        lessonId === change.joinLessonId
+          ? 'Пару іншої підгрупи вже скасовано або змінено опублікованим розпорядженням.'
+          : 'Це заняття вже скасоване або змінене опублікованим розпорядженням.',
+      );
+    }
+    const wayOut =
+      decision.kind === 'ROOM_CHANGE' && change.new.teacher
+        ? 'Вона не замінює викладача: скасуйте її, а потрібну аудиторію вкажіть у новому рішенні.'
+        : 'Скасуйте його, щоб обрати інше.';
+    throw conflict(`Для цього заняття вже є рішення: ${KIND_IN_REFUSAL[decision.kind]} («${STATUS_IN_REFUSAL[decision.status]}»). ${wayOut}`);
+  }
+}
+
+function refuseConflicts(conflicts: Conflict[]): void {
+  if (conflicts.length > 0) throw conflict('Зміна створює конфлікти в розкладі', conflicts);
 }
 
 /** POST /api/admin/changes: перевірка, конфлікти й статус за режимом погодження. */
@@ -386,43 +457,11 @@ export function createChange(body: Partial<CreateChangeRequest>, now: Date): Cha
   if (joinLesson && lesson && body.subgroup !== undefined && body.subgroup !== null && body.subgroup !== lesson.subgroup) {
     throw businessRule('CHANGE_LESSON_MISMATCH', LESSON_MISMATCH);
   }
-
-  if (lesson) {
-    const decision = decisionFor(world(), lesson.id);
-    if (decision && isCovered(decision)) {
-      throw conflict(
-        `Для цієї пари вже є рішення: ${CHANGE_KIND_LABEL[decision.kind].toLocaleLowerCase('uk')}. Скасуйте його, щоб обрати інше.`,
-      );
-    }
+  // іншу дисципліну може вести й сам викладач пари, а «заміна викладача» на нього самого нічого не міняє
+  if (kind === 'REPLACE_TEACHER' && body.newTeacherId === lesson?.teacher?.id) {
+    throw businessRule('CHANGE_SAME_TEACHER', 'Новий викладач збігається з тим, кого замінюють.');
   }
-  if (joinLesson) {
-    // як requireNoCompetingDecision у core: про пару іншої підгрупи ще нічого не вирішено
-    const decision = decisionFor(world(), joinLesson.id);
-    if (decision && isCovered(decision)) {
-      if (decision.status === 'APPLIED') throw conflict('Пару іншої підгрупи вже скасовано або змінено опублікованим розпорядженням.');
-      throw conflict(
-        `Для цього заняття вже є рішення: ${CHANGE_KIND_LABEL[decision.kind].toLocaleLowerCase('uk')} («${CHANGE_STATUS_LABEL[decision.status]}»). Скасуйте його, щоб обрати інше.`,
-      );
-    }
-  }
-  const conflicts: Conflict[] = [];
-  // при обʼєднанні викладач іншої підгрупи і так веде цю пару — перевіряємо лише, чи він не відсутній
-  const newTeacherId = kind === 'SWAP' ? swapLesson?.teacher?.id : body.newTeacherId;
-  const mergeTeacher = kind === 'MERGE_SUBGROUPS' ? swapLesson?.teacher : null;
-  if (mergeTeacher && isAbsent(world(), mergeTeacher.id, date, pair)) {
-    conflicts.push({ kind: 'UNAVAILABLE', severity: 'HARD', message: `У ${mergeTeacher.shortName} на цю пару є відсутність`, lessonIds: [], date, pair });
-  }
-  for (const teacherId of [newTeacherId, body.secondTeacherId]) {
-    if (!teacherId) continue;
-    const busy = teacherConflict(teacherId, date, pair);
-    // обʼєднання може віддати пару групи викладачеві іншої підгрупи: його пара підгрупи й так скасовується
-    const ownJoined = busy?.kind === 'TEACHER' && joinLesson !== null && busy.lessonIds.length > 0 && busy.lessonIds.every((id) => id === joinLesson.id);
-    if (busy && !ownJoined) conflicts.push(busy);
-  }
-  if (kind === 'ADDITIONAL' && body.groupId && groupPairs(world(), body.groupId, date).includes(pair)) {
-    conflicts.push({ kind: 'GROUP', severity: 'HARD', message: 'У групи на цій парі вже є заняття', lessonIds: [], date, pair });
-  }
-  if (conflicts.length > 0) throw conflict('Зміна конфліктує з розкладом.', conflicts);
+  if (body.absenceId) requireAbsenceFits(body.absenceId, lesson, date);
 
   const group = findGroup(body.groupId as string);
   const settings = currentSettings();
@@ -455,6 +494,8 @@ export function createChange(body: Partial<CreateChangeRequest>, now: Date): Cha
     },
     { at: now, actor: ADMIN_ACTOR, mode: settings.approvalMode, timeoutMinutes: settings.confirmTimeoutMinutes },
   );
+  requireNoCompetingDecision(change);
+  refuseConflicts(changeConflicts(world(), change));
   saveChange(change);
   emitChange(change);
   if (change.status === 'PENDING_CONFIRMATION') requestConfirmation(change);
@@ -498,7 +539,12 @@ export async function createChangesBatch(items: Array<Partial<CreateChangeReques
 function requestConfirmation(change: ChangeRecord): void {
   const teacherId = change.new.teacher?.id;
   if (!teacherId) return;
-  recordConfirmationRequest(change.id, teacherId);
+  recordConfirmationRequest(change.id, teacherId, {
+    date: change.date,
+    pair: change.pairFrom,
+    pairTo: change.pairTo === change.pairFrom ? null : change.pairTo,
+    groupCode: change.group.code,
+  });
   // з ботом запит без привʼязаного чату не доходить — відповіді не буде, диспетчер підтверджує вручну;
   // без бота запит лежить у кабінеті (і йде листом), тож відповісти може кожен викладач
   if (mockTelegramEnabled() && !isTeacherBound(teacherId)) return;
@@ -522,7 +568,7 @@ export function cancelChange(id: Uuid, now: Date): ChangeRecord {
   const change = getChange(id);
   if (change.status === 'CANCELLED') return change;
   if (change.status === 'APPLIED') {
-    throw businessRule('CHANGE_ALREADY_APPLIED', 'Зміну вже внесено в опубліковане розпорядження — скасувати її можна лише доповненням.');
+    throw businessRule('CHANGE_ALREADY_APPLIED', 'Зміна вже застосована в опублікованому розпорядженні. Щоб повернути пару, створіть нову зміну.');
   }
   cancelSimulatedReply(id);
   const next = saveChange(transition(change, 'CANCELLED', now, ADMIN_ACTOR, 'Рішення скасовано диспетчером', { confirmDeadline: null }));
@@ -550,6 +596,11 @@ export function resendConfirmation(id: Uuid, now: Date): ChangeRecord {
   if (change.status !== 'PENDING_CONFIRMATION' && change.status !== 'DECLINED') {
     throw businessRule('CHANGE_ILLEGAL_TRANSITION', 'Запит можна надіслати лише для заміни, що чекає відповіді або була відхилена.');
   }
+  if (change.status === 'DECLINED') {
+    // відхилена зміна пари не тримає: доки вона чекала, пару могли вирішити інакше, а викладача — зайняти
+    requireNoCompetingDecision(change);
+    refuseConflicts(changeConflicts(world(), change));
+  } else refuseConflicts(absentSubstituteConflicts(world(), change));
   const deadline = confirmDeadline(change, now, currentSettings().confirmTimeoutMinutes);
   const next = saveChange(
     transition(change, 'PENDING_CONFIRMATION', now, ADMIN_ACTOR, 'Запит надіслано повторно', { confirmDeadline: deadline }),
@@ -568,10 +619,30 @@ export function confirmByAdmin(id: Uuid, now: Date): ChangeRecord {
   if (change.status !== 'PENDING_CONFIRMATION' && change.status !== 'DRAFT') {
     throw businessRule('CHANGE_ILLEGAL_TRANSITION', 'Підтвердити можна лише заміну, що чекає відповіді.');
   }
+  refuseConflicts(absentSubstituteConflicts(world(), change));
   cancelSimulatedReply(id);
   const next = saveChange(transition(change, 'CONFIRMED', now, ADMIN_ACTOR, 'Підтверджено диспетчером', { confirmDeadline: null }));
   emitChange(next);
   return next;
+}
+
+const LESSON_OVER_FOR_DECLINE = 'Пара вже минула — відмовитися вже не можна.';
+
+/** Чому відповідь уже не приймається — як `ChangeReplies.alreadyDecided` у core. */
+function alreadyDecided(status: ChangeStatus): string {
+  switch (status) {
+    case 'CONFIRMED':
+      return 'Заміну вже підтверджено. Якщо не можете провести цю пару, зверніться до диспетчера.';
+    case 'APPLIED':
+      return 'Заміна вже в опублікованому розпорядженні. Якщо не можете провести цю пару, зверніться до диспетчера.';
+    case 'DECLINED':
+      return 'Ви вже відмовилися від цієї заміни. Диспетчер обере інший варіант.';
+    case 'CANCELLED':
+      return 'Цю заміну вже скасовано, пару вести не потрібно.';
+    case 'DRAFT':
+    case 'PENDING_CONFIRMATION':
+      return `Заміна не очікує відповіді (статус «${STATUS_IN_REFUSAL[status]}»).`;
+  }
 }
 
 /** POST /api/internal/changes/{id}/reply — так бот передає відповідь викладача. */
@@ -582,12 +653,13 @@ export function replyToChange(id: Uuid, teacherId: string | undefined, decision:
   const change = getChange(id);
   const assigned = change.new.teacher?.id === teacherId || change.secondSubgroup?.teacher?.id === teacherId;
   if (!teacherId || !assigned) {
-    throw problem({ status: 403, detail: 'Відповісти може лише викладач, якому запропоновано заміну.' });
+    throw problem({ status: 403, detail: 'Заміна призначена іншому викладачу' });
   }
-  // як ChangeReplies у core: поділ на підгрупи вже підтверджено диспетчером (AUTO) — відповідь будь-якого з двох 409
-  if (change.secondSubgroup) throw conflict(`Заміна вже не очікує відповіді (статус «${CHANGE_STATUS_LABEL[change.status]}»).`);
   if (change.approvalMode === 'NOTIFY') return answerNotice(change, decision, comment, now);
-  if (change.status !== 'PENDING_CONFIRMATION') throw conflict('Заміна вже не чекає підтвердження.');
+  // як ChangeReplies у core: поділ на підгрупи вже підтверджено диспетчером (AUTO), тож тут і відповідь будь-якого з двох
+  if (change.status !== 'PENDING_CONFIRMATION') throw conflict(alreadyDecided(change.status));
+  if (decision === 'CONFIRM') refuseConflicts(absentSubstituteConflicts(world(), change));
+  else if (lessonOver(change, now)) throw businessRule('CHANGE_LESSON_OVER', LESSON_OVER_FOR_DECLINE);
   cancelSimulatedReply(id);
   const to = decision === 'CONFIRM' ? 'CONFIRMED' : 'DECLINED';
   const next = saveChange(
@@ -603,13 +675,16 @@ export function replyToChange(id: Uuid, teacherId: string | undefined, decision:
 
 /**
  * Як ChangeReplies у core для NOTIFY: «Добре» лишає статус, «Не можу» відхиляє ще не опубліковану заміну, а
- * опубліковану лишає (заперечення — диспетчер готує доповнення). Повтор тієї самої відповіді нічого не змінює.
+ * опубліковану лишає (заперечення — диспетчер готує виправлення). Повтор тієї самої відповіді нічого не змінює.
  */
 function answerNotice(change: ChangeRecord, decision: ReplyDecision, comment: string | null | undefined, now: Date): ChangeRecord {
   const inForce = change.status === 'CONFIRMED' || change.status === 'APPLIED';
   if (change.teacherAnswer === decision && (inForce || change.status === 'DECLINED')) return change;
-  if (!inForce) throw conflict(change.status === 'DECLINED' ? 'Ви вже відмовилися від цієї заміни.' : 'Заміна вже не діє.');
-  if (change.teacherAnswer === 'DECLINE') throw conflict('Ви вже повідомили, що не можете провести цю пару.');
+  if (!inForce) {
+    throw conflict(alreadyDecided(change.status));
+  }
+  if (change.teacherAnswer === 'DECLINE') throw conflict('Ви вже повідомили, що не можете провести цю пару. Диспетчер виправить розпорядження.');
+  if (decision === 'DECLINE' && lessonOver(change, now)) throw businessRule('CHANGE_LESSON_OVER', LESSON_OVER_FOR_DECLINE);
   const text = comment?.trim() || null;
   const to = decision === 'DECLINE' && change.status === 'CONFIRMED' ? 'DECLINED' : change.status;
   const note =
@@ -617,7 +692,7 @@ function answerNotice(change: ChangeRecord, decision: ReplyDecision, comment: st
       ? 'Викладач побачив заміну'
       : to === 'DECLINED'
         ? 'Викладач не може провести пару'
-        : 'Викладач не може провести пару, а заміна вже в розпорядженні: потрібне доповнення';
+        : 'Викладач не може провести пару, а заміна вже в розпорядженні: потрібне виправлення';
   const next = saveChange(
     transition(change, to, now, change.new.teacher?.shortName ?? 'telegram', text ?? note, {
       respondedAt: now.toISOString(),
@@ -656,14 +731,17 @@ export function updateChange(id: Uuid, body: Partial<UpdateChangeRequest>): Chan
   }
   if (change.kind === 'ROOM_CHANGE' && !room) throw businessRule('CHANGE_INVALID', 'Для заміни аудиторії вкажіть нову аудиторію.');
   if (change.kind === 'CANCEL' && room) throw businessRule('CHANGE_INVALID', 'Скасована пара не має аудиторії.');
-  const next = saveChange({
+  const updated: ChangeRecord = {
     ...change,
     reasonCode,
     reasonText,
     printedReason: printedReason(change.kind, reasonCode, reasonText),
     new: { ...change.new, room: room ? roomRef(room) : null },
     version: change.version + 1,
-  });
+  };
+  // відкриту зміну core перевіряє заново: замінника могли тим часом зареєструвати відсутнім
+  if (OPEN_STATUSES.has(updated.status)) refuseConflicts(absentSubstituteConflicts(world(), updated));
+  const next = saveChange(updated);
   emitChange(next);
   return next;
 }

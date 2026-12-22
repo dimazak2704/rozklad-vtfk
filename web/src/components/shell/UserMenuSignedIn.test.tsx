@@ -2,14 +2,17 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { notify } from '@/components/ui/toast';
 import { server } from '@/mocks/server';
 import { useThemeStore } from '@/stores/theme';
 import type * as SessionModule from '@/auth/session';
 import { renderWithProviders } from '@/test/render';
+import type * as PasswordDialogModule from './ChangePasswordDialog';
 import { UserMenuSignedIn } from './UserMenuSignedIn';
 
 const current = vi.hoisted(() => ({ isTeacher: true, isAdmin: false, isDispatcher: false }));
+const signOut = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 const renewSession = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
 vi.mock('@/auth/useCurrentUser', () => ({
@@ -22,7 +25,7 @@ vi.mock('@/auth/useCurrentUser', () => ({
     canManageSystem: current.isAdmin,
     isTeacher: current.isTeacher,
     isDevBypass: false,
-    signOut: () => undefined,
+    signOut,
   }),
 }));
 
@@ -36,6 +39,21 @@ function LocationProbe() {
   const location = useLocation();
   return <output data-testid="location">{location.pathname + location.search}</output>;
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const dialogCode = vi.hoisted(() => ({ missing: false }));
+vi.mock('./ChangePasswordDialog', async (importOriginal) => {
+  const original = await importOriginal<typeof PasswordDialogModule>();
+  return {
+    get ChangePasswordDialog() {
+      if (dialogCode.missing) throw new TypeError('Failed to fetch dynamically imported module');
+      return original.ChangePasswordDialog;
+    },
+  };
+});
 
 async function openMenu(route = '/me') {
   const user = userEvent.setup();
@@ -59,6 +77,18 @@ describe('меню облікового запису', () => {
     renewSession.mockReset();
     renewSession.mockImplementation(() => Promise.resolve());
     useThemeStore.getState().setPreference('system');
+  });
+
+  it('код вікна пароля не завантажився (немає мережі): сторінка лишається, є пояснення, повтор відкриває', async () => {
+    const error = vi.spyOn(notify, 'error').mockReturnValue('');
+    dialogCode.missing = true;
+    const user = await openMenu();
+    await user.click(await screen.findByRole('menuitem', { name: /пароль$/ }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith('Не вдалося відкрити вікно пароля', undefined, expect.anything()));
+    dialogCode.missing = false;
+    await user.click(screen.getByRole('button', { name: /^Обліковий запис/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /пароль$/ }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
   it('у бічній панелі назва кнопки починається з видимих імені й ролі (WCAG 2.5.3), у шапці — «Обліковий запис»', () => {
@@ -97,6 +127,24 @@ describe('меню облікового запису', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Змінити пароль' }));
     expect(await screen.findByRole('dialog', { name: 'Змінити пароль' })).toBeInTheDocument();
     expect(await screen.findByLabelText(/Поточний пароль/)).toHaveAttribute('autocomplete', 'current-password');
+  });
+
+  it('вікно пароля відкривається без червоної помилки, а після закриття фокус — на кнопці меню', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) => ({ matches: query === '(pointer: fine)', media: query, addEventListener: () => {}, removeEventListener: () => {} }) as never,
+    );
+    const user = await openMenu();
+    // вікно вже в памʼяті: воно відкривається одразу, поки меню ще закривається
+    await user.click(screen.getByRole('menuitem', { name: 'Змінити пароль' }));
+    const current = await screen.findByLabelText(/Поточний пароль/);
+    await waitFor(() => expect(current).toHaveFocus());
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    await new Promise((done) => setTimeout(done, 100));
+    expect(screen.queryByText('Введіть поточний пароль')).not.toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Обліковий запис/ })).toHaveFocus());
   });
 
   it('без пароля (вхід лише через Google) пункт — «Встановити пароль»', async () => {
@@ -159,6 +207,21 @@ describe('меню облікового запису', () => {
     await waitFor(() => expect(statusReads).toBeGreaterThanOrEqual(2));
   });
 
+  it('«Вийти» показує роботу, доки сервіс входу не відповів, і не починає другого виходу; далі меню закривається', async () => {
+    let finish: () => void = () => undefined;
+    signOut.mockImplementation(() => new Promise<void>((done) => (finish = done)));
+    const user = await openMenu();
+    await user.click(screen.getByRole('menuitem', { name: 'Вийти' }));
+    const item = await screen.findByRole('menuitem', { name: /Виходимо…/ });
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    await user.click(item);
+    expect(signOut).toHaveBeenCalledOnce();
+
+    finish();
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Обліковий запис: Кренцін Максим Дмитрович' })).toHaveFocus();
+  });
+
   it('адміністратор і диспетчер теж можуть змінити свій пароль', async () => {
     current.isTeacher = false;
     current.isAdmin = true;
@@ -218,6 +281,24 @@ describe('меню облікового запису', () => {
       await openMenu('/me');
       expect(screen.queryByRole('menuitem', { name: 'Мій розклад' })).toBeNull();
       expect(screen.queryByRole('menuitem', { name: 'Панель диспетчера' })).toBeNull();
+    });
+
+    it('у кабінеті є шлях до публічного розкладу: на телефоні його більше ніде немає', async () => {
+      await openMenu('/me/absences');
+      expect(screen.getByRole('menuitem', { name: 'Розклад коледжу' })).toHaveAttribute('href', '/');
+    });
+
+    it('від 1024 px «Розклад коледжу» вже є в шапці кабінету, тож меню його не повторює', async () => {
+      vi.spyOn(window, 'matchMedia').mockImplementation(
+        (query: string) => ({ matches: query === '(min-width: 1024px)', media: query, addEventListener: () => {}, removeEventListener: () => {} }) as never,
+      );
+      await openMenu('/me/absences');
+      expect(screen.queryByRole('menuitem', { name: 'Розклад коледжу' })).toBeNull();
+    });
+
+    it('поза кабінетом «Розклад коледжу» не дублюється', async () => {
+      await openMenu('/g/4КІ1');
+      expect(screen.queryByRole('menuitem', { name: 'Розклад коледжу' })).toBeNull();
     });
 
     it('у панелі диспетчера сам диспетчер не бачить жодного з них', async () => {

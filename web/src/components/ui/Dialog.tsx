@@ -4,6 +4,8 @@ import type { ComponentProps, ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import { IconButton } from './IconButton';
 import { useReturnFocus } from './returnFocus';
+import { toastModalRef } from './toastClearance';
+import { keepOpenForToasts } from './toasterLayer';
 
 export const Dialog = RadixDialog.Root;
 export const DialogTrigger = RadixDialog.Trigger;
@@ -45,6 +47,7 @@ export function DialogContent({
   children,
   onOpenAutoFocus,
   onCloseAutoFocus,
+  onInteractOutside,
   ...props
 }: DialogContentProps) {
   const returnFocus = useReturnFocus(onOpenAutoFocus, onCloseAutoFocus);
@@ -62,6 +65,10 @@ export function DialogContent({
           )}
           {...(description ? {} : { 'aria-describedby': undefined })}
           {...props}
+          onInteractOutside={(event) => {
+            keepOpenForToasts(event);
+            onInteractOutside?.(event);
+          }}
           {...returnFocus}
         >
           {/* на телефоні вікно — шторка знизу: «ручка» 36×4 px, як у всіх шторок застосунку */}
@@ -95,7 +102,7 @@ export function DialogContent({
             {children}
           </div>
           {footer ? (
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-separator px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-3">
+            <div ref={toastModalRef} className="flex flex-wrap items-center justify-end gap-2 border-t border-separator px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-3">
               {footer}
             </div>
           ) : null}

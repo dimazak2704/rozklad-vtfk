@@ -44,6 +44,19 @@ describe('Ctrl+S і Ctrl+Enter у панелі', () => {
     expect(click).toHaveBeenCalledOnce();
   });
 
+  it('прихована вкладка з незбереженим не заважає зберегти видиму й сама не зберігається', () => {
+    const region = (name: string) => `<div data-save-region><button data-save-action id="${name}">Зберегти</button></div>`;
+    mount(`<div hidden>${region('hidden')}<form><button type="submit">Інша</button></form></div><div>${region('shown')}</div>`);
+    const clicked: string[] = [];
+    document.querySelectorAll('[data-save-action]').forEach((button) => button.addEventListener('click', () => clicked.push(button.id)));
+    expect(submitFocusedForm('save')).toBe('submitted');
+    expect(clicked).toEqual(['shown']);
+
+    document.getElementById('shown')?.closest('[data-save-region]')?.remove();
+    expect(submitFocusedForm('save')).toBe('none');
+    expect(clicked).toEqual(['shown']);
+  });
+
   it('нічого зберігати — «немає»', () => {
     mount('<p>Текст</p>');
     expect(submitFocusedForm('save')).toBe('none');

@@ -91,3 +91,36 @@ describe('interaction.css: картка-«підгляд»', () => {
     );
   });
 });
+
+describe('interaction.css: натискання', () => {
+  it('`active:` перемагає `hover-fine:` специфічністю і не діє на вимкнене', () => {
+    // власний hover-fine Tailwind ставить після active: без додаткової умови натиснутий рядок лишався кольору наведення
+    expect(css).toMatch(/@custom-variant active \(&:active:not\(:disabled, \[aria-disabled='true'\]\)\);/);
+    expect(theme).toMatch(/@custom-variant hover-fine/);
+  });
+
+  it('риска під натиснутим посиланням зʼявляється одразу й поза блоком наведення (на дотику теж)', () => {
+    const rule = blocks(css, ':is(a, button, summary):active:not(:disabled) .u-line::after,')[0] ?? '';
+    expect(rule).toMatch(/clip-path: inset\(-1px 0 -1px 0\);\s*transition: none;\s*animation: none;/);
+    const hoverOnly = blocks(css, '@media (hover: hover) and (pointer: fine)').join('\n');
+    expect(hoverOnly).not.toContain(':active');
+  });
+
+  it('заливка тихого посилання — лише колір: без зсуву, масштабу й зміни розміру', () => {
+    const rule = blocks(css, '.press-text:active:not(:disabled) .u-line {')[0] ?? '';
+    expect(rule).toMatch(/background-color: var\(--background-color-active\)/);
+    // ширше за текст тінню без розмиття, а не відступами: розкладка не зсувається
+    expect(rule).toMatch(/box-shadow: 0 0 0 0\.1875rem var\(--background-color-active\)/);
+    expect(rule).not.toMatch(/padding|margin|transform|scale|translate|transition|animation/);
+  });
+
+  it('у теми є окремий колір натискання, темніший за наведення (світла) і світліший (темна)', () => {
+    // перше оголошення — світла тема, друге — темна
+    const lightness = (token: string) =>
+      [...theme.matchAll(new RegExp(`--c-bg-${token}: oklch\\((\\d+(?:\\.\\d+)?)%`, 'g'))].map((match) => Number(match[1]));
+    const [hoverLight, hoverDark] = lightness('hover');
+    const [activeLight, activeDark] = lightness('active');
+    expect(activeLight).toBeLessThan(hoverLight ?? 0);
+    expect(activeDark).toBeGreaterThan(hoverDark ?? 100);
+  });
+});

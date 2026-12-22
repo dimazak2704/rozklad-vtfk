@@ -114,6 +114,8 @@ export interface Lesson extends Ref {
   group: { id: string; code: string };
   subgroup: number;
   kind: string;
+  changeId?: string | null;
+  original?: { pair?: number | null; discipline?: { shortName: string } | null; teacher?: { shortName: string } | null } | null;
 }
 export interface Day {
   date: string;
@@ -125,7 +127,33 @@ export interface Schedule {
   days: Day[];
 }
 
+export interface Meta {
+  /** Сьогодні за годинником стенду (він може бути переведений). */
+  today: string;
+  now: string;
+  studyDay: boolean;
+  semester: { id: string; startsOn: string; endsOn: string };
+  nextStudyDay: { date: string } | null;
+  /** Найдавніша дата замін, яку бачить гість; null — без межі. */
+  publicHistoryFrom: string | null;
+  features?: { telegram: boolean };
+}
+export interface PublicChanges {
+  order: { id: string; number: number; imported: boolean } | null;
+  groups: Array<{ group: { code: string }; items: Array<{ rowType: string }> }>;
+  publishedFrom: string | null;
+  publishedUntil: string | null;
+}
+
 export const PARITY_LABEL = { NUMERATOR: 'Чисельник', DENOMINATOR: 'Знаменник' } as const;
+
+/** Розпорядження №35 від 19.10.2026 є на кожному заповненому стенді (seed); гостю воно вже може бути в архіві. */
+export const SEED_ORDER = { date: '2026-10-19', number: 35, week: 8, parity: 'DENOMINATOR' } as const;
+
+export const publicMeta = (api: APIRequestContext) => getJson<Meta>(api, '/api/public/meta');
+
+export const publicChanges = (api: APIRequestContext, date: string) =>
+  getJson<PublicChanges>(api, `/api/public/changes?date=${date}`);
 
 /** Пн..пт тижня, в який входить дата (ISO, без часових поясів). */
 export function weekOf(date: string): { from: string; to: string } {
@@ -138,6 +166,58 @@ export function weekOf(date: string): { from: string; to: string } {
 
 export function addDays(date: string, days: number): string {
   return new Date(new Date(`${date}T12:00:00Z`).getTime() + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+export const isWeekday = (date: string) => ![0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay());
+
+/** «19 жовтня» — як дату пишуть сторінки. */
+export function dayMonth(date: string): string {
+  return new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${date}T12:00:00Z`));
+}
+
+/** «19–23 жовтня», а на межі місяців — «30 листопада – 4 грудня». */
+export function dateRange({ from, to }: { from: string; to: string }): string {
+  return from.slice(0, 7) === to.slice(0, 7) ? `${Number(from.slice(8))}–${dayMonth(to)}` : `${dayMonth(from)} – ${dayMonth(to)}`;
+}
+
+/** Текст у регулярний вираз; пробіл збігається і з нерозривним. */
+export function pattern(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+}
+
+/**
+ * Парність тижня без сервера: чисельник і знаменник чергуються, 8-й тиждень (19.10.2026) — знаменник.
+ * Так тест помітить і помилку самого сервера, а не лише розбіжність сторінки з ним.
+ */
+export function expectedParity(date: string): 'NUMERATOR' | 'DENOMINATOR' {
+  return expectedWeekNumber(date) % 2 === 0 ? 'DENOMINATOR' : 'NUMERATOR';
+}
+
+/** Номер навчального тижня без сервера: 19.10.2026 — 8-й. */
+export function expectedWeekNumber(date: string): number {
+  return SEED_ORDER.week + (Date.parse(weekOf(date).from) - Date.parse(weekOf(SEED_ORDER.date).from)) / (7 * 86_400_000);
+}
+
+/**
+ * Дати, чиї заміни відкриті гостю і мають опубліковане розпорядження з файлами та рядками: спершу сьогодні й
+ * найближчі до нього. Що саме відкрито, залежить від дня стенду, тож беремо з його API.
+ */
+export async function publishedDays(api: APIRequestContext): Promise<Array<{ date: string; changes: PublicChanges }>> {
+  const meta = await publicMeta(api);
+  const { publishedFrom, publishedUntil } = await publicChanges(api, meta.today);
+  if (!publishedFrom || !publishedUntil) throw new Error('На стенді немає опублікованих розпоряджень: scripts/dev-stack.sh seed');
+  const first = meta.publicHistoryFrom && meta.publicHistoryFrom > publishedFrom ? meta.publicHistoryFrom : publishedFrom;
+  const dates: string[] = [];
+  for (let date = first; date <= publishedUntil; date = addDays(date, 1)) if (isWeekday(date)) dates.push(date);
+  const distance = (date: string) => Math.abs(Date.parse(date) - Date.parse(meta.today));
+  dates.sort((a, b) => distance(a) - distance(b));
+  const found: Array<{ date: string; changes: PublicChanges }> = [];
+  for (const date of dates) {
+    const changes = await publicChanges(api, date);
+    if (changes.order && !changes.order.imported && changes.groups.length > 0) found.push({ date, changes });
+  }
+  if (found.length === 0) throw new Error(`Гостю не відкрито жодного розпорядження з ${first}: scripts/dev-stack.sh seed recent або спершу dispatcher.spec.ts`);
+  return found;
 }
 
 /** Публічні довідники: id за кодом групи, прізвищем викладача, номером аудиторії. */
@@ -163,4 +243,13 @@ export async function publicCatalog(api: APIRequestContext) {
 export async function expectNoHorizontalScroll(page: Page): Promise<void> {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, 'сторінка ширша за вікно').toBeLessThanOrEqual(0);
+}
+
+/** «Заміни» показують саме це розпорядження: номер стоїть у картці «Джерело» під рядком підсумку. */
+export async function expectSourceOrder(page: Page, number: number | string): Promise<void> {
+  await page.getByRole('button', { name: 'Джерело' }).click({ timeout: 30_000 });
+  const source = page.getByRole('dialog', { name: 'Джерело замін' });
+  await expect(source).toContainText(new RegExp(`Розпорядження\\s№${number}(?!\\d)`));
+  await page.keyboard.press('Escape');
+  await expect(source).toBeHidden();
 }

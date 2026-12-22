@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { Parity, PublicGroupDto, SemesterRef, ShiftWindowDto, TemplateLessonDto, TimetableVersionDto } from '@/api/types';
+import type { TimetableConflict } from '@/api/timetable';
+import type { Parity, PublicGroupDto, PublicRoomDto, SemesterRef, ShiftWindowDto, TemplateLessonDto, TimetableVersionDto } from '@/api/types';
+import { summarizeConflict } from './conflicts';
 import {
   buildEntities,
+  crowdedRoom,
   dropTargetId,
   conflictsOfVisible,
   filterEntities,
@@ -16,8 +19,8 @@ import {
 } from './grid';
 import { LessonLedger, slotOf } from './history';
 import { SlotIndex } from './occupancy';
-import { chipText } from './text';
-import { defaultEffectiveFrom, pickVersion } from './versions';
+import { chipText, lessonAriaLabel } from './text';
+import { defaultEffectiveFrom, pickVersion, publicationEffects, readOnlyReason, versionState } from './versions';
 
 const WINDOWS: ShiftWindowDto[] = [
   ...([1, 2, 3, 4, 5] as const).map((weekday) => ({ shift: 1 as const, weekday, firstPair: 1, lastPair: 4 })),
@@ -60,6 +63,94 @@ const group = (code: string, shift: 1 | 2 = 1): PublicGroupDto => ({
   shift,
 });
 
+describe('conflict summaries', () => {
+  const gym: PublicRoomDto = { id: 'r-с.з.', type: 'GYM', name: 'с.з.', maxParallel: 3, capacity: 90, building: null };
+  const rooms = new Map([[gym.id, gym]]);
+  const pe = (code: string, parity: Parity = 'BOTH', streamId: string | null = null) =>
+    lesson({ code, room: gym.name, weekday: 3, pair: 2, parity, streamId });
+  const groupLessons = [pe('1КІ1', 'NUMERATOR'), pe('1КІ2', 'DENOMINATOR'), pe('3ЕА2'), pe('3КІ1'), pe('3ЕП')];
+  const index = (items: TemplateLessonDto[]) => new Map(items.map((item) => [item.id, item]));
+  const issue = (items: TemplateLessonDto[]): TimetableConflict => ({
+    kind: 'ROOM', severity: 'HARD', weekday: 3, pair: 2, message: 'Server explanation', lessonIds: items.map((item) => item.id),
+  });
+
+  it('counts the peak simultaneous groups across both parities, retaining every link', () => {
+    const result = summarizeConflict(issue(groupLessons), index(groupLessons), rooms);
+    expect(result).toMatchObject({ title: 'Спортзал', when: 'Ср · 2 пара', lessons: groupLessons });
+    expect(result.detail).toMatch(/^4\sгрупи, ліміт 3$/);
+  });
+
+  it.each(['group', 'teacher', 'room'] as const)('announces the visible %s chip once with short issue counts', (view) => {
+    const item = lesson({ teacher: 'Кренцін', code: '4КІ1', room: '301', pinned: true, online: true });
+    const hard = issue([item]);
+    const visible = chipText(item, view);
+    const label = lessonAriaLabel(item, [hard, hard, { ...hard, severity: 'SOFT', kind: 'WINDOW' }], view, visible);
+    expect(label.startsWith([visible.title, ...visible.lines].join(', '))).toBe(true);
+    for (const word of ['4КІ1', 'Кренцін', '301', 'Аудиторія']) expect(label.split(word)).toHaveLength(2);
+    expect(label).toMatch(/2\sконфлікти — Аудиторія, 1\sпопередження, онлайн, закріплена/);
+    expect(label).not.toContain('Server explanation');
+  });
+
+  it('counts one shared stream once and keeps its separate group entries', () => {
+    const items = [pe('1КІ1', 'BOTH', 's'), pe('1КІ2', 'BOTH', 's'), pe('2КІ1'), pe('3КІ1'), pe('4КІ1')];
+    const result = summarizeConflict(issue(items), index(items), rooms);
+    expect(result.detail).toMatch(/^4\sзаняття, ліміт 3$/);
+    expect(result.lessons).toHaveLength(5);
+  });
+
+  it('names the two groups in a single-use room', () => {
+    const items = [lesson({ code: '4КІ1' }), lesson({ code: '3КІ1' })];
+    const room: PublicRoomDto = { ...gym, id: 'r-301', name: '301', type: 'CLASSROOM', maxParallel: 1 };
+    const result = summarizeConflict({ ...issue(items), weekday: 1, pair: 1 }, index(items), new Map([[room.id, room]]));
+    expect(result.detail).toBe('4КІ1 · 3КІ1');
+  });
+
+  it('retains the explanation for incomplete, stale or contradictory data', () => {
+    const conflict = issue(groupLessons);
+    const changed = [pe('1КІ1'), pe('1КІ2'), lesson({ code: '3КІ1' }), pe('3ЕП')];
+    expect(summarizeConflict(conflict, index(groupLessons.slice(1)), rooms).detail).toBe(conflict.message);
+    expect(summarizeConflict(conflict, index(groupLessons), new Map()).detail).toBe(conflict.message);
+    expect(summarizeConflict(issue(changed), index(changed), rooms).detail).toBe(conflict.message);
+    expect(summarizeConflict(issue(groupLessons.slice(0, 2)), index(groupLessons), rooms).detail).toBe(conflict.message);
+  });
+
+  describe('чиє вікно чи день', () => {
+    const windowOf = (items: TemplateLessonDto[], patch: Partial<TimetableConflict> = {}) =>
+      summarizeConflict({ ...issue(items), severity: 'SOFT', kind: 'WINDOW', message: 'Марценюк Н.М.: вікно на 2 парі — середа', ...patch }, index(items), rooms);
+    const around = [lesson({ code: '4КІ1', teacher: 'Марценюк' }), lesson({ code: '3ТК', teacher: 'Марценюк', pair: 3 })];
+
+    it('власника називає сервер: викладач — прізвищем з ініціалами, а не кодом групи', () => {
+      const owner = { type: 'TEACHER', id: 't-Марценюк', label: 'Марценюк Н.М.' } as const;
+      // усі заняття вікна в одній групі: раніше рядок називав групу
+      const sameGroup = [lesson({ code: '3ТК', teacher: 'Марценюк' }), lesson({ code: '3ТК', teacher: 'Марценюк', pair: 3 })];
+      const summary = windowOf(sameGroup, { owner });
+      expect(summary).toMatchObject({ title: 'Вікно у викладача', owner });
+      expect(summary.detail).toMatch(/^Марценюк\sН\.\sМ\.$/);
+      expect(windowOf(sameGroup, { owner: { type: 'GROUP', id: 'g-3ТК', label: '3ТК' } })).toMatchObject({ title: 'Вікно у групи', detail: '3ТК' });
+    });
+
+    it.each(['BROKEN_DAY', 'DAY_OVERLOAD'] as const)('%s: власник із сервера', (kind) => {
+      const owner = { type: 'GROUP', id: 'g-4КІ1', label: '4КІ1' } as const;
+      expect(windowOf(around, { kind, owner })).toMatchObject({ detail: '4КІ1', owner });
+    });
+
+    it('без власника (старіший сервер) імʼя — лише коли воно певне, інакше речення сервера', () => {
+      expect(windowOf(around)).toMatchObject({ title: 'Вікно у викладача', owner: { type: 'TEACHER', id: 't-Марценюк' } });
+      const ofGroup = [lesson({ code: '4КІ1', teacher: 'Стець' }), lesson({ code: '4КІ1', teacher: 'Кренцін', pair: 3 })];
+      expect(windowOf(ofGroup)).toMatchObject({ title: 'Вікно у групи', detail: '4КІ1' });
+      const both = [lesson({ code: '4КІ1' }), lesson({ code: '4КІ1', pair: 3 })];
+      expect(windowOf(both).detail).toBe('Марценюк Н.М.: вікно на 2 парі — середа');
+      expect(windowOf(both).owner).toBeUndefined();
+    });
+  });
+
+  it('does not treat a student capacity issue as a parallel booking', () => {
+    const result = summarizeConflict({ ...issue(groupLessons.slice(0, 1)), kind: 'CAPACITY' }, index(groupLessons), rooms);
+    expect(result.title).toBe('Місткість');
+    expect(result.detail).not.toContain('ліміт 3');
+  });
+});
+
 describe('розкладка клітинки', () => {
   it('уся група займає всю ширину, підгрупи — свої доріжки', () => {
     const layout = layoutCell([lesson({ subgroup: 2 }), lesson({ subgroup: 1 })], 'group', 2);
@@ -87,6 +178,19 @@ describe('розкладка клітинки', () => {
   it('у викладача половинки різних тижнів стають в одну доріжку', () => {
     const layout = layoutCell([lesson({ parity: 'NUMERATOR' }), lesson({ parity: 'DENOMINATOR', code: '4КІ2' })], 'teacher');
     expect(layout.lanes).toBe(1);
+  });
+});
+
+describe('тісна клітинка аудиторії', () => {
+  const none = () => false;
+  it('понад три доріжки — лише коди; три — лише коли код довший або поруч є значок', () => {
+    const three = [lesson(), lesson(), lesson()];
+    expect(crowdedRoom('room', 4, three, none)).toBe(true);
+    expect(crowdedRoom('room', 3, three, none)).toBe(false);
+    expect(crowdedRoom('room', 3, three, () => true)).toBe(true);
+    expect(crowdedRoom('room', 3, [lesson({ subgroup: 1 }), ...three], none)).toBe(true);
+    expect(crowdedRoom('room', 2, [lesson({ pinned: true })], none)).toBe(false);
+    expect(crowdedRoom('group', 6, three, none)).toBe(false);
   });
 });
 
@@ -250,6 +354,68 @@ describe('версії', () => {
     expect(pickVersion(list, 'missing')?.id).toBe('draft');
     expect(pickVersion([version('pub', 'PUBLISHED')], null)?.id).toBe('pub');
     expect(pickVersion([], null)).toBeNull();
+  });
+
+  describe('хто діє на дату (DOMAIN §6: опублікована останньою з тих, що набрали чинності)', () => {
+    const TODAY = '2026-11-20';
+    const published = (id: string, effectiveFrom: string, publishedAt: string, status: TimetableVersionDto['status'] = 'ARCHIVED') => ({
+      ...version(id, status),
+      effectiveFrom,
+      publishedAt,
+    });
+    const autumn = published('autumn', '2026-09-01', '2026-08-31T07:00:00Z');
+    const december = published('december', '2026-12-14', '2026-11-20T08:00:00Z', 'PUBLISHED');
+
+    it('нова з майбутньої дати ще не діє, а попередня в архіві діє до дня перед нею', () => {
+      const list = [december, autumn];
+      expect(versionState(december, list, TODAY)).toBe('Опублікована, почне діяти з 14.12.2026');
+      expect(versionState(autumn, list, TODAY)).toBe('Діє до 13.12.2026');
+      expect(readOnlyReason(december, list, TODAY)).toMatch(/^Ця версія опублікована й почне діяти з 14\.12\.2026,/);
+      expect(readOnlyReason(autumn, list, TODAY)).toMatch(/^Ця версія діє до 13\.12\.2026, далі її замінить новіша\./);
+      // останній день старої й перший день нової
+      expect(versionState(autumn, list, '2026-12-13')).toBe('Діє до 13.12.2026');
+      expect(versionState(autumn, list, '2026-12-14')).toBe('Архів, діяла до 13.12.2026');
+      expect(versionState(december, list, '2026-12-14')).toBe('Опублікована, діє з 14.12.2026');
+      expect(readOnlyReason(autumn, list, '2026-12-14')).toBe('Архівна версія — лише для перегляду й порівняння.');
+    });
+
+    it('версія, яку замінили до її дати, не діяла жодного дня', () => {
+      const replaced = { ...december, status: 'ARCHIVED' as const };
+      const same = published('same', '2026-12-14', '2026-11-20T09:00:00Z', 'PUBLISHED');
+      expect(versionState(replaced, [same, replaced, autumn], TODAY)).toBe('Архів, не діяла');
+      expect(versionState(autumn, [same, replaced, autumn], TODAY)).toBe('Діє до 13.12.2026');
+      const sooner = published('sooner', '2026-12-01', '2026-11-20T09:00:00Z', 'PUBLISHED');
+      expect(versionState(replaced, [sooner, replaced, autumn], TODAY)).toBe('Архів, не діяла');
+      expect(versionState(autumn, [sooner, replaced, autumn], TODAY)).toBe('Діє до 30.11.2026');
+    });
+
+    it('архівна, що ще має почати діяти, і версія без дат', () => {
+      const later = published('later', '2026-12-21', '2026-11-20T09:00:00Z', 'PUBLISHED');
+      const between = { ...december, status: 'ARCHIVED' as const };
+      expect(versionState(between, [later, between, autumn], TODAY)).toBe('Діятиме з 14.12.2026 до 20.12.2026');
+      expect(versionState(version('old', 'ARCHIVED'), [later], TODAY)).toBe('Архів');
+      expect(versionState(version('draft', 'DRAFT'), [later], TODAY)).toBe('Чернетка');
+      expect(readOnlyReason(version('draft', 'DRAFT'), [later], TODAY)).toBeNull();
+    });
+
+    it('коротко, для телефона', () => {
+      expect(versionState(december, [december, autumn], TODAY, { short: true })).toBe('Почне діяти з 14.12.2026');
+      expect(versionState(autumn, [december, autumn], TODAY, { short: true })).toBe('Діє до 13.12.2026');
+    });
+
+    it('діалог публікації: хто діятиме до нової дати, а хто так і не почне', () => {
+      const plain = (date: string, list: TimetableVersionDto[]) => publicationEffects(list, date, TODAY).map((text) => text.replace(/\s/g, ' '));
+      const list = [december, autumn];
+      // раніше за ту, що чекає своєї дати: вона вже не почне діяти
+      expect(plain('2026-12-01', list)).toEqual([
+        expect.stringMatching(/^Поточна версія діятиме до 30 листопада 2026, потім піде в архів/),
+        'Версія «december», яка мала діяти з 14 грудня 2026, не почне діяти й піде в архів.',
+      ]);
+      // пізніше: діятиме й вона
+      expect(plain('2026-12-21', list)).toEqual([expect.stringMatching(/^Версія «december» діятиме до 20 грудня 2026, потім піде в архів/)]);
+      expect(plain(TODAY, [{ ...autumn, status: 'PUBLISHED' }])).toEqual([expect.stringMatching(/^Поточна опублікована версія піде в архів/)]);
+      expect(plain('2026-12-01', [version('draft', 'DRAFT')])).toEqual([]);
+    });
   });
 
   it('публікувати пропонуємо з найближчого понеділка в межах семестру', () => {

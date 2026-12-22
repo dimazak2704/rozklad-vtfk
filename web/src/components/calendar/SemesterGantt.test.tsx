@@ -54,6 +54,15 @@ function renderGantt(today = '2026-12-03', onOpenPeriod = vi.fn()) {
 }
 
 describe('графік семестру', () => {
+  it('keeps period codes in sight and opens the symbol guide on demand', async () => {
+    renderGantt();
+    const guide = screen.getByText('Кольори й позначки');
+    expect(screen.getByRole('list', { name: 'Позначення графіка' })).toBeVisible();
+    expect(screen.getByText('парність змінено вручну')).not.toBeVisible();
+    await userEvent.click(guide);
+    expect(screen.getByText('парність змінено вручну')).toBeVisible();
+  });
+
   it('легенда розшифровує коди видів семестру: вузька смуга показує лише код', () => {
     renderGantt();
     const legend = screen.getByRole('list', { name: 'Позначення графіка' });

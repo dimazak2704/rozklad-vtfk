@@ -13,6 +13,7 @@ import { mockId } from '../ids';
 import { apiPath, badRequest, businessRule, notFound, passwordProblem, problem, readJson } from '../kit';
 import { adminOnly } from '../session-roles';
 import { createMockStore } from '../store';
+import { unlinkMockTeacher } from './telegram';
 
 /** Фіксовані id демо-акаунтів (ті самі, що в сервісі входу й handlers/me.ts). */
 export const MOCK_ADMIN_ID: Uuid = 'a0000000-0000-4000-8000-000000000001';
@@ -151,6 +152,11 @@ function wouldLeaveNoAdmin(state: AccessState, target: MockAccount, after: MockA
 
 const lastAdmin = () =>
   problem({ status: 409, code: 'LAST_ADMIN', detail: 'Має залишитися хоча б один адміністратор, який може увійти.' });
+
+/** Доступ викладача відкликано й не повернуто: листи йому вже не йдуть. */
+export function isAccessRevoked(teacherId: Uuid): boolean {
+  return [...accessState.get().accounts.values()].some((a) => a.teacherId === teacherId && a.status !== 'ACTIVE');
+}
 
 function teacherTaken(state: AccessState, teacherId: Uuid, except: Uuid | null): MockAccount | undefined {
   return [...state.accounts.values()].find((a) => a.teacherId === teacherId && a.id !== except);
@@ -302,6 +308,8 @@ export const handlers = [
     if (wouldLeaveNoAdmin(state, current, updated)) return lastAdmin();
     state.accounts.set(updated.id, updated);
     for (const link of state.links.values()) if (link.accountId === updated.id && !link.usedAt) link.revoked = true;
+    // як подія teacher.access-revoked: notification відвʼязує чат викладача
+    if (updated.teacherId) unlinkMockTeacher(updated.teacherId);
     return HttpResponse.json(toDto(updated));
   }),
 

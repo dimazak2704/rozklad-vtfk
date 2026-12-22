@@ -3,7 +3,9 @@
  * (п'ятниця має інші дзвінки — такі клітинки показують свій час окремо).
  */
 import type { BellSlotDto, DayDto, LessonView, LessonViewKind } from '@/api/types';
+import { changeWords } from './change-words';
 import { isFinishedLesson, reasonInWords } from './labels';
+import { pairOrdinalGenitive, plainHyphens } from './ordinal';
 import { formatTeacherName, type TeacherNameOptions } from './teacher-name';
 
 /** Чий це розклад — від цього залежить, що писати в клітинці. */
@@ -36,12 +38,16 @@ export interface DaySlot {
   movedAway: LessonView[];
 }
 
-/** Заняття за номером пари; у межах пари — за підгрупою (вся група перед підгрупами). */
-export function lessonsByPair(lessons: readonly LessonView[]): Map<number, LessonView[]> {
+/**
+ * Заняття за номером пари; у межах пари — за підгрупою (вся група перед підгрупами). `bells` — дзвінки дня: старіший
+ * core закінчує кожну пару блоку разом з останньою, і тоді «зараз» ішло б одразу кілька пар; кінець беремо з дзвінка.
+ */
+export function lessonsByPair(lessons: readonly LessonView[], bells?: readonly BellSlotDto[] | null): Map<number, LessonView[]> {
   const map = new Map<number, LessonView[]>();
   for (const lesson of lessons) {
     const list = map.get(lesson.pair) ?? [];
-    list.push(lesson);
+    const bell = lesson.kind === 'BLOCK' ? bells?.find((slot) => slot.pair === lesson.pair) : undefined;
+    list.push(bell ? { ...lesson, endsAt: bell.endsAt } : lesson);
     map.set(lesson.pair, list);
   }
   for (const list of map.values()) list.sort((a, b) => a.subgroup - b.subgroup);
@@ -70,7 +76,7 @@ export function vacatedPairs(lessons: readonly LessonView[]): Map<number, Lesson
  * «вікна»; звільнені перенесенням несуть `movedAway`. Час береться з дзвінків, а якщо їх немає — із самих занять.
  */
 export function daySlots(day: Pick<DayDto, 'lessons'>, bells?: readonly BellSlotDto[] | null): DaySlot[] {
-  const byPair = lessonsByPair(day.lessons);
+  const byPair = lessonsByPair(day.lessons, bells);
   const vacated = vacatedPairs(day.lessons);
   const pairs = [...byPair.keys(), ...vacated.keys()];
   if (pairs.length === 0) return [];
@@ -175,14 +181,18 @@ export function roomLabel(name: string | null | undefined): string | null {
   return /^\d/.test(name) ? `ауд.\u00a0${name}` : name;
 }
 
+/** З крапкою в кінці, але без другої: ініціали («Прудиус І. В.») і «с.з.» уже закінчуються нею. */
+export const asSentence = (text: string): string => (/[.!?]$/.test(text) ? text : `${text}.`);
+
 /** Текст для читача екрана: усе, що видно в клітинці, одним реченням. */
 export function lessonSummary(lesson: LessonView, perspective: Perspective = 'group', names: TeacherNameOptions = {}): string {
   const time = lessonTime(lesson);
   const parts: string[] = [`${lesson.pair} пара${time ? `, ${time}` : ''}.`];
   const who = lessonCounterpart(lesson, perspective, names);
   const room = lesson.room ? `аудиторія ${lesson.room.name}` : null;
-  parts.push(`${[lesson.discipline.name || lesson.discipline.shortName, who, room].filter(Boolean).join(', ')}.`);
+  parts.push(asSentence([lesson.discipline.name || lesson.discipline.shortName, who, room].filter(Boolean).join(', ')));
   if (lesson.subgroup > 0) parts.push(`${lesson.subgroup} підгрупа.`);
+  else if (lesson.mergedSubgroups) parts.push('Обидві підгрупи разом.');
   switch (lesson.kind) {
     case 'CANCELLED':
       parts.push(isFinishedLesson(lesson) ? 'Вичитано, пари не буде.' : 'Пари не буде.');
@@ -191,17 +201,17 @@ export function lessonSummary(lesson: LessonView, perspective: Perspective = 'gr
       const before = [lesson.original?.discipline?.shortName, lesson.original?.teacher ? formatTeacherName(lesson.original.teacher, 'grid', names) : null]
         .filter(Boolean)
         .join(', ');
-      parts.push(before ? `Заміна, замість: ${before}.` : 'Заміна.');
+      parts.push(before ? asSentence(`Заміна, замість: ${before}`) : 'Заміна.');
       break;
     }
     case 'MOVED':
-      parts.push(lesson.original?.pair ? `Перенесено з ${lesson.original.pair} пари.` : 'Перенесено.');
+      parts.push(lesson.original?.pair ? `Перенесено з ${plainHyphens(pairOrdinalGenitive(lesson.original.pair))} пари.` : 'Перенесено.');
       break;
     case 'ADDITIONAL':
       parts.push('Додаткова пара.');
       break;
     case 'ROOM_CHANGED':
-      parts.push(lesson.original?.room ? `Інша аудиторія, була ${lesson.original.room.name}.` : 'Інша аудиторія.');
+      parts.push(lesson.original?.room ? asSentence(`Інша аудиторія, була ${lesson.original.room.name}`) : 'Інша аудиторія.');
       break;
     case 'BLOCK':
       parts.push('Блок пар.');
@@ -211,10 +221,7 @@ export function lessonSummary(lesson: LessonView, perspective: Perspective = 'gr
   }
   // те саме слово, що й на картці: «взаємна заміна», а не скорочення розпорядження «Зв.зам.»
   // «Вичитано» вже сказано словом стану — причина «години дисципліни вичитано» його лише повторила б
-  if (lesson.reasonText && !isFinishedLesson(lesson)) {
-    const reason = reasonInWords(lesson.reasonText);
-    parts.push(`Причина: ${reason}${/[.!?]$/.test(reason) ? '' : '.'}`);
-  }
+  if (lesson.reasonText && !isFinishedLesson(lesson)) parts.push(asSentence(`Причина: ${reasonInWords(lesson.reasonText)}`));
   if (lesson.online) parts.push('Дистанційно.');
   return parts.join(' ');
 }
@@ -225,8 +232,9 @@ export function lessonSummary(lesson: LessonView, perspective: Perspective = 'gr
  */
 export type ProvisionalState = 'pending' | 'unpublished';
 
-/** Слово стану над назвою й речення для читача екрана. */
-export const PROVISIONAL_TEXT: Record<ProvisionalState, { word: string; sentence: string }> = {
-  pending: { word: 'Чекає відповіді', sentence: 'Запит на заміну чекає вашої відповіді.' },
-  unpublished: { word: 'Заміна · не опубліковано', sentence: 'Розпорядження з цією заміною ще не опубліковане.' },
-};
+/** Слово стану над назвою й речення для читача екрана: додаткову пару й блок пар названо своїм іменем. */
+export function provisionalText(state: ProvisionalState, kind: LessonView['kind']): { word: string; sentence: string } {
+  const words = changeWords(kind);
+  if (state === 'pending') return { word: 'Чекає відповіді', sentence: `Запит на ${words.accusative} чекає вашої відповіді.` };
+  return { word: `${words.title} · не\u00a0опубліковано`, sentence: `Розпорядження з ${words.withThis} ще не опубліковане.` };
+}

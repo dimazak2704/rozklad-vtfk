@@ -8,11 +8,15 @@ import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover';
 const RECONNECTING_HINT = 'Оновлення на екрані можуть запізнюватися, доки звʼязок не повернеться.';
 const CLOSED_HINT = 'Дані на екрані можуть бути застарілими.';
 /**
- * Скільки перепідключення має тривати, щоб про нього сказати: обрив на секунду минає непомітно. Перший вхід
- * (поки потік ще жодного разу не відкрився) не рахується зовсім — інакше «Перепідключення…» блимало б на кожному
- * холодному завантаженні сторінки.
+ * Скільки перепідключення має тривати, щоб про нього сказати: обрив на секунду минає непомітно. На першому вході
+ * (потік ще жодного разу не відкрився) чекаємо ще й кілька невдалих спроб — інакше «Перепідключення…» блимало б
+ * на кожному холодному завантаженні сторінки.
  */
 export const RECONNECTING_GRACE_MS = 2_000;
+/** Стільки спроб поспіль на холодному старті — вже не заминка, а живих оновлень справді немає. */
+const COLD_START_FAILURES = 3;
+/** Відмову «забагато вкладок» сервер сказав прямо, а наступна спроба буде аж за пів хвилини. */
+const TOO_MANY_TABS_FAILURES = 2;
 
 /** true, лише коли `active` тримається довше за `delayMs` (і одразу false, щойно минуло). */
 function useLasting(active: boolean, delayMs: number): boolean {
@@ -57,11 +61,15 @@ export function LiveStatus({
   onRetry?: () => void;
   className?: string;
 }) {
-  // до першого відкриття потоку перепідключення — це ще холодний старт (токен, перший запит), а не обрив:
-  // про нього мовчимо, а якщо потік так і не відкриється, стан стане «closed» і скаже про себе сам
-  const [everOpen, setEverOpen] = useState(state.status === 'open');
-  if (!everOpen && state.status === 'open') setEverOpen(true);
-  const reconnecting = useLasting(everOpen && state.status === 'reconnecting', RECONNECTING_GRACE_MS);
+  // до першого відкриття потоку перша невдала спроба — це ще холодний старт (токен, перший запит), а не обрив:
+  // про неї мовчимо, а після кількох поспіль кажемо, як і про обрив
+  const started =
+    state.status === 'open' || state.failures >= (state.tooManyTabs ? TOO_MANY_TABS_FAILURES : COLD_START_FAILURES);
+  const [watching, setWatching] = useState(started);
+  if (!watching && started) setWatching(true);
+  const reconnecting = useLasting(watching && state.status === 'reconnecting', RECONNECTING_GRACE_MS);
+  const tabs = reconnecting ? state.tooManyTabs : null;
+  const word = tabs ? 'Забагато вкладок' : 'Перепідключення…';
   const closed = state.status === 'closed';
   const dot = (
     <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', reconnecting ? 'bg-change' : 'bg-[var(--fill-cancel)]')} />
@@ -77,8 +85,14 @@ export function LiveStatus({
             <PopoverTrigger asChild>
               <button
                 type="button"
-                aria-label={reconnecting ? 'Немає звʼязку, перепідключаємось. Докладніше' : 'Немає звʼязку. Докладніше'}
-                className="inline-flex size-11 items-center justify-center rounded-control hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus sm:hidden"
+                aria-label={
+                  tabs
+                    ? 'Забагато вкладок. Докладніше'
+                    : reconnecting
+                      ? 'Немає звʼязку, перепідключаємось. Докладніше'
+                      : 'Немає звʼязку. Докладніше'
+                }
+                className="inline-flex size-11 items-center justify-center rounded-control hover:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus sm:hidden"
               >
                 {dot}
               </button>
@@ -86,9 +100,9 @@ export function LiveStatus({
             <PopoverContent width="sm" align="end" className="flex flex-col items-start gap-2">
               <p className="inline-flex items-center gap-2 text-ui font-[650] text-primary">
                 {dot}
-                {reconnecting ? 'Перепідключення…' : 'Немає звʼязку'}
+                {reconnecting ? word : 'Немає звʼязку'}
               </p>
-              <p className="text-caption text-secondary">{reconnecting ? RECONNECTING_HINT : CLOSED_HINT}</p>
+              <p className="text-caption text-secondary">{tabs ?? (reconnecting ? RECONNECTING_HINT : CLOSED_HINT)}</p>
               {closed ? <RetryButton onRetry={onRetry} /> : null}
             </PopoverContent>
           </Popover>
@@ -102,7 +116,10 @@ export function LiveStatus({
           >
             {dot}
             {reconnecting ? (
-              'Перепідключення…'
+              <span>
+                {word}
+                {tabs ? <span className="hidden xl:inline"> — закрийте зайві</span> : null}
+              </span>
             ) : (
               <span>
                 Немає звʼязку<span className="hidden xl:inline"> — дані можуть бути застарілими</span>

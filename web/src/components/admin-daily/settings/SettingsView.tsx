@@ -50,8 +50,8 @@ export function SettingsView({ settings, numbering, ai }: SettingsViewProps) {
   const approval = APPROVAL_OPTIONS.find((option) => option.value === settings.approvalMode);
 
   return (
-    <div className="flex flex-col">
-      <SettingsSection id="changes" title="Заміни" description="Що відбувається, коли диспетчер обирає викладача на заміну.">
+    <div className="flex min-w-0 flex-col gap-5">
+      <SettingsSection id="changes" title="Заміни">
         <dl className="flex flex-col gap-4">
           <Value term="Як призначати заміну" hint={approval?.description}>
             {approval?.label ?? settings.approvalMode}
@@ -69,7 +69,7 @@ export function SettingsView({ settings, numbering, ai }: SettingsViewProps) {
       <SettingsSection
         id="orders"
         title="Розпорядження"
-        description="Підпис унизу кожного розпорядження. Номер присвоюється під час публікації, наскрізно в межах семестру."
+        description="Нумерація починається щосеместру. Новий номер надається під час публікації."
       >
         <dl className="grid gap-4 sm:grid-cols-2">
           <Value term="Посада підписанта">{settings.signatoryPosition}</Value>
@@ -79,7 +79,7 @@ export function SettingsView({ settings, numbering, ai }: SettingsViewProps) {
         {numbering}
       </SettingsSection>
 
-      <SettingsSection id="schedule" title="Розклад" description="Дзвінки, облік годин і межі пар для генератора розкладу.">
+      <SettingsSection id="schedule" title="Розклад" description="Дзвінки, облік годин і ліміти генератора.">
         <dl className="grid gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <Value term="Профіль дзвінків">
@@ -102,7 +102,7 @@ export function SettingsView({ settings, numbering, ai }: SettingsViewProps) {
         </dl>
       </SettingsSection>
 
-      <SettingsSection id="public" title="Публічний сайт" description="Що бачать студенти й батьки без входу.">
+      <SettingsSection id="public" title="Публічний сайт" description="Видимість даних без входу.">
         <dl className="flex flex-col gap-4">
           <Value term="Назва коледжу">{settings.collegeName}</Value>
           <Value term="Повні імена викладачів">

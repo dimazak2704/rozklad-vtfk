@@ -2,11 +2,12 @@ import { RotateCcw } from 'lucide-react';
 import { useMemo, type ReactNode } from 'react';
 import { DEFAULT_WEIGHTS } from '@/api/generation';
 import type { LoadProblemDto, PublicGroupDto, TimetableVersionDto, Uuid } from '@/api/types';
-import { Button, Chip, Combobox, Field, Panel, RadioGroup, Select } from '@/components/ui';
+import { Button, Chip, Combobox, Field, Panel, SegmentedControl, Select } from '@/components/ui';
 import { VERSION_STATUS_LABEL } from '@/components/timetable/model/labels';
 import { groupDescription } from '@/lib/names';
+import { countLabel } from '@/lib/labels';
 import { validateForm, type GenerationFormState, type ScopeMode } from './model';
-import { Disclosure } from './Disclosure';
+import { Disclosure } from '@/components/ui/Disclosure';
 import { FIXED_RULES, PRIORITIES, PRIORITY_HINT, PRIORITY_LABEL, PRIORITY_RULES, SECTION_LABEL, changedPriorities, fridayRuleText, type RuleSection } from './priorities';
 import { PrioritySelect } from './PrioritySelect';
 
@@ -66,28 +67,32 @@ export function GenerationForm({
   );
   const groupsById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
   // загальне «Типові пріоритети» — коли хоч щось змінено
-  const weightsChanged = changedPriorities(form.weights).length > 0;
-  const scopeHint =
+  const changes = changedPriorities(form.weights).length;
+  const groupCount =
     form.scope === 'all'
-      ? `Усі ${groups.length} груп.`
+      ? groups.length
       : form.scope === 'courses'
-        ? `Груп у вибраних курсах: ${groups.filter((g) => form.courses.includes(g.course)).length}. Пари інших груп лишаються як у базовій версії.`
-        : 'Пари інших груп лишаються як у базовій версії.';
+        ? groups.filter((g) => form.courses.includes(g.course)).length
+        : form.groupIds.length;
 
   return (
     <Panel title={title}>
-      <fieldset disabled={busy} className="flex flex-col gap-5">
+      <fieldset disabled={busy} className="@container/form flex min-w-0 flex-col gap-5">
         <div className="flex flex-col gap-2">
-          <RadioGroup<ScopeMode>
-            legend="Які групи"
+          <div className="flex items-center justify-between gap-3 text-ui">
+            <span className="font-semibold text-primary">Вибір груп</span>
+            <span className="text-secondary figures" aria-live="polite">{countLabel(groupCount, ['група', 'групи', 'груп'])}</span>
+          </div>
+          <SegmentedControl<ScopeMode>
+            aria-label="Вибір груп"
+            stretch
             value={form.scope}
             onValueChange={(scope) => onChange({ ...form, scope })}
             options={[
-              { value: 'all', label: 'Усі групи' },
-              { value: 'courses', label: 'Окремі курси' },
-              { value: 'groups', label: 'Окремі групи' },
+              { value: 'all', label: 'Усі', ariaLabel: 'Усі групи', disabled: busy },
+              { value: 'courses', label: 'Курси', ariaLabel: 'Окремі курси', disabled: busy },
+              { value: 'groups', label: 'Групи', ariaLabel: 'Окремі групи', disabled: busy },
             ]}
-            orientation="vertical"
           />
           {form.scope === 'courses' ? (
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Курси">
@@ -138,7 +143,8 @@ export function GenerationForm({
               ) : null}
             </div>
           ) : null}
-          <p className={errors.scope ? 'text-caption font-medium text-danger' : 'text-caption text-muted'}>{errors.scope ?? scopeHint}</p>
+          {errors.scope ? <p role="alert" className="text-caption font-medium text-danger">{errors.scope}</p> : null}
+          {form.scope !== 'all' && form.baseVersionId ? <p className="text-caption text-secondary">Решта груп збережуть базовий розклад.</p> : null}
         </div>
 
         <Field label="Базова версія" hint={form.baseVersionId ? undefined : noBaseHint(form.scope)}>
@@ -162,61 +168,61 @@ export function GenerationForm({
           />
         </Field>
 
-        <div className="flex flex-col gap-4 border-t border-separator pt-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-heading font-bold text-primary">Що важливіше</h3>
-            {weightsChanged ? (
+        <div className="flex flex-col gap-1 border-t border-separator pt-3">
+          <Disclosure
+            summary={<span>Пріоритети <span className="font-normal text-secondary">· {changes ? `змінено ${changes}` : 'типові'}</span></span>}
+            contentClassName="flex flex-col gap-4 pb-3"
+          >
+            {changes ? (
               <Button
                 size="sm"
                 variant="ghost"
+                className="self-start"
                 onClick={() => onChange({ ...form, weights: { ...DEFAULT_WEIGHTS } })}
                 iconStart={<RotateCcw aria-hidden="true" className="size-3.5" />}
               >
                 Типові пріоритети
               </Button>
             ) : null}
-          </div>
-          {SECTIONS.map((section) => (
-            <div key={section} role="group" aria-labelledby={`priority-${section}`} className="flex flex-col gap-1.5">
-              <span id={`priority-${section}`} className="text-caption font-[650] text-secondary">
-                {SECTION_LABEL[section]}
-              </span>
-              {PRIORITY_RULES.filter((rule) => rule.section === section).map((rule) => (
-                <PrioritySelect
-                  key={rule.id}
-                  rule={rule}
-                  weights={form.weights}
-                  disabled={busy}
-                  onChange={(weights) => onChange({ ...form, weights })}
-                />
-              ))}
-            </div>
-          ))}
-          <div className="flex flex-col gap-1.5">
-            <span id="fixed-rules" className="text-caption font-[650] text-secondary">
-              Діє завжди
-            </span>
-            <ul aria-labelledby="fixed-rules" className="flex list-disc flex-col gap-1 ps-4 text-caption text-secondary">
+            {SECTIONS.map((section) => (
+              <div key={section} role="group" aria-labelledby={`priority-${section}`} className="flex flex-col gap-1.5">
+                <span id={`priority-${section}`} className="text-caption font-[650] text-secondary">
+                  {SECTION_LABEL[section]}
+                </span>
+                {PRIORITY_RULES.filter((rule) => rule.section === section).map((rule) => (
+                  <PrioritySelect
+                    key={rule.id}
+                    rule={rule}
+                    weights={form.weights}
+                    disabled={busy}
+                    onChange={(weights) => onChange({ ...form, weights })}
+                  />
+                ))}
+              </div>
+            ))}
+            <Disclosure summary="Що означають пріоритети?" contentClassName="ps-5.5">
+              <dl className="flex flex-col gap-2 text-caption">
+                {PRIORITIES.map((priority) => (
+                  <div key={priority}>
+                    <dt className="font-[650] text-primary">{PRIORITY_LABEL[priority]}</dt>
+                    <dd className="text-secondary">{PRIORITY_HINT[priority]}</dd>
+                  </div>
+                ))}
+                {PRIORITY_RULES.map((rule) => (
+                  <div key={rule.id}>
+                    <dt className="font-[650] text-primary">{rule.label}</dt>
+                    <dd className="text-secondary">{rule.hint}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Disclosure>
+          </Disclosure>
+          <Disclosure summary="Правила коледжу">
+            <ul aria-label="Діє завжди" className="flex list-disc flex-col gap-2 ps-5 text-ui text-secondary">
               {FIXED_RULES.map((rule) => (
                 <li key={rule.id}>{rule.id === 'friday' ? fridayRuleText(fridayMaxPairs) : rule.text}</li>
               ))}
             </ul>
-          </div>
-          <Disclosure summary="Що означають пріоритети?" contentClassName="ps-5.5">
-            <dl className="flex flex-col gap-2 text-caption">
-              {PRIORITIES.map((priority) => (
-                <div key={priority}>
-                  <dt className="font-[650] text-primary">{PRIORITY_LABEL[priority]}</dt>
-                  <dd className="text-secondary">{PRIORITY_HINT[priority]}</dd>
-                </div>
-              ))}
-              {PRIORITY_RULES.map((rule) => (
-                <div key={rule.id}>
-                  <dt className="font-[650] text-primary">{rule.label}</dt>
-                  <dd className="text-secondary">{rule.hint}</dd>
-                </div>
-              ))}
-            </dl>
           </Disclosure>
         </div>
       </fieldset>
@@ -235,7 +241,10 @@ export function GenerationForm({
       ) : null}
       {/* підвал панелі липне до низу екрана, поки панель видно: запуск поруч із параметрами й завжди на виду */}
       {submit ? (
-        <div className="sticky bottom-0 z-10 -mx-5 mt-6 -mb-5 flex rounded-b-panel border-t border-separator bg-surface px-5 py-3">{submit}</div>
+        <div className="sticky bottom-0 z-10 -mx-5 mt-4 -mb-5 flex flex-col items-start gap-2 rounded-b-panel border-t border-separator bg-surface px-5 py-4">
+          {submit}
+          {!busy ? <p className="text-caption text-secondary">Нова чернетка не змінить опублікований розклад.</p> : null}
+        </div>
       ) : null}
     </Panel>
   );

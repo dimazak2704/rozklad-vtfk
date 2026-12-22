@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { pageWindow } from '@/lib/pagination';
+import { lastPageOf, pageWindow, rangeLabel, type PagedNoun } from '@/lib/pagination';
 import { IconButton } from './IconButton';
 
 interface PaginationProps {
@@ -10,20 +10,18 @@ interface PaginationProps {
   total: number;
   onPageChange: (page: number) => void;
   /** Назва того, що гортаємо: «викладачів», «розпоряджень». */
-  noun?: string;
+  noun?: PagedNoun;
   className?: string;
 }
 
 /** Посторінкова навігація під таблицею: «1–20 з 134» і номери сторінок. */
 export function Pagination({ page, size, total, onPageChange, noun = 'записів', className }: PaginationProps) {
-  const count = Math.max(1, Math.ceil(total / Math.max(1, size)));
-  const from = total === 0 ? 0 : page * size + 1;
-  const to = Math.min(total, (page + 1) * size);
+  const count = lastPageOf(total, size) + 1;
 
   return (
     <nav aria-label="Сторінки" className={cn('flex flex-wrap items-center justify-between gap-3', className)}>
       <p className="text-caption text-muted figures" aria-live="polite">
-        {total === 0 ? `Немає ${noun}` : `${from}–${to} з ${total} ${noun}`}
+        {rangeLabel(page, size, total, noun)}
       </p>
       {count > 1 ? (
         <div className="flex items-center gap-1">
@@ -50,7 +48,7 @@ export function Pagination({ page, size, total, onPageChange, noun = 'запис
                     className={cn(
                       'h-8 min-w-8 rounded-control px-2 text-ui figures pointer-coarse:h-10 pointer-coarse:min-w-10',
                       'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-                      item === page ? 'bg-selected font-semibold text-accent' : 'text-secondary hover:bg-hover hover:text-primary',
+                      item === page ? 'bg-selected font-semibold text-accent' : 'text-secondary hover:bg-hover hover:text-primary active:bg-active',
                     )}
                   >
                     {item + 1}

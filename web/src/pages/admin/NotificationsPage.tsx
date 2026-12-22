@@ -1,5 +1,6 @@
 import { Link, useSearchParams } from 'react-router';
 import { useEmailStatus } from '@/api/email';
+import { waitsForNetwork } from '@/components/admin-daily/network';
 import { EmailLog } from '@/components/notifications/EmailLog';
 import { EmailPreferences } from '@/components/notifications/EmailPreferences';
 import { EmailStatusLine } from '@/components/notifications/EmailStatusLine';
@@ -25,7 +26,7 @@ export default function NotificationsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Сповіщення" meta={<EmailStatusLine compact status={status.data} loading={status.isPending} failed={status.isError} />} />
+      <PageHeader title="Сповіщення" meta={<EmailStatusLine compact status={status.data} loading={status.isPending} offline={waitsForNetwork(status)} failed={status.isLoadingError} />} />
 
       <Tabs
         value={section}
@@ -49,30 +50,37 @@ export default function NotificationsPage() {
           <TabsTrigger value="mine">Мої листи</TabsTrigger>
           <TabsTrigger value="log">Журнал листів</TabsTrigger>
         </TabsList>
+        {/* вміст вкладки малюється в тому ж кадрі, що й зміна адреси (TabsContent): «Назад» з журналу, куди веде
+            «Не надіслано», повертає до поштового сервера, звідки пішли, а не на початок сторінки */}
         <TabsContent value="mine">
-          {/* як «Сповіщення» в кабінеті: перемикачі ліворуч, довідка вузькою колонкою праворуч; на телефоні — під ними */}
-          <div className="grid max-w-[76rem] items-start gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
-            <Panel>
-              <EmailPreferences
-                audiences={['ADMIN', 'TEACHER']}
-                addressHint={
-                  <>
-                    {canManageSystem ? 'Адресу змінюють у' : 'Адресу змінює адміністратор у'}{' '}
-                    <Link to="/admin/access" className="font-[650] text-accent underline-offset-2 hover-fine:underline">
-                      «Доступах»
-                    </Link>
-                    .
-                  </>
-                }
-              />
-            </Panel>
-            <MailServerCard />
-          </div>
+          {/* як «Сповіщення» в кабінеті: перемикачі ліворуч, довідка вузькою колонкою праворуч; на телефоні — під ними.
+              grid-cols-1 — колонка minmax(0, 1fr): найдовший рядок «Останніх листів» не розпирає сторінку на 320 px */}
+          {section === 'mine' ? (
+            <div className="grid max-w-[76rem] grid-cols-1 items-start gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
+              <Panel>
+                <EmailPreferences
+                  audiences={['ADMIN', 'TEACHER']}
+                  addressHint={
+                    <>
+                      {canManageSystem ? 'Адресу змінюють у' : 'Адресу змінює адміністратор у'}{' '}
+                      <Link to="/admin/access" className="font-[650] text-accent underline-offset-2 hover-fine:underline">
+                        «Доступах»
+                      </Link>
+                      .
+                    </>
+                  }
+                />
+              </Panel>
+              <MailServerCard />
+            </div>
+          ) : null}
         </TabsContent>
         <TabsContent value="log">
-          <Panel>
-            <EmailLog />
-          </Panel>
+          {section === 'log' ? (
+            <Panel>
+              <EmailLog />
+            </Panel>
+          ) : null}
         </TabsContent>
       </Tabs>
     </div>

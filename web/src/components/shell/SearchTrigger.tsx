@@ -7,6 +7,7 @@ interface SearchTriggerProps {
   /** Застаріле: колишня синя смуга. */
   tone?: 'default' | 'on-shell';
   label?: string;
+  accessibleLabel?: string;
   /** Клавіша Ctrl K у полі (за замовчуванням так, коли полю вистачає ширини). */
   showShortcut?: boolean;
   className?: string;
@@ -17,13 +18,18 @@ interface SearchTriggerProps {
  * коли шапці тісно (кабінет: пʼять розділів і годинник стенда), підказка стає «Пошук», а не обрізається трьома крапками,
  * і клавіша Ctrl K ніколи не накриває підказку. Ще вужче шапка показує замість поля кнопку-іконку (`PublicHeader`).
  */
-export function SearchTrigger({ label = 'Група, викладач, аудиторія', showShortcut = true, className }: SearchTriggerProps) {
+export function SearchTrigger({ label = 'Група, викладач, аудиторія', accessibleLabel, showShortcut = true, className }: SearchTriggerProps) {
   const setOpen = useCommandStore((state) => state.setOpen);
   return (
     <button
       type="button"
-      onClick={() => setOpen(true)}
+      onClick={(event) => {
+        // Safari не фокусує кнопку при натисканні: без цього фокус після закриття пошуку падав на <body>
+        event.currentTarget.focus({ preventScroll: true });
+        setOpen(true);
+      }}
       // назва — видима підказка (WCAG 2.5.3): «Група, викладач, аудиторія — пошук» чи «Пошук» у вузькому полі
+      aria-label={accessibleLabel}
       aria-haspopup="dialog"
       aria-keyshortcuts="Control+K Meta+K"
       className={cn(

@@ -20,6 +20,7 @@ import {
   PageHeader,
   Panel,
   RowActions,
+  RowOpen,
   SegmentedControl,
   Select,
   Tooltip,
@@ -88,7 +89,8 @@ export default function GroupsPage() {
         width: '7.5rem',
         cell: (g) => (
           <span className="flex items-baseline gap-2">
-            <span className="text-cell font-semibold tracking-[0.01em] figures">{g.code}</span>
+            {/* код — основна дія рядка: Tab доходить до нього, Enter відкриває картку групи (клік по рядку — теж) */}
+            <RowOpen className="text-cell font-semibold tracking-[0.01em] figures">{g.code}</RowOpen>
             {g.active ? null : <span className="text-caption text-muted">неактивна</span>}
           </span>
         ),
@@ -153,9 +155,10 @@ export default function GroupsPage() {
   );
 
   const data = list.data;
-  // «—» у кожному рядку нічого не каже: колонку кількості студентів показуємо, лише коли вона десь відома
+  // «—» у кожному рядку нічого не каже: колонку кількості студентів показуємо, лише коли вона десь відома.
+  // Порожній результат — теж без неї: шапка таблиці над «Групи … немає» не міняє набір колонок
   const visibleColumns = useMemo(
-    () => (data && data.items.length > 0 && data.items.every((g) => g.size == null) ? columns.filter((c) => c.id !== 'size') : columns),
+    () => (data && data.items.every((g) => g.size == null) ? columns.filter((c) => c.id !== 'size') : columns),
     [columns, data],
   );
   const specialtyOptions = [
@@ -263,7 +266,7 @@ export default function GroupsPage() {
             ]}
           />
         )}
-        pagination={data ? { page: data.page, size: data.size, total: data.total, onPageChange: table.setPage, noun: 'груп' } : undefined}
+        pagination={data && data.total > 0 ? { page: data.page, size: data.size, total: data.total, onPageChange: table.setPage, noun: 'груп' } : undefined}
         empty={
           table.filtered ? (
             <EmptyState

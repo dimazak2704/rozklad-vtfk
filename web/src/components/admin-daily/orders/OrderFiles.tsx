@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { canCopyImages, copyOrderPng, DOCUMENT_LABEL, downloadOrderFile } from '@/api/admin-daily';
 import type { DocumentFormat, OrderDto } from '@/api/types';
 import { Button, notify, Tooltip, type MoreMenuItem } from '@/components/ui';
+import { modCombo } from '@/lib/keys';
 
 /**
  * Файли опублікованого розпорядження (сервіс notification): PDF для друку — одна видима кнопка, а DOCX для
@@ -27,8 +28,8 @@ export function useOrderFiles(order: OrderDto | undefined): { pdfButton: ReactNo
   const copy = async () => {
     setBusy('copy');
     try {
-      await copyOrderPng(order.id);
-      notify.success('Зображення скопійовано — вставте його в Instagram чи чат (Ctrl+V)');
+      await copyOrderPng(order);
+      notify.success(`Зображення скопійовано — вставте його в Instagram чи чат (${modCombo('V')})`);
     } catch (error) {
       notify.error(error, 'Не вдалося скопіювати зображення');
     } finally {

@@ -3,6 +3,7 @@
  * (жорстке, DOMAIN §5). Чиста логіка без React — для тестів.
  */
 import type { BellSlotDto, PreferenceDto, PreferenceKind, TemplateLessonDto, Weekday } from '@/api/types';
+import { disciplineLine } from '@/lib/discipline-color';
 import { countLabel, PAIR_FORMS, PARITY_LABEL, WEEKDAY_ACCUSATIVE } from '@/lib/labels';
 
 export const WEEKDAYS: readonly Weekday[] = [1, 2, 3, 4, 5];
@@ -21,6 +22,8 @@ export interface CellLesson {
   group: string;
   /** Коротка назва дисципліни з каталогу: «СТП». */
   discipline: string;
+  /** Лінія кольору дисципліни (`data-line`), та сама, що в сітці «Мої пари». */
+  line: number;
   /** Лише чисельник чи лише знаменник; `null` — щотижня (або обидві половинки). */
   parity: keyof typeof PARITY_MARK | null;
   /** Повністю, для читача екрана: «4КІ1 · СТП (чисельник)». */
@@ -34,15 +37,15 @@ export interface CellLesson {
 export function templateCells(
   lessons: readonly Pick<TemplateLessonDto, 'weekday' | 'pair' | 'parity' | 'group' | 'subgroup' | 'discipline'>[],
 ): Map<CellKey, CellLesson[]> {
-  const byCell = new Map<CellKey, Map<string, { group: string; discipline: string; parities: Set<string> }>>();
+  const byCell = new Map<CellKey, Map<string, { group: string; discipline: string; line: number; parities: Set<string> }>>();
   for (const lesson of lessons) {
     const key = cellKey(lesson.weekday, lesson.pair);
-    const entries = byCell.get(key) ?? new Map<string, { group: string; discipline: string; parities: Set<string> }>();
+    const entries = byCell.get(key) ?? new Map<string, { group: string; discipline: string; line: number; parities: Set<string> }>();
     const group = `${lesson.group.code}${lesson.subgroup > 0 ? `/${lesson.subgroup}` : ''}`;
     // без короткої назви в каталозі — повна, щоб клітинка не лишилася з самою групою
     const discipline = lesson.discipline.shortName || lesson.discipline.name;
     const id = `${group} · ${discipline}`;
-    const entry = entries.get(id) ?? { group, discipline, parities: new Set<string>() };
+    const entry = entries.get(id) ?? { group, discipline, line: disciplineLine(lesson.discipline), parities: new Set<string>() };
     if (lesson.parity === 'BOTH') {
       entry.parities.add('NUMERATOR');
       entry.parities.add('DENOMINATOR');
@@ -54,9 +57,9 @@ export function templateCells(
   for (const [key, entries] of byCell) {
     out.set(
       key,
-      [...entries].map(([id, { group, discipline, parities }]) => {
+      [...entries].map(([id, { group, discipline, line, parities }]) => {
         const parity = parities.size === 1 ? ([...parities][0] as keyof typeof PARITY_MARK) : null;
-        return { group, discipline, parity, label: parity ? `${id} (${PARITY_LABEL[parity]})` : id };
+        return { group, discipline, line, parity, label: parity ? `${id} (${PARITY_LABEL[parity]})` : id };
       }),
     );
   }

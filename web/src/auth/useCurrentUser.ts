@@ -1,11 +1,14 @@
 import { useMemo } from 'react';
 import { dropAuthorizedCopies } from '@/api/public-api-cache';
 import type { Role } from '@/api/types';
-import { useAuthState } from './auth-state';
+import { useAuthState, type AuthState } from './auth-state';
 import { DEV_ROLES } from './devUser';
+import { forgetLeaving, noteLeaving } from './otherTabs';
 import { rolesFromAccessToken } from './roles';
+import { sendPendingActions } from './pendingActions';
 import type { SigninState } from './postLogin';
-import { signInRedirect } from './session';
+import { prepareSignOut, signInRedirect } from './session';
+import { dropTabRecords } from './tabRecords';
 
 export interface CurrentUser {
   /** `sub` з токена: id облікового запису в сервісі входу. */
@@ -37,17 +40,23 @@ export interface CurrentUserState {
   /** Чи має користувач хоча б одну з ролей. */
   hasRole: (...roles: Role[]) => boolean;
   signIn: (returnTo?: string) => Promise<void>;
+  /**
+   * Сервіс входу не відповідає або останню дію не збережено (`UnsentActionsError`) — помилка, і людина лишається
+   * у вході. Кнопкам — `useSignOut`: він про це скаже.
+   */
   signOut: () => Promise<void>;
   error: Error | null;
   /** Dev-режим без сервісу входу (VITE_DEV_AUTH_ROLES). У production-збірці завжди false. */
   isDevBypass: boolean;
 }
 
-function displayName(profile: Record<string, unknown>, fallback: string): string {
+/** Імʼя для показу з профілю входу; без імені — логін. */
+export function displayName(profile: Record<string, unknown>): string {
   const name = typeof profile.name === 'string' ? profile.name.trim() : '';
   if (name) return name;
+  const username = typeof profile.preferred_username === 'string' ? profile.preferred_username : '';
   const parts = [profile.given_name, profile.family_name].filter((p): p is string => typeof p === 'string' && p !== '');
-  return parts.length > 0 ? parts.join(' ') : fallback;
+  return parts.length > 0 ? parts.join(' ') : username || 'Користувач';
 }
 
 type RoleFlags = Pick<CurrentUserState, 'isAdmin' | 'isDispatcher' | 'isOffice' | 'canManageSystem' | 'isTeacher'>;
@@ -57,6 +66,24 @@ export function roleFlags(roles: readonly Role[]): RoleFlags {
   const isAdmin = roles.includes('ADMIN');
   const isDispatcher = roles.includes('DISPATCHER');
   return { isAdmin, isDispatcher, isOffice: isAdmin || isDispatcher, canManageSystem: isAdmin, isTeacher: roles.includes('TEACHER') };
+}
+
+async function leaveSession(auth: AuthState['auth']): Promise<void> {
+  await prepareSignOut();
+  // «Підтверджено» і «видалено» вже сказано, а запит ще чекає вікна «Скасувати»: надсилаємо його, доки є токен
+  await sendPendingActions({ leaving: true });
+  // до переходу на сервіс входу: відповіді з токеном, які зберегли попередні збірки PWA, і записи вкладки
+  // не лишаються на пристрої
+  await dropAuthorizedCopies();
+  dropTabRecords();
+  // повернемося з сервісу входу — скажемо іншим вкладкам (otherTabs.ts)
+  noteLeaving(auth?.user?.profile.sub);
+  try {
+    await auth?.signoutRedirect();
+  } finally {
+    // вдалий вихід сюди не доходить: сторінку вже замінено. Дійшли — переходу не було, і казати нема про що
+    forgetLeaving();
+  }
 }
 
 /**
@@ -74,11 +101,7 @@ export function useCurrentUser(): CurrentUserState {
       if (auth) await auth.signinRedirect({ state: signin });
       else await signInRedirect(signin);
     };
-    const signOut = async () => {
-      // до переходу на сервіс входу: відповіді з токеном, які зберегли попередні збірки PWA, не лишаються на пристрої
-      await dropAuthorizedCopies();
-      await auth?.signoutRedirect();
-    };
+    const signOut = () => leaveSession(auth);
 
     if (DEV_ROLES.length > 0) {
       const devRoles = [...DEV_ROLES];
@@ -109,7 +132,7 @@ export function useCurrentUser(): CurrentUserState {
       ? {
           id: oidcUser.profile.sub,
           username,
-          name: displayName(profile, username || 'Користувач'),
+          name: displayName(profile),
           email: typeof profile.email === 'string' ? profile.email : null,
           roles,
         }

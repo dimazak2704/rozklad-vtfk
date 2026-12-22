@@ -12,7 +12,7 @@ import { UserMenu } from './UserMenu';
 import { Wordmark } from './Wordmark';
 
 const LINK = [
-  'nav-link relative inline-flex h-10 items-center rounded-control px-3 text-ui whitespace-nowrap transition-colors duration-150',
+  'nav-link relative inline-flex h-10 items-center rounded-control px-2 xl:px-3 text-ui whitespace-nowrap transition-colors duration-150',
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
 ].join(' ');
 
@@ -25,7 +25,7 @@ function HeaderLink({ to, label, active }: { to: string; label: string; active: 
     <Link
       to={to}
       aria-current={active ? 'page' : undefined}
-      className={cn(LINK, active ? 'font-[650] text-primary' : 'font-[550] text-secondary hover-fine:text-primary focus-visible:text-primary')}
+      className={cn(LINK, active ? 'font-[700] text-accent' : 'font-[550] text-secondary hover-fine:text-accent focus-visible:text-primary')}
     >
       {/* невидимий жирний дублікат тримає ширину, щоб сусіди не «стрибали» при переході */}
       <span className="inline-grid">
@@ -55,13 +55,19 @@ export function PublicHeader({ layout = 'public' }: { layout?: Extract<LayoutKin
   return (
     <header
       className={cn(
-        'sticky top-0 z-30 border-b bg-canvas transition-[border-color] duration-150',
-        scrolled ? 'border-separator' : 'border-transparent',
+        'sticky top-0 z-30 border-b bg-surface transition-[border-color] duration-150 print:hidden',
+        scrolled ? 'border-default' : 'border-separator',
       )}
     >
-      <div className="mx-auto flex h-(--header-height) w-full max-w-[calc(76rem+2*var(--page-gutter))] items-center gap-2 px-(--page-gutter)">
-        <Wordmark to={layout === 'teacher' ? '/me' : '/'} className="-ms-1 px-1" />
-        <nav aria-label={layout === 'teacher' ? 'Кабінет викладача' : 'Розділи сайту'} className="ms-6 hidden lg:block">
+      {/* рядок — контейнер `header`: на тестовому стенді позначка часу забирає місце, і вужче за 22 rem назва
+          «Розклад ВТФК» ховається (лишається знак), щоб позначка не лягала на неї */}
+      <div className="group/header @container/header mx-auto flex h-(--header-height) w-full max-w-[calc(76rem+2*var(--page-gutter))] items-center gap-2 px-(--page-gutter)">
+        <Wordmark
+          to={layout === 'teacher' ? '/me' : '/'}
+          className="-ms-1 px-1"
+          textClassName="group-has-[[data-stand-time]]/header:@max-[22rem]/header:hidden"
+        />
+        <nav aria-label={layout === 'teacher' ? 'Кабінет викладача' : 'Розділи сайту'} className="ms-1 hidden lg:block xl:ms-6">
           <ul className="flex items-center gap-1">
             {nav.map((route) => (
               <li key={route.id}>
@@ -90,7 +96,11 @@ export function PublicHeader({ layout = 'public' }: { layout?: Extract<LayoutKin
             icon={<Search aria-hidden="true" className="size-5" />}
             size="lg"
             className={cn('shrink-0', !onHome && 'lg:@[22rem]/tools:hidden', onHome && 'lg:hidden')}
-            onClick={() => openSearch(true)}
+            onClick={(event) => {
+              // Safari не фокусує кнопку при натисканні: без цього фокус після закриття пошуку падав на <body>
+              event.currentTarget.focus({ preventScroll: true });
+              openSearch(true);
+            }}
           />
           <UserMenu />
         </div>

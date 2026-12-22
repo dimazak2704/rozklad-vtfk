@@ -8,6 +8,7 @@ import { http, HttpResponse } from 'msw';
 import type { LessonMutationResult, TimetableConflict, TimetableConflictsDto } from '@/api/timetable';
 import type {
   Conflict,
+  ConflictOwner,
   CreateVersionRequest,
   FieldErrorDto,
   GroupDto,
@@ -366,8 +367,16 @@ function weekSummary(count: number, first: number | null): string {
   return count === 0 || first === null ? 'пар немає' : `${countLabel(count, PAIR_FORMS)} з ${ordinal(first)}`;
 }
 
-function softConflict(kind: TimetableConflict['kind'], message: string, lessons: readonly TemplateLessonDto[], weekday: number, pair: number): TimetableConflict {
-  return { kind, severity: 'SOFT', message, lessonIds: lessons.map((l) => l.id), weekday: weekday as Weekday, pair };
+/** `owner` — чиє це вікно чи день, як `ConflictText.groupOwner` / `teacherOwner` у core; повтор дисципліни його не має. */
+function softConflict(
+  kind: TimetableConflict['kind'],
+  message: string,
+  lessons: readonly TemplateLessonDto[],
+  weekday: number,
+  pair: number,
+  owner?: ConflictOwner,
+): TimetableConflict {
+  return { kind, severity: 'SOFT', message, lessonIds: lessons.map((l) => l.id), weekday: weekday as Weekday, pair, ...(owner ? { owner } : {}) };
 }
 
 const groupKey = (lesson: TemplateLessonDto) => lesson.group.id;
@@ -402,6 +411,7 @@ export function analyzeLessons(lessons: readonly TemplateLessonDto[]): LessonsAn
   for (const group of orderedGroups) {
     const days = groupDays.get(group.id) ?? new Map<number, DayPresence>();
     const stats = { windows: 0, brokenDays: 0, latePairs: 0, maxPairsPerDay: 0, onePairDays: 0, loneSubgroupSlots: 0 };
+    const owner: ConflictOwner = { type: 'GROUP', id: group.id, label: group.code };
     const cohorts = new Set<number>();
     for (const day of days.values()) for (const lesson of day.lessons) if (lesson.subgroup > 0) cohorts.add(lesson.subgroup);
     for (const [weekday, day] of [...days].sort((a, b) => a[0] - b[0])) {
@@ -409,7 +419,7 @@ export function analyzeLessons(lessons: readonly TemplateLessonDto[]): LessonsAn
       for (const cell of windowCells(day)) {
         stats.windows += 1;
         soft.push(
-          softConflict('WINDOW', `${group.code}: вікно на ${cell.pair} парі — ${weekdayName(weekday)}${weeksText(cell.weeks)}`, day.lessons, weekday, cell.pair),
+          softConflict('WINDOW', `${group.code}: вікно на ${cell.pair} парі — ${weekdayName(weekday)}${weeksText(cell.weeks)}`, day.lessons, weekday, cell.pair, owner),
         );
       }
       const broken = brokenDayOf(day);
@@ -423,6 +433,7 @@ export function analyzeLessons(lessons: readonly TemplateLessonDto[]): LessonsAn
             day.lessons,
             weekday,
             firstPair,
+            owner,
           ),
         );
       }
@@ -433,7 +444,7 @@ export function analyzeLessons(lessons: readonly TemplateLessonDto[]): LessonsAn
         stats.maxPairsPerDay = Math.max(stats.maxPairsPerDay, pairs.length);
         if (pairs.length > MAX_COMFORT_PAIRS) {
           soft.push(
-            softConflict('DAY_OVERLOAD', `${group.code}: ${countLabel(pairs.length, PAIR_FORMS)} за день — ${weekdayName(weekday)} (${PARITY_TEXT[week]})`, day.lessons, weekday, pairs[MAX_COMFORT_PAIRS] ?? 1),
+            softConflict('DAY_OVERLOAD', `${group.code}: ${countLabel(pairs.length, PAIR_FORMS)} за день — ${weekdayName(weekday)} (${PARITY_TEXT[week]})`, day.lessons, weekday, pairs[MAX_COMFORT_PAIRS] ?? 1, owner),
           );
         }
         // пари, на яких стоїть кожна дисципліна цього тижня
@@ -470,7 +481,7 @@ export function analyzeLessons(lessons: readonly TemplateLessonDto[]): LessonsAn
   let teacherDays = 0;
   let teacherOnePairDays = 0;
   let teacherOverloadDays = 0;
-  for (const days of presenceBy(lessons, teacherKey).values()) {
+  for (const [teacherId, days] of presenceBy(lessons, teacherKey)) {
     for (const [weekday, day] of [...days].sort((a, b) => a[0] - b[0])) {
       const name = day.lessons[0]?.teacher?.shortName ?? '';
       for (const week of WEEK_PARITIES) {
@@ -484,7 +495,11 @@ export function analyzeLessons(lessons: readonly TemplateLessonDto[]): LessonsAn
       for (const cell of gaps.windows) {
         teacherWindows += 1;
         soft.push(
-          softConflict('WINDOW', `${name}: вікно на ${cell.pair} парі — ${weekdayName(weekday)}${weeksText(cell.weeks)}`, day.lessons, weekday, cell.pair),
+          softConflict('WINDOW', `${name}: вікно на ${cell.pair} парі — ${weekdayName(weekday)}${weeksText(cell.weeks)}`, day.lessons, weekday, cell.pair, {
+            type: 'TEACHER',
+            id: teacherId,
+            label: name,
+          }),
         );
       }
     }
@@ -824,6 +839,18 @@ export const handlers = [
       lessons: source?.lessons ?? [],
     });
     return HttpResponse.json(toVersionDto(record), { status: 201, headers: { Location: apiPath(`${base}/${record.id}`) } });
+  }),
+
+  http.delete(apiPath(`${base}/:id`), ({ params }) => {
+    const version = versionOr404(String(params.id));
+    if (version.status !== 'DRAFT') {
+      return conflict(
+        `Видалити можна лише чернетку: версія «${version.name}» ${version.status === 'PUBLISHED' ? 'вже опублікована' : 'в архіві'}.`,
+        [],
+      );
+    }
+    versions.update((list) => list.filter((v) => v.id !== version.id));
+    return new HttpResponse(null, { status: 204 });
   }),
 
   http.get(apiPath(`${base}/:id/lessons`), ({ params, request }) => {

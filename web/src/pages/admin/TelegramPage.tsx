@@ -2,6 +2,7 @@ import { ExternalLink, KeyRound, Send } from 'lucide-react';
 import { useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { useBindings, useBotStatus, useSendTestMessage } from '@/api/telegram';
+import { waitsForNetwork } from '@/components/admin-daily/network';
 import { BindingCodeDialog } from '@/components/admin-daily/telegram/BindingCodeDialog';
 import { BindingsTable } from '@/components/admin-daily/telegram/BindingsTable';
 import { DeliveriesTable } from '@/components/admin-daily/telegram/DeliveriesTable';
@@ -22,7 +23,7 @@ type Section = 'chats' | 'log';
  * повідомлення, відвʼязування й перемикача ранкового розкладу.
  */
 export default function TelegramPage() {
-  const bindings = useBindings();
+  const bindings = useBindings({ every: 30_000 });
   const bot = useBotStatus();
   const test = useSendTestMessage();
   const readOnly = !useCurrentUser().canManageSystem;
@@ -70,7 +71,7 @@ export default function TelegramPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Telegram"
-        meta={<BotLine status={bot.data} loading={bot.isPending} failed={bot.isError} />}
+        meta={<BotLine status={bot.data} loading={bot.isPending} offline={waitsForNetwork(bot)} failed={bot.isError} />}
         primaryAction={
           readOnly ? undefined : (
             <Tooltip content="Створити код привʼязки чату" shortcut="n">
@@ -91,7 +92,10 @@ export default function TelegramPage() {
             (prev) => {
               const next = new URLSearchParams(prev);
               if (value === 'log') next.set('tab', 'log');
-              else next.delete('tab');
+              else {
+                // фільтр і сторінка належать журналу
+                for (const key of ['tab', 'status', 'page']) next.delete(key);
+              }
               return next;
             },
             { replace: true },
@@ -107,6 +111,7 @@ export default function TelegramPage() {
             <BindingsTable
               bindings={bindings.data}
               loading={bindings.isPending}
+              offline={waitsForNetwork(bindings)}
               error={bindings.error}
               onRetry={() => void bindings.refetch()}
               readOnly={readOnly}
@@ -129,12 +134,15 @@ export default function TelegramPage() {
 function BotLine({
   status,
   loading,
+  offline,
   failed,
 }: {
   status: ReturnType<typeof useBotStatus>['data'];
   loading: boolean;
+  offline: boolean;
   failed: boolean;
 }) {
+  if (offline) return <span>Стан бота невідомий: немає звʼязку.</span>;
   if (loading) return <Skeleton className="h-5 w-56" />;
   if (failed || !status) return <span className="text-danger">Стан бота не завантажено.</span>;
   return (

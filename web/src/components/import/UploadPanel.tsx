@@ -1,13 +1,13 @@
 import { FileImage, FileSpreadsheet, FileText, Upload, X } from 'lucide-react';
 import { useId, useRef, useState, type DragEvent } from 'react';
 import { activeSemesterOf, useSemesters } from '@/api/calendar';
-import { IMPORT_OPTION_LIMITS, useUploadImport, type ImportJob, type ImportOptions } from '@/api/import';
+import { IMPORT_OPTION_LIMITS, useAiUsage, useUploadImport, type ImportJob, type ImportOptions } from '@/api/import';
 import type { ImportKind } from '@/api/types';
 import { applyServerErrors } from '@/components/catalog/forms';
 import { FormAlert } from '@/components/catalog/FormParts';
 import { Button, Field, IconButton, Input, NumberInput, Select, notify } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { ACCEPT_ATTRIBUTE, detectImportKind, extensionOf, fileProblem, formatBytes, kindAccepts, usesVision } from './detect';
+import { ACCEPT_ATTRIBUTE, detectImportKind, extensionOf, fileProblem, formatBytes, kindAccepts, readByAi, usesVision } from './detect';
 import { GroupCodesPicker } from './GroupCodesPicker';
 import { IMPORT_KIND_LABEL, IMPORT_KIND_OPTIONS } from './labels';
 
@@ -36,6 +36,7 @@ export function UploadPanel({ onUploaded }: UploadPanelProps) {
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const upload = useUploadImport();
+  const ai = useAiUsage();
   const semesters = useSemesters();
   const [picked, setPicked] = useState<Picked | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -74,8 +75,12 @@ export function UploadPanel({ onUploaded }: UploadPanelProps) {
     else choose(event.dataTransfer.files[0]);
   };
 
+  // графік охоплює весь навчальний рік і сам ділить періоди за семестрами, розпорядження знаходить семестр за своєю датою
+  const needsSemester = picked !== null && picked.kind !== 'ACADEMIC_CALENDAR_XLSX' && picked.kind !== 'ORDER_DOCUMENT';
   const needsGroups = picked?.kind === 'DISCIPLINE_PROGRAM' || picked?.kind === 'CURRICULUM';
   const formatMismatch = picked ? !kindAccepts(picked.kind, picked.file.name) : false;
+  // файл, який читає лише модель, без ШІ закінчиться помилкою розбору — кажемо до завантаження, що робити
+  const aiMissing = picked !== null && !formatMismatch && ai.data?.enabled === false && readByAi({ kind: picked.kind, fileName: picked.file.name });
 
   /** Лише ключі, які приймає importer для цього виду (інший ключ → 400). */
   const optionsFor = (kind: ImportKind): ImportOptions => {
@@ -104,11 +109,11 @@ export function UploadPanel({ onUploaded }: UploadPanelProps) {
       const job = await upload.mutateAsync({
         file: picked.file,
         kind: picked.kind,
-        // графік ділить періоди за семестрами сам: семестр importer для нього не читає
-        semesterId: picked.kind === 'ACADEMIC_CALENDAR_XLSX' ? null : (semester?.id ?? null),
+        semesterId: needsSemester ? (semester?.id ?? null) : null,
         options: optionsFor(picked.kind),
       });
-      notify.success(`«${picked.file.name}» завантажено — розбираємо`);
+      // що файл розбирається чи вже розібраний, каже сама сторінка завдання: тост живе довше за розбір таблиці
+      notify.success(`«${picked.file.name}» завантажено`);
       setPicked(null);
       setGroupCodes([]);
       setPlanSemester(null);
@@ -152,22 +157,30 @@ export function UploadPanel({ onUploaded }: UploadPanelProps) {
           <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <Field
               label="Що імпортуємо"
-              error={formatMismatch ? `${IMPORT_KIND_LABEL[picked.kind]} у форматі .${extensionOf(picked.file.name)} не приймається` : undefined}
-              hint={usesVision(picked.kind, picked.file.name) ? 'Розпізнає модель зору — це витрачає бюджет ШІ (кілька центів).' : undefined}
+              error={
+                formatMismatch
+                  ? `${IMPORT_KIND_LABEL[picked.kind]} у форматі .${extensionOf(picked.file.name)} не приймається`
+                  : aiMissing
+                    ? picked.kind === 'CURRICULUM'
+                      ? 'Навчальний план читає ШІ, а його вимкнено. Внесіть години в «Навантаженні».'
+                      : 'Фото, скан і PDF читає ШІ, а його вимкнено. Завантажте розпорядження у Word (DOCX).'
+                    : undefined
+              }
+              hint={!aiMissing && usesVision(picked.kind, picked.file.name) ? 'Розпізнає модель зору — це витрачає бюджет ШІ (кілька центів).' : undefined}
             >
               <Select<ImportKind> value={picked.kind} onValueChange={(kind) => setPicked({ ...picked, kind, reason: 'Вибрано вручну' })} options={IMPORT_KIND_OPTIONS} />
             </Field>
-            {/* графік охоплює весь навчальний рік і сам ділить періоди за семестрами — семестр не питаємо */}
-            {picked.kind === 'ACADEMIC_CALENDAR_XLSX' ? null : (
+            {needsSemester ? (
               <Field label="Семестр" hint="До якого семестру належать розклад чи години">
                 <Select<string>
-                  value={semester?.id ?? null}
+                  // '' (а не null): поки семестри вантажаться, Radix Select лишається керованим і показує placeholder
+                  value={semester?.id ?? ''}
                   onValueChange={setSemesterId}
                   options={(semesters.data ?? []).map((s) => ({ value: s.id, label: s.name, description: s.active ? 'Активний' : undefined }))}
                   placeholder="Оберіть семестр"
                 />
               </Field>
-            )}
+            ) : null}
           </div>
           {needsGroups ? (
             <Field label="Групи" required error={groupError} hint="Семестр у програмі часто застарілий — години привʼяжемо до цих груп">
@@ -226,7 +239,7 @@ export function UploadPanel({ onUploaded }: UploadPanelProps) {
               variant="primary"
               loading={upload.isPending}
               loadingLabel="Завантажуємо"
-              disabled={formatMismatch || (!semester && picked.kind !== 'ACADEMIC_CALENDAR_XLSX')}
+              disabled={formatMismatch || aiMissing || (needsSemester && !semester)}
               iconStart={<Upload aria-hidden="true" className="size-4" />}
               onClick={() => void submit()}
             >
@@ -250,7 +263,7 @@ export function UploadPanel({ onUploaded }: UploadPanelProps) {
               'group flex w-full flex-col items-center gap-2 rounded-panel border-2 border-dashed px-6 py-8 text-center',
               'transition-[background-color,border-color] duration-150 ease-out',
               'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-              dragging ? 'border-accent bg-selected' : 'border-strong bg-surface hover-fine:border-accent hover-fine:bg-hover',
+              dragging ? 'border-accent bg-selected' : 'border-strong bg-surface hover-fine:border-accent hover-fine:bg-hover active:bg-active',
             )}
           >
             <Upload aria-hidden="true" className={cn('size-6 text-muted transition-transform duration-150', dragging && 'text-accent motion-safe:-translate-y-0.5')} />

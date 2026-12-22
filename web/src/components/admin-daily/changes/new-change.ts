@@ -1,10 +1,14 @@
 /**
- * «Нова зміна» без відсутності: додаткова пара (відпрацювання), інша аудиторія, інший викладач на пару, вичитана
- * дисципліна. Чисті функції: що можна обрати, які поля обовʼязкові й яке тіло піде в POST /admin/changes.
+ * «Нова зміна» без відсутності: додаткова пара (відпрацювання), інша аудиторія, інший викладач на пару, «пари не
+ * буде», вичитана дисципліна — і зміна рішення, яке вже в опублікованому розпорядженні. Чисті функції: що можна
+ * обрати, які поля обовʼязкові й яке тіло піде в POST /admin/changes.
  */
 import type { LoadItem } from '@/api/load';
-import type { ChangeDto, ChangeKind, CreateChangeRequest, IsoDate, LessonView, ReasonCode, Uuid } from '@/api/types';
+import type { AbsenceDto, ChangeDto, ChangeKind, CreateChangeRequest, IsoDate, LessonView, ReasonCode, Uuid } from '@/api/types';
+import { changePairNumbers } from '@/lib/change-pairs';
 import { formatShortWeekdayDate, isIsoDate } from '@/lib/date';
+import { changeCohort } from '../format';
+import { absenceHolds, isOpenDecision, placedSides, refusalSettledBy, removesLesson } from '../model';
 
 const ALL_PAIRS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
@@ -21,7 +25,7 @@ export function pairsOfDay(slots: ReadonlyArray<{ pair: number }> | null | undef
 const ADDITIONAL_REASON = 'Додаткова пара';
 const ROOM_REASON = 'Заміна аудиторії';
 
-export type NewChangeMode = 'additional' | 'room' | 'teacher' | 'finished';
+export type NewChangeMode = 'additional' | 'room' | 'teacher' | 'cancel' | 'finished';
 
 export const NEW_CHANGE_MODES: ReadonlyArray<{
   value: NewChangeMode;
@@ -44,15 +48,32 @@ export const NEW_CHANGE_MODES: ReadonlyArray<{
     hint: 'Пару групи веде інший викладач: свою дисципліну («Зв.зам.») чи цю саму.',
   },
   {
+    value: 'cancel',
+    label: 'Пари не буде',
+    hint: 'Пару знімаємо без заміни — у розпорядженні «Пари не буде».',
+  },
+  {
     value: 'finished',
     label: 'Вичитано',
-    hint: 'Години дисципліни вичитано — пари не буде, у розпорядженні «Вичит.».',
+    hint: 'Після публікації знімуться ця й усі наступні пари дисципліни в групи до кінця семестру. Повернути їх можна лише додатковими парами.',
   },
 ];
 
+/** Чим можна змінити рішення з опублікованого розпорядження: додаткова пара й «вичитано» — це вже не про нього. */
+export const PUBLISHED_MODES: readonly NewChangeMode[] = ['teacher', 'room', 'cancel'];
+
+/** Рішення з опублікованого розпорядження: за ним у розкладі групи шукаємо пари, які воно поставило. */
+export interface PublishedDecision {
+  changeId: Uuid;
+  pairs: readonly number[];
+  /** Хто й що веде: після пізнішої заміни аудиторії пара в розкладі вже під іншою зміною. */
+  sides: ReadonlyArray<{ disciplineId: Uuid | null; teacherId: Uuid | null }>;
+}
+
 /**
  * Що вже обрано у формі: з адреси «Заміни» з «Обліку годин» (`?group=…&discipline=…&suggest=…`) — вид, група й
- * дисципліна; із зміни, від якої викладач відмовився (`prefillFromDeclined`), — ще дата, пари й заняття.
+ * дисципліна; із зміни, від якої викладач відмовився (`prefillFromDeclined`), чи з опублікованого рішення
+ * (`prefillFromPublished`) — ще дата, пари й заняття.
  */
 export interface NewChangePrefill {
   mode: NewChangeMode;
@@ -68,6 +89,18 @@ export interface NewChangePrefill {
   replaces?: { changeId: Uuid; teacherId: Uuid | null } | null;
   /** Зміна з відмовою обʼєднувала підгрупи: друга спроба теж для всієї групи. */
   join?: boolean;
+  /** Змінюємо рішення з опублікованого розпорядження: обирати лише з пар, які воно поставило. */
+  published?: PublishedDecision | null;
+  /** Повертаємо пару, яку опубліковане розпорядження скасувало: вона піде додатковою. */
+  restores?: boolean;
+  /** Код групи для пояснення, коли групу й дату вже не обирають (`published`, `restores`). */
+  groupCode?: string;
+  /** Підгрупа пари, яку повертаємо чи від якої відмовилися (0 — уся група). */
+  subgroup?: number;
+  /** Викладача пари відпустили: з навантаження його не підставляємо. */
+  absentTeacherId?: Uuid | null;
+  /** Чия пара, яку повертаємо, за розкладом: у списку він перший (якщо на місці — його й підставляємо). */
+  ownTeacherId?: Uuid | null;
 }
 
 /**
@@ -85,6 +118,7 @@ export function prefillFromDeclined(change: ChangeDto): NewChangePrefill | null 
       disciplineId: change.new.discipline?.id ?? null,
       date: change.date,
       pairs,
+      subgroup: change.subgroup,
       roomId: change.new.room?.id ?? null,
       replaces,
     };
@@ -103,6 +137,58 @@ export function prefillFromDeclined(change: ChangeDto): NewChangePrefill | null 
   return null;
 }
 
+/**
+ * Нове рішення замість того, що вже в опублікованому розпорядженні (його саме core не скасовує): змінюємо пару, яку воно
+ * поставило, а скасовану повертаємо додатковою — в обох випадках окремим рядком у виправленні.
+ */
+export function prefillFromPublished(change: ChangeDto): NewChangePrefill | null {
+  if (change.status !== 'APPLIED') return null;
+  const about = { groupId: change.group.id, groupCode: change.group.code, date: change.date };
+  if (removesLesson(change)) {
+    return {
+      ...about,
+      mode: 'additional',
+      restores: true,
+      disciplineId: change.original.discipline?.id ?? null,
+      lessonId: change.originalLessonId,
+      pairs: changePairNumbers(change),
+      subgroup: change.subgroup,
+      roomId: change.original.room?.id ?? null,
+      // за відсутністю пару зняли, бо викладача немає; без неї його навантаження й підказує, хто вів
+      absentTeacherId: change.absenceId ? (change.original.teacher?.id ?? null) : null,
+      ownTeacherId: change.original.teacher?.id ?? null,
+    };
+  }
+  return {
+    ...about,
+    mode: change.kind === 'ROOM_CHANGE' ? 'room' : 'teacher',
+    disciplineId: null,
+    published: {
+      changeId: change.id,
+      pairs: changePairNumbers(change),
+      sides: placedSides(change).map((side) => ({
+        disciplineId: (side.discipline ?? change.new.discipline ?? change.original.discipline)?.id ?? null,
+        teacherId: side.teacher?.id ?? null,
+      })),
+    },
+  };
+}
+
+/** Пари групи, які поставило опубліковане рішення (блок, поділ і кілька додаткових пар — кілька). */
+export function publishedLessons<T extends Pick<LessonView, 'pair' | 'kind' | 'changeId' | 'discipline' | 'teacher'>>(
+  lessons: readonly T[],
+  published: PublishedDecision,
+): T[] {
+  return lessons.filter(
+    (lesson) =>
+      lesson.kind !== 'CANCELLED' &&
+      (lesson.changeId === published.changeId ||
+        (lesson.changeId !== null &&
+          published.pairs.includes(lesson.pair) &&
+          published.sides.some((side) => side.disciplineId === lesson.discipline.id && side.teacherId === (lesson.teacher?.id ?? null)))),
+  );
+}
+
 export function prefillFromParams(params: URLSearchParams): NewChangePrefill | null {
   const suggest = params.get('suggest');
   if (suggest !== 'ADDITIONAL' && suggest !== 'DISCIPLINE_FINISHED') return null;
@@ -113,6 +199,11 @@ export function prefillFromParams(params: URLSearchParams): NewChangePrefill | n
     disciplineId: params.get('discipline'),
     missingLessons: suggest === 'ADDITIONAL' && Number.isInteger(lessons) && lessons > 0 ? lessons : null,
   };
+}
+
+/** Чи ті самі номери пар (порядок неважливий). */
+export function samePairs(a: readonly number[], b: readonly number[] | undefined): boolean {
+  return b !== undefined && a.length === b.length && a.every((pair) => b.includes(pair));
 }
 
 /** Пари підряд: [3, 4] → {3, 4}; [3] → {3, 3}; [2, 4] чи [] → null (додаткові пари — лише суцільним блоком). */
@@ -172,8 +263,8 @@ export function canSplit(values: Pick<NewChangeValues, 'mode' | 'disciplineId' |
 type JoinLesson = Pick<LessonView, 'id' | 'pair' | 'subgroup' | 'discipline' | 'teacher' | 'room'>;
 
 /**
- * Пара іншої підгрупи на тій самій парі, з якою пару підгрупи можна обʼєднати (навпаки до поділу): теж за розкладом
- * і ще без рішення. Для пари всієї групи — null.
+ * Пара іншої підгрупи на тій самій парі, з якою пару підгрупи можна обʼєднати (навпаки до поділу): вона теж має
+ * відбутися. Для пари всієї групи — null.
  */
 export function joinPartner<T extends Pick<LessonView, 'id' | 'pair' | 'subgroup' | 'kind' | 'changeId'>>(
   lessons: readonly T[],
@@ -216,12 +307,19 @@ export function isJoin(values: NewChangeValues): boolean {
 }
 
 /**
- * Пару можна змінити, лише якщо вона йде за розкладом і ще без рішення: інакше core відповість, що заняття
- * вже змінено чи скасовано. Додаткову пару теж можна перенести в іншу аудиторію.
+ * Змінити можна кожну пару, яка відбудеться, — і ту, яку поставило опубліковане розпорядження (нове рішення піде в його
+ * виправлення). Скасованої core не змінить. «Вичитано» стосується дисципліни за розкладом, тож лише звичайної пари.
  */
 export function lessonSelectable(lesson: Pick<LessonView, 'kind' | 'changeId'>, mode: NewChangeMode): boolean {
-  if (mode === 'room') return lesson.changeId === null && (lesson.kind === 'REGULAR' || lesson.kind === 'ADDITIONAL');
-  return lesson.changeId === null && lesson.kind === 'REGULAR';
+  if (mode === 'finished') return lesson.changeId === null && lesson.kind === 'REGULAR';
+  return lesson.kind !== 'CANCELLED';
+}
+
+/** Пари, для яких уже є неопубліковане рішення (і друга пара перестановки чи обʼєднання): вдруге core їх не вирішує. */
+export function decidedLessonIds(changes: readonly ChangeDto[]): ReadonlySet<Uuid> {
+  return new Set(
+    changes.filter(isOpenDecision).flatMap((change) => [change.originalLessonId, change.swapLessonId, change.joinLessonId].filter((id) => id != null)),
+  );
 }
 
 export interface NewChangeValues {
@@ -234,7 +332,7 @@ export interface NewChangeValues {
   disciplineId: Uuid | null;
   teacherId: Uuid | null;
   roomId: Uuid | null;
-  /** Інша аудиторія, інший викладач, вичитано: пара групи цього дня. */
+  /** Інша аудиторія, інший викладач, «пари не буде», вичитано: пара групи цього дня. */
   lesson: Pick<LessonView, 'id' | 'pair' | 'subgroup' | 'discipline'> | null;
   reasonCode: ReasonCode;
   reasonText: string;
@@ -276,8 +374,8 @@ export function validateNewChange(values: NewChangeValues): NewChangeErrors {
     if (!values.secondTeacherId) errors.secondTeacherId = 'Оберіть викладача 2 підгрупи';
     else if (values.secondTeacherId === values.teacherId) errors.secondTeacherId = 'Підгрупи мають вести різні викладачі';
     if (values.reasonCode === 'OTHER' && !values.reasonText.trim()) errors.reasonText = 'Коротко вкажіть причину — вона піде в розпорядження';
-  } else if (values.mode === 'teacher') {
-    if (!values.teacherId) errors.teacherId = 'Оберіть викладача';
+  } else if (values.mode === 'teacher' || values.mode === 'cancel') {
+    if (values.mode === 'teacher' && !values.teacherId) errors.teacherId = 'Оберіть викладача';
     if (values.reasonCode === 'OTHER' && !values.reasonText.trim()) errors.reasonText = 'Коротко вкажіть причину — вона піде в розпорядження';
   }
   return errors;
@@ -334,6 +432,13 @@ export function newChangeRequest(values: NewChangeValues): CreateChangeRequest |
         newRoomId: values.roomId,
         reasonCode: 'OTHER',
         reasonText: ROOM_REASON,
+      };
+    case 'cancel':
+      return {
+        ...base,
+        kind: 'CANCEL',
+        reasonCode: values.reasonCode,
+        reasonText: values.reasonCode === 'OTHER' ? values.reasonText.trim() || null : null,
       };
     case 'finished':
       return {
@@ -399,17 +504,55 @@ export function newChangeLabel(mode: NewChangeMode, groupCode: string, pairs: { 
 }
 
 /**
- * Зміни без відсутності, які ще діють, найраніші першими. Скасовані не показуємо, а з відмовою — показуємо: пари
- * немає, доки диспетчер не обере іншого викладача чи не прибере її (у відсутніх таку пару тримає список пар).
+ * Зміни поза рядками відсутніх, які ще діють, найраніші першими: без відсутності і ті, чию відсутність скасували вже
+ * після публікації. Скасовані не показуємо, а з відмовою — показуємо: пари немає, доки диспетчер не обере іншого
+ * викладача чи не прибере її (у відсутніх таку пару тримає список пар).
  */
-export function standaloneChanges(changes: Iterable<ChangeDto>): ChangeDto[] {
-  return [...changes]
-    .filter((change) => change.absenceId === null && change.status !== 'CANCELLED')
+export function standaloneChanges(changes: Iterable<ChangeDto>, absences: readonly AbsenceDto[]): ChangeDto[] {
+  const all = [...changes];
+  // відмова, після якої пару вже вирішено інакше, нічого не просить: з кнопкою «Інший викладач…» її вирішували б удруге
+  const settled = (change: ChangeDto) => change.status === 'DECLINED' && all.some((other) => refusalSettledBy(change, other));
+  return all
+    // відкриті рішення скасованої відсутності core скасовує сам, лишаються лише опубліковані
+    .filter((change) => change.absenceId === null || (change.status === 'APPLIED' && !absenceHolds(change, absences)))
+    .filter((change) => change.status !== 'CANCELLED' && !settled(change))
     .sort((a, b) => a.date.localeCompare(b.date) || a.pairFrom - b.pairFrom || a.group.code.localeCompare(b.group.code, 'uk'));
 }
 
-/** «4КІ1 · 3–4 пари» (із датою на тижні) — пари не розриваються з числом. */
-export function standaloneHeading(change: Pick<ChangeDto, 'group' | 'pairFrom' | 'pairTo' | 'date'>, showDate: boolean): string {
+/** Статуси, за яких додаткова пара вже тримає слот групи (до публікації її ще немає в розкладі групи). */
+const HOLDS_SLOT: ReadonlySet<ChangeDto['status']> = new Set(['DRAFT', 'PENDING_CONFIRMATION', 'CONFIRMED', 'APPLIED']);
+
+/**
+ * Зайняті пари групи цього дня: номер → дисципліни. З розкладу групи (опублікований стан) і з додаткових пар
+ * цієї дати, що ще не опубліковані, — зокрема щойно доданих у цьому ж вікні з «Обліку годин».
+ * Скасовані пари розкладу й скасовані чи відхилені зміни слот не тримають.
+ */
+export function busyPairsOf(
+  lessons: readonly Pick<LessonView, 'pair' | 'kind' | 'discipline'>[],
+  changes: readonly ChangeDto[],
+  groupId: Uuid | null,
+  date: IsoDate,
+): Map<number, string> {
+  const out = new Map<number, string>();
+  const add = (pair: number, name: string) => {
+    const label = out.get(pair);
+    if (!label) out.set(pair, name);
+    else if (!label.split(', ').includes(name)) out.set(pair, `${label}, ${name}`);
+  };
+  for (const lesson of lessons) {
+    if (lesson.kind !== 'CANCELLED') add(lesson.pair, lesson.discipline.shortName);
+  }
+  for (const change of changes) {
+    if (change.kind !== 'ADDITIONAL' || !HOLDS_SLOT.has(change.status) || change.date !== date || change.group.id !== groupId) continue;
+    const name = change.new.discipline?.shortName;
+    if (!name) continue;
+    for (let pair = change.pairFrom; pair <= change.pairTo; pair += 1) add(pair, name);
+  }
+  return out;
+}
+
+/** «4КІ1 · 3–4 пари», «3ОБ (1 п/г) · 4 пара» (із датою на тижні) — пари не розриваються з числом. */
+export function standaloneHeading(change: ChangeDto, showDate: boolean): string {
   const pairs = pairsWord(change.pairFrom, change.pairTo);
-  return [showDate ? formatShortWeekdayDate(change.date) : null, change.group.code, pairs].filter(Boolean).join(' · ');
+  return [showDate ? formatShortWeekdayDate(change.date) : null, changeCohort(change), pairs].filter(Boolean).join(' · ');
 }

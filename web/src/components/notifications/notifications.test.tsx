@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +10,7 @@ import { server } from '@/mocks/server';
 import NotificationsPage from '@/pages/admin/NotificationsPage';
 import { renderWithProviders } from '@/test/render';
 import { EmailPreferences } from './EmailPreferences';
-import { addressNote } from './labels';
+import { addressNote, sentLater } from './labels';
 
 const WAIT = { timeout: 10_000 };
 
@@ -72,6 +72,16 @@ describe('addressNote', () => {
   });
 });
 
+describe('sentLater', () => {
+  it('час надсилання — лише коли він інший, ніж час створення; іншого дня — з датою', () => {
+    const createdAt = '2026-11-13T08:02:00Z';
+    expect(sentLater({ createdAt, sentAt: null })).toBeNull();
+    expect(sentLater({ createdAt, sentAt: '2026-11-13T08:02:40Z' })).toBeNull();
+    expect(sentLater({ createdAt, sentAt: '2026-11-13T08:04:01Z' })).toBe('Пішов о 10:04');
+    expect(sentLater({ createdAt, sentAt: '2026-11-14T08:04:01Z' })).toBe('Пішов 14.11.2026, 10:04');
+  });
+});
+
 describe('EmailPreferences', () => {
   it('кабінет без бота: про Telegram ані слова, рядки з розпорядження типово увімкнені', async () => {
     renderWithProviders(<EmailPreferences audiences={['TEACHER']} />);
@@ -89,6 +99,13 @@ describe('EmailPreferences', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
 
     const notice = screen.getByRole('switch', { name: 'Нова заміна' });
+    expect(notice).toBeChecked();
+    expect(notice).toHaveAccessibleDescription(/Коли вам ставлять заміну/);
+    const explanation = screen.getByText(/Коли вам ставлять заміну/);
+    expect(explanation).toHaveClass('sr-only');
+    await userEvent.click(screen.getByRole('button', { name: 'Показати описи' }));
+    expect(explanation).not.toHaveClass('sr-only');
+    await userEvent.click(screen.getByRole('button', { name: 'Сховати описи' }));
     expect(notice).toBeChecked();
     expect(notice).toHaveAccessibleDescription(/Коли вам ставлять заміну/);
     // лист безпеки не вимикається: лише слово «Завжди», без перемикача
@@ -232,6 +249,10 @@ describe('сторінка «Сповіщення» диспетчера', () =>
     expect(within(table).getAllByText('k•••@vtc.vn.ua').length).toBeGreaterThan(0);
     expect(within(table).getByText('Замінено новішим')).toBeInTheDocument();
 
+    // «Коли» — час створення (за ним іде список), час надсилання — у «Стані»
+    const late = within(table).getByText('Пішов о 10:04').closest('tr') as HTMLElement;
+    expect(within(late).getByText('13.11.2026, 10:02')).toBeInTheDocument();
+
     await user.click(screen.getByRole('button', { name: 'Не надіслано' }));
     await waitFor(() => expect(within(table).queryByText('Замінено новішим')).not.toBeInTheDocument());
     expect(within(table).getByText(/535 5\.7\.8/)).toBeInTheDocument();
@@ -260,5 +281,20 @@ describe('сторінка «Сповіщення» диспетчера', () =>
     renderWithProviders(<NotificationsPage />, { route: '/admin/notifications' });
     expect(await screen.findByText('Листи не надсилаються', undefined, WAIT)).toBeInTheDocument();
     expect(screen.getByText(/MAIL_HOST порожній/)).toBeInTheDocument();
+  });
+});
+
+describe('«Мої листи»: фонове оновлення не вдалося', () => {
+  it('перемикачі, сервер і листи лишаються, а про старий стан пошти каже рядок', async () => {
+    withPrefs({});
+    const { queryClient } = renderWithProviders(<NotificationsPage />, { route: '/admin/notifications' });
+    const switches = (await screen.findAllByRole('switch', {}, WAIT)).length;
+    const card = screen.getByRole('complementary', { name: /Поштовий сервер/ });
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    server.use(http.get(apiPath('/*'), () => problem({ status: 503, detail: 'Збій' })));
+    await act(() => queryClient.refetchQueries());
+    expect(await within(card).findByText('Не вдалося оновити стан пошти, показано попередні дані.', { exact: false })).toBeInTheDocument();
+    expect(screen.getAllByRole('switch')).toHaveLength(switches);
+    expect(screen.queryByText(/не завантажено/)).not.toBeInTheDocument();
   });
 });

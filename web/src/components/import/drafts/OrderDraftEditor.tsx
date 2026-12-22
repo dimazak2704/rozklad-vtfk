@@ -1,21 +1,32 @@
-import { Plus, Save, Trash2, Undo2 } from 'lucide-react';
-import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Plus, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { type OrderDraft, type OrderDraftRow, useSaveOrderDraft } from '@/api/import';
-import { isApiError } from '@/api/errors';
+import { isApiError, STALE_DATA_MESSAGE } from '@/api/errors';
+import { qk } from '@/api/queryKeys';
 import type { OrderKind, OrderRowType, Uuid } from '@/api/types';
 import { DateInput } from '@/components/calendar/DateInput';
 import { Button, Field, IconButton, Input, Select, Textarea, notify } from '@/components/ui';
+import { confirm } from '@/stores/confirm';
+import { FormAlert } from '@/components/catalog/FormParts';
+import { useUnsavedPart } from '../unsaved';
+import { OrderProblems } from './OrderProblems';
 
-/** Типи рядків розпорядження (DOMAIN §8); «за текстом» — сервер визначить тип сам. */
+/** Типи рядків розпорядження (DOMAIN §8) — усі до одного: тип без назви лишав би список у рядку порожнім. */
+const ROW_TYPE_NAMES: Record<OrderRowType, string> = {
+  REPLACEMENT: 'Заміна',
+  CANCELLATION: 'Пари не буде',
+  ADDITIONAL: 'Додатково',
+  BLOCK: 'Блок пар',
+  FINISHED: 'Вичитано',
+  AS_SCHEDULED: 'За розкладом',
+  MERGE_SUBGROUPS: 'Обʼєднання підгруп',
+  ROOM_CHANGE: 'Заміна аудиторії',
+};
+/** «За текстом» — сервер визначить тип сам. */
 const ROW_TYPES: ReadonlyArray<{ value: OrderRowType | 'AUTO'; label: string }> = [
   { value: 'AUTO', label: 'За текстом' },
-  { value: 'REPLACEMENT', label: 'Заміна' },
-  { value: 'CANCELLATION', label: 'Пари не буде' },
-  { value: 'ADDITIONAL', label: 'Додатково' },
-  { value: 'BLOCK', label: 'Блок пар' },
-  { value: 'FINISHED', label: 'Вичитано' },
-  { value: 'AS_SCHEDULED', label: 'За розкладом' },
-  { value: 'ROOM_CHANGE', label: 'Заміна аудиторії' },
+  ...(Object.entries(ROW_TYPE_NAMES) as [OrderRowType, string][]).map(([value, label]) => ({ value, label })),
 ];
 
 type TextField = 'groupCode' | 'pairLabel' | 'fromDiscipline' | 'fromTeacher' | 'reasonText' | 'toDiscipline' | 'toTeacher' | 'roomText';
@@ -78,12 +89,40 @@ const KINDS: ReadonlyArray<{ value: OrderKind; label: string }> = [
 /** Номер із поля: порожньо — не розпізнано (сервер не дасть застосувати), інакше ціле число. */
 const parseNumber = (text: string): number | null => (/^\d+$/.test(text.trim()) ? Number(text.trim()) : null);
 
+/** Чого бракує в заголовку з самого початку: поля позначені одразу, а не після невдалого збереження. */
+function missingHeader(draft: OrderDraft): Record<string, string> {
+  return {
+    ...(draft.number == null ? { number: 'Номер не розпізнано — впишіть його з оригіналу' } : {}),
+    ...(draft.date == null ? { date: 'Дату не розпізнано — впишіть її з оригіналу' } : {}),
+    ...(draft.kind === 'AMENDMENT' && draft.parentNumber == null ? { parentNumber: 'Впишіть номер розпорядження, яке доповнюють' } : {}),
+  };
+}
+
+interface OrderDraftEditorProps {
+  jobId: Uuid;
+  /** Версія, з якою прочитано ці рядки: чужі правки після неї дадуть 409, а не зникнуть. */
+  version: number;
+  draft: OrderDraft;
+  /** Що сервер просить виправити, перш ніж застосувати. */
+  problems?: readonly string[];
+  /** Рядки в завданні вже не ті, з якими редактор відкрили. */
+  changed?: boolean;
+  /** Імпорт уже застосували: введене видно, але зберегти його не можна. */
+  locked?: boolean;
+  /** Перечитати завдання й відкрити редактор зі свіжими рядками. */
+  onReload: () => Promise<void>;
+  onDone: () => void;
+}
+
 /**
- * Звірка розпорядження, прочитаного ШІ з фото: заголовок (вид, номер, дата) і кожен рядок можна виправити,
- * рядок — додати чи видалити, а потім зберегти. Лише звірене розпорядження з номером і датою можна застосувати
- * (сервер тримає імпорт у NEEDS_REVIEW, доки бракує заголовка або рядки не збережено).
+ * Звірка розпорядження, прочитаного з фото чи з Word: заголовок (вид, номер, дата) і кожен рядок можна виправити,
+ * рядок — додати чи видалити, а потім зберегти. Прочитане ШІ без звірки й розпорядження без номера чи дати
+ * застосувати не можна (сервер тримає імпорт у NEEDS_REVIEW).
  */
-export function OrderDraftEditor({ jobId, version, draft, onDone }: { jobId: Uuid; version: number; draft: OrderDraft; onDone: () => void }) {
+export function OrderDraftEditor({ jobId, version, draft, problems = [], changed = false, locked = false, onReload, onDone }: OrderDraftEditorProps) {
+  const queryClient = useQueryClient();
+  const [outdated, setOutdated] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const save = useSaveOrderDraft(jobId);
   const [nextKey, setNextKey] = useState(draft.rows.length);
   const [rows, setRows] = useState<EditableRow[]>(() =>
@@ -105,7 +144,56 @@ export function OrderDraftEditor({ jobId, version, draft, onDone }: { jobId: Uui
     expectedWeekday !== null && weekdayLabel.trim() !== '' && !sameWeekday(weekdayLabel, expectedWeekday)
       ? `За датою це ${expectedWeekday} — перевірте дату або день тижня.`
       : null;
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, string>>(() => missingHeader(draft));
+  /** Поле виправляють: стара помилка під ним більше не правда. */
+  const clearError = (field: string) =>
+    setErrors((current) => (field in current ? Object.fromEntries(Object.entries(current).filter(([key]) => key !== field)) : current));
+
+  const snapshot = JSON.stringify([rows.map(({ key: _key, ...row }) => row), notes, number, date, kind, parentNumber, weekdayLabel, parity, signatoryPosition, signatoryName]);
+  const [initial] = useState(snapshot);
+  const dirty = snapshot !== initial;
+  useUnsavedPart('draft', dirty);
+
+  // відкрили, щоб виправити: фокус — на першому позначеному полі, а якщо все заповнено — на самій формі
+  const region = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const target = region.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? region.current;
+    target?.focus();
+  }, []);
+
+  const cancel = async () => {
+    if (
+      dirty &&
+      !(await confirm({
+        title: 'Закрити без збереження?',
+        description: 'Введені зміни буде втрачено.',
+        confirmLabel: 'Закрити',
+        cancelLabel: 'Повернутися до рядків',
+        tone: 'danger',
+      }))
+    ) {
+      return;
+    }
+    onDone();
+  };
+
+  const reload = async () => {
+    if (
+      dirty &&
+      !(await confirm({
+        title: 'Показати свіжі рядки?',
+        description: 'Введені зміни буде втрачено.',
+        confirmLabel: 'Показати свіжі рядки',
+        cancelLabel: 'Повернутися до рядків',
+        tone: 'danger',
+      }))
+    ) {
+      return;
+    }
+    setReloading(true);
+    await onReload();
+    setReloading(false);
+  };
 
   const update = (key: number, patch: Partial<EditableRow>) =>
     setRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)));
@@ -124,8 +212,9 @@ export function OrderDraftEditor({ jobId, version, draft, onDone }: { jobId: Uui
 
   const submit = async () => {
     setErrors({});
+    setOutdated(false);
     try {
-      await save.mutateAsync({
+      const updated = await save.mutateAsync({
         version,
         number: parseNumber(number),
         kind,
@@ -149,20 +238,28 @@ export function OrderDraftEditor({ jobId, version, draft, onDone }: { jobId: Uui
         signatoryPosition: blank(signatoryPosition),
         signatoryName: blank(signatoryName),
       });
-      notify.success('Рядки збережено', { description: 'Звірене розпорядження можна застосувати.' });
+      // збережене ще може мати зауваження (дата не збігається з днем тижня): їх видно над документом
+      notify.success('Рядки збережено', { description: updated.canApply ? 'Тепер розпорядження можна застосувати.' : 'Лишилося виправити позначене.' });
       onDone();
     } catch (error) {
+      if (isApiError(error) && error.isStaleData) {
+        // чи змінилися саме рядки, видно лише зі свіжого завдання; ті самі рядки можна зберегти ще раз
+        await queryClient.invalidateQueries({ queryKey: qk.importer.job(jobId) });
+        setOutdated(true);
+        return;
+      }
       if (isApiError(error) && error.errors.length > 0) setErrors(error.fieldErrors());
       notify.error(error, 'Не вдалося зберегти рядки');
     }
   };
 
   return (
-    <section data-save-region aria-label="Звірка рядків розпорядження" className="flex flex-col gap-3">
+    <section ref={region} tabIndex={-1} data-save-region aria-label="Звірка рядків розпорядження" className="flex flex-col gap-3 outline-none">
+      <OrderProblems problems={problems} />
       <p className="text-ui text-secondary">
-        Порівняйте кожен рядок з фото: виправте групу, пару, прізвища й аудиторії, видаліть зайве. Тип «За текстом» сервер
-        визначить за правилами розпорядження («Вичит.» без заміни — вичитано, діапазон пар — блок); коли ви правите текст
-        рядка, його тип знову визначається за текстом, доки ви не виберете тип самі.
+        Порівняйте кожен рядок з оригіналом: виправте групу, пару, прізвища й аудиторії, видаліть зайве. Тип «За текстом»
+        визначиться сам за правилами розпорядження («Вичит.» без заміни — вичитано, діапазон пар — блок); коли ви правите
+        текст рядка, його тип знову визначається за текстом, доки ви не виберете тип самі.
       </p>
       <fieldset className="grid gap-3 sm:grid-cols-4">
         <legend className="mb-2 text-ui font-semibold text-primary">Заголовок розпорядження</legend>
@@ -170,14 +267,34 @@ export function OrderDraftEditor({ jobId, version, draft, onDone }: { jobId: Uui
           <Select<OrderKind> value={kind} onValueChange={setKind} options={KINDS} />
         </Field>
         <Field label="Номер" required error={errors.number}>
-          <Input inputMode="numeric" value={number} onChange={(event) => setNumber(event.target.value)} />
+          <Input
+            inputMode="numeric"
+            value={number}
+            onChange={(event) => {
+              setNumber(event.target.value);
+              clearError('number');
+            }}
+          />
         </Field>
         <Field label="Дата" required error={errors.date}>
-          <DateInput value={date} onChange={setDate} />
+          <DateInput
+            value={date}
+            onChange={(value) => {
+              setDate(value);
+              clearError('date');
+            }}
+          />
         </Field>
         {kind === 'AMENDMENT' ? (
           <Field label="Доповнює розпорядження №" required error={errors.parentNumber}>
-            <Input inputMode="numeric" value={parentNumber} onChange={(event) => setParentNumber(event.target.value)} />
+            <Input
+              inputMode="numeric"
+              value={parentNumber}
+              onChange={(event) => {
+                setParentNumber(event.target.value);
+                clearError('parentNumber');
+              }}
+            />
           </Field>
         ) : null}
         <Field label="День тижня" error={errors.weekdayLabel ?? weekdayMismatch} hint="Як надруковано; порожньо — за датою">
@@ -189,11 +306,12 @@ export function OrderDraftEditor({ jobId, version, draft, onDone }: { jobId: Uui
         <Field label="Посада в підписі" error={errors.signatoryPosition}>
           <Input value={signatoryPosition} onChange={(event) => setSignatoryPosition(event.target.value)} maxLength={200} />
         </Field>
-        <Field label="Ім'я в підписі" error={errors.signatoryName} hint="Як надруковано, навіть з одруком">
+        <Field label="Імʼя в підписі" error={errors.signatoryName} hint="Як надруковано, навіть з одруком">
           <Input value={signatoryName} onChange={(event) => setSignatoryName(event.target.value)} maxLength={200} />
         </Field>
       </fieldset>
-      <div className="overflow-x-auto rounded-tag border border-default">
+      {/* relative: невидимий текст «Дії» в останній колонці інакше виштовхує за край усю сторінку на телефоні */}
+      <div className="relative overflow-x-auto rounded-tag border border-default">
         <table className="w-full min-w-[64rem] border-collapse text-caption">
           <caption className="sr-only">Рядки розпорядження для звірки</caption>
           <thead>
@@ -241,7 +359,7 @@ export function OrderDraftEditor({ jobId, version, draft, onDone }: { jobId: Uui
                     value={row.chosenType}
                     onValueChange={(value) => update(row.key, { chosenType: value, typeChosen: value !== 'AUTO' })}
                     options={ROW_TYPES}
-                    className="w-36"
+                    className="w-44"
                   />
                 </td>
                 <td className="px-1 py-1">
@@ -264,11 +382,23 @@ export function OrderDraftEditor({ jobId, version, draft, onDone }: { jobId: Uui
         Примітки (кожна з нового рядка)
         <Textarea rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} />
       </label>
+      {locked ? (
+        <FormAlert message="Імпорт уже застосував хтось інший, тож ваших правок зберегти не можна." />
+      ) : outdated && !changed ? (
+        <FormAlert message={STALE_DATA_MESSAGE} />
+      ) : outdated ? (
+        <div className="flex flex-col items-start gap-2">
+          <FormAlert message="Ці рядки щойно змінив хтось інший, тому ваші правки не збережено. Вони ще тут: запишіть потрібне, тоді відкрийте свіжі рядки й внесіть його знову." />
+          <Button size="sm" variant="secondary" loading={reloading} onClick={() => void reload()} iconStart={<RefreshCw aria-hidden="true" className="size-4" />}>
+            Показати свіжі рядки
+          </Button>
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button data-save-action variant="primary" loading={save.isPending} onClick={() => void submit()} iconStart={<Save aria-hidden="true" className="size-4" />}>
+        <Button data-save-action variant="primary" disabled={locked} loading={save.isPending} onClick={() => void submit()} iconStart={<Save aria-hidden="true" className="size-4" />}>
           Зберегти звірені рядки
         </Button>
-        <Button variant="secondary" disabled={save.isPending} onClick={onDone} iconStart={<Undo2 aria-hidden="true" className="size-4" />}>
+        <Button variant="secondary" disabled={save.isPending} onClick={() => void cancel()} iconStart={<Undo2 aria-hidden="true" className="size-4" />}>
           Скасувати
         </Button>
       </div>

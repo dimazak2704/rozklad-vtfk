@@ -28,6 +28,7 @@ import { ConfirmDialogHost } from '@/components/ui/ConfirmDialogHost';
 import { renderWithProviders } from '@/test/render';
 import { OptionsPanel } from './changes/OptionsPanel';
 import type { ManualChoice } from './changes/useDecisionActions';
+import { NBSP } from './format';
 import { optionKey, type LessonEntry, type PlanChoice } from './model';
 import { OrderSheet } from './orders/OrderSheet';
 import { SettingsForm } from './settings/SettingsForm';
@@ -143,6 +144,25 @@ describe('аркуш розпорядження', () => {
     expect(sheet.querySelector('footer')?.previousElementSibling?.tagName).toBe('TABLE');
   });
 
+  it('наведення на рядок додаткових пар 3–4 називає обидві пари', async () => {
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    const block = {
+      id: 'c-block',
+      kind: 'ADDITIONAL',
+      status: 'APPLIED',
+      group: { id: 'g', code: '1ОП2', course: 1 },
+      pairFrom: 3,
+      pairTo: 4,
+      history: [],
+    } as unknown as ChangeDto;
+    renderWithProviders(
+      <OrderSheet order={{ ...ORDER, items: [{ ...ORDER.items[1]!, pairLabel: '3-4', changeId: block.id }] }} changes={new Map([[block.id, block]])} />,
+    );
+    await user.hover(screen.getByText('Погосян'));
+    expect(await screen.findByText(/1ОП2, 3–4\sпари/)).toBeInTheDocument();
+  });
+
   it('доповнення називає основне розпорядження', () => {
     renderWithProviders(<OrderSheet order={{ ...ORDER, kind: 'AMENDMENT', number: 37, parentId: 'o-35' }} parentNumber={35} />);
     expect(screen.getByRole('article', { name: /Доповнення №37 до розпорядження №35/ })).toBeInTheDocument();
@@ -209,7 +229,8 @@ describe('варіанти рішення (рекомендатор v2)', () => 
         onSelect={(option) => setSelectedKey(optionKey(option))}
         expanded={expanded}
         onExpandedChange={setExpanded}
-        pickingKey={null}
+        saving={null}
+        planSaving={false}
         onAct={props.onAct}
         onAssignManual={props.onAssignManual ?? (() => Promise.resolve(true))}
         planCount={props.planCount ?? 1}
@@ -218,6 +239,7 @@ describe('варіанти рішення (рекомендатор v2)', () => 
         onResend={() => undefined}
         onConfirm={() => undefined}
         onCancelDecision={() => undefined}
+        onRevise={() => undefined}
       />
     );
   }
@@ -235,7 +257,9 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     const titles = rows().map((b) => b.textContent);
     expect(titles).toHaveLength(3);
     expect(titles.some((t) => t.includes('НДКС — Непийвода'))).toBe(true);
-    expect(titles.some((t) => t.includes('Обʼєднати підгрупи — Можаровська веде обидві'))).toBe(true);
+    // обʼєднання: дія окремо, а хто й де — рядком нижче, без повтору прізвища реченням сервера
+    const merge = titles.find((t) => t.includes('Обʼєднати підгрупи'));
+    expect(merge).toBe(`Обʼєднати підгрупи Можаровська${NBSP}· ауд. 12`);
     // жодних вкладок, шкал і «N зі 100»
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     expect(screen.queryByRole('meter')).not.toBeInTheDocument();
@@ -261,7 +285,11 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     // смуги — реченнями: «Теж підходить», «З нюансами»
     expect(within(list).getByText('З нюансами')).toBeInTheDocument();
     expect(screen.queryByText('Рівноцінні варіанти — оберіть самі')).not.toBeInTheDocument();
-    expect(screen.getByText(/^Відмовились: Ганза.* 14:05$/)).toBeInTheDocument();
+    const previous = screen.getByText('Відмови · 1');
+    expect(screen.getByText(/^Ганза/)).not.toBeVisible();
+    await userEvent.click(previous);
+    expect(screen.getByText(/^Ганза/)).toBeVisible();
+    expect(screen.getByText(/14:05$/)).toBeVisible();
     // аудиторія, куди прийде група: своя аудиторія замінника й аудиторія іншої підгрупи
     expect(within(list).getByText('ауд. 6')).toBeInTheDocument();
     expect(within(list).getByText('ауд. 12')).toBeInTheDocument();
@@ -289,7 +317,15 @@ describe('варіанти рішення (рекомендатор v2)', () => 
 
     serve(OPTIONS_EMPTY_POOL);
     renderWithProviders(<Harness onAct={vi.fn()} />);
-    expect(await screen.findByText('Вільних викладачів групи на цю пару немає. Можна переставити або скасувати пару.')).toBeInTheDocument();
+    expect(await screen.findByText('На цю пару немає вільних викладачів групи.')).toBeInTheDocument();
+  });
+
+  it('keeps the manual route without suggesting unavailable actions when no options exist', async () => {
+    serve({ ...OPTIONS_EMPTY_POOL, options: [] });
+    renderWithProviders(<Harness onAct={vi.fn()} />);
+    expect(await screen.findByText('Варіантів немає')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Інший викладач…' })).toBeEnabled();
+    expect(screen.queryByText(/немає вільних викладачів|скасувати пару|призначте викладача/i)).toBeNull();
   });
 
   it('вибір ≠ дія: клік лише обирає, дія — кнопка в обраному рядку або Enter', async () => {
@@ -301,7 +337,7 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     // рекомендований обрано одразу: одна дія — у його блоці; решта рядків без кнопок
     expect(within(list).getAllByRole('button', { name: 'Надіслати прохання' })).toHaveLength(1);
 
-    const merge = within(list).getByRole('button', { name: /Обʼєднати підгрупи — Можаровська веде обидві/, pressed: false });
+    const merge = within(list).getByRole('button', { name: /^Обʼєднати підгрупи Можаровська/, pressed: false });
     await user.click(merge);
     expect(onAct).not.toHaveBeenCalled();
     expect(merge).toHaveAttribute('aria-pressed', 'true');
@@ -358,7 +394,7 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     );
     expect(within(group).getByRole('radio', { name: 'Стець — Хімія' })).toBeDisabled();
     expect(within(group).getByText('Зайнятий(а): 3 пара, 4КІ2')).toBeInTheDocument();
-    expect(within(group).getByText('Відмовився(лась) о 14:05')).toBeInTheDocument();
+    expect(within(group).getByText('Відмова о 14:05')).toBeInTheDocument();
     const same = within(dialog).getByRole('radiogroup', { name: 'Ведуть Ін.мова в інших групах і підгрупах' });
     expect(within(same).getByRole('radio', { name: 'Можаровська' })).toBeEnabled();
     // старіший core без detail для вільного — просто «Вільний(а)»
@@ -399,6 +435,18 @@ describe('варіанти рішення (рекомендатор v2)', () => 
       reason: { code: 'MUTUAL', text: '' },
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('«Інший викладач…»: до обраного прохання не дійде — кнопка його й не обіцяє', async () => {
+    server.use(
+      http.get(apiPath('/notify/email/reach'), ({ request }) =>
+        HttpResponse.json(new URL(request.url).searchParams.getAll('teacherId').map((teacherId) => ({ teacherId, reached: false, obstacle: 'NO_ACCOUNT' }))),
+      ),
+    );
+    const { user, dialog } = await openManual();
+    await user.click(within(dialog).getByRole('radio', { name: 'Балунь — Укр.літ.' }));
+    expect(await within(dialog).findByRole('button', { name: 'Запропонувати' })).toBeEnabled();
+    expect(within(dialog).queryByRole('button', { name: 'Надіслати прохання' })).not.toBeInTheDocument();
   });
 
   it('«Інший викладач…»: свої дисципліни, що ламають когорту, — лише явним вибором; за замовчуванням та сама', async () => {
@@ -495,7 +543,7 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     expect(within(list).queryByRole('list', { name: 'Непийвода' })).not.toBeInTheDocument();
   });
 
-  it('план дня: пропозиція не надсилається сама, підсумок прізвищами, «Надіслати всі (n)»', async () => {
+  it('план дня: пропозиція не надсилається сама, підсумок прізвищами, «Запропонувати всі (n)»', async () => {
     serve(OPTIONS_RECOMMENDED);
     const user = userEvent.setup();
     const onApplyPlan = vi.fn((_choices: PlanChoice[]) => Promise.resolve(true));
@@ -509,7 +557,7 @@ describe('варіанти рішення (рекомендатор v2)', () => 
     await user.click(within(dialog).getByRole('combobox', { name: 'Рішення для 4 пари, 1М' }));
     await user.click(await screen.findByRole('option', { name: 'Не вирішувати зараз' }));
     expect(within(dialog).getByText('1 прохання на підтвердження: Непийвода')).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: 'Надіслати всі (1)' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Запропонувати всі (1)' }));
     expect(onApplyPlan).toHaveBeenCalledOnce();
     expect(onApplyPlan.mock.calls[0]?.[0].map((c) => c.option.title)).toEqual(['НДКС — Непийвода']);
   });
@@ -670,14 +718,15 @@ describe('налаштування', () => {
     renderWithProviders(<SettingsForm settings={settings} guardNavigation={false} numbering={null} ai={null} />);
     const fullNames = screen.getByRole('switch', { name: 'Показувати повні імена викладачів' });
     expect(fullNames).not.toBeChecked();
-    expect(fullNames).toHaveAccessibleDescription(/^Вимкнено — на сайті лише прізвище та ініціали/);
+    // стан («вимкнено») читач екрана чує від самого перемикача; підказка — що цей стан означає
+    expect(fullNames).toHaveAccessibleDescription(/^На сайті лише прізвище та ініціали \(«Кренцін М\. Д\.»\)/);
     await user.click(fullNames);
     expect(fullNames).toBeChecked();
-    // підказка каже, де саме видно повне імʼя, і що клітинки розкладу його не беруть
+    // підказка міняється разом зі станом: де саме видно повне імʼя, і що сітка розкладу його не бере
     const on = fullNames.getAttribute('aria-describedby')?.split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' ') ?? '';
-    expect(on).toMatch(/^Увімкнено — повне імʼя/);
-    expect(on).toContain('в заголовку сторінки викладача, у картці заняття («Веде») і в пошуку');
-    expect(on).toContain('Клітинки розкладу лишають «Кренцін М. Д.»');
+    expect(on).toMatch(/^Повне імʼя з довідника/);
+    expect(on).toContain('видно в пошуку, на сторінці викладача й у деталях пари');
+    expect(on).toContain('У сітці розкладу лишаються ініціали');
   });
 
   it('помилки сервера стають помилками полів', async () => {
@@ -806,9 +855,11 @@ describe('екран «Заміни»', () => {
   it('чернетка називає й пари без рішення, а не лише очікування й відмови', { timeout: 20_000 }, async () => {
     // демо-ранок 9.11: 4 пари без заміни, з них 1 після відмови, і 2 заміни чекають відповіді
     renderWithProviders(<OrdersPage />, { route: '/admin/orders?date=2026-11-09' });
-    expect(
-      await screen.findByText(/^3\sпари без рішення, 2\sзаміни ще чекають підтвердження і 1 без нового кандидата після відмови — у цей документ не потраплять\./, undefined, WAIT),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Ще не вирішено · 6', undefined, WAIT)).toBeVisible();
+    for (const item of ['Без викладача — 3', 'Очікують підтвердження — 2', 'Після відмови — 1']) {
+      expect(screen.getByText(item)).toBeVisible();
+    }
+    expect(screen.getByRole('link', { name: 'До замін' })).toHaveAttribute('href', '/admin/changes?date=2026-11-09');
   });
 
   it('дата з опублікованим документом: «Чернетки» поруч немає, коли сервер віддав сам документ чи лише автопримітки', { timeout: 20_000 }, async () => {
@@ -852,8 +903,13 @@ describe('екран «Заміни»', () => {
     await api.post<OrderDto>(`/admin/orders/${correction.id}/publish`);
 
     renderWithProviders(<OrdersPage />, { route: '/admin/orders?date=2026-11-09' });
-    expect(await screen.findByText(/^Виправлено .+ \(admin\): це версія 2\.$/, undefined, WAIT)).toBeInTheDocument();
-    expect(await screen.findByText(/^Версія 1 від .+ — замінена .+ \(admin\)$/, undefined, WAIT)).toBeInTheDocument();
+    const section = (title: RegExp) => screen.getByRole('heading', { name: title }).closest('section') as HTMLElement;
+    await screen.findByRole('heading', { name: 'Версії' }, WAIT);
+    const versions = section(/^Версії$/);
+    expect(within(versions).getByText(/^Чинна — версія 2: виправлено .+ \(admin\)\.$/)).toBeInTheDocument();
+    expect(await within(versions).findByText(/^Версія 1 від .+ \(admin\)$/, undefined, WAIT)).toBeInTheDocument();
+    // історія версій — не про розсилку
+    expect(within(section(/^Розсилка/)).queryByText(/Версія|версія/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Опублікувати/ })).not.toBeInTheDocument();
     const documents = screen.queryByRole('group', { name: 'Документи на цю дату' });
     if (documents) expect(within(documents).getAllByRole('button')).toHaveLength(1);
@@ -944,7 +1000,8 @@ describe('екран «Заміни»', () => {
     onlineManager.setOnline(false);
     try {
       renderWithProviders(<OrdersPage />, { route: '/admin/orders?date=2026-11-10' });
-      expect(await screen.findByText('Немає звʼязку з сервером', undefined, WAIT)).toBeInTheDocument();
+      // аркуш дня; архів під ним каже про звʼязок сам, у своїй таблиці
+      expect(await screen.findByText(/^Дані на цю дату ще не завантажені/, undefined, WAIT)).toBeInTheDocument();
       expect(screen.queryByText('Складаємо розпорядження…')).not.toBeInTheDocument();
     } finally {
       onlineManager.setOnline(true);

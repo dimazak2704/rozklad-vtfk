@@ -9,7 +9,7 @@ import { roleFlags, useCurrentUser } from './useCurrentUser';
 const steps = vi.hoisted((): string[] => []);
 
 const signInRedirect = vi.hoisted(() => vi.fn(() => Promise.resolve()));
-vi.mock('./session', () => ({ signInRedirect }));
+vi.mock('./session', () => ({ signInRedirect, prepareSignOut: () => Promise.resolve() }));
 
 vi.mock('@/api/public-api-cache', () => ({
   dropAuthorizedCopies: () => {

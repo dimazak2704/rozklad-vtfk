@@ -145,7 +145,7 @@ export function seedWorld(now: Date): World {
     dateTo: clampToSemester(shiftStudyDay(shiftStudyDay(date, 1), 1)),
     pairs: null,
     reason: 'SICK_LEAVE',
-    source: 'BOT',
+    source: 'ADMIN',
     at: minutesAgo(now, 190),
   });
   const sickLessons = affectedLessons(world, sick)
@@ -173,7 +173,9 @@ export function seedWorld(now: Date): World {
       source: 'ADMIN',
       at: minutesAgo(now, 51),
     });
-    const [tripFirst, tripSecond] = affectedLessons(world, trip).map((item) => item.lesson);
+    const [tripFirst, tripSecond] = affectedLessons(world, trip)
+      .filter((item) => !item.asSubstitute)
+      .map((item) => item.lesson);
     if (tripFirst) {
       reply(world, replaceWithTop(world, date, tripFirst, trip, 'trip-1', minutesAgo(now, 44)), 'DECLINED', minutesAgo(now, 31), 'Не можу цього дня');
     }

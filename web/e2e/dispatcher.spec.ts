@@ -20,11 +20,38 @@ test.describe('Диспетчер (моки)', () => {
     await loginAs(page, 'DISPATCHER');
   });
 
-  test('щоденна робота відкрита: «Заміни» з кнопкою «Додати відсутність»', async ({ page }) => {
+  // «Заміни» відкриваються на сьогодні, а у вихідний там лише перехід до наступного навчального дня:
+  // день фіксуємо до навігації, щоб перевірка не залежала від дня запуску (понеділок 9 листопада, 10:05 за Києвом)
+  test('щоденна робота відкрита: «Заміни» з кнопкою «Додати відсутність», форма відкривається', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-11-09T08:05:00Z'));
     await page.goto('/admin/changes');
     await expect(page.getByRole('heading', { level: 1, name: 'Заміни' })).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByRole('button', { name: 'Додати відсутність' }).first()).toBeEnabled();
+    await expect(page.getByText(/вихідний, пар немає/)).toHaveCount(0);
+    const add = page.getByRole('button', { name: 'Додати відсутність' }).first();
+    await expect(add).toBeEnabled();
     await expect(page.getByText(READ_ONLY)).toHaveCount(0);
+    await add.click();
+    const form = page.getByRole('dialog', { name: 'Нова відсутність' });
+    await expect(form).toBeVisible();
+    await expect(form.getByRole('combobox', { name: 'Викладач' })).toBeEnabled();
+    await expect(form.getByRole('button', { name: 'Додати відсутність' })).toBeVisible();
+  });
+
+  test('у суботу «Заміни» ведуть до наступного навчального дня, і там дія доступна', async ({ page }) => {
+    // субота 7 листопада 2026, 10:05 за Києвом
+    await page.clock.setFixedTime(new Date('2026-11-07T08:05:00Z'));
+    await page.goto('/admin/changes');
+    await expect(page.getByRole('heading', { level: 1, name: 'Заміни' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/^Субота, 7\s+листопада — вихідний, пар немає\.$/i)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Додати відсутність' })).toHaveCount(0);
+
+    await page.getByRole('button', { name: /^До понеділка, 9\s+листопада$/ }).click();
+    await expect(page.getByText(/вихідний, пар немає/)).toHaveCount(0);
+    const add = page.getByRole('button', { name: 'Додати відсутність' }).first();
+    await expect(add).toBeEnabled();
+    await expect(page.getByText(READ_ONLY)).toHaveCount(0);
+    await add.click();
+    await expect(page.getByRole('dialog', { name: 'Нова відсутність' })).toBeVisible();
   });
 
   test('«Доступи» — лише перегляд: список є, надати чи змінити доступ нічим', async ({ page }) => {
@@ -52,6 +79,10 @@ test.describe('Диспетчер (моки)', () => {
     await page.goto('/me');
     await expect(page.getByText('Обліковий запис ще не повʼязаний з викладачем.')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole('link', { name: 'До панелі диспетчера' })).toHaveAttribute('href', '/admin');
+    // розділів кабінету в меню немає: подавати відсутності й побажання нікому, тож лишаються розділи сайту
+    await expect(page.getByRole('navigation', { name: 'Кабінет викладача' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Відсутності' })).toHaveCount(0);
+    await expect(page.getByRole('navigation').getByRole('link', { name: 'Заміни' }).filter({ visible: true }).first()).toBeVisible();
   });
 });
 

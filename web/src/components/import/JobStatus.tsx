@@ -1,10 +1,10 @@
 import type { ImportJob } from '@/api/import';
 import { isBusy } from '@/api/import';
-import type { ImportJobStatus } from '@/api/types';
+import type { ImportJobStatus, ImportKind } from '@/api/types';
 import { Spinner } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { countLabel } from '@/lib/labels';
-import { importStatusLabel, RECOGNIZED_FORMS, summarySentence, UNKNOWN_FORMS } from './labels';
+import { importStatusLabel, pendingText, RECOGNIZED_FORMS, summarySentence, UNKNOWN_FORMS } from './labels';
 
 const STATUS_DOT: Record<ImportJobStatus, string> = {
   UPLOADED: 'bg-[var(--fill-muted)]',
@@ -16,15 +16,24 @@ const STATUS_DOT: Record<ImportJobStatus, string> = {
   FAILED: 'bg-[var(--fill-cancel)]',
 };
 
+interface JobStatusBadgeProps {
+  status: ImportJobStatus;
+  /** Розпорядження «рішень» не просить — там перевіряють рядки. */
+  kind?: ImportKind;
+  nothingToApply?: boolean;
+  pending?: number;
+}
+
 /**
  * Стан завдання словом з крапкою (для тих, що в роботі, — спінер; читач екрана чує зміну через
  * aria-live списку). Без «табличок»: колір лише в крапці.
  */
-export function JobStatusBadge({ status, nothingToApply = false }: { status: ImportJobStatus; nothingToApply?: boolean }) {
+export function JobStatusBadge({ status, kind, nothingToApply = false, pending = 0 }: JobStatusBadgeProps) {
   return (
     <span className="inline-flex items-center gap-2 text-ui font-[550] text-primary">
       {isBusy(status) ? <Spinner size="sm" label="у роботі" /> : <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', STATUS_DOT[status])} />}
-      {importStatusLabel(status, nothingToApply)}
+      {importStatusLabel(status, nothingToApply, kind)}
+      {status === 'NEEDS_REVIEW' && pending > 0 ? <span className="font-bold text-change figures">· {pending}</span> : null}
     </span>
   );
 }
@@ -33,22 +42,23 @@ export function JobStatusBadge({ status, nothingToApply = false }: { status: Imp
  * Що в звіті — одна найважливіша річ: що чекає рішення, інакше що нового, інакше скільки назв знайдено в каталозі.
  * Повний підсумок — у підказці та в самому завданні.
  */
-export function JobSummary({ job }: { job: Pick<ImportJob, 'status' | 'summary' | 'error'> }) {
+export function JobSummary({ job }: { job: Pick<ImportJob, 'status' | 'summary' | 'error'> & Partial<Pick<ImportJob, 'kind'>> }) {
   if (job.status === 'FAILED') {
     return (
-      // причину збою треба прочитати повністю: переносимо, а не обрізаємо
-      <span className="text-caption text-pretty text-danger">
+      // The full server message is also the first action in the job review.
+      <span title={job.error} className="line-clamp-2 wrap-anywhere text-caption text-secondary">
         {job.error ?? 'Файл не вдалося розібрати.'}
       </span>
     );
   }
   if (isBusy(job.status) && job.summary.recognized === 0) return <span className="text-caption text-muted">Звіт ще готується…</span>;
   const { recognized, unknown, conflicts } = job.summary;
-  const full = summarySentence(job.summary);
+  if (job.status === 'NEEDS_REVIEW' && conflicts > 0) return null;
+  const full = summarySentence(job.summary, job.kind);
   if (conflicts > 0) {
     return (
       <span className="text-caption font-[650] text-change" title={full}>
-        {conflicts} {conflicts % 10 === 1 && conflicts % 100 !== 11 ? 'чекає' : 'чекають'} рішення
+        {pendingText(conflicts, job.kind)}
       </span>
     );
   }

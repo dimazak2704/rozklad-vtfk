@@ -55,15 +55,18 @@ function renderChips(items: Array<{ lesson: TemplateLessonDto; compact?: boolean
 }
 
 describe('LessonChip: підгрупа на всю пару', () => {
-  it('під назвою — викладач і аудиторія окремими рядками', () => {
+  it('під назвою — викладач і аудиторія (номер без «ауд.») окремими рядками', () => {
     renderChips([{ lesson: lesson('a') }, { lesson: lesson('b', { subgroup: 2, teacher: { id: 't-2', shortName: 'Михальчук О.', displayName: 'Михальчук' }, room: { id: 'r-20', name: '20', type: 'CLASSROOM' } }) }]);
     const [first, second] = screen.getAllByRole('button');
     expect(first).toHaveTextContent('Ін.мова');
     expect(first).toHaveTextContent('Крисак');
-    expect(first).toHaveTextContent('ауд. 110');
+    expect(first).toHaveTextContent('110');
+    expect(first).not.toHaveTextContent('ауд.');
+    // повна назва — у підписі для читача екрана
+    expect(first).toHaveAccessibleName(/ауд\.\s110/);
     expect(second).toHaveTextContent('Михальчук');
-    expect(second).toHaveTextContent('ауд. 20');
-    // кожне — своїм рядком, а не «Крисак · ауд. 110» в один
+    expect(second).toHaveTextContent('20');
+    // кожне — своїм рядком, а не «Крисак · 110» в один
     expect(first).not.toHaveTextContent('·');
   });
 
@@ -91,9 +94,9 @@ describe('LessonChip: вся група', () => {
       },
     ]);
     const chip = screen.getByRole('button');
-    expect(chip).toHaveTextContent(/Шароварська С\.\sП\.ауд\.\s110/);
+    expect(chip).toHaveTextContent(/Шароварська С\.\sП\.110/);
     // аудиторія — окремим шматком праворуч, що не стискається
-    const room = screen.getByText(/^ауд\.\s110$/);
+    const room = screen.getByText(/^110$/);
     expect(room.className).toContain('shrink-0');
     expect(room.className).toContain('ms-auto');
     expect(screen.getByText(/^Шароварська/).className).toContain('truncate');
@@ -114,7 +117,10 @@ describe('LessonChip: картка при наведенні', () => {
     vi.useRealTimers();
   });
 
-  const hover = (el: HTMLElement) => fireEvent.pointerOver(el, { pointerType: 'mouse' });
+  const hover = (el: HTMLElement) => {
+    fireEvent.pointerOver(el, { pointerType: 'mouse' });
+    fireEvent.pointerMove(el, { pointerType: 'mouse' });
+  };
   const leave = (el: HTMLElement) => fireEvent.pointerOut(el, { pointerType: 'mouse' });
 
   it('картка лише для читання: миша проходить крізь неї до сусідньої клітинки', () => {
@@ -180,6 +186,37 @@ describe('LessonChip: картка при наведенні', () => {
       vi.runAllTimers();
     });
     expect(screen.queryByText('Іноземна мова')).not.toBeInTheDocument();
+  });
+
+  it('клік нерухомою мишею після прокрутки: перший рух картку не викликає', () => {
+    renderChips([{ lesson: lesson('a'), narrow: false }]);
+    const chip = screen.getByRole('button');
+    fireEvent.pointerOver(chip, { pointerType: 'mouse' });
+    fireEvent.pointerDown(chip, { pointerType: 'mouse' });
+    fireEvent.pointerUp(chip, { pointerType: 'mouse' });
+    fireEvent.click(chip);
+    fireEvent.pointerMove(chip, { pointerType: 'mouse' });
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.queryByText('Іноземна мова')).not.toBeInTheDocument();
+  });
+
+  it('клік вибирає пару: картка не спливає слідом, доки миша не піде й не повернеться', () => {
+    renderChips([{ lesson: lesson('a'), narrow: false }]);
+    const chip = screen.getByRole('button');
+    hover(chip);
+    fireEvent.click(chip);
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.queryByText('Іноземна мова')).not.toBeInTheDocument();
+    leave(chip);
+    hover(chip);
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(screen.getByText('Іноземна мова')).toBeInTheDocument();
   });
 
   it('фокус з клавіатури картки не відкриває: ті самі відомості — у панелі «Вибрана пара»', () => {

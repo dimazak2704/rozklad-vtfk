@@ -1,5 +1,5 @@
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent, type Ref } from 'react';
+import { useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import { IconButton, Input, Popover, PopoverContent, PopoverTrigger } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { addDays, isIsoDate, isoWeekday, parseIsoDate, todayInKyiv, toIsoDate } from '@/lib/date';
@@ -73,8 +73,17 @@ export function DateInput({ value, onChange, onBlur, min, max, className, ref, .
           <PopoverTrigger asChild>
             <IconButton label="Вибрати в календарі" size="sm" disabled={rest.disabled} icon={<CalendarDays aria-hidden="true" className="size-4" />} />
           </PopoverTrigger>
-          {/* фокус — на вибраному дні, а не на «‹ місяць»: стрілки одразу рухають дату */}
-          <PopoverContent width="auto" align="end" onOpenAutoFocus={(event) => event.preventDefault()}>
+          {/* фокус — на вибраному дні, а не на «‹ місяць»: стрілки одразу рухають дату. Саме тут, а не в ефекті сітки:
+              той спрацьовував раніше, ніж діалог відпускає фокус, і діалог забирав його назад на кнопку */}
+          <PopoverContent
+            width="auto"
+            align="end"
+            className="pointer-coarse:p-2"
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-iso][tabindex="0"]')?.focus();
+            }}
+          >
             <MonthGrid
               value={isIsoDate(value) ? value : null}
               min={min}
@@ -103,11 +112,6 @@ function MonthGrid({ value, min, max, onPick }: { value: string | null; min?: st
   const days = Array.from({ length: 42 }, (_, index) => addDays(start, index));
   const weeks = days[35] && parseIsoDate(days[35]).month === month ? 6 : 5;
   const outOfRange = (iso: string) => Boolean((min && iso < min) || (max && iso > max));
-
-  useEffect(() => {
-    gridRef.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus();
-    // лише при відкритті
-  }, []);
 
   const move = (next: string) => {
     const target = clamp(next, min, max);
@@ -140,7 +144,8 @@ function MonthGrid({ value, min, max, onPick }: { value: string | null; min?: st
   };
 
   return (
-    <div className="flex w-[17.5rem] flex-col gap-2">
+    // на дотику день — 44 px, а на 320 px — сьома частина вікна (~41 px): стовпці рівні й не виїжджають за край
+    <div className="flex w-[17.5rem] flex-col gap-2 pointer-coarse:w-[min(19.25rem,calc(100vw-2.125rem))]">
       <div className="flex items-center justify-between">
         <IconButton label="Попередній місяць" size="sm" icon={<ChevronLeft aria-hidden="true" className="size-4" />} onClick={() => setFocus(shiftMonth(-1))} />
         <p className="text-ui font-semibold text-primary first-letter:uppercase" aria-live="polite">
@@ -148,7 +153,7 @@ function MonthGrid({ value, min, max, onPick }: { value: string | null; min?: st
         </p>
         <IconButton label="Наступний місяць" size="sm" icon={<ChevronRight aria-hidden="true" className="size-4" />} onClick={() => setFocus(shiftMonth(1))} />
       </div>
-      <div ref={gridRef} role="grid" aria-label={`${MONTHS_NOMINATIVE[month - 1]} ${year}`} onKeyDown={onKeyDown} className="grid grid-cols-7 gap-0.5">
+      <div ref={gridRef} role="grid" aria-label={`${MONTHS_NOMINATIVE[month - 1]} ${year}`} onKeyDown={onKeyDown} className="grid grid-cols-7 gap-0.5 pointer-coarse:gap-0">
         <div role="row" className="contents">
           {WEEK.map((day) => (
             <span key={day} role="columnheader" className="py-1 text-center text-meta font-semibold text-muted">
@@ -173,7 +178,7 @@ function MonthGrid({ value, min, max, onPick }: { value: string | null; min?: st
                     aria-current={iso === today ? 'date' : undefined}
                     onClick={() => onPick(iso)}
                     className={cn(
-                      'flex size-9 w-full items-center justify-center rounded-control text-ui figures pointer-coarse:size-11',
+                      'flex h-9 w-full items-center justify-center rounded-control text-ui figures pointer-coarse:h-11',
                       'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus',
                       m === month ? 'text-primary' : 'text-muted',
                       selected ? 'bg-accent font-semibold text-on-accent' : 'hover-fine:bg-hover',

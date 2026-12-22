@@ -11,7 +11,7 @@ const CARD =
 export const HoverCard = RadixHoverCard.Root;
 export const HoverCardTrigger = RadixHoverCard.Trigger;
 
-/** Картка при наведенні (лише миша). Для вмісту, потрібного з клавіатури, — HoverDetails. */
+/** Поверхня картки при наведенні (лише миша). Готові варіанти: HoverPeek, а з клавіатурою — HoverDetails. */
 export function HoverCardContent({
   className,
   sideOffset = 6,
@@ -39,6 +39,82 @@ export function HoverCardContent({
         {...props}
       />
     </RadixHoverCard.Portal>
+  );
+}
+
+export interface HoverPeekProps {
+  /** Елемент зі своєю дією чи рядок документа (приймає ref і обробники миші). */
+  children: ReactElement;
+  content: ReactNode;
+  side?: 'top' | 'right' | 'bottom' | 'left';
+  align?: 'start' | 'center' | 'end';
+  openDelay?: number;
+  closeDelay?: number;
+  /** Картка без посилань: миша проходить крізь неї до сусіднього рядка. */
+  peek?: boolean;
+  contentClassName?: string;
+}
+
+/**
+ * Деталі лише для миші над елементом, чий клік робить своє (рядок списку) або не робить нічого (рядок
+ * документа). З клавіатури ті самі відомості мають бути поруч на сторінці. Намір наведення — як у HoverDetails;
+ * Radix тут лише розміщує картку й закриває її по Escape.
+ */
+export function HoverPeek({
+  children,
+  content,
+  side = 'bottom',
+  align = 'start',
+  openDelay = HOVER_CARD_DELAY_MS,
+  closeDelay = HOVER_CARD_CLOSE_DELAY_MS,
+  peek = false,
+  contentClassName,
+}: HoverPeekProps) {
+  const card = useRef<HTMLDivElement>(null);
+  const intent = useHoverIntent({ openDelay, closeDelay, safeArea: peek ? undefined : () => card.current });
+  // preventDefault: власні таймери Radix не втручаються в намір
+  const own = (handler: (event: PointerEvent) => void) => (event: PointerEvent) => {
+    event.preventDefault();
+    handler(event);
+  };
+  return (
+    <HoverCard
+      open={intent.open}
+      onOpenChange={(open) => {
+        if (!open) intent.close();
+      }}
+    >
+      <HoverCardTrigger
+        asChild
+        onPointerEnter={(event) => event.preventDefault()}
+        onPointerMove={intent.trigger.onPointerMove}
+        onPointerLeave={own(intent.trigger.onPointerLeave)}
+        // клік робить своє (обирає рядок) і вже показує подробиці поруч: картка не наздоганяє його й не накриває
+        // сусідню колонку. Наступна — коли миша піде з рядка й повернеться
+        onPointerDown={(event) => {
+          intent.trigger.onPointerDown(event);
+          intent.close(true);
+        }}
+      >
+        {children}
+      </HoverCardTrigger>
+      <HoverCardContent
+        ref={card}
+        side={side}
+        align={align}
+        peek={peek}
+        instant={intent.instant}
+        className={contentClassName}
+        onPointerEnter={own((event) => {
+          if (event.pointerType === 'mouse') intent.enter();
+        })}
+        onPointerLeave={own((event) => {
+          if (event.pointerType === 'mouse') intent.leave();
+        })}
+      >
+        {content}
+      </HoverCardContent>
+    </HoverCard>
   );
 }
 
@@ -87,14 +163,6 @@ export function HoverDetails({
     if (intent.open) openedByHover.current = intent.byHover;
   }, [intent.open, intent.byHover]);
 
-  const triggerHover = {
-    onPointerEnter: (event: PointerEvent) => {
-      if (event.pointerType === 'mouse') intent.enter({ x: event.clientX, y: event.clientY });
-    },
-    onPointerLeave: (event: PointerEvent) => {
-      if (event.pointerType === 'mouse') intent.leaveTrigger({ x: event.clientX, y: event.clientY });
-    },
-  };
   const cardHover = {
     onPointerEnter: (event: PointerEvent) => {
       if (event.pointerType === 'mouse') intent.enter();
@@ -115,10 +183,11 @@ export function HoverDetails({
     >
       <RadixPopover.Trigger
         asChild
-        {...triggerHover}
+        {...intent.trigger}
         onClick={(event: MouseEvent<HTMLElement>) => {
           if (!pinOnClick) {
-            if (intent.open) intent.close(true);
+            // і ту, що ще тільки мала спливти: інакше вона з'явиться над щойно відкритою формою
+            intent.close(true);
             return;
           }
           // картку вже відкрило наведення (з «розігрітої» сітки — одразу): клік по кнопці означає «відкрий»,
@@ -152,7 +221,13 @@ export function HoverDetails({
             if (openedByHover.current) event.preventDefault();
             openedByHover.current = false;
           }}
-          className={cn(!intent.instant && 'anim-pop', CARD, contentClassName)}
+          className={cn(
+            !intent.instant && 'anim-pop',
+            CARD,
+            // низьке вікно (200 % масштабу): картка не тікає за край, а гортається сама
+            'max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-contain',
+            contentClassName,
+          )}
           {...cardHover}
           onClick={(event: MouseEvent<HTMLElement>) => {
             // перехід за посиланням у картці: картка зникає одразу (не висить над новою сторінкою, поки та
@@ -160,7 +235,7 @@ export function HoverDetails({
             // (Ctrl/Cmd-клік відкриває нову вкладку — тут картка лишається)
             if (event.ctrlKey || event.metaKey || event.shiftKey || !(event.target as Element).closest('a[href]')) return;
             openedByHover.current = true;
-            intent.close(true);
+            intent.navigate();
           }}
         >
           {content}

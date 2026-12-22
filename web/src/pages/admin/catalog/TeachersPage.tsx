@@ -22,6 +22,7 @@ import {
   PageHeader,
   Panel,
   RowActions,
+  RowOpen,
   Tooltip,
   Select,
   Switch,
@@ -85,7 +86,8 @@ export default function TeachersPage() {
         cell: (t) => (
           <span className="flex flex-col">
             <span className="flex flex-wrap items-baseline gap-x-2">
-              <span className="font-[650]">{formatTeacherName(t, 'full')}</span>
+              {/* імʼя — основна дія рядка: Tab доходить до нього, Enter відкриває картку (клік по рядку — теж) */}
+              <RowOpen className="font-[650]">{formatTeacherName(t, 'full')}</RowOpen>
               {t.active ? null : <span className="text-caption font-normal text-muted">неактивний</span>}
               {t.needsReview ? <span className="text-caption font-normal text-change">перевірити дані</span> : null}
             </span>
@@ -217,7 +219,7 @@ export default function TeachersPage() {
             ]}
           />
         )}
-        pagination={data ? { page: data.page, size: data.size, total: data.total, onPageChange: table.setPage, noun: 'викладачів' } : undefined}
+        pagination={data && data.total > 0 ? { page: data.page, size: data.size, total: data.total, onPageChange: table.setPage, noun: 'викладачів' } : undefined}
         empty={
           table.filtered ? (
             <EmptyState

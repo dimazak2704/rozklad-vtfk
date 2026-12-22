@@ -115,6 +115,8 @@ export function usePlanningCatalog() {
   return {
     data,
     isPending: queries.some((query) => query.isPending),
+    /** `paused` — чогось із довідників ще немає, і запит чекає мережі (`waitsForNetwork`). */
+    fetchStatus: queries.some((query) => query.isPending && query.fetchStatus === 'paused') ? 'paused' : 'idle',
     error: queries.find((query) => query.error)?.error ?? null,
     refetch: () => {
       for (const query of queries) if (query.error) void query.refetch();
@@ -368,6 +370,26 @@ export function useCreateVersion() {
   return useMutation({
     mutationFn: (body: CreateVersionRequest) => api.post<TimetableVersionDto>(versionsPath, body),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: qk.admin.timetable.versions() }),
+  });
+}
+
+/** Видалити чернетку. Опубліковану й архівну сервер не видаляє (409): вони — історія розкладу. */
+export function useDeleteVersion() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (versionId: Uuid) => api.delete(versionPath(versionId)),
+    onSuccess: (_result, versionId) => {
+      // зі списку — одразу: сторінка не повертається до видаленої версії, поки їде свіжий список
+      queryClient.setQueriesData<TimetableVersionDto[]>({ queryKey: qk.admin.timetable.versions() }, (list) =>
+        list?.filter((version) => version.id !== versionId),
+      );
+      // задача генератора посилалась на цю чернетку
+      void queryClient.invalidateQueries({ queryKey: qk.admin.generation.all });
+    },
+    // і після відмови: чернетку могли вже опублікувати чи видалити з іншого вікна
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.admin.timetable.versions() });
+    },
   });
 }
 

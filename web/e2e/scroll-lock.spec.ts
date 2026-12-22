@@ -5,7 +5,7 @@ import { loginWithMockRoles } from './support/mock-auth';
 // Місце під смугу вже тримає scrollbar-gutter: stable — base.css знімає цю компенсацію, щоб сторінка не «стрибала».
 test.describe.configure({ timeout: 90_000 });
 // справжні смуги прокрутки (типовий headless Chromium їх ховає), щоб було що компенсувати
-test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--disable-features=OverlayScrollbar,FluentOverlayScrollbar'] } });
 
 test.describe('блокування прокрутки модальним меню чи вікном', () => {
   test.skip(({ isMobile }) => isMobile, 'На телефоні смуга прокрутки накладна: ширини, яку компенсують, немає');
@@ -39,7 +39,7 @@ test.describe('блокування прокрутки модальним мен
 
     await expectNoShift(page, () => rowMenu.click());
     await expectNoShift(page, () => page.getByRole('button', { name: 'Додати навантаження' }).click());
-    await expectNoShift(page, () => page.keyboard.press('Control+k'));
+    await expectNoShift(page, () => page.keyboard.press('ControlOrMeta+k'));
   });
 
   test('меню теми на публічному сайті не зсуває сторінку', async ({ page }) => {
