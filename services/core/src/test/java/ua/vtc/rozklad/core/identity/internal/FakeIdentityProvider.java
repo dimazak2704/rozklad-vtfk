@@ -20,6 +20,9 @@ public class FakeIdentityProvider implements IdentityProvider {
     private final Set<UUID> demo = ConcurrentHashMap.newKeySet();
     private volatile boolean unavailable;
     private volatile boolean failAfterCreate;
+    private volatile boolean failBeforeChange;
+    private volatile boolean failAfterChange;
+    private volatile boolean goDownAfterChange;
     private volatile String passwordRejection;
 
     /** An account that already exists (e.g. a demo account). */
@@ -40,9 +43,28 @@ public class FakeIdentityProvider implements IdentityProvider {
         unavailable = true;
     }
 
+    public void comeBack() {
+        unavailable = false;
+    }
+
     /** The next create stores the account but the answer is lost (a timeout after the write). */
     public void failAfterNextCreate() {
         failAfterCreate = true;
+    }
+
+    /** The next revocation or change of an account does not reach {@code auth}. */
+    public void failNextChange() {
+        failBeforeChange = true;
+    }
+
+    /** The next revocation or change of an account is stored but its answer is lost. */
+    public void failAfterNextChange() {
+        failAfterChange = true;
+    }
+
+    /** The next revocation or change of an account is answered, then {@code auth} is unreachable. */
+    public void goDownAfterNextChange() {
+        goDownAfterChange = true;
     }
 
     /** Every password is refused with this {@code reason} of {@code auth}. */
@@ -187,19 +209,20 @@ public class FakeIdentityProvider implements IdentityProvider {
 
     @Override
     public void setEmail(UUID userId, String email) {
-        ensureUp();
+        receiveChange();
         User user = require(userId);
         findUserByEmail(email).filter(other -> !other.id().equals(userId)).ifPresent(other -> {
             throw new EmailTakenException(email);
         });
         users.put(userId, new User(userId, user.username(), email, user.displayName(), user.password(),
                 user.enabled(), user.disabledReason(), user.roles(), user.googleLinked()));
+        answerChange();
     }
 
     /** All or nothing, as {@code auth}'s PATCH: the rules are checked before anything changes. */
     @Override
     public void updateAccount(UUID userId, AccountChanges changes) {
-        ensureUp();
+        receiveChange();
         User user = require(userId);
         if (changes.roles() != null && !changes.roles().contains("ADMIN")) {
             requireAnotherUsableAdmin(userId);
@@ -217,6 +240,7 @@ public class FakeIdentityProvider implements IdentityProvider {
         users.put(userId, new User(userId, user.username(), changes.email() != null ? changes.email() : user.email(),
                 changes.displayName() != null ? changes.displayName() : user.displayName(), user.password(),
                 user.enabled(), user.disabledReason(), roles, user.googleLinked()));
+        answerChange();
     }
 
     @Override
@@ -238,9 +262,10 @@ public class FakeIdentityProvider implements IdentityProvider {
 
     @Override
     public void revoke(UUID userId) {
-        ensureUp();
+        receiveChange();
         requireAnotherUsableAdmin(userId);
         users.put(userId, require(userId).withEnabled(false, Account.REVOKED));
+        answerChange();
     }
 
     @Override
@@ -286,6 +311,25 @@ public class FakeIdentityProvider implements IdentityProvider {
     private void checkPassword() {
         if (passwordRejection != null) {
             throw new PasswordRejectedException(passwordRejection);
+        }
+    }
+
+    private void receiveChange() {
+        ensureUp();
+        if (failBeforeChange) {
+            failBeforeChange = false;
+            throw new IdentityProviderException("auth is not reached", null);
+        }
+    }
+
+    private void answerChange() {
+        if (goDownAfterChange) {
+            goDownAfterChange = false;
+            unavailable = true;
+        }
+        if (failAfterChange) {
+            failAfterChange = false;
+            throw new IdentityProviderException("auth did not answer", null);
         }
     }
 

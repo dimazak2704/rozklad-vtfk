@@ -2,7 +2,9 @@ package ua.vtc.rozklad.core.substitution;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.assertj.core.groups.Tuple.tuple;
+import static org.awaitility.Awaitility.await;
 
 import jakarta.persistence.EntityManager;
 import java.time.Duration;
@@ -10,6 +12,10 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
@@ -24,6 +30,7 @@ import ua.vtc.rozklad.contracts.AbsenceReasonCategory;
 import ua.vtc.rozklad.contracts.AbsenceSource;
 import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.contracts.ChangeStatus;
+import ua.vtc.rozklad.contracts.ConfirmationDecision;
 import ua.vtc.rozklad.contracts.events.OrderPayload;
 import ua.vtc.rozklad.contracts.events.OrderPublished;
 import ua.vtc.rozklad.contracts.events.RozkladEvents;
@@ -38,11 +45,13 @@ import ua.vtc.rozklad.core.order.internal.draft.OrderDrafts;
 import ua.vtc.rozklad.core.order.internal.publish.OrderPublication;
 import ua.vtc.rozklad.core.order.internal.view.OrderDto;
 import ua.vtc.rozklad.core.shared.domain.ReasonCode;
+import ua.vtc.rozklad.core.shared.error.ConflictDto;
 import ua.vtc.rozklad.core.shared.error.ConflictException;
 import ua.vtc.rozklad.core.shared.error.ConflictKind;
 import ua.vtc.rozklad.core.shared.error.FieldValidationException;
 import ua.vtc.rozklad.core.shared.time.TimeConfig;
 import ua.vtc.rozklad.core.substitution.fixture.EventProbe;
+import ua.vtc.rozklad.core.substitution.fixture.Parallel;
 import ua.vtc.rozklad.core.substitution.fixture.ScheduleFixture;
 import ua.vtc.rozklad.core.substitution.internal.absence.AbsenceDto;
 import ua.vtc.rozklad.core.substitution.internal.absence.AbsenceRequests;
@@ -51,6 +60,7 @@ import ua.vtc.rozklad.core.substitution.internal.absence.AffectedLessons;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeCommands;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeDto;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeQueries;
+import ua.vtc.rozklad.core.substitution.internal.change.ChangeReplies;
 import ua.vtc.rozklad.core.substitution.internal.change.CreateChangeRequest;
 import ua.vtc.rozklad.core.substitution.internal.options.TeacherAvailability;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
@@ -74,6 +84,12 @@ class JoinSubgroupsIT {
 
     @Autowired
     private ChangeQueries queries;
+
+    @Autowired
+    private ChangeReplies replies;
+
+    @Autowired
+    private ChangeRepository changes;
 
     @Autowired
     private AbsenceService absences;
@@ -298,6 +314,116 @@ class JoinSubgroupsIT {
                         .startsWith("Для цього заняття вже є рішення: пари не буде"));
     }
 
+    /** The refusal is the one a second decision about the lesson itself gets, whatever the open decision is. */
+    @Test
+    void joinedLessonIsRefusedExactlyAsAnOriginalLessonWithAnOpenDecision() {
+        for (CreateChangeRequest open : List.of(cover(kharchenkoSecond, nepyivoda), roomChange(kharchenkoSecond),
+                merge(krysakFirst, kharchenkoSecond))) {
+            ChangeDto decided = commands.create(open, "first");
+
+            ConflictException asOriginal = refused(() -> commands.create(cover(kharchenkoSecond, dovhan), "second"));
+            ConflictException asJoined = refused(
+                    () -> commands.create(join(krysakFirst, kharchenkoSecond, tms, dovhan), "second"));
+
+            assertThat(asJoined).as("%s", open.kind()).hasMessage(asOriginal.getMessage())
+                    .hasMessageStartingWith("Для цього заняття вже є рішення: ");
+            assertThat(asJoined.getConflicts()).isEmpty();
+            assertThat(changes.findAll()).filteredOn(Change::isOpen).extracting(Change::getId)
+                    .containsExactly(decided.id());
+            commands.cancel(decided.id(), "first");
+        }
+    }
+
+    @Test
+    void joinedLessonChangedByAPublishedOrderIsAConflict() {
+        commands.create(cover(kharchenkoSecond, nepyivoda), "admin");
+        publication.publish(drafts.draftFor(DATE).id(), "admin");
+
+        assertThat(refused(() -> commands.create(join(krysakFirst, kharchenkoSecond, tms, dovhan), "admin")))
+                .hasMessage("Пару іншої підгрупи вже скасовано або змінено опублікованим розпорядженням.");
+        assertThat(changes.findAll()).noneMatch(Change::isOpen);
+    }
+
+    /** A block names no original lesson: the slot it promised refuses both requests in the same way. */
+    @Test
+    void joinedLessonUnderAnOpenBlockIsRefusedAsAnOriginalLesson() {
+        ChangeDto block = commands.create(new CreateChangeRequest(ChangeKind.BLOCK, DATE, 1, 1, ki32.getId(), 2, null,
+                ndks.getId(), nepyivoda.getId(), room30.getId(), null, ReasonCode.OTHER, null, null), "first");
+
+        ConflictException asOriginal = refused(() -> commands.create(cover(kharchenkoSecond, dovhan), "second"));
+        ConflictException asJoined = refused(
+                () -> commands.create(join(krysakFirst, kharchenkoSecond, tms, dovhan), "second"));
+
+        assertThat(asJoined).hasMessage(asOriginal.getMessage());
+        assertThat(asJoined.getConflicts()).isNotEmpty().allMatch(ConflictDto::isHard);
+        assertThat(changes.findAll()).extracting(Change::getId).containsExactly(block.id());
+    }
+
+    @Test
+    void declinedJoinIsNotAskedAgainOnceAPublishedOrderChangedTheJoinedLesson() {
+        fixture.setting("substitution.approvalMode", "CONFIRM");
+        ChangeDto declined = commands.create(join(krysakFirst, kharchenkoSecond, tms, dovhan), "admin");
+        replies.replyFromBot(declined.id(), dovhan.getId(), ConfirmationDecision.DECLINE, null);
+        fixture.setting("substitution.approvalMode", "AUTO");
+        commands.create(cover(kharchenkoSecond, nepyivoda), "admin");
+        publication.publish(drafts.draftFor(DATE).id(), "admin");
+
+        assertThat(refused(() -> commands.requestConfirmation(declined.id(), "admin")))
+                .hasMessage("Розклад змінився: це рішення вже не можна застосувати.");
+        assertThat(queries.get(declined.id()).status()).isEqualTo(ChangeStatus.DECLINED);
+    }
+
+    /** Two people at once: the join waits for the decision about the partner lesson that is being saved. */
+    @Test
+    void joinWaitsForADecisionBeingMadeAboutTheJoinedLesson() throws Exception {
+        Object joined = whileOpen(() -> commands.create(cover(kharchenkoSecond, nepyivoda), "first"),
+                () -> commands.create(join(krysakFirst, kharchenkoSecond, tms, dovhan), "second"));
+
+        assertAlreadyDecided(joined, "заміна викладача");
+        assertThat(changes.findAll()).singleElement()
+                .satisfies(change -> assertThat(change.getOriginalLessonId()).isEqualTo(kharchenkoSecond.getId()));
+    }
+
+    @Test
+    void decisionAboutTheJoinedLessonWaitsForAJoinBeingMade() throws Exception {
+        Object covered = whileOpen(
+                () -> commands.create(join(krysakFirst, kharchenkoSecond, tms, dovhan), "first"),
+                () -> commands.create(cover(kharchenkoSecond, nepyivoda), "second"));
+
+        assertAlreadyDecided(covered, "заміна дисципліни");
+        assertThat(changes.findAll()).singleElement()
+                .satisfies(change -> assertThat(change.getJoinLessonId()).isEqualTo(kharchenkoSecond.getId()));
+    }
+
+    /** The same two lessons joined from both sides and a cover of one of them: exactly one is saved, no deadlock. */
+    @Test
+    void parallelJoinsFromBothSidesSaveOneDecision() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            List<Object> results = Parallel.run(
+                    () -> commands.create(join(krysakFirst, kharchenkoSecond, tms, dovhan), "first"),
+                    () -> commands.create(join(kharchenkoSecond, krysakFirst, ukrLit, yelisieieva), "second"),
+                    () -> commands.create(cover(kharchenkoSecond, nepyivoda), "third"));
+
+            assertThat(results).as("round %d", round).filteredOn(ChangeDto.class::isInstance).hasSize(1);
+            assertThat(results).filteredOn(result -> !(result instanceof ChangeDto)).hasSize(2)
+                    .allSatisfy(result -> assertAlreadyDecided(result, ""));
+            List<Change> open = changes.findAll().stream().filter(Change::isOpen).toList();
+            assertThat(open).as("round %d", round).hasSize(1);
+            commands.cancel(open.getFirst().getId(), "admin");
+        }
+    }
+
+    @Test
+    void declinedJoinIsNotAskedAgainOnceTheJoinedLessonHasAnotherDecision() {
+        fixture.setting("substitution.approvalMode", "CONFIRM");
+        ChangeDto declined = commands.create(join(krysakFirst, kharchenkoSecond, tms, dovhan), "admin");
+        replies.replyFromBot(declined.id(), dovhan.getId(), ConfirmationDecision.DECLINE, null);
+        commands.create(cover(kharchenkoSecond, nepyivoda), "admin");
+
+        assertAlreadyDecided(refused(() -> commands.requestConfirmation(declined.id(), "admin")), "заміна викладача");
+        assertThat(queries.get(declined.id()).status()).isEqualTo(ChangeStatus.DECLINED);
+    }
+
     @Test
     void openJoinIsTheDecisionAboutTheJoinedLesson() {
         ChangeDto created = commands.create(join(krysakFirst, kharchenkoSecond, tms, dovhan), "admin");
@@ -345,6 +471,60 @@ class JoinSubgroupsIT {
                         krysakFirst.getId(), tms.getId(), dovhan.getId(), null, null, ReasonCode.MUTUAL, null, null,
                         nepyivoda.getId(), null, kharchenkoSecond.getId()),
                 "Пару не можна водночас поділити на підгрупи й об'єднати для всієї групи");
+    }
+
+    /** Runs {@code second} while the transaction of {@code first} is open; returns what it returned or threw. */
+    private Object whileOpen(Callable<?> first, Callable<?> second) throws Exception {
+        CompletableFuture<Object> waiting = new CompletableFuture<>();
+        transaction.executeWithoutResult(status -> {
+            try {
+                first.call();
+            } catch (Exception failure) {
+                throw new IllegalStateException(failure);
+            }
+            Thread.ofPlatform().daemon().start(() -> {
+                try {
+                    waiting.complete(second.call());
+                } catch (Exception failure) {
+                    waiting.completeExceptionally(failure);
+                }
+            });
+            await().atMost(WAIT).until(() -> waiting.isDone() || jdbc.queryForObject(
+                    "SELECT count(*) FROM pg_locks WHERE NOT granted", Long.class) > 0);
+            assertThat(waiting).as("the second request waits for the first one").isNotDone();
+        });
+        try {
+            return waiting.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        } catch (ExecutionException failure) {
+            return failure.getCause();
+        }
+    }
+
+    private static ConflictException refused(Callable<?> request) {
+        return catchThrowableOfType(ConflictException.class, request::call);
+    }
+
+    private static void assertAlreadyDecided(Object result, String decision) {
+        assertThat(result).isInstanceOfSatisfying(ConflictException.class, conflict -> assertThat(conflict)
+                .hasMessageStartingWith("Для цього заняття вже є рішення: " + decision));
+    }
+
+    private static CreateChangeRequest cover(Lesson lesson, Teacher teacher) {
+        return new CreateChangeRequest(ChangeKind.REPLACE_TEACHER, lesson.getDate(), lesson.getPairNumber(), null,
+                lesson.getGroupId(), null, lesson.getId(), null, teacher.getId(), null, null, ReasonCode.ABSENT, null,
+                null);
+    }
+
+    private CreateChangeRequest roomChange(Lesson lesson) {
+        return new CreateChangeRequest(ChangeKind.ROOM_CHANGE, lesson.getDate(), lesson.getPairNumber(), null,
+                lesson.getGroupId(), null, lesson.getId(), null, null, room30.getId(), null, ReasonCode.OTHER, null,
+                null);
+    }
+
+    private static CreateChangeRequest merge(Lesson original, Lesson partner) {
+        return new CreateChangeRequest(ChangeKind.MERGE_SUBGROUPS, original.getDate(), original.getPairNumber(), null,
+                original.getGroupId(), null, original.getId(), null, null, null, partner.getId(), ReasonCode.ABSENT,
+                null, null);
     }
 
     private void assertJoinRefused(CreateChangeRequest request, String message) {

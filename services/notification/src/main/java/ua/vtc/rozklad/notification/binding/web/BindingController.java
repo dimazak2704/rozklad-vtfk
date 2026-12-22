@@ -95,10 +95,17 @@ public class BindingController {
             + "викладач — лише для себе")
     public BindingCodeDto createCode(@Valid @RequestBody BindingCodeRequest request, @AuthenticationPrincipal Jwt jwt) {
         requireBot();
-        Caller caller = new Caller(jwt.getClaimAsString("preferred_username") != null
-                ? jwt.getClaimAsString("preferred_username") : jwt.getSubject(),
-                TokenRoles.of(jwt), jwt.getTokenValue());
+        Caller caller = new Caller(accountId(jwt), TokenRoles.of(jwt), jwt.getTokenValue());
         return BindingCodeDto.of(codeRequests.create(request.type(), request.groupId(), request.teacherId(), caller));
+    }
+
+    /** The token's {@code sub}; {@code null} when it is no account id. */
+    private static UUID accountId(Jwt jwt) {
+        try {
+            return UUID.fromString(jwt.getSubject());
+        } catch (IllegalArgumentException | NullPointerException e) {
+            return null;
+        }
     }
 
     private void requireBot() {

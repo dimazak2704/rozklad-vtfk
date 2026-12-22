@@ -36,10 +36,40 @@ class SearchMatcherTest {
         assertThat(score("кре", "Кравчук")).isZero();
     }
 
+    /** One missing letter is one typo, whether the name is typed to its end or not. */
+    @Test
+    void aDroppedLetterIsOneTypo() {
+        assertThat(score("стхова", "Стахова О.А.")).isEqualTo(40);
+        assertThat(score("стахва", "Стахова О.А.")).isEqualTo(40);
+        assertThat(score("крнцін", "Кренцін М.Д.")).isEqualTo(40);
+        assertThat(score("крнц", "Кренцін М.Д.")).isEqualTo(40);
+        assertThat(score("стхва", "Стахова О.А.")).as("two typos in a short query").isZero();
+        assertThat(score("стол", "Стахова О.А.")).isZero();
+        assertThat(score("кравч", "Кренцін М.Д.")).isZero();
+    }
+
     @Test
     void englishKeyboardLayoutIsUnderstood() {
         assertThat(SearchMatcher.queryVariants("rhtyw")).contains("кренц");
         assertThat(score("rhtyw", "Кренцін М.Д.")).isEqualTo(90);
+    }
+
+    /** «4кі2» with the English layout is «4rs2»; read phonetically it is one letter away from 4РТ2. */
+    @Test
+    void aGroupCodeInTheEnglishLayoutFindsThatGroupFirst() {
+        assertThat(score("4rs2", "4КІ2")).isEqualTo(100);
+        assertThat(score("4rs2", "4РТ2")).isEqualTo(40);
+        assertThat(score("1rs", "1КІ1")).isEqualTo(90);
+        assertThat(score("4ki2", "4КІ2")).isEqualTo(100);
+    }
+
+    @Test
+    void aGroupCodeWithoutOneLetterNeedsTheSameCourseAndNumber() {
+        assertThat(score("4к2", "4КІ2")).isEqualTo(40);
+        assertThat(score("4і2", "4КІ2")).isEqualTo(40);
+        assertThat(score("4к2", "4КІ1")).isZero();
+        assertThat(score("4к2", "3КІ2")).isZero();
+        assertThat(score("4у2", "4КІ2")).isZero();
     }
 
     @Test

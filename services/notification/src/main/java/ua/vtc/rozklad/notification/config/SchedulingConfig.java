@@ -6,7 +6,9 @@ import org.springframework.boot.task.SimpleAsyncTaskSchedulerCustomizer;
 import org.springframework.boot.task.ThreadPoolTaskSchedulerCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.SchedulingConfigurer;
 
 /**
  * Enables {@code @Scheduled} jobs (morning digest, confirmation deadlines, housekeeping); switch
@@ -27,6 +29,17 @@ public class SchedulingConfig {
                 scheduler.setClock(clock);
             }
         };
+    }
+
+    /**
+     * Jobs go straight to the scheduler. By default they go through Spring's {@code TaskSchedulerRouter}, which has
+     * no clock of its own and answers with the system one: on a stand that shows last month a job with an initial
+     * delay of a minute (the confirmation deadlines) would start in five weeks. Here one clock counts the delay and
+     * waits for it.
+     */
+    @Bean
+    SchedulingConfigurer jobsFollowTheSchedulersClock(TaskScheduler scheduler) {
+        return registrar -> registrar.setTaskScheduler(scheduler);
     }
 
     /** Platform threads ({@code spring.threads.virtual.enabled=false}). */

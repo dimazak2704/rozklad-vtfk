@@ -77,6 +77,10 @@ public class EmailMessage extends IdentifiableEntity {
     @Column(name = "last_error", length = MAX_ERROR_LENGTH)
     private String lastError;
 
+    /** FAILED although the letter was needed: the person does not know what it says. */
+    @Column(name = "undelivered", nullable = false)
+    private boolean undelivered;
+
     @Column(name = "smtp_message_id", length = 250)
     private String smtpMessageId;
 
@@ -136,7 +140,7 @@ public class EmailMessage extends IdentifiableEntity {
         this.updatedAt = now;
     }
 
-    /** @param countsAsAttempt false while the letter only waits for a fix of the SMTP configuration */
+    /** @param countsAsAttempt false while the letter only waits for the server or for a fix of its configuration */
     void markRetry(String error, boolean countsAsAttempt, Instant nextAttempt, Instant now) {
         this.status = EmailMessageStatus.RETRYING;
         if (countsAsAttempt) {
@@ -148,8 +152,18 @@ public class EmailMessage extends IdentifiableEntity {
         this.updatedAt = now;
     }
 
-    void markFailed(String error, boolean countsAsAttempt, Instant now) {
+    /** The change moved on before the letter left: not a failure, nobody misses anything. */
+    void markNotNeeded(String reason, Instant now) {
+        this.status = EmailMessageStatus.NOT_NEEDED;
+        this.lastError = truncate(reason);
+        this.lockedUntil = null;
+        this.updatedAt = now;
+    }
+
+    /** @param undelivered the letter was needed and could not be delivered (not: it came too late for the lesson) */
+    void markFailed(String error, boolean countsAsAttempt, boolean undelivered, Instant now) {
         this.status = EmailMessageStatus.FAILED;
+        this.undelivered = undelivered;
         if (countsAsAttempt) {
             this.attempts++;
         }
@@ -160,7 +174,8 @@ public class EmailMessage extends IdentifiableEntity {
 
     void markSuperseded(Instant now) {
         this.status = EmailMessageStatus.SUPERSEDED;
-        this.lastError = "Замінено новішим листом про ту саму заміну.";
+        this.lastError = kind == EmailKind.ORDER_TEACHER
+                ? "Замінено новішим листом про те саме розпорядження." : "Замінено новішим листом про ту саму заміну.";
         this.lockedUntil = null;
         this.updatedAt = now;
     }
@@ -250,6 +265,10 @@ public class EmailMessage extends IdentifiableEntity {
 
     public String getLastError() {
         return lastError;
+    }
+
+    public boolean isUndelivered() {
+        return undelivered;
     }
 
     public String getSmtpMessageId() {

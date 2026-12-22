@@ -29,7 +29,8 @@ import ua.vtc.rozklad.core.substitution.internal.support.SubstitutionCalendar;
 /**
  * Integration events (transactional outbox) and SSE pushes of the change workflow. Events carry
  * no absence reasons or comments (DOMAIN §7); SSE goes to dispatchers and to the assigned teacher
- * after the transaction commits. The request and notice events name one teacher ({@code newTeacherId}): a
+ * after the transaction commits. An event about a change over several pairs carries the last one too
+ * ({@code pairTo}). The request and notice events name one teacher ({@code newTeacherId}): a
  * split into subgroups never sends them (it is confirmed at once, {@link ChangeWorkflow#open}); its two teachers
  * get the SSE update here and the published order ({@code affectedTeachers}).
  */
@@ -67,7 +68,7 @@ public class ChangeNotifications {
                 seen.teacherId(), change.getDate(), change.getPairFrom(), seen.startsAt(), seen.endsAt(),
                 seen.groupCode(), seen.subgroup(), seen.disciplineName(), seen.originalTeacherName(), seen.roomName(),
                 change.getConfirmDeadline(), mode, change.getKind(), seen.originalDisciplineName(),
-                seen.reasonCode()));
+                seen.reasonCode()).upToPair(change.getPairTo()));
     }
 
     /**
@@ -79,7 +80,7 @@ public class ChangeNotifications {
         events.publishEvent(new SubstitutionDetailsChanged(EventEnvelope.create(clock), change.getId(),
                 seen.teacherId(), change.getDate(), change.getPairFrom(), seen.startsAt(), seen.endsAt(),
                 seen.groupCode(), seen.subgroup(), seen.disciplineName(), seen.originalTeacherName(), seen.roomName(),
-                change.getKind(), seen.originalDisciplineName(), seen.reasonCode()));
+                change.getKind(), seen.originalDisciplineName(), seen.reasonCode()).upToPair(change.getPairTo()));
     }
 
     /** What the assigned teacher reads about the change in Telegram. */
@@ -116,7 +117,7 @@ public class ChangeNotifications {
     public void teacherReplied(Change change) {
         events.publishEvent(new SubstitutionTeacherReplied(EventEnvelope.create(clock), change.getId(),
                 change.getNewTeacherId(), change.getTeacherAnswer(), change.getStatus(), change.getDate(),
-                change.getPairFrom(), catalog.group(change.getGroupId()).getCode()));
+                change.getPairFrom(), catalog.group(change.getGroupId()).getCode()).upToPair(change.getPairTo()));
     }
 
     /** {@code substitution.status-changed} (the assigned teacher may be {@code null}). */

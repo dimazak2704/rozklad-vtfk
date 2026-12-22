@@ -20,6 +20,11 @@ public interface BindingCodeRepository extends JpaRepository<BindingCode, UUID> 
 
     Optional<BindingCode> findByCodeHash(String codeHash);
 
+    /** Codes for the teacher's private chat that nobody used yet. */
+    @Modifying
+    @Query("delete from BindingCode c where c.teacherId = :teacherId and c.usedAt is null")
+    int deleteUnusedOfTeacher(UUID teacherId);
+
     @Modifying
     @Query("delete from BindingCode c where c.expiresAt < :before")
     int deleteExpiredBefore(Instant before);

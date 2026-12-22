@@ -119,9 +119,9 @@ public class HistoricOrderImport {
         orders.lockDate(order.getSemesterId(), order.getDate());
         List<OrderDocument> amendments = orders.findAllByParentIdOrderByNumberAsc(order.getId());
         if (!amendments.isEmpty()) {
-            throw new ConflictException("До розпорядження №%d є доповнення %s: спершу видаліть їх.".formatted(
+            throw new ConflictException("До розпорядження №%d є доповнення %s: спершу видаліть %s.".formatted(
                     order.getNumber(), amendments.stream().map(amendment -> "№" + amendment.getNumber())
-                            .collect(Collectors.joining(", "))));
+                            .collect(Collectors.joining(", ")), amendments.size() == 1 ? "його" : "їх"));
         }
         orders.delete(order);
         orders.flush();

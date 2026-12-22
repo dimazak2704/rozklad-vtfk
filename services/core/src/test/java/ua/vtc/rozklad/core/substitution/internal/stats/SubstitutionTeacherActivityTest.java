@@ -61,6 +61,12 @@ class SubstitutionTeacherActivityTest {
             Collection<?> ids = call.getArgument(0);
             return lessons.stream().filter(lesson -> ids.contains(lesson.getId())).toList();
         });
+        given(lessonRepository.findAllByIdInOrChangeIdIn(any(), any())).willAnswer(call -> {
+            Collection<?> ids = call.getArgument(0);
+            Collection<?> creators = call.getArgument(1);
+            return lessons.stream()
+                    .filter(lesson -> ids.contains(lesson.getId()) || creators.contains(lesson.getChangeId())).toList();
+        });
     }
 
     @Test
@@ -139,6 +145,85 @@ class SubstitutionTeacherActivityTest {
                 .willReturn(List.of(pe, ukrainian));
 
         assertThat(stats().get(zorina)).isEqualTo(new TeacherActivity(zorina, 0, 0, 1));
+    }
+
+    /**
+     * A block of a later correction takes over the pair of an earlier substitution: the substitute did not lead it,
+     * and the pair he loses is not his own. The room change in between is looked through.
+     */
+    @Test
+    void blockOverASubstitutesPairUndoesTheSubstitutionWithoutAMissForHer() {
+        Change replacement = applied(ChangeKind.REPLACE_TEACHER, template, STETS, NEPYIVODA, ROOM);
+        Lesson substituted = lesson(LessonOrigin.CHANGE, NEPYIVODA, replacement.getId());
+        Change roomChange = applied(ChangeKind.ROOM_CHANGE, substituted, NEPYIVODA, null, OTHER_ROOM);
+        Lesson moved = lesson(LessonOrigin.CHANGE, NEPYIVODA, roomChange.getId());
+        blockTaking(moved);
+
+        Map<UUID, TeacherActivity> stats = stats();
+
+        assertThat(of(stats, NEPYIVODA)).isEqualTo(new TeacherActivity(NEPYIVODA, 0, 0, 0));
+        assertThat(stats.get(STETS)).as("Стець missed his pair once").isEqualTo(new TeacherActivity(STETS, 0, 0, 1));
+        assertThat(stats).doesNotContainKey(HANZA);
+    }
+
+    /** A new room leaves the pair his own: the block of a later correction takes it from him, as a timetable pair. */
+    @Test
+    void blockOverAnOwnPairInAnotherRoomIsAMiss() {
+        Change roomChange = applied(ChangeKind.ROOM_CHANGE, template, STETS, null, OTHER_ROOM);
+        Lesson moved = lesson(LessonOrigin.CHANGE, STETS, roomChange.getId());
+        assertThat(stats()).isEmpty();
+
+        blockTaking(moved);
+
+        assertThat(stats()).containsExactlyEntriesOf(Map.of(STETS, new TeacherActivity(STETS, 0, 0, 1)));
+    }
+
+    /** Непийвода's own later pair was moved into the slot: when a block takes it there, she misses it. */
+    @Test
+    void blockOverAnOwnPairThatWasMovedIsAMiss() {
+        Change swap = applied(ChangeKind.SWAP, template, STETS, NEPYIVODA, ROOM);
+        blockTaking(lesson(LessonOrigin.CHANGE, NEPYIVODA, swap.getId()));
+
+        assertThat(stats()).containsOnly(Map.entry(STETS, new TeacherActivity(STETS, 0, 0, 1)),
+                Map.entry(NEPYIVODA, new TeacherActivity(NEPYIVODA, 0, 0, 1)));
+    }
+
+    /** A substitute's pair that was moved is still not his own: the block undoes the substitution, he misses nothing. */
+    @Test
+    void blockOverASubstitutesPairThatWasMovedUndoesTheSubstitution() {
+        Change cover = applied(ChangeKind.REPLACE_TEACHER, template, STETS, NEPYIVODA, ROOM);
+        Lesson covered = lesson(LessonOrigin.CHANGE, NEPYIVODA, cover.getId());
+        Lesson earlier = lesson(LessonOrigin.TEMPLATE, HANZA, null);
+        Change swap = applied(ChangeKind.SWAP, earlier, HANZA, NEPYIVODA, ROOM);
+        swap.setSwapLessonId(covered.getId());
+        blockTaking(lesson(LessonOrigin.CHANGE, NEPYIVODA, swap.getId()));
+
+        assertThat(stats()).containsOnly(Map.entry(STETS, new TeacherActivity(STETS, 0, 0, 1)),
+                Map.entry(HANZA, new TeacherActivity(HANZA, 0, 0, 1)));
+    }
+
+    /** An extra pair is not one of the teacher's own: a block over it, also in another room, takes nothing from him. */
+    @Test
+    void blockOverAnExtraPairIsNotAMiss() {
+        Change extra = new Change(ChangeKind.ADDITIONAL, DAY, 3, 3, GROUP, 0, "admin");
+        extra.setReplacement(PROGRAMMING, STETS, ROOM);
+        extra.setStatus(ChangeStatus.APPLIED);
+        changes.add(extra);
+        Lesson added = lesson(LessonOrigin.ADDITIONAL, STETS, extra.getId());
+        Change roomChange = applied(ChangeKind.ROOM_CHANGE, added, STETS, null, OTHER_ROOM);
+        blockTaking(lesson(LessonOrigin.CHANGE, STETS, roomChange.getId()));
+
+        assertThat(stats()).isEmpty();
+    }
+
+    /** A published block of pairs 1-4, led by Ганза, that cancelled the lesson. */
+    private void blockTaking(Lesson lesson) {
+        Change block = new Change(ChangeKind.BLOCK, DAY, 1, 4, GROUP, 0, "admin");
+        block.setReplacement(PROGRAMMING, HANZA, ROOM);
+        block.setReason(ReasonCode.OTHER, "ЗУ");
+        block.setStatus(ChangeStatus.APPLIED);
+        changes.add(block);
+        given(replacedLessons.of(anyCollection())).willReturn(Map.of(block.getId(), List.of(lesson.getId())));
     }
 
     private Map<UUID, TeacherActivity> stats() {

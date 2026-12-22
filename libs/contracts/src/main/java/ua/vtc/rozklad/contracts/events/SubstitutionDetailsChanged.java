@@ -16,7 +16,8 @@ import ua.vtc.rozklad.contracts.ChangeKind;
  *
  * <p>The details are the current ones, with the meaning of the same fields of
  * {@link SubstitutionConfirmationRequested}. Nullable: startsAt/endsAt (no bell profile), groupCode,
- * disciplineName, originalTeacherName, roomName (no room), kind, originalDisciplineName, reasonCode.
+ * disciplineName, originalTeacherName, roomName (no room), kind, originalDisciplineName, reasonCode and the additive
+ * {@code pairTo} (22.12.2026: the last pair of a change over several pairs, {@code null} = one pair).
  *
  * <p>A separate routing key on purpose: a consumer that does not know it never receives it (the queue is not
  * bound to it), or dead-letters it as unknown. Re-using {@code confirmation-requested} would make an older
@@ -39,7 +40,8 @@ public record SubstitutionDetailsChanged(
         String roomName,
         ChangeKind kind,
         String originalDisciplineName,
-        String reasonCode) implements RozkladEvent {
+        String reasonCode,
+        Integer pairTo) implements RozkladEvent {
 
     public SubstitutionDetailsChanged {
         Objects.requireNonNull(eventId, "eventId");
@@ -55,6 +57,18 @@ public record SubstitutionDetailsChanged(
                                       ChangeKind kind, String originalDisciplineName, String reasonCode) {
         this(envelope.eventId(), envelope.occurredAt(), envelope.version(), changeId, teacherId, date, pair, startsAt,
                 endsAt, groupCode, subgroup, disciplineName, originalTeacherName, roomName, kind,
-                originalDisciplineName, reasonCode);
+                originalDisciplineName, reasonCode, null);
+    }
+
+    /** The same details for the pairs {@code pair..lastPair}. */
+    public SubstitutionDetailsChanged upToPair(int lastPair) {
+        return new SubstitutionDetailsChanged(eventId, occurredAt, version, changeId, teacherId, date, pair, startsAt,
+                endsAt, groupCode, subgroup, disciplineName, originalTeacherName, roomName, kind,
+                originalDisciplineName, reasonCode, lastPair);
+    }
+
+    /** The last pair of the change; the same as {@code pair} when it covers one. */
+    public int lastPair() {
+        return pairTo == null ? pair : pairTo;
     }
 }

@@ -1,17 +1,25 @@
 package ua.vtc.rozklad.notification.telegram;
 
 import java.io.ByteArrayInputStream;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.util.List;
+import java.util.Locale;
+import javax.net.ssl.SSLHandshakeException;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.AnswerInlineQuery;
 import org.telegram.telegrambots.meta.api.methods.GetMe;
 import org.telegram.telegrambots.meta.api.methods.ParseMode;
+import org.telegram.telegrambots.meta.api.methods.commands.DeleteMyCommands;
 import org.telegram.telegrambots.meta.api.methods.commands.SetMyCommands;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.send.SendPhoto;
 import org.telegram.telegrambots.meta.api.methods.updates.DeleteWebhook;
 import org.telegram.telegrambots.meta.api.methods.updates.SetWebhook;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageReplyMarkup;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.InputFile;
 import org.telegram.telegrambots.meta.api.objects.LinkPreviewOptions;
@@ -22,6 +30,7 @@ import org.telegram.telegrambots.meta.api.objects.commands.BotCommand;
 import org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScope;
 import org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScopeAllGroupChats;
 import org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScopeAllPrivateChats;
+import org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScopeChat;
 import org.telegram.telegrambots.meta.api.objects.inlinequery.inputmessagecontent.InputTextMessageContent;
 import org.telegram.telegrambots.meta.api.objects.inlinequery.result.InlineQueryResult;
 import org.telegram.telegrambots.meta.api.objects.inlinequery.result.InlineQueryResultArticle;
@@ -106,6 +115,15 @@ public class OkHttpTelegramApi implements TelegramApi {
     }
 
     @Override
+    public void removeButtons(long chatId, long messageId) {
+        EditMessageReplyMarkup method = EditMessageReplyMarkup.builder()
+                .chatId(Long.toString(chatId))
+                .messageId(Math.toIntExact(messageId))
+                .build();
+        call(() -> client.execute(method));
+    }
+
+    @Override
     public void answerCallback(String callbackQueryId, String text, boolean alert) {
         AnswerCallbackQuery.AnswerCallbackQueryBuilder<?, ?> builder = AnswerCallbackQuery.builder()
                 .callbackQueryId(callbackQueryId)
@@ -147,9 +165,24 @@ public class OkHttpTelegramApi implements TelegramApi {
             case PRIVATE_CHATS -> BotCommandScopeAllPrivateChats.builder().build();
             case GROUP_CHATS -> BotCommandScopeAllGroupChats.builder().build();
         };
+        setCommands(telegramScope, commands);
+    }
+
+    @Override
+    public void setChatCommands(long chatId, List<BotCommandSpec> commands) {
+        BotCommandScope chat = BotCommandScopeChat.builder().chatId(Long.toString(chatId)).build();
+        if (commands.isEmpty()) {
+            DeleteMyCommands method = DeleteMyCommands.builder().scope(chat).build();
+            call(() -> client.execute(method));
+        } else {
+            setCommands(chat, commands);
+        }
+    }
+
+    private void setCommands(BotCommandScope scope, List<BotCommandSpec> commands) {
         SetMyCommands method = SetMyCommands.builder()
                 .commands(commands.stream().map(c -> new BotCommand(c.command(), c.description())).toList())
-                .scope(telegramScope)
+                .scope(scope)
                 .build();
         call(() -> client.execute(method));
     }
@@ -225,8 +258,23 @@ public class OkHttpTelegramApi implements TelegramApi {
             throw new TelegramApiFailure(400, "Invalid request: " + redact(e.getMessage()), null, null, null);
         } catch (TelegramApiException e) {
             Throwable root = e.getCause() != null ? e.getCause() : e;
-            throw TelegramApiFailure.network(root.getClass().getSimpleName() + ": " + redact(root.getMessage()), null);
+            String description = root.getClass().getSimpleName() + ": " + redact(root.getMessage());
+            throw notSent(e) ? TelegramApiFailure.network(description, null)
+                    : TelegramApiFailure.unanswered(description, null);
         }
+    }
+
+    /** No connection, so surely no request; any other failure leaves open whether Telegram got it. */
+    static boolean notSent(TelegramApiException failure) {
+        for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConnectException || cause instanceof NoRouteToHostException
+                    || cause instanceof UnknownHostException || cause instanceof SSLHandshakeException
+                    || cause instanceof SocketTimeoutException && cause.getMessage() != null
+                    && cause.getMessage().toLowerCase(Locale.ROOT).contains("connect timed out")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** OkHttp messages may contain the request URL, and the URL contains the token. */

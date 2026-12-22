@@ -172,7 +172,9 @@ public class ImportJobService {
             if (change.reset()) {
                 merged.remove(change.decision().key());
             } else {
-                merged.put(change.decision().key(), change.decision());
+                MappingDecision decision = change.decision();
+                boolean unkept = decision.addAlias() && !handler.remembersSpelling(decision.type(), decision.raw());
+                merged.put(decision.key(), unkept ? decision.withoutAlias() : decision);
             }
         }
         List<MappingDecision> decisions = List.copyOf(merged.values());
@@ -313,7 +315,7 @@ public class ImportJobService {
     private static void requireNotHeldByCore(ImportJob job) {
         if (job.coreHoldsData()) {
             throw ProblemException.conflict("Сервер розкладу вже прийняв дані цього імпорту, тож змінити їх тут не можна. "
-                    + "Натисніть «Застосувати», щоб завершити імпорт; виправлення робіть на сервері розкладу.");
+                    + "Застосуйте імпорт ще раз, щоб завершити його; виправлення робіть на сервері розкладу.");
         }
     }
 

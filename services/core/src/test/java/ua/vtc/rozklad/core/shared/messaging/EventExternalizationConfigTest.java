@@ -51,7 +51,7 @@ class EventExternalizationConfigTest {
 
     @Test
     void everyOutboundTypeIsAContractEventProducedByCore() {
-        assertThat(EventExternalizationConfig.OUTBOUND).hasSize(11)
+        assertThat(EventExternalizationConfig.OUTBOUND).hasSize(12)
                 .allSatisfy(type -> assertThat(RozkladEvents.routingKey(type)).isNotBlank());
     }
 }

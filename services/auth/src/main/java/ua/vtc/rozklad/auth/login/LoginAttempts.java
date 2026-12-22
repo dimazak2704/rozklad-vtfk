@@ -31,6 +31,8 @@ public class LoginAttempts {
      * password change and the Google re-authentication of a first password ({@code PASSWORD_SET}). The network throttle counts sign-ins only: a change names one account (the token's).
      */
     private static final String PASSWORD_CHECKS = "('PASSWORD', 'PASSWORD_CHANGE', 'PASSWORD_SET')";
+    /** The checks of {@link #PASSWORD_CHECKS} that a signed-in person makes for their own account. */
+    private static final String OWN_PASSWORD_CHECKS = "('PASSWORD_CHANGE', 'PASSWORD_SET')";
 
     /** At most one refusal row per identifier, network and outcome in this time ({@link #recordRefusal}). */
     static final Duration REFUSAL_JOURNAL_INTERVAL = Duration.ofMinutes(1);
@@ -110,10 +112,43 @@ public class LoginAttempts {
                                   AND occurred_at > :since)
             """;
 
-    /** {@link #stats(Key, Instant, AuthServerProperties.Lockout)} of an attempt not tied to a known account. */
-    public LockoutPolicy.Stats stats(byte[] identifierHash, String prefix, byte[] deviceHash, Instant now,
+    /**
+     * The account's own password checks only ({@code PASSWORD_CHANGE}, {@code PASSWORD_SET}), from all networks: the
+     * token names the account, so another network is no new budget, and failures of the sign-in page, which anybody
+     * can make, are not in it. {@code identifierFailures} are the same checks within the slowdown window.
+     */
+    public LockoutPolicy.Stats ownPasswordStats(UUID accountId, byte[] identifierHash, Instant now,
             AuthServerProperties.Lockout lockout) {
-        return stats(new Key(identifierHash, null, prefix, deviceHash, null, false), now, lockout);
+        StatsQuery query = ownPasswordStatsQuery(accountId, identifierHash, now, lockout);
+        return jdbc.sql(query.sql()).params(query.params()).query((rs, row) -> {
+                    Timestamp last = rs.getTimestamp("last_failure");
+                    return new LockoutPolicy.Stats(rs.getInt("key_failures"), last == null ? null : last.toInstant(),
+                            rs.getInt("identifier_failures"), 0, false);
+                })
+                .single();
+    }
+
+    /**
+     * Failures are found by the account and the last success by its identifier too: those are the partial indexes of
+     * V1_105 ({@code device_hash IS NULL}, as all these checks are recorded, is a condition of the first one).
+     */
+    StatsQuery ownPasswordStatsQuery(UUID accountId, byte[] identifierHash, Instant now,
+            AuthServerProperties.Lockout lockout) {
+        String sql = """
+                WITH last_success AS (
+                    SELECT coalesce(max(occurred_at), '-infinity'::timestamptz) AS at FROM login_attempt
+                     WHERE identifier_hash = :hash AND account_id = :account AND method IN %2$s AND outcome = 'SUCCESS'
+                       AND occurred_at > :keySince)
+                SELECT count(*) FILTER (WHERE occurred_at > greatest(:keySince, last_success.at)) AS key_failures,
+                       max(occurred_at) FILTER (WHERE occurred_at > greatest(:keySince, last_success.at)) AS last_failure,
+                       count(*) FILTER (WHERE occurred_at > :globalSince) AS identifier_failures
+                  FROM login_attempt, last_success
+                 WHERE account_id = :account AND method IN %2$s AND outcome IN %1$s AND device_hash IS NULL
+                   AND occurred_at > least(:keySince::timestamptz, :globalSince::timestamptz)
+                """.formatted(FAILURES, OWN_PASSWORD_CHECKS);
+        return new StatsQuery(sql, Map.of("account", accountId, "hash", identifierHash,
+                "keySince", Timestamp.from(now.minus(lockout.window())),
+                "globalSince", Timestamp.from(now.minus(lockout.slowdownWindow()))));
     }
 
     /**

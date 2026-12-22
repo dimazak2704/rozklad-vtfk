@@ -304,14 +304,17 @@ public class ImportJob implements Persistable<UUID> {
         updatedAt = now;
     }
 
-    /** Interrupted by a restart: parsing restarts are unsafe (cost, crash loops), applying may be retried. */
+    /**
+     * Interrupted by a restart or lost by its worker: parsing restarts are unsafe (cost, crash loops), applying may
+     * be retried.
+     */
     public void interrupted(Instant now) {
         if (status == ImportJobStatus.PARSING) {
             status = ImportJobStatus.FAILED;
-            error = "Обробку перервано перезапуском сервісу. Завантажте файл ще раз.";
+            error = "Обробку перервано через збій або перезапуск сервісу. Завантажте файл ще раз.";
         } else if (status == ImportJobStatus.APPLYING) {
             status = ImportJobStatus.FAILED;
-            error = "Застосування перервано перезапуском сервісу. Натисніть «Застосувати» ще раз — "
+            error = "Застосування перервано через збій або перезапуск сервісу. Застосуйте імпорт ще раз — "
                     + "вже виконані кроки не повторюються.";
         }
         updatedAt = now;

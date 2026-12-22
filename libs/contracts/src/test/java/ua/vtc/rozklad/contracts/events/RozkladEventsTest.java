@@ -86,6 +86,13 @@ class RozkladEventsTest {
     }
 
     @Test
+    void aRevokedAccessGoesToNotification() {
+        assertThat(RozkladEvents.routingKey(TeacherAccessRevoked.class)).isEqualTo("teacher.access-revoked");
+        assertThat(RozkladEvents.Queues.bindings(RozkladEvents.Queues.NOTIFICATION_EVENTS))
+                .contains(RozkladEvents.TEACHER_ACCESS_REVOKED);
+    }
+
+    @Test
     void unknownRoutingKeyIsRejected() {
         assertThatThrownBy(() -> RozkladEvents.eventType("order.deleted"))
                 .isInstanceOf(IllegalArgumentException.class);

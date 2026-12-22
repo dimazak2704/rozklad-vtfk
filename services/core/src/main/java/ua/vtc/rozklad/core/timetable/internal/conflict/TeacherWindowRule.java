@@ -38,7 +38,7 @@ final class TeacherWindowRule implements ConflictRule {
                         facts.teacherName(key.ownerId()), gap.first() - 1, gap.last() + 1, ConflictText.day(day),
                         ConflictText.weeks(day, weeks));
                 sink.add(ConflictText.conflict(ConflictKind.WINDOW, Severity.SOFT, message, ConflictText.ids(around),
-                        day, gap.first()));
+                        day, gap.first(), ConflictText.teacherOwner(key.ownerId(), facts)));
             });
         });
     }

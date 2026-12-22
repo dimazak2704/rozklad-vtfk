@@ -36,7 +36,7 @@ class DashboardControllerTest {
         LocalDate date = LocalDate.of(2026, 10, 19);
         given(dashboard.of(date)).willReturn(new DashboardDto(date, Parity.DENOMINATOR, 2, 3, 2, 1, 4, 1, null, null,
                 null, List.of(new DashboardDto.Alert("UNCOVERED_LESSONS", DashboardDto.Severity.WARN,
-                "3 пари без рішення через відсутність викладачів", "/admin/changes?date=2026-10-19"))));
+                "3 пари без викладача через відсутність", "/admin/changes?date=2026-10-19"))));
 
         mockMvc.perform(get("/api/admin/dashboard").param("date", "2026-10-19").with(TestJwts.admin()))
                 .andExpect(status().isOk())

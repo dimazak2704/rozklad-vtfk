@@ -55,6 +55,10 @@ class JobNormalizer {
             if (row.needsDecision() && !handler.entitiesBlockApply()) {
                 row = new ReportRow(Severity.INFO, row.type(), row.raw(), null, row.suggestions(), row.location(),
                         "У каталозі є схожі записи (для інформації: розпорядження імпортується як текст).");
+            } else if (row.needsDecision() && handler.cannotCreate(resolution.entity()).isPresent()) {
+                row = new ReportRow(row.severity(), row.type(), row.raw(), null, row.suggestions(), row.location(),
+                        "У каталозі є схожі записи — оберіть відповідник. "
+                                + handler.cannotCreate(resolution.entity()).get());
             } else if (resolution.createsNew() && handler.cannotCreate(resolution.entity()).isPresent()) {
                 row = handler.entitiesBlockApply()
                         ? new ReportRow(Severity.ERROR, row.type(), row.raw(), null, row.suggestions(), row.location(),
@@ -72,7 +76,7 @@ class JobNormalizer {
                         "Назва довша за " + LoadApplier.SHORT_NAME_LENGTH + " символи: зіставте з наявною дисципліною або "
                                 + "задайте коротку назву (createNew.shortName).");
             }
-            rows.add(row);
+            rows.add(handler.cannotCreate(resolution.entity()).isPresent() ? row.notCreatable() : row);
         }
         JsonNode kept = draft;
         if (draft != null) {

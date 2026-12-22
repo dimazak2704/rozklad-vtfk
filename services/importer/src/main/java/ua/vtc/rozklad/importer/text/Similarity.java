@@ -11,6 +11,8 @@ import org.apache.commons.text.similarity.JaroWinklerSimilarity;
 public final class Similarity {
 
     public static final double SURNAME_THRESHOLD = 0.92;
+    /** A hint is never shown as a full match. */
+    private static final double MAX_HINT = 0.99;
 
     private static final JaroWinklerSimilarity JARO_WINKLER = new JaroWinklerSimilarity();
 
@@ -21,7 +23,29 @@ public final class Similarity {
             new String[] {"ев", "ева"}, new String[] {"єв", "єва"}, new String[] {"ін", "іна"},
             new String[] {"їн", "їна"}, new String[] {"ин", "ина"});
 
+    // літери, які плутають на письмі: є/е, ї/і, й/и, ґ/г
+    private static final String CONFUSED = "єїйґ";
+    private static final String CONFUSED_WITH = "еіиг";
+
     private Similarity() {
+    }
+
+    /**
+     * {@code key} with the letters people confuse written the same way («єлісєєва» → «елісеева»). For hints only:
+     * «Гудзій» and «Ґудзій» may be two people, so an exact match never uses it.
+     */
+    public static String withoutConfusedLetters(String key) {
+        StringBuilder result = new StringBuilder(key.length());
+        for (int i = 0; i < key.length(); i++) {
+            int index = CONFUSED.indexOf(key.charAt(i));
+            result.append(index >= 0 ? CONFUSED_WITH.charAt(index) : key.charAt(i));
+        }
+        return result.toString();
+    }
+
+    /** {@link #jaroWinkler} of two keys that differ, confused letters counted as equal; always below 1. */
+    public static double hint(String a, String b) {
+        return Math.min(MAX_HINT, jaroWinkler(withoutConfusedLetters(a), withoutConfusedLetters(b)));
     }
 
     public static double jaroWinkler(String a, String b) {
@@ -49,10 +73,14 @@ public final class Similarity {
         return d[a.length()][b.length()];
     }
 
-    /** Masculine and feminine forms of one surname stem — different people, never merged. */
+    /** Masculine and feminine forms of one surname stem — different people, never merged. Confused letters are equal. */
     public static boolean genderPair(String a, String b) {
+        String first = withoutConfusedLetters(a);
+        String second = withoutConfusedLetters(b);
         for (String[] pair : GENDER_SUFFIXES) {
-            if (sameStem(a, b, pair[0], pair[1]) || sameStem(a, b, pair[1], pair[0])) {
+            String man = withoutConfusedLetters(pair[0]);
+            String woman = withoutConfusedLetters(pair[1]);
+            if (sameStem(first, second, man, woman) || sameStem(first, second, woman, man)) {
                 return true;
             }
         }

@@ -126,6 +126,18 @@ public class ChatBinding extends IdentifiableEntity {
         this.updatedAt = now;
     }
 
+    /** The group became a supergroup: the same binding, new chat id. */
+    void moveTo(long newChatId, Instant now) {
+        this.chatId = newChatId;
+        this.updatedAt = now;
+    }
+
+    /** Both bindings bring the same news: same type, same group or teacher. */
+    boolean sameTarget(ChatBinding other) {
+        return type == other.type && Objects.equals(groupId, other.groupId)
+                && Objects.equals(teacherId, other.teacherId);
+    }
+
     public void rename(String title, Instant now) {
         this.title = requireTitle(title);
         this.updatedAt = now;

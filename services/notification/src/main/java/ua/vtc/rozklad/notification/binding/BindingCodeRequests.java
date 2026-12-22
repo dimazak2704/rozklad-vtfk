@@ -17,7 +17,8 @@ import ua.vtc.rozklad.notification.web.NotFoundException;
  * {@code POST /api/notify/bindings/codes}: validates the target against core and the caller's
  * rights, then issues a code. ADMIN: any type. TEACHER and DISPATCHER: only a TEACHER code for himself — the
  * teacher is resolved from his own token ({@code GET /api/me} on core), never trusted from the body. A dispatcher
- * may read the Telegram admin but not change it, so he cannot bind group or admin chats.
+ * may read the Telegram admin but not change it, so he cannot bind group or admin chats. The roles come from the
+ * token, so right before a code is issued the account itself is checked ({@link CodeCreators}).
  */
 @Service
 public class BindingCodeRequests {
@@ -25,17 +26,22 @@ public class BindingCodeRequests {
     private final BindingCodes codes;
     private final CoreQueries queries;
     private final CoreClient core;
+    private final CodeCreators creators;
 
-    public BindingCodeRequests(BindingCodes codes, CoreQueries queries, CoreClient core) {
+    public BindingCodeRequests(BindingCodes codes, CoreQueries queries, CoreClient core, CodeCreators creators) {
         this.codes = codes;
         this.queries = queries;
         this.core = core;
+        this.creators = creators;
     }
 
     public BindingCodes.IssuedCode create(BindingType type, UUID groupId, UUID teacherId, Caller caller) {
         BindingTarget target = caller.isAdmin() ? adminTarget(type, groupId, teacherId) : teacherSelf(type, teacherId,
                 caller);
-        return codes.issue(target, caller.username());
+        if (caller.accountId() == null || !creators.hasAccess(caller.accountId(), caller.isAdmin())) {
+            throw new ForbiddenOperationException("Ваш доступ змінено, увійдіть ще раз.");
+        }
+        return codes.issue(target, caller.accountId());
     }
 
     private BindingTarget adminTarget(BindingType type, UUID groupId, UUID teacherId) {
@@ -67,7 +73,7 @@ public class BindingCodeRequests {
         CurrentUser me = core.currentUser(caller.bearerToken());
         if (me == null || me.teacher() == null || me.teacher().id() == null) {
             throw new BusinessRuleException("teacher-not-linked",
-                    "Ваш обліковий запис не пов’язаний з викладачем. Зверніться до диспетчера.");
+                    "Ваш обліковий запис не пов’язаний з викладачем. Зверніться до адміністратора.");
         }
         if (requestedTeacherId != null && !requestedTeacherId.equals(me.teacher().id())) {
             throw new ForbiddenOperationException("Можна створити код лише для власного Telegram.");
@@ -75,8 +81,8 @@ public class BindingCodeRequests {
         return BindingTarget.teacher(me.teacher().id(), me.teacher().label());
     }
 
-    /** Authenticated caller of the web API. */
-    public record Caller(String username, Set<String> roles, String bearerToken) {
+    /** Authenticated caller of the web API; {@code accountId} is the token's {@code sub}. */
+    public record Caller(UUID accountId, Set<String> roles, String bearerToken) {
 
         /** ADMIN only: a DISPATCHER takes the teacher's own path. */
         public boolean isAdmin() {

@@ -9,14 +9,17 @@ import ua.vtc.rozklad.notification.config.MailChannelProperties;
  * What to do after a failed attempt:
  * <ul>
  *   <li>the server refused the recipient (5xx), or the letter could not be built — FAILED at once;</li>
- *   <li>connection problems, timeouts, 4xx replies — backoff {@code base·2^(n-1)} capped at {@code backoffMax},
- *       FAILED after {@code maxAttempts};</li>
+ *   <li>timeouts in the middle of a letter, 4xx replies — backoff {@code base·2^(n-1)} capped at {@code backoffMax},
+ *       FAILED after {@code maxAttempts} (the server may have taken such a letter, so it is not tried for hours);</li>
  *   <li>a refused login or sender (a configuration problem an admin fixes) — the letter waits for the fix
  *       without spending an attempt, so a later timeout still has all its retries; the delay is the backoff of
  *       the channel's consecutive configuration failures, and until then {@link MailChannel} lets no other letter
  *       try the server (one failed login per interval, not one per letter). No attempt limit: the letters end
  *       only by the worker's max-age and obsolete checks;</li>
- *   <li>core unreachable while the recipients of an intent are resolved — the same backoff.</li>
+ *   <li>a server that cannot be reached — the same waiting as for a configuration problem, with the same counter:
+ *       an outage of hours loses no letter;</li>
+ *   <li>core unreachable while the recipients of an intent are resolved — the same backoff until the intent is
+ *       older than {@code maxAge}.</li>
  * </ul>
  */
 @Component
@@ -29,18 +32,27 @@ public class EmailRetryPolicy {
     }
 
     /**
-     * @param attempt        number of the attempt that just failed (1 for the first)
-     * @param configFailures consecutive configuration failures of the channel, this one included
-     *                       ({@link MailChannel#recordFailure}); ignored for other failures
+     * @param attempt         number of the attempt that just failed (1 for the first)
+     * @param channelFailures consecutive failures of the channel itself (configuration, connection), this one included
+     *                        ({@link MailChannel#recordFailure}, {@link MailChannel#recordConnectionFailure}); ignored
+     *                        for other failures
      */
-    public Decision onSendFailure(MailTransportException failure, int attempt, int configFailures, Instant now) {
+    public Decision onSendFailure(MailTransportException failure, int attempt, int channelFailures, Instant now) {
         if (failure.permanent()) {
             return new Decision.Fail();
         }
-        if (failure.configProblem()) {
-            return new Decision.Retry(now.plus(backoff(Math.max(1, configFailures))), false);
+        if (failure.configProblem() || failure.connectionProblem()) {
+            return new Decision.Retry(now.plus(backoff(Math.max(1, channelFailures))), false);
         }
         return transientFailure(attempt, now);
+    }
+
+    /** core did not say who the recipients are: tried again until an intent written at {@code createdAt} is too old. */
+    public Decision onRecipientsUnavailable(Instant createdAt, int attempt, Instant now) {
+        if (createdAt.isBefore(now.minus(properties.maxAge()))) {
+            return new Decision.Fail();
+        }
+        return new Decision.Retry(now.plus(backoff(attempt)));
     }
 
     public Decision onTransientFailure(int attempt, Instant now) {

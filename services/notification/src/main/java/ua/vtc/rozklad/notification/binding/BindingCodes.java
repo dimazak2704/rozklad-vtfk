@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -53,11 +54,11 @@ public class BindingCodes {
     }
 
     @Transactional
-    public IssuedCode issue(BindingTarget target, String createdBy) {
+    public IssuedCode issue(BindingTarget target, UUID createdBy) {
         Instant now = clock.instant();
         String code = newCode();
         BindingCode stored = codes.save(new BindingCode(hash(code), target, createdBy, now, now.plus(ttl(target.type()))));
-        log.info("Binding code {} issued by {} for {}", target.type(), createdBy, target.label());
+        log.info("Binding code {} issued by account {} for {}", target.type(), createdBy, target.label());
         boolean groupCapable = target.type() == BindingType.GROUP_CHAT || target.type() == BindingType.ADMIN_CHAT;
         return new IssuedCode(display(code),
                 telegram.botLink() + "?start=" + code,
@@ -74,16 +75,15 @@ public class BindingCodes {
     }
 
     /**
-     * Type of a code that could be redeemed now (known, unused, unexpired), without spending it: a group chat
-     * asks for an admin before an ADMIN_CHAT code or a re-binding is applied.
+     * A code that could be redeemed now (known, unused, unexpired), without spending it: a group chat asks for an
+     * admin before an ADMIN_CHAT code or a re-binding is applied, and the account of its creator is checked.
      */
     @Transactional(readOnly = true)
-    public Optional<BindingType> redeemableType(String rawCode) {
+    public Optional<BindingCode> redeemable(String rawCode) {
         Instant now = clock.instant();
         return normalize(rawCode)
                 .flatMap(code -> codes.findByCodeHash(hash(code)))
-                .filter(code -> !code.isUsed() && !code.isExpired(now))
-                .map(BindingCode::getType);
+                .filter(code -> !code.isUsed() && !code.isExpired(now));
     }
 
     /**
@@ -103,7 +103,9 @@ public class BindingCodes {
         BindingCode code = found.get();
         Instant now = clock.instant();
         if (code.isUsed()) {
-            return new Redemption.Rejected(RejectReason.USED, code.getType());
+            return code.isUsedIn(chat.id()) && bindings.isBoundTo(code.target(), chat.id())
+                    ? new Redemption.AlreadyBound(code.target())
+                    : new Redemption.Rejected(RejectReason.USED, code.getType());
         }
         if (code.isExpired(now)) {
             return new Redemption.Rejected(RejectReason.EXPIRED, code.getType());
@@ -190,13 +192,22 @@ public class BindingCodes {
         EXPIRED,
         WRONG_CHAT,
         /** A teacher code shown in a group chat: spent so nobody else can use it. */
-        BURNED
+        BURNED,
+        /** Whoever issued the code has lost his access since then ({@link CodeCreators}). */
+        CREATOR_LOST_ACCESS
     }
 
     public sealed interface Redemption {
 
         /** {@code displacedChatId}: the teacher's previous chat, unbound by this code ({@code null} if none). */
         record Bound(ChatBinding binding, BindingTarget target, Long displacedChatId) implements Redemption {
+        }
+
+        /**
+         * The chat sends the code it was bound with once more (the link is opened again, «Start» is pressed twice)
+         * and the binding is still there: nothing to do and nothing to ask a new code for.
+         */
+        record AlreadyBound(BindingTarget target) implements Redemption {
         }
 
         /** {@code codeType} is null for an unknown code. */

@@ -2,7 +2,7 @@
 
 [# th:if="${mail.lead != null}"][(${mail.lead})]
 [/]
-[# th:if="${mail.ticket != null}"][# th:if="${mail.ticket.numeral != null}"][(${mail.ticket.numeral})] пара · [/][(${mail.ticket.headline})]
+[# th:if="${mail.ticket != null}"][# th:if="${mail.ticket.numeral != null}"][(${mail.ticket.numeral})] [(${mail.ticket.pairWord()})] · [/][(${mail.ticket.headline})]
 [# th:if="${mail.ticket.subline != null}"][(${mail.ticket.subline})]
 [/][# th:each="fact : ${mail.ticket.facts}"][(${fact.label})]: [(${fact.value})][# th:if="${fact.changed}"] (змінено)[/]
 [/][# th:if="${mail.ticket.obsolete}"](більше не актуально)

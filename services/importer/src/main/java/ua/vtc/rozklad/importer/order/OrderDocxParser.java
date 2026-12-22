@@ -151,7 +151,8 @@ public class OrderDocxParser {
             if (rowText.isBlank() || rowText.contains("група") && rowText.contains("пара")) {
                 continue;
             }
-            String location = "таблиця, рядок " + (i + 1);
+            // номер рядка чернетки, як у редакторі: шапка, порожні рядки й «ЗАМІНА АУДИТОРІЙ» не рахуються
+            String location = "таблиця, рядок " + (rows.size() + 1);
             String group = cell(cells, columns.group());
             String pair = cell(cells, columns.pair());
             if (section == Section.ROOM_CHANGES) {

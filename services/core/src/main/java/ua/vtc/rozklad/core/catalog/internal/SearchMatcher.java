@@ -17,7 +17,8 @@ import ua.vtc.rozklad.core.catalog.GroupCodes;
  *   <li>90 — the key starts with it («кренц» → «Кренцін М.Д.»);</li>
  *   <li>80 — a word starts with it; 75 — a numeric query equals a whole number word («6» finds
  *       «ауд. 6», not «16»);</li>
- *   <li>60 — the key contains it; 40 — a word head is within 1–2 typos (Damerau–Levenshtein).</li>
+ *   <li>60 — the key contains it; 40 — a word head is within 1–2 typos (Damerau–Levenshtein), or a group code
+ *       misses one letter («4к2» → «4КІ2»).</li>
  * </ol>
  * Query variants cover a group code typed in Latin and text typed with the English layout.
  */
@@ -40,10 +41,10 @@ final class SearchMatcher {
         if (!normalized.isEmpty()) {
             variants.add(normalized);
         }
-        List<String> groupCodes = GroupCodes.variants(query);
-        groupCodes.forEach(code -> variants.add(CatalogText.normalize(code)));
+        GroupCodes.variants(query).forEach(code -> variants.add(CatalogText.normalize(code)));
+        // group codes too: «4rs2» is «4кі2» with the English layout, although it looks like a code in Latin letters
         if (!normalized.isEmpty() && !CatalogText.containsCyrillic(normalized)
-                && LAYOUT_CHARS.matcher(normalized).find() && groupCodes.isEmpty()) {
+                && LAYOUT_CHARS.matcher(normalized).find()) {
             variants.add(CatalogText.normalize(CatalogText.fromEnglishLayout(query)));
         }
         return List.copyOf(variants);
@@ -92,16 +93,45 @@ final class SearchMatcher {
         if (textKey.contains(queryKey)) {
             return 60;
         }
+        if (isCodeWithoutALetter(queryKey, textKey)) {
+            return 40;
+        }
         if (queryKey.length() >= 4) {
             int limit = queryKey.length() >= 7 ? 2 : 1;
             for (String word : words) {
-                String head = word.substring(0, Math.min(word.length(), queryKey.length()));
-                if (editDistance(queryKey, head, limit) <= limit) {
+                if (startsAlmostLike(word, queryKey, limit)) {
                     return 40;
                 }
             }
         }
         return 0;
+    }
+
+    /** «4к2» is 4КІ2 typed without a letter: the course and the number have to match. */
+    private static boolean isCodeWithoutALetter(String queryKey, String textKey) {
+        return textKey.length() == queryKey.length() + 1 && isFullCode(queryKey) && isFullCode(textKey)
+                && queryKey.charAt(0) == textKey.charAt(0)
+                && queryKey.charAt(queryKey.length() - 1) == textKey.charAt(textKey.length() - 1)
+                && editDistance(queryKey, textKey, 1) <= 1;
+    }
+
+    private static boolean isFullCode(String key) {
+        return GroupCodes.parse(key.toUpperCase(CatalogText.UKRAINIAN)).filter(code -> code.number() != null)
+                .isPresent();
+    }
+
+    /**
+     * The beginning of the word is compared as long as the query and one letter longer: a dropped letter
+     * («стхова» for «Стахова») otherwise costs a second typo at the end.
+     */
+    private static boolean startsAlmostLike(String word, String queryKey, int limit) {
+        int length = queryKey.length();
+        return editDistance(queryKey, head(word, length), limit) <= limit
+                || word.length() > length && editDistance(queryKey, head(word, length + 1), limit) <= limit;
+    }
+
+    private static String head(String word, int length) {
+        return word.substring(0, Math.min(word.length(), length));
     }
 
     /**

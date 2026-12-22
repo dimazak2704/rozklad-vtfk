@@ -4,19 +4,31 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sun.net.httpserver.HttpServer;
+import java.io.EOFException;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.net.ConnectException;
 import java.net.InetSocketAddress;
+import java.net.NoRouteToHostException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import javax.net.ssl.SSLHandshakeException;
 import okhttp3.OkHttpClient;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.telegram.telegrambots.client.okhttp.OkHttpTelegramClient;
 import org.telegram.telegrambots.meta.TelegramUrl;
+import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineButton;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineKeyboard;
 import ua.vtc.rozklad.notification.telegram.TelegramApi.SentMessage;
@@ -62,6 +74,25 @@ class OkHttpTelegramApiTest {
         assertThat(sent).isEqualTo(new SentMessage(42, 77));
         assertThat(requests.getFirst()).startsWith("sendmessage").contains("\"parse_mode\":\"html\"")
                 .contains("\"callback_data\":\"sr:c:1\"").contains("\"chat_id\":\"42\"");
+    }
+
+    @Test
+    void takesTheButtonsOffAMessage() {
+        api.removeButtons(42, 77);
+        assertThat(requests).singleElement().asString().startsWith("editmessagereplymarkup")
+                .contains("\"chat_id\":\"42\"").contains("\"message_id\":77").doesNotContain("inline_keyboard");
+    }
+
+    /** One chat's own menu, and back to the common one. */
+    @Test
+    void theCommandMenuOfOneChat() {
+        api.setChatCommands(42, List.of(new TelegramApi.BotCommandSpec("absence", "Повідомити про відсутність")));
+        assertThat(requests.getLast()).startsWith("setmycommands").contains("\"command\":\"absence\"")
+                .contains("\"type\":\"chat\"").contains("\"chat_id\":\"42\"");
+
+        api.setChatCommands(42, List.of());
+        assertThat(requests.getLast()).startsWith("deletemycommands").contains("\"type\":\"chat\"")
+                .contains("\"chat_id\":\"42\"");
     }
 
     /** Results depend on who asks (BOUND_ONLY), so Telegram must not serve one user's answer to another. */
@@ -147,12 +178,48 @@ class OkHttpTelegramApiTest {
         assertThatThrownBy(() -> unreachable.sendText(42, "x", null))
                 .isInstanceOfSatisfying(TelegramApiFailure.class, failure -> {
                     assertThat(failure.isNetwork()).isTrue();
+                    assertThat(failure.isUnanswered()).isFalse();
                     assertThat(failure.getMessage()).doesNotContain(TOKEN).doesNotContain("SECRET");
                 });
     }
 
+    /** Telegram got the request, but the answer is late: the message may be in the chat already. */
+    @Test
+    void aLateAnswerIsNotTheSameAsAnUnreachableTelegram() throws IOException {
+        // the backlog accepts the connection and the request, and nobody ever answers
+        try (var silent = new java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))) {
+            OkHttpTelegramApi slow = api(silent.getLocalPort(),
+                    new OkHttpClient.Builder().readTimeout(Duration.ofMillis(300)).build());
+            for (ThrowingCallable send : List.<ThrowingCallable>of(() -> slow.sendText(42, "x", null),
+                    () -> slow.sendPhoto(42, new byte[]{1}, "order.png", null))) {
+                assertThatThrownBy(send).isInstanceOfSatisfying(TelegramApiFailure.class, failure -> {
+                    assertThat(failure.isNetwork()).isTrue();
+                    assertThat(failure.isUnanswered()).isTrue();
+                });
+            }
+        }
+    }
+
+    @Test
+    void onlyAFailedConnectionProvesThatTheRequestWasNotSent() {
+        assertThat(List.of(new ConnectException("Connection refused"), new UnknownHostException("api.telegram.org"),
+                new NoRouteToHostException("No route to host"), new SSLHandshakeException("handshake_failure"),
+                new SocketTimeoutException("Connect timed out")))
+                .allSatisfy(cause -> assertThat(OkHttpTelegramApi.notSent(new TelegramApiException("x",
+                        new ExecutionException(cause)))).isTrue());
+        assertThat(List.of(new SocketTimeoutException("timeout"), new SocketTimeoutException("Read timed out"),
+                new InterruptedIOException("timeout"), new EOFException("unexpected end of stream"),
+                new SocketException("Connection reset")))
+                .allSatisfy(cause -> assertThat(OkHttpTelegramApi.notSent(new TelegramApiException("x", cause)))
+                        .isFalse());
+    }
+
     private static OkHttpTelegramApi api(int port) {
+        return api(port, new OkHttpClient());
+    }
+
+    private static OkHttpTelegramApi api(int port, OkHttpClient http) {
         TelegramUrl url = TelegramUrl.builder().schema("http").host("127.0.0.1").port(port).testServer(false).build();
-        return new OkHttpTelegramApi(new OkHttpTelegramClient(new OkHttpClient(), TOKEN, url), TOKEN);
+        return new OkHttpTelegramApi(new OkHttpTelegramClient(http, TOKEN, url), TOKEN);
     }
 }

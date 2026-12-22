@@ -18,6 +18,7 @@ import ua.vtc.rozklad.notification.support.CoreFixtures;
 import ua.vtc.rozklad.notification.support.FakeTelegramClient.Edit;
 import ua.vtc.rozklad.notification.support.FakeTelegramClient.Sent;
 import ua.vtc.rozklad.notification.support.IntegrationTest;
+import ua.vtc.rozklad.notification.telegram.TelegramApiFailure;
 
 /** Absence wizard: buttons and inline calendar, AI free text, core answers. */
 class AbsenceWizardIT extends IntegrationTest {
@@ -65,18 +66,30 @@ class AbsenceWizardIT extends IntegrationTest {
         assertThat(core.absences()).containsExactly(new AbsenceReport(CoreFixtures.TEACHER_NEPYIVODA,
                 LocalDate.of(2026, 10, 19), LocalDate.of(2026, 10, 19), List.of(1, 2),
                 AbsenceReasonCategory.SICK_LEAVE, null, AbsenceSource.BOT));
-        assertThat(lastEdit().text()).startsWith("✅ <b>Готово!</b> Диспетчер отримав повідомлення:")
-                .endsWith("Одужуйте! 💙");
+        assertThat(lastEdit().text()).isEqualTo("✅ <b>Готово!</b> Диспетчер отримав повідомлення й підбере заміну.\n"
+                + "📅 понеділок, 19 жовтня · 🕘 пари 1, 2\n\n"
+                + "Плани змінилися? Скасуйте відсутність у кабінеті на сайті.");
         assertThat(lastEdit().keyboard()).isNull();
         assertThat(telegram.lastCallbackAnswer().text()).isEqualTo("Надіслано ✅");
 
-        // повторне натискання старої кнопки вже нічого не відправить
+        // друге натискання, поки кнопка ще на екрані: нічого не надсилає і не каже «почніть спочатку»
         click("ab:send");
         assertThat(core.absences()).hasSize(1);
         assertThat(telegram.lastCallbackAnswer()).satisfies(answer -> {
-            assertThat(answer.alert()).isTrue();
-            assertThat(answer.text()).isEqualTo(BotTexts.STALE_BUTTON);
+            assertThat(answer.alert()).isFalse();
+            assertThat(answer.text()).isEqualTo("Уже надіслано ✅");
         });
+        // «Скасувати» запізно: відсутність уже в диспетчера, тож бот не пише «скасовано»
+        click("ab:x");
+        assertThat(telegram.lastCallbackAnswer()).satisfies(answer -> {
+            assertThat(answer.alert()).isTrue();
+            assertThat(answer.text()).startsWith("Диспетчер уже отримав це повідомлення.");
+        });
+        assertThat(lastEdit().text()).startsWith("✅ <b>Готово!</b>");
+        // наступний текст — знову пошук, а не продовження надісланого
+        say(TEACHER, "4КІ1");
+        assertThat(telegram.lastSentTo(TEACHER).text()).contains("4КІ1");
+        assertThat(importer.requests()).isEmpty();
     }
 
     @Test
@@ -110,7 +123,89 @@ class AbsenceWizardIT extends IntegrationTest {
             assertThat(report.pairs()).isNull();
             assertThat(report.reasonCategory()).isEqualTo(AbsenceReasonCategory.VACATION);
         });
-        assertThat(lastEdit().text()).endsWith("Гарного відпочинку! 🌿");
+        assertThat(lastEdit().text()).contains("📅 21–23 жовтня · 🕘 увесь день");
+    }
+
+    /** Telegram sends both taps of a double press: the second one must not start the dates over from the last day. */
+    @Test
+    void aDoublePressOnADayChangesNothing() {
+        say(TEACHER, "/absence");
+        wizardMessage = telegram.lastSentTo(TEACHER).messageId();
+        click("ab:cal:202610");
+        click("ab:d:20261021");
+        click("ab:d:20261021");
+        assertThat(lastEdit().text()).contains("Це один день чи кілька?");
+        click("ab:range");
+        click("ab:d:20261103");
+        click("ab:d:20261103");
+        assertThat(lastEdit().text()).contains("Яких пар це стосується?");
+        click("ab:all");
+        click("ab:r:VACATION");
+        click("ab:send");
+
+        assertThat(core.absences()).singleElement().satisfies(report -> {
+            assertThat(report.dateFrom()).isEqualTo(LocalDate.of(2026, 10, 21));
+            assertThat(report.dateTo()).isEqualTo(LocalDate.of(2026, 11, 3));
+        });
+    }
+
+    /** A search left open (nothing was found) must not swallow the words about an absence. */
+    @Test
+    void anAbsenceWrittenInsideASearchThatFindsNothingOpensTheWizard() {
+        say(TEACHER, "абракадабра");
+        assertThat(telegram.lastSentTo(TEACHER).text()).startsWith("Нічого не знайшов");
+        importer.answer(new AbsenceParse(LocalDate.of(2026, 10, 20), null, null, AbsenceReasonCategory.SICK_LEAVE, 0.9,
+                null));
+        say(TEACHER, "завтра не буду, лікарняний");
+        assertThat(telegram.lastSentTo(TEACHER).text()).startsWith("<b>Я зрозумів так:</b>");
+
+        say(TEACHER, "🔎 Знайти");
+        importer.answer(new AbsenceParse(LocalDate.of(2026, 10, 20), null, null, AbsenceReasonCategory.SICK_LEAVE, 0.9,
+                null));
+        String tooLongForASearch = "Доброго дня! Завтра мене не буде, не зможу прийти, бо захворів.";
+        say(TEACHER, tooLongForASearch);
+        assertThat(telegram.lastSentTo(TEACHER).text()).startsWith("<b>Я зрозумів так:</b>");
+        assertThat(importer.requests()).hasSize(2);
+    }
+
+    /** «Хворостюк» has «хвор» in it, but after «Знайти» it is a surname first of all. */
+    @Test
+    void aSurnameThatReadsLikeAnAbsenceIsStillSearched() {
+        say(TEACHER, "🔎 Знайти");
+        say(TEACHER, "Хворостюк");
+        assertThat(telegram.lastSentTo(TEACHER).buttons())
+                .containsExactly("🧑‍🏫 Хворостюк О.О.", "🧑‍🏫 Хворостюк І.І.");
+        assertThat(importer.requests()).isEmpty();
+    }
+
+    /** «Назад» shows the screen before this one with the choice made there, not one step further. */
+    @Test
+    void backReturnsToThePreviousScreenWithItsChoice() {
+        say(TEACHER, "/absence");
+        wizardMessage = telegram.lastSentTo(TEACHER).messageId();
+        click("ab:d:20261021");
+        click("ab:range");
+        click("ab:d:20261103");
+        assertThat(lastEdit().text()).contains("Яких пар це стосується?");
+        click("ab:back");
+        assertThat(lastEdit().text()).contains("Оберіть останній день відсутності:");
+        assertThat(lastEdit().buttons()).as("the month of the last day").contains("Листопад 2026", "3");
+        click("ab:d:20261022");
+
+        click("ab:pick");
+        click("ab:p:2");
+        click("ab:p:3");
+        click("ab:p:ok");
+        assertThat(lastEdit().text()).contains("Причина?");
+        click("ab:back");
+        assertThat(lastEdit().text()).contains("Позначте пари");
+        assertThat(lastEdit().buttons()).contains("✅ 2", "✅ 3", "4");
+        click("ab:back");
+        assertThat(lastEdit().text()).contains("Яких пар це стосується?");
+
+        click("ab:all");
+        click("ab:back");
+        assertThat(lastEdit().text()).as("the whole day has no pairs to pick").contains("Яких пар це стосується?");
     }
 
     @Test
@@ -220,6 +315,91 @@ class AbsenceWizardIT extends IntegrationTest {
         assertThat(lastEdit().buttons()).containsExactly("✏️ Змінити", "✖️ Скасувати");
     }
 
+    /** Two confirmations in the chat: a button acts on the message it is under, never on the newer draft. */
+    @Test
+    void buttonsOfAnOlderConfirmationDoNotTouchTheNewerDraft() {
+        importer.answer(new AbsenceParse(LocalDate.of(2026, 10, 20), null, null, AbsenceReasonCategory.SICK_LEAVE, 0.9,
+                null));
+        say(TEACHER, "завтра не буду, хворію");
+        long older = telegram.lastSentTo(TEACHER).messageId();
+        importer.answer(new AbsenceParse(LocalDate.of(2026, 11, 4), null, null, AbsenceReasonCategory.VACATION, 0.9,
+                null));
+        say(TEACHER, "4.11 не буду, відпустка");
+        long newer = telegram.lastSentTo(TEACHER).messageId();
+
+        for (String button : List.of("ab:send", "ab:edit", "ab:x")) {
+            press(TEACHER, older, button);
+            assertThat(telegram.lastCallbackAnswer().alert()).as(button).isTrue();
+        }
+        assertThat(core.absences()).isEmpty();
+        assertThat(telegram.editsIn(TEACHER)).isEmpty();
+
+        press(TEACHER, newer, "ab:send");
+        assertThat(core.absences()).singleElement().extracting(AbsenceReport::dateFrom)
+                .isEqualTo(LocalDate.of(2026, 11, 4));
+    }
+
+    /** The newer confirmation never reached the chat: the older button must not send a draft nobody has seen. */
+    @Test
+    void anOlderButtonDoesNotSendADraftThatWasNeverShown() {
+        importer.answer(new AbsenceParse(LocalDate.of(2026, 10, 20), null, null, AbsenceReasonCategory.SICK_LEAVE, 0.9,
+                null));
+        say(TEACHER, "завтра не буду, хворію");
+        wizardMessage = telegram.lastSentTo(TEACHER).messageId();
+        importer.answer(new AbsenceParse(LocalDate.of(2026, 11, 4), null, null, AbsenceReasonCategory.VACATION, 0.9,
+                null));
+        telegram.failNext(TelegramApiFailure.network("ConnectException: refused", null));
+        say(TEACHER, "4.11 не буду, відпустка");
+
+        click("ab:send");
+        assertThat(core.absences()).isEmpty();
+        assertThat(telegram.lastCallbackAnswer().text()).isEqualTo(BotTexts.STALE_BUTTON);
+    }
+
+    /** The wizard message was deleted: its next state comes as a new message, and that one goes on working. */
+    @Test
+    void wizardGoesOnInTheNewMessageWhenTheOldOneCannotBeEdited() {
+        say(TEACHER, "/absence");
+        wizardMessage = telegram.lastSentTo(TEACHER).messageId();
+        telegram.failNext(new TelegramApiFailure(400, "Bad Request: message to edit not found", null, null, null));
+        click("ab:d:20261021");
+        wizardMessage = telegram.lastSentTo(TEACHER).messageId();
+        click("ab:one");
+        assertThat(lastEdit().text()).contains("Яких пар це стосується?");
+    }
+
+    /** Telegram was busy for a second: the edit is repeated, a second message with live buttons does not appear. */
+    @Test
+    void aTemporaryRefusalOfAnEditIsRepeatedInTheSameMessage() {
+        say(TEACHER, "/absence");
+        wizardMessage = telegram.lastSentTo(TEACHER).messageId();
+        telegram.failNext(new TelegramApiFailure(429, "Too Many Requests: retry after 1", 1, null, null));
+        click("ab:d:20261021");
+        assertThat(telegram.sentTo(TEACHER)).hasSize(1);
+        assertThat(lastEdit().messageId()).isEqualTo(wizardMessage);
+        assertThat(lastEdit().text()).contains("Це один день чи кілька?");
+    }
+
+    /** The teacher's own words describe the dates he wrote; with other dates they would contradict the report. */
+    @Test
+    void ownTextIsNotSentWithOtherDates() {
+        importer.answer(new AbsenceParse(LocalDate.of(2026, 10, 20), null, null, null, 0.9, null));
+        say(TEACHER, "завтра не буду");
+        wizardMessage = telegram.lastSentTo(TEACHER).messageId();
+        click("ab:back");
+        click("ab:back");
+        click("ab:back");
+        click("ab:d:20261104");
+        click("ab:one");
+        click("ab:all");
+        click("ab:r:OTHER");
+        click("ab:send");
+        assertThat(core.absences()).singleElement().satisfies(report -> {
+            assertThat(report.dateFrom()).isEqualTo(LocalDate.of(2026, 11, 4));
+            assertThat(report.comment()).isNull();
+        });
+    }
+
     @Test
     void cancelAndNonTeachers() {
         say(TEACHER, "🤒 Відсутність");
@@ -229,7 +409,8 @@ class AbsenceWizardIT extends IntegrationTest {
         assertThat(telegram.lastCallbackAnswer().text()).isEqualTo(BotTexts.STALE_BUTTON);
         assertThat(telegram.editsIn(TEACHER)).isEmpty();
         click("ab:x");
-        assertThat(lastEdit().text()).startsWith("Добре, скасовано.");
+        assertThat(lastEdit().text()).isEqualTo("Скасовано, диспетчеру нічого не надіслано.");
+        assertThat(lastEdit().keyboard()).isNull();
         click("ab:one");
         assertThat(telegram.lastCallbackAnswer().text()).isEqualTo(BotTexts.STALE_BUTTON);
 

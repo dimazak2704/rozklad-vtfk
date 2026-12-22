@@ -3,11 +3,15 @@ package ua.vtc.rozklad.notification.binding;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.notification.bot.BotUpdate.ChatRef;
@@ -27,11 +31,14 @@ public class ChatBindings {
 
     private final ChatBindingRepository repository;
     private final TelegramProperties telegram;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
-    public ChatBindings(ChatBindingRepository repository, TelegramProperties telegram, Clock clock) {
+    public ChatBindings(ChatBindingRepository repository, TelegramProperties telegram,
+                        ApplicationEventPublisher events, Clock clock) {
         this.repository = repository;
         this.telegram = telegram;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -46,6 +53,9 @@ public class ChatBindings {
                 .orElseThrow(() -> new NotFoundException("Прив’язку не знайдено."));
         repository.delete(binding);
         log.info("Binding {} {} of chat {} deleted", binding.getType(), id, ChatIds.mask(binding.getChatId()));
+        if (binding.getType() == BindingType.TEACHER) {
+            events.publishEvent(new TeacherChatUnlinked(binding.getChatId(), true));
+        }
     }
 
     /** Owner chat (TELEGRAM_OWNER_CHAT_ID) as ADMIN_CHAT — dev convenience, idempotent. */
@@ -179,6 +189,15 @@ public class ChatBindings {
         return binding;
     }
 
+    /** Does this chat have exactly this binding: the same group, the same teacher, or the service chat? */
+    @Transactional(readOnly = true)
+    public boolean isBoundTo(BindingTarget target, long chatId) {
+        return repository.findByChatIdAndType(chatId, target.type())
+                .filter(binding -> Objects.equals(binding.getGroupId(), target.groupId())
+                        && Objects.equals(binding.getTeacherId(), target.teacherId()))
+                .isPresent();
+    }
+
     /** Applies a redeemed code to a chat (replaces an existing binding of the same type). */
     @Transactional
     public ChatBinding bind(BindingTarget target, ChatRef chat) {
@@ -225,10 +244,25 @@ public class ChatBindings {
      */
     @Transactional
     public Optional<ChatBinding> unlinkTeacher(UUID teacherId) {
+        return unlinkTeacher(teacherId, true);
+    }
+
+    /**
+     * The teacher left the college or lost his access ({@link InactiveTeacherChats}).
+     *
+     * @return the chat that was unlinked, empty when the teacher had none
+     */
+    @Transactional
+    public Optional<ChatBinding> unlinkFormerTeacher(UUID teacherId) {
+        return unlinkTeacher(teacherId, false);
+    }
+
+    private Optional<ChatBinding> unlinkTeacher(UUID teacherId, boolean mayLinkAgain) {
         Optional<ChatBinding> binding = repository.findByTypeAndTeacherId(BindingType.TEACHER, teacherId);
         binding.ifPresent(found -> {
             repository.delete(found);
-            log.info("Teacher {} unlinked his Telegram chat {}", teacherId, ChatIds.mask(found.getChatId()));
+            log.info("Teacher {}: Telegram chat {} unlinked", teacherId, ChatIds.mask(found.getChatId()));
+            events.publishEvent(new TeacherChatUnlinked(found.getChatId(), mayLinkAgain));
         });
         return binding;
     }
@@ -252,14 +286,34 @@ public class ChatBindings {
         return removed;
     }
 
-    /** A group became a supergroup and got a new id. */
+    /**
+     * A group became a supergroup and got a new id. Where the supergroup already has a binding of the same type (it
+     * was bound by hand before the bot heard of the upgrade), that newer binding stays and the old one is deleted.
+     * The queued messages move in {@code delivery.ChatUpgrades}, which calls this.
+     *
+     * @return deleted bindings (id) and the binding of the supergroup that replaces each of them (id); a binding
+     *         replaced by one for another group is deleted without a substitute
+     */
     @Transactional
-    public void migrateChat(long fromChatId, long toChatId) {
-        int moved = repository.migrateChat(fromChatId, toChatId);
-        if (moved > 0) {
-            log.info("Chat {} migrated to {}: {} binding(s) moved", ChatIds.mask(fromChatId),
-                    ChatIds.mask(toChatId), moved);
+    public Map<UUID, UUID> migrateChat(long fromChatId, long toChatId) {
+        Map<UUID, UUID> replaced = new HashMap<>();
+        List<ChatBinding> moving = repository.findForMove(fromChatId);
+        for (ChatBinding binding : moving) {
+            Optional<ChatBinding> existing = repository.findByChatIdAndType(toChatId, binding.getType());
+            if (existing.isEmpty()) {
+                binding.moveTo(toChatId, now());
+                continue;
+            }
+            repository.delete(binding);
+            if (existing.get().sameTarget(binding)) {
+                replaced.put(binding.getId(), existing.get().getId());
+            }
         }
+        if (!moving.isEmpty()) {
+            log.info("Chat {} migrated to {}: {} binding(s) moved", ChatIds.mask(fromChatId),
+                    ChatIds.mask(toChatId), moving.size());
+        }
+        return replaced;
     }
 
     private String groupChatTitle(ChatRef chat, BindingTarget target) {

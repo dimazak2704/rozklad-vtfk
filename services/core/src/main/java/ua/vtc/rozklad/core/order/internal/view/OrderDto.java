@@ -67,8 +67,11 @@ public record OrderDto(
                            Instant replacedAt, String replacedBy) {
     }
 
-    /** Element of the order list ({@code GET /api/admin/orders}). */
+    /**
+     * Element of the order list ({@code GET /api/admin/orders}). {@code correctedAt} (additive): when the order was
+     * last corrected under its number, {@code null} when never.
+     */
     public record Summary(UUID id, Integer number, LocalDate date, OrderKind kind, OrderStatus status, long itemCount,
-                          Instant publishedAt, boolean imported) {
+                          Instant publishedAt, boolean imported, Instant correctedAt) {
     }
 }

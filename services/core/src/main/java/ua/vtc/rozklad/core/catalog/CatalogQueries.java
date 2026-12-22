@@ -57,7 +57,7 @@ public interface CatalogQueries {
     /** Teacher linked to an account ({@code sub} of the access token). */
     Optional<TeacherInfo> teacherByAccount(UUID accountId);
 
-    /** Competence used by candidate ranking (DOMAIN §7): {@code teacher_discipline}. */
+    /** Competence of the teacher card ({@code teacher_discipline}); the substitute ranking does not use it. */
     boolean hasCompetence(UUID teacherId, UUID disciplineId);
 
     Set<UUID> teachersCompetentIn(UUID disciplineId);

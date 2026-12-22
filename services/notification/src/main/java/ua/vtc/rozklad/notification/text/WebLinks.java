@@ -41,6 +41,11 @@ public class WebLinks {
         return line("/admin/changes?date=" + date, "Відкрити в панелі диспетчера");
     }
 
+    /** The teacher's absences in his cabinet, where he can cancel one. */
+    public String myAbsences() {
+        return line("/me/absences", "Відкрити мої відсутності");
+    }
+
     public String adminGeneration() {
         return line("/admin/generation", "Відкрити генератор");
     }

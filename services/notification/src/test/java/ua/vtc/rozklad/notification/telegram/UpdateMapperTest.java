@@ -34,6 +34,17 @@ class UpdateMapperTest {
                 42, 5, "/start K7QXM2PA"));
     }
 
+    /** /help offers "@bot 4КІ1" in any chat, so people try it in the bot's own chat too: the card is not a search. */
+    @Test
+    void aCardSharedThroughInlineModeIsNotAMessageToTheBot() throws Exception {
+        assertThat(map("""
+                {"update_id":19,"message":{"message_id":10,"date":1760000000,"from":%s,
+                 "chat":{"id":42,"type":"private","first_name":"Дмитро"},
+                 "via_bot":{"id":7,"is_bot":true,"first_name":"bot","username":"scheduler_vtfk_bot"},
+                 "text":"4КІ2 · п'ятниця, 20 листопада"}}
+                """.formatted(USER))).isEmpty();
+    }
+
     @Test
     void supergroupCommandAndCallbackAndInlineQuery() throws Exception {
         ChatMessage group = (ChatMessage) map("""
@@ -82,6 +93,20 @@ class UpdateMapperTest {
                  "chat":{"id":-555,"type":"group","title":"Чат 2КІ3"},"migrate_to_chat_id":-1009998887776}}
                 """.formatted(USER)).orElseThrow();
         assertThat(migration).isEqualTo(new ChatMigration(15, -555, -1009998887776L));
+    }
+
+    /** The bot was in the chat before and still is (made an administrator, restricted): nobody invited it. */
+    @Test
+    void newRightsOfTheBotAreNotAnInvitation() throws Exception {
+        String change = """
+                {"update_id":18,"my_chat_member":{"chat":{"id":-555,"type":"supergroup","title":"Чат 2КІ3"},"from":%s,
+                 "date":1760000000,
+                 "old_chat_member":{"status":"%s","user":{"id":7,"is_bot":true,"first_name":"bot"}},
+                 "new_chat_member":{"status":"member","user":{"id":7,"is_bot":true,"first_name":"bot"}}}}
+                """;
+        assertThat(map(change.formatted(USER, "administrator"))).isEmpty();
+        assertThat(map(change.formatted(USER, "left"))).get()
+                .isEqualTo(new MembershipChange(18, new BotUpdate.ChatRef(-555, ChatKind.GROUP, "Чат 2КІ3"), true));
     }
 
     @Test

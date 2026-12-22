@@ -20,15 +20,17 @@ import ua.vtc.rozklad.core.calendar.CalendarPeriod;
 import ua.vtc.rozklad.core.calendar.StudyCalendar;
 import ua.vtc.rozklad.core.catalog.CatalogQueries;
 import ua.vtc.rozklad.core.catalog.GroupInfo;
+import ua.vtc.rozklad.core.shared.sse.SseAfterCommit;
+import ua.vtc.rozklad.core.shared.sse.SseEventTypes;
 
 /**
  * Publishes {@code schedule.changed} (reason CALENDAR_CHANGED) when a calendar edit changes which
  * lessons happen or how they look: parity overrides and calendar periods. The event goes through
- * the outbox, so it must be called inside the transaction of the edit. Consumers (notification
- * caches) get the Mon–Fri dates and the groups affected; a college-wide or course-wide edit affects
- * inactive groups too, because a publication materializes their lessons as well. Before it, the in-process
- * {@link CalendarEdited} carries the same dates and groups with the calendar as it was before the
- * edit, for the timetable module, which re-materializes the lessons or refuses the edit.
+ * the outbox and, after the commit, over SSE to open pages, so it must be called inside the transaction of
+ * the edit. Consumers (notification caches) get the Mon–Fri dates and the groups affected; a college-wide or
+ * course-wide edit affects inactive groups too, because a publication materializes their lessons as well. Before
+ * it, the in-process {@link CalendarEdited} carries the same dates and groups with the calendar as it was before
+ * the edit, for the timetable module, which re-materializes the lessons or refuses the edit.
  */
 @Component
 class CalendarChangePublisher {
@@ -36,13 +38,15 @@ class CalendarChangePublisher {
     private final ApplicationEventPublisher events;
     private final CatalogQueries catalog;
     private final StudyCalendarLoader studyCalendars;
+    private final SseAfterCommit sse;
     private final Clock clock;
 
     CalendarChangePublisher(ApplicationEventPublisher events, CatalogQueries catalog,
-                            StudyCalendarLoader studyCalendars, Clock clock) {
+                            StudyCalendarLoader studyCalendars, SseAfterCommit sse, Clock clock) {
         this.events = events;
         this.catalog = catalog;
         this.studyCalendars = studyCalendars;
+        this.sse = sse;
         this.clock = clock;
     }
 
@@ -76,14 +80,13 @@ class CalendarChangePublisher {
     }
 
     /**
-     * Only texts of the periods changed (the name or colour of their kind): site and bot caches of those dates
+     * Only texts of the periods changed (the name or colour of their kind): open pages and bot caches of those dates
      * and groups are told, lessons are not touched.
      */
     void textsChanged(Collection<PeriodSnapshot> periods, LocalDate from, LocalDate to) {
         Affected affected = affected(periods, from, to);
         if (!affected.dates().isEmpty()) {
-            events.publishEvent(new ScheduleChanged(EventEnvelope.create(clock), List.copyOf(affected.dates()),
-                    List.copyOf(affected.groupIds()), List.of(), ScheduleChangeReason.CALENDAR_CHANGED));
+            announce(List.copyOf(affected.dates()), List.copyOf(affected.groupIds()));
         }
     }
 
@@ -140,9 +143,16 @@ class CalendarChangePublisher {
         // спершу внутрішня подія: розклад може відхилити правку, і тоді нічого не піде в outbox
         CalendarEdited edited = new CalendarEdited(List.copyOf(dates), List.copyOf(groupIds), before, outcome);
         events.publishEvent(edited);
-        events.publishEvent(new ScheduleChanged(EventEnvelope.create(clock), List.copyOf(dates),
-                List.copyOf(groupIds), List.of(), ScheduleChangeReason.CALENDAR_CHANGED));
+        announce(edited.dates(), edited.groupIds());
         return edited.outcome();
+    }
+
+    /** {@code schedule.changed} for the other services (outbox) and, after the commit, for open pages (SSE). */
+    private void announce(List<LocalDate> dates, List<UUID> groupIds) {
+        ScheduleChanged changed = new ScheduleChanged(EventEnvelope.create(clock), dates, groupIds, List.of(),
+                ScheduleChangeReason.CALENDAR_CHANGED);
+        events.publishEvent(changed);
+        sse.broadcast(SseEventTypes.SCHEDULE_CHANGED, changed);
     }
 
     private static List<LocalDate> studyWeekdays(LocalDate from, LocalDate to, LocalDate semesterStart,

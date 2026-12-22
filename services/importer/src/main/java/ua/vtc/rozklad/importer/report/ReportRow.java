@@ -12,10 +12,12 @@ import java.util.List;
  * @param mappable (additive) {@code false} on a remark about a teacher, discipline or group that is not a draft
  *                 entity (a spelling merged or corrected while parsing, a note): it takes no mapping decision;
  *                 absent ({@code null}) on the matching rows of draft entities and on other rows
+ * @param creatable (additive) {@code false} when applying cannot create a catalog entry for the value, so
+ *                  {@code createNew} is refused; otherwise absent ({@code null}), also in jobs stored before the field
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record ReportRow(Severity severity, RowType type, String raw, ScoredRef matched, List<ScoredRef> suggestions,
-                        String location, String message, Boolean mappable) {
+                        String location, String message, Boolean mappable, Boolean creatable) {
 
     public ReportRow {
         suggestions = suggestions == null ? List.of() : List.copyOf(suggestions);
@@ -23,7 +25,7 @@ public record ReportRow(Severity severity, RowType type, String raw, ScoredRef m
 
     public ReportRow(Severity severity, RowType type, String raw, ScoredRef matched, List<ScoredRef> suggestions,
                      String location, String message) {
-        this(severity, type, raw, matched, suggestions, location, message, null);
+        this(severity, type, raw, matched, suggestions, location, message, null, null);
     }
 
     public static ReportRow of(Severity severity, RowType type, String raw, String location, String message) {
@@ -36,7 +38,13 @@ public record ReportRow(Severity severity, RowType type, String raw, ScoredRef m
      */
     public ReportRow asRemark() {
         return type.isEntity() && mappable == null
-                ? new ReportRow(severity, type, raw, matched, suggestions, location, message, false) : this;
+                ? new ReportRow(severity, type, raw, matched, suggestions, location, message, false, creatable)
+                : this;
+    }
+
+    /** The same row for a value the import cannot create in the catalog: the web offers only existing records. */
+    public ReportRow notCreatable() {
+        return new ReportRow(severity, type, raw, matched, suggestions, location, message, mappable, false);
     }
 
     /** An entity row that still waits for the admin: no match but similar catalog entries exist. */

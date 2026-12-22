@@ -93,11 +93,12 @@ public record MailContent(String subject, String preheader, Tone tone, String ba
     /**
      * The lesson card. {@code numeral}: the pair number shown big, or null (an absence is about a teacher, not a
      * pair); {@code headline}: the time, the date or the teacher's name; {@code subline}: the date or the dates, or
-     * null; {@code trackPair}: the pair marked on the day track (1..8), or null for no track; {@code obsolete}: the
+     * null; {@code trackPair}: the pair marked on the day track (1..8), or null for no track; {@code lastTrackPair}:
+     * the last marked pair of a change over several pairs («3–4» as the numeral), or null; {@code obsolete}: the
      * lesson no longer stands (a cancelled substitution), so it is drawn muted and the text marks it.
      */
     public record Ticket(Tone tone, String numeral, String headline, String subline, Integer trackPair,
-                         List<Detail> facts, boolean obsolete) {
+                         Integer lastTrackPair, List<Detail> facts, boolean obsolete) {
 
         /** Pairs of a day are numbered 1..8 (DOMAIN.md). */
         static final int PAIRS_A_DAY = 8;
@@ -105,6 +106,36 @@ public record MailContent(String subject, String preheader, Tone tone, String ba
         public Ticket {
             tone = tone == null ? Tone.NEUTRAL : tone;
             facts = facts == null ? List.of() : List.copyOf(facts);
+        }
+
+        public Ticket(Tone tone, String numeral, String headline, String subline, Integer trackPair,
+                      List<Detail> facts, boolean obsolete) {
+            this(tone, numeral, headline, subline, trackPair, null, facts, obsolete);
+        }
+
+        private boolean several() {
+            return numeral != null && numeral.indexOf('–') > 0;
+        }
+
+        /** Pixels of the numeral's column: a range («3–4») is wider than one digit. */
+        public int numeralWidth() {
+            return several() ? 88 : 64;
+        }
+
+        /** Font size of the numeral in pixels. */
+        public int numeralSize() {
+            return several() ? 36 : 44;
+        }
+
+        /** The word that belongs to the numeral: «пара» or «пари». */
+        public String pairWord() {
+            return several() ? "пари" : "пара";
+        }
+
+        /** Whether pair {@code number} of the day track is one of the change's pairs. */
+        public boolean marked(int number) {
+            return trackPair != null
+                    && number >= trackPair && number <= (lastTrackPair == null ? trackPair : lastTrackPair);
         }
 
         public boolean hasTrack() {

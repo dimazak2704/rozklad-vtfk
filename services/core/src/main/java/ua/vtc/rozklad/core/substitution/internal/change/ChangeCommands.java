@@ -43,7 +43,9 @@ import ua.vtc.rozklad.core.timetable.LessonRepository;
  * or reason, cancel, ask the teacher again, confirm on the teacher's behalf. Decisions about one
  * date are serialized with {@code changeRepository.lockDecisionsOf} (a teacher or a room is shared
  * by all groups of the date), then the group-day lessons are locked with
- * {@code lessonRepository.lockGroupDay}; concurrent edits of one change are caught by optimistic
+ * {@code lessonRepository.lockGroupDay}; the absences new changes answer are locked before the dates
+ * ({@code absenceRepository.lockForDecisions}), because an absence being cancelled or shortened holds its
+ * row when it cancels its changes; concurrent edits of one change are caught by optimistic
  * locking ({@code version} is required in PUT). Every transition of an existing change takes the
  * date lock before it touches the change row: the cabinet, the bot and the dispatcher then queue
  * up in one order instead of deadlocking, and the loser's stale change fails the version check
@@ -97,15 +99,14 @@ public class ChangeCommands {
      * {@code POST /api/admin/changes/batch}: creates the changes in the given order in one
      * transaction (e.g. a cancel and its make-up pair, or every proposal of a day plan). Any 400 or
      * 409 rolls back the whole batch; field errors name the item ({@code changes[1].newTeacherId}).
-     * The dates are locked in ascending order first, so two batches cannot deadlock.
+     * The absences, then the dates are locked in ascending order first, so two batches cannot deadlock.
      */
     public List<ChangeDto> createAll(List<CreateChangeRequest> requests, String actor) {
-        requests.stream().map(CreateChangeRequest::date).filter(Objects::nonNull).distinct().sorted()
-                .forEach(changes::lockDecisionsOf);
+        lockFor(requests);
         List<ChangeDto> created = new ArrayList<>(requests.size());
         for (int index = 0; index < requests.size(); index++) {
             try {
-                created.add(create(requests.get(index), actor));
+                created.add(createLocked(requests.get(index), actor));
             } catch (FieldValidationException error) {
                 String prefix = "changes[" + index + "].";
                 throw new FieldValidationException(error.getErrors().stream()
@@ -117,10 +118,25 @@ public class ChangeCommands {
     }
 
     public ChangeDto create(CreateChangeRequest request, String actor) {
+        lockFor(List.of(request));
+        return createLocked(request, actor);
+    }
+
+    /** Absences first: whoever cancels one holds its row while waiting for the dates of its changes. */
+    private void lockFor(List<CreateChangeRequest> requests) {
+        List<UUID> answered = requests.stream().map(CreateChangeRequest::absenceId).filter(Objects::nonNull)
+                .distinct().toList();
+        if (!answered.isEmpty()) {
+            absences.lockForDecisions(answered);
+        }
+        requests.stream().map(CreateChangeRequest::date).filter(Objects::nonNull).distinct().sorted()
+                .forEach(changes::lockDecisionsOf);
+    }
+
+    private ChangeDto createLocked(CreateChangeRequest request, String actor) {
         StudentGroup group = catalog.group(request.groupId(), "groupId");
-        // спершу блокуємо дату (викладач і аудиторія спільні для всіх груп), потім день групи,
+        // відсутність і дату (викладач і аудиторія спільні для всіх груп) уже заблоковано; тепер день групи,
         // і лише тоді читаємо заняття та відкриті зміни: так паралельні рішення не перетинаються
-        changes.lockDecisionsOf(request.date());
         List<Lesson> groupDay = lessons.lockGroupDay(group.getId(), request.date());
         Change change = new Change(request.kind(), request.date(), request.pairFrom(), request.lastPair(),
                 group.getId(), cohortOf(request, groupDay), actor);
@@ -272,16 +288,21 @@ public class ChangeCommands {
         return finish(change);
     }
 
-    /** Cancels the not yet applied changes of an absence that match {@code which}. */
+    /**
+     * Cancels the not yet applied changes of an absence that match {@code which}. The caller holds the absence
+     * ({@code absenceRepository.lockById}), so no change for it is being made. The dates are locked in
+     * ascending order first, as in {@link #createAll}, so two cancellations or a batch cannot deadlock.
+     */
     public void cancelForAbsence(UUID absenceId, Predicate<Change> which, String actor, String comment) {
-        changes.findAllByAbsenceId(absenceId).stream()
+        List<Change> toCancel = changes.findAllByAbsenceId(absenceId).stream()
                 .filter(change -> change.isOpen() || change.getStatus() == ChangeStatus.DECLINED)
                 .filter(which)
-                .forEach(change -> {
-                    changes.lockDecisionsOf(change.getDate());
-                    workflow.moveTo(change, ChangeStatus.CANCELLED, actor, comment);
-                    finish(change);
-                });
+                .toList();
+        toCancel.stream().map(Change::getDate).distinct().sorted().forEach(changes::lockDecisionsOf);
+        toCancel.forEach(change -> {
+            workflow.moveTo(change, ChangeStatus.CANCELLED, actor, comment);
+            finish(change);
+        });
     }
 
     /**
@@ -550,21 +571,33 @@ public class ChangeCommands {
         return partner;
     }
 
+    /**
+     * The absence a change answers: active, of the lesson's teacher, and covering the lesson's date and pair, or
+     * cancelling it later would cancel a decision it has nothing to do with (so a lesson without a teacher answers
+     * none). A pair without an original lesson (a make-up pair, a block) may stand on another day.
+     */
     private Absence activeAbsenceFor(UUID absenceId, Change change) {
         Absence absence = absences.findById(absenceId)
                 .orElseThrow(() -> FieldValidationException.of("absenceId", "Відсутність не знайдено."));
         if (!absence.isActive()) {
             throw new BusinessRuleException("ABSENCE_CANCELLED", "Ця відсутність уже скасована.");
         }
-        if (change.getOrigTeacherId() != null && !absence.getTeacherId().equals(change.getOrigTeacherId())) {
+        if (change.getOriginalLessonId() == null) {
+            return absence;
+        }
+        if (!absence.getTeacherId().equals(change.getOrigTeacherId())) {
             throw new BusinessRuleException("ABSENCE_MISMATCH", "Відсутність належить іншому викладачу.");
+        }
+        if (!absence.covers(change.getDate(), change.getPairFrom())) {
+            throw new BusinessRuleException("ABSENCE_MISMATCH", "Ця відсутність не охоплює дату й пару заняття.");
         }
         return absence;
     }
 
     /**
      * One open decision per lesson: a lesson this change cancels must not be the subject of another
-     * open change. A block may still cover lessons whose other decision only cancels them.
+     * open change. A block may still cover lessons whose other decision only cancels them. A room change does not
+     * replace the teacher, so the refusal of a change that does says how to have both.
      */
     private void requireNoCompetingDecision(Change candidate, ChangeEffect effect) {
         Set<UUID> concerned = new HashSet<>(effect.cancelledIds());
@@ -584,8 +617,11 @@ public class ChangeCommands {
                 .filter(other -> candidate.getKind() != ChangeKind.BLOCK || createsLessons(other))
                 .findFirst()
                 .ifPresent(other -> {
-                    throw new ConflictException("Для цього заняття вже є рішення: %s («%s»). Скасуйте його, щоб обрати інше."
-                            .formatted(kindLabel(other.getKind()), ChangeStatusMachine.label(other.getStatus())));
+                    String wayOut = other.getKind() == ChangeKind.ROOM_CHANGE && candidate.getNewTeacherId() != null
+                            ? "Вона не замінює викладача: скасуйте її, а потрібну аудиторію вкажіть у новому рішенні."
+                            : "Скасуйте його, щоб обрати інше.";
+                    throw new ConflictException("Для цього заняття вже є рішення: %s («%s»). %s".formatted(
+                            kindLabel(other.getKind()), ChangeStatusMachine.label(other.getStatus()), wayOut));
                 });
     }
 

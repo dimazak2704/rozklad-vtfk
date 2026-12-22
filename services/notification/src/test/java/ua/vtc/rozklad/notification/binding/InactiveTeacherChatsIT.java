@@ -2,6 +2,7 @@ package ua.vtc.rozklad.notification.binding;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -9,7 +10,7 @@ import ua.vtc.rozklad.notification.core.CoreClient.TeacherStatus;
 import ua.vtc.rozklad.notification.support.CoreFixtures;
 import ua.vtc.rozklad.notification.support.IntegrationTest;
 
-/** A teacher who left loses his Telegram chat overnight; nobody else does, whatever core's list says. */
+/** A teacher who left loses his Telegram chat the next morning; nobody else does, whatever core's list says. */
 class InactiveTeacherChatsIT extends IntegrationTest {
 
     @Autowired
@@ -29,6 +30,12 @@ class InactiveTeacherChatsIT extends IntegrationTest {
         assertThat(bindings.teacherChat(CoreFixtures.TEACHER_NEPYIVODA)).isEmpty();
         assertThat(bindings.teacherChat(removed)).isEmpty();
         assertThat(bindings.teacherChat(CoreFixtures.TEACHER_KRENTSIN)).isPresent();
+        // чат дізнається про це, але кабінету в колишнього викладача вже немає, тож підключати знову не пропонуємо
+        teacherMenu.awaitIdle(Duration.ofSeconds(10));
+        assertThat(telegram.lastSentTo(8101).text()).isEqualTo("Telegram відв’язано від кабінету викладача, "
+                + "прохання про заміни сюди більше не надходитимуть.\nЯкщо це помилка, зверніться до навчальної частини.");
+        assertThat(telegram.sentTo(8103)).hasSize(1);
+        assertThat(telegram.sentTo(8102)).isEmpty();
         assertThat(inactive.unlinkInactive()).isZero();
     }
 
@@ -48,7 +55,7 @@ class InactiveTeacherChatsIT extends IntegrationTest {
         core.setTeacherStatus(CoreFixtures.TEACHER_NEPYIVODA, TeacherStatus.INACTIVE);
         core.setUnavailable(true);
 
-        inactive.nightly();
+        inactive.daily();
 
         assertThat(bindings.teacherChat(CoreFixtures.TEACHER_NEPYIVODA)).isPresent();
     }

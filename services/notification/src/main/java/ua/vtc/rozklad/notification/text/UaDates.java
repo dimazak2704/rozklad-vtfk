@@ -74,7 +74,12 @@ public final class UaDates {
 
     /** {@code жовтень 2026}. */
     public static String monthYear(int year, int month) {
-        return MONTHS_NOMINATIVE.get(month - 1) + " " + year;
+        return month(month) + " " + year;
+    }
+
+    /** {@code листопад} (1–12). */
+    public static String month(int month) {
+        return MONTHS_NOMINATIVE.get(month - 1);
     }
 
     /** {@code 19.10}. */

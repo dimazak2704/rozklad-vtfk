@@ -22,6 +22,16 @@ public interface SubstitutionRequestRepository extends JpaRepository<Substitutio
     @Query("select r from SubstitutionRequest r where r.changeId = :changeId")
     Optional<SubstitutionRequest> findForUpdate(UUID changeId);
 
+    /** A teacher's changes of one day that are waiting for him or agreed, but not in a published order yet. */
+    @Query("""
+            select r from SubstitutionRequest r
+            where r.teacherId = :teacherId and r.lessonDate = :date
+              and r.status in (ua.vtc.rozklad.contracts.ChangeStatus.CONFIRMED,
+                               ua.vtc.rozklad.contracts.ChangeStatus.PENDING_CONFIRMATION)
+            order by r.pair, r.changeId
+            """)
+    List<SubstitutionRequest> findUnpublished(UUID teacherId, LocalDate date);
+
     /** Pending requests whose deadline passed and that were not reminded yet. */
     String OVERDUE = """
             r.status = ua.vtc.rozklad.contracts.ChangeStatus.PENDING_CONFIRMATION
@@ -49,6 +59,15 @@ public interface SubstitutionRequestRepository extends JpaRepository<Substitutio
      */
     String UNCHECKED_BY_MAIL = """
             r.updatedAt <= :noticedBefore and r.adminWarnedAt is null
+              and (r.status = ua.vtc.rozklad.contracts.ChangeStatus.PENDING_CONFIRMATION
+                   or (r.mode = ua.vtc.rozklad.contracts.SubstitutionRequestMode.NOTIFY and r.teacherAnswer is null
+                       and r.status in (ua.vtc.rozklad.contracts.ChangeStatus.CONFIRMED,
+                                        ua.vtc.rozklad.contracts.ChangeStatus.APPLIED)))
+            """;
+
+    /** The same requests still inside the calm-down window. */
+    String TOO_FRESH_FOR_MAIL_CHECK = """
+            r.updatedAt > :noticedBefore and r.adminWarnedAt is null
               and (r.status = ua.vtc.rozklad.contracts.ChangeStatus.PENDING_CONFIRMATION
                    or (r.mode = ua.vtc.rozklad.contracts.SubstitutionRequestMode.NOTIFY and r.teacherAnswer is null
                        and r.status in (ua.vtc.rozklad.contracts.ChangeStatus.CONFIRMED,
@@ -84,6 +103,10 @@ public interface SubstitutionRequestRepository extends JpaRepository<Substitutio
     /** Teachers of {@link #findUncheckedByMail}, read without locks. */
     @Query("select distinct r.teacherId from SubstitutionRequest r where " + UNCHECKED_BY_MAIL)
     List<UUID> findUncheckedByMailTeachers(Instant noticedBefore);
+
+    /** Lesson dates the dispatcher is still deciding: a change of that date came or changed a moment ago. */
+    @Query("select distinct r.lessonDate from SubstitutionRequest r where " + TOO_FRESH_FOR_MAIL_CHECK)
+    List<LocalDate> findDatesBeingDecided(Instant noticedBefore);
 
     @Modifying
     @Query("delete from SubstitutionRequest r where r.lessonDate < :before")

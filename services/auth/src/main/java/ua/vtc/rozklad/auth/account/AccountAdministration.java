@@ -23,9 +23,9 @@ import ua.vtc.rozklad.auth.account.AccountRuleException.Rule;
  *   <li>revocation is sticky (D11): only {@code enable(clearRevocation=true)} clears {@code REVOKED};</li>
  *   <li>passwords pass {@link PasswordPolicy}; identifiers are unique and lower case.</li>
  * </ul>
- * Revoke, delete and a new password also end the account's sign-in sessions and drop its OAuth2
- * authorizations, so the next silent renew fails (ASVS V3.3.3: a password reset logs out whoever knew the old
- * one); access tokens already issued live until {@code exp}.
+ * Revoke, delete, a new password and a removed Google binding also end the account's sign-in sessions and drop its
+ * OAuth2 authorizations, so the next silent renew fails (ASVS V3.3.3: a password reset logs out whoever knew the
+ * old one); access tokens already issued live until {@code exp}.
  */
 @Service
 public class AccountAdministration {
@@ -159,7 +159,12 @@ public class AccountAdministration {
         }
     }
 
-    /** Idempotent. Refused when the account is the last usable admin and Google is its only credential. */
+    /**
+     * Idempotent. Refused when the account is the last usable admin and Google is its only credential. A removed
+     * binding ends every sign-in of the account: the Google user who was bound by mistake must not stay in it. A
+     * password is kept, because it may be the owner's; one that this user set meanwhile still opens the account, so
+     * it needs {@link #setPassword} or {@link #revoke} too.
+     */
     @Transactional
     public void unbindGoogle(UUID id, String actor) {
         Account account = require(id);
@@ -167,7 +172,9 @@ public class AccountAdministration {
             requireAnotherUsableAdmin(id);
         }
         if (accounts.unbindGoogle(id)) {
-            log.info("Google binding of account {} removed by {}", id, actor(actor));
+            int[] ended = endSignIns(id);
+            log.info("Google binding of account {} removed by {}: {} sessions and {} authorizations removed", id,
+                    actor(actor), ended[0], ended[1]);
         }
     }
 

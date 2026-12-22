@@ -34,8 +34,9 @@ import ua.vtc.rozklad.core.timetable.ScheduleView;
 /**
  * Dated schedules for the public site, teachers and other modules. A constant number of queries
  * per request: the owner, the calendar (semesters, overrides, periods with their kinds), bell profiles and one
- * query for all lessons of the range; a range with blocks (practice, НС) adds one lookup for their supervisors,
- * one for their groups and one for their rooms, each only when some block has them.
+ * query for all lessons of the range (and one more when corrections changed a lesson again); a range with blocks
+ * (practice, НС) adds one lookup for their supervisors, one for their groups and one for their rooms, each only when
+ * some block has them.
  */
 @Service
 @Transactional(readOnly = true)

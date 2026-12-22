@@ -26,29 +26,35 @@ public final class OrderTexts {
     private OrderTexts() {
     }
 
-    /** Message to a group chat: only the group's rows. */
-    public static String forGroup(OrderPayload order, String groupCode, List<Item> rows) {
+    /** Message to a group chat: only the group's rows; {@code picture}: the whole order follows as an image. */
+    public static String forGroup(OrderPayload order, String groupCode, List<Item> rows, boolean picture) {
         StringBuilder text = new StringBuilder()
                 .append("📢 ").append(b(groupCode)).append(" · зміни на ")
                 .append(escape(UaDates.weekdayDayMonthAccusative(order.date())))
                 .append('\n').append(escape(orderLabel(order))).append(parityPart(order))
                 .append("\n\n");
         text.append(rows.stream().map(row -> describe(row, false)).collect(Collectors.joining("\n\n")));
-        text.append("\n\n").append("<i>Повний текст розпорядження — на зображенні.</i>");
+        if (picture) {
+            text.append("\n\n").append("<i>Повний текст розпорядження — на зображенні.</i>");
+        }
         return text.toString();
     }
 
     /**
      * Message to a group chat about a corrected order: «Виправлено розпорядження №35», then only the group's rows
-     * that are new or changed and, struck through, the ones that no longer hold.
+     * that are new or changed and, struck through, the ones that no longer hold; {@code picture} as in
+     * {@link #forGroup}.
      */
-    public static String correctionForGroup(OrderPayload order, String groupCode, OrderRows.Corrected rows) {
+    public static String correctionForGroup(OrderPayload order, String groupCode, OrderRows.Corrected rows,
+                                            boolean picture) {
         StringBuilder text = new StringBuilder()
                 .append("✏️ ").append(b(groupCode)).append(" · ").append(escape(correctedLabel(order)))
                 .append("\nЗміни на ").append(escape(UaDates.weekdayDayMonthAccusative(order.date())))
                 .append(parityPart(order)).append("\n\n");
         text.append(correctedRows(rows, false));
-        text.append("\n\n").append("<i>Виправлене розпорядження повністю — на зображенні.</i>");
+        if (picture) {
+            text.append("\n\n").append("<i>Виправлене розпорядження повністю — на зображенні.</i>");
+        }
         return text.toString();
     }
 
@@ -159,16 +165,21 @@ public final class OrderTexts {
                     : "🔁 " + head + ": " + boldLesson(to) + room
                             + (from.isEmpty() ? "" : "\n      замість " + s(from)) + " · вичитано";
             case AS_SCHEDULED -> "↩️ " + head + ": за розкладом" + (to.isEmpty() ? "" : " — " + boldLesson(to)) + room;
-            case ROOM_CHANGE -> "🚪 " + head + ": аудиторія " + b(nullToEmpty(row.roomText()))
+            // викладачеві — що змінилося саме для нього; групі рядок стоїть під «зміни на …»
+            case ROOM_CHANGE -> "🚪 " + head + (withGroup ? ": нова аудиторія " : ": аудиторія ")
+                    + b(nullToEmpty(row.roomText()))
                     + (from.isEmpty() ? "" : " (" + escape(from) + ")");
             case MERGE_SUBGROUPS -> "👥 " + head + ": обидві підгрупи разом — " + boldLesson(to) + room
                     + (from.isEmpty() ? "" : "\n      замість " + s(from)) + reason;
         };
     }
 
-    /** One row of a teacher's order letter as plain text (the same wording, without Telegram markup). */
+    /**
+     * One row of a teacher's order letter as plain text (the same wording, without Telegram markup). A lesson the chat
+     * shows struck through on a line of its own follows a dash: «пари не буде — НДКС · Непийвода».
+     */
     public static String plain(Item row) {
-        return Html.toPlain(describe(row, true)).replaceAll("\\s*\\n\\s*", " ");
+        return Html.toPlain(describe(row, true).replaceAll("\\n\\s*<s>", " — <s>")).replaceAll("\\s*\\n\\s*", " ");
     }
 
     /** «2» → «2 пара», «1-4» → «1–4 пари». */

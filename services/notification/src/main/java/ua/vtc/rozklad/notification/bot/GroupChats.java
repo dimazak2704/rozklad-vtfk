@@ -34,16 +34,19 @@ public class GroupChats {
     private final BindingFlow binding;
     private final ChatBindings bindings;
     private final ChatAdmins admins;
+    private final GroupCodes groupCodes;
     private final TelegramProperties telegram;
 
     public GroupChats(ChatAccess access, BotReplies replies, ScheduleViews views, BindingFlow binding,
-                      ChatBindings bindings, ChatAdmins admins, TelegramProperties telegram) {
+                      ChatBindings bindings, ChatAdmins admins, GroupCodes groupCodes,
+                      TelegramProperties telegram) {
         this.access = access;
         this.replies = replies;
         this.views = views;
         this.binding = binding;
         this.bindings = bindings;
         this.admins = admins;
+        this.groupCodes = groupCodes;
         this.telegram = telegram;
     }
 
@@ -78,11 +81,11 @@ public class GroupChats {
 
     private void status(long chatId) {
         Optional<ChatBinding> groupChat = bindings.groupChat(chatId);
-        replies.send(chatId, groupChat.map(GroupChats::statusText).orElse(NOT_BOUND), null);
+        replies.send(chatId, groupChat.map(this::statusText).orElse(NOT_BOUND), null);
     }
 
-    static String statusText(ChatBinding groupChat) {
-        return "ℹ️ Чат прив’язано до групи " + b(groupChat.getGroupCode()) + ".\n"
+    private String statusText(ChatBinding groupChat) {
+        return "ℹ️ Чат прив’язано до групи " + b(groupCodes.current(groupChat)) + ".\n"
                 + "Цей чат отримує:\n"
                 + "• заміни після публікації розпорядження ✅\n"
                 + (groupChat.isDigestEnabled()
@@ -117,7 +120,7 @@ public class GroupChats {
         }
         replies.send(chatId, enabled
                 ? "✅ Ранковий розклад увімкнено: щоранку о 7:30 у навчальні дні тут буде розклад групи "
-                + b(updated.get().getGroupCode()) + ". Вимкнути: /rozklad_off"
+                + b(groupCodes.current(updated.get())) + ". Вимкнути: /rozklad_off"
                 : "Ранковий розклад вимкнено. Заміни після публікації розпорядження приходитимуть, як і раніше. "
                 + "Увімкнути: /rozklad_on", null);
     }

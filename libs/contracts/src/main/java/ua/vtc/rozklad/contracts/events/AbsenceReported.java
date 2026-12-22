@@ -13,6 +13,9 @@ import ua.vtc.rozklad.contracts.AbsenceSource;
  * {@code actorAccountId}: the absent teacher's own account when he registered it himself (always for WEB and BOT;
  * for ADMIN only when the dispatcher is that teacher), otherwise {@code null}; the dispatchers' letter skips that
  * account (additive, 07.12.2026).
+ * {@code affectedLessons}: how many lessons the absence touches when it is reported: the teacher's own lessons in the
+ * absent pairs and the ones he was to take over by a change that is not published yet; {@code 0} = nothing to
+ * substitute, {@code null} = not known (events of before 22.12.2026).
  */
 public record AbsenceReported(
         UUID eventId,
@@ -25,7 +28,8 @@ public record AbsenceReported(
         LocalDate dateTo,
         List<Integer> pairs,
         AbsenceSource source,
-        UUID actorAccountId) implements RozkladEvent {
+        UUID actorAccountId,
+        Integer affectedLessons) implements RozkladEvent {
 
     public AbsenceReported {
         Objects.requireNonNull(eventId, "eventId");
@@ -43,14 +47,20 @@ public record AbsenceReported(
                            String teacherName, LocalDate dateFrom, LocalDate dateTo, List<Integer> pairs,
                            AbsenceSource source) {
         this(eventId, occurredAt, version, absenceId, teacherId, teacherName, dateFrom, dateTo, pairs, source,
-                null);
+                null, null);
+    }
+
+    public AbsenceReported(EventEnvelope envelope, UUID absenceId, UUID teacherId, String teacherName,
+                           LocalDate dateFrom, LocalDate dateTo, List<Integer> pairs, AbsenceSource source,
+                           UUID actorAccountId, Integer affectedLessons) {
+        this(envelope.eventId(), envelope.occurredAt(), envelope.version(), absenceId, teacherId, teacherName,
+                dateFrom, dateTo, pairs, source, actorAccountId, affectedLessons);
     }
 
     public AbsenceReported(EventEnvelope envelope, UUID absenceId, UUID teacherId, String teacherName,
                            LocalDate dateFrom, LocalDate dateTo, List<Integer> pairs, AbsenceSource source,
                            UUID actorAccountId) {
-        this(envelope.eventId(), envelope.occurredAt(), envelope.version(), absenceId, teacherId, teacherName,
-                dateFrom, dateTo, pairs, source, actorAccountId);
+        this(envelope, absenceId, teacherId, teacherName, dateFrom, dateTo, pairs, source, actorAccountId, null);
     }
 
     public AbsenceReported(EventEnvelope envelope, UUID absenceId, UUID teacherId, String teacherName,

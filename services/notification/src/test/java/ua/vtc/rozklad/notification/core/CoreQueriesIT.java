@@ -3,9 +3,11 @@ package ua.vtc.rozklad.notification.core;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.LocalDate;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import ua.vtc.rozklad.notification.core.CoreDtos.PublicGroup;
 import ua.vtc.rozklad.notification.core.CoreDtos.PublicTeacher;
 import ua.vtc.rozklad.notification.support.CoreFixtures;
@@ -20,6 +22,8 @@ class CoreQueriesIT extends IntegrationTest {
 
     @Autowired
     private CoreQueries queries;
+    @Autowired
+    private StringRedisTemplate redis;
 
     @Test
     void teacherCreatedAfterTheCatalogWasCachedIsFound() {
@@ -77,6 +81,13 @@ class CoreQueriesIT extends IntegrationTest {
         assertThat(queries.groups()).extracting(PublicGroup::id).contains(CoreFixtures.GROUP_4KI1);
         assertThat(queries.group(CoreFixtures.GROUP_4KI1)).isPresent();
         assertThat(queries.teacher(CoreFixtures.TEACHER_KRENTSIN)).isPresent();
+    }
+
+    /** core announces no edit of a bell profile, so only the short life of the copy brings the new times. */
+    @Test
+    void bellTimesAreCachedOnlyForMinutes() {
+        queries.bells(LocalDate.of(2026, 10, 19));
+        assertThat(redis.getExpire("rozklad:notification:cache:bells:2026-10-19")).isBetween(1L, 300L);
     }
 
     @Test

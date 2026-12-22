@@ -1,5 +1,8 @@
 package ua.vtc.rozklad.importer.apply;
 
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.http.HttpConnectTimeoutException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -8,6 +11,7 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.core.OAuth2AuthorizationException;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
@@ -28,6 +32,8 @@ public class CoreImportClient {
     private static final Logger log = LoggerFactory.getLogger(CoreImportClient.class);
     private static final int MAX_FIELD_ERRORS = 5;
     private static final Pattern INDEXED = Pattern.compile("^([A-Za-z]+)\\[(\\d+)]");
+    /** The draft named at the end of core's refusal of a used key: «… (чернетка «назва»).» */
+    private static final Pattern EARLIER_DRAFT = Pattern.compile("\\(чернетка («.*»)\\)");
     private static final Map<String, String> POSITIONS = Map.of(
             "items", "рядок", "teachers", "викладач", "groups", "група", "disciplines", "дисципліна",
             "rooms", "аудиторія", "aliases", "синонім", "lessons", "заняття", "periods", "період",
@@ -44,8 +50,27 @@ public class CoreImportClient {
                 idempotencyKey);
     }
 
+    /**
+     * Core keeps the key with the draft it created: the same request returns that draft, a changed one (the answer
+     * was lost, then the reviewer edited the import) is a 409 on every apply, reported with the ways out.
+     */
     public JsonNode importTimetable(CoreImportPayloads.TimetableRequest request, String idempotencyKey) {
-        return post("/api/admin/import/timetable", "розклад", request, idempotencyKey);
+        try {
+            return post("/api/admin/import/timetable", "розклад", request, idempotencyKey);
+        } catch (CoreImportException e) {
+            String detail = e.problem() == null ? "" : e.problem().path("detail").asString("");
+            if (e.status() == 409 && detail.contains(IDEMPOTENCY_HEADER)) {
+                throw new CoreImportException(e.status(), earlierDraft(detail), e.problem(), e);
+            }
+            throw e;
+        }
+    }
+
+    private static String earlierDraft(String detail) {
+        Matcher name = EARLIER_DRAFT.matcher(detail);
+        return "Попередня спроба вже створила на сервері розкладу чернетку" + (name.find() ? " " + name.group(1) : "")
+                + ", а після неї цей імпорт змінено, тож застосувати його вдруге не можна. Внесіть зміни в чернетку "
+                + "в розділі «Розклад» або завантажте файл ще раз: тоді буде створено нову чернетку.";
     }
 
     public JsonNode importLoad(CoreImportPayloads.LoadRequest request, String idempotencyKey) {
@@ -90,9 +115,25 @@ public class CoreImportClient {
             throw new CoreImportException(status, rejection(status, what, detail), problemOf(e), e);
         } catch (RuntimeException e) {
             log.warn("Core call {} failed: {}", path, e.toString());
-            throw new CoreImportException(0, "Сервер розкладу недоступний — " + what + " не передано. Спробуйте пізніше.",
-                    e);
+            // перевірка (dryRun, без ключа) нічого не зберігає, тож загублена відповідь там нічого не означає
+            throw new CoreImportException(0, idempotencyKey != null && answerLost(e)
+                    ? "Сервер розкладу не відповів, тож невідомо, чи він зберіг " + what + ". Застосуйте імпорт ще "
+                            + "раз, перш ніж змінювати щось у ньому."
+                    : "Сервер розкладу недоступний — " + what + " не передано. Спробуйте пізніше.", e);
         }
+    }
+
+    /** The request was sent, but no complete answer came: core may have saved it. Not so without a connection or a token. */
+    private static boolean answerLost(RuntimeException error) {
+        boolean io = false;
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConnectException || cause instanceof HttpConnectTimeoutException
+                    || cause instanceof OAuth2AuthorizationException) {
+                return false;
+            }
+            io |= cause instanceof IOException;
+        }
+        return io;
     }
 
     static String rejection(int status, String what, String detail) {

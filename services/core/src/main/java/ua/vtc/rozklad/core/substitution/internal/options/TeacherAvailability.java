@@ -39,6 +39,7 @@ import ua.vtc.rozklad.core.substitution.ChangeRepository;
 import ua.vtc.rozklad.core.substitution.PreferenceKind;
 import ua.vtc.rozklad.core.substitution.TeacherPreference;
 import ua.vtc.rozklad.core.substitution.TeacherPreferenceRepository;
+import ua.vtc.rozklad.core.substitution.internal.effect.FreedLessons;
 import ua.vtc.rozklad.core.substitution.internal.support.CatalogLookup;
 import ua.vtc.rozklad.core.timetable.Lesson;
 import ua.vtc.rozklad.core.timetable.LessonRepository;
@@ -49,7 +50,9 @@ import ua.vtc.rozklad.core.timetable.LessonStatus;
  * at the lesson's pair, for the manual «Інший викладач…» path (never recommended, DOMAIN §7). Not
  * ranked, but grouped by the teacher's relation to the lesson from the load of its semester: the
  * group's own teachers first, then teachers of the lesson's discipline elsewhere, then the rest;
- * inside each, free teachers first, then alphabetical. A fixed number of queries.
+ * inside each, free teachers first, then alphabetical. The lesson's own teacher is left out, unless
+ * the lesson is cancelled: a published «пари не буде» is taken back by an additional pair, and he is
+ * the first who could give it. A fixed number of queries.
  */
 @Service
 @Transactional(readOnly = true)
@@ -165,11 +168,12 @@ public class TeacherAvailability {
         LocalDate today = LocalDate.now(clock);
         Map<UUID, StudentGroup> groups = catalog.groups(busyIn.values());
         Relations relations = relations(lesson);
+        UUID notOffered = lesson.getStatus() == LessonStatus.CANCELLED ? null : lesson.getTeacherId();
 
         String needle = normalize(query);
         Comparator<String> alphabetical = UkrainianText.collator();
         return teachers.findAllByActiveTrueOrderByShortName().stream()
-                .filter(teacher -> !teacher.getId().equals(lesson.getTeacherId()))
+                .filter(teacher -> !teacher.getId().equals(notOffered))
                 .filter(teacher -> needle.isEmpty() || matches(teacher, needle))
                 .map(teacher -> {
                     UUID id = teacher.getId();

@@ -7,7 +7,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static ua.vtc.rozklad.core.catalog.ApiTestSupport.id;
-import static ua.vtc.rozklad.core.catalog.ApiTestSupport.read;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -33,13 +32,15 @@ import ua.vtc.rozklad.core.identity.internal.InviteService;
 import ua.vtc.rozklad.core.shared.AppProperties;
 import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
 import ua.vtc.rozklad.core.shared.error.ConflictException;
+import ua.vtc.rozklad.core.shared.error.FieldValidationException;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
 import ua.vtc.rozklad.core.support.TestJwts;
 
 /**
  * Invite flow against PostgreSQL. HTTP covers what happens before the identity provider (404, 410,
- * public info, admin list); account creation runs through {@link InviteService} wired with an
- * in-memory identity provider in a real transaction, so the shared test context needs no auth service.
+ * public info, admin list); creating an invite (core asks auth about the caller first) and accepting it run through
+ * {@link InviteService} wired with an in-memory identity provider in a real transaction, so the shared test context
+ * needs no auth service.
  */
 @CoreIntegrationTest
 class InviteFlowIT {
@@ -242,25 +243,22 @@ class InviteFlowIT {
     }
 
     @Test
-    void onlyAdminsCreateInvites() throws Exception {
+    void onlyAdminsCreateInvitesAndOnlyForAKnownTeacher() throws Exception {
         mvc.perform(post("/api/admin/invites").with(TestJwts.teacher())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"teacherId\":\"%s\"}".formatted(teacher)))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/api/admin/invites").with(TestJwts.user(UUID.randomUUID(), "dispatcher", "DISPATCHER"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"teacherId\":\"%s\"}".formatted(teacher)))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/api/admin/invites").with(TestJwts.admin())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"teacherId\":\"%s\"}".formatted(UUID.randomUUID())))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errors[0].field").value("teacherId"));
+        assertThatThrownBy(() -> withFakeIdentity.create(UUID.randomUUID(), "admin"))
+                .isInstanceOfSatisfying(FieldValidationException.class,
+                        error -> assertThat(error.getErrors().getFirst().field()).isEqualTo("teacherId"));
     }
 
-    private String createInvite() throws Exception {
-        return read(mvc.perform(post("/api/admin/invites").with(TestJwts.admin())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"teacherId\":\"%s\"}".formatted(teacher)))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.url").value(org.hamcrest.Matchers.startsWith("http://localhost:5180/invite/")))
-                .andReturn(), "$.token");
+    private String createInvite() {
+        var created = transaction.execute(status -> withFakeIdentity.create(teacher, "admin"));
+        assertThat(created.url()).startsWith("http://localhost:5180/invite/");
+        return created.token();
     }
 
     private org.springframework.test.web.servlet.ResultActions accept(String token) throws Exception {

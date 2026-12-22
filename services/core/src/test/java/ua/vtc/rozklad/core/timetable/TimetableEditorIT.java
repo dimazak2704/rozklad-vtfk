@@ -27,6 +27,7 @@ import ua.vtc.rozklad.core.shared.error.ConflictException;
 import ua.vtc.rozklad.core.shared.error.ConflictKind;
 import ua.vtc.rozklad.core.shared.error.FieldErrorDto;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
+import ua.vtc.rozklad.core.support.StatementCounter;
 import ua.vtc.rozklad.core.timetable.internal.importing.ImportTimetableCommand;
 import ua.vtc.rozklad.core.timetable.internal.importing.TimetableImportService;
 import ua.vtc.rozklad.core.timetable.internal.importing.UnresolvedImportReferencesException;
@@ -43,6 +44,8 @@ import ua.vtc.rozklad.core.timetable.internal.version.VersionDiffDto;
 /** The timetable editor on a real database: draft edits, DnD rules, references, versions, diff, import errors. */
 @CoreIntegrationTest
 class TimetableEditorIT {
+
+    private static final String WINDOW_OF_4KI1 = "Вікно у групи 4КІ1 між 1 і 3 парою (понеділок)";
 
     @Autowired
     private TransactionTemplate transaction;
@@ -121,6 +124,69 @@ class TimetableEditorIT {
         assertThat(moved.lesson().room().name()).isEqualTo("6");
     }
 
+    /**
+     * The draft already has the window of 4КІ1 between pairs 1 and 3 (Monday). Edits of 4КІ2 in the same slot do not
+     * bring it up again: an answer names only the soft warnings the edit has caused.
+     */
+    @Test
+    void anEditAnswersOnlyWithTheWarningsItCaused() {
+        UUID km4ki2 = lessonId(data.group4ki2.getId(), 2);
+        assertThat(softMessages(versions.conflicts(draftId).soft())).containsExactly(WINDOW_OF_4KI1);
+
+        TemplateLessonMutationResponse pinned = lessons.update(draftId, km4ki2, new TemplateLessonCommand(1, 2,
+                Parity.BOTH, data.group4ki2.getId(), 0, data.km.getId(), data.nepyivoda.getId(), data.room304.getId(),
+                LessonKind.MIXED, null, true, false, null), null);
+        assertThat(pinned.lesson().pinned()).isTrue();
+        assertThat(pinned.conflicts()).as("pinning changes nothing in the timetable").isEmpty();
+
+        MoveCommand toFourth = new MoveCommand(1, 4, Parity.BOTH, null);
+        assertThat(lessons.previewMove(draftId, km4ki2, toFourth).conflicts()).isEmpty();
+        assertThat(lessons.move(draftId, km4ki2, toFourth, null).conflicts()).isEmpty();
+
+        TemplateLessonMutationResponse created = lessons.create(draftId, lesson(data.group4ki2.getId(), 1, 2, null, null));
+        assertThat(softMessages(created.conflicts()))
+                .containsExactly("Вікно у групи 4КІ2 між 2 і 4 парою (понеділок)");
+        assertThat(softMessages(versions.conflicts(draftId).soft())).as("the version still counts all of them")
+                .containsExactlyInAnyOrder(WINDOW_OF_4KI1, "Вікно у групи 4КІ2 між 2 і 4 парою (понеділок)");
+
+        TemplateLessonMutationResponse unpinned = lessons.update(draftId, km4ki2, new TemplateLessonCommand(1, 4,
+                Parity.BOTH, data.group4ki2.getId(), 0, data.km.getId(), data.nepyivoda.getId(), data.room304.getId(),
+                LessonKind.MIXED, null, false, false, null), null);
+        assertThat(unpinned.conflicts()).as("the lesson's own old window is not new either").isEmpty();
+    }
+
+    /** The window a lesson leaves behind lists only the lessons around it, not the moved one. */
+    @Test
+    void theWindowALessonLeavesBehindIsReported() {
+        UUID middle = lessons.create(draftId, lesson(data.group4ki1.getId(), 1, 2, null, null)).lesson().id();
+        assertThat(versions.conflicts(draftId).soft()).isEmpty();
+
+        MoveCommand toTuesday = new MoveCommand(2, 1, Parity.BOTH, null);
+        assertThat(softMessages(lessons.previewMove(draftId, middle, toTuesday).conflicts())).containsExactly(WINDOW_OF_4KI1);
+        assertThat(softMessages(lessons.move(draftId, middle, toTuesday, null).conflicts())).containsExactly(WINDOW_OF_4KI1);
+    }
+
+    /** Statements measured before the answer compared the warnings with those before the edit: the same now. */
+    @Test
+    void comparingTheWarningsReadsNothingMore() {
+        UUID km4ki2 = lessonId(data.group4ki2.getId(), 2);
+        MoveCommand toFourth = new MoveCommand(1, 4, Parity.BOTH, data.lab6.getId());
+
+        long preview = StatementCounter.count(() -> lessons.previewMove(draftId, km4ki2, toFourth));
+        long move = StatementCounter.count(() -> lessons.move(draftId, km4ki2, toFourth, null));
+        long create = StatementCounter.count(() -> lessons.create(draftId,
+                lesson(data.group4ki2.getId(), 2, 1, data.krentsin.getId(), data.room304.getId())));
+        long update = StatementCounter.count(() -> lessons.update(draftId, km4ki2, new TemplateLessonCommand(1, 2,
+                Parity.BOTH, data.group4ki2.getId(), 0, data.stp.getId(), data.krentsin.getId(), data.room304.getId(),
+                LessonKind.MIXED, null, true, false, null), null));
+
+        assertThat(List.of(preview, move, create, update)).isEqualTo(List.of(14L, 15L, 17L, 18L));
+    }
+
+    private static List<String> softMessages(List<ConflictDto> conflicts) {
+        return conflicts.stream().filter(conflict -> !conflict.isHard()).map(ConflictDto::message).toList();
+    }
+
     @Test
     void lessonIsEditedAndMovedInsideItsOwnSlot() {
         UUID km = lessonId(data.group4ki1.getId(), 3);
@@ -147,6 +213,24 @@ class TimetableEditorIT {
                 data.lab6.getId()), edited.lesson().version());
         assertThat(moved.lesson().parity()).isEqualTo(Parity.DENOMINATOR);
         assertThat(moved.lesson().room().name()).isEqualTo("6");
+    }
+
+    /** An online lesson keeps its room for later but does not occupy it: neither where it stands nor where it is moved. */
+    @Test
+    void anOnlineLessonIsMovedToAPairWhereItsStoredRoomIsBusy() {
+        UUID online = lessons.create(draftId, new TemplateLessonCommand(1, 1, Parity.BOTH, data.group4ki2.getId(), 0,
+                data.ndeksm.getId(), null, data.room304.getId(), LessonKind.LAB, null, false, true, null)).lesson().id();
+        MoveCommand toThird = new MoveCommand(1, 3, Parity.BOTH, null);
+
+        assertThat(lessons.previewMove(draftId, online, toThird).conflicts()).noneMatch(ConflictDto::isHard);
+        TemplateLessonMutationResponse moved = lessons.move(draftId, online, toThird, null);
+        assertThat(moved.conflicts()).noneMatch(ConflictDto::isHard);
+        assertThat(moved.lesson().room().name()).as("the room stays stored").isEqualTo("304");
+
+        // аудиторію назвали в самому перенесенні: онлайн-пара так само її не займає
+        MoveCommand toFirst = new MoveCommand(1, 1, Parity.BOTH, data.lab6.getId());
+        assertThat(lessons.move(draftId, online, toFirst, null).lesson().room().name()).isEqualTo("6");
+        assertThat(versions.conflicts(draftId).hard()).isEmpty();
     }
 
     @Test

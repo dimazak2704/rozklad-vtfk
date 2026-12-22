@@ -1,5 +1,7 @@
 package ua.vtc.rozklad.notification.bot;
 
+import static ua.vtc.rozklad.notification.text.Html.b;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -10,6 +12,7 @@ import ua.vtc.rozklad.notification.bot.BotUpdate.ChatMessage;
 import ua.vtc.rozklad.notification.bot.BotUpdate.ChatMigration;
 import ua.vtc.rozklad.notification.bot.BotUpdate.InlineRequest;
 import ua.vtc.rozklad.notification.bot.BotUpdate.MembershipChange;
+import ua.vtc.rozklad.notification.delivery.ChatUpgrades;
 import ua.vtc.rozklad.notification.web.RequestIdFilter;
 
 /**
@@ -26,16 +29,21 @@ public class UpdateDispatcher {
     private final CallbackRouter callbacks;
     private final InlineQueries inline;
     private final ChatBindings bindings;
+    private final ChatUpgrades upgrades;
+    private final GroupCodes groupCodes;
     private final ChatAccess access;
     private final BotReplies replies;
 
     public UpdateDispatcher(PrivateChats privateChats, GroupChats groupChats, CallbackRouter callbacks,
-                            InlineQueries inline, ChatBindings bindings, ChatAccess access, BotReplies replies) {
+                            InlineQueries inline, ChatBindings bindings, ChatUpgrades upgrades,
+                            GroupCodes groupCodes, ChatAccess access, BotReplies replies) {
         this.privateChats = privateChats;
         this.groupChats = groupChats;
         this.callbacks = callbacks;
         this.inline = inline;
         this.bindings = bindings;
+        this.upgrades = upgrades;
+        this.groupCodes = groupCodes;
         this.access = access;
         this.replies = replies;
     }
@@ -51,7 +59,7 @@ public class UpdateDispatcher {
                 case CallbackAction action -> callbacks.onCallback(action);
                 case InlineRequest request -> inline.onQuery(request);
                 case MembershipChange change -> onMembership(change);
-                case ChatMigration migration -> bindings.migrateChat(migration.fromChatId(), migration.toChatId());
+                case ChatMigration migration -> upgrades.move(migration.fromChatId(), migration.toChatId());
             }
         } catch (RuntimeException e) {
             log.error("Telegram update {} failed", update.updateId(), e);
@@ -68,9 +76,18 @@ public class UpdateDispatcher {
             return;
         }
         if (change.chat().isGroup() && access.mayTalkTo(chatId)) {
-            replies.send(chatId, "Вітаю! Я бот розкладу ВТФК 👋\nЩоб цей чат отримував заміни своєї групи, "
-                    + "надішліть сюди /bind КОД — код дає диспетчер у веб-панелі.", null);
+            replies.send(chatId, "Вітаю! Я бот розкладу ВТФК 👋\n" + greeting(chatId), null);
         }
+    }
+
+    /** Only a chat without a binding (possible with access OPEN) is told how to bind itself. */
+    private String greeting(long chatId) {
+        return bindings.groupChat(chatId)
+                .map(bound -> "Чат прив’язано до групи " + b(groupCodes.current(bound)) + ". Що він отримує: /status")
+                .orElseGet(() -> bindings.isKnownChat(chatId)
+                        ? "Це службовий чат: сюди надходять повідомлення для диспетчерів."
+                        : "Щоб цей чат отримував заміни своєї групи, надішліть сюди /bind КОД — код дає диспетчер "
+                        + "у веб-панелі.");
     }
 
     private void apologize(BotUpdate update) {

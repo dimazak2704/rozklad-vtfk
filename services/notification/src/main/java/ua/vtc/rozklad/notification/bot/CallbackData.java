@@ -42,8 +42,8 @@ public final class CallbackData {
         return "mg:g:" + groupId;
     }
 
-    static String subscribe(UUID groupId) {
-        return "sub:" + groupId;
+    static String subscribe(UUID groupId, LocalDate cardDate) {
+        return "sub:" + groupId + ":" + cardDate.format(DateTimeFormatter.BASIC_ISO_DATE);
     }
 
     static String day(OwnerType type, UUID ownerId, LocalDate date) {

@@ -5,6 +5,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
@@ -124,5 +125,53 @@ class CoreImportClientTest {
                 "import-job:1:timetable"))
                 .isInstanceOf(CoreImportException.class)
                 .hasMessage("Сервер розкладу не зміг зберегти розклад через внутрішню помилку. Спробуйте пізніше.");
+    }
+
+    /**
+     * Core created the draft, its answer was lost and the reviewer changed the import: core refuses the key with
+     * another body on every apply. The dispatcher is told what happened and what works, not about a header.
+     */
+    @Test
+    void aDraftOfAnEarlierAttemptIsNamedWithTheWayOut() {
+        core.expect(requestTo("http://core/api/admin/import/timetable"))
+                .andRespond(withStatus(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_PROBLEM_JSON).body("""
+                        {"type":"urn:rozklad:problem:conflict","status":409,"detail":"Ключ Idempotency-Key уже \
+                        використано для іншого імпорту розкладу (чернетка «Імпорт з «schedule.xlsx»»)."}
+                        """));
+
+        assertThatThrownBy(() -> client.importTimetable(new CoreImportPayloads.TimetableRequest(null, "v", List.of()),
+                "import-job:1:timetable"))
+                .isInstanceOfSatisfying(CoreImportException.class,
+                        e -> org.assertj.core.api.Assertions.assertThat(e.fixableByReview()).isTrue())
+                .hasMessage("Попередня спроба вже створила на сервері розкладу чернетку «Імпорт з «schedule.xlsx»», а "
+                        + "після неї цей імпорт змінено, тож застосувати його вдруге не можна. Внесіть зміни в чернетку "
+                        + "в розділі «Розклад» або завантажте файл ще раз: тоді буде створено нову чернетку.");
+    }
+
+    @Test
+    void anotherConflictOfTheTimetableKeepsCoresAnswer() {
+        core.expect(requestTo("http://core/api/admin/import/timetable"))
+                .andRespond(withStatus(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                        .body("{\"status\":409,\"detail\":\"Дані щойно змінив хтось інший.\"}"));
+
+        assertThatThrownBy(() -> client.importTimetable(new CoreImportPayloads.TimetableRequest(null, "v", List.of()),
+                "import-job:1:timetable"))
+                .hasMessage("Сервер розкладу не прийняв розклад: Дані щойно змінив хтось інший.");
+    }
+
+    /** No answer to a sent request does not mean «not saved»; a refused connection does. */
+    @Test
+    void aLostAnswerIsNotReportedAsNotSent() {
+        CoreImportPayloads.TimetableRequest request = new CoreImportPayloads.TimetableRequest(null, "v", List.of());
+        core.expect(requestTo("http://core/api/admin/import/timetable"))
+                .andRespond(withException(new java.net.http.HttpTimeoutException("request timed out")));
+        core.expect(requestTo("http://core/api/admin/import/timetable"))
+                .andRespond(withException(new java.net.ConnectException("refused")));
+
+        assertThatThrownBy(() -> client.importTimetable(request, "import-job:1:timetable"))
+                .hasMessage("Сервер розкладу не відповів, тож невідомо, чи він зберіг розклад. Застосуйте імпорт ще "
+                        + "раз, перш ніж змінювати щось у ньому.");
+        assertThatThrownBy(() -> client.importTimetable(request, "import-job:1:timetable"))
+                .hasMessage("Сервер розкладу недоступний — розклад не передано. Спробуйте пізніше.");
     }
 }

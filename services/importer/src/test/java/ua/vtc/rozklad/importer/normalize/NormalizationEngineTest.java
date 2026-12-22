@@ -3,9 +3,12 @@ package ua.vtc.rozklad.importer.normalize;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.node.JsonNodeFactory;
+import ua.vtc.rozklad.importer.catalog.CatalogSnapshot;
+import ua.vtc.rozklad.importer.catalog.CatalogSnapshot.TeacherItem;
 import ua.vtc.rozklad.importer.normalize.NormalizationEngine.NormalizationResult;
 import ua.vtc.rozklad.importer.normalize.Resolution.Outcome;
 import ua.vtc.rozklad.importer.report.ReportRow;
@@ -44,6 +47,35 @@ class NormalizationEngineTest {
                     assertThat(ref.id()).isEqualTo(TestCatalogs.KHARCHENKO_O);
                     assertThat(ref.score()).isGreaterThanOrEqualTo(0.92).isLessThan(1.0);
                 });
+    }
+
+    /** «Елісеєва» for «Єлісєєва»: similar letters count as one in a hint, never in a match. */
+    @Test
+    void similarUkrainianLettersAreTheSameOnlyInHints() {
+        UUID yeliseeva = UUID.randomUUID();
+        UUID gudz = UUID.randomUUID();
+        CatalogSnapshot college = TestCatalogs.college();
+        CatalogSnapshot catalog = new CatalogSnapshot(college.groups(),
+                List.of(new TeacherItem(yeliseeva, "Єлісєєва О.М.", "Єлісєєва", "Єлісєєва", List.of()),
+                        new TeacherItem(gudz, "Ґудзій І.П.", "Ґудзій", "Ґудзій", List.of())),
+                college.disciplines(), college.rooms(), college.semesters());
+
+        for (Map.Entry<String, UUID> typo : Map.of("Елісеєва", yeliseeva, "Елісеева О.М.", yeliseeva,
+                "Гудзии", gudz).entrySet()) {
+            Resolution resolution = engine.normalize(List.of(EntityCandidate.of(EntityType.TEACHER, typo.getKey(),
+                    "таблиця, рядок 4")), catalog, List.of()).resolutions().getFirst();
+            assertThat(resolution.outcome()).as(typo.getKey()).isEqualTo(Outcome.AMBIGUOUS);
+            assertThat(resolution.matched()).isNull();
+            assertThat(resolution.suggestions()).singleElement().satisfies(ref -> {
+                assertThat(ref.id()).isEqualTo(typo.getValue());
+                assertThat(ref.score()).as("a hint never reads as an exact match").isLessThan(1.0);
+            });
+        }
+        // another person: the masculine form of the surname, whichever of the similar letters its ending has
+        for (String man : List.of("Елісєєв", "Елісеев", "Єлісеев О.М.")) {
+            assertThat(engine.normalize(List.of(EntityCandidate.of(EntityType.TEACHER, man, "рядок 1")), catalog,
+                    List.of()).resolutions().getFirst().outcome()).as(man).isEqualTo(Outcome.NEW);
+        }
     }
 
     @Test

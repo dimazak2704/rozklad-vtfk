@@ -32,11 +32,13 @@ public class CoreQueries {
     static final Duration CATALOG_TTL = Duration.ofHours(1);
     /** At most one forced catalog reload per catalog in this window, however many ids miss. */
     static final Duration CATALOG_RELOAD_INTERVAL = Duration.ofMinutes(1);
-    static final Duration BELLS_TTL = Duration.ofHours(6);
+    /** Short: core publishes no event when a bell profile is edited, so nothing else drops the old times. */
+    static final Duration BELLS_TTL = Duration.ofMinutes(2);
     static final Duration SCHEDULE_TTL = Duration.ofMinutes(10);
     static final Duration SEARCH_TTL = Duration.ofMinutes(10);
     static final String SCHEDULE_GENERATION = "schedule-generation";
-    static final int SEARCH_LIMIT = 8;
+    /** One more than the bot lists, so that it can tell that there are others. */
+    static final int SEARCH_LIMIT = 9;
     /** core serves at most 31 days per schedule request. */
     static final int NEXT_STUDY_DAY_LOOKAHEAD_DAYS = 30;
 

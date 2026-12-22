@@ -17,12 +17,20 @@ public final class BotTexts {
     public static final String STALE_BUTTON = "Ця кнопка вже не діє — почніть, будь ласка, спочатку.";
     public static final String SOMETHING_WRONG = "😕 Щось пішло не так. Спробуйте ще раз трохи згодом.";
     public static final String CHOOSE_GROUP_FIRST = "Спершу оберіть свою групу 👇";
-    public static final String TEACHERS_ONLY = "Ця дія доступна викладачам, які підключили Telegram у кабінеті "
-            + "викладача. Попросіть диспетчера надіслати посилання для підключення.";
+    /** Sent by {@link TeacherMenu#refuse} with {@code mainMenu(false)}: an old keyboard may still show his buttons. */
+    public static final String TEACHERS_ONLY = "Ця дія — для викладачів, які підключили Telegram. Підключити його "
+            + "можна в кабінеті викладача, на сторінці «Сповіщення», або за посиланням від диспетчера.";
 
     private static final String PLACEHOLDER = "Група, викладач або аудиторія…";
 
     private BotTexts() {
+    }
+
+    /** To a chat that is no longer a teacher's, with the keyboard it keeps without him. */
+    static String teacherUnlinked(boolean mayLinkAgain) {
+        return "Telegram відв’язано від кабінету викладача, прохання про заміни сюди більше не надходитимуть.\n"
+                + (mayLinkAgain ? "Підключити знову можна в кабінеті на сайті: «Сповіщення» → «Підключити Telegram»."
+                : "Якщо це помилка, зверніться до навчальної частини.");
     }
 
     public static ReplyKeyboard mainMenu(boolean teacher) {

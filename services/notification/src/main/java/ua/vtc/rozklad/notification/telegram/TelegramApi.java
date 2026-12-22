@@ -19,11 +19,17 @@ public interface TelegramApi {
     /** Replaces text and inline keyboard of a sent message; {@code keyboard == null} removes the buttons. */
     void editText(long chatId, long messageId, String html, InlineKeyboard keyboard);
 
+    /** Takes the inline buttons off a sent message; its text stays. */
+    void removeButtons(long chatId, long messageId);
+
     void answerCallback(String callbackQueryId, String text, boolean alert);
 
     void answerInlineQuery(String inlineQueryId, List<InlineArticle> articles, int cacheSeconds);
 
     void setCommands(CommandScope scope, List<BotCommandSpec> commands);
+
+    /** The command menu of one chat instead of the common one; an empty list brings the common one back. */
+    void setChatCommands(long chatId, List<BotCommandSpec> commands);
 
     /** {@code getChatMember}: the user's status in a group chat (who may switch the chat's settings). */
     MemberStatus memberStatus(long chatId, long userId);

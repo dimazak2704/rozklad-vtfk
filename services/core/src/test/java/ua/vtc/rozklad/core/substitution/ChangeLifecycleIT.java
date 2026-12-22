@@ -229,7 +229,27 @@ class ChangeLifecycleIT {
         commands.cancel(created.id(), "admin");
 
         assertThatThrownBy(() -> replies.replyFromBot(created.id(), nepyivoda.getId(), ConfirmationDecision.CONFIRM,
-                null)).isInstanceOf(ConflictException.class).hasMessageContaining("Скасовано");
+                null)).isInstanceOf(ConflictException.class)
+                .hasMessage("Цю заміну вже скасовано, пару вести не потрібно.");
+    }
+
+    /** «Не можу» on an old message after «Підтверджую»: the lesson stays his, and the refusal says so. */
+    @Test
+    void theOtherAnswerToAnAnsweredChangeSaysWhatBecameOfIt() {
+        ChangeDto agreed = commands.create(replaceTeacher(nepyivoda), "admin");
+        replies.replyAsUser(agreed.id(), user(nepyivoda), ConfirmationDecision.CONFIRM, null);
+
+        assertThatThrownBy(() -> replies.replyFromBot(agreed.id(), nepyivoda.getId(), ConfirmationDecision.DECLINE,
+                null)).isInstanceOf(ConflictException.class).hasMessage(
+                "Заміну вже підтверджено. Якщо не можете провести цю пару, зверніться до диспетчера.");
+        assertThat(changes.findById(agreed.id()).orElseThrow().getStatus()).isEqualTo(ChangeStatus.CONFIRMED);
+
+        commands.cancel(agreed.id(), "admin");
+        ChangeDto refused = commands.create(replaceTeacher(nepyivoda), "admin");
+        replies.replyAsUser(refused.id(), user(nepyivoda), ConfirmationDecision.DECLINE, null);
+        assertThatThrownBy(() -> replies.replyFromBot(refused.id(), nepyivoda.getId(), ConfirmationDecision.CONFIRM,
+                null)).isInstanceOf(ConflictException.class)
+                .hasMessage("Ви вже відмовилися від цієї заміни. Диспетчер обере інший варіант.");
     }
 
     @Test
@@ -540,6 +560,9 @@ class ChangeLifecycleIT {
         SubstitutionDaySummary declined = overview.summarize(MONDAY);
         assertThat(declined.uncoveredLessons()).isEqualTo(1);
         assertThat(declined.undecidedLessons()).as("a declined lesson is counted in declined, not here").isZero();
+        assertThat(declined.declined()).as("two refusals, one lesson to decide").isEqualTo(1);
+        assertThat(declined.declinedChanges()).singleElement()
+                .satisfies(change -> assertThat(change.changeId()).isEqualTo(second.id()));
 
         assertThat(commands.requestConfirmation(first.id(), "admin").status())
                 .isEqualTo(ChangeStatus.PENDING_CONFIRMATION);
@@ -620,6 +643,50 @@ class ChangeLifecycleIT {
                 && event.status() == ChangeStatus.CANCELLED, 1, WAIT)).hasSize(1);
         assertThat(probe.await(SubstitutionStatusChanged.class, event -> event.changeId().equals(kept.id())
                 && event.status() == ChangeStatus.CANCELLED, 1, Duration.ofSeconds(2))).isEmpty();
+    }
+
+    /** A decision belongs to the absence that causes it: cancelling that absence would cancel the decision. */
+    @Test
+    void decisionIsAttachedOnlyToAnAbsenceThatCoversTheLesson() {
+        AbsenceDto otherDay = absences.report(krentsin.getId(), new AbsenceRequests.AbsenceData(MONDAY.plusDays(7),
+                MONDAY.plusDays(7), null, AbsenceReasonCategory.OTHER, null), AbsenceSource.ADMIN, "admin");
+        AbsenceDto otherPair = absences.report(krentsin.getId(), new AbsenceRequests.AbsenceData(MONDAY, MONDAY,
+                List.of(3), AbsenceReasonCategory.OTHER, null), AbsenceSource.ADMIN, "admin");
+
+        for (AbsenceDto absence : List.of(otherDay, otherPair)) {
+            assertThatThrownBy(() -> commands.create(replaceOn(lesson, nepyivoda, absence.id()), "admin"))
+                    .isInstanceOfSatisfying(BusinessRuleException.class, error -> {
+                        assertThat(error.getCode()).isEqualTo("ABSENCE_MISMATCH");
+                        assertThat(error.getMessage()).isEqualTo("Ця відсутність не охоплює дату й пару заняття.");
+                    });
+        }
+        assertThat(changes.count()).isZero();
+    }
+
+    /** A lesson without a teacher is affected by nobody's absence, whatever slot that absence covers. */
+    @Test
+    void decisionAboutALessonWithoutATeacherIsAttachedToNoAbsence() {
+        Lesson vacant = fixture.lesson(semester, MONDAY, 5, group, 0, stp, null, room);
+        AbsenceDto absence = absences.report(krentsin.getId(), new AbsenceRequests.AbsenceData(MONDAY, MONDAY,
+                List.of(5), AbsenceReasonCategory.OTHER, null), AbsenceSource.ADMIN, "admin");
+
+        assertThatThrownBy(() -> commands.create(replaceOn(vacant, nepyivoda, absence.id()), "admin"))
+                .isInstanceOfSatisfying(BusinessRuleException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("ABSENCE_MISMATCH"));
+        assertThat(commands.create(replaceOn(vacant, nepyivoda, null), "admin").absenceId()).isNull();
+    }
+
+    /** An additional pair makes up for the absence on another day, so its slot is not compared with the absence. */
+    @Test
+    void makeUpPairKeepsItsAbsenceOnAnotherDay() {
+        AbsenceDto absence = absences.report(krentsin.getId(), new AbsenceRequests.AbsenceData(MONDAY, MONDAY, null,
+                AbsenceReasonCategory.OTHER, null), AbsenceSource.ADMIN, "admin");
+
+        ChangeDto makeUp = commands.create(new CreateChangeRequest(ChangeKind.ADDITIONAL, MONDAY.plusDays(1), 5, null,
+                group.getId(), 0, null, stp.getId(), krentsin.getId(), null, null, ReasonCode.OTHER, "Відпрацювання",
+                absence.id()), "admin");
+
+        assertThat(makeUp.absenceId()).isEqualTo(absence.id());
     }
 
     @Test

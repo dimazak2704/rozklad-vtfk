@@ -81,6 +81,12 @@ public final class IdentityProblems {
                 null);
     }
 
+    /** 403: the token still says ADMIN, but the account was disabled or lost the role ({@link ActingAdmin}). */
+    public static ErrorResponseException accessChanged() {
+        return new ErrorResponseException(HttpStatus.FORBIDDEN, problem(HttpStatus.FORBIDDEN, "forbidden",
+                "Доступ заборонено", "Ваш доступ змінено, тому виконати цю дію не можна. Увійдіть ще раз."), null);
+    }
+
     private static ProblemDetail problem(HttpStatus status, String slug, String title, String detail) {
         ProblemDetail body = ProblemDetail.forStatusAndDetail(status, detail);
         body.setType(URI.create("urn:rozklad:problem:" + slug));

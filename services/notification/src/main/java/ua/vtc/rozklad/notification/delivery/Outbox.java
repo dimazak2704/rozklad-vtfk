@@ -5,6 +5,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -69,6 +71,12 @@ public class Outbox {
                     ChatIds.mask(draft.recipient().chatId()));
         }
         return queued;
+    }
+
+    /** A message about {@code correlationId} with such a purpose still waits to be sent through this binding. */
+    @Transactional(readOnly = true)
+    public boolean isPending(UUID correlationId, UUID bindingId, Predicate<DeliveryPurpose> purpose) {
+        return repository.findPurposes(correlationId, bindingId, OutboundStatus.PENDING).stream().anyMatch(purpose);
     }
 
     private static String truncate(String text, int max) {

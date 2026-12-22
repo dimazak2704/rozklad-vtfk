@@ -41,6 +41,19 @@ public class ReplacedLessons {
                 });
     }
 
+    /** The change that took each lesson off (lessons without a link are absent). */
+    public Map<UUID, UUID> takenBy(Collection<UUID> lessonIds) {
+        Map<UUID, UUID> result = new HashMap<>();
+        if (lessonIds.isEmpty()) {
+            return result;
+        }
+        named.query("SELECT change_id, lesson_id FROM change_replaced_lesson WHERE lesson_id IN (:ids)",
+                Map.of("ids", lessonIds), rs -> {
+                    result.put(rs.getObject("lesson_id", UUID.class), rs.getObject("change_id", UUID.class));
+                });
+        return result;
+    }
+
     /** Lesson ids per change (changes without links are absent). */
     public Map<UUID, List<UUID>> of(Collection<UUID> changeIds) {
         Map<UUID, List<UUID>> result = new HashMap<>();

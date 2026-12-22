@@ -75,6 +75,37 @@ class ServerDemoAccountsIT {
     @Test
     void emptyPasswordTurnsDemoAccountsOffAndSignsThemOutAndANewPasswordTurnsThemOnAgain() {
         seed.apply(PASSWORD);
+        openSession();
+
+        seed.apply("");
+
+        Account off = accounts.findById(teacher.id()).orElseThrow();
+        assertThat(off.enabled()).isFalse();
+        assertThat(off.disabledReason()).isEqualTo("DEMO_OFF");
+        assertThat(openSessions()).isZero();
+
+        seed.apply("another-demo-2026");
+
+        Account on = accounts.findById(teacher.id()).orElseThrow();
+        assertThat(on.enabled()).isTrue();
+        assertThat(on.disabledReason()).isNull();
+        assertThat(passwordEncoder.matches("another-demo-2026", on.passwordHash())).isTrue();
+    }
+
+    /** The shared password leaked and was changed: whoever signed in with the old one must not stay in. */
+    @Test
+    void aChangedPasswordEndsTheSessionsOpenedWithTheOldOneAndTheSamePasswordKeepsThem() {
+        seed.apply(PASSWORD);
+        openSession();
+
+        seed.apply(PASSWORD);
+        assertThat(openSessions()).as("a restart with the same password signs nobody out").isEqualTo(1);
+
+        seed.apply("another-demo-2026");
+        assertThat(openSessions()).isZero();
+    }
+
+    private void openSession() {
         long now = System.currentTimeMillis();
         jdbc.sql("""
                 INSERT INTO spring_session (primary_id, session_id, creation_time, last_access_time,
@@ -83,21 +114,11 @@ class ServerDemoAccountsIT {
                 """).params(UUID.randomUUID().toString(), UUID.randomUUID().toString(), now, now, now + 1_800_000,
                         teacher.id().toString())
                 .update();
+    }
 
-        seed.apply("");
-
-        Account off = accounts.findById(teacher.id()).orElseThrow();
-        assertThat(off.enabled()).isFalse();
-        assertThat(off.disabledReason()).isEqualTo("DEMO_OFF");
-        assertThat(jdbc.sql("SELECT count(*) FROM spring_session WHERE principal_name = ?")
-                .param(teacher.id().toString()).query(Long.class).single()).isZero();
-
-        seed.apply("another-demo-2026");
-
-        Account on = accounts.findById(teacher.id()).orElseThrow();
-        assertThat(on.enabled()).isTrue();
-        assertThat(on.disabledReason()).isNull();
-        assertThat(passwordEncoder.matches("another-demo-2026", on.passwordHash())).isTrue();
+    private long openSessions() {
+        return jdbc.sql("SELECT count(*) FROM spring_session WHERE principal_name = ?")
+                .param(teacher.id().toString()).query(Long.class).single();
     }
 
     @Test

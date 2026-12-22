@@ -29,6 +29,8 @@ import ua.vtc.rozklad.notification.email.MailModels.RelinkedMail;
 import ua.vtc.rozklad.notification.email.MailModels.SubstitutionMail;
 import ua.vtc.rozklad.notification.email.MailModels.TestMail;
 import ua.vtc.rozklad.notification.email.MailModels.UnreachableMail;
+import ua.vtc.rozklad.notification.email.MailModels.UnreachableTeacher;
+import ua.vtc.rozklad.notification.email.MailReach.Obstacle;
 import ua.vtc.rozklad.notification.email.MailTemplates.Rendered;
 
 /**
@@ -94,6 +96,9 @@ class MailPreviewTest {
                 "NOTIFY", DAY, 4, LocalTime.of(11, 50), LocalTime.of(13, 10), "3ПІ2", 0, "Бази даних",
                 "REPLACE_DISCIPLINE", "Сучасні технології проєктування", "Кренцін М.Д.", "MUTUAL", "108", null, null,
                 false, false)));
+        letters.put("SUBSTITUTION_NOTICE--several-pairs", render(EmailKind.SUBSTITUTION_NOTICE, new SubstitutionMail(
+                change, "NOTIFY", DAY, 3, LocalTime.of(11, 0), LocalTime.of(13, 10), "4КІ1", 0, "Бази даних", null, null,
+                null, null, "108", null, null, false, false, 4, false)));
         letters.put("SUBSTITUTION_REQUEST", render(EmailKind.SUBSTITUTION_REQUEST, request));
         letters.put("SUBSTITUTION_CHANGED", render(EmailKind.SUBSTITUTION_CHANGED,
                 substitution(change, "NOTIFY", "Нова аудиторія: 214 (була 6)", false)));
@@ -101,13 +106,15 @@ class MailPreviewTest {
         letters.put("SUBSTITUTION_CANCELLED--reassigned", render(EmailKind.SUBSTITUTION_CANCELLED,
                 notice.asReassigned()));
         letters.put("SUBSTITUTION_REMINDER", render(EmailKind.SUBSTITUTION_REMINDER, request));
+        letters.put("SUBSTITUTION_REMINDER--before-the-deadline", render(EmailKind.SUBSTITUTION_REMINDER, request,
+                DEADLINE.minusSeconds(60)));
         letters.put("ORDER_TEACHER", render(EmailKind.ORDER_TEACHER, new OrderMail(UUID.randomUUID(), 35, false, DAY,
                 "ЗНАМЕННИК", List.of("🔁 4КІ1, 2 пара: Комп’ютерні мережі · Непийвода М.В., ауд. 6",
                 "🚪 4КІ2, 4 пара: аудиторія 214", "➕ 3ПІ2, 5 пара: додатково Бази даних, ауд. 108",
                 "❌ 2ЕМ1, 1 пара: пари не буде", "↩️ 4КІ1, 3 пара: за розкладом"))));
         letters.put("SECURITY_TELEGRAM_RELINKED", templates.render(withBot.compose(
                 EmailKind.SECURITY_TELEGRAM_RELINKED, new RelinkedMail("Непийвода М.В.", "Марія (@maria)",
-                        Instant.parse("2026-12-04T08:05:00Z")))));
+                        Instant.parse("2026-12-04T08:05:00Z")), DEADLINE.plusSeconds(60))));
         letters.put("GENERATION_FINISHED", render(EmailKind.GENERATION_FINISHED,
                 new GenerationMail(job, "SOLVED", 0, 35, penalties, null, false, "NO_IMPROVEMENT")));
         letters.put("GENERATION_FINISHED--conflicts", render(EmailKind.GENERATION_FINISHED,
@@ -130,18 +137,32 @@ class MailPreviewTest {
                 "Кренцін М.Д.", DAY, DAY, "пари 1, 2", "кабінет викладача")));
         letters.put("TEACHER_UNREACHABLE", templates.render(withBot.compose(EmailKind.TEACHER_UNREACHABLE,
                 new UnreachableMail(UUID.randomUUID(), "Ткач Ж.М.", DAY, true,
-                        List.of("1 пара · 4ВЕ · Електротехніка", "3 пара · 2ЕМ1 · Охорона праці")))));
+                        List.of("1 пара · 4ВЕ · Електротехніка", "3 пара · 2ЕМ1 · Охорона праці")), DEADLINE.plusSeconds(60))));
         letters.put("TEACHER_NO_EMAIL", render(EmailKind.TEACHER_NO_EMAIL, new UnreachableMail(UUID.randomUUID(),
-                "Ткач Ж.М.", DAY, true, List.of("1 пара · 4ВЕ · Електротехніка"), MailReach.NO_ADDRESS)));
+                "Ткач Ж.М.", DAY, true, List.of("1 пара · 4ВЕ · Електротехніка"), Obstacle.NO_ADDRESS.text())));
         letters.put("TEACHER_NO_EMAIL--request", render(EmailKind.TEACHER_NO_EMAIL, new UnreachableMail(
                 UUID.randomUUID(), "Ткач Ж.М.", DAY, false, List.of("2 пара · 3ПІ2 · Бази даних"),
-                MailReach.OPTED_OUT)));
+                Obstacle.OPTED_OUT.text())));
+        letters.put("TEACHER_NO_EMAIL--undelivered", render(EmailKind.TEACHER_NO_EMAIL, new UnreachableMail(
+                UUID.randomUUID(), "Ткач Ж.М.", DAY, true, List.of("3–4 пари · 3ПІ2 · Бази даних"),
+                Obstacle.UNDELIVERED.text())));
+        letters.put("TEACHER_NO_EMAIL--several", render(EmailKind.TEACHER_NO_EMAIL, UnreachableMail.ofSeveral(DAY, true,
+                List.of(new UnreachableTeacher("Ткач Ж.М.", Obstacle.NO_ACCOUNT.text(),
+                                List.of("1 пара · 4ВЕ · Основи електроніки", "3 пара · 2ЕМ1 · Охорона праці")),
+                        new UnreachableTeacher("Харченко О.А.", Obstacle.NO_ACCOUNT.text(),
+                                List.of("1 пара · 3Ф · Іноземна мова")),
+                        new UnreachableTeacher("Метелиця А.О.", Obstacle.NO_ACCOUNT.text(),
+                                List.of("3 пара · 4ЕА1 · Технічне обслуговування і ремонт електрообладнання"))))));
         letters.put("TEST", render(EmailKind.TEST, new TestMail(Instant.now(), false)));
         return letters;
     }
 
     private Rendered render(EmailKind kind, MailModel model) {
-        return templates.render(mailOnly.compose(kind, model));
+        return render(kind, model, DEADLINE.plusSeconds(60));
+    }
+
+    private Rendered render(EmailKind kind, MailModel model, Instant leavesAt) {
+        return templates.render(mailOnly.compose(kind, model, leavesAt));
     }
 
     private static SubstitutionMail substitution(UUID change, String mode, String whatChanged, boolean confirmed) {

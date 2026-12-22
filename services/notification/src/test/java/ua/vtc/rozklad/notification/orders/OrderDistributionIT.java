@@ -133,6 +133,106 @@ class OrderDistributionIT extends IntegrationTest {
         }
     }
 
+    /**
+     * core's outbox may re-send the first publication after the correction (or a DLQ replay brings it): the stored
+     * order stays the corrected one. 4КІ1 and its teacher heard the correction already; 4КІ2 and Кренцін have rows
+     * the correction did not name, so they get them now — the rows of the corrected order.
+     */
+    @Test
+    void aLateFirstPublicationNeverReplacesTheCorrection() {
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), correctedPayload()));
+        worker.drain();
+        int fourKi1 = telegram.sentTo(CHAT_4KI1).size();
+        int nepyivoda = telegram.sentTo(NEPYIVODA).size();
+        int krentsin = telegram.sentTo(KRENTSIN).size();
+        int admins = telegram.sentTo(OWNER_CHAT).size();
+
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), Order35.payload()));
+        worker.drain();
+
+        assertThat(jdbc.queryForObject("select payload->>'revision' from published_order where order_id = ?",
+                String.class, Order35.ORDER_ID)).isEqualTo("2");
+        assertThat(telegram.sentTo(CHAT_4KI1)).as("told by the correction").hasSize(fourKi1);
+        assertThat(telegram.sentTo(NEPYIVODA)).as("told by the correction").hasSize(nepyivoda);
+        assertThat(telegram.sentTo(OWNER_CHAT)).as("no second summary").hasSize(admins);
+        assertThat(telegram.lastSentTo(CHAT_4KI2).text()).startsWith("📢 <b>4КІ2</b> · зміни на")
+                .contains("<b>ОПЦЗ · Ганза</b>");
+        assertThat(telegram.photosTo(CHAT_4KI2)).singleElement()
+                .satisfies(photo -> assertThat(photo.caption()).contains("(виправлене)"));
+        assertThat(telegram.sentTo(KRENTSIN)).hasSize(krentsin + 1);
+        assertThat(telegram.lastSentTo(KRENTSIN).text()).startsWith("📢 <b>Ваші зміни</b>")
+                .contains("<b>4КІ1, 2 пара</b>", "ауд. 12", "<b>4КІ2, 4 пара</b>");
+    }
+
+    /**
+     * Revision 3 overtook revision 2, which took 4КІ2's row out: 4КІ2 still believes in it, so the late correction
+     * says that it no longer holds. What revision 3 changed again is not told in its old form.
+     */
+    @Test
+    void aLateCorrectionTellsOnlyWhatStillHolds() {
+        OrderPayload first = Order35.payload();
+        OrderPayload.Item ki2 = first.items().stream().filter(row -> "4КІ2".equals(row.groupCode())).findFirst()
+                .orElseThrow();
+        OrderPayload.Item ki1 = first.items().stream().filter(row -> "4КІ1".equals(row.groupCode())).findFirst()
+                .orElseThrow();
+        OrderPayload.Item room12 = Order35.row("4КІ1", "2", OrderRowType.REPLACEMENT, "СТП", "Кренцін", "Зв.зам.",
+                "НДКС", "Непийвода", "12", Order35.CHANGE_4KI1);
+        OrderPayload.Item room14 = Order35.row("4КІ1", "2", OrderRowType.REPLACEMENT, "СТП", "Кренцін", "Зв.зам.",
+                "НДКС", "Непийвода", "14", Order35.CHANGE_4KI1);
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), first));
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()),
+                revision(first, 3, List.of(room14), List.of(room14), List.of(room12))));
+        worker.drain();
+        int nepyivoda = telegram.sentTo(NEPYIVODA).size();
+
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()),
+                revision(first, 2, List.of(room12), List.of(room12), List.of(ki1, ki2))));
+        worker.drain();
+
+        assertThat(jdbc.queryForObject("select payload->>'revision' from published_order where order_id = ?",
+                String.class, Order35.ORDER_ID)).isEqualTo("3");
+        assertThat(telegram.lastSentTo(CHAT_4KI2).text()).startsWith("✏️ <b>4КІ2</b> · Виправлено розпорядження №35")
+                .contains("Більше не діє", "ОПЦЗ");
+        assertThat(telegram.sentTo(NEPYIVODA)).hasSize(nepyivoda + 1);
+        assertThat(telegram.lastSentTo(NEPYIVODA).text()).contains("Більше не діє", "ауд. 6")
+                .doesNotContain("ауд. 12");
+    }
+
+    /** A teacher whose lesson only moved to another room hears about it; the order itself names no teacher there. */
+    @Test
+    void theTeacherOfARoomChangeHearsAboutTheNewRoom() {
+        OrderPayload base = Order35.payload();
+        OrderPayload.Item room = new OrderPayload.Item(UUID.randomUUID(), "4КІ1", "3", OrderRowType.ROOM_CHANGE, null,
+                null, null, null, null, "12", UUID.randomUUID(), "Непийвода");
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()),
+                new OrderPayload(base.id(), base.number(), base.date(), base.kind(), null, base.status(), base.title(),
+                        base.weekdayLabel(), base.parityLabel(), List.of(), List.of(room), base.notes(),
+                        base.signatoryPosition(), base.signatoryName(), base.semesterName(), base.affectedGroups(),
+                        base.affectedTeachers())));
+        worker.drain();
+
+        assertThat(telegram.lastSentTo(NEPYIVODA).text()).startsWith("📢 <b>Ваші зміни</b> на понеділок, 19 жовтня")
+                .contains("🚪 <b>4КІ1, 3 пара</b>: нова аудиторія <b>12</b>");
+    }
+
+    /** A saved file is asked for again every time: after a correction the old ETag brings the new paper. */
+    @Test
+    void afterACorrectionTheOldFileIsNotReused() throws Exception {
+        String docx = "/api/documents/orders/" + Order35.ORDER_ID + ".docx";
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), Order35.payload()));
+        String etag = mockMvc.perform(get(docx)).andExpect(status().isOk()).andReturn().getResponse()
+                .getHeader(HttpHeaders.ETAG);
+        mockMvc.perform(get(docx).header(HttpHeaders.IF_NONE_MATCH, etag))
+                .andExpect(status().isNotModified())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache, public"));
+
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), Order35.corrected()));
+
+        mockMvc.perform(get(docx).header(HttpHeaders.IF_NONE_MATCH, etag))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache, public"));
+    }
+
     @Test
     void theSameEventTwiceIsHandledOnce() {
         OrderPublished event = new OrderPublished(EventEnvelope.create(Clock.systemUTC()), Order35.payload());
@@ -162,7 +262,7 @@ class OrderDistributionIT extends IntegrationTest {
         String etag = mockMvc.perform(get(base + ".png"))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_PNG_VALUE))
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("max-age=300")))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache, public"))
                 .andReturn().getResponse().getHeader(HttpHeaders.ETAG);
         mockMvc.perform(get(base + ".png").header(HttpHeaders.IF_NONE_MATCH, etag))
                 .andExpect(status().isNotModified());
@@ -209,6 +309,8 @@ class OrderDistributionIT extends IntegrationTest {
         assertThat(telegram.sentTo(CHAT_4KI1)).hasSize(1);
         assertThat(telegram.photosTo(CHAT_4KI1)).isEmpty();
         assertThat(telegram.lastSentTo(OWNER_CHAT).text()).contains("Зображення не надсилалося");
+        assertThat(telegram.lastSentTo(CHAT_4KI1).text()).as("no picture, no promise of one")
+                .doesNotContain("на зображенні");
 
         mockMvc.perform(get("/api/documents/orders/" + Order35.ORDER_ID + ".pdf"))
                 .andExpect(status().isServiceUnavailable())
@@ -300,6 +402,27 @@ class OrderDistributionIT extends IntegrationTest {
         worker.drain();
         assertThat(telegram.messageCount()).isZero();
         mockMvc.perform(get("/api/documents/orders/" + Order35.ORDER_ID + ".docx")).andExpect(status().isNotFound());
+    }
+
+    /** {@link Order35#corrected()} with the changed row in the order's own rows too (the fixture keeps the old one). */
+    private static OrderPayload correctedPayload() {
+        OrderPayload order = Order35.corrected();
+        OrderPayload.Item before = order.correction().removed().getFirst();
+        OrderPayload.Item moved = order.correction().added().getFirst();
+        List<OrderPayload.Item> rows = order.items().stream().map(row -> row.equals(before) ? moved : row).toList();
+        return new OrderPayload(order.id(), order.number(), order.date(), order.kind(), null, order.status(),
+                order.title(), order.weekdayLabel(), order.parityLabel(), rows, order.roomChanges(), order.notes(),
+                order.signatoryPosition(), order.signatoryName(), order.semesterName(), order.affectedGroups(),
+                order.affectedTeachers(), order.revision(), order.correction());
+    }
+
+    /** №35 corrected as {@code revision}: only {@code rows} are left in it, its groups and teachers stay affected. */
+    private static OrderPayload revision(OrderPayload order, int revision, List<OrderPayload.Item> rows,
+                                         List<OrderPayload.Item> added, List<OrderPayload.Item> removed) {
+        return new OrderPayload(order.id(), order.number(), order.date(), order.kind(), null, order.status(),
+                order.title(), order.weekdayLabel(), order.parityLabel(), rows, List.of(), order.notes(),
+                order.signatoryPosition(), order.signatoryName(), order.semesterName(), order.affectedGroups(),
+                order.affectedTeachers(), revision, new OrderPayload.Correction(added, removed));
     }
 
     /** Order №35's rows and recipients, dated {@code date}. */

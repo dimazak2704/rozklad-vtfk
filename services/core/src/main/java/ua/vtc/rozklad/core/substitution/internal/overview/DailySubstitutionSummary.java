@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.contracts.ChangeStatus;
@@ -60,27 +61,41 @@ class DailySubstitutionSummary implements SubstitutionOverview {
         List<Absence> active = absences.findActiveOverlapping(date, date, null);
         Map<UUID, List<Absence>> absencesByTeacher = active.stream()
                 .collect(Collectors.groupingBy(Absence::getTeacherId));
-        List<Lesson> affected = lessons.findAllByDateAndStatus(date, LessonStatus.SCHEDULED).stream()
+        List<Change> dayChanges = changes.findAllByDateOrderByCreatedAt(date);
+        Set<UUID> declinedLessons = dayChanges.stream()
+                .filter(change -> change.getStatus() == ChangeStatus.DECLINED)
+                .map(Change::getOriginalLessonId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        List<Lesson> scheduled = lessons.findAllByDateAndStatus(date, LessonStatus.SCHEDULED);
+        List<Lesson> affected = scheduled.stream()
                 .filter(lesson -> lesson.getTeacherId() != null)
                 .filter(lesson -> absencesByTeacher.getOrDefault(lesson.getTeacherId(), List.of()).stream()
                         .anyMatch(absence -> absence.covers(date, lesson.getPairNumber())))
                 .toList();
-        Map<UUID, Change> decided = decisions.of(affected);
-        int uncovered = (int) affected.stream()
-                .filter(lesson -> LessonDecisions.needsDecision(decided.get(lesson.getId())))
+        Map<UUID, Change> decided = decisions.of(Stream.concat(affected.stream(),
+                scheduled.stream().filter(lesson -> declinedLessons.contains(lesson.getId()))).distinct().toList());
+        List<Lesson> uncovered = affected.stream()
+                .filter(lesson -> LessonDecisions.leavesUncovered(lesson, decided.get(lesson.getId())))
+                .toList();
+        // відмови рахує declined, прохання без відповіді — pending: тут пари без рішення або з готовим рішенням,
+        // яке лишає на парі відсутнього викладача
+        int undecided = (int) uncovered.stream()
+                .map(lesson -> decided.get(lesson.getId()))
+                .filter(decision -> !isDeclined(decision) && !isPending(decision))
                 .count();
-        int undecided = (int) affected.stream().filter(lesson -> !decided.containsKey(lesson.getId())).count();
 
-        List<Change> dayChanges = changes.findAllByDateOrderByCreatedAt(date);
         Instant now = clock.instant();
         List<Change> unresolvedDeclined = dayChanges.stream()
                 .filter(change -> change.getStatus() == ChangeStatus.DECLINED)
-                .filter(change -> dayChanges.stream().noneMatch(other -> replaces(other, change)))
+                .filter(change -> change.getOriginalLessonId() != null
+                        ? isDecision(change, decided.get(change.getOriginalLessonId()))
+                        : dayChanges.stream().noneMatch(other -> replaces(other, change)))
                 .toList();
         return new SubstitutionDaySummary(
                 date,
                 active.size(),
-                uncovered,
+                uncovered.size(),
                 undecided,
                 count(dayChanges, ChangeStatus.PENDING_CONFIRMATION),
                 count(dayChanges, ChangeStatus.CONFIRMED),
@@ -116,18 +131,28 @@ class DailySubstitutionSummary implements SubstitutionOverview {
         return found;
     }
 
+    private static boolean isDeclined(Change decision) {
+        return decision != null && decision.getStatus() == ChangeStatus.DECLINED;
+    }
+
+    private static boolean isPending(Change decision) {
+        return decision != null && decision.getStatus() == ChangeStatus.PENDING_CONFIRMATION;
+    }
+
+    /** Two teachers in a row may decline one lesson: it still needs one new decision, so only the newest decline counts. */
+    private static boolean isDecision(Change declined, Change decision) {
+        return decision != null && decision.getId().equals(declined.getId());
+    }
+
     /**
-     * Another live decision about the same lesson, of any age (as in {@code LessonDecisions}: an older
-     * change asked again after a newer one was declined is the lesson's decision), or a later one about
-     * the same slot for changes without a lesson.
+     * A later live change about the same slot as a declined one without a lesson (an additional pair, a
+     * block). A declined change of a lesson is settled by whatever decides that lesson ({@link LessonDecisions})
+     * or once the lesson no longer takes place.
      */
     private static boolean replaces(Change other, Change declined) {
         if (other.getId().equals(declined.getId()) || other.getStatus() == ChangeStatus.CANCELLED
                 || other.getStatus() == ChangeStatus.DECLINED) {
             return false;
-        }
-        if (declined.getOriginalLessonId() != null) {
-            return declined.getOriginalLessonId().equals(other.getOriginalLessonId());
         }
         return !other.getCreatedAt().isBefore(declined.getCreatedAt())
                 && other.getGroupId().equals(declined.getGroupId()) && other.getPairFrom() == declined.getPairFrom()

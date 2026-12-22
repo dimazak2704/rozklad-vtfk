@@ -41,6 +41,7 @@ public class DeliveryWorker implements SmartLifecycle {
     private final RateLimiter limiter;
     private final RetryPolicy retryPolicy;
     private final ChatBindings bindings;
+    private final ChatUpgrades upgrades;
     private final DeliveryProperties properties;
     private final TelegramProperties telegram;
     private final Clock clock;
@@ -49,14 +50,15 @@ public class DeliveryWorker implements SmartLifecycle {
     private ScheduledExecutorService executor;
 
     public DeliveryWorker(DeliveryRecorder recorder, MessageSender sender, RateLimiter limiter,
-                          RetryPolicy retryPolicy, ChatBindings bindings, DeliveryProperties properties,
-                          TelegramProperties telegram, Clock clock, MeterRegistry meters,
-                          ObjectProvider<OutboundRelevance> relevance) {
+                          RetryPolicy retryPolicy, ChatBindings bindings, ChatUpgrades upgrades,
+                          DeliveryProperties properties, TelegramProperties telegram, Clock clock,
+                          MeterRegistry meters, ObjectProvider<OutboundRelevance> relevance) {
         this.recorder = recorder;
         this.sender = sender;
         this.limiter = limiter;
         this.retryPolicy = retryPolicy;
         this.bindings = bindings;
+        this.upgrades = upgrades;
         this.properties = properties;
         this.telegram = telegram;
         this.clock = StandClock.real(clock); // real time, not the stand time
@@ -87,8 +89,11 @@ public class DeliveryWorker implements SmartLifecycle {
         return recorder.get(id);
     }
 
-    void process(OutboundMessage message, boolean waitForRateLimit) {
-        UUID id = message.getId();
+    void process(OutboundMessage claimed, boolean waitForRateLimit) {
+        UUID id = claimed.getId();
+        boolean bound = stillBound(claimed);
+        // the chat may have become a supergroup since the claim: then the row and its binding have moved together
+        OutboundMessage message = bound ? claimed : recorder.get(id);
         Instant now = clock.instant();
         if (message.getCreatedAt().isBefore(now.minus(properties.maxAge()))) {
             recorder.markFailed(id, "Застаріле: не доставлено протягом " + properties.maxAge().toHours()
@@ -96,7 +101,7 @@ public class DeliveryWorker implements SmartLifecycle {
             count("stale");
             return;
         }
-        if (!stillBound(message)) {
+        if (!bound && !stillBound(message)) {
             recorder.markFailed(id, "Чат більше не прив’язаний до бота.", false, now);
             count("unbound");
             return;
@@ -162,7 +167,9 @@ public class DeliveryWorker implements SmartLifecycle {
         String error = failure.errorCode() == null
                 ? "Мережа: " + failure.getMessage()
                 : "Telegram " + failure.errorCode() + ": " + failure.getMessage();
-        Decision decision = retryPolicy.onTelegramFailure(failure, message.getAttempts() + 1, clock.instant());
+        int unanswered = message.getUnansweredAttempts() + (failure.isUnanswered() ? 1 : 0);
+        Decision decision = retryPolicy.onTelegramFailure(failure, message.getAttempts() + 1, unanswered,
+                clock.instant());
         if (decision instanceof Decision.Fail && failure.isForbidden()) {
             log.warn("Telegram refused chat {} ({}): the bot was blocked or removed", ChatIds.mask(message.getChatId()),
                     message.getPurpose());
@@ -174,7 +181,7 @@ public class DeliveryWorker implements SmartLifecycle {
         Instant now = clock.instant();
         switch (decision) {
             case Decision.Retry retry -> {
-                recorder.markRetry(message.getId(), error, retry.at(), retry.countsAsAttempt(), now);
+                recorder.markRetry(message.getId(), error, retry, now);
                 count("retry");
             }
             case Decision.Fail ignored -> {
@@ -182,7 +189,7 @@ public class DeliveryWorker implements SmartLifecycle {
                 count("failed");
             }
             case Decision.Migrate migrate -> {
-                bindings.migrateChat(message.getChatId(), migrate.newChatId());
+                upgrades.move(message.getChatId(), migrate.newChatId());
                 recorder.retarget(message.getId(), migrate.newChatId(), now);
                 count("migrated");
             }

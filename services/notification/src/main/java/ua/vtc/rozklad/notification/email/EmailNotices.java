@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.notification.email;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.Optional;
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 import ua.vtc.rozklad.notification.config.StandClock;
+import ua.vtc.rozklad.notification.email.MailModels.AbsenceMail;
 import ua.vtc.rozklad.notification.email.MailModels.MailModel;
 
 /**
@@ -58,6 +60,15 @@ public class EmailNotices {
                 lessonEndsAt, eventId, dedupKey, null);
     }
 
+    /**
+     * The intent of the first letter about a change ({@code correlationId}) that found nobody to write to, for example
+     * no address yet, when no letter has followed and none is on its way.
+     */
+    @Transactional(readOnly = true)
+    public Optional<UUID> firstLetterNotWritten(UUID correlationId, UUID teacherId) {
+        return repository.findWithoutLetter(correlationId, teacherId, EmailExpander.FIRST_KINDS).stream().findFirst();
+    }
+
     /** A letter to every office account (enabled ADMIN and DISPATCHER accounts) who keeps {@code kind} on. */
     @Transactional
     public Optional<UUID> toAdmins(EmailKind kind, MailModel model, UUID correlationId, UUID eventId,
@@ -74,6 +85,23 @@ public class EmailNotices {
                                    String dedupKey, UUID exceptAccountId) {
         return write(kind, EmailNoticeTarget.ADMINS, null, null, model, correlationId, null, null, eventId,
                 dedupKey, exceptAccountId);
+    }
+
+    /**
+     * Remembers that an absence was withdrawn when nobody gets a letter about that: its own letter may still wait and
+     * is dropped then ({@link AbsenceMailRelevance}). Nothing is written for an absence no letter was asked for.
+     */
+    @Transactional
+    public void absenceWithdrawn(AbsenceMail absence, UUID eventId, String dedupKey) {
+        if (!channel.enabled() || repository.existsByDedupKey(dedupKey)
+                || !repository.existsByCorrelationIdAndKind(absence.absenceId(), EmailKind.ABSENCE_REPORTED)) {
+            return;
+        }
+        Instant now = clock.instant();
+        EmailNotice notice = new EmailNotice(EmailKind.ABSENCE_CANCELLED, EmailNoticeTarget.ADMINS, null, null,
+                absence.absenceId(), null, null, json.writeValueAsString(absence), eventId, dedupKey, now);
+        notice.markExpanded("лист про скасування не потрібен", now);
+        repository.save(notice);
     }
 
     /** A letter to one account (the test letter). */

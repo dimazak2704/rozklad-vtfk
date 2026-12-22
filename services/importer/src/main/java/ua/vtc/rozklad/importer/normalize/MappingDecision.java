@@ -16,6 +16,11 @@ public record MappingDecision(EntityType type, String raw, UUID targetId, JsonNo
         return EntityCandidate.key(type, raw);
     }
 
+    /** The same decision for this import only: the spelling is not remembered. */
+    public MappingDecision withoutAlias() {
+        return new MappingDecision(type, raw, targetId, createNew, false);
+    }
+
     public boolean mapsToExisting() {
         return targetId != null;
     }

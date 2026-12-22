@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static ua.vtc.rozklad.core.catalog.ApiTestSupport.id;
 import static ua.vtc.rozklad.core.catalog.ApiTestSupport.read;
@@ -146,6 +147,30 @@ class CalendarApiIT {
         mvc.perform(put("/api/admin/semesters/{id}/weeks/2027-02-01", semester).with(TestJwts.admin())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"parity\":\"NUMERATOR\"}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    /** Open pages hold lessons and ids that the edit replaced: they are told as after a publication. */
+    @Test
+    void aCalendarEditIsPushedToOpenPagesOnceAndARefusedOneIsNot() throws Exception {
+        UUID semester = id(create("/api/admin/semesters", SEMESTER_I).andReturn());
+        MvcResult page = mvc.perform(get("/api/events/stream").with(TestJwts.teacher())
+                        .accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        String period = """
+                {"semesterId":"%s","kind":"HOLIDAY","title":"Вихідний","startsOn":"%s","endsOn":"2026-10-16"}""";
+
+        create("/api/admin/calendar-periods", period.formatted(semester, "2026-10-17"))
+                .andExpect(status().isBadRequest());
+        assertThat(page.getResponse().getContentAsString()).doesNotContain("event:schedule.changed");
+
+        create("/api/admin/calendar-periods", period.formatted(semester, "2026-10-16"))
+                .andExpect(status().isCreated());
+
+        String stream = page.getResponse().getContentAsString();
+        page.getRequest().getAsyncContext().complete();
+        assertThat(stream).containsOnlyOnce("event:schedule.changed")
+                .contains("\"dates\":[\"2026-10-16\"]", "\"reason\":\"CALENDAR_CHANGED\"", "\"groupIds\":[");
     }
 
     @Test

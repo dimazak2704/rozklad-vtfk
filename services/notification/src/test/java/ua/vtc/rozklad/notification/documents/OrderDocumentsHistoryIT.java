@@ -40,7 +40,7 @@ class OrderDocumentsHistoryIT extends IntegrationTest {
 
         mockMvc.perform(get("/api/documents/orders/" + firstDay + ".docx"))
                 .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "max-age=300, public"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache, public"))
                 .andExpect(header().string(HttpHeaders.VARY, HttpHeaders.AUTHORIZATION));
         mockMvc.perform(get("/api/documents/orders/" + dayBefore + ".docx"))
                 .andExpect(status().isNotFound())
@@ -56,7 +56,7 @@ class OrderDocumentsHistoryIT extends IntegrationTest {
 
         mockMvc.perform(get("/api/documents/orders/" + september + ".docx").with(teacher("teacher-token")))
                 .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "max-age=300, private"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache, private"))
                 .andExpect(header().string(HttpHeaders.VARY, HttpHeaders.AUTHORIZATION));
         mockMvc.perform(get("/api/documents/orders/" + september + ".docx").with(admin()))
                 .andExpect(status().isOk());
@@ -71,7 +71,7 @@ class OrderDocumentsHistoryIT extends IntegrationTest {
 
         mockMvc.perform(get("/api/documents/orders/" + september + ".pdf").with(roles("dispatcher", "DISPATCHER")))
                 .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "max-age=300, private"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache, private"))
                 .andExpect(header().string(HttpHeaders.VARY, HttpHeaders.AUTHORIZATION));
     }
 
@@ -152,6 +152,39 @@ class OrderDocumentsHistoryIT extends IntegrationTest {
                 .andExpect(jsonPath("$.type").value("urn:rozklad:problem:not-found"));
     }
 
+    /**
+     * The web asks for the revision it shows: a file of an older one (the correction is still on its way here) is
+     * «not ready yet», exactly like an order nobody published. Without the parameter the stored one is served.
+     */
+    @Test
+    void anOlderRevisionThanAskedForIsNotReadyYet() throws Exception {
+        UUID order = publish(35, Order35.DATE);
+        String docx = "/api/documents/orders/" + order + ".docx";
+
+        mockMvc.perform(get(docx)).andExpect(status().isOk());
+        mockMvc.perform(get(docx).param("revision", "1")).andExpect(status().isOk());
+        mockMvc.perform(get(docx).param("revision", "2"))
+                .andExpect(status().isNotFound())
+                .andExpect(header().doesNotExist(HttpHeaders.ETAG))
+                .andExpect(jsonPath("$.type").value("urn:rozklad:problem:not-found"))
+                .andExpect(jsonPath("$.detail").value("Розпорядження не знайдено або ще не опубліковано."));
+
+        publish(order, 35, Order35.DATE, 2);
+        mockMvc.perform(get(docx).param("revision", "2")).andExpect(status().isOk());
+        mockMvc.perform(get(docx).param("revision", "1")).andExpect(status().isOk());
+        mockMvc.perform(get(docx).param("revision", "x")).andExpect(status().isBadRequest());
+    }
+
+    /** The public window is checked first: a visitor learns nothing about the revisions of a closed day. */
+    @Test
+    void aClosedDayStaysClosedWhateverRevisionIsAsked() throws Exception {
+        UUID september = publish(5, LocalDate.of(2026, 9, 7));
+
+        mockMvc.perform(get("/api/documents/orders/" + september + ".docx").param("revision", "9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("HISTORY_NOT_PUBLIC"));
+    }
+
     private static JwtRequestPostProcessor roles(String username, String... roles) {
         return jwt().jwt(token -> token.claim("roles", List.of(roles)).claim("preferred_username", username))
                 .authorities(TokenRoles::authorities);
@@ -162,11 +195,15 @@ class OrderDocumentsHistoryIT extends IntegrationTest {
     }
 
     private UUID publish(int number, LocalDate date) {
-        UUID id = UUID.randomUUID();
+        return publish(UUID.randomUUID(), number, date, null);
+    }
+
+    private UUID publish(UUID id, int number, LocalDate date, Integer revision) {
         publishedOrders.store(new OrderPayload(id, number, date, OrderKind.ORDER, null, OrderStatus.PUBLISHED, null,
                 "ПОНЕДІЛОК", "ЗНАМЕННИК", List.of(Order35.row("4КІ1", "2", OrderRowType.REPLACEMENT, "СТП", "Кренцін",
                         "Відп.", "НДКС", "Непийвода", "6", null)), List.of(), List.of(), "Заступник директора з НР",
-                "Микола ПОЛІЩУК", "I семестр 2026/2027", List.of(), List.of()), UUID.randomUUID());
+                "Микола ПОЛІЩУК", "I семестр 2026/2027", List.of(), List.of(), revision, null),
+                UUID.randomUUID());
         return id;
     }
 }

@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.scheduler.generation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -55,6 +56,7 @@ class GenerationMessagingIT {
 
     private static final UUID SEMESTER = UUID.fromString("5e000000-0000-4000-8000-000000000001");
     private static final Duration SOLVE_TIMEOUT = Duration.ofSeconds(90);
+    private static final Duration CONFIRMATION_TIMEOUT = Duration.ofSeconds(10);
 
     @Autowired
     private RabbitTemplate rabbitTemplate;
@@ -128,8 +130,11 @@ class GenerationMessagingIT {
                 .andExpect(jsonPath("$.semesterId").value(SEMESTER.toString()))
                 .andExpect(jsonPath("$.unitCount").value(college.snapshot().units().size()))
                 .andExpect(jsonPath("$.hardScore").value(0))
-                .andExpect(jsonPath("$.bestScore").value(startsWithZeroHard()))
-                .andExpect(jsonPath("$.resultDelivered").value(true));
+                .andExpect(jsonPath("$.bestScore").value(startsWithZeroHard()));
+        // the event reaches a consumer a moment before the scheduler stores the confirmation of the broker
+        await().atMost(CONFIRMATION_TIMEOUT).untilAsserted(() ->
+                mockMvc.perform(admin(get("/api/scheduler/jobs/{id}", jobId)))
+                        .andExpect(jsonPath("$.resultDelivered").value(true)));
     }
 
     @Test

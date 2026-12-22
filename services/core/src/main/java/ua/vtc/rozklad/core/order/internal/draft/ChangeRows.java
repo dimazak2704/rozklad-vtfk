@@ -2,6 +2,7 @@ package ua.vtc.rozklad.core.order.internal.draft;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -50,7 +51,7 @@ public class ChangeRows {
         this.lessons = lessons;
     }
 
-    /** Rows of the changes of one date, in no particular order (the composer sorts them). */
+    /** Rows of the changes of one date in the order the changes were made (the composer sorts them for print). */
     public List<ChangeRow> of(List<Change> changes) {
         if (changes.isEmpty()) {
             return List.of();
@@ -74,7 +75,9 @@ public class ChangeRows {
                 swapped.values().stream().map(Lesson::getRoomId)))), Room::getId);
 
         List<ChangeRow> rows = new ArrayList<>(changes.size());
-        for (Change change : changes) {
+        List<Change> chronological = changes.stream()
+                .sorted(Comparator.comparing(Change::getCreatedAt).thenComparing(Change::getId)).toList();
+        for (Change change : chronological) {
             StudentGroup group = Objects.requireNonNull(groupsById.get(change.getGroupId()), "group");
             Lesson moved = change.getSwapLessonId() == null || change.joinsSubgroups() ? null
                     : swapped.get(change.getSwapLessonId());

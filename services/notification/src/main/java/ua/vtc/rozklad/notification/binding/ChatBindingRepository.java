@@ -1,10 +1,12 @@
 package ua.vtc.rozklad.notification.binding;
 
+import jakarta.persistence.LockModeType;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
@@ -38,7 +40,8 @@ public interface ChatBindingRepository extends JpaRepository<ChatBinding, UUID> 
     @Query("delete from ChatBinding b where b.chatId = :chatId")
     int deleteByChatId(long chatId);
 
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update ChatBinding b set b.chatId = :toChatId where b.chatId = :fromChatId")
-    int migrateChat(long fromChatId, long toChatId);
+    /** Bindings of a chat that is about to move, locked: Telegram reports an upgrade in more than one way at once. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select b from ChatBinding b where b.chatId = :chatId")
+    List<ChatBinding> findForMove(long chatId);
 }

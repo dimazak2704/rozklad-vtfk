@@ -37,6 +37,27 @@ public interface OutboundMessageRepository extends JpaRepository<OutboundMessage
     @Query("select o from OutboundMessage o where o.id = :id")
     Optional<OutboundMessage> lockById(UUID id);
 
+    /** Everything not sent yet follows its chat to the new id; a message on its way keeps its lease. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update OutboundMessage o set o.chatId = :toChatId
+            where o.chatId = :fromChatId and o.status in :pending
+            """)
+    int moveToChat(long fromChatId, long toChatId, List<OutboundStatus> pending);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update OutboundMessage o set o.bindingId = :newBindingId
+            where o.bindingId = :oldBindingId and o.status in :pending
+            """)
+    int moveToBinding(UUID oldBindingId, UUID newBindingId, List<OutboundStatus> pending);
+
+    @Query("""
+            select o.purpose from OutboundMessage o
+            where o.correlationId = :correlationId and o.bindingId = :bindingId and o.status in :statuses
+            """)
+    List<DeliveryPurpose> findPurposes(UUID correlationId, UUID bindingId, List<OutboundStatus> statuses);
+
     boolean existsByDedupKey(String dedupKey);
 
     @Query("""
