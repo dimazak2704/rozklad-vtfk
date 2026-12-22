@@ -113,6 +113,7 @@ public class TelegramBotRunner implements SmartLifecycle {
             try {
                 Thread.sleep(pause);
             } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 return; // the service is stopping
             }
             pause = pause.multipliedBy(2).compareTo(MAX_RETRY) > 0 ? MAX_RETRY : pause.multipliedBy(2);

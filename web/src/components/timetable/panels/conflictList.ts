@@ -43,7 +43,7 @@ export interface ConflictListRestore {
  * сервера беремо лише тоді, коли пар немає (вікно групи), — інакше зміна тексту «рвала» б ідентичність.
  */
 export function conflictKey(conflict: TimetableConflict): string {
-  const lessons = [...conflict.lessonIds].sort().join(',');
+  const lessons = [...conflict.lessonIds].sort((a, b) => a.localeCompare(b)).join(',');
   return [conflict.severity, conflict.kind, conflict.date ?? '', conflict.weekday ?? '', conflict.pair, lessons || conflict.message].join('|');
 }
 

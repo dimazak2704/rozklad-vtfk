@@ -1,6 +1,7 @@
-import { Fragment } from 'react';
+import { Fragment, useRef } from 'react';
 import type { GroupTheoryDto } from '@/api/types';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { useScrollTabIndex } from '@/components/ui/useScrollTabIndex';
 import { cn } from '@/lib/cn';
 import { graphDiffers, graphMismatchCount, graphWarning, offPeriodLabel, offPeriodTitle, PLAN_RULE, theoryWeeksLabel } from './theory';
 
@@ -53,6 +54,8 @@ export function GroupTheoryNote({ theory, className }: { theory: GroupTheoryDto;
 
 /** Усі групи згорнутим списком: що кожну знімає з пар і де число графіка інше. */
 export function GroupTheoryList({ items, className }: { items: readonly GroupTheoryDto[]; className?: string }) {
+  const area = useRef<HTMLDivElement>(null);
+  const areaTabIndex = useScrollTabIndex(area);
   const differing = items.filter(graphDiffers).length;
   // рядок обіцяє групи, що розходяться з графіком, — вони й стоять першими; порядок усередині частин той самий
   const ordered = [...items].sort((a, b) => Number(graphDiffers(b)) - Number(graphDiffers(a)));
@@ -73,7 +76,7 @@ export function GroupTheoryList({ items, className }: { items: readonly GroupThe
       }
     >
       <p className="mb-3 max-w-2xl text-ui text-secondary">{PLAN_RULE}</p>
-      <div role="region" aria-label="Календар груп" tabIndex={0} className="max-h-72 max-w-3xl overflow-auto overscroll-contain rounded-control border border-separator bg-surface px-3 focus-visible:outline-2 focus-visible:outline-focus">
+      <div ref={area} role="region" aria-label="Календар груп" tabIndex={areaTabIndex} className="max-h-72 max-w-3xl overflow-auto overscroll-contain rounded-control border border-separator bg-surface px-3 focus-visible:outline-2 focus-visible:outline-focus">
         <table aria-label="Тижні теорії груп" className="w-full text-caption text-secondary">
           <thead className="sticky top-0 bg-surface">
             <tr className="text-start text-muted">

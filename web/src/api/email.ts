@@ -127,7 +127,7 @@ const MAX_REACH = 20;
 
 /** Те саме про кількох викладачів одним запитом: для списку, де прохання чекають відповіді різних людей. */
 export function useTeachersMailReach(teacherIds: readonly Uuid[], mode: 'NOTIFY' | 'CONFIRM', { enabled = true }: { enabled?: boolean } = {}) {
-  const ids = [...new Set(teacherIds)].sort().slice(0, MAX_REACH);
+  const ids = [...new Set(teacherIds)].sort((a, b) => a.localeCompare(b)).slice(0, MAX_REACH);
   return useQuery({
     queryKey: qk.notify.email.reach(ids, mode),
     queryFn: ({ signal }) => api.get<TeacherMailReachDto[]>('/notify/email/reach', { teacherId: ids, mode }, { signal }),

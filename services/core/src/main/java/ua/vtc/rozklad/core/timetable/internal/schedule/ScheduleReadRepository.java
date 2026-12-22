@@ -84,6 +84,11 @@ class ScheduleReadRepository {
 
     private static final String ORDER = " ORDER BY l.date, l.pair_number, g.code, l.subgroup_number, l.id";
 
+    private static final String IN_RANGE = " = :ownerId AND l.date BETWEEN :from AND :to" + ORDER;
+    private static final String OF_GROUP = SELECT + " WHERE l.group_id" + IN_RANGE;
+    private static final String OF_TEACHER = SELECT + " WHERE l.teacher_id" + IN_RANGE;
+    private static final String OF_ROOM = SELECT + " WHERE l.room_id" + IN_RANGE;
+
     /**
      * The lesson each chain of changes began with: from a lesson to the one its change replaced, and so on. A lesson of
      * the timetable changed once is not a chain, but an additional pair or a block is known only as what the order
@@ -133,13 +138,13 @@ class ScheduleReadRepository {
 
     /** Lessons (scheduled and cancelled) of the owner on {@code [from, to]}. */
     public List<LessonRow> forOwner(ScheduleOwnerType type, UUID ownerId, LocalDate from, LocalDate to) {
-        String ownerColumn = switch (type) {
-            case GROUP -> "l.group_id";
-            case TEACHER -> "l.teacher_id";
-            case ROOM -> "l.room_id";
+        String query = switch (type) {
+            case GROUP -> OF_GROUP;
+            case TEACHER -> OF_TEACHER;
+            case ROOM -> OF_ROOM;
         };
         return read(jdbc
-                .sql(SELECT + " WHERE " + ownerColumn + " = :ownerId AND l.date BETWEEN :from AND :to" + ORDER)
+                .sql(query)
                 .param("ownerId", ownerId)
                 .param("from", from)
                 .param("to", to));

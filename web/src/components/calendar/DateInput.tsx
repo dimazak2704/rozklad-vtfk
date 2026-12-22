@@ -153,7 +153,7 @@ function MonthGrid({ value, min, max, onPick }: { value: string | null; min?: st
         </p>
         <IconButton label="Наступний місяць" size="sm" icon={<ChevronRight aria-hidden="true" className="size-4" />} onClick={() => setFocus(shiftMonth(1))} />
       </div>
-      <div ref={gridRef} role="grid" aria-label={`${MONTHS_NOMINATIVE[month - 1]} ${year}`} onKeyDown={onKeyDown} className="grid grid-cols-7 gap-0.5 pointer-coarse:gap-0">
+      <div ref={gridRef} role="grid" tabIndex={-1} aria-label={`${MONTHS_NOMINATIVE[month - 1]} ${year}`} onKeyDown={onKeyDown} className="grid grid-cols-7 gap-0.5 pointer-coarse:gap-0">
         <div role="row" className="contents">
           {WEEK.map((day) => (
             <span key={day} role="columnheader" className="py-1 text-center text-meta font-semibold text-muted">

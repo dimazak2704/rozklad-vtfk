@@ -376,7 +376,7 @@ public final class SubstitutionTexts {
     }
 
     public static String adminDeclined(String teacherName, SubstitutionRequest request, String link) {
-        return "❌ " + b("Відмова від " + noun(request).genitive()) + "\n"
+        return "❌ " + b("Відмова від " + ChangeNoun.of(request.getChangeKind()).genitive()) + "\n"
                 + cannotTake(teacherName, Pairs.accusative(request.getPair(), request.getLastPair()),
                 request.getGroupCode(), request.getLessonDate())
                 + ". Оберіть інший варіант на сторінці «Заміни»." + link;
@@ -452,7 +452,7 @@ public final class SubstitutionTexts {
     }
 
     public static String adminOverdue(String teacherName, SubstitutionRequest request, String link) {
-        return "⏰ " + b("Немає відповіді щодо " + noun(request).genitive()) + "\n"
+        return "⏰ " + b("Немає відповіді щодо " + ChangeNoun.of(request.getChangeKind()).genitive()) + "\n"
                 + escape(teacherName) + " не відповів до " + escape(deadline(request.getDeadline())) + ": "
                 + shortDetails(request) + "." + link;
     }

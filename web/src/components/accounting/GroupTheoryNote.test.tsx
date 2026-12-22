@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GroupTheoryDto } from '@/api/types';
 import { GroupTheoryList, GroupTheoryNote } from './GroupTheoryNote';
 
@@ -78,5 +78,21 @@ describe('GroupTheoryList', () => {
     render(<GroupTheoryList items={[ki3]} />);
     await userEvent.click(screen.getByText(/Тижні теорії груп/));
     expect(screen.queryByText(/План рахується за календарем системи/)).not.toBeInTheDocument();
+  });
+
+  describe('клавіатура', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('довгий список дістається клавішею Tab, щоб його можна було прокрутити стрілками', () => {
+      vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900);
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(288);
+      render(<GroupTheoryList items={[ki2, ki3]} />);
+      expect(screen.getByRole('region', { name: 'Календар груп', hidden: true })).toHaveAttribute('tabindex', '0');
+    });
+
+    it('короткий список, що вміщається цілком, зайвої зупинки не має', () => {
+      render(<GroupTheoryList items={[ki2, ki3]} />);
+      expect(screen.getByRole('region', { name: 'Календар груп', hidden: true })).not.toHaveAttribute('tabindex');
+    });
   });
 });
