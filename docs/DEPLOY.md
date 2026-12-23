@@ -54,8 +54,8 @@ How this covers the coursework requirements (level A):
 
 Recommended: 4 vCPU, 8+ GB RAM, 40+ GB disk, Ubuntu 24.04, x86_64 or ARM64; for the defense take
 8 GB or the Oracle A1 VM below. The memory limits of the containers add up to about 5.6 GB (they are
-caps, not reservations). Production runs on 2 vCPU / 4 GB (Azure `B2als_v2`, below; add 2 GB of swap); its
-memory use there has not been measured yet, so treat 4 GB as best effort:
+caps, not reservations). Production runs on 2 vCPU / 4 GB (Azure `B2ls_v2`, below) with 4 GB of swap; on
+24.12.2026 the whole stack used about 2.7 GB of memory there without load, so 4 GB leaves little room:
 on such a server let GitHub Actions build the images (section 13) instead of building on the VPS,
 and watch `docker stats --no-stream` while the solver runs. **The first deploy of a 4 GB VM also goes
 through the Deploy workflow** (images from GHCR): set up section 13 before the first start and run
@@ -90,7 +90,7 @@ Log in: `ssh ubuntu@<public-ip>`.
 azure.microsoft.com/free/students. **Never add a payment card**: without one the subscription simply
 stops when the credit or the year runs out, nothing is billed.
 
-1. Virtual machines → Create. Image Ubuntu 24.04 LTS, size **`B2als_v2`** (2 vCPU, 4 GB, burstable;
+1. Virtual machines → Create. Image Ubuntu 24.04 LTS, size **`B2ls_v2`** or `B2als_v2` (2 vCPU, 4 GB, burstable;
    best effort, see above, so the first deploy goes through GitHub Actions). Student subscriptions
    allow only some regions: if the size or the region is refused ("not available for this
    subscription" or a policy error), try another region close to Ukraine (Poland Central, Germany
@@ -146,10 +146,10 @@ sudo usermod -aG docker "$USER"     # log out and back in for this to apply
 docker compose version              # needs 2.24.4 or newer
 ```
 
-On a 4 GB server add 2 GB of swap (the builds need it):
+On a 4 GB server add 4 GB of swap (production has the same; local builds need it too):
 
 ```bash
-sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
 
@@ -1006,7 +1006,7 @@ touched: `docker image ls` and `docker image rm` them by hand.
 
 ## 15. For the explanatory note (section 4.7.9)
 
-- Platform: one VM (Azure for Students, `B2als_v2`, 2 vCPU / 4 GB, Ubuntu 24.04, Sweden Central, Docker
+- Platform: one VM (Azure for Students, `B2ls_v2`, 2 vCPU / 4 GB, Ubuntu 24.04, Sweden Central, Docker
   Compose). Client,
   server, sign-in service and database run in separate containers behind one public origin.
 - Build: Maven (JDK 25) builds the jars, Docker builds an image per service; the SPA is built by Vite
@@ -1018,7 +1018,8 @@ touched: `docker image ls` and `docker image rm` them by hand.
   repository; each container gets only its own secrets.
 - CORS: the gateway allows only the deployed client origin; the SPA, the API and the sign-in share it.
 - Database: PostgreSQL 18 in a container with a persistent volume, one database and user per service,
-  passwords from the environment, daily `pg_dumpall` backups.
+  passwords from the environment; `backup-db.sh` makes `pg_dumpall` backups (its daily cron job is not set up on
+  production yet, so it is run by hand before a release).
 - CI/CD: GitHub Actions runs the tests on every push; pushes to `main` build multi-architecture images
   into GHCR and roll them out over SSH.
 - Difficulties met while preparing it: an identity provider behind a proxy must see the public
@@ -1028,7 +1029,7 @@ touched: `docker image ls` and `docker image rm` them by hand.
 
 ## 16. What has been verified
 
-- **Production since 04.12.2026** on Azure (`B2als_v2`, Sweden Central,
+- **Production since 04.12.2026** on Azure (`B2ls_v2`, Sweden Central,
   `rozklad-vtfk.swedencentral.cloudapp.azure.com`) through the Deploy workflow. That proved the full stack on a
   real VPS (the key file permissions on Linux included), the GitHub workflows with environment secrets, the
   forced-command SSH key, a certificate from the ACME issuer and the smoke checks of `deploy.sh` against a
@@ -1038,7 +1039,7 @@ touched: `docker image ls` and `docker image rm` them by hand.
   database users, the backups (stubbed `age`, `rclone`, `curl`), the sign-in rate limit behind Caddy and the
   hardening of the rendered overlay.
 
-Not verified yet: the memory use of the whole stack on the VM (so 4 GB is only best effort), the weekly
+Not verified yet: the memory use of the stack under load (without load it was 2.7 GB on 24.12.2026), the weekly
 schedule and Dependabot, Google sign-in with a real Google client, the Java services with all capabilities
 dropped under real load, real `age` and `rclone` runs, a restore drill on the server, the timings above
 (estimates).
