@@ -170,6 +170,41 @@ test.describe('позначка часу стенда в шапці', () => {
     await expect(page.locator('header [data-wordmark-text]')).toBeHidden();
     await expect(page.getByRole('link', { name: 'Розклад ВТФК — на головну' })).toBeInViewport({ ratio: 1 });
   });
+
+  test('панель диспетчера: «Перепідключення…» поруч із позначкою не лягає на робочу дату', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'На телефоні стан звʼязку — крапка-кнопка');
+    await standTime(page);
+    // потік подій імітує сам мок-воркер, тому обрив робимо там, де сторінка його просить
+    await page.addInitScript(() => {
+      const original = window.fetch;
+      window.fetch = (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        return url.includes('/events/stream') ? Promise.reject(new TypeError('offline')) : original(input, init);
+      };
+    });
+    await loginWithMockRoles(page, 'ADMIN');
+    // інший день: поруч із датою стоїть ще кнопка «Сьогодні», і рядок найширший
+    await page.goto('/admin/changes?date=2026-11-23');
+    const status = page.getByRole('banner').getByText('Перепідключення…');
+    await expect(status).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('[data-stand-time]').first()).toBeVisible();
+    for (const width of [1024, 1100, 1180, 1280]) {
+      await page.setViewportSize({ width, height: 780 });
+      await expect
+        .poll(
+          () =>
+            status.evaluate((element) => {
+              const start = element.closest('[data-live-status]')!.getBoundingClientRect().left;
+              const ends = [...element.closest('header')!.querySelectorAll('a, button')]
+                .filter((other) => other.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING && other.getClientRects().length > 0)
+                .map((other) => other.getBoundingClientRect().right);
+              return ends.length > 0 && Math.max(...ends) <= start;
+            }),
+          { message: `ширина ${width}` },
+        )
+        .toBe(true);
+    }
+  });
 });
 
 test.describe('нижні вкладки не ховають фокус', () => {

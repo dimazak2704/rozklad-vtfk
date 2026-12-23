@@ -49,7 +49,7 @@ export function AdminTopBar({ live, onOpenMenu, menuButtonRef }: AdminTopBarProp
             з ширшого екрана (журнал на телефоні — з палітри «Пошук і команди») */}
         <StandTimeBadge className="hidden sm:inline-flex" />
         {/* пошук — одне місце на всіх сторінках: поле праворуч на широкому екрані, іконка вужче */}
-        <SearchTrigger label="Пошук і команди" accessibleLabel="Пошук і команди" className="hidden w-[18rem] lg:flex" />
+        <SearchTrigger label="Пошук і команди" accessibleLabel="Пошук і команди" className="hidden w-[12rem] lg:flex xl:w-[18rem]" />
         <IconButton
           label="Журнал дій"
           shortcut="mod+shift+h"
