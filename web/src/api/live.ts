@@ -45,7 +45,9 @@ export function invalidateFor(queryClient: QueryClient, event: ServerEvent): voi
       break;
     case 'absence.created':
     case 'absence.updated':
-      // змінена чи скасована відсутність звільняє або додає пари: оновлюємо список, панель і кабінет
+      // змінена чи скасована відсутність звільняє або додає пари: оновлюємо список, панель і кабінет. Зміни теж: чи
+      // відсутній призначений викладач, сервер каже в самій зміні, а окремої події про неї не надсилає
+      invalidate(qk.admin.changes.all);
       invalidate(qk.admin.absences.all);
       invalidate(['admin', 'dashboard']);
       invalidate(qk.me.all);

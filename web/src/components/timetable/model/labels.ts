@@ -40,8 +40,8 @@ export const PARITY_SHORT: Record<Parity, string> = {
 /** Пʼять основних показників табло; нові (genfix §3.3) можуть бути null у старих метриках і тут не показуються. */
 export type MetricKey = 'groupWindows' | 'teacherWindows' | 'brokenDays' | 'latePairs' | 'maxPairsPerDay';
 
-/** Метрики версії: назва, пояснення для підказки і чи «менше — краще». */
-export const METRICS: ReadonlyArray<{ key: MetricKey; label: string; hint: string }> = [
+/** Метрики версії: назва й пояснення. `neutral` — довідка, а не вада: її різницю не фарбуємо. */
+export const METRICS: ReadonlyArray<{ key: MetricKey; label: string; hint: string; neutral?: boolean }> = [
   {
     key: 'groupWindows',
     label: 'Вікна груп',
@@ -60,6 +60,7 @@ export const METRICS: ReadonlyArray<{ key: MetricKey; label: string; hint: strin
   {
     key: 'latePairs',
     label: '4-та пара зміни',
+    neutral: true,
     hint: 'Дні груп (окремо чисельник і знаменник) з 4-ю парою зміни: у 1-й зміні — 4 пара, у 2-й — 8 пара; у пʼятницю 2-га зміна має лише 3 пари. Коледж вважає 4-ту пару звичайною (вона є в 57 % днів груп), тож це лише довідка, а не вада.',
   },
   {

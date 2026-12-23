@@ -98,6 +98,8 @@ export function usePublicSearch(query: string, limit = 10) {
     staleTime: 60_000,
     placeholderData: keepPreviousData,
     retry: false,
+    // без інтернету запит має впасти, а не мовчки чекати мережі: інакше поле каже «Нічого не знайшли»
+    networkMode: 'offlineFirst',
   });
 }
 

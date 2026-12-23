@@ -1,9 +1,10 @@
 import { Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { ImportReportRow, ReportRowType } from '@/api/import';
-import type { ReportSeverity } from '@/api/types';
+import { isEntityRow, type ImportReportRow, type ReportRowType } from '@/api/import';
+import type { ImportKind, ReportSeverity } from '@/api/types';
 import { Badge, Chip, DataTable, EmptyState, Input, Select, type DataTableColumn } from '@/components/ui';
 import { matchScore } from '@/lib/search';
+import { becomesNewRecord } from './decisions';
 import { ROW_TYPE_LABEL, scorePercent, SEVERITY_LABEL, SEVERITY_ORDER, SEVERITY_TONE } from './labels';
 
 const PAGE_SIZE = 50;
@@ -18,7 +19,7 @@ interface ReportRowView extends ImportReportRow {
  * Звіт нормалізації: що розпізнано, що виправлено, що чекає рішення. Спершу важливе (помилки й
  * попередження), фільтр за рівнем, видом і текстом; довгі звіти — сторінками.
  */
-export function ReportTable({ report }: { report: readonly ImportReportRow[] }) {
+export function ReportTable({ kind, report }: { kind: ImportKind; report: readonly ImportReportRow[] }) {
   const counts = useMemo(() => {
     const out: Record<ReportSeverity, number> = { ERROR: 0, WARN: 0, INFO: 0, OK: 0 };
     for (const row of report) out[row.severity] += 1;
@@ -88,8 +89,8 @@ export function ReportTable({ report }: { report: readonly ImportReportRow[] }) 
             <span className="text-caption text-change">
               Схоже на: {row.suggestions.map((s) => `${s.label} (${scorePercent(s.score)}%)`).join(', ')}
             </span>
-          ) : row.type === 'TEACHER' || row.type === 'DISCIPLINE' || row.type === 'GROUP' || row.type === 'ROOM' ? (
-            <span className="text-caption text-secondary">Новий запис</span>
+          ) : isEntityRow(row) && row.mappable !== false ? (
+            <span className="text-caption text-secondary">{becomesNewRecord(kind, row) ? 'Новий запис' : 'Не з каталогу'}</span>
           ) : (
             <span className="text-muted">—</span>
           ),
@@ -102,7 +103,7 @@ export function ReportTable({ report }: { report: readonly ImportReportRow[] }) 
       },
       { id: 'location', header: 'Де', hideBelow: 'lg', width: '15rem', cell: (row) => <span className="text-caption text-muted">{row.location}</span> },
     ],
-    [],
+    [kind],
   );
 
   return (
@@ -146,7 +147,7 @@ export function ReportTable({ report }: { report: readonly ImportReportRow[] }) 
         rows={pageRows}
         getRowId={(row) => row.key}
         density="compact"
-        pagination={rows.length > PAGE_SIZE ? { page, size: PAGE_SIZE, total: rows.length, onPageChange: setPage, noun: 'рядків' } : undefined}
+        pagination={{ page, size: PAGE_SIZE, total: rows.length, onPageChange: setPage, noun: 'рядків', hideSingle: true }}
         empty={<EmptyState size="sm" title="Немає рядків з такими умовами" description="Увімкніть інші рівні або змініть пошук." />}
       />
     </div>

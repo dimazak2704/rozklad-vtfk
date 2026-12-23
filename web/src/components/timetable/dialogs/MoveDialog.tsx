@@ -94,12 +94,15 @@ function MoveForm({
   const result = !unchanged && settled ? preview.data : undefined;
   const blocked = result?.status === 'blocked';
 
+  const movedRef = useRef(false);
   const submit = async () => {
     setSubmitting(true);
     const room = target.roomId ? (rooms.find((r) => r.id === target.roomId) ?? null) : null;
     const moved = await onMove(lesson, target, room);
     setSubmitting(false);
-    if (moved) onDone();
+    if (!moved) return;
+    movedRef.current = true;
+    onDone();
   };
 
   const formRef = useRef<HTMLDivElement>(null);
@@ -109,6 +112,13 @@ function MoveForm({
       onOpenAutoFocus={(event) => {
         event.preventDefault();
         formRef.current?.querySelector<HTMLElement>('[data-state="on"]')?.focus();
+      }}
+      // пара вже в новій клітинці, а картки, з якої відкрили вікно, немає: фокус — на саму пару
+      onCloseAutoFocus={(event) => {
+        const chip = movedRef.current ? document.querySelector<HTMLElement>(`[data-lesson-id="${lesson.id}"]`) : null;
+        if (!chip) return;
+        event.preventDefault();
+        chip.focus({ preventScroll: true });
       }}
       title="Перемістити пару"
       description={lessonTitle(lesson)}

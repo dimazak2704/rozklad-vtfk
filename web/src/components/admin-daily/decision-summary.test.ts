@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeDto } from '@/api/types';
 import { decidedMessage } from './changes/useDecisionActions';
-import { decisionSummary, NBSP, newSideText, originalSideText, splitTeachersText } from './format';
+import { changeSummary, decisionSummary, movedRoomText, NBSP, newSideText, originalSideText, splitTeachersText } from './format';
 
 const room = (name: string) => ({ id: name, name, type: 'CLASSROOM' });
 const change = (patch: Partial<ChangeDto>): ChangeDto =>
@@ -23,9 +23,14 @@ const change = (patch: Partial<ChangeDto>): ChangeDto =>
 
 describe('слова рішення — ті самі, що на сторінці групи й на «Замінах»', () => {
   it('перенесена пара — «Перенесено з 2-ї пари», а не «Переставлено»', () => {
-    expect(decisionSummary(change({}))).toBe(`Перенесено з 2-ї${NBSP}пари: ФіА`);
+    expect(decisionSummary(change({}))).toBe(`Перенесено з 2\u2011ї${NBSP}пари: ФіА`);
     expect(decisionSummary(change({ swapFromPair: null }))).toBe('Перенесено: ФіА');
-    expect(decidedMessage(change({}), '1ВЕ, 1 пара', () => '')).toBe('Перенесено пару — 1ВЕ, 1 пара');
+    expect(decidedMessage(change({}), () => '')).toBe(`Перенесено пару — 1ВЕ, 1${NBSP}пара`);
+  });
+
+  it('сповіщення про рішення: пара однієї підгрупи — сказано, якої; обидві — лише група', () => {
+    expect(decidedMessage(change({ kind: 'CANCEL', subgroup: 2 }), () => '')).toBe(`Знято пару — 1ВЕ (2 п/г), 1${NBSP}пара`);
+    expect(decidedMessage(change({ kind: 'MERGE_SUBGROUPS', subgroup: 2 }), () => '')).toBe(`Призначено ФіА на обидві підгрупи — 1ВЕ, 1${NBSP}пара`);
   });
 
   it('зміна аудиторії — «Інша аудиторія: 406 → 404»', () => {
@@ -33,6 +38,47 @@ describe('слова рішення — ті самі, що на сторінц�
     expect(decisionSummary(roomChange)).toBe('Інша аудиторія: 406 → 404');
     expect(decisionSummary({ ...roomChange, original: { ...roomChange.original, room: null } })).toBe('Інша аудиторія: 404');
     expect(decisionSummary({ ...roomChange, new: { ...roomChange.new, room: null } })).toBe('Інша аудиторія');
+  });
+});
+
+describe('рішення поза рядком своєї пари', () => {
+  const teacher = (shortName: string) => ({ id: shortName, shortName, displayName: shortName });
+  const name = (t: { shortName: string }) => t.shortName;
+  const math = { discipline: { shortName: 'Матем.' }, teacher: teacher('Стахова О. А.'), room: room('307') };
+  const nothing = { discipline: null, teacher: null, room: null };
+  const of = (kind: ChangeDto['kind'], next: unknown = nothing, patch: Partial<ChangeDto> = {}) =>
+    changeSummary(change({ kind, swapFromPair: null, original: math as ChangeDto['original'], new: next as ChangeDto['new'], ...patch }), name);
+
+  it('називає й пару, про яку рішення', () => {
+    expect(of('CANCEL')).toBe('Матем. · Стахова О. А. — пари не буде');
+    expect(of('DISCIPLINE_FINISHED')).toBe('Матем. · Стахова О. А. — вичитано, пари не буде');
+    const physics = { discipline: { shortName: 'ФіА' }, teacher: teacher('Грабенко О. А.'), room: null };
+    for (const kind of ['REPLACE_TEACHER', 'REPLACE_DISCIPLINE', 'DISCIPLINE_FINISHED'] as const) {
+      expect(of(kind, physics)).toBe('Матем. · Стахова О. А. → ФіА · Грабенко О. А.');
+    }
+    expect(of('ROOM_CHANGE', { ...nothing, room: room('9') })).toBe('Матем. · Стахова О. А. — інша аудиторія: 307 → 9');
+  });
+
+  it('додаткова пара й блок нічого не заміняють: лише те, що буде', () => {
+    const block = { discipline: { shortName: 'ЗУ' }, teacher: teacher('Ємельяненко С. П.'), room: room('204') };
+    expect(of('ADDITIONAL', block, { original: nothing })).toBe('Додаткова пара: ЗУ — Ємельяненко С. П.');
+    expect(of('BLOCK', block, { original: nothing })).toBe('Блок пар: ЗУ — Ємельяненко С. П.');
+  });
+});
+
+describe('куди перейде пара за рішенням', () => {
+  const replaced = change({ kind: 'REPLACE_DISCIPLINE', swapFromPair: null, original: { ...change({}).original, room: room('413') as ChangeDto['original']['room'] } });
+
+  it('інша аудиторія — звідки й куди; та сама чи невідома — нічого', () => {
+    expect(movedRoomText({ ...replaced, new: { ...replaced.new, room: room('208') } } as ChangeDto)).toBe('Інша аудиторія: 413 → 208');
+    expect(movedRoomText({ ...replaced, new: { ...replaced.new, room: room('413') } } as ChangeDto)).toBeNull();
+    expect(movedRoomText({ ...replaced, new: { ...replaced.new, room: null } })).toBeNull();
+  });
+
+  it('додаткова пара — просто аудиторія; заміна аудиторії й скасування кажуть про неї самі', () => {
+    expect(movedRoomText({ ...replaced, kind: 'ADDITIONAL', original: { discipline: null, teacher: null, room: null }, new: { ...replaced.new, room: room('14') } } as ChangeDto)).toBe(`Аудиторія${NBSP}14`);
+    expect(movedRoomText({ ...replaced, kind: 'ROOM_CHANGE', new: { ...replaced.new, room: room('208') } } as ChangeDto)).toBeNull();
+    expect(movedRoomText({ ...replaced, kind: 'CANCEL', new: { ...replaced.new, room: room('208') } } as ChangeDto)).toBeNull();
   });
 });
 
@@ -50,7 +96,8 @@ describe('пара всієї групи, поділена на підгрупи
 
   it('у списках — дисципліна й обидва викладачі з підгрупами', () => {
     expect(decisionSummary(split, name)).toBe(`Ін.мова: Гарболінська І. В. (1${NBSP}п.) / Прокопчук М. О. (2${NBSP}п.)`);
-    expect(newSideText(split, name)).toBe(`Ін.мова · Гарболінська І. В. (1${NBSP}п.) / Прокопчук М. О. (2${NBSP}п.)`);
+    expect(newSideText(split, name)).toBe(`Ін.мова · Гарболінська І. В. (1${NBSP}п., ауд.${NBSP}11) / Прокопчук М. О. (2${NBSP}п.)`);
+    expect(movedRoomText(split)).toBeNull(); // кожна підгрупа — зі своєю аудиторією в самому рядку
     // аудиторія 2 підгрупи — лише вказана
     expect(splitTeachersText(split, name, true)).toBe(`Гарболінська І. В. (1${NBSP}п., ауд.${NBSP}11) / Прокопчук М. О. (2${NBSP}п.)`);
   });
@@ -89,6 +136,7 @@ describe('пари обох підгруп, обʼєднані в одну па�
     expect(decisionSummary(join, name)).toBe(`Ін.мова (Крисак Л. / Харченко О.) → ТМС: Довгань${NBSP}— уся група`);
     expect(originalSideText(join, name)).toBe('Ін.мова · Крисак Л. / Харченко О.');
     expect(newSideText(join, name)).toBe('ТМС · Довгань · уся група');
+    expect(movedRoomText(join)).toBe(`Аудиторія${NBSP}21`);
   });
 
   it('різні дисципліни підгруп — кожна зі своїм викладачем', () => {

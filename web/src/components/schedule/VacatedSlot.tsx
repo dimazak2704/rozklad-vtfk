@@ -1,6 +1,7 @@
 import { CornerDownRight } from 'lucide-react';
 import type { LessonView } from '@/api/types';
 import { cn } from '@/lib/cn';
+import { pairOrdinalAccusative } from '@/lib/ordinal';
 import { Tooltip, TruncatedText } from '../ui/Tooltip';
 import type { Perspective } from '@/lib/schedule';
 
@@ -54,7 +55,7 @@ export function VacatedSlot({ lessons, perspective = 'group', fullTitle = false,
       })}
       <span className="flex items-center gap-1 text-caption text-secondary">
         <CornerDownRight aria-hidden="true" className="size-3.5 shrink-0 text-muted rtl:-scale-x-100" />
-        перенесено на {targets.join(', ')} пару
+        перенесено на {targets.map(pairOrdinalAccusative).join(', ')} пару
       </span>
     </div>
   );

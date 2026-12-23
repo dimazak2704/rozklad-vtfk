@@ -295,6 +295,15 @@ export function layoutCell(lessons: readonly TemplateLessonDto[], view: BoardVie
   return { lanes, items };
 }
 
+/**
+ * Аудиторія, де одночасно багато груп (спортзал): доріжки вже за код групи. Тоді клітинка — ряди чипів лише з кодами,
+ * кожен своєї ширини. Три доріжки вміщають «3КІ3», але не «3КІ3/1» і не код поруч зі значком.
+ */
+export function crowdedRoom(view: BoardView, lanes: number, lessons: readonly TemplateLessonDto[], hasHard: (id: Uuid) => boolean): boolean {
+  if (view !== 'room' || lanes < 3) return false;
+  return lanes > 3 || lessons.some((l) => l.subgroup > 0 || l.pinned || l.online || Boolean(l.streamId) || hasHard(l.id));
+}
+
 // ───────────────────────── Цілі перетягування ─────────────────────────
 
 /** Ціль перетягування: слот сутності. Для цілих пар — уся клітинка (BOTH), для половинок — рядок. */

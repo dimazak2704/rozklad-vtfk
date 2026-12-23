@@ -19,6 +19,7 @@ import {
   todayInKyiv,
 } from '@/lib/date';
 import { Button } from './Button';
+import { withTouchSizes } from './day-picker-touch';
 import { IconButton } from './IconButton';
 import { Popover, PopoverContent, PopoverTrigger } from './Popover';
 
@@ -135,15 +136,15 @@ export function DateNav({
               college_today: '[&>button]:font-semibold [&>button]:text-accent [&>button]:underline [&>button]:decoration-2 [&>button]:underline-offset-4',
             }}
             showOutsideDays
-            classNames={{
+            classNames={withTouchSizes({
               root: 'text-ui',
               months: 'relative',
               month_caption: 'flex h-9 items-center justify-center font-semibold capitalize',
               nav: 'absolute inset-x-0 top-0 flex h-9 items-center justify-between',
               button_previous:
-                'inline-flex size-8 items-center justify-center rounded-control text-secondary hover:bg-hover hover:text-primary focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40',
+                'inline-flex size-8 items-center justify-center rounded-control text-secondary hover:bg-hover hover:text-primary active:bg-active focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40',
               button_next:
-                'inline-flex size-8 items-center justify-center rounded-control text-secondary hover:bg-hover hover:text-primary focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40',
+                'inline-flex size-8 items-center justify-center rounded-control text-secondary hover:bg-hover hover:text-primary active:bg-active focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-40',
               chevron: 'size-4 fill-current',
               month_grid: 'mt-1 border-collapse',
               weekdays: '',
@@ -151,14 +152,15 @@ export function DateNav({
               week: '',
               day: 'p-0 text-center',
               day_button:
-                'm-px inline-flex size-9 items-center justify-center rounded-control figures hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus',
-              selected: '[&>button]:bg-accent [&>button]:text-on-accent [&>button]:hover:bg-accent-hover',
+                'm-px inline-flex size-9 items-center justify-center rounded-control figures hover:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-focus',
+              selected: '[&>button]:bg-accent [&>button]:text-on-accent [&>button]:hover:bg-accent-hover [&>button]:active:bg-accent-active',
               today: '',
               outside: 'opacity-45',
               disabled: 'opacity-35 [&>button]:cursor-not-allowed [&>button]:hover:bg-transparent',
-            }}
+            })}
           />
-          <div className="flex justify-between gap-2 border-t border-separator px-1 pt-2">
+          {/* на 320 px обидві кнопки в рядок не вміщаються — друга переходить нижче, а не за край вікна */}
+          <div className="flex flex-wrap justify-between gap-x-2 border-t border-separator px-1 pt-2">
             <Button
               size="sm"
               variant="ghost"

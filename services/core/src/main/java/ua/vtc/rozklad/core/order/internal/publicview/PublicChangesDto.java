@@ -17,7 +17,8 @@ import ua.vtc.rozklad.contracts.Parity;
  * timetable does not run that day, so «no order yet» does not mean «classes as usual»).
  * {@code publishedFrom}/{@code publishedUntil} (additive): the earliest and the latest date that has a
  * published order (any semester), {@code null} when nothing is published; the site's calendar offers
- * no day outside them, since no changes can be shown there.
+ * no day outside them, since no changes can be shown there. A pair that a correction or an amendment changed again
+ * is one item: its last state against the timetable; the order document prints every step.
  */
 public record PublicChangesDto(
         LocalDate date,
@@ -59,6 +60,11 @@ public record PublicChangesDto(
      */
     public record ChangeView(String pairLabel, OrderRowType rowType, Side from, String reasonText, Side to,
                              String room, String subgroupNote, Integer orderNumber, String previousRoom) {
+
+        /** The same row for other pairs. */
+        ChangeView inPairs(String label) {
+            return new ChangeView(label, rowType, from, reasonText, to, room, subgroupNote, orderNumber, previousRoom);
+        }
     }
 
     public record Side(String discipline, String teacher) {

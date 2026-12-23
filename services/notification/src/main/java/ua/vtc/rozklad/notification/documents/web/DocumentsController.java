@@ -3,7 +3,6 @@ package ua.vtc.rozklad.notification.documents.web;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
-import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
@@ -37,7 +36,9 @@ import ua.vtc.rozklad.notification.web.NotFoundException;
  * Order documents (CONTRACTS §6): published orders are public, drafts are rendered for ADMIN and DISPATCHER
  * from the posted {@code OrderPayload}. A visitor opens only orders of core's public history window
  * ({@link PublicHistoryGate}); signed-in staff (ADMIN, DISPATCHER, TEACHER token) open every published order, so the
- * answer varies by {@code Authorization} and staff answers are private to caches.
+ * answer varies by {@code Authorization} and staff answers are private to caches. A correction keeps the order's id,
+ * so a stored file is always checked against the ETag ({@code no-cache}); {@code ?revision=N} also refuses a file
+ * older than the revision the page shows.
  */
 @RestController
 @RequestMapping("/api/documents/orders")
@@ -63,23 +64,25 @@ public class DocumentsController {
     @GetMapping("/{orderId}.{format}")
     @Operation(summary = "DOCX/PDF/PNG опублікованого розпорядження (публічно)")
     public ResponseEntity<byte[]> published(@PathVariable UUID orderId, @PathVariable String format,
+                                            @RequestParam(required = false) Integer revision,
                                             WebRequest request, HttpServletResponse response) {
         DocumentFormat documentFormat = DocumentFormat.fromExtension(format)
                 .orElseThrow(() -> new NotFoundException("Формат «" + format + "» не підтримується: " + FORMATS + "."));
         boolean staff = isStaff(SecurityContextHolder.getContext().getAuthentication());
-        RenderedDocument document = documents.published(orderId, documentFormat, staff ? date -> {
+        RenderedDocument document = documents.published(orderId, documentFormat, revision, staff ? date -> {
         } : history::requireVisible);
         // і на 304: кеш, що зберіг відповідь персоналу, не віддасть її відвідувачу
         response.addHeader(HttpHeaders.VARY, HttpHeaders.AUTHORIZATION);
+        CacheControl revalidate = CacheControl.noCache();
+        response.setHeader(HttpHeaders.CACHE_CONTROL,
+                (staff ? revalidate.cachePrivate() : revalidate.cachePublic()).getHeaderValue());
         String etag = "\"" + document.etag() + "\"";
         if (request.checkNotModified(etag)) {
             return null;
         }
-        CacheControl fiveMinutes = CacheControl.maxAge(Duration.ofMinutes(5));
         return ResponseEntity.ok()
                 .contentType(document.format().mediaType())
                 .eTag(etag)
-                .cacheControl(staff ? fiveMinutes.cachePrivate() : fiveMinutes.cachePublic())
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition(document).toString())
                 .body(document.content());
     }

@@ -1,5 +1,5 @@
 import { KeyRound, Link2Off, Pencil, Plus, RotateCcw, Search, ShieldOff } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   useAccessList,
   useRestoreAccess,
@@ -10,9 +10,12 @@ import {
   type AccessStatus,
 } from '@/api/access';
 import { useMe } from '@/api/me';
+import { useTelegramEnabled } from '@/api/meta';
 import { EditAccessDialog } from '@/components/access/EditAccessDialog';
 import { GrantAccessDialog } from '@/components/access/GrantAccessDialog';
 import { PasswordLinkDialog } from '@/components/access/PasswordLinkDialog';
+import { waitsForNetwork } from '@/components/admin-daily/network';
+import { OfflineState } from '@/components/admin-daily/OfflineState';
 import { ReadOnlyNote } from '@/components/admin/ReadOnlyNote';
 import { useCurrentUser } from '@/auth/useCurrentUser';
 import { loginName, needsTeacherLink, rolesText, signInText, sortAccess, STATUS_KIND, STATUS_LABEL } from '@/components/access/labels';
@@ -25,6 +28,7 @@ import {
   PageHeader,
   Panel,
   RowActions,
+  RowOpen,
   Select,
   StatusText,
   notify,
@@ -83,9 +87,22 @@ function Muted({ children }: { children: string }) {
  * Змінює доступи лише адміністратор: диспетчер бачить список без «Надати доступ» і без дій у рядках — так він не
  * може ні змінити ролі, ні відкликати чийсь доступ (сервер відповів би 403).
  */
+/** «name@domain» з можливим переносом одразу після «@»: так адреса рветься на межі, а не посеред домену. */
+function breakAfterAt(login: string): ReactNode {
+  const at = login.indexOf('@');
+  if (at < 0) return login;
+  return (
+    <>
+      {login.slice(0, at + 1)}
+      <wbr />
+      {login.slice(at + 1)}
+    </>
+  );
+}
+
 export default function AccessPage() {
   const name = useTeacherLabel();
-  const readOnly = !useCurrentUser().canManageSystem;
+  const { canManageSystem } = useCurrentUser();
   // пошук і фільтри — в адресі, як у довідниках: «Назад» з картки чи оновлення сторінки їх не скидає
   const table = useTableUrlState(null, ['role', 'status']);
   const search = table.q;
@@ -96,14 +113,24 @@ export default function AccessPage() {
   const q = useDebouncedValue(search.trim(), 250);
   const list = useAccessList({ q: q || undefined, role: role === ALL ? undefined : role, status: status === ALL ? undefined : status });
   const rows = useMemo(() => (list.data ? sortAccess(list.data) : undefined), [list.data]);
+  const offline = waitsForNetwork(list);
   const activeCount = rows?.filter((a) => a.status === 'ACTIVE').length ?? 0;
   const revoke = useRevokeAccess();
   const restore = useRestoreAccess();
   const unbind = useUnbindGoogle();
+  const telegram = useTelegramEnabled();
   // свій доступ відкликати не можна (core відповідає 422 SELF_REVOKE) — пункту меню для себе немає
   const me = useMe();
+  // мої права вже забрали, а токен ще каже «адміністратор»: сервер відхилить будь-яку зміну, зокрема «Повернути доступ» собі
+  // (свій рядок шукаємо і в повному списку: пошук чи фільтр його ховає)
+  const everyone = useAccessList({});
+  const ownRightsLost = [list.data, everyone.data].some((accounts) => {
+    const own = accounts?.find((a) => a.id === me.data?.userId);
+    return own !== undefined && (own.status !== 'ACTIVE' || (me.data?.roles.includes('ADMIN') && !own.roles.includes('ADMIN')));
+  });
+  const readOnly = !canManageSystem || ownRightsLost;
   const [state, setDialog] = useState<Dialog>(null);
-  // у диспетчера вікон зміни немає: їх нічим відкрити, і навіть випадковий стан тут нічого не покаже
+  // у режимі перегляду вікон зміни немає: їх нічим відкрити, і навіть випадковий стан тут нічого не покаже
   const dialog = readOnly ? null : state;
   const filtered = Boolean(q) || role !== ALL || status !== ALL;
 
@@ -113,6 +140,8 @@ export default function AccessPage() {
       objectName: access.displayName,
       description:
         'Людина більше не зможе увійти ні через Google, ні з паролем; відкриті запрошення й посилання перестануть діяти. ' +
+        // чат викладача — теж доступ: у ньому приходять прохання про заміни й повідомляють про відсутність
+        (telegram && access.teacher ? 'Telegram викладача відвʼяжеться. ' : '') +
         'Відкликайте доступ, коли працівник іде з коледжу. Повернути можна в цьому ж списку.',
       confirmLabel: 'Відкликати доступ',
       tone: 'danger',
@@ -141,7 +170,7 @@ export default function AccessPage() {
       title: 'Відв’язати Google?',
       objectName: access.displayName,
       description:
-        'Потрібно, коли акаунт Google створили заново з тією самою адресою. Наступний вхід через Google прив’яже новий акаунт.',
+        'Потрібно, коли акаунт Google створили заново з тією самою адресою. Усі відкриті сеанси цієї людини завершаться, а наступний вхід через Google прив’яже новий акаунт.',
       confirmLabel: 'Відв’язати',
       onConfirm: async () => {
         try {
@@ -163,7 +192,8 @@ export default function AccessPage() {
         cell: (a) => (
           <span className="flex flex-col">
             <span className="flex flex-wrap items-baseline gap-x-2">
-              <span className="font-[650]">{a.displayName}</span>
+              {/* імʼя — основна дія рядка (змінити доступ); у режимі перегляду це звичайний текст */}
+              <RowOpen className="font-[650]">{a.displayName}</RowOpen>
               {a.demo ? <span className="text-caption font-normal text-muted">демо</span> : null}
             </span>
             <span className="text-caption font-normal text-muted">{loginName(a)}</span>
@@ -222,7 +252,7 @@ export default function AccessPage() {
     const self = me.data?.userId === a.id;
     const actions: RowAction[] = [{ label: 'Змінити доступ', icon: <Pencil aria-hidden="true" />, onSelect: () => setDialog({ kind: 'edit', access: a }) }];
     if (a.status !== 'REVOKED') {
-      actions.push({ label: 'Посилання для пароля', icon: <KeyRound aria-hidden="true" />, onSelect: () => setDialog({ kind: 'password', access: a }) });
+      actions.push({ label: 'Створити посилання для пароля', icon: <KeyRound aria-hidden="true" />, onSelect: () => setDialog({ kind: 'password', access: a }) });
     }
     if (a.google.linked) {
       actions.push({ label: 'Відв’язати Google', icon: <Link2Off aria-hidden="true" />, onSelect: () => void unbindGoogle(a) });
@@ -293,9 +323,9 @@ export default function AccessPage() {
         <DataTable
           caption="Хто може увійти"
           columns={columns}
-          rows={rows}
+          rows={offline ? [] : rows}
           getRowId={(a) => a.id}
-          loading={list.isPending}
+          loading={list.isPending && !offline}
           error={list.error}
           onRetry={() => void list.refetch()}
           onRowClick={readOnly ? undefined : (a) => setDialog({ kind: 'edit', access: a })}
@@ -303,8 +333,14 @@ export default function AccessPage() {
           // на телефоні — рядок списку: імʼя, логін і ролі, стан праворуч (без стосу «Стан: Активний»)
           mobileRow={(a) => ({
             title: a.displayName,
-            // довга адреса без пробілів переноситься, а не обрізається краєм рядка
-            caption: <span className="[overflow-wrap:anywhere]">{[loginName(a), rolesText(a.roles)].filter(Boolean).join(' · ')}</span>,
+            // логін — своїм рядком, роль — під ним. Довга адреса переноситься лише після «@» (або, якщо й так не
+            // влазить, цілими частинами), а не посеред домену, як було з overflow-wrap: anywhere
+            caption: (
+              <span className="flex min-w-0 flex-col">
+                {loginName(a) ? <span className="[overflow-wrap:break-word]">{breakAfterAt(loginName(a))}</span> : null}
+                <span>{rolesText(a.roles)}</span>
+              </span>
+            ),
             status: needsTeacherLink(a) ? (
               <StatusText kind="pending">Без викладача</StatusText>
             ) : (
@@ -313,7 +349,9 @@ export default function AccessPage() {
           })}
           rowActions={readOnly ? undefined : (a) => <RowActions rowLabel={a.displayName} actions={actionsFor(a)} />}
           empty={
-            filtered ? (
+            offline ? (
+              <OfflineState size="sm" description="Список ще не завантажено. Він зʼявиться сам, щойно відновиться звʼязок." />
+            ) : filtered ? (
               <EmptyState
                 size="sm"
                 title="За цим фільтром нікого немає."

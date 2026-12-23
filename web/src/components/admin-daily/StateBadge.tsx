@@ -9,6 +9,7 @@ const DOT: Record<LessonState, string> = {
   uncovered: 'bg-[var(--fill-change)]',
   declined: 'bg-[var(--fill-cancel)]',
   substituteAbsent: 'bg-[var(--fill-cancel)]',
+  teacherKept: 'bg-[var(--fill-cancel)]',
   objected: 'bg-[var(--fill-cancel)]',
   pending: 'border-[1.5px] border-[var(--fill-change)] bg-transparent',
   confirmed: 'bg-[var(--fill-add)]',
@@ -21,6 +22,7 @@ const WORD: Record<LessonState, string> = {
   uncovered: 'text-change',
   declined: 'text-cancel',
   substituteAbsent: 'text-cancel',
+  teacherKept: 'text-cancel',
   objected: 'text-cancel',
   pending: 'text-secondary',
   confirmed: 'text-secondary',
@@ -62,5 +64,6 @@ export function PendingCountdown({ deadline, lesson, className }: PendingCountdo
   }
   const info = pendingInfo(deadline, now.getTime());
   if (!info) return null;
-  return <span className={cn('whitespace-nowrap figures', info.overdue ? 'text-danger' : 'text-secondary', className)}>{info.label}</span>;
+  // прострочене — бурштином, як крапка «чекає відповіді»: це нагадування, а не помилка; час у реченні — звичайним шрифтом
+  return <span className={cn('whitespace-nowrap', info.overdue ? 'text-change' : 'text-secondary', className)}>{info.label}</span>;
 }

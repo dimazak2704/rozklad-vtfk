@@ -19,6 +19,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import ua.vtc.rozklad.core.identity.internal.ActingAdmin;
 import ua.vtc.rozklad.core.identity.internal.TeacherAccountService;
 import ua.vtc.rozklad.core.identity.internal.TeacherAccountService.TeacherAccountDto;
 import ua.vtc.rozklad.core.shared.error.BusinessRuleException;
@@ -43,6 +44,9 @@ class AdminTeacherAccountControllerTest {
 
     @MockitoBean
     private TeacherAccountService accounts;
+
+    @MockitoBean
+    private ActingAdmin actingAdmin;
 
     @Test
     void adminLinksAnAccount() throws Exception {

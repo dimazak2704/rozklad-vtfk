@@ -16,7 +16,7 @@ export function useThemeLabel(): string {
 
 /** Кнопка «Тема: … ▾» підвалу: однакова до й після завантаження меню (ThemeMenu, ThemeMenuDropdown). */
 export const THEME_MENU_TRIGGER = [
-  'inline-flex min-h-8 items-center gap-1 rounded-control px-1.5 text-ui text-secondary transition-colors duration-150',
+  'inline-flex min-h-8 items-center gap-1 rounded-control px-1.5 text-ui whitespace-nowrap text-secondary transition-colors duration-150',
   'hover:text-primary data-[state=open]:text-primary pointer-coarse:min-h-11',
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
 ].join(' ');

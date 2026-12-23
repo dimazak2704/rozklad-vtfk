@@ -230,6 +230,6 @@ class AbsenceControllersTest {
     private static AbsenceDto sample() {
         return new AbsenceDto(ABSENCE_ID, new TeacherRef(TEACHER_ID, "Крисак Л.В.", "Крисак Л."),
                 LocalDate.of(2026, 10, 19), LocalDate.of(2026, 10, 21), null, AbsenceReasonCategory.SICK_LEAVE, null,
-                AbsenceSource.ADMIN, AbsenceStatus.ACTIVE, "admin", Instant.parse("2026-10-18T10:00:00Z"), 0);
+                AbsenceSource.ADMIN, AbsenceStatus.ACTIVE, "admin", Instant.parse("2026-10-18T10:00:00Z"), 0, false);
     }
 }

@@ -17,9 +17,11 @@ import ua.vtc.rozklad.core.timetable.GenerationJobRepository;
 /**
  * Fails jobs the scheduler went silent on, so a lost message or a crashed scheduler never blocks the
  * semester (only one active job per semester is allowed). A queued job may wait its time limit (auto mode:
- * the scheduler's safety cap) plus the grace period, a running one the grace period after its last progress
- * (the scheduler stops a job that has not improved for its stuck limit, which is shorter), a stopped one the stop
- * grace for its best timetable. The scheduler is told to stop, in case it is still alive.
+ * the scheduler's safety cap) plus the grace period, counted from the moment the solver is free for it
+ * ({@link SolverQueue}: the scheduler solves one job at a time and says nothing about the others), a running one the
+ * grace period after its last progress (the scheduler stops a job that has not improved for its stuck limit, which is
+ * shorter), a stopped one the stop grace for its best timetable. The scheduler is told to stop, in case it is still
+ * alive.
  */
 @Component
 class GenerationWatchdog {
@@ -32,15 +34,18 @@ class GenerationWatchdog {
 
     private final GenerationJobRepository jobs;
     private final GenerationResultHandler handler;
+    private final SolverQueue queue;
     private final GenerationProperties properties;
     private final ApplicationEventPublisher events;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
-    GenerationWatchdog(GenerationJobRepository jobs, GenerationResultHandler handler, GenerationProperties properties,
-                       ApplicationEventPublisher events, TransactionTemplate transaction, Clock clock) {
+    GenerationWatchdog(GenerationJobRepository jobs, GenerationResultHandler handler, SolverQueue queue,
+                       GenerationProperties properties, ApplicationEventPublisher events,
+                       TransactionTemplate transaction, Clock clock) {
         this.jobs = jobs;
         this.handler = handler;
+        this.queue = queue;
         this.properties = properties;
         this.events = events;
         this.transaction = transaction;
@@ -64,6 +69,7 @@ class GenerationWatchdog {
                         })));
     }
 
+    /** {@link Instant#MAX} while the job waits for the solver behind another one, which has a deadline of its own. */
     Instant deadline(GenerationJob job) {
         if (job.getStopRequestedAt() != null) {
             return job.getStopRequestedAt().plus(properties.stopGrace());
@@ -74,7 +80,7 @@ class GenerationWatchdog {
         }
         Duration limit = job.isAutoMode() ? properties.autoTimeCap()
                 : Duration.ofSeconds(job.getParams().path("timeLimitSeconds").asInt(0));
-        return job.getCreatedAt().plus(limit).plus(grace);
+        return queue.freeSince(job).map(free -> free.plus(limit).plus(grace)).orElse(Instant.MAX);
     }
 
     static String reason(GenerationJob job) {

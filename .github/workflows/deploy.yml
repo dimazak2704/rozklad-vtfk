@@ -1,5 +1,8 @@
 # Deploy: on every push to main (or by hand) run CI, build the images for amd64 and arm64 with
 # buildx, push them to GHCR and roll them out on the VPS over SSH (infra/deploy/scripts/deploy.sh).
+# A push whose tree (the exact file contents) already passed CI on develop skips CI here (job
+# "verified"): merging develop into main makes a new commit with the same tree, so it is not tested a
+# second time. A manual run (the weekly rebuild included) always runs the whole CI.
 # Once a week it does the same for the current main, so security fixes of the base images (JRE,
 # nginx, Ubuntu/Alpine packages) reach the server even when nobody pushes. GitHub runs a schedule on
 # the default branch (develop), which is never deployed: the scheduled run only starts this workflow
@@ -46,9 +49,70 @@ jobs:
         run: gh workflow run deploy.yml --ref main -R "$GITHUB_REPOSITORY"
 
   # the jobs below skip a scheduled run; jars, images and deploy need config, so they skip with it
+
+  # Has CI already passed for exactly these files? Only a successful CI run of a push to develop counts:
+  # it checked out its head commit (a pull_request run tests a merge ref that its head_sha does not
+  # name), pushing to develop needs write access like main, and on develop every CI job runs, the
+  # SonarCloud quality gate included. The run counts when its head commit has the same tree as the
+  # pushed commit and every one of its jobs succeeded (none skipped). Any error means "not verified",
+  # and CI runs. Manual runs (the weekly rebuild too) always run CI.
+  verified:
+    name: Already tested on develop
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      ok: ${{ steps.match.outputs.ok }}
+    steps:
+      - id: match
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # prints "<run id> <commit>" of a passed CI run of a develop push with this tree
+          find_run() {
+            local tree runs id sha status conclusions
+            tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha) || return 1
+            [[ $tree =~ ^[0-9a-f]{40}$ ]] || return 1
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=develop&event=push&status=success&per_page=30" \
+              --jq '.workflow_runs[] | "\(.id) \(.head_sha)"') || return 1
+            while read -r id sha; do
+              [[ $id =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]] || continue
+              [[ $(gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .tree.sha) == "$tree" ]] || continue
+              # only a develop commit that this push contains (the merged release), not an old run of a tree
+              # that came back after a revert: CI images and date-dependent tests may have changed since
+              status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$GITHUB_SHA" --jq .status) || continue
+              [[ $status == ahead || $status == identical ]] || continue
+              # the latest attempt of the run: every job present ran and passed
+              conclusions=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" \
+                --jq '[.jobs[].conclusion] | unique | join(",")') || continue
+              if [[ $conclusions == success ]]; then
+                printf '%s %s' "$id" "$sha"
+                return 0
+              fi
+            done <<<"$runs"
+            return 1
+          }
+
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CI runs::A $GITHUB_EVENT_NAME run always runs the whole CI."
+          elif found=$(find_run); then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CI already passed::The same files passed CI on develop (commit ${found#* }): $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${found%% *}. CI is not run again."
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CI runs::No passed CI run of a develop push has these files; CI runs here."
+          fi
+
+  # skipped only when "verified" found a passed run; if "verified" itself fails, CI runs (jars still
+  # require a passed CI or a successful "verified" with ok=true)
   ci:
     name: CI
-    if: github.event_name != 'schedule'
+    needs: verified
+    if: github.event_name != 'schedule' && !cancelled() && needs.verified.outputs.ok != 'true'
     uses: ./.github/workflows/ci.yml
     # SonarCloud's branch analysis of main; nothing else of the caller's secrets
     secrets:
@@ -82,10 +146,16 @@ jobs:
           fi
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
+  # !cancelled() replaces the implicit success(), which is false when CI was skipped: the results are
+  # checked one by one. A failed, cancelled or (without ok=true) skipped CI blocks everything below.
   jars:
     name: Jars
-    needs: [ci, config]
-    if: github.ref == 'refs/heads/main' && needs.config.outputs.enabled == 'true'
+    needs: [verified, ci, config]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+      needs.config.result == 'success' && needs.config.outputs.enabled == 'true' &&
+      (needs.ci.result == 'success' || (needs.ci.result == 'skipped' &&
+      needs.verified.result == 'success' && needs.verified.outputs.ok == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -95,7 +165,7 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
-      # tests already ran in the CI job of this workflow
+      # tests already ran: in the CI job of this workflow or in the CI run on develop with the same tree
       - run: mvn -B -ntp -DskipTests package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -107,7 +177,10 @@ jobs:
   images:
     name: Image ${{ matrix.service }}
     needs: [config, jars]
-    if: github.ref == 'refs/heads/main' && needs.config.outputs.enabled == 'true'
+    # explicit results: the implicit success() would also see the skipped CI two jobs up
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.config.outputs.enabled == 'true' &&
+      needs.jars.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -163,7 +236,10 @@ jobs:
   deploy:
     name: Roll out on the VPS
     needs: [config, images]
-    if: github.ref == 'refs/heads/main' && needs.config.outputs.enabled == 'true'
+    # every image of the matrix pushed (one failed leg makes the result failure)
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.config.outputs.enabled == 'true' &&
+      needs.images.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:

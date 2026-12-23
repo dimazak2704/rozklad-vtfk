@@ -1,8 +1,11 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ImportJob, ImportReportRow } from '@/api/import';
+import { notify } from '@/components/ui';
+import { ConfirmDialogHost } from '@/components/ui/ConfirmDialogHost';
+import { SEMESTERS } from '@/mocks/fixtures';
 import { apiPath } from '@/mocks/kit';
 import { server } from '@/mocks/server';
 import { renderWithProviders } from '@/test/render';
@@ -64,6 +67,87 @@ describe('панель застосування', () => {
     expect(screen.getByText(/Дата 04\.06\.2026 не входить у жоден семестр/)).toBeInTheDocument();
     expect(screen.queryByText(/вирішіть 0/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Спробувати ще раз' })).toBeEnabled();
+    // підпис не обіцяє, що досить застосувати вдруге: на ту саму чернетку core відповість так само
+    expect(screen.getByText(/Спершу усуньте причину, названу вище/)).toBeInTheDocument();
+  });
+
+  it('хід видно в панелі, а тост каже вже про кінець', async () => {
+    const said = [vi.spyOn(notify, 'info'), vi.spyOn(notify, 'success')];
+    const ready = job({ kind: 'DISCIPLINE_PROGRAM', status: 'READY', canApply: true });
+    server.use(http.post(apiPath('/import/jobs/:id/apply'), () => HttpResponse.json({ ...ready, status: 'APPLYING' })));
+    const user = userEvent.setup();
+    const panel = (status: ImportJob['status'], result?: ImportJob['result']) => (
+      <>
+        <ApplyPanel job={{ ...ready, status, result }} onShowTab={vi.fn()} />
+        <ConfirmDialogHost />
+      </>
+    );
+    const view = renderWithProviders(panel('READY'));
+    await user.click(screen.getByRole('button', { name: 'Застосувати' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Застосувати' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+
+    view.rerender(panel('APPLYING'));
+    expect(screen.getByRole('progressbar', { name: 'Хід застосування' })).toBeInTheDocument();
+    for (const toast of said) expect(toast).not.toHaveBeenCalled();
+
+    view.rerender(panel('APPLIED', { load: { created: 0, updated: 1, unchanged: 2 } } as unknown as ImportJob['result']));
+    expect(screen.getByText('Навантаження: оновлено 1, без змін 2.')).toBeInTheDocument();
+    expect(notify.success).toHaveBeenCalledExactlyOnceWith('Імпорт застосовано');
+    expect(notify.info).not.toHaveBeenCalled();
+  });
+
+  it('застосований раніше імпорт про кінець не нагадує', () => {
+    const success = vi.spyOn(notify, 'success');
+    renderWithProviders(<ApplyPanel job={job({ status: 'APPLIED' })} onShowTab={vi.fn()} />);
+    expect(screen.getByText('Імпорт застосовано')).toBeInTheDocument();
+    expect(success).not.toHaveBeenCalled();
+  });
+
+  it('коди графіка: називає кнопку, що їх зберігає', () => {
+    const calendar = job({ kind: 'ACADEMIC_CALENDAR_XLSX', status: 'READY', canApply: true });
+    const view = renderWithProviders(<ApplyPanel job={calendar} onShowTab={vi.fn()} activeTab="draft" unsavedTab="draft" />);
+    expect(screen.getByText('Спершу натисніть «Перевірити знову» нижче: інакше зміни в кодах не потраплять в імпорт.')).toBeInTheDocument();
+    // рішення щодо груп графіка зберігає «Зберегти рішення», як у решті імпортів
+    view.rerender(<ApplyPanel job={calendar} onShowTab={vi.fn()} activeTab="decisions" unsavedTab="decisions" />);
+    expect(screen.getByText('Спершу збережіть зміни нижче: інакше вони не потраплять в імпорт.')).toBeInTheDocument();
+  });
+
+  it('розклад: спершу чернетка версії, нові записи — лише якщо вони є', () => {
+    renderWithProviders(<ApplyPanel job={job({ kind: 'TIMETABLE_XLSX', status: 'READY', canApply: true })} onShowTab={vi.fn()} />);
+    expect(screen.getByText(/^Буде створено чернетку версії розкладу, а також нові записи каталогу й псевдоніми за вашими рішеннями, якщо вони є\./)).toBeInTheDocument();
+  });
+
+  it('«Відкрити навантаження» веде до групи, якій записали години; кілька груп — до всіх', () => {
+    const group = (code: string) => row({ severity: 'OK', type: 'GROUP', raw: code, matched: { id: `g-${code}`, label: code, score: 1 } });
+    const applied = (codes: string[]) => job({ kind: 'DISCIPLINE_PROGRAM', status: 'APPLIED', options: { groupCodes: codes }, report: codes.map(group) });
+    const link = () => screen.getByRole('link', { name: 'Відкрити навантаження' });
+    const view = renderWithProviders(<ApplyPanel job={applied(['4КІ2'])} onShowTab={vi.fn()} />);
+    expect(new URL(link().getAttribute('href') ?? '', 'http://x').searchParams.get('group')).toBe('g-4КІ2');
+    view.rerender(<ApplyPanel job={applied(['4КІ1', '4КІ2'])} onShowTab={vi.fn()} />);
+    expect(link()).toHaveAttribute('href', '/admin/load');
+  });
+
+  it('розклад неактивного семестру: замість посилання в редактор, що показав би активний, — слова', async () => {
+    const applied = (active: boolean) =>
+      job({
+        kind: 'TIMETABLE_XLSX',
+        status: 'APPLIED',
+        semesterId: SEMESTERS.find((s) => s.active === active)?.id ?? '',
+        result: { timetable: { versionId: 'v-1', name: 'Імпорт', lessonCount: 5, hardConflicts: 0, softWarnings: 0 } },
+      });
+    const view = renderWithProviders(<ApplyPanel job={applied(false)} onShowTab={vi.fn()} />);
+    expect(await screen.findByText(/^Чернетку збережено для «II семестр 2026\/2027»\./)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Відкрити редактор розкладу' })).not.toBeInTheDocument();
+    view.rerender(<ApplyPanel job={applied(true)} onShowTab={vi.fn()} />);
+    expect(screen.getByRole('link', { name: 'Відкрити редактор розкладу' })).toHaveAttribute('href', '/admin/timetable?version=v-1');
+    expect(screen.queryByText(/^Чернетку збережено/)).not.toBeInTheDocument();
+  });
+
+  it('«Відкрити навантаження» веде в семестр, у який імпортували, а не в активний', () => {
+    const applied = job({ kind: 'CURRICULUM', status: 'APPLIED', semesterId: 's-2', options: { groupCodes: ['4КІ1', '4КІ2'] } });
+    renderWithProviders(<ApplyPanel job={applied} onShowTab={vi.fn()} />);
+    expect(screen.getByRole('link', { name: 'Відкрити навантаження' })).toHaveAttribute('href', '/admin/load?semester=s-2');
   });
 
   it('параметри програми — на «Чернетці», рішення щодо назв — на «Рішенні»', () => {
@@ -108,6 +192,58 @@ describe('рішення щодо назв', () => {
     expect(screen.queryByRole('button', { name: 'Створити групу' })).not.toBeInTheDocument();
   });
 
+  // w10 planning-1: «Створити дисципліну» вела до гарантованої відмови 400
+  it('дисципліну, якої importer не створить, пропонує лише обрати — і каже чому', async () => {
+    const user = userEvent.setup();
+    const reason = 'Немає в каталозі. Назви дисципліни в програмі не знайдено, тож нової дисципліни з неї не створюємо.';
+    const untitled = row({ severity: 'ERROR', type: 'DISCIPLINE', raw: 'program-fragment', message: reason, creatable: false });
+    renderWithProviders(<MappingPanel job={job({ kind: 'DISCIPLINE_PROGRAM', report: [untitled] })} />);
+
+    expect(screen.queryByRole('button', { name: 'Створити дисципліну' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Обрати дисципліну' })).toHaveAccessibleDescription(reason);
+    await user.click(screen.getByRole('button', { name: 'Дії: «program-fragment»' }));
+    expect(await screen.findByRole('menuitem', { name: 'Інший запис каталогу…' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Створити дисципліну' })).not.toBeInTheDocument();
+  });
+
+  it('схожий запис для такої дисципліни: створення не пропонуємо ні в меню, ні текстом сервера', async () => {
+    const user = userEvent.setup();
+    const message = 'У каталозі є схожі записи — оберіть відповідник або підтвердіть створення нового.';
+    const similar = row({ severity: 'WARN', type: 'DISCIPLINE', raw: 'Кібербезпека мереж', message, creatable: false, suggestions: [{ id: 'd1', label: 'КБМ', score: 0.8 }] });
+    renderWithProviders(<MappingPanel job={job({ kind: 'DISCIPLINE_PROGRAM', report: [similar] })} />);
+    expect(screen.getByRole('button', { name: 'Так, це «КБМ»' })).toBeInTheDocument();
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Дії: «Кібербезпека мереж»' }));
+    expect(await screen.findByRole('menuitem', { name: 'Інший запис каталогу…' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Створити дисципліну' })).not.toBeInTheDocument();
+  });
+
+  it('без ознаки `creatable` (старіший importer) створити дисципліну можна, як і раніше', () => {
+    const named = row({ severity: 'ERROR', type: 'DISCIPLINE', raw: 'Культурологія', message: 'Підтвердіть нову дисципліну.' });
+    renderWithProviders(<MappingPanel job={job({ kind: 'DISCIPLINE_PROGRAM', report: [named] })} />);
+    expect(screen.getByRole('button', { name: 'Створити дисципліну' })).toBeInTheDocument();
+    expect(screen.queryByText('Підтвердіть нову дисципліну.')).not.toBeInTheDocument();
+  });
+
+  // w10 planning-2: у програмах дисципліну пишуть повністю, а список знав лише скорочення
+  it.each([
+    ['DISCIPLINE', 'дисципліну', 'Економіка та упр', /^ЕУ/],
+    ['TEACHER', 'викладача', 'Кренцін Михайло', /^Кренцін/],
+    ['GROUP', 'групу', '4ki2', /^4КІ2$/],
+    ['ROOM', 'аудиторію', '301', /^301$/],
+  ] as const)('список каталогу (%s) знаходить запис за повною назвою', async (type, noun, query, expected) => {
+    const user = userEvent.setup();
+    const unknown = row({ severity: 'ERROR', type, raw: 'Невідоме', creatable: false, message: 'Немає в каталозі.' });
+    renderWithProviders(<MappingPanel job={job({ kind: 'TIMETABLE_XLSX', report: [unknown] })} />);
+    await user.click(screen.getByRole('button', { name: `Обрати ${noun}` }));
+    await user.click(screen.getByRole('combobox', { name: 'Запис каталогу для «Невідоме»' }));
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(3));
+    await user.type(screen.getByPlaceholderText('Пошук у каталозі'), query);
+    const options = screen.getAllByRole('option');
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveTextContent(expected);
+  });
+
   it('схожий запис — одна відповідь «Так», решта варіантів у «⋯»', async () => {
     const user = userEvent.setup();
     const timetable = job({
@@ -136,6 +272,135 @@ describe('рішення щодо назв', () => {
     await user.click(screen.getByRole('button', { name: 'Дії: «Граболінська»' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Створити викладача' }));
     expect(screen.getByText('Створимо нового викладача')).toBeInTheDocument();
+  });
+
+  const twoTeachers = () =>
+    job({
+      kind: 'TIMETABLE_XLSX',
+      report: [
+        row({ severity: 'WARN', type: 'TEACHER', raw: 'Граболінська', suggestions: [{ id: 't-1', label: 'Гарболінська', score: 0.93 }] }),
+        row({ severity: 'WARN', type: 'TEACHER', raw: 'Герасменко', suggestions: [{ id: 't-2', label: 'Герасименко', score: 0.96 }] }),
+      ],
+    });
+
+  it('однаковий збіг — кнопка на кожен запис, а не «Так» для першого', async () => {
+    const user = userEvent.setup();
+    const suggestions = [
+      { id: 'd-1', label: 'ЕУ', score: 0.9 },
+      { id: 'd-2', label: 'ЕУІТ', score: 0.9 },
+      { id: 'd-3', label: 'Ек.', score: 0.8 },
+    ];
+    const program = job({ kind: 'DISCIPLINE_PROGRAM', report: [row({ severity: 'WARN', type: 'DISCIPLINE', raw: 'Економіка та управління ІТ-проєктами', suggestions })] });
+    renderWithProviders(<MappingPanel job={program} />);
+
+    expect(screen.queryByText('Так')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Так, це «ЕУ»' })).toHaveTextContent('«ЕУ»');
+    // слабший збіг — у «⋯»
+    expect(screen.queryByRole('button', { name: 'Так, це «Ек.»' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Так, це «ЕУІТ»' }));
+    expect(screen.getByText(/Це «ЕУІТ»/)).toBeInTheDocument();
+  });
+
+  it('з клавіатури: після відповіді фокус іде до наступного рядка без рішення, після останньої — лишається в рядку', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<MappingPanel job={twoTeachers()} />);
+    const [first, second] = screen.getAllByRole('listitem');
+    screen.getByRole('button', { name: 'Так, це «Гарболінська»' }).focus();
+    await user.keyboard('{Enter}');
+    expect(second).toHaveFocus();
+    expect(within(first as HTMLElement).getByText(/Це «Гарболінська»/)).toBeInTheDocument();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Так, це «Герасименко»' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(second).toHaveFocus();
+  });
+
+  it('«Обрати групу» з клавіатури переводить фокус у список записів', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<MappingPanel job={job({ kind: 'DISCIPLINE_PROGRAM', report: [row({ severity: 'ERROR', type: 'GROUP', raw: '4КІ9' })] })} />);
+    screen.getByRole('button', { name: 'Обрати групу' }).focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('combobox', { name: 'Запис каталогу для «4КІ9»' })).toHaveFocus();
+  });
+});
+
+describe('застосований імпорт — у минулому часі', () => {
+  const applied = job({
+    kind: 'TIMETABLE_XLSX',
+    status: 'APPLIED',
+    result: { timetable: { versionId: 'v', name: 'Імпорт з «Розклад»', lessonCount: 1077, hardConflicts: 0 } } as unknown as ImportJob['result'],
+    report: [
+      row({ severity: 'WARN', type: 'TEACHER', raw: 'Граболінська', suggestions: [{ id: 't-1', label: 'Гарболінська', score: 0.93 }] }),
+      row({ severity: 'WARN', type: 'DISCIPLINE', raw: 'Вс.' }),
+    ],
+    mappings: [
+      { type: 'TEACHER', raw: 'Граболінська', targetId: 't-1', createNew: null, addAlias: true },
+      { type: 'DISCIPLINE', raw: 'Вс.', targetId: null, createNew: {}, addAlias: false },
+    ],
+  });
+
+  it('рішення: «запамʼятали», «Створено», без пояснення, як це працює', () => {
+    renderWithProviders(<MappingPanel job={applied} />);
+    expect(screen.getByText(/Це «Гарболінська»/)).toHaveTextContent('написання запамʼятали');
+    expect(screen.getByText('Створено нову дисципліну')).toBeInTheDocument();
+    expect(screen.queryByText(/запамʼятаємо|Створимо|Як це працює/)).not.toBeInTheDocument();
+  });
+
+  it('результат називає версію розкладу, а не чернетку: її могли вже опублікувати', () => {
+    renderWithProviders(<ApplyPanel job={applied} onShowTab={vi.fn()} />);
+    expect(screen.getByText(/^Версія розкладу «Імпорт з «Розклад»»: 1077\sзанять\.$/)).toBeInTheDocument();
+    expect(screen.queryByText(/Чернетка/)).not.toBeInTheDocument();
+  });
+});
+
+describe('застосоване розпорядження з паперу', () => {
+  const imported = (changes: Partial<NonNullable<NonNullable<ImportJob['result']>['changes']>>) =>
+    job({
+      status: 'APPLIED',
+      result: { changes: { orderId: 'o-34', number: 34, date: '2026-10-14', kind: 'ORDER', itemCount: 7, created: true, replaced: false, ...changes } },
+    });
+  const result = () => screen.getByRole('region', { name: 'Результат імпорту' });
+  // документ є в архіві; тест про видалений відповідає 404 сам
+  beforeEach(() => server.use(http.get(apiPath('/admin/orders/:id'), () => HttpResponse.json({ id: 'o-34' }))));
+
+  it('видаленого з архіву розпорядження не відкриває, а каже, що його видалено', async () => {
+    server.use(http.get(apiPath('/admin/orders/:id'), () => HttpResponse.json({ status: 404, title: 'Не знайдено' }, { status: 404 })));
+    const view = renderWithProviders(<ApplyPanel job={imported({})} onShowTab={vi.fn()} />);
+    expect(await screen.findByText('Розпорядження видалено')).toBeInTheDocument();
+    expect(within(result()).queryByRole('link')).not.toBeInTheDocument();
+    view.rerender(<ApplyPanel job={imported({ kind: 'AMENDMENT' })} onShowTab={vi.fn()} />);
+    expect(screen.getByText('Доповнення видалено')).toBeInTheDocument();
+  });
+
+  it('коли сервер не відповів, посилання лишається: чи видалено документ, невідомо', async () => {
+    const asked = vi.fn();
+    server.use(
+      http.get(apiPath('/admin/orders/:id'), () => {
+        asked();
+        return HttpResponse.json({ status: 403 }, { status: 403 });
+      }),
+    );
+    const { queryClient } = renderWithProviders(<ApplyPanel job={imported({})} onShowTab={vi.fn()} />);
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(within(result()).getByRole('link', { name: 'Відкрити розпорядження' })).toBeInTheDocument();
+  });
+
+  it('каже, яке саме розпорядження записано, і веде просто до нього', () => {
+    renderWithProviders(<ApplyPanel job={imported({})} onShowTab={vi.fn()} />);
+    expect(result()).toHaveTextContent(/Розпорядження №34 на 14\.10\.2026: 7\sрядків\./);
+    expect(within(result()).getByRole('link', { name: 'Відкрити розпорядження' })).toHaveAttribute('href', '/admin/orders?date=2026-10-14&order=o-34');
+  });
+
+  it('повторний імпорт не видає себе за новий запис', () => {
+    renderWithProviders(<ApplyPanel job={imported({ created: false })} onShowTab={vi.fn()} />);
+    expect(result()).toHaveTextContent(/Розпорядження №34 на 14\.10\.2026: уже було в архіві, 7\sрядків\./);
+  });
+
+  it('виправлений імпорт каже, що рядки оновлено; доповнення так і названо', () => {
+    renderWithProviders(<ApplyPanel job={imported({ kind: 'AMENDMENT', number: 35, itemCount: 2, created: false, replaced: true })} onShowTab={vi.fn()} />);
+    expect(result()).toHaveTextContent(/Доповнення №35 на 14\.10\.2026: рядки оновлено, тепер 2\sрядки\./);
+    expect(within(result()).getByRole('link', { name: 'Відкрити доповнення' })).toBeInTheDocument();
   });
 });
 
@@ -230,5 +495,38 @@ describe('хід розбору файлу', () => {
 
     renderWithProviders(<ParsingProgress job={{ kind: 'TIMETABLE_XLSX', fileName: 'розклад.xlsx', status: 'UPLOADED', createdAt: ago(40) }} />);
     expect(screen.getByRole('region', { name: 'Розбір файлу' })).toHaveTextContent('Файл у черзі на розбір…');
+  });
+});
+
+describe('рішення після застосування', () => {
+  const failed = job({
+    kind: 'TIMETABLE_XLSX',
+    status: 'FAILED',
+    canApply: true,
+    error: 'Сервер розкладу не відповідає.',
+    draft: { groups: [], lessons: [] },
+    report: [row({ type: 'DISCIPLINE', raw: 'Соціол.', location: '1 курс' })],
+  });
+
+  // planning-system-3
+  it('невдале застосування: рішення можна виправити', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<MappingPanel job={failed} />);
+    expect(screen.queryByText(/уже застосовано/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Дії: «Соціол.»' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Інший запис каталогу…' }));
+    expect(screen.getByRole('button', { name: 'Зберегти рішення' })).toBeEnabled();
+  });
+
+  it('поки імпорт застосовується, не каже, що його вже застосовано', () => {
+    renderWithProviders(<MappingPanel job={{ ...failed, status: 'APPLYING', error: undefined }} />);
+    expect(screen.getByText('Імпорт застосовується — рішення поки змінити не можна.')).toBeInTheDocument();
+    expect(screen.queryByText(/уже застосовано/)).not.toBeInTheDocument();
+  });
+
+  it('застосований імпорт — рішення лише для довідки', () => {
+    renderWithProviders(<MappingPanel job={{ ...failed, status: 'APPLIED', error: undefined }} />);
+    expect(screen.getByText('Імпорт уже застосовано — рішення змінити не можна.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Зберегти рішення' })).not.toBeInTheDocument();
   });
 });

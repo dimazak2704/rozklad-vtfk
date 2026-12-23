@@ -52,6 +52,9 @@ import ua.vtc.rozklad.core.timetable.LessonRepository;
 @Transactional(propagation = Propagation.MANDATORY)
 class ChangeApplier implements ChangePublication {
 
+    /** What the dispatcher reads above the list of conflicts. */
+    private static final String NOT_PUBLISHED = "Розпорядження не опубліковано: у розкладі є конфлікти.";
+
     private final ChangeRepository changes;
     private final LessonRepository lessons;
     private final ChangeEffectPlanner planner;
@@ -132,9 +135,9 @@ class ChangeApplier implements ChangePublication {
         // день міг закритися (практика, свято) уже після підтвердження: пара на такий день не ставиться
         conflicts.addAll(onDaysWithoutClasses(plans));
         // замінника могли зареєструвати відсутнім уже після підтвердження (DOMAIN §7)
-        conflicts.addAll(absentSubstitutes.conflicts(toApply));
+        conflicts.addAll(absentSubstitutes.conflictsOfOrder(toApply));
         if (!conflicts.isEmpty()) {
-            throw ConflictException.schedule(conflicts);
+            throw new ConflictException(NOT_PUBLISHED, conflicts);
         }
         insertLessons(plans);
         // блок не має одного оригіналу, а «Вичит.» скасовує й пізніші пари: ці заняття записуємо окремо
@@ -191,16 +194,18 @@ class ChangeApplier implements ChangePublication {
                     .filter(Objects::nonNull).distinct().toList()) {
                 Change other = deciders.putIfAbsent(lessonId, change);
                 if (other != null) {
-                    String group = catalog.group(change.getGroupId()).getCode();
+                    String teacher = change.getOrigTeacherId() == null ? null
+                            : catalog.teacher(change.getOrigTeacherId()).getShortName();
                     conflicts.add(ConflictDto.hard(ConflictKind.GROUP,
-                            "Для пари групи %s (%d пара) підтверджено два рішення. Скасуйте одне з них."
-                                    .formatted(group, change.getPairFrom()),
+                            "%s — підтверджено два рішення. Скасуйте одне з них.".formatted(OrderRowLabel.of(
+                                    catalog.group(change.getGroupId()).getCode(), change.getPairFrom(),
+                                    change.getDate(), teacher)),
                             List.of(lessonId), change.getDate(), change.getPairFrom()));
                 }
             }
         }
         if (!conflicts.isEmpty()) {
-            throw ConflictException.schedule(conflicts);
+            throw new ConflictException(NOT_PUBLISHED, conflicts);
         }
     }
 
@@ -211,30 +216,37 @@ class ChangeApplier implements ChangePublication {
      * how a stray lesson is taken off such a day.
      */
     private List<ConflictDto> onDaysWithoutClasses(List<Planned> plans) {
-        List<Change> creating = plans.stream().filter(plan -> !plan.effect().created().isEmpty())
-                .map(Planned::change).toList();
+        List<Planned> creating = plans.stream().filter(plan -> !plan.effect().created().isEmpty()).toList();
         if (creating.isEmpty()) {
             return List.of();
         }
         // календар і групи читаються один раз на все розпорядження, а не на кожну зміну
         StudyCalendar days = calendar.range(
-                creating.stream().map(Change::getDate).min(Comparator.naturalOrder()).orElseThrow(),
-                creating.stream().map(Change::getDate).max(Comparator.naturalOrder()).orElseThrow());
-        Map<UUID, StudentGroup> groups = catalog.groups(creating.stream().map(Change::getGroupId).toList());
+                creating.stream().map(plan -> plan.change().getDate()).min(Comparator.naturalOrder()).orElseThrow(),
+                creating.stream().map(plan -> plan.change().getDate()).max(Comparator.naturalOrder()).orElseThrow());
+        Map<UUID, StudentGroup> groups = catalog.groups(creating.stream()
+                .map(plan -> plan.change().getGroupId()).toList());
         List<ConflictDto> conflicts = new ArrayList<>();
-        for (Change change : creating) {
+        for (Planned plan : creating) {
+            Change change = plan.change();
             StudentGroup group = groups.get(change.getGroupId());
             SubstitutionCalendar.noClassesReason(days, change.getDate(), group).ifPresent(reason -> {
-                String message = "У групи %s %s занять немає (%s): зміну %d пари не можна опублікувати. "
-                        .formatted(group.getCode(), change.getDate().format(SubstitutionCalendar.DATE), reason,
-                                change.getPairFrom())
-                        + "Скасуйте її або змініть календар.";
+                String message = "%s — у групи цього дня занять немає (%s). Скасуйте зміну або змініть календар."
+                        .formatted(OrderRowLabel.of(group.getCode(), change.getPairFrom(), change.getPairTo(),
+                                change.getDate(), teachersOf(plan.effect())), reason);
                 conflicts.add(ConflictDto.hard(ConflictKind.GROUP, message,
                         Stream.ofNullable(change.getOriginalLessonId()).toList(), change.getDate(),
                         change.getPairFrom()));
             });
         }
         return conflicts;
+    }
+
+    /** Who teaches the lessons a change creates («Крисак Л.В./Можаровська І.В.» for a split); {@code null}: nobody. */
+    private String teachersOf(ChangeEffect effect) {
+        String names = effect.created().stream().map(PlannedLesson::teacherId).filter(Objects::nonNull).distinct()
+                .map(id -> catalog.teacher(id).getShortName()).collect(Collectors.joining("/"));
+        return names.isEmpty() ? null : names;
     }
 
     private void insertLessons(List<Planned> plans) {

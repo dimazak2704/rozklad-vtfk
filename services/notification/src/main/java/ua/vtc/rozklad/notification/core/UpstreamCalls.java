@@ -22,7 +22,8 @@ final class UpstreamCalls {
                 ProblemDetail problem = problem(e);
                 throw new UpstreamRejectedException(status, problem == null ? null : problem.getDetail(),
                         problem == null || problem.getProperties() == null
-                                || !(problem.getProperties().get("code") instanceof String code) ? null : code);
+                                || !(problem.getProperties().get("code") instanceof String code) ? null : code,
+                        problem == null || problem.getType() == null ? null : problem.getType().toString());
             }
             throw new UpstreamUnavailableException(service, operation + ": HTTP " + status, e);
         } catch (ResourceAccessException e) {

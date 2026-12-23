@@ -17,7 +17,9 @@ import ua.vtc.rozklad.contracts.events.SubstitutionConfirmationRequested;
 import ua.vtc.rozklad.contracts.events.SubstitutionDetailsChanged;
 import ua.vtc.rozklad.contracts.events.SubstitutionStatusChanged;
 import ua.vtc.rozklad.contracts.events.SubstitutionTeacherReplied;
+import ua.vtc.rozklad.contracts.events.TeacherAccessRevoked;
 import ua.vtc.rozklad.contracts.events.TimetableVersionPublished;
+import ua.vtc.rozklad.notification.binding.InactiveTeacherChats;
 import ua.vtc.rozklad.notification.core.CoreQueries;
 import ua.vtc.rozklad.notification.orders.OrderDistribution;
 import ua.vtc.rozklad.notification.substitution.SubstitutionRequests;
@@ -37,16 +39,18 @@ public class EventHandlers {
     private final OrderDistribution orders;
     private final SubstitutionRequests substitutions;
     private final AdminNotices adminNotices;
+    private final InactiveTeacherChats teacherChats;
     private final CoreQueries queries;
     private final TransactionTemplate transactions;
 
     public EventHandlers(ProcessedEvents processedEvents, OrderDistribution orders,
-                         SubstitutionRequests substitutions, AdminNotices adminNotices, CoreQueries queries,
-                         TransactionTemplate transactions) {
+                         SubstitutionRequests substitutions, AdminNotices adminNotices,
+                         InactiveTeacherChats teacherChats, CoreQueries queries, TransactionTemplate transactions) {
         this.processedEvents = processedEvents;
         this.orders = orders;
         this.substitutions = substitutions;
         this.adminNotices = adminNotices;
+        this.teacherChats = teacherChats;
         this.queries = queries;
         this.transactions = transactions;
     }
@@ -71,6 +75,7 @@ public class EventHandlers {
             case AbsenceReported absence -> adminNotices.onAbsenceReported(absence);
             case AbsenceCancelled cancelled -> adminNotices.onAbsenceCancelled(cancelled);
             case GenerationCompleted completed -> adminNotices.onGenerationCompleted(completed);
+            case TeacherAccessRevoked revoked -> teacherChats.accessRevoked(revoked.teacherId());
             case ScheduleChanged ignored -> queries.invalidateSchedules();
             case TimetableVersionPublished ignored -> queries.invalidateSchedules();
             case GenerationRequested ignored -> log.debug("generation.requested is not for notification");

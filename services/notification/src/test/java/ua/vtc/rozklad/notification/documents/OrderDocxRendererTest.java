@@ -382,6 +382,16 @@ class OrderDocxRendererTest {
         assertThat(output).isNotEmptyFile();
     }
 
+    /** {@code lessonTeacher} only finds the teacher the row concerns: the college form prints no teacher there. */
+    @Test
+    void theTeacherOfARoomChangeIsNeverPrinted() throws IOException {
+        OrderPayload.Item room = new OrderPayload.Item(UUID.randomUUID(), "1РТ1", "1", OrderRowType.ROOM_CHANGE, null,
+                null, null, null, null, "401", null, "Ганза");
+        XWPFDocument document = render(withRows(List.of(), List.of(room)));
+        assertThat(document.getTables().getFirst().getText()).contains("1РТ1", "401").doesNotContain("Ганза");
+        assertThat(document.getParagraphs()).noneMatch(paragraph -> paragraph.getText().contains("Ганза"));
+    }
+
     private XWPFDocument render(OrderPayload order) throws IOException {
         return new XWPFDocument(new ByteArrayInputStream(renderer.render(order, null)));
     }

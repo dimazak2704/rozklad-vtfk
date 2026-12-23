@@ -10,15 +10,19 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
+import ua.vtc.rozklad.contracts.events.EventEnvelope;
+import ua.vtc.rozklad.contracts.events.TeacherAccessRevoked;
 import ua.vtc.rozklad.core.catalog.Teacher;
 import ua.vtc.rozklad.core.catalog.TeacherNames;
 import ua.vtc.rozklad.core.catalog.TeacherRepository;
@@ -48,10 +52,12 @@ import ua.vtc.rozklad.core.shared.time.StandClock;
  * catalog teacher linked to nobody else, that nobody revokes themselves or the last admin, and that a revoked
  * access (D11) comes back only through {@link #restore}. Revoking also revokes the open invites of the teacher
  * and the open password links of the account, in the same transaction, before {@code auth} is asked; if
- * {@code auth} fails the transaction rolls back and the admin retries. Roles are ADMIN, DISPATCHER and TEACHER;
- * an account may hold several (DISPATCHER + TEACHER with a teacher gives the dispatcher panel and the own cabinet).
- * Only ADMIN calls the changing methods (DISPATCHER only reads, enforced in {@code SecurityConfig}); the last-admin
- * rule counts ADMIN only.
+ * {@code auth} fails the transaction rolls back and the admin retries. A change {@code auth} has made is finished
+ * here even when its answer is lost ({@link #change}): the page would offer no retry. The linked teacher's Telegram
+ * is unlinked by notification ({@link TeacherAccessRevoked}, sent after the commit). Roles are ADMIN, DISPATCHER and
+ * TEACHER; an account may hold several (DISPATCHER + TEACHER with a teacher gives the dispatcher panel and the own
+ * cabinet). Only ADMIN calls the changing methods (DISPATCHER only reads, enforced in {@code SecurityConfig}); the
+ * last-admin rule counts ADMIN only.
  */
 @Service
 public class AccessService {
@@ -65,15 +71,17 @@ public class AccessService {
     private final InviteService invites;
     private final AccountLinkLocks locks;
     private final AccountEmails emails;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
     AccessService(IdentityProvider identityProvider, TeacherRepository teachers, InviteService invites,
-                  AccountLinkLocks locks, AccountEmails emails, Clock clock) {
+                  AccountLinkLocks locks, AccountEmails emails, ApplicationEventPublisher events, Clock clock) {
         this.identityProvider = identityProvider;
         this.teachers = teachers;
         this.invites = invites;
         this.locks = locks;
         this.emails = emails;
+        this.events = events;
         this.clock = StandClock.real(clock); // expiry follows real time, not the stand time
     }
 
@@ -173,9 +181,17 @@ public class AccessService {
         String newName = request.displayName() == null || request.displayName().strip().equals(account.displayName())
                 ? null : request.displayName().strip();
         AccountChanges changes = new AccountChanges(newEmail, roles.equals(account.roles()) ? null : roles, newName);
+        if (newEmail != null) {
+            // посилання могли надіслати на стару, хибну адресу: разом з нею вони втрачають силу
+            Instant now = clock.instant();
+            invites.revokePasswordLinks(accountId, now);
+            linked.ifPresent(current -> invites.revokeTeacherInvites(current.getId(), now));
+        }
+        Account changed = account;
         if (!changes.isEmpty()) {
             try {
-                mutate(() -> identityProvider.updateAccount(accountId, changes));
+                changed = change(() -> identityProvider.updateAccount(accountId, changes), changes::madeIn,
+                        account.with(changes));
             } catch (EmailTakenException taken) {
                 throw AccountEmails.taken();
             }
@@ -190,26 +206,29 @@ public class AccessService {
             teacher.setAccountId(accountId);
         }
         log.info("Access of account {} changed by {}: roles {}", accountId, actor, roles);
-        return AccessDto.of(account(accountId), teacher);
+        return AccessDto.of(changed, teacher);
     }
 
     /**
      * Revokes the access (D11): open invites of the linked teacher and open password links of the account are
-     * revoked here, then {@code auth} disables the account and ends its sessions. The teacher link stays.
+     * revoked here, then {@code auth} disables the account and ends its sessions. The teacher link stays, his
+     * Telegram does not: the bot would go on asking a person without access about substitutions.
      */
     @Transactional
     public AccessDto revoke(UUID accountId, CurrentUser admin) {
         if (accountId.equals(admin.id())) {
             throw new BusinessRuleException("SELF_REVOKE", "Не можна відкликати власний доступ.");
         }
-        account(accountId);
+        Account account = account(accountId);
         Instant now = clock.instant();
         Optional<Teacher> teacher = teachers.findByAccountId(accountId);
         teacher.ifPresent(linked -> invites.revokeTeacherInvites(linked.getId(), now));
         invites.revokePasswordLinks(accountId, now);
-        mutate(() -> identityProvider.revoke(accountId));
+        Account revoked = change(() -> identityProvider.revoke(accountId), Account::revoked, account.withRevocation());
+        teacher.ifPresent(linked -> events.publishEvent(
+                new TeacherAccessRevoked(EventEnvelope.create(clock), linked.getId())));
         log.info("Access of account {} revoked by {}", accountId, admin.username());
-        return AccessDto.of(account(accountId), teacher.orElse(null));
+        return AccessDto.of(revoked, teacher.orElse(null));
     }
 
     /** The only way to clear a revocation. */
@@ -265,6 +284,27 @@ public class AccessService {
     private Account account(UUID accountId) {
         return call(() -> identityProvider.findUser(accountId))
                 .orElseThrow(() -> NotFoundException.of("Обліковий запис", accountId));
+    }
+
+    /**
+     * A change in {@code auth} that core has to finish (links, events, the teacher link), and the account after it.
+     * {@code auth} commits on its own, so when its answer is lost the account is read once more: {@code made} there
+     * means success, else 503. After a success nothing may roll core back: an account that cannot be read is answered
+     * as {@code expected}.
+     */
+    private Account change(Runnable change, Predicate<Account> made, Account expected) {
+        UUID accountId = expected.id();
+        mutate(() -> {
+            try {
+                change.run();
+            } catch (IdentityProviderException unanswered) {
+                if (identityProvider.findUserIfReachable(accountId).filter(made).isEmpty()) {
+                    throw unanswered;
+                }
+                log.warn("auth made the change of account {} but its answer was lost", accountId, unanswered);
+            }
+        });
+        return identityProvider.findUserIfReachable(accountId).orElse(expected);
     }
 
     /** A change in {@code auth}: the last-admin rule is 409, an unreachable {@code auth} 503. */

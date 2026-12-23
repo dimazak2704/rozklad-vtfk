@@ -96,9 +96,9 @@ class OptionRankerTest {
                     "Непийвода");
 
             assertThat(option.cost()).isEqualTo(OptionRanker.DECLINED_TODAY);
-            assertThat(option.reasons()).contains("Цього дня вже відмовився(лась) від іншої пари");
+            assertThat(option.reasons()).contains("Цього дня вже є відмова від іншої пари");
             assertThat(cover(rank(lesson(2).today(DATE).discipline("НДКС", "Непийвода").declinedToday("Непийвода")),
-                    "Непийвода").reasons()).contains("Сьогодні вже відмовився(лась) від іншої пари");
+                    "Непийвода").reasons()).contains("Сьогодні вже є відмова від іншої пари");
         }
 
         @Test
@@ -387,6 +387,37 @@ class OptionRankerTest {
 
             assertThat(cancel.band()).isEqualTo(Band.LAST);
             assertThat(cancel.warnings()).containsExactly("У групи з'явиться вікно");
+        }
+
+        /** The other subgroup may have a lesson in the same pair: only this one comes later, leaves earlier or waits. */
+        @Test
+        void cancelForOneSubgroupSpeaksOfTheSubgroup() {
+            assertThat(cancel(lesson(1).subgroup(2).groupLesson(1, 1, "Ін.мова", "Крисак", false)
+                    .groupLesson(2, 0, "ОПЦЗ", "Ганза", false)).reasons())
+                    .containsExactly("Перша пара: підгрупа прийде пізніше");
+            assertThat(cancel(lesson(3).subgroup(2).groupLesson(2, 0, "ОПЦЗ", "Ганза", false)).reasons())
+                    .containsExactly("Остання пара: підгрупа піде раніше");
+            assertThat(cancel(lesson(2).subgroup(2).groupLesson(3, 1, "Ін.мова", "Крисак", false)).reasons())
+                    .containsExactly("Єдина пара підгрупи цього дня");
+            assertThat(cancel(lesson(2).subgroup(2).groupLesson(1, 0, "ОПЦЗ", "Ганза", false)
+                    .groupLesson(3, 2, "ФВ", "Остапюк", false)).warnings())
+                    .containsExactly("У підгрупи з'явиться вікно");
+        }
+
+        /** The same for a pair of one subgroup that moves: the other one keeps its own day. */
+        @Test
+        void swapForOneSubgroupSpeaksOfTheSubgroup() {
+            assertThat(swap(lesson(1).subgroup(2).groupLesson(2, 2, "ОПЦЗ", "Ганза", false)).reasons())
+                    .contains("Підгрупа піде раніше");
+            assertThat(swap(lesson(3).today(DATE.minusDays(1)).subgroup(2)
+                    .groupLesson(1, 2, "ОПЦЗ", "Ганза", false)).reasons()).contains("Підгрупа прийде пізніше");
+            assertThat(swap(lesson(1).subgroup(2).groupLesson(2, 2, "ОПЦЗ", "Ганза", false)
+                    .groupLesson(3, 0, "ФВ", "Остапюк", false)).warnings())
+                    .contains("У підгрупи з'явиться вікно на 2 парі");
+        }
+
+        private static RankedOption swap(RankingInputs input) {
+            return rank(input).stream().filter(option -> option.kind() == ChangeKind.SWAP).findFirst().orElseThrow();
         }
 
         private static RankedOption cancel(RankingInputs input) {

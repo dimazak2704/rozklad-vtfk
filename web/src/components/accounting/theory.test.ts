@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GroupTheoryDto } from '@/api/types';
-import { graphDiffers, graphMismatchCount, graphWarning, offPeriodTitle, planHint, shortRange, theoryLine } from './theory';
+import { graphDiffers, graphMismatchCount, graphWarning, offPeriodTitle, PLAN_RULE, planHint, shortRange, theoryLine } from './theory';
 
 const ns = {
   id: 'p-ns',
@@ -49,6 +49,11 @@ describe('тижні теорії групи', () => {
     expect(graphWarning({ ...ki2, graphTheoryWeeks: null })).toBeNull();
     expect(graphMismatchCount(13)).toBe('13\u00a0груп розходяться з графіком');
     expect(graphMismatchCount(2)).toBe('2\u00a0групи розходяться з графіком');
+  });
+
+  it('пояснення плану не обіцяє «години × тижні»: сервер рахує пари за днями теорії', () => {
+    expect(PLAN_RULE).toMatch(/^Рахуємо пари за днями теорії групи: з чисельником, знаменником і вихідними/);
+    expect(PLAN_RULE).not.toMatch(/множимо/);
   });
 
   it('підказка до плану каже, звідки число', () => {

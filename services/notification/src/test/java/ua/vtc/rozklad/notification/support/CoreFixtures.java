@@ -1,5 +1,6 @@
 package ua.vtc.rozklad.notification.support;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
@@ -12,6 +13,7 @@ import ua.vtc.rozklad.notification.core.CoreDtos.BellSlot;
 import ua.vtc.rozklad.notification.core.CoreDtos.DisciplineRef;
 import ua.vtc.rozklad.notification.core.CoreDtos.GroupRef;
 import ua.vtc.rozklad.notification.core.CoreDtos.LessonItem;
+import ua.vtc.rozklad.notification.core.CoreDtos.MailRecipient;
 import ua.vtc.rozklad.notification.core.CoreDtos.NamedRef;
 import ua.vtc.rozklad.notification.core.CoreDtos.PairNow;
 import ua.vtc.rozklad.notification.core.CoreDtos.PublicGroup;
@@ -35,9 +37,28 @@ public final class CoreFixtures {
     public static final UUID ROOM_6 = UUID.fromString("4d5e6f7a-8b9c-4d4e-9f5a-6b7c8d9e0f1a");
     public static final UUID SEMESTER = UUID.fromString("0f9d8c1e-2a3b-4c5d-8e6f-7a8b9c0d1e2f");
 
+    /** Accounts of the web panel; the fake core knows them when a test adds no account with the same id. */
+    public static final UUID ADMIN_ACCOUNT = accountId("admin");
+    public static final UUID NEPYIVODA_ACCOUNT = accountId("nepyivoda");
+
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private CoreFixtures() {
+    }
+
+    /** {@code sub} of the test tokens issued for {@code username}. */
+    public static UUID accountId(String username) {
+        return UUID.nameUUIDFromBytes(username.getBytes(StandardCharsets.UTF_8));
+    }
+
+    public static List<MailRecipient> accounts() {
+        return List.of(
+                new MailRecipient(ADMIN_ACCOUNT, null, "Адміністратор", "admin", null, false, List.of("ADMIN"), true,
+                        false, false),
+                new MailRecipient(NEPYIVODA_ACCOUNT, TEACHER_NEPYIVODA, "Непийвода М.В.", "nepyivoda", null, false,
+                        List.of("TEACHER"), true, false, false),
+                new MailRecipient(accountId("dispatcher"), TEACHER_KRENTSIN, "Кренцін М.Д.", "dispatcher", null, false,
+                        List.of("DISPATCHER"), true, false, false));
     }
 
     public static List<PublicGroup> groups() {

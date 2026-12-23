@@ -51,10 +51,15 @@ public class AbsentSubstitutes {
 
     /** UNAVAILABLE conflicts, one per pair of the change at which its substitute is absent. */
     public List<ConflictDto> conflicts(Change change) {
-        return conflicts(List.of(change));
+        return conflicts(List.of(change), false);
     }
 
-    public List<ConflictDto> conflicts(Collection<Change> changes) {
+    /** The same for all changes of an order: every message names the order row it is about. */
+    public List<ConflictDto> conflictsOfOrder(Collection<Change> changes) {
+        return conflicts(changes, true);
+    }
+
+    private List<ConflictDto> conflicts(Collection<Change> changes, boolean ofOrder) {
         // одна вибірка на дату для всіх замінників (публікація перевіряє всі зміни розпорядження)
         Map<LocalDate, List<Absence>> byDate = new HashMap<>();
         List<ConflictDto> conflicts = new ArrayList<>();
@@ -65,22 +70,27 @@ public class AbsentSubstitutes {
                         .filter(absence -> absence.getTeacherId().equals(substitute))
                         .toList();
                 if (!active.isEmpty()) {
-                    conflicts.addAll(absentAt(change, substitute, active));
+                    conflicts.addAll(absentAt(change, substitute, active, ofOrder));
                 }
             }
         }
         return conflicts;
     }
 
-    private List<ConflictDto> absentAt(Change change, UUID substitute, List<Absence> active) {
+    private List<ConflictDto> absentAt(Change change, UUID substitute, List<Absence> active,
+                                       boolean ofOrder) {
         List<ConflictDto> conflicts = new ArrayList<>();
         String name = null;
         for (int pair = change.getPairFrom(); pair <= change.getPairTo(); pair++) {
             int slot = pair;
             if (active.stream().anyMatch(absence -> absence.covers(change.getDate(), slot))) {
                 name = Objects.requireNonNullElseGet(name, () -> catalog.teacher(substitute).getShortName());
-                conflicts.add(ConflictDto.hard(ConflictKind.UNAVAILABLE, "%s відсутній %s на %d парі".formatted(name,
-                        change.getDate().format(SubstitutionCalendar.DATE), slot), List.of(), change.getDate(), slot));
+                String message = ofOrder
+                        ? "%s — замінник %s відсутній.".formatted(OrderRowLabel.of(
+                                catalog.group(change.getGroupId()).getCode(), slot, change.getDate(), null), name)
+                        : "%s відсутній %s на %d парі".formatted(name,
+                                change.getDate().format(SubstitutionCalendar.DATE), slot);
+                conflicts.add(ConflictDto.hard(ConflictKind.UNAVAILABLE, message, List.of(), change.getDate(), slot));
             }
         }
         return conflicts;

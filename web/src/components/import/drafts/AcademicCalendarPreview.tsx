@@ -1,13 +1,15 @@
 import { RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { useSaveImportOptions, type AcademicCalendarDraft, type CoreCalendarImportResult, type ImportJob } from '@/api/import';
+import { isEntityRow, useSaveImportOptions, type AcademicCalendarDraft, type CoreCalendarImportResult, type ImportJob } from '@/api/import';
 import { errorMessage } from '@/api/errors';
 import { FormAlert } from '@/components/catalog/FormParts';
 import { EFFECT_LABEL } from '@/components/calendar/labels';
 import { Button, Chip, notify } from '@/components/ui';
 import { formatNumericDate } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
+import { catalogUnavailable } from '../decisions';
+import { useUnsavedPart } from '../unsaved';
 
 /** Скільки рядків періодів показувати одразу: у графіку коледжу їх сотні, решту видно після «Показати всі». */
 const FIRST_ROWS = 60;
@@ -73,6 +75,8 @@ export function AcademicCalendarPreview({ job, draft }: { job: ImportJob; draft:
   const outside = new Set((draft.check?.outOfSemester ?? []).filter((o) => o.kept.length === 0).map((o) => o.sourceKey));
   // частково поза семестрами: core зберігає лише частину, а в «Дати» — дати з файлу; кажемо, до чого обрізано
   const trimmed = new Map((draft.check?.outOfSemester ?? []).filter((o) => o.kept.length > 0).map((o) => [o.sourceKey, keptText(o.kept)]));
+  // без груп, аудиторій чи видів періодів сервер розкладу ще й не питали: він доступний, просто перевіряти рано
+  const unknownNames = job.report.some((row) => !row.matched && (row.severity === 'ERROR' || row.severity === 'WARN') && (isEntityRow(row) || row.type === 'PERIOD_KIND'));
   const labels = applied ? DONE_LABEL : ACTION_LABEL;
   const rows = all ? draft.periods : draft.periods.slice(0, FIRST_ROWS);
   return (
@@ -83,8 +87,12 @@ export function AcademicCalendarPreview({ job, draft }: { job: ImportJob; draft:
       </p>
       {draft.check ? (
         <p className="text-ui font-semibold text-primary">{checkSentence(draft.check, applied)}</p>
-      ) : (
-        <p className="text-ui text-change">Календар ще не перевірив цей графік: core був недоступний. Перевірте знову трохи згодом.</p>
+      ) : catalogUnavailable(job) ? null : (
+        <p className="text-ui text-change">
+          {unknownNames
+            ? 'Періоди ще не звірено з календарем: це станеться, коли ви вирішите, що робити з невідомими назвами й кодами.'
+            : 'Періоди ще не звірено з календарем: сервер розкладу не відповідав. Перевірте знову трохи згодом.'}
+        </p>
       )}
       <CalendarCodesPanel job={job} draft={draft} />
       <div className="overflow-x-auto rounded-panel border border-default bg-surface">
@@ -150,7 +158,11 @@ function CalendarCodesPanel({ job, draft }: { job: ImportJob; draft: AcademicCal
   const [skip, setSkip] = useState<string[]>(job.options?.skipCodes ?? []);
   const [problem, setProblem] = useState<string | null>(null);
   const editable = (job.status === 'NEEDS_REVIEW' || job.status === 'READY' || job.status === 'FAILED') && job.version !== undefined;
-  const unknown = draft.codes.filter((c) => !c.kindCode && !skip.includes(c.code));
+  // види періодів — теж із каталогу: без нього кожен код здавався б невідомим
+  const unchecked = catalogUnavailable(job);
+  const unknown = unchecked ? [] : draft.codes.filter((c) => !c.kindCode && !skip.includes(c.code));
+  const saved = job.options?.skipCodes ?? [];
+  useUnsavedPart('draft', editable && (skip.length !== saved.length || skip.some((code) => !saved.includes(code))));
 
   const recheck = async () => {
     if (job.version === undefined) return;
@@ -166,9 +178,11 @@ function CalendarCodesPanel({ job, draft }: { job: ImportJob; draft: AcademicCal
   return (
     <section aria-label="Коди графіка" className="flex flex-col gap-3 rounded-panel border border-default bg-surface p-4">
       <div className="flex flex-col gap-0.5">
-        <h3 className="text-heading font-semibold text-primary">Коди графіка</h3>
+        <h3 className="text-heading font-bold text-primary">Коди графіка</h3>
         <p className="text-caption text-secondary">
-          {unknown.length > 0 ? (
+          {unchecked ? (
+            'Коди й періоди ще не звірено з каталогом: сервер розкладу не відповідав. Перевірте знову.'
+          ) : unknown.length > 0 ? (
             <>
               Невідомі коди: {unknown.map((c) => `«${c.code}»`).join(', ')}. Додайте вид у{' '}
               <Link to="/admin/period-kinds" className="font-semibold text-accent underline-offset-2 hover-fine:underline">
@@ -198,8 +212,13 @@ function CalendarCodesPanel({ job, draft }: { job: ImportJob; draft: AcademicCal
               >
                 <span className="font-semibold">{code.code}</span>{' '}
                 <span className="text-secondary">
-                  {code.kindName ? `${code.kindName}${code.effect ? ` · ${EFFECT_LABEL[code.effect].toLocaleLowerCase('uk')}` : ''}` : 'невідомий'}
-                  {skipped ? ' · пропущено' : ''} · {code.cells}
+                  {code.kindName
+                    ? `${code.kindName}${code.effect ? ` · ${EFFECT_LABEL[code.effect].toLocaleLowerCase('uk')}` : ''} · `
+                    : unchecked
+                      ? ''
+                      : 'невідомий · '}
+                  {skipped ? 'пропущено · ' : ''}
+                  {code.cells}
                 </span>
               </Chip>
             </li>

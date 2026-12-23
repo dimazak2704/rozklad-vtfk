@@ -211,6 +211,11 @@ describe('DateNav', () => {
 });
 
 describe('RowActions', () => {
+  it('кнопку дій видно й без наведення на рядок', () => {
+    renderWithProviders(<RowActions rowLabel="1ВЕ" actions={[{ label: 'Редагувати', onSelect: vi.fn() }]} />);
+    expect(screen.getByRole('button', { name: 'Дії: 1ВЕ' }).className).not.toMatch(/opacity-0/);
+  });
+
   it('підказку клавіші ховає на дотиковому екрані, а для читача екрана клавіша лишається', async () => {
     const user = userEvent.setup();
     renderWithProviders(

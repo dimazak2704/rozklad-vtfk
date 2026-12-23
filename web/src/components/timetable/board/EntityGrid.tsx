@@ -2,10 +2,12 @@ import { Plus, TriangleExclamationPoint } from 'lucide-react';
 import { memo, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { TimetableConflict } from '@/api/timetable';
 import type { Parity, ShiftWindowDto, TemplateLessonDto, Uuid, Weekday } from '@/api/types';
+import { ParityMark } from '@/components/ui/ParityBadge';
 import { cn } from '@/lib/cn';
 import { capitalize, countLabel, PAIR_FORMS, weekdayName, weekdayShort } from '@/lib/labels';
 import {
   acceptsLesson,
+  crowdedRoom,
   inShiftWindow,
   isOrigin,
   layoutCell,
@@ -25,7 +27,7 @@ export interface CellFocus {
   entityId: Uuid;
   weekday: number;
   pair: number;
-  /** Щоб повторне натискання того самого конфлікту знову підсвітило клітинку. */
+  /** Новий запит на ту саму клітинку (повторне натискання конфлікту) — знову прокрутка, фокус і підказка. */
   nonce: number;
 }
 
@@ -36,7 +38,6 @@ export interface EntityGridProps {
   conflictsByLesson: ReadonlyMap<Uuid, TimetableConflict[]>;
   selectedLessonId: Uuid | null;
   store: DragStore;
-  focus: CellFocus | null;
   onSelect: (lesson: TemplateLessonDto) => void;
   onOpen: (lesson: TemplateLessonDto) => void;
   onAdd: (entity: BoardEntity, weekday: Weekday, pair: number, parity: Parity) => void;
@@ -59,7 +60,6 @@ export const EntityGrid = memo(function EntityGrid({
   conflictsByLesson,
   selectedLessonId,
   store,
-  focus,
   onSelect,
   onOpen,
   onAdd,
@@ -84,7 +84,8 @@ export const EntityGrid = memo(function EntityGrid({
     return new Set(entity.lessons.filter((l) => l.parity !== 'BOTH' && shown.has(l.weekday)).map((l) => l.pair));
   }, [entity.lessons, days]);
   const hardCount = useMemo(
-    () => entity.lessons.filter((l) => (conflictsByLesson.get(l.id) ?? NO_CONFLICTS).some((c) => c.severity === 'HARD')).length,
+    // різні конфлікти, а не пари з ними: накладка двох пар групи — один конфлікт, як і в панелі
+    () => new Set(entity.lessons.flatMap((l) => (conflictsByLesson.get(l.id) ?? NO_CONFLICTS).filter((c) => c.severity === 'HARD'))).size,
     [entity.lessons, conflictsByLesson],
   );
 
@@ -117,7 +118,7 @@ export const EntityGrid = memo(function EntityGrid({
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-separator px-3 py-2">
         <h3 id={titleId} className="flex min-w-0 items-center gap-2">
           <span className="sr-only">Розклад {ENTITY_KIND[entity.view]} </span>
-          <span className="figures text-heading font-bold text-primary">{entity.label}</span>
+          <span className="figures text-heading font-semibold text-accent">{entity.label}</span>
           {entity.sublabel ? <span className="truncate text-caption font-normal text-secondary">{entity.sublabel}</span> : null}
         </h3>
         {/* кількість пар — у підказці; на виду лише те, що вимагає дії */}
@@ -148,7 +149,7 @@ export const EntityGrid = memo(function EntityGrid({
             <div
               key={weekday}
               role="columnheader"
-              className="border-b border-separator bg-sunken px-2 py-1.5 text-caption font-semibold text-secondary not-last:border-e"
+              className="border-b border-separator bg-sunken px-2 py-1.5 text-caption font-bold text-primary not-last:border-e"
             >
               <span className={single ? undefined : 'hidden 2xl:inline'}>{capitalize(weekdayName(weekday))}</span>
               {single ? null : (
@@ -171,15 +172,15 @@ export const EntityGrid = memo(function EntityGrid({
             >
               <span className="text-title leading-none font-semibold text-primary figures">{pair}</span>
               <span className="sr-only"> пара</span>
-              {/* верхня половина клітинки — чисельник, нижня — знаменник, як у друкованому розкладі. Позначки «ч/з»
-                  лише там, де пару справді поділено за тижнями: у решті рядків вони — шум */}
+              {/* верхня половина клітинки — чисельник, нижня — знаменник, як у друкованому розкладі. Знак парності
+                  (той самий диск, що у верхній панелі й календарі) лише там, де пару справді поділено за тижнями */}
               {splitRows.has(pair) ? (
                 <>
-                  <span aria-hidden="true" title="чисельник" className="absolute end-1 top-1/4 -translate-y-1/2 text-caption leading-none text-muted">
-                    ч
+                  <span aria-hidden="true" title="чисельник" className="absolute end-1 top-1/4 flex -translate-y-1/2 text-muted">
+                    <ParityMark parity="NUMERATOR" className="size-3" />
                   </span>
-                  <span aria-hidden="true" title="знаменник" className="absolute end-1 top-3/4 -translate-y-1/2 text-caption leading-none text-muted">
-                    з
+                  <span aria-hidden="true" title="знаменник" className="absolute end-1 top-3/4 flex -translate-y-1/2 text-muted">
+                    <ParityMark parity="DENOMINATOR" className="size-3" />
                   </span>
                 </>
               ) : null}
@@ -202,7 +203,6 @@ export const EntityGrid = memo(function EntityGrid({
                 selectedLessonId={selectedLessonId}
                 store={store}
                 tabKey={tabKey}
-                flash={focus !== null && focus.entityId === entity.id && focus.weekday === weekday && focus.pair === pair ? focus.nonce : null}
                 onSelect={onSelect}
                 onOpen={onOpen}
                 onAdd={onAdd}
@@ -236,7 +236,6 @@ interface SlotCellProps {
   selectedLessonId: Uuid | null;
   store: DragStore;
   tabKey: string | null;
-  flash: number | null;
   onSelect: (lesson: TemplateLessonDto) => void;
   onOpen: (lesson: TemplateLessonDto) => void;
   onAdd: (entity: BoardEntity, weekday: Weekday, pair: number, parity: Parity) => void;
@@ -269,13 +268,13 @@ const SlotCell = memo(function SlotCell({
   selectedLessonId,
   store,
   tabKey,
-  flash,
   onSelect,
   onOpen,
   onAdd,
   onFocusItem,
 }: SlotCellProps) {
   const layout = useMemo(() => layoutCell(lessons, entity.view, entity.view === 'group' ? entity.lanes : 1), [lessons, entity.view, entity.lanes]);
+  const crowded = crowdedRoom(entity.view, layout.lanes, lessons, (id) => (conflictsByLesson.get(id) ?? NO_CONFLICTS).some((c) => c.severity === 'HARD'));
   const canAdd = editable && inWindow;
   const addParts = canAdd ? emptyParts(lessons) : [];
   const slotText = `${weekdayName(weekday)}, ${pair} пара`;
@@ -288,23 +287,16 @@ const SlotCell = memo(function SlotCell({
       className={cn(
         // половинка ч/з не стискається нижче свого вмісту (назва + викладач і аудиторія): рядок пари з поділом
         // за тижнями стає трохи вищим, зате нічого не ховається
-        'relative grid min-h-16 min-w-0 grid-rows-[repeat(2,minmax(min-content,1fr))] gap-0.5 p-0.5',
+        'relative min-h-16 min-w-0 gap-0.5 p-0.5',
+        crowded ? 'flex flex-wrap' : 'grid grid-rows-[repeat(2,minmax(min-content,1fr))]',
         !lastRow && 'border-b border-separator',
         !lastColumn && 'border-e border-separator',
         inWindow ? 'bg-surface' : 'hatch bg-block-subtle',
-        // ледь помітна межа між чисельником і знаменником
-        'before:pointer-events-none before:absolute before:inset-x-1.5 before:top-1/2 before:border-t before:border-dashed before:border-separator',
+        // ледь помітна межа між чисельником і знаменником (у тісній клітинці тиждень каже знак на самому чипі)
+        !crowded && 'before:pointer-events-none before:absolute before:inset-x-1.5 before:top-1/2 before:border-t before:border-dashed before:border-separator',
       )}
       style={{ gridTemplateColumns: `repeat(${layout.lanes}, minmax(0, 1fr))` }}
     >
-      {flash !== null ? (
-        // новий key щоразу перезапускає підсвітку, навіть для тієї самої клітинки
-        <span
-          key={flash}
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-10 rounded-tag bg-selected-hover/70 outline-2 outline-offset-[-2px] outline-[var(--border-color-accent)] motion-safe:animate-[fade-out_2.2s_var(--ease-in)_forwards]"
-        />
-      ) : null}
       {labelEmpty && inWindow && lessons.length === 0 ? (
         <span
           aria-hidden="true"
@@ -322,6 +314,7 @@ const SlotCell = memo(function SlotCell({
           view={entity.view}
           compact={item.rowSpan === 1}
           narrow={layout.lanes > 1 && item.laneSpan < layout.lanes}
+          codeOnly={crowded}
           conflicts={conflictsByLesson.get(item.lesson.id) ?? NO_CONFLICTS}
           selected={item.lesson.id === selectedLessonId}
           editable={editable}
@@ -350,9 +343,10 @@ const SlotCell = memo(function SlotCell({
             onClick={() => onAdd(entity, weekday, pair, parity)}
             style={{ gridRow: parity === 'BOTH' ? '1 / span 2' : parity === 'NUMERATOR' ? '1' : '2', gridColumn: '1 / -1' }}
             className={cn(
-              'group/add relative z-[1] flex min-h-0 items-center justify-center rounded-tag text-transparent',
-              'transition-[background-color,color] duration-100 ease-out hover-fine:bg-hover hover-fine:text-muted',
+              'group/add relative z-[1] flex min-h-0 scroll-mt-(--board-toolbar-space) scroll-mb-(--selection-bar-space) items-center justify-center rounded-tag text-transparent',
+              'transition-[background-color,color] duration-100 ease-out hover-fine:bg-hover hover-fine:text-muted active:bg-active',
               'focus-visible:text-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus',
+              crowded && 'min-h-6 basis-full',
             )}
           >
             <Plus aria-hidden="true" className="size-4" />

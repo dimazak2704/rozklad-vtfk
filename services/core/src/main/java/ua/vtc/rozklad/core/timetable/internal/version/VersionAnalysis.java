@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.contracts.RoomType;
 import ua.vtc.rozklad.core.settings.SettingsService;
@@ -65,6 +66,15 @@ public class VersionAnalysis {
 
     public ConflictReport conflicts(UUID semesterId, Collection<SlotLesson> lessons) {
         return engine.check(lessons, factsLoader.load(lessons, semesterId));
+    }
+
+    /**
+     * Conflicts after an edit: every hard one and only the soft warnings that were not there before it. Both states
+     * are checked with one facts load.
+     */
+    public ConflictReport conflictsOfEdit(UUID semesterId, List<SlotLesson> before, List<SlotLesson> after) {
+        ConflictFacts facts = factsLoader.load(Stream.concat(before.stream(), after.stream()).toList(), semesterId);
+        return engine.check(after, facts).withSoftNotIn(engine.check(before, facts));
     }
 
     public Result analyze(UUID semesterId, Collection<TemplateLesson> lessons) {

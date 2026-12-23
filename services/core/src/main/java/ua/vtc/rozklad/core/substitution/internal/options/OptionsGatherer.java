@@ -40,6 +40,8 @@ import ua.vtc.rozklad.core.substitution.PreferenceKind;
 import ua.vtc.rozklad.core.substitution.TeacherPreference;
 import ua.vtc.rozklad.core.substitution.TeacherPreferenceRepository;
 import ua.vtc.rozklad.core.substitution.internal.absence.LessonDecisions;
+import ua.vtc.rozklad.core.substitution.internal.effect.DatedSlotChecker;
+import ua.vtc.rozklad.core.substitution.internal.effect.FreedLessons;
 import ua.vtc.rozklad.core.substitution.internal.options.OptionsDeclines.Decline;
 import ua.vtc.rozklad.core.substitution.internal.options.RankingInput.GroupDiscipline;
 import ua.vtc.rozklad.core.substitution.internal.options.RankingInput.GroupLesson;
@@ -339,18 +341,20 @@ class OptionsGatherer {
 
     /**
      * The room has a place at the pair, counted as {@code DatedSlotChecker.roomConflicts} counts on
-     * create: every lesson in the room that is not online (except the target; a lesson another open
-     * change replaces still sits there until publication) plus every open change that moves a pair
-     * into the room, against {@code maxParallel} (1 for an ordinary room, 3 for the sports hall).
+     * create: every lesson in the room that is not online (except the target and a lesson an open change takes
+     * off without a replacement; one it replaces still sits there until publication) plus every pair an open change
+     * moves into the room (a split into subgroups may bring two), against {@code maxParallel} (1 for an ordinary
+     * room, 3 for the sports hall).
      */
     private static boolean roomFree(Room room, Lesson target, List<Lesson> day, List<Change> open) {
         int pair = target.getPairNumber();
         UUID roomId = room.getId();
+        Set<UUID> takenOff = FreedLessons.withTheirRoom(open);
         long occupants = day.stream().filter(lesson -> lesson.getPairNumber() == pair
                 && roomId.equals(lesson.getRoomId()) && !lesson.isOnline()
-                && !lesson.getId().equals(target.getId())).count();
-        long promised = open.stream().filter(change -> change.coversPair(pair)
-                && roomId.equals(change.getNewRoomId()) && !roomId.equals(change.getOrigRoomId())).count();
+                && !lesson.getId().equals(target.getId()) && !takenOff.contains(lesson.getId())).count();
+        long promised = open.stream().filter(change -> change.coversPair(pair))
+                .flatMap(DatedSlotChecker::promisedRooms).filter(roomId::equals).count();
         return occupants + promised < room.getMaxParallel();
     }
 

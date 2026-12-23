@@ -47,7 +47,7 @@ public enum EmailKind {
     SUBSTITUTION_DECLINED(EmailAudience.ADMIN, true, true, false, AdminSubstitutionMail.class,
             "Відмова від заміни", "Викладач не може взяти заміну: потрібен інший варіант."),
     SUBSTITUTION_OBJECTION(EmailAudience.ADMIN, true, true, false, AdminSubstitutionMail.class,
-            "Потрібне доповнення до розпорядження", "Викладач не може взяти заміну з опублікованого розпорядження."),
+            "Потрібне виправлення розпорядження", "Викладач не може взяти заміну з опублікованого розпорядження."),
     REQUEST_OVERDUE(EmailAudience.ADMIN, true, true, false, AdminSubstitutionMail.class,
             "Немає відповіді на запит заміни", "Строк підтвердження минув, а викладач не відповів."),
     ABSENCE_REPORTED(EmailAudience.ADMIN, false, true, false, AbsenceMail.class,
@@ -57,8 +57,8 @@ public enum EmailKind {
     TEACHER_UNREACHABLE(EmailAudience.ADMIN, false, true, false, UnreachableMail.class,
             "Викладач без Telegram", "Викладач не підключив Telegram, тож про заміну треба сказати самим."),
     TEACHER_NO_EMAIL(EmailAudience.ADMIN, true, true, false, UnreachableMail.class,
-            "Викладач не отримає листа", "У викладача немає підтвердженої пошти або листи вимкнено, тож про заміну "
-            + "треба сказати самим."),
+            "Викладач не отримає листа", "У викладача немає підтвердженої пошти, листи вимкнено або лист не вдалося "
+            + "доставити, тож про заміну треба сказати самим."),
     TEST(EmailAudience.SELF, true, false, false, TestMail.class,
             "Тестовий лист", "Перевірка, що листи доходять.");
 
@@ -115,6 +115,17 @@ public enum EmailKind {
 
     public boolean followsChange() {
         return followsChange;
+    }
+
+    /**
+     * Goes before the others when letters to one address queue up (the limit lets one through every few minutes):
+     * somebody has to act on it or waits for it. An absence, an order or a finished generation can come a little later.
+     */
+    public boolean urgent() {
+        return switch (this) {
+            case ORDER_TEACHER, GENERATION_FINISHED, ABSENCE_REPORTED, ABSENCE_CANCELLED -> false;
+            default -> true;
+        };
     }
 
     /** Shown on the settings page (the test letter is not a kind anybody subscribes to). */

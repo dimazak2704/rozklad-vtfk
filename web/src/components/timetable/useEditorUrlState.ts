@@ -1,9 +1,11 @@
 /**
  * Стан редактора в адресі (UI.md §3: посиланням можна поділитися): версія, режим, подання, фільтри,
- * база порівняння. Зміни — `replace`, щоб «Назад» не проходив кожен клік по фільтру.
+ * база порівняння. Зміни — `replace`, щоб «Назад» не проходив кожен клік по фільтру. Виняток — перехід
+ * до іншого місця (`push`), як «Показати в сітці» з порівняння: «Назад» повертає до самого порівняння.
  */
-import { useCallback, useMemo } from 'react';
-import { useSearchParams } from 'react-router';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useLocation, useSearchParams } from 'react-router';
+import { usePushOnce } from '@/hooks/usePushOnce';
 import type { Uuid } from '@/api/types';
 import { BOARD_VIEWS, type BoardFilters, type BoardView } from './model/grid';
 import type { EditorMode } from './VersionBar';
@@ -23,6 +25,12 @@ function parseCourses(raw: string | null): number[] {
 
 export function useEditorUrlState() {
   const [params, setParams] = useSearchParams();
+  const { key } = useLocation();
+  // дві зміни поспіль (дописаний пошук, а тоді клік): друга спирається на першу, хоч сторінка її ще не показала
+  const latest = useRef(params);
+  useLayoutEffect(() => {
+    latest.current = params;
+  }, [params, key]);
 
   const state = useMemo<EditorUrlState>(() => {
     const view = params.get('view');
@@ -40,31 +48,31 @@ export function useEditorUrlState() {
     };
   }, [params]);
 
+  // «Показати в сітці» подвійним кліком не додає двох однакових записів: інакше перше «Назад» лишало б сітку
+  const shouldPush = usePushOnce(params.toString());
+
   const update = useCallback(
-    (patch: Partial<EditorUrlState>) => {
-      setParams(
-        (previous) => {
-          const next = new URLSearchParams(previous);
-          const set = (key: string, value: string | null | undefined) => {
-            if (value) next.set(key, value);
-            else next.delete(key);
-          };
-          if ('versionId' in patch) set('version', patch.versionId);
-          if ('mode' in patch) set('mode', patch.mode === 'diff' ? 'diff' : null);
-          if ('baseId' in patch) set('base', patch.baseId);
-          if ('view' in patch) set('view', patch.view === 'group' ? null : patch.view);
-          if (patch.filters) {
-            set('course', patch.filters.courses.join(','));
-            set('dept', patch.filters.department);
-            set('q', patch.filters.query);
-            set('conflicts', patch.filters.conflictsOnly ? '1' : null);
-          }
-          return next;
-        },
-        { replace: true },
-      );
+    (patch: Partial<EditorUrlState>, options?: { push?: boolean }) => {
+      const next = new URLSearchParams(latest.current);
+      const set = (name: string, value: string | null | undefined) => {
+        if (value) next.set(name, value);
+        else next.delete(name);
+      };
+      if ('versionId' in patch) set('version', patch.versionId);
+      if ('mode' in patch) set('mode', patch.mode === 'diff' ? 'diff' : null);
+      if ('baseId' in patch) set('base', patch.baseId);
+      if ('view' in patch) set('view', patch.view === 'group' ? null : patch.view);
+      if (patch.filters) {
+        set('course', patch.filters.courses.join(','));
+        set('dept', patch.filters.department);
+        set('q', patch.filters.query);
+        set('conflicts', patch.filters.conflictsOnly ? '1' : null);
+      }
+      if (options?.push && !shouldPush(next.toString())) return;
+      latest.current = next;
+      setParams(next, { replace: !options?.push });
     },
-    [setParams],
+    [setParams, shouldPush],
   );
 
   return [state, update] as const;

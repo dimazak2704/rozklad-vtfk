@@ -9,23 +9,28 @@ import { paths } from '@/app/routes';
 import { SignInByEmail } from '@/components/public/invite/InviteForm';
 import { inviteSchema, passwordOnlySchema, type InviteFormValues } from '@/components/public/invite/invite-schema';
 import { PasswordChecklist } from '@/components/public/invite/PasswordChecklist';
-import { Button, ErrorState, Field, IconButton, Input, LoadingRegion, PageHeader, Skeleton, buttonClass } from '@/components/ui';
+import { Button, ErrorState, Field, IconButton, Input, LoadingRegion, Skeleton, buttonClass } from '@/components/ui';
 import { formatInstant } from '@/lib/date';
+import { AuthCard, AuthTitle } from './AuthCard';
 
 const FIELDS: ReadonlyArray<keyof InviteFormValues> = ['username', 'password', 'confirm'];
 
-function Frame({ children }: { children: ReactNode }) {
+/** Заголовок, коли форми не буде: каже про проблему, а не обіцяє новий пароль. */
+const DEAD_LINK = 'Посилання не діє';
+
+/** Та сама картка, що й на сторінці входу коледжу: пароль задають тут, а входять — там. */
+function Frame({ title = 'Новий пароль', children }: { title?: string; children: ReactNode }) {
   return (
-    <div className="mx-auto flex w-full max-w-md flex-col gap-5 py-2 sm:py-8">
-      <PageHeader size="headline" title="Новий пароль" />
-      {children}
-    </div>
+    <AuthCard>
+      <AuthTitle>{title}</AuthTitle>
+      <div className="mt-3 flex flex-col gap-5">{children}</div>
+    </AuthCard>
   );
 }
 
 function LoginLink({ primary = false }: { primary?: boolean }) {
   return (
-    <Link to={paths.login('/me')} className={buttonClass({ variant: primary ? 'primary' : 'secondary', size: primary ? 'lg' : 'md', className: 'self-start' })}>
+    <Link to={paths.login('/me')} className={buttonClass({ variant: primary ? 'primary' : 'secondary', size: primary ? 'lg' : 'md', className: primary ? 'w-full' : 'self-start' })}>
       <LogIn aria-hidden="true" className="size-4" />
       Увійти
     </Link>
@@ -65,7 +70,7 @@ export default function PasswordLinkPage() {
 
   if (gone) {
     return (
-      <Frame>
+      <Frame title={DEAD_LINK}>
         <p className="text-body text-secondary">{gone}</p>
         <LoginLink />
       </Frame>
@@ -78,22 +83,26 @@ export default function PasswordLinkPage() {
         <LoadingRegion label="Перевіряємо посилання…">
           <div className="flex flex-col gap-4">
             <Skeleton className="h-5 w-3/4" />
-            <Skeleton className="h-11 w-full" />
-            <Skeleton className="h-11 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
           </div>
         </LoadingRegion>
       </Frame>
     );
   }
 
-  if (link.isError) {
+  if (link.isLoadingError) {
+    if (isApiError(link.error) && link.error.isNotFound) {
+      return (
+        <Frame title={DEAD_LINK}>
+          <p className="text-body text-secondary">Воно неповне або застаріле. Попросіть у навчальній частині нове.</p>
+          <LoginLink />
+        </Frame>
+      );
+    }
     return (
       <Frame>
-        {isApiError(link.error) && link.error.isNotFound ? (
-          <p className="text-body text-secondary">Посилання неповне або застаріле. Попросіть у навчальній частині нове.</p>
-        ) : (
-          <ErrorState error={link.error} align="start" onRetry={() => void link.refetch()} retrying={link.isFetching} />
-        )}
+        <ErrorState error={link.error} align="start" onRetry={() => void link.refetch()} retrying={link.isFetching} />
       </Frame>
     );
   }
@@ -107,7 +116,7 @@ export default function PasswordLinkPage() {
           ? 'Цим посиланням уже скористалися. Увійдіть зі своїм логіном і паролем.'
           : 'Термін дії посилання минув. Попросіть у навчальній частині нове.';
     return (
-      <Frame>
+      <Frame title={DEAD_LINK}>
         <p className="text-body text-secondary">{text}</p>
         <LoginLink />
       </Frame>

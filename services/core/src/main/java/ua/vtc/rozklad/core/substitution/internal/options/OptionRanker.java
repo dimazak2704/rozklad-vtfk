@@ -132,7 +132,7 @@ public final class OptionRanker {
             dayChip(item.teacherId(), input, draft);
             if (factors.on(RankingFactor.DECLINED_TODAY) && input.declinedToday().contains(item.teacherId())) {
                 draft.add(DECLINED_TODAY, TeacherDayText.when(target.date(), target.today())
-                        + " вже відмовився(лась) від іншої пари");
+                        + " вже є відмова від іншої пари");
             }
             int planned = input.planPenalty().getOrDefault(item.teacherId(), 0);
             if (planned != 0) {
@@ -409,11 +409,12 @@ public final class OptionRanker {
                     + moved.disciplineShortName() + ") на " + target.pair(), moved.teacherId(),
                     moved.disciplineId(), moved.lessonId(), null);
             if (later && moved.pair() == last) {
-                draft.reason("Група піде раніше");
+                draft.reason((target.subgroup() > 0 ? "Підгрупа" : "Група") + " піде раніше");
             } else if (earlier && moved.pair() == first) {
-                draft.reason("Група прийде пізніше");
+                draft.reason((target.subgroup() > 0 ? "Підгрупа" : "Група") + " прийде пізніше");
             } else {
-                draft.warn("У групи з'явиться вікно на " + moved.pair() + " парі");
+                draft.warn("У " + (target.subgroup() > 0 ? "підгрупи" : "групи") + " з'явиться вікно на "
+                        + moved.pair() + " парі");
             }
             Draft shape = new Draft(ChangeKind.SWAP, "", null, null, null, null);
             dayShape(moved.teacherId(), target.pair(), withoutPair(input, moved), shape, factors, false);
@@ -447,17 +448,21 @@ public final class OptionRanker {
         Target target = input.target();
         int pair = target.pair();
         List<Integer> others = cohortPairs(input);
+        // the other subgroup may well have a lesson in this pair, so only the target's cohort is named
+        boolean subgroup = target.subgroup() > 0;
+        String cohort = subgroup ? "підгрупа" : "група";
+        String ofCohort = subgroup ? "підгрупи" : "групи";
         Draft draft = Draft.of(ChangeKind.CANCEL, "Пари не буде", null, null, null, null);
         boolean edge = true;
         if (others.isEmpty()) {
-            draft.reason("Єдина пара групи цього дня");
+            draft.reason("Єдина пара " + ofCohort + " цього дня");
         } else if (others.stream().allMatch(other -> other > pair)) {
-            draft.reason("Перша пара: група прийде пізніше");
+            draft.reason("Перша пара: " + cohort + " прийде пізніше");
         } else if (others.stream().allMatch(other -> other < pair)) {
-            draft.reason("Остання пара: група піде раніше");
+            draft.reason("Остання пара: " + cohort + " піде раніше");
         } else {
             edge = false;
-            draft.warn("У групи з'явиться вікно");
+            draft.warn("У " + ofCohort + " з'явиться вікно");
         }
         boolean easy = false;
         if (target.online()) {

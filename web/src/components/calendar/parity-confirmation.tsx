@@ -1,7 +1,9 @@
 import type { CalendarPeriod, CalendarWeek } from '@/api/calendar';
 import type { IsoDate } from '@/api/types';
 import { addDays, compareIsoDates, formatDateRange, isoWeekday, parseIsoDate } from '@/lib/date';
+import { modCombo } from '@/lib/keys';
 import { MONTHS_GENITIVE, PARITY_LABEL, WEEKDAY_SHORT } from '@/lib/labels';
+import { weekOrdinal } from '@/lib/ordinal';
 import type { ConfirmOptions } from '@/stores/confirm';
 import { compactAudience, periodWhat, type GroupsByCourse } from './semester-gantt';
 
@@ -67,7 +69,7 @@ export function parityConfirmationLines(
 
   return {
     change,
-    lines: [effect, ...(during.length > 0 ? [`Періоди цього тижня не зміняться: ${shown}.`] : []), 'Повернути — Ctrl+Z або з журналу дій.'],
+    lines: [effect, ...(during.length > 0 ? [`Періоди цього тижня не зміняться: ${shown}.`] : []), `Повернути — ${modCombo('Z')} або з журналу дій.`],
   };
 }
 
@@ -82,7 +84,7 @@ export function parityConfirmation(
   const back = next === week.computedParity;
   const { change, lines } = parityConfirmationLines(week, today, periods, groupsByCourse);
   return {
-    title: back ? `Повернути ${week.weekNumber}-й тиждень до чергування?` : `Зробити ${week.weekNumber}-й тиждень ${PARITY_LABEL[next]}ом?`,
+    title: back ? `Повернути ${weekOrdinal(week.weekNumber)} до чергування?` : `Зробити ${weekOrdinal(week.weekNumber)} ${PARITY_LABEL[next]}ом?`,
     // опис діалогу — усередині <p>, тож лише фразовий вміст: рядки — блочні span
     description: (
       <span className="flex flex-col gap-2">

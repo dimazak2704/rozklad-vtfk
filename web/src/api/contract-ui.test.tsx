@@ -138,7 +138,7 @@ describe('Telegram у кабінеті: стан власної привʼязк
   it('422 teacher-not-linked показує пояснення в картці замість посилання', async () => {
     server.use(http.get(apiPath('/notify/bindings/me'), notLinked), http.post(apiPath('/notify/bindings/codes'), notLinked));
     renderWithProviders(<TelegramConnect teacherId={teacherNamed('Кренцін').id} />);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Ваш обліковий запис ще не повʼязаний з викладачем. Зверніться до диспетчера.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ваш обліковий запис ще не повʼязаний з викладачем. Зверніться до адміністратора.');
     expect(screen.queryByRole('button', { name: 'Підключити Telegram' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Відкрити Telegram/ })).not.toBeInTheDocument();
   });
@@ -146,7 +146,7 @@ describe('Telegram у кабінеті: стан власної привʼязк
   it('уже підключений бот — стан замість нового посилання', async () => {
     server.use(http.get(apiPath('/notify/bindings/me'), () => HttpResponse.json(status(true))));
     renderWithProviders(<TelegramConnect teacherId={teacherNamed('Кренцін').id} />);
-    expect(await screen.findByRole('status')).toHaveTextContent(/Telegram підключено: Микола Кренцін\./);
+    expect(await screen.findByRole('status')).toHaveTextContent(/Telegram привʼязано: Микола \(@krentsin\)\./);
     expect(screen.queryByRole('button', { name: 'Підключити Telegram' })).not.toBeInTheDocument();
   });
 
@@ -207,7 +207,7 @@ describe('рішення щодо пари: зміна причини з version
     );
     const user = userEvent.setup();
     renderWithProviders(
-      <DecisionCard change={change} state="confirmed" busy={null} onResend={() => undefined} onConfirm={() => undefined} onCancel={() => undefined} />,
+      <DecisionCard change={change} state="confirmed" busy={null} onResend={() => undefined} onConfirm={() => undefined} onCancel={() => undefined} onRevise={() => undefined} />,
     );
     expect(screen.getByText('викладач відсутній')).toBeInTheDocument();
     // «Змінити причину» живе в меню «⋯» картки рішення
@@ -225,7 +225,7 @@ describe('рішення щодо пари: зміна причини з version
     setMockTelegram(true);
     const pending: ChangeDto = { ...change, status: 'PENDING_CONFIRMATION', confirmDeadline: '2099-01-01T00:00:00Z' };
     renderWithProviders(
-      <DecisionCard change={pending} state="pending" busy={null} onResend={() => undefined} onConfirm={() => undefined} onCancel={() => undefined} />,
+      <DecisionCard change={pending} state="pending" busy={null} onResend={() => undefined} onConfirm={() => undefined} onCancel={() => undefined} onRevise={() => undefined} />,
     );
     expect(await screen.findByText(/Прокопчук не підключив Telegram, тож прохання не надіслано/)).toBeInTheDocument();
     expect(screen.queryByText(/Чекаємо відповіді в Telegram/)).not.toBeInTheDocument();
@@ -243,7 +243,7 @@ describe('рішення щодо пари: зміна причини з version
       new: { ...change.new, teacher: { id: krentsin.id, shortName: krentsin.shortName, displayName: krentsin.displayName } },
     };
     renderWithProviders(
-      <DecisionCard change={pending} state="pending" busy={null} onResend={() => undefined} onConfirm={() => undefined} onCancel={() => undefined} />,
+      <DecisionCard change={pending} state="pending" busy={null} onResend={() => undefined} onConfirm={() => undefined} onCancel={() => undefined} onRevise={() => undefined} />,
     );
     expect(await screen.findByText(/Чекаємо відповіді в Telegram/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Нагадати в Telegram' })).toBeInTheDocument();
@@ -252,7 +252,7 @@ describe('рішення щодо пари: зміна причини з version
   it('відхилену заміну пропонує спитати ще раз, а не «підтвердити» (core: 422 CHANGE_DECLINED)', () => {
     const onResend = vi.fn();
     renderWithProviders(
-      <DecisionCard change={{ ...change, status: 'DECLINED' }} state="declined" busy={null} onResend={onResend} onConfirm={() => undefined} onCancel={() => undefined} />,
+      <DecisionCard change={{ ...change, status: 'DECLINED' }} state="declined" busy={null} onResend={onResend} onConfirm={() => undefined} onCancel={() => undefined} onRevise={() => undefined} />,
     );
     expect(screen.queryByRole('button', { name: /підтвердити/i })).not.toBeInTheDocument();
     screen.getByRole('button', { name: 'Надіслати прохання ще раз' }).click();

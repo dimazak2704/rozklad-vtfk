@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Duration;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -21,6 +22,8 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import tools.jackson.databind.json.JsonMapper;
 import ua.vtc.rozklad.contracts.OrderStatus;
+import ua.vtc.rozklad.notification.binding.BindingCodeRepository;
+import ua.vtc.rozklad.notification.core.CoreDtos.MailRecipient;
 import ua.vtc.rozklad.notification.support.CoreFixtures;
 import ua.vtc.rozklad.notification.support.IntegrationTest;
 import ua.vtc.rozklad.notification.support.Order35;
@@ -28,8 +31,12 @@ import ua.vtc.rozklad.notification.support.Order35;
 /** REST of CONTRACTS §6: binding codes, bindings, bot status and the Telegram webhook. */
 class NotifyApiIT extends IntegrationTest {
 
+    private static final String ACCESS_CHANGED = "Ваш доступ змінено, увійдіть ще раз.";
+
     @Autowired
     private JsonMapper json;
+    @Autowired
+    private BindingCodeRepository codeRows;
 
     private static final String CODE = "[ABCDEFGHJKLMNPQRSTUVWXYZ2-9]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ2-9]{4}";
 
@@ -108,6 +115,49 @@ class NotifyApiIT extends IntegrationTest {
                 .andExpect(jsonPath("$.code").value("teacher-not-linked"));
     }
 
+    /**
+     * The token lives up to 15 minutes after the access is taken away; a code issued with it would bind a chat that
+     * stays bound for good.
+     */
+    @Test
+    void anAccountThatLostItsAccessGetsNoCode() throws Exception {
+        String ownCode = "{\"type\":\"TEACHER\"}";
+        String serviceCode = "{\"type\":\"ADMIN_CHAT\"}";
+        core.addMailRecipient(teacherAccount(true, true, false));
+        createCode(teacher("teacher-token"), ownCode).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail").value(ACCESS_CHANGED))
+                .andExpect(jsonPath("$.code").doesNotExist());
+        core.reset();
+        core.addMailRecipient(teacherAccount(false, false, false));
+        createCode(teacher("teacher-token"), ownCode).andExpect(status().isForbidden());
+
+        core.addMailRecipient(adminAccount(List.of("ADMIN"), true));
+        createCode(admin(), serviceCode).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail").value(ACCESS_CHANGED));
+        core.reset();
+        // the role was taken away, the account stays
+        core.addMailRecipient(adminAccount(List.of("DISPATCHER"), false));
+        createCode(admin(), serviceCode).andExpect(status().isForbidden());
+
+        // an account the sign-in service does not know any more
+        createCode(token("ADMIN", "removed", "removed-token"), serviceCode).andExpect(status().isForbidden());
+        assertThat(codeRows.count()).isZero();
+    }
+
+    @Test
+    void aDemoTeacherStillGetsHisCode() throws Exception {
+        core.addMailRecipient(teacherAccount(true, false, true));
+        createCode(teacher("teacher-token"), "{\"type\":\"TEACHER\"}").andExpect(status().isOk());
+    }
+
+    @Test
+    void noCodeWhileTheAccountCannotBeChecked() throws Exception {
+        core.setMailRecipientsUnavailable(true);
+        createCode(admin(), "{\"type\":\"ADMIN_CHAT\"}").andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.type").value("urn:rozklad:problem:service-unavailable"));
+        assertThat(codeRows.count()).isZero();
+    }
+
     @Test
     void teacherSeesWhetherHisOwnTelegramIsBound() throws Exception {
         mockMvc.perform(get("/api/notify/bindings/me").with(teacher("teacher-token")))
@@ -147,7 +197,8 @@ class NotifyApiIT extends IntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2));
         for (String path : java.util.List.of("/api/notify/bot", "/api/notify/deliveries",
-                "/api/notify/events/dead-letters", "/api/notify/email/status", "/api/notify/email/deliveries")) {
+                "/api/notify/events/dead-letters", "/api/notify/email/status", "/api/notify/email/deliveries",
+                "/api/notify/email/reach?teacherId=" + CoreFixtures.TEACHER_KRENTSIN)) {
             mockMvc.perform(get(path).with(dispatcher)).andExpect(status().isOk());
         }
 
@@ -292,6 +343,16 @@ class NotifyApiIT extends IntegrationTest {
                 .andExpect(jsonPath("$.errors[0].field").value("body"))
                 .andExpect(jsonPath("$.errors[0].message").value("Оновлення Telegram завелике."));
         assertThat(telegram.sentTo(OWNER_CHAT)).isEmpty();
+    }
+
+    private static MailRecipient teacherAccount(boolean enabled, boolean revoked, boolean demo) {
+        return new MailRecipient(CoreFixtures.NEPYIVODA_ACCOUNT, CoreFixtures.TEACHER_NEPYIVODA, "Непийвода М.В.",
+                "nepyivoda", null, false, List.of("TEACHER"), enabled, revoked, demo);
+    }
+
+    private static MailRecipient adminAccount(List<String> roles, boolean revoked) {
+        return new MailRecipient(CoreFixtures.ADMIN_ACCOUNT, null, "Адміністратор", "admin", null, false, roles, true,
+                revoked, false);
     }
 
     private static RequestPostProcessor dispatcher() {

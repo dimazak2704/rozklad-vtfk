@@ -100,6 +100,7 @@ public class SubstitutionRequests {
         // e-mail does not depend on Telegram: the teacher "holds" the change while it still waits for him
         boolean mailTold = sameTeacher && existing.get().getMode() == event.effectiveMode()
                 && (notice ? existing.get().isNoticeInForce() : existing.get().isPending());
+        boolean mailKnown = mailTold && existing.get().isKnownToTeacher();
         SubstitutionRequest.Details mailBefore = mailTold ? existing.get().details() : null;
         boolean mailDeadlinePassed = mailTold && event.deadline() != null && !event.deadline().isAfter(now)
                 && Objects.equals(existing.get().getDeadline(), event.deadline());
@@ -107,10 +108,17 @@ public class SubstitutionRequests {
         boolean mailNewRound = mailTold && !notice && event.deadline() != null
                 && !Objects.equals(existing.get().getDeadline(), event.deadline());
         if (existing.isPresent() && !sameTeacher) {
+            if (isExpectedByTeacher(existing.get())) {
+                sendWithdrawn(existing.get(), true, event.eventId());
+            }
             chats.retireMessages(existing.get(), event.eventId());
-            // the previous teacher hears by e-mail too (only if a letter about the change reached him)
-            mails.toTeacher(EmailKind.SUBSTITUTION_CANCELLED, existing.get(), existing.get().getTeacherId(), null,
-                    true, event.eventId(), EmailNotices.eventKey(event.eventId(), "reassigned"));
+            // the previous teacher hears by e-mail too (only if a letter about the change reached him and he did not
+            // refuse it)
+            if (!existing.get().isRefusedByTeacher()) {
+                mails.toTeacher(EmailKind.SUBSTITUTION_CANCELLED, existing.get(), existing.get().getTeacherId(), null,
+                        true, existing.get().isKnownToTeacher(), event.eventId(),
+                        EmailNotices.eventKey(event.eventId(), "reassigned"));
+            }
         }
         SubstitutionRequest request = existing.map(found -> {
             found.refresh(event, now);
@@ -128,7 +136,8 @@ public class SubstitutionRequests {
             // диспетчер вносить це для обліку
             return;
         }
-        mailTeacher(request, notice, mailTold, mailBefore, mailDeadlinePassed, mailNewRound, event.eventId());
+        mailTeacher(request, notice, mailTold, mailKnown, mailBefore, mailDeadlinePassed, mailNewRound,
+                event.eventId());
         if (!telegram.enabled()) {
             // без бота «немає Telegram» нічого не означає: чи дійде лист, перевіряє
             // SubstitutionJobs.reportTeachersUnreachableByMail()
@@ -139,12 +148,13 @@ public class SubstitutionRequests {
             request.markSent(now);
             OutboundDraft draft = notice
                     ? OutboundDraft.text(Recipient.of(chat.get()), DeliveryPurpose.SUBSTITUTION_NOTICE,
-                            updated ? SubstitutionTexts.update(request, before) : SubstitutionTexts.notice(request))
+                            updated ? SubstitutionTexts.update(request, before, now)
+                                    : SubstitutionTexts.notice(request))
                     .withKeyboard(SubstitutionTexts.noticeButtons(event.changeId()))
                     : OutboundDraft.text(Recipient.of(chat.get()),
                             reminder ? DeliveryPurpose.SUBSTITUTION_REMINDER : DeliveryPurpose.SUBSTITUTION_REQUEST,
-                            updated ? SubstitutionTexts.update(request, before)
-                                    : SubstitutionTexts.request(request, reminder))
+                            updated ? SubstitutionTexts.update(request, before, now)
+                                    : SubstitutionTexts.request(request, reminder, now))
                     .withKeyboard(SubstitutionTexts.buttons(event.changeId()));
             draft = draft.correlatedWith(event.changeId());
             chats.enqueue(deadlineReminder ? draft.dedupBy(SubstitutionJobs.reminderKey(request))
@@ -161,7 +171,7 @@ public class SubstitutionRequests {
      * with {@link SubstitutionJobs#remindOverdue()}; the dispatcher's reminder is its own letter per event, so it
      * never swallows the later reminder of the new deadline.
      */
-    private void mailTeacher(SubstitutionRequest request, boolean notice, boolean told,
+    private void mailTeacher(SubstitutionRequest request, boolean notice, boolean told, boolean known,
                              SubstitutionRequest.Details before, boolean deadlinePassed, boolean newRound,
                              UUID eventId) {
         boolean updated = told && SubstitutionTexts.differs(before, request.details());
@@ -176,7 +186,7 @@ public class SubstitutionRequests {
             return;
         }
         mails.toTeacher(kind, request, request.getTeacherId(),
-                updated ? SubstitutionTexts.changeSummary(before, request.details()) : null, false, eventId,
+                updated ? SubstitutionTexts.changeSummary(before, request.details()) : null, false, known, eventId,
                 kind == EmailKind.SUBSTITUTION_REMINDER && deadlinePassed
                         ? SubstitutionJobs.reminderKey(request) + ":mail"
                         : EmailNotices.eventKey(eventId, "request"));
@@ -233,30 +243,61 @@ public class SubstitutionRequests {
             return;
         }
         mails.toTeacher(EmailKind.SUBSTITUTION_CHANGED, request, request.getTeacherId(),
-                SubstitutionTexts.changeSummary(before, request.details()), false, eventId,
+                SubstitutionTexts.changeSummary(before, request.details()), false, true, eventId,
                 EmailNotices.eventKey(eventId, "details"));
         if (!chats.hasMessages(request.getChangeId())) {
             return;
         }
         chats.teacherChat(request.getTeacherId()).ifPresent(chat -> chats.enqueue(
                 OutboundDraft.text(Recipient.of(chat), DeliveryPurpose.SUBSTITUTION_STATUS,
-                                SubstitutionTexts.update(request, before))
+                                SubstitutionTexts.update(request, before, clock.instant()))
                         .withKeyboard(SubstitutionTexts.updateKeyboard(request))
                         .correlatedWith(request.getChangeId())
                         .forEvent(eventId, "details")));
     }
 
     /**
+     * The teacher expects to lead the lesson and knows of it: from Telegram or from the cabinet, where he answered.
+     * Asked before the status changes: a cancelled request no longer says what it was.
+     */
+    private boolean isExpectedByTeacher(SubstitutionRequest request) {
+        return request.isCountedOnByTeacher()
+                && (request.isKnownToTeacher() || chats.hasMessages(request.getChangeId()));
+    }
+
+    /**
+     * The change the teacher counted on was cancelled or went to another teacher. The edit of its old messages gives
+     * no notification, so he gets a new one while the lesson is ahead.
+     */
+    private void sendWithdrawn(SubstitutionRequest request, boolean reassigned, UUID eventId) {
+        if (lessonOver(request.getLessonDate(), request.getEndsAt())) {
+            return;
+        }
+        chats.teacherChat(request.getTeacherId()).ifPresent(chat -> chats.enqueue(
+                OutboundDraft.text(Recipient.of(chat), DeliveryPurpose.SUBSTITUTION_WITHDRAWN,
+                                SubstitutionTexts.withdrawn(request, reassigned))
+                        .correlatedWith(request.getChangeId())
+                        .forEvent(eventId, "withdrawn")));
+    }
+
+    /**
      * {@code substitution.status-changed}: final states edit the request messages (a notice of a published
      * change keeps its buttons until the teacher answers); a refusal goes to admins. A late event that would move
-     * the copy back ({@link SubstitutionRequest#canMoveTo}) changes and edits nothing.
+     * the copy back ({@link SubstitutionRequest#canMoveTo}) changes and edits nothing. A cancellation that comes before
+     * the request itself is remembered ({@link SubstitutionRequest#cancelledUnannounced}), so the late request asks
+     * nobody.
      *
      * <p>{@code teacherName}: looked up by {@link #adminNameFor(RozkladEvent)} before the transaction (null ⇒ now).
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void onStatusChanged(SubstitutionStatusChanged event, String teacherName) {
-        Optional<SubstitutionRequest> request = requests.findForUpdate(event.changeId());
+        Optional<SubstitutionRequest> copy = requests.findForUpdate(event.changeId());
+        // a copy that knows only of the cancellation has no lesson to name: for the texts the change is unknown
+        Optional<SubstitutionRequest> request = copy.filter(found -> !found.isUnannounced());
         request.ifPresent(found -> {
+            boolean known = found.isKnownToTeacher();
+            boolean expected = isExpectedByTeacher(found);
+            boolean refused = found.isRefusedByTeacher();
             // NOTIFY: у DECLINED заміну переводить лише «Не можу» викладача — локальна копія це запамʼятовує
             boolean changed = found.isNotice() && event.status() == ChangeStatus.DECLINED
                     ? found.recordAnswer(ConfirmationDecision.DECLINE, ChangeStatus.DECLINED, clock.instant())
@@ -267,10 +308,20 @@ public class SubstitutionRequests {
                 chats.editMessages(found, text, SubstitutionChats.keyboardOf(found), null, null, event.eventId());
             }
             if (changed && event.status() == ChangeStatus.CANCELLED) {
-                mails.toTeacher(EmailKind.SUBSTITUTION_CANCELLED, found, found.getTeacherId(), null, false,
-                        event.eventId(), EmailNotices.eventKey(event.eventId(), "cancelled"));
+                if (expected) {
+                    sendWithdrawn(found, false, event.eventId());
+                }
+                // «Заміну скасовано» is no news to a teacher who had answered «Не можу»
+                if (!refused) {
+                    mails.toTeacher(EmailKind.SUBSTITUTION_CANCELLED, found, found.getTeacherId(), null, false,
+                            known, event.eventId(), EmailNotices.eventKey(event.eventId(), "cancelled"));
+                }
             }
         });
+        if (copy.isEmpty() && event.status() == ChangeStatus.CANCELLED && event.teacherId() != null
+                && event.date() != null) {
+            requests.save(SubstitutionRequest.cancelledUnannounced(event, clock.instant()));
+        }
         if (event.status() == ChangeStatus.DECLINED) {
             String name = teacherName != null ? teacherName : teacherName(event.teacherId());
             String text = request
@@ -279,7 +330,7 @@ public class SubstitutionRequests {
                             event.date() == null ? "" : links.adminChanges(event.date())));
             chats.notifyAdmins(text, event.eventId(), "declined");
             mails.toAdmins(EmailKind.SUBSTITUTION_DECLINED, name, event.changeId(), request.orElse(null),
-                    event.date(), null, event.groupCode(), null, event.eventId(),
+                    event.date(), null, null, event.groupCode(), null, event.eventId(),
                     EmailNotices.eventKey(event.eventId(), "declined"));
         }
     }
@@ -295,7 +346,9 @@ public class SubstitutionRequests {
     public void onTeacherReplied(SubstitutionTeacherReplied event, String teacherName) {
         String name = !event.raisesObjection() ? null
                 : teacherName != null ? teacherName : teacherName(event.teacherId());
-        Optional<SubstitutionRequest> request = requests.findForUpdate(event.changeId());
+        Optional<SubstitutionRequest> copy = requests.findForUpdate(event.changeId());
+        // a copy that knows only of the cancellation has no lesson to name: for the texts the change is unknown
+        Optional<SubstitutionRequest> request = copy.filter(found -> !found.isUnannounced());
         request.ifPresent(found -> {
             if (found.isNotice() && found.getTeacherId().equals(event.teacherId())
                     && found.recordAnswer(event.decision(), event.status(), clock.instant())) {
@@ -306,11 +359,11 @@ public class SubstitutionRequests {
             }
         });
         if (event.raisesObjection()) {
-            String text = SubstitutionTexts.adminObjection(name, event.pair(), event.groupCode(), event.date(),
-                    links.adminChanges(event.date()));
+            String text = SubstitutionTexts.adminObjection(name, request.orElse(null), event.pair(),
+                    event.lastPair(), event.groupCode(), event.date(), links.adminChanges(event.date()));
             chats.notifyAdmins(text, event.eventId(), "objection");
             mails.toAdmins(EmailKind.SUBSTITUTION_OBJECTION, name, event.changeId(), request.orElse(null),
-                    event.date(), event.pair(), event.groupCode(), null, event.eventId(),
+                    event.date(), event.pair(), event.lastPair(), event.groupCode(), null, event.eventId(),
                     EmailNotices.eventKey(event.eventId(), "objection"));
         }
     }

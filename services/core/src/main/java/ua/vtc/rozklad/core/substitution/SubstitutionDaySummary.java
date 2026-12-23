@@ -8,10 +8,13 @@ import java.util.UUID;
  * Substitution state of a date.
  *
  * @param absences         active absences covering the date
- * @param uncoveredLessons SCHEDULED lessons of absent teachers without a decision (or only a declined one)
- * @param undecidedLessons the part of {@code uncoveredLessons} nobody has decided about at all (no declined
- *                         change either), so it does not overlap {@code pending} and {@code declined}
- * @param declined         declined changes that nobody has replaced with a new decision yet
+ * @param uncoveredLessons SCHEDULED lessons of absent teachers without a decision, with only a declined one, or
+ *                         with an open one that keeps the absent teacher
+ * @param undecidedLessons the part of {@code uncoveredLessons} with no decision, or with a ready one that keeps
+ *                         the absent teacher; a declined or pending change is counted in {@code declined} /
+ *                         {@code pending}, so the three do not overlap
+ * @param declined         declined changes that nobody has replaced with a new decision yet; a lesson declined by
+ *                         several teachers in a row counts once
  * @param overduePending   pending confirmations past their deadline
  * @param declinedChanges  the unresolved declined changes, for alerts
  * @param absentSubstitutes not yet published changes whose substitute is absent at the pair (they

@@ -32,6 +32,20 @@ describe('favorites', () => {
     useFavoritesStore.getState().toggleFavorite(target('4КІ2'));
     expect(localStorage.getItem('rozklad.favorites')).toContain('4КІ2');
   });
+
+  it('підхоплює обране з іншої вкладки й не затирає його своїм', () => {
+    const saved = () => JSON.parse(localStorage.getItem('rozklad.favorites') ?? '{}') as { state: { favorites: ScheduleTarget[] } };
+    useFavoritesStore.getState().toggleFavorite(target('4КІ1'));
+    // так пише інша вкладка: сховище вже нове, а ця дізнається про нього лише з події
+    const other = saved();
+    other.state.favorites.push(target('4КІ2'));
+    localStorage.setItem('rozklad.favorites', JSON.stringify(other));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'rozklad.favorites' }));
+    expect(useFavoritesStore.getState().favorites.map((item) => item.label)).toEqual(['4КІ1', '4КІ2']);
+
+    useFavoritesStore.getState().toggleFavorite(target('4КІ3'));
+    expect(saved().state.favorites.map((item) => item.label)).toEqual(['4КІ1', '4КІ2', '4КІ3']);
+  });
 });
 
 describe('commands', () => {

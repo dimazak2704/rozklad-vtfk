@@ -17,32 +17,54 @@ import ua.vtc.rozklad.notification.config.InfrastructureConfig;
 import ua.vtc.rozklad.notification.substitution.SubstitutionRequest.Details;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineButton;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineKeyboard;
+import ua.vtc.rozklad.notification.text.ChangeNoun;
+import ua.vtc.rozklad.notification.text.Pairs;
 import ua.vtc.rozklad.notification.text.UaDates;
 
 /**
  * Texts and buttons of substitution messages (UI.md §5) and the related admin notices: a request to confirm
  * (CONFIRM) and a notice about an assigned change (NOTIFY, DOMAIN §7). Both use the same callbacks: core
- * knows the change's mode and reads ✅/👍 as CONFIRM and ❌ as DECLINE.
+ * knows the change's mode and reads ✅/👍 as CONFIRM and ❌ as DECLINE. The change is called by its kind
+ * ({@link ChangeNoun}): an additional pair and a block are not a «заміна».
  */
 public final class SubstitutionTexts {
 
     public static final String CONFIRM_PREFIX = "sr:c:";
     public static final String DECLINE_PREFIX = "sr:d:";
 
-    private static final String REQUEST_TITLE = "🙋 " + b("Прохання про заміну");
-    private static final String NOTICE_TITLE = "📌 " + b("Вам поставили заміну");
-    private static final String UPDATE_TITLE = "✏️ " + b("Заміну змінено");
     private static final String NOTICE_HINT = "Якщо не можете, натисніть «Не можу» — диспетчер обере інший варіант.";
-    private static final String CONFIRMED_HINT = "Заміна вже підтверджена, відповідати не потрібно.";
+    /** A message nobody waits an answer to any more, when nothing better is known. */
+    static final String OUTDATED = "Цей запит уже неактуальний.";
     private static final String MUTUAL = "MUTUAL";
 
     private SubstitutionTexts() {
     }
 
-    public static String request(SubstitutionRequest request, boolean reminder) {
-        String title = reminder ? "⏰ " + b("Нагадування: потрібна ваша відповідь") : REQUEST_TITLE;
+    /** What the messages call the change; an unknown one is a «заміна». */
+    public static ChangeNoun noun(SubstitutionRequest request) {
+        return ChangeNoun.of(request == null ? null : request.getChangeKind());
+    }
+
+    private static String requestTitle(SubstitutionRequest request) {
+        return b("Прохання про " + noun(request).accusative());
+    }
+
+    private static String noticeTitle(SubstitutionRequest request) {
+        return b("Вам поставили " + noun(request).accusative());
+    }
+
+    /** A reminder names the change only when it is not an ordinary substitution. */
+    private static String reminderTitle(SubstitutionRequest request) {
+        ChangeNoun noun = noun(request);
+        return b("Нагадування: потрібна ваша відповідь"
+                + (noun == ChangeNoun.SUBSTITUTION ? "" : " про " + noun.accusative()));
+    }
+
+    /** @param now a deadline already behind is said to be over: asking to answer «до 16:33» at 16:34 reads as a mistake */
+    public static String request(SubstitutionRequest request, boolean reminder, Instant now) {
+        String title = reminder ? "⏰ " + reminderTitle(request) : "🙋 " + requestTitle(request);
         StringBuilder text = new StringBuilder(title).append("\n\n").append(details(request));
-        appendDeadline(text, request);
+        appendDeadline(text, request, now);
         return text.toString();
     }
 
@@ -51,17 +73,31 @@ public final class SubstitutionTexts {
      * (the room): says what changed, then the usual details and the request's deadline, which does not restart.
      * A request already confirmed only informs: no deadline and nothing to answer.
      */
-    public static String update(SubstitutionRequest request, Details before) {
-        StringBuilder text = new StringBuilder(UPDATE_TITLE).append('\n').append(whatChanged(before, request.details()))
-                .append("\n\n").append(details(request));
+    public static String update(SubstitutionRequest request, Details before, Instant now) {
+        StringBuilder text = new StringBuilder("✏️ ")
+                .append(b(noun(request).accusativeTitle() + " змінено")).append('\n')
+                .append(whatChanged(before, request.details())).append("\n\n").append(details(request));
         if (request.isNotice()) {
             text.append("\n\n").append(NOTICE_HINT);
         } else if (request.isConfirmedRequest()) {
-            text.append("\n\n").append(CONFIRMED_HINT);
+            text.append("\n\n").append(UaDates.capitalize(noun(request).alreadyConfirmed()))
+                    .append(", відповідати не потрібно.");
         } else {
-            appendDeadline(text, request);
+            appendDeadline(text, request, now);
         }
         return text.toString();
+    }
+
+    /**
+     * A change the teacher counted on was cancelled or went to another teacher. Its own message: Telegram does not
+     * notify about the edit of the old one, and the teacher would come to a lesson that is not his.
+     */
+    public static String withdrawn(SubstitutionRequest request, boolean reassigned) {
+        String hint = Pairs.several(request.getPair(), request.getLastPair()) ? "Ці пари вести не потрібно."
+                : "Цю пару вести не потрібно.";
+        String what = noun(request).accusativeTitle();
+        String title = reassigned ? "↪️ " + b(what + " передано іншому викладачу") : "🚫 " + b(what + " скасовано");
+        return title + "\n\n" + details(request) + "\n\n" + hint;
     }
 
     /** Buttons under {@link #update}: the mode's answer buttons; none for a request already confirmed. */
@@ -88,8 +124,10 @@ public final class SubstitutionTexts {
         if (!Objects.equals(before.lessonDate(), after.lessonDate())) {
             other.add("дату");
         }
-        if (before.pair() != after.pair()) {
-            other.add("пару");
+        if (before.pair() != after.pair() || before.lastPair() != after.lastPair()) {
+            boolean several = Pairs.several(before.pair(), before.lastPair())
+                    || Pairs.several(after.pair(), after.lastPair());
+            other.add(several ? "пари" : "пару");
         } else if (!UaDates.timeRange(before.startsAt(), before.endsAt())
                 .equals(UaDates.timeRange(after.startsAt(), after.endsAt()))) {
             other.add("час");
@@ -103,7 +141,7 @@ public final class SubstitutionTexts {
         }
         String room = roomChange(before.roomName(), after.roomName());
         if (room == null && other.isEmpty()) {
-            return "Змінено деталі заміни";
+            return "Змінено деталі " + ChangeNoun.of(after.changeKind()).genitive();
         }
         if (room == null) {
             return "Змінено: " + String.join(", ", other);
@@ -124,9 +162,16 @@ public final class SubstitutionTexts {
         return "Нова аудиторія: " + now + (was == null ? "" : " (була " + was + ")");
     }
 
-    private static void appendDeadline(StringBuilder text, SubstitutionRequest request) {
-        if (request.getDeadline() != null) {
-            text.append("\n\nБудь ласка, дайте відповідь до ").append(escape(deadline(request.getDeadline()))).append('.');
+    private static void appendDeadline(StringBuilder text, SubstitutionRequest request, Instant now) {
+        if (request.getDeadline() == null) {
+            return;
+        }
+        String deadline = escape(deadline(request.getDeadline()));
+        if (request.getDeadline().isAfter(now)) {
+            text.append("\n\nБудь ласка, дайте відповідь до ").append(deadline).append('.');
+        } else {
+            text.append("\n\nСтрок відповіді минув ").append(deadline).append(". Відповісти ще можна: диспетчер чекає, ")
+                    .append("щоб знати, чи шукати іншого викладача.");
         }
     }
 
@@ -138,7 +183,7 @@ public final class SubstitutionTexts {
 
     /** NOTIFY: the change is already in force, the teacher is told and may object. */
     public static String notice(SubstitutionRequest request) {
-        return NOTICE_TITLE + "\n\n" + details(request) + "\n\n" + NOTICE_HINT;
+        return "📌 " + noticeTitle(request) + "\n\n" + details(request) + "\n\n" + NOTICE_HINT;
     }
 
     public static InlineKeyboard noticeButtons(UUID changeId) {
@@ -149,11 +194,11 @@ public final class SubstitutionTexts {
 
     /** Final text of a request message; {@code null} for non-final statuses. */
     public static String finalState(SubstitutionRequest request, ChangeStatus status) {
-        String outcome = outcome(status);
+        String outcome = outcome(status, noun(request));
         if (outcome == null) {
             return null;
         }
-        String body = request == null ? b("Прохання про заміну") : REQUEST_TITLE + "\n\n" + details(request);
+        String body = request == null ? requestTitle(null) : "🙋 " + requestTitle(request) + "\n\n" + details(request);
         return body + "\n\n" + outcome;
     }
 
@@ -163,11 +208,11 @@ public final class SubstitutionTexts {
      * its buttons ({@link #noticeKeyboard}).
      */
     public static String noticeState(SubstitutionRequest request, ChangeStatus status, ConfirmationDecision answer) {
-        String outcome = noticeOutcome(status, answer);
+        String outcome = noticeOutcome(status, answer, noun(request));
         if (outcome == null) {
             return null;
         }
-        String body = request == null ? b("Вам поставили заміну") : NOTICE_TITLE + "\n\n" + details(request);
+        String body = request == null ? noticeTitle(null) : "📌 " + noticeTitle(request) + "\n\n" + details(request);
         return body + "\n\n" + outcome;
     }
 
@@ -183,8 +228,17 @@ public final class SubstitutionTexts {
 
     /** What the message of a known request says now (a final state, or «неактуальний» if there is none). */
     public static String current(SubstitutionRequest request) {
-        String text = request.isNotice() ? noticeState(request) : finalState(request, request.getStatus());
-        return text != null ? text : outdated(request);
+        return decided(request, OUTDATED);
+    }
+
+    /**
+     * What the message of a decided change says: its final state when it is known here, otherwise core's own words
+     * ({@code reason}): the event with the state is still on its way and will edit the message.
+     */
+    public static String decided(SubstitutionRequest request, String reason) {
+        String text = request == null ? null
+                : request.isNotice() ? noticeState(request) : finalState(request, request.getStatus());
+        return text != null ? text : closed(request, reason);
     }
 
     /** Short reply under the pressed button of a notice. */
@@ -197,46 +251,52 @@ public final class SubstitutionTexts {
 
     /** Request message that can no longer be answered. */
     public static String outdated(SubstitutionRequest request) {
-        String title = request != null && request.isNotice() ? NOTICE_TITLE : REQUEST_TITLE;
-        String body = request == null ? b("Прохання про заміну") : title + "\n\n" + details(request);
-        return body + "\n\nℹ️ " + b("Цей запит уже неактуальний.");
+        return closed(request, OUTDATED);
     }
 
-    static String outcome(ChangeStatus status) {
+    private static String closed(SubstitutionRequest request, String reason) {
+        String title = request != null && request.isNotice() ? "📌 " + noticeTitle(request)
+                : "🙋 " + requestTitle(request);
+        String body = request == null ? requestTitle(null) : title + "\n\n" + details(request);
+        return body + "\n\nℹ️ " + b(reason);
+    }
+
+    private static String outcome(ChangeStatus status, ChangeNoun noun) {
         return switch (status) {
-            case CONFIRMED -> "✅ " + b("Ви підтвердили заміну.") + " Дякуємо!";
-            case DECLINED -> declined();
-            case CANCELLED -> cancelled();
-            case APPLIED -> "📄 " + b("Заміну внесено до розпорядження.") + " Дякуємо!";
+            case CONFIRMED -> "✅ " + b("Ви підтвердили " + noun.accusative() + ".") + " Дякуємо!";
+            case DECLINED -> declined(noun);
+            case CANCELLED -> cancelled(noun);
+            case APPLIED -> "📄 " + b(noun.accusativeTitle() + " внесено до розпорядження.") + " Дякуємо!";
             case DRAFT, PENDING_CONFIRMATION -> null;
         };
     }
 
-    static String noticeOutcome(ChangeStatus status, ConfirmationDecision answer) {
+    private static String noticeOutcome(ChangeStatus status, ConfirmationDecision answer, ChangeNoun noun) {
         return switch (status) {
             case CONFIRMED -> answer == ConfirmationDecision.CONFIRM
-                    ? "👍 " + b("Добре, заміну прийнято.") + " Дякуємо!" : null;
+                    ? "👍 " + b("Добре, " + noun.accusative() + " прийнято.") + " Дякуємо!" : null;
             case APPLIED -> {
                 if (answer == ConfirmationDecision.DECLINE) {
-                    yield "❗ " + b("Ви повідомили, що не можете.") + " Заміна вже в розпорядженні, тож диспетчера "
-                            + "повідомлено: він внесе доповнення.";
+                    yield "❗ " + b("Ви повідомили, що не можете.") + " "
+                            + UaDates.capitalize(noun.already()) + " в розпорядженні, тож диспетчера повідомлено: "
+                            + "він внесе виправлення.";
                 }
                 yield answer == ConfirmationDecision.CONFIRM
-                        ? "📄 " + b("Заміну внесено до розпорядження.") + " Дякуємо!"
-                        : "📄 Заміну внесено до розпорядження.";
+                        ? "📄 " + b(noun.accusativeTitle() + " внесено до розпорядження.") + " Дякуємо!"
+                        : "📄 " + noun.accusativeTitle() + " внесено до розпорядження.";
             }
-            case DECLINED -> declined();
-            case CANCELLED -> cancelled();
+            case DECLINED -> declined(noun);
+            case CANCELLED -> cancelled(noun);
             case DRAFT, PENDING_CONFIRMATION -> null;
         };
     }
 
-    private static String declined() {
-        return "❌ " + b("Ви відмовилися від заміни.") + " Диспетчер обере інший варіант.";
+    private static String declined(ChangeNoun noun) {
+        return "❌ " + b("Ви відмовилися від " + noun.genitive() + ".") + " Диспетчер обере інший варіант.";
     }
 
-    private static String cancelled() {
-        return "🚫 " + b("Заміну скасовано.") + " Нічого робити не потрібно.";
+    private static String cancelled(ChangeNoun noun) {
+        return "🚫 " + b(noun.accusativeTitle() + " скасовано.") + " Нічого робити не потрібно.";
     }
 
     static String details(SubstitutionRequest request) {
@@ -246,7 +306,7 @@ public final class SubstitutionTexts {
     static String details(Details request) {
         StringBuilder text = new StringBuilder()
                 .append("📅 ").append(escape(UaDates.capitalize(UaDates.weekdayDayMonth(request.lessonDate()))))
-                .append("\n🕘 ").append(request.pair()).append(" пара");
+                .append("\n🕘 ").append(Pairs.title(request.pair(), request.lastPair()));
         String time = UaDates.timeRange(request.startsAt(), request.endsAt());
         if (!time.isEmpty()) {
             text.append(" · ").append(time);
@@ -269,7 +329,7 @@ public final class SubstitutionTexts {
                 text.append(" (").append(escape(request.originalTeacherName())).append(')');
             }
             if (MUTUAL.equals(request.reasonCode())) {
-                text.append(" (взаємна заміна)");
+                text.append(" — взаємна заміна");
             }
         }
         if (notBlank(request.roomName())) {
@@ -281,9 +341,18 @@ public final class SubstitutionTexts {
         return text.toString();
     }
 
+    /** Whose lesson the change takes, plain text: «Українська мова» (Зоріна Ю.В.) or «Зоріна Ю.В.»; null if unknown. */
+    public static String insteadOf(Details change) {
+        String teacher = notBlank(change.originalTeacherName()) ? change.originalTeacherName() : null;
+        if (change.changeKind() == ChangeKind.REPLACE_DISCIPLINE && notBlank(change.originalDisciplineName())) {
+            return "«" + change.originalDisciplineName() + "»" + (teacher == null ? "" : " (" + teacher + ")");
+        }
+        return teacher;
+    }
+
     static String shortDetails(SubstitutionRequest request) {
         StringBuilder text = new StringBuilder(UaDates.weekdayDayMonth(request.getLessonDate()))
-                .append(" · ").append(request.getPair()).append(" пара");
+                .append(" · ").append(Pairs.title(request.getPair(), request.getLastPair()));
         if (request.getGroupCode() != null) {
             text.append(" · ").append(request.getGroupCode());
         }
@@ -293,10 +362,10 @@ public final class SubstitutionTexts {
         return escape(text.toString());
     }
 
-    /** «Непийвода М.В. не може взяти 2 пару 4КІ1 у понеділок, 19 жовтня.» */
-    private static String cannotTake(String teacherName, Integer pair, String groupCode, LocalDate date) {
+    /** «Непийвода М.В. не може взяти 2 пару 4КІ1 у понеділок, 19 жовтня.»; {@code pairs}: «2 пару», «2–3 пари». */
+    private static String cannotTake(String teacherName, String pairs, String groupCode, LocalDate date) {
         StringBuilder text = new StringBuilder(teacherName).append(" не може взяти ");
-        text.append(pair == null ? "пару" : pair + " пару");
+        text.append(pairs);
         if (groupCode != null) {
             text.append(' ').append(groupCode);
         }
@@ -307,22 +376,29 @@ public final class SubstitutionTexts {
     }
 
     public static String adminDeclined(String teacherName, SubstitutionRequest request, String link) {
-        return "❌ " + b("Відмова від заміни") + "\n"
-                + cannotTake(teacherName, request.getPair(), request.getGroupCode(), request.getLessonDate())
-                + ". Оберіть інший варіант на сторінці змін." + link;
+        return "❌ " + b("Відмова від " + ChangeNoun.of(request.getChangeKind()).genitive()) + "\n"
+                + cannotTake(teacherName, Pairs.accusative(request.getPair(), request.getLastPair()),
+                request.getGroupCode(), request.getLessonDate())
+                + ". Оберіть інший варіант на сторінці «Заміни»." + link;
     }
 
     public static String adminDeclinedUnknown(String teacherName, LocalDate date, String groupCode, String link) {
-        return "❌ " + b("Відмова від заміни") + "\n" + cannotTake(teacherName, null, groupCode, date)
-                + ". Оберіть інший варіант на сторінці змін." + link;
+        return "❌ " + b("Відмова від заміни") + "\n" + cannotTake(teacherName, "пару", groupCode, date)
+                + ". Оберіть інший варіант на сторінці «Заміни»." + link;
     }
 
-    /** NOTIFY: «Не можу» after the order was published — the order stays, an amendment is needed. */
-    public static String adminObjection(String teacherName, Integer pair, String groupCode, LocalDate date,
-                                        String link) {
-        return "❗ " + b("Потрібне доповнення до розпорядження") + "\n" + cannotTake(teacherName, pair, groupCode, date)
-                + ", а заміна вже в опублікованому розпорядженні. Оберіть інший варіант на сторінці змін — "
-                + "він піде в доповнення." + link;
+    /** NOTIFY: «Не можу» after the order was published — the order stays, a correction is needed. */
+    public static String adminObjection(String teacherName, int pair, String groupCode, LocalDate date, String link) {
+        return adminObjection(teacherName, null, pair, pair, groupCode, date, link);
+    }
+
+    /** The same about the pairs {@code pair..lastPair}; {@code request}: the local copy, null when it is unknown. */
+    public static String adminObjection(String teacherName, SubstitutionRequest request, int pair, int lastPair,
+                                        String groupCode, LocalDate date, String link) {
+        return "❗ " + b("Потрібне виправлення розпорядження") + "\n"
+                + cannotTake(teacherName, Pairs.accusative(pair, lastPair), groupCode, date)
+                + ", а " + noun(request).already() + " в опублікованому розпорядженні. Змініть рішення на "
+                + "сторінці «Заміни» — нове піде у виправлення." + link;
     }
 
     /**
@@ -335,8 +411,9 @@ public final class SubstitutionTexts {
         }
         String title = "⚠️ " + b(teacherName + " не підключив Telegram");
         if (requests.size() == 1) {
-            return title + "\nЗапит на заміну не надіслано: " + shortDetails(requests.getFirst())
-                    + ".\nПідтвердьте заміну в панелі або зв’яжіться з викладачем." + link;
+            String what = noun(requests.getFirst()).accusative();
+            return title + "\nЗапит на " + what + " не надіслано: " + shortDetails(requests.getFirst())
+                    + ".\nПідтвердьте " + what + " в панелі або зв’яжіться з викладачем." + link;
         }
         StringBuilder text = new StringBuilder(title)
                 .append("\nЗапити на заміну не надіслано, ")
@@ -348,7 +425,8 @@ public final class SubstitutionTexts {
     }
 
     private static String adminNotifyNoTelegram(String teacherName, List<SubstitutionRequest> requests, String link) {
-        String title = "⚠️ " + b(teacherName + " не підключив Telegram — повідомте про заміну самі");
+        String what = requests.size() == 1 ? noun(requests.getFirst()).accusative() : "заміну";
+        String title = "⚠️ " + b(teacherName + " не підключив Telegram — повідомте про " + what + " самі");
         if (requests.size() == 1) {
             return title + "\nПовідомлення не надіслано: " + shortDetails(requests.getFirst()) + "." + link;
         }
@@ -363,7 +441,7 @@ public final class SubstitutionTexts {
 
     /** {@code 2 пара · 4КІ1 · Дисципліна} (the date is said once above). */
     private static String pairDetails(SubstitutionRequest request) {
-        StringBuilder text = new StringBuilder().append(request.getPair()).append(" пара");
+        StringBuilder text = new StringBuilder(Pairs.title(request.getPair(), request.getLastPair()));
         if (request.getGroupCode() != null) {
             text.append(" · ").append(request.getGroupCode());
         }
@@ -374,8 +452,9 @@ public final class SubstitutionTexts {
     }
 
     public static String adminOverdue(String teacherName, SubstitutionRequest request, String link) {
-        return "⏰ " + b("Немає відповіді щодо заміни") + "\n" + escape(teacherName) + " не відповів до "
-                + escape(deadline(request.getDeadline())) + ": " + shortDetails(request) + "." + link;
+        return "⏰ " + b("Немає відповіді щодо " + ChangeNoun.of(request.getChangeKind()).genitive()) + "\n"
+                + escape(teacherName) + " не відповів до " + escape(deadline(request.getDeadline())) + ": "
+                + shortDetails(request) + "." + link;
     }
 
     /** {@code 18.10 о 19:00} in Kyiv time. */

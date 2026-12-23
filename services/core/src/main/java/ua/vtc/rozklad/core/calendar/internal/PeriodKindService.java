@@ -126,9 +126,10 @@ public class PeriodKindService {
         }
         long used = periods.countByKindId(id);
         if (used > 0) {
-            throw new ConflictException("Вид «%s» %s %d %s календаря: спершу видаліть їх або змініть їм вид."
+            throw new ConflictException("Вид «%s» %s %d %s календаря: спершу видаліть %s вид."
                     .formatted(kind.getCode(), UkrainianText.plural(used, "має", "мають", "мають"), used,
-                            UkrainianText.plural(used, "період", "періоди", "періодів")));
+                            UkrainianText.plural(used, "період", "періоди", "періодів"),
+                            used == 1 ? "його або змініть йому" : "їх або змініть їм"));
         }
         kinds.delete(kind);
         kinds.flush();

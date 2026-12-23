@@ -53,21 +53,46 @@ class LoginAttemptsIT {
             var key = new LoginAttempts.Key(hash, null, "203.0.120.0/24", null, null, false);
             LoginAttempts.StatsQuery query = attempts.statsQuery(key, Instant.now(), properties.lockout());
 
-            String plan = jdbc.sql("EXPLAIN (ANALYZE, FORMAT JSON) " + query.sql()).params(query.params())
-                    .query(String.class).single();
-
-            long removed = 0;
-            Matcher matcher = REMOVED.matcher(plan);
-            while (matcher.find()) {
-                removed += Long.parseLong(matcher.group(1));
-            }
-            assertThat(plan).doesNotContain("\"Node Type\": \"Seq Scan\"");
-            assertThat(removed).as("rows read and thrown away").isLessThan(100);
+            assertReadsNoRefusals(query);
             assertThat(attempts.stats(key, Instant.now(), properties.lockout()))
                     .isEqualTo(new LockoutPolicy.Stats(0, null, 0, 0, false));
         } finally {
             jdbc.sql("DELETE FROM login_attempt WHERE identifier_hash = ?").param(hash).update();
         }
+    }
+
+    @Test
+    void theStatisticsOfAnOwnPasswordCheckDoNotReadTheRefusalsOfTheAccount() {
+        TestAccounts.Created teacher = accounts.teacher();
+        byte[] hash = LoginAttempts.hash(teacher.username());
+        jdbc.sql("""
+                INSERT INTO login_attempt (occurred_at, method, identifier_hash, account_id, ip, ip_prefix, outcome)
+                SELECT now() - (n || ' seconds')::interval, 'PASSWORD_CHANGE', ?, ?, '203.0.121.9'::inet,
+                       '203.0.121.0/24'::cidr, 'LOCKED'
+                  FROM generate_series(1, 40000) AS n
+                """).param(hash).param(teacher.id()).update();
+        jdbc.sql("ANALYZE login_attempt").update();
+        try {
+            assertReadsNoRefusals(attempts.ownPasswordStatsQuery(teacher.id(), hash, Instant.now(),
+                    properties.lockout()));
+            assertThat(attempts.ownPasswordStats(teacher.id(), hash, Instant.now(), properties.lockout()))
+                    .isEqualTo(new LockoutPolicy.Stats(0, null, 0, 0, false));
+        } finally {
+            jdbc.sql("DELETE FROM login_attempt WHERE identifier_hash = ?").param(hash).update();
+        }
+    }
+
+    private void assertReadsNoRefusals(LoginAttempts.StatsQuery query) {
+        String plan = jdbc.sql("EXPLAIN (ANALYZE, FORMAT JSON) " + query.sql()).params(query.params())
+                .query(String.class).single();
+
+        long removed = 0;
+        Matcher matcher = REMOVED.matcher(plan);
+        while (matcher.find()) {
+            removed += Long.parseLong(matcher.group(1));
+        }
+        assertThat(plan).doesNotContain("\"Node Type\": \"Seq Scan\"");
+        assertThat(removed).as("rows read and thrown away").isLessThan(100);
     }
 
     @Test

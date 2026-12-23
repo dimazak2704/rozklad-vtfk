@@ -76,15 +76,17 @@ public class AffectedLessons {
         return result;
     }
 
-    /** Open changes that make the absent teacher a substitute at one of the absent pairs. */
+    /** Lessons that need a decision because of the absence: his own that take place and the ones he was to take over. */
+    int count(Absence absence) {
+        long own = lessons.findAllByTeacherIdAndDateBetweenOrderByDateAscPairNumberAsc(absence.getTeacherId(),
+                        absence.getDateFrom(), absence.getDateTo()).stream()
+                .filter(lesson -> lesson.isScheduled() && absence.covers(lesson.getDate(), lesson.getPairNumber()))
+                .count();
+        return (int) own + openSubstitutions(absence).size();
+    }
+
     private List<AffectedLessonDto> substitutions(Absence absence) {
-        Map<UUID, Change> byLesson = new LinkedHashMap<>();
-        changes.findAllAssignedToAndStatusIn(absence.getTeacherId(), OPEN).stream()
-                .filter(change -> AbsentSubstitutes.substitutesOf(change).contains(absence.getTeacherId()))
-                .filter(change -> change.getOriginalLessonId() != null)
-                .filter(change -> IntStream.rangeClosed(change.getPairFrom(), change.getPairTo())
-                        .anyMatch(pair -> absence.covers(change.getDate(), pair)))
-                .forEach(change -> byLesson.put(change.getOriginalLessonId(), change));
+        Map<UUID, Change> byLesson = openSubstitutions(absence);
         if (byLesson.isEmpty()) {
             return List.of();
         }
@@ -97,6 +99,18 @@ public class AffectedLessons {
                     decision(byLesson.get(lesson.getId())), true));
         }
         return result;
+    }
+
+    /** Open changes that make the absent teacher a substitute at one of the absent pairs, by the lesson. */
+    private Map<UUID, Change> openSubstitutions(Absence absence) {
+        Map<UUID, Change> byLesson = new LinkedHashMap<>();
+        changes.findAllAssignedToAndStatusIn(absence.getTeacherId(), OPEN).stream()
+                .filter(change -> AbsentSubstitutes.substitutesOf(change).contains(absence.getTeacherId()))
+                .filter(change -> change.getOriginalLessonId() != null)
+                .filter(change -> IntStream.rangeClosed(change.getPairFrom(), change.getPairTo())
+                        .anyMatch(pair -> absence.covers(change.getDate(), pair)))
+                .forEach(change -> byLesson.put(change.getOriginalLessonId(), change));
+        return byLesson;
     }
 
     private static AffectedLessonDto.Decision decision(Change change) {

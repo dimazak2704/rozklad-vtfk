@@ -33,6 +33,6 @@ public class BotController {
     @PostMapping("/test")
     @Operation(summary = "Тестове повідомлення в чат власника (TELEGRAM_OWNER_CHAT_ID)")
     public DeliveryDto test() {
-        return DeliveryDto.of(testMessages.send());
+        return DeliveryDto.of(testMessages.send(), null);
     }
 }

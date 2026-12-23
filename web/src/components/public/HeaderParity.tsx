@@ -27,7 +27,7 @@ export function HeaderParity({ parity }: { parity: WeekParity | null | undefined
           <span className="font-[650] text-primary">{label}</span>
         </PopoverTrigger>
       </Tooltip>
-      <PopoverContent width="sm" align="start" title={`Цього тижня ${PARITY_LABEL[parity]}`}>
+      <PopoverContent width="sm" align="start" title={label}>
         <p className="text-ui text-secondary">{PARITY_HINT[parity]}</p>
       </PopoverContent>
     </Popover>

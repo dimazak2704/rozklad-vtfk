@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.notification.substitution;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -10,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,6 +27,7 @@ import ua.vtc.rozklad.notification.delivery.OutboundDraft;
 import ua.vtc.rozklad.notification.delivery.Recipient;
 import ua.vtc.rozklad.notification.email.EmailKind;
 import ua.vtc.rozklad.notification.email.MailReach;
+import ua.vtc.rozklad.notification.substitution.SubstitutionMails.Unreached;
 import ua.vtc.rozklad.notification.text.WebLinks;
 
 /**
@@ -41,6 +44,13 @@ public class SubstitutionJobs {
             Comparator.comparing(SubstitutionRequest::getTeacherId)
                     .thenComparing(SubstitutionRequest::getLessonDate)
                     .thenComparingInt(SubstitutionRequest::getPair);
+    /** The order in which the dispatcher phones: the earliest lesson first. */
+    private static final Comparator<SubstitutionRequest> BY_DATE_PAIR =
+            Comparator.comparing(SubstitutionRequest::getLessonDate)
+                    .thenComparingInt(SubstitutionRequest::getPair)
+                    .thenComparing(SubstitutionRequest::getChangeId);
+    /** How long the letter about a later date waits for the dispatcher to decide the rest of it. */
+    static final Duration GATHER = Duration.ofMinutes(10);
 
     private final SubstitutionRequestRepository requests;
     private final SubstitutionChats chats;
@@ -105,10 +115,10 @@ public class SubstitutionJobs {
             boolean lessonOver = LessonTime.isOver(clock, request.getLessonDate(), request.details().endsAt());
             if (!lessonOver) {
                 // e-mail also reaches a teacher without Telegram (his request may have come by e-mail)
-                mails.toTeacher(EmailKind.SUBSTITUTION_REMINDER, request, request.getTeacherId(), null, false, null,
-                        reminderKey(request) + ":mail");
+                mails.toTeacher(EmailKind.SUBSTITUTION_REMINDER, request, request.getTeacherId(), null, false, false,
+                        null, reminderKey(request) + ":mail");
                 mails.toAdmins(EmailKind.REQUEST_OVERDUE, names.name(teacherNames, request.getTeacherId()),
-                        request.getChangeId(), request, null, null, null, request.getDeadline(), null,
+                        request.getChangeId(), request, null, null, null, null, request.getDeadline(), null,
                         "overdue:" + key + ":mail");
             }
             if (!telegram || request.isWithoutTelegram() || lessonOver) {
@@ -116,7 +126,7 @@ public class SubstitutionJobs {
             }
             chats.teacherChat(request.getTeacherId()).ifPresent(chat -> chats.enqueue(
                     OutboundDraft.text(Recipient.of(chat), DeliveryPurpose.SUBSTITUTION_REMINDER,
-                                    SubstitutionTexts.request(request, true))
+                                    SubstitutionTexts.request(request, true, now))
                             .withKeyboard(SubstitutionTexts.buttons(request.getChangeId()))
                             .correlatedWith(request.getChangeId())
                             .dedupBy(reminderKey(request))));
@@ -137,7 +147,7 @@ public class SubstitutionJobs {
     /**
      * Calm warnings about teachers without Telegram: only requests still pending after
      * {@code app.bot.no-telegram-notice-delay} (a seeded or quickly confirmed/published order causes
-     * none), only for today and later, and at most one message per teacher and lesson date for each
+     * none), only while the lesson is not over, and at most one message per teacher and lesson date for each
      * admin chat — the same teacher's further changes of that date are in the web panel. Runs only with the bot on
      * (without it nobody is marked «without Telegram»: {@link #reportTeachersUnreachableByMail()} warns instead).
      *
@@ -154,14 +164,13 @@ public class SubstitutionJobs {
 
     private int reportTeachersWithoutTelegram(Instant noticedBefore, Map<UUID, String> teacherNames) {
         Instant now = clock.instant();
-        LocalDate today = LocalDate.now(clock);
         // rows are locked in change id order (as in remindOverdue), grouped by teacher, date and pair
         List<SubstitutionRequest> due = new ArrayList<>(requests.findUnreportedWithoutTelegram(noticedBefore));
         due.sort(BY_TEACHER_DATE_PAIR);
         Map<TeacherDate, List<SubstitutionRequest>> byTeacherAndDate = new LinkedHashMap<>();
         for (SubstitutionRequest request : due) {
             request.markAdminWarned(now);
-            if (!request.getLessonDate().isBefore(today)) {
+            if (!LessonTime.isOver(clock, request.getLessonDate(), request.getEndsAt())) {
                 byTeacherAndDate.computeIfAbsent(new TeacherDate(request.getTeacherId(), request.getLessonDate(),
                         request.isNotice()), key -> new ArrayList<>()).add(request);
             }
@@ -196,15 +205,17 @@ public class SubstitutionJobs {
 
     /**
      * Without the bot: warnings about teachers whom no letter reaches (no account, no or an unverified address, or
-     * letters of that kind switched off), so the dispatcher knows whom to phone. The same calm rules as
+     * letters of that kind switched off), so the dispatcher knows whom to phone. As calm as
      * {@link #reportTeachersWithoutTelegram()}: only requests and notices still waiting
-     * {@code app.bot.no-telegram-notice-delay} after they came or last changed, only for today and later, one letter
-     * per teacher and lesson date. Every request is checked once; one given to another teacher or sent as the other
-     * kind (request or notice) is checked again after the same delay. Who the
-     * teacher's accounts are is asked before the rows are locked; core unreachable — nothing is marked, the next
-     * run tries again.
+     * {@code app.bot.no-telegram-notice-delay} after they came or last changed, only while the lesson is not over.
+     * Teachers of one lesson date share a letter: while the dispatcher is still deciding a later date, its letter
+     * waits for the rest, at most {@link #GATHER}. Every request is checked once; one given to another teacher or
+     * sent as the other kind (request or notice) is checked again after the same delay. A teacher who is reachable
+     * now, but whose first letter was never written (his address was added in between), gets it here instead. Who
+     * the teacher's accounts are is asked before the rows are locked; core unreachable — nothing is marked, the
+     * next run tries again.
      *
-     * @return number of (teacher, date) warnings written
+     * @return number of letters written to the dispatchers
      */
     public int reportTeachersUnreachableByMail() {
         Instant noticedBefore = clock.instant().minus(properties.noTelegramNoticeDelay());
@@ -228,38 +239,47 @@ public class SubstitutionJobs {
                                                 Map<UUID, String> teacherNames) {
         Instant now = clock.instant();
         LocalDate today = LocalDate.now(clock);
+        Set<LocalDate> beingDecided = Set.copyOf(requests.findDatesBeingDecided(noticedBefore));
         List<SubstitutionRequest> due = new ArrayList<>(requests.findUncheckedByMail(noticedBefore));
-        due.sort(BY_TEACHER_DATE_PAIR);
-        Map<TeacherDate, List<SubstitutionRequest>> byTeacherAndDate = new LinkedHashMap<>();
-        Map<TeacherDate, String> reasons = new LinkedHashMap<>();
+        due.sort(BY_DATE_PAIR);
+        Map<DateLetter, Map<UUID, Unreached>> letters = new LinkedHashMap<>();
         int checked = 0;
+        int writtenAgain = 0;
         for (SubstitutionRequest request : due) {
+            LocalDate date = request.getLessonDate();
             MailReach.Reach teacher = reachOf.get(request.getTeacherId());
-            if (teacher == null) {
-                // came (or went to another teacher) after the accounts were read: the next run checks it
+            boolean gathering = beingDecided.contains(date) && date.isAfter(today)
+                    && request.getUpdatedAt().isAfter(noticedBefore.minus(GATHER));
+            if (teacher == null || gathering) {
+                // came (or went to another teacher) after the accounts were read, or its letter waits for the rest
+                // of the date: a later run checks it
                 continue;
             }
             request.markAdminWarned(now);
             checked++;
-            Optional<String> why = teacher.whyNot(request.isNotice() ? EmailKind.SUBSTITUTION_NOTICE
-                    : EmailKind.SUBSTITUTION_REQUEST);
-            if (why.isPresent() && !request.getLessonDate().isBefore(today)) {
-                TeacherDate key = new TeacherDate(request.getTeacherId(), request.getLessonDate(), request.isNotice());
-                byTeacherAndDate.computeIfAbsent(key, ignored -> new ArrayList<>()).add(request);
-                reasons.putIfAbsent(key, why.get());
+            if (LessonTime.isOver(clock, date, request.getEndsAt())) {
+                continue;
+            }
+            EmailKind kind = request.isNotice() ? EmailKind.SUBSTITUTION_NOTICE : EmailKind.SUBSTITUTION_REQUEST;
+            Optional<MailReach.Obstacle> obstacle = teacher.obstacle(kind);
+            if (obstacle.isEmpty()) {
+                if (mails.firstLetterAgain(kind, request)) {
+                    writtenAgain++;
+                }
+            } else {
+                letters.computeIfAbsent(new DateLetter(date, request.isNotice()), key -> new LinkedHashMap<>())
+                        .computeIfAbsent(request.getTeacherId(), id -> new Unreached(id,
+                                names.name(teacherNames, id), obstacle.get(), new ArrayList<>()))
+                        .requests().add(request);
             }
         }
-        for (Map.Entry<TeacherDate, List<SubstitutionRequest>> entry : byTeacherAndDate.entrySet()) {
-            TeacherDate key = entry.getKey();
-            mails.teacherNoEmail(key.teacherId(), names.name(teacherNames, key.teacherId()), key.date(), key.notice(),
-                    entry.getValue(), reasons.get(key), "no-email:" + key.teacherId() + ":" + key.date()
-                            + (key.notice() ? ":notice" : "") + ":mail");
-        }
+        letters.forEach((letter, teachers) ->
+                mails.teachersNoEmail(letter.date(), letter.notice(), List.copyOf(teachers.values())));
         if (checked > 0) {
-            log.info("Teachers unreachable by e-mail: {} warning(s) for {} checked request(s)", byTeacherAndDate.size(),
-                    checked);
+            log.info("Teachers unreachable by e-mail: {} letter(s) for {} checked request(s), {} written again to the "
+                    + "teacher", letters.size(), checked, writtenAgain);
         }
-        return byTeacherAndDate.size();
+        return letters.size();
     }
 
     @Transactional
@@ -272,5 +292,9 @@ public class SubstitutionJobs {
     }
 
     private record TeacherDate(UUID teacherId, LocalDate date, boolean notice) {
+    }
+
+    /** Teachers whom no letter reaches are reported in one letter per lesson date and kind of request. */
+    private record DateLetter(LocalDate date, boolean notice) {
     }
 }

@@ -52,9 +52,15 @@ public final class CoreImportPayloads {
     public record Room(String name, RoomType type, int maxParallel, Integer capacity) {
     }
 
+    /** {@code null} fields are left out and keep what core stores; {@code subgroups} are only added, never removed. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Group(String code, int course, String specialtyLetters, Integer number, int shift,
-                        String curatorShortName, String homeRoomName) {
+    public record Group(String code, Integer course, String specialtyLetters, Integer number, Integer shift,
+                        String curatorShortName, String homeRoomName, List<Integer> subgroups) {
+
+        /** A group that is already in the catalog: only its missing subgroups. */
+        public static Group missingSubgroups(String code, List<Integer> subgroups) {
+            return new Group(code, null, null, null, null, null, null, subgroups);
+        }
     }
 
     /**

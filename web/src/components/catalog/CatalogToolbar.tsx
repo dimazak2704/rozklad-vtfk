@@ -24,7 +24,7 @@ interface CatalogToolbarProps {
 
 /**
  * Рядок над таблицею: пошук (клавіша «/») і одна кнопка «Фільтр» замість ряду селектів і перемикачів.
- * Скільки знайдено — лише коли щось відфільтровано, разом з «Показати всі».
+ * Скільки знайдено — лише коли щось відфільтровано, разом з «Показати всі» (крім нуля: тоді це каже порожній стан таблиці).
  */
 export function CatalogToolbar({
   search,
@@ -65,6 +65,8 @@ export function CatalogToolbar({
           autoComplete="off"
           spellCheck={false}
           iconStart={<Search aria-hidden="true" className="size-4" />}
+          // свій хрестик «Очистити пошук» — рідний хрестик Chromium поруч був би другим
+          className="[&::-webkit-search-cancel-button]:hidden"
           endSlot={
             search ? <IconButton label="Очистити пошук" icon={<X aria-hidden="true" className="size-3.5" />} size="sm" onClick={() => onSearch('')} /> : undefined
           }
@@ -96,9 +98,14 @@ export function CatalogToolbar({
           </Popover>
         ) : null}
       </div>
-      {filtered ? (
+      {/* нуль — порожній стан таблиці сам каже «немає» і має свою «Показати всі»: тут лишається тільки число для читача екрана */}
+      {filtered && total === 0 ? (
+        <p className="sr-only" aria-live="polite">
+          Знайдено: {countLabel(total, noun)}
+        </p>
+      ) : filtered ? (
         <p className="flex flex-wrap items-center gap-x-3 text-caption text-muted" aria-live="polite">
-          {total !== undefined ? <span className="figures">Знайдено {countLabel(total, noun)}</span> : null}
+          {total !== undefined ? <span className="figures">Знайдено: {countLabel(total, noun)}</span> : null}
           <button
             type="button"
             onClick={onReset}

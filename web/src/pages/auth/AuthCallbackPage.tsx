@@ -6,8 +6,8 @@ import { rolesFromAccessToken } from '@/auth/roles';
 import { useAuthState } from '@/auth/auth-state';
 import { loadAuth } from '@/auth/session';
 import { useCurrentUser } from '@/auth/useCurrentUser';
-import { BrandMark } from '@/components/shell/Wordmark';
 import { Button } from '@/components/ui/Button';
+import { AuthCard, AuthFooter, AuthTitle } from './AuthCard';
 import { AuthTransition } from './AuthTransition';
 import { useSlowTransition } from './useSlowTransition';
 
@@ -54,14 +54,15 @@ export default function AuthCallbackPage() {
       ? `${callbackErrorText(error, search)} Почніть вхід ще раз — зазвичай це допомагає.`
       : 'Ця сторінка лише завершує вхід, а даних входу в адресі немає. Почніть вхід ще раз.';
     return (
-      <section role="alert" className="mx-auto flex min-h-dvh w-full max-w-sm flex-col items-center justify-center gap-4 px-4 text-center">
-        <BrandMark size={40} />
-        <h1 className="text-title font-semibold text-primary">Вхід не завершився</h1>
-        <p className="text-ui text-balance text-secondary">{text}</p>
-        <Button variant="primary" onClick={() => void signIn()}>
+      <AuthCard fullScreen footer={<AuthFooter />}>
+        <div role="alert">
+          <AuthTitle>Вхід не завершився</AuthTitle>
+          <p className="mt-2 text-ui text-pretty text-secondary">{text}</p>
+        </div>
+        <Button variant="primary" size="lg" className="mt-6 w-full" onClick={() => void signIn()}>
           Увійти ще раз
         </Button>
-      </section>
+      </AuthCard>
     );
   }
 
@@ -72,7 +73,7 @@ export default function AuthCallbackPage() {
       slow={
         slow ? (
           <>
-            <p className="text-caption text-muted">Вхід завершується довше, ніж зазвичай.</p>
+            <p className="text-ui text-secondary">Вхід завершується довше, ніж зазвичай.</p>
             <Button variant="secondary" size="sm" onClick={() => void signIn()}>
               Почати вхід знову
             </Button>

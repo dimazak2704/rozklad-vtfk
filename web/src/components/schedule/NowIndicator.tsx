@@ -138,9 +138,13 @@ export function NowIndicator({
   );
 
   if (variant === 'inline') {
+    const visible = inlineText(shown);
     return (
       <p className={cn('flex min-w-0 items-center gap-2 text-ui text-secondary', className)}>
-        <span className="truncate">{inlineText(shown)}</span>
+        {/* той самий текст, що й в оголошенні («Сьогодні пар немає»), читач екрана не має чути двічі */}
+        <span className="truncate" aria-hidden={visible === liveText(shown) ? true : undefined}>
+          {visible}
+        </span>
         {announcement}
       </p>
     );
@@ -168,7 +172,7 @@ export function NowIndicator({
   const track =
     slots.length > 0 && shown.kind !== 'after-day' ? (
       <div role="img" aria-label={label}>
-        <DayTrack slots={slots} status={shown} minutes={minutes} ownPairs={ownPairs ?? groupSet} />
+        <DayTrack slots={slots} status={shown} minutes={minutes} ownPairs={ownPairs ?? groupSet} showTimes={variant === 'hero'} />
       </div>
     ) : null;
 
@@ -178,7 +182,7 @@ export function NowIndicator({
     return (
       <section aria-label="Стан навчального дня" className={cn('flex w-full flex-col gap-5', className)}>
         {/* як у герої: речення «що далі» — одразу під відліком, а не на іншому краї рядка */}
-        <div className="flex min-w-0 flex-col gap-1.5">
+        <div className="day-status flex min-w-0 flex-col gap-1.5">
           <Headline status={shown} afterDay={afterDay} compact={false} />
           {desktopSentence ? <p className="hidden text-body text-secondary md:block">{sentence}</p> : null}
         </div>
@@ -200,20 +204,20 @@ export function NowIndicator({
       aria-label="Стан навчального дня"
       className={cn('flex flex-col gap-5 rounded-[20px] bg-today-wash p-5 md:gap-7 md:rounded-hero md:px-10 md:py-8', className)}
     >
-      <div className="flex flex-col gap-2">
+      <div className="day-summary flex flex-col gap-2">
         {dateLine ? <p className="text-body text-secondary">{dateLine}</p> : null}
         {/* речення «що далі» — одразу під відліком, а не на іншому краї; праворуч — що саме в групи зараз */}
-        <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-4">
-          <div className="flex min-w-0 flex-col gap-1.5">
+        <div className="day-info flex flex-wrap items-end justify-between gap-x-10 gap-y-4">
+          <div className="day-status flex min-w-0 flex-col gap-1.5">
             <Headline status={shown} afterDay={afterDay} compact={false} />
             {desktopSentence ? <p className="hidden text-body text-secondary md:block">{sentence}</p> : null}
           </div>
-          {focus ? <div className="min-w-0 lg:max-w-[22rem]">{focus}</div> : null}
+          {focus ? <div className="day-focus min-w-0 lg:max-w-[22rem]">{focus}</div> : null}
         </div>
         {aside ? <p className="text-caption text-secondary">{aside}</p> : null}
       </div>
-      {track ? <div className="hidden md:block">{track}</div> : null}
-      <div className="flex flex-col gap-3 md:hidden">
+      {track ? <div className="day-timeline hidden md:block">{track}</div> : null}
+      <div className="day-timeline flex flex-col gap-3 empty:hidden md:hidden">
         <PairBar status={shown} />
         {hasSentence ? <p className="text-ui text-secondary">{sentence}</p> : null}
       </div>

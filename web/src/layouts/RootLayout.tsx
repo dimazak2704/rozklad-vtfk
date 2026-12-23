@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Outlet, ScrollRestoration, useLocation, useMatches, useNavigate } from 'react-router';
+import { NavigationType, Outlet, ScrollRestoration, useLocation, useMatches, useNavigate, useNavigationType } from 'react-router';
 import { onUnauthorized } from '@/api/client';
 import { dropAuthorizedCopies } from '@/api/public-api-cache';
 import { paths } from '@/app/routes';
@@ -100,6 +100,33 @@ function isProtected(path: string): boolean {
   return path.startsWith('/admin') || path.startsWith('/me');
 }
 
+/**
+ * «Назад/Вперед» у браузері: сторінка відновлюється з тим самим станом і прокруткою, але елемент, з якого
+ * пішли, уже зник, і фокус лишався на body — наступний Tab починав з «Перейти до вмісту» на початку сторінки.
+ * Якщо ніхто не взяв фокус сам (сторінка повертає його на запис, з якого переходили), ставимо його на вміст
+ * сторінки (`#main`, tabIndex -1) без прокрутки: клавіатура й читач екрана продовжують у відновленій сторінці.
+ */
+export function PopFocus() {
+  const { key } = useLocation();
+  const navigationType = useNavigationType();
+  // перше завантаження теж POP — там фокус лишаємо браузеру (і подвійний запуск ефекту в StrictMode — теж)
+  const seenKey = useRef(key);
+  useEffect(() => {
+    if (seenKey.current === key) return;
+    seenKey.current = key;
+    if (navigationType !== NavigationType.Pop) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (active && active !== document.body) return;
+        document.getElementById('main')?.focus({ preventScroll: true });
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [key, navigationType]);
+  return null;
+}
+
 /** Корінь застосунку: усе, що потрібне на кожній сторінці й залежить від роутера. */
 export function RootLayout() {
   return (
@@ -108,6 +135,7 @@ export function RootLayout() {
       <DocumentTitle />
       <UnauthorizedRedirect />
       <UnsavedChangeNotice />
+      <PopFocus />
       <NavigationProgress />
       <StandClockSync />
       <ClockEpoch>

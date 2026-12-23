@@ -35,6 +35,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.core.task.SyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -51,6 +52,7 @@ import ua.vtc.rozklad.importer.apply.CoreImportClient;
 import ua.vtc.rozklad.importer.apply.CoreImportException;
 import ua.vtc.rozklad.importer.apply.CoreImportPayloads;
 import ua.vtc.rozklad.importer.catalog.CatalogPort;
+import ua.vtc.rozklad.importer.catalog.CatalogSnapshot;
 import ua.vtc.rozklad.importer.catalog.CatalogUnavailableException;
 import ua.vtc.rozklad.importer.config.Ids;
 import ua.vtc.rozklad.importer.support.SeedFiles;
@@ -102,6 +104,9 @@ class ImportJobFlowIT {
 
     @Autowired
     TransactionTemplate transaction;
+
+    @Autowired
+    JdbcClient jdbc;
 
     @BeforeEach
     void setUp() {
@@ -161,7 +166,10 @@ class ImportJobFlowIT {
                 .contains("Стець", "Гарболінська", "Вихристюк Ю.А.")
                 .doesNotContain("Кренцін", "Кренцін М.Д.", "Харченко О.А.", "Непийвода");
         assertThat(catalogRequest.getValue().groups()).extracting(CoreImportPayloads.Group::code)
-                .contains("1КІ1", "1ТК1").doesNotContain("4КІ1", "4КІ2").hasSize(54);
+                .contains("1КІ1", "1ТК1").doesNotContain("4КІ1").hasSize(55);
+        // 4КІ2 є в каталозі, але без підгруп, за якими файл її ділить: лише вони й надсилаються
+        assertThat(catalogRequest.getValue().groups()).filteredOn(group -> group.code().equals("4КІ2"))
+                .containsExactly(CoreImportPayloads.Group.missingSubgroups("4КІ2", List.of(1, 2)));
         assertThat(catalogRequest.getValue().rooms()).extracting(CoreImportPayloads.Room::name)
                 .doesNotContain("308", "с.з.").contains("с.п.");
         assertThat(catalogRequest.getValue().aliases()).extracting(CoreImportPayloads.Alias::alias)
@@ -345,7 +353,9 @@ class ImportJobFlowIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"version\":%d,\"options\":{\"versionName\":\"Інша назва\"}}"
                                 .formatted(interrupted.get("version").asLong())))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString(
+                        "Застосуйте імпорт ще раз, щоб завершити його")));
         mockMvc.perform(put("/api/import/jobs/{id}/mappings", id).with(TestTokens.admin())
                         .contentType(MediaType.APPLICATION_JSON).content(mapping))
                 .andExpect(status().isConflict());
@@ -359,6 +369,63 @@ class ImportJobFlowIT {
         assertThat(applied.at("/options/versionName").isMissingNode()).isTrue();
         verify(core, never()).importCatalog(any(), anyString());
         verify(core, never()).importTimetable(any(), anyString());
+    }
+
+    /**
+     * The database failed when the worker stored the outcome: the job stays APPLYING with nobody working on it, and
+     * another apply only answered APPLYING. It comes back without a restart; an upload nobody parsed is parsed.
+     */
+    @Test
+    void jobsNoWorkerHoldsAreRecoveredWithoutARestart() throws Exception {
+        when(catalog.snapshot()).thenReturn(ua.vtc.rozklad.importer.catalog.CatalogSnapshot.empty());
+        when(core.importTimetable(any(), anyString()))
+                .thenReturn(jsonMapper.readTree("{\"versionId\":\"00000000-0000-4000-8000-00000000ffff\"}"));
+        UUID applying = UUID.fromString(upload("schedule-2025-26.xlsx", "TIMETABLE_XLSX", TestCatalogs.SEMESTER, null)
+                .get("id").asString());
+        UUID uploaded = UUID.fromString(upload("schedule-2025-26.xlsx", "TIMETABLE_XLSX", TestCatalogs.SEMESTER, null)
+                .get("id").asString());
+        transaction.executeWithoutResult(status ->
+                jobs.findById(applying).orElseThrow().startApplying(null, Instant.now()));
+        jdbc.sql("UPDATE import_job SET status = 'UPLOADED', updated_at = now() WHERE id = ?").param(uploaded).update();
+
+        processor.recoverLost();
+        assertThat(job(applying).get("status").asString()).as("just queued").isEqualTo("APPLYING");
+        assertThat(job(uploaded).get("status").asString()).as("just uploaded").isEqualTo("UPLOADED");
+
+        age(applying);
+        age(uploaded);
+        processor.recoverLost();
+
+        JsonNode lost = job(applying);
+        assertThat(lost.get("status").asString()).isEqualTo("FAILED");
+        assertThat(lost.get("error").asString()).contains("Застосуйте імпорт ще раз");
+        assertThat(job(uploaded).get("status").asString()).isEqualTo("READY");
+        mockMvc.perform(post("/api/import/jobs/{id}/apply", applying).with(TestTokens.admin()))
+                .andExpect(status().isAccepted());
+        assertThat(job(applying).get("status").asString()).isEqualTo("APPLIED");
+    }
+
+    @Test
+    void aSlowJobThatAWorkerHoldsIsNotTakenForLost() throws Exception {
+        when(catalog.snapshot()).thenReturn(ua.vtc.rozklad.importer.catalog.CatalogSnapshot.empty());
+        UUID id = UUID.fromString(upload("schedule-2025-26.xlsx", "TIMETABLE_XLSX", TestCatalogs.SEMESTER, null)
+                .get("id").asString());
+        when(core.importTimetable(any(), anyString())).thenAnswer(call -> {
+            age(id);
+            processor.recoverLost();
+            assertThat(job(id).get("status").asString()).isEqualTo("APPLYING");
+            return jsonMapper.readTree("{\"versionId\":\"00000000-0000-4000-8000-00000000abcd\"}");
+        });
+
+        mockMvc.perform(post("/api/import/jobs/{id}/apply", id).with(TestTokens.admin()))
+                .andExpect(status().isAccepted());
+
+        assertThat(job(id).get("status").asString()).isEqualTo("APPLIED");
+    }
+
+    /** The job was last touched ten minutes ago. */
+    private void age(UUID id) {
+        jdbc.sql("UPDATE import_job SET updated_at = now() - interval '10 minutes' WHERE id = ?").param(id).update();
     }
 
     @Test
@@ -602,6 +669,11 @@ class ImportJobFlowIT {
                 .contains("У програмі не вказано годин на тиждень — задайте «Годин на тиждень» у параметрах імпорту.")
                 .anyMatch(message -> message.startsWith("Немає в каталозі. Цей імпорт не створює нових груп."));
         assertThat(messages(parsed)).noneMatch(message -> message.contains("буде створено (група)"));
+        assertThat(parsed.get("report")).filteredOn(row -> row.has("creatable")).as("only the group cannot be created")
+                .singleElement().satisfies(row -> {
+                    assertThat(row.get("type").asString()).isEqualTo("GROUP");
+                    assertThat(row.get("creatable").asBoolean()).isFalse();
+                });
         mockMvc.perform(post("/api/import/jobs/{id}/apply", id).with(TestTokens.admin()))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.code").value("IMPORT_NEEDS_REVIEW"))
@@ -643,6 +715,113 @@ class ImportJobFlowIT {
                         .content("{\"version\":%d,\"options\":{\"groupCodes\":[\"4КІ1\"]}}"
                                 .formatted(parsed.get("version").asLong())))
                 .andExpect(status().isConflict());
+    }
+
+    /**
+     * The screen says «написання запамʼятали»: a program mapped to an existing discipline with {@code addAlias}
+     * sends the spelling to core although nothing new is created, so the same file needs no decision next time.
+     */
+    @Test
+    void programMappedToAnExistingDisciplineRemembersItsSpelling() throws Exception {
+        String raw = "Економіка та управління ІТ-проєктами";
+        UUID euit = UUID.randomUUID();
+        when(catalog.snapshot()).thenReturn(withDiscipline(euit, List.of()));
+        when(core.importCatalog(any(), anyString())).thenReturn(jsonMapper.readTree("{\"created\":1}"));
+        when(core.importLoad(any(), anyString())).thenReturn(jsonMapper.readTree("{\"created\":1}"));
+        UUID id = economicsProgram();
+        assertThat(disciplineRow(job(id)).has("matched")).isFalse();
+        mockMvc.perform(put("/api/import/jobs/{id}/mappings", id).with(TestTokens.admin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"mappings\":[{\"type\":\"DISCIPLINE\",\"raw\":\"%s\",\"targetId\":\"%s\",\"addAlias\":true}]}"
+                                .formatted(raw, euit)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("READY"));
+        mockMvc.perform(post("/api/import/jobs/{id}/apply", id).with(TestTokens.admin()))
+                .andExpect(status().isAccepted());
+        assertThat(job(id).get("status").asString()).isEqualTo("APPLIED");
+
+        ArgumentCaptor<CoreImportPayloads.CatalogRequest> request =
+                ArgumentCaptor.forClass(CoreImportPayloads.CatalogRequest.class);
+        verify(core).importCatalog(request.capture(), eq("import-job:" + id + ":catalog"));
+        assertThat(request.getValue().disciplines()).isEmpty();
+        assertThat(request.getValue().aliases())
+                .containsExactly(new CoreImportPayloads.Alias("DISCIPLINE", raw, "ЕУІТ"));
+
+        when(catalog.snapshot()).thenReturn(withDiscipline(euit,
+                request.getValue().aliases().stream().map(CoreImportPayloads.Alias::alias).toList()));
+        UUID again = economicsProgram();
+        JsonNode recognized = job(again);
+        assertThat(recognized.get("status").asString()).isEqualTo("READY");
+        assertThat(disciplineRow(recognized).at("/matched/id").asString()).isEqualTo(euit.toString());
+        mockMvc.perform(post("/api/import/jobs/{id}/apply", again).with(TestTokens.admin()))
+                .andExpect(status().isAccepted());
+        assertThat(job(again).get("status").asString()).isEqualTo("APPLIED");
+        verify(core, times(1)).importCatalog(any(), anyString());
+    }
+
+    /**
+     * Not every spelling can be remembered: a placeholder of an elective means another discipline in the next plan, and
+     * core keeps 100 characters. Such a decision is stored without {@code addAlias}: nothing is promised or sent.
+     */
+    @Test
+    void aSpellingThatCannotBeRememberedIsNotPromised() throws Exception {
+        String elective = "Вибірковий освітній компонент 1";
+        String tooLong = "Іноземна мова за професійним спрямуванням та ділове спілкування у міжнародних проєктах "
+                + "комп'ютерної інженерії";
+        String plain = "Проєктування застосунків";
+        assertThat(tooLong).hasSizeGreaterThan(100);
+        ((FakeAiAdapter) aiPort).reply(AiPurpose.CURRICULUM, """
+                {"semester":7,"weeks":15,"totalHoursPerWeek":6,"warnings":[],"rows":[
+                  {"discipline":"%s","hoursPerWeek":2,"hoursPerSemester":30,"controlForm":"CREDIT"},
+                  {"discipline":"%s","hoursPerWeek":2,"hoursPerSemester":30,"controlForm":"CREDIT"},
+                  {"discipline":"%s","hoursPerWeek":2,"hoursPerSemester":30,"controlForm":"CREDIT"}]}
+                """.formatted(elective, tooLong, plain), 2000, 500);
+        when(core.importCatalog(any(), anyString())).thenReturn(jsonMapper.readTree("{\"created\":1}"));
+        when(core.importLoad(any(), anyString())).thenReturn(jsonMapper.readTree("{\"created\":3}"));
+        UUID id = UUID.fromString(upload("orders/order-035-2026-10-19.jpg", "CURRICULUM", TestCatalogs.SEMESTER,
+                "{\"semesterNumber\":7,\"groupCodes\":[\"4КІ2\"]}").get("id").asString());
+
+        String mapping = "{\"type\":\"DISCIPLINE\",\"raw\":\"%s\",\"targetId\":\"%s\",\"addAlias\":true}";
+        mockMvc.perform(put("/api/import/jobs/{id}/mappings", id).with(TestTokens.admin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"mappings\":[" + String.join(",", mapping.formatted(elective, TestCatalogs.NDEKSM),
+                                mapping.formatted(tooLong, TestCatalogs.LANGUAGE),
+                                mapping.formatted(plain, TestCatalogs.STP)) + "]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("READY"))
+                .andExpect(jsonPath("$.mappings[*].addAlias").value(
+                        org.hamcrest.Matchers.contains(false, false, true)));
+        mockMvc.perform(post("/api/import/jobs/{id}/apply", id).with(TestTokens.admin()))
+                .andExpect(status().isAccepted());
+        assertThat(job(id).get("status").asString()).isEqualTo("APPLIED");
+
+        ArgumentCaptor<CoreImportPayloads.CatalogRequest> request =
+                ArgumentCaptor.forClass(CoreImportPayloads.CatalogRequest.class);
+        verify(core).importCatalog(request.capture(), anyString());
+        assertThat(request.getValue().aliases())
+                .containsExactly(new CoreImportPayloads.Alias("DISCIPLINE", plain, "СТП"));
+    }
+
+    private UUID economicsProgram() throws Exception {
+        return UUID.fromString(upload("programs/program-economics-it-projects.docx", "DISCIPLINE_PROGRAM",
+                TestCatalogs.SEMESTER, "{\"groupCodes\":[\"4КІ2\"]}").get("id").asString());
+    }
+
+    private static JsonNode disciplineRow(JsonNode job) {
+        for (JsonNode row : job.get("report")) {
+            if ("DISCIPLINE".equals(row.get("type").asString())) {
+                return row;
+            }
+        }
+        throw new AssertionError("no DISCIPLINE row");
+    }
+
+    private static CatalogSnapshot withDiscipline(UUID id, List<String> aliases) {
+        CatalogSnapshot college = TestCatalogs.college();
+        List<CatalogSnapshot.DisciplineItem> disciplines = new ArrayList<>(college.disciplines());
+        disciplines.add(new CatalogSnapshot.DisciplineItem(id, "ЕУІТ", "Економіка ІТ-галузі", aliases));
+        return new CatalogSnapshot(college.groups(), college.teachers(), disciplines, college.rooms(),
+                college.semesters());
     }
 
     /** r3-ai-imports-06, r3-ui-real-24: an order is stored as text; unreadable characters block it. */
@@ -697,7 +876,7 @@ class ImportJobFlowIT {
         assertThat(parsed.at("/draft/codes").size()).isEqualTo(11);
         assertThat(parsed.at("/draft/check").isMissingNode()).isTrue();
         assertThat(errorMessages(parsed)).containsExactly("Немає в каталозі. Цей імпорт не створює нових груп. Зіставте "
-                + "її з групою каталогу або пропустіть (параметр імпорту skipGroups).");
+                + "її з групою каталогу або пропустіть на вкладці «Рішення».");
         verify(core, never()).importCalendarPeriods(any(), anyBoolean(), any());
 
         mockMvc.perform(put("/api/import/jobs/{id}/options", id).with(TestTokens.admin())

@@ -21,7 +21,7 @@ function cspIn(block: string): string {
 describe('тихе оновлення входу (/login/silent.html)', () => {
   it('сторінка без вбудованих скриптів: CSP дозволяє лише скрипти з того ж походження', () => {
     expect(silentHtml).toContain('<script type="module" src="/src/auth/silentCallback.ts"></script>');
-    expect(silentHtml).not.toMatch(/<script>/);
+    expect(silentHtml).not.toMatch(/<script(?![^>]*\ssrc=)/i);
     expect(viteConfig).toContain("resolve(rootDir, 'login/silent.html')");
   });
 

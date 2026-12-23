@@ -25,6 +25,7 @@ Specs: CONTRACTS §5 (endpoints), DOMAIN §10 (normalization), DOMAIN §11 (sour
 `ImportJobDto` = CONTRACTS shape `{id, kind, fileName, status, createdAt, summary, report, draft, ai?, error?}`
 plus additive `fileType, fileSize, updatedAt, createdBy, semesterId, options, mappings, result, canApply`.
 `ReportRow` = `{severity, type, raw?, matched?, suggestions, location?}` plus an additive Ukrainian `message` and
+an additive `creatable: false` on rows whose value the import cannot create (`ImportHandler.cannotCreate`), and
 an additive `mappable: false` on entity-typed parse remarks and readiness rows (not draft entities: no decision;
 `PUT …/mappings` would refuse their `raw`). `raw` and `location` are left out when null (`NON_NULL`).
 `summary.nothingToApply: true` (additive) when core's last dry-run of an academic calendar changes nothing.
@@ -62,7 +63,10 @@ UPLOADED ──parse──► PARSING ──► NEEDS_REVIEW ◄──mappings�
 * **Mappings**: `targetId` maps to an existing entity (must exist in the snapshot), `createNew` (object, may be
   empty or override `shortName`, `name`, `displayName`, `lastName`, `code`) confirms a new entity, neither
   removes the earlier decision; `addAlias` (teachers/disciplines with `targetId`) stores the file spelling as an
-  alias. Raw values must belong to the job (else 400). Optimistic version check → 409 on concurrent edits.
+  alias when applying, also when the import creates nothing new (`DecidedAliases`, shared by the timetable, a program
+  and a curriculum), so the same file has nothing to decide next time; core answers «unchanged» to an alias the entry
+  already has. A spelling core cannot keep (over 100 characters) or that means another discipline in the next plan (an
+  elective placeholder) is stored without `addAlias` (`ImportHandler.remembersSpelling`). Raw values must belong to the job (else 400). Optimistic version check → 409 on concurrent edits.
 * **Apply** re-reads the catalog, re-matches (new blocking rows → back to `NEEDS_REVIEW` with a message), then
   runs the kind's steps. Every finished step is stored in `result` at once (checkpoint); a retry after a failed
   step skips finished ones. Saving mappings, options or a revised draft clears the checkpoints of a job that is
@@ -72,19 +76,29 @@ UPLOADED ──parse──► PARSING ──► NEEDS_REVIEW ◄──mappings�
   job changes nothing.
 * **Core already holds the data**: `catalog` is the only step that is not a kind's last one (`timetable`,
   `changes`, `load`). Once a last step is stored, core has the version, order or load and refuses that key with
-  another body (409), so edits of mappings, options and the draft answer 409 ("press apply to finish") and the
+  another body (409), so edits of mappings, options and the draft answer 409 ("apply the import again to finish it") and the
   next apply only marks the job `APPLIED` with the stored result, without the catalog and without calling core.
   Fixes after that are made in core (decision: the importer never re-sends data core already accepted).
+* **Core does not answer**: calls to core and to the token endpoint end after `CORE_CONNECT_TIMEOUT` /
+  `CORE_READ_TIMEOUT`, so the job becomes `FAILED` and the worker is free. When the request had been sent, core may
+  have saved it: the message asks to apply the import again before changing anything (same key and body → core returns
+  the draft it already has). If the import was changed first, core refuses the key (409) on every apply; the message then
+  names the draft of the earlier attempt and the two ways out: correct that draft in «Розклад», or upload the file
+  again (a new job has new keys).
 * **Restart**: `UPLOADED` jobs are re-queued; `PARSING` → `FAILED` (re-parsing could loop on a poison file and
-  re-spend AI money); `APPLYING` → `FAILED` with a "press apply again" message (checkpoints make it safe).
+  re-spend AI money); `APPLYING` → `FAILED` with an "apply the import again" message (checkpoints make it
+  safe). These texts name no button: the page labels it «Застосувати» or, after a failure, «Спробувати ще раз».
+* **Lost jobs**: once a minute `ImportJobProcessor.recoverLost` does the same for jobs in these statuses that no worker
+  of this instance holds and nobody touched for a minute (the database failed when the outcome was stored). A queued
+  or running job is never touched, however long it takes.
 
 ## 3. Kinds
 
 | Kind | Files | Options | Draft | Apply (core) |
 |---|---|---|---|---|
-| `TIMETABLE_XLSX` | XLSX | `sheet?` (default «Розклад друк»), `versionName?` | `TimetableDraft`: groups, teachers, disciplines, rooms, lessons, bell profiles | 1. `POST /api/admin/import/catalog` (new entities + aliases) 2. `POST /api/admin/import/timetable` → draft version |
-| `DISCIPLINE_PROGRAM` | DOCX, DOC, PDF | `groupCodes` (for apply), `hoursPerWeek?` | `ProgramDraft`: name, cycle commission, hours, semester (informative), hours/week, credits, source | 1. catalog (new discipline) 2. `POST /api/admin/import/load` one item per group |
-| `CURRICULUM` | PDF scan, JPEG/PNG/WEBP, XLSX | `semesterNumber` (required), `groupCodes` (for apply) | `CurriculumDraft`: rows of that semester | 1. catalog (new disciplines) 2. load items per group × row |
+| `TIMETABLE_XLSX` | XLSX | `sheet?` (default «Розклад друк»), `versionName?` | `TimetableDraft`: groups, teachers, disciplines, rooms, lessons, bell profiles | 1. `POST /api/admin/import/catalog` (new entities + aliases + subgroups that existing groups lack) 2. `POST /api/admin/import/timetable` → draft version |
+| `DISCIPLINE_PROGRAM` | DOCX, DOC, PDF | `groupCodes` (for apply), `hoursPerWeek?` | `ProgramDraft`: name, cycle commission, hours, semester (informative), hours/week, credits, source | 1. catalog (new discipline, aliases) 2. `POST /api/admin/import/load` one item per group |
+| `CURRICULUM` | PDF scan, JPEG/PNG/WEBP, XLSX | `semesterNumber` (required), `groupCodes` (for apply) | `CurriculumDraft`: rows of that semester | 1. catalog (new disciplines, aliases) 2. load items per group × row |
 | `ORDER_DOCUMENT` | DOCX; JPEG/PNG/WEBP/GIF/PDF via AI | — | `OrderDraft`: number, kind, date, weekday/parity labels, rows of both sections, notes, signature | `POST /api/admin/import/changes` (text snapshots) |
 | `ACADEMIC_CALENDAR_XLSX` | XLSX | `sheet?`, `academicYear?`, `skipCodes?`, `skipGroups?`, `titles?`, `rooms?` | `AcademicCalendarDraft`: groups, legend, runs; codes, periods, groupSemesters and core's dry-run `check` (rebuilt with every report) | one step `calendar`: `POST /api/admin/import/calendar-periods` (re-sendable upsert by source key) |
 
@@ -151,6 +165,8 @@ Real file result: 56 groups (16/15/15/10), 1077 lessons, 108 teachers, 127 disci
   **suggestions only**;
 * disciplines: abbreviation key of short name or alias → full name (draft name or the certain list) → close
   names (JW ≥ 0.92) as suggestions;
+* for suggestions only, є/е, ї/і, й/и and ґ/г count as the same letter (`Similarity.hint`): «Елісеєва» suggests
+  «Єлісєєва»; a match never uses it, and a suggestion's score stays below 1;
 * groups by canonical code («4КИ1» = «4КІ1»), rooms by canonical name.
 
 Outcomes: MATCHED (OK), MAPPED by admin (OK), NEW (INFO, created on apply), AMBIGUOUS (WARN + suggestions,
@@ -181,7 +197,8 @@ Real files: economics 150/60/90, 30 lect + 20 lab + 10 sem, exam, semester 7, 3 
 DOCX: header paragraphs (number with spaced letters, «ДОПОВНЕННЯ до розпорядження №N», «На 19 жовтня 2026 р.»,
 «ПОНЕДІЛОК - ЗНАМЕННИК»), the table found by «Група»/«Пара» headers (grid spans expanded; two lines in a cell
 joined with « / »), «ЗАМІНА АУДИТОРІЙ» switches to ROOM_CHANGE rows, paragraphs after the table are notes, the
-last «…директора…<tab>Ім'я ПРІЗВИЩЕ» line is the signature. Row types per DOMAIN §8 (range → BLOCK, «ДОДАТКОВО»
+last «…директора…<tab>Ім'я ПРІЗВИЩЕ» line is the signature. `location` «таблиця, рядок N» counts the draft's rows, as
+the editor numbers them: the header, empty rows and the «ЗАМІНА АУДИТОРІЙ» title do not count. Row types per DOMAIN §8 (range → BLOCK, «ДОДАТКОВО»
 or empty left → ADDITIONAL, «За розкладом» → AS_SCHEDULED, «Пари не буде» → CANCELLATION, «Вичит.» without a
 replacement → FINISHED, a right side «Об'єднання підгруп: Ін.мова (Можаровська) — обидві підгрупи» (the system's own
 DOCX) → MERGE_SUBGROUPS with `toDiscipline` «Ін.мова» and `toTeacher` «Можаровська», else REPLACEMENT; «Вичит.»
@@ -320,10 +337,11 @@ The text is never logged (absence reasons are private).
 | `AI_DAILY_BUDGET_USD` | `2.00` | |
 | `AI_TIMEOUT`, `AI_MAX_RETRIES`, `AI_MAX_TOKENS` | `180s`, `2`, `16000` | |
 | `AI_INTERACTIVE_TIMEOUT` | `10s` | parse-absence only, never retried (the bot waits 20 s) |
-| `IMPORT_MAX_FILE_SIZE` | `20MB` | the servlet limit is `UPLOAD_MAX_FILE_SIZE` 21MB so the service answers 413 itself |
+| `IMPORT_MAX_FILE_SIZE` | `20MB` | the servlet limit is `UPLOAD_MAX_FILE_SIZE` 21MB so the service answers 413 itself; `server.tomcat.max-part-header-size` is 4KB, because a Ukrainian file name of 255 letters takes 510 bytes and Tomcat's default 512 bytes refused it as «too large» |
 | `IMPORT_STORAGE` | `DATABASE` | or `FILESYSTEM` with `IMPORT_STORAGE_DIR` (a volume; atomic writes) |
 | `IMPORT_WORKERS`, `IMPORT_QUEUE_CAPACITY` | `2`, `50` | full queue → job FAILED «Черга обробки переповнена» |
 | `CORE_URL`, `IMPORTER_CLIENT_SECRET`, `AUTH_TOKEN_URI` | foundation | catalog snapshot and import calls use the `rozklad-importer` service account |
+| `CORE_CONNECT_TIMEOUT`, `CORE_READ_TIMEOUT` | `5s`, `120s` | calls to core and the token endpoint; core saves 2400 lessons in under 1 s (measured), 120 s is also the gateway's limit |
 
 ## 6. Persistence (Flyway `V1__import_jobs_and_ai_usage.sql`, `V2__academic_calendar_kind.sql`)
 
@@ -359,7 +377,8 @@ POST /api/admin/import/catalog
   teachers:    [{shortName, displayName, lastName, needsReview}],
   disciplines: [{shortName, name, needsReview}],
   rooms:       [{name, type, maxParallel}],
-  groups:      [{code, course, specialtyLetters, number?, shift, curatorShortName?, homeRoomName?}],
+  groups:      [{code, course, specialtyLetters, number?, shift, curatorShortName?, homeRoomName?, subgroups?},
+                {code, subgroups}],   ← a group of the catalog: only the subgroups it lacks
   aliases:     [{type: TEACHER|DISCIPLINE, alias, targetShortName}] }          → any JSON (stored as result.catalog)
 POST /api/admin/import/timetable {semesterId, name, lessons:[{weekday, pair, parity, groupCode, subgroup,
   disciplineShortName, teacherShortName?, roomName?, online}]}                  → e.g. {versionId} (result.timetable)
@@ -398,7 +417,8 @@ mvn -q -pl services/importer -am verify -Dtest=None -Dsurefire.failIfNoSpecified
   response handling);
 * `ImportJobFlowIT` (PostgreSQL, synchronous executor, stubbed core, fake AI): review → mappings → apply once,
   idempotent re-apply, resume after a failed step, catalog outage, AI order with usage, 429, upload validation,
-  list; `ImporterApplicationIT`: security, parse-absence, usage.
+  list, lost jobs; `SilentCoreIT` (real HTTP): core or the sign-in service never answers; `ImporterApplicationIT`:
+  security, parse-absence, usage.
 
 Manual run (port 18083, own database): create `importer_<name>` owned by `importer` on the shared Postgres,
 run the jar with `SERVER_PORT=18083 DB_NAME=importer_<name>` and a key from `.env`; tokens from `auth`
@@ -414,7 +434,9 @@ run the jar with `SERVER_PORT=18083 DB_NAME=importer_<name>` and a key from `.en
 * Vision accuracy on order photos is good but not perfect (see `importer-ai-samples.md`): the review step is
   enforced (NEEDS_REVIEW until the rows are saved); group codes misread as other existing codes cannot be caught by
   matching, only by the admin's review.
-* Single instance assumed: restart recovery marks every `PARSING`/`APPLYING` job of the database.
+* Single instance assumed: restart recovery and the lost-job check know only the workers of their own instance.
+* Uploaded files (`import_file` or the volume, up to 20 MB each) and job rows are never deleted, so the database and its
+  backups only grow. How long to keep them is the owner's decision: scans of orders may hold reasons of absence.
 * A catalog entry created by an apply attempt that core then rejected stays in core when the admin later maps
   that value to an existing record instead (core has no undo for an import; it is marked `needsReview` there).
 * `FILESYSTEM` storage: a file written for a rolled-back upload stays in the directory (harmless orphan).

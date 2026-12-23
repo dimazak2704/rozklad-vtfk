@@ -1,5 +1,7 @@
 package ua.vtc.rozklad.core.timetable.web;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -68,14 +70,17 @@ class PublicScheduleController {
                 .body(schedules.schedule(owner, id, range.from(), range.to()));
     }
 
+    /** {@code subgroup}: the pairs of the whole group and of this subgroup, as on its page with a subgroup chosen. */
     @GetMapping("/ics/{type}/{id}.ics")
-    ResponseEntity<byte[]> calendar(@PathVariable String type, @PathVariable UUID id) {
+    ResponseEntity<byte[]> calendar(@PathVariable String type, @PathVariable UUID id,
+                                    @RequestParam(required = false)
+                                    @Min(1) @Max(TimetableRequests.MAX_SUBGROUP) Integer subgroup) {
         ScheduleOwnerType owner = ScheduleOwnerType.fromPathSegment(type)
                 .filter(found -> found != ScheduleOwnerType.ROOM)
                 .orElseThrow(() -> new NotFoundException(
                         "Календар доступний лише для group і teacher, а не «%s»".formatted(type)));
         Optional<LocalDate> limit = history.scheduleLimit();
-        IcsExportService.IcsFile file = icsExport.export(owner, id, limit.orElse(null));
+        IcsExportService.IcsFile file = icsExport.export(owner, id, subgroup, limit.orElse(null));
         return ResponseEntity.ok()
                 .contentType(TEXT_CALENDAR)
                 .cacheControl(cacheControl(limit.isEmpty()))

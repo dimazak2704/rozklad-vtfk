@@ -21,7 +21,7 @@ import ua.vtc.rozklad.core.timetable.DatedLessonRefresh;
  * or room, leave a changed lesson on a day without classes or in a week its lesson does not fall
  * on, or make a changed lesson occupy a taken room again, is refused with 409 and
  * {@code conflicts[]}: the whole edit rolls back and the dispatcher decides first (cancel the
- * decision, publish an amendment) instead of losing a lesson without notice. Only what the edit
+ * decision, publish a correction) instead of losing a lesson without notice. Only what the edit
  * itself changes counts: a lesson that was already missing or out of place before it does not
  * block an unrelated edit.
  */
@@ -29,7 +29,7 @@ import ua.vtc.rozklad.core.timetable.DatedLessonRefresh;
 class CalendarChangeListener {
 
     static final String REFUSED = "Календар не змінено: це зачепило б заняття, змінені розпорядженнями, або "
-            + "відкриті рішення диспетчера. Спершу розв'яжіть конфлікти (скасуйте рішення або пару доповненням), "
+            + "відкриті рішення диспетчера. Спершу скасуйте ці рішення або пари на сторінці «Заміни», "
             + "потім повторіть.";
 
     private static final Logger log = LoggerFactory.getLogger(CalendarChangeListener.class);

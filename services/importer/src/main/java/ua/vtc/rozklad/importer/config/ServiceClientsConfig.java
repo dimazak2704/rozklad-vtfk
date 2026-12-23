@@ -5,7 +5,9 @@ import org.slf4j.MDC;
 import org.springframework.boot.restclient.RestClientCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
+import org.springframework.http.converter.FormHttpMessageConverter;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -13,15 +15,19 @@ import org.springframework.security.oauth2.client.AuthorizedClientServiceOAuth2A
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientManager;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientProviderBuilder;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
+import org.springframework.security.oauth2.client.endpoint.RestClientClientCredentialsTokenResponseClient;
+import org.springframework.security.oauth2.client.http.OAuth2ErrorResponseErrorHandler;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.web.client.OAuth2ClientHttpRequestInterceptor;
+import org.springframework.security.oauth2.core.http.converter.OAuth2AccessTokenResponseHttpMessageConverter;
 import org.springframework.web.client.RestClient;
 import ua.vtc.rozklad.importer.web.RequestIdFilter;
 
 /**
  * Outgoing calls: {@code coreRestClient} talks to core with a client-credentials token of the
  * service account {@code rozklad-importer} (realm role SERVICE); every RestClient forwards
- * {@code X-Request-Id}.
+ * {@code X-Request-Id}. Core and the token endpoint have the timeouts of {@code spring.http.clients.*}: an import
+ * job calls them on one of the few workers, and a server that never answers would hold it for ever.
  */
 @Configuration(proxyBeanMethods = false)
 public class ServiceClientsConfig {
@@ -47,10 +53,25 @@ public class ServiceClientsConfig {
 
     @Bean
     OAuth2AuthorizedClientManager serviceAuthorizedClientManager(ClientRegistrationRepository registrations,
-                                                                 OAuth2AuthorizedClientService authorizedClients) {
+                                                                 OAuth2AuthorizedClientService authorizedClients,
+                                                                 ClientHttpRequestFactory requestFactory) {
+        var tokens = new RestClientClientCredentialsTokenResponseClient();
+        tokens.setRestClient(tokenRestClient(requestFactory));
         var manager = new AuthorizedClientServiceOAuth2AuthorizedClientManager(registrations, authorizedClients);
-        manager.setAuthorizedClientProvider(OAuth2AuthorizedClientProviderBuilder.builder().clientCredentials().build());
+        manager.setAuthorizedClientProvider(OAuth2AuthorizedClientProviderBuilder.builder()
+                .clientCredentials(clientCredentials -> clientCredentials.accessTokenResponseClient(tokens)).build());
         return manager;
+    }
+
+    /** The default client of Spring Security's token response client, plus the timeouts it does not have. */
+    private static RestClient tokenRestClient(ClientHttpRequestFactory requestFactory) {
+        return RestClient.builder()
+                .requestFactory(requestFactory)
+                .configureMessageConverters(converters -> converters
+                        .addCustomConverter(new FormHttpMessageConverter())
+                        .addCustomConverter(new OAuth2AccessTokenResponseHttpMessageConverter()))
+                .defaultStatusHandler(new OAuth2ErrorResponseErrorHandler())
+                .build();
     }
 
     @Bean

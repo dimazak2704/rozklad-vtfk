@@ -26,19 +26,33 @@ public class PublishedOrders {
         this.clock = clock;
     }
 
-    /** @throws IllegalArgumentException for a draft — drafts are never served publicly */
+    /**
+     * Stores the order, unless a newer revision of it is stored already: core's outbox can re-send the first
+     * publication after the correction, and a dead letter can be replayed days later.
+     *
+     * @return the stored order; its revision is higher than the given one when that one came too late
+     * @throws IllegalArgumentException for a draft — drafts are never served publicly
+     */
     @Transactional
     public PublishedOrder store(OrderPayload order, UUID eventId) {
         if (order.status() != OrderStatus.PUBLISHED) {
             throw new IllegalArgumentException("Order " + order.id() + " is " + order.status() + ", not PUBLISHED");
         }
         String hash = hash(order);
-        Optional<PublishedOrder> existing = repository.findById(order.id());
+        Optional<PublishedOrder> existing = repository.findForUpdate(order.id());
         if (existing.isPresent()) {
+            if (existing.get().getRevision() > revision(order)) {
+                return existing.get();
+            }
             existing.get().replace(order, hash, eventId, clock.instant());
             return existing.get();
         }
         return repository.save(new PublishedOrder(order, hash, eventId, clock.instant()));
+    }
+
+    /** 1 for a first publication ({@code null} from an older producer), 2 and more for corrections. */
+    public static int revision(OrderPayload order) {
+        return order.revision() == null ? 1 : order.revision();
     }
 
     @Transactional(readOnly = true)

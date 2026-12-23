@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Exercises the main workflows against the running stack with real tokens of the sign-in service auth (docs/RUNNING.md).
 
-Run after `scripts/dev-stack.sh seed`. It CREATES data (an absence, changes and a published order on
-SMOKE_DATE, a generated draft version, optionally load items from the curriculum), so for a clean demo
+Run after `scripts/dev-stack.sh seed`. It CREATES data (an absence, changes and a published order on the next
+free study day of the stand, see free_day, a generated draft version, optionally load items from the
+curriculum), so for a clean demo
 database run `scripts/dev-stack.sh reset-data --yes && scripts/dev-stack.sh up --no-build && scripts/dev-stack.sh seed`
 afterwards.
 
@@ -20,13 +21,13 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import seed_demo as seed  # noqa: E402  (shared HTTP client and constants)
 
-SMOKE_DATE = "2026-11-12"  # четвер, майбутній навчальний день семестру I
-WEEK = ("2026-11-09", "2026-11-13")
+DAYS_AHEAD = 35  # how far free_day looks: five weeks cover both parities and a two-week practice of the groups
 
 
 def check(condition: bool, message: str) -> None:
@@ -85,6 +86,51 @@ def ids(client: seed.Client):
     return groups, teachers, rooms
 
 
+def next_order_number(admin: seed.Client) -> int:
+    numbers, page = [0], 0
+    while True:
+        answer = admin.get(f"/api/admin/orders?page={page}&size=100")
+        numbers += [order["number"] or 0 for order in answer["items"]]
+        page += 1
+        if page * 100 >= answer["total"]:
+            return max(numbers) + 1
+
+
+def own_lessons(admin: seed.Client, kind: str, owner: str, start: date, end: date) -> list[dict]:
+    days = admin.get(f"/api/public/schedule/{kind}/{owner}?from={start}&to={end}")["days"]
+    return [lesson for day in days for lesson in day["lessons"]]
+
+
+def study_week(admin: seed.Client, group: str, teacher: str) -> tuple[date, date]:
+    """The first week from the stand's today where both have lessons (4КІ1 is away for two weeks at times)."""
+    today = seed.stand_today(admin)
+    monday = today - timedelta(days=today.weekday())
+    for start in (monday + timedelta(weeks=n) for n in range(DAYS_AHEAD // 7 + 1)):
+        end = start + timedelta(days=4)
+        if own_lessons(admin, "group", group, start, end) and own_lessons(admin, "teacher", teacher, start, end):
+            return start, end
+    raise SystemExit(f"FAILED: no week with lessons in {DAYS_AHEAD} days after {today}: is the timetable published?")
+
+
+def free_day(admin: seed.Client, absent: str, substitute: str) -> str:
+    """The next study day without a published order on which the substitute is offered for a lesson of the absent."""
+    today = seed.stand_today(admin)
+    for day in seed.study_days(today + timedelta(days=1), today + timedelta(days=DAYS_AHEAD)):
+        order = admin.get(f"/api/public/changes?date={day}").get("order")
+        if order and order.get("number"):
+            continue
+        for lesson in own_lessons(admin, "teacher", absent, day, day):
+            if lesson["kind"] == "REGULAR" and offered(admin, lesson["id"], substitute):
+                return day.isoformat()
+    raise SystemExit(f"FAILED: no suitable day in {DAYS_AHEAD} days after {today}")
+
+
+def offered(admin: seed.Client, lesson: str, teacher: str) -> list[dict]:
+    options = admin.get(f"/api/admin/lessons/{lesson}/options")["options"]
+    return [o for o in options if o["kind"] in ("REPLACE_TEACHER", "REPLACE_DISCIPLINE")
+            and (o.get("teacher") or {}).get("id") == teacher]
+
+
 def step_public(admin: seed.Client, **_) -> None:
     anonymous = seed.API
     def public(path: str):
@@ -98,22 +144,32 @@ def step_public(admin: seed.Client, **_) -> None:
     check(any(item["label"] == "4КІ1" for item in found), "search «4ki1» (Latin) finds the group 4КІ1")
     found = public("/api/public/search?q=" + urllib.parse.quote("кренц"))
     check(any(item["type"] == "TEACHER" for item in found), "search «кренц» finds the teacher Кренцін")
-    week = f"from={WEEK[0]}&to={WEEK[1]}"
+    monday, friday = study_week(admin, groups["4КІ1"], teachers["Кренцін"])
+    week = f"from={monday}&to={friday}"
     group = public(f"/api/public/schedule/group/{groups['4КІ1']}?{week}")
     lessons = sum(len(day["lessons"]) for day in group["days"])
-    check(len(group["days"]) == 5 and lessons > 0, f"4КІ1 week {WEEK[0]}..{WEEK[1]}: {lessons} lessons")
+    check(len(group["days"]) == 5 and lessons > 0, f"4КІ1 week {monday}..{friday}: {lessons} lessons")
     teacher = public(f"/api/public/schedule/teacher/{teachers['Кренцін']}?{week}")
     check(sum(len(d["lessons"]) for d in teacher["days"]) > 0, "Кренцін has lessons that week")
     room = public(f"/api/public/schedule/room/{rooms['301']}?{week}")
     check(room["owner"]["label"].startswith("301") or room["owner"]["label"] == "301", "room 301 schedule")
-    changes = public("/api/public/changes?date=2026-10-19")
+    # старі дні відкриті гостю лише в межах історії (changesHistoryDays), працівникам — завжди
+    seen = meta.get("publicHistoryFrom") is None or meta["publicHistoryFrom"] <= "2026-10-19"
+    if not seen:
+        try:
+            public("/api/public/changes?date=2026-10-19")
+            check(False, "a day before publicHistoryFrom is closed to visitors")
+        except urllib.error.HTTPError as closed:
+            check(closed.code == 404, f"19.10.2026 is before {meta['publicHistoryFrom']}: closed to visitors")
+    read = public if seen else admin.get
+    changes = read("/api/public/changes?date=2026-10-19")
     check(changes["order"]["number"] == 35 and len(changes["groups"]) > 5,
-          f"public changes of 19.10.2026: order №{changes['order']['number']}, {len(changes['groups'])} groups")
-    day = public(f"/api/public/schedule/group/{groups['4КІ1']}?from=2026-10-19&to=2026-10-19")["days"][0]
+          f"changes of 19.10.2026: order №{changes['order']['number']}, {len(changes['groups'])} groups")
+    day = read(f"/api/public/schedule/group/{groups['4КІ1']}?from=2026-10-19&to=2026-10-19")["days"][0]
     replaced = [l for l in day["lessons"] if l["kind"] != "REGULAR"]
     check(any(l["discipline"]["shortName"] == "НДЕКС" for l in replaced),
           "4КІ1 on 19.10: pair 2 is НДЕКС Непийвода (applied by order №35)")
-    bells = public("/api/public/bells?date=2026-11-13")
+    bells = public(f"/api/public/bells?date={friday}")
     check(len(bells["slots"]) == 6, "Friday bells: 6 pairs")
     with urllib.request.urlopen(f"{anonymous}/api/public/ics/group/{groups['4КІ1']}.ics", timeout=60) as response:
         check(response.read(15).startswith(b"BEGIN:VCALENDAR"), "iCalendar export of 4КІ1")
@@ -133,30 +189,29 @@ def step_substitution(admin: seed.Client, stream: EventStream, **_) -> None:
 
     # відсутність викладача → уражені пари → ранжовані варіанти
     absent = teachers["Непийвода"]
-    existing = seed.items(admin.get(f"/api/admin/absences?from={SMOKE_DATE}&to={SMOKE_DATE}&teacherId={absent}"))
+    smoke_date = free_day(admin, absent, teachers["Кренцін"])
+    existing = seed.items(admin.get(f"/api/admin/absences?from={smoke_date}&to={smoke_date}&teacherId={absent}"))
     if existing:
         absence = existing[0]
     else:
-        absence = admin.post("/api/admin/absences", {"teacherId": absent, "dateFrom": SMOKE_DATE,
-                                                     "dateTo": SMOKE_DATE, "reasonCategory": "BUSINESS_TRIP"})
+        absence = admin.post("/api/admin/absences", {"teacherId": absent, "dateFrom": smoke_date,
+                                                     "dateTo": smoke_date, "reasonCategory": "BUSINESS_TRIP"})
         stream.wait_for("absence.created")
     # повторний запуск: відкриті рішення попереднього прогону скасовуємо (DELETE = CANCELLED)
-    for old in seed.items(admin.get(f"/api/admin/changes?date={SMOKE_DATE}")):
+    for old in seed.items(admin.get(f"/api/admin/changes?date={smoke_date}")):
         if old["status"] not in ("CANCELLED", "APPLIED"):
             admin.call("DELETE", f"/api/admin/changes/{old['id']}", expect_json=False)
     affected = admin.get(f"/api/admin/absences/{absence['id']}/affected")
-    check(len(affected) > 0, f"absence of Непийвода on {SMOKE_DATE}: {len(affected)} affected lessons")
+    check(len(affected) > 0, f"absence of Непийвода on {smoke_date}: {len(affected)} affected lessons")
     chosen = None
     for item in affected:
-        options = admin.get(f"/api/admin/lessons/{item['lesson']['id']}/options")["options"]
-        mine = [o for o in options if o["kind"] in ("REPLACE_TEACHER", "REPLACE_DISCIPLINE")
-                and (o.get("teacher") or {}).get("id") == teachers["Кренцін"]]
+        mine = offered(admin, item["lesson"]["id"], teachers["Кренцін"])
         if mine:
             chosen, option = item["lesson"], mine[0]
             break
     check(chosen is not None, "Кренцін is among the ranked candidates of an affected lesson")
     print(f"      option: {option['kind']}, score {option['score']}, {option['reasons']}")
-    request = {"kind": option["kind"], "date": SMOKE_DATE, "pairFrom": chosen["pair"],
+    request = {"kind": option["kind"], "date": smoke_date, "pairFrom": chosen["pair"],
                "groupId": chosen["group"]["id"], "subgroup": chosen["subgroup"], "originalLessonId": chosen["id"],
                "newTeacherId": teachers["Кренцін"], "reasonCode": "BUSINESS_TRIP", "absenceId": absence["id"]}
     if option.get("discipline"):
@@ -181,22 +236,23 @@ def step_substitution(admin: seed.Client, stream: EventStream, **_) -> None:
     for item in affected:
         if item["lesson"]["id"] != chosen["id"] and not item.get("decision"):
             admin.post("/api/admin/changes", {
-                "kind": "CANCEL", "date": SMOKE_DATE, "pairFrom": item["lesson"]["pair"],
+                "kind": "CANCEL", "date": smoke_date, "pairFrom": item["lesson"]["pair"],
                 "groupId": item["lesson"]["group"]["id"], "subgroup": item["lesson"]["subgroup"],
                 "originalLessonId": item["lesson"]["id"], "reasonCode": "BUSINESS_TRIP", "absenceId": absence["id"]})
-    dashboard = admin.get(f"/api/admin/dashboard?date={SMOKE_DATE}")
+    dashboard = admin.get(f"/api/admin/dashboard?date={smoke_date}")
     check(dashboard["absences"] >= 1 and dashboard["confirmed"] >= 1
           and any(alert["kind"] == "ORDER_NOT_PUBLISHED" for alert in dashboard["alerts"]),
-          f"dashboard {SMOKE_DATE}: absences {dashboard['absences']}, confirmed {dashboard['confirmed']}, "
+          f"dashboard {smoke_date}: absences {dashboard['absences']}, confirmed {dashboard['confirmed']}, "
           f"alert ORDER_NOT_PUBLISHED")
 
-    draft = admin.get(f"/api/admin/orders/draft?date={SMOKE_DATE}")
+    draft = admin.get(f"/api/admin/orders/draft?date={smoke_date}")
+    number = next_order_number(admin)
     order = admin.post(f"/api/admin/orders/{draft['id']}/publish")
-    check(order["number"] == 36 and order["status"] == "PUBLISHED",
+    check(order["number"] == number and order["status"] == "PUBLISHED",
           f"order published as №{order['number']} with {len(order['items'])} rows")
     stream.wait_for("order.published")
     stream.wait_for("schedule.changed")
-    mine = krentsin.get(f"/api/me/schedule?from={SMOKE_DATE}&to={SMOKE_DATE}")["days"][0]["lessons"]
+    mine = krentsin.get(f"/api/me/schedule?from={smoke_date}&to={smoke_date}")["days"][0]["lessons"]
     check(any(l["kind"] == "SUBSTITUTED" for l in mine), "the substitution is in krentsin's own schedule")
     # notification отримує розпорядження подією order.published, тож документ з'являється за мить
     for _ in range(30):

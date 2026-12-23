@@ -1,11 +1,11 @@
 import type { DashboardDto } from '@/api/types';
-import { countLabel, PAIR_FORMS } from '@/lib/labels';
+import { countLabel, PAIR_FORMS, plural } from '@/lib/labels';
 
 const CHANGES = ['заміна', 'заміни', 'замін'] as const;
 
-/** Що з дати не потрапить у чернетку розпорядження: три лічильники, що не перетинаються (панель core на дату). */
+/** Що на дату ще не вирішено, коли публікують розпорядження: три лічильники, що не перетинаються (панель core на дату). */
 export interface LeftOut {
-  /** Пари відсутніх викладачів, про які ще нічого не вирішено. */
+  /** Пари відсутніх, яких нікому провести: рішення немає або готове рішення лишає на парі самого відсутнього. */
   undecided: number;
   /** Зміни, що чекають відповіді викладача. */
   pending: number;
@@ -26,15 +26,14 @@ export function leftOutIsGap(left: LeftOut): boolean {
 }
 
 /**
- * «3 пари без рішення, 1 заміна чекає підтвердження і 1 без нового кандидата після відмови»; null — нічого не лишилось.
- * Кінець речення («— у документ не потраплять») додає місце показу.
+ * «3 пари без викладача, 1 пара після відмови, 2 заміни чекають підтвердження» — тими самими словами, що й смужка «Ще не
+ * вирішено» над документом; null — усе вирішено. Без викладача лишаються і пари, про які нічого не вирішено, і ті, де
+ * змінено лише аудиторію: їхній рядок у документі є, тож «у документ не потраплять» про них було б неправдою.
  */
-export function leftOutText(left: LeftOut): string | null {
+export function leftOutText({ undecided, pending, declined }: LeftOut): string | null {
   const parts: string[] = [];
-  if (left.undecided > 0) parts.push(`${countLabel(left.undecided, PAIR_FORMS)} без рішення`);
-  if (left.pending > 0) parts.push(`${countLabel(left.pending, CHANGES)} ще ${left.pending === 1 ? 'чекає' : 'чекають'} підтвердження`);
-  if (left.declined > 0) parts.push(`${left.declined} без нового кандидата після відмови`);
-  if (parts.length === 0) return null;
-  const last = parts.pop() as string;
-  return parts.length > 0 ? `${parts.join(', ')} і ${last}` : last;
+  if (undecided > 0) parts.push(`${countLabel(undecided, PAIR_FORMS)} без викладача`);
+  if (declined > 0) parts.push(`${countLabel(declined, PAIR_FORMS)} після відмови`);
+  if (pending > 0) parts.push(`${countLabel(pending, CHANGES)} ${plural(pending, ['чекає', 'чекають', 'чекають'])} підтвердження`);
+  return parts.length > 0 ? parts.join(', ') : null;
 }

@@ -323,6 +323,14 @@ describe('великий знак на сторінці входу', () => {
     expect(towerFrames[1]![0]).toBeLessThanOrEqual(95);
   });
 
+  it('світло біжить понад 5 хвилин і спиняється: забута вкладка не навантажує процесор', () => {
+    const turns = Number(/animation-iteration-count: (\d+);/.exec(css)?.[1]);
+    const cycle = Number(/animation-duration: ([\d.]+)s;/.exec(css)?.[1]);
+    expect(css).not.toMatch(/animation(-iteration-count)?:[^;]*infinite/);
+    expect(turns * cycle).toBeGreaterThan(5 * 60);
+    expect(turns * cycle).toBeLessThan(10 * 60);
+  });
+
   it('світло — один суцільний штрих на фігуру (хвіст і ширша голова з тим самим пунктиром), без шарів-рисок', () => {
     for (const group of ['auth-trace-outer', 'auth-trace-inner']) {
       expect(traceUses(group).map((use) => use.classes), group).toEqual([['auth-trace-tail'], ['auth-trace-head']]);
@@ -519,5 +527,31 @@ describe('великий знак на сторінці входу', () => {
     expect(motion).toMatch(/\.auth-trace \{\s*display: inline;/);
     const forced = css.slice(css.indexOf('@media (forced-colors: active)'));
     expect(forced).toMatch(/\.auth-trace \{\s*display: none;/);
+  });
+});
+
+/**
+ * Картка напряму «Кампус»: смуга з мальованим фасадом коледжу й плитка знака на її краї, як у шапці сайту
+ * і в картці входу SPA (AuthCard). Великий знак зі світлом лишається поруч із карткою, під нею.
+ */
+describe('сторінка входу: картка', () => {
+  it('знак у картці — плитка бренду на краю смуги з малюнком, а не голий контур', () => {
+    expect(loginHtml.match(/<svg class="auth-mark"/g)).toHaveLength(1);
+    const mark = /\.auth-mark \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(mark).toContain('background: var(--background-color-brand)');
+    expect(mark).toContain('color: var(--text-color-on-brand)');
+    expect(mark).toContain('margin-top: calc(var(--auth-banner) - var(--auth-icon-size) / 2)');
+  });
+
+  it('картка пласка, з радіусом токена hero, і лежить над великим знаком', () => {
+    const column = /\.auth-column \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(column).toContain('border-radius: var(--auth-radius-hero)');
+    expect(column).not.toContain('box-shadow');
+    expect(column).toContain('z-index: 1');
+    // великий знак рахує місце праворуч від картки (29 rem по центру), тож на неї не заходить
+    expect(column).toContain('max-width: 29rem');
+    expect(css).toContain('calc((50vw - 14.5rem - 3.5rem) * 23.2 / (var(--edge) - 1.4))');
+    expect(css).toMatch(/\.auth-spire \{\s*display: none;/);
+    expect(css).toMatch(/@media \(min-width: 1024px\) \{\s*\.auth-spire \{[^}]*display: block;[^}]*pointer-events: none;/);
   });
 });

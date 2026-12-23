@@ -114,6 +114,19 @@ describe('matchScore і fuzzyFilter', () => {
     expect(matchScore('непиввода', 'Непийвода М.В.')).toBeGreaterThanOrEqual(40);
   });
 
+  it('пропущена літера в короткому прізвищі не ховає викладача, хоч яку пропущено', () => {
+    for (const query of ['стахва', 'стхова', 'сахова', 'стахов']) expect(matchScore(query, 'Стахова Т.А.'), query).toBeGreaterThanOrEqual(40);
+    for (const query of ['крнцін', 'кренцн', 'кецін']) expect(matchScore(query, 'Кренцін М.Д.') > 0, query).toBe(query !== 'кецін');
+  });
+
+  it('короткі й чужі запити шуму не додають', () => {
+    const names = ['Стахова Т.А.', 'Кренцін М.Д.', 'Ткач Ж.М.', 'Ковальчук О.П.', 'Непийвода М.В.', '4КІ1', '3ОБ', 'ауд. 301'];
+    // до трьох літер — лише точний початок чи частина; дві помилки в короткому слові — вже інша людина
+    for (const query of ['стх', 'крн', 'стхв', 'кавач', 'сахва', 'петро', '302']) {
+      expect(names.filter((name) => matchScore(query, name) > 0), query).toEqual([]);
+    }
+  });
+
   it('знаходить прізвище, набране в англійській розкладці', () => {
     expect(fuzzyFilter(items, 'rhtywsy', texts)[0]?.label).toBe('Кренцін М.Д.');
   });
@@ -121,6 +134,22 @@ describe('matchScore і fuzzyFilter', () => {
   it('латиниця, набрана фонетично, знаходить групу', () => {
     const groups = [{ label: '2ОД' }, { label: '2ОБ' }];
     expect(fuzzyFilter(groups, '2ob', (g) => [g.label])[0]?.label).toBe('2ОБ');
+  });
+
+  it('код групи, набраний в англійській розкладці, знаходить саме цю групу, а не схожу', () => {
+    // «4кі2» на англійській розкладці — «4rs2»; фонетично це «4рс2», і від 4РТ2 його відділяє одна літера
+    const groups = ['4РТ2', '4КІ1', '4КІ2', '1КІ1', '2ЕА1'];
+    expect(fuzzyFilter(groups, '4rs2', (code) => [code])[0]).toBe('4КІ2');
+    expect(fuzzyFilter(groups, '1rs', (code) => [code])).toEqual(['1КІ1']);
+    expect(fuzzyFilter(groups, '2tf1', (code) => [code])[0]).toBe('2ЕА1');
+    expect(fuzzyFilter(groups, '4ki2', (code) => [code])[0]).toBe('4КІ2');
+  });
+
+  it('код без однієї літери знаходить групу, якщо курс і номер ті самі', () => {
+    const groups = ['4КІ1', '4КІ2', '3КІ2', '4РТ2', '4ОП12'];
+    expect(fuzzyFilter(groups, '4к2', (code) => [code])).toEqual(['4КІ2']);
+    expect(fuzzyFilter(groups, '4і2', (code) => [code])).toEqual(['4КІ2']);
+    expect(fuzzyFilter(groups, '4у2', (code) => [code])).toEqual([]);
   });
 
   it('порожній запит повертає список без змін', () => {

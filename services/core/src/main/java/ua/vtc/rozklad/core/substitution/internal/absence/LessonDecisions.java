@@ -20,11 +20,13 @@ import ua.vtc.rozklad.core.substitution.internal.effect.PlannedLesson;
 import ua.vtc.rozklad.core.timetable.Lesson;
 
 /**
- * The current decision about each lesson: the not cancelled change made for it, or a block that
- * covers its pair; the other subgroup's lesson that a change joins into one whole-group pair
- * ({@code Change#getJoinLessonId}) is decided by that change. A live decision (open or applied) wins over declined ones whatever their age: a
- * declined change asked again is the decision even when a newer change was declined meanwhile.
- * Only a lesson whose changes are all declined needs a decision again (the newest decline is shown).
+ * The current decision about each lesson: the not cancelled change made for it; the live change that
+ * takes it off as its second lesson ({@link Change#getSwapLessonId()}: moved by a swap, merged or joined
+ * with the other subgroup's; once declined it says nothing about that lesson); or a block that covers its
+ * pair. A published block took off the lessons it covered, so a lesson that still takes place in its
+ * pairs (the block's own ones) is not decided by it. A live decision (open or applied) wins over declined ones
+ * whatever their age: a declined change asked again is the decision even when a newer change was declined
+ * meanwhile. Only a lesson whose changes are all declined needs a decision again (the newest decline is shown).
  */
 @Component
 public class LessonDecisions {
@@ -51,14 +53,15 @@ public class LessonDecisions {
         List<Change> dated = changes.findAllByDateBetweenAndStatusIn(from, to, LIVE);
         Set<UUID> ids = lessons.stream().map(Lesson::getId).collect(Collectors.toSet());
         dated.stream()
-                .filter(change -> change.joinsSubgroups() && ids.contains(change.getJoinLessonId()))
-                .forEach(change -> decisions.merge(change.getJoinLessonId(), change, LessonDecisions::current));
+                .filter(change -> change.getStatus() != ChangeStatus.DECLINED && ids.contains(change.getSwapLessonId()))
+                .forEach(change -> decisions.merge(change.getSwapLessonId(), change, LessonDecisions::current));
         List<Change> blocks = dated.stream()
                 .filter(change -> change.getKind() == ChangeKind.BLOCK)
                 .toList();
         for (Lesson lesson : lessons) {
-            if (!decisions.containsKey(lesson.getId())) {
-                blockCovering(lesson, blocks).ifPresent(block -> decisions.put(lesson.getId(), block));
+            if (needsDecision(decisions.get(lesson.getId()))) {
+                blockCovering(lesson, blocks)
+                        .ifPresent(block -> decisions.merge(lesson.getId(), block, LessonDecisions::current));
             }
         }
         return decisions;
@@ -69,13 +72,33 @@ public class LessonDecisions {
         return decision == null || decision.getStatus() == ChangeStatus.DECLINED;
     }
 
+    /**
+     * {@code true} when {@code lesson} of an absent teacher has nobody to teach it: it needs a decision, or its
+     * open decision still counts on the absent teacher. That is a new room only, or another discipline that he
+     * teaches himself (alone or as one of a split): neither answers his absence. Such a change stays the
+     * lesson's one open decision, so it is cancelled before the lesson is covered.
+     */
+    public static boolean leavesUncovered(Lesson lesson, Change decision) {
+        return needsDecision(decision) || decision.isOpen() && keepsTeacher(lesson, decision);
+    }
+
+    /**
+     * Only a change made for the lesson itself. The teacher of a change's second lesson (a swap, merge or join) is
+     * its substitute: his absence at the change's pair is reported as an absent substitute's.
+     */
+    private static boolean keepsTeacher(Lesson lesson, Change decision) {
+        return lesson.getId().equals(decision.getOriginalLessonId())
+                && (decision.getKind() == ChangeKind.ROOM_CHANGE || decision.assigns(lesson.getTeacherId()));
+    }
+
     private static Optional<Change> blockCovering(Lesson lesson, List<Change> blocks) {
         return blocks.stream()
+                .filter(block -> block.getStatus() != ChangeStatus.APPLIED || !lesson.isScheduled())
                 .filter(block -> block.getDate().equals(lesson.getDate())
                         && block.getGroupId().equals(lesson.getGroupId())
                         && block.coversPair(lesson.getPairNumber())
                         && PlannedLesson.cohortsOverlap(block.getSubgroupNumber(), lesson.getSubgroupNumber()))
-                .max(Comparator.comparing(Change::getCreatedAt));
+                .reduce(LessonDecisions::current);
     }
 
     /** The live one of two decisions about a lesson, else the newer one. */

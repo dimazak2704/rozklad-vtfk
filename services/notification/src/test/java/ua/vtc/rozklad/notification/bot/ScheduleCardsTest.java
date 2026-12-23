@@ -3,11 +3,14 @@ package ua.vtc.rozklad.notification.bot;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.contracts.Parity;
 import ua.vtc.rozklad.notification.core.CoreDtos.GroupRef;
+import ua.vtc.rozklad.notification.core.CoreDtos.LessonItem;
 import ua.vtc.rozklad.notification.core.CoreDtos.PeriodKindRef;
 import ua.vtc.rozklad.notification.core.CoreDtos.Practice;
 import ua.vtc.rozklad.notification.core.CoreDtos.RoomRef;
@@ -15,6 +18,8 @@ import ua.vtc.rozklad.notification.core.CoreDtos.ScheduleDay;
 import ua.vtc.rozklad.notification.core.CoreDtos.TeacherRef;
 import ua.vtc.rozklad.notification.core.CoreQueries.DaySchedule;
 import ua.vtc.rozklad.notification.core.OwnerType;
+import ua.vtc.rozklad.notification.substitution.SubstitutionRequest.Details;
+import ua.vtc.rozklad.notification.substitution.UnpublishedSubstitutions;
 import ua.vtc.rozklad.notification.support.CoreFixtures;
 import ua.vtc.rozklad.notification.text.TeacherLabels;
 
@@ -52,6 +57,92 @@ class ScheduleCardsTest {
                 .contains("4КІ1 · НДКС · ауд. 6")
                 .contains("замість <s>СТП</s>")
                 .doesNotContain("Непийвода М. В. · ауд");
+    }
+
+    /** The teacher has agreed, but the order is not out yet: core's schedule does not have the lesson. */
+    @Test
+    void agreedSubstitutionsStandAmongTheTeachersOwnLessonsByPair() {
+        DaySchedule day = new DaySchedule(OwnerType.TEACHER, CoreFixtures.TEACHER_NEPYIVODA, "Непийвода М.В.",
+                CoreFixtures.teacherDay(MONDAY)); // the second pair, 4КІ1
+        Details first = change(1, 1, "4КІ2", 0, ChangeKind.REPLACE_DISCIPLINE, "Комп’ютерні мережі", "Колесник А.І.", "14");
+        Details last = change(5, 6, "3КІ1", 1, ChangeKind.REPLACE_TEACHER, null, "Крисак Л.", null);
+
+        assertThat(card(day, List.of(entry(last), entry(first)), List.of())).endsWith("""
+                <b>1</b> · 08:30–09:30 · 🔁 заміна, ще не опублікована
+                4КІ2 · Надійність &amp; діагностика · ауд. 14
+                замість «Комп’ютерні мережі» (Колесник А.І.)
+
+                <b>2</b> · 09:40–10:40 · 🔁 заміна
+                4КІ1 · НДКС · ауд. 6
+                замість <s>СТП</s>
+                <i>Взаємна заміна</i>
+
+                <b>5–6</b> · 08:30–09:30 · 🔁 заміна, ще не опублікована
+                3КІ1 (1 підгр.) · Надійність &amp; діагностика
+                замість Крисак Л.""");
+    }
+
+    @Test
+    void anUnpublishedAdditionalPairAndABlockAreNotCalledASubstitution() {
+        DaySchedule day = new DaySchedule(OwnerType.TEACHER, CoreFixtures.TEACHER_NEPYIVODA, "Непийвода М.В.",
+                CoreFixtures.teacherDay(MONDAY));
+        Details extra = change(4, 4, "4КІ2", 0, ChangeKind.ADDITIONAL, null, null, "14");
+        Details block = change(5, 6, "3КІ1", 0, ChangeKind.BLOCK, null, null, "14");
+
+        assertThat(card(day, List.of(entry(extra), entry(block)), List.of()))
+                .contains("<b>4</b> · 08:30–09:30 · ➕ додаткова пара, ще не опублікована\n")
+                .contains("<b>5–6</b> · 08:30–09:30 · 📌 блок пар, ще не опублікований\n")
+                .doesNotContain("заміна, ще");
+    }
+
+    @Test
+    void aDayWithOnlyAnAgreedSubstitutionIsNotADayWithoutLessons() {
+        DaySchedule free = new DaySchedule(OwnerType.TEACHER, CoreFixtures.TEACHER_NEPYIVODA, "Непийвода М.В.",
+                new ScheduleDay(MONDAY, 1, "ПОНЕДІЛОК", Parity.DENOMINATOR, true, null, List.of(), List.of()));
+        Details agreed = change(3, 3, "4КІ2", 0, ChangeKind.REPLACE_TEACHER, null, null, "14");
+        Details asked = change(4, 4, "1КІ2", 2, ChangeKind.REPLACE_TEACHER, null, null, null);
+
+        assertThat(card(free, List.of(entry(agreed)), List.of(entry(asked)))).doesNotContain("Пар немає")
+                .endsWith("4КІ2 · Надійність &amp; діагностика · ауд. 14\n\n"
+                        + "❓ Чекає вашої відповіді: 4 пара, 1КІ2 (2 підгр.).");
+        assertThat(card(free, List.of(), List.of(entry(asked)))).contains("Пар немає 🙂")
+                .endsWith("❓ Чекає вашої відповіді: 4 пара, 1КІ2 (2 підгр.).");
+        assertThat(card(free, List.of(), List.of())).endsWith("Пар немає 🙂");
+    }
+
+    @Test
+    void anAgreedChangeOfTheTeachersOwnPairReplacesItAndAPublishedOneIsNotRepeated() {
+        ScheduleDay lessons = CoreFixtures.teacherDay(MONDAY);
+        DaySchedule day = new DaySchedule(OwnerType.TEACHER, CoreFixtures.TEACHER_NEPYIVODA, "Непийвода М.В.", lessons);
+        Details samePair = change(2, 2, "4КІ1", 0, ChangeKind.REPLACE_DISCIPLINE, "СТП", null, "6");
+
+        assertThat(card(day, List.of(entry(samePair)), List.of())).contains("замість «СТП»")
+                .doesNotContain("4КІ1 · НДКС");
+        // the order is out and the schedule has the change; the new status of the local copy is still on its way
+        UUID changeId = UUID.randomUUID();
+        LessonItem lesson = lessons.lessons().getFirst();
+        ScheduleDay published = new ScheduleDay(MONDAY, 1, "ПОНЕДІЛОК", Parity.DENOMINATOR, true, null,
+                List.of(new LessonItem(lesson.id(), lesson.pair(), lesson.startsAt(), lesson.endsAt(),
+                        lesson.discipline(), lesson.teacher(), lesson.room(), lesson.group(), lesson.subgroup(),
+                        lesson.kind(), lesson.online(), lesson.original(), lesson.reasonText(), changeId)), List.of());
+        assertThat(card(new DaySchedule(OwnerType.TEACHER, CoreFixtures.TEACHER_NEPYIVODA, "Непийвода М.В.", published),
+                List.of(new UnpublishedSubstitutions.Entry(changeId, samePair)), List.of()))
+                .contains("4КІ1 · НДКС").doesNotContain("ще не опублікована");
+    }
+
+    private static String card(DaySchedule day, List<UnpublishedSubstitutions.Entry> agreed,
+                               List<UnpublishedSubstitutions.Entry> waiting) {
+        return ScheduleCards.day(day, null, TeacherLabels.SHORT_FORM, new UnpublishedSubstitutions.Day(agreed, waiting));
+    }
+
+    private static UnpublishedSubstitutions.Entry entry(Details details) {
+        return new UnpublishedSubstitutions.Entry(UUID.randomUUID(), details);
+    }
+
+    private static Details change(int pair, int lastPair, String group, int subgroup, ChangeKind kind,
+                                  String originalDiscipline, String originalTeacher, String room) {
+        return new Details(MONDAY, pair, lastPair, LocalTime.of(8, 30), LocalTime.of(9, 30), group, subgroup,
+                "Надійність & діагностика", kind, originalDiscipline, originalTeacher, "ABSENT", room);
     }
 
     @Test

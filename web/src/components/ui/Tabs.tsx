@@ -1,8 +1,27 @@
 import { Tabs as RadixTabs } from 'radix-ui';
-import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
-export const Tabs = RadixTabs.Root;
+/** Активна вкладка — для TabsContent: вміст малюємо самі, у тому ж кадрі, що й зміна вкладки. */
+const ActiveTab = createContext<string | undefined>(undefined);
+
+/** Вкладки Radix, які знають своє значення (і кероване через `value`, і власне з `defaultValue`). */
+export function Tabs({ value, defaultValue, onValueChange, ...props }: ComponentProps<typeof RadixTabs.Root>) {
+  const [own, setOwn] = useState(defaultValue);
+  const active = value ?? own;
+  return (
+    <ActiveTab.Provider value={active}>
+      <RadixTabs.Root
+        value={active}
+        onValueChange={(next) => {
+          if (value === undefined) setOwn(next);
+          onValueChange?.(next);
+        }}
+        {...props}
+      />
+    </ActiveTab.Provider>
+  );
+}
 
 /**
  * Список вкладок з одним індикатором: смужка 2 px під активною вкладкою їде до нової (200 мс) — як у посилань шапки.
@@ -91,6 +110,27 @@ export function TabsTrigger({ className, count, icon, children, ...props }: Tabs
   );
 }
 
-export function TabsContent({ className, ...props }: ComponentProps<typeof RadixTabs.Content>) {
-  return <RadixTabs.Content className={cn('pt-4 focus-visible:outline-none', className)} {...props} />;
+export interface TabsContentProps extends ComponentProps<typeof RadixTabs.Content> {
+  /**
+   * Вміст, показаний хоч раз, лишається змонтованим: незбережене у формі не зникає, коли людина глянула в іншу
+   * вкладку. Для вкладок лише з переглядом не потрібно.
+   */
+  keepMounted?: boolean;
+}
+
+/**
+ * Вміст вкладки. Панелі є в DOM завжди (неактивні — `hidden` і порожні), а вміст активної малюється в тому ж
+ * кадрі, що й зміна вкладки. Radix показує його кадром пізніше (Presence), і «Назад» на сторінку з вкладкою в
+ * адресі відновлював прокрутку ще на короткій сторінці — людина опинялась нагорі, а не там, звідки пішла.
+ * Неактивна вкладка нічого не монтує, тож і її запити не йдуть (виняток — `keepMounted` після першого показу).
+ */
+export function TabsContent({ className, value, children, keepMounted = false, forceMount: _forceMount, ...props }: TabsContentProps) {
+  const shown = useContext(ActiveTab) === value;
+  const [opened, setOpened] = useState(shown);
+  if (shown && !opened) setOpened(true);
+  return (
+    <RadixTabs.Content value={value} forceMount hidden={!shown} className={cn('pt-4 focus-visible:outline-none', className)} {...props}>
+      {shown || (keepMounted && opened) ? children : null}
+    </RadixTabs.Content>
+  );
 }

@@ -17,7 +17,7 @@ catalog, calendar, period-kinds, access, account, email, settings, telegram); к
 | `queryKeys.ts` | Ієрархічні ключі `qk.public…`, `qk.me…`, `qk.admin…`, `qk.importer…`, `qk.notify…` |
 | `queryClient.ts` | Політика кешу: `staleTime` 30 с, повтор лише мережевих збоїв і 5xx/429 (до 2 разів), мутації без повторів |
 | `meta.ts` | Запити оболонки: `usePublicMeta()`, `usePublicSearch(q)`, `useBells(date)` |
-| `sse.ts`, `useEventStream.ts` | Потік `GET /api/events/stream` через fetch (з Bearer), перепідключення з backoff, `Last-Event-ID` |
+| `sse.ts`, `useEventStream.ts` | Потік `GET /api/events/stream` через fetch (з Bearer), перепідключення з backoff, `Last-Event-ID`; потік має лише вкладка, на яку дивляться (`live-tabs.ts`) |
 | `live.ts` | `useLiveConnection()` (уже викликано в макетах адмінки й кабінету) і `useServerEvent(type, handler)` для сторінок |
 
 ## Мок-API

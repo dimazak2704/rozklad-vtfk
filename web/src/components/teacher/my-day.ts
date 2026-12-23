@@ -1,19 +1,25 @@
 /** Мій день як речення: що я веду і коли наступна пара. Чиста логіка без React — для тестів. */
 import type { AbsenceDto, BellSlotDto, ChangeDto, DayDto, IsoDate, LessonView, Uuid } from '@/api/types';
 import { changeSideOf, changeSideRoom } from '@/lib/change-sides';
+import { changePairNumbers, changePairs } from '@/lib/change-pairs';
+import { changeWords } from '@/lib/change-words';
 import type { ProvisionalState } from '@/lib/schedule';
 import {
   addDays,
   compareIsoDates,
+  formatDateRange,
   formatDayMonth,
   formatWeekdayDateAfterNa,
   isoWeekday,
   isWeekend,
+  nearestStudyDay,
   relativeDayLabel,
+  shiftStudyDay,
   timeToMinutes,
 } from '@/lib/date';
 import { WEEKDAY_ACCUSATIVE } from '@/lib/labels';
 import { roomLabel } from '@/lib/schedule';
+import { joined, pairsText } from './absence-days';
 import { changeJoinNote, changeRoom, changeSubgroup } from './change-text';
 
 /** «СТП, 4КІ2, ауд. 304» — що саме веде викладач. */
@@ -23,6 +29,11 @@ export function lessonPhrase(lesson: Pick<LessonView, 'discipline' | 'group' | '
 
 export function ownLessons(day: DayDto | undefined, teacherId: string): LessonView[] {
   return (day?.lessons ?? []).filter((lesson) => lesson.teacher?.id === teacherId && lesson.kind !== 'CANCELLED').sort((a, b) => a.pair - b.pair);
+}
+
+/** Чи скінчилася сьогоднішня пара; часу не знаємо — ні. */
+function isLessonOver(lesson: LessonView, minutes: number): boolean {
+  return Boolean(lesson.endsAt) && timeToMinutes(lesson.endsAt ?? '') <= minutes;
 }
 
 type AbsenceSpan = Pick<AbsenceDto, 'dateFrom' | 'dateTo' | 'pairs'>;
@@ -57,6 +68,38 @@ export function absentPairsSentence(pairs: readonly number[]): string {
   return `На ${list}\u00a0парах ви відсутні — що з ними буде, вирішить диспетчер.`;
 }
 
+/**
+ * «Ви відсутні 14–15 грудня і 17 грудня (3 і 4 пари). Що буде з вашими парами, вирішить диспетчер.» — про дні, де
+ * попереду ще стоять мої пари, на які я відсутній: рішення про них у розкладі ще немає. Таких немає — null.
+ */
+export function awaitingDecisionNote(
+  days: readonly DayDto[],
+  absences: readonly AbsenceSpan[],
+  teacherId: string,
+  today: IsoDate,
+  minutes: number,
+): string | null {
+  let lessons = 0;
+  const spans = [...absences]
+    .sort((a, b) => compareIsoDates(a.dateFrom, b.dateFrom))
+    .flatMap((absence) => {
+      const pairs = new Set<number>();
+      const waiting = days.filter((day) => {
+        if (compareIsoDates(day.date, today) < 0) return false;
+        const covered = ownLessons(day, teacherId).filter((lesson) => isAbsentAt([absence], day.date, lesson.pair) && !(day.date === today && isLessonOver(lesson, minutes)));
+        lessons += covered.length;
+        for (const lesson of covered) pairs.add(lesson.pair);
+        return covered.length > 0;
+      });
+      const dates = waiting.map((day) => day.date).sort(compareIsoDates);
+      const [first, last] = [dates[0], dates.at(-1)];
+      if (!first || !last) return [];
+      return [`${formatDateRange(first, last)}${absence.pairs ? ` (${pairsText([...pairs].sort((a, b) => a - b))})` : ''}`];
+    });
+  if (spans.length === 0) return null;
+  return `Ви відсутні ${joined(spans)}. Що буде з ${lessons === 1 ? 'вашою парою' : 'вашими парами'}, вирішить диспетчер.`;
+}
+
 /** Крапка в кінці речення, якщо його не закінчує скорочення («с.з.»). */
 export function endSentence(text: string): string {
   return /[.!?…]$/.test(text) ? text : `${text}.`;
@@ -89,6 +132,32 @@ export function nextDaySentence(days: readonly DayDto[], today: IsoDate, teacher
   const when = `У ${WEEKDAY_ACCUSATIVE[isoWeekday(next.day.date)] ?? ''}, ${formatDayMonth(next.day.date)}, ${fact}`;
   const tomorrow = addDays(today, 1);
   return endSentence(isWeekend(tomorrow) ? when : `Завтра пар немає. ${when}`);
+}
+
+/**
+ * З якого дня починає форма відсутності: перший день із моїми парами (сьогодні — доки є пара, що ще не скінчилася),
+ * на який відсутність ще не внесено. День, де внесено лише окремі пари, теж минаємо: форма починає з «Увесь день», а
+ * такий запит на нього сервер відхилить. Пар у `days` немає — наступний навчальний день; розклад невідомий — сьогодні.
+ */
+export function firstAbsenceDay(
+  days: readonly DayDto[] | undefined,
+  today: IsoDate,
+  teacherId: string,
+  minutes: number,
+  absences: readonly Pick<AbsenceDto, 'dateFrom' | 'dateTo'>[] = [],
+): IsoDate {
+  const reported = (date: IsoDate) =>
+    absences.some((absence) => compareIsoDates(absence.dateFrom, date) <= 0 && compareIsoDates(absence.dateTo, date) >= 0);
+  const withLessons = (days ?? [])
+    .filter((day) => compareIsoDates(day.date, today) >= 0 && !reported(day.date))
+    .filter((day) => ownLessons(day, teacherId).some((lesson) => day.date !== today || !isLessonOver(lesson, minutes)))
+    .map((day) => day.date)
+    .sort(compareIsoDates);
+  if (withLessons[0]) return withLessons[0];
+  const todayKnown = days?.some((day) => day.date === today) ?? false;
+  let date = todayKnown ? shiftStudyDay(today, 1) : nearestStudyDay(today);
+  while (reported(date)) date = shiftStudyDay(date, 1);
+  return date;
 }
 
 /** Що показує годинник сьогодні: дзвінки дня і хвилини від півночі. */
@@ -133,7 +202,7 @@ export function pendingRequests(changes: readonly ChangeDto[], today: IsoDate, c
 /**
  * Мої заміни на день, яких ще немає в опублікованому розкладі: я погодився (або мене повідомили, NOTIFY), але
  * розпорядження на цей день ще не опубліковане. Вести пару все одно мені, тож «зараз» має її знати.
- * Опубліковані (APPLIED) уже стоять серед моїх пар; відхилені й передані доповненням — не мої.
+ * Опубліковані (APPLIED) уже стоять серед моїх пар; відхилені й передані іншому виправленням — не мої.
  */
 export function confirmedAssignments(changes: readonly ChangeDto[], date: IsoDate): ChangeDto[] {
   return changes
@@ -153,12 +222,17 @@ function keepsOwnPair(change: ChangeDto): boolean {
 
 /** Пари, які займають заміни (BLOCK/ADDITIONAL — кілька поспіль). */
 export function assignmentPairs(assignments: readonly ChangeDto[]): number[] {
-  return assignments.flatMap((c) => Array.from({ length: Math.max(c.pairTo - c.pairFrom + 1, 1) }, (_, i) => c.pairFrom + i));
+  return assignments.flatMap(changePairNumbers);
+}
+
+/** « на 3–4 пари», коли зміна займає кілька пар: відлік веде до однієї з них, а речення називає всі. */
+function onPairs(change: ChangeDto): string {
+  return change.pairTo > change.pairFrom ? ` на ${changePairs(change)}` : '';
 }
 
 /** «заміна: СТП, 4КІ1, ауд. 14» — пара із заміни так само, як власна пара в реченні «зараз». */
 export function assignmentPhrase(change: ChangeDto, teacherId?: Uuid | null): string {
-  return `заміна: ${changeParts(change, teacherId)}`;
+  return `${changeWords(change.kind).title.toLocaleLowerCase('uk')}${onPairs(change)}: ${changeParts(change, teacherId)}`;
 }
 
 /** «СТП, 4КІ1, ауд. 14» — що саме вестиму за заміною: нова дисципліна й аудиторія, а якщо їх не міняли — давні. */
@@ -173,12 +247,12 @@ function changeParts(change: ChangeDto, teacherId?: Uuid | null): string {
 
 /** «запит на заміну: СТП, 4КІ2 — чекає вашої відповіді» — пара з запиту, коли «зараз» саме про неї. */
 export function requestPhrase(change: ChangeDto, teacherId?: Uuid | null): string {
-  return `запит на заміну: ${changeParts(change, teacherId)}\u00a0— чекає вашої відповіді`;
+  return `запит на ${changeWords(change.kind).accusative}${onPairs(change)}: ${changeParts(change, teacherId)}\u00a0— чекає вашої відповіді`;
 }
 
 /** «Ще чекає вашої відповіді запит на заміну — 3 пара: СТП, 4КІ2.» — запит на пізнішу пару сьогодні. */
 export function laterRequestSentence(change: ChangeDto): string {
-  return `Ще чекає вашої відповіді запит на заміну\u00a0— ${change.pairFrom}\u00a0пара: ${changeParts(change)}.`;
+  return `Ще чекає вашої відповіді запит на ${changeWords(change.kind).accusative}\u00a0— ${changePairs(change)}: ${changeParts(change)}.`;
 }
 
 /**
@@ -186,27 +260,29 @@ export function laterRequestSentence(change: ChangeDto): string {
  * розкладі, тож «Завтра пар немає» поруч із проханням на завтра звучало б як суперечність:
  * «Завтра пар немає, але є запит на заміну — 1 пара о 08:30. У понеділок, 16 листопада, перша о 09:40 — …».
  * Запит пізніше за мою наступну пару не згадуємо: до нього ще дійде черга, а список запитів стоїть одразу нижче.
- * `ownDate` — день моєї наступної пари (null — пар попереду немає), `startsAt` — початок пари з запиту.
+ * `ownDate` — день моєї наступної пари (null — пар попереду немає), `time` — час запиту
+ * (`changeTimeText`): «1 пара о 08:30», а кілька пар — «3–4 пари, 11:00–13:10».
  */
 export function withRequest(
   next: string | null,
   request: ChangeDto | null,
   today: IsoDate,
   ownDate: IsoDate | null,
-  startsAt?: string,
+  time?: string | null,
 ): string | null {
   if (!request) return next;
-  const pair = `${request.pairFrom}\u00a0пара${startsAt ? ` о\u00a0${startsAt}` : ''}`;
+  const pair = `${changePairs(request)}${time ? `${time.includes('–') ? ', ' : ' о\u00a0'}${time}` : ''}`;
+  const what = `запит на ${changeWords(request.kind).accusative}`;
   const relative = relativeDayLabel(request.date, today);
   const noneTomorrow = 'Завтра пар немає.';
-  if (relative === 'Сьогодні') return [`Сьогодні ще є запит на заміну\u00a0— ${pair}.`, next].filter(Boolean).join(' ');
+  if (relative === 'Сьогодні') return [`Сьогодні ще є ${what}\u00a0— ${pair}.`, next].filter(Boolean).join(' ');
   if (relative === 'Завтра') {
-    if (next?.startsWith(noneTomorrow)) return `Завтра пар немає, але є запит на заміну\u00a0— ${pair}.${next.slice(noneTomorrow.length)}`;
-    if (next?.startsWith('Завтра ')) return `${next} Ще є запит на заміну\u00a0— ${pair}.`;
-    return [`Завтра є запит на заміну\u00a0— ${pair}.`, next].filter(Boolean).join(' ');
+    if (next?.startsWith(noneTomorrow)) return `Завтра пар немає, але є ${what}\u00a0— ${pair}.${next.slice(noneTomorrow.length)}`;
+    if (next?.startsWith('Завтра ')) return `${next} Ще є ${what}\u00a0— ${pair}.`;
+    return [`Завтра є ${what}\u00a0— ${pair}.`, next].filter(Boolean).join(' ');
   }
   if (ownDate && compareIsoDates(request.date, ownDate) > 0) return next;
-  return [next, `Є запит на заміну на ${formatWeekdayDateAfterNa(request.date)}\u00a0— ${pair}.`].filter(Boolean).join(' ');
+  return [next, `Є ${what} на ${formatWeekdayDateAfterNa(request.date)}\u00a0— ${pair}.`].filter(Boolean).join(' ');
 }
 
 /** Префікс id заняття, яке `assignmentLessons` будує з ще не опублікованої заміни. */
@@ -221,7 +297,7 @@ function assignedKind(change: ChangeDto): LessonView['kind'] {
 
 /**
  * Заняття з підтвердженої, але ще не опублікованої заміни — так, як його покаже розклад після публікації:
- * «Заміна», закреслене «замість кого», група й аудиторія. BLOCK — одне заняття на кілька пар, решта — по одному на пару.
+ * «Заміна», закреслене «замість кого», група й аудиторія. Кілька пар (BLOCK/ADDITIONAL) — по заняттю на кожну.
  * Час — з дзвінків дня; без них — null (клітинка покаже пару без часу).
  */
 export function assignmentLessons(change: ChangeDto, bells?: readonly BellSlotDto[], teacherId?: Uuid | null): LessonView[] {
@@ -229,15 +305,13 @@ export function assignmentLessons(change: ChangeDto, bells?: readonly BellSlotDt
   // пара всієї групи, поділена на підгрупи: у моєму розкладі — лише моя підгрупа з моєю аудиторією
   const mine = changeSideOf(change, teacherId);
   if (!discipline) return [];
-  const block = change.kind === 'BLOCK';
-  const pairs = block ? [change.pairFrom] : assignmentPairs([change]);
-  return pairs.map((pair) => {
-    const last = block ? change.pairTo : pair;
+  return changePairNumbers(change).map((pair) => {
+    const slot = bells?.find((bell) => bell.pair === pair);
     return {
       id: `${ASSIGNED_PREFIX}${change.id}-${pair}`,
       pair,
-      startsAt: bells?.find((slot) => slot.pair === pair)?.startsAt ?? null,
-      endsAt: bells?.find((slot) => slot.pair === last)?.endsAt ?? null,
+      startsAt: slot?.startsAt ?? null,
+      endsAt: slot?.endsAt ?? null,
       discipline,
       teacher: mine.parties.teacher,
       room: changeSideRoom(change, mine),
@@ -250,6 +324,25 @@ export function assignmentLessons(change: ChangeDto, bells?: readonly BellSlotDt
       changeId: change.id,
     };
   });
+}
+
+/** Чи стоїть заняття на парах блоку в тієї самої групи (підгрупи). */
+function coveredBy(block: ChangeDto, lesson: LessonView): boolean {
+  return (
+    lesson.group.id === block.group.id &&
+    changePairNumbers(block).includes(lesson.pair) &&
+    (block.subgroup === 0 || lesson.subgroup === 0 || block.subgroup === lesson.subgroup)
+  );
+}
+
+/**
+ * Заняття дня без тих, які забрали підтверджені, ще не опубліковані заміни: звичайні пари групи під блоком (як у core)
+ * і пара моєї підгрупи, коли підгрупи обʼєднали й пару всієї групи веду я.
+ */
+export function withoutTakenLessons(lessons: readonly LessonView[], assigned: readonly ChangeDto[]): LessonView[] {
+  const joined = new Set(assigned.map((change) => change.joinLessonId).filter(Boolean));
+  const blocks = assigned.filter((change) => change.kind === 'BLOCK');
+  return lessons.filter((lesson) => !joined.has(lesson.id) && !blocks.some((block) => coveredBy(block, lesson)));
 }
 
 /**
@@ -271,10 +364,7 @@ export function withAssignments<T extends { days: DayDto[] }>(
     const extra = assigned.flatMap((change) => assignmentLessons(change, bellsByDate.get(day.date), teacherId));
     if (extra.length === 0) return day;
     touched = true;
-    // обʼєднання підгруп, де пару всієї групи веду я, викладач іншої підгрупи: моєї пари підгрупи вже не буде
-    const joined = new Set(assigned.map((change) => change.joinLessonId).filter(Boolean));
-    const own = day.lessons.filter((lesson) => !joined.has(lesson.id));
-    return { ...day, lessons: [...own, ...extra].sort((a, b) => a.pair - b.pair || a.subgroup - b.subgroup) };
+    return { ...day, lessons: [...withoutTakenLessons(day.lessons, assigned), ...extra].sort((a, b) => a.pair - b.pair || a.subgroup - b.subgroup) };
   });
   return touched ? { ...schedule, days } : schedule;
 }

@@ -3,8 +3,10 @@ package ua.vtc.rozklad.notification.orders;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import ua.vtc.rozklad.contracts.OrderRowType;
+import ua.vtc.rozklad.contracts.events.OrderPayload.Item;
 import ua.vtc.rozklad.notification.support.Order35;
 
 class OrderTextsTest {
@@ -12,7 +14,7 @@ class OrderTextsTest {
     @Test
     void groupMessageShowsWhatChangedCompactly() {
         String text = OrderTexts.forGroup(Order35.payload(), "4КІ1",
-                OrderRows.forGroup(Order35.payload(), "4КІ1"));
+                OrderRows.forGroup(Order35.payload(), "4КІ1"), true);
         assertThat(text).isEqualTo("""
                 📢 <b>4КІ1</b> · зміни на понеділок, 19 жовтня
                 Розпорядження №35 · знаменник
@@ -26,7 +28,7 @@ class OrderTextsTest {
     @Test
     void groupMessageOfACorrectionShowsOnlyWhatChanged() {
         String text = OrderTexts.correctionForGroup(Order35.corrected(), "4КІ1",
-                OrderRows.correctedForGroup(Order35.corrected(), "4КІ1"));
+                OrderRows.correctedForGroup(Order35.corrected(), "4КІ1"), true);
         assertThat(text).isEqualTo("""
                 ✏️ <b>4КІ1</b> · Виправлено розпорядження №35
                 Зміни на понеділок, 19 жовтня · знаменник
@@ -39,6 +41,15 @@ class OrderTextsTest {
                 🚫 Більше не діє: <s>🔁 2 пара: НДКС · Непийвода, ауд. 6 замість СТП · Кренцін · взаємна заміна</s>
 
                 <i>Виправлене розпорядження повністю — на зображенні.</i>""");
+    }
+
+    /** Without LibreOffice no picture follows, so the text must not point at one. */
+    @Test
+    void withoutAPictureAGroupMessageDoesNotPromiseOne() {
+        assertThat(OrderTexts.forGroup(Order35.payload(), "4КІ1", OrderRows.forGroup(Order35.payload(), "4КІ1"),
+                false)).doesNotContain("на зображенні").endsWith("взаємна заміна");
+        assertThat(OrderTexts.correctionForGroup(Order35.corrected(), "4КІ1",
+                OrderRows.correctedForGroup(Order35.corrected(), "4КІ1"), false)).doesNotContain("на зображенні");
     }
 
     @Test
@@ -85,6 +96,30 @@ class OrderTextsTest {
                 "Крисак Л. (п.)", "Відп.", "Ін.мова", "Можаровська", "12", null), false))
                 .isEqualTo("👥 <b>2 пара</b>: обидві підгрупи разом — <b>Ін.мова · Можаровська</b>, ауд. 12"
                         + "\n      замість <s>Ін.мова · Крисак Л. (п.)</s> · викладач відсутній");
+    }
+
+    /** A teacher reads that his own lesson moves; a group and the document keep the short row. */
+    @Test
+    void aTeacherReadsAboutTheNewRoomOfHisLesson() {
+        Item row = new Item(UUID.randomUUID(), "4КІ1", "3-4", OrderRowType.ROOM_CHANGE, null, null, null, null, null,
+                "12", null, "Непийвода");
+        assertThat(OrderTexts.describe(row, true))
+                .isEqualTo("🚪 <b>4КІ1, 3–4 пари</b>: нова аудиторія <b>12</b>");
+        assertThat(OrderTexts.plain(row)).isEqualTo("🚪 4КІ1, 3–4 пари: нова аудиторія 12");
+        assertThat(OrderTexts.describe(row, false)).isEqualTo("🚪 <b>3–4 пари</b>: аудиторія <b>12</b>");
+    }
+
+    /** A letter has no strike-through: the lesson that will not take place follows a dash, not «пари не буде НДКС». */
+    @Test
+    void aLetterRowNamesTheCancelledLessonAfterADash() {
+        assertThat(OrderTexts.plain(Order35.row("4КІ2", "1", OrderRowType.CANCELLATION, "НДКС", "Непийвода", "Відп.",
+                null, null, null, null)))
+                .isEqualTo("❌ 4КІ2, 1 пара: пари не буде — НДКС · Непийвода · викладач відсутній");
+        assertThat(OrderTexts.plain(Order35.row("2КІ1", "6", OrderRowType.FINISHED, "Іст.Укр.", "Романюк", "Вичит.",
+                null, null, null, null))).isEqualTo("🏁 2КІ1, 6 пара: пари не буде (вичитано) — Іст.Укр. · Романюк");
+        assertThat(OrderTexts.plain(Order35.row("4КІ3", "2", OrderRowType.REPLACEMENT, "КБ", "Непийвода", "Відп.",
+                "СТП", "Кренцін", "14", null)))
+                .isEqualTo("🔁 4КІ3, 2 пара: СТП · Кренцін, ауд. 14 замість КБ · Непийвода · викладач відсутній");
     }
 
     @Test

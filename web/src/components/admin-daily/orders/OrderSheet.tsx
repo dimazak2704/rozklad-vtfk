@@ -1,10 +1,11 @@
 import type { CSSProperties, ReactNode } from 'react';
 import type { ChangeDto, OrderDto, OrderItemDto, Uuid } from '@/api/types';
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui';
+import { HoverPeek } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatLongDate, formatOrderDateLine } from '@/lib/date';
 import { CHANGE_KIND_LABEL, CHANGE_STATUS_LABEL } from '@/lib/labels';
 import { ChangeTimeline } from '../ChangeTimeline';
+import { changePlace } from '../format';
 import {
   cellLines,
   COLUMN_TWIPS,
@@ -126,7 +127,7 @@ function ChangeHover({ change }: { change: ChangeDto }) {
   return (
     <div className="flex w-[min(20rem,calc(100vw-3rem))] flex-col gap-2.5 font-sans">
       <p className="text-ui font-semibold text-primary">
-        {CHANGE_KIND_LABEL[change.kind]} · {change.group.code}, {change.pairFrom} пара
+        {CHANGE_KIND_LABEL[change.kind]} · {changePlace(change)}
       </p>
       <p className="text-caption text-secondary">Стан: {CHANGE_STATUS_LABEL[change.status]}</p>
       <ChangeTimeline change={change} />
@@ -270,12 +271,9 @@ export function OrderSheet({ order, parentNumber = null, changes, fresh, classNa
               );
               if (!change) return row;
               return (
-                <HoverCard key={item.id} openDelay={350} closeDelay={100}>
-                  <HoverCardTrigger asChild>{row}</HoverCardTrigger>
-                  <HoverCardContent side="top" align="center">
-                    <ChangeHover change={change} />
-                  </HoverCardContent>
-                </HoverCard>
+                <HoverPeek key={item.id} side="top" align="center" peek content={<ChangeHover change={change} />}>
+                  {row}
+                </HoverPeek>
               );
             })}
             <BlankRow />

@@ -3,8 +3,14 @@ package ua.vtc.rozklad.core.order;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.JsonPath;
 import jakarta.persistence.EntityManager;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
@@ -24,6 +30,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.WebApplicationContext;
+import ua.vtc.rozklad.contracts.AbsenceReasonCategory;
+import ua.vtc.rozklad.contracts.AbsenceSource;
 import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.contracts.ChangeStatus;
 import ua.vtc.rozklad.contracts.OrderKind;
@@ -33,12 +42,15 @@ import ua.vtc.rozklad.contracts.events.OrderPublished;
 import ua.vtc.rozklad.contracts.events.RozkladEvents;
 import ua.vtc.rozklad.contracts.events.ScheduleChangeReason;
 import ua.vtc.rozklad.contracts.events.ScheduleChanged;
+import ua.vtc.rozklad.core.accounting.AccountingQueries;
 import ua.vtc.rozklad.core.accounting.TeacherActivity;
 import ua.vtc.rozklad.core.accounting.TeacherActivityProvider;
 import ua.vtc.rozklad.core.calendar.CalendarPeriodKind;
 import ua.vtc.rozklad.core.calendar.Semester;
+import ua.vtc.rozklad.core.catalog.ApiTestSupport;
 import ua.vtc.rozklad.core.catalog.Discipline;
 import ua.vtc.rozklad.core.catalog.Room;
+import ua.vtc.rozklad.core.catalog.RoomRef;
 import ua.vtc.rozklad.core.catalog.StudentGroup;
 import ua.vtc.rozklad.core.catalog.Teacher;
 import ua.vtc.rozklad.core.order.internal.draft.OrderDrafts;
@@ -53,6 +65,8 @@ import ua.vtc.rozklad.core.substitution.ChangeRepository;
 import ua.vtc.rozklad.core.substitution.PreferenceKind;
 import ua.vtc.rozklad.core.substitution.fixture.EventProbe;
 import ua.vtc.rozklad.core.substitution.fixture.ScheduleFixture;
+import ua.vtc.rozklad.core.substitution.internal.absence.AbsenceRequests;
+import ua.vtc.rozklad.core.substitution.internal.absence.AbsenceService;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeCommands;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeDto;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeViews;
@@ -60,11 +74,16 @@ import ua.vtc.rozklad.core.substitution.internal.change.CreateChangeRequest;
 import ua.vtc.rozklad.core.support.CoreIntegrationTest;
 import ua.vtc.rozklad.core.support.StatementCounter;
 import ua.vtc.rozklad.core.support.TestClock;
+import ua.vtc.rozklad.core.support.TestJwts;
 import ua.vtc.rozklad.core.timetable.Lesson;
 import ua.vtc.rozklad.core.timetable.LessonConflictChecker;
 import ua.vtc.rozklad.core.timetable.LessonOrigin;
 import ua.vtc.rozklad.core.timetable.LessonRepository;
 import ua.vtc.rozklad.core.timetable.LessonStatus;
+import ua.vtc.rozklad.core.timetable.LessonView;
+import ua.vtc.rozklad.core.timetable.LessonViewKind;
+import ua.vtc.rozklad.core.timetable.ScheduleOwnerType;
+import ua.vtc.rozklad.core.timetable.ScheduleQueries;
 
 /**
  * The real order №35 of 19.10.2026 (DOMAIN §11) rebuilt from changes: the draft with the exact
@@ -86,6 +105,9 @@ class OrderPublicationIT {
 
     @Autowired
     private ChangeCommands changeCommands;
+
+    @Autowired
+    private AbsenceService absences;
 
     @Autowired
     private OrderDrafts drafts;
@@ -127,13 +149,22 @@ class OrderPublicationIT {
     private RestTestClient client;
 
     @Autowired
+    private WebApplicationContext context;
+
+    @Autowired
     private TestClock clock;
 
     @Autowired
     private TeacherActivityProvider teacherActivity;
 
     @Autowired
+    private AccountingQueries accounting;
+
+    @Autowired
     private LessonConflictChecker datedConflicts;
+
+    @Autowired
+    private ScheduleQueries schedules;
 
     private ScheduleFixture fixture;
     private Semester semester;
@@ -148,6 +179,7 @@ class OrderPublicationIT {
     private Teacher prokopchuk;
     private Teacher nepyivoda;
     private Lesson tk1EnglishFirstSubgroup;
+    private Lesson tk1EnglishSecondSubgroup;
     private Lesson ki12English;
     private Lesson m1English;
     private Lesson f3English;
@@ -163,6 +195,7 @@ class OrderPublicationIT {
     private Teacher hanza;
     private Room room204;
     private Room room403;
+    private Room room110;
     private Room room12;
 
     @BeforeEach
@@ -198,13 +231,13 @@ class OrderPublicationIT {
 
         room204 = fixture.room("204");
         room403 = fixture.room("403");
-        Room room110 = fixture.room("110");
+        room110 = fixture.room("110");
         room12 = fixture.room("12");
         Room room405 = fixture.room("405");
         Room room6 = fixture.room("6");
 
         tk1EnglishFirstSubgroup = fixture.lesson(semester, MONDAY, 1, tk1, 1, english, krysak, room110);
-        fixture.lesson(semester, MONDAY, 1, tk1, 2, english, mozharovska, room12);
+        tk1EnglishSecondSubgroup = fixture.lesson(semester, MONDAY, 1, tk1, 2, english, mozharovska, room12);
         for (int pair = 2; pair <= 4; pair++) {
             fixture.lesson(semester, MONDAY, pair, tk1, 0, culture, sharovarska, room405);
         }
@@ -352,6 +385,8 @@ class OrderPublicationIT {
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.days[0].lessons.length()").isEqualTo(4)
+                .jsonPath("$.days[0].lessons[*].endsAt")
+                .isEqualTo(List.of("09:30", "10:40", "12:00", "13:10"))
                 .jsonPath("$.days[0].lessons[?(@.kind != 'BLOCK')]").isEmpty();
         UUID sharovarska = jdbc.queryForObject("SELECT id FROM teacher WHERE short_name = 'Шароварська Т.М.'",
                 UUID.class);
@@ -375,7 +410,7 @@ class OrderPublicationIT {
      * the number, the earlier version is kept, and the event names only the new row and its group and teachers.
      */
     @Test
-    void changeConfirmedAfterPublicationCorrectsTheOrderUnderItsNumber() {
+    void changeConfirmedAfterPublicationCorrectsTheOrderUnderItsNumber() throws Exception {
         EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ORDER_PUBLISHED);
         createOrder35Changes();
         OrderDto main = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
@@ -440,6 +475,14 @@ class OrderPublicationIT {
                             .containsExactly("Непийвода М.В.");
                 });
         assertThat(drafts.draftFor(MONDAY).id()).as("nothing new: the corrected order").isEqualTo(main.id());
+        // the archive marks the corrected order without opening it
+        ApiTestSupport.mockMvc(context)
+                .perform(get("/api/admin/orders").param("from", "2026-10-19").param("to", "2026-10-19")
+                        .with(TestJwts.admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].number").value(35))
+                .andExpect(jsonPath("$.items[0].correctedAt").isNotEmpty());
         assertThat(lessons.findAllByGroupIdAndDateBetweenOrderByDateAscPairNumberAsc(ki41.getId(), MONDAY, MONDAY))
                 .filteredOn(lesson -> lesson.isScheduled() && lesson.getPairNumber() == 3)
                 .singleElement().satisfies(lesson -> {
@@ -461,6 +504,98 @@ class OrderPublicationIT {
                 .isEqualTo(List.of("6"))
                 .jsonPath("$.groups[?(@.group.code == '4КІ1')].items[?(@.rowType == 'ROOM_CHANGE')].orderNumber")
                 .isEqualTo(List.of(35));
+    }
+
+    /**
+     * The order prints only group, pair and room of a room change, so the event names the teachers of the lessons
+     * ({@code lessonTeacher}): that is how notification finds the row of an affected teacher. The document, the
+     * archive and the REST rows stay without a teacher.
+     */
+    @Test
+    void roomChangeRowsNameTheTeachersOfTheirLessonsInTheEventOnly() {
+        EventProbe probe = EventProbe.listen(amqpAdmin, rabbitTemplate, RozkladEvents.ORDER_PUBLISHED);
+        changeRoom(ki41Ndks, room12);
+        changeRoom(tk1EnglishFirstSubgroup, room403);
+
+        OrderDto main = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+
+        assertThat(main.roomChanges()).extracting(OrderPublicationIT::printed).containsExactly(
+                "1ТК1 | 1 | ROOM_CHANGE |  |  |  |  |  | 403",
+                "4КІ1 | 3 | ROOM_CHANGE |  |  |  |  |  | 12");
+        assertThat(probe.await(OrderPublished.class, event -> event.order().id().equals(main.id()), 1, WAIT))
+                .singleElement().satisfies(event -> {
+                    assertThat(event.order().roomChanges()).extracting(OrderPayload.Item::groupCode,
+                                    OrderPayload.Item::lessonTeacher, OrderPayload.Item::fromTeacher,
+                                    OrderPayload.Item::toTeacher)
+                            .containsExactly(tuple("1ТК1", "Крисак Л.", null, null),
+                                    tuple("4КІ1", "Непийвода", null, null));
+                    assertThat(event.order().affectedTeachers()).extracting(OrderPayload.AffectedTeacher::name)
+                            .containsExactly("Крисак Л.В.", "Непийвода М.В.");
+                });
+
+        // виправлення: друга підгрупа теж переходить, рядок стає спільним
+        changeRoom(tk1EnglishSecondSubgroup, room204);
+        OrderDto corrected = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+
+        assertThat(corrected.roomChanges()).extracting(OrderPublicationIT::printed).containsExactly(
+                "1ТК1 | 1 | ROOM_CHANGE |  |  |  |  |  | 403/204",
+                "4КІ1 | 3 | ROOM_CHANGE |  |  |  |  |  | 12");
+        assertThat(probe.await(OrderPublished.class, event -> event.order().id().equals(main.id())
+                && event.order().corrected(), 1, WAIT)).singleElement().satisfies(event -> {
+                    OrderPayload payload = event.order();
+                    assertThat(payload.roomChanges()).extracting(OrderPayload.Item::lessonTeacher)
+                            .containsExactly("Крисак Л./Можаровська", "Непийвода");
+                    assertThat(payload.correction().added()).singleElement().satisfies(row -> {
+                        assertThat(row.roomText()).isEqualTo("403/204");
+                        assertThat(row.lessonTeacher()).isEqualTo("Крисак Л./Можаровська");
+                    });
+                    assertThat(payload.correction().removed()).singleElement().satisfies(row -> {
+                        assertThat(row.roomText()).isEqualTo("403");
+                        assertThat(row.lessonTeacher()).as("the row before had one subgroup").isEqualTo("Крисак Л.");
+                    });
+                });
+    }
+
+    /** The order prints no subgroup in a room change; the site must say whose room changed. */
+    @Test
+    void publicRoomChangeOfOneSubgroupNamesTheSubgroup() {
+        changeRoom(tk1EnglishSecondSubgroup, room403);
+        changeRoom(ki41Ndks, room12);
+
+        OrderDto published = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+
+        assertThat(published.roomChanges()).extracting(OrderPublicationIT::printed).containsExactly(
+                "1ТК1 | 1 | ROOM_CHANGE |  |  |  |  |  | 403",
+                "4КІ1 | 3 | ROOM_CHANGE |  |  |  |  |  | 12");
+        visitorsLookOn(MONDAY);
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.groups[0].items[0].subgroupNote").isEqualTo("2 підгрупа")
+                .jsonPath("$.groups[0].items[0].from.teacher").isEqualTo("Можаровська")
+                .jsonPath("$.groups[1].items[0].subgroupNote").doesNotExist();
+    }
+
+    /** Both subgroups go to one shared room: the order prints the room once, the row is about the whole group. */
+    @Test
+    void publicRoomChangeOfBothSubgroupsToOneRoomNamesNoSubgroup() {
+        Room gym = fixture.room("С.з.");
+        jdbc.update("update room set max_parallel = 3 where id = ?", gym.getId());
+        changeRoom(tk1EnglishFirstSubgroup, gym);
+        changeRoom(tk1EnglishSecondSubgroup, gym);
+
+        OrderDto published = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+
+        assertThat(published.roomChanges()).extracting(OrderPublicationIT::printed)
+                .containsExactly("1ТК1 | 1 | ROOM_CHANGE |  |  |  |  |  | С.з.");
+        visitorsLookOn(MONDAY);
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.groups[0].items.length()").isEqualTo(1)
+                .jsonPath("$.groups[0].items[0].subgroupNote").doesNotExist()
+                .jsonPath("$.groups[0].items[0].from.teacher").doesNotExist()
+                .jsonPath("$.groups[0].items[0].previousRoom").doesNotExist();
     }
 
     /**
@@ -618,6 +753,8 @@ class OrderPublicationIT {
                         .anySatisfy(found -> {
                             assertThat(found.kind()).isEqualTo(ConflictKind.TEACHER);
                             assertThat(found.lessonIds()).containsExactly(clash.getId());
+                            assertThat(found.message()).isEqualTo("1КІ2, 2 пара 19.10.2026 — Прокопчук О.В. уже має "
+                                    + "2 пару: група 1М (БЖ).");
                         }));
 
         assertThat(orders.findById(draft.id()).orElseThrow().getNumber()).isNull();
@@ -625,6 +762,47 @@ class OrderPublicationIT {
         assertThat(lessons.findById(ki12English.getId()).orElseThrow().isScheduled()).isTrue();
         assertThat(lessons.findAllByGroupIdAndDateBetweenOrderByDateAscPairNumberAsc(ki12.getId(), MONDAY, MONDAY))
                 .noneMatch(lesson -> lesson.getOrigin() == LessonOrigin.CHANGE);
+    }
+
+    /**
+     * An order has many rows: every refusal says which one it is about (group, date, pair, teacher), so the
+     * dispatcher finds the change to fix.
+     */
+    @Test
+    void everyConflictOfAPublicationNamesItsRow() {
+        replaceTeacher(ki12English, prokopchuk);
+        changeRoom(ki41Ndks, room12);
+        changeCommands.create(new CreateChangeRequest(ChangeKind.ADDITIONAL, MONDAY, 4, null, op12.getId(), 0,
+                null, bzh.getId(), pohosian.getId(), room403.getId(), null, ReasonCode.OTHER, null, null), "admin");
+        // після підтвердження: замінника зареєстровано відсутнім, аудиторію 12 і 4 пару групи 1ОП2 зайняли
+        absences.report(prokopchuk.getId(), new AbsenceRequests.AbsenceData(MONDAY, MONDAY, List.of(2),
+                AbsenceReasonCategory.OTHER, null), AbsenceSource.ADMIN, "admin");
+        fixture.lesson(semester, MONDAY, 3, ki42, 0, opcz, hanza, room12);
+        fixture.lesson(semester, MONDAY, 4, op12, 0, opcz, yemelianenko, room204);
+        OrderDto draft = drafts.draftFor(MONDAY);
+
+        assertThatThrownBy(() -> publication.publish(draft.id(), "admin"))
+                .isInstanceOfSatisfying(ConflictException.class, conflict -> {
+                    assertThat(conflict).hasMessage("Розпорядження не опубліковано: у розкладі є конфлікти.");
+                    assertThat(conflict.getConflicts()).extracting(ConflictDto::message).containsExactlyInAnyOrder(
+                            "1ОП2, 4 пара 19.10.2026, Погосян А.Г. — група 1ОП2 уже має 4 пару: ОПЦЗ.",
+                            "4КІ1, 3 пара 19.10.2026, Непийвода М.В. — аудиторія 12 зайнята на 3 парі: група 4КІ2.",
+                            "1КІ2, 2 пара 19.10.2026 — замінник Прокопчук О.В. відсутній.");
+                });
+        assertThat(orders.findById(draft.id()).orElseThrow().getNumber()).isNull();
+    }
+
+    /** The lesson of a confirmed change was taken off meanwhile: the refusal names that lesson too. */
+    @Test
+    void lessonTakenOffAfterTheConfirmationIsNamed() {
+        replaceTeacher(ki12English, prokopchuk);
+        jdbc.update("update lesson set status = 'CANCELLED' where id = ?", ki12English.getId());
+        OrderDto draft = drafts.draftFor(MONDAY);
+
+        assertThatThrownBy(() -> publication.publish(draft.id(), "admin"))
+                .isInstanceOfSatisfying(ConflictException.class, conflict -> assertThat(conflict.getConflicts())
+                        .extracting(ConflictDto::message).containsExactly(
+                                "1КІ2, 2 пара 19.10.2026, Крисак Л.В. — заняття вже змінене або скасоване."));
     }
 
     /**
@@ -645,7 +823,8 @@ class OrderPublicationIT {
                         .singleElement().satisfies(found -> {
                             assertThat(found.kind()).isEqualTo(ConflictKind.GROUP);
                             assertThat(found.lessonIds()).containsExactly(ki12English.getId());
-                            assertThat(found.message()).startsWith("У групи 1КІ2 19.10.2026 занять немає (Практика 1КІ2 і 1М)");
+                            assertThat(found.message()).isEqualTo("1КІ2, 2 пара 19.10.2026, Прокопчук О.В. — у групи цього "
+                                    + "дня занять немає (Практика 1КІ2 і 1М). Скасуйте зміну або змініть календар.");
                         }));
         assertThat(orders.findById(draft.id()).orElseThrow().getNumber()).isNull();
         assertThat(changes.findAllById(List.of(replacement.id(), cancellation.id())))
@@ -654,6 +833,25 @@ class OrderPublicationIT {
         changeCommands.cancel(replacement.id(), "admin");
         assertThat(publication.publish(drafts.draftFor(MONDAY).id(), "admin").number()).isEqualTo(35);
         assertThat(lessons.findById(m1English.getId()).orElseThrow().isScheduled()).isFalse();
+    }
+
+    /** One message per change, not per pair: a block names all its pairs, a room change the lesson's own teacher. */
+    @Test
+    void refusalOnADayWithoutClassesNamesEveryPairAndTheTeacher() {
+        changeCommands.create(new CreateChangeRequest(ChangeKind.BLOCK, MONDAY, 7, 8, m1.getId(), 0, null, zu.getId(),
+                yemelianenko.getId(), room204.getId(), null, ReasonCode.OTHER, "Навчальні збори", null), "admin");
+        changeRoom(ki12English, room12);
+        fixture.period(semester, CalendarPeriodKind.PRACTICE, "Практика 1КІ2 і 1М", MONDAY, MONDAY,
+                "1КІ2, 1М – практика 19.10.26", List.of(ki12.getId(), m1.getId()));
+        OrderDto draft = drafts.draftFor(MONDAY);
+
+        assertThatThrownBy(() -> publication.publish(draft.id(), "admin"))
+                .isInstanceOfSatisfying(ConflictException.class, conflict -> assertThat(conflict.getConflicts())
+                        .extracting(ConflictDto::message).containsExactlyInAnyOrder(
+                                "1М, 7–8 пари 19.10.2026, Ємельяненко О.П. — у групи цього дня занять немає "
+                                        + "(Практика 1КІ2 і 1М). Скасуйте зміну або змініть календар.",
+                                "1КІ2, 2 пара 19.10.2026, Крисак Л.В. — у групи цього дня занять немає "
+                                        + "(Практика 1КІ2 і 1М). Скасуйте зміну або змініть календар."));
     }
 
     /**
@@ -690,6 +888,426 @@ class OrderPublicationIT {
                 .jsonPath("$.days[0].lessons[0].kind").isEqualTo("CANCELLED")
                 .jsonPath("$.days[0].lessons[0].teacher.shortName").isEqualTo("Прокопчук О.В.")
                 .jsonPath("$.days[0].lessons[0].changeId").isEqualTo(cancellation.id().toString());
+    }
+
+    /**
+     * A correction changes the lesson a published change created, so the lesson before it is only the previous
+     * version of the order. Students compare the day with the timetable: «instead of» names the lesson by the
+     * timetable, and a lesson that got its teacher and room back is an ordinary one again. The teacher who got the
+     * lesson back does not see it cancelled next to itself.
+     */
+    @Test
+    void aLessonCorrectedSeveralTimesIsShownAgainstTheTimetable() {
+        Lesson corrected = published(replaceTeacher(published(replaceTeacher(ki12English, prokopchuk)), hanza));
+
+        assertThat(day(ScheduleOwnerType.GROUP, ki12.getId())).singleElement().satisfies(view -> {
+            assertThat(view.kind()).isEqualTo(LessonViewKind.SUBSTITUTED);
+            assertThat(view.teacher().id()).isEqualTo(hanza.getId());
+            assertThat(view.original().teacher().id()).isEqualTo(krysak.getId());
+        });
+
+        Lesson moved = published(changeRoom(corrected, room12));
+
+        assertThat(day(ScheduleOwnerType.GROUP, ki12.getId())).singleElement().satisfies(view -> {
+            assertThat(view.kind()).as("still another teacher").isEqualTo(LessonViewKind.SUBSTITUTED);
+            assertThat(view.room().id()).isEqualTo(room12.getId());
+            assertThat(view.original().teacher().id()).isEqualTo(krysak.getId());
+            assertThat(view.original().room().id()).isEqualTo(room110.getId());
+            assertThat(view.reasonText()).as("why the teacher changed, as on /changes").isEqualTo("Відп.");
+        });
+
+        visitorsLookOn(MONDAY);
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.groups[?(@.group.code == '1КІ2')].items.length()").isEqualTo(1)
+                .jsonPath("$.groups[?(@.group.code == '1КІ2')].items[0].rowType").isEqualTo("REPLACEMENT")
+                .jsonPath("$.groups[?(@.group.code == '1КІ2')].items[0].from.teacher").isEqualTo("Крисак Л.")
+                .jsonPath("$.groups[?(@.group.code == '1КІ2')].items[0].to.teacher").isEqualTo("Ганза")
+                .jsonPath("$.groups[?(@.group.code == '1КІ2')].items[0].reasonText").isEqualTo("Відп.")
+                .jsonPath("$.groups[?(@.group.code == '1КІ2')].items[0].room").isEqualTo("12");
+
+        Lesson returned = published(replaceTeacher(moved, krysak));
+
+        assertThat(List.of(day(ScheduleOwnerType.GROUP, ki12.getId()), secondPair(krysak))).allSatisfy(views ->
+                assertThat(views).singleElement().satisfies(view -> {
+                    assertThat(view.kind()).as("only the room differs").isEqualTo(LessonViewKind.ROOM_CHANGED);
+                    assertThat(view.original().room().id()).isEqualTo(room110.getId());
+                    assertThat(view.reasonText()).isNull();
+                }));
+
+        ChangeDto last = changeRoom(returned, room110);
+        published(last);
+
+        assertThat(List.of(day(ScheduleOwnerType.GROUP, ki12.getId()), secondPair(krysak))).allSatisfy(views ->
+                assertThat(views).singleElement().satisfies(view -> {
+                    assertThat(view.kind()).as("as in the timetable").isEqualTo(LessonViewKind.REGULAR);
+                    assertThat(view.original()).isNull();
+                    assertThat(view.reasonText()).isNull();
+                    assertThat(view.changeId()).isEqualTo(last.id());
+                }));
+        assertThat(secondPair(prokopchuk)).as("had the lesson in the first version").singleElement()
+                .satisfies(view -> assertThat(view.kind()).isEqualTo(LessonViewKind.CANCELLED));
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.groups.length()").isEqualTo(0);
+    }
+
+    /**
+     * A cancelled pair comes back only as an additional one: «пари не буде» and «додаткова пара» of the same lesson
+     * must not stand side by side. An additional pair of another discipline leaves the cancelled one in sight.
+     */
+    @Test
+    void aCancelledPairGivenBackIsShownOnce() {
+        published(cancel(ki12English), cancel(m1English));
+        additional(ki12, 2, ki12English.getDisciplineId(), krysak, room110);
+        additional(m1, 3, bzh.getId(), pohosian, room204);
+        publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+
+        assertThat(List.of(day(ScheduleOwnerType.GROUP, ki12.getId()), secondPair(krysak))).allSatisfy(views ->
+                assertThat(views).singleElement()
+                        .satisfies(view -> assertThat(view.kind()).isEqualTo(LessonViewKind.ADDITIONAL)));
+        assertThat(day(ScheduleOwnerType.GROUP, m1.getId())).extracting(LessonView::kind)
+                .containsExactlyInAnyOrder(LessonViewKind.CANCELLED, LessonViewKind.ADDITIONAL);
+        visitorsLookOn(MONDAY);
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.groups[?(@.group.code == '1КІ2')].items[*].rowType").isEqualTo(List.of("ADDITIONAL"))
+                .jsonPath("$.groups[?(@.group.code == '1М')].items[*].rowType")
+                .isEqualTo(List.of("CANCELLATION", "ADDITIONAL"));
+    }
+
+    /**
+     * Both subgroups were joined, the joined pair was cancelled and each subgroup got its own one back. A teacher has
+     * only one of the two pairs in the day, and still must not see «пари не буде» of the whole group next to it.
+     */
+    @Test
+    void aJoinedPairGivenBackToEachSubgroupIsNotCancelledInTheDayOfItsTeacher() {
+        Lesson joined = published(changeCommands.create(new CreateChangeRequest(ChangeKind.MERGE_SUBGROUPS, MONDAY, 1,
+                null, tk1.getId(), null, tk1EnglishSecondSubgroup.getId(), null, null, null,
+                tk1EnglishFirstSubgroup.getId(), ReasonCode.ABSENT, null, null), "admin"));
+        assertThat(joined.getTeacherId()).isEqualTo(krysak.getId());
+        Lesson handedOver = published(replaceTeacher(joined, prokopchuk));
+        assertThat(day(ScheduleOwnerType.GROUP, tk1.getId())).filteredOn(view -> view.pair() == 1).singleElement()
+                .satisfies(view -> assertThat(view.mergedSubgroups()).as("still for both subgroups").isTrue());
+        published(cancel(published(replaceTeacher(handedOver, krysak))));
+        assertThat(firstPair(ScheduleOwnerType.TEACHER, krysak.getId())).containsExactly(LessonViewKind.CANCELLED);
+
+        additionalInSubgroup(1, krysak, room110);
+        publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        assertThat(firstPair(ScheduleOwnerType.TEACHER, krysak.getId())).as("the other subgroup still has no pair")
+                .containsExactlyInAnyOrder(LessonViewKind.CANCELLED, LessonViewKind.ADDITIONAL);
+
+        additionalInSubgroup(2, prokopchuk, room204);
+        publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        assertThat(firstPair(ScheduleOwnerType.TEACHER, krysak.getId())).containsExactly(LessonViewKind.ADDITIONAL);
+        assertThat(firstPair(ScheduleOwnerType.ROOM, room110.getId())).containsExactly(LessonViewKind.ADDITIONAL);
+        assertThat(firstPair(ScheduleOwnerType.GROUP, tk1.getId()))
+                .containsExactly(LessonViewKind.ADDITIONAL, LessonViewKind.ADDITIONAL);
+        visitorsLookOn(MONDAY);
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.groups[?(@.group.code == '1ТК1')].items[*].rowType").isEqualTo(List.of("ADDITIONAL"));
+    }
+
+    /** The timetable and the list of changes agree about additional pairs of the subgroups that were joined later. */
+    @Test
+    void joinedAdditionalPairsTakePlaceUntilTheJoinedPairItselfIsCancelled() {
+        published(cancel(published(changeCommands.create(new CreateChangeRequest(ChangeKind.MERGE_SUBGROUPS, MONDAY, 1,
+                null, tk1.getId(), null, tk1EnglishSecondSubgroup.getId(), null, null, null,
+                tk1EnglishFirstSubgroup.getId(), ReasonCode.ABSENT, null, null), "admin"))));
+        additionalInSubgroup(1, krysak, room110);
+        additionalInSubgroup(2, prokopchuk, room204);
+        publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        Map<Integer, UUID> additional = lessons.findAllByGroupIdAndDateBetweenOrderByDateAscPairNumberAsc(tk1.getId(),
+                        MONDAY, MONDAY).stream()
+                .filter(lesson -> lesson.isScheduled() && lesson.getPairNumber() == 1)
+                .collect(Collectors.toMap(Lesson::getSubgroupNumber, Lesson::getId));
+
+        Lesson joined = published(changeCommands.create(new CreateChangeRequest(ChangeKind.MERGE_SUBGROUPS, MONDAY, 1,
+                null, tk1.getId(), null, additional.get(2), null, null, null, additional.get(1), ReasonCode.ABSENT, null,
+                null), "admin"));
+
+        assertThat(day(ScheduleOwnerType.GROUP, tk1.getId())).filteredOn(view -> view.pair() == 1).singleElement()
+                .satisfies(view -> assertThat(view.mergedSubgroups()).isTrue());
+        visitorsLookOn(MONDAY);
+        assertThat(rowTypesOf("1ТК1")).contains("MERGE_SUBGROUPS").doesNotContain("CANCELLATION");
+
+        published(cancel(joined));
+
+        assertThat(firstPair(ScheduleOwnerType.GROUP, tk1.getId())).containsOnly(LessonViewKind.CANCELLED);
+        assertThat(rowTypesOf("1ТК1")).contains("CANCELLATION").doesNotContain("MERGE_SUBGROUPS");
+    }
+
+    /** The lesson came back to its teacher but stayed in the substitute's room: only the room is news. */
+    @Test
+    void aLessonGivenBackInAnotherRoomIsARoomChange() {
+        Lesson substituted = published(changeCommands.create(new CreateChangeRequest(ChangeKind.REPLACE_TEACHER, MONDAY,
+                2, null, ki12.getId(), null, ki12English.getId(), null, prokopchuk.getId(), room12.getId(), null,
+                ReasonCode.ABSENT, null, null), "admin"));
+        published(replaceTeacher(substituted, krysak));
+
+        assertThat(day(ScheduleOwnerType.GROUP, ki12.getId())).singleElement()
+                .satisfies(view -> assertThat(view.kind()).isEqualTo(LessonViewKind.ROOM_CHANGED));
+        visitorsLookOn(MONDAY);
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.groups.length()").isEqualTo(1)
+                .jsonPath("$.groups[0].items.length()").isEqualTo(1)
+                .jsonPath("$.groups[0].items[0].rowType").isEqualTo("ROOM_CHANGE")
+                .jsonPath("$.groups[0].items[0].from.teacher").isEqualTo("Крисак Л.")
+                .jsonPath("$.groups[0].items[0].to.teacher").doesNotExist()
+                .jsonPath("$.groups[0].items[0].reasonText").doesNotExist()
+                .jsonPath("$.groups[0].items[0].room").isEqualTo("12")
+                .jsonPath("$.groups[0].items[0].previousRoom").isEqualTo("110");
+    }
+
+    /** The order added the pair: no reader knows it from the timetable in another room. */
+    @Test
+    void anotherRoomOfAnAdditionalPairKeepsItAdditional() {
+        published(changeRoom(published(additional(op12, 2, bzh.getId(), pohosian, room403)), room12));
+
+        assertThat(day(ScheduleOwnerType.GROUP, op12.getId())).singleElement().satisfies(view -> {
+            assertThat(view.kind()).isEqualTo(LessonViewKind.ADDITIONAL);
+            assertThat(view.room().id()).isEqualTo(room12.getId());
+            assertThat(view.original()).isNull();
+        });
+        visitorsLookOn(MONDAY);
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.groups[0].items[*].rowType").isEqualTo(List.of("ADDITIONAL"))
+                .jsonPath("$.groups[0].items[*].room").isEqualTo(List.of("12"));
+    }
+
+    /** The lesson the order cancelled in the pair of the block stays hidden under it, whatever room the block has. */
+    @Test
+    void anotherRoomOfAPairOfABlockKeepsTheBlock() {
+        ChangeDto block = changeCommands.create(new CreateChangeRequest(ChangeKind.BLOCK, MONDAY, 3, 3, m1.getId(), 0,
+                null, zu.getId(), yemelianenko.getId(), room204.getId(), null, ReasonCode.OTHER, null, null), "admin");
+        Lesson training = published(block, cancel(m1English));
+        published(changeRoom(training, room403));
+
+        assertThat(day(ScheduleOwnerType.GROUP, m1.getId())).singleElement().satisfies(view -> {
+            assertThat(view.kind()).isEqualTo(LessonViewKind.BLOCK);
+            assertThat(view.room().id()).isEqualTo(room403.getId());
+        });
+    }
+
+    /**
+     * №35 gives pair 2 to Прокопчук, the correction puts a block over pairs 1–3: the order prints both steps, the site
+     * only the block, as in the schedule, and the substitute sees that a correction changed his pair.
+     */
+    @Test
+    void aSubstitutionUnderABlockOfTheCorrectionIsNotAnnounced() {
+        ChangeDto cover = replaceTeacher(ki12English, prokopchuk);
+        published(changeRoom(published(cover), room12));
+        ChangeDto block = changeCommands.create(new CreateChangeRequest(ChangeKind.BLOCK, MONDAY, 1, 3, ki12.getId(),
+                0, null, zu.getId(), yemelianenko.getId(), room204.getId(), null, ReasonCode.OTHER, null, null), "admin");
+        OrderDto corrected = publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+
+        assertThat(corrected.items()).extracting(OrderPublicationIT::printed).containsExactly(
+                "1КІ2 | 1-3 | BLOCK | ЗУ | Ємельяненко |  |  |  | 204",
+                "1КІ2 | 2 | REPLACEMENT | Ін. мова | Крисак Л. | Відп. | Ін. мова | Прокопчук | 110");
+        assertThat(day(ScheduleOwnerType.GROUP, ki12.getId())).extracting(LessonView::kind)
+                .containsOnly(LessonViewKind.BLOCK);
+        assertThat(changeViews.toDto(changes.findById(cover.id()).orElseThrow()).supersededBy())
+                .isEqualTo(new ChangeDto.Successor(block.id(), ChangeKind.BLOCK, corrected.id()));
+        assertThat(changeViews.toDto(changes.findById(block.id()).orElseThrow()).supersededBy()).isNull();
+        visitorsLookOn(MONDAY);
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.groups[0].items[*].rowType").isEqualTo(List.of("BLOCK"))
+                .jsonPath("$.groups[0].items[*].pairLabel").isEqualTo(List.of("1-3"));
+    }
+
+    /**
+     * Hours when a block of a correction takes over the pair of an earlier substitution: only the lesson that stands
+     * counts, for the block's discipline; nobody but the absent teacher has a missed pair and nobody a substitution.
+     */
+    @Test
+    void aBlockOverASubstitutionCountsThePairOnceForItsOwnDiscipline() {
+        UUID english = ki12English.getDisciplineId();
+        fixture.load(semester, ki12, entityManager.find(Discipline.class, english), 40, krysak);
+        fixture.load(semester, ki12, bzh, 40, pohosian);
+        fixture.load(semester, ki12, zu, 40, yemelianenko);
+        assertThat(forecast(ki12)).containsExactlyInAnyOrderEntriesOf(Map.of(english, 2, bzh.getId(), 0, zu.getId(), 0));
+
+        published(replaceDiscipline(ki12English, bzh, pohosian));
+        assertThat(forecast(ki12)).containsExactlyInAnyOrderEntriesOf(Map.of(english, 0, bzh.getId(), 2, zu.getId(), 0));
+        assertThat(activity().get(pohosian.getId())).isEqualTo(new TeacherActivity(pohosian.getId(), 1, 1, 0));
+
+        published(changeCommands.create(new CreateChangeRequest(ChangeKind.BLOCK, MONDAY, 1, 3, ki12.getId(),
+                0, null, zu.getId(), yemelianenko.getId(), room204.getId(), null, ReasonCode.OTHER, null, null), "admin"));
+        assertThat(forecast(ki12)).containsExactlyInAnyOrderEntriesOf(Map.of(english, 0, bzh.getId(), 0, zu.getId(), 6));
+        assertThat(activity()).containsExactlyInAnyOrderEntriesOf(
+                Map.of(krysak.getId(), new TeacherActivity(krysak.getId(), 0, 0, 1)));
+    }
+
+    private Map<UUID, Integer> forecast(StudentGroup group) {
+        return accounting.progressOfGroup(semester.getId(), group.getId()).entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().forecast()));
+    }
+
+    private Map<UUID, TeacherActivity> activity() {
+        return teacherActivity.activityBetween(MONDAY, MONDAY).stream()
+                .collect(Collectors.toMap(TeacherActivity::teacherId, Function.identity()));
+    }
+
+    /** «Мої заміни» name the room to go to; the decision keeps its own room for the journal and the order. */
+    @Test
+    void aSubstitutionNamesTheRoomOfTheLastRoomChangeAfterIt() {
+        ChangeDto cover = replaceTeacher(ki12English, prokopchuk);
+        Lesson covered = published(cover);
+        assertThat(changeViews.toDto(changes.findById(cover.id()).orElseThrow()).currentRoom()).isNull();
+        ChangeDto firstRoom = changeRoom(covered, room12);
+        Lesson moved = published(firstRoom);
+        ChangeDto lastRoom = changeRoom(moved, room204);
+
+        assertThat(changeViews.toDto(changes.findById(cover.id()).orElseThrow()).currentRoom())
+                .as("the second room is not published yet").extracting(RoomRef::name).isEqualTo("12");
+
+        Lesson last = published(lastRoom);
+
+        assertThat(changeViews.toDtos(changes.findAllById(List.of(cover.id(), firstRoom.id(), lastRoom.id()))))
+                .extracting(ChangeDto::id, change -> change.currentRoom() == null ? null : change.currentRoom().name())
+                .containsExactlyInAnyOrder(tuple(cover.id(), "204"), tuple(firstRoom.id(), "204"),
+                        tuple(lastRoom.id(), null));
+        assertThat(changeViews.toDto(changes.findById(cover.id()).orElseThrow())).satisfies(change -> {
+            assertThat(change.supersededBy()).as("he still has the pair").isNull();
+            assertThat(change.replacement().room()).isEqualTo(cover.replacement().room());
+        });
+
+        ChangeDto other = replaceTeacher(last, hanza);
+        published(other);
+
+        assertThat(changeViews.toDto(changes.findById(cover.id()).orElseThrow()).supersededBy().changeId())
+                .isEqualTo(other.id());
+    }
+
+    /** One pair of a block in another room says nothing about the other pairs; all of them there is the new room. */
+    @Test
+    void aBlockNamesAnotherRoomOnlyWhenAllItsPairsWentThere() {
+        ChangeDto block = changeCommands.create(new CreateChangeRequest(ChangeKind.BLOCK, MONDAY, 2, 3, m1.getId(), 0,
+                null, zu.getId(), yemelianenko.getId(), room204.getId(), null, ReasonCode.OTHER, null, null), "admin");
+        published(block);
+        List<Lesson> pairs = lessons.findAllByChangeIdIn(List.of(block.id()));
+        assertThat(pairs).hasSize(2);
+        Lesson first = published(changeRoom(pairs.getFirst(), room403));
+
+        assertThat(changeViews.toDto(changes.findById(block.id()).orElseThrow()).currentRoom()).isNull();
+
+        published(changeRoom(pairs.getLast(), room12));
+        assertThat(changeViews.toDto(changes.findById(block.id()).orElseThrow()).currentRoom())
+                .as("the pairs are in different rooms").isNull();
+
+        published(changeRoom(first, room12));
+        assertThat(changeViews.toDto(changes.findById(block.id()).orElseThrow()).currentRoom())
+                .extracting(RoomRef::name).isEqualTo("12");
+    }
+
+    /** The followers of a list are read together: more corrected pairs cost no more statements. */
+    @Test
+    void whatFollowedTheChangesIsReadOnceForTheList() {
+        List<UUID> covers = new ArrayList<>();
+        ChangeDto first = replaceTeacher(ki12English, prokopchuk);
+        ChangeDto second = replaceTeacher(m1English, prokopchuk);
+        covers.add(first.id());
+        covers.add(second.id());
+        publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        for (ChangeDto cover : List.of(first, second)) {
+            changeCommands.create(new CreateChangeRequest(ChangeKind.BLOCK, MONDAY, cover.pairFrom(), cover.pairTo(),
+                    cover.group().id(), 0, null, zu.getId(), yemelianenko.getId(), room204.getId(), null,
+                    ReasonCode.OTHER, null, null), "admin");
+        }
+        publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        long one = statements(() -> changeViews.toDtos(changes.findAllById(covers.subList(0, 1))));
+
+        assertThat(statements(() -> changeViews.toDtos(changes.findAllById(covers)))).isEqualTo(one);
+        assertThat(changeViews.toDtos(changes.findAllById(covers))).extracting(change -> change.supersededBy().kind())
+                .containsOnly(ChangeKind.BLOCK);
+    }
+
+    @Test
+    void aPairCancelledAgainAfterItWasGivenBackIsOneCancelledPair() {
+        published(cancel(ki12English));
+        Lesson back = published(additional(ki12, 2, ki12English.getDisciplineId(), krysak, room110));
+        ChangeDto last = cancel(back);
+        published(last);
+
+        assertThat(List.of(day(ScheduleOwnerType.GROUP, ki12.getId()), secondPair(krysak))).allSatisfy(views ->
+                assertThat(views).singleElement().satisfies(view -> {
+                    assertThat(view.kind()).isEqualTo(LessonViewKind.CANCELLED);
+                    assertThat(view.changeId()).as("the last decision").isEqualTo(last.id());
+                }));
+        visitorsLookOn(MONDAY);
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.groups[0].items[*].rowType").isEqualTo(List.of("CANCELLATION"));
+    }
+
+    /** The substitute's lessons are not in the day of the absent teacher, his own two versions are. */
+    @Test
+    void theTeacherWhoLostThePairTwiceSeesItCancelledOnce() {
+        Lesson returned = published(replaceTeacher(published(replaceTeacher(ki12English, prokopchuk)), krysak));
+        ChangeDto last = replaceTeacher(returned, hanza);
+        published(last);
+
+        assertThat(secondPair(krysak)).singleElement().satisfies(view -> {
+            assertThat(view.kind()).isEqualTo(LessonViewKind.CANCELLED);
+            assertThat(view.changeId()).isEqualTo(last.id());
+        });
+    }
+
+    /**
+     * Pair 3 moved to pair 2, then only its room changed: the site still says where the pair came from and why, and
+     * pair 3 is not announced as a loss of its own. When the moved pair is cancelled, pair 2 has one row.
+     */
+    @Test
+    void aMovedPairChangedAgainIsStillOnePair() {
+        Lesson moved = published(changeCommands.create(new CreateChangeRequest(ChangeKind.SWAP, MONDAY, 2, null,
+                ki41.getId(), null, ki41Stp.getId(), null, null, null, ki41Ndks.getId(), ReasonCode.ABSENT, null,
+                null), "admin"));
+        Lesson inAnotherRoom = published(changeRoom(moved, room12));
+
+        assertThat(List.of(day(ScheduleOwnerType.GROUP, ki41.getId()), day(ScheduleOwnerType.TEACHER,
+                nepyivoda.getId()))).allSatisfy(views -> assertThat(views).singleElement().satisfies(view -> {
+                    assertThat(view.kind()).isEqualTo(LessonViewKind.MOVED);
+                    assertThat(view.pair()).isEqualTo(2);
+                    assertThat(view.room().id()).isEqualTo(room12.getId());
+                    assertThat(view.original().pair()).isEqualTo(3);
+                    assertThat(view.original().discipline().id()).isEqualTo(ki41Stp.getDisciplineId());
+                    assertThat(view.reasonText()).isEqualTo("Відп.");
+                }));
+        visitorsLookOn(MONDAY);
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.groups[0].items[*].pairLabel").isEqualTo(List.of("2", "3"))
+                .jsonPath("$.groups[0].items[*].rowType").isEqualTo(List.of("REPLACEMENT", "CANCELLATION"))
+                .jsonPath("$.groups[0].items[0].from.discipline").isEqualTo("СТП")
+                .jsonPath("$.groups[0].items[0].to.discipline").isEqualTo("НДКС")
+                .jsonPath("$.groups[0].items[0].reasonText").isEqualTo("Відп.")
+                .jsonPath("$.groups[0].items[0].room").isEqualTo("12");
+
+        clock.reset();
+        published(cancel(inAnotherRoom));
+
+        assertThat(day(ScheduleOwnerType.GROUP, ki41.getId())).extracting(LessonView::pair, LessonView::kind)
+                .containsExactly(tuple(2, LessonViewKind.CANCELLED), tuple(3, LessonViewKind.CANCELLED));
+        visitorsLookOn(MONDAY);
+        client.get().uri("/api/public/changes?date=2026-10-19").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.groups[0].items[*].pairLabel").isEqualTo(List.of("2", "3"))
+                .jsonPath("$.groups[0].items[*].rowType").isEqualTo(List.of("CANCELLATION", "CANCELLATION"))
+                .jsonPath("$.groups[0].items[*].from.discipline").isEqualTo(List.of("СТП", "НДКС"));
     }
 
     @Test
@@ -766,7 +1384,8 @@ class OrderPublicationIT {
                         .singleElement().satisfies(found -> {
                             assertThat(found.kind()).isEqualTo(ConflictKind.GROUP);
                             assertThat(found.lessonIds()).containsExactly(ki12English.getId());
-                            assertThat(found.message()).contains("два рішення");
+                            assertThat(found.message()).isEqualTo("1КІ2, 2 пара 19.10.2026, Крисак Л.В. — "
+                                    + "підтверджено два рішення. Скасуйте одне з них.");
                         }));
         assertThat(orders.findById(draft.id()).orElseThrow().getNumber()).isNull();
         assertThat(changes.findAllById(List.of(replacement.id(), cancellation.id())))
@@ -835,6 +1454,42 @@ class OrderPublicationIT {
                 teacher.getId(), null, null, ReasonCode.MUTUAL, null, null), "admin");
     }
 
+    private ChangeDto changeRoom(Lesson lesson, Room room) {
+        return changeCommands.create(new CreateChangeRequest(ChangeKind.ROOM_CHANGE, lesson.getDate(),
+                lesson.getPairNumber(), null, lesson.getGroupId(), null, lesson.getId(), null, null, room.getId(),
+                null, ReasonCode.OTHER, null, null), "admin");
+    }
+
+    private ChangeDto additional(StudentGroup group, int pair, UUID disciplineId, Teacher teacher, Room room) {
+        return changeCommands.create(new CreateChangeRequest(ChangeKind.ADDITIONAL, MONDAY, pair, null,
+                group.getId(), 0, null, disciplineId, teacher.getId(), room.getId(), null, ReasonCode.OTHER, null,
+                null), "admin");
+    }
+
+    private void additionalInSubgroup(int subgroup, Teacher teacher, Room room) {
+        changeCommands.create(new CreateChangeRequest(ChangeKind.ADDITIONAL, MONDAY, 1, null, tk1.getId(), subgroup,
+                null, tk1EnglishFirstSubgroup.getDisciplineId(), teacher.getId(), room.getId(), null, ReasonCode.OTHER,
+                null, null), "admin");
+    }
+
+    private List<LessonViewKind> firstPair(ScheduleOwnerType type, UUID ownerId) {
+        return day(type, ownerId).stream().filter(view -> view.pair() == 1).map(LessonView::kind).toList();
+    }
+
+    /** Publishes the day's order (or its next correction) and returns the lesson the first change created. */
+    private Lesson published(ChangeDto... made) {
+        publication.publish(drafts.draftFor(MONDAY).id(), "admin");
+        return lessons.findAllByChangeIdIn(List.of(made[0].id())).stream().findFirst().orElse(null);
+    }
+
+    private List<LessonView> day(ScheduleOwnerType type, UUID ownerId) {
+        return schedules.schedule(type, ownerId, MONDAY, MONDAY).days().getFirst().lessons();
+    }
+
+    private List<LessonView> secondPair(Teacher teacher) {
+        return day(ScheduleOwnerType.TEACHER, teacher.getId()).stream().filter(view -> view.pair() == 2).toList();
+    }
+
     private ChangeDto cancel(Lesson lesson) {
         return changeCommands.create(new CreateChangeRequest(ChangeKind.CANCEL, lesson.getDate(),
                 lesson.getPairNumber(), null, lesson.getGroupId(), null, lesson.getId(), null, null, null, null,
@@ -866,6 +1521,14 @@ class OrderPublicationIT {
      * Public reads go without a token here, and visitors see a week of history: the clock stops on {@code day}
      * at 10:00 in Kyiv after the order is built, so the October dates of order №35 are open (reset after each test).
      */
+    /** What the public list prints for the first pair of the group on Monday. */
+    private List<String> rowTypesOf(String groupCode) {
+        byte[] body = client.get().uri("/api/public/changes?date=2026-10-19").exchange().expectStatus().isOk()
+                .expectBody().returnResult().getResponseBody();
+        return JsonPath.read(new String(body, StandardCharsets.UTF_8),
+                "$.groups[?(@.group.code == '" + groupCode + "')].items[*].rowType");
+    }
+
     private void visitorsLookOn(LocalDate day) {
         clock.stopAt(day.atTime(10, 0).atZone(ua.vtc.rozklad.core.shared.time.TimeConfig.KYIV).toInstant());
     }

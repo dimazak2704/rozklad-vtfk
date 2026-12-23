@@ -2,11 +2,13 @@ package ua.vtc.rozklad.notification.digest;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import ua.vtc.rozklad.notification.support.CoreFixtures;
 import ua.vtc.rozklad.notification.support.IntegrationTest;
+import ua.vtc.rozklad.notification.telegram.TelegramApiFailure;
 
 /** 07:30 digest: subscribers with the digest on, study days only, once per day. */
 class MorningDigestIT extends IntegrationTest {
@@ -51,6 +53,48 @@ class MorningDigestIT extends IntegrationTest {
         assertThat(telegram.lastSentTo(-1002).text())
                 .startsWith("☀️ Доброго ранку! Розклад на сьогодні:\n\n👥 <b>4КІ1</b> · понеділок, 19 жовтня");
         assertThat(telegram.sentTo(3001)).hasSize(1);
+    }
+
+    /** core is down at 07:30 (a deploy): the retries of the next 45 minutes send the digest, each chat once. */
+    @Test
+    void aDigestThatFailedAtHalfPastSevenIsRepeatedWithoutDuplicates() {
+        subscriber(3001, CoreFixtures.GROUP_4KI1, "4КІ1");
+        core.setUnavailable(true);
+        assertThat(digest.run(MONDAY)).isZero();
+        digest.retry();
+        worker.drain();
+        assertThat(telegram.sentTo(3001)).isEmpty();
+
+        core.setUnavailable(false);
+        digest.retry();
+        digest.retry();
+        worker.drain();
+        assertThat(telegram.sentTo(3001)).hasSize(1);
+    }
+
+    /** Nothing failed: whoever subscribes after the digest waits for the next morning. */
+    @Test
+    void aCompleteDigestIsNotRepeated() {
+        subscriber(3001, CoreFixtures.GROUP_4KI1, "4КІ1");
+        assertThat(digest.run(MONDAY)).isEqualTo(1);
+        subscriber(3002, CoreFixtures.GROUP_4KI1, "4КІ1");
+        digest.retry();
+        worker.drain();
+        assertThat(telegram.sentTo(3002)).isEmpty();
+    }
+
+    /** «Доброго ранку» that waited out a Telegram outage is not sent in the afternoon or the next day. */
+    @Test
+    void aDigestThatWaitedTooLongIsNotSent() {
+        subscriber(3001, CoreFixtures.GROUP_4KI1, "4КІ1");
+        subscriber(3002, CoreFixtures.GROUP_4KI1, "4КІ1");
+        assertThat(digest.run(MONDAY)).isEqualTo(2);
+        telegram.failNext(TelegramApiFailure.network("timeout", null));
+        worker.drain();
+        assertThat(telegram.messageCount()).isEqualTo(1);
+        clock.set(Instant.parse("2026-10-19T09:00:00Z")); // 12:00 у Києві
+        worker.drain();
+        assertThat(telegram.messageCount()).isEqualTo(1);
     }
 
     @Test

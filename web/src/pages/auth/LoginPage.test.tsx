@@ -1,20 +1,23 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import LoginPage from './LoginPage';
 
 const signIn = vi.hoisted(() => vi.fn<(returnTo?: string) => Promise<void>>());
-const auth = vi.hoisted((): { error: unknown } => ({ error: null }));
+const auth = vi.hoisted((): { status: string; error: unknown } => ({ status: 'anonymous', error: null }));
 
 vi.mock('@/auth/useCurrentUser', () => ({
-  useCurrentUser: () => ({ status: 'anonymous', roles: [], error: auth.error, signIn }),
+  useCurrentUser: () => ({ status: auth.status, roles: ['ADMIN'], error: auth.error, signIn }),
 }));
 
-function renderLogin() {
+function renderLogin(route = '/login?returnTo=%2Fadmin') {
   render(
-    <MemoryRouter initialEntries={['/login?returnTo=%2Fadmin']}>
-      <LoginPage />
+    <MemoryRouter initialEntries={[route]}>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="*" element={<p>Розділ</p>} />
+      </Routes>
     </MemoryRouter>,
   );
 }
@@ -40,6 +43,30 @@ describe('LoginPage', () => {
     await vi.waitFor(() => expect(signIn).toHaveBeenCalledWith('/admin'));
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('status')).toHaveTextContent('Відкриваємо сторінку входу…');
+  });
+
+  describe('вкладка ще вважає людину такою, що увійшла', () => {
+    afterEach(() => {
+      auth.status = 'anonymous';
+    });
+
+    it('звичайний вхід веде далі, у розділ', () => {
+      auth.status = 'authenticated';
+      renderLogin();
+      expect(screen.getByText('Розділ')).toBeInTheDocument();
+    });
+
+    it('сервер двічі не прийняв вхід: пояснення замість кола, а кнопка веде на сторінку входу', async () => {
+      auth.error = null;
+      auth.status = 'authenticated';
+      signIn.mockReset();
+      signIn.mockReturnValue(new Promise(() => undefined));
+      renderLogin('/login?returnTo=%2Fadmin&rejected=1');
+      expect(await screen.findByRole('alert')).toHaveTextContent('Сервер не прийняв ваш вхід');
+      expect(signIn).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole('button', { name: 'Спробувати ще раз' }));
+      expect(signIn).toHaveBeenCalledExactlyOnceWith('/admin');
+    });
   });
 
   describe('мить переходу', () => {

@@ -1,5 +1,5 @@
-# Dependency and base image updates (docs/DEPLOY.md, section 13). Version updates come weekly as
-# grouped pull requests; CI tests them before anything reaches main. Security updates come as soon as
+# Dependency and base image updates (docs/DEPLOY.md, section 13). Weekly version updates are paused
+# (open-pull-requests-limit: 0) until the coursework defence; raise the limits to resume them. Security updates come as soon as
 # an advisory is published once "Dependabot security updates" is on in the repository settings.
 # Version updates target develop, the default branch; main gets them with the next release.
 version: 2
@@ -9,6 +9,7 @@ updates:
     target-branch: "develop"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 0
     groups:
       actions:
         patterns: ["*"]
@@ -18,7 +19,7 @@ updates:
     target-branch: "develop"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     groups:
       maven-minor-and-patch:
         update-types: ["minor", "patch"]
@@ -28,7 +29,7 @@ updates:
     target-branch: "develop"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     groups:
       npm-minor-and-patch:
         update-types: ["minor", "patch"]
@@ -54,6 +55,7 @@ updates:
     target-branch: "develop"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 0
     ignore:
       # a new Java or Node.js major is a code change, not a patch
       - dependency-name: "eclipse-temurin"
@@ -69,6 +71,7 @@ updates:
     target-branch: "develop"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 0
     ignore:
       # a new PostgreSQL major cannot read the existing data volume (dump and restore instead)
       - dependency-name: "postgres"

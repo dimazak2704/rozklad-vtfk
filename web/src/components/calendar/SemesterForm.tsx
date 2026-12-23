@@ -1,10 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useBellProfiles, useSaveSemester, type CalendarSemester } from '@/api/calendar';
 import { applyServerErrors, blankToNull } from '@/components/catalog/forms';
 import { FormAlert, FormDialog } from '@/components/catalog/FormParts';
+import { useFormError } from '@/components/catalog/useFormError';
 import { Field, Input, RadioGroup, SegmentedControl, Select, notify } from '@/components/ui';
 import { DateInput } from './DateInput';
 import { diffDays, isIsoDate, startOfWeek } from '@/lib/date';
@@ -41,7 +42,6 @@ export function SemesterFormDialog({ semester, open, onOpenChange, onSaved }: Se
   const formId = useId();
   const save = useSaveSemester();
   const profiles = useBellProfiles();
-  const [formError, setFormError] = useState<string | null>(null);
   const form = useForm<SemesterValues>({
     resolver: zodResolver(semesterSchema),
     defaultValues: {
@@ -54,6 +54,7 @@ export function SemesterFormDialog({ semester, open, onOpenChange, onSaved }: Se
       bellProfileId: semester?.bellProfileId ?? null,
     },
   });
+  const [formError, setFormError] = useFormError(form);
   const { errors, isDirty } = form.formState;
   const [number, academicYear, startsOn, endsOn] = useWatch({ control: form.control, name: ['number', 'academicYear', 'startsOn', 'endsOn'] });
   const startYear = isIsoDate(startsOn) ? Number(startsOn.slice(0, 4)) : null;

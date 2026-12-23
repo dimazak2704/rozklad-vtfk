@@ -150,8 +150,10 @@ export function makeChange(
       room: lesson?.room ?? null,
     },
     new:
-      input.kind === 'CANCEL'
+      input.kind === 'CANCEL' || (input.kind === 'DISCIPLINE_FINISHED' && !input.newDiscipline)
         ? { discipline: null, teacher: null, room: null }
+        : input.kind === 'ROOM_CHANGE'
+        ? { discipline: null, teacher: null, room: input.newRoom ?? null }
         : {
             discipline: swap ? swap.discipline : (input.newDiscipline ?? lesson?.discipline ?? null),
             teacher: newTeacher,

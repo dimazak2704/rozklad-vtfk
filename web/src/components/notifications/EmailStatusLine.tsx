@@ -15,14 +15,18 @@ export function EmailStatusDot({ status }: { status: EmailStatusDto }) {
 export function EmailStatusLine({
   status,
   loading,
+  offline = false,
   failed,
   compact = false,
 }: {
   status: EmailStatusDto | undefined;
   loading: boolean;
+  /** Стан ще не завантажено, а мережі немає. */
+  offline?: boolean;
   failed: boolean;
   compact?: boolean;
 }) {
+  if (offline) return <span>Стан пошти невідомий: немає звʼязку.</span>;
   if (loading) return <Skeleton className={compact ? 'h-5 w-44' : 'h-5 w-72 max-w-full'} />;
   if (failed || !status) return <span className="text-danger">Стан пошти не завантажено.</span>;
   if (compact) return <EmailStatusDot status={status} />;

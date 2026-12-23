@@ -231,6 +231,7 @@ export function countLabel(count: number, forms: readonly [string, string, strin
 }
 
 export const PAIR_FORMS = ['пара', 'пари', 'пар'] as const;
+export const SEAT_FORMS = ['місце', 'місця', 'місць'] as const;
 /** Знахідний після дієслова: «Зачепить 1 пару», «Показано 2 пари». */
 export const PAIR_FORMS_ACC = ['пару', 'пари', 'пар'] as const;
 /** Родовий після прийменника: «для 1 пари», «з 2 пар». */

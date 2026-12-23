@@ -1,50 +1,80 @@
-import { ChevronRight } from 'lucide-react';
+import { Dumbbell, FlaskConical, Monitor } from 'lucide-react';
 import { Link } from 'react-router';
-import type { FreeRoomDto } from '@/api/types';
+import type { FreeRoomDto, IsoDate } from '@/api/types';
 import { paths } from '@/app/routes';
-import { groupByBuilding, placesLabel, roomDetails, roomTitle } from './free-rooms';
+import { cn } from '@/lib/cn';
+import { groupByBuilding, NO_BUILDING, placesLabel, roomDetails, roomTitle } from './free-rooms';
 
-function FreeRoomRow({ room }: { room: FreeRoomDto }) {
-  const details = roomDetails(room);
+/** Іконка — лише для незвичайних приміщень: у звичайної аудиторії її однакова «двері» нічого не кажуть. */
+const ICONS = {
+  COMPUTER_LAB: Monitor, LAB: FlaskConical, GYM: Dumbbell, SPORTS_GROUND: Dumbbell,
+} as const satisfies Partial<Record<FreeRoomDto['type'], unknown>>;
+
+/**
+ * Плитка аудиторії: номер великим, під ним — тип і місткість, якщо відомі. Уся плитка — посилання на день
+ * аудиторії; стрілок «назовні» немає: це перехід усередині сайту.
+ */
+function FreeRoomTile({ room, date }: { room: FreeRoomDto; date: IsoDate }) {
+  const numbered = /^\d/.test(room.name);
+  const title = roomTitle(room);
+  const typeInTitle = !numbered && room.type !== 'CLASSROOM' && room.type !== 'OTHER';
+  const details = roomDetails(room, !typeInTitle);
   const places = placesLabel(room);
+  const Icon = room.type in ICONS ? ICONS[room.type as keyof typeof ICONS] : null;
   return (
-    <li>
+    // текстова назва («Спортмайданчик (с.п.)») не влазить у плитку номера — вона на весь рядок
+    <li className={cn('min-w-0', !numbered && 'col-span-full sm:col-span-2')}>
       <Link
-        to={paths.room(room.id)}
-        className="group/room flex min-h-14 items-center gap-3 rounded-control px-3 py-2.5 outline-none transition-colors duration-100 hover-fine:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
+        to={{ pathname: paths.room(room.id), search: `?date=${date}&view=day` }}
+        aria-label={[title, details, places].filter(Boolean).join(', ')}
+        className={cn(
+          'group/room flex h-full min-h-12 flex-col justify-center gap-0.5 rounded-control border border-separator bg-surface px-3 py-2',
+          'transition-[background-color,border-color,color] duration-150 hover-fine:border-accent hover-fine:bg-today-wash active:bg-active',
+          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none',
+        )}
       >
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-ui font-semibold text-primary">{roomTitle(room)}</span>
-          {details || places ? (
-            <span className="text-caption text-secondary">
-              {details}
-              {details && places ? ' · ' : null}
-              {places ? <span className="font-semibold text-add">{places}</span> : null}
-            </span>
-          ) : null}
+        <span className="flex min-w-0 items-center gap-2">
+          {Icon ? <Icon className="size-4.5 shrink-0 text-secondary group-hover/room:text-accent" strokeWidth={1.75} aria-hidden="true" /> : null}
+          <span
+            className={cn(
+              'min-w-0 font-semibold text-primary group-hover/room:text-accent',
+              numbered ? 'font-display text-title figures' : 'text-ui wrap-anywhere',
+            )}
+          >
+            {numbered ? room.name : title}
+          </span>
         </span>
-        <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+        {details || places ? (
+          <span className="flex flex-wrap gap-x-2 text-caption text-secondary">
+            {details}
+            {places ? <span className="font-semibold text-add">{places}</span> : null}
+          </span>
+        ) : null}
       </Link>
     </li>
   );
 }
 
-/** Вільні аудиторії, згруповані за корпусами; кожна веде на свій розклад. */
-export function FreeRoomsList({ rooms }: { rooms: readonly FreeRoomDto[] }) {
+export function FreeRoomsList({ rooms, date }: { rooms: readonly FreeRoomDto[]; date: IsoDate }) {
+  const buildings = groupByBuilding(rooms);
   return (
     <div className="flex flex-col gap-6">
-      {groupByBuilding(rooms).map((group) => (
-        <section key={group.label} aria-label={group.label} className="flex min-w-0 flex-col gap-2">
-          <h2 className="text-heading font-bold text-primary">
-            {group.label} <span className="font-normal text-muted">· {group.rooms.length}</span>
-          </h2>
-          <ul className="grid gap-x-3 gap-y-1 rounded-panel border border-default bg-surface p-1.5 sm:grid-cols-2 lg:grid-cols-3">
-            {group.rooms.map((room) => (
-              <FreeRoomRow key={room.id} room={room} />
-            ))}
-          </ul>
-        </section>
-      ))}
+      {buildings.map((group) => {
+        const showBuilding = buildings.length > 1 || group.label !== NO_BUILDING;
+        return (
+          <section key={group.label} aria-label={showBuilding ? group.label : 'Аудиторії'} className="flex min-w-0 flex-col gap-2.5">
+            {showBuilding ? (
+              <h3 className="text-ui font-semibold text-secondary">
+                {group.label}
+                {buildings.length > 1 ? <span className="font-normal text-muted"> · {group.rooms.length}</span> : null}
+              </h3>
+            ) : null}
+            <ul className="grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-8">
+              {group.rooms.map((room) => <FreeRoomTile key={room.id} room={room} date={date} />)}
+            </ul>
+          </section>
+        );
+      })}
     </div>
   );
 }

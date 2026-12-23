@@ -3,6 +3,7 @@ package ua.vtc.rozklad.notification.orders;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import ua.vtc.rozklad.contracts.OrderRowType;
 import ua.vtc.rozklad.contracts.events.OrderPayload;
@@ -52,11 +53,42 @@ class OrderRowsTest {
         assertThat(OrderRows.forTeacher(order, "Овчаренко")).isEmpty();
     }
 
+    /** The order prints no teacher in «ЗАМІНА АУДИТОРІЙ»: the row finds him by {@code lessonTeacher}. */
+    @Test
+    void teacherIsFoundByTheLessonOfARoomChange() {
+        Item room = roomChange("1ТК1", "3", "Михальчук/Непийвода М.В.");
+        OrderPayload order = withRoomChange(room);
+        assertThat(OrderRows.forTeacher(order, "Непийвода")).extracting(Item::groupCode)
+                .containsExactly("4КІ1", "1ТК1");
+        assertThat(OrderRows.forTeacher(order, "Михальчук")).containsExactly(room);
+        assertThat(OrderRows.forTeacher(withRoomChange(roomChange("1ТК1", "3", null)), "Михальчук")).isEmpty();
+    }
+
+    @Test
+    void aCorrectionFindsTheTeacherOfARoomChangeInBothLists() {
+        Item now = roomChange("4КІ1", "3", "Ганза");
+        Item before = roomChange("4КІ1", "4", "Ганза");
+        OrderPayload order = withRoomChange(now);
+        OrderPayload corrected = new OrderPayload(order.id(), order.number(), order.date(), order.kind(),
+                order.parentId(), order.status(), order.title(), order.weekdayLabel(), order.parityLabel(),
+                order.items(), order.roomChanges(), order.notes(), order.signatoryPosition(), order.signatoryName(),
+                order.semesterName(), order.affectedGroups(), order.affectedTeachers(), 2,
+                new OrderPayload.Correction(List.of(now), List.of(before)));
+        OrderRows.Corrected rows = OrderRows.correctedForTeacher(corrected, "Ганза");
+        assertThat(rows.added()).containsExactly(now);
+        assertThat(rows.removed()).containsExactly(before);
+    }
+
     @Test
     void namesAreParsedIntoSurnameAndInitials() {
         assertThat(OrderRows.Name.parse("Крисак Л. (п.)")).isEqualTo(new OrderRows.Name("крисак", "л"));
         assertThat(OrderRows.Name.parse("Непийвода М.В.")).isEqualTo(new OrderRows.Name("непийвода", "мв"));
         assertThat(OrderRows.Name.parse("  ")).isNull();
+    }
+
+    private static Item roomChange(String group, String pair, String lessonTeacher) {
+        return new Item(UUID.randomUUID(), group, pair, OrderRowType.ROOM_CHANGE, null, null, null, null, null, "401",
+                null, lessonTeacher);
     }
 
     private static OrderPayload withRoomChange(Item roomChange) {

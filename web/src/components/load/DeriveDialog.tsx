@@ -103,7 +103,7 @@ export function DeriveDialog({ semester, open, onOpenChange }: DeriveDialogProps
           </div>
         ) : versions.isPending ? (
           <Skeleton className="h-9 w-full" />
-        ) : versions.isError ? (
+        ) : versions.isLoadingError ? (
           <ErrorState error={versions.error} onRetry={() => void versions.refetch()} size="sm" />
         ) : list.length === 0 ? (
           <EmptyState

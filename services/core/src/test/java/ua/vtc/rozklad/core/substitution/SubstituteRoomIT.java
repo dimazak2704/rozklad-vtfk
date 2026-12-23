@@ -147,6 +147,17 @@ class SubstituteRoomIT {
         assertThat(cover(km, nepyivoda, null).replacement().room()).isNull();
     }
 
+    /** The options count the room as POST /changes does: a pair that is taken off leaves it free. */
+    @Test
+    void optionsSuggestTheRoomOfAPairThatIsTakenOff() {
+        Lesson occupant = fixture.lesson(semester, MONDAY, 2, ki42, 0, opcz, hanza, room304);
+        commands.create(new CreateChangeRequest(ChangeKind.CANCEL, MONDAY, 2, null, ki42.getId(), null,
+                occupant.getId(), null, null, null, null, ReasonCode.ABSENT, null, null), "admin");
+
+        assertThat(suggestedRoom(nepyivoda)).isEqualTo("304");
+        assertThat(cover(km, nepyivoda, null).replacement().room().name()).isEqualTo("304");
+    }
+
     @Test
     void roomThatDoesNotSuitTheLessonIsNotSuggested() {
         // аудиторія 304 замала для групи — create її не візьме, тож і варіант її не пропонує

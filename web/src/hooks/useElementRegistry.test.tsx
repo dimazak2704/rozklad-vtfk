@@ -48,6 +48,62 @@ describe('useElementRegistry', () => {
     expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
   });
 
+  describe('елемента у свій кадр ще немає (список іншого викладача ще відкривається)', () => {
+    const nextFrame = () =>
+      act(() => {
+        vi.advanceTimersToNextFrame();
+      });
+    const setup = () => {
+      const { result } = renderHook(() => useElementRegistry());
+      const page = (keys: string[]) => (
+        <>
+          <input aria-label="Пошук" />
+          <List keys={keys} registry={result.current} />
+        </>
+      );
+      const { rerender, getByLabelText } = render(page(['a']));
+      result.current.get('a')?.focus();
+      return { registry: result.current, show: (keys: string[]) => rerender(page(keys)), search: () => getByLabelText('Пошук') };
+    };
+
+    it('фокус стає на нього, щойно він зʼявиться, і лише раз', () => {
+      const { registry, show, search } = setup();
+      registry.focusLater('b');
+      nextFrame();
+      show(['b', 'c']);
+      expect(document.activeElement).toBe(registry.get('b'));
+      search().focus();
+      show(['b']);
+      expect(document.activeElement).toBe(search());
+    });
+
+    it('людина тим часом перейшла деінде — фокус не забираємо', () => {
+      const { registry, show, search } = setup();
+      registry.focusLater('b');
+      nextFrame();
+      search().focus();
+      show(['b']);
+      expect(document.activeElement).toBe(search());
+
+      registry.focusLater('c');
+      nextFrame();
+      act(() => search().blur());
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      show(['c']);
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it('діє лише останній намір', () => {
+      const { registry, show } = setup();
+      registry.focusLater('b');
+      nextFrame();
+      registry.focusLater('c');
+      nextFrame();
+      show(['b', 'c']);
+      expect(document.activeElement).toBe(registry.get('c'));
+    });
+  });
+
   it('focusLater без елемента нічого не робить', () => {
     const { result } = renderHook(() => useElementRegistry());
     result.current.focusLater('missing');

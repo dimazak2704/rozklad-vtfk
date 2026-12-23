@@ -16,6 +16,8 @@ import type {
   EmailStatusDto,
   EmailTestResultDto,
   Page,
+  TeacherMailReachDto,
+  Uuid,
 } from './types';
 
 /** Фільтри журналу листів: `page` з нуля, `size` 1..200. */
@@ -103,6 +105,36 @@ export function useEmailStatus() {
     queryKey: qk.notify.email.status(),
     queryFn: ({ signal }) => api.get<EmailStatusDto>('/notify/email/status', undefined, { signal }),
     refetchInterval: 60_000,
+  });
+}
+
+/**
+ * Чи дійде до викладача лист про призначену заміну (`NOTIFY`) чи прохання підтвердити її (`CONFIRM`). Без бота
+ * лист — єдина звістка поза кабінетом, тож питаємо сервер, чи не має диспетчер повідомити викладача сам.
+ */
+export function useTeacherMailReach(teacherId: Uuid | undefined, mode: 'NOTIFY' | 'CONFIRM', { enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: qk.notify.email.reach(teacherId, mode),
+    queryFn: ({ signal }) => api.get<TeacherMailReachDto[]>('/notify/email/reach', { teacherId, mode }, { signal }),
+    select: (teachers) => teachers.find((teacher) => teacher.teacherId === teacherId),
+    enabled: enabled && Boolean(teacherId),
+    staleTime: 60_000,
+  });
+}
+
+/** Скільки викладачів сервер приймає в одному запиті. */
+const MAX_REACH = 20;
+
+/** Те саме про кількох викладачів одним запитом: для списку, де прохання чекають відповіді різних людей. */
+export function useTeachersMailReach(teacherIds: readonly Uuid[], mode: 'NOTIFY' | 'CONFIRM', { enabled = true }: { enabled?: boolean } = {}) {
+  const ids = [...new Set(teacherIds)].sort((a, b) => a.localeCompare(b)).slice(0, MAX_REACH);
+  return useQuery({
+    queryKey: qk.notify.email.reach(ids, mode),
+    queryFn: ({ signal }) => api.get<TeacherMailReachDto[]>('/notify/email/reach', { teacherId: ids, mode }, { signal }),
+    enabled: enabled && ids.length > 0,
+    staleTime: 60_000,
+    // список змінився на один рядок — про решту викладачів відповідь та сама
+    placeholderData: keepPreviousData,
   });
 }
 

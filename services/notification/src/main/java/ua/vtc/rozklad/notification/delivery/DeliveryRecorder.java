@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import ua.vtc.rozklad.notification.delivery.RetryPolicy.Decision;
 
 /** Short transactions of the delivery worker: claim, then record the outcome of each attempt. */
 @Component
@@ -29,11 +30,14 @@ public class DeliveryRecorder {
         return due;
     }
 
-    /** Claims one message regardless of the queue order (test message from the admin panel). */
+    /**
+     * Claims one message regardless of the queue order (test message from the admin panel); empty when it is already
+     * sent or the worker has just taken it.
+     */
     @Transactional
     public Optional<OutboundMessage> claimOne(UUID id, Instant now, Duration lease) {
         return repository.lockById(id)
-                .filter(message -> message.getStatus().isPending())
+                .filter(message -> message.getStatus().isPending() && !message.isLeased(now))
                 .map(message -> {
                     message.lease(now.plus(lease), now);
                     return message;
@@ -49,8 +53,8 @@ public class DeliveryRecorder {
     }
 
     @Transactional
-    public void markRetry(UUID id, String error, Instant nextAttempt, boolean countsAsAttempt, Instant now) {
-        load(id).markRetry(error, nextAttempt, countsAsAttempt, now);
+    public void markRetry(UUID id, String error, Decision.Retry retry, Instant now) {
+        load(id).markRetry(error, retry, now);
     }
 
     @Transactional

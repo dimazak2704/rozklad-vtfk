@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useState, type Ref } from 'react';
 import type { LessonView } from '@/api/types';
 import { LessonCell } from '@/components/schedule';
 import { Input, Tooltip } from '@/components/ui';
@@ -8,7 +8,10 @@ import { HEX_COLOR_RE, LINE_SWATCHES, lineName, lineOf, swatchOf } from './disci
 
 interface DisciplineColorFieldProps {
   value: string | null;
+  /** Неправильний свій колір теж іде у форму: її перевірка зупинить збереження, а не загубить введене. */
   onChange: (value: string | null) => void;
+  /** Поле «Свій колір» — щоб форма поставила в нього фокус, коли колір з помилкою. */
+  inputRef?: Ref<HTMLInputElement>;
   /** id дисципліни; для нової — null (колір «авто» з’явиться після збереження). */
   disciplineId: string | null;
   shortName: string;
@@ -23,14 +26,18 @@ const AUTO = 'auto';
  * зведе до найближчої лінії, щоб текст лишався читабельним. Праворуч — заняття так, як його побачать
  * у розкладі, у світлій і темній темах.
  */
-export function DisciplineColorField({ value, onChange, disciplineId, shortName, name, error }: DisciplineColorFieldProps) {
+export function DisciplineColorField({ value, onChange, inputRef, disciplineId, shortName, name, error }: DisciplineColorFieldProps) {
   const groupName = useId();
   const swatch = swatchOf(value);
   const [custom, setCustom] = useState(value && !swatch ? value : '');
   const selected = value === null ? AUTO : swatch ? String(swatch.line) : 'custom';
   const previewId = disciplineId ?? 'new-discipline';
   const line = lineOf(previewId, value);
-  const customValid = HEX_COLOR_RE.test(custom);
+  const errorId = `${groupName}-error`;
+  const pick = (color: string | null) => {
+    setCustom('');
+    onChange(color);
+  };
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]">
@@ -49,7 +56,7 @@ export function DisciplineColorField({ value, onChange, disciplineId, shortName,
               name={groupName}
               value={AUTO}
               checked={selected === AUTO}
-              onChange={() => onChange(null)}
+              onChange={() => pick(null)}
               className="sr-only"
             />
             Авто
@@ -72,7 +79,7 @@ export function DisciplineColorField({ value, onChange, disciplineId, shortName,
                     name={groupName}
                     value={item.line}
                     checked={checked}
-                    onChange={() => onChange(item.hex)}
+                    onChange={() => pick(item.hex)}
                     aria-label={`Лінія: ${item.name}`}
                     className="sr-only"
                   />
@@ -89,6 +96,7 @@ export function DisciplineColorField({ value, onChange, disciplineId, shortName,
             Свій колір
           </label>
           <Input
+            ref={inputRef}
             id={`${groupName}-custom`}
             size="sm"
             value={custom}
@@ -96,20 +104,26 @@ export function DisciplineColorField({ value, onChange, disciplineId, shortName,
             maxLength={7}
             spellCheck={false}
             autoComplete="off"
-            aria-invalid={Boolean(error) || (custom !== '' && !customValid) || undefined}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
             onChange={(event) => {
               const next = event.target.value.trim();
               setCustom(next);
-              if (HEX_COLOR_RE.test(next)) onChange(next.toLowerCase());
+              onChange(next === '' ? null : next.toLowerCase());
             }}
             className="w-28 font-mono"
           />
-          {selected === 'custom' && value ? (
+          {selected === 'custom' && value && HEX_COLOR_RE.test(value) ? (
             <span className="text-caption text-muted">
               у розкладі — найближча лінія: <span className="font-semibold text-secondary">{lineName(line)}</span>
             </span>
           ) : null}
         </div>
+        {error ? (
+          <p id={errorId} className="text-caption font-medium text-danger">
+            {error}
+          </p>
+        ) : null}
         <p className="text-caption text-muted">
           {value === null
             ? disciplineId
@@ -117,7 +131,6 @@ export function DisciplineColorField({ value, onChange, disciplineId, shortName,
               : 'Колір підбере система після збереження — сталий для цієї дисципліни.'
             : 'Колір бачать студенти й викладачі в усіх розкладах.'}
         </p>
-        {error ? <p className="text-caption font-medium text-danger">{error}</p> : null}
       </fieldset>
       <figure className="flex flex-col gap-2">
         <figcaption className="text-caption text-muted">Так виглядатиме в розкладі</figcaption>

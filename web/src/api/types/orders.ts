@@ -13,6 +13,8 @@ export interface OrderSummaryDto {
   publishedAt: Nullable<IsoInstant>;
   /** Імпортоване паперове розпорядження: без файлів DOCX/PDF/PNG. */
   imported: boolean;
+  /** Коли розпорядження востаннє виправили під тим самим номером; null — не виправляли. */
+  correctedAt: Nullable<IsoInstant>;
 }
 
 export interface OrderItemDto {

@@ -38,25 +38,34 @@ export function useBotStatus({ enabled = true }: { enabled?: boolean } = {}) {
   });
 }
 
-export function useBindings({ enabled = true }: { enabled?: boolean } = {}) {
+/**
+ * Привʼязані чати. `every` — раз на скільки мілісекунд перечитувати: чат привʼязують у Telegram, а не тут, тож
+ * сторінка привʼязок і вікно з кодом мають побачити його самі.
+ */
+export function useBindings({ enabled = true, every = false }: { enabled?: boolean; every?: number | false } = {}) {
   return useQuery({
     queryKey: qk.notify.bindings(),
     queryFn: ({ signal }) => api.get<ChatBindingDto[]>('/notify/bindings', undefined, { signal }),
     enabled,
+    refetchInterval: every,
   });
 }
 
 /**
  * Журнал доставок — сторінка `{items,page,size,total}`; поки є повідомлення в черзі — оновлюємо частіше.
  * `keepPrevious` — лише для гортання сторінок однієї таблиці: для іншого розпорядження старі дані були б неправдою.
+ * `starting` — розпорядження щойно опубліковано: перші записи ось-ось зʼявляться, хоч черга ще порожня.
  */
-export function useDeliveries(query: DeliveriesQuery, { keepPrevious = false }: { keepPrevious?: boolean } = {}) {
+export function useDeliveries(
+  query: DeliveriesQuery,
+  { keepPrevious = false, starting = false }: { keepPrevious?: boolean; starting?: boolean } = {},
+) {
   return useQuery({
     queryKey: qk.notify.deliveries({ ...query }),
     queryFn: ({ signal }) => api.get<Page<DeliveryDto>>('/notify/deliveries', { ...query }, { signal }),
     placeholderData: keepPrevious ? keepPreviousData : undefined,
     refetchInterval: (state) =>
-      state.state.data?.items.some((d) => d.status === 'QUEUED' || d.status === 'RETRYING') ? 3_000 : 30_000,
+      starting || state.state.data?.items.some((d) => d.status === 'QUEUED' || d.status === 'RETRYING') ? 3_000 : 30_000,
   });
 }
 

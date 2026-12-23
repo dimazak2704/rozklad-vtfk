@@ -19,12 +19,14 @@ import type {
   EmailPreferencesDto,
   EmailStatusDto,
   IsoInstant,
+  TeacherMailReachDto,
 } from '@/api/types';
 import { teacherNamed } from '../fixtures';
 import { mockTelegramEnabled } from '../features';
 import { mockId } from '../ids';
 import { apiPath, badRequest, businessRule, conflict, paginate, problem, readJson } from '../kit';
 import { createMockCollection, createMockStore } from '../store';
+import { isAccessRevoked } from './access';
 
 interface KindSpec {
   kind: EmailKind;
@@ -51,7 +53,7 @@ const ALL_KINDS: readonly KindSpec[] = [
   { kind: 'SECURITY_TELEGRAM_RELINKED', audience: 'TEACHER', defaultEnabled: true, switchable: false, only: 'bot', label: 'Telegram підключено в іншому чаті', description: 'Попередження безпеки: його не можна вимкнути.' },
   { kind: 'GENERATION_FINISHED', audience: 'ADMIN', defaultEnabled: true, switchable: true, label: 'Генерацію розкладу завершено', description: 'Генератор закінчив роботу, не впорався або його зупинили.' },
   { kind: 'SUBSTITUTION_DECLINED', audience: 'ADMIN', defaultEnabled: true, switchable: true, label: 'Відмова від заміни', description: 'Викладач не може взяти заміну: потрібен інший варіант.' },
-  { kind: 'SUBSTITUTION_OBJECTION', audience: 'ADMIN', defaultEnabled: true, switchable: true, label: 'Потрібне доповнення до розпорядження', description: 'Викладач не може взяти заміну з опублікованого розпорядження.' },
+  { kind: 'SUBSTITUTION_OBJECTION', audience: 'ADMIN', defaultEnabled: true, switchable: true, label: 'Потрібне виправлення розпорядження', description: 'Викладач не може взяти заміну з опублікованого розпорядження.' },
   { kind: 'REQUEST_OVERDUE', audience: 'ADMIN', defaultEnabled: true, switchable: true, label: 'Немає відповіді на запит заміни', description: 'Строк підтвердження минув, а викладач не відповів.' },
   { kind: 'ABSENCE_REPORTED', audience: 'ADMIN', defaultEnabled: false, defaultWithoutBot: true, switchable: true, label: 'Відсутність викладача', description: 'Викладач повідомив про відсутність (причина в листі не вказується).' },
   { kind: 'ABSENCE_CANCELLED', audience: 'ADMIN', defaultEnabled: false, defaultWithoutBot: true, switchable: true, label: 'Відсутність скасовано', description: 'Викладач скасував свою відсутність.' },
@@ -73,7 +75,7 @@ export const DEMO_ADDRESS = 'krentsin@vtc.vn.ua';
 /** Не більше трьох тестових листів на годину на обліковий запис. */
 const TEST_LIMIT_PER_HOUR = 3;
 const DELIVERIES_MAX_PAGE = 200;
-const STATUSES: readonly EmailDeliveryStatus[] = ['QUEUED', 'RETRYING', 'SENT', 'FAILED', 'SUPERSEDED'];
+const STATUSES: readonly EmailDeliveryStatus[] = ['QUEUED', 'RETRYING', 'SENT', 'FAILED', 'SUPERSEDED', 'NOT_NEEDED'];
 
 interface PreferenceState {
   enabled: boolean;
@@ -147,6 +149,18 @@ const seedDeliveries = (): EmailDeliveryDto[] => {
       attempts: 0,
       error: null,
       createdAt: at('2026-11-13T08:01:00Z'),
+      sentAt: null,
+      nextAttemptAt: null,
+    }),
+    letter('request-1', {
+      kind: 'SUBSTITUTION_REQUEST',
+      to: 'k•••@vtc.vn.ua',
+      accountName: krentsin,
+      subject: 'Підтвердіть заміну до 14:00 — пт, 13 листопада, 5 пара, 2КІ1',
+      status: 'NOT_NEEDED',
+      attempts: 0,
+      error: 'Неактуальне: заміна вже не чекає відповіді.',
+      createdAt: at('2026-11-12T09:10:00Z'),
       sentAt: null,
       nextAttemptAt: null,
     }),
@@ -255,6 +269,22 @@ export const handlers = [
       problem: null,
     };
     return HttpResponse.json(status);
+  }),
+
+  // мок: обліковий запис і адресу має кожен викладач, крім того, чий доступ відкликано; свої листи вимикає krentsin
+  http.get(apiPath('/notify/email/reach'), ({ request }) => {
+    const url = new URL(request.url);
+    const ids = [...new Set(url.searchParams.getAll('teacherId'))];
+    if (ids.length === 0 || ids.length > 20) return badRequest('Вкажіть від 1 до 20 викладачів.', [{ field: 'teacherId', message: '1–20' }]);
+    const kind: EmailKind = url.searchParams.get('mode') === 'CONFIRM' ? 'SUBSTITUTION_REQUEST' : 'SUBSTITUTION_NOTICE';
+    const mine = preferencesDto();
+    const muted = !mine.enabled || !mine.kinds.find((setting) => setting.kind === kind)?.enabled;
+    return HttpResponse.json(
+      ids.map((teacherId): TeacherMailReachDto => {
+        const obstacle = isAccessRevoked(teacherId) ? 'NO_ACCOUNT' : muted && teacherId === teacherNamed('Кренцін').id ? 'OPTED_OUT' : null;
+        return { teacherId, reached: obstacle === null, obstacle };
+      }),
+    );
   }),
 
   http.get(apiPath('/notify/email/deliveries'), ({ request }) => {

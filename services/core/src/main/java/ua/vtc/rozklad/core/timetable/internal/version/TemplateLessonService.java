@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.vtc.rozklad.core.shared.error.ConflictDto;
@@ -19,8 +20,9 @@ import ua.vtc.rozklad.core.timetable.internal.conflict.LessonDay;
 import ua.vtc.rozklad.core.timetable.internal.conflict.SlotLesson;
 
 /**
- * Editing the lessons of a draft version. Conflicts are allowed in a draft and returned for the
- * touched slots; only a move refuses to create a hard conflict (409, DnD semantics of CONTRACTS.md).
+ * Editing the lessons of a draft version. Conflicts are allowed in a draft: an answer has the hard
+ * ones of the touched slots and the soft warnings the edit has caused (after a delete, all of the touched slot);
+ * only a move refuses to create a hard conflict (409, DnD semantics of CONTRACTS.md).
  */
 @Service
 @Transactional
@@ -69,7 +71,7 @@ public class TemplateLessonService {
                 command.groupId(), command.subgroup(), command.disciplineId());
         apply(lesson, command);
         lessons.save(lesson);
-        return response(version, lesson, Set.of(new Slot(command.weekday(), command.pair())));
+        return response(version, lesson, null, Set.of(new Slot(command.weekday(), command.pair())));
     }
 
     /**
@@ -84,6 +86,8 @@ public class TemplateLessonService {
         checkVersion(lesson, expectedVersion);
         references.validate(command, version.getSemesterId());
         Slot before = Slot.of(lesson);
+        // тип аудиторії впливає лише на жорсткі конфлікти, а зі стану «до» беремо тільки попередження
+        SlotLesson replaced = VersionAnalysis.slotLesson(lesson, null);
         lesson.moveTo(command.weekday(), command.pair(), command.parity());
         lesson.setGroupId(command.groupId());
         lesson.setSubgroupNumber(command.subgroup());
@@ -91,7 +95,7 @@ public class TemplateLessonService {
         apply(lesson, command);
         // нова версія уроку — у відповіді, щоб наступна правка її надіслала
         lessons.flush();
-        return response(version, lesson, slots(before, Slot.of(lesson)));
+        return response(version, lesson, replaced, slots(before, Slot.of(lesson)));
     }
 
     public TemplateLessonMutationResponse delete(UUID versionId, UUID lessonId) {
@@ -115,7 +119,7 @@ public class TemplateLessonService {
         UUID roomId = target.roomId() != null ? target.roomId() : lesson.getRoomId();
         return new TemplateLessonMutationResponse(
                 mapper.preview(lesson, target.weekday(), target.pair(), target.parity(), roomId),
-                touched(report, lessonId, slots(Slot.of(lesson), new Slot(target.weekday(), target.pair()))));
+                caused(report, lessonId, slots(Slot.of(lesson), new Slot(target.weekday(), target.pair()))));
     }
 
     /**
@@ -136,7 +140,7 @@ public class TemplateLessonService {
         }
         lessons.flush();
         return new TemplateLessonMutationResponse(mapper.toDto(lesson),
-                touched(report, lessonId, slots(before, Slot.of(lesson))));
+                caused(report, lessonId, slots(before, Slot.of(lesson))));
     }
 
     /** Slots touched by an edit; the lesson may stay in its slot (room, teacher or parity change). */
@@ -144,15 +148,18 @@ public class TemplateLessonService {
         return before.equals(after) ? Set.of(before) : Set.of(before, after);
     }
 
+    /** The moved lesson is checked as a saved one: online, it occupies no room ({@link VersionAnalysis#slotLesson}). */
     private ConflictReport reportAfterMove(TimetableVersion version, TemplateLesson lesson, MoveCommand target) {
-        UUID roomId = target.roomId() != null ? target.roomId() : lesson.getRoomId();
+        UUID storedRoom = target.roomId() != null ? target.roomId() : lesson.getRoomId();
+        UUID roomId = lesson.isOnline() ? null : storedRoom;
+        List<SlotLesson> current = analysis.slotLessons(lessons.findAllByVersionId(version.getId()));
         List<SlotLesson> moved = new ArrayList<>();
-        for (SlotLesson slotLesson : analysis.slotLessons(lessons.findAllByVersionId(version.getId()))) {
+        for (SlotLesson slotLesson : current) {
             moved.add(slotLesson.id().equals(lesson.getId())
                     ? slotLesson.movedTo(LessonDay.ofWeekday(target.weekday()), target.pair(), target.parity(), roomId)
                     : slotLesson);
         }
-        ConflictReport report = analysis.conflicts(version.getSemesterId(), moved);
+        ConflictReport report = analysis.conflictsOfEdit(version.getSemesterId(), current, moved);
         List<ConflictDto> ownHard = report.involving(List.of(lesson.getId())).hard();
         if (!ownHard.isEmpty()) {
             throw new ConflictException("Перенесення створює конфлікти в розкладі", ownHard);
@@ -160,12 +167,27 @@ public class TemplateLessonService {
         return report;
     }
 
+    /** @param replaced the lesson as it was before the edit; {@code null} for a new one */
     private TemplateLessonMutationResponse response(TimetableVersion version, TemplateLesson lesson,
-                                                    Set<Slot> touchedSlots) {
+                                                    SlotLesson replaced, Set<Slot> touchedSlots) {
         lessons.flush();
-        ConflictReport report = analysis.conflicts(version.getSemesterId(),
-                analysis.slotLessons(lessons.findAllByVersionId(version.getId())));
-        return new TemplateLessonMutationResponse(mapper.toDto(lesson), touched(report, lesson.getId(), touchedSlots));
+        List<SlotLesson> after = analysis.slotLessons(lessons.findAllByVersionId(version.getId()));
+        List<SlotLesson> before = new ArrayList<>(after);
+        before.removeIf(slotLesson -> slotLesson.id().equals(lesson.getId()));
+        if (replaced != null) {
+            before.add(replaced);
+        }
+        ConflictReport report = analysis.conflictsOfEdit(version.getSemesterId(), before, after);
+        return new TemplateLessonMutationResponse(mapper.toDto(lesson), caused(report, lesson.getId(), touchedSlots));
+    }
+
+    /**
+     * Hard conflicts of the lesson and of the touched slots, then every warning of the report of an edit: a window
+     * the edit opened may be at another pair and list only the lessons around it.
+     */
+    private static List<ConflictDto> caused(ConflictReport report, UUID lessonId, Set<Slot> slots) {
+        return Stream.concat(touched(new ConflictReport(report.hard(), List.of()), lessonId, slots).stream(),
+                report.soft().stream()).toList();
     }
 
     /** Conflicts of the lesson itself and of every touched slot (weekday × pair). */

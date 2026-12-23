@@ -44,19 +44,38 @@ class AbsenceFlowTest {
     void calendarShowsStudyDaysOfTheMonthAndDisablesPastDays() {
         InlineKeyboard calendar = AbsenceFlow.calendar(YearMonth.of(2026, 10), TODAY, TODAY.plusDays(90));
         List<List<InlineButton>> rows = calendar.rows();
-        assertThat(rows.getFirst()).extracting(InlineButton::text).containsExactly("·", "Жовтень 2026", "▶️");
+        assertThat(rows.getFirst()).as("the month has a row of its own: it is cut between two arrows")
+                .extracting(InlineButton::text).containsExactly("Жовтень 2026");
         assertThat(rows.get(1)).extracting(InlineButton::text).containsExactly("Пн", "Вт", "Ср", "Чт", "Пт");
-        // 1.10.2026 — четвер; тиждень 28.09–2.10
-        assertThat(rows.get(2)).extracting(InlineButton::text).containsExactly("·", "·", "·", "·", "·");
-        assertThat(rows.get(5)).extracting(InlineButton::text).containsExactly("19", "20", "21", "22", "23");
-        assertThat(rows.get(5).getFirst().callbackData()).isEqualTo("ab:d:20261019");
-        assertThat(rows.getLast()).extracting(InlineButton::text).containsExactly("26", "27", "28", "29", "30");
-        assertThat(rows.stream().flatMap(List::stream).filter(button -> "18".equals(button.text()))).isEmpty();
+        // три тижні до 19.10 уже минули: рядків із самих крапок немає
+        assertThat(rows.get(2)).extracting(InlineButton::text).containsExactly("19", "20", "21", "22", "23");
+        assertThat(rows.get(2).getFirst().callbackData()).isEqualTo("ab:d:20261019");
+        assertThat(rows.get(3)).extracting(InlineButton::text).containsExactly("26", "27", "28", "29", "30");
+        assertThat(rows.getLast()).extracting(InlineButton::text).containsExactly("Листопад ▶️");
+        assertThat(rows).hasSize(5);
 
         InlineKeyboard november = AbsenceFlow.calendar(YearMonth.of(2026, 11), TODAY, TODAY.plusDays(90));
-        assertThat(november.rows().getFirst().getFirst().callbackData()).isEqualTo("ab:cal:202610");
         // 1.11.2026 — неділя: перший рядок — тиждень із 2 листопада
         assertThat(november.rows().get(2)).extracting(InlineButton::text).containsExactly("2", "3", "4", "5", "6");
+        assertThat(november.rows().getLast()).extracting(InlineButton::text)
+                .containsExactly("◀️ Жовтень", "Грудень ▶️");
+        assertThat(november.rows().getLast()).extracting(InlineButton::callbackData)
+                .containsExactly("ab:cal:202610", "ab:cal:202612");
+
+        // 17.01.2027 — останній дозволений день: далі місяців немає, тижні після нього не показуємо
+        InlineKeyboard january = AbsenceFlow.calendar(YearMonth.of(2027, 1), TODAY, TODAY.plusDays(90));
+        assertThat(january.rows().getLast()).extracting(InlineButton::text).containsExactly("◀️ Грудень");
+        assertThat(january.rows().get(january.rows().size() - 2)).extracting(InlineButton::text)
+                .containsExactly("11", "12", "13", "14", "15");
+    }
+
+    /** Saturday 31.10: October has no study day left, so the calendar opens on November at once. */
+    @Test
+    void calendarOpensOnTheMonthOfTheNextStudyDay() {
+        LocalDate saturday = LocalDate.of(2026, 10, 31);
+        InlineKeyboard calendar = AbsenceFlow.calendar(YearMonth.from(saturday), saturday, saturday.plusDays(90));
+        assertThat(calendar.rows().getFirst()).extracting(InlineButton::text).containsExactly("Листопад 2026");
+        assertThat(calendar.rows().getLast()).extracting(InlineButton::text).containsExactly("Грудень ▶️");
     }
 
     @Test

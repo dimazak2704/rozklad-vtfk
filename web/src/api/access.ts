@@ -5,6 +5,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import { qk } from './queryKeys';
 import type { IsoInstant, Nullable, Uuid } from './types';
 
 /** ADMIN — усе; DISPATCHER — щоденна робота й планування, систему лише переглядає; TEACHER — кабінет. */
@@ -76,7 +77,10 @@ export function useAccessList(query: AccessQuery) {
   });
 }
 
-/** Після зміни доступу оновлюємо і список, і довідник викладачів (там видно, хто має вхід). */
+/**
+ * Після зміни доступу оновлюємо список, довідник викладачів (там видно, хто має вхід) і відповідь, чи дійде лист до
+ * викладача: щойно додана адреса вже діє, і картка заміни не має просити повідомити його самому.
+ */
 function useAccessMutation<V, R>(mutationFn: (variables: V) => Promise<R>) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -84,6 +88,7 @@ function useAccessMutation<V, R>(mutationFn: (variables: V) => Promise<R>) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: accessKeys.all() });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'catalog'] });
+      void queryClient.invalidateQueries({ queryKey: [...qk.notify.email.all, 'reach'] });
     },
   });
 }

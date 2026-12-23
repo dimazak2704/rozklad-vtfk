@@ -1,6 +1,7 @@
 import { Copy, Download, Printer } from 'lucide-react';
 import { useRef } from 'react';
 import { saveBlob } from '@/lib/download';
+import { safeDecode } from '@/lib/url';
 import { Button, Dialog, DialogContent, IconButton, notify } from '@/components/ui';
 import { QrPlate } from '../QrPlate';
 
@@ -71,8 +72,9 @@ export function QrDoorDialog({ open, onOpenChange, title, url, fileName, onPrint
             <QrPlate value={url} size={208} label={`Розклад ${title}`} />
           </div>
           <div className="flex w-full min-w-0 items-center gap-1 rounded-control border border-default bg-sunken ps-3">
-            <span className="min-w-0 flex-1 truncate text-caption text-secondary" title={url}>
-              {url}
+            {/* «/g/4КІ1», а не «/g/4%D0%9A…»; у самому коді й у буфері адреса лишається закодованою */}
+            <span className="min-w-0 flex-1 truncate text-caption text-secondary" title={safeDecode(url)}>
+              {safeDecode(url)}
             </span>
             <IconButton label="Копіювати посилання" size="sm" icon={<Copy aria-hidden="true" className="size-4" />} onClick={() => void copyUrl()} />
           </div>

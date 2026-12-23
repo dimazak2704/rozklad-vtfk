@@ -1,4 +1,4 @@
-import type { IsoInstant, Nullable, Uuid } from './common';
+import type { IsoDate, IsoInstant, Nullable, Uuid } from './common';
 
 // ───────────────────────── 6. Notification ─────────────────────────
 
@@ -89,6 +89,7 @@ export type DeliveryPurpose =
   | 'SUBSTITUTION_NOTICE'
   | 'SUBSTITUTION_REMINDER'
   | 'SUBSTITUTION_STATUS'
+  | 'SUBSTITUTION_WITHDRAWN'
   | 'SUBSTITUTION_ADMIN'
   | 'ABSENCE_ADMIN'
   | 'GENERATION_ADMIN'
@@ -116,4 +117,15 @@ export interface DeliveryDto {
   sentAt: Nullable<IsoInstant>;
   /** Коли наступна спроба (лише для QUEUED/RETRYING). */
   nextAttemptAt: Nullable<IsoInstant>;
+  /** Про яку пару повідомлення (запити й новини про заміну); null — не про окрему пару. */
+  lesson: Nullable<DeliveryLessonDto>;
+}
+
+/** Пара, про яку повідомлення журналу: «пт, 20 листопада, 2 пара, 4КІ2». */
+export interface DeliveryLessonDto {
+  date: IsoDate;
+  pair: number;
+  /** Остання пара зміни на кілька пар; null — одна пара. */
+  pairTo: Nullable<number>;
+  groupCode: Nullable<string>;
 }

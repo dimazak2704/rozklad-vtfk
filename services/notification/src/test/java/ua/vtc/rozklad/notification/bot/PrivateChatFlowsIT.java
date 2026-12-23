@@ -6,6 +6,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import ua.vtc.rozklad.notification.binding.BindingTarget;
 import ua.vtc.rozklad.notification.binding.BindingType;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
@@ -53,14 +55,31 @@ class PrivateChatFlowsIT extends IntegrationTest {
         assertThat(bindings.teacherBinding(TEACHER)).get().extracting(ChatBinding::getTeacherId)
                 .isEqualTo(CoreFixtures.TEACHER_NEPYIVODA);
 
+        // «Почати» натиснули двічі або посилання відкрили знову: чат уже підключено, новий код не потрібен
+        say(TEACHER, "/start " + code);
+        assertThat(telegram.lastSentTo(TEACHER).text())
+                .isEqualTo("Цей чат уже підключено: <b>Непийвода М.В.</b>. Новий код не потрібен.");
+
         // той самий код у чужому чаті: код справжній, тож бот пояснює, що він уже використаний
         say(STRANGER, "/start " + code);
-        assertThat(telegram.lastSentTo(STRANGER).text()).contains("уже використано");
+        assertThat(telegram.lastSentTo(STRANGER).text()).isEqualTo("Цей код уже використано. "
+                + "Новий — у вашому кабінеті на сайті: «Сповіщення» → «Підключити Telegram».");
         assertThat(bindings.isKnownChat(STRANGER)).isFalse();
 
         // вигаданий код у невідомому чаті — тиша
         say(STRANGER + 1, "/start ABCDEFGH");
         assertThat(telegram.sentTo(STRANGER + 1)).isEmpty();
+    }
+
+    @Test
+    void theOldCodeOfAChatThatWasUnlinkedAsksForANewOne() {
+        String code = issue(BindingTarget.teacher(CoreFixtures.TEACHER_NEPYIVODA, "Непийвода М.В."));
+        say(TEACHER, "/start " + code);
+        bindings.unlinkTeacher(CoreFixtures.TEACHER_NEPYIVODA);
+
+        say(TEACHER, "/start " + code);
+        assertThat(telegram.lastSentTo(TEACHER).text()).startsWith("Цей код уже використано. Новий — у вашому кабінеті");
+        assertThat(bindings.teacherBinding(TEACHER)).isEmpty();
     }
 
     @Test
@@ -149,6 +168,11 @@ class PrivateChatFlowsIT extends IntegrationTest {
         press(OWNER_CHAT, card.messageId(), card.callbackOf("⭐ Зробити моєю групою").orElseThrow());
         assertThat(telegram.lastCallbackAnswer().text()).isEqualTo("Готово! 4КІ1 — ваша група");
         assertThat(bindings.subscription(OWNER_CHAT)).isPresent();
+        // та сама картка, але вже без кнопки: група й так моя
+        Edit mine = telegram.lastEditIn(OWNER_CHAT);
+        assertThat(mine.messageId()).isEqualTo(card.messageId());
+        assertThat(mine.text()).isEqualTo(card.text());
+        assertThat(mine.buttons()).containsExactly("◀️ Пт 16.10", "Вт 20.10 ▶️");
 
         // вільний текст без діалогу — теж пошук
         say(OWNER_CHAT, "кренц");
@@ -156,6 +180,96 @@ class PrivateChatFlowsIT extends IntegrationTest {
 
         say(OWNER_CHAT, "абракадабра");
         assertThat(telegram.lastSentTo(OWNER_CHAT).text()).startsWith("Нічого не знайшов за «абракадабра»");
+    }
+
+    @Test
+    void theFindCommandSearchesForWhatIsWrittenAfterItAndAsksWhenNothingIs() {
+        owner();
+        say(OWNER_CHAT, "/find кренц");
+        assertThat(telegram.lastSentTo(OWNER_CHAT).text()).startsWith("🧑‍🏫 <b>Кренцін М. Д.</b> · понеділок, 19 жовтня");
+
+        say(OWNER_CHAT, "/search 4кі");
+        assertThat(telegram.lastSentTo(OWNER_CHAT).text()).isEqualTo("Знайшов кілька варіантів — оберіть:");
+
+        say(OWNER_CHAT, "/find абракадабра");
+        assertThat(telegram.lastSentTo(OWNER_CHAT).text()).startsWith("Нічого не знайшов за «абракадабра»");
+
+        say(OWNER_CHAT, "/find");
+        assertThat(telegram.lastSentTo(OWNER_CHAT).text()).startsWith("🔎 Кого шукаємо?");
+    }
+
+    @Test
+    void theGroupCommandOpensTheGroupThatIsWrittenAfterIt() {
+        subscriber(OWNER_CHAT, CoreFixtures.GROUP_4KI2, "4КІ2");
+        say(OWNER_CHAT, "/group 4кі1");
+        Sent card = telegram.lastSentTo(OWNER_CHAT);
+        assertThat(card.text()).startsWith("👥 <b>4КІ1</b> · ");
+        assertThat(card.buttons()).contains("⭐ Зробити моєю групою");
+        assertThat(bindings.subscription(OWNER_CHAT).orElseThrow().getGroupCode()).isEqualTo("4КІ2");
+
+        say(OWNER_CHAT, "/group");
+        assertThat(telegram.lastSentTo(OWNER_CHAT).text()).startsWith("👥 Ваша група: <b>4КІ2</b>");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/group 4КІ1", "/group 4ki1", "/group 4 кі 1", "/mygroup 4КІ1", "/GROUP@scheduler_vtfk_bot 4КІ1"})
+    void theGroupCommandTakesAnySpellingAndLeavesTheTeachersChatHis(String typed) {
+        teacherChat(TEACHER, CoreFixtures.TEACHER_NEPYIVODA, "Непийвода М.В.");
+        say(TEACHER, "🤒 Відсутність");
+        say(TEACHER, typed);
+        assertThat(telegram.lastSentTo(TEACHER).text()).startsWith("👥 <b>4КІ1</b> · понеділок, 19 жовтня");
+
+        // незакінчена відсутність закрита командою: наступний текст — пошук, а не відповідь майстру
+        say(TEACHER, "кренц");
+        assertThat(telegram.lastSentTo(TEACHER).text()).startsWith("🧑‍🏫 <b>Кренцін М. Д.</b>");
+        assertThat(core.absences()).isEmpty();
+        assertThat(bindings.subscription(TEACHER)).isEmpty();
+        assertThat(bindings.teacherBinding(TEACHER)).isPresent();
+    }
+
+    @Test
+    void theGroupCommandSaysThatAnUnknownGroupIsNotFoundAndIgnoresStrangers() {
+        subscriber(OWNER_CHAT, CoreFixtures.GROUP_4KI2, "4КІ2");
+        say(OWNER_CHAT, "/group 9ЯЯ<9>");
+        assertThat(telegram.lastSentTo(OWNER_CHAT).text()).startsWith("Нічого не знайшов за «9ЯЯ&lt;9&gt;»");
+        assertThat(bindings.subscription(OWNER_CHAT).orElseThrow().getGroupCode()).isEqualTo("4КІ2");
+
+        say(STRANGER, "/group 4КІ1");
+        assertThat(telegram.sentTo(STRANGER)).isEmpty();
+    }
+
+    @Test
+    void aFollowButtonOfAnOlderMessageStillSavesTheGroup() {
+        owner();
+        say(OWNER_CHAT, "4КІ1");
+        Sent card = telegram.lastSentTo(OWNER_CHAT);
+
+        press(OWNER_CHAT, card.messageId(), "sub:" + CoreFixtures.GROUP_4KI1);
+
+        assertThat(telegram.lastCallbackAnswer().text()).isEqualTo("Готово! 4КІ1 — ваша група");
+        assertThat(bindings.subscription(OWNER_CHAT)).isPresent();
+    }
+
+    /** core на повний код віддає і схожі групи — на випадок одруківки. */
+    @ParameterizedTest
+    @ValueSource(strings = {"4КІ1", "4 кі 1", "4ki1", "/find 4КІ1"})
+    void aFullGroupCodeOpensThatGroupWithoutAChoice(String typed) {
+        owner();
+
+        say(OWNER_CHAT, typed);
+
+        assertThat(telegram.lastSentTo(OWNER_CHAT).text()).startsWith("👥 <b>4КІ1</b> · понеділок, 19 жовтня");
+    }
+
+    @Test
+    void aSearchWithTooManyHitsSaysThatTheListIsNotFull() {
+        owner();
+        say(OWNER_CHAT, "кі");
+
+        Sent results = telegram.lastSentTo(OWNER_CHAT);
+        assertThat(results.buttons()).hasSize(8).first().isEqualTo("👥 1КІ1 · Комп’ютерна інженерія");
+        assertThat(results.text()).isEqualTo(
+                "Збігів багато, ось перші 8. Немає потрібного — напишіть точніше, наприклад <code>4КІ1</code>.");
     }
 
     @Test
@@ -241,12 +355,42 @@ class PrivateChatFlowsIT extends IntegrationTest {
     }
 
     @Test
+    void onlyALinkedTeacherSeesTheTeachersButtons() {
+        subscriber(TEACHER, CoreFixtures.GROUP_4KI2, "4КІ2");
+        List<String> teachersRow = List.of("🧑‍🏫 Мої пари завтра", "🤒 Відсутність");
+        say(TEACHER, "/start");
+        assertThat(((ReplyKeyboard) telegram.lastSentTo(TEACHER).markup()).rows()).doesNotContain(teachersRow);
+
+        teacherChat(TEACHER, CoreFixtures.TEACHER_NEPYIVODA, "Непийвода М.В.");
+        say(TEACHER, "/start");
+        assertThat(((ReplyKeyboard) telegram.lastSentTo(TEACHER).markup()).rows()).contains(teachersRow);
+    }
+
+    @Test
+    void cancelSaysWhatWasCancelled() {
+        teacherChat(TEACHER, CoreFixtures.TEACHER_NEPYIVODA, "Непийвода М.В.");
+        say(TEACHER, "🤒 Відсутність");
+        say(TEACHER, "/cancel");
+        assertThat(telegram.lastSentTo(TEACHER).text()).isEqualTo("Скасовано, диспетчеру нічого не надіслано.");
+
+        say(TEACHER, "🔎 Знайти");
+        say(TEACHER, "/cancel");
+        assertThat(telegram.lastSentTo(TEACHER).text()).isEqualTo("Скасовано.");
+
+        say(TEACHER, "/cancel");
+        assertThat(telegram.lastSentTo(TEACHER).text()).isEqualTo("Зараз нема чого скасовувати.");
+        assertThat(core.absences()).isEmpty();
+    }
+
+    @Test
     void inlineModeSharesCardsWithBoundUsersOnly() {
         owner();
         dispatcher.dispatch(new InlineRequest(1, "q-1", OWNER_CHAT, "4КІ1"));
         var answer = telegram.inlineAnswers().getLast();
         assertThat(answer.articles()).extracting(article -> article.title())
-                .containsExactly("4КІ1 — сьогодні, Пн 19.10", "4КІ1 — завтра, Вт 20.10");
+                // назвали групу повністю — вона перша, далі схожі
+                .containsExactly("4КІ1 — сьогодні, Пн 19.10", "4КІ1 — завтра, Вт 20.10",
+                        "4КІ2 — сьогодні, Пн 19.10", "4КІ2 — завтра, Вт 20.10");
         assertThat(answer.articles().getFirst().description()).isEqualTo("2 пари · змін: 2");
         assertThat(answer.articles().getFirst().html()).startsWith("👥 <b>4КІ1</b> · понеділок, 19 жовтня");
 

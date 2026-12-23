@@ -6,6 +6,7 @@ import type { TemplateLessonDto } from '@/api/types';
 import { useGridNames } from '@/components/schedule/grid-names';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui';
 import { useHoverIntent } from '@/components/ui/hover-intent';
+import { ParityMark } from '@/components/ui/ParityBadge';
 import { cn } from '@/lib/cn';
 import { lineAttr } from '@/lib/discipline-color';
 import { weekdayName } from '@/lib/labels';
@@ -22,6 +23,8 @@ export interface LessonChipProps {
   compact: boolean;
   /** Вузька доріжка підгрупи: назва, під нею викладач і аудиторія — кожне своїм рядком (у половинці пари — лише назва). */
   narrow: boolean;
+  /** Тісна клітинка аудиторії (`crowdedRoom`): лише код групи, завжди цілий, і знак тижня, якщо пара не щотижня. */
+  codeOnly?: boolean;
   conflicts: readonly TimetableConflict[];
   selected: boolean;
   editable: boolean;
@@ -42,6 +45,7 @@ export const LessonChip = memo(function LessonChip({
   view,
   compact,
   narrow,
+  codeOnly = false,
   conflicts,
   selected,
   editable,
@@ -66,10 +70,13 @@ export const LessonChip = memo(function LessonChip({
   // показує свою одразу; сама картка мишу не ловить (лише читання), тож не накриває шлях до сусідньої клітинки
   const hover = useHoverIntent({ openDelay: CARD_OPEN_DELAY_MS, closeDelay: CARD_CLOSE_DELAY_MS });
   const hasHard = conflicts.some((c) => c.severity === 'HARD');
-  const { title, detail, lines, room, teacher } = chipText(lesson, view, useGridNames());
+  const visible = chipText(lesson, view, useGridNames());
+  const { title, detail, lines, room, teacher } = visible;
+  // у сітці редактора номер аудиторії однозначний і без «ауд.»: місце — прізвищу (повна назва — у підписі й картці)
+  const roomShort = lesson.room?.name ?? room;
   const oneLine = compact || narrow;
   // підгрупа на всю пару: під назвою — викладач і аудиторія окремими рядками, як у друкованому розкладі
-  const stacked = narrow && !compact;
+  const stacked = narrow && !compact && !codeOnly;
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     // F2 — як у таблицях: редагувати; решту клавіш (Пробіл/Enter) обробляє сенсор перетягування
@@ -99,11 +106,13 @@ export const LessonChip = memo(function LessonChip({
           // у версії лише для перегляду пару все одно можна вибрати й роздивитись — вона не «вимкнена»
           aria-disabled={undefined}
           {...listeners}
-          onPointerEnter={(event) => {
-            if (event.pointerType === 'mouse') hover.enter();
+          {...hover.trigger}
+          onPointerDown={(event) => {
+            hover.trigger.onPointerDown(event);
+            listeners?.onPointerDown?.(event);
           }}
-          onPointerLeave={(event) => {
-            if (event.pointerType === 'mouse') hover.leave();
+          onPointerMove={(event) => {
+            if (!window.matchMedia?.('(any-hover: none)').matches) hover.trigger.onPointerMove(event);
           }}
           onKeyDown={onKeyDown}
           tabIndex={tabIndex}
@@ -111,19 +120,27 @@ export const LessonChip = memo(function LessonChip({
           data-lesson-id={lesson.id}
           aria-pressed={selected}
           // спершу те, що видно в клітинці (WCAG 2.5.3), далі — повні назви, слот і конфлікти
-          aria-label={`${[title, ...lines].join(', ')}. ${lessonAriaLabel(lesson, conflicts)}`}
+          aria-label={lessonAriaLabel(lesson, conflicts, view, visible)}
           onFocus={() => {
             onFocusItem(`lesson:${lesson.id}`);
             onSelect(lesson);
           }}
-          onClick={() => onSelect(lesson)}
+          onClick={() => {
+            // ті самі відомості вже в панелі «Вибрана пара»: картка не наздоганяє клік і не накриває клітинку, куди цю пару переносять
+            hover.close(true);
+            onSelect(lesson);
+          }}
           onDoubleClick={() => editable && onOpen(lesson)}
           style={style}
           {...lineAttr(lesson.discipline)}
           className={cn(
-            'group/chip @container relative flex min-h-0 min-w-0 flex-col justify-center gap-0.5 overflow-hidden rounded-tag border px-1.5 text-start',
+            'group/chip relative flex min-h-0 min-w-0 flex-col justify-center gap-0.5 overflow-hidden rounded-tag border px-1.5 text-start',
+            // фокус з клавіатури прокручує пару між липким тулбаром і плаваючою панеллю вибору (змінні задає редактор)
+            'scroll-mt-(--board-toolbar-space) scroll-mb-(--selection-bar-space)',
             'transition-[background-color,border-color,opacity] duration-150 ease-out',
             'focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-focus',
+            // ширина тісного чипа — від коду, тож контейнером розміру він бути не може
+            codeOnly ? 'min-h-6 flex-[1_0_auto]' : '@container',
             oneLine ? 'py-0.5' : 'py-1',
             // у вузькій доріжці підгрупи кожен піксель — прізвищу
             narrow && 'px-1',
@@ -132,7 +149,7 @@ export const LessonChip = memo(function LessonChip({
             // волосяну лінію, щоб «Інф. | Інф.» не злились. Наведення — нейтральне тоновання, колір несе лише крапка
             hasHard
               ? 'border-danger bg-danger-subtle'
-              : cn('bg-surface', !selected && 'hover-fine:border-default hover-fine:bg-hover', narrow ? 'border-separator' : 'border-transparent'),
+              : cn('bg-surface', !selected && 'hover-fine:border-accent hover-fine:bg-today-wash', narrow ? 'border-separator' : 'border-transparent'),
             selected && 'border-[var(--border-color-accent)] bg-selected ring-1 ring-[var(--border-color-accent)] ring-inset',
             travelling && 'border-dashed border-[var(--border-color-strong)] bg-sunken opacity-45',
             landed && 'motion-safe:animate-[live-flash_1.4s_var(--ease-out)]',
@@ -160,17 +177,19 @@ export const LessonChip = memo(function LessonChip({
               {lesson.pinned ? <Pin aria-hidden="true" className="size-3" /> : null}
               {lesson.streamId ? <Layers aria-hidden="true" className="size-3" /> : null}
               {lesson.online ? <MonitorSmartphone aria-hidden="true" className="size-3" /> : null}
-              {hasHard ? <TriangleExclamationPoint aria-hidden="true" className="size-3.5 text-danger" /> : null}
+              {codeOnly && lesson.parity !== 'BOTH' ? <ParityMark parity={lesson.parity} className="size-3" /> : null}
+              {/* у тісній клітинці конфлікт каже рамка: зі значком коди не стали б у два ряди */}
+              {hasHard && !codeOnly ? <TriangleExclamationPoint aria-hidden="true" className="size-3.5 text-danger" /> : null}
             </span>
           </span>
           {/* і на всю пару, і в половинці ч/з: хто й де видно без кліку (у вузькій доріжці підгрупи — рядками нижче) */}
-          {!narrow && detail ? <DetailText lines={lines} room={room} teacher={teacher} className="flex" /> : null}
+          {!narrow && detail ? <DetailText lines={lines} room={room} roomShort={roomShort} teacher={teacher} className="flex" /> : null}
           {stacked
             ? lines.map((line) => (
                 // довге прізвище — з трикрапкою (повне — у картці й підписі для читача екрана): рядки клітинки
                 // лишаються рівними, а перенос посеред прізвища без дефіса читається гірше
                 <span key={line} className={cn('truncate text-meta leading-tight font-normal text-secondary', line === room && 'tabular-nums')}>
-                  {line}
+                  {line === room ? roomShort : line}
                 </span>
               ))
             : null}
@@ -184,18 +203,21 @@ export const LessonChip = memo(function LessonChip({
 });
 
 /**
- * «Шароварська С. П.   ауд. 108» у клітинці: аудиторія праворуч і лишається цілою — без неї клітинка нічого не каже
+ * «Шароварська С. П.   108» у клітинці: аудиторія праворуч і лишається цілою — без неї клітинка нічого не каже
  * («· а…»). Коли місця бракує, спершу зникають ініціали цілком («Стахова · ауд. 307», а не «Стахова О. …»),
  * і лише потім обрізається прізвище. Повністю обидва — у картці при наведенні й у панелі «Вибрана пара».
  */
 function DetailText({
   lines,
   room,
+  roomShort,
   teacher,
   className,
 }: {
   lines: readonly string[];
   room: string | null;
+  /** Те, що видно на місці аудиторії: номер без «ауд.». */
+  roomShort: string | null;
   teacher: string | null;
   className?: string;
 }) {
@@ -205,20 +227,20 @@ function DetailText({
   const cut = teacher && space > 0 && head.endsWith(teacher) ? head.length - teacher.length + space : -1;
   const splits = cut > 0;
   return (
-    <span className={cn('min-w-0 text-meta font-normal text-secondary', className)}>
+    <span className={cn('min-w-0 text-caption font-medium text-secondary', className)}>
       {head && splits ? (
         // перенос, а не обрізання: ініціали, що не вміщаються, падають на другий рядок, а його сховано
-        <span className="flex max-h-[1lh] min-w-0 flex-wrap overflow-hidden">
+        <span className="flex max-h-[1lh] min-w-0 flex-1 flex-wrap overflow-hidden">
           <span className="min-w-0 truncate">{head.slice(0, cut)}</span>
           <span data-initials="" className="shrink-0 whitespace-pre">
             {head.slice(cut)}
           </span>
         </span>
       ) : head ? (
-        <span className="min-w-0 truncate">{head}</span>
+        <span className="min-w-0 flex-1 truncate">{head}</span>
       ) : null}
-      {/* аудиторія — колонкою праворуч: коли ініціали зникають, рядок не лишає порожнечі перед «· ауд.» */}
-      {room ? <span className="ms-auto shrink-0 ps-2 tabular-nums">{room}</span> : null}
+      {/* аудиторія — колонкою праворуч: коли ініціали зникають, рядок не лишає порожнечі перед «· 108» */}
+      {roomShort ? <span className="ms-auto shrink-0 ps-2 tabular-nums">{roomShort}</span> : null}
     </span>
   );
 }

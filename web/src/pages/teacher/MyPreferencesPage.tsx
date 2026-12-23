@@ -1,16 +1,16 @@
 import { Save, Undo2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { useBlocker } from 'react-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePublicMeta } from '@/api/meta';
 import { useMe, useMyPreferences, useMyTemplate, useSavePreferences } from '@/api/me';
 import { useBellProfiles } from '@/api/public';
 import type { BellSlotDto, PreferenceKind, Weekday } from '@/api/types';
+import { NoTeacher } from '@/components/teacher/NoTeacher';
 import { PreferenceGrid, PreferenceLegend } from '@/components/teacher/PreferenceGrid';
 import { changedCells, templateCells, toList, toMap, type CellKey } from '@/components/teacher/preferences';
-import { Button, EmptyState, LoadingRegion, PageErrorScope, PageHeader, Skeleton, notify, toastClearanceRef } from '@/components/ui';
+import { useLeaveGuard } from '@/components/teacher/useLeaveGuard';
+import { Button, LoadingRegion, PageErrorScope, PageHeader, Skeleton, StaleNote, notify, toastClearanceRef } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { countLabel } from '@/lib/labels';
-import { confirm } from '@/stores/confirm';
 
 const CELL_FORMS = ['клітинка', 'клітинки', 'клітинок'] as const;
 
@@ -26,6 +26,13 @@ export default function MyPreferencesPage() {
   // мої пари в базовому розкладі семестру — не разові заміни цього тижня і не порожні тижні груп на НС чи практиці
   const template = useMyTemplate(teacher ? semester?.id : undefined);
   const [draft, setDraft] = useState<Map<CellKey, PreferenceKind> | null>(null);
+  const latestDraft = useRef(draft);
+  useEffect(() => {
+    latestDraft.current = draft;
+  }, [draft]);
+  /** Сповіщення «Зміни скасовано»: перша ж нова клітинка закриває його, щоб «Скасувати» не стерло її. */
+  const discarded = useRef<string | number | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
 
   const saved = useMemo(() => toMap(preferences.data ?? []), [preferences.data]);
   const current = draft ?? saved;
@@ -41,45 +48,55 @@ export default function MyPreferencesPage() {
 
   const lessons = useMemo(() => templateCells(template.data ?? []), [template.data]);
 
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => changed > 0 && currentLocation.pathname !== nextLocation.pathname);
-  useEffect(() => {
-    if (blocker.state !== 'blocked') return;
-    void confirm({
-      title: 'Піти без збереження?',
-      description: `У сітці ${countLabel(changed, CELL_FORMS)} не збережено.`,
-      confirmLabel: 'Піти без збереження',
-      cancelLabel: 'Лишитися',
-      tone: 'danger',
-    }).then((leave) => (leave ? blocker.proceed() : blocker.reset()));
-  }, [blocker, changed]);
+  // і перехід у застосунку, і перезавантаження чи закриття вкладки питають, перш ніж викинути чернетку сітки
+  useLeaveGuard({ when: changed > 0, title: 'Піти без збереження?', description: `Не збережено: ${countLabel(changed, CELL_FORMS)}.` });
 
-  const onCellChange = (key: CellKey, kind: PreferenceKind | null) =>
+  const onCellChange = (key: CellKey, kind: PreferenceKind | null) => {
+    if (discarded.current !== null) notify.dismiss(discarded.current);
+    discarded.current = null;
     setDraft((previous) => {
       const next = new Map(previous ?? saved);
       if (kind) next.set(key, kind);
       else next.delete(key);
       return next;
     });
+  };
+
+  // панель «Не збережено» ховається разом із кнопкою, на якій стоїть фокус: він переходить у сітку, на клітинку,
+  // з якою людина працювала, а не падає на <body> на початок сторінки
+  const returnFocusToGrid = () => {
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && !active.closest('[data-unsaved-bar]')) return;
+    grid.current?.querySelector<HTMLElement>('button[tabindex="0"]')?.focus();
+  };
 
   // скасувати чернетку — з можливістю повернути її, а не через «Ви впевнені?»
   const onDiscard = () => {
+    returnFocusToGrid();
     const previous = draft;
     setDraft(null);
-    notify.undo('Зміни скасовано', { onUndo: () => setDraft(previous) });
+    discarded.current = notify.undo('Зміни скасовано', { onUndo: () => setDraft((now) => now ?? previous) });
   };
 
-  const onSave = () =>
+  const onSave = () => {
+    const sent = draft;
     save.mutate(toList(current, preferences.data ?? []), {
       onSuccess: () => {
-        setDraft(null);
+        // клітинки, змінені, поки запит був у дорозі, ще не збережено: чернетка лишається
+        if (latestDraft.current === sent) {
+          returnFocusToGrid();
+          setDraft(null);
+        }
         notify.success('Побажання збережено', { description: 'Генератор врахує їх, коли складатиме наступний розклад.' });
       },
       onError: (error) => notify.error(error, 'Не вдалося зберегти побажання'),
     });
+  };
 
   // вимкнений запит (ще немає викладача чи семестру) у TanStack Query 5 лишається «pending», тож для побажань — isLoading
   const loading = me.isPending || meta.isPending || preferences.isLoading || profiles.isPending;
-  const failed = me.isError || meta.isError || preferences.isError || profiles.isError;
+  // оновлення, що не вдалося, не забирає сітку й чернетку: повна помилка — лише коли показати нічого
+  const failed = me.isLoadingError || meta.isLoadingError || preferences.isLoadingError || profiles.isLoadingError;
 
   return (
     <div className="flex flex-col gap-8">
@@ -91,10 +108,7 @@ export default function MyPreferencesPage() {
 
       <PageErrorScope queries={[me, meta, preferences, profiles]}>
         {failed ? null : !loading && !teacher ? (
-          <EmptyState
-            title="Обліковий запис ще не повʼязаний з викладачем."
-            description="Побажання стосуються конкретного викладача. Попросіть диспетчера привʼязати ваш обліковий запис."
-          />
+          <NoTeacher why="Побажання стосуються конкретного викладача." />
         ) : loading ? (
           <LoadingRegion label="Завантажуємо побажання…">
             <Skeleton className="h-[30rem] w-full rounded-panel" />
@@ -109,7 +123,10 @@ export default function MyPreferencesPage() {
               <PreferenceLegend />
             </div>
 
-            <PreferenceGrid value={current} onCellChange={onCellChange} slotsByWeekday={slotsByWeekday} lessons={lessons} describedBy="preferences-hint" />
+            <StaleNote queries={[preferences]} what="побажання" />
+            <div ref={grid}>
+              <PreferenceGrid value={current} onCellChange={onCellChange} slotsByWeekday={slotsByWeekday} lessons={lessons} describedBy="preferences-hint" />
+            </div>
 
             <div
               ref={toastClearanceRef}
@@ -119,6 +136,7 @@ export default function MyPreferencesPage() {
               )}
               role="region"
               aria-label="Незбережені зміни"
+              data-unsaved-bar
             >
               <p className="text-ui text-primary">
                 Не збережено: <span className="font-[650] figures">{countLabel(changed, CELL_FORMS)}</span>

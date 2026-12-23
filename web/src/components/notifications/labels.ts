@@ -1,6 +1,7 @@
 /** Підписи листів на пошту: види листів одним простим реченням, стани журналу, стан адреси. */
 import type { EmailDeliveryDto, EmailDeliveryStatus, EmailKind, EmailPreferencesDto } from '@/api/types';
-import type { BadgeTone } from '@/components/ui';
+import type { BadgeTone, SelectOption } from '@/components/ui';
+import { formatInstant, formatInstantTime } from '@/lib/date';
 
 export interface EmailKindText {
   label: string;
@@ -46,7 +47,7 @@ export const EMAIL_KIND_TEXT: Record<EmailKind, EmailKindText> = {
     description: 'Коли викладач відмовився від заміни і треба обрати інший варіант.',
   },
   SUBSTITUTION_OBJECTION: {
-    label: 'Доповнення до розпорядження',
+    label: 'Потрібне виправлення',
     description: 'Коли викладач не може провести заміну, яка вже є в опублікованому розпорядженні.',
   },
   REQUEST_OVERDUE: {
@@ -67,7 +68,7 @@ export const EMAIL_KIND_TEXT: Record<EmailKind, EmailKindText> = {
   },
   TEACHER_NO_EMAIL: {
     label: 'Викладач не отримає листа',
-    description: 'У викладача немає підтвердженої пошти або листи вимкнено, тож про заміну треба сказати самим.',
+    description: 'У викладача немає облікового запису чи підтвердженої пошти або листи вимкнено, тож про заміну треба сказати самим.',
   },
 };
 
@@ -92,10 +93,23 @@ export const EMAIL_STATUS: Record<EmailDeliveryStatus, { label: string; tone: Ba
   RETRYING: { label: 'Повтор', tone: 'warning' },
   FAILED: { label: 'Не надіслано', tone: 'danger' },
   SUPERSEDED: { label: 'Замінено новішим', tone: 'neutral' },
+  NOT_NEEDED: { label: 'Не знадобився', tone: 'neutral' },
 };
 
 export function emailStatus(status: string): { label: string; tone: BadgeTone } {
   return (EMAIL_STATUS as Record<string, { label: string; tone: BadgeTone } | undefined>)[status] ?? { label: status, tone: 'neutral' };
+}
+
+/**
+ * Коли лист справді пішов, якщо пізніше, ніж його створили (листи про заміни чекають, чи не зміниться рішення):
+ * «Пішов о 10:04», іншого дня — з датою. Та сама хвилина — null, повторювати нічого.
+ */
+export function sentLater({ createdAt, sentAt }: Pick<EmailDeliveryDto, 'createdAt' | 'sentAt'>): string | null {
+  if (!sentAt) return null;
+  const created = formatInstant(createdAt);
+  const sent = formatInstant(sentAt);
+  if (sent === created) return null;
+  return sent.split(',')[0] === created.split(',')[0] ? `Пішов о ${formatInstantTime(sentAt)}` : `Пішов ${sent}`;
 }
 
 /** Що людина бачить про свою адресу: одним рядком стан і, якщо листи не підуть, що зробити. */
@@ -127,3 +141,19 @@ export function addressNote(prefs: Pick<EmailPreferencesDto, 'addressStatus' | '
 
 /** Параметри адреси, якими живе журнал листів (`?tab=log&status=FAILED&kind=…&page=2`). */
 export const EMAIL_LOG_PARAMS = ['status', 'kind', 'page'] as const;
+
+/** Вид у фільтрі журналу листів (`?kind=…`): вид листа, тестовий лист або всі. */
+export type KindFilter = EmailKind | 'TEST' | 'ALL';
+export const KIND_FILTERS: ReadonlyArray<SelectOption<KindFilter>> = [
+  { value: 'ALL', label: 'Усі види' },
+  ...(Object.keys(EMAIL_KIND_TEXT) as EmailKind[]).map((kind) => ({ value: kind, label: EMAIL_KIND_TEXT[kind].label })),
+  { value: 'TEST', label: emailLogKind('TEST') },
+];
+
+/** Листи, які бувають лише з Telegram-ботом: без бота у фільтрі «Вид листа» вони були б вибором нізвідки. */
+const TELEGRAM_KINDS: ReadonlySet<KindFilter> = new Set<KindFilter>(['SECURITY_TELEGRAM_RELINKED', 'TEACHER_UNREACHABLE']);
+
+/** Види для фільтра: без бота — без його листів (хіба що такий вид уже вибрано посиланням). */
+export function kindFilterOptions(telegram: boolean, selected: KindFilter): ReadonlyArray<SelectOption<KindFilter>> {
+  return telegram ? KIND_FILTERS : KIND_FILTERS.filter((option) => !TELEGRAM_KINDS.has(option.value) || option.value === selected);
+}

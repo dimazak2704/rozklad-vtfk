@@ -298,6 +298,39 @@ class LoadApiIT {
     }
 
     /**
+     * What the timetable import sends for a group that is already in the catalog ({@code {code, subgroups}}): the
+     * group gets the missing subgroups and keeps the rest, so its split load can be saved; a repeat changes nothing.
+     */
+    @Test
+    void subgroupsOfATimetableImportMakeTheSplitLoadOfAnExistingGroupSavable() throws Exception {
+        UUID second = id(create("/api/admin/groups",
+                "{\"code\":\"4КІ2\",\"shift\":2,\"size\":24,\"curatorTeacherId\":\"%s\"}".formatted(krentsin))
+                .andExpect(status().isCreated()).andReturn());
+        String split = """
+                {"semesterId":"%s","groupId":"%s","disciplineId":"%s","hoursPerWeek":2,"splitSubgroups":true,
+                 "teachers":[{"subgroup":1,"teacherId":"%s"},{"subgroup":2,"teacherId":"%s"}]}"""
+                .formatted(semester, second, english, krysak, mozharovska);
+        create("/api/admin/load", split).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("splitSubgroups"));
+
+        String request = "{\"groups\":[{\"code\":\"4КІ2\",\"subgroups\":[1,2]}]}";
+        create("/api/admin/import/catalog", request).andExpect(status().isOk())
+                .andExpect(jsonPath("$.created").value(2))
+                .andExpect(jsonPath("$.updated").value(0))
+                .andExpect(jsonPath("$.ids.groups['4КІ2']").value(second.toString()));
+        create("/api/admin/import/catalog", request).andExpect(status().isOk())
+                .andExpect(jsonPath("$.created").value(0))
+                .andExpect(jsonPath("$.updated").value(0));
+
+        mvc.perform(get("/api/admin/groups/{id}", second).with(TestJwts.admin()))
+                .andExpect(jsonPath("$.subgroups", hasSize(2)))
+                .andExpect(jsonPath("$.shift").value(2))
+                .andExpect(jsonPath("$.size").value(24))
+                .andExpect(jsonPath("$.curator.id").value(krentsin.toString()));
+        create("/api/admin/load", split).andExpect(status().isCreated());
+    }
+
+    /**
      * The Excel import stores no load teachers per subgroup: the timetable alone keeps a subgroup in use,
      * by its template lessons (any version) or its dated lessons from today on.
      */

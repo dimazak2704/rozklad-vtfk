@@ -61,27 +61,34 @@ public class AdminNotices {
     @Transactional(propagation = Propagation.MANDATORY)
     public void onAbsenceReported(AbsenceReported event) {
         String teacher = event.teacherName() == null || event.teacherName().isBlank() ? "Викладач" : event.teacherName();
+        AbsenceMail letter = new AbsenceMail(event.absenceId(), teacher, event.dateFrom(), event.dateTo(),
+                pairs(event.pairs()), source(event.source()), event.affectedLessons());
         String text = "🤒 " + b("Відсутність викладача") + "\n"
                 + escape(teacher) + " — " + escape(UaDates.range(event.dateFrom(), event.dateTo()))
                 + " (" + pairs(event.pairs()) + ")"
                 + "\nДжерело: " + source(event.source())
-                + "\nПідберіть заміни." + links.adminChanges(event.dateFrom());
+                + (letter.withoutLessons()
+                        ? "\nЗа розкладом у цей час пар у викладача немає, заміни поки не потрібні."
+                        : "\nПідберіть заміни.") + links.adminChanges(event.dateFrom());
         send(text, DeliveryPurpose.ABSENCE_ADMIN, event.eventId(), "absence");
-        mail.toAdmins(EmailKind.ABSENCE_REPORTED, new AbsenceMail(event.absenceId(), teacher, event.dateFrom(),
-                        event.dateTo(), pairs(event.pairs()), source(event.source())), event.absenceId(),
-                event.eventId(), EmailNotices.eventKey(event.eventId(), "absence"), event.actorAccountId());
+        mail.toAdmins(EmailKind.ABSENCE_REPORTED, letter, event.absenceId(), event.eventId(),
+                EmailNotices.eventKey(event.eventId(), "absence"), event.actorAccountId());
     }
 
     /**
      * The teacher withdrew an absence (cabinet). Core has already cancelled its changes that are not in a published
      * order; changes of a published order stay, so the dispatcher checks them. A dispatcher's own cancel is silent.
+     * Whoever cancelled it, a letter about the absence that has not left yet is dropped.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void onAbsenceCancelled(AbsenceCancelled event) {
+        String teacher = event.teacherName() == null || event.teacherName().isBlank() ? "Викладач" : event.teacherName();
+        AbsenceMail letter = new AbsenceMail(event.absenceId(), teacher, event.dateFrom(), event.dateTo(),
+                pairs(event.pairs()), source(event.cancelledBy()));
+        mail.absenceWithdrawn(letter, event.eventId(), EmailNotices.eventKey(event.eventId(), "absence-withdrawn"));
         if (event.cancelledBy() == AbsenceSource.ADMIN) {
             return;
         }
-        String teacher = event.teacherName() == null || event.teacherName().isBlank() ? "Викладач" : event.teacherName();
         String text = "↩️ " + b("Відсутність скасовано") + "\n"
                 + escape(teacher) + " — " + escape(UaDates.range(event.dateFrom(), event.dateTo()))
                 + " (" + pairs(event.pairs()) + ")"
@@ -89,9 +96,8 @@ public class AdminNotices {
                 + "\n" + MailTexts.ABSENCE_CANCELLED_CHANGES
                 + "\n" + MailTexts.ABSENCE_CANCELLED_CHECK + links.adminChanges(event.dateFrom());
         send(text, DeliveryPurpose.ABSENCE_ADMIN, event.eventId(), "absence-cancelled");
-        mail.toAdmins(EmailKind.ABSENCE_CANCELLED, new AbsenceMail(event.absenceId(), teacher, event.dateFrom(),
-                        event.dateTo(), pairs(event.pairs()), source(event.cancelledBy())), event.absenceId(),
-                event.eventId(), EmailNotices.eventKey(event.eventId(), "absence-cancelled"), event.actorAccountId());
+        mail.toAdmins(EmailKind.ABSENCE_CANCELLED, letter, event.absenceId(), event.eventId(),
+                EmailNotices.eventKey(event.eventId(), "absence-cancelled"), event.actorAccountId());
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

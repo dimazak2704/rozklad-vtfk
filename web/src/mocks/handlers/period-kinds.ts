@@ -180,7 +180,7 @@ export const handlers = [
     const usage = periodKindDto(kind).usage;
     if (usage > 0) {
       throw conflict(
-        `Вид «${kind.code}» мають ${usage} ${plural(usage, ['період', 'періоди', 'періодів'])} календаря: спершу видаліть їх або змініть їм вид.`,
+        `Вид «${kind.code}» ${plural(usage, ['має', 'мають', 'мають'])} ${usage} ${plural(usage, ['період', 'періоди', 'періодів'])} календаря: спершу видаліть ${usage === 1 ? 'його або змініть йому' : 'їх або змініть їм'} вид.`,
       );
     }
     periodKinds.remove(kind.id);

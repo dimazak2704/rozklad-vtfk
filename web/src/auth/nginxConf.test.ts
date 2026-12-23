@@ -39,6 +39,11 @@ describe('журнал nginx не містить секретів', () => {
     expect(loggedPath('/invite/AAAAsecretToken?from=mail')).toBe('/invite/[token]');
     expect(loggedPath('/Invite/AAAAsecretToken')).toBe('/Invite/[token]');
     expect(loggedPath('//password/AAAAsecretToken')).toBe('/password/[token]');
+    // сторінка посилання одразу питає про нього API: той самий токен стоїть і в цьому шляху
+    expect(loggedPath('/api/public/invites/AAAAsecretToken')).toBe('/api/public/invites/[token]');
+    expect(loggedPath('/api/public/invites/AAAAsecretToken/accept')).toBe(
+      '/api/public/invites/[token]',
+    );
     expect(loggedPath('/login/callback?code=abc&state=xyz')).toBe('/login/callback');
     expect(loggedPath('/auth/connect/logout?id_token_hint=eyJ')).toBe('/auth/connect/logout');
     expect(loggedPath('/admin/access')).toBe('/admin/access');
@@ -52,6 +57,14 @@ describe('журнал nginx не містить секретів', () => {
     expect(format).not.toMatch(/\$request[^_]|\$request_uri|\$uri|\$args|\$query_string/);
     const logs = [...nginx.matchAll(/access_log\s+([^;]+);/g)].map((match) => match[1]);
     expect(logs.every((value) => value === 'off' || value?.endsWith(' rozklad_safe'))).toBe(true);
+  });
+
+  it('журнал помилок не отримує рядок запиту з токеном посилання', () => {
+    const start = nginx.indexOf('location /api/public/invites/ {');
+    expect(start).toBeGreaterThan(nginx.indexOf('location /api/ {'));
+    const block = nginx.slice(start, nginx.indexOf('}', start));
+    expect(block).toContain('error_log stderr crit;');
+    expect(block).toContain('proxy_pass $gateway;');
   });
 });
 

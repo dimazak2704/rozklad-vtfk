@@ -3,9 +3,10 @@ import { useId } from 'react';
 import { useChanges } from '@/api/admin-daily';
 import { usePublicSchedule } from '@/api/public';
 import type { IsoDate, LessonView, TeacherRef, Uuid } from '@/api/types';
-import { Button, Skeleton } from '@/components/ui';
+import { Button, failedToLoad, Skeleton, StaleNote } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatWeekdayDate } from '@/lib/date';
+import { cohortText } from '../format';
 import { useTeacherLabel } from '../useTeacherLabel';
 import { dayCells, isClash, type DayCell } from './day-schedule';
 
@@ -83,8 +84,8 @@ export function DayScheduleStrip({ date, lesson, teacher, ignoreLessonId }: DayS
   const teacherSchedule = usePublicSchedule('TEACHER', teacher?.id, date, date, { enabled: teacher !== null });
   const changes = useChanges(date);
   const loading = groupSchedule.isPending || changes.isPending || (teacher !== null && teacherSchedule.isPending);
-  const failed = groupSchedule.isError || changes.isError || (teacher !== null && teacherSchedule.isError);
-  const groupLabel = `${lesson.group.code}${lesson.subgroup > 0 ? ` (${lesson.subgroup} п/г)` : ''}`;
+  const queries = [groupSchedule, changes, teacher ? teacherSchedule : null];
+  const groupLabel = cohortText(lesson);
 
   if (loading) {
     return (
@@ -95,7 +96,7 @@ export function DayScheduleStrip({ date, lesson, teacher, ignoreLessonId }: DayS
       </div>
     );
   }
-  if (failed) {
+  if (queries.some(failedToLoad)) {
     return (
       <p className="flex flex-wrap items-center gap-x-2 text-caption text-secondary">
         Не вдалося завантажити розклад дня.
@@ -103,9 +104,7 @@ export function DayScheduleStrip({ date, lesson, teacher, ignoreLessonId }: DayS
           variant="ghost"
           size="sm"
           onClick={() => {
-            if (groupSchedule.isError) void groupSchedule.refetch();
-            if (teacherSchedule.isError) void teacherSchedule.refetch();
-            if (changes.isError) void changes.refetch();
+            for (const query of queries) if (query?.isError) void query.refetch();
           }}
         >
           Спробувати ще
@@ -129,6 +128,7 @@ export function DayScheduleStrip({ date, lesson, teacher, ignoreLessonId }: DayS
           ignoreLessonId={ignoreLessonId}
         /> : null}
       <Row label={groupLabel} cells={groupCells} lesson={lesson} owner="group" />
+      <StaleNote queries={queries} what="розклад дня" />
     </div>
   );
 }
@@ -143,7 +143,8 @@ export function DayScheduleToggle({ open, onOpenChange, ...props }: DayScheduleP
       <Button
         variant="ghost"
         size="sm"
-        className="self-start"
+        // -ms-3 = px-3 кнопки: іконка стає на край тексту над нею, тоновання наведення виступає назовні
+        className="-ms-3 self-start"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={() => onOpenChange(!open)}

@@ -22,10 +22,10 @@ import ua.vtc.rozklad.auth.config.AuthServerProperties;
 /**
  * Demo teachers for the defense on the server ({@code krentsin}, {@code nepyivoda}; DESIGN §4.10). With
  * {@code DEMO_TEACHER_PASSWORD} set, every start creates the missing ones with the fixed ids of the demo links
- * (marked {@code demo}), sets that password and turns them back on after {@code DEMO_OFF}. With it empty, every
- * {@code demo} account is disabled with {@code DEMO_OFF} and signed out. Accounts that are not {@code demo}
- * are never touched, a revoked demo account stays revoked, and admins are not seeded: the owner signs in
- * as the bootstrap admin. Runs with an https issuer only; the local stand has {@link DemoSeed}.
+ * (marked {@code demo}), sets that password (a new one signs out whoever used the old) and turns them back on after
+ * {@code DEMO_OFF}. With it empty, every {@code demo} account is disabled with {@code DEMO_OFF} and signed out.
+ * Accounts that are not {@code demo} are never touched, a revoked demo account stays revoked, and admins are not
+ * seeded: the owner signs in as the bootstrap admin. Runs with an https issuer only; the local stand has {@link DemoSeed}.
  */
 @Component
 public class ServerDemoAccounts implements ApplicationRunner, Ordered {
@@ -107,6 +107,8 @@ public class ServerDemoAccounts implements ApplicationRunner, Ordered {
         if (!account.hasPassword() || !passwordEncoder.matches(password, account.passwordHash())) {
             requireAllowed(demo, password);
             accounts.setPassword(account.id(), passwordEncoder.encode(password), now, ACTOR);
+            // хто увійшов зі старим паролем, не лишається в акаунті
+            accounts.deleteSignIns(account.id());
         }
         if (!account.enabled() && DEMO_OFF.equals(account.disabledReason())) {
             accounts.enableClearingReason(account.id(), now, ACTOR);

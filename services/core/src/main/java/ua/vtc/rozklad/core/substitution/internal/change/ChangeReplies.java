@@ -52,7 +52,7 @@ public class ChangeReplies {
     static final String ACKNOWLEDGED = "Викладач побачив заміну";
     static final String DECLINED_BY_TEACHER = "Викладач не може провести пару";
     static final String OBJECTED = "Викладач не може провести пару, а заміна вже в розпорядженні: "
-            + "потрібне доповнення";
+            + "потрібне виправлення";
     static final String LESSON_OVER = "Пара вже минула — відмовитися вже не можна.";
 
     private final ChangeRepository changes;
@@ -107,8 +107,7 @@ public class ChangeReplies {
             return answerNotice(change, decision, text, actor);
         }
         if (change.getStatus() != ChangeStatus.PENDING_CONFIRMATION) {
-            throw new ConflictException("Заміна вже не очікує відповіді (статус «%s»)."
-                    .formatted(ChangeStatusMachine.label(change.getStatus())));
+            throw new ConflictException(alreadyDecided(change.getStatus()));
         }
         if (decision == ConfirmationDecision.CONFIRM) {
             // відсутність могли зареєструвати вже після запиту: відсутній викладач не може взяти пару
@@ -136,12 +135,11 @@ public class ChangeReplies {
             return views.toDto(change);
         }
         if (!inForce) {
-            throw new ConflictException(status == ChangeStatus.DECLINED
-                    ? "Ви вже відмовилися від цієї заміни. Диспетчер обере інший варіант."
-                    : "Заміна вже не діє (статус «%s»).".formatted(ChangeStatusMachine.label(status)));
+            throw new ConflictException(alreadyDecided(status));
         }
         if (change.getTeacherAnswer() == ConfirmationDecision.DECLINE) {
-            throw new ConflictException("Ви вже повідомили, що не можете провести цю пару. Диспетчер внесе доповнення.");
+            throw new ConflictException("Ви вже повідомили, що не можете провести цю пару. "
+                    + "Диспетчер виправить розпорядження.");
         }
         requireLessonAheadForDecline(change, decision);
         change.recordAnswer(decision, clock.instant(), text);
@@ -150,10 +148,26 @@ public class ChangeReplies {
         } else if (status == ChangeStatus.CONFIRMED) {
             workflow.declineAssigned(change, actor, text != null ? text : DECLINED_BY_TEACHER);
         } else {
-            // розпорядження вже опубліковане: мовчки його не скасовуємо, диспетчер готує доповнення
+            // розпорядження вже опубліковане: мовчки його не скасовуємо, диспетчер готує виправлення
             workflow.recordAnswerWithoutTransition(change, actor, text != null ? OBJECTED + ". " + text : OBJECTED);
         }
         return finish(change);
+    }
+
+    /**
+     * Why the change takes no answer any more, for the teacher who has just pressed a button (the cabinet and the
+     * bot show it as it is): he must not leave thinking that «Не можу» was taken when the lesson is still his.
+     */
+    private static String alreadyDecided(ChangeStatus status) {
+        return switch (status) {
+            case CONFIRMED -> "Заміну вже підтверджено. Якщо не можете провести цю пару, зверніться до диспетчера.";
+            case APPLIED -> "Заміна вже в опублікованому розпорядженні. Якщо не можете провести цю пару, "
+                    + "зверніться до диспетчера.";
+            case DECLINED -> "Ви вже відмовилися від цієї заміни. Диспетчер обере інший варіант.";
+            case CANCELLED -> "Цю заміну вже скасовано, пару вести не потрібно.";
+            case DRAFT, PENDING_CONFIRMATION -> "Заміна не очікує відповіді (статус «%s»)."
+                    .formatted(ChangeStatusMachine.label(status));
+        };
     }
 
     /** A decline after the pairs are over would only make noise: the lesson has taken place (DOMAIN §7). */

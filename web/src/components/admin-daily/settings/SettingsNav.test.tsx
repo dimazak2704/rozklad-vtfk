@@ -153,7 +153,7 @@ describe('форма налаштувань: розділи', () => {
     }
     expect(screen.queryByText(/35 з 781/)).not.toBeInTheDocument();
     expect(screen.getByRole('spinbutton', { name: /^Найбільше пар на день у викладача/ })).toHaveAccessibleDescription(
-      /мʼяке порушення «Рівномірні дні», а не заборона\.$/,
+      /Генератор може перевищити цю межу/,
     );
   });
 });

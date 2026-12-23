@@ -17,6 +17,7 @@ import {
   Switch,
   type ComboboxOption,
 } from '@/components/ui';
+import { modCombo } from '@/lib/keys';
 import { capitalize, LESSON_KIND_LABEL, ROOM_TYPE_LABEL, weekdayShort } from '@/lib/labels';
 import { groupDescription } from '@/lib/names';
 import { roomLabel } from '@/lib/schedule';
@@ -26,6 +27,9 @@ import { SlotIndex, type Busy } from '../model/occupancy';
 import { formatTeacherName } from '@/lib/teacher-name';
 
 const LESSON_KINDS: readonly LessonKind[] = ['LECTURE', 'PRACTICE', 'LAB', 'SEMINAR', 'MIXED'];
+
+/** «групи», «групи й викладача», «групи, викладача й аудиторії». */
+const joinWords = (words: readonly string[]): string => [words.slice(0, -1).join(', '), ...words.slice(-1)].filter(Boolean).join(' й ');
 
 interface LessonDialogProps {
   open: boolean;
@@ -161,6 +165,8 @@ function LessonForm({
   });
 
   const editing = lesson !== null;
+  // перевірено лише вибране; онлайн-парі аудиторія не потрібна, тож про неї не нагадуємо
+  const unassigned = [...(values.teacherId ? [] : ['викладача']), ...(values.roomId || values.online ? [] : ['аудиторію'])];
   const hasIssues = issues.length > 0;
   const submitting = form.formState.isSubmitting;
 
@@ -176,7 +182,7 @@ function LessonForm({
       title={editing ? 'Змінити пару' : 'Додати пару'}
       description={
         editing
-          ? 'Зміни потрапляють у чернетку одразу після збереження; скасувати можна через Ctrl+Z.'
+          ? `Зміни потрапляють у чернетку одразу після збереження; скасувати можна через ${modCombo('Z')}.`
           : 'Пара зʼявиться в чернетці. Слот перевіряємо, поки ви заповнюєте поля.'
       }
       footer={
@@ -190,7 +196,7 @@ function LessonForm({
         </>
       }
     >
-      <form ref={formRef} id="lesson-form" noValidate onSubmit={(event) => void submit(event)} className="grid gap-4 sm:grid-cols-2">
+      <form ref={formRef} id="lesson-form" noValidate onSubmit={(event) => void submit(event)} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label="Група" required error={form.formState.errors.groupId?.message}>
           <Controller
             control={form.control}
@@ -378,10 +384,13 @@ function LessonForm({
               </ul>
             </>
           ) : (
-            <p className="flex items-center gap-1.5 font-semibold text-add">
-              <CircleCheck aria-hidden="true" className="size-4" />
-              Слот вільний для групи, викладача й аудиторії
-            </p>
+            <>
+              <p className="flex items-center gap-1.5 font-semibold text-add">
+                <CircleCheck aria-hidden="true" className="size-4 shrink-0" />
+                Слот вільний для {joinWords(['групи', ...(values.teacherId ? ['викладача'] : []), ...(values.roomId ? ['аудиторії'] : [])])}
+              </p>
+              {unassigned.length > 0 ? <p className="mt-0.5 ps-5.5 text-secondary">{capitalize(joinWords(unassigned))} не призначено</p> : null}
+            </>
           )}
         </div>
       </form>

@@ -1,6 +1,8 @@
 package ua.vtc.rozklad.core.timetable.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasKey;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -114,6 +116,8 @@ class PublicScheduleControllerTest {
                 .andExpect(jsonPath("$.days[0].lessons[0].parity").value(nullValue()))
                 .andExpect(jsonPath("$.days[0].lessons[1].kind").value("REGULAR"))
                 .andExpect(jsonPath("$.days[0].lessons[1].parity").value("DENOMINATOR"))
+                .andExpect(jsonPath("$.days[0].lessons[0].mergedSubgroups").value(true))
+                .andExpect(jsonPath("$.days[0].lessons[1]", not(hasKey("mergedSubgroups"))))
                 .andReturn();
 
         mockMvc.perform(get("/api/public/schedule/group/{id}", GROUP)
@@ -188,7 +192,7 @@ class PublicScheduleControllerTest {
         mockMvc.perform(get("/api/public/ics/group/{id}.ics", GROUP).header(HttpHeaders.AUTHORIZATION, "Bearer x"))
                 .andExpect(status().isUnauthorized());
         verify(schedules, never()).schedule(any(), any(), any(), any());
-        verify(icsExport, never()).export(any(), any(), any());
+        verify(icsExport, never()).export(any(), any(), any(), any());
     }
 
     @Test
@@ -219,7 +223,7 @@ class PublicScheduleControllerTest {
     /** A visitor's calendar starts on the Monday of the window's week; staff get the whole semester. */
     @Test
     void icsIsServedAsTextCalendar() throws Exception {
-        given(icsExport.export(eq(ScheduleOwnerType.GROUP), eq(GROUP), any())).willReturn(new IcsExportService.IcsFile(
+        given(icsExport.export(eq(ScheduleOwnerType.GROUP), eq(GROUP), any(), any())).willReturn(new IcsExportService.IcsFile(
                 "rozklad-" + GROUP + ".ics", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"));
 
         mockMvc.perform(get("/api/public/ics/group/{id}.ics", GROUP))
@@ -231,18 +235,34 @@ class PublicScheduleControllerTest {
                         "inline; filename=\"rozklad-" + GROUP + ".ics\""))
                 .andExpect(header().exists(HttpHeaders.ETAG))
                 .andExpect(content().string("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"));
-        verify(icsExport).export(ScheduleOwnerType.GROUP, GROUP, WINDOW_MONDAY);
+        verify(icsExport).export(ScheduleOwnerType.GROUP, GROUP, null, WINDOW_MONDAY);
 
         mockMvc.perform(get("/api/public/ics/group/{id}.ics", GROUP).with(TestJwts.admin()))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache, private"));
-        verify(icsExport).export(eq(ScheduleOwnerType.GROUP), eq(GROUP), isNull());
+        verify(icsExport).export(eq(ScheduleOwnerType.GROUP), eq(GROUP), isNull(), isNull());
+    }
+
+    /** «4КІ1, 1 підгрупа» on the page must not become a calendar with the pairs of both subgroups. */
+    @Test
+    void calendarOfOneSubgroupIsAskedForByItsNumber() throws Exception {
+        given(icsExport.export(any(), any(), any(), any())).willReturn(new IcsExportService.IcsFile(
+                "rozklad.ics", "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"));
+
+        mockMvc.perform(get("/api/public/ics/group/{id}.ics", GROUP).param("subgroup", "2"))
+                .andExpect(status().isOk());
+        verify(icsExport).export(ScheduleOwnerType.GROUP, GROUP, 2, WINDOW_MONDAY);
+
+        for (String wrong : List.of("0", "10", "перша")) {
+            mockMvc.perform(get("/api/public/ics/group/{id}.ics", GROUP).param("subgroup", wrong))
+                    .andExpect(status().isBadRequest());
+        }
     }
 
     @Test
     void roomsHaveNoCalendarSubscription() throws Exception {
         mockMvc.perform(get("/api/public/ics/room/{id}.ics", GROUP)).andExpect(status().isNotFound());
-        verify(icsExport, never()).export(any(), any(), any());
+        verify(icsExport, never()).export(any(), any(), any(), any());
     }
 
     private static ScheduleView schedule() {
@@ -253,11 +273,12 @@ class PublicScheduleControllerTest {
                 null, LessonViewKind.SUBSTITUTED, false,
                 new LessonView.Original(new DisciplineRef(UUID.randomUUID(), "СТП", "Сучасні технології", null),
                         new TeacherRef(UUID.randomUUID(), "Кренцін М.Д.", "Кренцін"), null, null),
-                "Зв.зам.", UUID.randomUUID());
+                "Зв.зам.", UUID.randomUUID(), true);
         // пара лише по знаменниках (як і сам день): парність рядка шаблону
         LessonView denominatorOnly = new LessonView(UUID.randomUUID(), 3, LocalTime.of(11, 0), LocalTime.of(12, 0),
                 new DisciplineRef(UUID.randomUUID(), "СТП", "Сучасні технології", null), null, null,
-                new GroupRef(GROUP, "4КІ1", 4), 0, Parity.DENOMINATOR, LessonViewKind.REGULAR, false, null, null, null);
+                new GroupRef(GROUP, "4КІ1", 4), 0, Parity.DENOMINATOR, LessonViewKind.REGULAR, false, null, null, null,
+                null);
         return new ScheduleView(new ScheduleView.Owner(ScheduleOwnerType.GROUP, GROUP, "4КІ1"), MONDAY, MONDAY,
                 List.of(new ScheduleView.Day(MONDAY, 1, "ПОНЕДІЛОК", Parity.DENOMINATOR, true, null,
                         List.of(lesson, denominatorOnly))));

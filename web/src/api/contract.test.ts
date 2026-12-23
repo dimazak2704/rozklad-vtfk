@@ -161,6 +161,8 @@ describe('контракт мок-API ↔ core', () => {
 
   it('панель — DashboardDto і сповіщення', async () => {
     const path = `${CORE}order/internal/dashboard/DashboardDto.java`;
+    // чернетку створює лише її запит: без нього панель віддає orderDraft: null
+    await api.get('/admin/orders/draft', { date: DAY });
     const dashboard = await api.get<DashboardDto>('/admin/dashboard', { date: DAY });
     await expectShape(dashboard, path, 'DashboardDto');
     await expectShape(first(dashboard.alerts, 'сповіщення'), path, 'Alert');

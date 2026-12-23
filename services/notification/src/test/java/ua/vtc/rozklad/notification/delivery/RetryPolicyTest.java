@@ -17,41 +17,60 @@ class RetryPolicyTest {
 
     @Test
     void tooManyRequestsWaitsExactlyRetryAfterWithoutSpendingAnAttempt() {
-        Decision decision = policy.onTelegramFailure(failure(429, "Too Many Requests: retry after 7", 7, null), 1, NOW);
-        assertThat(decision).isEqualTo(new Decision.Retry(NOW.plusSeconds(7), false));
+        Decision decision = policy.onTelegramFailure(failure(429, "Too Many Requests: retry after 7", 7, null), 1, 0,
+                NOW);
+        assertThat(decision).isEqualTo(new Decision.Retry(NOW.plusSeconds(7), false, false));
         // навіть після вичерпаних спроб 429 лише відкладає
-        assertThat(policy.onTelegramFailure(failure(429, "flood", 3, null), 99, NOW))
-                .isEqualTo(new Decision.Retry(NOW.plusSeconds(3), false));
-        assertThat(policy.onTelegramFailure(failure(429, "flood", null, null), 1, NOW))
-                .isEqualTo(new Decision.Retry(NOW.plusSeconds(1), false));
+        assertThat(policy.onTelegramFailure(failure(429, "flood", 3, null), 99, 0, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plusSeconds(3), false, false));
+        assertThat(policy.onTelegramFailure(failure(429, "flood", null, null), 1, 0, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plusSeconds(1), false, false));
     }
 
     @Test
     void serverErrorsAndNetworkBackOffExponentiallyUpToTheCap() {
-        assertThat(policy.onTelegramFailure(failure(502, "Bad Gateway", null, null), 1, NOW))
-                .isEqualTo(new Decision.Retry(NOW.plusSeconds(2), true));
-        assertThat(policy.onTelegramFailure(failure(500, "Internal", null, null), 2, NOW))
-                .isEqualTo(new Decision.Retry(NOW.plusSeconds(4), true));
-        assertThat(policy.onTelegramFailure(TelegramApiFailure.network("timeout", null), 3, NOW))
-                .isEqualTo(new Decision.Retry(NOW.plusSeconds(8), true));
+        assertThat(policy.onTelegramFailure(failure(502, "Bad Gateway", null, null), 1, 0, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plusSeconds(2), true, false));
+        assertThat(policy.onTelegramFailure(failure(500, "Internal", null, null), 2, 0, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plusSeconds(4), true, false));
+        assertThat(policy.onTelegramFailure(TelegramApiFailure.network("timeout", null), 3, 0, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plusSeconds(8), true, false));
         assertThat(policy.backoff(4)).isEqualTo(Duration.ofSeconds(16));
         assertThat(policy.backoff(5)).isEqualTo(Duration.ofSeconds(30));
         assertThat(policy.backoff(20)).isEqualTo(Duration.ofSeconds(30));
     }
 
+    /** Telegram being down is not the message's fault: only its age ends the attempts (DeliveryWorker). */
     @Test
-    void attemptsRunOutIntoFailure() {
-        assertThat(policy.onTelegramFailure(failure(503, "Unavailable", null, null), 5, NOW))
-                .isInstanceOf(Decision.Fail.class);
+    void anOutageOfTelegramNeverRunsOutOfAttempts() {
+        assertThat(policy.onTelegramFailure(failure(503, "Unavailable", null, null), 5, 0, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plusSeconds(30), true, false));
+        assertThat(policy.onTelegramFailure(TelegramApiFailure.network("timeout", null), 200, 0, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plusSeconds(30), true, false));
+    }
+
+    /** Telegram may have posted the message each time: only these attempts count, not the outage before them. */
+    @Test
+    void attemptsWithoutAnAnswerRunOut() {
+        TelegramApiFailure unanswered = TelegramApiFailure.unanswered("timeout", null);
+        assertThat(policy.onTelegramFailure(unanswered, 40, 4, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plusSeconds(30), true, true));
+        assertThat(policy.onTelegramFailure(unanswered, 5, 5, NOW)).isInstanceOf(Decision.Fail.class);
+        assertThat(policy.onTelegramFailure(TelegramApiFailure.network("refused", null), 6, 5, NOW))
+                .isEqualTo(new Decision.Retry(NOW.plusSeconds(30), true, false));
+    }
+
+    @Test
+    void attemptsOfALocalFailureRunOut() {
         assertThat(policy.onTransientFailure(5, NOW)).isInstanceOf(Decision.Fail.class);
-        assertThat(policy.onTransientFailure(1, NOW)).isEqualTo(new Decision.Retry(NOW.plusSeconds(2), true));
+        assertThat(policy.onTransientFailure(1, NOW)).isEqualTo(new Decision.Retry(NOW.plusSeconds(2), true, false));
     }
 
     @Test
     void clientErrorsFailAtOnce() {
-        assertThat(policy.onTelegramFailure(failure(403, "Forbidden: bot was blocked by the user", null, null), 1,
+        assertThat(policy.onTelegramFailure(failure(403, "Forbidden: bot was blocked by the user", null, null), 1, 0,
                 NOW)).isInstanceOf(Decision.Fail.class);
-        assertThat(policy.onTelegramFailure(failure(400, "Bad Request: chat not found", null, null), 1, NOW))
+        assertThat(policy.onTelegramFailure(failure(400, "Bad Request: chat not found", null, null), 1, 0, NOW))
                 .isInstanceOf(Decision.Fail.class);
     }
 
@@ -59,7 +78,7 @@ class RetryPolicyTest {
     void upgradedGroupMovesTheMessageToTheSupergroup() {
         TelegramApiFailure upgraded = failure(400, "Bad Request: group chat was upgraded to a supergroup chat", null,
                 -1001234567890L);
-        assertThat(policy.onTelegramFailure(upgraded, 1, NOW)).isEqualTo(new Decision.Migrate(-1001234567890L));
+        assertThat(policy.onTelegramFailure(upgraded, 1, 0, NOW)).isEqualTo(new Decision.Migrate(-1001234567890L));
     }
 
     @Test

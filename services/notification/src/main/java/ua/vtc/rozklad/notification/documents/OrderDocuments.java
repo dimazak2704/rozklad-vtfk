@@ -56,18 +56,25 @@ public class OrderDocuments implements MediaResolver {
 
     /** A published order; 404 when the order is unknown here or not published. */
     public RenderedDocument published(UUID orderId, DocumentFormat format) {
-        return published(orderId, format, date -> {
+        return published(orderId, format, null, date -> {
         });
     }
 
     /**
      * {@link #published(UUID, DocumentFormat)} after {@code dateCheck} accepted the order's date (it throws to
      * refuse), before anything is rendered.
+     *
+     * @param revision the revision the caller shows, or null for whatever is stored; when only an older one is
+     *                 stored (the correction is still on its way here), the file is not ready: 404, like an order
+     *                 not published yet
      */
-    public RenderedDocument published(UUID orderId, DocumentFormat format, Consumer<LocalDate> dateCheck) {
-        PublishedOrder stored = publishedOrders.find(orderId)
-                .orElseThrow(() -> new NotFoundException("Розпорядження не знайдено або ще не опубліковано."));
+    public RenderedDocument published(UUID orderId, DocumentFormat format, Integer revision,
+                                      Consumer<LocalDate> dateCheck) {
+        PublishedOrder stored = publishedOrders.find(orderId).orElseThrow(OrderDocuments::notReady);
         dateCheck.accept(stored.getOrderDate());
+        if (revision != null && stored.getRevision() < revision) {
+            throw notReady();
+        }
         OrderPayload order = stored.getPayload();
         String version = stored.getPayloadHash().substring(0, 16);
         byte[] content = switch (format) {
@@ -98,6 +105,10 @@ public class OrderDocuments implements MediaResolver {
         } catch (ConverterUnavailableException e) {
             throw new MediaUnavailableException(e.getMessage());
         }
+    }
+
+    private static NotFoundException notReady() {
+        return new NotFoundException("Розпорядження не знайдено або ще не опубліковано.");
     }
 
     public static String orderPngRef(UUID orderId) {

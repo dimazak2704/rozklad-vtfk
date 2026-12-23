@@ -1,41 +1,23 @@
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import type { GenerationProgressPoint } from '@/api/types';
 import { cn } from '@/lib/cn';
-import { formatSeconds, timeTicks } from './model';
+import { formatSeconds, timeTicks, type ScorePoint } from './model';
 
 interface ScoreChartsProps {
-  progress: readonly GenerationProgressPoint[];
+  /**
+   * Точки з `scorePoints`: лінія тягнеться до кінця задачі (або до «зараз»), а не обривається на останньому
+   * покращенні — рівна ділянка й показує, що розклад перестав покращуватися.
+   */
+  points: ScorePoint[];
   /** Старий фіксований ліміт — права межа осі, щоб було видно, скільки лишилось; null — автоматичний режим. */
   limitSeconds: number | null;
   live: boolean;
-  /**
-   * Скільки задача тривала (або йде зараз): лінія тягнеться до цього моменту, а не обривається на останньому
-   * покращенні — рівна ділянка й показує, що розклад перестав покращуватися.
-   */
-  endSeconds?: number;
-}
-
-interface Point {
-  t: number;
-  hard: number;
-  soft: number;
 }
 
 /**
  * Хід розвʼязання двома графіками зі спільною віссю часу (не одна вісь на дві різні величини):
  * зверху — мʼякий штраф (вікна, рвані дні…), знизу — жорсткі порушення. Обидва «менше — краще».
  */
-export function ScoreCharts({ progress, limitSeconds, live, endSeconds }: ScoreChartsProps) {
-  // Timefold дає оцінки зі знаком мінус; показуємо штраф як додатне число, що падає до нуля
-  // оцінки Timefold недодатні; модуль дає штраф без «-0»
-  const data: Point[] = progress.map((p) => ({
-    t: p.t,
-    hard: Math.abs(p.hard),
-    soft: Math.abs(p.soft),
-  }));
-  // остання оцінка тримається до зупинки (або до «зараз») — дотягуємо сходинку до цього часу
-  const tail = data.at(-1);
-  if (tail && endSeconds && endSeconds > tail.t + 0.5) data.push({ ...tail, t: endSeconds });
+export function ScoreCharts({ points: data, limitSeconds, live }: ScoreChartsProps) {
   const lastT = data.at(-1)?.t ?? 0;
   // поки йде — вісь до ліміту (видно, скільки лишилось); після кінця — до фактичного часу
   const domainEnd = Math.ceil(live ? Math.max(limitSeconds ?? 0, lastT, 10) : Math.max(lastT, 2));
@@ -79,7 +61,7 @@ export function ScoreCharts({ progress, limitSeconds, live, endSeconds }: ScoreC
 interface ChartBlockProps {
   title: string;
   note: string;
-  data: Point[];
+  data: ScorePoint[];
   dataKey: 'soft' | 'hard';
   domainEnd: number;
   ticks: number[];
@@ -165,7 +147,7 @@ interface ScoreTooltipProps {
 }
 
 function ScoreTooltip({ active, payload, title, dataKey }: ScoreTooltipProps) {
-  const point = payload?.[0]?.payload as Point | undefined;
+  const point = payload?.[0]?.payload as ScorePoint | undefined;
   if (!active || !point) return null;
   return (
     <div className="rounded-control border border-default bg-raised px-2.5 py-1.5 text-caption text-primary shadow-popover">

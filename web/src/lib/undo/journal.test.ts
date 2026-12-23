@@ -93,9 +93,11 @@ describe('журнал дій', () => {
 
   it('422 — правило не дає повернути (заміну вже внесено в розпорядження)', async () => {
     const undo = vi.fn().mockRejectedValue(new ApiError({ status: 422, detail: 'Заміну вже внесено в опубліковане розпорядження.' }));
-    const entry = journal().record({ label: 'Призначено Коваль — 4КІ1, 2 пара', undo });
+    const entry = journal().record({ label: 'Призначено Коваль — 4КІ1, 2 пара', note: 'Він отримає повідомлення про скасування.', undo });
     await journal().undo(entry.id);
     expect(journal().entries[0]).toMatchObject({ status: 'final', reason: 'Заміну вже внесено в опубліковане розпорядження.' });
+    // скасування не буде — не буде й повідомлення про нього
+    expect(journal().entries[0]?.note).toBeUndefined();
   });
 
   it('невдалий повтор лишає дію скасованою', async () => {
@@ -149,6 +151,12 @@ describe('після перезавантаження й зміни корист
     expect(restored[0]).toMatchObject({ status: 'final', canUndo: false, reason: RELOADED_REASON });
     expect(restored[1]).toMatchObject({ status: 'final', reason: 'Цю дію не можна скасувати' });
     expect(restored[2]).toMatchObject({ status: 'undone', canRedo: false });
+  });
+
+  it('примітка про скасування зникає разом з ним, а примітка незворотної дії лишається', () => {
+    const done = journal().record({ label: 'Призначено Коваль', note: 'Він отримає повідомлення про скасування.', undo: vi.fn() });
+    const final = journal().record({ label: 'Опубліковано розпорядження №35', note: 'Викладачам надсилаємо листи.' });
+    expect(restoreEntries([done, final]).map((entry) => entry.note)).toEqual([undefined, 'Викладачам надсилаємо листи.']);
   });
 
   it('записи зберігаються у сховищі вкладки', () => {

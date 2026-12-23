@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.notification.email;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -18,7 +19,9 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import ua.vtc.rozklad.contracts.AbsenceSource;
+import ua.vtc.rozklad.contracts.ChangeKind;
 import ua.vtc.rozklad.contracts.ChangeStatus;
+import ua.vtc.rozklad.contracts.ConfirmationDecision;
 import ua.vtc.rozklad.contracts.GenerationStatus;
 import ua.vtc.rozklad.contracts.GenerationStopReason;
 import ua.vtc.rozklad.contracts.Parity;
@@ -27,9 +30,12 @@ import ua.vtc.rozklad.contracts.events.AbsenceCancelled;
 import ua.vtc.rozklad.contracts.events.AbsenceReported;
 import ua.vtc.rozklad.contracts.events.EventEnvelope;
 import ua.vtc.rozklad.contracts.events.GenerationCompleted;
+import ua.vtc.rozklad.contracts.events.OrderPayload;
 import ua.vtc.rozklad.contracts.events.OrderPublished;
 import ua.vtc.rozklad.contracts.events.SubstitutionConfirmationRequested;
+import ua.vtc.rozklad.contracts.events.SubstitutionDetailsChanged;
 import ua.vtc.rozklad.contracts.events.SubstitutionStatusChanged;
+import ua.vtc.rozklad.contracts.events.SubstitutionTeacherReplied;
 import ua.vtc.rozklad.notification.binding.BindingTarget;
 import ua.vtc.rozklad.notification.core.CoreDtos.MailRecipient;
 import ua.vtc.rozklad.notification.events.EventHandlers;
@@ -173,6 +179,17 @@ class EmailFlowIT extends IntegrationTest {
         assertThat(mail.sentTo(NEPYIVODA)).hasSize(3);
     }
 
+    /** «Не можу» settled it for the teacher: «Заміну скасовано» would be no news (Telegram is silent too). */
+    @Test
+    void aCancellationIsNotMailedToTheTeacherWhoRefused() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        deliverMail();
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.DECLINED, CoreFixtures.TEACHER_NEPYIVODA));
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.CANCELLED, CoreFixtures.TEACHER_NEPYIVODA));
+        deliverMail();
+        assertThat(single(NEPYIVODA).subject()).startsWith("Вам поставили заміну:");
+    }
+
     @Test
     void aNoticeAnsweredInTelegramDuringTheDelayIsNotSent() {
         core.answerAsNotice(ChangeStatus.CONFIRMED);
@@ -183,9 +200,70 @@ class EmailFlowIT extends IntegrationTest {
 
         deliverMail();
         assertThat(mail.sent()).isEmpty();
+        assertThat(letters.findAll()).as("nobody misses anything: not a failure").singleElement()
+                .returns(EmailMessageStatus.NOT_NEEDED, EmailMessage::getStatus)
+                .returns("Неактуальне: заміна вже не чекає відповіді.", EmailMessage::getLastError);
+    }
+
+    /** The teacher never heard of the change by mail, so the dispatcher sees it among the letters that did not go. */
+    @Test
+    void aLetterTooLateForTheLessonStaysAFailure() {
+        clock.set(Instant.parse("2026-10-19T07:39:00Z")); // 10:39, the second pair ends at 10:40
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        deliverMail();
+
+        assertThat(mail.sent()).isEmpty();
         assertThat(letters.findAll()).singleElement()
                 .returns(EmailMessageStatus.FAILED, EmailMessage::getStatus)
-                .returns("Неактуальне: заміна вже не чекає відповіді.", EmailMessage::getLastError);
+                .returns("Неактуальне: пара вже минула.", EmailMessage::getLastError);
+    }
+
+    /** The limit per address lets one letter through every few minutes: a refusal must not wait behind absences. */
+    @Test
+    void aRefusalGoesBeforeTheAbsenceLettersQueuedEarlier() {
+        preferences.update(ADMIN_ACCOUNT, true, Map.of(EmailKind.ABSENCE_REPORTED, true), null);
+        for (int i = 0; i < 4; i++) {
+            handlers.handle(new AbsenceReported(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(),
+                    CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.", Order35.DATE, Order35.DATE, null,
+                    AbsenceSource.WEB));
+        }
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, Instant.parse("2026-10-19T07:00:00Z")));
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.DECLINED, CoreFixtures.TEACHER_NEPYIVODA));
+        mailWorker.drain();
+
+        assertThat(mail.sentTo(DISPATCHER)).extracting(OutgoingMail::subject).hasSize(5)
+                .first().asString().startsWith("Відмова від заміни");
+    }
+
+    /** The refusal waited for the address limit while the dispatcher had already asked again: nothing left to do. */
+    @Test
+    void aRefusalTheDispatcherHasSettledIsNotMailed() {
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, Instant.parse("2026-10-19T07:00:00Z")));
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.DECLINED, CoreFixtures.TEACHER_NEPYIVODA));
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_KRENTSIN, Instant.parse("2026-10-19T07:20:00Z")));
+        mailWorker.drain();
+
+        assertThat(mail.sentTo(DISPATCHER)).isEmpty();
+        assertThat(letters.findAll()).filteredOn(letter -> letter.getKind() == EmailKind.SUBSTITUTION_DECLINED)
+                .singleElement()
+                .returns(EmailMessageStatus.NOT_NEEDED, EmailMessage::getStatus)
+                .returns("Неактуальне: диспетчер уже вирішив цю пару.", EmailMessage::getLastError);
+    }
+
+    /** «Немає відповіді» is written at the deadline; the teacher answers before the letter leaves. */
+    @Test
+    void anUnansweredRequestThatIsAnsweredMeanwhileIsNotMailed() {
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, Instant.parse("2026-10-19T06:00:00Z")));
+        clock.set(Instant.parse("2026-10-19T06:01:00Z"));
+        assertThat(jobs.remindOverdue()).isPositive();
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.CONFIRMED, CoreFixtures.TEACHER_NEPYIVODA));
+        mailWorker.drain();
+
+        assertThat(mail.sentTo(DISPATCHER)).isEmpty();
+        assertThat(letters.findAll()).filteredOn(letter -> letter.getKind() == EmailKind.REQUEST_OVERDUE)
+                .singleElement()
+                .returns(EmailMessageStatus.NOT_NEEDED, EmailMessage::getStatus)
+                .returns("Неактуальне: запит уже не чекає відповіді.", EmailMessage::getLastError);
     }
 
     @Test
@@ -547,7 +625,20 @@ class EmailFlowIT extends IntegrationTest {
                 CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.", Order35.DATE, Order35.DATE, null, AbsenceSource.WEB));
         mailWorker.drain();
         assertThat(single(DISPATCHER).subject()).isEqualTo("Відсутність: Кренцін М.Д., понеділок, 19 жовтня");
-        assertThat(single(DISPATCHER).text()).contains("Пари: Увесь день").contains("Джерело: Кабінет викладача");
+        assertThat(single(DISPATCHER).text()).contains("Пари: Увесь день").contains("Джерело: Кабінет викладача")
+                .startsWith("Потрібні заміни: ");
+    }
+
+    /** The count of the event travels through the stored intent to the letter. */
+    @Test
+    void anAbsenceWithoutLessonsIsNotALetterAboutSubstitutions() {
+        preferences.update(ADMIN_ACCOUNT, true, Map.of(EmailKind.ABSENCE_REPORTED, true), null);
+        handlers.handle(new AbsenceReported(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(),
+                CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.", Order35.DATE, Order35.DATE, null, AbsenceSource.WEB,
+                null, 0));
+        mailWorker.drain();
+        assertThat(single(DISPATCHER).text()).startsWith("Заміни поки не\u00A0потрібні: Кренцін\u00A0М.Д.\n")
+                .doesNotContain("Потрібні заміни");
     }
 
     @Test
@@ -567,6 +658,93 @@ class EmailFlowIT extends IntegrationTest {
         assertThat(letter.text()).contains("Пари: 2 пара").contains("Джерело: Кабінет викладача")
                 .contains(MailTexts.MAIL_ABSENCE_CHANGES)
                 .contains(MailTexts.MAIL_ABSENCE_CHECK);
+    }
+
+    /** The limit per address holds a letter for hours: an absence withdrawn by then is no news, nor is its end. */
+    @Test
+    void anAbsenceWithdrawnBeforeItsLetterLeftSendsNothing() {
+        preferences.update(ADMIN_ACCOUNT, true, Map.of(EmailKind.ABSENCE_REPORTED, true,
+                EmailKind.ABSENCE_CANCELLED, true), null);
+        for (AbsenceSource by : List.of(AbsenceSource.WEB, AbsenceSource.ADMIN)) {
+            UUID absence = UUID.randomUUID();
+            mail.failNext(noConnection());
+            handlers.handle(absenceReported(absence));
+            mailWorker.drain();
+            handlers.handle(absenceCancelled(absence, by));
+            afterTheOutage();
+
+            assertThat(mail.sentTo(DISPATCHER)).as("cancelled by " + by).isEmpty();
+            assertThat(letters.findAll()).filteredOn(letter -> absence.equals(letter.getCorrelationId())).isNotEmpty()
+                    .allSatisfy(letter -> assertThat(letter.getStatus()).isEqualTo(EmailMessageStatus.NOT_NEEDED));
+        }
+    }
+
+    /** The intent was not even expanded when the dispatcher took the absence back. */
+    @Test
+    void anAbsenceCancelledByTheDispatcherAtOnceSendsNothing() {
+        preferences.update(ADMIN_ACCOUNT, true, Map.of(EmailKind.ABSENCE_REPORTED, true), null);
+        UUID absence = UUID.randomUUID();
+        handlers.handle(absenceReported(absence));
+        handlers.handle(absenceCancelled(absence, AbsenceSource.ADMIN));
+        mailWorker.drain();
+        assertThat(mail.sentTo(DISPATCHER)).isEmpty();
+    }
+
+    @Test
+    void anAbsenceWithdrawnAfterItsLetterIsALetterToo() {
+        preferences.update(ADMIN_ACCOUNT, true, Map.of(EmailKind.ABSENCE_REPORTED, true,
+                EmailKind.ABSENCE_CANCELLED, true), null);
+        UUID absence = UUID.randomUUID();
+        handlers.handle(absenceReported(absence));
+        mailWorker.drain();
+        handlers.handle(absenceCancelled(absence, AbsenceSource.WEB));
+        mailWorker.drain();
+        assertThat(mail.sentTo(DISPATCHER)).extracting(OutgoingMail::subject).containsExactly(
+                "Відсутність: Кренцін М.Д., понеділок, 19 жовтня",
+                "Відсутність скасовано: Кренцін М.Д., понеділок, 19 жовтня");
+    }
+
+    private static AbsenceReported absenceReported(UUID absence) {
+        return new AbsenceReported(EventEnvelope.create(Clock.systemUTC()), absence, CoreFixtures.TEACHER_KRENTSIN,
+                "Кренцін М.Д.", Order35.DATE, Order35.DATE, null, AbsenceSource.WEB);
+    }
+
+    private static AbsenceCancelled absenceCancelled(UUID absence, AbsenceSource by) {
+        return new AbsenceCancelled(EventEnvelope.create(Clock.systemUTC()), absence, CoreFixtures.TEACHER_KRENTSIN,
+                "Кренцін М.Д.", Order35.DATE, Order35.DATE, null, by);
+    }
+
+    /** The kind comes with the request and stays with the stored copy: the dispatchers read it too. */
+    @Test
+    void dispatchersReadWhatWasRefusedByItsKind() {
+        handlers.handle(ofKind(ChangeKind.ADDITIONAL));
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.DECLINED, CoreFixtures.TEACHER_NEPYIVODA));
+        worker.drain();
+        mailWorker.drain();
+        assertThat(telegram.lastSentTo(OWNER_CHAT).text()).startsWith("❌ <b>Відмова від додаткової пари</b>");
+        assertThat(single(DISPATCHER).subject())
+                .isEqualTo("Відмова від додаткової пари: Непийвода М.В., пн, 19 жовтня, 2 пара, 4КІ1");
+        assertThat(single(DISPATCHER).text()).startsWith("Непийвода\u00A0М.В. не\u00A0може взяти додаткову пару\n");
+    }
+
+    @Test
+    void anObjectionToAPublishedBlockCallsItABlock() {
+        handlers.handle(ofKind(ChangeKind.BLOCK));
+        handlers.handle(new SubstitutionTeacherReplied(EventEnvelope.create(Clock.systemUTC()), CHANGE,
+                CoreFixtures.TEACHER_NEPYIVODA, ConfirmationDecision.DECLINE, ChangeStatus.APPLIED, Order35.DATE, 2,
+                "4КІ1"));
+        worker.drain();
+        mailWorker.drain();
+        assertThat(telegram.lastSentTo(OWNER_CHAT).text()).contains("а блок пар уже в опублікованому розпорядженні");
+        assertThat(single(DISPATCHER).text())
+                .startsWith("Непийвода\u00A0М.В. не\u00A0може взяти блок пар з розпорядження\n")
+                .contains("Блок пар уже в опублікованому розпорядженні, тому потрібне виправлення.");
+    }
+
+    private static SubstitutionConfirmationRequested ofKind(ChangeKind kind) {
+        return new SubstitutionConfirmationRequested(EventEnvelope.create(Clock.systemUTC()), CHANGE,
+                CoreFixtures.TEACHER_NEPYIVODA, Order35.DATE, 2, LocalTime.of(9, 40), LocalTime.of(10, 40), "4КІ1", 0,
+                DISCIPLINE, null, "6", null, SubstitutionRequestMode.NOTIFY, kind, null, null);
     }
 
     /** A dispatcher who is also a teacher: no letter about the absence he registered or withdrew himself. */
@@ -637,6 +815,492 @@ class EmailFlowIT extends IntegrationTest {
                 .contains("/api/documents/orders/" + Order35.ORDER_ID + ".pdf").doesNotContain("<b>", "<s>");
     }
 
+    /** D3: a change over several pairs reads as in the order, in the teacher's and the dispatchers' letters. */
+    @Test
+    void aChangeOverSeveralPairsNamesThemAllInEveryLetter() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6").upToPair(3));
+        deliverMail();
+        assertThat(single(NEPYIVODA).subject()).isEqualTo("Вам поставили заміну: пн, 19 жовтня, 2–3 пари, 4КІ1");
+        assertThat(single(NEPYIVODA).text()).startsWith("Вам поставили заміну\n\n2–3 пари · 09:40–10:40\n");
+
+        // one pair less, nothing else: still news
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        deliverMail();
+        assertThat(mail.sentTo(NEPYIVODA)).hasSize(2);
+        assertThat(mail.sentTo(NEPYIVODA).getLast().text()).startsWith("Змінено: пари\n\n2 пара · ");
+
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6").upToPair(3));
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.DECLINED, CoreFixtures.TEACHER_NEPYIVODA));
+        mailWorker.drain();
+        assertThat(single(DISPATCHER).subject()).isEqualTo("Відмова від заміни: Непийвода М.В., пн, 19 жовтня, "
+                + "2–3 пари, 4КІ1");
+        assertThat(single(DISPATCHER).html()).contains("не може взяти 2–3 пари 4КІ1 у понеділок");
+    }
+
+    /** R3: the server is down for longer than six attempts; afterwards the teacher gets one letter with the truth. */
+    @Test
+    void aLongOutageLosesNoLetterAndEndsWithOneTrueOne() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        deliverMail();
+        mail.reset();
+        serverDownFor(Duration.ofMinutes(40), () ->
+                handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214")));
+        serverDownFor(Duration.ofMinutes(10), () ->
+                handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "302")));
+
+        afterTheOutage();
+        OutgoingMail letter = single(NEPYIVODA);
+        assertThat(letter.subject()).startsWith("Заміну змінено:");
+        assertThat(letter.text()).contains("Аудиторія: 302");
+    }
+
+    @Test
+    void aFirstLetterHeldUpByALongOutageCarriesTheFinalRoom() {
+        serverDownFor(Duration.ofMinutes(40), () ->
+                handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6")));
+        serverDownFor(Duration.ofMinutes(5), () ->
+                handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214")));
+
+        afterTheOutage();
+        assertThat(single(NEPYIVODA).subject()).startsWith("Вам поставили заміну:");
+        assertThat(single(NEPYIVODA).text()).contains("Аудиторія: 214");
+    }
+
+    @Test
+    void aCancellationHeldUpByALongOutageStillGoes() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        deliverMail();
+        mail.reset();
+        serverDownFor(Duration.ofMinutes(40), () ->
+                handlers.handle(statusChanged(CHANGE, ChangeStatus.CANCELLED, CoreFixtures.TEACHER_NEPYIVODA)));
+
+        afterTheOutage();
+        assertThat(single(NEPYIVODA).subject()).startsWith("Заміну скасовано:");
+    }
+
+    /** The first letter after the outage has a bad address: the server is back, so the others go at once. */
+    @Test
+    void aRefusedRecipientAfterAnOutageDoesNotKeepTheOthersWaiting() {
+        mail.failNext(noConnection(), new MailTransportException("Сервер відхилив адресата: 550", true, false, 550,
+                null));
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        handlers.handle(notice(UUID.randomUUID(), CoreFixtures.TEACHER_KRENTSIN, "6"));
+        handlers.handle(notice(UUID.randomUUID(), CoreFixtures.TEACHER_KRENTSIN, "7"));
+        deliverMail();
+        assertThat(mail.calls()).as("one connection, not one per letter").isEqualTo(1);
+        clock.advance(Duration.ofMinutes(1));
+        mailWorker.drain();
+        assertThat(mail.calls()).isEqualTo(4);
+        assertThat(mail.sent()).hasSize(2);
+    }
+
+    /** 421 to one recipient (a rate limit) is about that letter: the server is there, the others go at once. */
+    @Test
+    void aLetterTheServerPutsOffDoesNotKeepTheOthersWaiting() {
+        MailTransportException later = new MailTransportException("SMTP не прийняв лист: 421 4.7.0 Try again later",
+                false, false, 421, null);
+        mail.failNext(later);
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        mailWorker.drain();
+        clock.advance(Duration.ofSeconds(1));
+        handlers.handle(notice(UUID.randomUUID(), CoreFixtures.TEACHER_KRENTSIN, "6"));
+        deliverMail();
+
+        assertThat(mail.sentTo(NEPYIVODA)).isEmpty();
+        assertThat(mail.sentTo(KRENTSIN)).hasSize(1);
+        clock.advance(Duration.ofSeconds(30));
+        mailWorker.drain();
+        assertThat(mail.sentTo(NEPYIVODA)).hasSize(1);
+    }
+
+    /** Two changes while the letter about the first one waits: the one letter names both. */
+    @Test
+    void foldedChangesAreToldAgainstTheLetterTheTeacherGot() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        deliverMail();
+        mail.reset();
+        serverDownFor(Duration.ofMinutes(40), () ->
+                handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214")));
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214").upToPair(3));
+        mailWorker.drain();
+
+        afterTheOutage();
+        assertThat(single(NEPYIVODA).text()).startsWith("Нова аудиторія: 214 (була 6); змінено також: пари\n");
+    }
+
+    @Test
+    void aRoomChangedThereAndBackBeforeTheLetterLeavesTellsNothing() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        deliverMail();
+        mail.reset();
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214"));
+        mailWorker.drain();
+        clock.advance(Duration.ofSeconds(1));
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        deliverMail();
+        assertThat(mail.sent()).as("the letter about room 6 still holds").isEmpty();
+
+        // the next change is again told against that letter
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "302"));
+        deliverMail();
+        assertThat(single(NEPYIVODA).text()).startsWith("Нова аудиторія: 302 (була 6)\n");
+    }
+
+    /** He agreed in the cabinet when it said 214, so the way back to 6 is news although no letter named 214. */
+    @Test
+    void whatTheTeacherAnsweredCountsAsReadWithoutALetter() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        deliverMail();
+        mail.reset();
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214"));
+        mailWorker.drain();
+        handlers.handle(agreed());
+        clock.advance(Duration.ofSeconds(1));
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        deliverMail();
+        assertThat(single(NEPYIVODA).text()).startsWith("Нова аудиторія: 6 (була 214)\n");
+    }
+
+    /** The same for a request he confirmed after the letter: confirmed once, he has not answered the room 214. */
+    @Test
+    void aConfirmedRequestThatGotItsRoomBackTellsNothing() {
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, Instant.parse("2026-10-19T07:00:00Z")));
+        deliverMail();
+        mail.reset();
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.CONFIRMED, CoreFixtures.TEACHER_NEPYIVODA));
+        handlers.handle(newRoom("214"));
+        mailWorker.drain();
+        clock.advance(Duration.ofSeconds(1));
+        handlers.handle(newRoom("6"));
+        deliverMail();
+        assertThat(mail.sent()).isEmpty();
+        assertThat(intents.findAll()).extracting(EmailNotice::getLastError)
+                .contains(NEPYIVODA_ACCOUNT + ": для викладача нічого не змінилося");
+    }
+
+    /** «Нагадати» while the letter about a new room waits: the reminder replaces it and says the room too. */
+    @Test
+    void aReminderThatReplacesAChangedLetterNamesTheChange() {
+        Instant first = Instant.parse("2026-10-19T06:00:00Z");
+        Instant second = Instant.parse("2026-10-19T06:30:00Z");
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6", first));
+        deliverMail();
+        mail.reset();
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214", first));
+        mailWorker.drain();
+        clock.advance(Duration.ofSeconds(1));
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214", second));
+        deliverMail();
+        assertThat(single(NEPYIVODA).subject()).startsWith("Нагадування про заміну:");
+        assertThat(single(NEPYIVODA).text()).contains("Нова аудиторія: 214 (була 6)");
+        // «Нагадати» gives a new deadline: the letter must not say that it has passed
+        assertThat(single(NEPYIVODA).html()).contains("Відповісти до 09:30").doesNotContain("Строк минув");
+    }
+
+    /** The room went there and back, but the dispatcher also asked again: that question must not be lost. */
+    @Test
+    void aReminderReplacedByAChangeThatChangesNothingStillGoes() {
+        Instant first = Instant.parse("2026-10-19T06:00:00Z");
+        Instant second = Instant.parse("2026-10-19T06:30:00Z");
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6", first));
+        deliverMail();
+        mail.reset();
+        for (SubstitutionConfirmationRequested event : List.of(
+                request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214", first),
+                request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214", second),
+                request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6", second))) {
+            handlers.handle(event);
+            mailWorker.drain();
+            clock.advance(Duration.ofSeconds(1));
+        }
+        deliverMail();
+        assertThat(single(NEPYIVODA).subject()).startsWith("Нагадування про заміну:");
+        assertThat(single(NEPYIVODA).text()).contains("Аудиторія: 6").doesNotContain("214");
+    }
+
+    /** The reminder took the place of the request and was refused: the change is still news to the teacher. */
+    @Test
+    void aChangeAfterAnUndeliveredReminderIsWrittenAsTheRequest() {
+        Instant second = Instant.parse("2026-10-19T08:00:00Z");
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, Instant.parse("2026-10-19T07:00:00Z")));
+        mailWorker.drain();
+        clock.advance(Duration.ofSeconds(1));
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, second));
+        mail.failNext(new MailTransportException("Сервер відхилив адресата: 550", true, false, 550, null));
+        deliverMail();
+        assertThat(letters.findAll()).extracting(EmailMessage::getKind, EmailMessage::getStatus)
+                .containsExactlyInAnyOrder(tuple(EmailKind.SUBSTITUTION_REQUEST, EmailMessageStatus.SUPERSEDED),
+                        tuple(EmailKind.SUBSTITUTION_REMINDER, EmailMessageStatus.FAILED));
+
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214", second));
+        deliverMail();
+        assertThat(single(NEPYIVODA).subject()).startsWith("Підтвердіть заміну до ");
+        assertThat(single(NEPYIVODA).text()).contains("Аудиторія: 214");
+    }
+
+    /** The first letter really failed (a server that breaks every letter off): the change is news from the start. */
+    @Test
+    void aChangeAfterAnUndeliveredNoticeIsWrittenAsTheNotice() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        mailWorker.drain();
+        MailTransportException broken = MailTransportException.transientFailure("SMTP не прийняв лист: Read timed out");
+        mail.failNext(broken, broken, broken, broken, broken, broken);
+        for (int i = 0; i < 8; i++) {
+            clock.advance(Duration.ofMinutes(5));
+            mailWorker.drain();
+        }
+        assertThat(letters.findAll()).singleElement().returns(EmailMessageStatus.FAILED, EmailMessage::getStatus);
+
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214"));
+        deliverMail();
+        assertThat(single(NEPYIVODA).subject()).startsWith("Вам поставили заміну:");
+        assertThat(single(NEPYIVODA).text()).contains("Аудиторія: 214");
+    }
+
+    @Test
+    void coreDownForLongerThanSixAttemptsLosesNoLetter() {
+        core.setMailRecipientsUnavailable(true);
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        for (int i = 0; i < 8; i++) {
+            mailWorker.drain();
+            clock.advance(Duration.ofMinutes(5));
+        }
+        core.setMailRecipientsUnavailable(false);
+        clock.advance(Duration.ofMinutes(30));
+        deliverMail();
+        assertThat(single(NEPYIVODA).subject()).startsWith("Вам поставили заміну:");
+    }
+
+    /** R4: the older intent waits for its retry while a newer one is due: the newer waits for it. */
+    @Test
+    void aRetriedIntentIsNotWrittenAfterANewerOne() {
+        core.setMailRecipientsUnavailable(true);
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        mailWorker.drain();
+        core.setMailRecipientsUnavailable(false);
+        clock.advance(Duration.ofSeconds(5));
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214"));
+        mailWorker.drain();
+        clock.advance(Duration.ofMinutes(1));
+        deliverMail();
+
+        assertThat(single(NEPYIVODA).subject()).startsWith("Вам поставили заміну:");
+        assertThat(single(NEPYIVODA).text()).contains("Аудиторія: 214");
+    }
+
+    /** R5: the order's letter still waits when the correction comes: one letter with the rows as they stand. */
+    @Test
+    void aCorrectionReplacesTheOrderLetterThatDidNotLeaveYet() {
+        preferences.update(KRENTSIN_ACCOUNT, true, Map.of(EmailKind.ORDER_TEACHER, true), null);
+        mail.failNext(MailTransportException.transientFailure("SMTP не прийняв лист: 451"));
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), Order35.payload()));
+        mailWorker.drain();
+        assertThat(mail.sent()).isEmpty();
+
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), corrected()));
+        mailWorker.drain();
+        clock.advance(Duration.ofMinutes(5));
+        mailWorker.drain();
+
+        OutgoingMail letter = single(KRENTSIN);
+        assertThat(letter.subject()).as("he never got the first one").isEqualTo("Розпорядження №35 на 19 жовтня: "
+                + "ваші зміни");
+        assertThat(letter.text()).contains("4КІ1, 2 пара").contains("ауд. 12").contains("4КІ2, 4 пара")
+                .doesNotContain("ільше не діє");
+    }
+
+    /** Two corrections in a row while the first letter about them waits: one letter with everything that changed. */
+    @Test
+    void aSecondCorrectionKeepsTheNewsOfTheLetterItReplaces() {
+        preferences.update(KRENTSIN_ACCOUNT, true, Map.of(EmailKind.ORDER_TEACHER, true), null);
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), Order35.payload()));
+        mailWorker.drain();
+        assertThat(single(KRENTSIN).subject()).startsWith("Розпорядження №35");
+        mail.reset();
+
+        mail.failNext(MailTransportException.transientFailure("SMTP не прийняв лист: 451"));
+        clock.advance(Duration.ofSeconds(1));
+        OrderPayload second = corrected();
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), second));
+        mailWorker.drain();
+        clock.advance(Duration.ofSeconds(1));
+        OrderPayload.Item gone = second.items().stream()
+                .filter(row -> "4КІ2".equals(row.groupCode()) && "4".equals(row.pairLabel())).findFirst().orElseThrow();
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), withRows(second,
+                second.items().stream().filter(row -> row != gone).toList(), 3,
+                new OrderPayload.Correction(List.of(), List.of(gone)))));
+        mailWorker.drain();
+        clock.advance(Duration.ofMinutes(5));
+        mailWorker.drain();
+
+        OutgoingMail letter = single(KRENTSIN);
+        assertThat(letter.subject()).isEqualTo("Виправлено розпорядження №35 на 19 жовтня: ваші зміни");
+        assertThat(letter.text()).contains("ауд. 12").contains("4КІ2, 4 пара: більше не діє");
+    }
+
+    /** Room 6 → 12 → 6 while the letter about room 12 waits: against the letter he got nothing changed. */
+    @Test
+    void aCorrectionTakenBackBeforeItsLetterLeavesTellsNothing() {
+        OrderPayload second = theFirstOrderLetterIsSentAndTheCorrectionWaits();
+        OrderPayload.Item twelve = second.correction().added().getFirst();
+        OrderPayload.Item six = second.correction().removed().getFirst();
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), withRows(second,
+                Order35.payload().items(), 3, new OrderPayload.Correction(List.of(six), List.of(twelve)))));
+        mailWorker.drain();
+        clock.advance(Duration.ofMinutes(5));
+        mailWorker.drain();
+
+        assertThat(mail.sentTo(KRENTSIN)).isEmpty();
+        assertThat(letters.findAll()).filteredOn(letter -> letter.getStatus().isPending()).isEmpty();
+    }
+
+    /** Room 6 → 12 → 14: he reads about 6 and 14, never about the 12 no letter told him. */
+    @Test
+    void aCorrectionOfACorrectionNamesOnlyRowsTheTeacherWasTold() {
+        OrderPayload second = theFirstOrderLetterIsSentAndTheCorrectionWaits();
+        OrderPayload.Item twelve = second.correction().added().getFirst();
+        OrderPayload.Item fourteen = new OrderPayload.Item(UUID.randomUUID(), twelve.groupCode(), twelve.pairLabel(),
+                twelve.rowType(), twelve.fromDiscipline(), twelve.fromTeacher(), twelve.reasonText(),
+                twelve.toDiscipline(), twelve.toTeacher(), "14", twelve.changeId());
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), withRows(second,
+                second.items().stream().map(row -> row.equals(twelve) ? fourteen : row).toList(), 3,
+                new OrderPayload.Correction(List.of(fourteen), List.of(twelve)))));
+        mailWorker.drain();
+        clock.advance(Duration.ofMinutes(5));
+        mailWorker.drain();
+
+        assertThat(single(KRENTSIN).text()).contains("ауд. 14").contains("4КІ1, 2 пара: більше не діє")
+                .contains("ауд. 6").doesNotContain("ауд. 12").doesNotContain("4КІ2");
+    }
+
+    /** №35 reached Кренцін; the letter about revision 2 (room 12) waits after a 451. */
+    private OrderPayload theFirstOrderLetterIsSentAndTheCorrectionWaits() {
+        preferences.update(KRENTSIN_ACCOUNT, true, Map.of(EmailKind.ORDER_TEACHER, true), null);
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), Order35.payload()));
+        mailWorker.drain();
+        assertThat(single(KRENTSIN).text()).contains("ауд. 6");
+        mail.reset();
+        mail.failNext(MailTransportException.transientFailure("SMTP не прийняв лист: 451"));
+        clock.advance(Duration.ofSeconds(1));
+        OrderPayload second = corrected();
+        handlers.handle(new OrderPublished(EventEnvelope.create(Clock.systemUTC()), second));
+        mailWorker.drain();
+        clock.advance(Duration.ofSeconds(1));
+        return second;
+    }
+
+    /** REL-M1: «Добре» in the cabinet came before the letter: the letter is not needed, the later ones are. */
+    @Test
+    void anAnswerBeforeTheLetterLeavesDoesNotSilenceTheLaterLetters() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        mailWorker.drain();
+        handlers.handle(agreed());
+        deliverMail();
+        assertThat(mail.sent()).isEmpty();
+
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "214"));
+        deliverMail();
+        assertThat(single(NEPYIVODA).subject()).startsWith("Заміну змінено:");
+        assertThat(single(NEPYIVODA).text()).contains("Нова аудиторія: 214 (була 6)");
+    }
+
+    @Test
+    void anAnsweredNoticeWhoseLetterNeverLeftIsStillCancelledByMail() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        mailWorker.drain();
+        handlers.handle(agreed());
+        deliverMail();
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.CANCELLED, CoreFixtures.TEACHER_NEPYIVODA));
+        deliverMail();
+        assertThat(single(NEPYIVODA).subject()).startsWith("Заміну скасовано:");
+    }
+
+    @Test
+    void aNewRoomOfARequestConfirmedBeforeItsLetterLeftIsToldByMail() {
+        handlers.handle(request(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, Instant.parse("2026-10-19T07:00:00Z")));
+        mailWorker.drain();
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.CONFIRMED, CoreFixtures.TEACHER_NEPYIVODA));
+        handlers.handle(newRoom("214"));
+        deliverMail();
+        assertThat(single(NEPYIVODA).subject()).startsWith("Заміну змінено:");
+        assertThat(single(NEPYIVODA).text()).contains("Нова аудиторія: 214 (була 6)")
+                .contains(MailTexts.CONFIRMED_HINT);
+    }
+
+    /** Another worker is sending the notice right now: whether a cancellation is needed is known only afterwards. */
+    @Test
+    void anIntentWaitsForTheLetterThatIsBeingSent() {
+        handlers.handle(notice(CHANGE, CoreFixtures.TEACHER_NEPYIVODA, "6"));
+        mailWorker.drain();
+        EmailMessage sending = letters.findAll().getFirst();
+        sending.lease(clock.instant().plus(Duration.ofMinutes(5)), clock.instant());
+        letters.save(sending);
+        handlers.handle(statusChanged(CHANGE, ChangeStatus.CANCELLED, CoreFixtures.TEACHER_NEPYIVODA));
+        mailWorker.drain();
+        assertThat(letters.count()).isEqualTo(1);
+
+        // it failed after all: nothing reached her, so there is nothing to cancel
+        clock.advance(Duration.ofMinutes(6));
+        deliverMail();
+        assertThat(mail.sent()).isEmpty();
+        assertThat(letters.findAll()).singleElement().returns(EmailMessageStatus.SUPERSEDED, EmailMessage::getStatus);
+    }
+
+    /** №35 with 4КІ1's pair 2 moved to room 12 (its rows too). */
+    private static OrderPayload corrected() {
+        OrderPayload order = Order35.corrected();
+        OrderPayload.Item before = order.correction().removed().getFirst();
+        OrderPayload.Item moved = order.correction().added().getFirst();
+        return withRows(order, order.items().stream().map(row -> row.equals(before) ? moved : row).toList(),
+                order.revision(), order.correction());
+    }
+
+    private static OrderPayload withRows(OrderPayload order, List<OrderPayload.Item> rows, int revision,
+                                         OrderPayload.Correction correction) {
+        return new OrderPayload(order.id(), order.number(), order.date(), order.kind(), null, order.status(),
+                order.title(), order.weekdayLabel(), order.parityLabel(), rows, order.roomChanges(), order.notes(),
+                order.signatoryPosition(), order.signatoryName(), order.semesterName(), order.affectedGroups(),
+                order.affectedTeachers(), revision, correction);
+    }
+
+    /** Another room of a request already confirmed. */
+    private static SubstitutionDetailsChanged newRoom(String room) {
+        return new SubstitutionDetailsChanged(EventEnvelope.create(Clock.systemUTC()), CHANGE,
+                CoreFixtures.TEACHER_NEPYIVODA, Order35.DATE, 2, LocalTime.of(9, 40), LocalTime.of(10, 40), "4КІ1", 0,
+                DISCIPLINE, "Кренцін М.Д.", room, null, null, null);
+    }
+
+    /** «Добре» in the cabinet, as core reports it. */
+    private static SubstitutionTeacherReplied agreed() {
+        return new SubstitutionTeacherReplied(EventEnvelope.create(Clock.systemUTC()), CHANGE,
+                CoreFixtures.TEACHER_NEPYIVODA, ConfirmationDecision.CONFIRM, ChangeStatus.CONFIRMED, Order35.DATE, 2,
+                "4КІ1");
+    }
+
+    /** No connection for {@code time}, with polls every five minutes; {@code event} comes at its start. */
+    private void serverDownFor(Duration time, Runnable event) {
+        for (int i = 0; i < 60; i++) {
+            mail.failNext(noConnection());
+        }
+        event.run();
+        deliverMail();
+        for (Duration left = time.minus(SETTLE); left.isPositive(); left = left.minusMinutes(5)) {
+            clock.advance(Duration.ofMinutes(5));
+            mailWorker.drain();
+        }
+        assertThat(mail.sent()).isEmpty();
+        mail.reset();
+    }
+
+    private void afterTheOutage() {
+        clock.advance(Duration.ofMinutes(31));
+        mailWorker.drain();
+    }
+
+    private static MailTransportException noConnection() {
+        return MailTransportException.connectionFailure("SMTP-сервер недоступний: Connection refused", null, null);
+    }
+
     private static MailTransportException wrongPassword() {
         return new MailTransportException("SMTP-сервер не прийняв логін або пароль (MAIL_USERNAME, MAIL_PASSWORD)",
                 false, true, 535, null);
@@ -671,9 +1335,14 @@ class EmailFlowIT extends IntegrationTest {
     }
 
     private static SubstitutionConfirmationRequested request(UUID changeId, UUID teacherId, Instant deadline) {
+        return request(changeId, teacherId, "6", deadline);
+    }
+
+    private static SubstitutionConfirmationRequested request(UUID changeId, UUID teacherId, String room,
+                                                             Instant deadline) {
         return new SubstitutionConfirmationRequested(EventEnvelope.create(Clock.systemUTC()), changeId, teacherId,
                 Order35.DATE, 2, LocalTime.of(9, 40), LocalTime.of(10, 40), "4КІ1", 0, DISCIPLINE, "Кренцін М.Д.",
-                "6", deadline);
+                room, deadline);
     }
 
     private static SubstitutionStatusChanged statusChanged(UUID changeId, ChangeStatus status, UUID teacherId) {

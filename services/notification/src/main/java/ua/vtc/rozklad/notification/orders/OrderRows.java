@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import ua.vtc.rozklad.contracts.events.OrderPayload;
 import ua.vtc.rozklad.contracts.events.OrderPayload.Item;
@@ -25,7 +26,7 @@ public final class OrderRows {
         return ofGroup(Stream.concat(order.items().stream(), order.roomChanges().stream()), groupCode);
     }
 
-    /** Rows where the teacher is the replaced or the replacing one. */
+    /** Rows where the teacher is the replaced or the replacing one, or whose lesson moves to another room. */
     public static List<Item> forTeacher(OrderPayload order, String teacherName) {
         return ofTeacher(Stream.concat(order.items().stream(), order.roomChanges().stream()), teacherName);
     }
@@ -64,6 +65,87 @@ public final class OrderRows {
                 ofTeacher(order.correction().removed().stream(), teacherName));
     }
 
+    /**
+     * What one group or one teacher hears of an event: {@code added} are the rows to tell, {@code removed} the ones
+     * that no longer hold; {@code correction}: told as «Виправлено розпорядження».
+     */
+    record News(List<Item> added, List<Item> removed, boolean correction) {
+
+        News {
+            added = List.copyOf(added);
+            removed = List.copyOf(removed);
+        }
+
+        boolean isEmpty() {
+            return added.isEmpty() && removed.isEmpty();
+        }
+
+        Corrected rows() {
+            return new Corrected(added, removed);
+        }
+    }
+
+    /**
+     * What a group hears of {@code order}; {@code current} is the stored order: {@code order} itself, or a newer
+     * revision when {@code order} came late.
+     */
+    static News newsForGroup(OrderPayload order, OrderPayload current, String groupCode) {
+        return order == current
+                ? news(order, forGroup(order, groupCode), correctedForGroup(order, groupCode))
+                : lateNews(order, current, rows -> ofGroup(rows.stream(), groupCode));
+    }
+
+    /** As {@link #newsForGroup}, for a teacher. */
+    static News newsForTeacher(OrderPayload order, OrderPayload current, String teacherName) {
+        return order == current
+                ? news(order, forTeacher(order, teacherName), correctedForTeacher(order, teacherName))
+                : lateNews(order, current, rows -> ofTeacher(rows.stream(), teacherName));
+    }
+
+    private static News news(OrderPayload order, List<Item> rows, Corrected corrected) {
+        return order.corrected() ? new News(corrected.added(), corrected.removed(), true)
+                : new News(rows, List.of(), false);
+    }
+
+    /**
+     * A late revision is told by the rows of the current order, never by its own outdated ones, and nobody hears
+     * twice what the current correction already told him:
+     * <ul>
+     *   <li>a late first publication — all his rows of the current order, nothing when that correction named them
+     *       all;</li>
+     *   <li>a late correction — its rows that still stand and its removed rows that are still gone. The rest was
+     *       changed again, and the later correction tells it.</li>
+     * </ul>
+     */
+    private static News lateNews(OrderPayload order, OrderPayload current, UnaryOperator<List<Item>> mine) {
+        List<Item> now = mine.apply(all(current));
+        List<Item> told = current.corrected() ? current.correction().added() : List.of();
+        List<Item> toldGone = current.corrected() ? current.correction().removed() : List.of();
+        if (!order.corrected()) {
+            boolean allTold = now.stream().allMatch(row -> contains(told, row));
+            return new News(allTold ? List.of() : now, List.of(), false);
+        }
+        return new News(
+                mine.apply(order.correction().added()).stream()
+                        .filter(row -> contains(now, row) && !contains(told, row)).toList(),
+                mine.apply(order.correction().removed()).stream()
+                        .filter(row -> !contains(now, row) && !contains(toldGone, row)).toList(), true);
+    }
+
+    private static List<Item> all(OrderPayload order) {
+        return Stream.concat(order.items().stream(), order.roomChanges().stream()).toList();
+    }
+
+    /** The same printed row; ids differ between revisions. */
+    private static boolean contains(List<Item> rows, Item row) {
+        return rows.stream().anyMatch(other -> printed(other).equals(printed(row)));
+    }
+
+    private static Item printed(Item row) {
+        return new Item(null, row.groupCode(), row.pairLabel(), row.rowType(), row.fromDiscipline(), row.fromTeacher(),
+                row.reasonText(), row.toDiscipline(), row.toTeacher(), row.roomText(), null);
+    }
+
     private static List<Item> ofGroup(Stream<Item> rows, String groupCode) {
         String code = normalizeGroup(groupCode);
         return rows.filter(item -> code.equals(normalizeGroup(item.groupCode()))).toList();
@@ -74,7 +156,8 @@ public final class OrderRows {
         if (teacher == null) {
             return List.of();
         }
-        return rows.filter(item -> mentions(item.fromTeacher(), teacher) || mentions(item.toTeacher(), teacher))
+        return rows.filter(item -> mentions(item.fromTeacher(), teacher) || mentions(item.toTeacher(), teacher)
+                        || mentions(item.lessonTeacher(), teacher))
                 .toList();
     }
 

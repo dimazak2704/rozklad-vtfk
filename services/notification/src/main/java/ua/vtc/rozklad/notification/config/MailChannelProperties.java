@@ -44,7 +44,7 @@ import org.springframework.validation.annotation.Validated;
  * @param recipientBurst     bucket capacity of one address
  * @param recipientPerDay    a hard cap per address and day: a runaway loop stops here
  * @param testLettersPerHour test letters one account may ask for per hour
- * @param recipientsCacheTtl how long the recipients read from core are cached
+ * @param recipientsCacheTtl how long the lists of the office accounts read from core are cached
  * @param retention          sent, failed and superseded letters are deleted after this time
  */
 @Validated

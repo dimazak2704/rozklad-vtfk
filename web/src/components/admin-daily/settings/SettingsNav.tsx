@@ -1,6 +1,9 @@
+import { ArrowLeftRight, CalendarDays, Cpu, FileText, Globe, type LucideIcon } from 'lucide-react';
 import { Select } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { reducedMotion, SETTINGS_SECTIONS, useActiveSection, type SettingsNavSection } from './sections';
+
+const icons: Record<string, LucideIcon> = { changes: ArrowLeftRight, orders: FileText, schedule: CalendarDays, public: Globe, ai: Cpu };
 
 /** Прокручує до розділу й переводить на його заголовок фокус клавіатури (без другого стрибка прокрутки). */
 function goTo(id: string) {
@@ -44,9 +47,10 @@ export function SettingsNav({ sections = SETTINGS_SECTIONS }: { sections?: reado
           options={sections.map((section) => ({ value: section.id, label: section.label }))}
         />
       </div>
-      <ul className="hidden border-b border-separator sm:flex sm:flex-wrap sm:gap-1 xl:flex-col xl:gap-0.5 xl:border-b-0 xl:border-s">
+      <ul className="hidden sm:flex sm:flex-wrap sm:gap-1 sm:py-2 xl:flex-col xl:py-0">
         {sections.map((section) => {
           const current = section.id === active;
+          const Icon = icons[section.id];
           return (
             <li key={section.id}>
               <a
@@ -57,13 +61,13 @@ export function SettingsNav({ sections = SETTINGS_SECTIONS }: { sections?: reado
                   open(section.id);
                 }}
                 className={cn(
-                  'relative -mb-px inline-flex h-10 items-center border-b-2 px-3 text-ui font-semibold whitespace-nowrap pointer-coarse:h-11',
-                  'xl:-ms-px xl:mb-0 xl:flex xl:h-9 xl:border-s-2 xl:border-b-0 xl:ps-4',
-                  'transition-[color,border-color] duration-100 ease-out',
+                  'inline-flex min-h-10 items-center gap-2.5 rounded-control px-3 text-ui font-semibold whitespace-nowrap xl:flex pointer-coarse:min-h-11',
+                  'transition-colors duration-150 ease-out',
                   'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus',
-                  current ? 'border-accent text-primary' : 'border-transparent text-secondary hover-fine:text-primary',
+                  current ? 'bg-selected text-accent' : 'text-secondary hover-fine:bg-hover hover-fine:text-primary active:bg-active',
                 )}
               >
+                {Icon ? <Icon aria-hidden="true" className="hidden size-4 shrink-0 xl:block" /> : null}
                 {section.label}
               </a>
             </li>

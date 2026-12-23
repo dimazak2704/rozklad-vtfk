@@ -54,6 +54,11 @@ export function useTeacherChoices(current?: AccessTeacher | null) {
   return { options, loading: teachers.isPending, truncated: teachers.truncated };
 }
 
+/** Порожній список вибору: викладачів без доступу справді немає чи просто нічого не знайшлося за введеним. */
+export function noTeacherText(options: readonly TeacherChoice[]): string {
+  return options.length === 0 ? 'Немає викладачів без доступу' : 'Нічого не знайдено. Можливо, викладач уже має доступ.';
+}
+
 /**
  * Розкладає помилку сервера: помилки полів — у `setFieldError`, решта (409 з кодом, 422, 503) — одним текстом
  * для `AccessFormAlert`. Повертає цей текст або null.

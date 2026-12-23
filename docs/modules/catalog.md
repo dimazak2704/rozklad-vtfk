@@ -91,6 +91,8 @@ Public: `GET /api/public/groups`, `/teachers`, `/rooms`, `/search?q=&limit=10` (
 
 ## Known gaps
 
-- Admin list filter `q` is a case-insensitive `contains` in SQL (no look-alike tolerance); the
-  fuzzy matching is the public search.
+- Admin list filter `q` is a case-insensitive `contains` in SQL without typo tolerance; the fuzzy matching is the
+  public search. Two lists look further (`CatalogFilters`): groups also by the code in Latin letters
+  (`GroupCodes.variants`, «4ki1») and by the curator's name, teachers also by alias and by the words of the name in any
+  order («Михайло Кренцін»). Disciplines are searched by name and short name only, not by alias.
 - Renaming a teacher's short name does not add the old spelling as an alias automatically.

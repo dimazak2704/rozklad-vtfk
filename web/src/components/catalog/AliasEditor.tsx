@@ -1,11 +1,12 @@
 import { Plus, X } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import { useAddAlias, useAliases, useRemoveAlias, type AliasOwner } from '@/api/catalog';
 import { errorMessage } from '@/api/errors';
 import type { Uuid } from '@/api/types';
 import { Button, ErrorState, IconButton, Input, Skeleton, notify } from '@/components/ui';
+import { revealError, type AddDraftProps, type DraftResult } from './useAddDraft';
 
-interface AliasEditorProps {
+interface AliasEditorProps extends AddDraftProps {
   owner: AliasOwner;
   ownerId: Uuid;
   /** «Кренцін М.Д.», «СТП» — для підписів кнопок. */
@@ -18,7 +19,7 @@ interface AliasEditorProps {
  * Псевдоніми: як запис пишуть у таблицях і розпорядженнях. Імпорт і пошук знаходять запис за ними.
  * Зберігаються одразу (окремо від кнопки «Зберегти» форми) — про це сказано в підписі.
  */
-export function AliasEditor({ owner, ownerId, ownerLabel, example }: AliasEditorProps) {
+export function AliasEditor({ owner, ownerId, ownerLabel, example, ref, onDraftChange }: AliasEditorProps) {
   const inputId = useId();
   const aliases = useAliases(owner, ownerId);
   const add = useAddAlias(owner, ownerId);
@@ -26,20 +27,41 @@ export function AliasEditor({ owner, ownerId, ownerLabel, example }: AliasEditor
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const submit = async () => {
-    const alias = draft.trim();
-    if (!alias) {
-      setError('Введіть написання, яке треба розпізнавати.');
-      return;
-    }
+  const inputRef = useRef<HTMLInputElement>(null);
+  // «Додати» й одразу «Зберегти» — один запит, а не два однакові
+  const adding = useRef<Promise<DraftResult> | null>(null);
+  const hasDraft = draft.trim() !== '';
+
+  useEffect(() => onDraftChange?.(hasDraft), [hasDraft, onDraftChange]);
+
+  const save = async (alias: string): Promise<DraftResult> => {
     setError(null);
     try {
       await add.mutateAsync(alias);
       setDraft('');
       notify.success(`Псевдонім «${alias}» додано`);
+      return 'saved';
     } catch (cause) {
       setError(errorMessage(cause));
+      return 'invalid';
+    } finally {
+      adding.current = null;
     }
+  };
+  const submit = (): Promise<DraftResult> => (adding.current ??= save(draft.trim()));
+
+  useImperativeHandle(ref, () => ({
+    commit: async () => {
+      if (!hasDraft) return 'none';
+      const result = await submit();
+      if (result === 'invalid') inputRef.current?.focus();
+      return result;
+    },
+  }));
+
+  const addClicked = () => {
+    if (hasDraft) void submit();
+    else setError('Введіть написання, яке треба розпізнавати.');
   };
 
   return (
@@ -57,7 +79,7 @@ export function AliasEditor({ owner, ownerId, ownerLabel, example }: AliasEditor
           <Skeleton className="h-7 w-24 rounded-full" />
           <Skeleton className="h-7 w-20 rounded-full" />
         </div>
-      ) : aliases.isError ? (
+      ) : aliases.isLoadingError ? (
         <ErrorState error={aliases.error} onRetry={() => void aliases.refetch()} size="sm" align="start" />
       ) : aliases.data.length === 0 ? (
         <p className="text-caption text-secondary">Псевдонімів немає.</p>
@@ -92,6 +114,7 @@ export function AliasEditor({ owner, ownerId, ownerLabel, example }: AliasEditor
         </label>
         <div className="flex gap-2">
           <Input
+            ref={inputRef}
             id={inputId}
             size="sm"
             value={draft}
@@ -107,17 +130,17 @@ export function AliasEditor({ owner, ownerId, ownerLabel, example }: AliasEditor
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
                 event.preventDefault();
-                void submit();
+                addClicked();
               }
             }}
             className="max-w-64"
           />
-          <Button size="sm" variant="secondary" loading={add.isPending} iconStart={<Plus aria-hidden="true" className="size-4" />} onClick={() => void submit()}>
+          <Button size="sm" variant="secondary" loading={add.isPending} iconStart={<Plus aria-hidden="true" className="size-4" />} onClick={addClicked}>
             Додати
           </Button>
         </div>
         {error ? (
-          <p id={`${inputId}-error`} role="alert" className="text-caption font-medium text-danger">
+          <p ref={revealError} id={`${inputId}-error`} role="alert" className="text-caption font-medium text-danger">
             {error}
           </p>
         ) : null}

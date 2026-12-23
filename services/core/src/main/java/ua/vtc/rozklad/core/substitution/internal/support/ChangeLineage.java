@@ -1,5 +1,6 @@
 package ua.vtc.rozklad.core.substitution.internal.support;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -13,6 +14,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import ua.vtc.rozklad.contracts.ChangeKind;
+import ua.vtc.rozklad.contracts.ChangeStatus;
 import ua.vtc.rozklad.core.substitution.Change;
 import ua.vtc.rozklad.core.timetable.Lesson;
 import ua.vtc.rozklad.core.timetable.LessonRepository;
@@ -21,9 +23,11 @@ import ua.vtc.rozklad.core.timetable.LessonRepository;
  * Which change created the original lesson of another change, among a set of confirmed and applied
  * changes (one lesson lookup). A later change may decide about a lesson an earlier change created
  * (an amendment cancels or re-assigns a substitute's pair): then the earlier substitution did not
- * happen. Room changes in between keep the substitute and are looked through. A change that joins both
+ * happen. Changes in between that keep the lesson's teacher (a new room, a move into another pair, a merge with
+ * the other subgroup) are looked through. A change that joins both
  * subgroups into one whole-group pair also decides about the other subgroup's lesson: its teacher and the change
- * behind that lesson are tracked too ({@link #joinedTeacherOf}, {@link #joinedSourceOf}). Used by the teacher
+ * behind that lesson are tracked too ({@link #joinedTeacherOf}, {@link #joinedSourceOf}). A block names no lesson:
+ * the lessons of changes it takes over are found by its group, date, cohort and pairs. Used by the teacher
  * statistics and by the cover burden of the substitute ranking.
  */
 public final class ChangeLineage {
@@ -35,24 +39,37 @@ public final class ChangeLineage {
     private final Map<UUID, Change> byId;
     private final Map<UUID, UUID> creatorOfLesson;
     private final Map<UUID, UUID> teacherOfLesson;
+    /** Lessons created by changes of the set that a block of the set took over. */
+    private final List<Lesson> takenByBlocks;
 
     private ChangeLineage(Collection<Change> changes, Map<UUID, Change> byId, Map<UUID, UUID> creatorOfLesson,
-                          Map<UUID, UUID> teacherOfLesson) {
+                          Map<UUID, UUID> teacherOfLesson, List<Lesson> takenByBlocks) {
         this.changes = changes;
         this.byId = byId;
         this.creatorOfLesson = creatorOfLesson;
         this.teacherOfLesson = teacherOfLesson;
+        this.takenByBlocks = takenByBlocks;
     }
 
     public static ChangeLineage of(Collection<Change> done, LessonRepository lessons) {
         Set<UUID> named = done.stream().flatMap(change -> Stream.of(change.getOriginalLessonId(),
-                        change.getJoinLessonId()))
+                        change.getSwapLessonId()))
                 .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        List<Change> blocks = done.stream().filter(change -> change.getKind() == ChangeKind.BLOCK).toList();
+        Set<UUID> besideBlocks = done.stream().filter(change -> change.getKind() != ChangeKind.BLOCK)
+                .filter(change -> blocks.stream().anyMatch(block -> sameGroupDay(block, change)))
+                .map(Change::getId)
                 .collect(Collectors.toSet());
         Map<UUID, UUID> creators = new HashMap<>();
         Map<UUID, UUID> teachers = new HashMap<>();
-        if (!named.isEmpty()) {
-            for (Lesson lesson : lessons.findAllById(named)) {
+        List<Lesson> takenByBlocks = new ArrayList<>();
+        if (!named.isEmpty() || !besideBlocks.isEmpty()) {
+            for (Lesson lesson : lessons.findAllByIdInOrChangeIdIn(named, besideBlocks)) {
+                if (besideBlocks.contains(lesson.getChangeId()) && !named.contains(lesson.getId())
+                        && blocks.stream().anyMatch(block -> takes(block, lesson))) {
+                    takenByBlocks.add(lesson);
+                }
                 if (lesson.getChangeId() != null) {
                     creators.put(lesson.getId(), lesson.getChangeId());
                 }
@@ -62,7 +79,23 @@ public final class ChangeLineage {
             }
         }
         return new ChangeLineage(done, done.stream().collect(Collectors.toMap(Change::getId, Function.identity())),
-                creators, teachers);
+                creators, teachers, takenByBlocks);
+    }
+
+    private static boolean sameGroupDay(Change block, Change change) {
+        return block.getGroupId().equals(change.getGroupId()) && block.getDate().equals(change.getDate());
+    }
+
+    /**
+     * A published block has cancelled the lessons of its cohort in its pairs, a confirmed one is going to. A lesson
+     * nobody else decided about is asked here, so a cancelled one was cancelled by the block.
+     */
+    private static boolean takes(Change block, Lesson lesson) {
+        return block.getGroupId().equals(lesson.getGroupId()) && block.getDate().equals(lesson.getDate())
+                && block.coversPair(lesson.getPairNumber())
+                && (block.getSubgroupNumber() == 0 || lesson.getSubgroupNumber() == 0
+                || block.getSubgroupNumber() == lesson.getSubgroupNumber())
+                && lesson.isScheduled() == (block.getStatus() == ChangeStatus.CONFIRMED);
     }
 
     /** A substitute and the substitution that gave him the pair. */
@@ -87,17 +120,28 @@ public final class ChangeLineage {
                 .toList();
     }
 
-    /** The nearest earlier change behind this one's lesson, looking through room changes; {@code null} for a timetable lesson. */
+    /**
+     * The nearest earlier change behind this one's lesson, looking through room changes and moves; {@code null} for a
+     * timetable lesson.
+     */
     public Change sourceOf(Change change) {
-        return lookingThroughRoomChanges(parentOf(change.getOriginalLessonId()));
+        return lookingThroughMoves(parentOf(change.getOriginalLessonId()));
     }
 
     /**
-     * {@link #sourceOf} for the other subgroup's lesson a change joins into one whole-group pair; {@code null} for
-     * a timetable lesson or a change that joins nothing.
+     * The nearest earlier change behind a lesson, looking through room changes and moves; {@code null} for a
+     * timetable lesson.
+     */
+    public Change sourceOf(Lesson lesson) {
+        return lookingThroughMoves(lesson.getChangeId() == null ? null : byId.get(lesson.getChangeId()));
+    }
+
+    /**
+     * {@link #sourceOf(Change)} for the other subgroup's lesson a change joins into one whole-group pair; {@code null}
+     * for a timetable lesson or a change that joins nothing.
      */
     public Change joinedSourceOf(Change change) {
-        return change.joinsSubgroups() ? lookingThroughRoomChanges(parentOf(change.getJoinLessonId())) : null;
+        return change.joinsSubgroups() ? lookingThroughMoves(parentOf(change.getJoinLessonId())) : null;
     }
 
     /** The teacher of the other subgroup's lesson a change joins (he misses the pair too); else {@code null}. */
@@ -105,11 +149,11 @@ public final class ChangeLineage {
         return change.joinsSubgroups() ? teacherOfLesson.get(change.getJoinLessonId()) : null;
     }
 
-    private Change lookingThroughRoomChanges(Change parent) {
+    private Change lookingThroughMoves(Change parent) {
         Change source = parent;
         Set<UUID> seen = new HashSet<>();
-        while (source != null && source.getKind() == ChangeKind.ROOM_CHANGE && seen.add(source.getId())) {
-            Change further = parentOf(source.getOriginalLessonId());
+        while (source != null && seen.add(source.getId())) {
+            Change further = parentOf(keptLessonOf(source));
             if (further == null) {
                 break;
             }
@@ -118,9 +162,18 @@ public final class ChangeLineage {
         return source;
     }
 
+    /** The lesson whose teacher goes on teaching it in the lesson the change created; {@code null} for other kinds. */
+    private static UUID keptLessonOf(Change change) {
+        return switch (change.getKind()) {
+            case ROOM_CHANGE -> change.getOriginalLessonId();
+            case SWAP, MERGE_SUBGROUPS -> change.getSwapLessonId();
+            default -> null;
+        };
+    }
+
     /**
-     * Covers that a later change of the set re-decided (the substitute's pair did not happen). Per teacher: when
-     * one subgroup of a split is re-decided, the other subgroup's cover still happened.
+     * Covers that a later change of the set re-decided or a block took over (the substitute's pair did not
+     * happen). Per teacher: when one subgroup of a split is re-decided, the other subgroup's cover still happened.
      */
     public Set<Cover> undoneCovers() {
         Set<Cover> undone = new HashSet<>();
@@ -134,6 +187,12 @@ public final class ChangeLineage {
             UUID joinedTeacher = joinedTeacherOf(change);
             if (joinedSource != null && joinedTeacher != null && takingOver(joinedSource).contains(joinedTeacher)) {
                 undone.add(new Cover(joinedSource.getId(), joinedTeacher));
+            }
+        }
+        for (Lesson lesson : takenByBlocks) {
+            Change source = sourceOf(lesson);
+            if (source != null && takingOver(source).contains(lesson.getTeacherId())) {
+                undone.add(new Cover(source.getId(), lesson.getTeacherId()));
             }
         }
         return undone;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeView } from '@/api/types';
-import { changeRowText, isJoinRow, movedPairHints, ROOM_CHANGE_TITLE, sortByPair, splitTeacherText } from './change-rows';
+import { changeRowText, isJoinRow, movedPairHints, SCHEDULED_LESSON_TITLE, shownRowType, sortByPair, splitTeacherText } from './change-rows';
 import { filterChangeGroups, myTargets, type ChangeGroup } from './changes-filter';
 
 const row = (patch: Partial<ChangeView>): ChangeView => ({
@@ -28,7 +28,7 @@ describe('рядок публічних змін', () => {
 
   it('зміна аудиторії без знімка заняття — «Пара за розкладом», а не «—»; зі знімком — саме заняття', () => {
     const bare = row({ rowType: 'ROOM_CHANGE', from: { discipline: null, teacher: null }, to: { discipline: null, teacher: null }, room: '404' });
-    expect(changeRowText(bare)).toEqual({ title: ROOM_CHANGE_TITLE, old: null, oldRoom: null });
+    expect(changeRowText(bare)).toEqual({ title: SCHEDULED_LESSON_TITLE, old: null, oldRoom: null });
     expect(changeRowText({ ...bare, from: { discipline: 'БіЕ', teacher: 'Кучер' } })).toEqual({ title: 'БіЕ, Кучер', old: null, oldRoom: null });
     // core називає заняття й стару аудиторію: рядок читається як на сторінці групи
     expect(changeRowText({ ...bare, from: { discipline: 'БіЕ', teacher: 'Кучер' }, previousRoom: '406' })).toEqual({ title: 'БіЕ, Кучер', old: null, oldRoom: '406' });
@@ -38,6 +38,23 @@ describe('рядок публічних змін', () => {
   it('скасування: головним — те, що було', () => {
     const cancel = row({ rowType: 'CANCELLATION', from: { discipline: 'ФіА', teacher: 'Грабенко' }, to: { discipline: 'Пари не буде', teacher: null } });
     expect(changeRowText(cancel)).toEqual({ title: 'ФіА, Грабенко', old: null, oldRoom: null });
+  });
+
+  it('«Вичитано» без нового заняття — як скасування, з новим — як заміна', () => {
+    const gone = row({ rowType: 'FINISHED', to: { discipline: null, teacher: null }, room: null, reasonText: 'Вичит.' });
+    expect(shownRowType(gone)).toBe('CANCELLATION');
+    expect(changeRowText(gone)).toEqual({ title: 'ФК, Феліксов', old: null, oldRoom: null });
+    const replaced = row({ rowType: 'FINISHED', reasonText: 'Вичит.' });
+    expect(shownRowType(replaced)).toBe('REPLACEMENT');
+    expect(changeRowText(replaced)).toEqual({ title: 'ФіА, Грабенко', old: 'ФК, Феліксов', oldRoom: null });
+  });
+
+  it('«За розкладом»: позначка розпорядження — не заняття; назвав рядок заняття — головним воно', () => {
+    const nothing = { discipline: null, teacher: null };
+    const bare = row({ rowType: 'AS_SCHEDULED', from: { discipline: 'За розкладом', teacher: null }, to: nothing, room: null });
+    expect(changeRowText(bare)).toEqual({ title: SCHEDULED_LESSON_TITLE, old: null, oldRoom: null });
+    expect(changeRowText({ ...bare, from: nothing }).title).toBe(SCHEDULED_LESSON_TITLE);
+    expect(changeRowText({ ...bare, from: { discipline: 'ФіА', teacher: 'Грабенко' } }).title).toBe('ФіА, Грабенко');
   });
 
   it('рядки групи — за порядком пар, підгрупи після всієї групи, однакові — як у документі', () => {
@@ -60,8 +77,8 @@ describe('рядок публічних змін', () => {
     const vacated = row({ pairLabel: '2', rowType: 'CANCELLATION', from: { discipline: 'ФіА', teacher: 'Грабенко' }, to: { discipline: 'Пари не буде', teacher: null } });
     const other = row({ pairLabel: '4', rowType: 'CANCELLATION', from: { discipline: 'ЕУІТ', teacher: 'Щегоцька' } });
     const hints = movedPairHints([placed, vacated, other]);
-    expect(hints.get(placed)).toBe('перенесено з 2-ї пари');
-    expect(hints.get(vacated)).toBe('перенесено на 1-шу пару');
+    expect(hints.get(placed)).toBe('перенесено з 2\u2011ї пари');
+    expect(hints.get(vacated)).toBe('перенесено на 1\u2011шу пару');
     expect(hints.has(other)).toBe(false);
   });
 

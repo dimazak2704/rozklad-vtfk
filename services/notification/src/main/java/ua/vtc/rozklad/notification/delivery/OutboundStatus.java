@@ -1,5 +1,7 @@
 package ua.vtc.rozklad.notification.delivery;
 
+import java.util.List;
+
 public enum OutboundStatus {
     /** Waiting for its first attempt (or deferred by the rate limiter). */
     QUEUED,
@@ -9,7 +11,9 @@ public enum OutboundStatus {
     /** Permanently failed: rejected by Telegram, attempts exhausted, stale or chat unbound. */
     FAILED;
 
+    static final List<OutboundStatus> PENDING = List.of(QUEUED, RETRYING);
+
     public boolean isPending() {
-        return this == QUEUED || this == RETRYING;
+        return PENDING.contains(this);
     }
 }

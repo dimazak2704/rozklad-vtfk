@@ -3,7 +3,7 @@ import type { ImportReportRow } from '@/api/import';
 import { needsDecision, typedDraft } from '@/api/import';
 import { decisionRows, initialDecision, isComplete, toMapping, type EntityReportRow } from './decisions';
 import { detectImportKind, fileProblem, formatBytes, formatElapsed, kindAccepts, MAX_IMPORT_BYTES, readByAi, usesVision } from './detect';
-import { summarySentence } from './labels';
+import { importStatusLabel, summarySentence } from './labels';
 
 describe('визначення виду імпорту', () => {
   it.each([
@@ -12,6 +12,7 @@ describe('визначення виду імпорту', () => {
     ['Програма ЕУІТП.docx', 'DISCIPLINE_PROGRAM'],
     ['working-program-ndeksm.doc', 'DISCIPLINE_PROGRAM'],
     ['розпорядження №35.docx', 'ORDER_DOCUMENT'],
+    ['Доповнення №36.docx', 'ORDER_DOCUMENT'],
     ['order-035-2026-10-19.jpg', 'ORDER_DOCUMENT'],
     ['IMG_2041.PNG', 'ORDER_DOCUMENT'],
     ['Графік освітнього процесу 2026-2027.xlsx', 'ACADEMIC_CALENDAR_XLSX'],
@@ -70,6 +71,14 @@ describe('підсумок імпорту', () => {
     expect(first).toBe('337\u00a0назв не з каталогу, 85\u00a0попереджень.');
     expect(first).not.toMatch(/розпізнано|рядк/);
     expect(summarySentence({ recognized: 0, unknown: 0, conflicts: 0, warnings: 0 })).toBe('Зауважень немає.');
+  });
+
+  // у розпорядженні рішень щодо назв немає: «1 чекає рішення» поруч із «Рішення 0» збивало з пантелику
+  it('для розпорядження — зауваження до виправлення, а не рішення', () => {
+    const plain = (conflicts: number) => summarySentence({ recognized: 0, unknown: 0, conflicts, warnings: 0 }, 'ORDER_DOCUMENT').replace(/\s/g, ' ');
+    expect([1, 2, 5].map(plain)).toEqual(['1 зауваження до виправлення.', '2 зауваження до виправлення.', '5 зауважень до виправлення.']);
+    expect(importStatusLabel('NEEDS_REVIEW', false, 'ORDER_DOCUMENT')).toBe('Потрібна перевірка');
+    expect(importStatusLabel('NEEDS_REVIEW', false, 'TIMETABLE_XLSX')).toBe('Потрібні рішення');
   });
 });
 

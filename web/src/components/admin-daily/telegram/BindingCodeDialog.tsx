@@ -3,8 +3,8 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useMemo, useState } from 'react';
 import { usePublicGroups, usePublicTeachers } from '@/api/public';
 import { isApiError } from '@/api/errors';
-import { useCreateBindingCode } from '@/api/telegram';
-import type { BindingCodeDto, BindingType, Uuid } from '@/api/types';
+import { useBindings, useBotStatus, useCreateBindingCode } from '@/api/telegram';
+import type { BindingCodeDto, BindingType, ChatBindingDto, Uuid } from '@/api/types';
 import { Button, Combobox, Dialog, DialogContent, Field, IconButton, notify, Plate, RadioGroup, Tooltip } from '@/components/ui';
 import { useNow } from '@/hooks/useNow';
 import { formatInstant } from '@/lib/date';
@@ -62,12 +62,17 @@ function Instructions({ type, command }: { type: CodeType; command: string | nul
   );
 }
 
-function Result({ type, result }: { type: CodeType; result: BindingCodeDto }) {
+/** Код з посилання сервера — для бота, якого справді запущено (`GET /notify/bot`); бот невідомий — посилання як є. */
+function linkToBot(link: string, botLink: string | undefined): string {
+  return botLink ? botLink + new URL(link).search : link;
+}
+
+function Result({ type, result, botLink }: { type: CodeType; result: BindingCodeDto; botLink: string | undefined }) {
   // коди привʼязки сервер рахує за справжнім часом, навіть коли час стенда переведено
   const { realNow } = useNow();
   const left = Math.max(0, Math.round((Date.parse(result.expiresAt) - realNow.getTime()) / 60_000));
   // чат групи привʼязують посиланням ?startgroup= (бот сам додається в групу); інші — особистим ?start=
-  const link = type === 'GROUP_CHAT' ? (result.groupLink ?? result.deepLink) : result.deepLink;
+  const link = linkToBot(type === 'GROUP_CHAT' ? (result.groupLink ?? result.deepLink) : result.deepLink, botLink);
   return (
     <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_auto]">
       <div className="flex min-w-0 flex-col gap-3">
@@ -124,21 +129,49 @@ function Result({ type, result }: { type: CodeType; result: BindingCodeDto }) {
   );
 }
 
+/** Чат разом із тим, до чого його привʼязано: той самий чат можуть перепривʼязати до іншої групи. */
+const bindingKey = (binding: ChatBindingDto) => `${binding.id}:${binding.groupId ?? binding.teacherId ?? ''}`;
+
+/** Що чат тепер отримуватиме — тими самими словами, що й у виборі типу. */
+function boundText(type: CodeType, label: string, chat: ChatBindingDto): string {
+  if (type === 'TEACHER') return `${label} отримуватиме повідомлення про заміни з кнопками для відповіді.`;
+  if (type === 'ADMIN_CHAT') return `У чат «${chat.title}» надходитимуть нові відсутності, відмови, прострочені підтвердження й публікації.`;
+  return `Чат «${chat.title}» отримуватиме свої рядки розпорядження й зображення документа.`;
+}
+
 interface BindingCodeDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
-/** Код привʼязки чату: для групи, викладача чи диспетчерів — з посиланням, QR і строком дії. */
+/**
+ * Код привʼязки чату: для групи, викладача чи диспетчерів — з посиланням, QR і строком дії.
+ * Кожне відкриття — нове вікно з чистою формою: хоч як закрили попереднє, його код (і відповідь, що запізнилась) не вертається.
+ */
 export function BindingCodeDialog({ open, onOpenChange }: BindingCodeDialogProps) {
+  const [opening, setOpening] = useState({ open, count: 0 });
+  if (opening.open !== open) setOpening({ open, count: open ? opening.count + 1 : opening.count });
+  return <CodeDialog key={opening.count} open={open} onOpenChange={onOpenChange} />;
+}
+
+function CodeDialog({ open, onOpenChange }: BindingCodeDialogProps) {
   const [type, setType] = useState<CodeType>('GROUP_CHAT');
   const [targetId, setTargetId] = useState<Uuid | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<BindingCodeDto | null>(null);
+  // чати, що вже були, коли створили код: лише новий чат означає, що код використано
+  const [known, setKnown] = useState<ReadonlySet<string> | null>(null);
+  const chats = useBindings({ enabled: open, every: result ? 4_000 : false }).data;
+  const bound =
+    result && known
+      ? chats?.find((b) => b.type === type && (b.groupId ?? b.teacherId ?? null) === (type === 'ADMIN_CHAT' ? null : targetId) && !known.has(bindingKey(b)))
+      : undefined;
   const groups = usePublicGroups();
   const teachers = usePublicTeachers();
   const name = useTeacherLabel();
   const create = useCreateBindingCode();
+  // бот — той, який справді запущено на сервері; ще невідомий — без назви, а не з чужою
+  const bot = useBotStatus({ enabled: open }).data;
 
   const groupOptions = useMemo(
     () => (groups.data ?? []).map((g) => ({ value: g.id, label: g.code, description: groupDescription(g, ', ') })),
@@ -161,6 +194,7 @@ export function BindingCodeDialog({ open, onOpenChange }: BindingCodeDialogProps
       return;
     }
     setError(null);
+    setKnown(chats ? new Set(chats.map(bindingKey)) : null);
     try {
       const code = await create.mutateAsync({
         type,
@@ -183,8 +217,8 @@ export function BindingCodeDialog({ open, onOpenChange }: BindingCodeDialogProps
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) reset();
-        onOpenChange(next);
+        // код уже створюється: закрите вікно його б загубило
+        if (!create.isPending) onOpenChange(next);
       }}
     >
       <DialogContent
@@ -197,8 +231,14 @@ export function BindingCodeDialog({ open, onOpenChange }: BindingCodeDialogProps
             field.focus();
           }
         }}
-        title={result ? 'Код готовий' : 'Новий код привʼязки'}
-        description={result ? 'Надішліть посилання або покажіть QR — код одноразовий.' : 'Що привʼязуємо до бота @scheduler_vtfk_bot?'}
+        title={bound ? 'Чат привʼязано' : result ? 'Код готовий' : 'Новий код привʼязки'}
+        description={
+          bound
+            ? 'Бот уже привітався в чаті, код більше не діє.'
+            : result
+              ? 'Надішліть посилання або покажіть QR — код одноразовий.'
+              : `Що привʼязуємо до бота${bot ? ` @${bot.username}` : ''}?`
+        }
         size="lg"
         footer={
           result ? (
@@ -223,7 +263,20 @@ export function BindingCodeDialog({ open, onOpenChange }: BindingCodeDialogProps
         }
       >
         {result ? (
-          <Result type={type} result={result} />
+          <>
+            {/* стала ділянка: про привʼязку читач екрана дізнається сам, без пошуку по вікну */}
+            <div role="status">
+              {bound ? (
+                <p className="flex items-center gap-3 text-ui text-primary">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-add-subtle text-add">
+                    <Check aria-hidden="true" className="size-5" />
+                  </span>
+                  <span className="min-w-0">{boundText(type, result.label, bound)}</span>
+                </p>
+              ) : null}
+            </div>
+            {bound ? null : <Result type={type} result={result} botLink={bot?.link} />}
+          </>
         ) : (
           <div className="flex flex-col gap-4">
             <RadioGroup<CodeType>

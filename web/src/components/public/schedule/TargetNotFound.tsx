@@ -42,7 +42,7 @@ export function TargetNotFound({ title, description, suggestions = [], searchQue
                 <Tooltip content={suggestion.type ? openScheduleHint(suggestion.type) : null} side="top" align="start">
                   <Link
                     to={suggestion.to}
-                    className="inline-flex h-11 min-w-14 items-center justify-center rounded-control px-2 text-ui font-semibold text-accent hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
+                    className="inline-flex h-11 min-w-14 items-center justify-center rounded-control px-2 text-ui font-semibold text-accent hover:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
                   >
                     <span className={suggestion.plate ? 'figures' : undefined}>{suggestion.label}</span>
                   </Link>

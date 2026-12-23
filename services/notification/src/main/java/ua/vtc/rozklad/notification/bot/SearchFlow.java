@@ -6,6 +6,8 @@ import static ua.vtc.rozklad.notification.text.Html.escape;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import ua.vtc.rozklad.notification.core.CoreDtos.SearchHit;
@@ -21,6 +23,12 @@ import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineKeyboard;
 public class SearchFlow {
 
     static final int MAX_QUERY = 50;
+    static final int MAX_HITS = 8;
+
+    private static final Locale UKRAINIAN = Locale.forLanguageTag("uk");
+    /** Latin letters and, at the same place, the Cyrillic ones they look like. */
+    private static final String LATIN = "aceiopxykmthb";
+    private static final String CYRILLIC = "асеіорхукмтнв";
 
     private final CoreQueries queries;
     private final DialogStore dialogs;
@@ -43,8 +51,20 @@ public class SearchFlow {
     }
 
     public void query(long chatId, String text) {
+        query(chatId, text, null);
+    }
+
+    /**
+     * @param otherwise called instead of a hint when the text is no search: empty, too long or nothing is found
+     *                  ({@code null}: the hint)
+     */
+    public void query(long chatId, String text, Runnable otherwise) {
         String query = text.strip();
         if (query.isEmpty() || query.length() > MAX_QUERY) {
+            if (otherwise != null) {
+                otherwise.run();
+                return;
+            }
             replies.send(chatId, "Напишіть коротко: група, прізвище або номер аудиторії.", null);
             return;
         }
@@ -56,21 +76,52 @@ public class SearchFlow {
             return;
         }
         if (hits.isEmpty()) {
+            if (otherwise != null) {
+                otherwise.run();
+                return;
+            }
             dialogs.save(chatId, Dialog.search());
             replies.send(chatId, "Нічого не знайшов за «" + escape(query) + "» 🤷\n"
                     + "Спробуйте інакше: " + code("4КІ1") + ", " + code("Кренцін") + ", " + code("204") + ".", null);
             return;
         }
         dialogs.clear(chatId);
-        if (hits.size() == 1) {
-            SearchHit hit = hits.getFirst();
-            views.showDay(chatId, null, hit.ownerType(), hit.id(), LocalDate.now(clock), true);
+        Optional<SearchHit> found = hits.size() == 1 ? Optional.of(hits.getFirst()) : namedGroup(hits, query);
+        if (found.isPresent()) {
+            views.showDay(chatId, null, found.get().ownerType(), found.get().id(), LocalDate.now(clock), true);
             return;
         }
-        List<InlineButton> buttons = hits.stream()
+        List<InlineButton> buttons = hits.stream().limit(MAX_HITS)
                 .map(hit -> InlineButton.callback(buttonText(hit), CallbackData.pick(hit.ownerType(), hit.id())))
                 .toList();
-        replies.send(chatId, "Знайшов кілька варіантів — оберіть:", InlineKeyboard.grid(buttons, 1));
+        replies.send(chatId, hits.size() > MAX_HITS
+                ? "Збігів багато, ось перші " + MAX_HITS + ". Немає потрібного — напишіть точніше, наприклад "
+                + code("4КІ1") + "."
+                : "Знайшов кілька варіантів — оберіть:", InlineKeyboard.grid(buttons, 1));
+    }
+
+    /**
+     * The group whose whole code was typed («3КІ2», «3 кі 2», «3ki2»): core also offers its neighbours (1КІ2, 3КІ1…),
+     * for a misprint, but a full code needs no choice.
+     */
+    private static Optional<SearchHit> namedGroup(List<SearchHit> hits, String query) {
+        String wanted = groupKey(query);
+        List<SearchHit> named = hits.stream()
+                .filter(hit -> hit.ownerType() == OwnerType.GROUP && groupKey(hit.label()).equals(wanted))
+                .toList();
+        return named.size() == 1 ? Optional.of(named.getFirst()) : Optional.empty();
+    }
+
+    /** Lower case, letters and digits only, Latin look-alikes as Cyrillic letters (as core compares codes). */
+    private static String groupKey(String text) {
+        StringBuilder key = new StringBuilder();
+        for (char ch : text.toLowerCase(UKRAINIAN).toCharArray()) {
+            if (Character.isLetterOrDigit(ch)) {
+                int lookalike = LATIN.indexOf(ch);
+                key.append(lookalike < 0 ? ch : CYRILLIC.charAt(lookalike));
+            }
+        }
+        return key.toString();
     }
 
     /** A result button: today's card in place of the list. */

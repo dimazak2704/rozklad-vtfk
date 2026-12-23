@@ -1,5 +1,6 @@
 package ua.vtc.rozklad.importer.apply;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import tools.jackson.databind.JsonNode;
@@ -52,6 +53,14 @@ public final class CatalogKeys {
     /** Whether the entity is new (not in the catalog) and must be sent in the catalog request. */
     public boolean isNew(EntityType type, String raw) {
         return resolution(type, raw).map(Resolution::createsNew).orElse(true);
+    }
+
+    /** Subgroup numbers the catalog stores for the existing group {@code raw}; empty when it has none. */
+    public List<Integer> subgroupsOf(String raw) {
+        return resolution(EntityType.GROUP, raw).filter(Resolution::existing)
+                .flatMap(resolution -> catalog.group(resolution.matched().id()))
+                .map(CatalogSnapshot.GroupItem::subgroups)
+                .orElse(List.of());
     }
 
     /** A text field of the admin's {@code createNew} object, if given. */

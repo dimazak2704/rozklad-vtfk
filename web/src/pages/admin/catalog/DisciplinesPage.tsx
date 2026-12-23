@@ -18,6 +18,7 @@ import {
   PageHeader,
   Panel,
   RowActions,
+  RowOpen,
   Switch,
   Tooltip,
   notify,
@@ -84,7 +85,8 @@ export default function DisciplinesPage() {
                   className="size-2.5 shrink-0 rounded-full bg-[var(--line-dot)]"
                 />
               </Tooltip>
-              <span className="text-cell font-[650]">{d.shortName}</span>
+              {/* скорочення — основна дія рядка: Tab доходить до нього, Enter відкриває картку (клік по рядку — теж) */}
+              <RowOpen className="text-cell font-[650]">{d.shortName}</RowOpen>
               {d.active ? null : <span className="text-caption font-normal text-muted">неактивна</span>}
             </span>
           );
@@ -193,7 +195,7 @@ export default function DisciplinesPage() {
             ]}
           />
         )}
-        pagination={data ? { page: data.page, size: data.size, total: data.total, onPageChange: table.setPage, noun: 'дисциплін' } : undefined}
+        pagination={data && data.total > 0 ? { page: data.page, size: data.size, total: data.total, onPageChange: table.setPage, noun: 'дисциплін' } : undefined}
         empty={
           table.filtered ? (
             <EmptyState

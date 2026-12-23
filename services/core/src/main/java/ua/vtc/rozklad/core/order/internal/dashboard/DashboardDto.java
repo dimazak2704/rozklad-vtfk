@@ -10,7 +10,8 @@ import ua.vtc.rozklad.contracts.Parity;
 /**
  * {@code GET /api/admin/dashboard?date}. {@code aiSpendToday} is always {@code null}: AI usage is
  * accounted by the importer service (see {@code GET /api/import/ai/usage}). {@code undecidedLessons} is the
- * part of {@code uncoveredLessons} without any decision, so it never overlaps {@code pending} or {@code declined}.
+ * part of {@code uncoveredLessons} that is neither pending nor declined: no decision, or a ready one that keeps the
+ * absent teacher (its row is printed in the order, so it is counted in {@code confirmed} too).
  */
 public record DashboardDto(
         LocalDate date,

@@ -317,6 +317,40 @@ class InternalAccountsApiIT {
         assertThat(core.get(path(teacher.id()), "Authorization", bearer).statusCode()).isEqualTo(404);
     }
 
+    /**
+     * Access was granted to a wrong address and its owner signed in with Google: after the unbind the stranger's
+     * session must not renew tokens of the account. A repeated unbind removes nothing and signs nobody out.
+     */
+    @Test
+    void unbindingGoogleEndsTheSignInsOfTheAccount() {
+        TestAccounts.Created teacher = accounts.teacher();
+        jdbc.sql("""
+                INSERT INTO federated_identity (id, account_id, provider, subject, email_at_link, linked_at)
+                VALUES (?, ?, 'google', ?, ?, now())
+                """).params(UUID.randomUUID(), teacher.id(), "google-" + teacher.id(), teacher.email()).update();
+        Browser stranger = browsers.open();
+        OidcClient.signIn(stranger, teacher.username(), TestAccounts.PASSWORD);
+        String unbind = path(teacher.id()) + "/federated/google";
+
+        assertThat(core.json("DELETE", unbind, null, "Authorization", bearer).statusCode()).isEqualTo(204);
+
+        assertThat(count("SELECT count(*) FROM spring_session WHERE principal_name = ?", teacher.id().toString()))
+                .isZero();
+        assertThat(count("SELECT count(*) FROM oauth2_authorization WHERE principal_name = ?",
+                teacher.id().toString())).isZero();
+        assertThat(silentRenew(stranger)).contains("error=login_required");
+
+        Browser own = browsers.open();
+        OidcClient.signIn(own, teacher.username(), TestAccounts.PASSWORD);
+        assertThat(core.json("DELETE", unbind, null, "Authorization", bearer).statusCode()).isEqualTo(204);
+        assertThat(silentRenew(own)).contains("code=");
+    }
+
+    private static String silentRenew(Browser browser) {
+        return Browser.location(browser.get(OidcClient.authorizeUrl(OidcClient.verifier(), "r", "prompt=none"),
+                "Accept", "text/html"));
+    }
+
     private HttpResponse<String> put(String path, String body, String actor) {
         return actor == null ? core.json("PUT", path, body, "Authorization", bearer)
                 : core.json("PUT", path, body, "Authorization", bearer, "X-Actor", actor);

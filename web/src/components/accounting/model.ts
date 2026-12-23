@@ -101,6 +101,8 @@ export function suggestionAction(suggestion: { kind: 'DISCIPLINE_FINISHED' | 'AD
 
 const DISCIPLINE_FORMS = ['дисципліна', 'дисципліни', 'дисциплін'] as const;
 
+const NEED_FORMS = ['потребує', 'потребують', 'потребують'] as const;
+const OVERRUN_FORMS = ['перевищить', 'перевищать', 'перевищать'] as const;
 const HAS_SURPLUS_FORMS = ['має', 'мають', 'мають'] as const;
 
 /**
@@ -113,9 +115,9 @@ export function accountingSummary(rows: ReadonlyArray<StatusRow>, attention: num
   if (attention === 0) return 'Усі дисципліни йдуть за планом.';
   const over = rows.filter((row) => row.status === 'WILL_OVERRUN').length;
   const surplus = rows.filter((row) => surplusHours(row) > 0).length;
-  const head = `${attention}\u00a0${plural(attention, DISCIPLINE_FORMS)} ${attention === 1 ? 'потребує' : 'потребують'} уваги`;
+  const head = `${attention}\u00a0${plural(attention, DISCIPLINE_FORMS)} ${plural(attention, NEED_FORMS)} уваги`;
   const parts: string[] = [];
-  if (over > 0) parts.push(`${over} ${over === 1 ? 'перевищить' : 'перевищать'} план`);
+  if (over > 0) parts.push(`${over} ${plural(over, OVERRUN_FORMS)} план`);
   if (surplus > 0) parts.push(`${surplus} ${plural(surplus, HAS_SURPLUS_FORMS)} зайві пари`);
   if (parts.length === 0) return `${head}.`;
   return `${head}, з них ${parts.join(', ')}.`;
@@ -130,6 +132,19 @@ export function matchesFilter(row: AccountingRow, filter: StatusFilter): boolean
   if (filter === 'all') return true;
   if (filter === 'attention') return needsAttention(row);
   return row.status === filter;
+}
+
+/**
+ * План є, а в розкладі групи цієї дисципліни немає зовсім: жодної пари, ні проведеної, ні майбутньої. Тут потрібна одна
+ * правка розкладу, а не десятки окремих додаткових пар.
+ */
+export function missingFromTimetable(row: Pick<AccountingRow, 'plan' | 'forecast'>): boolean {
+  return row.plan > 0 && row.forecast === 0;
+}
+
+/** Редактор розкладу з пошуком групи (параметр `q`, useEditorUrlState). */
+export function timetableLink(row: Pick<AccountingRow, 'group'>): string {
+  return `/admin/timetable?${new URLSearchParams({ q: row.group.code }).toString()}`;
 }
 
 /**

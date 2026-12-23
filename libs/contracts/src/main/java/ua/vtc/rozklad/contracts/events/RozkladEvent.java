@@ -9,7 +9,8 @@ import java.util.UUID;
 public sealed interface RozkladEvent
         permits TimetableVersionPublished, ScheduleChanged, GenerationRequested, GenerationCancelRequested,
         GenerationProgress, GenerationCompleted, SubstitutionConfirmationRequested, SubstitutionStatusChanged,
-        SubstitutionTeacherReplied, SubstitutionDetailsChanged, AbsenceReported, AbsenceCancelled, OrderPublished {
+        SubstitutionTeacherReplied, SubstitutionDetailsChanged, AbsenceReported, AbsenceCancelled, OrderPublished,
+        TeacherAccessRevoked {
 
     UUID eventId();
 

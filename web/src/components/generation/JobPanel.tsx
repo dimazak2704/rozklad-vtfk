@@ -5,7 +5,8 @@ import type { GenerationJobDto, Uuid } from '@/api/types';
 import { Button, buttonClass, Panel, StatusDot } from '@/components/ui';
 import { formatInstant } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
-import { Disclosure } from './Disclosure';
+import { Disclosure } from '@/components/ui/Disclosure';
+import { stoppedManually } from './completion';
 import {
   AUTO_STOP_SENTENCE,
   comparisonRows,
@@ -19,8 +20,9 @@ import {
   shownElapsedSeconds,
   outcomeDraftSentence,
   outcomeSentence,
+  resultDeleted,
+  scorePoints,
   stopReasonSentence,
-  stoppedManually,
   type BaseVersionInfo,
 } from './model';
 import { changedPriorities } from './priorities';
@@ -78,7 +80,7 @@ export function JobPanel({ job, publishedId, base, cancelling, onCancel, onUsePa
   const scoped = Boolean(job.scope && (job.scope.groupIds.length > 0 || job.scope.courses.length > 0));
   const charts =
     job.progress.length > 0 ? (
-      <ScoreCharts progress={job.progress} limitSeconds={limit} live={active} endSeconds={elapsed} />
+      <ScoreCharts points={scorePoints(job, elapsed)} limitSeconds={limit} live={active} />
     ) : null;
 
   return (
@@ -127,7 +129,8 @@ export function JobPanel({ job, publishedId, base, cancelling, onCancel, onUsePa
           {reason ? <p className="text-ui text-secondary">{reason}</p> : null}
           {withConflicts ? (
             <p className="text-ui text-change">
-              Розвʼязувач не прибрав усі жорсткі конфлікти. Чернетку збережено — перегляньте конфлікти в редакторі перед публікацією.
+              Розвʼязувач не прибрав усі жорсткі конфлікти.
+              {resultDeleted(job) ? null : ' Чернетку збережено — перегляньте конфлікти в редакторі перед публікацією.'}
             </p>
           ) : null}
           {outcome ? <p className="text-ui text-secondary">{outcome}</p> : null}
@@ -177,6 +180,10 @@ export function JobPanel({ job, publishedId, base, cancelling, onCancel, onUsePa
               </Link>
             ) : null}
           </div>
+        ) : null}
+
+        {resultDeleted(job) ? (
+          <p className="text-ui text-primary">Чернетку цього запуску видалено. Щоб отримати нову, запустіть генерацію ще раз.</p>
         ) : null}
 
         {job.status === 'SOLVED' && (rows.length > 0 || job.analysis) ? (

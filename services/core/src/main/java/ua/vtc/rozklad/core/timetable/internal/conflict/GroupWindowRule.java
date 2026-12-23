@@ -70,6 +70,6 @@ final class GroupWindowRule implements ConflictRule {
         String message = "Вікно у групи %s між %d і %d парою (%s%s)".formatted(owner, gap.first() - 1,
                 gap.last() + 1, ConflictText.day(day), ConflictText.weeks(day, weeks));
         sink.add(ConflictText.conflict(ConflictKind.WINDOW, Severity.SOFT, message, ConflictText.ids(around), day,
-                gap.first()));
+                gap.first(), ConflictText.groupOwner(key.ownerId(), facts)));
     }
 }

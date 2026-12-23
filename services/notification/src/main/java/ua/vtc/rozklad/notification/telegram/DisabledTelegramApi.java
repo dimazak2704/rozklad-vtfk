@@ -27,6 +27,11 @@ public class DisabledTelegramApi implements TelegramApi {
     }
 
     @Override
+    public void removeButtons(long chatId, long messageId) {
+        throw TelegramApiFailure.botDisabled();
+    }
+
+    @Override
     public void answerCallback(String callbackQueryId, String text, boolean alert) {
         throw TelegramApiFailure.botDisabled();
     }
@@ -38,6 +43,11 @@ public class DisabledTelegramApi implements TelegramApi {
 
     @Override
     public void setCommands(CommandScope scope, List<BotCommandSpec> commands) {
+        throw TelegramApiFailure.botDisabled();
+    }
+
+    @Override
+    public void setChatCommands(long chatId, List<BotCommandSpec> commands) {
         throw TelegramApiFailure.botDisabled();
     }
 

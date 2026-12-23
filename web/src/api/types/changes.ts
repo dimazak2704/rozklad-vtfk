@@ -19,6 +19,11 @@ export interface AbsenceDto {
   createdAt: IsoInstant;
   /** Для оптимістичного блокування: PUT надсилає її назад (застаріла → 409 `stale-data`). */
   version: number;
+  /**
+   * Адитивно (core): рішення щодо цієї відсутності вже в опублікованому розпорядженні (переїзд в іншу аудиторію не
+   * рахується). Скасування відсутності його не повертає, лише виправлення. Старіший core поля не має.
+   */
+  hasPublishedChanges?: boolean;
 }
 
 /**
@@ -258,13 +263,13 @@ export interface ChangeDto {
   version: number;
   /**
    * Адитивно (core, R4): опублікована пізніше зміна, що вирішила долю пари, яку поставила ця зміна
-   * (доповнення скасувало пару замінника чи віддало її іншому); `null`, якщо такої немає.
+   * (виправлення скасувало пару замінника чи віддало її іншому); `null`, якщо такої немає.
    */
   supersededBy?: Nullable<ChangeSuccessorDto>;
   /**
    * Адитивно (core, R7): відповідь призначеного викладача в поточному раунді — `CONFIRM` («Підтверджую» або
    * «Добре»), `DECLINE` («Не можу»), `null` — ще не відповів. NOTIFY + APPLIED + DECLINE — заперечення після
-   * публікації: потрібне доповнення до розпорядження.
+   * публікації: розпорядження треба виправити.
    */
   teacherAnswer?: Nullable<ReplyDecision>;
   /**
@@ -280,6 +285,16 @@ export interface ChangeDto {
   joinLessonId?: Nullable<Uuid>;
   /** Адитивно: дисципліна, викладач і аудиторія пари іншої підгрупи, що її обʼєднано (поруч з `original`). */
   joinedOriginal?: Nullable<ChangeParties>;
+  /**
+   * Адитивно: зміна ще чинна (DRAFT, PENDING_CONFIRMATION, CONFIRMED), а викладач, якого вона призначає (для поділеної
+   * пари — хоч один із двох), відсутній принаймні на одній із її пар. Старіший core поля не має.
+   */
+  assignedTeacherAbsent?: boolean;
+  /**
+   * Адитивно (core): аудиторія пари після опублікованих пізніше змін аудиторії; `new.room` лишається аудиторією самого
+   * рішення. null — пізніше її не міняли або зміна поставила кілька занять (поділ, блок, кілька додаткових пар).
+   */
+  currentRoom?: Nullable<RoomRef>;
 }
 
 /** Зміна, що пізніше скасувала чи перепризначила пару застосованої зміни. */
@@ -304,7 +319,13 @@ export interface UpdateChangeRequest {
 }
 
 /** Види сповіщень панелі, які надсилає core (CHANGELOG-CONTRACTS, Dashboard). */
-export type DashboardAlertKind = 'NO_SEMESTER' | 'DECLINED' | 'UNCOVERED_LESSONS' | 'PENDING_OVERDUE' | 'ORDER_NOT_PUBLISHED';
+export type DashboardAlertKind =
+  | 'NO_SEMESTER'
+  | 'DECLINED'
+  | 'SUBSTITUTE_ABSENT'
+  | 'UNCOVERED_LESSONS'
+  | 'PENDING_OVERDUE'
+  | 'ORDER_NOT_PUBLISHED';
 
 export interface DashboardAlert {
   /** Стабільний код; невідомий новий код показуємо за `severity`. */
@@ -322,7 +343,10 @@ export interface DashboardDto {
   parity: Nullable<WeekParity>;
   absences: number;
   uncoveredLessons: number;
-  /** Частина `uncoveredLessons`, про яку ще ніхто нічого не вирішив: не перетинається з `pending` і `declined`. */
+  /**
+   * Частина `uncoveredLessons` без прохання й без відмови: про неї ще нічого не вирішили або готове рішення лишило
+   * на парі відсутнього викладача. Не перетинається з `pending` і `declined`.
+   */
   undecidedLessons: number;
   pending: number;
   confirmed: number;

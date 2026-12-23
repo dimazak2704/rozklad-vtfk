@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
@@ -27,6 +28,7 @@ import ua.vtc.rozklad.core.shared.sse.SseEventTypes;
 import ua.vtc.rozklad.core.substitution.Absence;
 import ua.vtc.rozklad.core.substitution.AbsenceRepository;
 import ua.vtc.rozklad.core.substitution.Change;
+import ua.vtc.rozklad.core.substitution.ChangeRepository;
 import ua.vtc.rozklad.core.substitution.internal.absence.AbsenceRequests.AbsenceData;
 import ua.vtc.rozklad.core.substitution.internal.change.ChangeCommands;
 import ua.vtc.rozklad.core.substitution.internal.support.CatalogLookup;
@@ -38,7 +40,9 @@ import ua.vtc.rozklad.core.substitution.internal.support.SubstitutionCalendar;
  * notifies dispatchers; cancelling or shrinking an absence cancels the changes made for the lessons
  * it no longer covers, and a cancelled absence publishes {@code absence.cancelled}. Overlapping absences
  * of one teacher are rejected; writes of one teacher are serialized by {@link AbsenceRepository#lockTeacher},
- * so parallel requests cannot both pass the check.
+ * so parallel requests cannot both pass the check. An edit or a cancellation reads the absence with
+ * {@link AbsenceRepository#lockById}: a decision made for it at the same moment is either seen and cancelled here, or
+ * waits and is refused.
  * <p>
  * The teacher's own reports (cabinet, bot) start today at the earliest and at most {@value #MAX_DAYS_AHEAD} days
  * ahead (the bot's calendar offers the same), and one teacher reports at most {@value #MAX_SELF_REPORTS_PER_DAY}
@@ -60,16 +64,21 @@ public class AbsenceService {
 
     private final AbsenceRepository absences;
     private final CatalogLookup catalog;
+    private final ChangeRepository changes;
     private final ChangeCommands changeCommands;
+    private final AffectedLessons affectedLessons;
     private final ApplicationEventPublisher events;
     private final SseAfterCommit sse;
     private final Clock clock;
 
-    public AbsenceService(AbsenceRepository absences, CatalogLookup catalog, ChangeCommands changeCommands,
+    public AbsenceService(AbsenceRepository absences, CatalogLookup catalog, ChangeRepository changes,
+                          ChangeCommands changeCommands, AffectedLessons affectedLessons,
                           ApplicationEventPublisher events, SseAfterCommit sse, Clock clock) {
         this.absences = absences;
         this.catalog = catalog;
+        this.changes = changes;
         this.changeCommands = changeCommands;
+        this.affectedLessons = affectedLessons;
         this.events = events;
         this.sse = sse;
         this.clock = clock;
@@ -141,9 +150,9 @@ public class AbsenceService {
         events.publishEvent(new AbsenceReported(EventEnvelope.create(clock), absence.getId(), teacher.getId(),
                 teacher.getShortName(), absence.getDateFrom(), absence.getDateTo(),
                 absence.isWholeDay() ? null : absence.getPairs(), source,
-                actorAccount(source, actorAccountId, teacher)));
+                actorAccount(source, actorAccountId, teacher), affectedLessons.count(absence)));
         absences.flush();
-        AbsenceDto dto = toDto(absence, teacher);
+        AbsenceDto dto = toDto(absence, teacher, false);
         sse.sendToAnyRole(Roles.OFFICE, SseEventTypes.ABSENCE_CREATED, AbsenceDto.Summary.of(dto));
         return dto;
     }
@@ -153,7 +162,9 @@ public class AbsenceService {
         if (version == null) {
             throw FieldValidationException.of("version", "Вкажіть версію відсутності (поле version з відповіді).");
         }
-        Absence absence = find(id);
+        // порядок замків: викладач, рядок відсутності, потім дати її змін
+        absences.lockTeacher(teacherId);
+        Absence absence = lock(id);
         if (version != absence.getVersion()) {
             throw new ObjectOptimisticLockingFailureException(Absence.class, id);
         }
@@ -168,7 +179,6 @@ public class AbsenceService {
         absence.setPairs(data.pairs());
         absence.setReasonCategory(data.reasonCategory());
         absence.setComment(data.cleanComment());
-        absences.lockTeacher(absence.getTeacherId());
         requireNoOverlap(absence);
         changeCommands.cancelForAbsence(absence.getId(), change -> !stillCovered(absence, change), actor,
                 "Пара більше не входить у відсутність");
@@ -182,12 +192,12 @@ public class AbsenceService {
 
     /** DELETE by the dispatcher whose account is {@code actorAccountId}. */
     public void cancel(UUID id, String actor, UUID actorAccountId) {
-        cancel(id, actor, AbsenceSource.ADMIN, actorAccountId);
+        cancel(lock(id), actor, AbsenceSource.ADMIN, actorAccountId);
     }
 
     /** DELETE by the teacher: only own absences that have not started yet. */
     public void cancelOwn(UUID id, UUID teacherId, String actor) {
-        Absence absence = find(id);
+        Absence absence = lock(id);
         if (!absence.getTeacherId().equals(teacherId)) {
             throw new AccessDeniedException("Це відсутність іншого викладача");
         }
@@ -195,15 +205,14 @@ public class AbsenceService {
             throw new BusinessRuleException("ABSENCE_STARTED",
                     "Скасувати можна лише майбутню відсутність. Якщо плани змінилися, повідомте диспетчера.");
         }
-        cancel(id, actor, AbsenceSource.WEB, null);
+        cancel(absence, actor, AbsenceSource.WEB, null);
     }
 
     /**
      * Only a real active → cancelled transition publishes {@code absence.cancelled}; cancelling an already
      * cancelled absence again changes nothing and stays silent.
      */
-    private void cancel(UUID id, String actor, AbsenceSource cancelledBy, UUID actorAccountId) {
-        Absence absence = find(id);
+    private void cancel(Absence absence, String actor, AbsenceSource cancelledBy, UUID actorAccountId) {
         if (!absence.isActive()) {
             return;
         }
@@ -230,13 +239,17 @@ public class AbsenceService {
 
     private AbsenceDto announceUpdate(Absence absence) {
         absences.flush();
-        AbsenceDto dto = toDto(absence, catalog.teacher(absence.getTeacherId()));
+        AbsenceDto dto = toDtos(List.of(absence)).getFirst();
         sse.sendToAnyRole(Roles.OFFICE, ABSENCE_UPDATED, AbsenceDto.Summary.of(dto));
         return dto;
     }
 
     private Absence find(UUID id) {
         return absences.findById(id).orElseThrow(() -> NotFoundException.of("Відсутність", id));
+    }
+
+    private Absence lock(UUID id) {
+        return absences.lockById(id).orElseThrow(() -> NotFoundException.of("Відсутність", id));
     }
 
     /** Counted under the teacher's lock, so parallel reports cannot all pass. */
@@ -271,13 +284,16 @@ public class AbsenceService {
 
     private List<AbsenceDto> toDtos(List<Absence> found) {
         Map<UUID, Teacher> teachers = catalog.teachers(found.stream().map(Absence::getTeacherId).toList());
-        return found.stream().map(absence -> toDto(absence, teachers.get(absence.getTeacherId()))).toList();
+        Set<UUID> published = found.isEmpty() ? Set.of()
+                : changes.findAbsenceIdsWithApplied(found.stream().map(Absence::getId).toList());
+        return found.stream().map(absence -> toDto(absence, teachers.get(absence.getTeacherId()),
+                published.contains(absence.getId()))).toList();
     }
 
-    private static AbsenceDto toDto(Absence absence, Teacher teacher) {
+    private static AbsenceDto toDto(Absence absence, Teacher teacher, boolean hasPublishedChanges) {
         return new AbsenceDto(absence.getId(), CatalogLookup.ref(teacher), absence.getDateFrom(), absence.getDateTo(),
                 absence.isWholeDay() ? null : absence.getPairs(), absence.getReasonCategory(), absence.getComment(),
                 absence.getSource(), absence.getStatus(), absence.getCreatedBy(), absence.getCreatedAt(),
-                absence.getVersion());
+                absence.getVersion(), hasPublishedChanges);
     }
 }

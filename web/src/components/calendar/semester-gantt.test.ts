@@ -158,7 +158,7 @@ describe('графік семестру: рядки й підписи', () => {
 
   it('речення про зараз: тиждень і парність, що триває, що далі', () => {
     expect(semesterNowSentence({ weeks, periods: [ns, session, online, holidays], groupsByCourse: byCourse, today: '2026-12-03' })).toBe(
-      'Зараз 14-й тиждень, знаменник. Триває: Національний спротив (4КІ2) до 11 грудня. Далі з 14 грудня: Сесія (3 курс, 4КІ1).',
+      'Зараз 14\u2011й тиждень, знаменник. Триває: Національний спротив (4КІ2) до 11 грудня. Далі з 14 грудня: Сесія (3 курс, 4КІ1).',
     );
     expect(semesterNowSentence({ weeks, periods: [], groupsByCourse: byCourse, today: '2027-02-01' })).toBe('Семестр завершився.');
     expect(semesterNowSentence({ weeks, periods: [], groupsByCourse: byCourse, today: '2026-08-20' })).toBe('Семестр почнеться 31 серпня.');

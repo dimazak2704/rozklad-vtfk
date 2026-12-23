@@ -15,7 +15,7 @@ export function MoreLink({ to, children, hint, className }: { to: string; childr
       <Link
         to={to}
         className={cn(
-          'inline-flex min-h-8 w-fit items-center gap-1 rounded-tag text-ui font-[650] text-accent pointer-coarse:min-h-11',
+          'press-text inline-flex min-h-8 w-fit items-center gap-1 rounded-tag text-ui font-[650] text-accent pointer-coarse:min-h-11',
           'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
           className,
         )}

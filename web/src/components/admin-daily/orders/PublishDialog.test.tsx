@@ -4,11 +4,14 @@
  */
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http } from 'msw';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useOrderDraft, usePublishOrder } from '@/api/admin-daily';
 import { api } from '@/api/client';
-import type { ChangeDto, OrderDto } from '@/api/types';
+import type { ChangeDto, Conflict, OrderDto } from '@/api/types';
+import { apiPath, conflict } from '@/mocks/kit';
+import { server } from '@/mocks/server';
 import { resetMockStores } from '@/mocks/store';
 import { renderWithProviders } from '@/test/render';
 import { NOTHING_LEFT_OUT, type LeftOut } from './left-out';
@@ -125,23 +128,66 @@ describe('PublishDialog: чернетка застаріла', () => {
   });
 });
 
+describe('PublishDialog: публікацію відхилено через конфлікти', () => {
+  it('названо кожен рядок, що заважає, однакові — раз; це не «застаріла чернетка»', async () => {
+    const user = userEvent.setup();
+    const at = (message: string, pair: number) => ({ kind: 'UNAVAILABLE', severity: 'HARD', message, lessonIds: [], date: DAY, pair });
+    server.use(
+      http.post(apiPath('/admin/orders/:id/publish'), () =>
+        conflict('Розпорядження не опубліковано: у розкладі є конфлікти.', [
+          at('1КІ2, 2 пара 09.11.2026 — замінник Прокопчук О.В. відсутній.', 2),
+          at('4КІ1, 3 пара 09.11.2026, Непийвода М.В. — аудиторія 12 зайнята на 3 парі: група 4КІ2.', 3),
+          at('4КІ1, 3 пара 09.11.2026, Непийвода М.В. — аудиторія 12 зайнята на 3 парі: група 4КІ2.', 3),
+        ] as Conflict[]),
+      ),
+    );
+    renderWithProviders(<Harness onPublished={vi.fn()} />);
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /Опублікувати/ }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('Розпорядження не опубліковано: у розкладі є конфлікти.');
+    expect(within(alert).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      '1КІ2, 2 пара 09.11.2026 — замінник Прокопчук О.В. відсутній.',
+      '4КІ1, 3 пара 09.11.2026, Непийвода М.В. — аудиторія 12 зайнята на 3 парі: група 4КІ2.',
+    ]);
+    expect(within(dialog).queryByRole('button', { name: 'Переглянути чернетку' })).not.toBeInTheDocument();
+  });
+
+  it('409 без переліку, але не про чернетку, показує слова сервера', async () => {
+    const user = userEvent.setup();
+    server.use(http.post(apiPath('/admin/orders/:id/publish'), () => conflict('Номер 36 уже зайнятий.')));
+    renderWithProviders(<Harness onPublished={vi.fn()} />);
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /Опублікувати/ }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('Номер 36 уже зайнятий.');
+    expect(alert).not.toHaveTextContent(STALE_DRAFT_MESSAGE);
+  });
+});
+
 describe('PublishDialog: що не потрапить у документ', () => {
-  it('пари без рішення — червоне попередження разом з очікуваннями й відмовами', async () => {
+  it('пари без викладача — червоне попередження разом з очікуваннями й відмовами', async () => {
     renderWithProviders(<Harness onPublished={vi.fn()} leftOut={{ undecided: 3, pending: 1, declined: 1 }} />);
     const dialog = await screen.findByRole('dialog');
-    const warning = within(dialog).getByText(/без рішення/).closest('p');
+    const warning = within(dialog).getByText(/без викладача/).closest('p');
     expect(warning).toHaveTextContent(
-      /^3\sпари без рішення, 1\sзаміна ще чекає підтвердження і 1 без нового кандидата після відмови — у цей документ не потраплять, лише в наступне виправлення\.$/,
+      'Ще не вирішено: 3 пари без викладача, 1 пара після відмови, 1 заміна чекає підтвердження. Вирішене пізніше піде у виправлення цього розпорядження.',
     );
     expect(warning).toHaveAttribute('data-tone', 'danger');
   });
 
-  it('лише очікування — бурштинове, без пар без рішення', async () => {
+  it('лише очікування — бурштинове, без пар без викладача', async () => {
     renderWithProviders(<Harness onPublished={vi.fn()} leftOut={{ undecided: 0, pending: 2, declined: 0 }} />);
     const dialog = await screen.findByRole('dialog');
     const warning = within(dialog).getByText(/чекають підтвердження/).closest('p');
     expect(warning).toHaveAttribute('data-tone', 'change');
-    expect(within(dialog).queryByText(/без рішення/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/без викладача/)).not.toBeInTheDocument();
+  });
+
+  it('усе вирішено — попередження немає', async () => {
+    renderWithProviders(<Harness onPublished={vi.fn()} />);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByText(/Ще не вирішено/)).not.toBeInTheDocument();
   });
 });
 
@@ -161,7 +207,7 @@ describe('PublishDialog: виправлення опублікованого р�
         order={correction}
         parentNumber={published.number}
         nextNumber={published.number}
-        leftOut={NOTHING_LEFT_OUT}
+        leftOut={{ undecided: 1, pending: 0, declined: 0 }}
         onPublish={() => Promise.resolve(published)}
       />,
     );
@@ -169,7 +215,63 @@ describe('PublishDialog: виправлення опублікованого р�
     const dialog = await screen.findByRole('dialog', { name: 'Опублікувати виправлення?' });
     expect(within(dialog).getByText('Номер лишається')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Опублікувати виправлення №36' })).toBeInTheDocument();
-    expect(within(dialog).getByText(/нових, змінених чи вилучених рядків отримають/)).toBeInTheDocument();
+    // без бота (курсова) групам нічого не йде, а лист — лише тим, у кого є обліковий запис
+    expect(
+      within(dialog).getByText('Лише викладачі нових, змінених чи вилучених рядків отримають лист «Виправлено розпорядження», якщо мають обліковий запис.'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText(/^Ще не вирішено/)).toHaveTextContent(
+      'Ще не вирішено: 1 пара без викладача. Вирішене пізніше піде в наступне виправлення.',
+    );
     expect(within(dialog).queryByText(/скасувати публікацію не можна/)).not.toBeInTheDocument();
+  });
+});
+
+describe('PublishDialog: у документі немає жодного рядка', () => {
+  async function open(patch: Partial<OrderDto>, leftOut: LeftOut = NOTHING_LEFT_OUT) {
+    const draft = await api.get<OrderDto>('/admin/orders/draft', { date: DAY });
+    renderWithProviders(
+      <PublishDialog
+        open
+        onOpenChange={() => undefined}
+        order={{ ...draft, items: [], roomChanges: [], notes: [], ...patch }}
+        parentNumber={35}
+        nextNumber={36}
+        leftOut={leftOut}
+        onPublish={() => Promise.resolve(draft)}
+      />,
+    );
+    return screen.findByRole('dialog');
+  }
+
+  it.each<[string, Partial<OrderDto>, LeftOut, string]>([
+    ['лише примітка', { notes: ['4КІ1 – ОНС'] }, NOTHING_LEFT_OUT, 'Змін на цю дату немає — у розпорядженні буде лише примітка.'],
+    ['кілька приміток', { notes: ['4КІ1 – ОНС', 'Практика'] }, NOTHING_LEFT_OUT, 'Змін на цю дату немає — у розпорядженні будуть лише примітки.'],
+    ['без примітки', { notes: [' '] }, NOTHING_LEFT_OUT, 'Змін на цю дату немає. У розпорядженні не буде жодного рядка.'],
+    ['зміни ще не вирішено', { notes: ['4КІ1 – ОНС'] }, { undecided: 1, pending: 0, declined: 0 }, 'Підтверджених змін на цю дату немає — у розпорядженні буде лише примітка.'],
+    ['доповнення', { kind: 'AMENDMENT', notes: ['4КІ1 – ОНС'] }, NOTHING_LEFT_OUT, 'Нових змін на цю дату немає — у доповненні буде лише примітка.'],
+  ])('%s — сказано прямо, опублікувати можна', async (_name, patch, leftOut, text) => {
+    const dialog = await open(patch, leftOut);
+    expect(within(dialog).getByText(text).closest('p')).toHaveAttribute('data-tone', 'change');
+    expect(within(dialog).queryByText(/Підтверджені заміни внесуться/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/отримають свої рядки/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/скасувати публікацію не можна/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Опублікувати №36' })).toBeEnabled();
+  });
+
+  it('виправлення без рядків: зміни прибрали, тож про «немає змін» і нові заміни не кажемо', async () => {
+    const dialog = await open({ kind: 'CORRECTION', notes: ['4КІ1 – ОНС'] });
+    expect(within(dialog).queryByText(/на цю дату немає/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/Підтверджені заміни внесуться/)).not.toBeInTheDocument();
+    // без бота (курсова) групам нічого не йде, а лист — лише тим, у кого є обліковий запис
+    expect(
+      within(dialog).getByText('Лише викладачі нових, змінених чи вилучених рядків отримають лист «Виправлено розпорядження», якщо мають обліковий запис.'),
+    ).toBeInTheDocument();
+  });
+
+  it('з рядками — без попередження', async () => {
+    renderWithProviders(<Harness onPublished={vi.fn()} />);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByText(/на цю дату немає/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/Підтверджені заміни внесуться/)).toBeInTheDocument();
   });
 });

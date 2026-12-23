@@ -21,6 +21,7 @@ import ua.vtc.rozklad.contracts.ConfirmationDecision;
 import ua.vtc.rozklad.contracts.SubstitutionRequestMode;
 import ua.vtc.rozklad.contracts.events.SubstitutionConfirmationRequested;
 import ua.vtc.rozklad.contracts.events.SubstitutionDetailsChanged;
+import ua.vtc.rozklad.contracts.events.SubstitutionStatusChanged;
 
 /**
  * A substitution the bot sent to a teacher (keyed by core's change id): a request to confirm (CONFIRM,
@@ -30,6 +31,9 @@ import ua.vtc.rozklad.contracts.events.SubstitutionDetailsChanged;
 @Entity
 @Table(name = "substitution_request")
 public class SubstitutionRequest implements Persistable<UUID> {
+
+    /** Pairs are numbered from 1. */
+    private static final int UNKNOWN_PAIR = 0;
 
     @Id
     @Column(name = "change_id", nullable = false, updatable = false)
@@ -43,6 +47,10 @@ public class SubstitutionRequest implements Persistable<UUID> {
 
     @Column(name = "pair", nullable = false)
     private int pair;
+
+    /** The last pair of a change over several pairs in a row; null = one pair. */
+    @Column(name = "pair_to")
+    private Integer pairTo;
 
     @Column(name = "starts_at")
     private LocalTime startsAt;
@@ -126,6 +134,28 @@ public class SubstitutionRequest implements Persistable<UUID> {
         return request;
     }
 
+    /**
+     * core cancelled a change this service has not heard of: its request may still be on the way (an event whose
+     * delivery failed is re-sent later). The final copy keeps that late request from asking for a cancelled change.
+     */
+    static SubstitutionRequest cancelledUnannounced(SubstitutionStatusChanged event, Instant now) {
+        SubstitutionRequest request = new SubstitutionRequest();
+        request.changeId = event.changeId();
+        request.teacherId = event.teacherId();
+        request.lessonDate = event.date();
+        request.pair = UNKNOWN_PAIR;
+        request.groupCode = event.groupCode();
+        request.status = ChangeStatus.CANCELLED;
+        request.createdAt = now;
+        request.updatedAt = now;
+        return request;
+    }
+
+    /** Only the cancellation is known ({@link #cancelledUnannounced}): there is no lesson to name in a text. */
+    boolean isUnannounced() {
+        return pair == UNKNOWN_PAIR;
+    }
+
     /** A new request for the same change (re-sent or reassigned): take the latest details. */
     void refresh(SubstitutionConfirmationRequested event, Instant now) {
         boolean sameTeacher = event.teacherId().equals(teacherId);
@@ -141,7 +171,7 @@ public class SubstitutionRequest implements Persistable<UUID> {
         boolean sameRound = sameTeacher && deadline != null && deadline.equals(event.deadline());
         this.teacherId = event.teacherId();
         this.lessonDate = event.date();
-        this.pair = event.pair();
+        takePairs(event.pair(), event.lastPair());
         this.startsAt = event.startsAt();
         this.endsAt = event.endsAt();
         this.groupCode = event.groupCode();
@@ -213,6 +243,11 @@ public class SubstitutionRequest implements Persistable<UUID> {
         return status == ChangeStatus.APPLIED || status == ChangeStatus.CANCELLED;
     }
 
+    private void takePairs(int first, int last) {
+        this.pair = first;
+        this.pairTo = last > first ? last : null;
+    }
+
     void markReminded(Instant now) {
         this.remindedAt = now;
         this.updatedAt = now;
@@ -245,7 +280,7 @@ public class SubstitutionRequest implements Persistable<UUID> {
      */
     void takeDetails(Details details, Instant now) {
         this.lessonDate = details.lessonDate();
-        this.pair = details.pair();
+        takePairs(details.pair(), details.lastPair());
         this.startsAt = details.startsAt();
         this.endsAt = details.endsAt();
         this.groupCode = details.groupCode();
@@ -267,6 +302,27 @@ public class SubstitutionRequest implements Persistable<UUID> {
         return !isNotice() && (status == ChangeStatus.CONFIRMED || status == ChangeStatus.APPLIED);
     }
 
+    /**
+     * The change was answered with the notice in force, or its request confirmed: the teacher knows of it even if no
+     * letter or message about it reached him. A refusal does not count: it ends the change for him.
+     */
+    boolean isKnownToTeacher() {
+        return isNoticeInForce() ? teacherAnswer != null : isConfirmedRequest();
+    }
+
+    /**
+     * The teacher expects to lead this lesson: a notice in force he has not refused, or a confirmed request. When such
+     * a change is taken from him he has to hear it; a pending or refused one asks nothing of him any more.
+     */
+    boolean isCountedOnByTeacher() {
+        return isNoticeInForce() ? teacherAnswer != ConfirmationDecision.DECLINE : isConfirmedRequest();
+    }
+
+    /** The teacher answered «Не можу»: he does not lead the lesson, so its cancellation is no news to him. */
+    boolean isRefusedByTeacher() {
+        return status == ChangeStatus.DECLINED || teacherAnswer == ConfirmationDecision.DECLINE;
+    }
+
     /** NOTIFY: the change is in force (confirmed or in a published order), whatever the teacher answered. */
     boolean isNoticeInForce() {
         return isNotice() && (status == ChangeStatus.CONFIRMED || status == ChangeStatus.APPLIED);
@@ -274,8 +330,8 @@ public class SubstitutionRequest implements Persistable<UUID> {
 
     /** What the teacher reads about the substitution in the message body. */
     public Details details() {
-        return new Details(lessonDate, pair, startsAt, endsAt, groupCode, subgroup, disciplineName, changeKind,
-                originalDisciplineName, originalTeacherName, reasonCode, roomName);
+        return new Details(lessonDate, pair, getLastPair(), startsAt, endsAt, groupCode, subgroup, disciplineName,
+                changeKind, originalDisciplineName, originalTeacherName, reasonCode, roomName);
     }
 
     public boolean isWithoutTelegram() {
@@ -351,6 +407,11 @@ public class SubstitutionRequest implements Persistable<UUID> {
         return pair;
     }
 
+    /** The last pair of the change; {@link #getPair()} when it is one pair. */
+    public int getLastPair() {
+        return pairTo == null ? pair : pairTo;
+    }
+
     public LocalTime getStartsAt() {
         return startsAt;
     }
@@ -383,6 +444,10 @@ public class SubstitutionRequest implements Persistable<UUID> {
         return deadline;
     }
 
+    Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
     public ChangeStatus getStatus() {
         return status;
     }
@@ -391,20 +456,21 @@ public class SubstitutionRequest implements Persistable<UUID> {
      * The details of a request or notice the teacher sees ({@link SubstitutionTexts#details}): a snapshot that
      * outlives {@link #refresh}, so a re-sent request can say what changed.
      */
-    public record Details(LocalDate lessonDate, int pair, LocalTime startsAt, LocalTime endsAt, String groupCode,
-                          int subgroup, String disciplineName, ChangeKind changeKind, String originalDisciplineName,
-                          String originalTeacherName, String reasonCode, String roomName) {
+    public record Details(LocalDate lessonDate, int pair, int lastPair, LocalTime startsAt, LocalTime endsAt,
+                          String groupCode, int subgroup, String disciplineName, ChangeKind changeKind,
+                          String originalDisciplineName, String originalTeacherName, String reasonCode,
+                          String roomName) {
 
         public static Details of(SubstitutionConfirmationRequested event) {
-            return new Details(event.date(), event.pair(), event.startsAt(), event.endsAt(), event.groupCode(),
-                    event.subgroup(), event.disciplineName(), event.kind(), event.originalDisciplineName(),
-                    event.originalTeacherName(), event.reasonCode(), event.roomName());
+            return new Details(event.date(), event.pair(), event.lastPair(), event.startsAt(), event.endsAt(),
+                    event.groupCode(), event.subgroup(), event.disciplineName(), event.kind(),
+                    event.originalDisciplineName(), event.originalTeacherName(), event.reasonCode(), event.roomName());
         }
 
         public static Details of(SubstitutionDetailsChanged event) {
-            return new Details(event.date(), event.pair(), event.startsAt(), event.endsAt(), event.groupCode(),
-                    event.subgroup(), event.disciplineName(), event.kind(), event.originalDisciplineName(),
-                    event.originalTeacherName(), event.reasonCode(), event.roomName());
+            return new Details(event.date(), event.pair(), event.lastPair(), event.startsAt(), event.endsAt(),
+                    event.groupCode(), event.subgroup(), event.disciplineName(), event.kind(),
+                    event.originalDisciplineName(), event.originalTeacherName(), event.reasonCode(), event.roomName());
         }
     }
 }

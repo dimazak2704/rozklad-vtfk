@@ -35,6 +35,7 @@ import ua.vtc.rozklad.notification.core.UpstreamUnavailableException;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineButton;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineKeyboard;
 import ua.vtc.rozklad.notification.text.UaDates;
+import ua.vtc.rozklad.notification.text.WebLinks;
 
 /**
  * Teacher reports an absence (UI.md §5): dates (today/tomorrow or an inline calendar of study
@@ -54,6 +55,10 @@ public class AbsenceFlow {
     private static final Pattern ABSENCE_HINT = Pattern.compile(
             "не\\s*буду|не\\s*зможу|не\\s*прийду|відсутн|хвор|лікарнян|відпуст|відрядж",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    static final String CANCELLED = "Скасовано, диспетчеру нічого не надіслано.";
+    static final String OLDER_MESSAGE = "Це кнопка попереднього повідомлення. Скористайтеся кнопками останнього.";
+    static final String ALREADY_SENT = "Диспетчер уже отримав це повідомлення. Скасувати відсутність можна в кабінеті "
+            + "на сайті.";
     private static final String HEADER = "🤒 " + b("Повідомлення про відсутність");
     private static final Set<String> NEEDS_START_DATE = Set.of("one", "range", "all", "pick", "p",
             "r");
@@ -61,19 +66,24 @@ public class AbsenceFlow {
     private final ChatBindings bindings;
     private final DialogStore dialogs;
     private final BotReplies replies;
+    private final TeacherMenu teacherMenu;
     private final CoreClient core;
     private final ImporterClient importer;
     private final AbsenceParseQuota parseQuota;
+    private final WebLinks links;
     private final Clock clock;
 
-    public AbsenceFlow(ChatBindings bindings, DialogStore dialogs, BotReplies replies, CoreClient core,
-                       ImporterClient importer, AbsenceParseQuota parseQuota, Clock clock) {
+    public AbsenceFlow(ChatBindings bindings, DialogStore dialogs, BotReplies replies, TeacherMenu teacherMenu,
+                       CoreClient core, ImporterClient importer, AbsenceParseQuota parseQuota, WebLinks links,
+                       Clock clock) {
         this.bindings = bindings;
         this.dialogs = dialogs;
         this.replies = replies;
+        this.teacherMenu = teacherMenu;
         this.core = core;
         this.importer = importer;
         this.parseQuota = parseQuota;
+        this.links = links;
         this.clock = clock;
     }
 
@@ -84,20 +94,34 @@ public class AbsenceFlow {
 
     public void start(long chatId) {
         if (bindings.teacherBinding(chatId).isEmpty()) {
-            replies.send(chatId, BotTexts.TEACHERS_ONLY, null);
+            teacherMenu.refuse(chatId);
             return;
         }
         AbsenceDraft draft = AbsenceDraft.start(null);
-        dialogs.save(chatId, Dialog.absence(draft));
-        Screen screen = render(draft, today());
-        replies.send(chatId, screen.text(), screen.keyboard());
+        open(chatId, draft, render(draft, today()));
+    }
+
+    /**
+     * A new wizard message; from now on only its buttons act on the draft. If Telegram did not take the message, there
+     * is no draft at all: the teacher has not seen it, and a button under an older message must not send it.
+     */
+    private void open(long chatId, AbsenceDraft draft, Screen screen) {
+        replies.send(chatId, screen.text(), screen.keyboard()).ifPresentOrElse(
+                messageId -> dialogs.save(chatId, Dialog.absence(draft, messageId)),
+                () -> dialogs.clear(chatId));
+    }
+
+    /** The next state in the wizard message, or in a new one when Telegram no longer lets us edit it. */
+    private void show(long chatId, long messageId, AbsenceDraft draft, Screen screen) {
+        long shownIn = replies.edit(chatId, messageId, screen.text(), screen.keyboard());
+        dialogs.save(chatId, Dialog.absence(draft, shownIn));
     }
 
     /** «4.11 не буду, лікарняний»: AI → echo for confirmation; anything unclear → buttons. */
     public void onText(long chatId, String text) {
         Optional<ChatBinding> teacher = bindings.teacherBinding(chatId);
         if (teacher.isEmpty()) {
-            replies.send(chatId, BotTexts.TEACHERS_ONLY, null);
+            teacherMenu.refuse(chatId);
             return;
         }
         String message = text.strip();
@@ -123,7 +147,7 @@ public class AbsenceFlow {
         Optional<String> problem = problem(parse, today);
         if (problem.isPresent()) {
             restartWithButtons(chatId, "🤔 " + escape(problem.get())
-                    + "\nУточніть, будь ласка, текст або оберіть дату кнопками:", today);
+                    + "\nНапишіть ще раз або оберіть дату кнопками:", today);
             return;
         }
         List<Integer> pairs = parse.pairs() == null || parse.pairs().isEmpty()
@@ -133,11 +157,9 @@ public class AbsenceFlow {
         Step step = parse.reasonCategory() == null ? Step.REASON : Step.CONFIRM;
         AbsenceDraft draft = new AbsenceDraft(step, parse.dateFrom(), to, pairs, parse.reasonCategory(), null,
                 message);
-        dialogs.save(chatId, Dialog.absence(draft));
-        Screen screen = step == Step.CONFIRM
+        open(chatId, draft, step == Step.CONFIRM
                 ? confirmScreen(draft, "Я зрозумів так:", "Все правильно?", "✅ Так, надіслати")
-                : render(draft, today);
-        replies.send(chatId, screen.text(), screen.keyboard());
+                : render(draft, today));
     }
 
     /** {@code ab:*} buttons; the chat and message are known (checked by the router). */
@@ -145,20 +167,33 @@ public class AbsenceFlow {
         long chatId = action.chat().id();
         long messageId = action.messageId();
         String data = action.data();
+        Optional<Dialog> dialog = dialogs.get(chatId);
+        if (dialog.filter(found -> found.mode() == Dialog.Mode.ABSENCE_SENT && found.isShownIn(messageId)).isPresent()) {
+            // друге натискання, поки кнопки ще не зникли з екрана: надіслано один раз, і це треба сказати
+            if (CallbackData.ABSENCE_SEND.equals(data)) {
+                replies.answer(action.callbackId(), "Уже надіслано ✅");
+            } else {
+                replies.alert(action.callbackId(), ALREADY_SENT);
+            }
+            return;
+        }
+        dialog = dialog.filter(found -> found.mode() == Dialog.Mode.ABSENCE);
+        if (dialog.isPresent() && !dialog.get().isShownIn(messageId)) {
+            // кнопка під старішим повідомленням: нову чернетку вона не надсилає, не змінює й не скасовує
+            replies.alert(action.callbackId(), OLDER_MESSAGE);
+            return;
+        }
         if (CallbackData.ABSENCE_CANCEL.equals(data)) {
             dialogs.clear(chatId);
-            replies.edit(chatId, messageId, "Добре, скасовано. Якщо що — я поруч 🙂", null);
+            replies.edit(chatId, messageId, CANCELLED, null);
             replies.answer(action.callbackId());
             return;
         }
-        Optional<AbsenceDraft> current = dialogs.get(chatId)
-                .filter(dialog -> dialog.mode() == Dialog.Mode.ABSENCE)
-                .map(Dialog::absence);
-        if (current.isEmpty()) {
+        if (dialog.isEmpty()) {
             replies.alert(action.callbackId(), BotTexts.STALE_BUTTON);
             return;
         }
-        AbsenceDraft draft = current.get();
+        AbsenceDraft draft = dialog.get().absence();
         if (CallbackData.ABSENCE_SEND.equals(data)) {
             submit(action, draft);
             return;
@@ -174,9 +209,7 @@ public class AbsenceFlow {
         if (next.isEmpty()) {
             return;
         }
-        dialogs.save(chatId, Dialog.absence(next.get()));
-        Screen screen = render(next.get(), today);
-        replies.edit(chatId, messageId, screen.text(), screen.keyboard());
+        show(chatId, messageId, next.get(), render(next.get(), today));
         replies.answer(action.callbackId());
     }
 
@@ -196,6 +229,10 @@ public class AbsenceFlow {
                         yield Optional.empty();
                     }
                     yield Optional.of(draft.to(date).at(Step.PAIRS));
+                }
+                if (draft.step() != Step.DATE_FROM) {
+                    // друге натискання того самого дня: день уже обрано, екран лишається той самий
+                    yield Optional.of(draft);
                 }
                 if (date.isBefore(today)) {
                     replies.alert(callbackId, "Ця дата вже минула.");
@@ -237,12 +274,16 @@ public class AbsenceFlow {
         return selected.stream().sorted().toList();
     }
 
+    /** The screen the teacher came from, with what he has already chosen there. */
     private static AbsenceDraft back(AbsenceDraft draft) {
         return switch (draft.step()) {
             case DATE_FROM -> draft.showing(null);
             case RANGE -> draft.showing(null).at(Step.DATE_FROM);
-            case DATE_TO, PAIRS -> draft.at(Step.RANGE);
-            case PAIR_PICK, REASON -> draft.at(Step.PAIRS);
+            case DATE_TO -> draft.at(Step.RANGE);
+            case PAIRS -> draft.lastDay().equals(draft.dateFrom()) ? draft.at(Step.RANGE)
+                    : draft.showing(YearMonth.from(draft.lastDay())).at(Step.DATE_TO);
+            case PAIR_PICK -> draft.at(Step.PAIRS);
+            case REASON -> draft.at(draft.pairs() == null ? Step.PAIRS : Step.PAIR_PICK);
             case CONFIRM -> draft.at(Step.REASON);
         };
     }
@@ -268,17 +309,17 @@ public class AbsenceFlow {
                     draft.pairs(), draft.reason(), draft.comment(), AbsenceSource.BOT));
         } catch (UpstreamRejectedException e) {
             String detail = e.detail() == null || e.detail().isBlank() ? "сервер відхилив дані" : e.detail();
-            replies.edit(chatId, messageId, "⚠️ " + b("Не вдалося надіслати") + ": " + escape(detail)
+            show(chatId, messageId, draft, new Screen("⚠️ " + b("Не вдалося надіслати") + ": " + escape(detail)
                     + "\nЗмініть дані й спробуйте ще раз.", InlineKeyboard.rows(List.of(
                     InlineButton.callback("✏️ Змінити", CallbackData.ABSENCE_EDIT),
-                    InlineButton.callback("✖️ Скасувати", CallbackData.ABSENCE_CANCEL))));
+                    InlineButton.callback("✖️ Скасувати", CallbackData.ABSENCE_CANCEL)))));
             replies.answer(action.callbackId());
             return;
         } catch (UpstreamUnavailableException e) {
             replies.alert(action.callbackId(), "Сервер розкладу зараз недоступний. Спробуйте ще раз за хвилину.");
             return;
         }
-        dialogs.clear(chatId);
+        dialogs.save(chatId, Dialog.absenceSent(messageId));
         replies.edit(chatId, messageId, doneText(draft), null);
         replies.answer(action.callbackId(), "Надіслано ✅");
         log.info("Absence reported from the bot for teacher {}", teacher.get().getTeacherId());
@@ -333,35 +374,51 @@ public class AbsenceFlow {
         return date.equals(today.plusDays(1)) ? "Завтра, " + day : day;
     }
 
-    /** Study days (Mon–Fri) of a month; days outside {@code [min, max]} are not clickable. */
+    /**
+     * Study days (Mon–Fri) of a month; days outside {@code [min, max]} are not clickable, weeks without a clickable
+     * day are left out. Buttons of one row are equally wide, so the month has a row of its own and the neighbouring
+     * months are named under the days: between two arrows «Листопад 2026» was cut to «Лист…026».
+     */
     static InlineKeyboard calendar(YearMonth month, LocalDate min, LocalDate max) {
-        YearMonth shown = month.isBefore(YearMonth.from(min)) ? YearMonth.from(min) : month;
+        LocalDate first = StudyDays.onOrAfter(min);
+        YearMonth shown = month.isBefore(YearMonth.from(first)) ? YearMonth.from(first) : month;
         List<List<InlineButton>> rows = new ArrayList<>();
-        boolean hasPrevious = shown.isAfter(YearMonth.from(min));
-        boolean hasNext = shown.isBefore(YearMonth.from(max));
-        rows.add(List.of(
-                hasPrevious ? InlineButton.callback("◀️", CallbackData.absenceMonth(shown.minusMonths(1))) : noop("·"),
-                noop(UaDates.capitalize(UaDates.monthYear(shown.getYear(), shown.getMonthValue()))),
-                hasNext ? InlineButton.callback("▶️", CallbackData.absenceMonth(shown.plusMonths(1))) : noop("·")));
+        rows.add(List.of(noop(UaDates.capitalize(UaDates.monthYear(shown.getYear(), shown.getMonthValue())))));
         rows.add(List.of(noop("Пн"), noop("Вт"), noop("Ср"), noop("Чт"), noop("Пт")));
         LocalDate monday = shown.atDay(1).with(DayOfWeek.MONDAY);
         while (!monday.isAfter(shown.atEndOfMonth())) {
             List<InlineButton> week = new ArrayList<>(5);
-            boolean anyInMonth = false;
+            boolean anyClickable = false;
             for (int offset = 0; offset < 5; offset++) {
                 LocalDate day = monday.plusDays(offset);
-                boolean inMonth = YearMonth.from(day).equals(shown);
-                anyInMonth |= inMonth;
-                week.add(inMonth && !day.isBefore(min) && !day.isAfter(max)
+                boolean clickable = YearMonth.from(day).equals(shown) && !day.isBefore(first) && !day.isAfter(max);
+                anyClickable |= clickable;
+                week.add(clickable
                         ? InlineButton.callback(Integer.toString(day.getDayOfMonth()), CallbackData.absenceDate(day))
                         : noop("·"));
             }
-            if (anyInMonth) {
+            if (anyClickable) {
                 rows.add(week);
             }
             monday = monday.plusWeeks(1);
         }
+        List<InlineButton> months = new ArrayList<>(2);
+        if (shown.isAfter(YearMonth.from(first))) {
+            months.add(InlineButton.callback("◀️ " + monthName(shown.minusMonths(1)),
+                    CallbackData.absenceMonth(shown.minusMonths(1))));
+        }
+        if (shown.isBefore(YearMonth.from(max))) {
+            months.add(InlineButton.callback(monthName(shown.plusMonths(1)) + " ▶️",
+                    CallbackData.absenceMonth(shown.plusMonths(1))));
+        }
+        if (!months.isEmpty()) {
+            rows.add(months);
+        }
         return InlineKeyboard.of(rows);
+    }
+
+    private static String monthName(YearMonth month) {
+        return UaDates.capitalize(UaDates.month(month.getMonthValue()));
     }
 
     private static InlineKeyboard pairPicker(List<Integer> selected) {
@@ -411,8 +468,7 @@ public class AbsenceFlow {
     }
 
     private void restartWithButtons(long chatId, String intro, LocalDate today) {
-        dialogs.save(chatId, Dialog.absence(AbsenceDraft.start(null)));
-        replies.send(chatId, intro, quickDates(today).keyboard());
+        open(chatId, AbsenceDraft.start(null), new Screen(intro, quickDates(today).keyboard()));
     }
 
     /** Why the AI result cannot be used, if it cannot. */
@@ -466,15 +522,10 @@ public class AbsenceFlow {
         };
     }
 
-    private static String doneText(AbsenceDraft draft) {
-        String wish = switch (draft.reason()) {
-            case SICK_LEAVE -> "\nОдужуйте! 💙";
-            case VACATION -> "\nГарного відпочинку! 🌿";
-            default -> "";
-        };
-        return "✅ " + b("Готово!") + " Диспетчер отримав повідомлення:\n📅 "
+    private String doneText(AbsenceDraft draft) {
+        return "✅ " + b("Готово!") + " Диспетчер отримав повідомлення й підбере заміну.\n📅 "
                 + escape(UaDates.range(draft.dateFrom(), draft.lastDay())) + " · 🕘 " + escape(pairsText(draft.pairs()))
-                + "\nМи підберемо заміну." + wish;
+                + "\n\nПлани змінилися? Скасуйте відсутність у кабінеті на сайті." + links.myAbsences();
     }
 
     private LocalDate today() {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeView, LessonView, ScheduleDto } from '@/api/types';
-import { changeLastPair, changeLessons, changePair, changeSubgroup, lessonsOn } from './change-lesson';
+import { changeLastPair, changeLessons, changePair, changePairsText, changeSubgroup, lessonsOn } from './change-lesson';
 
 const GROUP = { id: 'g-1ve', code: '1ВЕ', course: 1 };
 
@@ -47,6 +47,12 @@ describe('changePair / changeSubgroup', () => {
     expect(changeLastPair(null)).toBeNull();
   });
 
+  it('пари рядка словами: «3-4» → «3–4 пари», одна пара й незвичний текст — як надруковано', () => {
+    expect(changePairsText('3-4')).toBe('3–4\u00a0пари');
+    expect(changePairsText('2')).toBe('2 пара');
+    expect(changePairsText('2, 4')).toBe('2, 4 пара');
+  });
+
   it('«1 підгрупа» → 1, без позначки — уся група', () => {
     expect(changeSubgroup('1 підгрупа')).toBe(1);
     expect(changeSubgroup('2 підгрупа')).toBe(2);
@@ -85,12 +91,12 @@ describe('changeLessons', () => {
   it('скасування → скасоване заняття; додаткова пара, блок і зміна аудиторії — свій вид заняття', () => {
     const cancelled = lesson({ pair: 2, kind: 'CANCELLED', changeId: 'c2' });
     const additional = lesson({ pair: 5, kind: 'ADDITIONAL', changeId: 'c3' });
-    const block = lesson({ pair: 1, kind: 'BLOCK', changeId: 'c4', endsAt: '14:40' });
+    const block = lesson({ pair: 1, kind: 'BLOCK', changeId: 'c4' });
     const roomChanged = lesson({ pair: 4, kind: 'ROOM_CHANGED', changeId: 'c5' });
     const lessons = [block, cancelled, roomChanged, additional];
     expect(changeLessons(row({ pairLabel: '2', rowType: 'CANCELLATION', from: { discipline: 'ФіА', teacher: 'Грабенко О.' } }), lessons)).toEqual([cancelled]);
     expect(changeLessons(row({ pairLabel: '5', rowType: 'ADDITIONAL' }), lessons)).toEqual([additional]);
-    expect(changeLessons(row({ pairLabel: '1-4', rowType: 'BLOCK' }), lessons)).toEqual([block]);
+    expect(changeLessons(row({ pairLabel: '1', rowType: 'BLOCK' }), lessons)).toEqual([block]);
     expect(changeLessons(row({ pairLabel: '4', rowType: 'ROOM_CHANGE' }), lessons)).toEqual([roomChanged]);
   });
 
@@ -130,6 +136,21 @@ describe('changeLessons', () => {
     expect(changeLessons(row({}), [cancelledOriginal])).toEqual([cancelledOriginal]);
   });
 
+  it('виправлення повернуло пару її викладачеві й аудиторії: вона звичайна, хоч і має зміну, — рядок її знаходить', () => {
+    const returned = lesson({ kind: 'REGULAR', changeId: 'corrected' });
+    const own = { discipline: 'ФіА', teacher: 'Грабенко О.' };
+    const nothing = { discipline: null, teacher: null };
+    expect(changeLessons(row({ from: own, to: { discipline: 'ФК', teacher: 'Феліксов В.' } }), [returned])).toEqual([returned]);
+    expect(changeLessons(row({ rowType: 'CANCELLATION', from: own, to: { discipline: 'Пари не буде', teacher: null } }), [returned])).toEqual([returned]);
+    expect(changeLessons(row({ rowType: 'FINISHED', from: own, to: nothing }), [returned])).toEqual([returned]);
+    // зміна аудиторії: з назвою заняття і без неї
+    expect(changeLessons(row({ rowType: 'ROOM_CHANGE', from: own, to: nothing }), [returned])).toEqual([returned]);
+    expect(changeLessons(row({ rowType: 'ROOM_CHANGE', from: nothing, to: nothing }), [returned])).toEqual([returned]);
+    // рядок про інше заняття й пара, якої зміни не торкалися, — ні
+    expect(changeLessons(row({ from: { discipline: 'Мат', teacher: null }, to: { discipline: 'ФК', teacher: null } }), [returned])).toEqual([]);
+    expect(changeLessons(row({ rowType: 'ROOM_CHANGE', from: nothing, to: nothing }), [lesson({})])).toEqual([]);
+  });
+
   it('інша зміна на парі, з якою надруковане не збігається, — не цей рядок (розпорядження й розклад розійшлися)', () => {
     const otherDecision = lesson({
       kind: 'ROOM_CHANGED',
@@ -164,9 +185,26 @@ describe('changeLessons', () => {
     const third = lesson({ pair: 3, kind: 'ADDITIONAL', changeId: 'add', startsAt: '11:50', endsAt: '13:10' });
     const fourth = lesson({ pair: 4, kind: 'ADDITIONAL', changeId: 'add', startsAt: '13:30', endsAt: '14:50' });
     const [found] = changeLessons(row({ pairLabel: '3-4', rowType: 'ADDITIONAL' }), [third, fourth]);
-    expect(found).toMatchObject({ id: third.id, pair: 3, startsAt: '11:50', endsAt: '14:50' });
+    expect(found).toMatchObject({ id: third.id, pair: 3, pairTo: 4, startsAt: '11:50', endsAt: '14:50' });
     // одна пара — час не чіпаємо
     expect(changeLessons(row({ pairLabel: '3', rowType: 'ADDITIONAL' }), [third, fourth])).toEqual([third]);
+  });
+
+  it('блок «1-4» — усі чотири пари: і коли кожна має свій кінець, і в старішого core, де всі кінчаються разом', () => {
+    const ends = ['09:30', '10:40', '12:00', '13:10'];
+    const block = (endOf: (index: number) => string | undefined) =>
+      ends.map((_, index) => lesson({ pair: index + 1, kind: 'BLOCK', changeId: 'b', endsAt: endOf(index) ?? null }));
+    const item = row({ pairLabel: '1-4', rowType: 'BLOCK' });
+    for (const lessons of [block((index) => ends[index]), block(() => '13:10')]) {
+      expect(changeLessons(item, lessons)).toEqual([{ ...lessons[0], pairTo: 4, endsAt: '13:10' }]);
+    }
+  });
+
+  it('кілька пар без дзвінків — самі пари; скасовану доповненням пару картка не приписує', () => {
+    const pair = (n: number, patch: Partial<LessonView> = {}) => lesson({ pair: n, kind: 'ADDITIONAL', changeId: 'add', startsAt: null, endsAt: null, ...patch });
+    const item = row({ pairLabel: '3-4', rowType: 'ADDITIONAL' });
+    expect(changeLessons(item, [pair(3), pair(4)])[0]).toMatchObject({ pair: 3, pairTo: 4, endsAt: null });
+    expect(changeLessons(item, [pair(3), pair(4, { kind: 'CANCELLED', changeId: 'later' })])[0]).not.toHaveProperty('pairTo');
   });
 
   it('у розкладі пари немає чи рядок без номера пари — null', () => {

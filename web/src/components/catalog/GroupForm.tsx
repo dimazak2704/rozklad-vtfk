@@ -9,7 +9,9 @@ import { canonicalGroupCode } from '@/lib/search';
 import { applyServerErrors } from './forms';
 import { FormAlert, FormDialog } from './FormParts';
 import { SubgroupEditor } from './SubgroupEditor';
+import { useAddDraft } from './useAddDraft';
 import { useCatalogJournal } from './useCatalogJournal';
+import { useFormError } from './useFormError';
 
 const groupSchema = z.object({
   code: z
@@ -53,7 +55,6 @@ export function GroupFormDialog({ group, open, onOpenChange }: GroupFormDialogPr
   const specialties = useCatalogOptions('specialties');
   const teachers = useCatalogOptions('teachers', { active: true });
   const rooms = useCatalogOptions('rooms', { active: true });
-  const [formError, setFormError] = useState<string | null>(null);
   const [defaults] = useState<GroupValues>(() => ({
     code: group?.code ?? '',
     shift: group ? (String(group.shift) as '1' | '2') : '1',
@@ -63,7 +64,9 @@ export function GroupFormDialog({ group, open, onOpenChange }: GroupFormDialogPr
     active: group?.active ?? true,
   }));
   const form = useForm<GroupValues>({ resolver: zodResolver(groupSchema), defaultValues: defaults });
-  const { errors, isDirty } = form.formState;
+  const [formError, setFormError] = useFormError(form);
+  const { errors, isDirty, isSubmitting } = form.formState;
+  const draft = useAddDraft();
   const code = useWatch({ control: form.control, name: 'code' });
   const canonical = canonicalGroupCode(code);
   const letters = canonical ? /^\d([А-ЯІЇЄҐ]{1,3})/u.exec(canonical)?.[1] : undefined;
@@ -81,6 +84,13 @@ export function GroupFormDialog({ group, open, onOpenChange }: GroupFormDialogPr
 
   const submit = form.handleSubmit(async (values) => {
     setFormError(null);
+    const added = await draft.commit();
+    if (added === 'invalid') return;
+    // решта форми без змін: додане вже збережено, «Змін немає» було б неправдою
+    if (added === 'saved' && !isDirty) {
+      onOpenChange(false);
+      return;
+    }
     try {
       const body = toBody(values);
       const before = group ? toBody(defaults) : null;
@@ -109,8 +119,8 @@ export function GroupFormDialog({ group, open, onOpenChange }: GroupFormDialogPr
       description={group ? 'Код змінює курс і спеціальність групи — перевірте розклад після зміни.' : undefined}
       formId={formId}
       submitLabel={group ? 'Зберегти' : 'Додати групу'}
-      pending={save.isPending}
-      dirty={isDirty}
+      pending={isSubmitting}
+      dirty={isDirty || draft.hasDraft}
       size="md"
     >
       <form id={formId} noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
@@ -232,7 +242,7 @@ export function GroupFormDialog({ group, open, onOpenChange }: GroupFormDialogPr
       </form>
       {group ? (
         <div className="mt-4">
-          <SubgroupEditor groupId={group.id} groupCode={group.code} />
+          <SubgroupEditor {...draft.editorProps} groupId={group.id} groupCode={group.code} />
         </div>
       ) : null}
     </FormDialog>

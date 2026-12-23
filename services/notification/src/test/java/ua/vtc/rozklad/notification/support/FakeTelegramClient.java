@@ -19,7 +19,7 @@ import ua.vtc.rozklad.notification.telegram.TelegramApiFailure;
  */
 public class FakeTelegramClient implements TelegramApi {
 
-    public sealed interface Call permits Sent, Photo, Edit, CallbackAnswer, InlineAnswer, Other {
+    public sealed interface Call permits Sent, Photo, Edit, ButtonsRemoved, CallbackAnswer, InlineAnswer, Other {
     }
 
     public record Sent(long chatId, long messageId, String text, ReplyMarkup markup) implements Call {
@@ -51,6 +51,9 @@ public class FakeTelegramClient implements TelegramApi {
         }
     }
 
+    public record ButtonsRemoved(long chatId, long messageId) implements Call {
+    }
+
     public record CallbackAnswer(String callbackId, String text, boolean alert) implements Call {
     }
 
@@ -64,6 +67,7 @@ public class FakeTelegramClient implements TelegramApi {
     private final ConcurrentLinkedDeque<TelegramApiFailure> failures = new ConcurrentLinkedDeque<>();
     private final AtomicLong nextMessageId = new AtomicLong(100);
     private final Map<String, MemberStatus> members = new ConcurrentHashMap<>();
+    private final Map<Long, List<BotCommandSpec>> chatCommands = new ConcurrentHashMap<>();
     private final ConcurrentLinkedDeque<TelegramApiFailure> memberFailures = new ConcurrentLinkedDeque<>();
 
     /** {@code getChatMember} answers this status for the user in the chat (default: an ordinary member). */
@@ -82,6 +86,17 @@ public class FakeTelegramClient implements TelegramApi {
                 .count();
     }
 
+    /** The chat's own command menu, empty while it shows the common one. */
+    public List<BotCommandSpec> commandsOf(long chatId) {
+        return chatCommands.getOrDefault(chatId, List.of());
+    }
+
+    /** Messages of the chat whose buttons were taken off. */
+    public List<Long> withoutButtonsIn(long chatId) {
+        return calls.stream().filter(ButtonsRemoved.class::isInstance).map(ButtonsRemoved.class::cast)
+                .filter(removed -> removed.chatId() == chatId).map(ButtonsRemoved::messageId).toList();
+    }
+
     /** The next message call (send/photo/edit) throws this failure. */
     public void failNext(TelegramApiFailure failure) {
         failures.add(failure);
@@ -91,6 +106,7 @@ public class FakeTelegramClient implements TelegramApi {
         calls.clear();
         failures.clear();
         members.clear();
+        chatCommands.clear();
         memberFailures.clear();
     }
 
@@ -175,6 +191,11 @@ public class FakeTelegramClient implements TelegramApi {
     }
 
     @Override
+    public void removeButtons(long chatId, long messageId) {
+        calls.add(new ButtonsRemoved(chatId, messageId));
+    }
+
+    @Override
     public void answerCallback(String callbackQueryId, String text, boolean alert) {
         calls.add(new CallbackAnswer(callbackQueryId, text, alert));
     }
@@ -187,6 +208,16 @@ public class FakeTelegramClient implements TelegramApi {
     @Override
     public void setCommands(CommandScope scope, List<BotCommandSpec> commands) {
         calls.add(new Other("setCommands " + scope));
+    }
+
+    @Override
+    public void setChatCommands(long chatId, List<BotCommandSpec> commands) {
+        calls.add(new Other("setChatCommands " + chatId + " " + commands.size()));
+        if (commands.isEmpty()) {
+            chatCommands.remove(chatId);
+        } else {
+            chatCommands.put(chatId, commands);
+        }
     }
 
     @Override

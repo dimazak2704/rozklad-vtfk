@@ -6,12 +6,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { notify } from '@/components/ui';
 import { now as clockNow } from '@/lib/clock';
+import { changeWords } from '@/lib/change-words';
 import { formatDateRange } from '@/lib/date';
 import { api } from './client';
 import { qk } from './queryKeys';
 import type {
   AbsenceDto,
   ChangeDto,
+  ChangeKind,
   ChangeStatus,
   IsoDate,
   MeDto,
@@ -23,11 +25,12 @@ import type {
   Uuid,
 } from './types';
 
-/** GET /api/me — хто увійшов і з яким викладачем повʼязаний обліковий запис. */
-export function useMe() {
+/** GET /api/me — хто увійшов і з яким викладачем повʼязаний обліковий запис. Гостю сервер відмовляє: йому не питаємо. */
+export function useMe({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: qk.me.profile(),
     queryFn: ({ signal }) => api.get<MeDto>('/me', undefined, { signal }),
+    enabled,
     staleTime: 5 * 60_000,
   });
 }
@@ -44,11 +47,15 @@ export function useMySchedule(from: IsoDate, to: IsoDate, { enabled = true }: { 
 
 // ───────────────────────── Запити на заміну ─────────────────────────
 
-/** GET /api/me/changes — заміни, де я новий викладач (усі статуси; сторінка ділить їх сама). */
-export function useMyChanges() {
+/**
+ * GET /api/me/changes — заміни, де я новий викладач (усі статуси; сторінка ділить їх сама). Обліковому запису без
+ * викладача сервер відмовляє (403), тож сторінка питає, лише коли викладач є.
+ */
+export function useMyChanges({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: qk.me.changes(),
     queryFn: ({ signal }) => api.get<ChangeDto[]>('/me/changes', undefined, { signal }),
+    enabled,
   });
 }
 
@@ -56,6 +63,13 @@ export interface ReplyVariables {
   id: Uuid;
   decision: ReplyDecision;
   comment?: string;
+  /**
+   * Коротко, про яку пару відповідь («4КІ2, завтра 1 пара»), — лише для повідомлення про збій: на сервер не йде.
+   * Запитів буває кілька, і без цього не видно, яка саме відповідь не пройшла.
+   */
+  label?: string;
+  /** Вид зміни — теж лише для повідомлення: додаткова пара чи блок пар — не «заміна». */
+  kind?: ChangeKind;
 }
 
 const REPLY_STATUS: Record<ReplyDecision, ChangeStatus> = { CONFIRM: 'CONFIRMED', DECLINE: 'DECLINED' };
@@ -87,31 +101,37 @@ export function useReplyToChange() {
       ),
     onMutate: async ({ id, decision }) => {
       await queryClient.cancelQueries({ queryKey: key });
-      const previous = queryClient.getQueryData<ChangeDto[]>(key);
+      const before = queryClient.getQueryData<ChangeDto[]>(key)?.find((change) => change.id === id);
       queryClient.setQueryData<ChangeDto[]>(key, (list) =>
         list?.map((change) => (change.id === id ? answered(change, decision, clockNow().toISOString()) : change)),
       );
-      return { previous };
+      return { before };
     },
     onError: (error, variables, context) => {
-      if (context?.previous) queryClient.setQueryData(key, context.previous);
-      notify.error(error, variables.decision === 'CONFIRM' ? 'Не вдалося підтвердити заміну' : 'Не вдалося відмовитися від заміни');
+      // повертаємо лише цю заміну: поруч могла піти інша відповідь, і старий список цілком затер би її стан
+      const before = context?.before;
+      if (before) queryClient.setQueryData<ChangeDto[]>(key, (list) => list?.map((change) => (change.id === before.id ? before : change)));
+      const words = changeWords(variables.kind);
+      const title = variables.decision === 'CONFIRM' ? `Не вдалося підтвердити ${words.accusative}` : `Не вдалося відмовитися від ${words.genitive}`;
+      notify.error(error, variables.label ? `${title}: ${variables.label}` : title);
     },
     onSuccess: (updated) => {
       queryClient.setQueryData<ChangeDto[]>(key, (list) => list?.map((change) => (change.id === updated.id ? updated : change)));
     },
-    // розклад теж змінився (підтверджена заміна зʼявляється в моїх парах)
-    onSettled: () => queryClient.invalidateQueries({ queryKey: qk.me.all }),
+    // розклад теж змінився (підтверджена заміна зʼявляється в моїх парах). Перечитування не чекаємо: на відповідь
+    // чекає вихід (auth/pendingActions.ts), а не на оновлення сторінки
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: qk.me.all }),
   });
 }
 
 // ───────────────────────── Відсутності ─────────────────────────
 
 /** GET /api/me/absences — мої відсутності (будь-яке джерело: сайт, бот, диспетчер). */
-export function useMyAbsences() {
+export function useMyAbsences({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: qk.me.absences(),
     queryFn: ({ signal }) => api.get<AbsenceDto[]>('/me/absences', undefined, { signal }),
+    enabled,
     // core віддає й скасовані (status CANCELLED): у кабінеті показуємо лише чинні
     select: (list) => list.filter((absence) => absence.status === 'ACTIVE'),
   });
@@ -131,26 +151,18 @@ export function useCreateAbsence() {
 
 /**
  * DELETE /api/me/absences/{id} — лише власні й лише ті, що ще не почалися (422 `ABSENCE_STARTED`); core ставить CANCELLED.
- * Сповіщення про успіх — тут, а не в `mutate(…, {onSuccess})` рядка: оптимістичне оновлення прибирає рядок
- * одразу, і колбеки виклику, привʼязані до його спостерігача, уже не спрацьовують.
+ * Запит з keepalive, як відповідь на заміну: видалення, надіслане в момент закриття вкладки (useDeferredDelete), доходить
+ * до сервера.
  */
 export function useDeleteAbsence() {
   const queryClient = useQueryClient();
   const key = qk.me.absences();
   return useMutation({
-    mutationFn: (absence: Pick<AbsenceDto, 'id' | 'dateFrom' | 'dateTo'>) => api.delete(`/me/absences/${encodeURIComponent(absence.id)}`),
-    onMutate: async ({ id }) => {
-      await queryClient.cancelQueries({ queryKey: key });
-      const previous = queryClient.getQueryData<AbsenceDto[]>(key);
-      queryClient.setQueryData<AbsenceDto[]>(key, (list) => list?.filter((absence) => absence.id !== id));
-      return { previous };
-    },
-    onError: (error, _id, context) => {
-      if (context?.previous) queryClient.setQueryData(key, context.previous);
-      notify.error(error, 'Не вдалося видалити відсутність');
-    },
-    onSuccess: (_result, absence) => notify.success('Відсутність видалено', { description: formatDateRange(absence.dateFrom, absence.dateTo) }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+    mutationFn: (absence: Pick<AbsenceDto, 'id' | 'dateFrom' | 'dateTo'>) =>
+      api.delete(`/me/absences/${encodeURIComponent(absence.id)}`, { keepalive: true }),
+    onSuccess: (_result, { id }) => queryClient.setQueryData<AbsenceDto[]>(key, (list) => list?.filter((absence) => absence.id !== id)),
+    onError: (error, absence) => notify.error(error, `Не вдалося видалити відсутність ${formatDateRange(absence.dateFrom, absence.dateTo)}`),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: key }),
   });
 }
 

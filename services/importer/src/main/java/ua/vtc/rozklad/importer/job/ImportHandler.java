@@ -17,6 +17,9 @@ import ua.vtc.rozklad.importer.report.ReportRow;
  */
 public interface ImportHandler {
 
+    /** Core {@code teacher_alias.alias} and {@code discipline_alias.alias} are varchar(100). */
+    int ALIAS_LENGTH = 100;
+
     ImportKind kind();
 
     /**
@@ -70,6 +73,14 @@ public interface ImportHandler {
      */
     default Optional<String> createNeedsConfirmation(EntityCandidate entity) {
         return Optional.empty();
+    }
+
+    /**
+     * Whether a spelling may become an alias of the entry it is mapped to. A decision about any other one is stored
+     * without {@code addAlias}, so the screen does not promise what applying cannot do.
+     */
+    default boolean remembersSpelling(EntityType type, String raw) {
+        return raw.length() <= ALIAS_LENGTH;
     }
 
     /**

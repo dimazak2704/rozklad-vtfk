@@ -7,17 +7,23 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import ua.vtc.rozklad.notification.binding.BindingType;
+import ua.vtc.rozklad.notification.delivery.RetryPolicy.Decision;
 import ua.vtc.rozklad.notification.shared.IdentifiableEntity;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineKeyboard;
 
 /**
  * One queued Telegram message and, after delivery, its log entry. Status machine:
  * QUEUED → SENT | RETRYING → … → SENT | FAILED.
+ *
+ * <p>Only changed columns are written: the outcome of an attempt must not put back the chat id that
+ * {@link ChatUpgrades} has just replaced.
  */
 @Entity
+@DynamicUpdate
 @Table(name = "outbound_message")
 public class OutboundMessage extends IdentifiableEntity {
 
@@ -79,6 +85,10 @@ public class OutboundMessage extends IdentifiableEntity {
     @Column(name = "attempts", nullable = false)
     private int attempts;
 
+    /** Those of {@code attempts} after which Telegram may have the message although it did not answer. */
+    @Column(name = "unanswered_attempts", nullable = false)
+    private int unansweredAttempts;
+
     @Column(name = "next_attempt_at", nullable = false)
     private Instant nextAttemptAt;
 
@@ -124,6 +134,10 @@ public class OutboundMessage extends IdentifiableEntity {
         this.updatedAt = now;
     }
 
+    boolean isLeased(Instant now) {
+        return lockedUntil != null && lockedUntil.isAfter(now);
+    }
+
     void lease(Instant until, Instant now) {
         this.lockedUntil = until;
         this.updatedAt = now;
@@ -139,13 +153,16 @@ public class OutboundMessage extends IdentifiableEntity {
         this.updatedAt = now;
     }
 
-    void markRetry(String error, Instant nextAttempt, boolean countsAsAttempt, Instant now) {
+    void markRetry(String error, Decision.Retry retry, Instant now) {
         this.status = OutboundStatus.RETRYING;
-        if (countsAsAttempt) {
+        if (retry.countsAsAttempt()) {
             this.attempts++;
         }
+        if (retry.unanswered()) {
+            this.unansweredAttempts++;
+        }
         this.lastError = truncate(error);
-        this.nextAttemptAt = nextAttempt;
+        this.nextAttemptAt = retry.at();
         this.lockedUntil = null;
         this.updatedAt = now;
     }
@@ -244,6 +261,10 @@ public class OutboundMessage extends IdentifiableEntity {
 
     public int getAttempts() {
         return attempts;
+    }
+
+    public int getUnansweredAttempts() {
+        return unansweredAttempts;
     }
 
     public Instant getNextAttemptAt() {

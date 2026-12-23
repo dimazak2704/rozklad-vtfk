@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -35,6 +36,15 @@ public interface ChangeRepository extends JpaRepository<Change, UUID> {
     List<Change> findAllAssignedTo(UUID teacherId);
 
     List<Change> findAllByAbsenceId(UUID absenceId);
+
+    /** Those of the absences whose decisions a published order has; a new room only answers no absence (DOMAIN §7). */
+    @Query("""
+            select distinct c.absenceId from Change c
+            where c.absenceId in :absenceIds
+              and c.status = ua.vtc.rozklad.contracts.ChangeStatus.APPLIED
+              and c.kind <> ua.vtc.rozklad.contracts.ChangeKind.ROOM_CHANGE
+            """)
+    Set<UUID> findAbsenceIdsWithApplied(Collection<UUID> absenceIds);
 
     List<Change> findAllByOrderId(UUID orderId);
 

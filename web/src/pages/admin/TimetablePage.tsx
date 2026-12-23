@@ -1,22 +1,26 @@
-import { CopyPlus, Cpu, FileDiff, FilePlus, Send, TriangleAlert, Upload } from 'lucide-react';
+import { CopyPlus, Cpu, FileDiff, FilePlus, Info, Send, Trash2, TriangleAlert, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { usePublicMeta } from '@/api/meta';
-import { useTimetableVersions, useVersionConflicts } from '@/api/timetable';
-import type { TemplateLessonDto, Uuid } from '@/api/types';
-import { Button, buttonClass, EmptyState, LoadingRegion, PageErrorBanner, PageHeader, Skeleton, Tooltip, type MoreMenuItem } from '@/components/ui';
+import { useDeleteVersion, useTimetableVersions, useVersionConflicts } from '@/api/timetable';
+import type { TemplateLessonDto, TimetableVersionDto, Uuid } from '@/api/types';
+import { Button, buttonClass, ConfirmDialog, EmptyState, LoadingRegion, notify, OfflineState, PageErrorBanner, PageHeader, Skeleton, Tooltip, type MoreMenuItem } from '@/components/ui';
+import { waitsForNetwork } from '@/components/admin-daily/network';
+import { NoSemester } from '@/components/calendar/NoSemester';
 import { BoardSkeleton } from '@/components/timetable/board/BoardSkeleton';
 import { CreateVersionDialog } from '@/components/timetable/dialogs/CreateVersionDialog';
 import { PublishDialog } from '@/components/timetable/dialogs/PublishDialog';
 import { DiffView } from '@/components/timetable/DiffView';
+import { INITIAL_DIFF_STATE, type DiffViewState } from '@/components/timetable/model/diff';
 import { EMPTY_FILTERS } from '@/components/timetable/model/grid';
-import { pickVersion, publishedVersion, versionSentence } from '@/components/timetable/model/versions';
+import { pickVersion, publishedVersion, readOnlyReason, versionSentence, versionState } from '@/components/timetable/model/versions';
 import { TimetableEditor } from '@/components/timetable/TimetableEditor';
 import { useEditorUrlState } from '@/components/timetable/useEditorUrlState';
 import { ModeSwitch, VersionSelect } from '@/components/timetable/VersionBar';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { todayInKyiv } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
+import { trackFinal } from '@/lib/undo/actions';
 import { useRegisterCommands } from '@/stores/commands';
 
 const CONFLICT_FORMS = ['жорсткий конфлікт', 'жорсткі конфлікти', 'жорстких конфліктів'] as const;
@@ -32,11 +36,20 @@ export default function TimetablePage() {
   const [url, setUrl] = useEditorUrlState();
   const [createRequest, setCreateRequest] = useState<{ copyFromId: Uuid | null } | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [deleting, setDeleting] = useState<TimetableVersionDto | null>(null);
+  const deleteVersion = useDeleteVersion();
   const [focusLessonId, setFocusLessonId] = useState<Uuid | null>(null);
   const [editorKey, setEditorKey] = useState(0);
+  // порівняння живе тут, а не в DiffView: після «Показати в сітці» й «Назад» вид змін, пошук і рядок,
+  // з якого пішли, лишаються, і пару не треба шукати вдруге
+  const [diffState, setDiffState] = useState<DiffViewState>(INITIAL_DIFF_STATE);
+  const [diffReturn, setDiffReturn] = useState<{ lessonId: Uuid; nonce: number } | null>(null);
 
+  const today = meta.data?.today ?? todayInKyiv();
   const list = versions.data ?? [];
   const selected = pickVersion(list, url.versionId);
+  // посилання веде на версію, якої в семестрі немає: редактор відкриє іншу, тож про це треба сказати
+  const linkOutdated = url.versionId !== null && selected !== null && selected.id !== url.versionId && !versions.isFetching;
   const published = publishedVersion(list);
   // той самий запит, що й у редакторі (кеш спільний): від жорстких конфліктів залежить головна дія
   const conflicts = useVersionConflicts(selected?.id);
@@ -70,7 +83,9 @@ export default function TimetablePage() {
   const showInGrid = (lesson: TemplateLessonDto) => {
     setFocusLessonId(lesson.id);
     setEditorKey((key) => key + 1);
-    setUrl({ mode: 'grid', view: 'group', filters: { ...EMPTY_FILTERS, query: lesson.group.code } });
+    setDiffReturn((previous) => ({ lessonId: lesson.id, nonce: (previous?.nonce ?? 0) + 1 }));
+    // новий запис історії: «Назад» у браузері веде до порівняння, а не геть зі сторінки
+    setUrl({ mode: 'grid', view: 'group', filters: { ...EMPTY_FILTERS, query: lesson.group.code } }, { push: true });
   };
 
   const showConflicts = () => setUrl({ mode: 'grid', filters: { ...EMPTY_FILTERS, conflictsOnly: true } });
@@ -128,6 +143,17 @@ export default function TimetablePage() {
         },
         { label: 'Імпорт з Excel', icon: <Upload aria-hidden="true" className="size-4" />, to: '/admin/import', separatorBefore: true },
         { label: 'Генератор', icon: <Cpu aria-hidden="true" className="size-4" />, to: '/admin/generation' },
+        ...(selected.status === 'DRAFT'
+          ? [
+              {
+                label: 'Видалити чернетку',
+                icon: <Trash2 aria-hidden="true" className="size-4" />,
+                onSelect: () => setDeleting(selected),
+                tone: 'danger' as const,
+                separatorBefore: true,
+              },
+            ]
+          : []),
       ]
     : [];
 
@@ -144,13 +170,15 @@ export default function TimetablePage() {
       ]
     : [];
 
+  const offline = waitsForNetwork(meta) || waitsForNetwork(versions);
   const header = (
     <PageHeader
       title="Базовий розклад"
       meta={
-        phone ? undefined : selected ? (
-          versionSentence(selected)
-        ) : versions.isPending ? (
+        selected ? (
+          // на телефоні — лише стан: чернетка це чи чинний розклад, видно й без розкриття списку
+          phone ? versionState(selected, list, today, { short: true }) : versionSentence(selected, list, today)
+        ) : phone || offline ? undefined : versions.isPending && !(meta.data && !semester) ? (
           // місце під «Опублікована, діє з …», поки версії їдуть: заголовок не підстрибує
           <span aria-hidden="true" className="flex h-[1.375rem] items-center">
             <Skeleton className="h-3 w-48" />
@@ -160,7 +188,7 @@ export default function TimetablePage() {
       controls={
         selected ? (
           <>
-            <VersionSelect versions={list} selected={selected} onSelect={(versionId) => setUrl({ versionId, mode: url.mode })} />
+            <VersionSelect versions={list} selected={selected} today={today} onSelect={(versionId) => setUrl({ versionId, mode: url.mode })} />
             {/* «Порівняння» живе в «⋯»; перемикач видно лише в самому порівнянні — щоб було як повернутись до сітки */}
             {url.mode === 'diff' ? <ModeSwitch mode={url.mode} onModeChange={(mode) => setUrl({ mode })} /> : null}
           </>
@@ -181,6 +209,24 @@ export default function TimetablePage() {
           retrying={meta.isFetching || versions.isFetching}
           onRetry={() => void (meta.error ? meta.refetch() : versions.refetch())}
         />
+      </div>
+    );
+  }
+
+  if (meta.data && !semester) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        <NoSemester description="Розклад складають у межах семестру: задайте в календарі його дати й парність першого тижня і зробіть його активним." />
+      </div>
+    );
+  }
+
+  if (offline) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        <OfflineState description="Версії розкладу ще не завантажені. Вони зʼявляться самі, щойно відновиться звʼязок." />
       </div>
     );
   }
@@ -235,6 +281,7 @@ export default function TimetablePage() {
           onOpenChange={(open) => !open && setCreateRequest(null)}
           semesterId={semester.id}
           versions={list}
+          today={today}
           onCreated={(version) => setUrl({ versionId: version.id, mode: 'grid' })}
         />
       </div>
@@ -245,21 +292,36 @@ export default function TimetablePage() {
     <div className="flex flex-col gap-4">
       {header}
 
+      {linkOutdated ? (
+        <p role="status" className="flex max-w-prose items-start gap-2 text-ui text-secondary">
+          <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />
+          <span>
+            Версії з цього посилання немає в цьому семестрі: її видалили або вона з іншого семестру. Показано «{selected.name}».
+          </span>
+        </p>
+      ) : null}
+
       {url.mode === 'diff' ? (
         <DiffView
           versions={list}
           target={selected}
+          today={today}
           baseId={url.baseId}
           onBaseChange={(baseId) => setUrl({ baseId })}
           onShowInGrid={showInGrid}
+          state={diffState}
+          onStateChange={setDiffState}
+          returnTo={diffReturn}
         />
       ) : (
         <TimetableEditor
           key={`${selected.id}-${editorKey}`}
           version={selected}
+          readOnlyReason={readOnlyReason(selected, list, today)}
           baseline={published && published.id !== selected.id ? published.metrics : null}
           view={url.view}
-          onViewChange={(view) => setUrl({ view })}
+          // код групи не шукають серед викладачів: пошук очищуємо, курс, відділення й «лише з конфліктами» лишаються
+          onViewChange={(view, filters) => setUrl({ view, filters: filters ?? { ...url.filters, query: '' } })}
           filters={url.filters}
           onFiltersChange={(filters) => setUrl({ filters })}
           initialFocusLessonId={focusLessonId}
@@ -272,15 +334,35 @@ export default function TimetablePage() {
         onOpenChange={(open) => !open && setCreateRequest(null)}
         semesterId={semester.id}
         versions={list}
+        today={today}
         onCreated={(version) => setUrl({ versionId: version.id, mode: 'grid' })}
       />
       <PublishDialog
         version={publishOpen ? selected : null}
+        versions={list}
         onOpenChange={setPublishOpen}
+        // без версії в адресі сторінка перейшла б на іншу чернетку, а не показала опубліковане
+        onPublished={(version) => setUrl({ versionId: version.id })}
         semester={semester}
-        today={meta.data?.today ?? todayInKyiv()}
+        today={today}
         hardConflicts={conflicts.data?.hard}
         onShowConflicts={showConflicts}
+      />
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        title="Видалити чернетку?"
+        description="Видалену чернетку не можна відновити. Опублікований розклад не зміниться."
+        objectName={deleting?.name}
+        confirmLabel="Видалити чернетку"
+        tone="danger"
+        onConfirm={async () => {
+          if (!deleting) return;
+          await deleteVersion.mutateAsync(deleting.id);
+          setUrl({ versionId: published?.id ?? null, mode: 'grid' });
+          trackFinal(`Видалено чернетку «${deleting.name}»`, 'Видалену чернетку не відновити: створіть нову');
+          notify.success(`Чернетку «${deleting.name}» видалено`);
+        }}
       />
     </div>
   );

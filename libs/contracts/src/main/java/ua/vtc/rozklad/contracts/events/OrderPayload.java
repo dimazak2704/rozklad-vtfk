@@ -60,7 +60,14 @@ public record OrderPayload(
         affectedTeachers = EventLists.copy(affectedTeachers);
     }
 
-    /** Denormalized order row; text fields are printed as is. {@code changeId} may be {@code null}. */
+    /**
+     * Denormalized order row; text fields are printed as is. {@code changeId} may be {@code null}.
+     *
+     * <p>Additive (22.12.2026): {@code lessonTeacher} names who teaches the lesson of a ROOM_CHANGE row (in the
+     * format of {@code toTeacher}, several names through «/»). The order does not print a teacher in that section, so
+     * the field is <b>never printed</b>: receivers use it only to find the teacher the row concerns. {@code null}
+     * for other rows and older producers.
+     */
     public record Item(
             UUID id,
             String groupCode,
@@ -72,10 +79,19 @@ public record OrderPayload(
             String toDiscipline,
             String toTeacher,
             String roomText,
-            UUID changeId) {
+            UUID changeId,
+            String lessonTeacher) {
 
         public Item {
             Objects.requireNonNull(rowType, "rowType");
+        }
+
+        /** A row without {@code lessonTeacher}: the shape before it existed. */
+        public Item(UUID id, String groupCode, String pairLabel, OrderRowType rowType, String fromDiscipline,
+                    String fromTeacher, String reasonText, String toDiscipline, String toTeacher, String roomText,
+                    UUID changeId) {
+            this(id, groupCode, pairLabel, rowType, fromDiscipline, fromTeacher, reasonText, toDiscipline, toTeacher,
+                    roomText, changeId, null);
         }
     }
 

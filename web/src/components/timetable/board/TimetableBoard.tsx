@@ -43,6 +43,7 @@ import { EntityGrid, type CellFocus } from './EntityGrid';
 import { gridKeyboardCoordinates } from './keyboard';
 import { LessonChipOverlay } from './LessonChip';
 import { cardPositionFor, type CardPosition } from './position';
+import { washWhenSettled } from '../targetWash';
 
 /** Запит «показати»: клітинка сутності або лише пара (сутність і клітинку знайдемо самі). */
 export interface BoardFocus extends Omit<CellFocus, 'entityId'> {
@@ -50,6 +51,8 @@ export interface BoardFocus extends Omit<CellFocus, 'entityId'> {
   lessonId: Uuid | null;
   /** Пара, яка зараз зникне (видалення): фокус — на сусіда в слоті чи «Додати», але не на неї. */
   skipLessonId?: Uuid;
+  /** Явний перехід (з конфлікту, порівняння, Ctrl+Z): після прокрутки ціль коротко тонується. */
+  highlight?: boolean;
 }
 
 function resolveFocus(focus: BoardFocus | null, entities: readonly BoardEntity[]): (BoardFocus & CellFocus) | null {
@@ -163,7 +166,16 @@ export function TimetableBoard({
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => () => clearTimeout(landedTimer.current), []);
+  const focusFrame = useRef(0);
+  const overlayRef = useRef<HTMLDivElement>(null);
+
+  useEffect(
+    () => () => {
+      clearTimeout(landedTimer.current);
+      cancelAnimationFrame(focusFrame.current);
+    },
+    [],
+  );
 
   const rows = useMemo(() => chunk(entities, columns), [entities, columns]);
   const activeRow = useMemo(() => {
@@ -193,18 +205,27 @@ export function TimetableBoard({
     rangeExtractor,
   });
 
-  const resolvedFocus = useMemo(() => resolveFocus(focus, entities), [focus, entities]);
-
   // запит на фокус (конфлікт, порівняння): прокрутити до сутності, потім сфокусувати пару.
-  // Перезапускається лише новим запитом, а не кожною зміною рядків.
+  // Перезапускається лише новим запитом, а не кожною зміною рядків. Коли разом із запитом змінюються подання чи
+  // пошук, рядок сутності зʼявляється вже після нього (адреса оновлюється пізніше) — тоді запит
+  // чекає на рядок, але не довше секунди: пізніший пошук людини не має забирати фокус із поля.
+  const doneFocus = useRef<BoardFocus | null>(null);
+  const focusTarget = resolveFocus(focus, entities)?.entityId;
+  const focusReady = focusTarget !== undefined && entities.some((entity) => entity.id === focusTarget);
   const scrollToFocus = useEffectEvent((raw: BoardFocus) => {
     const request = resolveFocus(raw, entities);
-    if (!request) return undefined;
-    const rowIndex = rows.findIndex((row) => row.some((entity) => entity.id === request.entityId));
-    if (rowIndex < 0) return undefined;
+    if (doneFocus.current === raw) return undefined;
+    const rowIndex = rows.findIndex((row) => row.some((entity) => entity.id === request?.entityId));
+    if (!request || rowIndex < 0) {
+      const expiry = setTimeout(() => {
+        doneFocus.current = raw;
+      }, 1000);
+      return () => clearTimeout(expiry);
+    }
     virtualizer.scrollToIndex(rowIndex, { align: 'center' });
     let attempts = 0;
     let frame = 0;
+    let cancelWash: (() => void) | undefined;
     const tryFocus = () => {
       const skip = request.skipLessonId ? `:not([data-lesson-id="${request.skipLessonId}"])` : '';
       const selector = request.lessonId
@@ -212,7 +233,11 @@ export function TimetableBoard({
         : `[data-cell="${request.entityId}|${request.weekday}|${request.pair}"] [data-roving]${skip}`;
       const element = listRef.current?.querySelector<HTMLElement>(selector);
       if (element) {
+        doneFocus.current = raw;
         element.focus({ preventScroll: true });
+        // тонується лише ціль: пара, а без неї — клітинка слота; фокус уже стоїть, клавіатура не чекає
+        const target = request.lessonId ? element : element.closest<HTMLElement>('[data-cell]');
+        if (request.highlight && target) cancelWash = washWhenSettled(target);
         return;
       }
       attempts += 1;
@@ -220,10 +245,13 @@ export function TimetableBoard({
       if (attempts < 60) frame = requestAnimationFrame(tryFocus);
     };
     frame = requestAnimationFrame(tryFocus);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelWash?.();
+    };
   });
 
-  useEffect(() => (focus ? scrollToFocus(focus) : undefined), [focus]);
+  useEffect(() => (focus ? scrollToFocus(focus) : undefined), [focus, focusReady]);
 
   /** Попередня оцінка всіх цілей у сітках, що приймають пару (у браузері, без сервера). */
   const estimateTargets = useCallback(
@@ -302,6 +330,30 @@ export function TimetableBoard({
     store.setState({ active: null, activeIds: new Set(), overId: null, checks: new Map() });
   };
 
+  /**
+   * Фокус лишається на перенесеній парі. Картка ще кілька кадрів стоїть у старій клітинці, потім зникає й зʼявляється в
+   * новій (а після відмови сервера — знову в старій), і фокус падав на `<body>`. Тож близько секунди повертаємо його,
+   * щойно він загубився; якщо людина вже перейшла на інший елемент — не чіпаємо.
+   */
+  const keepFocusOnMoved = (lessonId: Uuid) => {
+    cancelAnimationFrame(focusFrame.current);
+    let origin = document.activeElement;
+    let attempts = 0;
+    const check = () => {
+      const current = document.activeElement;
+      const lost = !current || current === document.body || current === origin;
+      if (!lost && current.getAttribute('data-lesson-id') !== lessonId) return;
+      if (lost) {
+        const chip = listRef.current?.querySelector<HTMLElement>(`[data-lesson-id="${lessonId}"]`);
+        chip?.focus({ preventScroll: true });
+        if (chip) origin = null;
+      }
+      attempts += 1;
+      if (attempts < 60) focusFrame.current = requestAnimationFrame(check);
+    };
+    focusFrame.current = requestAnimationFrame(check);
+  };
+
   const onDragStart = ({ active: dragged }: DragStartEvent) => {
     const lesson = (dragged.data.current as { lesson?: TemplateLessonDto } | undefined)?.lesson;
     if (!lesson) return;
@@ -324,7 +376,7 @@ export function TimetableBoard({
       return;
     }
     const origin = isOrigin(lesson, target);
-    setCardPosition(origin ? null : cardPositionFor(target));
+    setCardPosition(origin ? null : cardPositionFor(target, overlayRef.current?.offsetHeight ?? 0));
     if (!origin) requestPreview(lesson, target);
   };
 
@@ -343,8 +395,7 @@ export function TimetableBoard({
     store.setState({ landedId: lesson.id });
     clearTimeout(landedTimer.current);
     landedTimer.current = setTimeout(() => store.setState({ landedId: null }), 1600);
-    // фокус — на пару в новій клітинці (вона перемальовується в іншому місці)
-    requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>(`[data-lesson-id="${lesson.id}"]`)?.focus({ preventScroll: true }));
+    keepFocusOnMoved(lesson.id);
   };
 
   const announcements: Announcements = {
@@ -413,7 +464,6 @@ export function TimetableBoard({
                       conflictsByLesson={conflictsByLesson}
                       selectedLessonId={selectedLessonId}
                       store={store}
-                      focus={resolvedFocus}
                       onSelect={onSelect}
                       onOpen={onOpen}
                       onAdd={onAdd}
@@ -426,7 +476,13 @@ export function TimetableBoard({
           })}
         </div>
 
-        <DragOverlay dropAnimation={null}>{active ? <LessonChipOverlay lesson={active} view={view} /> : null}</DragOverlay>
+        <DragOverlay dropAnimation={null}>
+          {active ? (
+            <div ref={overlayRef} data-testid="dragged-lesson" className="w-fit">
+              <LessonChipOverlay lesson={active} view={view} />
+            </div>
+          ) : null}
+        </DragOverlay>
         {active && overTarget && cardPosition ? (
           <DropPreviewCard target={overTarget} check={overCheck} position={cardPosition} roomChange={roomChange} />
         ) : null}

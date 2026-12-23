@@ -15,6 +15,9 @@ public interface LessonRepository extends JpaRepository<Lesson, UUID> {
     /** Lessons the changes created ({@code change_id}): a substitute's pair, an extra pair, a moved lesson. */
     List<Lesson> findAllByChangeIdIn(Collection<UUID> changeIds);
 
+    /** The lessons themselves and the lessons the changes created, in one read. */
+    List<Lesson> findAllByIdInOrChangeIdIn(Collection<UUID> ids, Collection<UUID> changeIds);
+
     List<Lesson> findAllByGroupIdAndDateBetweenOrderByDateAscPairNumberAsc(UUID groupId, LocalDate from,
                                                                             LocalDate to);
 

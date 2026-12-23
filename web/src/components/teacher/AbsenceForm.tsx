@@ -1,48 +1,93 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useQueryClient } from '@tanstack/react-query';
 import { CircleExclamationPoint, Send } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type BaseSyntheticEvent } from 'react';
-import { Controller, useForm, useWatch, type FieldErrors } from 'react-hook-form';
+import { Controller, useForm, useWatch, type FieldErrors, type Resolver } from 'react-hook-form';
 import { isApiError } from '@/api/errors';
-import { useCreateAbsence, useMySchedule } from '@/api/me';
-import type { IsoDate, Uuid } from '@/api/types';
+import { useCreateAbsence, useMyAbsences, useMySchedule } from '@/api/me';
+import { qk } from '@/api/queryKeys';
+import type { AbsenceDto, IsoDate, ScheduleDto, Uuid } from '@/api/types';
+import { sendPendingActions, UnsentActionsError } from '@/auth/pendingActions';
 import { Button, Checkbox, RadioGroup, notify } from '@/components/ui';
 import { compareIsoDates, diffDays, formatDateRange, isIsoDate, nearestStudyDay } from '@/lib/date';
 import { ABSENCE_REASON_LABEL } from '@/lib/labels';
-import type { DaySelection } from './absence-days';
+import { knownDaysOff, reportedNote, type DaySelection } from './absence-days';
 import { AbsenceDayPicker } from './AbsenceDayPicker';
 import { absenceSchema, ALL_PAIRS, REASONS, toAbsenceRequest, type AbsenceFormValues } from './absence-schema';
 import { useAssignedSchedule } from './useAssignedSchedule';
+import { useLeaveGuard } from './useLeaveGuard';
 import { choiceText, pairChoices } from './absence-choices';
+import { keepClearOfToast } from './clear-of-toast';
 import { AffectedPreview, CommentField, OtherPairs } from './AbsenceFormParts';
 
 const FIELDS: ReadonlyArray<keyof AbsenceFormValues> = ['dateFrom', 'dateTo', 'pairs', 'reasonCategory', 'comment'];
 /** Найдовший діапазон, який віддає GET /me/schedule (core і мок: «не більше 31 дня від from»). */
 const PREVIEW_MAX_DAYS = 31;
 
-/** Остання обрана причина: наступного разу вона вже обрана (зазвичай людина хворіє чи їде у відрядження знову так само). */
-const REASON_STORAGE_KEY = 'rozklad.absenceReason';
+/** Давній ключ, спільний для всіх, хто входив у цьому браузері: чия там причина — невідомо, тож лише прибираємо його. */
+const SHARED_REASON_KEY = 'rozklad.absenceReason';
 
-function storedReason(): AbsenceFormValues['reasonCategory'] | undefined {
+/**
+ * Остання обрана причина: коли сторінку відкриють знову, вона вже обрана (зазвичай людина хворіє чи їде у відрядження знову так само).
+ * У кожного викладача своя: на спільному компʼютері наступний не має отримати чужу.
+ */
+function reasonKey(teacherId: Uuid): string {
+  return `${SHARED_REASON_KEY}.${teacherId}`;
+}
+
+function forgetSharedReason(): void {
   try {
-    const value = window.localStorage.getItem(REASON_STORAGE_KEY);
+    window.localStorage.removeItem(SHARED_REASON_KEY);
+  } catch {
+    // сховище вимкнене — там нічого й немає
+  }
+}
+
+function storedReason(teacherId: Uuid): AbsenceFormValues['reasonCategory'] | undefined {
+  try {
+    const value = window.localStorage.getItem(reasonKey(teacherId));
     return REASONS.find((reason) => reason === value);
   } catch {
     return undefined;
   }
 }
 
-function rememberReason(reason: AbsenceFormValues['reasonCategory']): void {
+function rememberReason(teacherId: Uuid, reason: AbsenceFormValues['reasonCategory']): void {
   try {
-    window.localStorage.setItem(REASON_STORAGE_KEY, reason);
+    window.localStorage.setItem(reasonKey(teacherId), reason);
   } catch {
     // сховище вимкнене — просто не памʼятаємо
   }
 }
 
+const HEADING_ID = 'absence-form-heading';
+
+/**
+ * Відсутність надіслано: фокус іде з кнопки на новий рядок у «Попереду» — там видно, що саме повідомлено, а повторний
+ * Enter уже нічого не надсилає. Рядка немає (список не завантажився) — на заголовок форми.
+ */
+function focusReported(id: Uuid): void {
+  const heading = document.getElementById(HEADING_ID);
+  const form = heading?.closest('form');
+  if (!heading || !form) return;
+  const active = document.activeElement;
+  // людина вже деінде — не смикаємо. Safari не дає фокуса натиснутій кнопці: його отримує <main> довкола форми
+  if (active !== null && !active.contains(form) && !form.contains(active)) return;
+  const target = document.querySelector<HTMLElement>(`[data-absence-id="${CSS.escape(id)}"]`) ?? heading;
+  target.tabIndex = -1;
+  target.focus();
+  keepClearOfToast(target);
+}
 
 interface AbsenceFormProps {
   teacherId: Uuid;
   today: IsoDate;
+  /** Обраний на початку день (`useFirstAbsenceDay`); без нього — сьогодні чи найближчий понеділок. */
+  first?: IsoDate;
+  /** З якого дня почати наступну відсутність, коли цю надіслано; без нього — знову з `first`. */
+  nextDay?: (created: AbsenceDto) => IsoDate;
+  /** Відсутності, які щойно видалили (запит ще чекає «Скасувати»): їхні дні вже вільні. */
+  deleted?: ReadonlySet<Uuid>;
   /** Поставити фокус на форму (перехід «Повідомити про відсутність»). */
   autoFocus?: boolean;
 }
@@ -52,17 +97,33 @@ interface AbsenceFormProps {
  * Для причини «Інше» коментар — це «Що саме?»: він стоїть одразу під варіантами, окремого поля немає.
  * Поки людина обирає, форма показує, які її пари це зачепить.
  */
-export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceFormProps) {
+export function AbsenceForm({ teacherId, today, first = nearestStudyDay(today), nextDay, deleted, autoFocus = false }: AbsenceFormProps) {
   const create = useCreateAbsence();
-  const schema = useMemo(() => absenceSchema(today), [today]);
-  const first = nearestStudyDay(today);
+  const queryClient = useQueryClient();
+  // вільні дні коледжу — з уже завантаженого розкладу саме цих днів; ще не відомий чи не відповів — не заважаємо
+  const resolver = useMemo<Resolver<AbsenceFormValues>>(
+    () => (values, context, options) => {
+      const schedule = queryClient.getQueryData<ScheduleDto>(qk.me.schedule(values.dateFrom, values.dateTo));
+      return zodResolver(absenceSchema(today, knownDaysOff(schedule?.days)))(values, context, options);
+    },
+    [queryClient, today],
+  );
+  const absences = useMyAbsences();
   const container = useRef<HTMLFormElement>(null);
   const [awaitingEnd, setAwaitingEnd] = useState(false);
+  const [start, setStart] = useState(first);
   const form = useForm<AbsenceFormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: { dateFrom: first, dateTo: first, wholeDay: true, pairs: [], comment: '', reasonCategory: storedReason() },
+    resolver,
+    defaultValues: { dateFrom: first, dateTo: first, wholeDay: true, pairs: [], comment: '', reasonCategory: storedReason(teacherId) },
   });
-  const { errors, isSubmitting } = form.formState;
+  useEffect(forgetSharedReason, []);
+  const { errors, isSubmitting, isDirty } = form.formState;
+  // обрані дні, причина й коментар не зникають мовчки: іншу сторінку кабінету чи закриття вкладки спершу питаємо
+  useLeaveGuard({
+    when: isDirty && !isSubmitting,
+    title: 'Піти, не повідомивши диспетчера?',
+    description: 'Відсутність ще не надіслано. Якщо піти зараз, обрані дні, причина й коментар пропадуть.',
+  });
   const reasonError = errors.reasonCategory?.message;
   const reasonErrorId = useId();
   const reasonHelpId = useId();
@@ -121,6 +182,8 @@ export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceForm
       day.lessons.filter((lesson) => lesson.teacher?.id === teacherId && lesson.kind !== 'CANCELLED').map((lesson) => ({ day, lesson })),
     );
   }, [previewData, teacherId]);
+  const daysOff = useMemo(() => knownDaysOff(previewData?.days), [previewData]);
+  const reported = rangeValid ? reportedNote((absences.data ?? []).filter((absence) => !deleted?.has(absence.id)), dateFrom, dateTo, wholeDay) : null;
   const choices = useMemo(() => pairChoices(own), [own]);
   const oneDay = dateFrom === dateTo;
 
@@ -140,13 +203,27 @@ export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceForm
 
   const submit = form.handleSubmit(async (values) => {
     try {
+      // щойно видалена відсутність для сервера ще чинна: нову на ті самі дні він відхилив би
+      await sendPendingActions();
+    } catch (error) {
+      const reason = error instanceof UnsentActionsError ? `${error.message}. ` : '';
+      form.setError('root.server', { message: `${reason}Нову відсутність не надіслано, спробуйте ще раз.` });
+      return;
+    }
+    try {
       const created = await create.mutateAsync(toAbsenceRequest(values));
-      rememberReason(values.reasonCategory);
+      rememberReason(teacherId, values.reasonCategory);
       notify.success('Відсутність повідомлено', {
         description: `${formatDateRange(created.dateFrom, created.dateTo)}: диспетчер підбере заміни, а ви побачите їх у кабінеті.`,
       });
       setAwaitingEnd(false);
-      form.reset({ dateFrom: first, dateTo: first, wholeDay: true, pairs: [], comment: '', reasonCategory: values.reasonCategory });
+      // той самий день уже внесено: наступна відсутність починається з іншого
+      const next = nextDay?.(created) ?? first;
+      setStart(next);
+      // причину людина обирає знову: із попередньою форма була б одразу готова надіслати день, якого ніхто не обирав
+      form.reset({ dateFrom: next, dateTo: next, wholeDay: true, pairs: [], comment: '', reasonCategory: undefined });
+      // список поруч домалює новий рядок у цьому ж такті, тож фокус — одразу після нього
+      setTimeout(() => focusReported(created.id));
     } catch (error) {
       if (!isApiError(error)) {
         form.setError('root.server', { message: 'Щось пішло не так. Спробуйте ще раз.' });
@@ -173,15 +250,16 @@ export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceForm
   };
 
   return (
-    <form ref={container} noValidate onSubmit={(event) => void submit(event)} className="@container flex scroll-mt-24 flex-col gap-5" aria-labelledby="absence-form-heading">
-      <h2 id="absence-form-heading" className="text-title text-primary">
+    <form ref={container} noValidate onSubmit={(event) => void submit(event)} className="@container flex scroll-mt-24 flex-col gap-5" aria-labelledby={HEADING_ID}>
+      <h2 id={HEADING_ID} className="text-title text-primary">
         Нова відсутність
       </h2>
 
       <div className="flex flex-col gap-5 @3xl:grid @3xl:grid-cols-[auto_minmax(0,1fr)] @3xl:items-start @3xl:gap-x-10">
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-2 text-ui font-[650] text-primary">Дні</legend>
-          <AbsenceDayPicker value={days} onChange={pickDays} today={today} defaultMonth={first} />
+          {/* key: після надсилання календар відкривається на місяці нового першого дня */}
+          <AbsenceDayPicker key={start} value={days} onChange={pickDays} today={today} defaultMonth={start} daysOff={daysOff} />
           {errors.dateFrom?.message || errors.dateTo?.message ? (
             <p className="flex items-start gap-1.5 text-caption font-medium text-danger">
               <CircleExclamationPoint aria-hidden="true" className="mt-px size-3.5" />
@@ -209,6 +287,22 @@ export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceForm
                 />
               )}
             />
+            {rangeValid && (wholeDay || reported) ? (
+              <div className="rounded-popover bg-sunken px-3.5 py-3 text-caption" aria-live="polite" aria-busy={!reported && !previewData && !unchecked}>
+                {reported ? (
+                  // день зайнято: про це, а не скільки пар зачепить, — другу відсутність на нього сервер не прийме
+                  <p className="font-semibold text-primary">{reported}</p>
+                ) : previewData ? (
+                  <AffectedPreview own={own} />
+                ) : tooLong ? (
+                  <p className="text-secondary">Розклад перевіряємо лише на 31 день, тож пар тут не покажемо. Відсутність можна повідомити й так.</p>
+                ) : previewFailed ? (
+                  <p className="text-secondary">Не вдалося перевірити ваш розклад на ці дні. Відсутність можна повідомити й так.</p>
+                ) : (
+                  <p className="text-secondary">Перевіряємо ваші пари на ці дні…</p>
+                )}
+              </div>
+            ) : null}
             {!wholeDay ? (
               <Controller
                 control={form.control}
@@ -280,19 +374,6 @@ export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceForm
                 {errors.pairs.message}
               </p>
             ) : null}
-            {rangeValid && wholeDay ? (
-              <div className="rounded-popover bg-sunken px-3.5 py-3 text-caption" aria-live="polite" aria-busy={!previewData && !unchecked}>
-                {previewData ? (
-                  <AffectedPreview own={own} />
-                ) : tooLong ? (
-                  <p className="text-secondary">Розклад перевіряємо лише на 31 день, тож пар тут не покажемо. Відсутність можна повідомити й так.</p>
-                ) : previewFailed ? (
-                  <p className="text-secondary">Не вдалося перевірити ваш розклад на ці дні. Відсутність можна повідомити й так.</p>
-                ) : (
-                  <p className="text-secondary">Перевіряємо ваші пари на ці дні…</p>
-                )}
-              </div>
-            ) : null}
           </fieldset>
 
           <Controller
@@ -336,7 +417,18 @@ export function AbsenceForm({ teacherId, today, autoFocus = false }: AbsenceForm
             </p>
           ) : null}
 
-          <Button type="submit" variant="primary" loading={isSubmitting} loadingLabel="Надсилаємо" iconStart={<Send aria-hidden="true" className="size-4" />} className="self-start">
+          <Button
+            type="submit"
+            variant="primary"
+            loading={isSubmitting}
+            loadingLabel="Надсилаємо"
+            iconStart={<Send aria-hidden="true" className="size-4" />}
+            className="self-start"
+            // другий клік подвійного: перший уже надіслав форму, і вона чиста — помилка «Оберіть причину» тут зайва
+            onClick={(event) => {
+              if (event.detail > 1) event.preventDefault();
+            }}
+          >
             Повідомити диспетчера
           </Button>
         </div>

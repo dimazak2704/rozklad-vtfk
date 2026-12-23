@@ -1,7 +1,10 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http } from 'msw';
 import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiPath, problem } from '@/mocks/kit';
+import { server } from '@/mocks/server';
 import { resetMockStores } from '@/mocks/store';
 import { useFavoritesStore } from '@/stores/favorites';
 import { renderWithProviders } from '@/test/render';
@@ -33,6 +36,12 @@ describe('Сторінка групи', () => {
     expect(await screen.findByRole('heading', { level: 1, name: /4КІ1\s*—\s*розклад групи/})).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Назад: Розклад' })).toHaveAttribute('href', '/');
     expect(screen.queryByText(/\d зміна$/)).not.toBeInTheDocument();
+  });
+
+  it('одруківка в коді: схожі групи відкриваються з тим самим поданням і днем', async () => {
+    renderGroup('/g/4КІ9?view=day&date=2026-11-12');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Групи «4КІ9» немає в розкладі' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '4КІ1' })).toHaveAttribute('href', `/g/${encodeURIComponent('4КІ1')}?view=day&date=2026-11-12`);
   });
 
   it('другорядне — в одному «⋯»: обране додається звідти, а там же його можна прибрати', async () => {
@@ -94,11 +103,41 @@ describe('Сторінка групи', () => {
       expect(await screen.findByText(/^Пари закінчилися о/)).toBeInTheDocument();
     });
 
+    it('без дати в адресі після останнього дзвінка пʼятниці відкриває понеділок, як головна', async () => {
+      vi.setSystemTime(new Date('2026-11-13T16:30:00Z')); // пʼятниця, 18:30 у Києві
+      renderGroup('/g/4КІ1?view=week');
+      expect(await screen.findByRole('button', { name: /^16–20\s+листопада\. Обрати тиждень$/ })).toBeInTheDocument();
+      expect(screen.queryByText(/^Пари закінчилися о/)).not.toBeInTheDocument();
+    });
+
+    it('без дати в адресі до кінця пар лишається сьогоднішній тиждень', async () => {
+      vi.setSystemTime(new Date('2026-11-13T08:05:00Z')); // пʼятниця, 10:05 у Києві
+      renderGroup('/g/4КІ1?view=week');
+      expect(await screen.findByRole('button', { name: /^9–13\s+листопада, цей тиждень\. Обрати тиждень$/ })).toBeInTheDocument();
+    });
+
     it('в іншому тижні стану дня немає', async () => {
       vi.setSystemTime(new Date('2026-11-12T10:32:00Z'));
       renderGroup('/g/4КІ1?view=week&date=2026-11-18');
       await screen.findByRole('heading', { level: 1, name: /4КІ1/ });
       expect(screen.queryByText(/^Зараз \d/)).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('Сторінка групи: фонове оновлення не вдалося', () => {
+  it('ні збій розкладу, ні збій довідника груп не забирає розклад; про збій каже один рядок', async () => {
+    const { queryClient } = renderGroup();
+    await screen.findByRole('heading', { level: 1, name: /4КІ1/ });
+    const lesson = (await screen.findAllByText(/Сучасні технології/))[0];
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    server.use(http.get(apiPath('/*'), () => problem({ status: 503, detail: 'Збій' })));
+    await act(() => queryClient.refetchQueries());
+
+    expect(lesson).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Не вдалося/)).toHaveLength(1);
+    expect(screen.getByText('Не вдалося оновити розклад, показано попередні дані.', { exact: false })).toBeInTheDocument();
   });
 });

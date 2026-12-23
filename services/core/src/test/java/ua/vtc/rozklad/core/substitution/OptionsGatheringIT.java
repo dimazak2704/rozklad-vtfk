@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.core.substitution;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 import jakarta.persistence.EntityManager;
@@ -29,7 +30,10 @@ import ua.vtc.rozklad.core.catalog.Discipline;
 import ua.vtc.rozklad.core.catalog.Room;
 import ua.vtc.rozklad.core.catalog.StudentGroup;
 import ua.vtc.rozklad.core.catalog.Teacher;
+import ua.vtc.rozklad.core.order.internal.draft.OrderDrafts;
+import ua.vtc.rozklad.core.order.internal.publish.OrderPublication;
 import ua.vtc.rozklad.core.shared.domain.ReasonCode;
+import ua.vtc.rozklad.core.shared.error.ConflictException;
 import ua.vtc.rozklad.core.substitution.fixture.ScheduleFixture;
 import ua.vtc.rozklad.core.substitution.internal.absence.AbsenceDto;
 import ua.vtc.rozklad.core.substitution.internal.absence.AbsenceRequests;
@@ -79,6 +83,12 @@ class OptionsGatheringIT {
 
     @Autowired
     private AbsenceService absences;
+
+    @Autowired
+    private OrderDrafts drafts;
+
+    @Autowired
+    private OrderPublication publication;
 
     @Autowired
     private TransactionTemplate transaction;
@@ -303,6 +313,29 @@ class OptionsGatheringIT {
     }
 
     /**
+     * «Повернути пару»: the pair a published order took away may go back to its own teacher, so the list of a
+     * cancelled lesson has him too, with his real state.
+     */
+    @Test
+    void aCancelledLessonsOwnTeacherIsOfferedWithHisRealState() {
+        Lesson target = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+        fixture.lesson(semester, MONDAY, 4, ki21, 0, math, badun, room21);
+        assertThat(availability.of(target.getId(), "Бадунь")).as("a kept lesson is his already").isEmpty();
+
+        jdbc.update("update lesson set status = 'CANCELLED' where id = ?", target.getId());
+        assertThat(availability.of(target.getId(), "Бадунь")).singleElement().satisfies(item -> {
+            assertThat(item.status()).isEqualTo(TeacherAvailability.Status.FREE);
+            assertThat(item.detail()).isEqualTo("Цього дня має 4-ту пару");
+            assertThat(item.relation()).isEqualTo(TeacherAvailability.Relation.GROUP);
+        });
+
+        absences.report(badun.getId(), new AbsenceRequests.AbsenceData(MONDAY, MONDAY, List.of(2),
+                AbsenceReasonCategory.SICK_LEAVE, null), AbsenceSource.ADMIN, "admin");
+        assertThat(availability.of(target.getId(), "Бадунь")).singleElement()
+                .satisfies(item -> assertThat(item.status()).isEqualTo(TeacherAvailability.Status.ABSENT));
+    }
+
+    /**
      * A free teacher's {@code detail} names his other pairs that day: kept lessons and open assignments,
      * without a lesson an open decision takes away; «Сьогодні» only when the lesson is today.
      */
@@ -366,6 +399,68 @@ class OptionsGatheringIT {
         assertThat(byName.get("Ганза І.П.").detail()).isEqualTo("Цього дня має 5-ту пару");
         assertThat(byName.get("Вернигора Н.М.")).extracting(TeacherAvailability.Item::status,
                 TeacherAvailability.Item::detail).containsExactly(TeacherAvailability.Status.BUSY, "2 пара, 1КІ2");
+    }
+
+    /**
+     * A teacher shown free because an open BLOCK takes his group's lesson can really be assigned: the conflict
+     * check of the new change reads the same freed lessons. The block's own teacher and the cohort it does not
+     * cover stay busy.
+     */
+    @Test
+    void aTeacherFreedByAnOpenBlockCanBeAssigned() {
+        Lesson target = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+        Room room31 = fixture.room("31");
+        fixture.lesson(semester, MONDAY, 2, ki12, 1, informatics, hanza, room31);
+        fixture.lesson(semester, MONDAY, 2, ki12, 2, physics, nepyivoda, fixture.room("32"));
+        beforeMonday(() -> changeCommands.create(new CreateChangeRequest(ChangeKind.BLOCK, MONDAY, 1, 4, ki12.getId(),
+                1, null, chemistry.getId(), vernyhora.getId(), room21.getId(), null, ReasonCode.OTHER,
+                "Навчальні збори", null), "admin"));
+        assertThat(availability.of(target.getId(), "Ганза")).singleElement()
+                .satisfies(item -> assertThat(item.status()).isEqualTo(TeacherAvailability.Status.FREE));
+
+        assertThatThrownBy(() -> assign(target, chemistry, vernyhora)).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> assign(target, physics, nepyivoda)).as("subgroup 2 keeps its lesson")
+                .isInstanceOf(ConflictException.class);
+        assertThat(assign(target, informatics, hanza).status()).isEqualTo(ChangeStatus.PENDING_CONFIRMATION);
+    }
+
+    /**
+     * An open split promises the room of its second subgroup too: it is not suggested for another lesson of the
+     * pair, as the change that takes it would be refused.
+     */
+    @Test
+    void aRoomPromisedToTheSecondHalfOfASplitIsNotSuggested() {
+        fixture.templateLesson(fixture.publishedVersion(semester), 3, 1, ki11, chemistry, vernyhora, room21);
+        Lesson target = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+        assertThat(suggestedRoomOf(vernyhora, target)).isEqualTo("21");
+        Lesson whole = fixture.lesson(semester, MONDAY, 2, ki12, 0, informatics, ostapiuk, fixture.room("31"));
+        // 1КІ2 ділиться на підгрупи (іншого дня)
+        fixture.lesson(semester, MONDAY.plusDays(1), 1, ki12, 1, english, krysak, room12);
+        fixture.lesson(semester, MONDAY.plusDays(1), 1, ki12, 2, english, mozharovska, room21);
+
+        changeCommands.create(new CreateChangeRequest(ChangeKind.REPLACE_DISCIPLINE, MONDAY, 2, null, ki12.getId(),
+                null, whole.getId(), english.getId(), krysak.getId(), null, null, ReasonCode.MUTUAL, null, null,
+                mozharovska.getId(), room21.getId()), "admin");
+
+        assertThat(suggestedRoomOf(vernyhora, target)).isNotEqualTo("21");
+        assertThatThrownBy(() -> changeCommands.create(new CreateChangeRequest(ChangeKind.REPLACE_DISCIPLINE, MONDAY,
+                2, null, ki11.getId(), null, target.getId(), chemistry.getId(), vernyhora.getId(), room21.getId(),
+                null, ReasonCode.MUTUAL, null, null), "admin")).isInstanceOf(ConflictException.class);
+    }
+
+    private ChangeDto assign(Lesson lesson, Discipline discipline, Teacher teacher) {
+        return beforeMonday(() -> changeCommands.create(new CreateChangeRequest(ChangeKind.REPLACE_DISCIPLINE,
+                lesson.getDate(), lesson.getPairNumber(), null, lesson.getGroupId(), null, lesson.getId(),
+                discipline.getId(), teacher.getId(), null, null, ReasonCode.MUTUAL, null, null), "admin"));
+    }
+
+    /** Name of the room the option with this teacher suggests, {@code null} without one. */
+    private String suggestedRoomOf(Teacher teacher, Lesson lesson) {
+        OptionDto option = lessonOptions.of(lesson.getId()).options().stream()
+                .filter(found -> found.kind() == ChangeKind.REPLACE_DISCIPLINE
+                        && found.teacher().id().equals(teacher.getId()))
+                .findFirst().orElseThrow();
+        return option.suggestedRoom() == null ? null : option.suggestedRoom().name();
     }
 
     /**
@@ -559,6 +654,38 @@ class OptionsGatheringIT {
         assertThat(perLesson).isLessThanOrEqualTo(LESSON_BUDGET);
         assertThat(dayPlan).isLessThanOrEqualTo(15 + 8 * 2);
         assertThat(availabilityList).isLessThanOrEqualTo(15);
+    }
+
+    /**
+     * Ганза took a pair of 1КІ2 a week before; the block of a correction then took it over, so she did not lead it and
+     * it is no burden in the ranking. It is found with the statements the request already needs.
+     */
+    @Test
+    void aCoverABlockTookOverIsNoBurden() {
+        LocalDate weekBefore = MONDAY.minusWeeks(1);
+        Lesson target = fixture.lesson(semester, MONDAY, 2, ki11, 0, math, badun, room12);
+        Lesson covered = fixture.lesson(semester, weekBefore, 2, ki12, 0, informatics, ostapiuk, room21);
+        changeCommands.create(new CreateChangeRequest(ChangeKind.REPLACE_TEACHER, weekBefore, 2, null, ki12.getId(),
+                null, covered.getId(), null, hanza.getId(), null, null, ReasonCode.ABSENT, null, null), "admin");
+        publication.publish(drafts.draftFor(weekBefore).id(), "admin");
+        assertThat(reasonsOf(hanza, target)).contains("1 заміна за 6 тижнів");
+        long before = statements(() -> lessonOptions.of(target.getId()));
+
+        changeCommands.create(new CreateChangeRequest(ChangeKind.BLOCK, weekBefore, 1, 3, ki12.getId(), 0, null,
+                chemistry.getId(), vernyhora.getId(), room12.getId(), null, ReasonCode.OTHER, "Навчальні збори", null),
+                "admin");
+        publication.publish(drafts.draftFor(weekBefore).id(), "admin");
+
+        assertThat(reasonsOf(hanza, target)).noneMatch(reason -> reason.endsWith("за 6 тижнів"));
+        assertThat(statements(() -> lessonOptions.of(target.getId()))).isLessThanOrEqualTo(before);
+    }
+
+    /** Chips of the option with this teacher. */
+    private List<String> reasonsOf(Teacher teacher, Lesson lesson) {
+        return lessonOptions.of(lesson.getId()).options().stream()
+                .filter(option -> option.kind() == ChangeKind.REPLACE_DISCIPLINE
+                        && option.teacher().id().equals(teacher.getId()))
+                .findFirst().orElseThrow().reasons();
     }
 
     /** Statements of this thread only: a scheduled job running meanwhile must not count (StatementCounter). */

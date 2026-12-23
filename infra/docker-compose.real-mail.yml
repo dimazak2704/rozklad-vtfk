@@ -17,4 +17,9 @@ services:
       MAIL_REPLY_TO: ${MAIL_REPLY_TO:-}
       MAIL_TRUSTED_DOMAINS: ${STAND_MAIL_TRUSTED_DOMAINS:-vtc.vn.ua,gmail.com}
       MAIL_ALLOW_REAL_SMTP: "true"
+      # справжній сервер: типові ліміти MailChannelProperties, а не високі ліміти стенду з Mailpit
+      APP_MAIL_GLOBALPERSECOND: "2"
+      APP_MAIL_RECIPIENTPERHOUR: "20"
+      APP_MAIL_RECIPIENTBURST: "5"
+      APP_MAIL_RECIPIENTPERDAY: "60"
       MAIL_RECIPIENT_ALLOWLIST: ${MAIL_RECIPIENT_ALLOWLIST:?--real-mail needs MAIL_RECIPIENT_ALLOWLIST in .env (comma-separated, your own addresses only)}

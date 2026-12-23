@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static ua.vtc.rozklad.core.catalog.ApiTestSupport.id;
 import static ua.vtc.rozklad.core.catalog.ApiTestSupport.read;
@@ -25,6 +26,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.web.context.WebApplicationContext;
 import ua.vtc.rozklad.contracts.events.ScheduleChanged;
@@ -285,7 +287,33 @@ class PeriodKindApiIT {
         mvc.perform(delete(KINDS + "/" + online).with(TestJwts.admin()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail")
-                        .value("Вид «ДН» має 1 період календаря: спершу видаліть їх або змініть їм вид."));
+                        .value("Вид «ДН» має 1 період календаря: спершу видаліть його або змініть йому вид."));
+    }
+
+    /** Only the name changed: open pages show it after the save; a dry run is rolled back and tells nobody. */
+    @Test
+    void aNewNameOfAKindIsPushedToOpenPages() throws Exception {
+        UUID semester = id(create("/api/admin/semesters", SEMESTER_I).andReturn());
+        UUID custom = id(kind(post(KINDS), """
+                {"code":"ХХ","name":"Новий вид","effect":"DAY_OFF"}""").andReturn());
+        create(PERIODS, """
+                {"semesterId":"%s","kindId":"%s","title":"День","startsOn":"2026-11-16","endsOn":"2026-11-16"}"""
+                .formatted(semester, custom))
+                .andExpect(status().isCreated());
+        MvcResult page = mvc.perform(get("/api/events/stream").with(TestJwts.teacher())
+                        .accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        String renamed = """
+                {"code":"ХХ","name":"Інша назва","effect":"DAY_OFF","version":0}""";
+
+        kind(put(KINDS + "/" + custom).param("dryRun", "true"), renamed).andExpect(status().isOk());
+        assertThat(page.getResponse().getContentAsString()).doesNotContain("event:schedule.changed");
+        kind(put(KINDS + "/" + custom), renamed).andExpect(status().isOk());
+
+        String stream = page.getResponse().getContentAsString();
+        page.getRequest().getAsyncContext().complete();
+        assertThat(stream).containsOnlyOnce("event:schedule.changed").contains("\"dates\":[\"2026-11-16\"]");
     }
 
     /** Effect changes of a kind with periods: ONLINE never switches, a room or supervisors block other effects. */

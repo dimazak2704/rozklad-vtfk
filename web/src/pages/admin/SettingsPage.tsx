@@ -1,14 +1,15 @@
 import { Link } from 'react-router';
 import { usePublicMeta } from '@/api/meta';
 import { useSettings } from '@/api/settings';
+import { waitsForNetwork } from '@/components/admin-daily/network';
+import { OfflineState } from '@/components/admin-daily/OfflineState';
 import { AiInfo, NumberingInfo } from '@/components/admin-daily/settings/ReadOnlyBlocks';
 import { SettingsForm } from '@/components/admin-daily/settings/SettingsForm';
 import { SettingsNav } from '@/components/admin-daily/settings/SettingsNav';
 import { SettingsView } from '@/components/admin-daily/settings/SettingsView';
 import { ReadOnlyNote } from '@/components/admin/ReadOnlyNote';
 import { useCurrentUser } from '@/auth/useCurrentUser';
-import { LoadingRegion, PageErrorBanner, PageHeader, Panel, Skeleton, SkeletonText } from '@/components/ui';
-import { cn } from '@/lib/cn';
+import { LoadingRegion, PageErrorBanner, PageHeader, Skeleton, SkeletonText } from '@/components/ui';
 
 function FormSkeleton() {
   return (
@@ -55,36 +56,28 @@ export default function SettingsPage() {
         }
       />
       {readOnly ? <ReadOnlyNote className="max-w-[80rem]" /> : null}
-      {/*
-        Форма живе в admin-daily; тут лише розкладка (DESIGN §11.4):
-        - опис розділу над полями до 1024 px, а не вузькою колонкою поруч (інакше поля по 160 px і «Заступник директор|»);
-        - у перемикачах пояснення лише під вибраним варіантом — решта читається з назви, без стіни тексту.
-      */}
-      {/*
-        Зміст ліворуч від форми з 1280 px (як профілі дзвінків у «Календарі»), вужче — липкий рядок над нею.
-        Ширину сітки обмежено: на 1920 px поля не розтягуються, а підписи розділів не відриваються від полів.
-      */}
-      <div className="grid max-w-[80rem] items-start gap-4 xl:grid-cols-[12rem_minmax(0,1fr)] xl:gap-8">
-        <SettingsNav />
-      <Panel
-        className={cn(
-          'max-lg:[&_section]:grid-cols-1',
-          '[&_[role=radio][data-state=unchecked]~span>span:nth-child(2)]:hidden',
-        )}
-      >
-        {settings.isPending ? (
-          <FormSkeleton />
+      <div className="grid max-w-[80rem] items-start gap-4 xl:grid-cols-[13rem_minmax(0,1fr)] xl:gap-7">
+        {waitsForNetwork(settings) ? (
+          <div className="col-span-full">
+            <OfflineState description="Налаштування ще не завантажені. Вони зʼявляться самі, щойно відновиться звʼязок." />
+          </div>
+        ) : settings.isPending ? (
+          <>
+            <Skeleton className="h-11 w-full xl:h-56" />
+            <FormSkeleton />
+          </>
         ) : settings.isError ? (
-          <PageErrorBanner error={settings.error} title="Налаштування не завантажено" retrying={settings.isFetching} onRetry={() => void settings.refetch()} />
+          <PageErrorBanner className="col-span-full" error={settings.error} title="Налаштування не завантажено" retrying={settings.isFetching} onRetry={() => void settings.refetch()} />
         ) : (
-          // диспетчеру — значення текстом, без полів і збереження; адміністраторові — форма
-          readOnly ? (
-            <SettingsView settings={settings.data} numbering={<NumberingInfo semester={semester} />} ai={<AiInfo />} />
-          ) : (
-            <SettingsForm settings={settings.data} numbering={<NumberingInfo semester={semester} />} ai={<AiInfo />} />
-          )
+          <>
+            <SettingsNav />
+            {readOnly ? (
+              <SettingsView settings={settings.data} numbering={<NumberingInfo semester={semester} />} ai={<AiInfo />} />
+            ) : (
+              <SettingsForm settings={settings.data} numbering={<NumberingInfo semester={semester} />} ai={<AiInfo />} />
+            )}
+          </>
         )}
-      </Panel>
       </div>
     </div>
   );

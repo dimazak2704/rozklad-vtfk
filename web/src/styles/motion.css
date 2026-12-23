@@ -179,6 +179,27 @@
       animation: mark-draw 1400ms var(--ease-out) both;
     }
 
+    /*
+     * «Де я?»: ціль явного переходу (конфлікт → пара в сітці, «До конфліктів» → її рядок) один раз
+     * тонується й згасає після прокрутки (targetWash.ts ставить data-wash). Тонування лежить під текстом
+     * і всередині рамки, тож фокус, вибір, червоне конфлікту й підпис видно весь час. Ціль позиціонована.
+     */
+    [data-wash] {
+      isolation: isolate;
+    }
+
+    [data-wash]::after {
+      content: '';
+      position: absolute;
+      inset: 1px;
+      z-index: -1;
+      border-radius: inherit;
+      background-color: var(--background-color-selected-hover);
+      opacity: 0;
+      pointer-events: none;
+      animation: target-wash 560ms var(--ease-in-out) both;
+    }
+
     /* Пара завершилась: назва й крапка «осідають» до тихішого тону */
     .anim-settle {
       transition:
@@ -292,6 +313,16 @@
   from {
     opacity: 0;
     transform: translateY(-4px);
+  }
+}
+
+/* Тонування цілі переходу: з'являється одразу й сходить (тривалість — WASH_MS у targetWash.ts) */
+@keyframes target-wash {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
   }
 }
 

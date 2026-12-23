@@ -1,4 +1,4 @@
-import { cloneElement, useEffect, useState, type ComponentProps, type ReactElement } from 'react';
+import { cloneElement, useEffect, useState, type ComponentProps, type MouseEvent, type ReactElement } from 'react';
 import { useLazyComponent } from '@/hooks/useLazyComponent';
 import { HoverDetails } from '../ui/HoverCard';
 import { notify } from '../ui/toast';
@@ -15,8 +15,10 @@ function notifySheetFailed() {
  * Телефон: дотик відкриває шторку з деталями. Код шторки (vaul) вантажиться з першим дотиком, а сама шторка
  * монтується лише відтоді — сотня клітинок тижня не тримає по шторці кожна. Не завантажилась — пояснюємо.
  */
-function SheetTrigger({ label, content, children }: Omit<LessonSheetProps, 'open' | 'onOpenChange'> & { children: ReactElement<ComponentProps<'button'>> }) {
+function SheetTrigger({ label, content, children }: Omit<LessonSheetProps, 'open' | 'onOpenChange' | 'returnFocusTo'> & { children: ReactElement<ComponentProps<'button'>> }) {
   const [open, setOpen] = useState(false);
+  // з чого відкрили: туди повертається фокус після закриття, навіть коли дотик кнопку не фокусував (iOS)
+  const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   const { Component: Sheet, failed } = useLazyComponent(loadSheet, open);
   // збій завантаження після першого дотику; далі кожен дотик одразу пояснює те саме
   useEffect(() => {
@@ -27,9 +29,13 @@ function SheetTrigger({ label, content, children }: Omit<LessonSheetProps, 'open
       {cloneElement(children, {
         'aria-haspopup': 'dialog',
         'aria-expanded': open && !failed,
-        onClick: () => (failed ? notifySheetFailed() : setOpen(true)),
+        onClick: (event: MouseEvent<HTMLButtonElement>) => {
+          setTrigger(event.currentTarget);
+          if (failed) notifySheetFailed();
+          else setOpen(true);
+        },
       })}
-      {Sheet ? <Sheet open={open} onOpenChange={setOpen} label={label} content={content} /> : null}
+      {Sheet ? <Sheet open={open} onOpenChange={setOpen} label={label} content={content} returnFocusTo={() => trigger} /> : null}
     </>
   );
 }

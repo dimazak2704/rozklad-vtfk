@@ -1,12 +1,11 @@
-import { CornerDownLeft, DoorOpen, Search, UserRound, Users, X, type LucideIcon } from 'lucide-react';
+import { CornerDownLeft, DoorOpen, RotateCcw, Search, UserRound, Users, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { usePublicSearch } from '@/api/meta';
 import { usePublicGroups, usePublicRooms, usePublicTeachers } from '@/api/public';
 import type { EntityType } from '@/api/types';
-import { IconButton, Plate, Spinner, Tooltip } from '@/components/ui';
-import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { Button, failedToLoad, IconButton, Plate, Spinner, Tooltip } from '@/components/ui';
 import { handleSearchEscape } from '@/hooks/useHotkeys';
+import { useTypedSearch } from '@/hooks/useTypedSearch';
 import { cn } from '@/lib/cn';
 import { countLabel, openScheduleHint } from '@/lib/labels';
 import { useFavoritesStore, type ScheduleTarget } from '@/stores/favorites';
@@ -28,7 +27,7 @@ function TargetLink({ target }: { target: ScheduleTarget }) {
         to={target.url}
         data-target-link=""
         className={cn(
-          'relative inline-flex min-h-6 items-center rounded-tag font-[650] text-accent pointer-coarse:min-h-11',
+          'press-text relative inline-flex min-h-6 items-center rounded-tag font-[650] text-accent pointer-coarse:min-h-11',
           "before:absolute before:-inset-x-1 before:-inset-y-1 before:content-['']",
           'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
           target.type !== 'TEACHER' && 'figures',
@@ -73,19 +72,22 @@ export function ScheduleFinder({ autoFocus = false }: { autoFocus?: boolean }) {
   const listId = `${id}-results`;
   const hintId = `${id}-hint`;
 
-  const catalogFailed = groups.isError || teachers.isError || rooms.isError;
+  const catalogs = [groups, teachers, rooms];
+  // довідник, який не вдалося лише оновити, лишається: шукаємо в ньому
+  const catalogFailed = catalogs.some(failedToLoad);
   const catalogLoading = !catalogFailed && (groups.isPending || teachers.isPending || rooms.isPending);
   const items = useMemo(
     () => [...groupItems(groups.data ?? []), ...teacherItems(teachers.data ?? []), ...roomItems(rooms.data ?? [])],
     [groups.data, teachers.data, rooms.data],
   );
   // запасний шлях: довідники не завантажились — шукаємо на сервері
-  const debounced = useDebouncedValue(query, 160);
-  const server = usePublicSearch(catalogFailed ? debounced : '', 9);
+  const server = useTypedSearch(catalogFailed ? query : '', 9);
   const results = useMemo(
-    () => (catalogFailed ? (server.data ?? []).map(fromSearchResult) : findItems(items, query)),
-    [catalogFailed, server.data, items, query],
+    () => (catalogFailed ? server.results.map(fromSearchResult) : findItems(items, query)),
+    [catalogFailed, server.results, items, query],
   );
+  const searching = catalogLoading || (catalogFailed && server.searching);
+  const searchFailed = catalogFailed && server.failed && !searching;
   const trimmed = query.trim();
   const open = trimmed.length > 0;
   const activeIndex = results.length === 0 ? -1 : Math.min(active, results.length - 1);
@@ -96,7 +98,20 @@ export function ScheduleFinder({ autoFocus = false }: { autoFocus?: boolean }) {
     if (autoFocus && window.matchMedia('(pointer: fine)').matches) input.current?.focus({ preventScroll: true });
   }, [autoFocus]);
 
+  const retrySearch = () => {
+    // кнопка зникає, щойно пошук пішов: фокус — назад у поле
+    input.current?.focus();
+    void server.retry();
+    for (const catalog of catalogs) if (failedToLoad(catalog)) void catalog.refetch();
+  };
   const go = (item: FinderItem) => void navigate(item.url);
+
+  let announcement = '';
+  if (open && !catalogLoading) {
+    if (results.length > 0) announcement = `Знайдено ${countLabel(results.length, ['результат', 'результати', 'результатів'])}`;
+    else if (searchFailed) announcement = 'Пошук зараз не працює';
+    else if (!searching) announcement = 'Нічого не знайдено';
+  }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -117,9 +132,9 @@ export function ScheduleFinder({ autoFocus = false }: { autoFocus?: boolean }) {
   };
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-1.5 md:gap-3">
       <div className="relative">
-        <Search aria-hidden="true" className="pointer-events-none absolute start-4 top-1/2 size-5 -translate-y-1/2 text-muted" />
+        <Search aria-hidden="true" className="pointer-events-none absolute start-4 top-1/2 size-5 -translate-y-1/2 text-accent" />
         <input
           ref={input}
           type="search"
@@ -141,12 +156,12 @@ export function ScheduleFinder({ autoFocus = false }: { autoFocus?: boolean }) {
           onKeyDown={onKeyDown}
           placeholder="Група, викладач, аудиторія"
           className={cn(
-            'h-13 w-full rounded-popover border border-control bg-surface ps-12 text-body text-primary',
+            'h-14 w-full rounded-cell border border-control bg-surface ps-12 text-body text-primary',
             // справа місце лише під «Очистити»: без нього підказка не обрізається на вузькому телефоні
             query ? 'pe-12' : 'pe-4',
-            'transition-[border-color,box-shadow] duration-100 placeholder:text-muted hover:border-strong',
+            'transition-[border-color,box-shadow] duration-100 placeholder:text-muted max-[355px]:placeholder:text-caption hover:border-strong',
             // поле в фокусі одразу (автофокус) — тож не «подвійне кільце», а рамка 2 px акцентом і курсор
-            'focus:border-accent focus:shadow-[inset_0_0_0_1px_var(--border-color-accent)] focus:outline-none',
+            'focus:border-accent focus:ring-2 focus:ring-[var(--c-bg-selected)] focus:outline-none',
             '[&::-webkit-search-cancel-button]:hidden',
           )}
         />
@@ -187,7 +202,7 @@ export function ScheduleFinder({ autoFocus = false }: { autoFocus?: boolean }) {
               onClick={() => go(item)}
               className={cn(
                 'flex cursor-pointer items-center gap-3 border-b border-separator px-3.5 py-2.5 last:border-b-0',
-                selected ? 'bg-selected' : 'hover:bg-hover',
+                selected ? 'bg-selected active:bg-selected-hover' : 'hover:bg-hover active:bg-active',
               )}
             >
               <Icon aria-hidden="true" className={cn('size-4 shrink-0', selected ? 'text-accent' : 'text-muted')} />
@@ -209,10 +224,17 @@ export function ScheduleFinder({ autoFocus = false }: { autoFocus?: boolean }) {
       </ul>
 
       {open && results.length === 0 ? (
-        <p className="flex items-center gap-2 px-1 py-1 text-ui text-secondary">
-          {catalogLoading || (catalogFailed && server.isFetching) ? (
+        <p className="flex flex-wrap items-center gap-x-2 px-1 py-1 text-ui text-secondary">
+          {searching ? (
             <>
               <Spinner size="sm" label="Шукаємо" /> Шукаємо…
+            </>
+          ) : searchFailed ? (
+            <>
+              Пошук зараз не працює.
+              <Button variant="link" size="sm" onClick={retrySearch} iconStart={<RotateCcw aria-hidden="true" className="size-3.5" />}>
+                Спробувати ще раз
+              </Button>
             </>
           ) : (
             <>
@@ -222,7 +244,7 @@ export function ScheduleFinder({ autoFocus = false }: { autoFocus?: boolean }) {
         </p>
       ) : null}
       <p className="sr-only" aria-live="polite">
-        {open && !catalogLoading ? (results.length > 0 ? `Знайдено ${countLabel(results.length, ['результат', 'результати', 'результатів'])}` : 'Нічого не знайдено') : ''}
+        {announcement}
       </p>
 
       {!open && (favorites.length > 0 || shortcuts.length > 0) ? (

@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/Tooltip';
@@ -32,7 +32,28 @@ function renderInDataRouter() {
   );
 }
 
+/** Мережі немає, поки виконується `check`; далі вона повертається, і запити йдуть самі. */
+async function offline(check: () => Promise<void>) {
+  onlineManager.setOnline(false);
+  try {
+    await check();
+  } finally {
+    act(() => onlineManager.setOnline(true));
+  }
+}
+
 describe('сторінка «Налаштування»', () => {
+  it('без мережі каже про це замість вічних силуетів, а з мережею завантажується сама', async () => {
+    await offline(async () => {
+      renderInDataRouter();
+      expect(await screen.findByText('Немає звʼязку з сервером')).toBeInTheDocument();
+      expect(screen.getByText(/Налаштування ще не завантажені/)).toBeInTheDocument();
+      expect(screen.queryByText('Завантажуємо налаштування…')).not.toBeInTheDocument();
+    });
+    expect(await screen.findByRole('textbox', { name: /Посада підписанта/ }, WAIT)).toBeEnabled();
+    expect(screen.queryByText('Немає звʼязку з сервером')).not.toBeInTheDocument();
+  });
+
   it('вступ — один абзац: крапка тримається посилання, а не стоїть окремим елементом рядка', () => {
     renderWithProviders(<SettingsPage />, { route: '/admin/settings' });
     const link = screen.getByRole('link', { name: 'у «Сповіщеннях»' });

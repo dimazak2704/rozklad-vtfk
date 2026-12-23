@@ -3,7 +3,7 @@ import type { BellProfileSlotDto } from '@/api/types';
 import { BELL_PROFILES } from '@/mocks/fixtures';
 import { breakAfter, gridFromSlots, hasErrors, mostCommon, nextSlot, normalizeTime, slotsFromGrid, validateDay } from './bells';
 import { isoToText, textToIso } from './dateText';
-import { composeOrderNote, orderDate, renderNoteTemplate, T_DAYOFF, T_INFO, T_SUSPEND, type NoteInput } from './notes';
+import { composeOrderNote, mentionsDate, orderDate, renderNoteTemplate, T_DAYOFF, T_INFO, T_SUSPEND, type NoteInput } from './notes';
 import { periodAudience, periodChipLabel, periodKindLabel, periodKindOf, periodRequest } from './periods';
 
 describe('примітка періоду для розпорядження', () => {
@@ -171,6 +171,21 @@ describe('редактор дзвінків', () => {
     expect(breakAfter(day, 1)).toBeNull();
     expect(nextSlot(day)).toEqual({ pair: 3, startsAt: '10:50', endsAt: '11:50' });
     expect(nextSlot([])).toEqual({ pair: 1, startsAt: '08:30', endsAt: '09:30' });
+  });
+});
+
+describe('дата в тексті примітки', () => {
+  it.each([
+    ['по 23.11.26 р.', '2026-11-23', true],
+    ['до 23 листопада', '2026-11-23', true],
+    ['21–23 листопада', '2026-11-21', true],
+    ['з 21 по 23 листопада', '2026-11-21', true],
+    ['з 01.09.26р.', '2026-09-01', true],
+    ['21.11.26', '2026-11-01', false],
+    ['по 23.12.26 р.', '2026-11-23', false],
+    ['3КІ1, ауд. 23', '2026-11-23', false],
+  ])('«%s» і %s → %s', (text, iso, expected) => {
+    expect(mentionsDate(text, iso)).toBe(expected);
   });
 });
 

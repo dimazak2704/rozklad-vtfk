@@ -99,13 +99,16 @@ bell/period readers were removed.
   (`GroupSemesterService`, MANUAL rows untouched). A file with nothing new writes and publishes nothing. `manualOverlaps`
   lists manual rows of the same effect sharing a group and dates with an item, except those in `manual`: hand-made rows
   and edited imported rows whose key the file no longer produces (otherwise a changed run would hide the stale row).
-- **`schedule.changed` (CALENDAR_CHANGED)** is published (outbox) for a parity override (the week's
+- **`schedule.changed` (CALENDAR_CHANGED)** is published (outbox, and after the commit the same event over SSE to
+  open pages, `CalendarChangePublisher.announce`; a dry run or a refused edit sends neither) for a parity override (the week's
   Mon–Fri, all groups), for every period create/update/delete (old and new dates, the groups
   in scope) and for a semester whose dates or first-week parity change (every weekday of the old and
   new range, all groups). «All groups» includes inactive ones (`CatalogQueries.allGroups`): a publication
   materializes their lessons too, so a holiday or a new semester end must reach them. Timetable
   materialization listens to the same in-process event.
-  Bell profile edits change only times and publish nothing.
+  Bell profile edits change only times and publish nothing, neither to the outbox nor over SSE (nor do a semester's
+  other bell profile and the default profile in settings): open pages and the bot see new times when their own
+  caches expire.
 - **Bells**: the default bell profile in settings must exist and be active (`SettingsConstraint`
   implemented here); it cannot be deleted or deactivated. A profile used by a semester → 409 on delete.
   Slots of a weekday must be unique per pair and not overlap in pair order.

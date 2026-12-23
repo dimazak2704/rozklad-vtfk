@@ -50,16 +50,23 @@ interface PreferenceGridProps {
 }
 
 /**
- * Моя пара в клітинці: «4КІ2 · СТП» і «чис»/«знам», якщо пара лише одного тижня. На телефоні клітинка вузька,
- * тож дисципліна йде другим рядком без крапки. Повний текст — в aria-label кнопки, тому сам рядок прихований від читача екрана.
+ * Моя пара в клітинці — як у сітці «Мої пари»: крапка кольору дисципліни й код групи, під ними коротка назва
+ * дисципліни та «чис»/«знам», якщо пара лише одного тижня. Повний текст — в aria-label кнопки, тому сам рядок
+ * прихований від читача екрана.
  */
 function CellLessonLine({ lesson }: { lesson: CellLesson }) {
   return (
-    <span aria-hidden="true" className="flex max-w-full min-w-0 flex-col text-caption leading-4 sm:flex-row sm:items-baseline sm:gap-1">
-      <span className="shrink-0 font-[600] text-primary figures">{lesson.group}</span>
-      <span className="flex min-w-0 items-baseline gap-1 text-secondary">
-        <span className="hidden sm:inline">·</span>
-        <span className="truncate">{lesson.discipline}</span>
+    <span aria-hidden="true" data-line={lesson.line} className="flex max-w-full min-w-0 flex-col gap-0.5">
+      {/* на телефоні клітинка вузька: код групи важливіший за крапку, тож крапка — лише ширше, а довге
+          (підгрупа, назва дисципліни) переноситься, бо від «4…» чи «НД…» користі немає */}
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="hidden size-2 shrink-0 rounded-full bg-[var(--line-dot)] sm:block" />
+        <span className="min-w-0 font-display text-caption leading-4 font-semibold tracking-[0.01em] wrap-anywhere text-primary figures sm:truncate sm:text-cell sm:leading-5">
+          {lesson.group}
+        </span>
+      </span>
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-caption leading-4 text-secondary sm:flex-nowrap sm:ps-4">
+        <span className="min-w-0 wrap-anywhere sm:truncate">{lesson.discipline}</span>
         {lesson.parity ? <span className="shrink-0 text-muted">{PARITY_MARK[lesson.parity]}</span> : null}
       </span>
     </span>
@@ -126,24 +133,26 @@ export function PreferenceGrid({ value, onCellChange, slotsByWeekday, lessons, d
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="overflow-x-auto rounded-panel border border-default bg-surface">
-        <table className="w-full min-w-[18rem] table-fixed border-separate border-spacing-0 sm:min-w-[34rem]">
+      <div className="relative overflow-x-auto rounded-hero border border-separator bg-surface">
+        <table className="w-full min-w-[17rem] table-fixed border-separate border-spacing-0 sm:min-w-[34rem]">
           <caption className="sr-only">Побажання: дні тижня й пари</caption>
           <colgroup>
-            <col className="w-11 sm:w-[5.5rem]" />
+            <col className="w-11 min-[360px]:w-12 sm:w-[5.5rem]" />
             {WEEKDAYS.map((weekday) => (
               <col key={weekday} />
             ))}
           </colgroup>
           <thead>
             <tr>
-              <th scope="col" className="h-12 border-b border-separator px-2 sm:px-4">
-                <span className="sr-only">Пара</span>
+              {/* шапка — як у сітці тижня, лише без дат: побажання діють на кожен такий день семестру */}
+              <th scope="col" className="h-14 border-b border-separator px-2 text-start sm:px-4">
+                <span className="hidden text-caption font-semibold text-muted sm:inline">Пара</span>
+                <span className="sr-only sm:hidden">Пара</span>
               </th>
               {WEEKDAYS.map((weekday) => (
-                <th key={weekday} scope="col" className="h-12 border-b border-separator px-2 text-start text-ui font-[600] text-primary sm:px-3">
-                  <span className="lg:hidden">{weekdayShort(weekday)}</span>
-                  <span className="hidden lg:inline">{capitalize(weekdayName(weekday))}</span>
+                <th key={weekday} scope="col" className="h-14 border-b border-separator px-2 text-start text-ui font-semibold text-secondary sm:px-3.5">
+                  <span className="min-[1100px]:hidden">{weekdayShort(weekday)}</span>
+                  <span className="hidden min-[1100px]:inline">{capitalize(weekdayName(weekday))}</span>
                 </th>
               ))}
             </tr>
@@ -152,17 +161,17 @@ export function PreferenceGrid({ value, onCellChange, slotsByWeekday, lessons, d
             {pairs.map((pair, index) => {
               const rowTime = slotsByWeekday.get(1)?.find((s) => s.pair === pair);
               // як у сітці тижня: лише лінії між рядками, без рамки довкола кожної клітинки
-              const line = index < pairs.length - 1 ? 'border-b border-separator' : '';
+              const rule = index < pairs.length - 1 ? 'border-b border-separator' : '';
               return (
                 <tr key={pair}>
-                  <th scope="row" className={cn('px-2 py-2 text-start align-top sm:px-4', line)}>
+                  <th scope="row" className={cn('px-1 py-2 text-start align-top min-[360px]:px-2 sm:px-4', rule)}>
                     <span className="block text-title leading-7 font-semibold text-primary figures">{pair}</span>
                     {rowTime ? <span className="text-caption font-normal text-secondary figures">{rowTime.startsAt}</span> : null}
                   </th>
                   {WEEKDAYS.map((weekday) => {
                     if (!exists(weekday, pair)) {
                       return (
-                        <td key={weekday} className={cn('h-px p-1', line)}>
+                        <td key={weekday} className={cn('h-px p-1', rule)}>
                           {/* у цей день стільки пар за дзвінками немає: заштриховане місце, а пояснення — один раз під сіткою */}
                           <span aria-hidden="true" className="block h-full min-h-14 rounded-cell hatch" />
                           <span className="sr-only">пари немає</span>
@@ -174,15 +183,18 @@ export function PreferenceGrid({ value, onCellChange, slotsByWeekday, lessons, d
                     const slot = slotsByWeekday.get(weekday)?.find((s) => s.pair === pair);
                     const mine = lessons?.get(key) ?? [];
                     const state = kind ? KIND_TEXT[kind] : 'без побажань';
+                    // моя пара без позначки — пастельне тло дисципліни, як картка в «Моїх парах»; позначка — тло стану
+                    const line = mine[0]?.line;
                     return (
                       // h-px + h-full у кнопці: рядок росте за найвищою клітинкою, а кольорове тло стану — на всю клітинку
-                      <td key={weekday} className={cn('h-px p-1', line)}>
+                      <td key={weekday} className={cn('h-px p-1', rule)}>
                         <button
                           ref={(element) => {
                             if (element) buttons.current.set(key, element);
                             else buttons.current.delete(key);
                           }}
                           type="button"
+                          data-line={kind ? undefined : line}
                           tabIndex={key === active ? 0 : -1}
                           aria-label={`${capitalize(weekdayName(weekday))}, ${pair} пара${slot ? ` (${slot.startsAt}–${slot.endsAt})` : ''}: ${state}${mine.length > 0 ? `. Ваші пари тут: ${mine.map((lesson) => lesson.label).join('; ')}` : ''}`}
                           aria-describedby={describedBy}
@@ -190,14 +202,22 @@ export function PreferenceGrid({ value, onCellChange, slotsByWeekday, lessons, d
                           onClick={() => onCellChange(key, nextKind(kind))}
                           onKeyDown={(event) => onKeyDown(event, weekday, pair)}
                           className={cn(
-                            'flex h-full min-h-14 w-full flex-col items-start justify-start gap-1 rounded-cell px-1.5 py-1.5 text-start sm:px-2',
+                            // вміст посередині клітинки за висотою; позначка без пари — ще й за шириною
+                            'flex h-full min-h-14 w-full flex-col justify-center gap-1 rounded-cell px-1 py-2 text-start sm:px-2.5',
+                            mine.length > 0 ? 'items-start' : 'items-center',
                             'transition-[background-color] duration-100 ease-out',
                             'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
-                            kind ? KIND_CELL[kind] : 'hover-fine:bg-hover active:bg-active',
+                            kind
+                              ? KIND_CELL[kind]
+                              : line === undefined
+                                ? 'hover-fine:bg-hover active:bg-active'
+                                : // натискання на крок сильніше за наведення: тон лінії з домішкою кольору тексту
+                                  // (у світлій темі темнішає, у темній світлішає), без зсуву
+                                  'bg-[color-mix(in_oklab,var(--line-tint)_50%,var(--c-bg-surface))] hover-fine:bg-[var(--line-tint)] active:bg-[color-mix(in_oklab,var(--line-tint)_88%,var(--c-text-primary))]',
                           )}
                         >
                           {kind ? (
-                            <span className="inline-flex max-w-full items-center gap-1 text-caption font-[650]">
+                            <span className="inline-flex max-w-full items-center gap-1.5 text-caption font-[650]">
                               <KindIcon kind={kind} />
                               <span className="hidden truncate sm:inline">{KIND_TEXT[kind]}</span>
                             </span>

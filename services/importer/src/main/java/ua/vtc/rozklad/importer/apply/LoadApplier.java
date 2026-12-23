@@ -1,6 +1,7 @@
 package ua.vtc.rozklad.importer.apply;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
@@ -17,7 +18,8 @@ import ua.vtc.rozklad.importer.report.Severity;
 
 /**
  * Shared apply steps of DISCIPLINE_PROGRAM and CURRICULUM: checks semester and target groups,
- * creates new disciplines ({@code catalog} step), then sends load items ({@code load} step).
+ * creates new disciplines and remembers the spellings the admin chose to remember ({@code catalog} step), then
+ * sends load items ({@code load} step).
  */
 public final class LoadApplier {
 
@@ -79,10 +81,10 @@ public final class LoadApplier {
 
     /**
      * Creates the disciplines that are new (short name from the admin's override or the full name
-     * when it fits) and returns the discipline key for every raw name in order.
+     * when it fits) and the aliases of the decisions ({@link DecidedAliases}), also when no discipline is new.
      */
-    public static void createNewDisciplines(ApplyInput input, CatalogKeys keys, List<String> rawNames,
-                                            CoreImportClient core, JsonMapper jsonMapper) {
+    public static void sendCatalog(ApplyInput input, CatalogKeys keys, List<String> rawNames,
+                                   CoreImportClient core, JsonMapper jsonMapper) {
         if (input.steps().done(STEP_CATALOG) != null) {
             return;
         }
@@ -100,10 +102,12 @@ public final class LoadApplier {
                     .flatMap(resolution -> CatalogKeys.override(resolution, "name")).orElse(raw);
             disciplines.add(new CoreImportPayloads.Discipline(shortName, name, true));
         }
-        JsonNode result = disciplines.isEmpty()
+        CoreImportPayloads.CatalogRequest request = new CoreImportPayloads.CatalogRequest(List.of(), List.of(),
+                List.of(), disciplines, List.of(), List.of(),
+                DecidedAliases.of(input.normalization(), keys, new HashSet<>()));
+        JsonNode result = request.isEmpty()
                 ? jsonMapper.createObjectNode().put("skipped", true)
-                : core.importCatalog(new CoreImportPayloads.CatalogRequest(List.of(), List.of(), List.of(), disciplines,
-                        List.of(), List.of(), List.of()), input.steps().idempotencyKey(STEP_CATALOG));
+                : core.importCatalog(request, input.steps().idempotencyKey(STEP_CATALOG));
         input.steps().finished(STEP_CATALOG, result);
     }
 

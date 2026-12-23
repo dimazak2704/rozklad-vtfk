@@ -1,10 +1,11 @@
 import { TriangleExclamationPoint } from 'lucide-react';
 import { AlertDialog } from 'radix-ui';
 import { useReturnFocus } from './returnFocus';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { errorMessage } from '@/api/errors';
 import { cn } from '@/lib/cn';
 import { Button } from './Button';
+import { toastModalRef } from './toastClearance';
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -39,6 +40,22 @@ export function ConfirmDialog({
   const [error, setError] = useState<string | null>(null);
 
   const returnFocus = useReturnFocus();
+
+  // Escape — «ні» від тієї ж миті, як вікно намальоване. Radix чує клавішу трохи пізніше, і до того швидке друге
+  // Escape ловила б форма під вікном: вона ставила б те саме питання вдруге, а це вікно лишалося б відкритим
+  useLayoutEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (pending) return;
+      setError(null);
+      onOpenChange(false);
+    };
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
+  }, [open, pending, onOpenChange]);
 
   const handleConfirm = async () => {
     setPending(true);
@@ -99,7 +116,7 @@ export function ConfirmDialog({
                 ) : null}
               </div>
             </div>
-            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
+            <div ref={toastModalRef} className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
               <AlertDialog.Cancel asChild>
                 <Button variant="secondary" disabled={pending}>
                   {cancelLabel}

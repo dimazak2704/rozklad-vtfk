@@ -98,6 +98,28 @@ class InviteServiceTest {
         assertThatThrownBy(() -> service.create(unknown, "admin")).isInstanceOf(FieldValidationException.class);
     }
 
+    /** The teacher left after the invite was sent: no account from it, until the catalog says he is active again. */
+    @Test
+    void anOpenInviteOfATeacherMarkedInactiveGivesNoAccount() {
+        String token = activeInvite();
+        teacher.setActive(false);
+
+        assertThat(service.inspect(token)).satisfies(info -> {
+            assertThat(info.valid()).isFalse();
+            assertThat(info.status()).isEqualTo(InviteStatus.REVOKED);
+        });
+        assertThatThrownBy(() -> service.accept(token, "krentsin", "secret-password"))
+                .isInstanceOfSatisfying(BusinessRuleException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo("TEACHER_INACTIVE");
+                    assertThat(error.getMessage()).contains("Зверніться до навчальної частини");
+                });
+        assertThat(auth.count()).isZero();
+        assertThat(teacher.getAccountId()).isNull();
+
+        teacher.setActive(true);
+        assertThat(service.accept(token, "krentsin", "secret-password").username()).isEqualTo("krentsin");
+    }
+
     @Test
     void acceptCreatesTheAccountWithTeacherRoleAndLinksIt() {
         String token = activeInvite();

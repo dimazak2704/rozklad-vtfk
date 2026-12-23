@@ -9,10 +9,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
 import ua.vtc.rozklad.notification.binding.BindingType;
 import ua.vtc.rozklad.notification.binding.ChatBinding;
+import ua.vtc.rozklad.notification.bot.BotUpdate;
 import ua.vtc.rozklad.notification.support.CoreFixtures;
 import ua.vtc.rozklad.notification.support.FakeTelegramClient.Sent;
 import ua.vtc.rozklad.notification.support.IntegrationTest;
@@ -21,10 +24,18 @@ import ua.vtc.rozklad.notification.telegram.TelegramApiFailure;
 /** Outbound queue: per-chat order, retries with backoff and retry_after, permanent failures, log API. */
 class DeliveryWorkerIT extends IntegrationTest {
 
+    private static final long SUPERGROUP = -1009998887776L;
+
     @Autowired
     private Outbox outbox;
     @Autowired
     private OutboundMessageRepository messages;
+    @Autowired
+    private DeliveryRecorder recorder;
+    @Autowired
+    private ChatUpgrades upgrades;
+    @Autowired
+    private TransactionTemplate transactions;
 
     @Test
     void messagesOfOneChatKeepTheirOrderWhileOtherChatsGoOn() {
@@ -72,20 +83,79 @@ class DeliveryWorkerIT extends IntegrationTest {
         assertThat(messages.findById(id).orElseThrow().getAttempts()).isEqualTo(1);
     }
 
+    /** The test message is sent at once, but the worker may have taken it from the queue a moment before. */
     @Test
-    void serverErrorsBackOffExponentiallyAndFinallyFail() {
+    void aMessageTheWorkerAlreadyTookIsNotTakenAgain() {
+        UUID id = queue(owner(), "тест");
+        Duration lease = Duration.ofSeconds(60);
+        assertThat(recorder.claim(clock.instant(), 20, lease)).hasSize(1);
+        assertThat(recorder.claimOne(id, clock.instant(), lease)).isEmpty();
+
+        // the lease ran out (the worker died): the message may be taken again
+        clock.advance(lease);
+        assertThat(recorder.claimOne(id, clock.instant(), lease)).isPresent();
+    }
+
+    /** Telegram down for two hours: the message waits (at most ten minutes between attempts) and still arrives. */
+    @Test
+    void aLongOutageDelaysMessagesButDoesNotLoseThem() {
         UUID id = queue(owner(), "hello");
-        for (int attempt = 1; attempt <= 8; attempt++) {
-            telegram.failNext(new TelegramApiFailure(503, "Service Unavailable", null, null, null));
+        for (int attempt = 1; attempt <= 12; attempt++) {
+            telegram.failNext(attempt % 2 == 0 ? TelegramApiFailure.network("ConnectException: refused", null)
+                    : new TelegramApiFailure(503, "Service Unavailable", null, null, null));
             worker.drain();
-            clock.advance(Duration.ofMinutes(11));
+            clock.advance(Duration.ofMinutes(10));
         }
         assertThat(messages.findById(id).orElseThrow()).satisfies(message -> {
-            assertThat(message.getStatus()).isEqualTo(OutboundStatus.FAILED);
-            assertThat(message.getAttempts()).isEqualTo(8);
-            assertThat(message.getLastError()).isEqualTo("Telegram 503: Service Unavailable");
+            assertThat(message.getStatus()).isEqualTo(OutboundStatus.RETRYING);
+            assertThat(message.getAttempts()).isEqualTo(12);
+            assertThat(message.getLastError()).startsWith("Мережа: ");
         });
-        assertThat(telegram.sentTo(OWNER_CHAT)).isEmpty();
+
+        worker.drain();
+        assertThat(telegram.sentTo(OWNER_CHAT)).extracting(Sent::text).containsExactly("hello");
+    }
+
+    /**
+     * Telegram takes the message, but its answer never comes back: every attempt may post one more copy, so these
+     * attempts run out. Attempts that did not reach Telegram at all do not bring that end closer.
+     */
+    @Test
+    void attemptsWithoutAnAnswerRunOutButAnOutageBeforeThemDoesNotCount() {
+        UUID id = queue(owner(), "hello");
+        for (int attempt = 1; attempt <= 10; attempt++) {
+            telegram.failNext(TelegramApiFailure.network("ConnectException: refused", null));
+            worker.drain();
+            clock.advance(Duration.ofMinutes(10));
+        }
+        for (int attempt = 1; attempt <= 7; attempt++) {
+            telegram.failNext(TelegramApiFailure.unanswered("SocketTimeoutException: timeout", null));
+            worker.drain();
+            clock.advance(Duration.ofMinutes(10));
+        }
+        assertThat(messages.findById(id).orElseThrow().getStatus()).isEqualTo(OutboundStatus.RETRYING);
+
+        telegram.failNext(TelegramApiFailure.unanswered("SocketTimeoutException: timeout", null));
+        worker.drain();
+        assertThat(messages.findById(id).orElseThrow()).satisfies(message -> {
+            assertThat(message.getStatus()).isEqualTo(OutboundStatus.FAILED);
+            assertThat(message.getLastError()).isEqualTo("Мережа: SocketTimeoutException: timeout");
+        });
+    }
+
+    /** An outage has no end in sight: after 24 hours the news is old and the message is given up. */
+    @Test
+    void anOutageLongerThanTheMessageLivesFailsIt() {
+        UUID id = queue(owner(), "hello");
+        telegram.failNext(TelegramApiFailure.network("ConnectException: refused", null));
+        worker.drain();
+        clock.advance(Duration.ofHours(24).plusMinutes(1));
+        worker.drain();
+        assertThat(messages.findById(id).orElseThrow()).satisfies(message -> {
+            assertThat(message.getStatus()).isEqualTo(OutboundStatus.FAILED);
+            assertThat(message.getLastError()).startsWith("Застаріле");
+        });
+        assertThat(telegram.messageCount()).isZero();
     }
 
     @Test
@@ -123,6 +193,94 @@ class DeliveryWorkerIT extends IntegrationTest {
         assertThat(telegram.sentTo(-1009998887776L)).extracting(Sent::text).containsExactly("hello");
         assertThat(bindings.groupChat(-1009998887776L)).isPresent();
         assertThat(messages.findById(id).orElseThrow().getStatus()).isEqualTo(OutboundStatus.SENT);
+    }
+
+    /** The whole queue of the chat moves with it, whoever reports the new id first: a failed send or an update. */
+    @Test
+    void upgradedGroupKeepsEverythingThatWasQueuedForIt() {
+        ChatBinding group = groupChatOf(-555, CoreFixtures.GROUP_4KI1, "4КІ1");
+        queue(group, "1");
+        queue(group, "2");
+        queue(group, "3");
+        telegram.failNext(upgradedTo(SUPERGROUP));
+        worker.drain();
+        assertThat(telegram.sentTo(SUPERGROUP)).extracting(Sent::text).containsExactly("1", "2", "3");
+
+        ChatBinding other = groupChatOf(-556, CoreFixtures.GROUP_4KI2, "4КІ2");
+        queue(other, "4");
+        queue(other, "5");
+        dispatcher.dispatch(new BotUpdate.ChatMigration(1, -556, SUPERGROUP - 1));
+        worker.drain();
+        assertThat(telegram.sentTo(SUPERGROUP - 1)).extracting(Sent::text).containsExactly("4", "5");
+    }
+
+    /** The supergroup was bound by hand before the bot learnt about the upgrade: its own binding stays. */
+    @Test
+    void upgradeToAnAlreadyBoundSupergroupKeepsOneBindingAndTheQueue() {
+        ChatBinding old = groupChatOf(-555, CoreFixtures.GROUP_4KI1, "4КІ1");
+        ChatBinding rebound = groupChatOf(SUPERGROUP, CoreFixtures.GROUP_4KI1, "4КІ1");
+        queue(old, "1");
+        queue(old, "2");
+        telegram.failNext(upgradedTo(SUPERGROUP));
+        worker.drain();
+
+        assertThat(telegram.sentTo(SUPERGROUP)).extracting(Sent::text).containsExactly("1", "2");
+        assertThat(bindings.groupChat(SUPERGROUP)).get().extracting(ChatBinding::getId).isEqualTo(rebound.getId());
+        assertThat(bindings.isKnownChat(-555)).isFalse();
+    }
+
+    /** The supergroup already belongs to another group of students: the old chat's messages are not for it. */
+    @Test
+    void upgradeToASupergroupOfAnotherGroupDropsTheOldQueue() {
+        ChatBinding old = groupChatOf(-555, CoreFixtures.GROUP_4KI1, "4КІ1");
+        groupChatOf(SUPERGROUP, CoreFixtures.GROUP_4KI2, "4КІ2");
+        UUID id = queue(old, "1");
+        telegram.failNext(upgradedTo(SUPERGROUP));
+        worker.drain();
+
+        assertThat(telegram.messageCount()).isZero();
+        assertThat(messages.findById(id).orElseThrow()).satisfies(message -> {
+            assertThat(message.getStatus()).isEqualTo(OutboundStatus.FAILED);
+            assertThat(message.getLastError()).isEqualTo("Чат більше не прив’язаний до бота.");
+        });
+        assertThat(bindings.groupChat(SUPERGROUP)).get().extracting(ChatBinding::getGroupId)
+                .isEqualTo(CoreFixtures.GROUP_4KI2);
+        assertThat(bindings.isKnownChat(-555)).isFalse();
+    }
+
+    /** The update about the upgrade came while the message was already claimed and waited for its turn in the batch. */
+    @Test
+    void aClaimedMessageFollowsTheUpgradeToo() {
+        UUID moved = queue(groupChatOf(-555, CoreFixtures.GROUP_4KI1, "4КІ1"), "1");
+        UUID rebound = queue(groupChatOf(-556, CoreFixtures.GROUP_4KI2, "4КІ2"), "2");
+        groupChatOf(SUPERGROUP - 1, CoreFixtures.GROUP_4KI2, "4КІ2");
+        List<OutboundMessage> batch = recorder.claim(clock.instant(), 10, Duration.ofMinutes(1));
+        assertThat(batch).extracting(OutboundMessage::getId).containsExactly(moved, rebound);
+
+        dispatcher.dispatch(new BotUpdate.ChatMigration(1, -555, SUPERGROUP));
+        dispatcher.dispatch(new BotUpdate.ChatMigration(2, -556, SUPERGROUP - 1));
+        batch.forEach(message -> worker.process(message, false));
+
+        assertThat(telegram.sentTo(SUPERGROUP)).extracting(Sent::text).containsExactly("1");
+        assertThat(telegram.sentTo(SUPERGROUP - 1)).extracting(Sent::text).containsExactly("2");
+    }
+
+    /** The outcome of an attempt is written at the moment the chat moves: it must not bring the old chat id back. */
+    @Test
+    void recordingAnOutcomeDoesNotUndoTheUpgrade() {
+        UUID id = queue(groupChatOf(-555, CoreFixtures.GROUP_4KI1, "4КІ1"), "1");
+        transactions.executeWithoutResult(tx -> {
+            OutboundMessage loaded = messages.findById(id).orElseThrow();
+            CompletableFuture.runAsync(() -> upgrades.move(-555, SUPERGROUP)).join();
+            loaded.defer(clock.instant(), clock.instant().plusMillis(1));
+        });
+        worker.drain();
+        assertThat(telegram.sentTo(SUPERGROUP)).extracting(Sent::text).containsExactly("1");
+    }
+
+    private static TelegramApiFailure upgradedTo(long chatId) {
+        return new TelegramApiFailure(400, "Bad Request: group chat was upgraded to a supergroup chat", null, chatId,
+                null);
     }
 
     @Test
@@ -239,7 +397,9 @@ class DeliveryWorkerIT extends IntegrationTest {
             assertThat(message.getLastError()).isEqualTo("Чат більше не прив’язаний до бота.");
         });
         assertThat(messages.findById(forSubscriber).orElseThrow().getStatus()).isEqualTo(OutboundStatus.SENT);
-        assertThat(telegram.sentTo(5501)).extracting(Sent::text).containsExactly("розклад групи");
+        assertThat(telegram.sentTo(5501)).extracting(Sent::text).as("the chat is told of the unlinking and keeps its group")
+                .hasSize(2).last().isEqualTo("розклад групи");
+        assertThat(telegram.sentTo(5501).getFirst().text()).startsWith("Telegram відв’язано від кабінету викладача");
     }
 
     private UUID queue(ChatBinding binding, String text) {

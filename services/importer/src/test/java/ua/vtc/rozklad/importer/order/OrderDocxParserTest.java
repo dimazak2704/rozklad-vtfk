@@ -73,6 +73,29 @@ class OrderDocxParserTest {
         assertThat(draft.signatoryName()).isEqualTo("Микола ПОЛІЩУК");
     }
 
+    /** The editor numbers the draft's rows: the header, the section title and empty rows of Word do not count. */
+    @Test
+    void locationsCountTheRowsAPersonSeesInTheEditor() throws IOException {
+        XWPFDocument document = new XWPFDocument();
+        paragraph(document, "Р О З П О Р Я Д Ж Е Н Н Я  №29");
+        paragraph(document, "На 19 жовтня 2026 рік");
+        XWPFTable table = document.createTable(1, 8);
+        fill(table.getRow(0), "Група", "Пара", "За розкладом", "", "Причина заміни", "По заміні", "", "Ауд");
+        row(table, "4КІ1", "2", "СТП", "Кренцін", "Зв.зам.", "НДКС", "Непийвода", "6");
+        row(table, "", "", "", "", "", "", "", "");
+        row(table, "", "3", "СТП", "Кренцін", "Відп.", "Ін.мова", "Елісеєва", "6");
+        merge(row(table, "ЗАМІНА АУДИТОРІЙ", "", "", "", "", "", "", ""), 0, 8);
+        row(table, "1РТ1", "1", "", "", "", "", "", "401");
+        Issues issues = new Issues();
+
+        OrderDraft draft = parser.parse(bytes(document), issues);
+
+        assertThat(draft.rows()).extracting(Row::location)
+                .containsExactly("таблиця, рядок 1", "таблиця, рядок 2", "таблиця, рядок 3");
+        assertThat(issues.rows()).filteredOn(issue -> issue.message().contains("не вказано групи")).singleElement()
+                .satisfies(issue -> assertThat(issue.location()).isEqualTo("таблиця, рядок 2"));
+    }
+
     @Test
     void amendmentKeepsTheParentNumber() throws IOException {
         OrderDraft draft = parser.parse(collegeOrder("ДОПОВНЕННЯ до розпорядження №35"), new Issues());

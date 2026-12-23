@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { Link } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
@@ -44,10 +44,10 @@ describe('підказки до посилань на розклад', () => {
       ],
     });
     renderWithProviders(<ScheduleFinder />);
-    fireEvent.focus(screen.getByRole('link', { name: 'Кренцін' }));
+    act(() => screen.getByRole('link', { name: 'Кренцін' }).focus());
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Розклад викладача');
-    fireEvent.blur(screen.getByRole('link', { name: 'Кренцін' }));
-    fireEvent.focus(screen.getByRole('link', { name: 'ауд. 16' }));
+    act(() => screen.getByRole('link', { name: 'Кренцін' }).blur());
+    act(() => screen.getByRole('link', { name: 'ауд. 16' }).focus());
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Розклад аудиторії');
   });
 
@@ -68,11 +68,11 @@ describe('підказки до посилань на розклад', () => {
       </>,
     );
     // довідник ще вантажиться — дія вже є
-    fireEvent.focus(screen.getByRole('link', { name: '2ЕА2' }));
+    act(() => screen.getByRole('link', { name: '2ЕА2' }).focus());
     expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Розклад групи$/);
-    fireEvent.blur(screen.getByRole('link', { name: '2ЕА2' }));
+    act(() => screen.getByRole('link', { name: '2ЕА2' }).blur());
 
-    fireEvent.focus(screen.getByRole('link', { name: '4КІ1' }));
+    act(() => screen.getByRole('link', { name: '4КІ1' }).focus());
     const tip = await screen.findByRole('tooltip');
     expect(tip).toHaveTextContent('Розклад групи на цей день');
     await vi.waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Компʼютерна інженерія · 4 курс'));
@@ -85,10 +85,11 @@ describe('підказки до посилань на розклад', () => {
       ),
     );
     renderWithProviders(<GroupsDirectory />);
-    fireEvent.focus(await screen.findByRole('link', { name: '4ЕА1' }));
+    const code = await screen.findByRole('link', { name: '4ЕА1' });
+    act(() => code.focus());
     expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Розклад групи$/);
-    fireEvent.blur(screen.getByRole('link', { name: '4ЕА1' }));
-    fireEvent.focus(screen.getByRole('link', { name: '4КІ1' }));
+    act(() => screen.getByRole('link', { name: '4ЕА1' }).blur());
+    act(() => screen.getByRole('link', { name: '4КІ1' }).focus());
     await vi.waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Розклад групиКомпʼютерна інженерія · 4 курс'));
   });
 });
@@ -97,20 +98,20 @@ describe('підказки до кнопок лише з іконкою', () => 
   it('аватар у шапці: підказка й назва кажуть, що це обліковий запис', async () => {
     renderWithProviders(<UserMenuSignedIn variant="avatar" />);
     const trigger = screen.getByRole('button', { name: 'Обліковий запис: Кренцін Максим Дмитрович' });
-    fireEvent.focus(trigger);
+    act(() => trigger.focus());
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Обліковий запис: Кренцін Максим Дмитрович');
   });
 
   it('у бічній панелі імʼя видно, тож підказки до меню немає', () => {
     renderWithProviders(<UserMenuSignedIn variant="block" />);
-    fireEvent.focus(screen.getByRole('button', { name: /Обліковий запис$/ }));
+    act(() => screen.getByRole('button', { name: /Обліковий запис$/ }).focus());
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   });
 
   it('знак у згорнутій панелі — лише логотип: підказка «На головну»', async () => {
     renderWithProviders(<Wordmark to="/admin" compact tooltipSide="right" />);
     const link = screen.getByRole('link', { name: 'Розклад ВТФК — на головну' });
-    fireEvent.focus(link);
+    act(() => link.focus());
     expect(await screen.findByRole('tooltip')).toHaveTextContent('На головну');
   });
 });

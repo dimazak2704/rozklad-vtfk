@@ -1,13 +1,12 @@
 /** «Вільні аудиторії»: групування за корпусами, підписи аудиторій і пар, параметри адреси. */
 import type { FreeRoomDto, FreeRoomsPairDto, IsoDate } from '@/api/types';
 import { isIsoDate } from '@/lib/date';
-import { capitalize, countLabel, ROOM_TYPE_LABEL } from '@/lib/labels';
+import { capitalize, countLabel, ROOM_TYPE_LABEL, SEAT_FORMS } from '@/lib/labels';
 
 /** Пари 1..8 (DOMAIN §2), коли дзвінків на дату немає. */
 export const ALL_PAIRS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8];
 export const NO_BUILDING = 'Корпус не вказано';
 const ROOM_FORMS_NOM = ['аудиторія', 'аудиторії', 'аудиторій'] as const;
-const SEAT_FORMS = ['місце', 'місця', 'місць'] as const;
 
 export interface BuildingGroup {
   /** Ключ і заголовок: назва корпусу або «Корпус не вказано». */
@@ -35,9 +34,9 @@ export function roomTitle(room: Pick<FreeRoomDto, 'name' | 'type'>): string {
 }
 
 /** «компʼютерний клас · 30 місць»: тип (крім звичайної аудиторії, бо це видно з назви) і місткість, якщо відома. */
-export function roomDetails(room: Pick<FreeRoomDto, 'type' | 'capacity'>): string | null {
+export function roomDetails(room: Pick<FreeRoomDto, 'type' | 'capacity'>, includeType = true): string | null {
   const parts: string[] = [];
-  if (room.type !== 'CLASSROOM') parts.push(ROOM_TYPE_LABEL[room.type]);
+  if (includeType && room.type !== 'CLASSROOM') parts.push(ROOM_TYPE_LABEL[room.type]);
   if (room.capacity !== null && room.capacity > 0) parts.push(countLabel(room.capacity, SEAT_FORMS));
   return parts.length > 0 ? capitalize(parts.join(' · ')) : null;
 }

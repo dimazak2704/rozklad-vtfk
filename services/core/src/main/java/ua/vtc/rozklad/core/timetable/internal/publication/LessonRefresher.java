@@ -240,8 +240,8 @@ class LessonRefresher implements DatedLessonRefresh {
     private ConflictDto roomTakenAgain(KeptLesson lesson, KeptLesson other) {
         LessonMaterializationRepository.LessonLabel label = repository.label(lesson.id());
         return ConflictDto.hard(ConflictKind.ROOM, ("%s %s%s, %s, %d пара: заняття, змінене розпорядженням, стає "
-                        + "очним, а аудиторія %s у цей час зайнята іншим заняттям. Спершу змініть аудиторію "
-                        + "доповненням.").formatted(label.groupCode(), label.disciplineName(),
+                        + "очним, а аудиторія %s у цей час зайнята іншим заняттям. Спершу змініть її на сторінці "
+                        + "«Заміни»: зміна піде у виправлення розпорядження.").formatted(label.groupCode(), label.disciplineName(),
                         label.teacherName() == null ? "" : " " + label.teacherName(), UkrainianText.date(lesson.date()),
                         lesson.pair(), label.roomName()),
                 List.of(lesson.id(), other.id()), lesson.date(), lesson.pair());
@@ -296,7 +296,8 @@ class LessonRefresher implements DatedLessonRefresh {
                     UkrainianText.date(lesson.date()), lesson.pair());
             conflicts.add(ConflictDto.hard(ConflictKind.GROUP, lesson.fromOrder()
                             ? what + ": заняття поставлене опублікованим розпорядженням, а занять у групи цього дня "
-                            + "не буде. Спершу скасуйте цю пару доповненням."
+                            + "не буде. Спершу скасуйте цю пару на сторінці «Заміни»: скасування піде у "
+                            + "виправлення розпорядження."
                             : what + ": для заняття є відкрите рішення диспетчера, а занять у групи цього дня не буде. "
                             + "Спершу скасуйте це рішення.",
                     List.of(lesson.id()), lesson.date(), lesson.pair()));

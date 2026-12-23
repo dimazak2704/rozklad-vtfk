@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LessonView } from '@/api/types';
-import { daySlots, lessonCounterpart, pairRange, roomLabel, rowTimes, vacatedPairs } from './schedule';
+import { daySlots, lessonCounterpart, lessonSummary, lessonsByPair, pairRange, roomLabel, rowTimes, vacatedPairs } from './schedule';
 
 function lesson(pair: number, overrides: Partial<LessonView> = {}): LessonView {
   return {
@@ -22,6 +22,21 @@ function lesson(pair: number, overrides: Partial<LessonView> = {}): LessonView {
   };
 }
 
+describe('блок пар від старішого core', () => {
+  const bells = [
+    { pair: 1, startsAt: '08:30', endsAt: '09:30' },
+    { pair: 2, startsAt: '09:40', endsAt: '10:40' },
+  ];
+
+  it('кожна пара блоку закінчується за своїм дзвінком; решти занять і блоку без дзвінків не чіпаємо', () => {
+    const block = [1, 2].map((pair) => lesson(pair, { kind: 'BLOCK', changeId: 'b', endsAt: '10:40' }));
+    expect(daySlots({ lessons: block }, bells).flatMap((slot) => slot.lessons.map((l) => l.endsAt))).toEqual(['09:30', '10:40']);
+    expect(lessonsByPair(block).get(1)).toEqual([block[0]]);
+    const regular = lesson(1, { endsAt: '09:15' });
+    expect(lessonsByPair([regular], bells).get(1)).toEqual([regular]);
+  });
+});
+
 describe('пара, звільнена перенесенням', () => {
   // 1ВЕ, четвер 19.11 на стенді: ФіА перенесли з 2 пари на 1, на 2 нічого не стоїть
   const moved = lesson(1, { id: 'moved', kind: 'MOVED', original: { discipline: null, teacher: null, room: null, pair: 2 } });
@@ -37,6 +52,10 @@ describe('пара, звільнена перенесенням', () => {
     ]);
     // справжнє вікно лишається вікном
     expect(daySlots({ lessons: [lesson(1), lesson(3)] })[1]?.movedAway).toEqual([]);
+  });
+
+  it('речення для екранного диктора — порядковим числівником зі звичайним дефісом', () => {
+    expect(lessonSummary(moved)).toContain('Перенесено з 2-ї пари.');
   });
 
   it('звільнена пара за межами занять дня теж має рядок: у сітці — лише з withVacated', () => {
@@ -105,4 +124,29 @@ describe('підписи клітинки', () => {
     expect(roomLabel('с.з.')).toBe('с.з.');
     expect(roomLabel(null)).toBeNull();
   });
+});
+
+describe('речення для читача екрана', () => {
+  const plain = (text: string) => text.replaceAll('\u00a0', ' ');
+
+  it('каже все, що видно в клітинці', () => {
+    expect(plain(lessonSummary(lesson(2)))).toBe('2 пара, 08:30–09:30. Сучасні технології проєктування, Кренцін М. Д., аудиторія 301.');
+  });
+
+  it('не ставить другої крапки після ініціалів і скорочень', () => {
+    const teacher = { id: 't2', shortName: 'Прудиус І.В.', displayName: 'Прудиус' };
+    expect(plain(lessonSummary(lesson(2, { room: null })))).toMatch(/Кренцін М\. Д\.$/);
+    expect(lessonSummary(lesson(2, { room: { id: 'r2', name: 'с.з.', type: 'GYM' } }))).toMatch(/аудиторія с\.з\.$/);
+    const replaced = lesson(2, { kind: 'SUBSTITUTED', original: { discipline: null, teacher, room: null, pair: null }, reasonText: 'Відп.' });
+    expect(plain(lessonSummary(replaced))).toContain('Заміна, замість: Прудиус І. В. ');
+    const moved = lesson(2, { kind: 'ROOM_CHANGED', original: { discipline: null, teacher: null, room: { id: 'r2', name: 'с.з.', type: 'GYM' }, pair: null } });
+    expect(lessonSummary(moved)).toMatch(/Інша аудиторія, була с\.з\.$/);
+    for (const text of [lessonSummary(replaced), lessonSummary(moved)]) expect(text).not.toContain('..');
+  });
+});
+
+it('обʼєднання підгруп: читач екрана чує, що пара для обох; без ознаки (старіший сервер) — як було', () => {
+  const merged = lesson(3, { kind: 'SUBSTITUTED' });
+  expect(lessonSummary({ ...merged, mergedSubgroups: true })).toContain(' Обидві підгрупи разом. Заміна');
+  expect(lessonSummary(merged)).not.toContain('підгрупи');
 });

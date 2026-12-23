@@ -10,6 +10,8 @@ public enum DeliveryPurpose {
     SUBSTITUTION_NOTICE,
     SUBSTITUTION_REMINDER,
     SUBSTITUTION_STATUS,
+    /** «Заміну скасовано» or «передано іншому викладачу»: a change the teacher counted on is no longer his. */
+    SUBSTITUTION_WITHDRAWN,
     SUBSTITUTION_ADMIN,
     ABSENCE_ADMIN,
     GENERATION_ADMIN,

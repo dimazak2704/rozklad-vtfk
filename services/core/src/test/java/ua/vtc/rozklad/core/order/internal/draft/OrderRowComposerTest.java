@@ -54,6 +54,43 @@ class OrderRowComposerTest {
                         + "Овчар Ін./Овчар Ів. | 304/309");
     }
 
+    /**
+     * A correction replaces subgroup 1's substitute once more: the row of both subgroups stays as it was printed
+     * and the new change prints its own row, one merged row never mixes two lessons of one subgroup.
+     */
+    @Test
+    void laterChangeOfOneSubgroupPrintsItsOwnRowNextToTheMergedOne() {
+        ChangeRow first = row(ChangeKind.REPLACE_DISCIPLINE, "1Ф", 1, 4, 4, "Ін.мова", "Харченко О.", "Зв.зам.",
+                "Інформ.", "Овчар Ін.", "304");
+        ChangeRow second = row(ChangeKind.REPLACE_DISCIPLINE, "1Ф", 2, 4, 4, "Ін.мова", "Михальчук", "Зв.зам.",
+                "Інформ.", "Овчар Ів.", "309");
+        ChangeRow again = row(ChangeKind.REPLACE_DISCIPLINE, "1Ф", 1, 4, 4, "Інформ.", "Овчар Ін.", "Зв.зам.",
+                "Матем.", "Вихристюк", "403");
+
+        List<OrderItemContent> corrected = OrderRowComposer.compose(List.of(first, second, again)).changes();
+
+        assertThat(corrected).extracting(OrderRowComposerTest::printed).containsExactly(
+                "1Ф | 4 | REPLACEMENT | Ін.мова | Харченко О./Михальчук | Зв.зам. | Інформ. | "
+                        + "Овчар Ін./Овчар Ів. | 304/309",
+                "1Ф | 4 | REPLACEMENT | Інформ. | Овчар Ін. (п.) | Зв.зам. | Матем. | Вихристюк | 403");
+        assertThat(corrected.getFirst()).as("the row the order already had")
+                .isEqualTo(OrderRowComposer.compose(List.of(first, second)).changes().getFirst());
+        assertThat(corrected.getLast().changeId()).isEqualTo(again.changeId());
+    }
+
+    /** Both subgroups replaced twice: two rows, each with one lesson of each subgroup. */
+    @Test
+    void laterChangesOfBothSubgroupsMergeAmongThemselves() {
+        List<ChangeRow> changes = List.of(
+                row(ChangeKind.ROOM_CHANGE, "1РТ1", 1, 3, 3, "Ін.мова", "Крисак Л.", null, null, null, "11"),
+                row(ChangeKind.ROOM_CHANGE, "1РТ1", 2, 3, 3, "Ін.мова", "Прокопчук", null, null, null, "12"),
+                row(ChangeKind.ROOM_CHANGE, "1РТ1", 1, 3, 3, "Ін.мова", "Крисак Л.", null, null, null, "401"),
+                row(ChangeKind.ROOM_CHANGE, "1РТ1", 2, 3, 3, "Ін.мова", "Прокопчук", null, null, null, "402"));
+
+        assertThat(OrderRowComposer.compose(changes).roomChanges()).extracting(OrderItemContent::roomText)
+                .containsExactly("11/12", "401/402");
+    }
+
     @Test
     void blockIsFollowedByThePairsThatStayAsScheduledAsInOrder105() {
         ChangeRow block = new ChangeRow(UUID.randomUUID(), ChangeKind.BLOCK, "1ОБ", 1, 0, 1, 3, null, null, null, "ЗУ",

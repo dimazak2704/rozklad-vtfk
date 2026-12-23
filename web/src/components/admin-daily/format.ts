@@ -1,12 +1,34 @@
 /** Підписи для екранів щоденної роботи: пари, періоди відсутності, джерела, суми. */
-import type { AbsenceDto, AbsenceSource, ChangeDto, IsoDate, ReasonCode } from '@/api/types';
+import type { AbsenceDto, AbsenceSource, ChangeDto, IsoDate, LessonView, ReasonCode } from '@/api/types';
 import { formatDateRange, formatInstantTime, parseIsoDate, todayInKyiv } from '@/lib/date';
 import { countLabel, PAIR_FORMS_GEN, REASON_CODE_HINT } from '@/lib/labels';
-import { changeSideRoom, changeSides, isJoinChange, joinedText, originalSides } from '@/lib/change-sides';
+import { changePairs } from '@/lib/change-pairs';
+import { changeSideRoom, changeSides, isJoinChange, isSplitChange, joinedText, originalSides } from '@/lib/change-sides';
 import { pairOrdinalGenitive } from '@/lib/ordinal';
 import { gridTeacherName, type TeacherLabel } from './teacher-label';
 
 const PAIRS_FORMS = ['пара', 'пари', 'пар'] as const;
+
+/** Для кого пара: «1КІ2», а коли вона лише в підгрупи — «1КІ2 (1 п/г)». */
+export function cohortText({ group, subgroup }: Pick<LessonView, 'group' | 'subgroup'>): string {
+  return subgroup > 0 ? `${group.code} (${subgroup} п/г)` : group.code;
+}
+
+/** Кого стосується рішення: «1КІ2 (1 п/г)», а коли воно для обох підгруп (поділ, обʼєднання) — «1КІ2». */
+export function changeCohort(change: Pick<ChangeDto, 'kind' | 'group' | 'subgroup' | 'secondSubgroup' | 'joinLessonId' | 'joinedOriginal'>): string {
+  const whole = change.kind === 'MERGE_SUBGROUPS' || isSplitChange(change) || isJoinChange(change);
+  return cohortText({ group: change.group, subgroup: whole ? 0 : change.subgroup });
+}
+
+/** Група (з підгрупою) і пара рішення одним рядком: «1КІ2 (1 п/г), 3–4 пари» — для сповіщень і стрічки. */
+export function changePlace(change: Parameters<typeof changeCohort>[0] & Parameters<typeof changePairs>[0]): string {
+  return `${changeCohort(change)}, ${changePairs(change)}`;
+}
+
+/** Пара в заголовку: «1КІ2 (1 п/г), 2 пара». */
+export function lessonTitle(lesson: Pick<LessonView, 'group' | 'subgroup' | 'pair'>): string {
+  return `${cohortText(lesson)}, ${lesson.pair} пара`;
+}
 
 /** null — увесь день; [7, 8] → «7–8 пари»; [1, 3, 4] → «1, 3–4 пари». */
 export function pairsText(pairs: readonly number[] | null | undefined): string {
@@ -65,6 +87,21 @@ function roomChangeText(before: string | undefined, after: string | undefined): 
   return before && before !== after ? `Інша аудиторія: ${before} → ${after}` : `Інша аудиторія: ${after}`;
 }
 
+/**
+ * Куди йти групі, коли рішення ставить пару в іншу аудиторію: «Інша аудиторія: 413 → 208»; додаткова пара чи
+ * обʼєднання підгруп — «Аудиторія 208». null — аудиторія та сама чи невідома, або про неї вже каже саме рішення
+ * (заміна аудиторії, поділ на підгрупи). `first` — перше з ланцюжка опублікованих рішень (`LessonEntry.replaced`):
+ * воно знає аудиторію з розкладу, а наступне рішення без своєї аудиторії лишає ту, що дало попереднє.
+ */
+export function movedRoomText(change: ChangeDto, first: ChangeDto = change): string | null {
+  if (change.kind === 'ROOM_CHANGE' || change.kind === 'CANCEL' || change.secondSubgroup) return null;
+  const room = change.new.room ?? (first === change ? null : change.original.room);
+  if (!room) return null;
+  const before = first.original.room;
+  if (!before || isJoinChange(first)) return `Аудиторія${NBSP}${room.name}`;
+  return before.id === room.id ? null : roomChangeText(before.name, room.name);
+}
+
 /** «СТП — Кренцін» без висячих тире, коли якоїсь частини немає. */
 function partiesText(side: ChangeDto['new'], name: TeacherLabel): string {
   return [side.discipline?.shortName, side.teacher ? name(side.teacher) : null].filter(Boolean).join(' — ') || 'без змін у складі';
@@ -90,9 +127,12 @@ export function splitTeachersText(
     .join(' / ');
 }
 
-/** Що ставить рішення, для рядка «було → стало»: «СТП · Кренцін»; поділ на підгрупи — «Ін.мова · … (1 п.) / … (2 п.)». */
+/**
+ * Що ставить рішення, для рядка «було → стало»: «СТП · Кренцін»; поділ на підгрупи — «Ін.мова · … (1 п., ауд. 11) /
+ * … (2 п., ауд. 12)».
+ */
 export function newSideText(change: ChangeDto, name: TeacherLabel, separator = ' · '): string {
-  const split = splitTeachersText(change, name);
+  const split = splitTeachersText(change, name, true);
   const teacher = split ?? (change.new.teacher ? name(change.new.teacher) : null);
   // обʼєднання підгруп: нова пара — для всієї групи, а не для підгрупи, яку обрали
   const whole = isJoinChange(change) ? 'уся група' : null;
@@ -113,6 +153,9 @@ export function originalSideText(change: Pick<ChangeDto, 'original' | 'joinedOri
   }
   return [disciplines, teachers].filter(Boolean).join(separator) || '—';
 }
+
+/** Скасування доходить лише до того, хто вже знає про заміну: лист чи прохання, що ще не пішли, просто не надійдуть. */
+export const CANCEL_NEWS = 'Якщо викладачу вже повідомили про заміну, він отримає й повідомлення про скасування.';
 
 /** Обʼєднання підгруп одним рядком: обидві пари підгруп → нова пара всієї групи. */
 function joinSummary(change: ChangeDto, name: TeacherLabel): string {
@@ -149,10 +192,38 @@ export function decisionSummary(change: ChangeDto, name: TeacherLabel = gridTeac
       return `Додаткова пара: ${partiesText(change.new, name)}`;
     case 'ROOM_CHANGE':
       return roomChangeText(change.original.room?.name, change.new.room?.name);
-    case 'REPLACE_TEACHER':
     case 'BLOCK':
+      return `Блок пар: ${partiesText(change.new, name)}`;
     case 'DISCIPLINE_FINISHED':
+      return change.new.discipline ? partiesText(change.new, name) : 'Вичитано, пари не буде';
+    case 'REPLACE_TEACHER':
       return change.new.teacher ? name(change.new.teacher) : 'Без викладача';
+  }
+}
+
+/**
+ * Рішення там, де рядка самої пари поруч немає («Інші зміни», діалог скасування): ще й чия це пара. «Матем. ·
+ * Стахова О. А. — пари не буде», «Матем. · Стахова О. А. → ФіА · Грабенко О. А.».
+ */
+export function changeSummary(change: ChangeDto, name: TeacherLabel): string {
+  const summary = decisionSummary(change, name);
+  if (isJoinChange(change) || !(change.original.discipline || change.original.teacher)) return summary;
+  const before = originalSideText(change, name);
+  switch (change.kind) {
+    case 'CANCEL':
+      return `${before} — пари не буде`;
+    case 'DISCIPLINE_FINISHED':
+      return change.new.discipline ? `${before} → ${newSideText(change, name)}` : `${before} — вичитано, пари не буде`;
+    case 'REPLACE_TEACHER':
+    case 'REPLACE_DISCIPLINE':
+      return `${before} → ${newSideText(change, name)}`;
+    case 'ROOM_CHANGE':
+      return `${before} — ${summary.toLocaleLowerCase('uk')}`;
+    case 'ADDITIONAL':
+    case 'BLOCK':
+    case 'SWAP':
+    case 'MERGE_SUBGROUPS':
+      return summary;
   }
 }
 

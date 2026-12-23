@@ -80,6 +80,11 @@ export function filterChangeGroups(groups: readonly ChangeGroup[], filter: Chang
     .filter((entry) => entry.items.length > 0);
 }
 
+/** Скільки змін у рядках груп: пара, що в день блоку йде за розкладом, надрукована поруч із ним, але нічого не змінює. */
+export function countChanges(groups: readonly ChangeGroup[]): number {
+  return groups.reduce((sum, { items }) => sum + items.filter((item) => item.rowType !== 'AS_SCHEDULED').length, 0);
+}
+
 export function hasMyTargets(mine: MyTargets): boolean {
   return mine.groupIds.size > 0 || mine.teachers.length > 0;
 }

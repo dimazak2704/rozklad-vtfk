@@ -31,6 +31,7 @@ import ua.vtc.rozklad.notification.bot.BotUpdate.CallbackAction;
 import ua.vtc.rozklad.notification.bot.BotUpdate.ChatKind;
 import ua.vtc.rozklad.notification.bot.BotUpdate.ChatMessage;
 import ua.vtc.rozklad.notification.bot.BotUpdate.ChatRef;
+import ua.vtc.rozklad.notification.bot.TeacherMenu;
 import ua.vtc.rozklad.notification.bot.UpdateDispatcher;
 import ua.vtc.rozklad.notification.config.TokenRoles;
 import ua.vtc.rozklad.notification.delivery.DeliveryWorker;
@@ -115,10 +116,13 @@ public abstract class IntegrationTest {
     private StringRedisTemplate redis;
     @Autowired
     private DocumentPrerenderer prerenderer;
+    @Autowired
+    protected TeacherMenu teacherMenu;
 
     @BeforeEach
     void resetState() throws IOException {
         prerenderer.awaitIdle(Duration.ofSeconds(10));
+        teacherMenu.awaitIdle(Duration.ofSeconds(10));
         jdbc.execute("TRUNCATE chat_binding, binding_code, outbound_message, published_order, substitution_message, "
                 + "substitution_request, processed_event, email_message, email_notice, email_preference");
         redis.execute((RedisCallback<Void>) connection -> {
@@ -193,7 +197,7 @@ public abstract class IntegrationTest {
 
     /** Raw code (no dash) as it comes from a deep link. */
     protected String issue(BindingTarget target) {
-        return codes.issue(target, "admin").code().replace("-", "");
+        return codes.issue(target, CoreFixtures.ADMIN_ACCOUNT).code().replace("-", "");
     }
 
     protected static JwtRequestPostProcessor admin() {
@@ -206,6 +210,7 @@ public abstract class IntegrationTest {
 
     protected static JwtRequestPostProcessor token(String role, String username, String tokenValue) {
         return jwt().jwt(token -> token.tokenValue(tokenValue)
+                        .subject(CoreFixtures.accountId(username).toString())
                         .claim("roles", List.of(role))
                         .claim("preferred_username", username))
                 .authorities(TokenRoles::authorities);

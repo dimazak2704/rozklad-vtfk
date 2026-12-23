@@ -1,4 +1,5 @@
 import { UserManager, WebStorageStateStore, type User } from 'oidc-client-ts';
+import { openSwitchedAccount } from './accountSwitch';
 import { oidcConfig } from './config';
 
 /**
@@ -34,16 +35,59 @@ export function isSessionEnded(error: unknown): boolean {
   return name === 'ErrorResponse' && typeof code === 'string' && SESSION_ENDED.has(code);
 }
 
+type SessionManager = Pick<UserManager, 'getUser' | 'signinSilent' | 'removeUser'>;
+
+const settling = new WeakMap<object, Promise<void>>();
+/** Вкладка вже відкриває сторінку іншого облікового запису. */
+const switched = new WeakSet<object>();
+
 /**
- * Сесії входу немає: забуваємо користувача у вкладці. Далі сторінка бачить гостя, а перший запит,
- * якому потрібен вхід, веде на /login (сервер входу покаже форму). Мережеві збої сюди не потрапляють:
- * тоді токен живе до кінця свого строку.
+ * Сесія входу вже не цієї людини: забуваємо користувача у вкладці, і сторінка бачить гостя. Далі перший запит,
+ * якому потрібен вхід, веде на /login. Мережеві збої сюди не потрапляють: тоді токен живе до кінця свого строку.
+ *
+ * Той самий `login_required` бібліотека дає й тоді, коли сесія є, але в ній інший обліковий запис (його обрали в
+ * Google чи ввійшли ним в іншій вкладці). Гість без «Вийти» при живій сесії — пастка на спільному компʼютері,
+ * тож питаємо ще раз, уже без попереднього користувача: є сесія — вкладка переходить на її обліковий запис.
+ * Захищена сторінка тим часом сама веде на вхід і може встигнути першою: тоді те саме робить повернення з
+ * нього (AuthHost, `isOtherTabOwner`).
  */
-export function forgetEndedSession(error: unknown, manager: Pick<UserManager, 'removeUser'> = userManager): void {
-  if (isSessionEnded(error)) void manager.removeUser().catch(() => undefined);
+export function forgetEndedSession(
+  error: unknown,
+  manager: SessionManager = userManager,
+  openSwitched: (user: User, from: string) => void = openSwitchedAccount,
+): Promise<void> {
+  if (!isSessionEnded(error)) return Promise.resolve();
+  let pending = settling.get(manager);
+  if (!pending) {
+    pending = settleEndedSession(manager, openSwitched).finally(() => settling.delete(manager));
+    settling.set(manager, pending);
+  }
+  return pending;
 }
 
-userManager.events.addSilentRenewError((error) => forgetEndedSession(error));
+async function settleEndedSession(manager: SessionManager, openSwitched: (user: User, from: string) => void): Promise<void> {
+  try {
+    const previous = await manager.getUser();
+    // уже забули (401 чи вихід) — входити за людину не можна
+    if (!previous) return;
+    // гостя захищена сторінка одразу веде на /login, тож адресу беремо до того, як забули
+    const from = window.location.pathname + window.location.search;
+    await manager.removeUser();
+    const found = await manager.signinSilent();
+    if (!found || found.profile.sub === previous.profile.sub) return;
+    switched.add(manager);
+    openSwitched(found, from);
+  } catch {
+    // сесії справді немає або сервіс входу не відповів — лишається гість
+  }
+}
+
+/** Сервер не прийняв токен (401): забуває користувача. Запізніла відповідь попередній людині нового не чіпає. */
+export async function forgetRejectedUser(manager: Pick<UserManager, 'removeUser'> = userManager): Promise<void> {
+  if (!switched.has(manager)) await manager.removeUser();
+}
+
+userManager.events.addSilentRenewError((error) => void forgetEndedSession(error));
 
 const discoveries = new WeakMap<object, Promise<void>>();
 
@@ -60,6 +104,20 @@ export function warmSignIn(manager: Pick<UserManager, 'metadataService'> = userM
     pending.catch(() => discoveries.delete(manager));
   }
   return pending;
+}
+
+/** Скільки чекаємо сервіс входу перед виходом. */
+const SIGN_OUT_WAIT_MS = 10_000;
+
+/**
+ * Перед виходом: чи відповідає сервіс входу. UserManager спершу забуває користувача і лише тоді веде на
+ * `/auth/connect/logout`; якби сервіс не відповів, вкладка показала б гостя, а сесія в браузері жила б далі й
+ * впустила б наступну людину без пароля. Питаємо мережу щоразу: опис у памʼяті нічого не каже про «зараз».
+ */
+export async function prepareSignOut(manager: Pick<UserManager, 'metadataService' | 'settings'> = userManager): Promise<void> {
+  const response = await fetch(manager.settings.metadataUrl, { cache: 'no-store', signal: AbortSignal.timeout(SIGN_OUT_WAIT_MS) });
+  if (!response.ok) throw new Error(`Сервіс входу відповів ${response.status}`);
+  await warmSignIn(manager);
 }
 
 /** Скільки секунд до кінця дії токена вже варто оновити його заздалегідь. */
@@ -79,13 +137,14 @@ function renewOnce(manager: Pick<UserManager, 'signinSilent'>): Promise<User | n
  * Тихо оновлює токени зараз, а не перед кінцем строку. Потрібно після повернення з повторного входу через Google:
  * сервіс входу тоді дає сесії новий id, а `sid` старого ID token-а лишається від попереднього, і вихід з ним
  * сервер відхилив би (сесія жила б далі). Нові токени несуть новий `sid`, а якщо людина обрала інший обліковий
- * запис Google, вкладка переходить на нього. Сесії немає — користувача забуваємо; мережевий збій нічого не ламає.
+ * запис Google, вкладка переходить на нього (`forgetEndedSession`). Сесії немає — користувача забуваємо; мережевий
+ * збій нічого не ламає.
  */
-export async function renewSession(manager: Pick<UserManager, 'signinSilent' | 'removeUser'> = userManager): Promise<void> {
+export async function renewSession(manager: SessionManager = userManager): Promise<void> {
   try {
     await renewOnce(manager);
   } catch (error) {
-    forgetEndedSession(error, manager);
+    await forgetEndedSession(error, manager);
   }
 }
 
@@ -96,8 +155,10 @@ export async function renewSession(manager: Pick<UserManager, 'signinSilent' | '
  * не увійшов або оновити не вдалося (тоді 401 веде на вхід, як і раніше).
  */
 export async function getAccessToken(
-  manager: Pick<UserManager, 'getUser' | 'signinSilent' | 'removeUser'> = userManager,
+  manager: SessionManager = userManager,
 ): Promise<string | null> {
+  // сторінка вже замінюється: її запити належать попередній людині й не мають піти від імені нової
+  if (switched.has(manager)) return new Promise(() => undefined);
   let user: User | null;
   try {
     user = await manager.getUser();
@@ -113,8 +174,8 @@ export async function getAccessToken(
   } catch (error) {
     // сесії входу немає — забуваємо користувача; сервер входу недоступний — вирішуємо за старим токеном
     if (isSessionEnded(error)) {
-      forgetEndedSession(error, manager);
-      return null;
+      await forgetEndedSession(error, manager);
+      return switched.has(manager) ? new Promise(() => undefined) : null;
     }
   }
   return user.expired ? null : user.access_token;

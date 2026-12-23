@@ -65,11 +65,15 @@ export async function renewSession(): Promise<void> {
   await (await loadAuth()).renewSession();
 }
 
-/** Забуває користувача у вкладці (сервер не прийняв токен). Без сесії — нічого не вантажить. Не падає. */
+/**
+ * Забуває користувача у вкладці (сервер не прийняв токен). Гостю нічого не вантажить. Не падає.
+ * Запис сесії могли прибрати повз нас (очищення даних сайту), а завантажений модуль входу ще памʼятає людину:
+ * тоді забуває і він, інакше сторінка входу бачила б «увійшов» і вела назад по колу.
+ */
 export async function forgetUser(): Promise<void> {
-  if (!hasStoredSession()) return;
+  if (!hasStoredSession() && !loading) return;
   try {
-    await (await loadAuth()).userManager.removeUser();
+    await (await loadAuth()).forgetRejectedUser();
   } catch {
     // модуль входу не завантажився — прибираємо запис сесії самі, щоб сторінка входу не бачила «увійшов»
     sessionStorageOrNull()?.removeItem(OIDC_USER_KEY);
@@ -85,6 +89,11 @@ export function prepareSignIn(): void {
   loadAuth()
     .then((auth) => auth.warmSignIn())
     .catch(() => undefined);
+}
+
+/** Чи можна зараз вийти (`prepareSignOut` з userManager.ts); сервіс входу не відповідає — помилка. */
+export async function prepareSignOut(): Promise<void> {
+  await (await loadAuth()).prepareSignOut();
 }
 
 /**

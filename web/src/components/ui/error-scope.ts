@@ -7,7 +7,21 @@ export interface QueryLike {
   isError: boolean;
   error: unknown;
   isFetching?: boolean;
+  /** Останні завантажені дані: лишаються й тоді, коли оновити їх не вдалося. */
+  data?: unknown;
   refetch: () => unknown;
+}
+
+type MaybeQuery = QueryLike | null | undefined;
+
+/** Показати нічого: запит упав, а даних ще не було. Невдале оновлення вже показаного сюди не належить. */
+export function failedToLoad(query: MaybeQuery): query is QueryLike {
+  return Boolean(query?.isError) && query?.data === undefined;
+}
+
+/** Оновити не вдалося, а попередні дані є: сторінка лишає їх на екрані. */
+export function failedToUpdate(query: MaybeQuery): query is QueryLike {
+  return Boolean(query?.isError) && query?.data !== undefined;
 }
 
 /** Помилка сторінки, яку показує один рядок під заголовком (або вгорі області, якщо заголовка немає). */

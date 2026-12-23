@@ -34,6 +34,13 @@ describe('invalidateFor: schedule.changed', () => {
   });
 });
 
+describe('invalidateFor: відсутність', () => {
+  it.each(['absence.created', 'absence.updated'] as const)('%s перечитує й зміни: від неї залежить, чи буде замінник', (type) => {
+    const keys = invalidatedKeys((client) => invalidateFor(client, { type, data: { absenceId: 'a-1' } } as never));
+    expect(keys).toEqual(expect.arrayContaining([qk.admin.changes.all, qk.admin.absences.all, ['admin', 'dashboard'], qk.me.all]));
+  });
+});
+
 /** fetch для SSE: перший потік сервер закриває, другий тримає відкритим. */
 function installStreams() {
   const closers: (() => void)[] = [];

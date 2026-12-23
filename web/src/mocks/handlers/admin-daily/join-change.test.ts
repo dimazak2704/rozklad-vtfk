@@ -6,7 +6,8 @@ import type { LoadItem } from '@/api/load';
 import type { ChangeDto, CreateChangeRequest, LessonView, OrderDto, PublicGroupDto, ScheduleDto, TeacherAvailabilityDto } from '@/api/types';
 import { buildSchedule, ROOMS } from '@/mocks/fixtures';
 import { resetMockStores } from '@/mocks/store';
-import { applyChanges, toChangeView } from '../public';
+import { toChangeView } from '../public';
+import { applyChanges } from './change-effects';
 
 /** Понеділок 09.11.2026, 07:40 за Києвом — демо-ранок. */
 const MORNING = new Date('2026-11-09T05:40:00Z');

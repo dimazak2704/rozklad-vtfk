@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import ua.vtc.rozklad.core.shared.error.ConflictDto.Owner;
 import ua.vtc.rozklad.core.shared.error.ConflictDto.Severity;
 import ua.vtc.rozklad.core.shared.error.ConflictDto;
 import ua.vtc.rozklad.core.shared.error.ConflictKind;
@@ -80,8 +81,20 @@ final class ConflictText {
     /** Dated conflicts carry the date, template conflicts the weekday (CONTRACTS.md {@code Conflict}). */
     static ConflictDto conflict(ConflictKind kind, Severity severity, String message, Collection<UUID> lessonIds,
                                 LessonDay day, int pair) {
-        return day.isDated()
-                ? new ConflictDto(kind, severity, message, List.copyOf(lessonIds), day.date(), null, pair)
-                : new ConflictDto(kind, severity, message, List.copyOf(lessonIds), null, day.weekday(), pair);
+        return conflict(kind, severity, message, lessonIds, day, pair, null);
+    }
+
+    static ConflictDto conflict(ConflictKind kind, Severity severity, String message, Collection<UUID> lessonIds,
+                                LessonDay day, int pair, Owner owner) {
+        return new ConflictDto(kind, severity, message, List.copyOf(lessonIds), day.isDated() ? day.date() : null,
+                day.isDated() ? null : day.weekday(), pair, owner);
+    }
+
+    static Owner groupOwner(UUID groupId, ConflictFacts facts) {
+        return new Owner(Owner.Type.GROUP, groupId, facts.groupCode(groupId));
+    }
+
+    static Owner teacherOwner(UUID teacherId, ConflictFacts facts) {
+        return new Owner(Owner.Type.TEACHER, teacherId, facts.teacherName(teacherId));
     }
 }

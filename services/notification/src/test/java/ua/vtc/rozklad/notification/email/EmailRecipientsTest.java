@@ -3,6 +3,7 @@ package ua.vtc.rozklad.notification.email;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -68,6 +69,28 @@ class EmailRecipientsTest {
                 person(DISPATCHER, true, "DISPATCHER")));
 
         assertThat(recipients.of(toOffice())).extracting(MailRecipient::accountId).containsExactly(DISPATCHER);
+    }
+
+    /** The address was just corrected in «Доступи»: a letter to one person never goes by the cached answer. */
+    @Test
+    void oneTeacherOrAccountIsReadPastTheCache() {
+        UUID teacher = UUID.randomUUID();
+        doReturn(List.of()).when(cache).get(anyString(), any(), any(), any());
+        when(core.mailRecipients(MailRecipientQuery.teacher(teacher))).thenReturn(List.of(
+                person(ACTOR, true, "TEACHER"), person(REVOKED, false, "TEACHER")));
+        when(core.mailRecipients(MailRecipientQuery.account(ADMIN))).thenReturn(List.of(person(ADMIN, true, "ADMIN")));
+
+        assertThat(recipients.teacher(teacher)).extracting(MailRecipient::accountId).containsExactly(ACTOR);
+        assertThat(recipients.of(intent(EmailKind.SUBSTITUTION_NOTICE, EmailNoticeTarget.TEACHER, teacher, null)))
+                .extracting(MailRecipient::accountId).containsExactly(ACTOR);
+        assertThat(recipients.of(intent(EmailKind.TEST, EmailNoticeTarget.ACCOUNT, null, ADMIN)))
+                .extracting(MailRecipient::accountId).containsExactly(ADMIN);
+        assertThat(recipients.of(toOffice())).as("the office lists stay cached").isEmpty();
+    }
+
+    private static EmailNotice intent(EmailKind kind, EmailNoticeTarget target, UUID teacher, UUID account) {
+        return new EmailNotice(kind, target, teacher, account, null, null, null, "{}", UUID.randomUUID(),
+                "test:" + UUID.randomUUID(), Instant.parse("2026-10-19T07:00:00Z"));
     }
 
     private static EmailNotice toOffice() {

@@ -174,4 +174,18 @@ describe('порядок, лічильник і вигляд видів', () => 
     const sample = within(dialog).getByText('На графіку семестру').closest('figure') as HTMLElement;
     expect(sample).toHaveTextContent('ОП · Оборонна підготовка');
   });
+
+  it('назва виду — кнопка: Tab доходить до неї, Enter відкриває вид, Esc повертає фокус на назву', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const row = await rowOf('НС');
+    const name = within(row).getByRole('button', { name: 'Національний спротив' });
+    name.focus();
+    await user.keyboard('{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: 'НС · Національний спротив' });
+    expect(dialog).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(within(row).getByRole('button', { name: 'Національний спротив' })).toHaveFocus());
+  });
 });

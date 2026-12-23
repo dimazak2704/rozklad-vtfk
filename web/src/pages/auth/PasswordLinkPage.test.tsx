@@ -119,8 +119,12 @@ describe('Новий пароль за посиланням', () => {
     expect(screen.getByRole('link', { name: 'Увійти' })).toBeInTheDocument();
   });
 
-  it('невідомий токен', async () => {
+  it('невідомий токен: заголовок каже про проблему, а не обіцяє форму, і звідси можна увійти', async () => {
     renderAt('no-such-token');
-    expect(await screen.findByText(/Посилання неповне або застаріле/)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Посилання не діє' })).toBeInTheDocument();
+    expect(screen.getByText(/неповне або застаріле/)).toBeInTheDocument();
+    expect(screen.queryByText('Новий пароль')).not.toBeInTheDocument();
+    // після входу — кабінет, а не це саме недійсне посилання
+    expect(screen.getByRole('link', { name: 'Увійти' })).toHaveAttribute('href', '/login?returnTo=%2Fme');
   });
 });

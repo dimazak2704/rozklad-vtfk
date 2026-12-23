@@ -5,6 +5,8 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/lib/cn';
 import { IconButton } from './IconButton';
 import { useReturnFocus } from './returnFocus';
+import { toastModalRef } from './toastClearance';
+import { keepOpenForToasts } from './toasterLayer';
 
 type Side = 'bottom' | 'right' | 'left';
 
@@ -59,6 +61,7 @@ export function DrawerContent({
   children,
   onOpenAutoFocus,
   onCloseAutoFocus,
+  onInteractOutside,
   ...props
 }: DrawerContentProps) {
   const returnFocus = useReturnFocus((event) => {
@@ -82,6 +85,10 @@ export function DrawerContent({
           className,
         )}
         {...props}
+        onInteractOutside={(event) => {
+          keepOpenForToasts(event);
+          onInteractOutside?.(event);
+        }}
         {...returnFocus}
       >
         {side === 'bottom' ? (
@@ -100,7 +107,7 @@ export function DrawerContent({
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-5 sm:px-5">{children}</div>
         {footer ? (
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-separator px-5 py-3">{footer}</div>
+          <div ref={toastModalRef} className="flex flex-wrap items-center justify-end gap-2 border-t border-separator px-5 py-3">{footer}</div>
         ) : null}
       </Vaul.Content>
     </Vaul.Portal>

@@ -25,3 +25,26 @@ test('рядок змін на телефоні: «вид · хто» одним
   expect(button.x).toBeGreaterThan(first.x + first.width - 1);
   expect(button.y).toBeLessThan(second.y + second.height);
 });
+
+test('порожнє порівняння має відступ від рамки: «Нічого не знайдено» і «Версії однакові»', async ({ page, isMobile }) => {
+  await loginWithMockRoles(page, 'ADMIN');
+  await page.goto(`/admin/timetable?version=${DEMO_DRAFT}&mode=diff&base=${PUBLISHED}`);
+  await expect(page.locator('[data-diff-row]').first()).toBeVisible({ timeout: 30_000 });
+  const paddingOf = (title: string) =>
+    page.getByText(title, { exact: true }).evaluate((text) => Number.parseFloat(getComputedStyle(text.parentElement as HTMLElement).paddingInlineStart));
+
+  await page.getByRole('searchbox', { name: 'Пошук у змінах' }).fill('йййййй');
+  expect(await paddingOf('Нічого не знайдено')).toBeGreaterThanOrEqual(16);
+
+  test.skip(isMobile, 'Копію версії робимо з широкого екрана');
+  await page.getByRole('button', { name: 'Ще дії' }).click();
+  await page.getByRole('menuitem', { name: 'Нова версія (копія цієї)' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /Створити/ }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('grid').first()).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Ще дії' }).click();
+  await page.getByRole('menuitem', { name: 'Порівняти з іншою версією' }).click();
+  await page.getByRole('combobox', { name: 'Базова версія для порівняння' }).click();
+  await page.getByRole('option', { name: /Чернетка: рівні дні/ }).click();
+  expect(await paddingOf('Версії однакові')).toBeGreaterThanOrEqual(16);
+});

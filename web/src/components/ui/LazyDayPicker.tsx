@@ -33,7 +33,7 @@ export function LazyDayPicker(props: DayPickerProps) {
   if (Calendar) return <Calendar {...props} />;
   // місце — як у календаря на місяць (шість тижнів), щоб спливне вікно не стрибало, коли він зʼявиться
   return (
-    <div className="flex h-[19.5rem] w-[16.25rem] flex-col items-center justify-center gap-3 p-4 text-center">
+    <div className="flex h-[19.5rem] w-[16.25rem] flex-col pointer-coarse:h-[21.75rem] pointer-coarse:w-[min(19.25rem,calc(100vw-2.125rem))] items-center justify-center gap-3 p-4 text-center">
       {failed ? (
         <>
           <p className="text-ui text-secondary">Календар не завантажився. Перевірте зʼєднання.</p>

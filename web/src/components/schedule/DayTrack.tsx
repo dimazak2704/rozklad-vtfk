@@ -43,12 +43,15 @@ export function DayTrack({
   status,
   minutes,
   ownPairs,
+  showTimes = false,
   className,
 }: {
   slots: readonly TimedSlot[];
   status: PairStatus;
   minutes: number;
   ownPairs?: ReadonlySet<number> | null;
+  /** Show the full bell schedule when the track has a row of its own. */
+  showTimes?: boolean;
   className?: string;
 }) {
   // колонки: пара, проміжок, пара, проміжок, …, пара
@@ -114,9 +117,9 @@ export function DayTrack({
               : index === laterIndex
                 ? 'text-secondary'
                 : 'text-muted';
-          const named = index === focusIndex || index === laterIndex;
+          const named = showTimes || index === focusIndex || index === laterIndex;
           const time =
-            index === focusIndex ? (
+            showTimes || index === focusIndex ? (
               <>
                 {slot.startsAt}
                 <span className="hidden @[5.25rem]:inline">–{slot.endsAt}</span>
@@ -153,7 +156,7 @@ export function DayTrack({
               {next && moment?.at === 'gap' && moment.index === index ? (
                 <span data-now-gap="" className="row-start-2 h-2 rounded-full bg-accent" style={{ gridColumn: column(index) + 1 }} />
               ) : null}
-              {/* номер пари під смугою; «N пара» і час — лише біля поточної (наступної) */}
+              {/* Compact tracks focus on the next bell. The full track labels every slot. */}
               <span
                 data-track-label={slot.pair}
                 className="@container row-start-3 flex min-w-0 flex-col overflow-clip text-caption leading-4 whitespace-nowrap figures"
@@ -175,7 +178,7 @@ export function DayTrack({
       </div>
       {/* вузька доріжка: час не вміщається в колонку — ті самі підписи одним рядком, увага ліворуч, далі праворуч */}
       {focus ? (
-        <div data-track-narrow="" className={cn('hidden justify-between gap-3 text-caption leading-4 whitespace-nowrap figures', narrow.row)}>
+        <div data-track-narrow="" className={cn('hidden flex-wrap justify-between gap-x-3 gap-y-1 text-caption leading-4 whitespace-nowrap figures', narrow.row)}>
           <span className="font-semibold text-accent">
             {focus.pair}{'\u00a0'}пара · {focus.startsAt}–{focus.endsAt}
           </span>

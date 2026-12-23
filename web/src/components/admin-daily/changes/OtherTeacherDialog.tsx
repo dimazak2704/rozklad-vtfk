@@ -6,6 +6,7 @@ import { Button, Dialog, DialogClose, DialogContent, ErrorState, Input, LoadingR
 import { assignLabel, availabilityLabel, reasonForOption } from '../model';
 import type { TeacherLabel } from '../teacher-label';
 import { useTeacherLabel } from '../useTeacherLabel';
+import { CallNote } from './CallNote';
 import { DayScheduleToggle } from './DaySchedule';
 import {
   defaultDiscipline,
@@ -19,6 +20,7 @@ import {
 } from './manual-teacher';
 import { ReasonPicker } from './ReasonPicker';
 import type { ManualChoice, ReasonInput } from './useDecisionActions';
+import { useCallAhead } from './useTeacherReply';
 
 type DialogLesson = Pick<LessonView, 'id' | 'pair' | 'group' | 'subgroup' | 'discipline'>;
 
@@ -70,6 +72,7 @@ export function OtherTeacherDialog({ open, onOpenChange, date, lesson, reasonCat
   const sections = manualSections(items);
   const chosenItem = items.find((item) => item.teacher.id === chosen && item.status === 'FREE') ?? null;
   const discipline = chosenItem ? (disciplineId ?? defaultDiscipline(chosenItem, lesson)) : null;
+  const unreached = useCallAhead(chosenItem?.teacher.id, approvalMode === 'CONFIRM') !== null;
   const kind = manualChangeKind(discipline, lesson);
   const reasonNow: ReasonInput = reason ?? { code: reasonForOption(kind, reasonCategory), text: '' };
 
@@ -93,6 +96,7 @@ export function OtherTeacherDialog({ open, onOpenChange, date, lesson, reasonCat
     const choices = disciplineChoices(item, lesson);
     return (
       <>
+        <CallNote teacher={item.teacher} approvalMode={approvalMode} />
         {choices.length > 1 ? (
           <Select<Uuid>
             aria-label="Дисципліна"
@@ -220,7 +224,7 @@ export function OtherTeacherDialog({ open, onOpenChange, date, lesson, reasonCat
                 onAssign({ teacher: chosenItem.teacher, disciplineId: kind === 'REPLACE_DISCIPLINE' ? discipline : null, reason: reasonNow })
               }
             >
-              {assignLabel(approvalMode)}
+              {assignLabel(approvalMode, unreached)}
             </Button>
           </>
         }

@@ -101,7 +101,7 @@ export function Chip({
           aria-label={removeLabel}
           onClick={onRemove}
           disabled={disabled}
-          className="inline-flex w-7 items-center justify-center pe-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
+          className="inline-flex w-7 items-center justify-center pe-1 hover:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
         >
           <X aria-hidden="true" className="size-3.5" />
         </button>

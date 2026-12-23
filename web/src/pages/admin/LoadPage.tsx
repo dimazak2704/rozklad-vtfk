@@ -5,6 +5,7 @@ import { useSemesters, activeSemesterOf, useShiftWindows } from '@/api/calendar'
 import { useCatalogOptions } from '@/api/catalog';
 import { useDeleteLoadItem, useLoadItems, type LoadItem } from '@/api/load';
 import type { LoadSource } from '@/api/types';
+import { waitsForNetwork } from '@/components/admin-daily/network';
 import { DeleteDialog } from '@/components/catalog/DeleteDialog';
 import { useTableUrlState } from '@/components/catalog/useTableUrlState';
 import { DeriveDialog } from '@/components/load/DeriveDialog';
@@ -14,7 +15,7 @@ import { formatHours } from '@/components/load/pattern';
 import { GroupWeekSummary, TeacherLoadSummary } from '@/components/load/LoadSummaries';
 import { DEFAULT_LOAD_SOURCE, useLoadColumns } from '@/components/load/useLoadColumns';
 import { Link } from 'react-router';
-import { Button, buttonClass, DataTable, EmptyState, PageErrorBanner, PageHeader, Panel, RowActions, Skeleton, Tooltip } from '@/components/ui';
+import { Button, buttonClass, DataTable, EmptyState, OfflineState, PageErrorBanner, PageHeader, Panel, RowActions, RowOpen, Skeleton, Tooltip } from '@/components/ui';
 import { matchScore } from '@/lib/search';
 import { sortRows } from '@/lib/sort';
 import { useRowCursor } from '@/components/catalog/useRowCursor';
@@ -69,7 +70,15 @@ export default function LoadPage() {
   // у таблиці за групами код групи — лише в першому рядку групи: решта рядків читаються як її частина
   const [groupStarts, setGroupStarts] = useState<ReadonlySet<string> | null>(null);
 
-  const columns = useLoadColumns({ groupId, groupStarts, groupTheory });
+  const loadColumns = useLoadColumns({ groupId, groupStarts, groupTheory });
+  // дисципліна — основна дія рядка: Tab доходить до неї, Enter відкриває запис (клік по рядку — теж)
+  const columns = useMemo(
+    () =>
+      loadColumns.map((column) =>
+        column.id === 'discipline' ? { ...column, cell: (item: LoadItem) => <RowOpen className="block w-full">{column.cell(item)}</RowOpen> } : column,
+      ),
+    [loadColumns],
+  );
 
   // сортуємо всі знайдені записи, а не лише сторінку, і лише потім ділимо на сторінки
   const sorted = useMemo(() => {
@@ -96,6 +105,14 @@ export default function LoadPage() {
     enabled: editing === null && deleting === null && !deriving,
   });
 
+  if (waitsForNetwork(semesters)) {
+    return (
+      <div className="flex flex-col gap-5">
+        <PageHeader title="Навантаження" />
+        <OfflineState description="Навантаження ще не завантажене. Воно зʼявиться саме, щойно відновиться звʼязок." />
+      </div>
+    );
+  }
   if (semesters.isPending) {
     return (
       <div className="flex flex-col gap-5">
@@ -105,7 +122,7 @@ export default function LoadPage() {
       </div>
     );
   }
-  if (semesters.isError) {
+  if (semesters.isLoadingError) {
     return (
       <div className="flex flex-col gap-5">
         <PageHeader title="Навантаження" />
@@ -195,8 +212,8 @@ export default function LoadPage() {
           />
         )}
         pagination={
-          !groupId && filtered.length > PAGE_SIZE
-            ? { page: table.page, size: PAGE_SIZE, total: filtered.length, onPageChange: table.setPage, noun: 'записів' }
+          !groupId
+            ? { page: table.page, size: PAGE_SIZE, total: filtered.length, onPageChange: table.setPage, noun: 'записів', hideSingle: true }
             : undefined
         }
         empty={

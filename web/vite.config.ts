@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
@@ -11,6 +12,7 @@ import { isCachedPageNavigation } from './src/api/page-cache-route.ts';
 import { isCachedPublicApiRequest, PUBLIC_API_CACHE } from './src/api/public-api-cache.ts';
 import { savedCopyPlugin } from './src/api/saved-copy-plugin.ts';
 import { serverBusyFallbackPlugin } from './src/api/server-busy-plugin.ts';
+import { SW_ROUTES_SOURCE } from './src/api/sw-routes.ts';
 import { BOOT_PAGES, pathPattern } from './src/app/boot-routes.ts';
 import { deferBoot, type BootRoute } from './src/app/boot.ts';
 
@@ -53,8 +55,8 @@ function pwa(): Plugin[] {
       scope: '/',
       display: 'standalone',
       orientation: 'any',
-      background_color: '#f3f6fa',
-      theme_color: '#0c3669',
+      background_color: '#fdfdfe',
+      theme_color: '#214ad4',
       categories: ['education'],
       icons: [
         { src: '/pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
@@ -84,6 +86,8 @@ function pwa(): Plugin[] {
       // чекав би, доки закриються всі вкладки й PWA, а старий і далі віддавав би стару оболонку
       skipWaiting: true,
       clientsClaim: true,
+      // збереження до /api — повз воркер, щоб запит сторінки, яка закривається, дійшов до сервера (sw-routes.ts)
+      importScripts: [`/${SW_ROUTES_FILE}`],
       runtimeCaching: [
         {
           // /api, /auth, повернення після входу й сторінки з одноразовим токеном завжди йдуть у мережу
@@ -142,6 +146,23 @@ function dropMockServiceWorker(): Plugin {
       async handler() {
         await rm(resolve(outDir, 'mockServiceWorker.js'), { force: true });
       },
+    },
+  };
+}
+
+/**
+ * Хеш вмісту в назві: `importScripts` бере файл із HTTP-кешу, тож змінений вміст має мати нову адресу. У /assets/ — бо
+ * там nginx уже віддає такі файли назавжди.
+ */
+const SW_ROUTES_FILE = `assets/sw-routes-${createHash('sha256').update(SW_ROUTES_SOURCE).digest('hex').slice(0, 8)}.js`;
+
+/** Кладе у збірку сценарій, який підключає воркер PWA (`importScripts` вище). */
+function serviceWorkerRoutes(): Plugin {
+  return {
+    name: 'rozklad:service-worker-routes',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: SW_ROUTES_FILE, source: SW_ROUTES_SOURCE });
     },
   };
 }
@@ -210,7 +231,7 @@ export default defineConfig(({ mode }) => {
   };
 
   return {
-    plugins: [react(), tailwindcss(), dropMockServiceWorker(), deferredBoot(env.VITE_API_BASE || '/api'), ...pwa()],
+    plugins: [react(), tailwindcss(), dropMockServiceWorker(), serviceWorkerRoutes(), deferredBoot(env.VITE_API_BASE || '/api'), ...pwa()],
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
     },

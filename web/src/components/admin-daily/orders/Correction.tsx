@@ -1,5 +1,8 @@
 import { useOrderRevisions } from '@/api/admin-daily';
-import type { OrderDto, OrderRevisionDto, PrintedOrderItem } from '@/api/types';
+import { useTelegramEnabled } from '@/api/meta';
+import type { Nullable, OrderDto, PrintedOrderItem } from '@/api/types';
+import { changePairsText } from '@/components/public/changes/change-lesson';
+import { Disclosure, ErrorState, LoadingRegion, Section, SkeletonText } from '@/components/ui';
 import { formatInstant } from '@/lib/date';
 import { countLabel } from '@/lib/labels';
 import { correctionDiff } from './correction-diff';
@@ -11,7 +14,7 @@ function Row({ item, removed = false }: { item: PrintedOrderItem; removed?: bool
   return (
     <li className="flex flex-col gap-0.5 py-2">
       <span className="text-caption font-semibold text-secondary">
-        <span className="figures">{item.groupCode}</span>, <span className="figures">{item.pairLabel}</span> пара
+        <span className="figures">{item.groupCode}</span>, <span className="figures">{changePairsText(item.pairLabel)}</span>
         {removed ? <span className="font-normal text-cancel"> · більше не діє</span> : null}
       </span>
       <span className={removed ? 'text-ui text-muted line-through' : 'text-ui'}>
@@ -29,10 +32,11 @@ function Row({ item, removed = false }: { item: PrintedOrderItem; removed?: bool
 }
 
 /**
- * Чернетка виправлення: що саме зміниться в уже опублікованому розпорядженні. Номер і дата лишаються,
- * а групи й викладачі цих рядків отримають «Виправлено розпорядження №N».
+ * Чернетка виправлення: що саме зміниться в уже опублікованому розпорядженні. Номер і дата лишаються, а
+ * «Виправлено розпорядження №N» отримають викладачі цих рядків, з ботом — і групи.
  */
 export function CorrectionChanges({ published, correction }: { published: OrderDto; correction: OrderDto }) {
+  const telegram = useTelegramEnabled();
   const diff = correctionDiff(published, correction);
   const total = diff.added.length + diff.removed.length;
   return (
@@ -42,8 +46,9 @@ export function CorrectionChanges({ published, correction }: { published: OrderD
         {total > 0 ? ` · ${countLabel(total, ROWS)}` : ''}
       </h2>
       <p className="text-ui text-secondary">
-        Номер і дата лишаються. Після публікації документ перегенерується, а групи й викладачі цих рядків отримають
-        «Виправлено розпорядження №{published.number ?? '—'}».
+        Номер і дата лишаються. Після публікації документ перегенерується, а{' '}
+        {telegram ? 'групи й викладачі цих рядків отримають' : 'викладачі цих рядків, які мають обліковий запис, отримають лист'} «Виправлено розпорядження №
+        {published.number ?? '—'}».
       </p>
       {diff.added.length > 0 ? (
         <ul aria-label="Нові чи змінені рядки" className="flex flex-col divide-y divide-[var(--border-color-separator)]">
@@ -64,38 +69,50 @@ export function CorrectionChanges({ published, correction }: { published: OrderD
   );
 }
 
-function versionLine(revision: OrderRevisionDto): string {
-  const who = revision.replacedBy ? ` (${revision.replacedBy})` : '';
-  return `Версія ${revision.revision} від ${formatInstant(revision.publishedAt)} — замінена ${formatInstant(revision.replacedAt)}${who}`;
+/** «19.11.2026, 17:19 (admin)». */
+function when(at: string, who: Nullable<string>): string {
+  return `${formatInstant(at)}${who ? ` (${who})` : ''}`;
 }
 
-/** Опубліковане й уже виправлене розпорядження: коли виправили і які версії були до того. */
-export function OrderCorrections({ order }: { order: OrderDto }) {
+/** Опубліковане й уже виправлене розпорядження: яка версія чинна і що стояло в попередніх. */
+export function OrderVersions({ order }: { order: OrderDto }) {
   const corrected = order.revision > 1;
   const revisions = useOrderRevisions(order.id, corrected);
   if (!corrected) return null;
   return (
-    <div className="flex flex-col gap-2 text-ui text-secondary">
-      <p>
-        Виправлено{order.correctedAt ? ` ${formatInstant(order.correctedAt)}` : ''}
-        {order.correctedBy ? ` (${order.correctedBy})` : ''}: це версія {order.revision}.
+    <Section title="Версії" className="gap-2" headingLevel={2}>
+      <p className="text-ui text-secondary">
+        Чинна — версія {order.revision}
+        {order.correctedAt ? `: виправлено ${when(order.correctedAt, order.correctedBy)}` : ''}.
       </p>
       {revisions.data && revisions.data.length > 0 ? (
-        <ul aria-label="Попередні версії" className="flex flex-col gap-2">
+        <ul aria-label="Попередні версії" className="flex flex-col">
           {revisions.data.map((revision) => (
             <li key={revision.revision}>
-              <details>
-                <summary className="cursor-pointer">{versionLine(revision)}</summary>
+              <Disclosure summary={`Версія ${revision.revision} від ${when(revision.publishedAt, revision.publishedBy)}`} contentClassName="pt-0">
                 <ul className="flex flex-col divide-y divide-[var(--border-color-separator)]">
                   {[...revision.items, ...revision.roomChanges].map((item, index) => (
                     <Row key={index} item={item} />
                   ))}
                 </ul>
-              </details>
+              </Disclosure>
             </li>
           ))}
         </ul>
+      ) : revisions.isPending ? (
+        <LoadingRegion label="Завантажуємо попередні версії…">
+          <SkeletonText lines={1} />
+        </LoadingRegion>
+      ) : revisions.isError ? (
+        <ErrorState
+          error={revisions.error}
+          title="Попередні версії не завантажилися"
+          size="sm"
+          className="py-0"
+          onRetry={() => void revisions.refetch()}
+          retrying={revisions.isFetching}
+        />
       ) : null}
-    </div>
+    </Section>
   );
 }

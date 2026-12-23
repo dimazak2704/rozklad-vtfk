@@ -55,6 +55,14 @@ describe('ChangesList', () => {
     expect(screen.getByRole('link', { name: /1ВЕ/ })).toBeInTheDocument();
   });
 
+  it('рядок на кілька пар — «3–4 пари» і в тексті, і в назві кнопки, як у картці деталей', () => {
+    const range = { ...g1ve, items: [item({ pairLabel: '3-4', rowType: 'ADDITIONAL' }), item({ pairLabel: '1' })] };
+    const { container } = renderWithProviders(<ChangesList groups={[range]} date="2026-11-19" myGroupIds={new Set()} mainOrderNumber={63} />);
+    expect(container).not.toHaveTextContent('3-4');
+    expect(screen.getByRole('button', { name: /3–4\sпари.*1ВЕ/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /1\sпара.*1ВЕ/ })).toBeInTheDocument();
+  });
+
   it('перенесена пара — та сама підказка в обох рядках; зміна аудиторії — заняття і «~~ауд. 406~~ 404», як на сторінці групи', () => {
     const withLesson = {
       ...g1ve,
@@ -64,12 +72,50 @@ describe('ChangesList', () => {
     };
     const { container } = renderWithProviders(<ChangesList groups={[withLesson]} date="2026-11-19" myGroupIds={new Set()} mainOrderNumber={63} />);
     const [placed, vacated, room] = [...container.querySelectorAll('ol > li')] as [HTMLElement, HTMLElement, HTMLElement];
-    expect(placed).toHaveTextContent('перенесено з 2-ї пари');
-    expect(vacated).toHaveTextContent('перенесено на 1-шу пару');
+    expect(placed).toHaveTextContent('перенесено з 2\u2011ї пари');
+    expect(vacated).toHaveTextContent('перенесено на 1\u2011шу пару');
     expect(room).toHaveTextContent('БіЕ, Кучер');
     expect(room).not.toHaveTextContent('Пара за розкладом');
     expect(room.querySelector('s')).toHaveTextContent(/^ауд.\s406$/);
     expect(room).toHaveTextContent(/Замість ауд.\s406\s?тепер 404/);
+  });
+});
+
+describe('ChangesList: вичитана дисципліна й пара за розкладом', () => {
+  const nothing = { discipline: null, teacher: null };
+  const show = (items: ChangeView[], commonReason: string | null = null) => {
+    const group = { group: g1ve.group, items };
+    renderWithProviders(<ChangesList groups={[group]} date="2026-11-19" myGroupIds={new Set()} mainOrderNumber={63} commonReason={commonReason} />);
+    return screen.getAllByRole('button', { name: /пара/ });
+  };
+
+  it('«Вичитано» без нового заняття — «Пари не буде», закреслено, з причиною і без аудиторії; з новим — «Заміна»', () => {
+    const [gone, replaced] = show(
+      [
+        item({ pairLabel: '4', rowType: 'FINISHED', from: { discipline: 'ЕіФБ', teacher: 'Охота' }, to: nothing, reasonText: 'Вичит.', room: null }),
+        item({ pairLabel: '5', rowType: 'FINISHED', reasonText: 'Вичит.' }),
+      ],
+      // причина, спільна для більшості рядків, тут однаково лишається
+      'Години дисципліни вичитано',
+    ) as [HTMLElement, HTMLElement];
+    expect(gone).toHaveTextContent('Пари не буде');
+    expect(within(gone).getByText(/ЕіФБ, Охота/)).toHaveClass('line-through');
+    expect(replaced).toHaveTextContent('Заміна');
+    expect(replaced).toHaveTextContent('Замість: ФК, Феліксов');
+    for (const row of [gone, replaced]) {
+      expect(row).toHaveTextContent('Години дисципліни вичитано');
+      expect(row).not.toHaveTextContent('Вичитано');
+    }
+  });
+
+  it('«За розкладом» сказано один раз: далі — заняття, а коли рядок його не називає — «Пара за розкладом»', () => {
+    const [bare, named] = show([
+      item({ pairLabel: '1', rowType: 'AS_SCHEDULED', from: { discipline: 'За розкладом', teacher: null }, to: nothing, room: null }),
+      item({ pairLabel: '2', rowType: 'AS_SCHEDULED', from: { discipline: 'ФіА', teacher: 'Грабенко' }, to: nothing, room: null }),
+    ]) as [HTMLElement, HTMLElement];
+    expect(bare.textContent?.match(/За розкладом/g)).toHaveLength(1);
+    expect(bare).toHaveTextContent('Пара за розкладом');
+    expect(named).toHaveTextContent('ФіА, Грабенко');
   });
 });
 
@@ -146,7 +192,7 @@ describe('ChangesList: картка пари, як у розкладі', () => {
     expect(await within(card).findByText('Фізика і астрономія')).toBeInTheDocument();
     expect(within(card).getByText('Заміна')).toBeInTheDocument();
     // поза сіткою «Коли» — з датою: день у картці не видно з контексту
-    expect(within(card).getByText(/четвер, 19 листопада, 1-ша пара · 08:30–09:50/i)).toBeInTheDocument();
+    expect(within(card).getByText(/четвер, 19 листопада, 1\u2011ша пара · 08:30–09:50/i)).toBeInTheDocument();
     expect(within(card).getByText(/ФК · Феліксов/).tagName).toBe('S');
     expect(within(card).getByText('Причина')).toBeInTheDocument();
     // значення — посилання на розклади цього дня (подання «день», як у посилання групи в списку)
@@ -167,7 +213,7 @@ describe('ChangesList: картка пари, як у розкладі', () => {
     await user.keyboard('{Enter}');
     const card = await screen.findByRole('dialog', { name: 'Деталі: ФіА, Грабенко, 2 пара, 1ВЕ' });
     expect(await within(card).findByText('Пари не буде')).toBeInTheDocument();
-    expect(within(card).getByText(/2-га пара · 10:00–11:20/)).toBeInTheDocument();
+    expect(within(card).getByText(/2\u2011га пара · 10:00–11:20/)).toBeInTheDocument();
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(row).toHaveFocus();
@@ -193,6 +239,21 @@ describe('ChangesList: картка пари, як у розкладі', () => {
     row.focus();
     await user.keyboard('{Enter}');
     expect(await screen.findByRole('dialog', { name: 'Деталі: Інша аудиторія, 4 пара, 1ВЕ' })).toBeInTheDocument();
+  });
+
+  it('виправлення повернуло пару: картка — звичайна пара, без «Заміна», «Було» й причини', async () => {
+    const returned = { ...substituted, kind: 'REGULAR', original: null, reasonText: null, changeId: 'c9' };
+    server.use(
+      http.get(apiPath('/public/schedule/group/:id'), () => HttpResponse.json({ ...schedule, days: [{ ...schedule.days[0], lessons: [returned] }] })),
+    );
+    const user = userEvent.setup();
+    const rooms = { group: GROUP, items: [{ ...g1ve.items[3], pairLabel: '1' }] } as unknown as ChangeGroup;
+    renderWithProviders(<ChangesList groups={[rooms]} date="2026-11-19" myGroupIds={new Set()} mainOrderNumber={63} />);
+    screen.getByRole('button', { name: /1 пара/ }).focus();
+    await user.keyboard('{Enter}');
+    const card = await screen.findByRole('dialog');
+    expect(await within(card).findByText('Фізика і астрономія')).toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/Заміна|Було|Причина|Інша аудиторія|не знайдено/);
   });
 
   it('розклад групи вантажиться наперед, лише коли миша чи фокус затрималися на рядку: прохід повз запитів не шле', async () => {

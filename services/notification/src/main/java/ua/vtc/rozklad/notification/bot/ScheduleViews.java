@@ -25,6 +25,7 @@ import ua.vtc.rozklad.notification.core.CoreQueries.DaySchedule;
 import ua.vtc.rozklad.notification.core.OwnerType;
 import ua.vtc.rozklad.notification.core.UpstreamRejectedException;
 import ua.vtc.rozklad.notification.core.UpstreamUnavailableException;
+import ua.vtc.rozklad.notification.substitution.UnpublishedSubstitutions;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineButton;
 import ua.vtc.rozklad.notification.telegram.ReplyMarkup.InlineKeyboard;
 import ua.vtc.rozklad.notification.text.Plurals;
@@ -45,14 +46,18 @@ public class ScheduleViews {
     private final ChatBindings bindings;
     private final BotReplies replies;
     private final MyGroupFlow myGroup;
+    private final TeacherMenu teacherMenu;
+    private final UnpublishedSubstitutions unpublished;
     private final Clock clock;
 
     public ScheduleViews(CoreQueries queries, ChatBindings bindings, BotReplies replies, MyGroupFlow myGroup,
-                         Clock clock) {
+                         TeacherMenu teacherMenu, UnpublishedSubstitutions unpublished, Clock clock) {
         this.queries = queries;
         this.bindings = bindings;
         this.replies = replies;
         this.myGroup = myGroup;
+        this.teacherMenu = teacherMenu;
+        this.unpublished = unpublished;
         this.clock = clock;
     }
 
@@ -83,7 +88,7 @@ public class ScheduleViews {
     public void teacherTomorrow(long chatId) {
         Optional<ChatBinding> teacher = bindings.teacherBinding(chatId);
         if (teacher.isEmpty()) {
-            replies.send(chatId, BotTexts.TEACHERS_ONLY, null);
+            teacherMenu.refuse(chatId);
             return;
         }
         showDay(chatId, null, OwnerType.TEACHER, teacher.get().getTeacherId(), today().plusDays(1), true);
@@ -145,8 +150,16 @@ public class ScheduleViews {
                          Window window, boolean archive) {
         DaySchedule schedule = queries.day(type, ownerId, date, archive);
         LocalDate nextStudyDay = schedule.day().studyDay() ? null : nextStudyDay(type, ownerId, date, archive);
-        return new Card(ScheduleCards.day(schedule, nextStudyDay, queries.teacherLabels()),
+        return new Card(ScheduleCards.day(schedule, nextStudyDay, queries.teacherLabels(),
+                ownUnpublished(chatId, type, ownerId, date)),
                 navigation(chatId, type, ownerId, date, nextStudyDay, privateChat, window));
+    }
+
+    /** Only the teacher's own day in his own chat: for everybody else a decision is hidden until its order. */
+    private UnpublishedSubstitutions.Day ownUnpublished(long chatId, OwnerType type, UUID ownerId, LocalDate date) {
+        boolean own = type == OwnerType.TEACHER && bindings.teacherBinding(chatId)
+                .filter(teacher -> ownerId.equals(teacher.getTeacherId())).isPresent();
+        return own ? unpublished.of(ownerId, date) : UnpublishedSubstitutions.Day.NONE;
     }
 
     /**
@@ -251,7 +264,8 @@ public class ScheduleViews {
                     .map(subscription -> ownerId.equals(subscription.getGroupId()))
                     .orElse(false);
             if (!following) {
-                rows.add(List.of(InlineButton.callback("⭐ Зробити моєю групою", CallbackData.subscribe(ownerId))));
+                rows.add(List.of(InlineButton.callback("⭐ Зробити моєю групою",
+                        CallbackData.subscribe(ownerId, date))));
             }
         }
         return InlineKeyboard.of(rows);

@@ -212,12 +212,14 @@ class AdminOrderControllerTest {
     void listReturnsAPage() throws Exception {
         given(queries.list(any(), any(), any(), any(), anyInt(), anyInt())).willReturn(new PageResponse<>(
                 List.of(new OrderDto.Summary(ORDER_ID, 35, LocalDate.of(2026, 10, 19), OrderKind.ORDER,
-                        OrderStatus.PUBLISHED, 8, Instant.parse("2026-10-18T14:00:00Z"), false)), 0, 20, 1));
+                        OrderStatus.PUBLISHED, 8, Instant.parse("2026-10-18T14:00:00Z"), false,
+                        Instant.parse("2026-10-18T15:30:00Z"))), 0, 20, 1));
 
         mockMvc.perform(get("/api/admin/orders").param("q", "35").with(TestJwts.admin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].number").value(35))
                 .andExpect(jsonPath("$.items[0].itemCount").value(8))
+                .andExpect(jsonPath("$.items[0].correctedAt").value("2026-10-18T15:30:00Z"))
                 .andExpect(jsonPath("$.total").value(1));
     }
 

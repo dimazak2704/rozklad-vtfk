@@ -3,17 +3,24 @@ package ua.vtc.rozklad.notification.bot;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.JsonPath;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import ua.vtc.rozklad.notification.binding.BindingTarget;
 import ua.vtc.rozklad.notification.binding.BindingType;
 import ua.vtc.rozklad.notification.bot.BotUpdate.ChatKind;
 import ua.vtc.rozklad.notification.bot.BotUpdate.ChatMessage;
 import ua.vtc.rozklad.notification.bot.BotUpdate.ChatRef;
+import ua.vtc.rozklad.notification.core.CoreDtos.MailRecipient;
 import ua.vtc.rozklad.notification.support.CoreFixtures;
 import ua.vtc.rozklad.notification.support.IntegrationTest;
 import ua.vtc.rozklad.notification.telegram.TelegramApi.MemberStatus;
@@ -35,6 +42,9 @@ class BindingTakeoverIT extends IntegrationTest {
     private static final String ADMINS_ONLY = "Застосувати цей код у груповому чаті може лише адміністратор чату.";
     private static final AtomicLong IDS = new AtomicLong(9_000);
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
     @Test
     void codesForATeacherOrAServiceChatLiveFifteenMinutesGroupCodesADay() {
         String teacherCode = issue(BindingTarget.teacher(CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д."));
@@ -44,12 +54,89 @@ class BindingTakeoverIT extends IntegrationTest {
         clock.advance(Duration.ofMinutes(16));
         say(STRANGER, "/start " + teacherCode);
         assertThat(bindings.teacherBinding(STRANGER)).isEmpty();
-        assertThat(telegram.lastSentTo(STRANGER).text()).isEqualTo("Термін дії коду минув. Попросіть новий у веб-панелі.");
+        assertThat(telegram.lastSentTo(STRANGER).text()).isEqualTo("Термін дії коду минув. Новий — у вашому "
+                + "кабінеті на сайті: «Сповіщення» → «Підключити Telegram».");
         say(STRANGER, "/start " + serviceCode);
         assertThat(bindings.find(STRANGER, BindingType.ADMIN_CHAT)).isEmpty();
 
         say(STRANGER, "/start " + subscriberCode);
         assertThat(bindings.subscription(STRANGER)).isPresent();
+    }
+
+    /** A code made just before the administrator lost his access must not open a service chat after it. */
+    @Test
+    void aCodeOfAnAdministratorWhoLostHisAccessDoesNotWork() throws Exception {
+        String serviceCode = createCode("{\"type\":\"ADMIN_CHAT\"}");
+        String groupCode = createCode("{\"type\":\"GROUP_CHAT\",\"groupId\":\"" + CoreFixtures.GROUP_4KI1 + "\"}");
+        String teacherCode = createCode("{\"type\":\"TEACHER\",\"teacherId\":\"" + CoreFixtures.TEACHER_NEPYIVODA
+                + "\"}");
+
+        // no longer an administrator, but the account works
+        core.addMailRecipient(administrator(List.of("DISPATCHER"), false));
+        say(STRANGER, "/start " + serviceCode);
+        assertThat(bindings.find(STRANGER, BindingType.ADMIN_CHAT)).isEmpty();
+        assertThat(telegram.lastSentTo(STRANGER).text()).isEqualTo("Цей код більше не діє: у того, хто його створив, "
+                + "змінився доступ. Попросіть у диспетчера новий.");
+        sayInGroup(STUDENT_GROUP, "/bind " + groupCode);
+        assertThat(bindings.groupChat(STUDENT_GROUP)).isEmpty();
+
+        core.reset();
+        core.addMailRecipient(administrator(List.of("ADMIN"), true));
+        say(TEACHER_PHONE, "/start " + teacherCode);
+        assertThat(bindings.teacherChat(CoreFixtures.TEACHER_NEPYIVODA)).isEmpty();
+
+        // the revocation was a mistake and the access is back: the code was not spent
+        core.reset();
+        say(TEACHER_PHONE, "/start " + teacherCode);
+        assertThat(bindings.teacherChat(CoreFixtures.TEACHER_NEPYIVODA)).isPresent();
+    }
+
+    /**
+     * A code for somebody else's chat needs an administrator, also when he only lost the role: with it he would get
+     * the teacher's requests. A teacher's own code needs only his account.
+     */
+    @Test
+    void aFormerAdministratorBindsNoOtherTeacher() throws Exception {
+        String othersCode = createCode("{\"type\":\"TEACHER\",\"teacherId\":\"" + CoreFixtures.TEACHER_NEPYIVODA
+                + "\"}");
+        String ownCode = createCode("{\"type\":\"TEACHER\",\"teacherId\":\"" + CoreFixtures.TEACHER_KRENTSIN + "\"}");
+        core.addMailRecipient(new MailRecipient(CoreFixtures.ADMIN_ACCOUNT, CoreFixtures.TEACHER_KRENTSIN,
+                "Кренцін М.Д.", "admin", null, false, List.of("TEACHER"), true, false, false));
+
+        say(STRANGER, "/start " + othersCode);
+        assertThat(bindings.teacherChat(CoreFixtures.TEACHER_NEPYIVODA)).isEmpty();
+        assertThat(telegram.lastSentTo(STRANGER).text()).startsWith("Цей код більше не діє");
+
+        say(STRANGER, "/start " + ownCode);
+        assertThat(bindings.teacherChat(CoreFixtures.TEACHER_KRENTSIN)).isPresent();
+    }
+
+    /** Codes of the version before kept the user name of their creator, so nobody can tell whether he has access. */
+    @Test
+    void aCodeWithoutTheAccountOfItsCreatorHasToBeIssuedAgain() {
+        String code = issue(BindingTarget.adminChat());
+        jdbc.update("UPDATE binding_code SET created_by = 'admin'");
+        say(STRANGER, "/start " + code);
+        assertThat(bindings.find(STRANGER, BindingType.ADMIN_CHAT)).isEmpty();
+        assertThat(telegram.lastSentTo(STRANGER).text()).startsWith("Цей код більше не діє");
+    }
+
+    /** core is down for a minute: the code waits for the next try and is not counted as a wrong one. */
+    @Test
+    void aCodeIsKeptWhileItsCreatorCannotBeChecked() throws Exception {
+        String serviceCode = createCode("{\"type\":\"ADMIN_CHAT\"}");
+        core.setMailRecipientsUnavailable(true);
+        for (int i = 0; i < 6; i++) {
+            say(STRANGER, "/start " + serviceCode);
+            assertThat(telegram.lastSentTo(STRANGER).text())
+                    .isEqualTo("Не вдалося перевірити код. Спробуйте за кілька хвилин.");
+        }
+        assertThat(bindings.find(STRANGER, BindingType.ADMIN_CHAT)).isEmpty();
+
+        core.setMailRecipientsUnavailable(false);
+        say(STRANGER, "/start " + serviceCode);
+        assertThat(bindings.find(STRANGER, BindingType.ADMIN_CHAT)).isPresent();
+        assertThat(core.mailRecipientCallsInTransaction()).isZero();
     }
 
     @Test
@@ -157,5 +244,19 @@ class BindingTakeoverIT extends IntegrationTest {
     private void sayInGroupAs(long userId, String text) {
         dispatcher.dispatch(new ChatMessage(IDS.incrementAndGet(), new ChatRef(STUDENT_GROUP, ChatKind.GROUP, "Чат 4КІ1"),
                 userId, IDS.incrementAndGet(), text));
+    }
+
+    /** A code the administrator made in the web panel, without the dash. */
+    private String createCode(String body) throws Exception {
+        String answer = mockMvc.perform(post("/api/notify/bindings/codes").with(admin())
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return JsonPath.<String>read(answer, "$.code").replace("-", "");
+    }
+
+    private static MailRecipient administrator(List<String> roles, boolean revoked) {
+        return new MailRecipient(CoreFixtures.ADMIN_ACCOUNT, null, "Адміністратор", "admin", null, false, roles, true,
+                revoked, false);
     }
 }

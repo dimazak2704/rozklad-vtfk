@@ -237,7 +237,7 @@ print «ДОДАТКОВО» on the left, НДКС prints as the catalog's short
 
 ```bash
 python scripts/smoke_workflows.py public                  # read-only: meta, search, week schedules, changes, bells, iCal
-python scripts/smoke_workflows.py substitution generation # creates data on 12.11.2026 and a generated draft
+python scripts/smoke_workflows.py substitution generation # creates data on the next free study day and a generated draft
 python scripts/smoke_workflows.py ai                      # ONE paid Anthropic call (curriculum scan)
 ```
 
@@ -246,8 +246,11 @@ that lets a quick correction replace the first letter) «Вам поставил
 with «Відкрити кабінет» pointing to `http://localhost:8088/me?change=…`. «Надіслати тестовий лист» on «Сповіщення»
 (`POST /api/notify/email/me/test`) arrives within seconds; the dispatcher's log is `GET /api/notify/email/deliveries`.
 
+The dates follow the stand's clock: the script takes the next study day without a published order on which Кренцін is
+offered for a lesson of Непийвода, so it can be repeated on any day of the semester.
+
 `substitution`: absence of Непийвода → affected lessons → ranked options → change for Кренцін (NOTIFY:
-confirmed at once; CONFIRM: pending) → he declines in the cabinet → asked again → confirms → the rest cancelled → dashboard → order №36 → teacher's own schedule →
+confirmed at once; CONFIRM: pending) → he declines in the cabinet → asked again → confirms → the rest cancelled → dashboard → order with the next number → teacher's own schedule →
 PDF; SSE events `absence.created`, `change.updated`, `order.published`, `schedule.changed` are checked on
 `/api/events/stream` through the gateway. `generation`: 10-second Timefold run for 4КІ1/4КІ2, result version
 readable. `ai`: the curriculum PDF through the importer's vision model, review, apply → load items. The
@@ -268,7 +271,8 @@ dev server already on 5180. API calls of the tests take tokens the same way as `
 (`e2e-real/support/tokens.ts`).
 
 `auth.spec.ts` covers sign-in with `returnTo`, sign-out, the wrong-password and lockout messages. The silent renew
-test (a hidden iframe with `prompt=none`, no refresh token) waits for a real renewal, so it needs a short token:
+test (a hidden iframe with `prompt=none`, no refresh token) waits for a real renewal, about a minute before the token
+expires. It works with the default 15 minutes too (it then takes about 14); a short token makes it quick:
 
 ```bash
 AUTH_ACCESS_TOKEN_TTL=2m docker compose -f infra/docker-compose.yml --profile app up -d --no-build auth
@@ -276,23 +280,39 @@ cd web && REAL_SILENT_RENEW=1 npx playwright test -c playwright.real.config.ts a
 # afterwards: scripts/dev-stack.sh up --no-build (back to 15 minutes)
 ```
 
+`google.spec.ts` runs only when the Google mock is up (`up --google-mock`) and is skipped otherwise.
+
 ```bash
 cd web
 npm run e2e:real                                   # desktop 1440, tablet 768, phone 375; headless
 npx playwright test -c playwright.real.config.ts --project=desktop dispatcher   # one file
 ```
 
-It checks the public pages against the API answers (week grid and day list of 4КІ1, parity of 19.10.2026,
-teacher, room, bells, changes of order №35 with PDF/PNG), error and offline states, and on desktop the
-dispatcher and teacher workflows, and the import review of a program without weekly hours (parameters fixed on the page, nothing applied; the job is left with empty parameters). It changes data: the substitution test creates an absence of Кренцін on one
-pair, Непийвода confirms it in her cabinet and the order of that date is published (the next number, №36 on a
-fresh seed). The date is the first school day a week ahead without an absence of Кренцін and without an order,
-so the suite can run again; a two-day absence of Стець is created and cancelled. For clean demo data afterwards:
-`reset-data --yes`, `up --no-build`, `seed`.
+It checks the public pages against the API answers: the week (grid from 1024 px, day list below) and one day of a
+group with published substitutions, parity, teacher, room, bells, the changes of an order with its PDF/PNG, error and
+offline states. The dates come from the stand (`/api/public/meta`, `/api/public/changes`), because a guest sees only
+about the last 7 days of substitutions, so the suite does not depend on the stand time. It needs one order with a
+substitution open to guests: when №35 is already in the archive, run `seed recent`, or run `dispatcher.spec.ts` first
+(the whole suite does), which publishes one. The archived
+week of order №35 (19.10.2026, 8th week, «Знаменник») is checked as signed-in staff. On desktop it also runs the
+dispatcher and teacher workflows and the import review of a program without weekly hours (parameters fixed on the
+page, nothing applied; the job is left with empty parameters).
+
+It changes data: the substitution test creates an absence of Кренцін on one pair, Непийвода confirms it in her
+cabinet and the order of that date is published with the next free number. The date is the first school day at least a
+week ahead without an absence of Кренцін and without an order, on which Непийвода is offered for his lesson, so the
+suite can run again until such days of the semester run out; a two-day absence of Стець is created and cancelled. For
+clean demo data afterwards: `reset-data --yes`, `up --no-build`, `seed`.
+
+`teacher.leave.spec.ts` runs only against the built site (`REAL_BASE_URL`): a teacher's action that still waits for
+«Скасувати» must reach the server when the page is reloaded or left with the real service worker in control. It creates
+its own absence and removes it.
 
 `REAL_STOP_SERVICES=1` adds one more desktop test: it stops the importer container (`docker stop`), checks that the
 import page shows «Сервіс тимчасово недоступний» (gateway 503) with a retry while the rest of the panel works,
-starts the container again and waits until it is healthy (about a minute).
+starts the container again and waits until it is healthy (about a minute). The container is the importer of the
+Compose project whose gateway listens on the port of `REAL_GATEWAY_URL` (8080 by default), so other stands on the
+machine are not touched; `REAL_IMPORTER_CONTAINER` names it explicitly.
 
 ## 7. Troubleshooting
 
@@ -319,6 +339,15 @@ starts the container again and waits until it is healthy (about a minute).
   `POST /api/notify/events/dead-letters/replay` sends each of them back once (handlers skip events they already
   handled). A message that fails again returns to the DLQ; an unreadable one stays there for a developer
   (RabbitMQ management, `http://127.0.0.1:15672`). The gauge `notification.events.dead_letters` has the count.
+* core logs «… scheduler result(s) in core.q.scheduler-results.dlq failed every retry» (gauge
+  `core.scheduler_results.dead_letters`, ADMIN: `/actuator/metrics/core.scheduler_results.dead_letters` of core): core
+  could not handle a message of the scheduler, usually because its database was down for more than about a minute or the
+  message was unreadable. There is no replay: a lost progress message does no harm, a lost
+  `generation.completed` means a timetable that never became a draft. Look at the messages in RabbitMQ management
+  (`http://127.0.0.1:15672`, queue `core.q.scheduler-results.dlq`, «Get messages» with requeue: the body has the
+  `jobId`) and at core's errors before the warning, and fix the cause. If the job is still shown as running, press
+  «Зупинити»: the watchdog then ends it within about three minutes (without the stop, about ten minutes after its last
+  progress). Start the generation again, then purge the queue there, so the next warning is about a new message.
 
 ## 8. Test coverage
 

@@ -27,6 +27,9 @@ import ua.vtc.rozklad.contracts.events.RozkladEvent;
 import ua.vtc.rozklad.contracts.events.RozkladEvents;
 import ua.vtc.rozklad.contracts.events.ScheduleChangeReason;
 import ua.vtc.rozklad.contracts.events.ScheduleChanged;
+import ua.vtc.rozklad.contracts.events.TeacherAccessRevoked;
+import ua.vtc.rozklad.notification.binding.BindingTarget;
+import ua.vtc.rozklad.notification.bot.BotTexts;
 import ua.vtc.rozklad.notification.config.RequestIdMessages;
 import ua.vtc.rozklad.notification.support.CoreFixtures;
 import ua.vtc.rozklad.notification.support.IntegrationTest;
@@ -67,6 +70,20 @@ class EventsConsumerIT extends IntegrationTest {
     }
 
     @Test
+    void anAbsenceWithoutLessonsAsksForNoSubstitutions() {
+        LocalDate day = LocalDate.of(2026, 10, 19);
+        publish(new AbsenceReported(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(),
+                CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.", day, day, null, AbsenceSource.WEB, null, 0));
+
+        await(WAIT, () -> queuedFor(OWNER_CHAT) == 1);
+        worker.drain();
+        assertThat(telegram.sentTo(OWNER_CHAT)).singleElement().satisfies(sent -> assertThat(sent.text())
+                .isEqualTo("🤒 <b>Відсутність викладача</b>\nКренцін М.Д. — понеділок, 19 жовтня (увесь день)\n"
+                        + "Джерело: кабінет викладача\n"
+                        + "За розкладом у цей час пар у викладача немає, заміни поки не потрібні."));
+    }
+
+    @Test
     void anAbsenceTheTeacherWithdrewIsAnnouncedButTheDispatchersOwnIsNot() {
         LocalDate day = LocalDate.of(2026, 10, 19);
         AbsenceCancelled byAdmin = new AbsenceCancelled(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(),
@@ -85,7 +102,7 @@ class EventsConsumerIT extends IntegrationTest {
                         + "Скасовано через: кабінет викладача\n"
                         + "Якщо для цієї відсутності вже були зміни, яких ще немає в опублікованому розпорядженні, "
                         + "їх скасовано автоматично.\nЯкщо якісь зміни вже були в опублікованому розпорядженні, вони лишилися: "
-                        + "перевірте їх на сторінці змін і за потреби внесіть доповнення."));
+                        + "перевірте їх на сторінці «Заміни» й за потреби змініть рішення."));
 
         // без імені викладача (поле необов'язкове) — нейтральне «Викладач», а не null
         AbsenceCancelled unnamed = new AbsenceCancelled(EventEnvelope.create(Clock.systemUTC()), UUID.randomUUID(),
@@ -113,6 +130,38 @@ class EventsConsumerIT extends IntegrationTest {
 
         say(OWNER_CHAT, "📅 Сьогодні");
         assertThat(core.scheduleCalls()).isEqualTo(2);
+    }
+
+    /** The chat is bound to the teacher, not to the account, so a revoked account alone would leave it working. */
+    @Test
+    void aRevokedAccessUnlinksTheTeachersTelegramAndHisUnusedCode() {
+        teacherChat(8201, CoreFixtures.TEACHER_NEPYIVODA, "Непийвода М.В.");
+        teacherChat(8202, CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д.");
+        subscriber(8201, CoreFixtures.GROUP_4KI1, "4КІ1");
+        String unused = issue(BindingTarget.teacher(CoreFixtures.TEACHER_NEPYIVODA, "Непийвода М.В."));
+        String colleagues = issue(BindingTarget.teacher(CoreFixtures.TEACHER_KRENTSIN, "Кренцін М.Д."));
+        TeacherAccessRevoked revoked = new TeacherAccessRevoked(EventEnvelope.create(Clock.systemUTC()),
+                CoreFixtures.TEACHER_NEPYIVODA);
+
+        publish(revoked);
+        publish(revoked);
+        await(WAIT, () -> processed(revoked.eventId()));
+
+        assertThat(bindings.teacherChat(CoreFixtures.TEACHER_NEPYIVODA)).isEmpty();
+        assertThat(bindings.teacherChat(CoreFixtures.TEACHER_KRENTSIN)).as("a colleague keeps his chat").isPresent();
+        teacherMenu.awaitIdle(WAIT);
+        assertThat(telegram.sentTo(8201)).as("told once, with the keyboard of an ordinary user").singleElement()
+                .satisfies(told -> {
+                    assertThat(told.text()).startsWith("Telegram відв’язано від кабінету викладача")
+                            .endsWith("Якщо це помилка, зверніться до навчальної частини.");
+                    assertThat(told.markup()).isEqualTo(BotTexts.mainMenu(false));
+                });
+        assertThat(telegram.sentTo(8202)).isEmpty();
+        say(8201, "🤒 Відсутність");
+        assertThat(telegram.lastSentTo(8201).text()).isEqualTo(BotTexts.TEACHERS_ONLY);
+        say(8201, "/start " + unused);
+        assertThat(bindings.teacherChat(CoreFixtures.TEACHER_NEPYIVODA)).as("the unused code is gone").isEmpty();
+        assertThat(codes.exists(colleagues)).isTrue();
     }
 
     @Test

@@ -206,7 +206,7 @@ class HistoricOrderImportIT {
 
         mvc.perform(delete("/api/admin/orders/{id}", orderId).with(TestJwts.admin()))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.detail").value("До розпорядження №85 є доповнення №86: спершу видаліть їх."));
+                .andExpect(jsonPath("$.detail").value("До розпорядження №85 є доповнення №86: спершу видаліть його."));
         mvc.perform(delete("/api/admin/orders/{id}", amendmentId).with(TestJwts.admin()))
                 .andExpect(status().isNoContent());
         mvc.perform(delete("/api/admin/orders/{id}", orderId).with(TestJwts.admin()))

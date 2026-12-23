@@ -1,10 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useAbsences, useAffectedLessons, useChangesForDates } from '@/api/admin-daily';
 import { qk } from '@/api/queryKeys';
 import type { AbsenceDto, ChangeDto, IsoDate, Uuid } from '@/api/types';
+import { useSteadyFailure } from '@/components/ui';
 import { addDays, compareIsoDates, endOfStudyWeek, isWeekend, startOfWeek } from '@/lib/date';
 import { groupByTeacher, toEntries, type LessonEntry, type TeacherGroup } from '../model';
+import { waitsForNetwork } from '../network';
 
 export type Period = 'day' | 'week';
 
@@ -32,15 +34,22 @@ export interface ChangesWorkspace {
   entries: LessonEntry[];
   groups: TeacherGroup[];
   changesById: ReadonlyMap<Uuid, ChangeDto>;
-  /** Перше завантаження ще триває (силуети). */
+  /** Дані періоду ще не всі (перше завантаження чи нова дата): силуети, адресну ціль ще не шукаємо. */
   loading: boolean;
+  /** Відсутніх цього періоду ще не знаємо, і сказати про це нічого: ні збою, ні «немає звʼязку» — лише силует. */
+  unanswered: boolean;
   /**
    * Відсутності, чиї пари (чи стани рішень) ще не відомі. Поки ключ є, «пар немає» і «вирішено 0 з 0» —
    * неправда: показуємо силует або «не вдалося завантажити».
    */
   lessonsStatus: ReadonlyMap<Uuid, LessonsStatus>;
+  /** Відомі всі відсутні, їхні пари й зміни: лише тоді загальне «вирішено» — правда. */
+  complete: boolean;
+  /** Відсутності, за якими є рішення в опублікованому розпорядженні, — будь-якого їхнього дня, не лише на екрані. */
+  publishedAbsences: ReadonlySet<Uuid>;
   /** Даних періоду ще немає, а запити чекають мережі: замість силуетів — стан «немає зв'язку». */
   offline: boolean;
+  /** Остання невдача періоду: лишається й на час повтору, доки не прийде відповідь чи не зникне мережа. */
   error: unknown;
   retry: () => void;
 }
@@ -53,7 +62,20 @@ export function useChangesWorkspace(date: IsoDate, period: Period): ChangesWorks
   const queryClient = useQueryClient();
   const { from, to } = periodRange(date, period);
   const absencesQuery = useAbsences(from, to);
-  const absences = absencesQuery.data ?? NO_ABSENCES;
+  const rangeKey = `${from}|${to}`;
+  // відсутні попереднього періоду (keepPreviousData) — ще не відповідь про цей
+  const known = absencesQuery.isPlaceholderData ? undefined : absencesQuery.data;
+  const waiting = waitsForNetwork(absencesQuery);
+  const listed = useSteadyFailure(
+    { isError: absencesQuery.isError, error: absencesQuery.error, data: known, refetch: absencesQuery.refetch },
+    rangeKey,
+    known !== undefined || waiting,
+  );
+  // доки їде перша відповідь, за попередніми відсутніми сторінка впізнає обраного; після збою вони тут чужі, хоч TanStack
+  // і підставляє їх знову: під час повтору чи коли повернулася мережа
+  const [failedRange, setFailedRange] = useState<string | null>(null);
+  if (absencesQuery.isError && known === undefined && failedRange !== rangeKey) setFailedRange(rangeKey);
+  const absences = (failedRange === rangeKey ? known : absencesQuery.data) ?? NO_ABSENCES;
   const affected = useAffectedLessons(absences);
   const dates = useMemo(() => studyDates(from, to), [from, to]);
   const changes = useChangesForDates(dates);
@@ -87,10 +109,32 @@ export function useChangesWorkspace(date: IsoDate, period: Period): ChangesWorks
     return map;
   }, [absences, affected.data, affected.pending, changes.pending]);
 
+  const publishedAbsences = useMemo(() => {
+    // рішення, яке вже змінюють виправленням, опублікованим лишається: воно в `replaced` свого рядка
+    const ids = new Set(entries.filter((entry) => entry.replaced && !entry.item.asSubstitute).map((entry) => entry.absence.id));
+    absences.forEach((absence, index) => {
+      // іншого дня опубліковане рішення могли вже почати змінювати: про нього знає лише сервер (старіший прапорця не має)
+      if (absence.hasPublishedChanges) ids.add(absence.id);
+      if (affected.data[index]?.some((item) => item.decision?.status === 'APPLIED' && !item.asSubstitute)) ids.add(absence.id);
+    });
+    return ids;
+  }, [absences, affected.data, entries]);
+
   const retry = useCallback(() => {
     void queryClient.refetchQueries({ queryKey: qk.admin.absences.all });
     void queryClient.refetchQueries({ queryKey: qk.admin.changes.all });
   }, [queryClient]);
+
+  // з відсутніми попереднього періоду пари й ціль з адреси цього ще невідомі
+  const loading = absencesQuery.isPending || absencesQuery.isPlaceholderData || affected.pending || changes.pending;
+  const complete = known !== undefined && !affected.data.includes(undefined) && !changes.data.includes(undefined);
+  const offline = waiting || affected.paused || changes.paused;
+  const error = absencesQuery.error ?? affected.error ?? changes.error ?? null;
+  const failure = useSteadyFailure(
+    { isError: error !== null, error, data: complete ? entries : undefined, refetch: retry },
+    rangeKey,
+    !loading || offline,
+  );
 
   return {
     from,
@@ -99,14 +143,13 @@ export function useChangesWorkspace(date: IsoDate, period: Period): ChangesWorks
     entries,
     groups,
     changesById,
-    loading: absencesQuery.isPending || affected.pending || changes.pending,
+    loading,
+    unanswered: known === undefined && !listed.isError && !waiting,
     lessonsStatus,
-    // відсутності попередньої дати (keepPreviousData) — не дані цього періоду
-    offline:
-      (absencesQuery.fetchStatus === 'paused' && (absencesQuery.isPending || absencesQuery.isPlaceholderData)) ||
-      affected.paused ||
-      changes.paused,
-    error: absencesQuery.error ?? affected.error ?? changes.error ?? null,
+    complete,
+    publishedAbsences,
+    offline,
+    error: failure.isError ? failure.error : null,
     retry,
   };
 }

@@ -84,11 +84,11 @@ class ChangeReplyControllersTest {
     @Test
     void answeringAChangeThatNoLongerWaitsIsAConflict() throws Exception {
         given(replies.replyAsUser(any(), any(), any(), any()))
-                .willThrow(new ConflictException("Заміна вже не очікує відповіді (статус «Скасовано»)."));
+                .willThrow(new ConflictException("Цю заміну вже скасовано, пару вести не потрібно."));
 
         mockMvc.perform(post("/api/me/changes/{id}/confirm", ChangeDtos.ID).with(TestJwts.teacher()))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.detail").value("Заміна вже не очікує відповіді (статус «Скасовано»)."));
+                .andExpect(jsonPath("$.detail").value("Цю заміну вже скасовано, пару вести не потрібно."));
     }
 
     @Test

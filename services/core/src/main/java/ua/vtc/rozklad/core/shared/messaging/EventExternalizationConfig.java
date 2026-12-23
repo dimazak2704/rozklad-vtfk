@@ -20,6 +20,7 @@ import ua.vtc.rozklad.contracts.events.SubstitutionConfirmationRequested;
 import ua.vtc.rozklad.contracts.events.SubstitutionDetailsChanged;
 import ua.vtc.rozklad.contracts.events.SubstitutionStatusChanged;
 import ua.vtc.rozklad.contracts.events.SubstitutionTeacherReplied;
+import ua.vtc.rozklad.contracts.events.TeacherAccessRevoked;
 import ua.vtc.rozklad.contracts.events.TimetableVersionPublished;
 
 /**
@@ -48,7 +49,8 @@ public class EventExternalizationConfig {
             SubstitutionDetailsChanged.class,
             AbsenceReported.class,
             AbsenceCancelled.class,
-            OrderPublished.class);
+            OrderPublished.class,
+            TeacherAccessRevoked.class);
 
     @Bean
     EventExternalizationConfiguration eventExternalizationConfiguration() {

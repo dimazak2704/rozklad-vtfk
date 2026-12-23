@@ -4,7 +4,7 @@ import { act } from 'react';
 import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Toaster } from './Toaster';
-import { TOAST_CLEARANCE_VAR, TOAST_RESERVE_VAR, toastClearanceRef, toastReserve, toastReserveRef } from './toastClearance';
+import { modalClearance, TOAST_CLEARANCE_VAR, TOAST_MODAL_VAR, TOAST_RESERVE_VAR, toastClearanceRef, toastModalRef, toastReserve, toastReserveRef } from './toastClearance';
 
 const clearance = () => document.documentElement.style.getPropertyValue(TOAST_CLEARANCE_VAR);
 
@@ -58,8 +58,64 @@ describe('сповіщення над липкою панеллю збереже
       expect(element).not.toBeNull();
       return element as HTMLElement;
     });
-    expect(toaster.style.getPropertyValue('--offset-bottom')).toBe(`calc(var(${TOAST_CLEARANCE_VAR}, 0px) + 16px)`);
+    // Sonner задає списку системний шрифт; сповіщення мають бути шрифтом сайту
+    expect(toaster.style.fontFamily).toBe('inherit');
+    expect(toaster.style.getPropertyValue('--offset-bottom')).toBe(`calc(max(var(${TOAST_CLEARANCE_VAR}, 0px), var(${TOAST_MODAL_VAR}, 0px)) + 16px)`);
     expect(toaster.style.getPropertyValue('--mobile-offset-bottom')).toContain(`var(${TOAST_CLEARANCE_VAR}, 0px)`);
+  });
+});
+
+describe('сповіщення над кнопками діалогу', () => {
+  const desktop = { width: 1440, height: 900 };
+  const phone = { width: 390, height: 844 };
+
+  it('висока форма: сповіщення стає над рядом кнопок', () => {
+    expect(modalClearance({ top: 74, bottom: 828, right: 1056 }, { top: 762, bottom: 827, right: 1055 }, desktop)).toBe(138);
+    expect(modalClearance({ top: 24, bottom: 844, right: 390 }, { top: 780, bottom: 844, right: 390 }, phone)).toBe(64);
+  });
+
+  it('невисока шторка на телефоні: сповіщення стає над нею всією й не накриває запитання', () => {
+    expect(modalClearance({ top: 560, bottom: 844, right: 390 }, { top: 716, bottom: 820, right: 366 }, phone)).toBe(284);
+  });
+
+  it('діалог, до якого сповіщення не дістає, місця не міняє', () => {
+    // по центру, під ним досить місця
+    expect(modalClearance({ top: 340, bottom: 560, right: 1056 }, { top: 490, bottom: 536, right: 1032 }, desktop)).toBe(0);
+    // вузький і високий: сповіщення праворуч від нього
+    expect(modalClearance({ top: 40, bottom: 860, right: 960 }, { top: 800, bottom: 859, right: 959 }, desktop)).toBe(0);
+  });
+
+  it('підтвердження поверх форми: після його закриття знову діє відступ форми', () => {
+    const modal = () => document.documentElement.style.getPropertyValue(TOAST_MODAL_VAR);
+    const open = (footerTop: number) => {
+      const dialog = document.createElement('div');
+      const footer = document.createElement('div');
+      dialog.append(footer);
+      document.body.append(dialog);
+      const box = (element: HTMLElement, top: number, bottom: number) => {
+        Object.defineProperties(element, {
+          offsetTop: { value: top },
+          offsetHeight: { value: bottom - top },
+          offsetWidth: { value: window.innerWidth },
+          offsetParent: { value: null },
+        });
+      };
+      box(dialog, 20, window.innerHeight);
+      box(footer, footerTop, window.innerHeight);
+      const close = toastModalRef(footer);
+      return () => {
+        close?.();
+        dialog.remove();
+      };
+    };
+    const closeForm = open(window.innerHeight - 64);
+    expect(modal()).toBe('64px');
+    const closeConfirm = open(window.innerHeight - 110);
+    expect(modal()).toBe('110px');
+    closeConfirm();
+    expect(modal()).toBe('64px');
+    closeForm();
+    expect(modal()).toBe('');
   });
 });
 

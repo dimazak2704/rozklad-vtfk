@@ -2,18 +2,31 @@
  * Команди розпоряджень: чернетка на дату, примітки, публікація з номером, архів із пошуком.
  * Публікація вносить у розклад саме ті зміни, що були в чернетці (що бачив диспетчер — те й публікує).
  */
-import type { OrderItemDto, OrderRevisionDto, OrderStatus, Page, Uuid } from '@/api/types';
+import type { CoreOrderImportResult, OrderDraft } from '@/api/import';
+import type { Conflict, OrderItemDto, OrderRevisionDto, OrderStatus, Page, Uuid } from '@/api/types';
 import { compareIsoDates, formatNumericDate, isIsoDate, isoWeekday } from '@/lib/date';
 import { matchScore } from '@/lib/search';
-import { findGroupByCode } from '../../fixtures';
+import { ACTIVE_SEMESTER, findGroupByCode } from '../../fixtures';
 import { emitServerEvent } from '../../events';
+import { mockId } from '../../ids';
 import { badRequest, businessRule, conflict, paginate, problem } from '../../kit';
 import { currentSettings } from '../settings';
 import { recordOrderDeliveries } from '../telegram';
 import { applyChanges } from './change-commands';
-import { buildDraft, correctionRows, isWithinActiveSemester, itemsFromChanges, nextOrderNumber, orderTitle, toSummary } from './orders';
+import {
+  buildDraft,
+  correctionRows,
+  isWithinActiveSemester,
+  itemsFromChanges,
+  nextOrderNumber,
+  ORDER_SUBTITLE,
+  orderDateLabel,
+  orderTitle,
+  toSummary,
+} from './orders';
+import { changePairs, isAbsent, substitutesOf } from './rules';
 import { getOrder, world } from './state';
-import { ADMIN_ACTOR, changesOn, type OrderRecord } from './world';
+import { ADMIN_ACTOR, changesOn, type ChangeRecord, type OrderRecord } from './world';
 
 /** Текст OrderPublication.STALE_DRAFT у core (409 без `conflicts[]`). */
 export const STALE_DRAFT =
@@ -66,19 +79,97 @@ export function updateNotes(id: Uuid, notes: unknown, version: unknown): OrderRe
   return next;
 }
 
+/** Публікувати не можна, коли замінник відсутній: конфлікти називають рядок розпорядження, як у core. */
+function requireSubstitutesPresent(changes: readonly ChangeRecord[]): void {
+  const conflicts = changes.flatMap((change) =>
+    substitutesOf(change).flatMap((teacher) =>
+      changePairs(change)
+        .filter((pair) => isAbsent(world(), teacher.id, change.date, pair))
+        .map((pair): Conflict => ({
+          kind: 'UNAVAILABLE',
+          severity: 'HARD',
+          message: `${change.group.code}, ${pair} пара ${formatNumericDate(change.date)} — замінник ${teacher.shortName} відсутній.`,
+          lessonIds: [],
+          date: change.date,
+          pair,
+        })),
+    ),
+  );
+  if (conflicts.length > 0) throw conflict('Розпорядження не опубліковано: у розкладі є конфлікти.', conflicts);
+}
+
 /** POST …/publish: номер = останній у семестрі + 1, зміни → APPLIED, події й розсилка. */
+/**
+ * `POST /api/admin/import/changes` (HistoricOrderImport у core): розпорядження з паперу лягає в архів текстом — нічого не
+ * застосовує й не розсилає. Номер, який в архіві вже є, лишається за збереженим документом.
+ */
+export function importPaperOrder(draft: OrderDraft, now: Date): CoreOrderImportResult {
+  const { number, date, kind } = draft;
+  if (!number || !isIsoDate(date)) throw businessRule('ORDER_HEADER_MISSING', 'Вкажіть номер і дату розпорядження.');
+  const known = [...world().orders.values()].find((order) => order.status === 'PUBLISHED' && order.number === number);
+  if (known) return { orderId: known.id, number, date: known.date, kind: known.kind, itemCount: known.items.length + known.roomChanges.length, created: false, replaced: false };
+  const id = mockId('order', `imported:${number}`);
+  const rows = draft.rows.map((row, index) => ({
+    section: row.section,
+    item: {
+      id: mockId('order-item', `imported:${number}:${index}`),
+      groupCode: row.groupCode,
+      pairLabel: row.pairLabel,
+      rowType: row.rowType,
+      fromDiscipline: row.fromDiscipline ?? null,
+      fromTeacher: row.fromTeacher ?? null,
+      reasonText: row.reasonText ?? null,
+      toDiscipline: row.toDiscipline ?? null,
+      toTeacher: row.toTeacher ?? null,
+      roomText: row.roomText ?? null,
+      changeId: null,
+    } satisfies OrderItemDto,
+  }));
+  const parent = draft.parentNumber ? [...world().orders.values()].find((order) => order.number === draft.parentNumber) : undefined;
+  world().orders.set(id, {
+    id,
+    number,
+    date,
+    kind,
+    parentId: parent?.id ?? null,
+    status: 'PUBLISHED',
+    title: orderTitle(kind, number, draft.parentNumber ?? null),
+    weekdayLabel: draft.weekdayLabel ?? '',
+    parityLabel: draft.parityLabel ?? '',
+    items: rows.filter((row) => row.section === 'CHANGES').map((row) => row.item),
+    roomChanges: rows.filter((row) => row.section === 'ROOM_CHANGES').map((row) => row.item),
+    notes: draft.notes,
+    signatoryPosition: draft.signatoryPosition ?? '',
+    signatoryName: draft.signatoryName ?? '',
+    subtitle: ORDER_SUBTITLE,
+    dateLabel: orderDateLabel(date),
+    publishedAt: now.toISOString(),
+    publishedBy: ADMIN_ACTOR,
+    version: 1,
+    imported: true,
+    revision: 1,
+    correctedAt: null,
+    correctedBy: null,
+    semesterId: ACTIVE_SEMESTER.id,
+    createdAt: now.toISOString(),
+  });
+  return { orderId: id, number, date, kind, itemCount: rows.length, created: true, replaced: false };
+}
+
 export function publishOrder(id: Uuid, now: Date): OrderRecord {
   const order = getOrder(id);
   if (order.status === 'PUBLISHED') throw businessRule('ORDER_ALREADY_PUBLISHED', 'Розпорядження вже опубліковане.');
   if (order.kind === 'CORRECTION') return publishCorrection(order, now);
   // як core: публікується лише те, що бачив диспетчер; рядки, складені з поточних підтверджених змін, мають збігтися
-  const fresh = itemsFromChanges(changesOn(world(), order.date).filter((c) => c.status === 'CONFIRMED'));
+  const confirmed = changesOn(world(), order.date).filter((c) => c.status === 'CONFIRMED');
+  const fresh = itemsFromChanges(confirmed);
   if (JSON.stringify(fresh.items) !== JSON.stringify(order.items) || JSON.stringify(fresh.roomChanges) !== JSON.stringify(order.roomChanges)) {
     throw conflict(STALE_DRAFT);
   }
   if (order.kind === 'AMENDMENT' && order.items.length + order.roomChanges.length === 0) {
     throw businessRule('AMENDMENT_EMPTY', 'У доповненні немає нових змін — публікувати нічого.');
   }
+  requireSubstitutesPresent(confirmed);
   const number = nextOrderNumber(world(), order.semesterId);
   const parentNumber = order.parentId ? (world().orders.get(order.parentId)?.number ?? null) : null;
   const published: OrderRecord = {
@@ -154,6 +245,7 @@ function publishCorrection(draft: OrderRecord, now: Date): OrderRecord {
   if (confirmed.length === 0 && added.length + removed.length === 0 && JSON.stringify(main.notes) === JSON.stringify(draft.notes)) {
     throw businessRule('CORRECTION_EMPTY', 'У виправленні нічого не змінено — публікувати нічого.');
   }
+  requireSubstitutesPresent(confirmed);
   const earlier: OrderRevisionDto = {
     revision: main.revision,
     title: main.title,

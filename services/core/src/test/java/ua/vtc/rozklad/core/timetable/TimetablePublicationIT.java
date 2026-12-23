@@ -265,6 +265,42 @@ class TimetablePublicationIT {
                 data.group4ki1.getId(), firstPublicMonday)).as("the semester's first week is older").isPositive();
     }
 
+    /** What the page shows is what the calendar gets: the chosen subgroup, and the reason in words. */
+    @Test
+    void groupCalendarCanHaveOneSubgroupAndSaysTheReasonInWords() {
+        List<ImportTimetableCommand.Lesson> lessons = new ArrayList<>(importCommand().lessons());
+        lessons.add(new ImportTimetableCommand.Lesson(5, 1, Parity.BOTH, "4КІ1", 1, "КМ", "Кренцін М.Д.", "304", false));
+        lessons.add(new ImportTimetableCommand.Lesson(5, 1, Parity.BOTH, "4КІ1", 2, "НДЕКСМ", "Непийвода М.В.", "6",
+                false));
+        publication.publish(imports.importTimetable(new ImportTimetableCommand(data.semester.getId(), "Підгрупи",
+                lessons)).versionId(), data.semester.getStartsOn(), "admin");
+        LocalDate nextMonday = data.monday(4);
+        applySubstitution(lessonAt(data.group4ki1.getId(), nextMonday, 2), nextMonday);
+
+        String whole = groupCalendar("");
+        String first = groupCalendar("?subgroup=1");
+
+        assertThat(whole).contains("X-WR-CALNAME:Розклад 4КІ1 — ВТФК", "КМ (підгр. 1)", "НДЕКСМ (підгр. 2)",
+                "Заміна (викладач відсутній)").doesNotContain("Відп.");
+        assertThat(first).contains("X-WR-CALNAME:Розклад 4КІ1\\, 1 підгрупа — ВТФК", "КМ (підгр. 1)", "Заміна")
+                .doesNotContain("підгр. 2");
+        assertThat(events(first)).isEqualTo(count("SELECT count(*) FROM lesson WHERE group_id = ? AND date >= ? "
+                        + "AND status = 'SCHEDULED' AND subgroup_number IN (0, 1)", data.group4ki1.getId(),
+                PublicHistory.weekStart(LocalDate.now(clock).minusDays(7)))).isLessThan(events(whole));
+    }
+
+    private String groupCalendar(String query) {
+        byte[] ics = client.get().uri("/api/public/ics/group/" + data.group4ki1.getId() + ".ics" + query)
+                .exchange()
+                .expectStatus().isOk()
+                .returnResult(byte[].class).getResponseBody();
+        return new String(ics, StandardCharsets.UTF_8).replace("\r\n ", "");
+    }
+
+    private static int events(String calendar) {
+        return calendar.split("BEGIN:VEVENT", -1).length - 1;
+    }
+
     @Test
     void appliedSubstitutionIsShownAndSurvivesRepublication() {
         UUID firstVersion = imports.importTimetable(importCommand()).versionId();

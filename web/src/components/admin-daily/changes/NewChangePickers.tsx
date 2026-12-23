@@ -5,9 +5,10 @@ import { cn } from '@/lib/cn';
 import { roomLabel } from '@/lib/schedule';
 import { lessonSelectable, type NewChangeMode } from './new-change';
 
-export function FieldError({ text }: { text: string }) {
+/** Помилка під групою кнопок (пари): `id` — для `aria-describedby` групи, `data-field-error` — щоб форма її знайшла. */
+export function FieldError({ text, id }: { text: string; id?: string }) {
   return (
-    <p className="flex items-center gap-1.5 text-caption font-medium text-danger">
+    <p id={id} data-field-error="" className="flex items-center gap-1.5 text-caption font-medium text-danger">
       <TriangleExclamationPoint aria-hidden="true" className="size-3.5" />
       {text}
     </p>
@@ -22,12 +23,14 @@ interface PairPickerProps {
   /** Пари, які в групи цього дня вже є: номер → дисципліни. */
   busy: ReadonlyMap<number, string>;
   onToggle: (pair: number) => void;
+  /** id помилки під групою: читач екрана чує її, щойно фокус заходить у групу. */
+  errorId?: string;
 }
 
 /** Номери пар для додаткової пари: одна чи кілька підряд; зайняті в групи — пунктиром і з підказкою. */
-export function PairPicker({ pairs, slots, selected, busy: busyPairs, onToggle }: PairPickerProps) {
+export function PairPicker({ pairs, slots, selected, busy: busyPairs, onToggle, errorId }: PairPickerProps) {
   return (
-    <div role="group" aria-label="Номери пар" className="flex flex-wrap gap-1.5">
+    <div role="group" aria-label="Номери пар" aria-describedby={errorId} className="flex flex-wrap gap-1.5">
       {pairs.map((pair) => {
         const on = selected.includes(pair);
         const slot = slots?.find((s) => s.pair === pair);
@@ -44,11 +47,12 @@ export function PairPicker({ pairs, slots, selected, busy: busyPairs, onToggle }
                 'flex h-11 min-w-14 flex-col items-center justify-center rounded-control border px-2 leading-tight',
                 'transition-[background-color,border-color,color] duration-100 ease-out',
                 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+                // натискання — коротка заливка без зсуву, як у всіх рядках і кнопках-виборах
                 on
-                  ? 'border-accent bg-selected text-accent'
+                  ? 'border-accent bg-selected text-accent active:bg-selected-hover'
                   : busy
-                    ? 'border-dashed border-control bg-sunken text-secondary hover-fine:border-strong'
-                    : 'border-control bg-surface text-primary hover-fine:border-strong',
+                    ? 'border-dashed border-control bg-sunken text-secondary hover-fine:border-strong active:bg-active'
+                    : 'border-control bg-surface text-primary hover-fine:border-strong active:bg-active',
               )}
             >
               <span className="font-condensed text-heading font-bold figures">{pair}</span>
@@ -70,25 +74,53 @@ export function PairPicker({ pairs, slots, selected, busy: busyPairs, onToggle }
 interface LessonPickerProps {
   lessons: readonly LessonView[];
   mode: NewChangeMode;
+  /** Пари, для яких рішення вже є, але ще не опубліковане. */
+  decided: ReadonlySet<Uuid>;
   selectedId: Uuid | null;
   groupChosen: boolean;
   loading: boolean;
   failed: boolean;
   onSelect: (id: Uuid) => void;
   teacherName: (teacher: NonNullable<LessonView['teacher']>) => string;
+  /** Усі ці пари — з розпорядження, і форма вже це сказала: у рядках не повторюємо. */
+  allPublished?: boolean;
+  /** id помилки під списком пар (як у PairPicker). */
+  errorId?: string;
 }
 
-/** Пари групи цього дня: обрати можна ті, що йдуть за розкладом; змінені — з поясненням, чому ні. */
-export function LessonPicker({ lessons, mode, selectedId, groupChosen, loading, failed, onSelect, teacherName }: LessonPickerProps) {
+/** Чим пара відрізняється від звичайної: уже в розпорядженні — чи чому її не обрати. */
+function lessonNote(lesson: LessonView, selectable: boolean, decided: boolean): string | null {
+  if (lesson.kind === 'CANCELLED') return 'пари не буде';
+  if (decided) return 'вже є рішення';
+  if (!selectable) return 'уже змінено';
+  return lesson.changeId === null ? null : 'із розпорядження';
+}
+
+/** Пари групи цього дня: обрати можна ті, що відбудуться; решта — з поясненням, чому ні. */
+export function LessonPicker({
+  lessons,
+  mode,
+  decided,
+  selectedId,
+  groupChosen,
+  loading,
+  failed,
+  onSelect,
+  teacherName,
+  allPublished = false,
+  errorId,
+}: LessonPickerProps) {
   if (!groupChosen) return <p className="text-caption text-muted">Оберіть групу й дату — тут зʼявляться її пари.</p>;
   if (loading) return <p className="text-caption text-muted">Дивимося розклад групи…</p>;
   if (failed) return <p className="text-caption text-danger">Розклад групи не завантажився. Спробуйте іншу дату чи оновіть сторінку.</p>;
   if (lessons.length === 0) return <p className="text-caption text-secondary">Цього дня в групи пар немає.</p>;
   return (
-    <div role="radiogroup" aria-label="Пари групи" className="flex flex-col gap-1">
+    <div role="radiogroup" aria-label="Пари групи" aria-describedby={errorId} className="flex flex-col gap-1">
       {lessons.map((lesson) => {
-        const selectable = lessonSelectable(lesson, mode);
+        const hasDecision = decided.has(lesson.id);
+        const selectable = !hasDecision && lessonSelectable(lesson, mode);
         const selected = lesson.id === selectedId;
+        const note = allPublished && selectable ? null : lessonNote(lesson, selectable, hasDecision);
         return (
           <button
             key={lesson.id}
@@ -101,7 +133,7 @@ export function LessonPicker({ lessons, mode, selectedId, groupChosen, loading, 
               'grid grid-cols-[2.5rem_minmax(0,1fr)] items-baseline gap-x-2 rounded-control border px-3 py-2 text-start',
               'transition-[background-color,border-color] duration-100 ease-out',
               'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-              selected ? 'border-accent bg-selected' : 'border-default bg-surface hover-fine:enabled:bg-hover',
+              selected ? 'border-accent bg-selected active:bg-selected-hover' : 'border-default bg-surface hover-fine:enabled:bg-hover active:bg-active',
               !selectable && 'cursor-not-allowed opacity-60',
             )}
           >
@@ -111,9 +143,11 @@ export function LessonPicker({ lessons, mode, selectedId, groupChosen, loading, 
                 {lesson.discipline.shortName}
                 {lesson.subgroup > 0 ? <span className="font-normal text-secondary"> · {lesson.subgroup} п/г</span> : null}
               </span>
-              <span className="truncate text-caption text-secondary">
-                {[lesson.teacher ? teacherName(lesson.teacher) : null, roomLabel(lesson.room?.name), lesson.startsAt].filter(Boolean).join(' · ')}
-                {selectable ? null : ' · уже змінено'}
+              {/* на телефоні — у два рядки: обрізаними лишалися б час і пояснення */}
+              <span className="text-caption text-pretty text-secondary">
+                {[lesson.teacher ? teacherName(lesson.teacher) : null, roomLabel(lesson.room?.name), lesson.startsAt, note]
+                  .filter(Boolean)
+                  .join(' · ')}
               </span>
             </span>
           </button>

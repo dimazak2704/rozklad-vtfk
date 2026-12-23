@@ -1,6 +1,6 @@
 import { Cpu, Play } from 'lucide-react';
-import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { isApiError } from '@/api/errors';
 import {
   isJobActive,
@@ -10,19 +10,19 @@ import {
   useGenerationLiveUpdates,
   useStartGeneration,
 } from '@/api/generation';
-import { useServerEvent } from '@/api/live';
 import { usePublicMeta } from '@/api/meta';
 import { useSettings } from '@/api/settings';
 import { usePlanningCatalog, useTimetableVersions } from '@/api/timetable';
 import type { LoadProblemDto, Uuid } from '@/api/types';
+import { waitsForNetwork } from '@/components/admin-daily/network';
+import { NoSemester } from '@/components/calendar/NoSemester';
 import { BaselinePanel } from '@/components/generation/BaselinePanel';
 import { GenerationForm } from '@/components/generation/GenerationForm';
 import { JobHistory } from '@/components/generation/JobHistory';
 import { JobPanel } from '@/components/generation/JobPanel';
+import { generationToastId } from '@/components/generation/completion';
 import {
-  completionNotice,
   formFromJob,
-  generationToastId,
   initialForm,
   jobHasParams,
   toJobRequest,
@@ -30,7 +30,7 @@ import {
   type GenerationFormState,
 } from '@/components/generation/model';
 import { publishedVersion } from '@/components/timetable/model/versions';
-import { Button, EmptyState, LoadingRegion, notify, PageErrorBanner, PageHeader, Skeleton } from '@/components/ui';
+import { Button, LoadingRegion, notify, OfflineState, PageErrorBanner, PageHeader, Skeleton } from '@/components/ui';
 import { useRegisterCommands } from '@/stores/commands';
 import { useHotkeys } from '@/hooks/useHotkeys';
 import { cn } from '@/lib/cn';
@@ -55,6 +55,10 @@ export default function GenerationPage() {
   const [draft, setDraft] = useState<GenerationFormState | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [loadProblems, setLoadProblems] = useState<readonly LoadProblemDto[]>([]);
+  // щойно запущена задача: кнопка запуску стає недоступною, і фокус без цього падав би на body —
+  // переводимо його на панель задачі (заголовок зі станом), щойно вона зʼявиться
+  const focusJobId = useRef<Uuid | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
   useGenerationLiveUpdates(selectedJobId);
 
   const published = publishedVersion(versions.data ?? []);
@@ -63,7 +67,7 @@ export default function GenerationPage() {
   // поки задача йде, ліва панель показує її власні параметри, а не форму (genfix B8)
   const showsJob = Boolean(activeJob && jobHasParams(activeJob));
   const form = activeJob && showsJob ? formFromJob(activeJob) : (draft ?? initialForm(published?.id ?? null));
-  const baseVersion = (versions.data ?? []).find((v) => v.id === form.baseVersionId) ?? published;
+  const baseVersion = versions.data?.find((v) => v.id === form.baseVersionId);
   const versionNames = new Map((versions.data ?? []).map((v) => [v.id, v.name]));
   const jobBase = job.data?.baseVersionId ? (versions.data ?? []).find((v) => v.id === job.data?.baseVersionId) : undefined;
 
@@ -71,13 +75,6 @@ export default function GenerationPage() {
     setDraft(next);
     setLoadProblems([]);
   };
-
-  useServerEvent('generation.completed', (event) => {
-    // з жорсткими конфліктами — попередження, а не зелена галочка (genfix B6)
-    const notice = completionNotice(event);
-    // той самий id, що й «запущено» / «зупиняємо»: сповіщення заміняє їх, а не стає в стос над результатом
-    if (notice) notify[notice.level](notice.title, { id: notice.id, description: notice.description });
-  });
 
   const selectJob = (jobId: Uuid) =>
     setParams(
@@ -98,9 +95,10 @@ export default function GenerationPage() {
     try {
       const created = await start.mutateAsync(toJobRequest(form, semesterId));
       selectJob(created.jobId);
+      focusJobId.current = created.jobId;
       notify.info('Генерацію запущено', {
         id: generationToastId(created.jobId),
-        description: 'Хід розвʼязання видно на графіку; сторінку можна закрити — задача працює на сервері.',
+        description: 'Хід розвʼязання видно на графіку; сторінку можна закрити — задача працює на сервері, а про результат ми сповістимо.',
       });
     } catch (error) {
       // 422: навантаження не вміщується в сітку — список того, що саме, лишається під формою
@@ -122,6 +120,22 @@ export default function GenerationPage() {
       onError: (error) => notify.error(error, 'Не вдалося зупинити генерацію', { id }),
     });
   };
+
+  const shownJobId = job.data?.id;
+  useEffect(() => {
+    if (!focusJobId.current || shownJobId !== focusJobId.current) return;
+    focusJobId.current = null;
+    // людина встигла перейти деінде (поле, меню) — фокус не відбираємо. Загублений фокус — це body, сама форма
+    // або її предок: WebKit після дотику до кнопки, що стала недоступною, ставить його на <main>
+    const active = document.activeElement;
+    const form = document.querySelector('[data-generation-form]');
+    const lost = !active || active === document.body || (form !== null && (active.contains(form) || form.contains(active)));
+    if (!lost) return;
+    const heading = resultRef.current?.querySelector<HTMLElement>('h2');
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus();
+  }, [shownJobId]);
 
   useRegisterCommands([
     {
@@ -180,10 +194,30 @@ export default function GenerationPage() {
     );
   }
 
+  if (!formReady && [meta, versions, catalog].some(waitsForNetwork)) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        <OfflineState description="Дані для генератора ще не завантажені. Вони зʼявляться самі, щойно відновиться звʼязок." />
+      </div>
+    );
+  }
+
+  if (meta.data && !semesterId) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        <NoSemester description="Генератор складає розклад на семестр: задайте в календарі його дати й парність першого тижня і зробіть його активним." />
+      </div>
+    );
+  }
+
   // вибрано задачу — на вузькому екрані її хід чи результат іде першим, над усією формою параметрів (і в порядку
   // фокуса теж): поки вона йде, форма однаково заблокована, а «Зупинити» й графіки мають бути під рукою.
   // На широкому колонки лишаються на своїх місцях
-  const resultFirst = Boolean(job.data);
+  // і поки вибрана задача вантажиться (щойно запущена): інакше скелет став би під формою, а потім панель
+  // перестрибнула б нагору
+  const resultFirst = Boolean(job.data) || Boolean(selectedJobId && job.isPending && !jobs.isPending);
   const formColumn = (
     <div data-generation-form className={cn('min-w-0', resultFirst && 'lg:col-start-1 lg:row-start-1')}>
       {!formReady ? (
@@ -214,12 +248,14 @@ export default function GenerationPage() {
   return (
     <div className="flex flex-col gap-6 pb-(--toast-reserve)">
       {header}
-      <div className="grid items-start gap-6 lg:grid-cols-[22rem_minmax(0,1fr)] 2xl:grid-cols-[26rem_minmax(0,1fr)]">
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(22rem,0.8fr)_minmax(0,1.2fr)] xl:gap-8">
         {resultFirst ? null : formColumn}
 
-        <div data-generation-result className={cn('flex min-w-0 flex-col gap-6', resultFirst && 'lg:col-start-2 lg:row-start-1')}>
+        <div ref={resultRef} data-generation-result className={cn('flex min-w-0 flex-col gap-6', resultFirst && 'lg:col-start-2 lg:row-start-1')}>
           {jobs.error ? (
             <PageErrorBanner error={jobs.error} title="Запуски не завантажено" retrying={jobs.isFetching} onRetry={() => void jobs.refetch()} />
+          ) : waitsForNetwork(jobs) || waitsForNetwork(job) ? (
+            <OfflineState description="Запуски ще не завантажені. Вони зʼявляться самі, щойно відновиться звʼязок." />
           ) : jobs.isPending || (selectedJobId && job.isPending) ? (
             <LoadingRegion label="Завантажуємо запуски…" className="flex flex-col gap-3 rounded-panel border border-default bg-surface p-4">
               <Skeleton className="h-6 w-40" />
@@ -244,17 +280,17 @@ export default function GenerationPage() {
                   : undefined
               }
             />
-          ) : (
-            <div className="flex flex-col gap-6 lg:pt-2">
-              {baseVersion ? <BaselinePanel version={baseVersion} /> : null}
-              <EmptyState
-                align="start"
-                title="Генератор у цьому семестрі ще не запускали."
-                description="Хід розвʼязання зʼявиться тут наживо. Результат стане новою чернеткою, опублікований розклад не зміниться."
-                className="py-0"
-              />
-            </div>
-          )}
+          ) : baseVersion ? (
+            <BaselinePanel version={baseVersion} />
+          ) : formReady && !form.baseVersionId ? (
+            <section className="flex flex-col gap-2 rounded-panel bg-today-wash p-5">
+              <h2 className="text-heading font-bold text-primary">З навантаження семестру</h2>
+              <p className="text-ui text-secondary">Перевірте години й викладачів для вибраних груп перед запуском.</p>
+              <Link to="/admin/load" className="inline-flex min-h-11 items-center self-start rounded-control text-ui font-semibold text-accent underline-offset-4 hover-fine:underline focus-visible:outline-2 focus-visible:outline-focus">
+                Переглянути навантаження
+              </Link>
+            </section>
+          ) : null}
           {jobs.data && jobs.data.length > 0 ? <JobHistory jobs={jobs.data} selectedId={selectedJobId} onSelect={selectJob} versionNames={versionNames} /> : null}
         </div>
         {resultFirst ? formColumn : null}

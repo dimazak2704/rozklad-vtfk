@@ -31,7 +31,7 @@ describe('auth-page.css', () => {
 
   it('значення з @theme бере через --theme(), а сирих кольорів не має (крім білого кола знака Google)', () => {
     const themed = [...authCss.matchAll(/--theme\(\s*(--[\w-]+)\s*\)/g)].map((match) => match[1]);
-    expect(themed).toEqual(['--font-sans', '--font-display', '--ease-out']);
+    expect(themed).toEqual(['--font-sans', '--font-display', '--ease-out', '--radius-hero', '--radius-control', '--radius-tag']);
     themed.forEach((name) => expect(defined.has(name)).toBe(true));
     const hex = [...authCss.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((match) => match[0]);
     expect(hex).toEqual(['#fff']);

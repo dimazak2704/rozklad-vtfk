@@ -195,7 +195,7 @@ public class ProgramImportHandler implements ImportHandler {
         if (hoursPerWeek == null) {
             throw new ApplyException("HOURS_PER_WEEK_REQUIRED", HOURS_PER_WEEK_REQUIRED);
         }
-        LoadApplier.createNewDisciplines(input, keys, List.of(draft.disciplineRaw()), core, jsonMapper);
+        LoadApplier.sendCatalog(input, keys, List.of(draft.disciplineRaw()), core, jsonMapper);
         String discipline = keys.key(EntityType.DISCIPLINE, draft.disciplineRaw(), "shortName");
         String controlForm = hours.exam() ? "EXAM" : hours.credit() ? "CREDIT" : "NONE";
         List<CoreImportPayloads.LoadItem> items = groups.stream()
