@@ -11,10 +11,14 @@ async function openApp(page: Page, path: string): Promise<void> {
 }
 
 test.describe('оболонка публічного сайту', () => {
-  test('головна має шапку зі знаком і вибір теми', async ({ page }) => {
+  test('головна має шапку зі знаком і вибір теми', async ({ page }, testInfo) => {
     await openApp(page, '/');
     await expect(page).toHaveTitle(/Розклад ВТФК/);
-    // тема — одна на сайті: тихе меню «Тема: як у системі» у підвалі на будь-якій ширині
+    // увесь вибір теми — тихе меню «Тема: як у системі» у підвалі на будь-якій ширині; швидкий тумблер — у шапці,
+    // крім вузьких телефонів, де він не вміщається поруч із назвою й «Увійти»
+    const toggle = page.locator('header').getByRole('switch', { name: 'Темна тема' });
+    if (testInfo.project.name === 'mobile') await expect(toggle).toHaveCount(0);
+    else await expect(toggle).toBeVisible();
     await expect(page.getByRole('button', { name: 'Тема: як у системі' })).toBeVisible();
   });
 
@@ -56,6 +60,21 @@ test.describe('оболонка публічного сайту', () => {
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expect(page.getByRole('button', { name: 'Тема: темна' })).toBeVisible();
+  });
+
+  test('тумблер у шапці вмикає темну тему, а друге натискання повертає «як у системі»', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.setViewportSize({ width: 430, height: 800 });
+    await openApp(page, '/');
+    const toggle = page.locator('header').getByRole('switch', { name: 'Темна тема' });
+    await toggle.click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(toggle).toBeChecked();
+    await page.reload();
+    await expect(toggle).toBeChecked();
+    await toggle.click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(page.getByRole('button', { name: 'Тема: як у системі' })).toBeVisible();
   });
 
   test('захищений розділ без входу веде на сторінку входу з поверненням', async ({ page }) => {
@@ -127,6 +146,19 @@ test.describe('позначка часу стенда в шапці', () => {
     const scrollbar = await page.evaluate(() => window.innerWidth - document.documentElement.offsetWidth);
     await page.setViewportSize({ width: scrollbar > 0 ? 412 : 390, height: 780 });
     await expect(page.locator('header [data-wordmark-text]')).toBeVisible();
+  });
+
+  test('гість: тумблер теми не лягає на сусідів ні на телефоні, ні на 1024 px', async ({ page }) => {
+    await standTime(page);
+    for (const path of ['/', '/g/4КІ1']) {
+      await openApp(page, path);
+      await expect(page.locator('[data-stand-time]').first()).toBeVisible({ timeout: 30_000 });
+      for (const width of [320, 360, 390, 430, 768, 1024, 1280, 1440]) {
+        await page.setViewportSize({ width, height: 780 });
+        await expect.poll(() => headerOverlaps(page), { message: `${path}, ширина ${width}` }).toEqual([]);
+        await expectNoHorizontalScroll(page);
+      }
+    }
   });
 
   test('гість на 320 px: знак лишається, назва ховається, позначка й «Увійти» не налягають', async ({ page }) => {

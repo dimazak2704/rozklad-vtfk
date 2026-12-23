@@ -1,0 +1,96 @@
+/*
+ * Тумблер теми в шапці сайту (ThemeSwitch): денне небо з хмаринкою і сонцем або нічне із зорями і місяцем —
+ * ті самі пори, що на картинах коледжу (campus.css). Кружок стоїть ліворуч удень і праворуч уночі.
+ */
+.theme-sky {
+  position: relative;
+  display: block;
+  width: 2.875rem;
+  height: 1.625rem;
+  border-radius: 9999px;
+  background: oklch(63% 0.125 250);
+  box-shadow: inset 0 0 0 1px oklch(56% 0.13 252);
+  overflow: hidden;
+}
+
+/* удень видно хмаринку праворуч від сонця, вночі — зорі ліворуч від місяця */
+.theme-sky svg.theme-scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: #fff;
+}
+
+.theme-stars,
+[data-theme='dark'] .theme-cloud {
+  display: none;
+}
+
+[data-theme='dark'] .theme-stars {
+  display: inline;
+}
+
+.theme-knob {
+  position: absolute;
+  top: 0.1875rem;
+  left: 0.1875rem;
+  display: grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 9999px;
+  background: #fff;
+  color: oklch(60% 0.15 62);
+  box-shadow: 0 1px 2px oklch(23% 0.04 266 / 0.3);
+}
+
+[data-theme='dark'] .theme-sky {
+  background: oklch(31% 0.075 266);
+  box-shadow: inset 0 0 0 1px oklch(55% 0.075 264);
+}
+
+[data-theme='dark'] .theme-knob {
+  left: 1.4375rem;
+  background: oklch(94% 0.02 265);
+  color: oklch(33% 0.09 266);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .group\/theme:hover .theme-sky {
+    box-shadow:
+      inset 0 0 0 1px oklch(50% 0.14 254),
+      0 0 0 3px oklch(63% 0.125 250 / 0.2);
+  }
+
+  [data-theme='dark'] .group\/theme:hover .theme-sky {
+    box-shadow:
+      inset 0 0 0 1px oklch(68% 0.08 264),
+      0 0 0 3px oklch(68% 0.08 264 / 0.2);
+  }
+}
+
+/*
+ * Тема змінюється перехресним згасанням усієї сторінки, а переходи CSS на цю мить вимкнено (stores/theme.ts).
+ * Тож кружок має власне імʼя лише на час зміни: браузер сам проводить його з боку на бік.
+ */
+:root[data-theme-switching] .theme-knob {
+  view-transition-name: theme-knob;
+}
+
+::view-transition-group(theme-knob) {
+  animation-duration: 220ms;
+  animation-timing-function: var(--ease-in-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(theme-knob) {
+    animation-duration: 0.01ms;
+  }
+}
+
+@media (forced-colors: active) {
+  .theme-sky {
+    border: 1px solid ButtonText;
+  }
+}

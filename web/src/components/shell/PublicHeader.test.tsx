@@ -43,4 +43,12 @@ describe('шапка кабінету: права група не стискає
     expect(classes(icon)).toContain('lg:hidden');
     expect(classes(icon)).not.toContain('lg:@[22rem]/tools:hidden');
   });
+
+  it('тумблер теми — у шапці сайту; у кабінеті тема лишається в меню користувача', () => {
+    const { unmount } = renderWithProviders(<PublicHeader />, { route: '/' });
+    expect(screen.getByRole('switch', { name: 'Темна тема' })).toBeInTheDocument();
+    unmount();
+    renderWithProviders(<PublicHeader layout="teacher" />, { route: '/me' });
+    expect(screen.queryByRole('switch', { name: 'Темна тема' })).toBeNull();
+  });
 });
